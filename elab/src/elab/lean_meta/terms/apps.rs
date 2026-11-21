@@ -1,63 +1,45 @@
 //! Application-spine array construction through Lean's expression views.
 use super::*;
-use super::super::env::State;
 use lean_rt::interp::Own;
+use lean_rt::prims::array::{push, set_core};
+use lean_rt::typed::take;
 use num_traits::{ToPrimitive, Zero};
 
 fn arguments<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], bounded: bool) -> R<u64> {
-    let mut e = State(a[0] as O);
-    let mut array = State(a[1] as O);
-    let index = State(a[2] as O);
-    let mut small = is_scalar(index.0).then(|| unbx(index.0));
-    let mut big = if small.is_none() { lean_rt::prims::num::big(index.0) } else { Default::default() };
+    let (mut e, mut array, index) = unsafe { (take(a, 0), take(a, 1), take(a, 2)) };
+    let index = index.borrow();
+    let mut small = index.is_scalar().then(|| index.unbox());
+    let mut big = if small.is_none() { lean_rt::prims::num::big(index.raw()) } else { Default::default() };
     loop {
         if bounded && small.map_or_else(|| big.is_zero(), |n| n == 0) { break; }
-        if tag_of(rt, e.0)? != APP { break; }
-        let f = field(rt, e.0, 0)?;
-        let value = State(field(rt, e.0, 1)?);
-        inc(f); inc(value.0);
-        e = State(f);
+        if tag_of(rt, e.borrow())? != APP { break; }
+        let f = field(rt, e.borrow(), 0)?.to_owned();
+        let value = field(rt, e.borrow(), 1)?.to_owned();
+        e = f;
         if bounded {
             if let Some(n) = &mut small { *n -= 1; } else { big -= 1; }
         }
         let i = small.or_else(|| big.to_usize());
-        if let Some(i) = i && i < unsafe { array_size(array.0) } {
-            unsafe {
-                array.0 = lean_rt::prims::array::exclusive(array.0, 0);
-                let slot = array_data(array.0).add(i);
-                dec(*slot);
-                *slot = value.0;
-            }
-            std::mem::forget(value);
+        if let Some(i) = i && i < array.borrow().array_size() {
+            array = set_core(array, i, value);
         }
         if !bounded {
             if let Some(n) = &mut small { *n = n.saturating_sub(1); }
             else if !big.is_zero() { big -= 1; }
         }
     }
-    let result = array.0 as u64;
-    std::mem::forget(array);
-    Ok(result)
+    Ok(array.into_raw() as u64)
 }
 
 fn reversed<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let mut e = State(a[0] as O);
-    let mut array = State(a[1] as O);
-    while tag_of(rt, e.0)? == APP {
-        let f = field(rt, e.0, 0)?;
-        let value = field(rt, e.0, 1)?;
-        inc(f); inc(value);
-        e = State(f);
-        unsafe {
-            array.0 = lean_rt::prims::array::exclusive(array.0, 1);
-            let n = array_size(array.0);
-            *array_data(array.0).add(n) = value;
-            set_array_size(array.0, n + 1);
-        }
+    let (mut e, mut array) = unsafe { (take(a, 0), take(a, 1)) };
+    while tag_of(rt, e.borrow())? == APP {
+        let f = field(rt, e.borrow(), 0)?.to_owned();
+        let value = field(rt, e.borrow(), 1)?.to_owned();
+        e = f;
+        array = push(array, value);
     }
-    let result = array.0 as u64;
-    std::mem::forget(array);
-    Ok(result)
+    Ok(array.into_raw() as u64)
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
@@ -69,6 +51,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::super::env::State;
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
@@ -82,15 +65,14 @@ mod tests {
             let rt = &mut layer.rt;
             let functions = ["getAppArgsAux", "getBoundedAppArgsAux", "getAppRevArgsAux"]
                 .map(|name| crate::elab::lean_meta::fun(rt, &format!("_private.Lean.Expr.0.Lean.Expr.{name}")));
-            let mut nodes = vec![build(rt, BVAR, &[bx(0) as u64]).unwrap()];
+            let mut nodes = vec![mk_bvar(rt, 0).unwrap().into_raw()];
             for n in 0..8 {
-                let f = *nodes.last().unwrap();
-                let arg = build(rt, BVAR, &[bx(n + 1) as u64]).unwrap();
-                inc(f);
-                nodes.push(build(rt, APP, &[f as u64, arg as u64]).unwrap());
+                let f = unsafe { Ref::from_raw(*nodes.last().unwrap()) }.to_owned();
+                let arg = mk_bvar(rt, n + 1).unwrap();
+                nodes.push(build(rt, APP, [f, arg], &[]).unwrap().into_raw());
                 if n == 3 {
-                    let e = *nodes.last().unwrap(); inc(e);
-                    nodes.push(build(rt, MDATA, &[bx(0) as u64, e as u64]).unwrap());
+                    let e = unsafe { Ref::from_raw(*nodes.last().unwrap()) }.to_owned();
+                    nodes.push(build(rt, MDATA, [Obj::scalar(0), e], &[]).unwrap().into_raw());
                 }
             }
             let mut native = elab.m.st.bvar(0);

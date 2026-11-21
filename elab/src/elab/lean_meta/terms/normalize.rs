@@ -1,47 +1,43 @@
 //! Core expression transformations, using Lean's level normalizer, head beta reduction and system checks.
 use super::*;
 use lean_rt::interp::Own;
+use lean_rt::typed::arg;
 
 enum Step {
-    Expr(O),
-    Error(O),
+    Expr(Obj),
+    Error(Obj),
     Depth,
 }
 
-struct Normalize {
-    ctx: O,
-    state: O,
+struct Normalize<'a> {
+    ctx: Ref<'a>,
+    state: Ref<'a>,
     world: u64,
-    component: O,
+    component: Obj,
     beta: bool,
-    cache: FxHashMap<u32, Vec<(O, O)>>,
+    cache: FxHashMap<u32, Vec<(Obj, Obj)>>,
 }
 
-impl Normalize {
-    fn visit<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: O, budget: usize) -> R<Step> {
-        let hash = expr_data(rt, unsafe { Ref::from_raw(e) })? as u32;
+impl Normalize<'_> {
+    fn visit<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Ref, budget: usize) -> R<Step> {
+        let hash = expr_data(rt, e)? as u32;
         if let Some(entries) = self.cache.get(&hash) {
-            for &(key, value) in entries {
-                let same = if self.beta { super::super::boundary::eq_go(rt, &[key as u64, e as u64], true)? != 0 } else { eq(rt, key, e, true)? };
-                if same { inc(value); return Ok(Step::Expr(value)); }
+            for (key, value) in entries {
+                let same = if self.beta { super::super::boundary::eq_go(rt, &[key.borrow().raw() as u64, e.raw() as u64], true)? != 0 } else { eq(rt, key.borrow(), e, true)? };
+                if same { return Ok(Step::Expr(value.clone())); }
             }
         }
         // Core.transform increments the depth on each cache miss, including leaves. Its error path
         // runs from Lean's IR, with the original context and reference syntax.
         if budget == 0 { return Ok(Step::Depth); }
-        let checked = super::super::boundary::check_system(rt, &[self.component as u64, self.ctx as u64, self.state as u64, self.world])? as O;
-        if unsafe { tag(checked) } != 0 { return Ok(Step::Error(checked)); }
-        dec(checked);
+        let checked = owned(super::super::boundary::check_system(rt, &[self.component.borrow().raw() as u64, self.ctx.raw() as u64, self.state.raw() as u64, self.world]))?;
+        if checked.borrow().tag() != 0 { return Ok(Step::Error(checked)); }
+        drop(checked);
         let t = tag_of(rt, e)?;
-        let mut owned = Vec::new();
         macro_rules! visit {
-            ($child:expr) => {{
-                let child = $child;
-                match self.visit(rt, child, budget - 1)? {
-                    Step::Expr(e) => { owned.push(e); e }
-                    out => { for e in owned { dec(e); } return Ok(out); }
-                }
-            }};
+            ($child:expr) => {
+                match self.visit(rt, $child, budget - 1)? { Step::Expr(e) => e, out => return Ok(out) }
+            };
         }
         let mut head = e;
         if self.beta && t == APP {
@@ -49,40 +45,35 @@ impl Normalize {
             while tag_of(rt, head)? == MDATA { head = field(rt, head, 1)?; }
         }
         let out = if self.beta && t == APP && tag_of(rt, head)? == LAM {
-            let reduced = rt.call_borrowing(rt.host.fns.head_beta, &[e as u64])? as O;
-            let out = self.visit(rt, reduced, budget - 1);
-            dec(reduced);
+            let reduced = owned(rt.call_borrowing(rt.host.fns.head_beta, &[e.raw() as u64]))?;
+            let out = self.visit(rt, reduced.borrow(), budget - 1);
+            drop(reduced);
             match out? { Step::Expr(e) => e, out => return Ok(out) }
         } else { match t {
             SORT if !self.beta => {
                 let old = field(rt, e, 0)?;
-                let new = rt.call_borrowing(rt.host.fns.normalize_level, &[old as u64])? as O;
-                if new == old { dec(new); inc(e); e }
-                else { build(rt, SORT, &[new as u64])? }
+                let new = owned(rt.call_borrowing(rt.host.fns.normalize_level, &[old.raw() as u64]))?;
+                if new.borrow().same(old) { drop(new); e.to_owned() }
+                else { build(rt, SORT, [new], &[])? }
             }
             CONST if !self.beta => {
                 let mut us = field(rt, e, 1)?;
                 let mut changed = false;
-                while !is_scalar(us) {
-                    let old = unsafe { ctor_get(us, 0) };
-                    let new = rt.call_borrowing(rt.host.fns.normalize_level, &[old as u64])? as O;
-                    owned.push(new);
-                    changed |= old != new;
-                    us = unsafe { ctor_get(us, 1) };
+                let mut levels = Vec::new();
+                while !us.is_scalar() {
+                    let old = us.field(0);
+                    let new = owned(rt.call_borrowing(rt.host.fns.normalize_level, &[old.raw() as u64]))?;
+                    changed |= !old.same(new.borrow());
+                    levels.push(new);
+                    us = us.field(1);
                 }
                 if changed {
-                    let mut us = bx(0);
-                    for u in owned.drain(..).rev() {
-                        let next = unsafe { alloc_ctor(1, 2, 0) };
-                        unsafe { ctor_set(next, 0, u); ctor_set(next, 1, us); }
-                        us = next;
-                    }
-                    let name = field(rt, e, 0)?;
-                    inc(name);
-                    build(rt, CONST, &[name as u64, us as u64])?
+                    let us = Obj::list(levels.into_iter());
+                    let name = field(rt, e, 0)?.to_owned();
+                    build(rt, CONST, [name, us], &[])?
                 } else {
-                    for u in owned.drain(..) { dec(u); }
-                    inc(e); e
+                    drop(levels);
+                    e.to_owned()
                 }
             }
             APP => {
@@ -94,37 +85,34 @@ impl Normalize {
                     args.push(field(rt, head, 1)?);
                     head = field(rt, head, 0)?;
                 }
-                visit!(head);
-                for arg in args.into_iter().rev() { visit!(arg); }
-                let mut children = owned.drain(..);
+                let mut children = vec![visit!(head)];
+                for arg in args.into_iter().rev() { children.push(visit!(arg)); }
+                let mut children = children.into_iter();
                 let mut r = children.next().expect("application head");
-                for arg in children { r = build(rt, APP, &[r as u64, arg as u64])?; }
+                for arg in children { r = build(rt, APP, [r, arg], &[])?; }
                 r
             }
             LAM | FORALL | LET | MDATA | PROJ => {
                 let (n, first) = match t { LET => (4, 1), MDATA => (2, 1), PROJ => (3, 2), _ => (3, 1) };
-                let mut args = [0u64; 5];
+                let mut fields: smallvec::SmallVec<[Obj; 4]> = smallvec::SmallVec::new();
                 let mut changed = false;
                 for i in 0..n {
                     let old = field(rt, e, i)?;
-                    let new = if i < first { inc(old); owned.push(old); old } else { visit!(old) };
-                    changed |= old != new;
-                    args[i] = new as u64;
+                    let new = if i < first { old.to_owned() } else { visit!(old) };
+                    changed |= !old.same(new.borrow());
+                    fields.push(new);
                 }
                 if changed {
-                    owned.clear();
-                    let nargs = if matches!(t, LAM | FORALL | LET) { args[n] = binder_byte(rt, e, n)?; n + 1 } else { n };
-                    build(rt, t, &args[..nargs])?
+                    let binder = if matches!(t, LAM | FORALL | LET) { vec![binder_byte(rt, e, n)?] } else { vec![] };
+                    build(rt, t, fields, &binder)?
                 } else {
-                    for e in owned.drain(..) { dec(e); }
-                    inc(e); e
+                    drop(fields);
+                    e.to_owned()
                 }
             }
-            _ => { inc(e); e }
+            _ => e.to_owned(),
         }};
-        inc(e);
-        inc(out);
-        self.cache.entry(hash).or_default().push((e, out));
+        self.cache.entry(hash).or_default().push((e.to_owned(), out.clone()));
         Ok(Step::Expr(out))
     }
 }
@@ -138,29 +126,24 @@ fn beta_reduce<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 fn transform<C: Core, const BETA: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    if !BETA && super::queries::levels_normalized(rt, &[a[0]])? != 0 {
-        inc(a[0] as O);
-        return Ok(lean_rt::prims::sys::io_ok(a[0] as O) as u64);
+    let (e, ctx, state) = unsafe { (arg(a, 0), arg(a, 1), arg(a, 2)) };
+    if !BETA && super::queries::levels_normalized(rt, e)? {
+        return Ok(io_ok(e.to_owned()).into_raw() as u64);
     }
-    let ctx = a[1] as O;
-    let (max, depth) = unsafe { (ctor_get(ctor_get(ctx, 0), 3), ctor_get(ctx, 1)) };
-    let budget = if is_scalar(max) && is_scalar(depth) {
-        let (max, depth) = (unbx(max), unbx(depth));
+    let (max, depth) = (ctx.field(0).field(3), ctx.field(1));
+    let budget = if max.is_scalar() && depth.is_scalar() {
+        let (max, depth) = (max.unbox(), depth.unbox());
         if max != 0 && depth <= max { max - depth } else { usize::MAX }
     } else { 0 };
-    let mut n = Normalize { ctx, state: a[2] as O, world: a[3], component: mk_string("transform"), beta: BETA, cache: FxHashMap::default() };
-    let out = n.visit(rt, a[0] as O, budget);
-    for entries in n.cache.into_values() { for (key, e) in entries { dec(key); dec(e); } }
-    dec(n.component);
+    let mut n = Normalize { ctx, state, world: a[3], component: Obj::string("transform"), beta: BETA, cache: FxHashMap::default() };
+    let out = n.visit(rt, e, budget);
+    drop(n);
     match out? {
-        Step::Expr(e) => Ok(lean_rt::prims::sys::io_ok(e) as u64),
-        Step::Error(e) => Ok(e as u64),
+        Step::Expr(e) => Ok(io_ok(e).into_raw() as u64),
+        Step::Error(e) => Ok(e.into_raw() as u64),
         Step::Depth => {
             let f = rt.current();
-            for (p, &arg) in rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().zip(a) {
-                if p.ty.is_obj() && !p.borrow { inc(arg as O); }
-            }
-            rt.call_ir(f, a)
+            original(rt, f, a)
         }
     }
 }
@@ -206,7 +189,7 @@ mod tests {
                 dec(us);
             }
             let ty = pool[0];
-            let var = mk_bvar(rt, 0).unwrap();
+            let var = mk_bvar(rt, 0).unwrap().into_raw();
             let lambda = rt.call_borrowing(rt.host.hs.expr_ctor[LAM], &[name as u64, ty as u64, var as u64, 0]).unwrap() as O;
             for head in [lambda, rt.call_borrowing(rt.host.hs.expr_ctor[MDATA], &[bx(0) as u64, lambda as u64]).unwrap() as O] {
                 pool.push(rt.call_borrowing(rt.host.hs.expr_ctor[APP], &[head as u64, pool[1] as u64]).unwrap() as O);
@@ -248,7 +231,7 @@ mod tests {
                         unsafe {
                             assert_eq!(tag(actual), tag(expected), "limit {limit}");
                             if tag(actual) == 0 {
-                                assert!(eq(rt, ctor_get(actual, 0), ctor_get(expected, 0), true).unwrap());
+                                assert!(eq(rt, Ref::from_raw(actual).field(0), Ref::from_raw(expected).field(0), true).unwrap());
                             } else {
                                 assert_eq!(tag(ctor_get(actual, 0)), tag(ctor_get(expected, 0)));
                             }

@@ -1,66 +1,66 @@
 //! Core expression queries and immutable cache lookups used by the symbolic simplifier and grind.
 use super::*;
 use lean_rt::interp::Own;
+use lean_rt::typed::arg;
 
-/// `NameMap` and `NameSet` use the same size-balanced tree and `Name.quickCmp` order.
-fn name_tree_value(mut tree: O, key: O) -> Option<O> {
-    unsafe {
-        while !is_scalar(tree) {
-            match lean_rt::name::name_quick_cmp(key, ctor_get(tree, 1)) {
-                std::cmp::Ordering::Less => tree = ctor_get(tree, 3),
-                std::cmp::Ordering::Greater => tree = ctor_get(tree, 4),
-                std::cmp::Ordering::Equal => return Some(ctor_get(tree, 2)),
-            }
+/// The value of `key` in a `NameMap` or `NameSet` (the same size-balanced tree in `Name.quickCmp` order), borrowed
+/// from the tree.
+fn name_tree_value<'a>(mut tree: Ref<'a>, key: Ref) -> Option<Ref<'a>> {
+    while !tree.is_scalar() {
+        match unsafe { lean_rt::name::name_quick_cmp(key.raw(), tree.field(1).raw()) } {
+            std::cmp::Ordering::Less => tree = tree.field(3),
+            std::cmp::Ordering::Greater => tree = tree.field(4),
+            std::cmp::Ordering::Equal => return Some(tree.field(2)),
         }
     }
     None
 }
 
+/// `Option.some` of a borrowed value.
+fn some(v: Ref) -> Obj {
+    Obj::ctor(1, [v.to_owned()], 0)
+}
+
 fn name_map_find<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let args = &a[a.len() - 2..];
-    Ok(match name_tree_value(args[0] as O, args[1] as O) {
-        None => bx(0),
-        Some(value) => unsafe {
-            let result = alloc_ctor(1, 1, 0);
-            inc(value);
-            ctor_set(result, 0, value);
-            result
-        },
-    } as u64)
+    let n = a.len();
+    let (tree, key) = unsafe { (arg(a, n - 2), arg(a, n - 1)) };
+    Ok(name_tree_value(tree, key).map_or(Obj::scalar(0), some).into_raw() as u64)
 }
 
 fn name_map_contains<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let args = &a[a.len() - 2..];
-    Ok(name_tree_value(args[0] as O, args[1] as O).is_some() as u64)
+    let n = a.len();
+    let (tree, key) = unsafe { (arg(a, n - 2), arg(a, n - 1)) };
+    Ok(name_tree_value(tree, key).is_some() as u64)
 }
 
 fn name_tree_contains<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    Ok(name_tree_value(a[1] as O, a[0] as O).is_some() as u64)
+    let (key, tree) = unsafe { (arg(a, 0), arg(a, 1)) };
+    Ok(name_tree_value(tree, key).is_some() as u64)
 }
 
 fn level_list_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    Ok(levels_eq(rt, a[0] as O, a[1] as O)? as u64)
+    Ok(levels_eq(rt, unsafe { arg(a, 0) }, unsafe { arg(a, 1) })? as u64)
 }
 
 /// `FunInfo.collectDeps` returns the sorted indices of free variables occurring in the expression.
 fn collect_deps<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    if !has_fvar(rt, a[1] as O)? { return Ok(lean_rt::prims::array::mk_array(&[]) as u64); }
-    let fvars = a[0] as O;
+    let (fvars, root) = unsafe { (arg(a, 0), arg(a, 1)) };
+    if !has_fvar(rt, root)? { return Ok(Obj::array(std::iter::empty()).into_raw() as u64); }
     let mut indices = FxHashMap::default();
-    for i in 0..unsafe { array_size(fvars) } {
-        let e = unsafe { array_get(fvars, i) };
+    for i in 0..fvars.array_size() {
+        let e = fvars.array_get(i);
         if tag_of(rt, e)? == FVAR {
-            indices.entry(lean_rt::name::NameKey(field(rt, e, 0)?)).or_insert(i);
+            indices.entry(lean_rt::name::NameKey(field(rt, e, 0)?.raw())).or_insert(i);
         }
     }
     let mut deps = FxHashSet::default();
     let mut seen = FxHashSet::default();
-    let mut todo = vec![a[1] as O];
+    let mut todo = vec![root];
     while let Some(e) = todo.pop() {
-        if !seen.insert(e as usize) || !has_fvar(rt, e)? { continue; }
+        if !seen.insert(e.addr()) || !has_fvar(rt, e)? { continue; }
         match tag_of(rt, e)? {
             FVAR => {
-                if let Some(&i) = indices.get(&lean_rt::name::NameKey(field(rt, e, 0)?)) { deps.insert(i); }
+                if let Some(&i) = indices.get(&lean_rt::name::NameKey(field(rt, e, 0)?.raw())) { deps.insert(i); }
             }
             APP => todo.extend([field(rt, e, 0)?, field(rt, e, 1)?]),
             LAM | FORALL => todo.extend([field(rt, e, 1)?, field(rt, e, 2)?]),
@@ -72,13 +72,15 @@ fn collect_deps<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     let mut deps: Vec<_> = deps.into_iter().collect();
     deps.sort_unstable();
-    Ok(lean_rt::prims::array::mk_array(&deps.into_iter().map(bx).collect::<Vec<_>>()) as u64)
+    Ok(Obj::array(deps.into_iter().map(Obj::scalar)).into_raw() as u64)
 }
 
-pub(super) fn levels_normalized<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    fn level_normalized<C: Core>(rt: &mut Rt<H<C>>, mut u: O) -> R<bool> {
+/// `Sym.levelsAlreadyNormalized`: every universe level of `root` is a successor chain over zero, a parameter or a
+/// metavariable.
+pub(super) fn levels_normalized<C: Core>(rt: &mut Rt<H<C>>, root: Ref) -> R<bool> {
+    fn level_normalized<C: Core>(rt: &mut Rt<H<C>>, mut u: Ref) -> R<bool> {
         loop {
-            if is_scalar(u) { return Ok(true); }
+            if u.is_scalar() { return Ok(true); }
             match tag_of(rt, u)? {
                 1 => u = field(rt, u, 0)?,
                 4 | 5 => return Ok(true),
@@ -87,19 +89,19 @@ pub(super) fn levels_normalized<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64>
         }
     }
     let mut seen = FxHashSet::default();
-    let mut todo = vec![a[0] as O];
+    let mut todo = vec![root];
     while let Some(e) = todo.pop() {
-        if !seen.insert(e as usize) { continue; }
+        if !seen.insert(e.addr()) { continue; }
         match tag_of(rt, e)? {
             SORT => {
                 let u = field(rt, e, 0)?;
-                if !level_normalized(rt, u)? { return Ok(0); }
+                if !level_normalized(rt, u)? { return Ok(false); }
             }
             CONST => {
                 let mut us = field(rt, e, 1)?;
-                while !is_scalar(us) {
-                    if !level_normalized(rt, unsafe { ctor_get(us, 0) })? { return Ok(0); }
-                    us = unsafe { ctor_get(us, 1) };
+                while !us.is_scalar() {
+                    if !level_normalized(rt, us.field(0))? { return Ok(false); }
+                    us = us.field(1);
                 }
             }
             APP => todo.extend([field(rt, e, 0)?, field(rt, e, 1)?]),
@@ -110,171 +112,150 @@ pub(super) fn levels_normalized<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64>
             _ => {}
         }
     }
-    Ok(1)
+    Ok(true)
+}
+
+fn levels_normalized_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    levels_normalized(rt, unsafe { arg(a, 0) }).map(u64::from)
 }
 
 fn parent_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let mut xs = a[1] as O;
-    while !is_scalar(xs) {
-        if super::super::boundary::eq_go(rt, &[a[0], unsafe { ctor_get(xs, 0) } as u64], false)? != 0 { return Ok(1); }
-        xs = unsafe { ctor_get(xs, 1) };
+    let mut xs = unsafe { arg(a, 1) };
+    while !xs.is_scalar() {
+        if super::super::boundary::eq_go(rt, &[a[0], xs.field(0).raw() as u64], false)? != 0 { return Ok(1); }
+        xs = xs.field(1);
     }
     Ok(0)
 }
 
-pub(super) fn alpha_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (x, y) = (a[0] as O, a[1] as O);
-    if x == y { return Ok(1); }
+/// `AlphaShareCommon.alphaEq`: equality up to physically shared children.
+pub(super) fn alpha_eq_of<C: Core>(rt: &mut Rt<H<C>>, x: Ref, y: Ref) -> R<bool> {
+    if x.same(y) { return Ok(true); }
     let t = tag_of(rt, x)?;
-    if t <= CONST || t == 9 { return Ok(eq(rt, x, y, false)? as u64); }
-    if t != tag_of(rt, y)? { return Ok(0); }
-    let same = match t {
-        APP => field(rt, x, 0)? == field(rt, y, 0)? && field(rt, x, 1)? == field(rt, y, 1)?,
-        LAM | FORALL => field(rt, x, 1)? == field(rt, y, 1)? && field(rt, x, 2)? == field(rt, y, 2)?,
-        LET => binder_byte(rt, x, 4)? == binder_byte(rt, y, 4)?
-            && field(rt, x, 2)? == field(rt, y, 2)? && field(rt, x, 3)? == field(rt, y, 3)?,
-        PROJ => (unsafe { name_eq(field(rt, x, 0)?, field(rt, y, 0)?) })
-            && lean_rt::prims::num::big(field(rt, x, 1)?) == lean_rt::prims::num::big(field(rt, y, 1)?)
-            && field(rt, x, 2)? == field(rt, y, 2)?,
+    if t <= CONST || t == 9 { return eq(rt, x, y, false); }
+    if t != tag_of(rt, y)? { return Ok(false); }
+    let same = |rt: &mut Rt<H<C>>, i: usize| -> R<bool> { Ok(field(rt, x, i)?.same(field(rt, y, i)?)) };
+    Ok(match t {
+        APP => same(rt, 0)? && same(rt, 1)?,
+        LAM | FORALL => same(rt, 1)? && same(rt, 2)?,
+        LET => binder_byte(rt, x, 4)? == binder_byte(rt, y, 4)? && same(rt, 2)? && same(rt, 3)?,
+        PROJ => (unsafe { name_eq(field(rt, x, 0)?.raw(), field(rt, y, 0)?.raw()) })
+            && lean_rt::prims::num::big(field(rt, x, 1)?.raw()) == lean_rt::prims::num::big(field(rt, y, 1)?.raw())
+            && same(rt, 2)?,
         MDATA => {
-            if field(rt, x, 1)? != field(rt, y, 1)? { return Ok(0); }
-            let args = [field(rt, x, 0)? as u64, field(rt, y, 0)? as u64];
-            return rt.call_borrowing(rt.host.fns.kvmap_eqv, &args);
+            if !same(rt, 1)? { return Ok(false); }
+            let args = [field(rt, x, 0)?.raw() as u64, field(rt, y, 0)?.raw() as u64];
+            return Ok(rt.call_borrowing(rt.host.fns.kvmap_eqv, &args)? != 0);
         }
         _ => unreachable!("expression constructor"),
-    };
-    Ok(same as u64)
+    })
 }
 
-pub(super) fn alpha_find<C: Core>(rt: &mut Rt<H<C>>, node: O, hash: u64, key: O) -> R<Option<(O, O)>> {
-    unsafe { super::super::phm::phm_find(node, hash, |other| alpha_eq(rt, &[key as u64, other as u64]).map(|v| v != 0)) }
+fn alpha_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    alpha_eq_of(rt, unsafe { arg(a, 0) }, unsafe { arg(a, 1) }).map(u64::from)
+}
+
+/// The entry of persistent hash map `node` whose key is alpha-equivalent to `key`, borrowed from the map.
+pub(super) fn alpha_find<'a, C: Core>(rt: &mut Rt<H<C>>, node: Ref<'a>, hash: u64, key: Ref) -> R<Option<(Ref<'a>, Ref<'a>)>> {
+    let found = unsafe { super::super::phm::phm_find(node.raw(), hash, |other| alpha_eq_of(rt, key, Ref::from_raw(other)))? };
+    Ok(found.map(|(k, v)| unsafe { (Ref::from_raw(k), Ref::from_raw(v)) }))
 }
 
 fn alpha_find_key<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let key = alpha_find(rt, a[0] as O, a[1], a[2] as O)?.map_or(a[3] as O, |(key, _)| key);
-    inc(key);
-    Ok(key as u64)
+    let (node, key, default) = unsafe { (arg(a, 0), arg(a, 2), arg(a, 3)) };
+    let found = alpha_find(rt, node, a[1], key)?.map_or(default, |(key, _)| key);
+    Ok(found.to_owned().into_raw() as u64)
 }
 
 fn alpha_find_entry<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let Some((key, value)) = alpha_find(rt, a[0] as O, a[1], a[2] as O)? else { return Ok(bx(0) as u64); };
-    unsafe {
-        inc(key); inc(value);
-        let pair = alloc_ctor(0, 2, 0);
-        ctor_set(pair, 0, key); ctor_set(pair, 1, value);
-        let some = alloc_ctor(1, 1, 0);
-        ctor_set(some, 0, pair);
-        Ok(some as u64)
-    }
+    let (node, key) = unsafe { (arg(a, 0), arg(a, 2)) };
+    let Some((key, value)) = alpha_find(rt, node, a[1], key)? else { return Ok(bx(0) as u64); };
+    Ok(Obj::ctor(1, [Obj::ctor(0, [key.to_owned(), value.to_owned()], 0)], 0).into_raw() as u64)
 }
 
 fn core_type_cache<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], state: usize) -> R<u64> {
-    unsafe {
-        let name = ctor_get(a[0] as O, 0);
-        let cache = ctor_get(*cell_val(a[state] as O), 5);
-        let map = ctor_get(cache, 0);
-        let found = super::super::phm::phm_find(map, lean_rt::name::name_hash(name), |other| Ok::<_, lean_rt::interp::Trap>(name_eq(name, other)))?;
-        if let Some((_, pair)) = found {
-            if levels_eq(rt, a[1] as O, ctor_get(pair, 0))? {
-                let result = ctor_get(pair, 1);
-                inc(result);
-                return Ok(lean_rt::prims::sys::io_ok(result) as u64);
-            }
+    let (info, us, state) = unsafe { (arg(a, 0), arg(a, 1), arg(a, state)) };
+    let name = info.field(0);
+    let map = state.cell().field(5).field(0);
+    let found = unsafe { super::super::phm::phm_find(map.raw(), lean_rt::name::name_hash(name.raw()), |other| Ok::<_, lean_rt::interp::Trap>(name_eq(name.raw(), other)))? };
+    if let Some((_, pair)) = found {
+        let pair = unsafe { Ref::from_raw(pair) };
+        if levels_eq(rt, us, pair.field(0))? {
+            return Ok(io_ok(pair.field(1).to_owned()).into_raw() as u64);
         }
     }
     // Lean's miss path instantiates the type and inserts its result into this Core.State's cache.
     let f = rt.current();
-    for (p, &arg) in rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().zip(a) {
-        if p.ty.is_obj() && !p.borrow { inc(arg as O); }
-    }
-    rt.call_ir(f, a)
+    original(rt, f, a)
 }
 
 fn core_type_cache_reduced<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { core_type_cache(rt, a, 2) }
 fn core_type_cache_full<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { core_type_cache(rt, a, 3) }
 
 fn expr_assoc_find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let mut list = a[1] as O;
-    while !is_scalar(list) {
-        let key = unsafe { ctor_get(list, 0) };
-        if super::super::boundary::eq_go(rt, &[a[0], key as u64], true)? != 0 {
-            unsafe {
-                let value = ctor_get(list, 1);
-                inc(value);
-                let result = alloc_ctor(1, 1, 0);
-                ctor_set(result, 0, value);
-                return Ok(result as u64);
-            }
+    let mut list = unsafe { arg(a, 1) };
+    while !list.is_scalar() {
+        if super::super::boundary::eq_go(rt, &[a[0], list.field(0).raw() as u64], true)? != 0 {
+            return Ok(some(list.field(1)).into_raw() as u64);
         }
-        list = unsafe { ctor_get(list, 2) };
+        list = list.field(2);
     }
     Ok(bx(0) as u64)
 }
 
 fn reducibility_search<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    if !is_scalar(a[2] as O) || !is_scalar(a[3] as O) { return rt.fallback(a); }
-    unsafe {
-        let key = ctor_get(a[1] as O, 0);
-        let found = lean_rt::prims::array::bin_search(a[0] as O, unbx(a[2] as O), unbx(a[3] as O), |entry| {
-            lean_rt::name::name_quick_cmp(ctor_get(entry, 0), key)
-        });
-        match found {
-            None => Ok(bx(0) as u64),
-            Some(entry) => {
-                inc(entry);
-                let some = alloc_ctor(1, 1, 0);
-                ctor_set(some, 0, entry);
-                Ok(some as u64)
-            }
-        }
-    }
+    let (entries, key, lo, hi) = unsafe { (arg(a, 0), arg(a, 1).field(0), arg(a, 2), arg(a, 3)) };
+    if !lo.is_scalar() || !hi.is_scalar() { return rt.fallback(a); }
+    let found = unsafe {
+        lean_rt::prims::array::bin_search(entries.raw(), lo.unbox(), hi.unbox(), |entry| {
+            lean_rt::name::name_quick_cmp(Ref::from_raw(entry).field(0).raw(), key.raw())
+        })
+    };
+    Ok(found.map_or(Obj::scalar(0), |entry| some(unsafe { Ref::from_raw(entry) })).into_raw() as u64)
 }
 
 fn grind_const_info<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
-    let Some(info) = super::super::env::lookup_constant(rt, env, a[0] as O)? else { return rt.fallback(a); };
-    Ok(lean_rt::prims::sys::io_ok(info.into_object()) as u64)
+    let env = unsafe { arg(a, 4) }.cell().field(0);
+    let Some(info) = super::super::env::lookup_constant(rt, env.raw(), a[0] as O)? else { return rt.fallback(a); };
+    Ok(io_ok(unsafe { Obj::from_raw(info.into_object()) }).into_raw() as u64)
 }
 
 /// `Sym.isUnfoldReducibleTarget`: a constant's status is independent of its universe arguments.
 pub(super) fn unfold_target<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let env = unsafe { ctor_get(*cell_val(a[a.len() - 2] as O), 0) };
+    let env = unsafe { arg(a, a.len() - 2) }.cell().field(0);
     let [status, projection] = rt.host.fns.unfold_queries;
     let mut constants = FxHashMap::default();
     let mut seen = FxHashSet::default();
-    let mut todo = vec![a[0] as O];
+    let mut todo = vec![unsafe { arg(a, 0) }];
     while let Some(e) = todo.pop() {
-        if !seen.insert(e as usize) { continue; }
+        if !seen.insert(e.addr()) { continue; }
         match tag_of(rt, e)? {
             CONST => {
                 let name = field(rt, e, 0)?;
-                let key = lean_rt::name::NameKey(name);
+                let key = lean_rt::name::NameKey(name.raw());
                 let candidate = match constants.get(&key) {
                     Some(&value) => value,
                     None => {
-                        let mut candidate = rt.call_borrowing(status, &[env as u64, name as u64])? == 0;
-                        unsafe {
-                            if candidate && !is_scalar(name) && tag(name) == 1 {
-                                let prefix = ctor_get(name, 0);
-                                if !is_scalar(prefix) && tag(prefix) == 1 {
-                                    let root = ctor_get(prefix, 0);
-                                    if !is_scalar(root) && tag(root) == 1 && ctor_get(root, 0) == bx(0)
-                                        && str_bytes(ctor_get(root, 1)) == b"Lean" && str_bytes(ctor_get(prefix, 1)) == b"Grind"
-                                        && matches!(str_bytes(ctor_get(name, 1)), b"EqMatch" | b"MatchCond" | b"nestedDecidable")
-                                    { candidate = false; }
-                                }
+                        let mut candidate = rt.call_borrowing(status, &[env.raw() as u64, name.raw() as u64])? == 0;
+                        if candidate && !name.is_scalar() && name.tag() == 1 {
+                            let prefix = name.field(0);
+                            if !prefix.is_scalar() && prefix.tag() == 1 {
+                                let root = prefix.field(0);
+                                if !root.is_scalar() && root.tag() == 1 && root.field(0).same(Ref::scalar(0))
+                                    && root.field(1).bytes() == b"Lean" && prefix.field(1).bytes() == b"Grind"
+                                    && matches!(name.field(1).bytes(), b"EqMatch" | b"MatchCond" | b"nestedDecidable")
+                                { candidate = false; }
                             }
                         }
                         if candidate {
-                            let info = rt.call_borrowing(projection, &[env as u64, name as u64])? as O;
-                            candidate = is_scalar(info);
-                            dec(info);
+                            let info = owned(rt.call_borrowing(projection, &[env.raw() as u64, name.raw() as u64]))?;
+                            candidate = info.borrow().is_scalar();
                         }
                         constants.insert(key, candidate);
                         candidate
                     }
                 };
-                if candidate { return Ok(lean_rt::prims::sys::io_ok(bx(1)) as u64); }
+                if candidate { return Ok(io_ok(Obj::scalar(1)).into_raw() as u64); }
             }
             APP => todo.extend([field(rt, e, 1)?, field(rt, e, 0)?]),
             LAM | FORALL => todo.extend([field(rt, e, 2)?, field(rt, e, 1)?]),
@@ -284,19 +265,19 @@ pub(super) fn unfold_target<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             _ => {}
         }
     }
-    Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
+    Ok(io_ok(Obj::scalar(0)).into_raw() as u64)
 }
 
 fn app_of_arity<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], skip_metadata: bool) -> R<u64> {
-    let (mut e, name, arity) = (a[0] as O, a[1] as O, a[2] as O);
+    let (mut e, name, arity) = unsafe { (arg(a, 0), arg(a, 1), arg(a, 2)) };
     // A spine has at most as many nodes as fit in the address space.
-    if !is_scalar(arity) { return Ok(0); }
-    let mut remaining = unbx(arity);
+    if !arity.is_scalar() { return Ok(0); }
+    let mut remaining = arity.unbox();
     loop {
         let tag = tag_of(rt, e)?;
         if skip_metadata && tag == MDATA { e = field(rt, e, 1)?; continue; }
         if remaining == 0 {
-            return Ok(u64::from(tag == CONST && unsafe { lean_rt::name::name_eq(field(rt, e, 0)?, name) }));
+            return Ok(u64::from(tag == CONST && unsafe { lean_rt::name::name_eq(field(rt, e, 0)?.raw(), name.raw()) }));
         }
         if tag != APP { return Ok(0); }
         e = field(rt, e, 0)?;
@@ -306,25 +287,19 @@ fn app_of_arity<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], skip_metadata: bool) -> R
 
 /// `Raw₀.Const.get?` for erased FVarId keys, with its derived hash and scrambled bucket index.
 fn fvar_hashmap_get<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    unsafe {
-        let (map, key) = (a[0] as O, a[1] as O);
-        let buckets = ctor_get(map, 1);
-        let hash = lean_rt::name::mix_hash(0, lean_rt::name::name_hash(key));
-        let fold = hash ^ (hash >> 32);
-        let index = ((fold ^ (fold >> 16)) as usize) & (array_size(buckets) - 1);
-        let mut list = array_get(buckets, index);
-        while !is_scalar(list) {
-            if name_eq(ctor_get(list, 0), key) {
-                let value = ctor_get(list, 1);
-                inc(value);
-                let some = alloc_ctor(1, 1, 0);
-                ctor_set(some, 0, value);
-                return Ok(some as u64);
-            }
-            list = ctor_get(list, 2);
+    let (map, key) = unsafe { (arg(a, 0), arg(a, 1)) };
+    let buckets = map.field(1);
+    let hash = lean_rt::name::mix_hash(0, unsafe { lean_rt::name::name_hash(key.raw()) });
+    let fold = hash ^ (hash >> 32);
+    let index = ((fold ^ (fold >> 16)) as usize) & (buckets.array_size() - 1);
+    let mut list = buckets.array_get(index);
+    while !list.is_scalar() {
+        if unsafe { name_eq(list.field(0).raw(), key.raw()) } {
+            return Ok(some(list.field(1)).into_raw() as u64);
         }
-        Ok(bx(0) as u64)
+        list = list.field(2);
     }
+    Ok(bx(0) as u64)
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
@@ -342,11 +317,11 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("_private.Lean.Meta.FunInfo.0.Lean.Meta.collectDeps", collect_deps, Own::Borrow);
     rt.over("Lean.getConstInfo._at_._private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.classifyResultType.spec_0", grind_const_info, Own::Borrow);
     rt.over("Array.binSearchAux._at_.Lean.getReducibilityStatusCore.spec_1._redArg", reducibility_search, Own::Borrow);
-    rt.over("Lean.Name.quickLt", |_, a| Ok(unsafe { lean_rt::name::name_quick_cmp(a[0] as O, a[1] as O).is_lt() } as u64), Own::Borrow);
+    rt.over("Lean.Name.quickLt", |_, a| Ok(unsafe { lean_rt::name::name_quick_cmp(arg(a, 0).raw(), arg(a, 1).raw()).is_lt() } as u64), Own::Borrow);
     for name in ["Lean.Name.quickCmp", "_private.Lean.Data.Name.0.Lean.Name.quickCmpImpl"] {
         rt.over(name, |_, a| Ok(lean_rt::prog::eval_bi(lean_rt::prog::Bi::NameCmp, [a[0], a[1]]).unwrap()), Own::Borrow);
     }
-    rt.over("_private.Lean.Meta.Sym.Util.0.Lean.Meta.Sym.levelsAlreadyNormalized", levels_normalized, Own::Borrow);
+    rt.over("_private.Lean.Meta.Sym.Util.0.Lean.Meta.Sym.levelsAlreadyNormalized", levels_normalized_in, Own::Borrow);
     rt.over("List.beq._at_.Lean.Core.instantiateTypeLevelParams.spec_2", level_list_eq, Own::Borrow);
     rt.over("List.elem._at_.Lean.Meta.Grind.ParentSet.insert.spec_0", parent_contains, Own::Borrow);
     rt.over("_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaEq", alpha_eq, Own::Borrow);
@@ -440,16 +415,17 @@ mod tests {
             let name = mk_name("arity.head");
             let other = mk_name("arity.other");
             inc(name);
-            let head = build(rt, CONST, &[name as u64, bx(0) as u64]).unwrap();
-            let arg = build(rt, BVAR, &[bx(0) as u64]).unwrap();
+            let head = build(rt, CONST, [unsafe { Obj::from_raw(name) }, Obj::scalar(0)], &[]).unwrap().into_raw();
+            let arg = mk_bvar(rt, 0).unwrap().into_raw();
             let mut nodes = vec![head];
             for depth in 0..32 {
                 let last = *nodes.last().unwrap();
                 inc(last); inc(arg);
-                nodes.push(build(rt, APP, &[last as u64, arg as u64]).unwrap());
+                nodes.push(build(rt, APP, unsafe { [Obj::from_raw(last), Obj::from_raw(arg)] }, &[]).unwrap().into_raw());
                 if depth % 3 == 0 {
                     inc(*nodes.last().unwrap());
-                    nodes.push(build(rt, MDATA, &[bx(0) as u64, *nodes.last().unwrap() as u64]).unwrap());
+                    let last = unsafe { Obj::from_raw(*nodes.last().unwrap()) };
+                    nodes.push(build(rt, MDATA, [Obj::scalar(0), last], &[]).unwrap().into_raw());
                 }
             }
             for &e in &nodes {
@@ -585,7 +561,7 @@ mod tests {
                 dec(env); env = next;
             }
             let extended = rt.call_borrowing(projection, &[env as u64, names[1] as u64, names[0] as u64, bx(0) as u64, bx(0) as u64, 0]).unwrap() as O;
-            let mut pool = vec![native, mk_bvar(rt, 0).unwrap()];
+            let mut pool = vec![native, mk_bvar(rt, 0).unwrap().into_raw()];
             for &name in &names {
                 let u = rt.call_borrowing(rt.host.hs.level_ctor[4], &[name as u64]).unwrap() as O;
                 let list = unsafe { alloc_ctor(1, 2, 0) };
@@ -683,7 +659,7 @@ mod tests {
             }
             let x = mk_name("x");
             let y = mk_name("y");
-            let mut pool = vec![mk_bvar(rt, 0).unwrap(), mk_bvar(rt, 0).unwrap(), mk_bvar(rt, 1).unwrap()];
+            let mut pool = vec![mk_bvar(rt, 0).unwrap().into_raw(), mk_bvar(rt, 0).unwrap().into_raw(), mk_bvar(rt, 1).unwrap().into_raw()];
             pool.push(rt.call_borrowing(rt.host.hs.expr_ctor[SORT], &[bx(0) as u64]).unwrap() as O);
             for name in [x, y] {
                 pool.push(rt.call_borrowing(rt.host.hs.expr_ctor[CONST], &[name as u64, bx(0) as u64]).unwrap() as O);
@@ -844,7 +820,7 @@ mod tests {
             }
             for &e in &pool {
                 let args = [e as u64];
-                assert_eq!(levels_normalized(rt, &args).unwrap(), rt.call_borrowing(normalized, &args).unwrap());
+                assert_eq!(levels_normalized_in(rt, &args).unwrap(), rt.call_borrowing(normalized, &args).unwrap());
             }
             for &a in &lists {
                 for &b in &lists {
@@ -875,15 +851,15 @@ mod tests {
                 let actual = rt.call_borrowing(instantiate, &[cv as u64, us as u64, actual_state as u64, 0]).unwrap() as O;
                 unsafe {
                     assert_eq!(tag(actual), tag(expected));
-                    assert!(eq(rt, ctor_get(actual, 0), ctor_get(expected, 0), true).unwrap());
+                    assert!(eq(rt, Ref::from_raw(actual).field(0), Ref::from_raw(expected).field(0), true).unwrap());
                     let cached = |state| ctor_get(ctor_get(*cell_val(state), 5), 0);
                     let (mut a, mut e) = (Vec::new(), Vec::new());
                     super::super::super::phm::phm_all(cached(actual_state), &mut a);
                     super::super::super::phm::phm_all(cached(expected_state), &mut e);
                     assert_eq!(a.len(), 1); assert_eq!(e.len(), 1);
                     assert!(name_eq(a[0].0, e[0].0));
-                    assert!(levels_eq(rt, ctor_get(a[0].1, 0), ctor_get(e[0].1, 0)).unwrap());
-                    assert!(eq(rt, ctor_get(a[0].1, 1), ctor_get(e[0].1, 1), true).unwrap());
+                    assert!(levels_eq(rt, Ref::from_raw(a[0].1).field(0), Ref::from_raw(e[0].1).field(0)).unwrap());
+                    assert!(eq(rt, Ref::from_raw(a[0].1).field(1), Ref::from_raw(e[0].1).field(1), true).unwrap());
                 }
                 dec(actual); dec(expected);
             }

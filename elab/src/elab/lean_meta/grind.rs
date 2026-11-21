@@ -174,8 +174,8 @@ fn match_ground<C: Core>(rt: &mut Rt<H<C>>, c: O, p: O, e: O, gen_info: Option<O
 
 fn after_source<C: Core>(rt: &mut Rt<H<C>>, c: O, a: &[u64]) -> R<u64> {
     let (p, e, context) = (a[1] as O, a[2] as O, &a[3..]);
-    if terms::tag_of(rt, p)? == 0 {
-        let idx = terms::field(rt, p, 0)?;
+    if terms::tag_of(rt, unsafe { Ref::from_raw(p) })? == 0 {
+        let idx = terms::field(rt, unsafe { Ref::from_raw(p) }, 0)?.raw();
         return call(rt, 5, &[c as u64, idx as u64, e as u64], context).map(|out| out as u64);
     }
     let mut owned = Vec::new();
@@ -199,8 +199,8 @@ fn after_source<C: Core>(rt: &mut Rt<H<C>>, c: O, a: &[u64]) -> R<u64> {
         if !is_scalar(generated) {
             let pair = unsafe { ctor_get(generated, 0) };
             let (info, p) = unsafe { (ctor_get(pair, 0), ctor_get(pair, 1)) };
-            if terms::tag_of(rt, p)? == 0 {
-                let idx = terms::field(rt, p, 0)?;
+            if terms::tag_of(rt, unsafe { Ref::from_raw(p) })? == 0 {
+                let idx = terms::field(rt, unsafe { Ref::from_raw(p) }, 0)?.raw();
                 let assigned = call(rt, 5, &[c as u64, idx as u64, e as u64], context)?;
                 if unsafe { tag(assigned) } != 0 || is_scalar(unsafe { ctor_get(assigned, 0) }) { return Ok(assigned as u64); }
                 let choice = unsafe { ctor_get(ctor_get(assigned, 0), 0) };
@@ -264,21 +264,21 @@ fn match_args_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     inc(choice);
     let result = (|| {
         let mut args = a.to_vec();
-        while terms::tag_of(rt, pattern)? == 5 {
+        while terms::tag_of(rt, unsafe { Ref::from_raw(pattern) })? == 5 {
             args[0] = choice as u64;
-            if terms::tag_of(rt, term)? != 5 {
+            if terms::tag_of(rt, unsafe { Ref::from_raw(term) })? != 5 {
                 // Lean's app projections supply the diagnostic for a malformed application spine.
                 args[1] = pattern as u64; args[2] = term as u64;
                 return rt.fallback(&args);
             }
-            args[1] = terms::field(rt, pattern, 1)? as u64;
-            args[2] = terms::field(rt, term, 1)? as u64;
+            args[1] = terms::field(rt, unsafe { Ref::from_raw(pattern) }, 1)?.raw() as u64;
+            args[2] = terms::field(rt, unsafe { Ref::from_raw(term) }, 1)?.raw() as u64;
             let out = rt.call_borrowing(rt.host.fns.ematch[8], &args)? as O;
             if unsafe { tag(out) } != 0 || is_scalar(unsafe { ctor_get(out, 0) }) { return Ok(out as u64); }
             let next = unsafe { ctor_get(ctor_get(out, 0), 0) };
             inc(next); dec(out); dec(choice); choice = next;
-            pattern = terms::field(rt, pattern, 0)?;
-            term = terms::field(rt, term, 0)?;
+            pattern = terms::field(rt, unsafe { Ref::from_raw(pattern) }, 0)?.raw();
+            term = terms::field(rt, unsafe { Ref::from_raw(term) }, 0)?.raw();
         }
         Ok(some_choice(choice))
     })();
@@ -298,7 +298,7 @@ impl super::phm::Keys for ExprKeys {
 fn parent_insert<C: Core>(rt: &mut Rt<H<C>>, parents: O, parent: O) -> R<O> {
     let mut cursor = parents;
     while !is_scalar(cursor) {
-        if terms::eq(rt, parent, unsafe { ctor_get(cursor, 0) }, false)? {
+        if terms::eq(rt, unsafe { Ref::from_raw(parent) }, unsafe { Ref::from_raw(unsafe { ctor_get(cursor, 0) }) }, false)? {
             inc(parents);
             return Ok(parents);
         }
@@ -361,13 +361,13 @@ fn annotation_of<C: Core, const KIND: u8>(rt: &mut Rt<H<C>>, e: O) -> R<bool> {
     let mut head = e;
     let mut matches = true;
     for _ in 0..arity {
-        if terms::tag_of(rt, head)? != 5 { matches = false; break; }
-        head = terms::field(rt, head, 0)?;
+        if terms::tag_of(rt, unsafe { Ref::from_raw(head) })? != 5 { matches = false; break; }
+        head = terms::field(rt, unsafe { Ref::from_raw(head) }, 0)?.raw();
     }
     if matches {
-        matches = terms::tag_of(rt, head)? == 4;
+        matches = terms::tag_of(rt, unsafe { Ref::from_raw(head) })? == 4;
         if matches {
-            matches = congruence::named(terms::field(rt, head, 0)?, &[name, b"Grind", b"Lean"]);
+            matches = congruence::named(terms::field(rt, unsafe { Ref::from_raw(head) }, 0)?, &[name, b"Grind", b"Lean"]);
         }
     }
     Ok(matches)

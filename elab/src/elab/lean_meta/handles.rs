@@ -1186,7 +1186,7 @@ pub(super) fn kvmap<C: Core>(h: &mut MetaHost<C>, kv: KV) -> Obj {
     for (k, v) in es.into_iter().rev() {
         let owned = |o: O| unsafe { Obj::from_raw(o) };
         let dv = match v {
-            KVal::Str(s) => Obj::ctor(0, [owned(mk_string(&s))], 0),
+            KVal::Str(s) => Obj::ctor(0, [Obj::string(&s)], 0),
             KVal::Bool(b) => {
                 let mut o = Obj::ctor(1, [], 1);
                 o.set_scalar_field(0, 0, b as u8);

@@ -831,6 +831,11 @@ impl Obj {
             Obj(o)
         }
     }
+    /// A string object for `s`.
+    #[inline(always)]
+    pub fn string(s: &str) -> Obj {
+        Obj(mk_string(s))
+    }
     /// An array of `items`, which it takes over.
     pub fn array(items: impl ExactSizeIterator<Item = Obj>) -> Obj {
         unsafe {
@@ -875,6 +880,18 @@ impl Obj {
             ctor_set(self.0, i, bx(0));
             Obj(v)
         }
+    }
+    /// Element `i` of an exclusive array, which keeps the scalar 0 in its place.
+    #[inline(always)]
+    pub fn array_take(&mut self, i: usize) -> Obj {
+        debug_assert!(self.is_exclusive());
+        unsafe { Obj(std::mem::replace(&mut *array_data(self.0).add(i), bx(0))) }
+    }
+    /// Replace element `i` of an exclusive array by `v`, releasing the old value.
+    #[inline(always)]
+    pub fn array_set(&mut self, i: usize, v: Obj) {
+        debug_assert!(self.is_exclusive());
+        unsafe { dec(std::mem::replace(&mut *array_data(self.0).add(i), v.into_raw())) }
     }
     /// Write the scalar at byte `off` past the first `n` object fields of an exclusive constructor.
     #[inline(always)]

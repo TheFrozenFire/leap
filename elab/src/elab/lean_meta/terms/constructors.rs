@@ -198,6 +198,10 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn eq_raw<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O, binders: bool) -> R<bool> {
+        eq(rt, unsafe { Ref::from_raw(a) }, unsafe { Ref::from_raw(b) }, binders)
+    }
     use super::super::super::handles::expr;
 
     #[test]
@@ -220,14 +224,14 @@ mod tests {
                     let expected = rt.call_ir(f, &[function as u64, arg as u64]).unwrap() as O;
                     inc(function); inc(arg);
                     let actual = rt.expr_app(function, arg).unwrap();
-                    assert!(eq(rt, actual, expected, false).unwrap());
+                    assert!(eq_raw(rt, actual, expected, false).unwrap());
                     assert_eq!(expr_data(rt, unsafe { Ref::from_raw(actual) }).unwrap(), expr_data(rt, unsafe { Ref::from_raw(expected) }).unwrap());
                     let native = super::super::super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(actual) }).unwrap();
                     assert_eq!(native, rt.host.elab().m.st().app(prop, prop));
                     if unsafe { tag(actual) } == EXTERNAL {
                         let object = super::super::super::handles::native_term(rt, unsafe { Ref::from_raw(actual) }).unwrap().into_raw();
                         assert_eq!(unsafe { tag(object) } as usize, APP);
-                        assert!(eq(rt, object, expected, false).unwrap());
+                        assert!(eq_raw(rt, object, expected, false).unwrap());
                         dec(object);
                     }
                     dec(actual); dec(expected);
@@ -261,7 +265,7 @@ mod tests {
                 let actual = rt.call_borrowing(f, &args).unwrap() as O;
                 for &a in &args { inc(a as O); }
                 let expected = rt.call_ir(f, &args).unwrap() as O;
-                assert!(eq(rt, actual, expected, false).unwrap(), "{wrapper}");
+                assert!(eq_raw(rt, actual, expected, false).unwrap(), "{wrapper}");
                 assert_eq!(expr_data(rt, unsafe { Ref::from_raw(actual) }).unwrap(), expr_data(rt, unsafe { Ref::from_raw(expected) }).unwrap(), "{wrapper}");
                 dec(actual); dec(expected);
             }
@@ -285,7 +289,7 @@ mod tests {
             let prop = rt.host.elab().m.st.prop();
             let handle = expr(&mut rt.host, prop).into_raw();
             let name = lean_rt::images::mk_name("Query.x");
-            let mut pool = vec![handle, mk_bvar(rt, 3).unwrap()];
+            let mut pool = vec![handle, mk_bvar(rt, 3).unwrap().into_raw()];
             for kind in [FVAR, MVAR] { pool.push(rt.call_borrowing(rt.host.hs.expr_ctor[kind], &[name as u64]).unwrap() as O); }
             for kind in [4, 5] {
                 let u = rt.call_borrowing(rt.host.hs.level_ctor[kind], &[name as u64]).unwrap() as O;
@@ -325,7 +329,7 @@ mod tests {
                     let actual = rt.call_ir(f, &[e as u64]).unwrap();
                     rt.fns[f as usize].code = original;
                     if matches!(bi, Bi::ExprAppFn { .. }) {
-                        assert!(eq(rt, expected as O, actual as O, false).unwrap(), "{name}");
+                        assert!(eq_raw(rt, expected as O, actual as O, false).unwrap(), "{name}");
                         dec(expected as O); dec(actual as O);
                     } else { assert_eq!(actual, expected, "{name}"); }
                 }

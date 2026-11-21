@@ -45,6 +45,11 @@ pub unsafe fn exclusive(a: O, extra: usize) -> O {
     }
 }
 
+/// `a` unshared (consumed), as [`exclusive`] with no room added.
+pub fn unshared(a: Obj) -> Obj {
+    unsafe { Obj::from_raw(exclusive(a.into_raw(), 0)) }
+}
+
 pub fn mk_array(v: &[O]) -> O {
     unsafe {
         let r = alloc_array(v.len(), v.len());

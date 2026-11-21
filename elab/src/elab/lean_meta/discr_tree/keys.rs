@@ -49,15 +49,15 @@ pub(super) fn key_args_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         }
         let mut head = e;
         let mut args = Vec::new();
-        while terms::tag_of(rt, head)? == 5 {
-            args.push(terms::field(rt, head, 1)?);
-            head = terms::field(rt, head, 0)?;
+        while terms::tag_of(rt, unsafe { Ref::from_raw(head) })? == 5 {
+            args.push(terms::field(rt, unsafe { Ref::from_raw(head) }, 1)?.raw());
+            head = terms::field(rt, unsafe { Ref::from_raw(head) }, 0)?.raw();
         }
-        let kind = terms::tag_of(rt, head)?;
+        let kind = terms::tag_of(rt, unsafe { Ref::from_raw(head) })?;
         match kind {
-            9 => Ok(result(2, &[terms::field(rt, head, 0)?], &[])),
+            9 => Ok(result(2, &[terms::field(rt, unsafe { Ref::from_raw(head) }, 0)?.raw()], &[])),
             4 => {
-                let name = terms::field(rt, head, 0)?;
+                let name = terms::field(rt, unsafe { Ref::from_raw(head) }, 0)?.raw();
                 let config = ctor_get(ctor_get(a[3] as O, 0), 0);
                 if *ctor_scalar(config, 0, 4) != 0 && (super::super::handles::expr_flags(rt, unsafe { Ref::from_raw(e) })? >> 41) & 1 != 0 {
                     let env = ctor_get(*cell_val(a[6] as O), 0);
@@ -78,13 +78,13 @@ pub(super) fn key_args_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 }
                 Ok(result(4, &[name, bx(args.len())], &args))
             }
-            1 => Ok(result(3, &[terms::field(rt, head, 0)?, bx(args.len())], &args)),
+            1 => Ok(result(3, &[terms::field(rt, unsafe { Ref::from_raw(head) }, 0)?.raw(), bx(args.len())], &args)),
             2 => {
                 if a[1] != 0 { return Ok(result(1, &[], &[])); }
                 let config = ctor_get(ctor_get(a[3] as O, 0), 0);
                 if *ctor_scalar(config, 0, 4) != 0 { return Ok(result(0, &[], &[])); }
                 let mut call = [0; 6];
-                call[0] = terms::field(rt, head, 0)? as u64;
+                call[0] = terms::field(rt, unsafe { Ref::from_raw(head) }, 0)?.raw() as u64;
                 call[1..].copy_from_slice(&a[3..]);
                 let answer = Held(rt.call_borrowing(read_only, &call)? as O);
                 if tag(answer.0) != 0 { return Ok(answer.result()); }
@@ -92,11 +92,11 @@ pub(super) fn key_args_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             }
             11 => {
                 let mut extra = Vec::with_capacity(args.len() + 1);
-                extra.push(terms::field(rt, head, 2)?);
+                extra.push(terms::field(rt, unsafe { Ref::from_raw(head) }, 2)?.raw());
                 extra.extend_from_slice(&args);
-                Ok(result(6, &[terms::field(rt, head, 0)?, terms::field(rt, head, 1)?, bx(args.len())], &extra))
+                Ok(result(6, &[terms::field(rt, unsafe { Ref::from_raw(head) }, 0)?.raw(), terms::field(rt, unsafe { Ref::from_raw(head) }, 1)?.raw(), bx(args.len())], &extra))
             }
-            7 => Ok(result(5, &[], &[terms::field(rt, head, 1)?])),
+            7 => Ok(result(5, &[], &[terms::field(rt, unsafe { Ref::from_raw(head) }, 1)?.raw()])),
             _ => Ok(result(1, &[], &[])),
         }
     }

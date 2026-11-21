@@ -1,187 +1,176 @@
 //! Lean's alpha-sharing traversal, retaining its persistent set, pointer cache and admission checks.
 use super::*;
 use lean_rt::interp::Own;
+use lean_rt::typed::{arg, take};
 
 struct AlphaKeys<'a, C: Core>(&'a mut Rt<H<C>>);
 
 impl<C: Core> super::super::phm::Keys for AlphaKeys<'_, C> {
     type Error = lean_rt::interp::Trap;
     fn hash(&mut self, key: O) -> R<u64> {
-        alpha_hash(self.0, &[key as u64])
+        alpha_hash_of(self.0, unsafe { Ref::from_raw(key) })
     }
     fn equal(&mut self, key: O, other: O) -> R<bool> {
-        super::queries::alpha_eq(self.0, &[key as u64, other as u64]).map(|v| v != 0)
+        super::queries::alpha_eq_of(self.0, unsafe { Ref::from_raw(key) }, unsafe { Ref::from_raw(other) })
     }
+}
+
+/// `PersistentHashMap.insert` into an alpha-equivalence set (all consumed).
+fn alpha_insert<C: Core>(rt: &mut Rt<H<C>>, set: Obj, key: Obj, value: Obj) -> R<Obj> {
+    use super::super::phm::Keys;
+    let mut keys = AlphaKeys(rt);
+    let hash = keys.hash(key.borrow().raw())?;
+    let inserted = unsafe { super::super::phm::phm_insert(&mut keys, set.into_raw(), hash, 1, key.into_raw(), value.into_raw()) };
+    inserted.map(|o| unsafe { Obj::from_raw(o) })
 }
 
 fn set_insert<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    use super::super::phm::Keys;
-    let mut keys = AlphaKeys(rt);
-    let hash = keys.hash(a[1] as O)?;
-    unsafe { super::super::phm::phm_insert(&mut keys, a[0] as O, hash, 1, a[1] as O, a[2] as O).map(|o| o as u64) }
+    let (set, key, value) = unsafe { (take(a, 0), take(a, 1), take(a, 2)) };
+    alpha_insert(rt, set, key, value).map(|o| o.into_raw() as u64)
 }
 
 // ExprPtr's hash and Raw₀'s bucket scrambling, without materializing a key wrapper.
-fn pointer_bucket(key: O, len: usize) -> usize {
-    let hash = (key as usize >> 3) as u64;
+fn pointer_bucket(key: Ref, len: usize) -> usize {
+    let hash = (key.addr() >> 3) as u64;
     let fold = hash ^ (hash >> 32);
     ((fold ^ (fold >> 16)) as usize) & (len - 1)
 }
 
-unsafe fn unique(node: O) -> O {
-    unsafe {
-        if is_exclusive(node) { node } else {
-            let copy = copy_ctor(node);
-            dec(node);
-            copy
-        }
+/// The value `map` (a `Raw₀` keyed by `ExprPtr`) has for `key`, borrowed from the map.
+pub(super) fn pointer_find<'a>(map: Ref<'a>, key: Ref) -> Option<Ref<'a>> {
+    let buckets = map.field(1);
+    let mut bucket = buckets.array_get(pointer_bucket(key, buckets.array_size()));
+    while !bucket.is_scalar() {
+        if bucket.field(0).same(key) { return Some(bucket.field(1)); }
+        bucket = bucket.field(2);
     }
-}
-
-pub(super) unsafe fn pointer_find(map: O, key: O) -> Option<O> {
-    unsafe {
-        let buckets = ctor_get(map, 1);
-        let mut bucket = array_get(buckets, pointer_bucket(key, array_size(buckets)));
-        while !is_scalar(bucket) {
-            if ctor_get(bucket, 0) == key { return Some(ctor_get(bucket, 1)); }
-            bucket = ctor_get(bucket, 2);
-        }
-        None
-    }
+    None
 }
 
 /// Raw₀.insert for ExprPtr keys, consuming its map, key and value.
-pub(super) unsafe fn pointer_insert(map: O, key: O, value: O) -> O {
-    unsafe {
-        let found = pointer_find(map, key).is_some();
-        let map = unique(map);
-        let buckets = lean_rt::prims::array::exclusive(ctor_get(map, 1), 0);
-        ctor_set(map, 1, buckets);
-        let n = array_size(buckets);
-        let i = pointer_bucket(key, n);
-        let mut bucket = array_get(buckets, i);
-        *array_data(buckets).add(i) = bx(0);
-        if found {
-            // Keep the prefix and its order, reusing each exclusive list cell.
-            let mut prefix = Vec::new();
-            loop {
-                bucket = unique(bucket);
-                if ctor_get(bucket, 0) == key { break; }
-                let next = ctor_get(bucket, 2);
-                ctor_set(bucket, 2, bx(0));
-                prefix.push(bucket);
-                bucket = next;
-            }
-            dec(ctor_get(bucket, 0)); dec(ctor_get(bucket, 1));
-            ctor_set(bucket, 0, key); ctor_set(bucket, 1, value);
-            for node in prefix.into_iter().rev() { ctor_set(node, 2, bucket); bucket = node; }
-            *array_data(buckets).add(i) = bucket;
-        } else {
-            let cons = alloc_ctor(1, 3, 0);
-            ctor_set(cons, 0, key); ctor_set(cons, 1, value); ctor_set(cons, 2, bucket);
-            *array_data(buckets).add(i) = cons;
-            let size = unbx(ctor_get(map, 0)) + 1;
-            ctor_set(map, 0, bx(size));
-            if size * 4 / 3 > n {
-                let expanded = lean_rt::prims::array::mk_array(&vec![bx(0); n * 2]);
-                // Raw₀.expand folds buckets in array order and lists head to tail.
-                for j in 0..n {
-                    let mut bucket = array_get(buckets, j);
-                    *array_data(buckets).add(j) = bx(0);
-                    while !is_scalar(bucket) {
-                        bucket = unique(bucket);
-                        let next = ctor_get(bucket, 2);
-                        let k = pointer_bucket(ctor_get(bucket, 0), n * 2);
-                        ctor_set(bucket, 2, array_get(expanded, k));
-                        *array_data(expanded).add(k) = bucket;
-                        bucket = next;
-                    }
-                }
-                dec(buckets);
-                ctor_set(map, 1, expanded);
-            }
+pub(super) fn pointer_insert(map: Obj, key: Obj, value: Obj) -> Obj {
+    let found = pointer_find(map.borrow(), key.borrow()).is_some();
+    let mut map = map.unshared();
+    let mut buckets = lean_rt::prims::array::unshared(map.take(1));
+    let n = buckets.borrow().array_size();
+    let i = pointer_bucket(key.borrow(), n);
+    let mut bucket = buckets.array_take(i);
+    if found {
+        // Keep the prefix and its order, reusing each exclusive list cell.
+        let mut prefix = Vec::new();
+        loop {
+            bucket = bucket.unshared();
+            if bucket.borrow().field(0).same(key.borrow()) { break; }
+            let next = bucket.take(2);
+            prefix.push(bucket);
+            bucket = next;
         }
-        map
+        bucket.set(0, key);
+        bucket.set(1, value);
+        for mut node in prefix.into_iter().rev() { node.set(2, bucket); bucket = node; }
+        buckets.array_set(i, bucket);
+    } else {
+        buckets.array_set(i, Obj::ctor(1, [key, value, bucket], 0));
+        let size = map.borrow().field(0).unbox() + 1;
+        map.set(0, Obj::scalar(size));
+        if size * 4 / 3 > n {
+            let mut expanded = Obj::array((0..n * 2).map(|_| Obj::scalar(0)));
+            // Raw₀.expand folds buckets in array order and lists head to tail.
+            for j in 0..n {
+                let mut bucket = buckets.array_take(j);
+                while !bucket.borrow().is_scalar() {
+                    let mut node = bucket.unshared();
+                    let next = node.take(2);
+                    let k = pointer_bucket(node.borrow().field(0), n * 2);
+                    node.set(2, expanded.array_take(k));
+                    expanded.array_set(k, node);
+                    bucket = next;
+                }
+            }
+            buckets = expanded;
+        }
     }
+    map.set(1, buckets);
+    map
 }
 
 fn map_insert<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    Ok(unsafe { pointer_insert(a[0] as O, a[1] as O, a[2] as O) } as u64)
+    let (map, key, value) = unsafe { (take(a, 0), take(a, 1), take(a, 2)) };
+    Ok(pointer_insert(map, key, value).into_raw() as u64)
 }
 
 fn map_get<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    Ok(unsafe {
-        match pointer_find(a[0] as O, a[1] as O) {
-            None => bx(0),
-            Some(value) => {
-                inc(value);
-                let some = alloc_ctor(1, 1, 0);
-                ctor_set(some, 0, value);
-                some
-            }
-        }
-    } as u64)
+    let (map, key) = unsafe { (arg(a, 0), arg(a, 1)) };
+    Ok(match pointer_find(map, key) {
+        None => Obj::scalar(0),
+        Some(value) => Obj::ctor(1, [value.to_owned()], 0),
+    }.into_raw() as u64)
 }
 
-fn shared_key<C: Core>(rt: &mut Rt<H<C>>, set: O, hash: u64, e: O) -> R<Option<O>> {
+/// The key of `set` alpha-equivalent to `e`, unless it is the dummy constant (borrowed from the set).
+fn shared_key<'s, C: Core>(rt: &mut Rt<H<C>>, set: Ref<'s>, hash: u64, e: Ref) -> R<Option<Ref<'s>>> {
     let Some((key, _)) = super::queries::alpha_find(rt, set, hash, e)? else { return Ok(None); };
     if tag_of(rt, key)? != CONST { return Ok(Some(key)); }
-    let dummy = rt.call_borrowing(rt.host.fns.alpha_dummy, &[])? as O;
-    let found = key != dummy;
-    dec(dummy);
-    Ok(found.then_some(key))
+    let dummy = owned(rt.call_borrowing(rt.host.fns.alpha_dummy, &[]))?;
+    Ok((!key.same(dummy.borrow())).then_some(key))
+}
+
+/// `AlphaShareCommon.save`: `r`, the result for `e`, made canonical in `state` (all consumed).
+fn save_in<C: Core>(rt: &mut Rt<H<C>>, e: Obj, r: Obj, state: Obj) -> R<Obj> {
+    let hash = alpha_hash_of(rt, r.borrow())?;
+    let prev = shared_key(rt, state.borrow().field(1), hash, r.borrow())?;
+    let fresh = prev.is_none();
+    let canonical = match prev { Some(p) => p.to_owned(), None => r.clone() };
+    let mut state = state.unshared();
+    let (mut map, mut set) = (state.take(0), state.take(1));
+    if fresh {
+        set = alpha_insert(rt, set, canonical.clone(), Obj::scalar(0))?;
+    }
+    map = pointer_insert(map, e, canonical.clone());
+    if fresh {
+        map = pointer_insert(map, canonical.clone(), canonical.clone());
+    }
+    state.set(0, map);
+    state.set(1, set);
+    drop(r);
+    Ok(result(canonical, state))
 }
 
 fn save<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (e, r, state) = (a[0] as O, a[1] as O, a[2] as O);
-    let hash = alpha_hash(rt, &[r as u64])?;
-    let prev = shared_key(rt, unsafe { ctor_get(state, 1) }, hash, r)?;
-    let canonical = prev.unwrap_or(r);
-    inc(canonical);
-    unsafe {
-        let state = unique(state);
-        let mut map = ctor_get(state, 0);
-        let mut set = ctor_get(state, 1);
-        if prev.is_none() {
-            inc(canonical);
-            set = set_insert(rt, &[set as u64, canonical as u64, bx(0) as u64])? as O;
-        }
-        inc(canonical);
-        map = pointer_insert(map, e, canonical);
-        if prev.is_none() {
-            inc(canonical); inc(canonical);
-            map = pointer_insert(map, canonical, canonical);
-        }
-        ctor_set(state, 0, map); ctor_set(state, 1, set);
-        dec(r);
-        Ok(result(canonical, state) as u64)
+    let (e, r, state) = unsafe { (take(a, 0), take(a, 1), take(a, 2)) };
+    save_in(rt, e, r, state).map(|o| o.into_raw() as u64)
+}
+
+/// `AlphaShareCommon.saveInc`: `e` made canonical in the alpha-equivalence set `state` (both consumed).
+fn save_incremental_in<C: Core>(rt: &mut Rt<H<C>>, e: Obj, state: Obj) -> R<Obj> {
+    let hash = alpha_hash_of(rt, e.borrow())?;
+    let prev = shared_key(rt, state.borrow(), hash, e.borrow())?.map(Ref::to_owned);
+    if let Some(prev) = prev {
+        drop(e);
+        return Ok(result(prev, state));
     }
+    let state = alpha_insert(rt, state, e.clone(), Obj::scalar(0))?;
+    Ok(result(e, state))
 }
 
 fn save_incremental<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (e, mut state) = (a[0] as O, a[1] as O);
-    let hash = alpha_hash(rt, &[e as u64])?;
-    if let Some(prev) = shared_key(rt, state, hash, e)? {
-        inc(prev); dec(e);
-        return Ok(result(prev, state) as u64);
-    }
-    inc(e);
-    state = set_insert(rt, &[state as u64, e as u64, bx(0) as u64])? as O;
-    Ok(result(e, state) as u64)
+    let (e, state) = unsafe { (take(a, 0), take(a, 1)) };
+    save_incremental_in(rt, e, state).map(|o| o.into_raw() as u64)
 }
 
 fn save_incremental_full<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    save_incremental(rt, &[a[0], a[2]])
+    let (e, state) = unsafe { (take(a, 0), take(a, 2)) };
+    save_incremental_in(rt, e, state).map(|o| o.into_raw() as u64)
 }
 
-fn child_hash<C: Core>(rt: &mut Rt<H<C>>, e: O) -> R<u64> {
+fn child_hash<C: Core>(rt: &mut Rt<H<C>>, e: Ref) -> R<u64> {
     Ok(if matches!(tag_of(rt, e)?, BVAR | FVAR | MVAR | SORT | CONST | 9) {
-        expr_data(rt, unsafe { Ref::from_raw(e) })? as u32 as u64
-    } else { (e as usize >> 3) as u64 })
+        expr_data(rt, e)? as u32 as u64
+    } else { (e.addr() >> 3) as u64 })
 }
 
-fn alpha_hash<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let e = a[0] as O;
+/// `AlphaShareCommon.alphaHash`.
+fn alpha_hash_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref) -> R<u64> {
     let child = |rt: &mut Rt<H<C>>, i| { let e = field(rt, e, i)?; child_hash(rt, e) };
     use lean_rt::name::mix_hash;
     Ok(match tag_of(rt, e)? {
@@ -189,59 +178,57 @@ fn alpha_hash<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         LAM | FORALL => mix_hash(child(rt, 1)?, child(rt, 2)?),
         LET => mix_hash(if binder_byte(rt, e, 4)? != 0 { 17 } else { 19 }, mix_hash(child(rt, 2)?, child(rt, 3)?)),
         MDATA => mix_hash(13, child(rt, 1)?),
-        PROJ => return rt.call_ir(rt.host.fns.alpha_hash, a),
-        _ => expr_data(rt, unsafe { Ref::from_raw(e) })? as u32 as u64,
+        PROJ => return rt.call_ir(rt.host.fns.alpha_hash, &[e.raw() as u64]),
+        _ => expr_data(rt, e)? as u32 as u64,
     })
+}
+
+fn alpha_hash<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    alpha_hash_of(rt, unsafe { arg(a, 0) })
 }
 
 struct Functions {
     go: u32,
 }
 
-fn result(value: O, state: O) -> O {
-    unsafe {
-        let out = alloc_ctor(0, 2, 0);
-        ctor_set(out, 0, value);
-        ctor_set(out, 1, state);
-        out
-    }
+fn result(value: Obj, state: Obj) -> Obj {
+    Obj::ctor(0, [value, state], 0)
 }
 
 impl Functions {
     /// Consumes the input expression and state, as `AlphaShareCommon.go` does.
-    fn visit<C: Core, const CACHED: bool>(&self, rt: &mut Rt<H<C>>, e: O, ctx: O, mut state: O) -> R<O> {
-        let t = tag_of(rt, e)?;
-        if CACHED && matches!(t, APP | LAM | FORALL | LET | MDATA | PROJ) {
-            let map = unsafe { ctor_get(state, 0) };
-            if let Some(r) = unsafe { pointer_find(map, e) } {
-                inc(r);
-                dec(e);
-                return Ok(result(r, state));
-            }
+    fn visit<C: Core, const CACHED: bool>(&self, rt: &mut Rt<H<C>>, e: Obj, ctx: Ref, state: Obj) -> R<Obj> {
+        let t = tag_of(rt, e.borrow())?;
+        if CACHED && matches!(t, APP | LAM | FORALL | LET | MDATA | PROJ)
+            && let Some(r) = pointer_find(state.borrow().field(0), e.borrow()).map(Ref::to_owned)
+        {
+            drop(e);
+            return Ok(result(r, state));
         }
-        let set = if CACHED { unsafe { ctor_get(state, 1) } } else { state };
-        let hash = alpha_hash(rt, &[e as u64])?;
-        if let Some(r) = if !CACHED || matches!(t, APP | LAM | FORALL | LET | MDATA | PROJ) {
-            shared_key(rt, set, hash, e)?
-        } else { super::queries::alpha_find(rt, set, hash, e)?.map(|(key, _)| key) } {
-            inc(r);
-            dec(e);
+        let set = if CACHED { state.borrow().field(1) } else { state.borrow() };
+        let hash = alpha_hash_of(rt, e.borrow())?;
+        let known = if !CACHED || matches!(t, APP | LAM | FORALL | LET | MDATA | PROJ) {
+            shared_key(rt, set, hash, e.borrow())?
+        } else { super::queries::alpha_find(rt, set, hash, e.borrow())?.map(|(key, _)| key) };
+        if let Some(r) = known.map(Ref::to_owned) {
+            drop(e);
             return Ok(result(r, state));
         }
         if t <= SORT || t == 9 {
-            inc(e);
-            if CACHED {
-                state = unsafe { unique(state) };
-                let set = set_insert(rt, &[set as u64, e as u64, bx(0) as u64])? as O;
-                unsafe { ctor_set(state, 1, set); }
+            let state = if CACHED {
+                let mut state = state.unshared();
+                let set = state.take(1);
+                let set = alpha_insert(rt, set, e.clone(), Obj::scalar(0))?;
+                state.set(1, set);
+                state
             } else {
-                state = set_insert(rt, &[state as u64, e as u64, bx(0) as u64])? as O;
-            }
+                alpha_insert(rt, state, e.clone(), Obj::scalar(0))?
+            };
             return Ok(result(e, state));
         }
         // Constants and projections retain Lean's admission checks.
         if !matches!(t, APP | LAM | FORALL | LET | MDATA) {
-            return rt.call_ir(self.go, &[e as u64, ctx as u64, state as u64]).map(|o| o as O);
+            return owned(rt.call_ir(self.go, &[e.into_raw() as u64, ctx.raw() as u64, state.into_raw() as u64]));
         }
         let (n, first) = match t {
             APP => (2, 0),
@@ -250,43 +237,33 @@ impl Functions {
             PROJ => (3, 2),
             _ => (3, 1),
         };
-        let mut args = [0u64; 5];
+        let mut state = state;
+        let mut fields: smallvec::SmallVec<[Obj; 4]> = smallvec::SmallVec::new();
         let mut changed = false;
         for i in 0..n {
-            let old = field(rt, e, i)?;
-            let new = if i < first { inc(old); old } else {
-                inc(old);
-                let out = self.visit::<C, CACHED>(rt, old, ctx, state)?;
-                if unsafe { tag(out) } != 0 {
-                    for &a in &args[..i] { dec(a as O); }
-                    dec(e);
+            let old = field(rt, e.borrow(), i)?;
+            let new = if i < first { old.to_owned() } else {
+                let out = self.visit::<C, CACHED>(rt, old.to_owned(), ctx, state)?;
+                if out.borrow().tag() != 0 {
                     return Ok(out);
                 }
-                unsafe {
-                    let r = ctor_get(out, 0);
-                    state = ctor_get(out, 1);
-                    inc(r);
-                    inc(state);
-                    dec(out);
-                    r
-                }
+                let (r, next) = (out.borrow().field(0).to_owned(), out.borrow().field(1).to_owned());
+                drop(out);
+                state = next;
+                r
             };
-            changed |= old != new;
-            args[i] = new as u64;
+            changed |= !new.borrow().same(old);
+            fields.push(new);
         }
         let r = if changed {
-            let nargs = if matches!(t, LAM | FORALL | LET) {
-                args[n] = binder_byte(rt, e, n)?;
-                n + 1
-            } else { n };
-            build(rt, t, &args[..nargs])?
+            let binder = if matches!(t, LAM | FORALL | LET) { vec![binder_byte(rt, e.borrow(), n)?] } else { vec![] };
+            build(rt, t, fields, &binder)?
         } else {
-            for &a in &args[..n] { dec(a as O); }
-            inc(e);
-            e
+            drop(fields);
+            e.clone()
         };
-        if CACHED { save(rt, &[e as u64, r as u64, state as u64]).map(|o| o as O) }
-        else { dec(e); save_incremental(rt, &[r as u64, state as u64]).map(|o| o as O) }
+        if CACHED { save_in(rt, e, r, state) }
+        else { drop(e); save_incremental_in(rt, r, state) }
     }
 }
 
@@ -294,7 +271,8 @@ fn share_with_cache<C: Core, const CACHED: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -
     let fs = Functions {
         go: rt.current(),
     };
-    fs.visit::<C, CACHED>(rt, a[0] as O, a[1] as O, a[2] as O).map(|o| o as u64)
+    let (e, ctx, state) = unsafe { (take(a, 0), arg(a, 1), take(a, 2)) };
+    fs.visit::<C, CACHED>(rt, e, ctx, state).map(|o| o.into_raw() as u64)
 }
 
 fn share<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { share_with_cache::<C, true>(rt, a) }
@@ -422,10 +400,10 @@ mod tests {
             for (i, &key) in pool.iter().chain(pool.iter().rev()).enumerate() {
                 inc(pointer_maps[0]); inc(pointer_maps[1]); inc(key); inc(key);
                 let expected = rt.call_ir(insert_pointer, &[pointer_maps[0] as u64, key as u64, bx(i) as u64]).unwrap() as O;
-                let actual = unsafe { pointer_insert(pointer_maps[1], key, bx(i)) };
+                let actual = unsafe { pointer_insert(Obj::from_raw(pointer_maps[1]), Obj::from_raw(key), Obj::scalar(i)).into_raw() };
                 unsafe {
                     same_pointer_maps(expected, actual);
-                    assert_eq!(pointer_find(actual, key), Some(bx(i)));
+                    assert_eq!(pointer_find(Ref::from_raw(actual), Ref::from_raw(key)).map(Ref::raw), Some(bx(i)));
                 }
                 for map in pointer_maps { dec(map); }
                 pointer_maps = [expected, actual];
@@ -466,7 +444,7 @@ mod tests {
                     unsafe {
                         assert_eq!(tag(actual), tag(expected));
                         if tag(actual) == 0 {
-                            assert!(eq(rt, ctor_get(actual, 0), ctor_get(expected, 0), true).unwrap());
+                            assert!(eq(rt, Ref::from_raw(actual).field(0), Ref::from_raw(expected).field(0), true).unwrap());
                         }
                         for (i, out) in [expected, actual].into_iter().enumerate() {
                             let state = ctor_get(out, 1);
@@ -477,7 +455,7 @@ mod tests {
                         super::super::super::phm::phm_all(ctor_get(states[1], 1), &mut b);
                         assert_eq!(a.len(), b.len());
                         for &(e, _) in &a {
-                            assert!(b.iter().any(|&(r, _)| eq(rt, e, r, true).unwrap()));
+                            assert!(b.iter().any(|&(r, _)| eq(rt, Ref::from_raw(e), Ref::from_raw(r), true).unwrap()));
                         }
                     }
                     dec(actual); dec(expected);
@@ -496,7 +474,7 @@ mod tests {
                     let actual = rt.call_borrowing(incremental, &[e as u64, ctx as u64, states[1] as u64]).unwrap() as O;
                     unsafe {
                         assert_eq!(tag(actual), tag(expected));
-                        if tag(actual) == 0 { assert!(eq(rt, ctor_get(actual, 0), ctor_get(expected, 0), true).unwrap()); }
+                        if tag(actual) == 0 { assert!(eq(rt, Ref::from_raw(actual).field(0), Ref::from_raw(expected).field(0), true).unwrap()); }
                         for (i, out) in [expected, actual].into_iter().enumerate() {
                             let state = ctor_get(out, 1);
                             inc(state); dec(states[i]); states[i] = state;
@@ -505,7 +483,7 @@ mod tests {
                         super::super::super::phm::phm_all(states[0], &mut a);
                         super::super::super::phm::phm_all(states[1], &mut b);
                         assert_eq!(a.len(), b.len());
-                        for &(e, _) in &a { assert!(b.iter().any(|&(r, _)| eq(rt, e, r, true).unwrap())); }
+                        for &(e, _) in &a { assert!(b.iter().any(|&(r, _)| eq(rt, Ref::from_raw(e), Ref::from_raw(r), true).unwrap())); }
                     }
                     dec(actual); dec(expected);
                 }

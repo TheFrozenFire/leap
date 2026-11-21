@@ -2,7 +2,7 @@
 //! mention free variables or metavariables Lean code made and the engine does not know yet. Nodes are rebuilt
 //! with Lean's constructors (`Lean.Expr.app._override`, ...), so their `data` is Lean's; subterms may be
 //! handles, read through the same views as the interpreter's `case` and `proj`.
-use super::MetaHost;
+use super::{MetaHost, owned};
 use super::handles::{expr, expr_data, known_expr, sproj};
 use crate::core::Core;
 use lean_rt::interp::{Host, R, Rt};
@@ -49,82 +49,99 @@ const LET: usize = 8;
 const MDATA: usize = 10;
 const PROJ: usize = 11;
 
-pub fn tag_of<H: Host>(rt: &mut Rt<H>, o: O) -> R<usize> {
-    if is_scalar(o) { return Ok(unbx(o)); }
-    let t = unsafe { tag(o) };
-    if t == EXTERNAL { H::ext_tag(rt, o) } else { Ok(t as usize) }
+/// The constructor index of a boxed scalar, an object or a handle (the interpreter's `case`).
+pub fn tag_of<H: Host>(rt: &mut Rt<H>, o: Ref) -> R<usize> {
+    if o.is_scalar() { return Ok(o.unbox()); }
+    if o.is_external() { H::ext_tag(rt, o.raw()) } else { Ok(o.tag() as usize) }
 }
-/// Field `i` (borrowed).
-pub fn field<H: Host>(rt: &mut Rt<H>, o: O, i: usize) -> R<O> {
-    if unsafe { tag(o) } == EXTERNAL { H::ext_proj(rt, o, i) } else { Ok(unsafe { ctor_get(o, i) }) }
+/// Field `i` of a constructor or a handle (the interpreter's `proj`), borrowed as long as `o`.
+pub fn field<'a, H: Host>(rt: &mut Rt<H>, o: Ref<'a>, i: usize) -> R<Ref<'a>> {
+    if o.is_external() { H::ext_proj(rt, o.raw(), i).map(|f| unsafe { Ref::from_raw(f) }) } else { Ok(o.field(i)) }
 }
-fn binder_byte<C: Core>(rt: &mut Rt<H<C>>, o: O, n: usize) -> R<u64> {
-    if unsafe { tag(o) } == EXTERNAL { sproj(rt, unsafe { Ref::from_raw(o) }, n, 8) } else { Ok(unsafe { *ctor_scalar(o, n, 8) } as u64) }
-}
-
-fn has_fvar<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<bool> {
-    Ok((super::handles::expr_flags(rt, unsafe { Ref::from_raw(o) })? >> 40) & 1 == 1)
-}
-fn has_mvar<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<bool> {
-    Ok((super::handles::expr_flags(rt, unsafe { Ref::from_raw(o) })? >> 41) & 1 == 1)
+fn binder_byte<C: Core>(rt: &mut Rt<H<C>>, o: Ref, n: usize) -> R<u64> {
+    if o.is_external() { sproj(rt, o, n, 8) } else { Ok(o.scalar_field::<u8>(n, 8) as u64) }
 }
 
-/// Lean's constructor of tag `t` on owned arguments.
-fn build<C: Core>(rt: &mut Rt<H<C>>, t: usize, args: &[u64]) -> R<O> {
+fn has_fvar<C: Core>(rt: &mut Rt<H<C>>, o: Ref) -> R<bool> {
+    Ok((super::handles::expr_flags(rt, o)? >> 40) & 1 == 1)
+}
+fn has_mvar<C: Core>(rt: &mut Rt<H<C>>, o: Ref) -> R<bool> {
+    Ok((super::handles::expr_flags(rt, o)? >> 41) & 1 == 1)
+}
+
+/// Lean's constructor of tag `t` on the owned `fields`, then the scalar arguments `scalars`.
+fn build<C: Core>(rt: &mut Rt<H<C>>, t: usize, fields: impl IntoIterator<Item = Obj>, scalars: &[u64]) -> R<Obj> {
     let f = rt.host.hs.expr_ctor[t];
-    Ok(rt.call(f, args)? as O)
+    let args: smallvec::SmallVec<[u64; 6]> = fields.into_iter().map(|o| o.into_raw() as u64).chain(scalars.iter().copied()).collect();
+    owned(rt.call(f, &args))
 }
-pub fn mk_bvar<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<O> {
-    build(rt, BVAR, &[bx(i) as u64])
-}
-
-/// `replace`: the term with `f`'s replacements (owned), `f` seeing each subterm and its binder depth.
-fn replace<C: Core>(rt: &mut Rt<H<C>>, e: O, f: &mut dyn FnMut(&mut Rt<H<C>>, O, u32) -> R<Option<O>>) -> R<O> {
-    let mut cache: FxHashMap<(usize, u32), O> = FxHashMap::default();
-    let r = go(rt, e, 0, f, &mut cache);
-    for (_, v) in cache {
-        dec(v);
-    }
-    r
+pub fn mk_bvar<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Obj> {
+    build(rt, BVAR, [Obj::scalar(i)], &[])
 }
 
-fn go<C: Core>(rt: &mut Rt<H<C>>, e: O, off: u32, f: &mut dyn FnMut(&mut Rt<H<C>>, O, u32) -> R<Option<O>>, cache: &mut FxHashMap<(usize, u32), O>) -> R<O> {
-    let shared = unsafe { is_shared(e) };
-    if shared && let Some(&r) = cache.get(&(e as usize, off)) {
-        inc(r);
-        return Ok(r);
+/// The Lean closure `f` applied to `args` (`Rt::apply`, all consumed).
+fn apply_closure<H: Host>(rt: &mut Rt<H>, f: Obj, args: impl IntoIterator<Item = Obj>) -> R<Obj> {
+    let args: smallvec::SmallVec<[O; 2]> = args.into_iter().map(Obj::into_raw).collect();
+    owned(rt.apply(f.into_raw(), &args).map(|o| o as u64))
+}
+
+/// An override's owned result, as the IR takes it.
+fn done(r: Obj) -> R<u64> {
+    Ok(r.into_raw() as u64)
+}
+
+/// `EST.Out.ok v` (`v` consumed).
+fn io_ok(v: Obj) -> Obj {
+    unsafe { Obj::from_raw(lean_rt::prims::sys::io_ok(v.into_raw())) }
+}
+
+/// Run the IR of `f` on an override's argument words `args`, which the override borrows: the IR's owned parameters
+/// get references of their own.
+fn original<H: Host>(rt: &mut Rt<H>, f: u32, args: &[u64]) -> R<u64> {
+    let params = &rt.fns[f as usize].head.as_ref().expect("IR signature").params;
+    let words: smallvec::SmallVec<[u64; 12]> = args.iter().enumerate().map(|(i, &w)| match params.get(i) {
+        Some(p) if p.ty.is_obj() && !p.borrow => unsafe { lean_rt::typed::arg(args, i) }.to_owned().into_raw() as u64,
+        _ => w,
+    }).collect();
+    rt.call_ir(f, &words)
+}
+
+/// A replacement callback: a subterm and its binder depth, and the replacement or `None` to visit its children.
+type Replace<'f, C> = dyn FnMut(&mut Rt<H<C>>, Ref, u32) -> R<Option<Obj>> + 'f;
+
+/// `replace`: the term with `f`'s replacements, `f` seeing each subterm and its binder depth.
+fn replace<C: Core>(rt: &mut Rt<H<C>>, e: Ref, f: &mut Replace<C>) -> R<Obj> {
+    let mut cache: FxHashMap<(usize, u32), Obj> = FxHashMap::default();
+    go(rt, e, 0, f, &mut cache)
+}
+
+fn go<C: Core>(rt: &mut Rt<H<C>>, e: Ref, off: u32, f: &mut Replace<C>, cache: &mut FxHashMap<(usize, u32), Obj>) -> R<Obj> {
+    let shared = e.is_shared();
+    if shared && let Some(r) = cache.get(&(e.addr(), off)) {
+        return Ok(r.clone());
     }
-    let unchanged = |children: &[O]| {
-        for &o in children { dec(o); }
-        inc(e);
-        e
-    };
     let r = match f(rt, e, off)? {
         Some(r) => r,
         None => {
             let t = tag_of(rt, e)?;
-            let own = |rt: &mut Rt<H<C>>, i: usize| -> R<u64> {
-                let x = field(rt, e, i)?;
-                inc(x);
-                Ok(x as u64)
-            };
+            let own = |rt: &mut Rt<H<C>>, i: usize| -> R<Obj> { Ok(field(rt, e, i)?.to_owned()) };
             match t {
                 APP => {
                     let (x, y) = (field(rt, e, 0)?, field(rt, e, 1)?);
                     let a = go(rt, x, off, f, cache)?;
                     let b = go(rt, y, off, f, cache)?;
-                    if a == x && b == y { unchanged(&[a, b]) }
-                    else { build(rt, APP, &[a as u64, b as u64])? }
+                    if a.borrow().same(x) && b.borrow().same(y) { drop((a, b)); e.to_owned() }
+                    else { build(rt, APP, [a, b], &[])? }
                 }
                 LAM | FORALL => {
                     let (x, y) = (field(rt, e, 1)?, field(rt, e, 2)?);
                     let ty = go(rt, x, off, f, cache)?;
                     let b = go(rt, y, off + 1, f, cache)?;
-                    if ty == x && b == y { unchanged(&[ty, b]) }
+                    if ty.borrow().same(x) && b.borrow().same(y) { drop((ty, b)); e.to_owned() }
                     else {
                         let n = own(rt, 0)?;
                         let bi = binder_byte(rt, e, 3)?;
-                        build(rt, t, &[n, ty as u64, b as u64, bi])?
+                        build(rt, t, [n, ty, b], &[bi])?
                     }
                 }
                 LET => {
@@ -132,69 +149,59 @@ fn go<C: Core>(rt: &mut Rt<H<C>>, e: O, off: u32, f: &mut dyn FnMut(&mut Rt<H<C>
                     let ty = go(rt, x, off, f, cache)?;
                     let v = go(rt, y, off, f, cache)?;
                     let b = go(rt, z, off + 1, f, cache)?;
-                    if ty == x && v == y && b == z { unchanged(&[ty, v, b]) }
+                    if ty.borrow().same(x) && v.borrow().same(y) && b.borrow().same(z) { drop((ty, v, b)); e.to_owned() }
                     else {
                         let n = own(rt, 0)?;
                         let nd = binder_byte(rt, e, 4)?;
-                        build(rt, LET, &[n, ty as u64, v as u64, b as u64, nd])?
+                        build(rt, LET, [n, ty, v, b], &[nd])?
                     }
                 }
                 MDATA => {
                     let old = field(rt, e, 1)?;
                     let x = go(rt, old, off, f, cache)?;
-                    if x == old { unchanged(&[x]) }
-                    else { let d = own(rt, 0)?; build(rt, MDATA, &[d, x as u64])? }
+                    if x.borrow().same(old) { drop(x); e.to_owned() }
+                    else { let d = own(rt, 0)?; build(rt, MDATA, [d, x], &[])? }
                 }
                 PROJ => {
                     let old = field(rt, e, 2)?;
                     let x = go(rt, old, off, f, cache)?;
-                    if x == old { unchanged(&[x]) }
-                    else { let s = own(rt, 0)?; let i = own(rt, 1)?; build(rt, PROJ, &[s, i, x as u64])? }
+                    if x.borrow().same(old) { drop(x); e.to_owned() }
+                    else { let s = own(rt, 0)?; let i = own(rt, 1)?; build(rt, PROJ, [s, i, x], &[])? }
                 }
-                _ => {
-                    inc(e);
-                    e
-                }
+                _ => e.to_owned(),
             }
         }
     };
     if shared {
-        inc(r);
-        cache.insert((e as usize, off), r);
+        cache.insert((e.addr(), off), r.clone());
     }
     Ok(r)
 }
 
-fn keep(e: O) -> R<Option<O>> {
-    inc(e);
-    Ok(Some(e))
+fn keep(e: Ref) -> R<Option<Obj>> {
+    Ok(Some(e.to_owned()))
 }
 
 
-/// `f a₁ … aₙ` (`f` consumed, `args` borrowed).
-fn apply<C: Core>(rt: &mut Rt<H<C>>, mut f: O, args: &[O]) -> R<O> {
+/// `f a₁ … aₙ`.
+fn apply<C: Core>(rt: &mut Rt<H<C>>, mut f: Obj, args: &[Ref]) -> R<Obj> {
     for &a in args {
-        inc(a);
-        f = build(rt, APP, &[f as u64, a as u64])?;
+        f = build(rt, APP, [f, a.to_owned()], &[])?;
     }
     Ok(f)
 }
 
 
-
-
-
 /// `abstract e xs`: occurrences of the free variables or metavariables `xs[i]` become loose bound variables,
-/// `xs[n - 1]` the innermost (owned).
-pub fn abstract_<C: Core>(rt: &mut Rt<H<C>>, e: O, xs: &[O]) -> R<O> {
+/// `xs[n - 1]` the innermost.
+pub fn abstract_<C: Core>(rt: &mut Rt<H<C>>, e: Ref, xs: &[Ref]) -> R<Obj> {
     if !has_fvar(rt, e)? && !has_mvar(rt, e)? {
-        inc(e);
-        return Ok(e);
+        return Ok(e.to_owned());
     }
     let mut keys = Vec::new();
     for &x in xs {
         let t = tag_of(rt, x)?;
-        keys.push((t, if t == FVAR || t == MVAR { field(rt, x, 0)? } else { bx(0) }));
+        keys.push((t, if t == FVAR || t == MVAR { field(rt, x, 0)? } else { Ref::scalar(0) }));
     }
     let n = xs.len();
     replace(rt, e, &mut |rt, m, off| {
@@ -205,7 +212,7 @@ pub fn abstract_<C: Core>(rt: &mut Rt<H<C>>, e: O, xs: &[O]) -> R<O> {
         if t == FVAR || t == MVAR {
             let id = field(rt, m, 0)?;
             for i in (0..n).rev() {
-                if keys[i].0 == t && unsafe { name_eq(keys[i].1, id) } {
+                if keys[i].0 == t && unsafe { name_eq(keys[i].1.raw(), id.raw()) } {
                     return Ok(Some(mk_bvar(rt, off as usize + n - i - 1)?));
                 }
             }
@@ -216,20 +223,20 @@ pub fn abstract_<C: Core>(rt: &mut Rt<H<C>>, e: O, xs: &[O]) -> R<O> {
 
 
 /// The tag and fields of a level (scalar `zero`, handle or Lean's object).
-fn level_view<C: Core>(rt: &mut Rt<H<C>>, l: O) -> R<(usize, Vec<O>)> {
-    if is_scalar(l) {
-        return Ok((0, Vec::new()));
+fn level_view<'a, C: Core>(rt: &mut Rt<H<C>>, l: Ref<'a>) -> R<(usize, smallvec::SmallVec<[Ref<'a>; 2]>)> {
+    if l.is_scalar() {
+        return Ok((0, smallvec::SmallVec::new()));
     }
     let t = tag_of(rt, l)?;
     let n = [0, 1, 2, 2, 1, 1][t];
-    let mut v = Vec::with_capacity(n);
+    let mut v = smallvec::SmallVec::new();
     for i in 0..n {
         v.push(field(rt, l, i)?);
     }
     Ok((t, v))
 }
-pub fn level_eq<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O) -> R<bool> {
-    if a == b {
+pub fn level_eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref, b: Ref) -> R<bool> {
+    if a.same(b) {
         return Ok(true);
     }
     let (ta, fa) = level_view(rt, a)?;
@@ -238,7 +245,7 @@ pub fn level_eq<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O) -> R<bool> {
         return Ok(false);
     }
     if ta >= 4 {
-        return Ok(unsafe { name_eq(fa[0], fb[0]) });
+        return Ok(unsafe { name_eq(fa[0].raw(), fb[0].raw()) });
     }
     for (x, y) in fa.into_iter().zip(fb) {
         if !level_eq(rt, x, y)? {
@@ -247,47 +254,48 @@ pub fn level_eq<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O) -> R<bool> {
     }
     Ok(true)
 }
-fn levels_eq<C: Core>(rt: &mut Rt<H<C>>, mut a: O, mut b: O) -> R<bool> {
+fn levels_eq<C: Core>(rt: &mut Rt<H<C>>, mut a: Ref, mut b: Ref) -> R<bool> {
     loop {
-        match (is_scalar(a), is_scalar(b)) {
+        match (a.is_scalar(), b.is_scalar()) {
             (true, true) => return Ok(true),
             (false, false) => {}
             _ => return Ok(false),
         }
-        if !level_eq(rt, unsafe { ctor_get(a, 0) }, unsafe { ctor_get(b, 0) })? {
+        if !level_eq(rt, a.field(0), b.field(0))? {
             return Ok(false);
         }
-        a = unsafe { ctor_get(a, 1) };
-        b = unsafe { ctor_get(b, 1) };
+        a = a.field(1);
+        b = b.field(1);
     }
 }
 
 /// Structural equality of terms on Lean objects: `Expr.equal` with `binders`, `Expr.eqv` (binder names and
 /// infos ignored) without.
-pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O, binders: bool) -> R<bool> {
+pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref, b: Ref, binders: bool) -> R<bool> {
+    let names_eq = |x: Ref, y: Ref| unsafe { name_eq(x.raw(), y.raw()) };
     let mut todo = vec![(a, b)];
     while let Some((a, b)) = todo.pop() {
-        if a == b {
+        if a.same(b) {
             continue;
         }
-        if expr_data(rt, unsafe { Ref::from_raw(a) })? as u32 != expr_data(rt, unsafe { Ref::from_raw(b) })? as u32 {
+        if expr_data(rt, a)? as u32 != expr_data(rt, b)? as u32 {
             return Ok(false);
         }
         let (ta, tb) = (tag_of(rt, a)?, tag_of(rt, b)?);
         if ta != tb {
             return Ok(false);
         }
-        let f = |rt: &mut Rt<H<C>>, o: O, i: usize| field(rt, o, i);
+        let f = |rt: &mut Rt<H<C>>, o, i: usize| field(rt, o, i);
         match ta {
             BVAR | 9 => {
                 let (x, y) = (f(rt, a, 0)?, f(rt, b, 0)?);
-                let same = if ta == BVAR { x == y } else { lit_eq(x, y) };
+                let same = if ta == BVAR { x.same(y) } else { lit_eq(x, y) };
                 if !same {
                     return Ok(false);
                 }
             }
             FVAR | MVAR => {
-                if !unsafe { name_eq(f(rt, a, 0)?, f(rt, b, 0)?) } {
+                if !names_eq(f(rt, a, 0)?, f(rt, b, 0)?) {
                     return Ok(false);
                 }
             }
@@ -298,7 +306,7 @@ pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O, binders: bool) -> R<bool> {
                 }
             }
             4 => {
-                if !unsafe { name_eq(f(rt, a, 0)?, f(rt, b, 0)?) } {
+                if !names_eq(f(rt, a, 0)?, f(rt, b, 0)?) {
                     return Ok(false);
                 }
                 let (x, y) = (f(rt, a, 1)?, f(rt, b, 1)?);
@@ -308,20 +316,20 @@ pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O, binders: bool) -> R<bool> {
             }
             APP => todo.extend([(f(rt, a, 0)?, f(rt, b, 0)?), (f(rt, a, 1)?, f(rt, b, 1)?)]),
             LAM | FORALL => {
-                if binders && (!unsafe { name_eq(f(rt, a, 0)?, f(rt, b, 0)?) } || binder_byte(rt, a, 3)? != binder_byte(rt, b, 3)?) {
+                if binders && (!names_eq(f(rt, a, 0)?, f(rt, b, 0)?) || binder_byte(rt, a, 3)? != binder_byte(rt, b, 3)?) {
                     return Ok(false);
                 }
                 todo.extend([(f(rt, a, 1)?, f(rt, b, 1)?), (f(rt, a, 2)?, f(rt, b, 2)?)]);
             }
             LET => {
-                if binder_byte(rt, a, 4)? != binder_byte(rt, b, 4)? || (binders && !unsafe { name_eq(f(rt, a, 0)?, f(rt, b, 0)?) }) {
+                if binder_byte(rt, a, 4)? != binder_byte(rt, b, 4)? || (binders && !names_eq(f(rt, a, 0)?, f(rt, b, 0)?)) {
                     return Ok(false);
                 }
                 todo.extend([(f(rt, a, 1)?, f(rt, b, 1)?), (f(rt, a, 2)?, f(rt, b, 2)?), (f(rt, a, 3)?, f(rt, b, 3)?)]);
             }
             MDATA => todo.push((f(rt, a, 1)?, f(rt, b, 1)?)),
             PROJ => {
-                if !unsafe { name_eq(f(rt, a, 0)?, f(rt, b, 0)?) } || f(rt, a, 1)? != f(rt, b, 1)? {
+                if !names_eq(f(rt, a, 0)?, f(rt, b, 0)?) || !f(rt, a, 1)?.same(f(rt, b, 1)?) {
                     return Ok(false);
                 }
                 todo.push((f(rt, a, 2)?, f(rt, b, 2)?));
@@ -333,41 +341,32 @@ pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O, binders: bool) -> R<bool> {
 }
 
 /// Equality of `Literal`s: `natVal` (small or big) or `strVal`.
-fn lit_eq(x: O, y: O) -> bool {
-    unsafe {
-        if tag(x) != tag(y) {
-            return false;
-        }
-        let (a, b) = (ctor_get(x, 0), ctor_get(y, 0));
-        if tag(x) == 0 {
-            lean_rt::prims::num::big(a) == lean_rt::prims::num::big(b)
-        } else {
-            str_bytes(a) == str_bytes(b)
-        }
+fn lit_eq(x: Ref, y: Ref) -> bool {
+    if x.tag() != y.tag() {
+        return false;
+    }
+    let (a, b) = (x.field(0), y.field(0));
+    if x.tag() == 0 {
+        lean_rt::prims::num::big(a.raw()) == lean_rt::prims::num::big(b.raw())
+    } else {
+        a.bytes() == b.bytes()
     }
 }
 
 
 /// `findImpl?` and `findExtImpl?` on Lean objects, including variables outside the engine's context.
 /// The extended predicate returns `FindStep` and skips partial applications, as Lean's `for_each_fn<false>`.
-pub fn find<H: Host>(rt: &mut Rt<H>, e: O, p: O, extended: bool) -> R<O> {
+pub fn find<H: Host>(rt: &mut Rt<H>, e: Ref, p: Ref, extended: bool) -> R<Obj> {
     let mut seen = FxHashSet::default();
     let mut todo = vec![e];
     while let Some(x) = todo.pop() {
         let t = tag_of(rt, x)?;
-        if !matches!(t, CONST | BVAR | SORT) && unsafe { is_shared(x) } && !seen.insert(x as usize) {
+        if !matches!(t, CONST | BVAR | SORT) && x.is_shared() && !seen.insert(x.addr()) {
             continue;
         }
-        inc(p);
-        inc(x);
-        let step = unbx(rt.apply(p, &[x])?);
+        let step = apply_closure(rt, p.to_owned(), [x.to_owned()])?.borrow().unbox();
         if if extended { step == 0 } else { step != 0 } {
-            unsafe {
-                let s = alloc_ctor(1, 1, 0);
-                inc(x);
-                ctor_set(s, 0, x);
-                return Ok(s);
-            }
+            return Ok(Obj::ctor(1, [x.to_owned()], 0));
         }
         if extended && step == 2 {
             continue;
@@ -391,13 +390,13 @@ pub fn find<H: Host>(rt: &mut Rt<H>, e: O, p: O, extended: bool) -> R<O> {
             _ => {}
         }
     }
-    Ok(bx(0))
+    Ok(Obj::scalar(0))
 }
 
 /// `Expr.lt` (`hash` false) and `Expr.quickLt` (`hash` true): `is_lt` of Lean's `library/expr_lt.cpp`, a total
 /// order on terms by kind, then (with `hash`) hash, then structure; names by `name::cmp`.
-pub fn lt<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O, hash: bool) -> R<bool> {
-    if a == b {
+pub fn lt<C: Core>(rt: &mut Rt<H<C>>, a: Ref, b: Ref, hash: bool) -> R<bool> {
+    if a.same(b) {
         return Ok(false);
     }
     let (ta, tb) = (tag_of(rt, a)?, tag_of(rt, b)?);
@@ -405,7 +404,7 @@ pub fn lt<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O, hash: bool) -> R<bool> {
         return Ok(ta < tb);
     }
     if hash {
-        let (ha, hb) = (expr_data(rt, unsafe { Ref::from_raw(a) })? as u32, expr_data(rt, unsafe { Ref::from_raw(b) })? as u32);
+        let (ha, hb) = (expr_data(rt, a)? as u32, expr_data(rt, b)? as u32);
         if ha != hb {
             return Ok(ha < hb);
         }
@@ -413,7 +412,7 @@ pub fn lt<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O, hash: bool) -> R<bool> {
     if eq(rt, a, b, false)? {
         return Ok(false);
     }
-    let f = |rt: &mut Rt<H<C>>, o: O, i: usize| field(rt, o, i);
+    let f = |rt: &mut Rt<H<C>>, o, i: usize| field(rt, o, i);
     // The first of the fields `is` on which the terms differ decides.
     macro_rules! first_diff {
         ($($i:expr),*) => {{
@@ -471,26 +470,24 @@ pub fn lt<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O, hash: bool) -> R<bool> {
         // Literals: `natVal` before `strVal`, then by value.
         _ => {
             let (x, y) = (f(rt, a, 0)?, f(rt, b, 0)?);
-            Ok(unsafe {
-                if tag(x) != tag(y) {
-                    tag(x) < tag(y)
-                } else if tag(x) == 0 {
-                    nat_lt(ctor_get(x, 0), ctor_get(y, 0))
-                } else {
-                    str_bytes(ctor_get(x, 0)) < str_bytes(ctor_get(y, 0))
-                }
+            Ok(if x.tag() != y.tag() {
+                x.tag() < y.tag()
+            } else if x.tag() == 0 {
+                nat_lt(x.field(0), y.field(0))
+            } else {
+                x.field(0).bytes() < y.field(0).bytes()
             })
         }
     }
 }
-pub(super) fn nat_lt(x: O, y: O) -> bool {
-    if is_scalar(x) && is_scalar(y) { x < y } else { lean_rt::prims::num::big(x) < lean_rt::prims::num::big(y) }
+pub(super) fn nat_lt(x: Ref, y: Ref) -> bool {
+    if x.is_scalar() && y.is_scalar() { x.unbox() < y.unbox() } else { lean_rt::prims::num::big(x.raw()) < lean_rt::prims::num::big(y.raw()) }
 }
 /// `name::cmp`: component-wise from the root, a numeral before a string, a prefix first.
-fn name_cmp(a: O, b: O) -> std::cmp::Ordering {
+fn name_cmp(a: Ref, b: Ref) -> std::cmp::Ordering {
     use lean_rt::name::{Comp, components};
     use std::cmp::Ordering;
-    let (x, y) = unsafe { (components(a), components(b)) };
+    let (x, y) = unsafe { (components(a.raw()), components(b.raw())) };
     for (p, q) in x.iter().zip(&y) {
         let c = match (p, q) {
             (Comp::Num(m), Comp::Num(n)) => m.cmp(n),
@@ -505,18 +502,18 @@ fn name_cmp(a: O, b: O) -> std::cmp::Ordering {
     x.len().cmp(&y.len())
 }
 /// A level's data word (`Level.data`): hash in the low 32 bits, depth from bit 40.
-fn level_data_of<C: Core>(rt: &mut Rt<H<C>>, l: O) -> R<u64> {
-    if is_scalar(l) {
+fn level_data_of<C: Core>(rt: &mut Rt<H<C>>, l: Ref) -> R<u64> {
+    if l.is_scalar() {
         Ok(rt.call(rt.host.hs.level_data_fn, &[bx(0) as u64])?)
-    } else if unsafe { tag(l) } == EXTERNAL {
-        super::handles::level_data(rt, unsafe { Ref::from_raw(l) })
+    } else if l.is_external() {
+        super::handles::level_data(rt, l)
     } else {
-        Ok(unsafe { *(ctor_scalar(l, ctor_num_objs(l), 0) as *const u64) })
+        Ok(l.scalar_field::<u64>(l.num_objs(), 0))
     }
 }
 /// `is_lt` on levels (`kernel/level.cpp`): by depth, kind, (with `hash`) hash, then structure.
-fn level_lt<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O, hash: bool) -> R<bool> {
-    if a == b {
+fn level_lt<C: Core>(rt: &mut Rt<H<C>>, a: Ref, b: Ref, hash: bool) -> R<bool> {
+    if a.same(b) {
         return Ok(false);
     }
     let (da, db) = (level_data_of(rt, a)?, level_data_of(rt, b)?);
@@ -544,79 +541,76 @@ fn level_lt<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O, hash: bool) -> R<bool> {
     }
     Ok(false)
 }
-fn levels_lt<C: Core>(rt: &mut Rt<H<C>>, mut a: O, mut b: O, hash: bool) -> R<bool> {
+fn levels_lt<C: Core>(rt: &mut Rt<H<C>>, mut a: Ref, mut b: Ref, hash: bool) -> R<bool> {
     loop {
-        if is_scalar(a) {
-            return Ok(!is_scalar(b));
+        if a.is_scalar() {
+            return Ok(!b.is_scalar());
         }
-        if is_scalar(b) {
+        if b.is_scalar() {
             return Ok(false);
         }
-        let (x, y) = unsafe { (ctor_get(a, 0), ctor_get(b, 0)) };
+        let (x, y) = (a.field(0), b.field(0));
         if !level_eq(rt, x, y)? {
             return level_lt(rt, x, y, hash);
         }
-        a = unsafe { ctor_get(a, 1) };
-        b = unsafe { ctor_get(b, 1) };
+        a = a.field(1);
+        b = b.field(1);
     }
 }
 /// `kvmap`'s `<`: entries in order, each by key, then value (`data_value`'s `<`: by kind, then string, `Bool`,
 /// name or `Nat` value; `Int` and `Syntax` values compare equal).
-fn kvmap_lt(mut a: O, mut b: O) -> bool {
-    unsafe {
-        while !is_scalar(a) && !is_scalar(b) {
-            if a == b {
-                return false;
-            }
-            let (p, q) = (ctor_get(a, 0), ctor_get(b, 0));
-            let c = name_cmp(ctor_get(p, 0), ctor_get(q, 0));
-            if c.is_ne() {
-                return c.is_lt();
-            }
-            let (v, w) = (ctor_get(p, 1), ctor_get(q, 1));
-            let (lt, gt) = if tag(v) != tag(w) {
-                (tag(v) < tag(w), tag(v) > tag(w))
-            } else {
-                match tag(v) {
-                    0 => (str_bytes(ctor_get(v, 0)) < str_bytes(ctor_get(w, 0)), str_bytes(ctor_get(v, 0)) > str_bytes(ctor_get(w, 0))),
-                    1 => {
-                        let (x, y) = (*ctor_scalar(v, 0, 0), *ctor_scalar(w, 0, 0));
-                        (x < y, x > y)
-                    }
-                    2 => {
-                        let c = name_cmp(ctor_get(v, 0), ctor_get(w, 0));
-                        (c.is_lt(), c.is_gt())
-                    }
-                    3 => (nat_lt(ctor_get(v, 0), ctor_get(w, 0)), nat_lt(ctor_get(w, 0), ctor_get(v, 0))),
-                    _ => (false, false),
-                }
-            };
-            if lt || gt {
-                return lt;
-            }
-            a = ctor_get(a, 1);
-            b = ctor_get(b, 1);
+fn kvmap_lt(mut a: Ref, mut b: Ref) -> bool {
+    while !a.is_scalar() && !b.is_scalar() {
+        if a.same(b) {
+            return false;
         }
-        is_scalar(a) && !is_scalar(b)
+        let (p, q) = (a.field(0), b.field(0));
+        let c = name_cmp(p.field(0), q.field(0));
+        if c.is_ne() {
+            return c.is_lt();
+        }
+        let (v, w) = (p.field(1), q.field(1));
+        let (lt, gt) = if v.tag() != w.tag() {
+            (v.tag() < w.tag(), v.tag() > w.tag())
+        } else {
+            match v.tag() {
+                0 => (v.field(0).bytes() < w.field(0).bytes(), v.field(0).bytes() > w.field(0).bytes()),
+                1 => {
+                    let (x, y) = (v.scalar_field::<u8>(0, 0), w.scalar_field::<u8>(0, 0));
+                    (x < y, x > y)
+                }
+                2 => {
+                    let c = name_cmp(v.field(0), w.field(0));
+                    (c.is_lt(), c.is_gt())
+                }
+                3 => (nat_lt(v.field(0), w.field(0)), nat_lt(w.field(0), v.field(0))),
+                _ => (false, false),
+            }
+        };
+        if lt || gt {
+            return lt;
+        }
+        a = a.field(1);
+        b = b.field(1);
     }
+    a.is_scalar() && !b.is_scalar()
 }
 
 
-fn range<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<u32> {
-    super::handles::expr_range(rt, unsafe { Ref::from_raw(o) })
+fn range<C: Core>(rt: &mut Rt<H<C>>, o: Ref) -> R<u32> {
+    super::handles::expr_range(rt, o)
 }
 
-/// `instantiateMVars e`: each largest subterm with metavariables that the engine knows instantiated by the engine
-/// (owned).
-pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: O) -> R<O> {
+/// `instantiateMVars e`: each largest subterm with metavariables that the engine knows instantiated by the engine.
+pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: Ref) -> R<Obj> {
     replace(rt, e, &mut |rt, m, _| {
-        if (super::handles::expr_flags(rt, unsafe { Ref::from_raw(m) })? >> 41) & 3 == 0 {
+        if (super::handles::expr_flags(rt, m)? >> 41) & 3 == 0 {
             return keep(m);
         }
-        match known_expr(&mut rt.host, unsafe { Ref::from_raw(m) })? {
+        match known_expr(&mut rt.host, m)? {
             Some(x) => {
                 let r = rt.host.elab().m.instantiate_mvars(x);
-                Ok(Some(expr(&mut rt.host, r).into_raw()))
+                Ok(Some(expr(&mut rt.host, r)))
             }
             None => Ok(None),
         }
@@ -624,11 +618,10 @@ pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: O) -> R<O> {
 }
 
 
-/// `liftLooseBVars e s d`: loose bound variables `≥ s` raised by `d` (owned).
-pub fn lift<C: Core>(rt: &mut Rt<H<C>>, e: O, s: u32, d: u32) -> R<O> {
+/// `liftLooseBVars e s d`: loose bound variables `≥ s` raised by `d`.
+pub fn lift<C: Core>(rt: &mut Rt<H<C>>, e: Ref, s: u32, d: u32) -> R<Obj> {
     if d == 0 || s >= range(rt, e)? {
-        inc(e);
-        return Ok(e);
+        return Ok(e.to_owned());
     }
     replace(rt, e, &mut |rt, m, off| {
         let s1 = s + off;
@@ -636,18 +629,17 @@ pub fn lift<C: Core>(rt: &mut Rt<H<C>>, e: O, s: u32, d: u32) -> R<O> {
             return keep(m);
         }
         if tag_of(rt, m)? == BVAR {
-            let i = unbx(field(rt, m, 0)?) as u32;
+            let i = field(rt, m, 0)?.unbox() as u32;
             return Ok(Some(mk_bvar(rt, (i + d) as usize)?));
         }
         Ok(None)
     })
 }
 
-/// `lowerLooseBVars e s d`: loose bound variables `≥ s` lowered by `d` (owned).
-pub fn lower<C: Core>(rt: &mut Rt<H<C>>, e: O, s: u32, d: u32) -> R<O> {
+/// `lowerLooseBVars e s d`: loose bound variables `≥ s` lowered by `d`.
+pub fn lower<C: Core>(rt: &mut Rt<H<C>>, e: Ref, s: u32, d: u32) -> R<Obj> {
     if d == 0 || s >= range(rt, e)? {
-        inc(e);
-        return Ok(e);
+        return Ok(e.to_owned());
     }
     replace(rt, e, &mut |rt, m, off| {
         let s1 = s + off;
@@ -655,7 +647,7 @@ pub fn lower<C: Core>(rt: &mut Rt<H<C>>, e: O, s: u32, d: u32) -> R<O> {
             return keep(m);
         }
         if tag_of(rt, m)? == BVAR {
-            let i = unbx(field(rt, m, 0)?) as u32;
+            let i = field(rt, m, 0)?.unbox() as u32;
             return Ok(Some(mk_bvar(rt, (i - d) as usize)?));
         }
         Ok(None)
@@ -663,12 +655,11 @@ pub fn lower<C: Core>(rt: &mut Rt<H<C>>, e: O, s: u32, d: u32) -> R<O> {
 }
 
 /// `instantiate e s subst`: a loose bound variable `s + i` becomes `subst[i]` (or `subst[n - 1 - i]` when
-/// `rev`), lifted under binders; those beyond are lowered by `n` (owned).
-pub fn instantiate<C: Core>(rt: &mut Rt<H<C>>, e: O, s: u32, subst: &[O], rev: bool) -> R<O> {
+/// `rev`), lifted under binders; those beyond are lowered by `n`.
+pub fn instantiate<C: Core>(rt: &mut Rt<H<C>>, e: Ref, s: u32, subst: &[Ref], rev: bool) -> R<Obj> {
     let n = subst.len() as u32;
     if n == 0 || s >= range(rt, e)? {
-        inc(e);
-        return Ok(e);
+        return Ok(e.to_owned());
     }
     replace(rt, e, &mut |rt, m, off| {
         let s1 = s + off;
@@ -676,7 +667,7 @@ pub fn instantiate<C: Core>(rt: &mut Rt<H<C>>, e: O, s: u32, subst: &[O], rev: b
             return keep(m);
         }
         if tag_of(rt, m)? == BVAR {
-            let i = unbx(field(rt, m, 0)?) as u32;
+            let i = field(rt, m, 0)?.unbox() as u32;
             if i >= s1 {
                 if i < s1 + n {
                     let k = (i - s1) as usize;
@@ -691,16 +682,16 @@ pub fn instantiate<C: Core>(rt: &mut Rt<H<C>>, e: O, s: u32, subst: &[O], rev: b
 }
 
 /// `hasLooseBVar e i`.
-pub fn has_loose_bvar<C: Core>(rt: &mut Rt<H<C>>, e: O, i: u32) -> R<bool> {
+pub fn has_loose_bvar<C: Core>(rt: &mut Rt<H<C>>, e: Ref, i: u32) -> R<bool> {
     if i >= range(rt, e)? { return Ok(false); }
     let mut seen = rustc_hash::FxHashSet::default();
     let mut todo = vec![(e, 0u32)];
     while let Some((m, off)) = todo.pop() {
-        if !seen.insert((m as usize, off)) || i + off >= range(rt, m)? {
+        if !seen.insert((m.addr(), off)) || i + off >= range(rt, m)? {
             continue;
         }
         match tag_of(rt, m)? {
-            BVAR => if unbx(field(rt, m, 0)?) as u32 == i + off { return Ok(true); },
+            BVAR => if field(rt, m, 0)?.unbox() as u32 == i + off { return Ok(true); },
             APP => { let x = field(rt, m, 0)?; let y = field(rt, m, 1)?; todo.extend([(x, off), (y, off)]) },
             LAM | FORALL => { let x = field(rt, m, 1)?; let y = field(rt, m, 2)?; todo.extend([(x, off), (y, off + 1)]) },
             LET => { let x = field(rt, m, 1)?; let y = field(rt, m, 2)?; let z = field(rt, m, 3)?; todo.extend([(x, off), (y, off), (z, off + 1)]) },
@@ -712,36 +703,29 @@ pub fn has_loose_bvar<C: Core>(rt: &mut Rt<H<C>>, e: O, i: u32) -> R<bool> {
     Ok(false)
 }
 
-/// `replaceImpl f? e` on Lean objects: `f?` (a Lean closure, borrowed) gives replacements, top-down (owned).
-pub fn replace_with<C: Core>(rt: &mut Rt<H<C>>, e: O, f: O) -> R<O> {
+/// `replaceImpl f? e` on Lean objects: `f?` (a Lean closure) gives replacements, top-down.
+pub fn replace_with<C: Core>(rt: &mut Rt<H<C>>, e: Ref, f: Ref) -> R<Obj> {
     replace(rt, e, &mut |rt, m, _| {
-        inc(f);
-        inc(m);
-        let r = rt.apply(f, &[m])?;
-        if is_scalar(r) {
+        let r = apply_closure(rt, f.to_owned(), [m.to_owned()])?;
+        if r.borrow().is_scalar() {
             return Ok(None);
         }
-        let v = unsafe { ctor_get(r, 0) };
-        inc(v);
-        dec(r);
-        Ok(Some(v))
+        Ok(Some(r.borrow().field(0).to_owned()))
     })
 }
 
-/// `instantiateMVars e` under Lean's metavariable context `mctx` (borrowed), which assigns metavariables the engine
-/// leaves unassigned (values with locals it does not know): the engine's instantiation, then each application of a
+/// `instantiateMVars e` under Lean's metavariable context `mctx`, which assigns metavariables the engine leaves
+/// unassigned (values with locals it does not know): the engine's instantiation, then each application of a
 /// metavariable `mctx` assigns replaced by its value applied to the arguments (beta-reduced), and of a delayed-assigned
 /// one whose pending metavariable is assigned by that value with its locals the arguments, as Lean's
-/// `instantiateMVars` does (owned).
-pub fn instantiate_mvars_in<C: Core>(rt: &mut Rt<H<C>>, mctx: O, e: O) -> R<O> {
+/// `instantiateMVars` does.
+pub fn instantiate_mvars_in<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref, e: Ref) -> R<Obj> {
     let e = instantiate_mvars(rt, e)?;
-    let r = instantiate_lean_assigned(rt, mctx, e);
-    dec(e);
-    r
+    instantiate_lean_assigned(rt, mctx, e.borrow())
 }
 
 
-fn instantiate_lean_assigned<C: Core>(rt: &mut Rt<H<C>>, mctx: O, e: O) -> R<O> {
+fn instantiate_lean_assigned<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref, e: Ref) -> R<Obj> {
     let [assigned, delayed] = rt.host.fns.assignment_helpers;
     replace(rt, e, &mut |rt, m, _| {
         if !has_mvar(rt, m)? {
@@ -762,60 +746,48 @@ fn instantiate_lean_assigned<C: Core>(rt: &mut Rt<H<C>>, mctx: O, e: O) -> R<O> 
             return Ok(None);
         }
         let name = field(rt, h, 0)?;
-        let v = rt.call_borrowing(assigned, &[mctx as u64, name as u64])? as O;
-        if !is_scalar(v) {
-            let value = instantiate_mvars_in(rt, mctx, unsafe { ctor_get(v, 0) });
-            dec(v);
+        let v = owned(rt.call_borrowing(assigned, &[mctx.raw() as u64, name.raw() as u64]))?;
+        if !v.borrow().is_scalar() {
+            let value = instantiate_mvars_in(rt, mctx, v.borrow().field(0));
+            drop(v);
             let value = value?;
-            let args = args.iter().map(|&a| instantiate_mvars_in(rt, mctx, a)).collect::<R<Vec<O>>>()?;
-            let r = beta(rt, value, &args);
-            dec(value);
-            for a in args {
-                dec(a);
-            }
-            return r.map(Some);
+            let args = args.iter().map(|&a| instantiate_mvars_in(rt, mctx, a)).collect::<R<Vec<Obj>>>()?;
+            let args: Vec<Ref> = args.iter().map(Obj::borrow).collect();
+            return beta(rt, value.borrow(), &args).map(Some);
         }
-        let d = rt.call_borrowing(delayed, &[mctx as u64, name as u64])? as O;
-        if is_scalar(d) {
+        let d = owned(rt.call_borrowing(delayed, &[mctx.raw() as u64, name.raw() as u64]))?;
+        if d.borrow().is_scalar() {
             return Ok(None);
         }
         // `DelayedMetavarAssignment { fvars, mvarIdPending }`.
-        let (fvars, pending) = unsafe { let a = ctor_get(d, 0); (ctor_get(a, 0), ctor_get(a, 1)) };
-        let n = unsafe { array_size(fvars) };
+        let a = d.borrow().field(0);
+        let (fvars, pending) = (a.field(0), a.field(1));
+        let n = fvars.array_size();
         if args.len() < n {
-            dec(d);
             return Ok(None);
         }
-        inc(pending);
-        let pending = build(rt, MVAR, &[pending as u64])?;
-        let value = instantiate_mvars_in(rt, mctx, pending);
-        dec(pending);
+        let pending = build(rt, MVAR, [pending.to_owned()], &[])?;
+        let value = instantiate_mvars_in(rt, mctx, pending.borrow());
+        drop(pending);
         let value = value?;
-        if has_mvar(rt, value)? {
-            dec(value);
-            dec(d);
+        if has_mvar(rt, value.borrow())? {
             return Ok(None);
         }
-        let xs: Vec<O> = (0..n).map(|i| unsafe { array_get(fvars, i) }).collect();
-        let body = abstract_(rt, value, &xs);
-        dec(value);
-        dec(d);
+        let xs: Vec<Ref> = (0..n).map(|i| fvars.array_get(i)).collect();
+        let body = abstract_(rt, value.borrow(), &xs);
+        drop(xs);
+        drop(value);
+        drop(d);
         let body = body?;
-        let args = args.iter().map(|&a| instantiate_mvars_in(rt, mctx, a)).collect::<R<Vec<O>>>()?;
-        let mut r = instantiate(rt, body, 0, &args[..n], true);
-        dec(body);
-        if let Ok(x) = r {
-            r = apply(rt, x, &args[n..]);
-        }
-        for a in args {
-            dec(a);
-        }
-        r.map(Some)
+        let args = args.iter().map(|&a| instantiate_mvars_in(rt, mctx, a)).collect::<R<Vec<Obj>>>()?;
+        let args: Vec<Ref> = args.iter().map(Obj::borrow).collect();
+        let r = instantiate(rt, body.borrow(), 0, &args[..n], true)?;
+        apply(rt, r, &args[n..]).map(Some)
     })
 }
 
-/// `f args` with the leading lambdas of `f` (borrowed) applied (Lean's `betaRev`; owned; `args` borrowed).
-fn beta<C: Core>(rt: &mut Rt<H<C>>, f: O, args: &[O]) -> R<O> {
+/// `f args` with the leading lambdas of `f` applied (Lean's `betaRev`).
+fn beta<C: Core>(rt: &mut Rt<H<C>>, f: Ref, args: &[Ref]) -> R<Obj> {
     let mut body = f;
     let mut k = 0;
     while k < args.len() && tag_of(rt, body)? == LAM {
@@ -840,31 +812,28 @@ mod tests {
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let rt = &mut layer.rt;
             let name = lean_rt::images::mk_name("replace.unassigned");
-            let var = build(rt, MVAR, &[name as u64]).unwrap();
-            let ty = build(rt, SORT, &[bx(0) as u64]).unwrap();
-            let mut nodes = vec![var, ty];
-            for (kind, fields) in [
-                (APP, vec![var as u64, var as u64]),
-                (LAM, vec![bx(0) as u64, ty as u64, var as u64, 1]),
-                (FORALL, vec![bx(0) as u64, ty as u64, var as u64, 2]),
-                (LET, vec![bx(0) as u64, ty as u64, var as u64, var as u64, 0]),
-                (MDATA, vec![bx(0) as u64, var as u64]),
-                (PROJ, vec![bx(0) as u64, bx(1) as u64, var as u64]),
+            let var = build(rt, MVAR, [unsafe { Obj::from_raw(name) }], &[]).unwrap();
+            let ty = build(rt, SORT, [Obj::scalar(0)], &[]).unwrap();
+            let mut nodes = vec![var.clone(), ty.clone()];
+            let zero = || Obj::scalar(0);
+            for (kind, fields, scalars) in [
+                (APP, vec![var.clone(), var.clone()], vec![]),
+                (LAM, vec![zero(), ty.clone(), var.clone()], vec![1]),
+                (FORALL, vec![zero(), ty.clone(), var.clone()], vec![2]),
+                (LET, vec![zero(), ty.clone(), var.clone(), var.clone()], vec![0]),
+                (MDATA, vec![zero(), var.clone()], vec![]),
+                (PROJ, vec![zero(), Obj::scalar(1), var.clone()], vec![]),
             ] {
-                let objects = match kind { APP | MDATA => 2, LET => 4, _ => 3 };
-                for &o in &fields[..objects] { inc(o as O); }
-                nodes.push(build(rt, kind, &fields).unwrap());
+                nodes.push(build(rt, kind, fields, &scalars).unwrap());
             }
-            for &node in &nodes {
+            for node in &nodes {
                 for shared in [false, true] {
-                    if shared { inc(node); }
-                    let replaced = replace(rt, node, &mut |_, _, _| Ok(None)).unwrap();
-                    assert_eq!(replaced, node);
-                    dec(replaced);
-                    if shared { dec(node); }
+                    let extra = shared.then(|| node.clone());
+                    let replaced = replace(rt, node.borrow(), &mut |_, _, _| Ok(None)).unwrap();
+                    assert!(replaced.borrow().same(node.borrow()));
+                    drop((replaced, extra));
                 }
             }
-            for node in nodes { dec(node); }
         }).unwrap().join().unwrap();
     }
 
@@ -921,15 +890,13 @@ mod tests {
         let x = var("unregistered");
         let e = node(APP, &[var("f"), x]);
         let (mut rt, p) = setup(x);
-        let result = find(&mut rt, e, p, false).unwrap();
+        let result = find(&mut rt, unsafe { Ref::from_raw(e) }, unsafe { Ref::from_raw(p) }, false).unwrap();
         dec(e);
-        unsafe {
-            assert_eq!(tag(result), 1);
-            let found = ctor_get(result, 0);
-            assert_eq!(tag(found) as usize, FVAR);
-            assert_eq!(lean_rt::name::name_string(ctor_get(found, 0)), "unregistered");
-        }
-        dec(result);
+        let found = result.borrow().field(0);
+        assert_eq!(result.borrow().tag(), 1);
+        assert_eq!(found.tag() as usize, FVAR);
+        assert_eq!(lean_rt::name::name_string(found.field(0).raw()), "unregistered");
+        drop(result);
         dec(p);
     }
 
@@ -939,12 +906,13 @@ mod tests {
         let partial = node(APP, &[f, a]);
         let e = node(APP, &[partial, b]);
         let (mut rt, p) = setup(partial);
-        let result = find(&mut rt, e, p, false).unwrap();
-        assert!(!is_scalar(result));
-        dec(result);
+        let r = |o: O| unsafe { Ref::from_raw(o) };
+        let result = find(&mut rt, r(e), r(p), false).unwrap();
+        assert!(!result.borrow().is_scalar());
+        drop(result);
         rt.host.extended = true;
         rt.host.visited.clear();
-        assert_eq!(find(&mut rt, e, p, true).unwrap(), bx(0));
+        assert_eq!(find(&mut rt, r(e), r(p), true).unwrap().into_raw(), bx(0));
         assert_eq!(rt.host.visited, [e, f, a, b]);
         // The same application in argument position is visited and can prune its children.
         inc(partial);
@@ -953,12 +921,12 @@ mod tests {
         rt.host.target = a;
         rt.host.skip = partial;
         rt.host.visited.clear();
-        assert_eq!(find(&mut rt, outer, p, true).unwrap(), bx(0));
+        assert_eq!(find(&mut rt, r(outer), r(p), true).unwrap().into_raw(), bx(0));
         assert_eq!(rt.host.visited, [outer, g, partial]);
         rt.host.skip = std::ptr::null_mut();
-        let result = find(&mut rt, outer, p, true).unwrap();
-        assert_eq!(unsafe { ctor_get(result, 0) }, a);
-        dec(result);
+        let result = find(&mut rt, r(outer), r(p), true).unwrap();
+        assert_eq!(result.borrow().field(0).raw(), a);
+        drop(result);
         dec(outer);
         dec(e);
         dec(p);
