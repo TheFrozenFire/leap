@@ -84,7 +84,10 @@ pub(super) fn with_caller<C: Core, T>(rt: &mut Rt<MetaHost<C>>, term: O, core: O
         (decl_name(&mut rt.host, ctor_get(fields.0, 0)), open_decls(&mut rt.host, ctor_get(pair, 0)),
             TermReader::from_lean(ctor_get(rest, 0), ctor_get(rest, 1)))
     };
+    let check = super::fun(rt, "Leap.termChecksDeprecation");
+    let check = rt.call_borrowing(check, &[term as u64])? != 0;
     let e = rt.host.elab();
+    let check = std::mem::replace(&mut e.check_deprecated, check);
     let name = std::mem::replace(&mut e.decl_name, name);
     let opens = std::mem::replace(&mut e.scope.opens, opens);
     let reader = std::mem::replace(&mut e.term_reader, reader);
@@ -93,6 +96,7 @@ pub(super) fn with_caller<C: Core, T>(rt: &mut Rt<MetaHost<C>>, term: O, core: O
     e.term_reader = reader;
     e.scope.opens = opens;
     e.decl_name = name;
+    e.check_deprecated = check;
     Ok(result)
 }
 
