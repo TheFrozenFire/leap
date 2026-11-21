@@ -37,6 +37,10 @@ pub enum MsgData {
     Tagged(Name, Box<MsgData>),
     /// An array of optional expression arguments.
     OptionalExprArray(Vec<Option<Expr>>),
+    /// Syntax formatted by Lean with the command's pretty-printing context.
+    Syntax(crate::syntax::Syntax),
+    /// The hint for an auto-bound identifier used with an incompatible type.
+    AutoImplicitFailure { name: Name, expected: &'static str },
 }
 
 impl From<&str> for MsgData {
@@ -103,7 +107,7 @@ impl MsgData {
             MsgData::OptionalExprArray(es) => out.extend(es.iter().flatten()),
             MsgData::Nest(_, m) | MsgData::Tagged(_, m) => m.roots(st, out),
             MsgData::Compose(ms) | MsgData::Note(ms) => ms.iter().for_each(|m| m.roots(st, out)),
-            MsgData::Text(_) | MsgData::ConstName(_) | MsgData::Name(_) | MsgData::Line | MsgData::Hint(_) => {}
+            MsgData::Text(_) | MsgData::ConstName(_) | MsgData::Name(_) | MsgData::Line | MsgData::Hint(_) | MsgData::Syntax(_) | MsgData::AutoImplicitFailure { .. } => {}
         }
     }
 
@@ -147,6 +151,10 @@ impl MsgData {
                 render_array(es.iter().map(|&e| Some(e)), show, out);
             }
             MsgData::OptionalExprArray(es) => render_array(es.iter().copied(), show, out),
+            MsgData::Syntax(stx) => out.push_str(&stx.text(names)),
+            MsgData::AutoImplicitFailure { name, expected } => {
+                out.push_str(&format!("\n\nHint: The auto-bound identifier `{}` cannot have type {expected}.", names.display(*name)));
+            }
         }
     }
 }

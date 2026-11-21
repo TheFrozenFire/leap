@@ -317,6 +317,23 @@ inductive NativeMsg where
   | hint (s : String)
   | exprArray (es : Array Expr)
   | optionalExprArray (es : Array (Option Expr))
+  | syntaxValue (stx : Syntax)
+  | autoImplicitFailure (name : Name) (expected : String)
+
+private def mkAutoImplicitFailureHint (name : Name) (expected : String) : MetaM MessageData := do
+  let message := m!"The identifier `{.ofName name}` is unknown, \
+    and Lean's `autoImplicit` option causes an unknown identifier to be treated as an implicitly \
+    bound variable with an unknown type. \
+    However, the unknown type cannot be {expected}, and {expected} is what Lean expects here. \
+    This is often the result of a typo or a missing `import` or `open` statement."
+  let suggestions : MessageData := match (← getSuggestions name).toList with
+    | [] => .nil
+    | [alt] =>
+      Format.line ++ Format.line ++ m!"Perhaps you meant `{.ofConstName alt}` in place of `{.ofName name}`?"
+    | alts =>
+      Format.line ++ Format.line ++ m!"Perhaps you meant one of these in place of `{.ofName name}`:" ++
+        .joinSep (alts.map (indentD m!"• `{.ofConstName ·}`")) .nil
+  return .hint' (message ++ suggestions)
 
 partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .text s => pure (.ofFormat (format s))
@@ -335,6 +352,8 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .hint s => pure (.hint' s)
   | .exprArray es => pure (es : MessageData)
   | .optionalExprArray es => pure (Lean.toMessageData es)
+  | .syntaxValue stx => pure (Lean.toMessageData stx)
+  | .autoImplicitFailure name expected => mkAutoImplicitFailureHint name expected
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=

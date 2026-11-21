@@ -1734,6 +1734,8 @@ fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::MsgData) ->
             Some(e) => Obj::ctor(1, [expr(&mut rt.host, *e)], 0),
             None => Obj::scalar(0),
         }))], 0),
+        MsgData::Syntax(stx) => Obj::ctor(16, [unsafe { Obj::from_raw(super::syntax::to_lean(&mut rt.host, stx)) }], 0),
+        MsgData::AutoImplicitFailure { name: id, expected } => Obj::ctor(17, [name(rt, *id), Obj::string(expected)], 0),
     }
 }
 
