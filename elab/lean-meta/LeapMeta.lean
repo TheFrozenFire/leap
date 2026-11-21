@@ -929,7 +929,7 @@ projection index (a natural literal) or the field name (a string literal), `leve
 constant's), and for an identifier's first field `suffix` the identifier's fields from it (a constant's name, else
 anonymous). -/
 def throwResolveLVal (fieldRef fullRef : Syntax) (e eType field levels suffix : Expr) : MetaM Unit := do
-  let fieldRef := if fieldRef.getPos?.isSome then fieldRef else ← getRef
+  let fieldRef ← if fieldRef.getPos?.isSome then pure fieldRef else getRef
   let us := levels.constLevels!
   let lval : Term.LVal := match field with
     | .lit (.natVal i) => .fieldIdx fieldRef i us
