@@ -965,6 +965,10 @@ impl<C: Core> Elab<C> {
                 "Int" => Some(self.oapp("Int.emod_pos_of_not_dvd", &[a[2], a[3], h])),
                 _ => None,
             },
+            ("Prod.Lex", 6) => {
+                let theorem = self.oname("Prod.of_not_lex");
+                Some(self.app_m(theorem, &[h])?)
+            }
             ("Not", 1) => {
                 let d = self.classical(a[0]);
                 Some(self.oapp_l("Decidable.of_not_not", &[], &[a[0], d, h]))
@@ -1085,7 +1089,7 @@ impl<C: Core> Elab<C> {
                 None => return Ok(0),
             },
             ("Prod.Lex", 6) => {
-                let theorem = self.m.n("Prod.of_lex");
+                let theorem = self.oname("Prod.of_lex");
                 self.app_m(theorem, &[h])?
             }
             ("And", 2) => {
