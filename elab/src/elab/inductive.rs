@@ -15,7 +15,8 @@ use crate::core::Core;
 use crate::env::{Const, Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
-use crate::meta::{Ex, MKind, MessagePart, R, err};
+use crate::meta::{Ex, MKind, R, err};
+use crate::meta::msg_data::MsgData;
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -595,7 +596,7 @@ impl<C: Core> Elab<C> {
                     }
                     if let Some(p) = members.ancestors.iter().find(|p| p.local == Some(inherited)) {
                         let parents = &parents_with_locals;
-                        let mut note = vec![MessagePart::Text(if parents.len() == 1 {
+                        let mut note = vec![MsgData::Text(if parents.len() == 1 {
                             "This projection was inherited from this structure's immediate parent ".into()
                         } else {
                             "This projection was inherited from one of this structure's immediate parents ".into()
@@ -603,11 +604,11 @@ impl<C: Core> Elab<C> {
                         for (i, parent) in parents.iter().enumerate() {
                             let sep = if i == 0 { "`" } else if parents.len() == 2 { " or `" }
                                 else if i + 1 == parents.len() { ", or `" } else { ", `" };
-                            note.extend([MessagePart::Text(sep.into()), MessagePart::ConstName(parent.structure), MessagePart::Text("`".into())]);
+                            note.extend([MsgData::Text(sep.into()), MsgData::ConstName(parent.structure), MsgData::Text("`".into())]);
                         }
                         return Err(Ex::Error(me.message_from_parts(vec![
-                            MessagePart::Text(format!("Field `{field_name}` has already been declared as a projection for an indirect parent structure `")),
-                            MessagePart::ConstName(p.s), MessagePart::Text("`".into()), MessagePart::Note(note),
+                            MsgData::Text(format!("Field `{field_name}` has already been declared as a projection for an indirect parent structure `")),
+                            MsgData::ConstName(p.s), MsgData::Text("`".into()), MsgData::Note(note),
                         ])));
                     }
                     if !members.inherited_projections.contains_key(&n) {
@@ -1034,7 +1035,7 @@ impl<C: Core> Elab<C> {
         let pn = match self.structure_name(t) {
             Ok(name) => name,
             Err(mut parts) => {
-                parts.push(MessagePart::Hint("This error is possibly due to a change in the `structure` syntax. Now the syntax is `structure S : Type extends P` rather than `structure S extends P : Type`.\n\nThe purpose of the change is to accommodate `structure S extends toP : P` syntax for naming parent projections.".into()));
+                parts.push(MsgData::Hint("This error is possibly due to a change in the `structure` syntax. Now the syntax is `structure S : Type extends P` rather than `structure S extends P : Type`.\n\nThe purpose of the change is to accommodate `structure S extends toP : P` syntax for naming parent projections.".into()));
                 return self.with_ref(&p.ty, |me| Err(Ex::Error(me.message_from_parts(parts))));
             }
         };
@@ -1188,22 +1189,22 @@ impl<C: Core> Elab<C> {
         Ok(local)
     }
 
-    fn parent_projection_hint() -> MessagePart {
-        MessagePart::Hint("The `toParent : P` syntax can be used to adjust the name for the parent projection".into())
+    fn parent_projection_hint() -> MsgData {
+        MsgData::Hint("The `toParent : P` syntax can be used to adjust the name for the parent projection".into())
     }
 
     fn duplicate_parent_projection(&mut self, proj: Name) -> Ex {
         let field = self.m.st_ref().names.display(proj);
         Ex::Error(self.message_from_parts(vec![
-            MessagePart::Text(format!("Field `{field}` has already been declared")), Self::parent_projection_hint(),
+            MsgData::Text(format!("Field `{field}` has already been declared")), Self::parent_projection_hint(),
         ]))
     }
 
     /// Lean's `withStruct` shares a parent already reached through another inheritance path.
     fn existing_structure_parent(&mut self, proj: Name, s: Name, t: Expr, members: &StructureFields, proj_ref: &Syntax) -> R<Option<Expr>> {
-        use MessagePart::{ConstName, Text};
+        use MsgData::{ConstName, Text};
         let names = &self.m.st_ref().names;
-        let describe = |parts: &mut Vec<MessagePart>, name| {
+        let describe = |parts: &mut Vec<MsgData>, name| {
             parts.push(Text(format!("field `{}`", names.display(name))));
             if let Some(&source) = members.sources.get(&name) {
                 parts.extend([Text(" from `".into()), ConstName(source), Text("`".into())]);
@@ -1502,7 +1503,7 @@ impl<C: Core> Elab<C> {
                     let names = &el.m.st_ref().names;
                     let header = format!("failed to generate projection `{}` for the 'Prop'-valued type `{}`, field must be a proof, but it has type",
                         names.display(name), names.display(s));
-                    let parts = vec![crate::meta::MessagePart::Text(header), crate::meta::MessagePart::Indent(d)];
+                    let parts = vec![crate::meta::msg_data::MsgData::Text(header), crate::meta::msg_data::MsgData::Indent(d)];
                     return Err(crate::meta::Ex::Error(el.message_from_parts(parts)));
                 }
                 let ty = el.m.mk_forall(&args, d)?;

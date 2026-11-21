@@ -72,7 +72,7 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     let autos = match rt.host.elab().auto_bound.clone() {
         None => bx(0),
         Some(xs) => unsafe {
-            let xs: Vec<_> = xs.into_iter().map(|x| handles::expr(&mut rt.host, x)).collect();
+            let xs: Vec<_> = xs.into_iter().map(|x| handles::expr(&mut rt.host, x).into_raw()).collect();
             let opt = alloc_ctor(1, 1, 0);
             ctor_set(opt, 0, lean_rt::prims::array::mk_array(&xs));
             opt
@@ -90,7 +90,7 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     let section: Vec<O> = section.into_iter().map(|(n, e)| unsafe {
         let p = alloc_ctor(0, 2, 0);
         ctor_set(p, 0, syntax::lean_name(&mut rt.host, n));
-        ctor_set(p, 1, handles::expr(&mut rt.host, e));
+        ctor_set(p, 1, handles::expr(&mut rt.host, e).into_raw());
         p
     }).collect();
     let section = lean_rt::prims::array::mk_array(&section);

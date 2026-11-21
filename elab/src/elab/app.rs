@@ -45,6 +45,7 @@ pub struct ElabSaved<C: Core> {
     pending: super::Pending,
     level_errors: super::level_errors::LevelErrors,
     synth: super::Synth,
+    synth_refs: super::SynthRefs,
     mvar_errors: super::mvar_errors::MVarErrors,
     level_names: usize,
     next_param_idx: u32,
@@ -78,6 +79,7 @@ pub(super) struct ElabBranch<S> {
     pending: super::Pending,
     level_errors: super::level_errors::LevelErrors,
     synth: super::Synth,
+    synth_refs: super::SynthRefs,
     level_names: Vec<Name>,
     let_recs: Vec<Vec<super::let_rec::LetRecToLift>>,
     next_param_idx: u32,
@@ -135,6 +137,7 @@ impl<C: Core> Elab<C> {
             pending: self.pending.clone(),
             level_errors: self.level_errors.clone(),
             synth: self.synth.clone(),
+            synth_refs: self.synth_refs.clone(),
             mvar_errors: self.mvar_errors.clone(),
             level_names: self.level_names.len(),
             next_param_idx: self.next_param_idx,
@@ -152,6 +155,7 @@ impl<C: Core> Elab<C> {
         self.pending = s.pending.clone();
         self.level_errors = s.level_errors.clone();
         self.synth = s.synth.clone();
+        self.synth_refs = s.synth_refs.clone();
         self.mvar_errors = s.mvar_errors.clone();
         self.level_names.truncate(s.level_names);
         self.next_param_idx = s.next_param_idx;
@@ -421,6 +425,7 @@ impl<C: Core> Elab<C> {
             pending: self.pending.clone(),
             level_errors: self.level_errors.clone(),
             synth: self.synth.clone(),
+            synth_refs: self.synth_refs.clone(),
             level_names: self.level_names.clone(),
             let_recs: self.let_recs_to_lift[base.let_recs..].to_vec(),
             next_param_idx: self.next_param_idx,
@@ -435,6 +440,7 @@ impl<C: Core> Elab<C> {
         self.pending = s.pending.clone();
         self.level_errors = s.level_errors.clone();
         self.synth = s.synth.clone();
+        self.synth_refs = s.synth_refs.clone();
         self.level_names = s.level_names.clone();
         self.let_recs_to_lift.truncate(base.let_recs);
         self.let_recs_to_lift.extend_from_slice(&s.let_recs);
