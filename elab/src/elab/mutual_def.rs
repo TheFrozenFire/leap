@@ -177,8 +177,10 @@ impl<C: Core> Elab<C> {
 
     fn elab_mutual_defs_core(&mut self, views: &[MutualView], vars: &[Var], scope_univs: Vec<Name>) -> R<Elaborated> {
         self.level_names = scope_univs;
-        let (var_fvars, var_autos) = self.elab_section_vars(vars)?;
-        let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
+        self.with_section_vars(vars, |me, var_fvars| me.elab_mutual_with_section_vars(views, vars, var_fvars))
+    }
+
+    fn elab_mutual_with_section_vars(&mut self, views: &[MutualView], vars: &[Var], var_fvars: Vec<Expr>) -> R<Elaborated> {
         self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars[var_fvars.len() - vars.len()..].iter().copied()).collect();
         let var_ids: Vec<u32> = var_fvars.iter().map(|&x| self.m.fvar_id(x)).collect();
         // Headers (`elabHeaders`), each under its own name generator and from the scope's universe names, its binders'

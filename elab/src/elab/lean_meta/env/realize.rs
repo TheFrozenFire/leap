@@ -237,6 +237,13 @@ pub(super) fn updated_state<C: Core>(rt: &mut Rt<H<C>>, o: O, previous: O) -> R<
     r.map(|(value, stable)| (value.into_raw(), stable))
 }
 
+pub(super) fn imported_state<C: Core>(rt: &mut Rt<H<C>>, input: &State, previous: O) -> R<O> {
+    let mut objects = std::mem::take(&mut rt.host.exts.realizations.objects);
+    let r = objects.copy_import(rt, unsafe { Ref::from_raw(input.0) }, unsafe { Ref::from_raw(previous) });
+    rt.host.exts.realizations.objects = objects;
+    r.map(Obj::into_raw)
+}
+
 impl Scopes {
     pub(super) fn retained_contexts(&self) -> usize { self.contexts.iter().filter(|c| c.strong_count() > 0).count() }
     pub(super) fn end_declaration(&mut self) { self.objects.end_declaration(); }
@@ -718,7 +725,7 @@ fn native_options<C: Core>(rt: &mut Rt<H<C>>, opts: O) -> R<crate::meta::Opts> {
         "maxSynthPendingDepth", "autoImplicit", "relaxedAutoImplicit", "match.ignoreUnusedAlts", "Elab.async",
         "maxHeartbeats", "synthInstance.maxHeartbeats", "backward.inferInstanceAs.wrap.reuseSubInstances",
         "tactic.hygienic", "tactic.simp.trace", "tactic.skipAssignedInstances", "backward.inferInstanceAs.wrap",
-        "backward.inferInstanceAs.wrap.instances", "backward.inferInstanceAs.wrap.data"].iter().enumerate() {
+        "backward.inferInstanceAs.wrap.instances", "backward.inferInstanceAs.wrap.data", "autoLift"].iter().enumerate() {
         value.set(key, unsafe { str_ref(array_get(values, i)) });
     }
     dec(values);

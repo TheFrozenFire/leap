@@ -337,18 +337,20 @@ mod tests {
             let args = [bx(0) as u64, ctx as u64, reference.0 as u64, bx(0) as u64];
             let references = unsafe { (*ctx).rc };
             for _ in 0..3 {
-                let f = super::super::fun(rt, "Leap.resumeInitsCommand");
+                let f = super::super::fun(rt, "Leap.finishCompilationCommand._boxed");
                 let closure = super::super::closure(rt, f).unwrap();
                 inc(ctx); inc(reference.0);
-                let out = env::State(rt.apply(closure, &[bx(0), ctx, reference.0, bx(0)]).unwrap());
+                let empty = lean_rt::prims::array::mk_array(&[]);
+                let out = env::State(rt.apply(closure, &[bx(0), empty, bx(0), ctx, reference.0, bx(0)]).unwrap());
                 assert_eq!(unsafe { tag(out.0) }, 0);
                 assert_eq!(unsafe { (*reference.0).rc }, 1, "a command closure must consume its arguments");
                 assert_eq!(unsafe { (*ctx).rc }, references);
             }
             let environment = env::environment(rt, crate::name::Name::ANON).unwrap();
+            let opts = env::State(super::super::options::header(rt).unwrap());
             for name in ["Leap.commandOptions", "Lean.Name.isAnonymous"] {
                 let name = env::State(lean_rt::images::mk_name(name));
-                let result = env::State(env::eval_const_at(rt, environment.0, name.0).unwrap() as O);
+                let result = env::State(env::eval_const_at(rt, environment.0, opts.0, name.0).unwrap() as O);
                 assert_eq!(unsafe { tag(result.0) }, 1);
                 let closure = unsafe { ctor_get(result.0, 0) };
                 inc(closure);

@@ -42,7 +42,10 @@ unsafe fn lookup(map: O, key: O) -> Option<O> {
 
 /// Lean's class queries read the state of this environment, including local extension versions: `f` of the entry for
 /// `name` in map `map` (0: classes, 1: out-level parameters) of the class extension's state in `env` (both borrowed).
-fn class_entry<C: Core, T>(rt: &mut Rt<H<C>>, env: O, name: O, map: usize, f: impl FnOnce(Option<O>) -> T) -> R<T> {
+fn class_entry<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O, map: usize, f: impl FnOnce(Option<O>) -> u64) -> R<u64> {
+    if !engine_environment(env) {
+        return rt.fallback(&[env as u64, name as u64]);
+    }
     let p = if let Some(p) = rt.host.exts.class_extension { p } else {
         let f = rt.find_str("Lean.classExtension").expect("class extension");
         let p = rt.call(f, &[])? as O;
@@ -56,8 +59,8 @@ fn class_entry<C: Core, T>(rt: &mut Rt<H<C>>, env: O, name: O, map: usize, f: im
 }
 
 /// An entry's positions, an `Option`.
-fn positions(value: Option<O>) -> Obj {
-    unsafe { Obj::from_raw(value.map_or(bx(0), |value| { inc(value); some(value) })) }
+fn positions(value: Option<O>) -> u64 {
+    value.map_or(bx(0), |value| { inc(value); some(value) }) as u64
 }
 
 /// Whether an entry has out-parameters.
@@ -68,35 +71,35 @@ fn has_out(value: Option<O>) -> bool {
 lean_rt::prim! {
     /// `isClass (env) (n : @&)`.
     fn is_class[C: Core](rt: H<C>, env: Obj, name: Ref) -> bool {
-        class_entry(rt, env.borrow().raw(), name.raw(), 0, |v| v.is_some())
+        Ok(class_entry(rt, env.borrow().raw(), name.raw(), 0, |v| v.is_some() as u64)? != 0)
     }
 }
 lean_rt::prim! {
     fn is_class_boxed[C: Core](rt: H<C>, env: Obj, name: Obj) -> Obj {
-        Ok(Obj::scalar(class_entry(rt, env.borrow().raw(), name.borrow().raw(), 0, |v| v.is_some())? as usize))
+        owned(class_entry(rt, env.borrow().raw(), name.borrow().raw(), 0, |v| bx(v.is_some() as usize) as u64))
     }
 }
 lean_rt::prim! {
     /// `getOutParamPositions? (env) (n : @&)`.
     fn out_params[C: Core](rt: H<C>, env: Obj, name: Ref) -> Obj {
-        class_entry(rt, env.borrow().raw(), name.raw(), 0, positions)
+        owned(class_entry(rt, env.borrow().raw(), name.raw(), 0, positions))
     }
 }
 lean_rt::prim! {
     /// `getOutLevelParamPositions? (env) (n : @&)`.
     fn out_level_params[C: Core](rt: H<C>, env: Obj, name: Ref) -> Obj {
-        class_entry(rt, env.borrow().raw(), name.raw(), 1, positions)
+        owned(class_entry(rt, env.borrow().raw(), name.raw(), 1, positions))
     }
 }
 lean_rt::prim! {
     /// `hasOutParams (env) (n : @&)`.
     fn has_out_params[C: Core](rt: H<C>, env: Obj, name: Ref) -> bool {
-        class_entry(rt, env.borrow().raw(), name.raw(), 0, has_out)
+        Ok(class_entry(rt, env.borrow().raw(), name.raw(), 0, |v| has_out(v) as u64)? != 0)
     }
 }
 lean_rt::prim! {
     fn has_out_params_boxed[C: Core](rt: H<C>, env: Obj, name: Obj) -> Obj {
-        Ok(Obj::scalar(class_entry(rt, env.borrow().raw(), name.borrow().raw(), 0, has_out)? as usize))
+        owned(class_entry(rt, env.borrow().raw(), name.borrow().raw(), 0, |v| bx(has_out(v) as usize) as u64))
     }
 }
 

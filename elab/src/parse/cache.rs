@@ -32,31 +32,29 @@ struct Saved {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Plan {
+struct SavedExport {
     names: NameDelta,
     builtin: String,
     modules: FxHashMap<String, super::state::Module>,
-    prefixes: Vec<Vec<String>>,
 }
 
 /// Restore the parser export's interned names before restoring tables that refer to them.
-pub fn load_plan(path: &Path, names: &mut Names) -> Option<(super::state::Export, Vec<Vec<String>>)> {
+pub fn load_export(path: &Path, names: &mut Names) -> Option<super::state::Export> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
         Err(e) => panic!("{}: {e}", path.display()),
     };
-    let plan: Plan = bincode::deserialize(&bytes).expect("parser import plan");
-    plan.names.restore(names);
-    let export = super::state::Export::from_modules(serde_json::from_str(&plan.builtin).expect("builtin parsers"), plan.modules);
-    Some((export, plan.prefixes))
+    let export: SavedExport = bincode::deserialize(&bytes).expect("cached parser export");
+    export.names.restore(names);
+    Some(super::state::Export::from_modules(serde_json::from_str(&export.builtin).expect("builtin parsers"), export.modules))
 }
 
-pub fn save_plan(path: &Path, names: &Names, first_name: usize, mut export: super::state::Export, prefixes: Vec<Vec<String>>) -> (super::state::Export, Vec<Vec<String>>) {
-    let plan = Plan { names: NameDelta::capture(names, first_name), builtin: export.builtin.to_string(), modules: std::mem::take(&mut export.modules), prefixes };
-    crate::env::replace(path, &bincode::serialize(&plan).expect("serialize parser import plan")).expect("save parser import plan");
-    export.modules = plan.modules;
-    (export, plan.prefixes)
+pub fn save_export(path: &Path, names: &Names, first_name: usize, mut export: super::state::Export) -> super::state::Export {
+    let saved = SavedExport { names: NameDelta::capture(names, first_name), builtin: export.builtin.to_string(), modules: std::mem::take(&mut export.modules) };
+    crate::env::replace(path, &bincode::serialize(&saved).expect("serialize parser export")).expect("save parser export");
+    export.modules = saved.modules;
+    export
 }
 
 #[derive(Default)]
@@ -163,7 +161,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn import_plan_restores_names_entries_and_visibility() {
+    fn parser_export_restores_names_entries_and_visibility() {
         let path = std::env::temp_dir().join(format!("leap-parser-plan-{}", std::process::id()));
         let mut names = Names::new();
         names.of("Snapshot.existing");
@@ -174,17 +172,15 @@ mod tests {
             "{\"module\":[\"Project\"],\"imports\":[{\"module\":[\"Dep\"],\"exported\":true}],\"entries\":[]}\n",
         );
         let original = super::super::state::Export::from_jsonl(source, &mut names);
-        let prefixes = vec![vec!["Dep".into()]];
-        let (original, _) = save_plan(&path, &names, first, original, prefixes.clone());
+        let original = save_export(&path, &names, first, original);
         let mut restored_names = Names::new();
         restored_names.of("Snapshot.existing");
-        let (restored, restored_prefixes) = load_plan(&path, &mut restored_names).unwrap();
+        let restored = load_export(&path, &mut restored_names).unwrap();
         assert_eq!(restored_names.len(), names.len());
         for i in 0..names.len() {
             assert_eq!(restored_names.display(Name(i as u32)), names.display(Name(i as u32)));
         }
         assert_eq!(restored.builtin, original.builtin);
-        assert_eq!(restored_prefixes, prefixes);
         let imports = vec![super::super::state::Import { module: "Project".into(), exported: true, all: false }];
         assert_eq!(restored.parser_sources(&imports), original.parser_sources(&imports));
         for (module, entries) in original.modules {

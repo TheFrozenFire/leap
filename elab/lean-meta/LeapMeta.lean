@@ -42,15 +42,29 @@ structure LakeSetting where
   frontend : Bool
   deriving FromJson
 
+structure LakeModuleSettings where
+  settings : Array LakeSetting
+  package : Option PkgId
+  deriving FromJson
+
+structure LakeSetup where
+  settings : Array LakeSetting
+  options : Options
+  package : Option PkgId
+
 /-- The raw, typed setup options supplied to Lean's header import, including weak prefixes. -/
-def importOptions (json : String) : IO (Array LakeSetting × Options) := do
-  let settings : Array LakeSetting ← IO.ofExcept <| Json.parse json >>= fromJson?
-  return (settings, settings.foldl (init := {}) fun opts s => opts.insert s.name.toName s.value.toDataValue)
+def importOptions (json : String) : IO LakeSetup := do
+  let setup : LakeModuleSettings ← IO.ofExcept <| Json.parse json >>= fromJson?
+  let opts := setup.settings.foldl (init := {}) fun opts s => opts.insert s.name.toName s.value.toDataValue
+  return ⟨setup.settings, opts, setup.package⟩
+
+def installModulePackage (env : Environment) (setup : LakeSetup) : Environment :=
+  env.setModulePackage setup.package
 
 /-- Reparse Lake's settings after the header has run the imported initializers. An initializer
 from an unrelated module in the same build can also have registered an option in the process. -/
-def moduleOptions (env : Environment) (setup : Array LakeSetting × Options) : IO (Array (String × String)) := do
-  let (settings, opts) := setup
+def moduleOptions (env : Environment) (setup : LakeSetup) : IO (Array (String × String)) := do
+  let ⟨settings, opts, _⟩ := setup
   let decls ← getOptionDecls
   let mut raw : Options := {}
   for entry in settings do
@@ -300,6 +314,7 @@ inductive NativeMsg where
   | indent (e : Expr)
   | hasTypeButIsExpected (actual expected : Expr)
   | hint (s : String)
+  | exprArray (es : Array Expr)
 
 partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .text s => pure (.ofFormat (format s))
@@ -316,6 +331,7 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .indent e => pure (indentExpr e)
   | .hasTypeButIsExpected actual expected => mkHasTypeButIsExpectedMsg actual expected
   | .hint s => pure (.hint' s)
+  | .exprArray es => pure (es : MessageData)
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=
@@ -578,6 +594,7 @@ def FrameSpec.coreContext (s : FrameSpec) : IO Core.Context := do
     fileName, fileMap, options := fo.options, currNamespace := s.currNamespace, openDecls := s.openDecls,
     maxRecDepth := s.maxRecDepth?.getD fo.maxRecDepth, currRecDepth := s.recDepth, ref := s.ref, maxHeartbeats := fo.maxHeartbeats,
     initHeartbeats, quotContext := s.mainModule, currMacroScope := s.nextMacroScope,
+    diag := diagnostics.get fo.options,
     suppressElabErrors := ← suppressElabErrors }
   return ctx
 
@@ -634,6 +651,7 @@ structure Out (α : Type) where
   own where it ran the code. -/
   infoTrees : Array Elab.InfoTree
   postponed : Array Meta.PostponedEntry
+  reduction? : Option (Array (Name × Nat) × Array (Name × Nat)) := none
 
 private structure FrontendProfile where
   startTime : Float
@@ -705,11 +723,16 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
     captureFrontendTrace cs.traceState
     setAuxDeclNGen cs.auxDeclNGen
     commitMessages initial cs.messages
+    let collect (counters : PHashMap Name Nat) :=
+      counters.foldl (fun acc name count => acc.push (name, count)) #[]
+    let diag := ms.diag
+    let reduction? := if diag.unfoldCounter.isEmpty && diag.unfoldAxiomCounter.isEmpty then none
+      else some (collect diag.unfoldCounter, collect diag.unfoldAxiomCounter)
     return {
       result, env := cs.env, mctx := ms.mctx, nextMacroScope := cs.nextMacroScope, levelNames := ts.levelNames,
       pending := pendingOuts ts,
       infoTrees := cs.infoState.trees.toArray.map (·.substitute cs.infoState.assignment),
-      postponed := ms.postponed.toArray }
+      postponed := ms.postponed.toArray, reduction? }
   | .error e =>
     return {
       result := .error (.error .missing (toString e)), env := s.env, mctx := s.mctx,
@@ -1055,6 +1078,22 @@ def tacticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :
     let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
       (← addMessageContext (goalsToMessageData goals))
     msg.toString
+
+/-- Add a native Meta call's reduction events to the diagnostics of its Lean caller. -/
+def addNativeReductionDiagnostics (s : Meta.State) (unfolded axioms : Array (Name × Nat)) : Meta.State :=
+  let addCounts (m : PHashMap Name Nat) (counts : Array (Name × Nat)) :=
+    counts.foldl (fun m (name, count) => m.insert name (count + (m.find? name).getD 0)) m
+  { s with diag := {
+      s.diag with
+      unfoldCounter := addCounts s.diag.unfoldCounter unfolded
+      unfoldAxiomCounter := addCounts s.diag.unfoldAxiomCounter axioms } }
+
+/-- Report the native Meta state at the end of an elaboration scope with diagnostics enabled. -/
+def reportNativeReductionDiagnostics (s : FrameSpec) (unfolded axioms : Array (Name × Nat)) :
+    IO (Out Unit) :=
+  runFrame s do
+    modifyThe Meta.State fun state => addNativeReductionDiagnostics state unfolded axioms
+    Meta.reportDiag
 
 /-- `Simp.reportDiag` of a native simp tactic's counters (`withSimpDiagnostics`). -/
 def reportSimpDiag (s : FrameSpec) (usedCounts triedCounts : Array (Meta.Origin × Nat)) (congrCounts : Array (Name × Nat)) :
@@ -1712,13 +1751,16 @@ unsafe def sameLCNFEntries (env : Environment) (ext : Name)
 /-- The compilations `env`'s module postponed and has not resumed, each group once (not those of the modules it
 imports, which its importers take from those modules). -/
 def pendingCompilations (env : Environment) : Array Compiler.LCNF.PostponedCompileDecls := Id.run do
+  let ext := Compiler.LCNF.postponedCompileDeclsExt
+  let pending := ext.getState env
   let mut seen : NameSet := {}
-  let mut out := #[]
-  for (_, e) in Compiler.LCNF.postponedCompileDeclsExt.getState env do
-    if !e.declNames.any seen.contains && e.declNames.all (env.getModuleIdxFor? · |>.isNone) then
-      seen := e.declNames.foldl (·.insert ·) seen
-      out := out.push e
-  return out
+  let mut groups := #[]
+  for group in ext.getEntries env do
+    if let some name := group.declNames[0]? then
+      if !seen.contains name && pending.find? name == some group then
+        seen := seen.insert name
+        groups := groups.push group
+  return groups.reverse
 
 /-- The entries extension `ext` exports at each olean level. A module exports its still-pending compilation groups
 so a demand from an importer can resume them in the producer's environment. -/
@@ -2772,6 +2814,51 @@ def structureTrace (s : FrameSpec) (cls : Name) (parts : Array StructureTracePar
     resetTraceState
     return t
 
+/-- Run a captured message's delayed printer in its own metavariable context. -/
+@[extern "leap_render_captured_message"]
+opaque renderCapturedMessage (render : Option PPContext → BaseIO Dynamic)
+    (ctx? : Option PPContext) : BaseIO Dynamic
+
+private partial def isolateTracePrinter : MessageData → MessageData
+  | .ofLazy f hasSorry => .ofLazy (renderCapturedMessage f) hasSorry
+  | .withContext ctx msg => .withContext ctx (isolateTracePrinter msg)
+  | .withNamingContext ctx msg => .withNamingContext ctx (isolateTracePrinter msg)
+  | .ofOriginatingSyntax stx msg => .ofOriginatingSyntax stx (isolateTracePrinter msg)
+  | .ofWidget w msg => .ofWidget w (isolateTracePrinter msg)
+  | .nest n msg => .nest n (isolateTracePrinter msg)
+  | .group msg => .group (isolateTracePrinter msg)
+  | .compose lhs rhs => .compose (isolateTracePrinter lhs) (isolateTracePrinter rhs)
+  | .tagged tag msg => .tagged tag (isolateTracePrinter msg)
+  | .trace data msg children => .trace data (isolateTracePrinter msg) (children.map isolateTracePrinter)
+  | msg => msg
+
+/-- Build a trace element from a native Meta operation's contextualized message. -/
+def nativeMetaTrace (ref : Syntax) (cls : Name) (msg : MessageData) (outcome start stop : Nat)
+    (heartbeats : Bool) (children : Array TraceElem) : TraceElem :=
+  let result? := match outcome with
+    | 0 => none
+    | 1 => some TraceResult.success
+    | 2 => some TraceResult.failure
+    | _ => some TraceResult.error
+  let scale := if heartbeats then 1.0 else 1e9
+  let data : TraceData := {
+    cls
+    collapsed := result?.isSome
+    result?
+    startTime := start.toFloat / scale
+    stopTime := stop.toFloat / scale
+  }
+  let node (header : MessageData) := MessageData.trace data header (children.map (·.msg))
+  let msg := isolateTracePrinter msg
+  let msg := match result?, msg with
+    | some _, .withNamingContext naming (.withContext ctx header) =>
+      .withContext ctx (node (.withNamingContext naming header))
+    | _, _ => node msg
+  { ref, msg }
+
+def appendNativeMetaTraces (state : Core.State) (entries : Array TraceElem) : Core.State :=
+  { state with traceState.traces := entries.foldl (·.push ·) state.traceState.traces }
+
 def flushNativeTraces (s : FrameSpec) (entries : Array TraceElem) : IO (Out Unit) :=
   runFrame s <| withOptions (fun _ => s.opts) do
     modifyTraces (fun traces => entries.foldl (·.push ·) traces)
@@ -2803,32 +2890,34 @@ def defDerivingCommand (declName : Name) (classes : Array Syntax) : Command.Comm
 
 /-- The inline attributes `inlines` (kinds numbered as `InlineAttributeKind`; an attribute application runs the
 attribute's `add`, Lean's own marks `setInlineAttribute`) and the
-implementations `impls` (`setImplementedBy`), then Lean's `compileDecls` on each group of `groups` in turn, as a
-command (run by `runCommand`): a group in a `noncomputable section` logs no error unless one of its definitions is
-`meta` (`PreDefinition.compileDecl`). -/
+implementations `impls` (`setImplementedBy`), then Lean's `compileDecls` on each group of `groups` in turn.
+A group in a `noncomputable section` logs no error unless one of its definitions is `meta` (`PreDefinition.compileDecl`). -/
+def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × Bool))
+    (postpone : Bool) : CoreM Unit := do
+  for (n, k, attr) in inlines do
+    let kind : Compiler.InlineAttributeKind := match k with
+      | 0 => .inline | 1 => .noinline | 2 => .macroInline | 3 => .inlineIfReduce | _ => .alwaysInline
+    if attr then
+      let attrName := #[`inline, `noinline, `macro_inline, `inline_if_reduce, `always_inline][k]!
+      let impl ← ofExcept (getAttributeImpl (← getEnv) attrName)
+      impl.add n .missing .global
+    else
+      setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
+  for (n, i) in impls do
+    Lean.setImplementedBy n i
+  -- With `postpone`, Lean's checks run now and code is generated when something needs it
+  -- (`compiler.postponeCompile`): `meta` definitions at once, others when a compilation that runs code reaches them
+  -- (`resumeCompilation`). A module whose code other modules run at compile time is compiled at once. A file that
+  -- sets `compiler.postponeCompile` itself has it as set.
+  let opts ← getOptions
+  let postpone := if opts.contains `compiler.postponeCompile then Compiler.compiler.postponeCompile.get opts else postpone
+  withOptions (Compiler.compiler.postponeCompile.set · postpone) do
+    for (names, noncomputableSection) in groups do
+      compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
+
 def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × Bool))
     (postpone : Bool) : Command.CommandElab := fun _ =>
-  Command.liftCoreM do
-    for (n, k, attr) in inlines do
-      let kind : Compiler.InlineAttributeKind := match k with
-        | 0 => .inline | 1 => .noinline | 2 => .macroInline | 3 => .inlineIfReduce | _ => .alwaysInline
-      if attr then
-        let attrName := #[`inline, `noinline, `macro_inline, `inline_if_reduce, `always_inline][k]!
-        let impl ← ofExcept (getAttributeImpl (← getEnv) attrName)
-        impl.add n .missing .global
-      else
-        setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
-    for (n, i) in impls do
-      Lean.setImplementedBy n i
-    -- With `postpone`, Lean's checks run now and code is generated when something needs it
-    -- (`compiler.postponeCompile`): `meta` definitions at once, others when a compilation that runs code reaches them
-    -- (`resumeCompilation`). A module whose code other modules run at compile time is compiled at once. A file that
-    -- sets `compiler.postponeCompile` itself has it as set.
-    let opts ← getOptions
-    let postpone := if opts.contains `compiler.postponeCompile then Compiler.compiler.postponeCompile.get opts else postpone
-    withOptions (Compiler.compiler.postponeCompile.set · postpone) do
-      for (names, noncomputableSection) in groups do
-        compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
+  Command.liftCoreM <| compileDeclarations inlines impls groups postpone
 
 /-- Lean's parser extension takes up the entries a command of the native elaborator registered (`scope`: 0 global, 1
 scoped to `ns`, 2 local), as `addSyntaxNodeKind`, `addToken`, `addParserCategory` and the parser attributes add them;
@@ -2857,15 +2946,23 @@ def parserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension
 /-- The `[init]` declarations the build's process has run. -/
 initialize ranInits : IO.Ref NameSet ← IO.mkRef {}
 
-/-- The module's `[init]` declarations and their initializers, which every importer runs, compiled before the module
-ends: their postponed compilations resumed. -/
-def resumeInitsCommand : Command.CommandElab := fun _ => Command.liftCoreM do
+/-- Compile the module's initializers for importers, or all of its remaining groups for complete IR output. -/
+def finishCompilationCommand (complete : Bool) (demanded : Array Name) : Command.CommandElab := fun _ => Command.liftCoreM do
   let opts ← getOptions
-  let inits := (regularInitAttr.ext.getState (← getEnv)).2.foldl (init := #[]) fun acc decl initDecl => acc.push (decl, initDecl)
-  for (decl, initDecl) in inits do
-    for n in [decl, initDecl] do
-      if (Compiler.LCNF.postponedCompileDeclsExt.getState (← getEnv)).contains n then
-        Compiler.LCNF.resumeCompilation n opts
+  if complete then
+    let opts := Compiler.compiler.inLeanIR.set (maxHeartbeats.set opts 0) true
+    withReader (fun ctx => { ctx with options := opts, maxHeartbeats := 0 }) do
+      for group in pendingCompilations (← getEnv) do
+        for name in group.declNames do
+          Compiler.LCNF.resumeCompilation name opts
+  else
+    for name in demanded do
+      Compiler.LCNF.resumeCompilation name opts
+    let inits := (regularInitAttr.ext.getState (← getEnv)).2.foldl (init := #[]) fun acc decl initDecl => acc.push (decl, initDecl)
+    for (decl, initDecl) in inits do
+      for n in [decl, initDecl] do
+        if (Compiler.LCNF.postponedCompileDeclsExt.getState (← getEnv)).contains n then
+          Compiler.LCNF.resumeCompilation n opts
 
 /-- Resume a finished module's pending group in its completed environment. -/
 def resumeProducerCompilation (env : Environment) (decl : Name) (opts : Options)
@@ -2879,7 +2976,25 @@ def resumeProducerCompilation (env : Environment) (decl : Name) (opts : Options)
   let (env, state) ← action.run ctx { env }
   let diagnostics := if state.messages.reportedPlusUnreported.isEmpty && state.traceState.traces.isEmpty then none
     else some (state.messages, state.traceState.traces)
-  return (env, diagnostics)
+  return (if state.messages.hasErrors then none else env, diagnostics)
+
+/-- Demand code from a runtime entry that only has a persistent environment and options. -/
+def resumeRuntimeCompilation (env : Environment) (decl : Name) (opts : Options) :
+    IO (Except String Environment) := do
+  let opts := maxHeartbeats.set opts 0
+  let (fileName, fileMap) ← fileRef.get
+  let ctx : Core.Context := { fileName, fileMap, options := opts }
+  let compile : CoreM Unit := Compiler.LCNF.resumeCompilation decl opts
+  match ← (compile.run ctx { env }).toBaseIO with
+  | .ok (_, state) =>
+    if state.messages.hasErrors then
+      let errors := state.messages.reportedPlusUnreported.toList.filter (·.severity matches .error)
+      return .error (String.intercalate "\n" (← errors.mapM (·.toString)))
+    return .ok state.env
+  | .error ex => return .error (← exceptionToString ex)
+
+def pendingCompilation (env : Environment) (decl : Name) : Option Compiler.LCNF.PostponedCompileDecls :=
+  (Compiler.LCNF.postponedCompileDeclsExt.getState env).find? decl
 
 def mergeProducerDiagnostics (diagnostics : MessageLog × PersistentArray TraceElem) : CoreM Unit :=
   modify fun state => { state with
@@ -2943,7 +3058,7 @@ def realizationNativeOptions (opts : Options) : Array String := #[
   toString (Lean.Meta.tactic.hygienic.get opts), toString (opts.getBool `tactic.simp.trace false),
   toString (Lean.Meta.tactic.skipAssignedInstances.get opts),
   toString (backward.inferInstanceAs.wrap.get opts), toString (backward.inferInstanceAs.wrap.instances.get opts),
-  toString (backward.inferInstanceAs.wrap.data.get opts)]
+  toString (backward.inferInstanceAs.wrap.data.get opts), toString (Lean.Meta.autoLift.get opts)]
 
 /-- Run a realization callback with the native state belonging to its saved environment. -/
 @[extern "leap_realize_value_isolated"]

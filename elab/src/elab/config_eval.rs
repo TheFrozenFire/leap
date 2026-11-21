@@ -322,9 +322,8 @@ impl<C: Core> Elab<C> {
         } else {
             self.stx(r#"(Lean.Parser.Command.declValSimple ":=" $v (Lean.Parser.Termination.suffix (null) (null)) (null))"#, &[("v", One(val))])
         };
-        // The generated config-item definition's declaration identifier points to the supplied function name.
-        let id_info = if where_ { x.synth_info() } else { crate::syntax::Info::None };
-        let id = self.stx_with_info(id_info, "(Lean.Parser.Command.declId $x (null))", &[("x", One(x))]);
+        // A generated declaration identifier points to the supplied function name.
+        let id = self.stx_with_info(x.synth_info(), "(Lean.Parser.Command.declId $x (null))", &[("x", One(x))]);
         self.stx(
             r#"(Lean.Parser.Command.declaration $mods (Lean.Parser.Command.definition "def" $id (Lean.Parser.Command.optDeclSig (null $bs*) (null (Lean.Parser.Term.typeSpec ":" $t))) $body (null)))"#,
             &[("mods", One(mods)), ("id", One(id)), ("bs", Many(bs)), ("t", One(t)), ("body", One(body))],
@@ -360,6 +359,7 @@ impl<C: Core> Elab<C> {
     fn expand_declare_config_elab(&mut self, c: &Syntax, monad: ConfigMonad) -> R<()> {
         let k = self.fresh_macro_scope();
         let (doc, vis, elab_name, ty, entries) = (c.arg(0), c.arg(1), c.arg(3), c.arg(4), c.arg(6));
+        let reference = Syntax::node(self.k.null, vec![c.arg(2), elab_name.clone(), ty.clone()]);
         let binders: Vec<Syntax> = c.arg(5).args().to_vec();
         let elab_id = elab_name.ident_name().ok_or_else(|| Ex::Error("config elaborator name".into()))?;
         let suffix = self.m.n("evalConfigItem");
@@ -444,8 +444,10 @@ impl<C: Core> Elab<C> {
         let body = self.q_do(vec![e1, e2, e3]);
         let mods = self.q_mods(doc, vis, false);
         let def = self.q_def(mods, elab_name, bs, ret, body, false);
-        self.q_elab(&item_cmd)?;
-        self.q_elab(&def)
+        self.with_ref(&reference, |me| {
+            me.q_elab(&item_cmd)?;
+            me.q_elab(&def)
+        })
     }
 
     /// `getBracketedBinderArgs`: the arguments a binder binds, `_` for an anonymous instance.
