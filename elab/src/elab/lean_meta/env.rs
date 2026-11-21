@@ -567,7 +567,10 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     if let Some(o) = rt.host.exts.envs.get(&module.0) {
         return Ok(o.clone());
     }
-    if let Some(env) = realize::active_environment(rt, module) {
+    if let Some(mut env) = realize::active_environment(rt, module) {
+        if let Some(states) = &rt.host.exts.forwarded_exts && env_exts(env.0)? != states.0 {
+            env = State(with_env_kernel(env.0, |kernel| replace_field(kernel, 3, states.clone().into_object())));
+        }
         rt.host.exts.envs.insert(module.0, env.clone());
         return Ok(env);
     }
@@ -2945,8 +2948,7 @@ fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
     }
 }
 
-/// Keep the states extensions `idxs` (without records) have in environment `env` (borrowed), which a command of the
-/// current module made, as the module's.
+/// Carry the changed states of extensions `idxs` into the enclosing Lean command or the module.
 pub fn carry<C: Core>(rt: &mut Rt<H<C>>, env: O, idxs: &[usize]) -> R<()> {
     if idxs.is_empty() { return Ok(()); }
     let v = exts_version(env_exts(env)?)?;
