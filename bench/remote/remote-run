@@ -30,19 +30,23 @@ key=$(echo "$top" | sha256sum | cut -c1-16)
 
 # Any failure before CMD runs (lease, resume, sync, build) exits nonzero, never with CMD's status.
 ran=
+before_command='failed before running the command'
 tmps=()
 finish() {
   local status=$?
   # A connection lost while the VM was being prepared (ssh's and rsync's 255) is the VM's failure: it runs again.
   if [ -z "$ran" ] && [ "$status" = 255 ] && [ -n "${id:-}" ] && ! is_host "$id"; then lost preparation; fi
   [ -n "$ran" ] || [ "$status" != 0 ] || status=1
-  [ -n "$ran" ] || say "failed before running the command"
+  [ -n "$ran" ] || say "$before_command"
   [ -z "${id:-}" ] || vm_release "$id"
   [ -z "${SHARED_PINNED:-}" ] || shared_unpin
   rm -f "${tmps[@]}"
   exit "$status"
 }
 trap finish EXIT
+trap 'before_command="cancelled by SIGHUP before running the command"; exit 129' HUP
+trap 'before_command="cancelled by SIGINT before running the command"; exit 130' INT
+trap 'before_command="cancelled by SIGTERM before running the command"; exit 143' TERM
 # A build or job lost with its VM (follow.py's exit 254: the VM stopped, crashed or rebooted under it), or its
 # preparation (a dropped connection), runs once more, on another slot: nothing of it was copied back yet. A second loss
 # gives up (255).
@@ -64,7 +68,7 @@ say "$id ($role) for $top at ${sha:0:12}"
 # On a host slot (a check or a kernel job) the job runs in place, in the caller's checkout.
 if is_host "$id"; then
   # Stopping remote-run stops the job's scope (host_run's), which would outlive it.
-  trap 'systemctl --user stop "remote-$id-$$-*" 2> /dev/null; exit 130' INT TERM HUP
+  trap 'before_command="cancelled before running the command"; systemctl --user stop "remote-$id-$$-*" 2> /dev/null || true; exit 130' INT TERM HUP
   if [ "$role" != kernel ]; then
     build=$(mktemp)
     tmps+=("$build")
@@ -155,7 +159,7 @@ echo \$\$ > $B/pgid
 cd '$top/elab' && { $cargo && (cd lean-meta && lake build -q); } > $B/log 2>&1 || { cat $B/log >&2; false; }
 echo \$? > $B/status.tmp && mv $B/status.tmp $B/status
 EOF
-  trap 'vm_ssh "$id" "kill -- -\$(cat $B/pgid)" 2>/dev/null; exit 130' INT TERM HUP
+  trap 'before_command="cancelled before running the command"; vm_ssh "$id" "kill -- -\$(cat $B/pgid)" 2>/dev/null || true; exit 130' INT TERM HUP
   vm_ssh "$id" "setsid nohup bash $B/build.sh > $B/out 2> $B/err < /dev/null &"
   build=0
   python3 "$REMOTE_DIR/follow.py" "$R/ssh/$id" "$id" "$B" >&2 || build=$?
@@ -203,7 +207,7 @@ find /home/agent -mount \( -path /home/agent/.elan -o -path /home/agent/.cargo -
 echo $status > $J/status.tmp && mv $J/status.tmp $J/status
 EOF
 # Stopping remote-run stops the job.
-trap 'vm_ssh "$id" "kill -- -\$(cat $J/pgid)" 2>/dev/null; exit 130' INT TERM HUP
+trap 'before_command="cancelled before running the command"; vm_ssh "$id" "kill -- -\$(cat $J/pgid)" 2>/dev/null || true; exit 130' INT TERM HUP
 vm_ssh "$id" "setsid nohup bash $J/wrap.sh > /dev/null 2>&1 < /dev/null &"
 ran=1
 status=0
