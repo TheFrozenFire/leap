@@ -3151,7 +3151,7 @@ def realizationNativeOptions (opts : Options) : Array String := #[
   toString (Lean.Meta.tactic.hygienic.get opts), toString (opts.getBool `tactic.simp.trace false),
   toString (Lean.Meta.tactic.skipAssignedInstances.get opts),
   toString (backward.inferInstanceAs.wrap.get opts), toString (backward.inferInstanceAs.wrap.instances.get opts),
-  toString (backward.inferInstanceAs.wrap.data.get opts)]
+  toString (backward.inferInstanceAs.wrap.data.get opts), toString (Lean.Meta.autoLift.get opts)]
 
 /-- Run a realization callback with the native state belonging to its saved environment. -/
 @[extern "leap_realize_value_isolated"]

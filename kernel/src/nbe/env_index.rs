@@ -2,7 +2,7 @@
 
 use super::{EnvId, Probe};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct EnvIndex {
     slots: Vec<u32>,
     len: usize,
@@ -76,6 +76,17 @@ impl EnvIndex {
                 self.slots[i] = word;
             }
         }
+    }
+
+    pub(super) fn match_capacity(&mut self, working: &Self, hash_of: impl Fn(EnvId) -> u32) {
+        while self.slots.len() < working.slots.len() {
+            self.grow(&hash_of);
+        }
+    }
+
+    #[cfg(any(debug_assertions, test))]
+    pub(super) fn ids_below(&self, end: usize) -> bool {
+        self.slots.iter().all(|word| *word == 0 || ((word & self.id_mask) as usize) < end)
     }
 
     pub(super) fn clear(&mut self) {
