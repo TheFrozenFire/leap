@@ -16,6 +16,7 @@ struct Slot<T> {
     value: T,
 }
 
+#[derive(Clone)]
 pub struct Table<T: Copy> {
     slots: Vec<Slot<T>>,
     len: usize,
@@ -126,6 +127,18 @@ impl<T: Copy + Default> Table<T> {
             }
             Probe::Vacant(slot) => self.insert_at(slot, key, value),
         }
+    }
+
+    /// Retain the working table's allocation size across a reduction rollback.
+    pub(crate) fn match_capacity(&mut self, working: &Self) {
+        while self.slots.len() < working.slots.len() {
+            self.grow();
+        }
+    }
+
+    #[cfg(any(debug_assertions, test))]
+    pub(crate) fn all_entries(&self, valid: impl Fn(u32, u32, T) -> bool) -> bool {
+        self.slots.iter().all(|slot| slot.key == EMPTY || valid(slot.key[0], slot.key[1], slot.value))
     }
 
     pub fn len(&self) -> usize {
