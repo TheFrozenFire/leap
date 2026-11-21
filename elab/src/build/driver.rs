@@ -96,6 +96,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let i0 = crate::instr::raw();
     phase = i0;
     let mut m = crate::load(snap.to_str().expect("a path in UTF-8"));
+    m.st.ex.back_persisted_terms(out).expect("back persisted file-build terms");
     startup_phase("native environment", &mut phase);
     let mut modules = crate::modules::Modules::load_cached(&snap, &mut m.st.names, &m.env);
     #[derive(serde::Deserialize)]
@@ -298,6 +299,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let kernel0 = crate::instr::background();
         let i0 = crate::instr::raw();
         cx.e.reset();
+        cx.e.m.st.ex.release_persisted_pages();
         // Module exports own their live allocations; return the completed command's free pages.
         unsafe extern "C" { fn mi_collect(force: bool); }
         unsafe { mi_collect(true); }

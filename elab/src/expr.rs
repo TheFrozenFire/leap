@@ -353,6 +353,8 @@ struct Slab<T: Copy> {
     plen: usize,
     /// Largest local prefix truncated since unused pages were returned to the OS.
     truncated: usize,
+    /// Whole pages already released in the file-backed persistent segment.
+    released_persisted: usize,
 }
 
 impl<T: Copy> Slab<T> {
@@ -363,7 +365,7 @@ impl<T: Copy> Slab<T> {
             libc::mmap(std::ptr::null_mut(), bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0)
         };
         assert!(p != libc::MAP_FAILED, "mapping the term store");
-        Slab { ptr: p as *mut T, len: 0, plen: 0, truncated: 0 }
+        Slab { ptr: p as *mut T, len: 0, plen: 0, truncated: 0, released_persisted: 0 }
     }
     #[inline(always)]
     fn at(&self, i: usize) -> &T {
@@ -400,6 +402,37 @@ impl<T: Copy> Slab<T> {
         }
         self.truncated = self.len;
     }
+    fn persisted_capacity_bytes(&self) -> usize {
+        PERSIST_CAP * std::mem::size_of::<T>()
+    }
+
+    fn map_persisted(&mut self, file: &std::fs::File, offset: usize) -> std::io::Result<()> {
+        use std::os::fd::AsRawFd;
+        assert_eq!(self.plen, 0, "backing a populated term slab would lose terms");
+        // SAFETY: replace only the empty persistent region of this slab's reservation.
+        let mapped = unsafe {
+            libc::mmap(self.ptr.add(LOCAL_CAP).cast(), self.persisted_capacity_bytes(),
+                libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED | libc::MAP_FIXED,
+                file.as_raw_fd(), offset as libc::off_t)
+        };
+        if mapped == libc::MAP_FAILED { return Err(std::io::Error::last_os_error()); }
+        Ok(())
+    }
+
+    fn release_persisted(&mut self, page: usize) {
+        let end = self.plen * std::mem::size_of::<T>() / page * page;
+        let start = self.released_persisted;
+        if start == end { return; }
+        // SAFETY: the slab's persistent region is file-backed. Releasing its page mappings
+        // leaves the stored entries in the file so their IDs and values remain valid.
+        let result = unsafe {
+            let base = self.ptr.add(LOCAL_CAP).cast::<u8>();
+            libc::madvise(base.add(start).cast(), end - start, libc::MADV_DONTNEED)
+        };
+        assert_eq!(result, 0, "release persisted term pages: {}", std::io::Error::last_os_error());
+        self.released_persisted = end;
+    }
+
     fn local(&self) -> &[T] {
         // SAFETY: the first `len` entries are written.
         unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
@@ -527,6 +560,7 @@ pub struct Exprs {
     properties: Slab<u32>,
     /// Hashes for rebuilding the local index after a rewind; the persisted index rehashes only on growth.
     local_hashes: Slab<u32>,
+    persistent_page_size: Option<usize>,
     local: LocalTable,
     /// The persistent segment's table: terms kept across declarations.
     ptable: LocalTable,
@@ -562,6 +596,7 @@ impl Exprs {
             nodes: Slab::new(),
             properties: Slab::new(),
             local_hashes: Slab::new(),
+            persistent_page_size: None,
             local: LocalTable::new(),
             ptable: LocalTable::new(),
             pbits: vec![0; PBITS_WORDS].into_boxed_slice(),
@@ -964,6 +999,29 @@ impl Exprs {
         self.kvs.truncate(k);
     }
 
+    /// Back persisted file-build terms with an unlinked file so old proof pages can be reclaimed.
+    pub(crate) fn back_persisted_terms(&mut self, dir: &std::path::Path) -> std::io::Result<()> {
+        use std::os::unix::fs::OpenOptionsExt;
+        assert!(self.persistent_page_size.is_none());
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        assert!(page > 0, "the OS page size");
+        let page = page as usize;
+        let properties = self.nodes.persisted_capacity_bytes().next_multiple_of(page);
+        let file = std::fs::OpenOptions::new().read(true).write(true).mode(0o600)
+            .custom_flags(libc::O_TMPFILE).open(dir)?;
+        file.set_len((properties + self.properties.persisted_capacity_bytes()) as u64)?;
+        self.nodes.map_persisted(&file, 0)?;
+        self.properties.map_persisted(&file, properties)?;
+        self.persistent_page_size = Some(page);
+        Ok(())
+    }
+
+    pub(crate) fn release_persisted_pages(&mut self) {
+        let Some(page) = self.persistent_page_size else { return; };
+        self.nodes.release_persisted(page);
+        self.properties.release_persisted(page);
+    }
+
     /// Return unused local term pages at a module or kernel-request boundary, keeping live and persisted terms.
     pub fn release_unused_pages(&mut self) {
         self.nodes.release_unused();
@@ -1140,6 +1198,26 @@ mod tests {
         ex.rewind();
         assert_eq!(ex.app_head(next), (Expr(0), 3));
         assert_eq!(ex.intern_persisted(&lv, Node::of(E::App(persisted, Expr(0)))), Some(next));
+    }
+
+    #[test]
+    fn file_backed_persisted_pages_keep_term_ids_and_properties_after_release() {
+        let mut st = crate::env::Store::empty();
+        st.ex.back_persisted_terms(&std::env::temp_dir()).unwrap();
+        let nodes: Vec<_> = (0..4096).map(|i| {
+            st.ex.intern_persisted(&st.lv, Node::of(E::BVar(i))).unwrap()
+        }).collect();
+        st.ex.release_persisted_pages();
+        for (i, e) in nodes.into_iter().enumerate() {
+            let i = i as u32;
+            assert_eq!(st.ex.get(e), E::BVar(i));
+            assert_eq!(st.ex.lbr(e), i + 1);
+            assert_eq!(st.ex.intern_persisted(&st.lv, Node::of(E::BVar(i))), Some(e));
+        }
+        let node = Node::of(E::BVar(4096));
+        let e = st.ex.intern_persisted(&st.lv, node).unwrap();
+        st.ex.release_persisted_pages();
+        assert_eq!(st.ex.lbr(e), 4097);
     }
 
     #[test]
