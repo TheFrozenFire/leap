@@ -2643,6 +2643,10 @@ def equationOptions (env : Environment) (decl : Name) : Array (String × String)
     opts := opts.insert key value
   return Meta.eqnAffectingOptions.map fun o => (o.name.toString, toString (o.get opts))
 
+/-- Query this runtime's registered equation getters, newest first. -/
+def queryEqns (s : FrameSpec) (decl : Name) : IO (Out (Option (Array Name))) :=
+  runFrame s do Meta.getEqnsFor? decl
+
 /-- Save equation-affecting options and enable the clique's realizations in elaboration order. -/
 def finishPreDefRealizations : Command.CommandElab := fun actions => Command.liftTermElabM do
   for action in actions.getArgs do

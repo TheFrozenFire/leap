@@ -108,6 +108,7 @@ impl<C: Core> Elab<C> {
     /// depends on, not inside a `.brecOn` or `WellFounded.fix`.
     fn find_match_to_split(&mut self, e: Expr, decl_names: &[Name], bad: &rustc_hash::FxHashSet<Expr>) -> Option<Expr> {
         let fix = self.m.n("WellFounded.fix");
+        let split_all = decl_names.is_empty() || self.m.opts().deep_recursive_split;
         let mut stack = vec![e];
         let mut seen = rustc_hash::FxHashSet::default();
         while let Some(x) = stack.pop() {
@@ -118,7 +119,7 @@ impl<C: Core> Elab<C> {
             if !visit {
                 if let Some(ma) = self.match_matcher_app(x, false) {
                     if ma.discrs.iter().any(|&d| matches!(self.m.st_ref().get(d), E::FVar(_)))
-                        && (decl_names.is_empty()
+                        && (split_all
                             || ma.alts.iter().any(|&alt| self.has_bound_recursive_app(alt, decl_names)))
                     {
                         return Some(x);
@@ -130,9 +131,17 @@ impl<C: Core> Elab<C> {
                     continue;
                 }
             }
-            // Children in Lean's `findExt?` order: function before arguments, binder types before bodies.
+            // Lean's `findExt?` visits the head and arguments of an application,
+            // without visiting partial applications in between.
             match self.m.st_ref().get(x) {
-                E::App(f, a) => stack.extend([a, f]),
+                E::App(mut head, argument) => {
+                    stack.push(argument);
+                    while let E::App(f, a) = self.m.st_ref().get(head) {
+                        stack.push(a);
+                        head = f;
+                    }
+                    stack.push(head);
+                }
                 E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([b, t]),
                 E::Let(_, t, v, b, _) => stack.extend([b, v, t]),
                 E::Proj(_, _, y) | E::MData(_, y) => stack.push(y),
@@ -187,7 +196,8 @@ impl<C: Core> Elab<C> {
         let mut used: FxHashSet<u32> = self.fvars_of(target).into_iter().collect();
         for &id in locals.iter().rev() {
             if used.contains(&id) {
-                used.extend(self.fvars_of(self.m.fdecl(id).ty));
+                let ty = self.m.instantiate_mvars(self.m.fdecl(id).ty);
+                used.extend(self.fvars_of(ty));
             }
         }
         let mut order: Vec<_> = locals.iter().copied().filter(|id| used.contains(id)).collect();
@@ -218,7 +228,8 @@ impl<C: Core> Elab<C> {
 
     fn push_eqn_local(&mut self, id: u32, positions: &FxHashMap<u32, usize>, used: &mut FxHashSet<u32>, order: &mut Vec<u32>) {
         if !used.insert(id) { return; }
-        let mut deps = self.fvars_of(self.m.fdecl(id).ty);
+        let ty = self.m.instantiate_mvars(self.m.fdecl(id).ty);
+        let mut deps = self.fvars_of(ty);
         deps.sort_unstable_by_key(|x| positions[x]);
         for x in deps {
             self.push_eqn_local(x, positions, used, order);

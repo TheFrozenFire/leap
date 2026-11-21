@@ -462,7 +462,7 @@ impl<C: Core> Elab<C> {
         let saved = self.m.lctx();
         let types = self.with_new_mctx_depth(|me| {
             let (_, goal) = me.forall_bounded_clean(target, usize::MAX);
-            let names = if !me.m.opts().deep_recursive_split && me.is_recursive_definition(c) {
+            let names = if me.is_recursive_definition(c) {
                 let info = me.m.find(c).expect("the owner of the equation");
                 info.all().to_vec()
             } else {
@@ -484,7 +484,7 @@ impl<C: Core> Elab<C> {
         // declaration's asynchronous proof made are realized again.
         let eq1 = self.eq_like_name(c, "eq_1");
         let realizes = self.realizes(eq1);
-        let r = self.with_equation_options(c, |me| me.in_empty_lctx(|me| me.without_tactic_hygiene(|me| me.eqns_for_core(c))))?;
+        let r = self.in_empty_lctx(|me| me.without_tactic_hygiene(|me| me.eqns_for_core(c)))?;
         if let Some(eqs) = &r {
             if realizes {
                 for &n in eqs {
@@ -508,7 +508,7 @@ impl<C: Core> Elab<C> {
         let eq1 = self.eq_like_name(c, "eq_1");
         if self.m.find(eq1).is_some() {
             if self.realizes(eq1) {
-                self.eqn_realization_value(|me| me.eqn_statements(c))?;
+                self.with_equation_options(c, |me| me.eqn_realization_value(|me| me.eqn_statements(c)))?;
             }
             let mut eqs = vec![eq1];
             loop {
@@ -520,27 +520,39 @@ impl<C: Core> Elab<C> {
             }
             return Ok(Some(eqs));
         }
-        // The registered `GetEqnsFn`s: the equations an `@[eqns]` attribute gave `c` (Mathlib's `eqnsAttribute`).
+        if let Some(result) = self.registered_eqns(c) {
+            return result;
+        }
+        // Declaration replay uses exported equation overrides from the snapshot.
         if let Some(thms) = self.m.info().eqns.get(&c) {
             return Ok(Some(thms.clone()));
         }
+        self.with_equation_options(c, |me| me.generate_eqns(c))
+    }
+
+    /// Lean's default registered getter, run with the definition's equation options.
+    pub(in crate::elab) fn generate_eqns(&mut self, c: Name) -> R<Option<Vec<Name>>> {
+        let Some(info) = self.m.find(c) else { return Ok(None) };
+        let lparams = info.lparams.clone();
         if !self.m.opts().nonrecursive_eqns && !self.is_recursive_definition(c) {
+            let eq1 = self.eq_like_name(c, "eq_1");
             self.simple_equation(c, eq1)?;
             return Ok(Some(vec![eq1]));
         }
-        let lparams = self.m.find(c).unwrap().lparams.clone();
-        let types = self.eqn_realization_value(|me| me.eqn_statements(c))?;
-        let mut names = Vec::new();
-        for (i, ty) in types.into_iter().enumerate() {
-            let n = self.eq_like_name(c, &format!("eq_{}", i + 1));
-            let value = self.eqn_realization_value(|me| {
-                me.in_equation_view(c, |me| me.with_new_mctx_depth(|me| me.mk_eqn_proof(c, ty)))
-            })?;
-            let (ty, value) = self.finish_eqn_proof(ty, value)?;
-            self.publish_equation(c, n, lparams.clone(), ty, value)?;
-            names.push(n);
-        }
-        Ok(Some(names))
+        self.without_tactic_hygiene(|me| {
+            let types = me.eqn_realization_value(|me| me.eqn_statements_core(c))?;
+            let mut names = Vec::new();
+            for (i, ty) in types.into_iter().enumerate() {
+                let n = me.eq_like_name(c, &format!("eq_{}", i + 1));
+                let value = me.eqn_realization_value(|me| {
+                    me.in_equation_view(c, |me| me.with_new_mctx_depth(|me| me.mk_eqn_proof(c, ty)))
+                })?;
+                let (ty, value) = me.finish_eqn_proof(ty, value)?;
+                me.publish_equation(c, n, lparams.clone(), ty, value)?;
+                names.push(n);
+            }
+            Ok(Some(names))
+        })
     }
 
     /// Lean's `mkEqnProof`: introduce the binders and try reflexivity, then unfold the

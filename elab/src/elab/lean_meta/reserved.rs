@@ -9,8 +9,31 @@ use lean_rt::obj::*;
 use lean_rt::typed::Erased;
 use lean_rt::prims::sys::io_ok;
 
+impl<C: Core> crate::elab::Elab<C> {
+    /// Pass a live module's equation query to the same registry Lean code uses.
+    pub(in crate::elab) fn registered_eqns(&mut self, name: Name) -> Option<crate::meta::R<Option<Vec<Name>>>> {
+        let meta = super::Meta::<C>::get().filter(|_| super::file_build())?;
+        let rt = &mut meta.rt;
+        let outer = std::mem::replace(&mut rt.host.elab, self as *mut Self);
+        let query = super::fun(rt, "Leap.queryEqns");
+        let reference = self.get_ref().clone();
+        let result = super::messages::run_frame(rt, &reference, crate::meta::Ctx(0), &[], |rt, spec| {
+            let name = lean_name(&mut rt.host, name);
+            rt.call_borrowing(query, &[spec as u64, name as u64, bx(0) as u64])
+        }).map(|out| {
+            if is_scalar(out.0) { return None; }
+            let names = unsafe { ctor_get(out.0, 0) };
+            Some((0..unsafe { array_size(names) }).map(|i| {
+                native_name(&mut rt.host, unsafe { array_get(names, i) })
+            }).collect())
+        }).map_err(|lean_rt::interp::Trap(t)| crate::meta::Ex::error(t));
+        rt.host.elab = outer;
+        Some(result)
+    }
+}
+
 /// `f` in the caller's Core context and state, the constants it adds published to Lean's environment.
-fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f: impl FnOnce(&mut crate::elab::Elab<C>) -> crate::meta::R<T>) -> R<crate::meta::R<T>> {
+pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f: impl FnOnce(&mut crate::elab::Elab<C>) -> crate::meta::R<T>) -> R<crate::meta::R<T>> {
     let (consts, aux) = {
         let e = rt.host.elab();
         (e.effects.consts.len(), e.aux_decls.len())
@@ -101,6 +124,24 @@ fn get_const_unfold_eqn_for_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> 
     unfold_query(rt, a, 3, |e, n| e.const_unfold_eqn_for(n))
 }
 
+fn generate_eqns_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
+    let name = native_name(&mut rt.host, a[0] as O);
+    let state = a[4] as O;
+    let env = unsafe { ctor_get(*cell_val(state), 0) };
+    if !super::env::engine_environment(env) || super::env::hidden(rt, env, name) {
+        return rt.fallback(a);
+    }
+    match realize(rt, a[3] as O, state, |e| e.generate_eqns(name))? {
+        Ok(Some(names)) => {
+            let names: Vec<_> = names.into_iter().map(|name| lean_name(&mut rt.host, name)).collect();
+            let names = lean_rt::prims::array::mk_array(&names);
+            Ok(io_ok(super::env::some(names)) as u64)
+        }
+        Ok(None) => Ok(io_ok(bx(0)) as u64),
+        Err(e) => super::boundary::ex_error(rt, e),
+    }
+}
+
 // `isReservedName (env) (name)`: a name the native elaborator reserves, or one Lean's registered predicates reserve.
 fn is_reserved_name_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     let name = native_name(&mut rt.host, a[1] as O);
@@ -139,9 +180,17 @@ lean_rt::prim! {
     }
 }
 
+lean_rt::prim! {
+    /// The default `GetEqnsFn`, reached after more recently registered getters.
+    fn generate_eqns[C: Core](rt: MetaHost<C>, name: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
+        super::owned(generate_eqns_in(rt, &[name.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+    }
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     rt.over_typed("Lean.isReservedName", is_reserved_name::<C>());
     rt.over_typed("Lean.executeReservedNameAction", execute_reserved_name_action::<C>());
     rt.over_typed("Lean.Meta.getConstUnfoldEqnFor?", get_const_unfold_eqn_for::<C>());
     rt.over_typed("Lean.Meta.getUnfoldEqnFor?", get_unfold_eqn_for::<C>());
+    rt.over_typed("Lean.Elab.Eqns.getEqnsFor?", generate_eqns::<C>());
 }
