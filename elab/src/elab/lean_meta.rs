@@ -36,6 +36,7 @@ pub use options::ScopeOptions;
 mod overlay;
 pub mod parser;
 mod phm;
+mod postponed;
 mod records;
 mod scopes;
 mod simp;
