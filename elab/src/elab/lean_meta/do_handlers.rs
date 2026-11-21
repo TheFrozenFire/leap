@@ -103,13 +103,6 @@ impl<C: Core> Elab<C> {
 }
 
 
-#[derive(Default)]
-pub(super) struct DispatchCache {
-    extension: Option<env::State>,
-    state: Option<env::State>,
-    overrides: rustc_hash::FxHashMap<Name, bool>,
-}
-
 enum DoElemResult {
     Declined,
     Builtin,
@@ -232,33 +225,11 @@ impl<C: Core> Elab<C> {
 }
 
 fn do_elem_overrides_builtin<C: Core>(rt: &mut Rt<MetaHost<C>>, kind: Name) -> RuntimeResult<bool> {
-    if rt.host.do_dispatch.extension.is_none() {
-        let f = super::fun(rt, "Lean.Elab.Do.doElemElabAttribute");
-        let attr = env::State(rt.call(f, &[])? as O);
-        // KeyedDeclsAttribute.ext.ext.toEnvExtension
-        rt.host.do_dispatch.extension = Some(env::State::retain(unsafe {
-            ctor_get(ctor_get(ctor_get(attr.0, 2), 1), 0)
-        }));
-    }
     let module = rt.host.elab().module;
     let env = env::environment(rt, module)?;
-    let extension = rt.host.do_dispatch.extension.as_ref().unwrap().0;
-    let Some(state) = env::built_state(rt, extension, env.0)? else {
-        return Ok(false);
-    };
-    let dispatch = &mut rt.host.do_dispatch;
-    if dispatch.state.as_ref() != Some(&state) {
-        dispatch.overrides.clear();
-        dispatch.state = Some(state.clone());
-    }
-    if let Some(&is_override) = dispatch.overrides.get(&kind) {
-        return Ok(is_override);
-    }
     let f = super::fun(rt, "Leap.doElemOverridesBuiltin");
     let name = frame::Owned(syntax::lean_name(&mut rt.host, kind));
-    let is_override = rt.call_borrowing(f, &[env.0 as u64, name.0 as u64])? != 0;
-    rt.host.do_dispatch.overrides.insert(kind, is_override);
-    Ok(is_override)
+    rt.call_borrowing(f, &[env.0 as u64, name.0 as u64]).map(|r| r != 0)
 }
 
 fn decode_expr<C: Core>(rt: &mut Rt<MetaHost<C>>, value: O) -> RuntimeResult<Expr> {
