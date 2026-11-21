@@ -110,10 +110,9 @@ impl BuildKernel {
     }
 
     /// Lean's synchronous `addDecl` check of a batch before the elaborator publishes it: the kernel checks it once,
-    /// with the pending declarations it depends on, and keeps it installed as a tentative layer. The layer becomes
-    /// part of the module at the next other kernel request; until then `retract` takes it back, for an
-    /// environment restored to before the batch (Lean code may retry with other declarations of the same names).
-    /// A refused batch leaves nothing installed.
+    /// with the pending declarations it depends on, and keeps it installed as a layer, which `retract` takes back
+    /// until the module ends, for an environment restored to before the batch (Lean code may retry with other
+    /// declarations of the same names). A refused batch leaves nothing installed.
     pub fn check_tentative(&mut self, st: &Store, env: &Env, pending: &[&Const], candidates: &[&Const]) -> Result<(), String> {
         match self {
             Self::Background(w) => {
@@ -135,19 +134,28 @@ impl BuildKernel {
         }
     }
 
-    /// Take back the tentative layers holding any of `names`, and every later one: their declarations are checked
-    /// again when they are submitted.
-    pub fn retract(&mut self, names: &[Name]) {
+    /// Take back the first layer holding any of `names`, and every later one: the names of their declarations, which
+    /// the caller submits again (`resubmit`) where its environment keeps them.
+    pub fn retract(&mut self, names: &[Name]) -> Vec<Name> {
         match self {
             Self::Background(w) => {
-                let Some(depth) = w.kept.layer_holding(names) else { return };
+                // A failed batch is the module's failure; its layer is not installed.
+                let _ = w.finish();
+                let Some(depth) = w.kept.layer_holding(names) else { return Vec::new() };
                 w.request(&Request::Retract(depth as u32));
-                w.done().expect("retract tentative kernel declarations");
-                w.kept.retract(depth);
+                w.done().expect("retract kernel layers");
+                w.kept.retract(depth)
             }
             #[cfg(test)]
-            Self::Local(_) => {}
+            Self::Local(_) => Vec::new(),
         }
+    }
+
+    /// Submit again the declarations of retracted layers (`retracted`, from `retract`) that `env` keeps.
+    pub fn resubmit(&mut self, st: &Store, env: &Env, retracted: &[Name]) -> Result<(), String> {
+        let kept: Vec<&Const> = retracted.iter().filter_map(|&n| env.get(n)).collect();
+        if kept.is_empty() { return Ok(()) }
+        self.submit(st, env, &kept)
     }
 
     /// Queue completed declarations while elaboration continues. `finish` is required before accepting the module.
@@ -319,7 +327,8 @@ impl BuildKernel {
                         if matches!(kind, Kind::Induct { .. }) { c.kind = kind; }
                     }
                 }
-                // Confirmed by position once the caller has added them.
+                // A layer, confirmed by position once the caller has added them.
+                w.kept.tentative.push(Layer { names: out.iter().map(|c| c.name).collect(), keys: Vec::new() });
                 w.kept.unresolved.extend(out.iter().map(|c| c.name));
                 Ok(out)
             }
@@ -349,8 +358,8 @@ pub struct Worker {
     child: Child,
     input: BufWriter<ChildStdin>,
     output: BufReader<ChildStdout>,
-    /// The submitted batch awaiting its reply: each declaration's key and name.
-    pending: Option<Vec<(Confirmed, WireName)>>,
+    /// The submitted batch awaiting its reply: each declaration's name, key and wire name.
+    pending: Option<Vec<(Name, Confirmed, WireName)>>,
     deferred_failure: Option<String>,
     kept: Kept,
     /// The declarations the kernel refused in submitted batches, with their replacements, for the elaborator.
@@ -378,7 +387,7 @@ impl Worker {
         let cs = self.kept.unchecked(cs, env);
         if cs.is_empty() { return Ok(()) }
         self.request(&Request::Check(Writer::transport(st, &cs)));
-        self.pending = Some(cs.iter().map(|c| (key(env, c.name), name(st, c.name))).collect());
+        self.pending = Some(cs.iter().map(|c| (c.name, key(env, c.name), name(st, c.name))).collect());
         Ok(())
     }
     // A transport failure loses the kernel environment. Panic in the active module or stand-in
@@ -397,7 +406,9 @@ impl Worker {
     fn read_done(&mut self) -> Result<Result<Vec<u8>, String>, String> {
         let Response { result, report, instructions } = receive(&mut self.output)?;
         crate::instr::set_background(instructions);
-        self.report = report;
+        // The last refusal's exception stays until it is taken: an `addAsAxiom` checked after the refusal does not
+        // clear it.
+        if report.is_some() { self.report = report; }
         Ok(result)
     }
     fn finish(&mut self) -> Result<(), String> {
@@ -412,12 +423,15 @@ impl Worker {
             }
         };
         let refused: Vec<Refusal> = if bytes.is_empty() { Vec::new() } else { bincode::deserialize(&bytes).map_err(|e| format!("kernel refusals: {e}"))? };
-        // A refused declaration without a replacement leaves the kernel nothing of its name.
-        for (k, n) in names {
-            if !refused.iter().any(|r| r.fallback == Fallback::None && r.name == n) {
-                self.kept.confirm(k);
+        // The batch is a layer. A refused declaration without a replacement leaves the kernel nothing of its name.
+        let mut layer = Layer { names: Vec::with_capacity(names.len()), keys: Vec::new() };
+        for (n, k, wire) in names {
+            layer.names.push(n);
+            if !refused.iter().any(|r| r.fallback == Fallback::None && r.name == wire) && self.kept.confirm(k) {
+                layer.keys.push(k);
             }
         }
+        self.kept.tentative.push(layer);
         self.refused.extend(refused);
         Ok(())
     }
@@ -495,14 +509,16 @@ impl Kept {
     fn layer_holding(&self, names: &[Name]) -> Option<usize> {
         self.tentative.iter().position(|layer| layer.names.iter().any(|n| names.contains(n)))
     }
-    /// The layers from `depth` on are rolled back: nothing of theirs is confirmed or awaited any more.
-    fn retract(&mut self, depth: usize) {
+    /// The layers from `depth` on are rolled back: nothing of theirs is confirmed or awaited any more. Their
+    /// declarations' names, in order.
+    fn retract(&mut self, depth: usize) -> Vec<Name> {
         let layers: Vec<Layer> = self.tentative.drain(depth..).collect();
         let keys: FxHashSet<Confirmed> = layers.iter().flat_map(|l| l.keys.iter().copied()).collect();
-        let names: FxHashSet<Name> = layers.iter().flat_map(|l| l.names.iter().copied()).collect();
+        let names: Vec<Name> = layers.into_iter().flat_map(|l| l.names).collect();
         for k in &keys { self.confirmed.remove(k); }
         if let Some(module) = &mut self.module { module.retain(|k| !keys.contains(k)); }
         self.unresolved.retain(|n| !names.contains(n));
+        names
     }
     /// The open layers are part of the module now.
     fn settle(&mut self) {
@@ -510,10 +526,9 @@ impl Kept {
     }
 }
 
-/// Whether the worker makes its open tentative layers part of the module before `request`.
+/// Whether the worker makes its open layers part of the module before `request`: at the module's boundaries.
 fn settles(request: &Request) -> bool {
-    // Queries roll back what they declare: they leave the layers open.
-    !matches!(request, Request::Tentative(_) | Request::Retract(_) | Request::Declared(_) | Request::Query(_) | Request::KernelQuery(..))
+    matches!(request, Request::BaseModules(_) | Request::BaseOwner(..) | Request::BeginModule { .. } | Request::CommitModule | Request::RollbackModule | Request::Quit)
 }
 
 /// Keep unconfirmed declarations, retaining a whole inductive block when any of its members is needed by the
@@ -600,7 +615,8 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
             Request::Check(bytes) => {
                 let cs = decode(&mut store, &bytes);
                 drop(bytes);
-                check_recovering(kernel, store.as_mut().unwrap(), &cs.iter().collect::<Vec<_>>())
+                let st = store.as_mut().unwrap();
+                tentative.layer(kernel, |kernel| check_recovering(kernel, st, &cs.iter().collect::<Vec<_>>()))
                     .map(|refused| if refused.is_empty() { Vec::new() } else { bincode::serialize(&refused).expect("serialize refusals") })
             }
             Request::Tentative(bytes) => {
@@ -644,7 +660,7 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
                 let block = decode(&mut store, &bytes);
                 drop(bytes);
                 let st = store.as_mut().unwrap();
-                kernel.inductive(st, &block).map(|out| Writer::transport(st, &out.iter().collect::<Vec<_>>()))
+                tentative.layer(kernel, |kernel| kernel.inductive(st, &block)).map(|out| Writer::transport(st, &out.iter().collect::<Vec<_>>()))
             }
             Request::Quit => return Ok(()),
         };
@@ -789,14 +805,19 @@ fn attempt(kernel: &mut Kernel, st: &Store, cs: &[&Const]) -> Result<Result<(), 
 
 /// The tentative layers of the worker: checked batches the elaborator has yet to publish, each in a checkpoint of
 /// its own inside the module's transaction.
+/// The layers a module's declarations are installed in, each retractable (with the layers after it) until the module
+/// ends: a dropped environment takes its declarations back, as Lean's environments are values.
 struct Tentative(Vec<ModuleCheckpoint>);
 
 impl Tentative {
     fn check(&mut self, kernel: &mut Kernel, st: &Store, cs: &[&Const]) -> Result<(), String> {
+        self.layer(kernel, |kernel| kernel.check_finished(st, cs))
+    }
+    /// What `install` installs, as a layer of its own: kept when it succeeds, rolled back when it fails.
+    fn layer<T>(&mut self, kernel: &mut Kernel, install: impl FnOnce(&mut Kernel) -> Result<T, String>) -> Result<T, String> {
         let checkpoint = ModuleCheckpoint::new(kernel)?;
-        let result = kernel.check_finished(st, cs);
-        match result {
-            Ok(()) => { self.0.push(checkpoint); Ok(()) }
+        match install(kernel) {
+            Ok(out) => { self.0.push(checkpoint); Ok(out) }
             Err(e) => {
                 kernel.input.rollback(checkpoint.input).map_err(|e| e.to_string())?;
                 kernel.to.rollback(checkpoint.memo);
@@ -999,7 +1020,8 @@ mod tests {
         let mut input = Vec::new();
         for request in [Request::BeginModule { module: 1, imports: Vec::new() }, Request::Tentative(packet(&bad)), Request::Tentative(packet(&good)),
             Request::Retract(0), declared(&good), Request::Tentative(packet(&good)), Request::Tentative(packet(&other)),
-            Request::Retract(1), declared(&other), declared(&good), Request::Check(packet(&after)), Request::Retract(0),
+            // A checked batch is a layer too: retracting it keeps the earlier ones.
+            Request::Retract(1), declared(&other), declared(&good), Request::Check(packet(&after)), Request::Retract(1),
             Request::CommitModule, declared(&good), declared(&other), declared(&after), Request::Quit] {
             send(&mut input, &request).unwrap();
         }
@@ -1008,13 +1030,13 @@ mod tests {
         requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
         let mut output = output.as_slice();
         let expected: [Result<Vec<u8>, ()>; 16] = [Ok(vec![]), Err(()), Ok(vec![]), Ok(vec![]), Ok(vec![0]), Ok(vec![]), Ok(vec![]),
-            Ok(vec![]), Ok(vec![0]), Ok(vec![1]), Ok(vec![]), Ok(vec![]), Ok(vec![]), Ok(vec![1]), Ok(vec![0]), Ok(vec![1])];
+            Ok(vec![]), Ok(vec![0]), Ok(vec![1]), Ok(vec![]), Ok(vec![]), Ok(vec![]), Ok(vec![1]), Ok(vec![0]), Ok(vec![0])];
         for (i, e) in expected.into_iter().enumerate() {
             let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.map_err(|_| ()), e, "response {i}");
         }
         assert!(output.is_empty());
-        assert_eq!(kernel.input.count, 2);
+        assert_eq!(kernel.input.count, 1);
     }
 
     #[test]

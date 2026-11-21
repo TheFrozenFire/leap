@@ -916,6 +916,8 @@ def emitConstant (o : MetaOut) (n : Name) : CoreM Unit := do
     o.emit [("structure", j), ("fieldNames", Json.arr (info.fieldNames.map nameToJson)),
       ("fields", Json.arr fields), ("parents", Json.arr parents),
       ("resolutionOrder", Json.arr (order.map nameToJson))]
+  if let some p := env.getAuxParentProjectionInfo? n then
+    o.emit [("auxParentProjection", j), ("nparams", p.numParams), ("fromClass", p.fromClass)]
   if let some p := env.getProjectionFnInfo? n then
     o.emit [("projection", j), ("ctor", nameToJson p.ctorName), ("nparams", p.numParams),
       ("i", p.i), ("fromClass", p.fromClass)]

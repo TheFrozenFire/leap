@@ -15,6 +15,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// Lean's `LetRecToLift`.
 #[derive(Clone)]
 pub struct LetRecToLift {
+    /// The declaration's identifier (Lean's `ref`).
+    ref_: Syntax,
     fvar: u32,
     attrs: Vec<Syntax>,
     decl_name: Name,
@@ -29,6 +31,8 @@ pub struct LetRecToLift {
 
 /// The declaration a command defines, as `MutualClosure.main` takes it.
 pub(super) struct MainDef {
+    /// The declaration's selection reference, its identifier (`PreDefinition.ref`).
+    pub ref_: Syntax,
     pub name: Name,
     pub kind: DeclKind,
     pub header: Expr,
@@ -136,6 +140,7 @@ impl<C: Core> Elab<C> {
                 let mut termination = v.termination.clone();
                 termination.extra_params = self.head_lambdas(value) - v.nbinders;
                 block.push(LetRecToLift {
+                    ref_: v.decl_id.clone(),
                     fvar: self.m.fvar_id(x),
                     attrs: v.attrs.clone(),
                     decl_name: v.decl_name,
@@ -194,7 +199,7 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(saved);
             let (ty, nbinders) = r?;
             let mvar = self.m.new_mvar(ty, MKind::SyntheticOpaque);
-            let val_stx = if decl.kind() == self.k.let_id_decl { decl.arg(4) } else { self.expand_match_alts_into_match(&decl.arg(3), true) };
+            let val_stx = if decl.kind() == self.k.let_id_decl { decl.arg(4) } else { self.expand_match_alts_into_match(&decl, &decl.arg(3), true) };
             let termination = self.termination_suffix(&d.arg(3))?;
             views.push(LetRecDeclView { decl_id: decl.arg(0).arg(0), attrs, short, decl_name, binders: decl.arg(1), nbinders, ty, mvar, val_stx, termination });
         }
@@ -323,7 +328,7 @@ impl<C: Core> Elab<C> {
                 _ => DeclKind::Def,
             };
             preds.push(PreDef {
-                ref_: Syntax::missing(),
+                ref_: c.to_lift.ref_.clone(),
                 kind,
                 lparams: Vec::new(),
                 modifiers: Modifiers { attrs: c.to_lift.attrs.clone(), ..modifiers.clone() },
@@ -339,7 +344,7 @@ impl<C: Core> Elab<C> {
             let fval = self.m.mk_binding(true, &section_vars, values[i], false)?;
             let fty = self.m.mk_binding(false, &section_vars, headers[i], false)?;
             preds.push(PreDef {
-                ref_: Syntax::missing(),
+                ref_: m.ref_.clone(),
                 kind: m.kind,
                 lparams: Vec::new(),
                 modifiers: m.modifiers,
@@ -371,7 +376,7 @@ impl<C: Core> Elab<C> {
                 });
             }
             p.lparams = lparams.clone();
-            if self.m.st_ref().ex.has_any_mvar(p.value) {
+            if self.m.st_ref().ex.has_mvar(p.value) {
                 return err(format!("don't know how to synthesize placeholder in value of {}", self.m.st_ref().names.display(p.name)));
             }
             if self.m.st_ref().has_fvar(p.ty) || self.m.st_ref().has_fvar(p.value) {

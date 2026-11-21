@@ -305,11 +305,12 @@ impl Info {
                         "instImplicit" => BI::Inst,
                         _ => BI::Default,
                     },
-                    default: f.default,
-                    inherited_default: f.inherited_default,
                 }).collect();
                 let parents = parents.iter().map(|p| ParentInfo { struct_name: p.struct_name, subobject: p.subobject, proj_fn: p.proj_fn }).collect();
                 self.structures.insert(*name, StructInfo { field_names: field_names.clone(), fields, parents, resolution_order: resolution_order.clone() });
+            }
+            Record::AuxParentProjection { name, nparams, from_class } => {
+                self.aux_parent_projections.insert(*name, (*nparams, *from_class));
             }
             Record::Projection { name, ctor, nparams, i, from_class } => {
                 self.projections.insert(*name, ProjInfo { ctor: *ctor, nparams: *nparams, i: *i, from_class: *from_class });
@@ -560,6 +561,7 @@ impl Clone for Info {
             default_instances: self.default_instances.clone(),
             classes: self.classes.clone(),
             structures: self.structures.clone(),
+            aux_parent_projections: self.aux_parent_projections.clone(),
             projections: self.projections.clone(),
             matchers: self.matchers.clone(),
             sparse_cases_on: self.sparse_cases_on.clone(),

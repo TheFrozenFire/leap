@@ -47,17 +47,36 @@ impl Syntax {
     pub fn with_info(node: Node, info: Info) -> Syntax {
         Syntax(Rc::new(node), info)
     }
-    fn head_info(&self) -> Option<Info> {
-        match (&*self.0, self.1) {
-            (Node::Missing, _) => None,
-            (Node::Node(_, args), Info::None) => args.iter().find_map(Syntax::head_info),
-            (_, info) => Some(info),
+    pub(crate) fn range_with_trailing(&self) -> Option<std::ops::Range<u32>> {
+        let start = self.head_pos()?;
+        match self.tail_info()? {
+            Info::Orig { trail, .. } => Some(start..trail),
+            Info::Synth { end, .. } => Some(start..end),
+            Info::None => None,
         }
     }
 
     /// Lean's `getPos?`: the position of the leftmost token or positioned node.
     pub fn head_pos(&self) -> Option<u32> {
         self.head_info().and_then(|info| info.pos())
+    }
+
+    /// Lean's `Syntax.getHeadInfo?`. A leaf with no source info still supplies the head.
+    pub fn head_info(&self) -> Option<Info> {
+        match &*self.0 {
+            Node::Missing => None,
+            Node::Node(_, children) if self.1 == Info::None => children.iter().find_map(Syntax::head_info),
+            _ => Some(self.1),
+        }
+    }
+
+    /// Lean's `getTailInfo?`, including the trailing whitespace of an original token.
+    pub fn tail_info(&self) -> Option<Info> {
+        match &*self.0 {
+            Node::Missing => None,
+            Node::Node(_, children) if self.1 == Info::None => children.iter().rev().find_map(Syntax::tail_info),
+            _ => Some(self.1),
+        }
     }
 
     /// Lean's `getPos? (canonicalOnly := true)`: the position of the leftmost token or positioned node when its
@@ -78,6 +97,28 @@ impl Syntax {
         own.or_else(|| self.args().iter().rev().find_map(|a| a.tail_end()))
     }
 
+    /// Lean's `Syntax.unsetTrailing` on a piece of syntax spliced into a suggestion.
+    pub fn unset_trailing(&self) -> Syntax {
+        fn set_tail(s: &Syntax, info: Info) -> Option<Syntax> {
+            match &*s.0 {
+                Node::Missing => None,
+                Node::Atom(_) | Node::Ident(..) => Some(Syntax(s.0.clone(), info)),
+                Node::Node(k, children) => {
+                    let (index, last) = children.iter().enumerate().rev()
+                        .find_map(|(i, c)| Some((i, set_tail(c, info)?)))?;
+                    let mut args = children.clone();
+                    args[index] = last;
+                    Some(Syntax::with_info(Node::Node(*k, args), s.1))
+                }
+            }
+        }
+        match self.tail_info() {
+            Some(Info::Orig { lead, pos, end, .. }) =>
+                set_tail(self, Info::Orig { lead, pos, end, trail: end }).unwrap_or_else(|| self.clone()),
+            _ => self.clone(),
+        }
+    }
+
     /// Lean's `SourceInfo.fromRef`: synthetic, the range of `self`; none when it has no position.
     pub fn synth_info(&self) -> Info {
         match (self.head_pos(), self.tail_end()) {
@@ -86,11 +127,59 @@ impl Syntax {
         }
     }
 
+    /// The source ranges of the components of an original identifier, including identifier escapes.
+    /// As in `Syntax.identComponents?`, mismatched source and name arity leave the original range intact.
+    pub fn identifier_component_spans(&self, text: &str, count: usize) -> Vec<Info> {
+        use crate::parse::chars::{ID_BEGIN_ESCAPE, ID_END_ESCAPE, is_id_first, is_id_rest};
+        let Info::Orig { lead, pos, end, trail } = self.1 else { return Vec::new() };
+        let Some(mut raw) = text.get(pos as usize..end as usize) else { return Vec::new() };
+        let mut spans = Vec::with_capacity(count);
+        let mut start = pos;
+        while let Some(first) = raw.chars().next() {
+            let len = if first == ID_BEGIN_ESCAPE {
+                let Some(i) = raw.find(ID_END_ESCAPE) else { return Vec::new() };
+                i + ID_END_ESCAPE.len_utf8()
+            } else if is_id_first(first) {
+                raw.find(|c| !is_id_rest(c)).unwrap_or(raw.len())
+            } else if first.is_ascii_digit() {
+                raw.find(|c: char| !c.is_ascii_digit()).unwrap_or(raw.len())
+            } else { return Vec::new() };
+            let stop = start + len as u32;
+            spans.push(Info::Orig { lead: if start == pos { lead } else { start }, pos: start,
+                end: stop, trail: if stop == end { trail } else { stop } });
+            if stop == end { return if spans.len() == count { spans } else { Vec::new() }; }
+            let Some(rest) = raw[len..].strip_prefix('.') else { return Vec::new() };
+            start = stop + 1;
+            raw = rest;
+        }
+        Vec::new()
+    }
+
+    /// Replace source information throughout a syntax tree, preserving identifiers and their pre-resolutions.
+    pub fn with_source_info_recursive(&self, info: Info) -> Syntax {
+        if let Node::Node(k, args) = &*self.0 {
+            let args = args.iter().map(|a| a.with_source_info_recursive(info)).collect();
+            Syntax::with_info(Node::Node(*k, args), info)
+        } else {
+            Syntax(self.0.clone(), info)
+        }
+    }
     pub fn missing() -> Syntax {
         Syntax::of_node(Node::Missing)
     }
     pub fn node(kind: Name, args: Vec<Syntax>) -> Syntax {
         Syntax::of_node(Node::Node(kind, args))
+    }
+    /// Lean's `Syntax.mkSep`: a null node with a separator between each pair of elements.
+    pub fn sep(null: Name, elements: impl IntoIterator<Item = Syntax>, separator: Syntax) -> Syntax {
+        let mut entries = Vec::new();
+        for element in elements {
+            if !entries.is_empty() {
+                entries.push(separator.clone());
+            }
+            entries.push(element);
+        }
+        Syntax::node(null, entries)
     }
     pub fn atom(s: &str) -> Syntax {
         Syntax::of_node(Node::Atom(s.into()))
@@ -110,7 +199,7 @@ impl Syntax {
             _ => &[],
         }
     }
-    /// Replace a node's child while preserving its source information.
+    /// Replace an argument, preserving the source information of the containing node.
     pub fn set_arg(&self, i: usize, value: Syntax) -> Syntax {
         let Node::Node(k, args) = &*self.0 else { return self.clone() };
         if i >= args.len() { return self.clone(); }
@@ -224,4 +313,21 @@ fn of_json_core(names: &mut Names, v: &Value) -> Syntax {
     let k = name_of_json(names, &o["k"]);
     let args = o["c"].as_array().expect("children").iter().map(|c| of_json(names, c)).collect();
     Syntax::node(k, args)
+}
+
+#[cfg(test)]
+mod trailing_tests {
+    use super::*;
+
+    #[test]
+    fn trailing_whitespace_and_tail_position_follow_their_own_lean_queries() {
+        let token = Syntax::with_info(Node::Atom("x".into()), Info::Orig { lead: 0, pos: 0, end: 1, trail: 4 });
+        let tree = Syntax::node(Name::ANON, vec![token.clone(), Syntax::missing()]);
+        let trimmed = tree.unset_trailing();
+        assert!(matches!(trimmed.arg(0).1, Info::Orig { end: 1, trail: 1, .. }));
+        let generated = Syntax::node(Name::ANON, vec![token, Syntax::atom("generated")]);
+        let unchanged = generated.unset_trailing();
+        assert!(Rc::ptr_eq(&generated.0, &unchanged.0));
+        assert_eq!(generated.tail_end(), Some(1));
+    }
 }

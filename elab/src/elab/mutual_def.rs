@@ -20,7 +20,7 @@ pub(super) struct MutualView {
     short: Name,
     decl: Syntax,
     sig: Syntax,
-    decl_univs: Vec<Name>,
+    decl_id: Syntax,
     val: Syntax,
     unsafe_: bool,
     attr_expose: Option<bool>,
@@ -95,7 +95,6 @@ impl<C: Core> Elab<C> {
         };
         // `instance attrKind prio? declId? sig val`.
         let (decl_id, sig, val) = if kind == DeclKind::Instance { (d.arg(3).arg(0), d.arg(4), d.arg(5)) } else { (d.arg(1), d.arg(2), d.arg(3)) };
-        let decl_univs = decl_id.arg(1).arg(1).args().iter().filter_map(Syntax::ident_name).collect();
         let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
         let short = self.short_decl_name(id, false, mods.arg(3).has_atom("protected"))?;
         let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
@@ -116,7 +115,7 @@ impl<C: Core> Elab<C> {
             nonrec: mods.has_atom("nonrec"),
             attrs,
         };
-        Ok(MutualView { name, private, kind, short, decl: d, sig, decl_univs, val, unsafe_: modifiers.unsafe_, attr_expose, modifiers, termination })
+        Ok(MutualView { name, private, kind, short, decl: d, sig, decl_id, val, unsafe_: modifiers.unsafe_, attr_expose, modifiers, termination })
     }
 
     /// Lean's `elabMutualDef` on the views of a `mutual` block: the block's definitions, the first returned and the
@@ -160,7 +159,7 @@ impl<C: Core> Elab<C> {
         let mut header_univs: Option<Vec<Name>> = None;
         for v in views {
             self.level_names = scope_univs.clone();
-            self.add_decl_univs(&v.decl_univs)?;
+            self.add_decl_univs(&v.decl_id)?;
             let saved = self.m.lctx();
             let binders: Vec<Syntax> = v.sig.arg(0).args().to_vec();
             let ty_spec = v.sig.arg(1);
@@ -283,6 +282,7 @@ impl<C: Core> Elab<C> {
                     n - headers[i].1
                 };
                 mains.push(super::let_rec::MainDef {
+                    ref_: self.declaration_selection_ref(&v.decl),
                     name: v.name,
                     kind: v.kind,
                     header: headers[i].0,
@@ -333,7 +333,7 @@ impl<C: Core> Elab<C> {
                 n - headers[i].1
             };
             preds.push(PreDef {
-                ref_: Syntax::missing(),
+                ref_: self.declaration_selection_ref(&v.decl),
                 kind: v.kind,
                 lparams: Vec::new(),
                 modifiers: v.modifiers.clone(),
@@ -366,7 +366,7 @@ impl<C: Core> Elab<C> {
                 });
             }
             p.lparams = lparams.clone();
-            if self.m.st().ex.has_any_mvar(p.ty) || self.m.st().ex.has_any_mvar(p.value) {
+            if self.m.st().ex.has_any_mvar(p.ty) || self.m.st().ex.has_mvar(p.value) {
                 self.log_predef_mvar_errors(p.ty, p.value)?;
                 let which = if self.m.st().ex.has_any_mvar(p.ty) { "type" } else { "value" };
                 return err(format!("don't know how to synthesize placeholder in {which} of {}", self.m.st_ref().names.display(p.name)));

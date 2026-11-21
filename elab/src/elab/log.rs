@@ -69,6 +69,7 @@ impl<C: Core> Elab<C> {
         let mut result = f(self);
         if let Err(Ex::Error(msg)) = &mut result {
             msg.set_ref(&self.reference);
+            if let Err(error) = self.bind_meta_message(msg) { result = Err(error); }
         }
         if let Some(r) = outer { self.reference = r; }
         result
@@ -84,7 +85,8 @@ impl<C: Core> Elab<C> {
     }
 
     pub(crate) fn log_lint(&mut self, option: crate::name::Name, reference: &Syntax, msg: MessageData) -> R<()> {
-        self.emit_message(reference, Severity::Warning, msg.in_context(self.m.lctx()), Some(option))
+        let msg = if msg.structure().is_some() { msg } else { self.structured_message(msg.into_text(), crate::meta::Msg::Text) };
+        self.emit_message(reference, Severity::Warning, msg, Some(option))
     }
 
     pub(crate) fn log_exception(&mut self, ex: &Ex) -> R<()> {
@@ -108,7 +110,9 @@ impl<C: Core> Elab<C> {
     pub(crate) fn command_logged_errors(&mut self) -> Vec<String> {
         let errors = self.messages.errors_since(0);
         let messages = std::mem::take(&mut self.messages);
-        self.module_messages.extend(Self::module_lines(&messages));
+        for line in Self::module_lines(&messages) {
+            self.module_line(line);
+        }
         errors
     }
 
@@ -126,10 +130,12 @@ impl<C: Core> Elab<C> {
     /// each one's message after the messages of the command that added it, and in the module's constants the
     /// replacement `addAsAxiom` gave it (a safe axiom at its type, `axiom n : sorryAx.{1} Prop true`, or none).
     /// Elaboration keeps the declaration, as Lean's main environment keeps its preliminary constant.
-    pub(crate) fn report_kernel_refusals(&mut self, refusals: Vec<crate::kernel::worker::Refusal>, consts: &mut Vec<crate::env::Const>) -> R<()> {
+    pub(crate) fn report_kernel_refusals(&mut self, refusals: Vec<crate::kernel::worker::Refusal>, consts: &mut Vec<crate::env::Const>) -> R<Vec<String>> {
         use crate::kernel::worker::Fallback;
+        let mut messages = Vec::with_capacity(refusals.len());
         for r in refusals {
             let name = r.name(self.m.st());
+            messages.push(format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message));
             let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
             let outer = std::mem::take(&mut self.messages);
             let logged = match &r.report {
@@ -163,7 +169,7 @@ impl<C: Core> Elab<C> {
                 Fallback::None => drop(consts.remove(i)),
             }
         }
-        Ok(())
+        Ok(messages)
     }
 
     /// A batch of declarations went to the kernel: its refusals' messages follow the messages logged so far.
@@ -177,6 +183,29 @@ impl<C: Core> Elab<C> {
         self.decl_refs.insert(n, reference);
     }
 
+    /// What Lean code writes to the process's standard output or error while the module elaborates: `lean` prints it
+    /// where it is written, after the earlier commands' messages and before the current command's own, which it prints
+    /// when the command ends. The module's message lines take it verbatim.
+    pub(crate) fn print_console(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let (body, open) = match text.strip_suffix('\n') { Some(body) => (body, false), None => (text, true) };
+        for line in body.split('\n') {
+            self.module_line(line.to_string());
+        }
+        self.console_open = open;
+    }
+
+    /// Add `line` to the module's message lines, continuing a line the module printed without ending it.
+    fn module_line(&mut self, line: String) {
+        match self.module_messages.last_mut() {
+            Some(last) if self.console_open => last.push_str(&line),
+            _ => self.module_messages.push(line),
+        }
+        self.console_open = false;
+    }
+
     pub(crate) fn logged_errors_message(&mut self) -> String {
         let errors = self.command_logged_errors();
         if errors.is_empty() { "elaboration aborted".into() } else { errors.join("\n") }
@@ -184,6 +213,7 @@ impl<C: Core> Elab<C> {
 
     pub(crate) fn take_module_messages(&mut self) -> Vec<String> {
         self.command_logged_errors();
+        self.console_open = false;
         std::mem::take(&mut self.module_messages)
     }
 }
@@ -230,6 +260,19 @@ mod tests {
         el.log_exception(&Ex::Abort).unwrap();
         el.log_exception(&Ex::AbortTactic).unwrap();
         assert_eq!(el.take_module_messages(), ["1:0: info: first", "1:0: warning: keep"]);
+    }
+
+    #[test]
+    fn printed_output_precedes_the_command_messages_verbatim() {
+        let mut el = elab();
+        let r = Syntax::missing();
+        el.log_at(&r, Severity::Information, "first".into()).unwrap();
+        el.command_logged_errors();
+        el.log_at(&r, Severity::Warning, "own".into()).unwrap();
+        el.print_console("a\n\nb");
+        el.print_console("c\n");
+        el.print_console("d");
+        assert_eq!(el.take_module_messages(), ["1:0: info: first", "a", "", "bc", "d1:0: warning: own"]);
     }
 
 }

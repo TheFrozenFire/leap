@@ -26,6 +26,24 @@ impl<C: Core> Elab<C> {
         (xs, t)
     }
 
+    /// Lean's `typeFormerTypeLevel` first inspects explicit binders, opening a reducing
+    /// telescope only when a definition hides the result sort or more indices.
+    fn type_former_level(&mut self, ty: Expr) -> Option<Level> {
+        let mut t = ty;
+        while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) { t = b; }
+        if let E::Sort(u) = self.m.st_ref().get(t) { return Some(u); }
+        let ctx = self.m.lctx();
+        let body = self.m.with_transparency(crate::meta::Transparency::Default, |m| {
+            let (_, body) = m.forall_telescope_reducing(ty);
+            m.whnf(body)
+        });
+        self.m.set_lctx(ctx);
+        match self.m.st_ref().get(body) {
+            E::Sort(u) => Some(u),
+            _ => None,
+        }
+    }
+
     /// The recursor of `ind` with its counts: parameters, motives, minor premises and indices.
     fn recursor(&mut self, ind: Name) -> R<(Const, usize, usize, usize, usize)> {
         let rec_name = self.m.st().names.str(ind, "rec");
@@ -44,11 +62,7 @@ impl<C: Core> Elab<C> {
         if ctors.len() != 1 || nindices != 0 || is_rec {
             return false;
         }
-        let mut t = c.ty;
-        while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
-            t = b;
-        }
-        if !matches!(self.m.st_ref().get(t), E::Sort(l) if l == crate::level::LevelStore::ZERO) {
+        if self.type_former_level(c.ty) != Some(crate::level::LevelStore::ZERO) {
             return false;
         }
         // Large elimination: the recursor has a universe of its own for the motive.
@@ -228,11 +242,7 @@ impl<C: Core> Elab<C> {
     pub fn mk_ctor_idx(&mut self, ind: Name) -> R<Option<Const>> {
         let Some(c) = self.m.env().get(ind).cloned() else { return err("not an inductive type") };
         let Kind::Induct { nparams, nindices, ctors, .. } = c.kind.clone() else { return err("not an inductive type") };
-        let mut t = c.ty;
-        while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
-            t = b;
-        }
-        if matches!(self.m.st_ref().get(t), E::Sort(l) if l == crate::level::LevelStore::ZERO) {
+        if self.type_former_level(c.ty) == Some(crate::level::LevelStore::ZERO) {
             return Ok(None);
         }
         let cases_on = self.m.st().names.str(ind, "casesOn");
@@ -247,7 +257,8 @@ impl<C: Core> Elab<C> {
         let mut xs = Vec::new();
         let mut t = c.ty;
         for _ in 0..np + ni {
-            let E::Pi(x, _, d, b) = self.m.st_ref().get(t) else { unreachable!("the type's binders") };
+            if !matches!(self.m.st_ref().get(t), E::Pi(..)) { t = self.m.whnf(t); }
+            let E::Pi(x, _, d, b) = self.m.st_ref().get(t) else { return err("invalid inductive parameter or index count") };
             let h = self.m.push_local(x, d, None, crate::expr::BI::Implicit, false);
             xs.push(h);
             t = self.m.st().instantiate1(b, h);
@@ -276,18 +287,8 @@ impl<C: Core> Elab<C> {
                 let cty = self.m.env().get(ctor).map(|k| k.ty).expect("a constructor");
                 let cty = self.m.st().instantiate_lparams(cty, &c.lparams, &us);
                 let inner = self.m.lctx();
-                let mut cty = cty;
-                for &p in &xs[..np] {
-                    let E::Pi(_, _, _, b) = self.m.st_ref().get(cty) else { unreachable!("the constructor's parameters") };
-                    cty = self.m.st().instantiate1(b, p);
-                }
-                let mut ys = Vec::new();
-                for _ in 0..nfields {
-                    let E::Pi(y, bi, d, b) = self.m.st_ref().get(cty) else { unreachable!("the constructor's fields") };
-                    let h = self.m.push_local(y, d, None, bi, false);
-                    ys.push(h);
-                    cty = self.m.st().instantiate1(b, h);
-                }
+                let cty = self.instantiate_forall(cty, &xs[..np])?;
+                let (ys, _) = self.telescope_n(cty, nfields as usize, false)?;
                 let lit = self.m.st().nat_lit(cidx as u64);
                 let alt = self.m.mk_lambda(&ys, lit)?;
                 self.m.set_lctx(inner);
