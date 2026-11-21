@@ -1074,7 +1074,8 @@ def doIsPure (ops : Do.DoOpsRef) (value : Expr) : Option Expr :=
 
 abbrev DoBuiltinTable := KeyedDeclsAttribute.Table Do.DoElab
 
-def doElemBuiltinTable : BaseIO DoBuiltinTable := Do.doElemElabAttribute.tableRef.get
+def doElemBuiltinTable : IO DoBuiltinTable := do
+  return ← Do.doElemElabAttribute.tableRef.get
 
 private def isDoBuiltin (builtins : DoBuiltinTable) (kind decl : Name) : Bool :=
   (builtins.findD kind []).any (·.declName == decl)
