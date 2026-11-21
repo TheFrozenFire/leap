@@ -51,19 +51,10 @@ impl<C: Core> Elab<C> {
         let cast_mode = self.dep_rw_config(&stx.arg(1))?;
         let loc = stx.arg(3);
         self.with_rw_rules(&stx.arg(2), goals, |me, rule, symm, gs| {
-            let Some((hyps, target)) = me.expand_location(&loc) else { return err("rw! at *: not supported") };
-            for h in &hyps {
-                let g = me.main_goal(gs)?;
-                me.enter_goal(g);
-                let Some(n) = h.ident_name() else { return err("rw! at: hypothesis expected") };
-                let Some((x, _)) = me.resolve_local(n) else { return err("rw! at: unknown hypothesis") };
-                let x = me.m.fvar_id(x);
-                me.dep_rw_hyp(rule, symm, cast_mode, x, gs)?;
-            }
-            if target {
-                me.dep_rw_target(rule, symm, cast_mode, gs)?;
-            }
-            Ok(())
+            me.with_location(&me.expand_location(&loc), gs, |el, hyp, gs| match hyp {
+                Some(x) => el.dep_rw_hyp(rule, symm, cast_mode, x, gs),
+                None => el.dep_rw_target(rule, symm, cast_mode, gs),
+            }, |_, _| err("depRewrite: did not find instance of the pattern in the current goal"))
         })
     }
 

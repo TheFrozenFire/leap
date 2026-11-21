@@ -173,7 +173,7 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
         }
         let name = rules(h, kind, k, compiled, &arg(stx, 1), out)?;
         if let Some(alts) = pure {
-            native(h, kind, k, &alts, out);
+            native(h, kind, k, name, &alts, out);
         }
         out.decorate(h, name, &arg(stx, 0), &arg(stx, 1));
         Ok(())
@@ -207,7 +207,7 @@ pub fn elab_def<H: Host>(h: &mut H, name: Name, ty: &str, value: &Syntax, attrs:
 
 /// The macro of kind `k` whose alternatives are `alts` (a pattern and its quotation's content), for native expansion
 /// (`native_macro`) when each alternative is covered and its quotation's variables are its pattern's.
-pub fn native<H: Host>(h: &mut H, kind: Kind, k: Name, alts: &[(Pat, Stx)], out: &mut Out) {
+pub fn native<H: Host>(h: &mut H, kind: Kind, k: Name, decl: Name, alts: &[(Pat, Stx)], out: &mut Out) {
     let built = (|| {
         let mut q = Q::new(&mut *h);
         let mut native = Vec::new();
@@ -222,7 +222,7 @@ pub fn native<H: Host>(h: &mut H, kind: Kind, k: Name, alts: &[(Pat, Stx)], out:
         Ok(native)
     })();
     if let Ok(alts) = built {
-        out.native_macros.push((kind, super::native_macro::NativeMacro { kind: k, alts }));
+        out.native_macros.push((kind, super::native_macro::NativeMacro { kind: k, decl, alts }));
     }
 }
 

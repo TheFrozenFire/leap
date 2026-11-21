@@ -32,6 +32,7 @@ mod match_cond_eq;
 pub mod ext;
 pub mod ext_attr;
 pub mod goal;
+mod location;
 pub mod grind_attr;
 pub mod hygiene;
 pub mod induction;
@@ -949,7 +950,7 @@ impl<C: Core> Elab<C> {
                         self.restore_elab(&s);
                         Ok(false)
                     }
-                    Err(e @ (Ex::AutoBound(_) | Ex::Abort | Ex::AbortTerm | Ex::AbortTactic)) => Err(e),
+                    Err(e @ (Ex::Internal(_) | Ex::AutoBound(_) | Ex::Abort | Ex::AbortTerm | Ex::AbortTactic)) => Err(e),
                     Err(e) if postpone_on_error && !e.is_runtime() => {
                         self.restore_elab(&s);
                         Ok(false)

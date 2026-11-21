@@ -307,7 +307,8 @@ fn with_snapshot<T>(opts: O, from: usize, f: impl FnOnce() -> T) -> T {
     result
 }
 
-/// A native elaborator call made from CoreM retains both the Core state and its reader's options.
+/// A native elaborator call made from CoreM retains the reader's options and takes up the declarations its
+/// nested Lean frames keep into the caller's Core state.
 pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f: impl FnOnce(&mut Elab<C>) -> crate::meta::R<T>) -> R<crate::meta::R<T>> {
     let opts = rt.call_borrowing(rt.host.fns.core_options, &[ctx as u64])? as O;
     let outer = rt.host.core_state.replace(state);
@@ -316,10 +317,19 @@ pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, 
     super::frame::take_macro_scope(state);
     // In the environment of the caller's Core state.
     let env = unsafe { ctor_get(*cell_val(state), 0) };
+    let engine = env::engine_environment(env);
+    if engine {
+        env::select_constants_epoch(rt, env);
+    }
     let exporting = rt.host.elab().replace_exporting(env::exporting(env));
     let caller = super::messages::Caller::Core(state);
     let scope = (rt.host.message_scope != Some(caller)).then(|| super::messages::enter(rt, caller));
+    let outer_frames = std::mem::take(&mut rt.host.exts.frames_epoch);
     let result = super::overlay::with(rt, env, |rt| with_native(rt, opts, |rt| f(rt.host.elab())));
+    if engine {
+        env::adopt_frames_epoch(rt, state);
+    }
+    rt.host.exts.frames_epoch = outer_frames;
     let messages = scope.map(|s| super::messages::leave(rt, s)).transpose();
     rt.host.elab().set_exporting(exporting);
     super::boundary::decl_ngen_to_core(&mut rt.host, state);
