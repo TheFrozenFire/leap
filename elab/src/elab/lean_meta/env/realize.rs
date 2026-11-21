@@ -717,7 +717,8 @@ fn native_options<C: Core>(rt: &mut Rt<H<C>>, opts: O) -> R<crate::meta::Opts> {
     for (i, key) in ["backward.isDefEq.respectTransparency", "backward.isDefEq.respectTransparency.types",
         "maxSynthPendingDepth", "autoImplicit", "relaxedAutoImplicit", "match.ignoreUnusedAlts", "Elab.async",
         "maxHeartbeats", "synthInstance.maxHeartbeats", "backward.inferInstanceAs.wrap.reuseSubInstances",
-        "tactic.hygienic", "tactic.simp.trace", "tactic.skipAssignedInstances"].iter().enumerate() {
+        "tactic.hygienic", "tactic.simp.trace", "tactic.skipAssignedInstances", "backward.inferInstanceAs.wrap",
+        "backward.inferInstanceAs.wrap.instances", "backward.inferInstanceAs.wrap.data"].iter().enumerate() {
         value.set(key, unsafe { str_ref(array_get(values, i)) });
     }
     dec(values);
