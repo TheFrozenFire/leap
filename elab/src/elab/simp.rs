@@ -4375,10 +4375,8 @@ impl<C: Core> Elab<C> {
         let mut replaced = Vec::new();
         for &x in hyps {
             self.m.set_lctx(lctx);
-            let (name, ty) = {
-                let d = self.m.fdecl(x);
-                (d.name, d.ty)
-            };
+            let name = self.m.local_name(lctx, x);
+            let ty = self.m.fdecl(x).ty;
             let ty = self.m.instantiate_mvars(ty);
             // A hypothesis is simplified without itself as a theorem (`eraseTheorem (.fvar fvarId)`).
             let fresh = ctx.erased.insert(super::simp_stats::OriginId::Fvar(x));
@@ -4520,7 +4518,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn replace_hyp_simp_result(&mut self, g: u32, x: u32, new_ty: Expr, hv: Expr) -> R<u32> {
         let d = self.m.mdecl(g);
         let (target, lctx) = (d.ty, d.lctx);
-        let name = self.m.fdecl(x).name;
+        let name = self.m.local_name(lctx, x);
         let target = self.m.instantiate_mvars(target);
         // `tryClear` of the old hypothesis fails when the target, another hypothesis or the new type (a simp
         // argument's proof may mention it) depends on it.
@@ -4606,10 +4604,8 @@ impl<C: Core> Elab<C> {
         let mut next_id = 0u64;
         let mut entries = Vec::new();
         for x in self.local_hyps() {
-            let (ty, name) = {
-                let d = self.m.fdecl(x);
-                (d.ty, d.name)
-            };
+            let ty = self.m.fdecl(x).ty;
+            let name = self.m.local_name(self.m.lctx(), x);
             if ctx.erased.contains(&super::simp_stats::OriginId::Fvar(x)) || !self.m.is_prop(ty) {
                 continue;
             }

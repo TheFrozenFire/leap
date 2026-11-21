@@ -511,7 +511,7 @@ impl<C: Core> Elab<C> {
         let ty = self.m.fdecl(x).ty;
         let new = self.delta_expand(ty, cs, &mut Default::default());
         if new == ty {
-            let user = self.m.st_ref().names.display(self.m.fdecl(x).name).to_string();
+            let user = self.m.st_ref().names.display(self.m.local_name(self.m.lctx(), x)).to_string();
             return err(format!("tactic 'delta' failed, did not delta reduce {names} at {user}"));
         }
         let (_, g2) = self.replace_local_defeq(g, x, new)?;

@@ -509,7 +509,8 @@ impl<C: Core> Elab<C> {
         let xe = self.m.st().fvar(x);
         let pr = self.mk_const_app("eq_of_heq", &[u], &[args[0], args[1], args[3], xe]);
         let eq = self.mk_eq(args[1], args[3])?;
-        let g = self.assert_hyp(g, d.name, eq, pr)?;
+        let name = self.m.local_name(self.m.lctx(), x);
+        let g = self.assert_hyp(g, name, eq, pr)?;
         let g = self.try_clear(g, x);
         let (ys, g) = self.intro_n(g, 1, &[], false, true)?;
         Ok((ys[0], g))
@@ -527,10 +528,8 @@ impl<C: Core> Elab<C> {
     pub(super) fn subst_eq(&mut self, g: u32, h: u32, fsub: FVarSubst) -> R<(FVarSubst, u32)> {
         let (h, g) = self.heq_to_eq(g, h)?;
         self.goal_type(g);
-        let (hname, hty) = {
-            let d = self.m.fdecl(h);
-            (d.name, d.ty)
-        };
+        let hname = self.m.local_name(self.m.lctx(), h);
+        let hty = self.m.fdecl(h).ty;
         let Some((_, lhs, rhs)) = self.match_eq(hty) else { return Err(self.invalid_subst_eq(g, hty)) };
         let rhs2 = self.m.whnf(rhs);
         let (symm, new_ty) = if matches!(self.m.st_ref().get(rhs2), E::FVar(_)) {
