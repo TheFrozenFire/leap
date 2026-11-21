@@ -7,6 +7,7 @@ import all Lean.Meta.Tactic.Apply
 import all Lean.Environment
 import all Lean.Elab.StructInst
 import Lean.Meta.PPBinder
+import Lean.Elab.DeprecatedSyntax
 import Lean.Util.ProfilerServer
 public import Lean.Compiler.LCNF.Internalize
 public import Lean.Compiler.Options
