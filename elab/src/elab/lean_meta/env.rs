@@ -883,6 +883,8 @@ struct OrderedEntries {
     array: State,
     /// Fields outside the dependency images for which the array owns a reference.
     owned: Vec<O>,
+    /// All fields are literals or come from image regions safe to retain without a walk.
+    immutable: bool,
 }
 
 /// An import fold can return declaration-local values. Its entry array, assembled
@@ -914,11 +916,11 @@ impl ImportState {
 }
 
 impl OrderedEntries {
-    fn new(fields: &[O], owned: Vec<O>) -> Self {
+    fn new(fields: &[O], owned: Vec<O>, immutable: bool) -> Self {
         for &field in &owned {
             inc(field);
         }
-        Self { array: State(lean_rt::prims::array::mk_array(fields)), owned }
+        Self { array: State(lean_rt::prims::array::mk_array(fields)), owned, immutable }
     }
 }
 
@@ -949,6 +951,7 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, sour
     let srcs = imported(rt, module)?.srcs.clone();
     let mut out = Vec::with_capacity(srcs.len());
     let mut owned = Vec::new();
+    let mut immutable = true;
     for (src, has_data) in srcs {
         let es = match src {
             Src::Image(i) if has_data.is_some() => per_image(rt, i as usize)?,
@@ -956,15 +959,16 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, sour
             Src::Build(n) => {
                 let t = rt.host.elab().m.st_ref().names.display(n);
                 let entry = build.get(&t).copied();
-                if let Some(field) = entry && !is_scalar(field) && !unsafe { is_persistent(field) } {
-                    owned.push(field);
+                if let Some(field) = entry && !is_scalar(field) {
+                    if !unsafe { is_persistent(field) } { owned.push(field); }
+                    immutable &= rt.host.hs.immutable_image_contains(&rt.host.im, field);
                 }
                 entry
             }
         };
         out.push(es.unwrap_or_else(empty_array_literal));
     }
-    let entries = OrderedEntries::new(&out, owned);
+    let entries = OrderedEntries::new(&out, owned, immutable);
     let returned = entries.array.clone().into_object();
     rt.host.exts.ordered_entries.insert(key, entries);
     Ok(returned)
@@ -2833,7 +2837,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
             let fields: Vec<_> = (0..rt.host.im.modules.len()).map(|m| {
                 visible_image_entries(rt, m, &image_table).unwrap_or_else(empty_array_literal)
             }).collect();
-            let entries = OrderedEntries::new(&fields, Vec::new());
+            let entries = OrderedEntries::new(&fields, Vec::new(), true);
             let add = unsafe { ctor_get(p, 2) };
             inc(add);
             inc(ctx);
@@ -2903,6 +2907,10 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
     // The states are shared across the build; the entries Lean code reads by `ModuleIdx` are in the module's order.
     let payload = State(st);
     let lean = lean_entries(rt, module, i, EntrySource::Declarations, &name, |rt, m| Ok(visible_image_entries(rt, m, &image_table)), &build)?;
+    if !rt.host.exts.ordered_entries[&(module.0, i, EntrySource::Declarations)].immutable {
+        let whole = State(mk(0, &[lean, payload.into_object()], 0));
+        return Ok(ImportState { entries: None, payload: whole, scoped_layer: None });
+    }
     Ok(ImportState { entries: Some(State(lean)), payload, scoped_layer })
 }
 
