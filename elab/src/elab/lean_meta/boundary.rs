@@ -1639,6 +1639,7 @@ fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::MsgData) ->
         MsgData::Indent(e) => Obj::ctor(11, [expr(&mut rt.host, *e)], 0),
         MsgData::HasTypeButIsExpected(a, b) => Obj::ctor(12, [expr(&mut rt.host, *a), expr(&mut rt.host, *b)], 0),
         MsgData::Hint(s) => Obj::ctor(13, [Obj::string(s)], 0),
+        MsgData::ExprList(es) => Obj::ctor(14, [Obj::array(es.iter().map(|&e| expr(&mut rt.host, e)))], 0),
     }
 }
 

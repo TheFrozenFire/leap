@@ -34,6 +34,8 @@ pub enum MsgData {
     Hint(String),
     /// `MessageData.tagged`.
     Tagged(Name, Box<MsgData>),
+    /// A list of expressions rendered together by `MessageData.ofList`.
+    ExprList(Vec<Expr>),
 }
 
 impl From<&str> for MsgData {
@@ -95,6 +97,7 @@ impl MsgData {
         match self {
             MsgData::Expr(e) | MsgData::InlineExpr(e) | MsgData::Indent(e) => out.push(*e),
             MsgData::HasTypeButIsExpected(a, b) => out.extend([*a, *b]),
+            MsgData::ExprList(es) => out.extend(es),
             MsgData::Goal(g) => out.push(st.mvar(*g)),
             MsgData::Nest(_, m) | MsgData::Tagged(_, m) => m.roots(st, out),
             MsgData::Compose(ms) | MsgData::Note(ms) => ms.iter().for_each(|m| m.roots(st, out)),
@@ -137,6 +140,14 @@ impl MsgData {
                 out.push_str(s);
             }
             MsgData::Tagged(_, m) => m.render(show, names, out),
+            MsgData::ExprList(es) => {
+                out.push('[');
+                for (i, &e) in es.iter().enumerate() {
+                    if i != 0 { out.push_str(", "); }
+                    out.push_str(&show(e));
+                }
+                out.push(']');
+            }
         }
     }
 }

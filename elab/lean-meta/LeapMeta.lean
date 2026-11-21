@@ -258,6 +258,7 @@ inductive NativeMsg where
   | indent (e : Expr)
   | hasTypeButIsExpected (actual expected : Expr)
   | hint (s : String)
+  | exprList (es : Array Expr)
 
 partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .text s => pure (.ofFormat (format s))
@@ -274,6 +275,7 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .indent e => pure (indentExpr e)
   | .hasTypeButIsExpected actual expected => mkHasTypeButIsExpectedMsg actual expected
   | .hint s => pure (.hint' s)
+  | .exprList es => pure (toMessageData es)
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=
