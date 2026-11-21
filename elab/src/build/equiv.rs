@@ -2,9 +2,9 @@
 //! export of the same module, under the contract. Both are read into one store. Names users can write in source and
 //! all types match stock exactly; definition bodies match up to a renaming of auxiliary declarations; a theorem's
 //! proof is anything the kernel accepts. An auxiliary declaration is one whose name is internal (`Name.isInternal`: a
-//! component starting with `_`), names a matcher or a declaration under one (a component `match_N`) or carries macro
-//! scopes; such names compare up to one injective renaming per module,
-//! and one present on one side only does not count. A binder name with macro scopes, which no other declaration
+//! component starting with `_`), names a matcher or private `unsafe` term helper (or a declaration nested under one),
+//! or carries macro scopes. Such names compare up to one injective renaming per module, and one present on one side
+//! only does not count. A binder name with macro scopes, which no other declaration
 //! refers to, compares up to an injective renaming of its own declaration. The constants compare in their universe parameters, kinds and
 //! fields, types, and values for all but theorems; the auxiliary theorems definition bodies use are proofs, free as a
 //! theorem's proof is, their statements included. Stock's structurally identical copies of an auxiliary
@@ -62,16 +62,28 @@ impl Report {
     }
 }
 
-/// Whether `n` names an auxiliary declaration: internal (`Name.isInternal` of its user name, a private name's
-/// `_private.M.0` prefix aside), a matcher (`D.match_N`, as `mkAuxName` names them, `D.match_N_M` on a branch) or a
-/// declaration under one, or carrying macro scopes.
+/// Whether `n` is internal, carries macro scopes, or names a matcher or private `unsafe` term helper (or a
+/// declaration nested under one).
 pub fn auxiliary(names: &crate::name::Names, n: Name) -> bool {
-    // `match_N`, or `match_N_M…` on a branch's name generator.
-    let matcher = |s: &str| s.strip_prefix("match_").is_some_and(|k| k.split('_').all(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit())));
+    // `mkAuxName` adds the branch indices followed by the local index.
+    let numbered = |s: &str, prefix: &str| {
+        s.strip_prefix(prefix).is_some_and(|indices| {
+            indices.split('_').all(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit()))
+        })
+    };
     let parts = names.parts(n);
-    let user = if names.is_private(n) { parts.iter().position(|p| matches!(p, crate::name::Part::Num(_))).map_or(&parts[..], |i| &parts[i + 1..]) } else { &parts[..] };
-    names.has_macro_scopes(n)
-        || user.iter().any(|p| matches!(p, crate::name::Part::Str(s) if names.sym_str(*s).starts_with('_') || matcher(names.sym_str(*s))))
+    let private = names.is_private(n);
+    let user = if private {
+        parts.iter().position(|p| matches!(p, crate::name::Part::Num(_))).map_or(&parts[..], |i| &parts[i + 1..])
+    } else {
+        &parts[..]
+    };
+    names.has_macro_scopes(n) || user.iter().enumerate().any(|(i, p)| {
+        let crate::name::Part::Str(s) = p else { return false };
+        let s = names.sym_str(*s);
+        s.starts_with('_') || numbered(s, "match_")
+            || (private && i > 0 && (numbered(s, "unsafe_") || numbered(s, "unsafe_impl_")))
+    })
 }
 
 /// What the renaming made: undone back to a checkpoint when a comparison fails.
@@ -312,18 +324,21 @@ impl<'a> Renaming<'a> {
         }
         let same = match (&a.kind, &b.kind) {
             (Kind::Axiom, Kind::Axiom) => true,
-            (Kind::Def { value: v, hints: h }, Kind::Def { value: w, hints: g }) => {
+            (Kind::Def { value: v, hints: h, partial: p, .. }, Kind::Def { value: w, hints: g, partial: q, .. }) => {
                 if !self.expr(*v, *w) {
                     return Some("value");
                 }
                 if h != g {
                     return Some("reducibility hints");
                 }
+                if p != q {
+                    return Some("safety");
+                }
                 true
             }
             // A theorem's value is its proof, which may differ.
             (Kind::Thm { .. }, Kind::Thm { .. }) => true,
-            (Kind::Opaque { value: v }, Kind::Opaque { value: w }) => {
+            (Kind::Opaque { value: v, .. }, Kind::Opaque { value: w, .. }) => {
                 if !self.expr(*v, *w) {
                     return Some("value");
                 }
@@ -350,6 +365,9 @@ impl<'a> Renaming<'a> {
         };
         if !same {
             return Some("kind's fields");
+        }
+        if matches!(a.kind, Kind::Def { .. } | Kind::Thm { .. } | Kind::Opaque { .. }) && !self.names(a.all(), b.all()) {
+            return Some("mutual block");
         }
         (a.unsafe_ != b.unsafe_).then_some("safety")
     }
@@ -472,7 +490,7 @@ fn body_proofs(st: &Store, cs: &[Const]) -> FxHashSet<Name> {
     // An equation theorem's statement (`f.eq_def`, `f.eq_N`) restates the body: its proofs are the body's.
     let equation = |n: Name| st.names.last_str(n).is_some_and(|s| s == "eq_def" || s.strip_prefix("eq_").is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())));
     let mut todo: Vec<Expr> = cs.iter().filter_map(|c| match &c.kind {
-        Kind::Def { value, .. } | Kind::Opaque { value } => Some(*value),
+        Kind::Def { value, .. } | Kind::Opaque { value, .. } => Some(*value),
         Kind::Thm { .. } if equation(c.name) => Some(c.ty),
         _ => None,
     }).collect();
@@ -801,7 +819,7 @@ pub fn show_difference(stock: &[u8], ours: &[u8], name: &str, depth: u32) -> Str
     let (sn, on) = (parse(&mut st.names, sn), parse(&mut st.names, on));
     let (Some(a), Some(b)) = (s.iter().find(|c| c.name == sn), o.iter().find(|c| c.name == on)) else { return format!("{name}: not in both modules") };
     let value = |c: &Const| match &c.kind {
-        Kind::Def { value, .. } | Kind::Thm { value } => Some(*value),
+        Kind::Def { value, .. } | Kind::Thm { value, .. } => Some(*value),
         _ => None,
     };
     let (x, y) = match (value(a), value(b)) {
@@ -883,7 +901,7 @@ fn term_difference_in(st: Store, reference: &crate::env::Env, stock: &[u8], ours
         let mut path=vec!["type".to_string()];
         let found=locate_term(&mut rn,a.ty,b.ty,corpus,&local,&mut path).or_else(|| {
             match (&a.kind,&b.kind) {
-                (Kind::Def {value:x,..},Kind::Def {value:y,..}) | (Kind::Opaque {value:x},Kind::Opaque {value:y})=> {
+                (Kind::Def {value:x,..},Kind::Def {value:y,..}) | (Kind::Opaque {value:x,..},Kind::Opaque {value:y,..})=> {
                     path[0]="value".into();
                     locate_term(&mut rn,*x,*y,corpus,&local,&mut path)
                 },
@@ -1077,6 +1095,30 @@ mod diagnostic_tests {
     use super::*;
 
     #[test]
+    fn unsafe_helpers_are_numbered_and_nested_in_a_private_name() {
+        let mut names = crate::name::Names::new();
+        let module = names.of("_private.M");
+        let private = names.num(module, 0);
+        let declaration = names.str(private, "f");
+
+        for suffix in ["unsafe_4", "unsafe_impl_2_5"] {
+            let helper = names.str(declaration, suffix);
+            let nested = names.str(helper, "eq_1");
+            assert!(auxiliary(&names, helper));
+            assert!(auxiliary(&names, nested));
+
+            let root = names.str(private, suffix);
+            let public = names.of(&format!("f.{suffix}"));
+            assert!(!auxiliary(&names, root));
+            assert!(!auxiliary(&names, public));
+        }
+        for suffix in ["unsafe", "unsafe_", "unsafe_impl_name", "unsafe_2_"] {
+            let ordinary = names.str(declaration, suffix);
+            assert!(!auxiliary(&names, ordinary));
+        }
+    }
+
+    #[test]
     fn unforced_auxiliary_pairings_check_their_references() {
         let mut st = Store::empty();
         let prop = st.prop();
@@ -1165,7 +1207,7 @@ mod diagnostic_tests {
         let y=st.app(f,b);
         let x=st.lam(Name::ANON,crate::expr::BI::Default,prop,x);
         let y=st.lam(Name::ANON,crate::expr::BI::Default,prop,y);
-        let constant=|value| Const {name:n,lparams:vec![],ty:prop,kind:Kind::Def {value,hints:crate::env::Hints::Abbrev},unsafe_:false};
+        let constant=|value| Const {name:n,lparams:vec![],ty:prop,kind:Kind::Def { value,hints:crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false },unsafe_:false};
         let stock=crate::build::write::Writer::module(&st,&[&constant(x)],&FxHashMap::default());
         let ours=crate::build::write::Writer::module(&st,&[&constant(y)],&FxHashMap::default());
         let d=term_difference(&stock,&ours,"definition",None);
@@ -1184,7 +1226,7 @@ mod diagnostic_tests {
         let b=st.names.of("y");
         let x=st.lam(a,crate::expr::BI::Default,prop,body);
         let y=st.lam(b,crate::expr::BI::Implicit,prop,body);
-        let constant=|value| Const {name:n,lparams:vec![],ty:prop,kind:Kind::Def {value,hints:crate::env::Hints::Abbrev},unsafe_:false};
+        let constant=|value| Const {name:n,lparams:vec![],ty:prop,kind:Kind::Def { value,hints:crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false },unsafe_:false};
         let stock=crate::build::write::Writer::module(&st,&[&constant(x)],&FxHashMap::default());
         let ours=crate::build::write::Writer::module(&st,&[&constant(y)],&FxHashMap::default());
         assert_eq!(term_difference(&stock,&ours,"definition",None)["path"],serde_json::json!(["value"]));
@@ -1200,8 +1242,8 @@ mod diagnostic_tests {
         let one=st.lv.of_nat(1);
         let sort=st.sort(one);
         let value=st.cnst(proof,&[]);
-        let root=Const {name:n,lparams:vec![],ty:prop,kind:Kind::Def {value,hints:crate::env::Hints::Abbrev},unsafe_:false};
-        let theorem=|ty| Const {name:proof,lparams:vec![],ty,kind:Kind::Thm {value:prop},unsafe_:false};
+        let root=Const {name:n,lparams:vec![],ty:prop,kind:Kind::Def { value,hints:crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false },unsafe_:false};
+        let theorem=|ty| Const {name:proof,lparams:vec![],ty,kind:Kind::Thm { value:prop, all: crate::env::Block::Alone },unsafe_:false};
         let stock=crate::build::write::Writer::module(&st,&[&root,&theorem(prop)],&FxHashMap::default());
         let ours=crate::build::write::Writer::module(&st,&[&root,&theorem(sort)],&FxHashMap::default());
         let d=term_difference_in(Store::empty(),&crate::env::Env::new(vec![]),&stock,&ours,"definition",true);

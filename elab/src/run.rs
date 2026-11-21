@@ -88,7 +88,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
         // counter (`TermElab.replayOne`).
         let pre = e.process_preamble(&preamble);
         if pre.is_ok() {
-            e.m.set_scope(&e.scope.active.clone(), &e.scope.local_instances.clone(), &e.scope.erased_instances.clone());
+            e.scope.sync(&mut e.m);
         }
         // Stock's replay imports the module before reading its counter: the module's Lean environment, with its
         // imported realization context (`finalizeImport`), is made before the count starts.
@@ -190,6 +190,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
                     Ex::Error(s) => s.into_text(),
                     Ex::Postpone => "postponed".to_string(),
                     Ex::Stuck => "stuck".to_string(),
+                    Ex::Internal(ex) => ex.name,
                     Ex::AutoBound(n) => format!("Unknown identifier `{}`", e.m.st().names.display(n)),
                     Ex::Abort | Ex::AbortTerm | Ex::AbortTactic => e.logged_errors_message(),
                 };

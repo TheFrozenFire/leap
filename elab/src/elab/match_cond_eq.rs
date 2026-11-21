@@ -90,7 +90,7 @@ impl<C: Core> Elab<C> {
                 && self.backtracking(&mut gs, |me, gs| { gs[0] = me.subst(g, x)?; Ok(()) }).is_ok()
             { return Ok(gs); }
         }
-        let goal = self.diagnostic_goals(&[g]).unwrap_or_else(|_| self.show(target).to_string());
+        let goal = self.render_goals(&[g], "Leap.tacticGoalsMessage").unwrap_or_else(|_| self.show(target).to_string());
         err(format!("failed to generate equality theorems for `match` expression `{}`\n{goal}", self.m.st_ref().names.display(matcher)))
     }
 

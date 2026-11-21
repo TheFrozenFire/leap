@@ -815,6 +815,90 @@ impl Obj {
     pub fn borrow(&self) -> Ref<'_> {
         Ref(self.0, std::marker::PhantomData)
     }
+    /// A constructor of tag `tag` with the object fields `fields`, which it takes over, and `scalar_sz` bytes of
+    /// scalars, zeroed.
+    #[inline(always)]
+    pub fn ctor<const N: usize>(tag: u8, fields: [Obj; N], scalar_sz: usize) -> Obj {
+        Obj::ctor_of(tag, fields.into_iter(), scalar_sz)
+    }
+    /// [`Obj::ctor`] with as many object fields as `fields` yields.
+    pub fn ctor_of(tag: u8, fields: impl ExactSizeIterator<Item = Obj>, scalar_sz: usize) -> Obj {
+        unsafe {
+            let o = alloc_ctor(tag, fields.len(), scalar_sz);
+            for (i, v) in fields.enumerate() {
+                ctor_set(o, i, v.into_raw());
+            }
+            Obj(o)
+        }
+    }
+    /// A string object for `s`.
+    #[inline(always)]
+    pub fn string(s: &str) -> Obj {
+        Obj(mk_string(s))
+    }
+    /// An array of `items`, which it takes over.
+    pub fn array(items: impl ExactSizeIterator<Item = Obj>) -> Obj {
+        unsafe {
+            let n = items.len();
+            let o = alloc_array(n, n);
+            for (i, v) in items.enumerate() {
+                *array_data(o).add(i) = v.into_raw();
+            }
+            Obj(o)
+        }
+    }
+    /// The `List` of `items` in order (`nil` the scalar 0, `cons` constructor 1), which it takes over.
+    pub fn list(items: impl DoubleEndedIterator<Item = Obj>) -> Obj {
+        items.rev().fold(Obj::scalar(0), |tail, head| Obj::ctor(1, [head, tail], 0))
+    }
+    #[inline(always)]
+    pub fn is_exclusive(&self) -> bool {
+        unsafe { is_exclusive(self.0) }
+    }
+    /// The constructor itself when exclusive, else a copy sharing its fields.
+    pub fn unshared(self) -> Obj {
+        if self.is_exclusive() {
+            return self;
+        }
+        unsafe { Obj(copy_ctor(self.0)) }
+    }
+    /// Replace field `i` of an exclusive constructor by `v`, releasing the old value.
+    #[inline(always)]
+    pub fn set(&mut self, i: usize, v: Obj) {
+        debug_assert!(self.is_exclusive());
+        unsafe {
+            dec(ctor_get(self.0, i));
+            ctor_set(self.0, i, v.into_raw());
+        }
+    }
+    /// Field `i` of an exclusive constructor, which keeps the scalar 0 in its place.
+    #[inline(always)]
+    pub fn take(&mut self, i: usize) -> Obj {
+        debug_assert!(self.is_exclusive());
+        unsafe {
+            let v = ctor_get(self.0, i);
+            ctor_set(self.0, i, bx(0));
+            Obj(v)
+        }
+    }
+    /// Element `i` of an exclusive array, which keeps the scalar 0 in its place.
+    #[inline(always)]
+    pub fn array_take(&mut self, i: usize) -> Obj {
+        debug_assert!(self.is_exclusive());
+        unsafe { Obj(std::mem::replace(&mut *array_data(self.0).add(i), bx(0))) }
+    }
+    /// Replace element `i` of an exclusive array by `v`, releasing the old value.
+    #[inline(always)]
+    pub fn array_set(&mut self, i: usize, v: Obj) {
+        debug_assert!(self.is_exclusive());
+        unsafe { dec(std::mem::replace(&mut *array_data(self.0).add(i), v.into_raw())) }
+    }
+    /// Write the scalar at byte `off` past the first `n` object fields of an exclusive constructor.
+    #[inline(always)]
+    pub fn set_scalar_field<T: Copy>(&mut self, n: usize, off: usize, v: T) {
+        debug_assert!(self.is_exclusive());
+        unsafe { (ctor_scalar(self.0, n, off) as *mut T).write_unaligned(v) }
+    }
 }
 
 impl Drop for Obj {
@@ -842,6 +926,11 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     pub unsafe fn from_raw(o: O) -> Ref<'a> {
         Ref(o, std::marker::PhantomData)
+    }
+    /// The boxed scalar `n`, which no owner keeps.
+    #[inline(always)]
+    pub fn scalar(n: usize) -> Ref<'static> {
+        Ref(bx(n), std::marker::PhantomData)
     }
     /// The borrowed value, for code that has not moved to these types yet.
     #[inline(always)]
@@ -895,6 +984,50 @@ impl<'a> Ref<'a> {
     pub fn str(self) -> &'a str {
         unsafe { str_ref(self.0) }
     }
+    /// The bytes of a string, without the terminator.
+    #[inline(always)]
+    pub fn bytes(self) -> &'a [u8] {
+        unsafe { str_bytes(self.0) }
+    }
+    /// The constructor index of a boxed scalar or an object (`lean_obj_tag`).
+    #[inline(always)]
+    pub fn obj_tag(self) -> usize {
+        obj_tag(self.0)
+    }
+    /// Whether the value is an external object.
+    #[inline(always)]
+    pub fn is_external(self) -> bool {
+        !is_scalar(self.0) && unsafe { tag(self.0) } == EXTERNAL
+    }
+    /// More than one reference (persistent objects count as shared).
+    #[inline(always)]
+    pub fn is_shared(self) -> bool {
+        unsafe { is_shared(self.0) }
+    }
+    /// The object's address, which identifies it while it lives.
+    #[inline(always)]
+    pub fn addr(self) -> usize {
+        self.0 as usize
+    }
+    #[inline(always)]
+    pub fn num_objs(self) -> usize {
+        unsafe { ctor_num_objs(self.0) }
+    }
+    /// The scalar at byte `off` past the first `n` object fields of a constructor (the IR's `sproj[n, off]`).
+    #[inline(always)]
+    pub fn scalar_field<T: Copy>(self, n: usize, off: usize) -> T {
+        unsafe { (ctor_scalar(self.0, n, off) as *const T).read_unaligned() }
+    }
+    /// The value of a cell (`ST.Ref`, thunk or task).
+    #[inline(always)]
+    pub fn cell(self) -> Ref<'a> {
+        Ref(unsafe { *cell_val(self.0) }, std::marker::PhantomData)
+    }
+    /// Store `v` in a cell (`ST.Ref.set`), giving back the value it held.
+    #[inline(always)]
+    pub fn cell_replace(self, v: Obj) -> Obj {
+        unsafe { Obj(std::mem::replace(&mut *cell_val(self.0), v.into_raw())) }
+    }
 }
 
 // Reference counting.
@@ -929,38 +1062,21 @@ pub fn dec(o: O) {
         check_live(o, "dec");
         watch(o, "dec");
         unsafe {
-            if (*o).rc > 1 {
-                (*o).rc -= 1;
-            } else if (*o).rc == 1 {
-                free_unique(o);
+            if release_ref(o) {
+                destroy(o);
             }
         }
     }
 }
 
-/// Free `o` (reference count 1): directly when it is a small constructor whose fields all outlive it, the common case,
-/// else through [`free_rec`].
-#[inline(never)]
-unsafe fn free_unique(o: O) {
-    #[cfg(not(feature = "rc-check"))]
+/// Release one edge to a heap object and report whether its final owner released it.
+#[inline(always)]
+unsafe fn release_ref(o: O) -> bool {
     unsafe {
-        let sz = (*o).cs_sz as usize;
-        if (*o).tag <= MAX_CTOR_TAG && sz <= SMALL {
-            let n = ctor_num_objs(o);
-            let last = |c: O| !is_scalar(c) && !c.is_null() && (*c).rc == 1;
-            if !(0..n).any(|i| last(ctor_get(o, i))) {
-                for i in 0..n {
-                    let c = ctor_get(o, i);
-                    if !is_scalar(c) && !c.is_null() && (*c).rc > 1 {
-                        (*c).rc -= 1;
-                    }
-                }
-                raw_free(o, sz);
-                return;
-            }
-        }
+        if (*o).rc <= 0 { return false; }
+        (*o).rc -= 1;
+        (*o).rc == 0
     }
-    unsafe { free_rec(o) }
 }
 /// `lean_is_exclusive`: the only reference, so that it may be updated in place.
 #[inline(always)]
@@ -1041,9 +1157,9 @@ unsafe fn byte_size(o: O) -> usize {
     }
 }
 
-/// Free `o` (reference count 1) and release what it references.
-#[cold]
-unsafe fn free_rec(mut o: O) {
+/// Drain objects whose final reference has been released, including work added by finalizers.
+#[inline(never)]
+unsafe fn destroy(mut o: O) {
     struct Releases {
         pending: Vec<O>,
         draining: bool,
@@ -1058,6 +1174,15 @@ unsafe fn free_rec(mut o: O) {
         if (*releases).draining {
             (*releases).pending.push(o);
             return;
+        }
+        // A small constructor has no finalizer. Release its fields directly; if they all
+        // stay alive, there is no worklist to drain. An aliased field reaches zero once.
+        let size = (*o).cs_sz as usize;
+        if (*o).tag <= MAX_CTOR_TAG && size <= SMALL {
+            release_children(o, &mut (*releases).pending);
+            raw_free(o, size);
+            let Some(next) = (*releases).pending.pop() else { return; };
+            o = next;
         }
         (*releases).draining = true;
         loop {
@@ -1078,14 +1203,8 @@ unsafe fn release_children(o: O, todo: &mut Vec<O>) {
     fn rel(c: O, todo: &mut Vec<O>) {
         check_live(c, "release of a field");
         watch(c, "release as a field");
-        if !is_scalar(c) && !c.is_null() {
-            unsafe {
-                if (*c).rc > 1 {
-                    (*c).rc -= 1;
-                } else if (*c).rc == 1 {
-                    todo.push(c);
-                }
-            }
+        if !is_scalar(c) && !c.is_null() && unsafe { release_ref(c) } {
+            todo.push(c);
         }
     }
     unsafe {
@@ -1109,7 +1228,10 @@ unsafe fn release_children(o: O, todo: &mut Vec<O>) {
                 PROMISE | REF | THUNK | TASK => {
                     if t == PROMISE {
                         let task = *cell_val(o);
-                        if (*cell_val(task)).is_null() { *cell_val(task) = bx(0); }
+                        if (*cell_val(task)).is_null() {
+                            *cell_val(task) = bx(0);
+                            DROPPED_PROMISES.with(|d| d.borrow_mut().push(task as usize));
+                        }
                     }
                     rel(*cell_val(o), todo);
                     rel(*cell_fun(o), todo);
@@ -1120,7 +1242,17 @@ unsafe fn release_children(o: O, todo: &mut Vec<O>) {
     }
 }
 
-/// Free the memory of `o` alone (the IR's `del`, and after `free_rec` released its children).
+thread_local! {
+    /// The tasks of promises dropped unresolved (resolved to `none`) since [`take_dropped_promises`], whose dependents
+    /// can run. An address is a key only: the task may be gone.
+    static DROPPED_PROMISES: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+/// The tasks of promises dropped since the last call.
+pub fn take_dropped_promises() -> Vec<usize> {
+    DROPPED_PROMISES.with(|d| std::mem::take(&mut *d.borrow_mut()))
+}
+
+/// Free the memory of `o` alone (the IR's `del`, and after `destroy` released its children).
 pub unsafe fn free_cell(o: O) {
     unsafe {
         if (*o).tag == MPZ {
@@ -1189,7 +1321,7 @@ mod tests {
 
     #[cfg(not(feature = "rc-check"))]
     #[test]
-    fn a_unique_constructor_frees_directly_or_with_its_last_children() {
+    fn a_constructor_releases_fields_and_recycles_its_cell() {
         unsafe {
             let shared = alloc_ctor(0, 0, 8);
             inc(shared);
@@ -1210,6 +1342,49 @@ mod tests {
             assert_eq!(*heads.add(2), shared_cell);
             assert_eq!(*heads.add(1), leaf_cell);
             assert_eq!(*heads.add(3), parent_cell);
+        }
+    }
+
+    #[test]
+    fn aliased_fields_release_each_reference_to_the_child() {
+        unsafe {
+            for n in [2, 7] {
+                for keep_child in [false, true] {
+                    for parent_tag in [0, CLOSURE, ARRAY] {
+                        let witness = alloc_ctor(0, 0, 0);
+                        inc(witness);
+                        let child = alloc_closure(0, 2, 1);
+                        *closure_args(child) = witness;
+                        inc_n(child, (n - 1) as u32 + u32::from(keep_child));
+
+                        let parent = match parent_tag {
+                            CLOSURE => {
+                                let p = alloc_closure(0, n as u16 + 1, n as u16);
+                                for i in 0..n { *closure_args(p).add(i) = child; }
+                                p
+                            }
+                            ARRAY => {
+                                let p = alloc_array(n, n);
+                                for i in 0..n { *array_data(p).add(i) = child; }
+                                p
+                            }
+                            _ => {
+                                let p = alloc_ctor(0, n, 0);
+                                for i in 0..n { ctor_set(p, i, child); }
+                                p
+                            }
+                        };
+                        dec(parent);
+                        if keep_child {
+                            assert_eq!((*child).rc, 1);
+                            assert_eq!((*witness).rc, 2);
+                            dec(child);
+                        }
+                        assert_eq!((*witness).rc, 1);
+                        dec(witness);
+                    }
+                }
+            }
         }
     }
 

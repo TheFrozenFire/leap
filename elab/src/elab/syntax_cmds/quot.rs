@@ -5,14 +5,23 @@
 //! with its quotations expanded: the expansion needs the identifiers' source text, which only the parser's tree
 //! keeps.
 use super::{Host, R, arg, kind_is};
-use crate::name::{Name, Part};
+use crate::name::{Name, Names, Part};
 use crate::parse::stx::Stx;
-use crate::syntax::{Node, Pre, Syntax};
+use crate::syntax::{Info, Node, Pre, Syntax};
+use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
 /// The elaborator's tree of `stx`, with its quotations and syntax matches expanded.
 pub fn to_syntax<H: Host>(h: &mut H, stx: &Stx) -> R<Syntax> {
     Q::new(h).conv(stx)
+}
+
+pub(in crate::elab) fn is_quotation_kind(names: &Names, kind: Name) -> bool {
+    match names.last_str(kind) {
+        Some("quot") => true,
+        Some("dynamicQuot") => names.display(kind) == "Lean.Parser.Term.dynamicQuot",
+        _ => false,
+    }
 }
 
 pub struct Q<'a, H: Host> {
@@ -32,8 +41,73 @@ pub enum Pat {
 
 type Alt = (Vec<Pat>, Syntax);
 
+/// A syntax-match alternative and the bar at which Lean reports redundancy. Compiler-generated alternatives
+/// carry no reference.
+pub struct Alternative {
+    pub patterns: Vec<Pat>,
+    pub rhs: Syntax,
+    pub reference: Option<Syntax>,
+}
+
+impl Alternative {
+    pub fn generated(patterns: Vec<Pat>, rhs: Syntax) -> Self {
+        Self { patterns, rhs, reference: None }
+    }
+}
+
+fn unmark_alternatives(stx: Syntax, app: Name, marks: &FxHashMap<Name, usize>, used: &mut [bool]) -> Syntax {
+    let Node::Node(kind, args) = &*stx.0 else { return stx };
+    if *kind == app
+        && let [head, args] = args.as_slice()
+        && let [rhs] = args.args()
+        && let Some(i) = head.ident_name().and_then(|name| marks.get(&name))
+    {
+        used[*i] = true;
+        return rhs.clone();
+    }
+    let children: Vec<_> = args.iter().map(|child| unmark_alternatives(child.clone(), app, marks, used)).collect();
+    if args.iter().zip(&children).all(|(old, new)| Rc::ptr_eq(&old.0, &new.0)) {
+        stx
+    } else {
+        Syntax::with_info(Node::Node(*kind, children), stx.1)
+    }
+}
+
 fn s_ident(n: Name) -> Syntax {
     Syntax::ident(n)
+}
+
+/// Lean's `Quotation.getAntiquotationIds`. Choices expose their first interpretation.
+pub(in crate::elab) fn antiquotation_ids(names: &mut crate::name::Names, stx: &Stx) -> R<Vec<Syntax>> {
+    let choice = names.of("choice");
+    let token = names.of("token_antiquot");
+    let hole = names.of("Lean.Parser.Term.hole");
+    let mut ids = Vec::new();
+    let mut stack = vec![stx];
+    while let Some(node) = stack.pop() {
+        let Stx::Node(_, kind, args) = node else { continue };
+        let ordinary = names.last_str(*kind) == Some("antiquot");
+        if (ordinary || *kind == token) && args.get(1).is_none_or(|a| a.args().is_empty()) {
+            let payload = args.get(if ordinary { 2 } else { 3 });
+            let term = match payload {
+                Some(Stx::Atom(..)) => None, // `$_`
+                Some(id @ Stx::Ident(..)) => Some(id),
+                Some(nested) => Some(nested.args().get(1).ok_or("complex antiquotation not allowed here")?),
+                None => return Err("complex antiquotation not allowed here".into()),
+            };
+            match term {
+                Some(id @ Stx::Ident(..)) => ids.push(id.to_syntax()),
+                Some(t) if t.node_kind() != Some(hole) => return Err("complex antiquotation not allowed here".into()),
+                _ => {}
+            }
+        }
+        if *kind == choice {
+            stack.extend(args.first());
+        } else {
+            stack.extend(args.iter().rev());
+        }
+    }
+    Ok(ids)
 }
 
 impl<'a, H: Host> Q<'a, H> {
@@ -183,8 +257,8 @@ impl<'a, H: Host> Q<'a, H> {
             Stx::Ident(i, _, n, pre) => Ok(Syntax::with_info(Node::Ident(*n, pre.clone()), *i)),
             Stx::Node(i, k, args) => {
                 let kind = self.kind(stx);
-                // Eager prechecking reads the original quotation syntax before expanding it.
-                if kind == "Lean.Parser.Term.precheckedQuot" {
+                // Quotation prechecking and nested-action lifting inspect the original syntax.
+                if matches!(kind.as_str(), "Lean.Parser.Term.precheckedQuot" | "Lean.Parser.Term.doSeqIndent" | "Lean.Parser.Term.doSeqBracketed") {
                     return Ok(stx.to_syntax());
                 }
                 if self.is_quot(stx) || kind == "Lean.Parser.Tactic.quotSeq" {
@@ -243,13 +317,7 @@ impl<'a, H: Host> Q<'a, H> {
 
     /// `Syntax.isQuot`.
     pub fn is_quot(&self, stx: &Stx) -> bool {
-        match stx.node_kind() {
-            Some(k) => {
-                let names = &self.h.st_ref().names;
-                names.last_str(k) == Some("quot") || names.display(k) == "Lean.Parser.Term.dynamicQuot"
-            }
-            None => false,
-        }
+        stx.node_kind().is_some_and(|k| is_quotation_kind(&self.h.st_ref().names, k))
     }
     /// `getQuotContent`.
     fn quot_content(&self, stx: &Stx) -> Stx {
@@ -531,10 +599,9 @@ impl<'a, H: Host> Q<'a, H> {
     fn quote_syntax(&mut self, stx: &Stx) -> R<Syntax> {
         let info = Syntax::ident(self.qvars[0]);
         match stx {
-            Stx::Ident(_, (a, b), val, own) => {
-                // The identifier's text; one made without source text (a notation's or a macro's) has its name's
-                // (`mkIdent`).
-                let raw = if a < b {
+            Stx::Ident(source_info, (a, b), val, own) => {
+                // Original text can be empty, as in an identifier inserted by the hygiene parser.
+                let raw = if a < b || matches!(source_info, Info::Orig { .. }) {
                     self.h.source()[*a as usize..*b as usize].to_string()
                 } else {
                     crate::pretty::names::to_string(&self.h.st_ref().names, *val)
@@ -759,10 +826,10 @@ impl<'a, H: Host> Q<'a, H> {
             // `expandMatchAlts?`: an alternative for each pattern group.
             for g in alt.arg(1).args().iter().filter(|g| g.atom_val().is_none()) {
                 let pats = g.args().iter().filter(|p| p.atom_val().is_none()).map(|p| self.pat(&Stx::of_syntax(p))).collect::<R<Vec<_>>>()?;
-                alts.push((pats, alt.arg(3)));
+                alts.push(Alternative { patterns: pats, rhs: alt.arg(3), reference: Some(alt.arg(0)) });
             }
         }
-        self.compile(discrs, alts)
+        self.compile_alternatives(discrs, alts)
     }
 
     /// Lean's `floatOutAntiquotTerms`: lift non-atomic antiquotation terms inside a splice into `let __stx_lift := e`.
@@ -800,23 +867,22 @@ impl<'a, H: Host> Q<'a, H> {
     fn quote_splice(&mut self, sk: Name, splice: &Stx) -> R<Syntax> {
         let mut lets = Vec::new();
         let splice = self.float_out_antiquot_terms(splice, &mut lets)?;
-        let ids = self.antiquotation_ids(&splice)?;
+        let ids = antiquotation_ids(&mut self.h.st().names, &splice)?;
         if ids.is_empty() {
             return Err("antiquotation splice must contain at least one antiquotation".into());
         }
         let inner = arg(&splice, 3).args().iter().map(|c| self.quote_syntax(c)).collect::<R<Vec<_>>>()?;
-        let id_terms: Vec<Syntax> = ids.iter().map(|x| s_ident(*x)).collect();
         let kind = self.h.st_ref().names.display(sk);
         let arr = if kind == "optional" {
-            let somes = id_terms.iter().map(|x| self.capp("Option.some", vec![x.clone()])).collect();
+            let somes = ids.iter().map(|x| self.capp("Option.some", vec![x.clone()])).collect();
             let holes = ids.iter().map(|_| self.hole()).collect();
             let yes = self.q_array(inner);
             let empty = self.cid("Array.empty");
-            self.mk_match(id_terms, vec![(somes, yes), (holes, empty)])
+            self.mk_match(ids, vec![(somes, yes), (holes, empty)])
         } else {
-            let last = id_terms.last().unwrap().clone();
-            let zipped = id_terms[..id_terms.len() - 1].iter().rev().fold(last, |acc, x| self.capp("Array.zip", vec![x.clone(), acc]));
-            let tuple = self.mk_tuple(&id_terms);
+            let last = ids.last().unwrap().clone();
+            let zipped = ids[..ids.len() - 1].iter().rev().fold(last, |acc, x| self.capp("Array.zip", vec![x.clone(), acc]));
+            let tuple = self.mk_tuple(&ids);
             let body = inner.into_iter().next().ok_or("unsupported syntax")?;
             let f = self.fun_pat(tuple, body);
             self.capp("Array.map", vec![f, zipped])
@@ -838,25 +904,6 @@ impl<'a, H: Host> Q<'a, H> {
             arr = self.binding("let", s_ident(a), e, arr);
         }
         Ok(arr)
-    }
-
-    /// `getAntiquotationIds`: the identifiers of the antiquotations in `stx`, the first interpretation of a choice.
-    fn antiquotation_ids(&mut self, stx: &Stx) -> R<Vec<Name>> {
-        let mut out = Vec::new();
-        let mut stack = vec![stx.clone()];
-        while let Some(x) = stack.pop() {
-            if (self.is_antiquot(&x) || self.is_token_antiquot(&x)) && !self.is_escaped(&x) {
-                let t = self.antiquot_term(&x);
-                match &t {
-                    Stx::Ident(_, _, n, _) => out.push(*n),
-                    _ if kind_is(self.h, &t, "Lean.Parser.Term.hole") => {}
-                    _ => return Err("antiquotation splice with a term other than an identifier".into()),
-                }
-            }
-            let args = if kind_is(self.h, &x, "choice") { x.args().first().cloned().into_iter().collect() } else { x.args().to_vec() };
-            stack.extend(args.into_iter().rev());
-        }
-        Ok(out)
     }
 
     /// `mkTuple`: `Unit.unit`, `e`, or `Prod.mk e₀ (mkTuple es)`.
@@ -950,12 +997,13 @@ impl<'a, H: Host> Q<'a, H> {
         let mut out = Vec::new();
         for alt in alts {
             let rhs = self.conv(&arg(alt, 3))?;
+            let reference = arg(alt, 0).to_syntax();
             for g in alt_groups(alt) {
                 let pats = g.iter().map(|p| self.pat(p)).collect::<R<Vec<_>>>()?;
-                out.push((pats, rhs.clone()));
+                out.push(Alternative { patterns: pats, rhs: rhs.clone(), reference: Some(reference.clone()) });
             }
         }
-        self.compile(discrs, out)
+        self.compile_alternatives(discrs, out)
     }
 }
 
@@ -1119,7 +1167,7 @@ impl<H: Host> Q<'_, H> {
                     let k = self.h.st_ref().names.display(k).to_string();
                     let splice = arg(quoted, 0);
                     let contents = arg(&splice, 3).args().to_vec();
-                    let ids = self.antiquotation_ids(&splice)?;
+                    let ids = antiquotation_ids(&mut self.h.st().names, &splice)?.into_iter().filter_map(|id| id.ident_name()).collect();
                     return Ok(if k == "optional" {
                         Head::OptSplice { quoted: quoted.clone(), contents, ids }
                     } else {
@@ -1288,7 +1336,7 @@ impl<H: Host> Q<'_, H> {
     fn pattern_vars(&mut self, pat: &Pat, vars: &mut Vec<Syntax>) -> R<()> {
         match pat {
             Pat::Hole => {}
-            Pat::Quot(q) => vars.extend(self.antiquotation_ids(q)?.into_iter().map(Syntax::ident)),
+            Pat::Quot(q) => vars.extend(antiquotation_ids(&mut self.h.st().names, q)?),
             Pat::Var(n) => vars.push(Syntax::ident(*n)),
             Pat::At(n, p) => {
                 self.pattern_vars(p, vars)?;
@@ -1337,8 +1385,42 @@ impl<H: Host> Q<'_, H> {
         Ok((pats.clone(), self.app(name, args)))
     }
 
+    /// Lean's `markRhss` and `checkUnusedAlts`: a fresh application marker follows each RHS through
+    /// compilation, including when `deduplicate` floats it into a binding. Remove the markers from the
+    /// expansion and log unused source alternatives at their bars in source order.
+    pub fn compile_alternatives(&mut self, discrs: Vec<Syntax>, alts: Vec<Alternative>) -> R<Syntax> {
+        let app = self.n("Lean.Parser.Term.app");
+        let ignore = self.n("Lean.Parser.Term.noErrorIfUnused");
+        let clear = self.n("Lean.Parser.Term.clear");
+        let mut marks = FxHashMap::default();
+        let mut refs = Vec::with_capacity(alts.len());
+        let mut marked = Vec::with_capacity(alts.len());
+        for Alternative { patterns, rhs, mut reference } in alts {
+            let mut body = rhs.clone();
+            while body.kind() == clear {
+                body = body.arg(3);
+            }
+            if body.kind() == ignore {
+                reference = None;
+            }
+            let marker = self.fresh("alt_idx");
+            marks.insert(marker, refs.len());
+            refs.push(reference);
+            marked.push((patterns, self.app(Syntax::ident(marker), vec![rhs])));
+        }
+        let expanded = self.compile(discrs, marked)?;
+        let mut used = vec![false; refs.len()];
+        let expanded = unmark_alternatives(expanded, app, &marks, &mut used);
+        for (i, (reference, used)) in refs.into_iter().zip(used).enumerate() {
+            if !used && let Some(reference) = reference {
+                self.h.log_error(&reference, format!("redundant alternative #{}", i + 1))?;
+            }
+        }
+        Ok(expanded)
+    }
+
     /// `compileStxMatch`.
-    pub fn compile(&mut self, discrs: Vec<Syntax>, alts: Vec<Alt>) -> R<Syntax> {
+    fn compile(&mut self, discrs: Vec<Syntax>, alts: Vec<Alt>) -> R<Syntax> {
         if discrs.is_empty() {
             return match alts.into_iter().next() {
                 Some((pats, rhs)) if pats.is_empty() => Ok(rhs),

@@ -216,14 +216,14 @@ impl<C: Core> Elab<C> {
         self.stx(r#"(Lean.Parser.Term.tuple (Lean.Parser.Term.hygienicLParen "(" (hygieneInfo `[anonymous])) (null $xs*) ")")"#, &[("xs", Many(inner))])
     }
 
-    fn q_ascription(&mut self, e: Syntax, t: Syntax) -> Syntax {
+    pub(super) fn q_ascription(&mut self, e: Syntax, t: Syntax) -> Syntax {
         self.stx(
             r#"(Lean.Parser.Term.typeAscription (Lean.Parser.Term.hygienicLParen "(" (hygieneInfo `[anonymous])) $e ":" (null $t) ")")"#,
             &[("e", One(e)), ("t", One(t))],
         )
     }
 
-    fn q_arrow(&mut self, a: Syntax, b: Syntax) -> Syntax {
+    pub(super) fn q_arrow(&mut self, a: Syntax, b: Syntax) -> Syntax {
         self.stx(r#"(Lean.Parser.Term.arrow $a "→" $b)"#, &[("a", One(a)), ("b", One(b))])
     }
 
@@ -341,7 +341,7 @@ impl<C: Core> Elab<C> {
     fn q_elab(&mut self, cmd: &Syntax) -> R<()> {
         self.elab_command(&Stx::of_syntax(cmd))?;
         let scope = self.scope.clone();
-        self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
+        scope.sync(&mut self.m);
         Ok(())
     }
 
@@ -655,7 +655,7 @@ impl<C: Core> Elab<C> {
             for f in fields {
                 let mut key = prefix.to_vec();
                 key.extend(self.key_parts(f));
-                let proj = self.elab_app_lvals_pub(x, vec![super::app::LVal::Field(f, Vec::new())])?;
+                let proj = self.elab_app_lvals_pub(x, vec![super::app::LVal::Field(f, Vec::new(), None)])?;
                 let proj = self.m.instantiate_mvars(proj);
                 let proj_fn = self.m.st_ref().head_const(proj).ok_or_else(|| Ex::Error("invalid projection".into()))?;
                 let key_name = self.m.st().names.of(&key.join("."));
@@ -917,7 +917,7 @@ impl<C: Core> Elab<C> {
     /// `tryInst`.
     fn plan_try_inst(&mut self, cls: Name, plan: Vec<Expr>, processing: Vec<Expr>, goal: Expr, val: Expr, order: &[u32]) -> R<Vec<Expr>> {
         let t = self.m.infer(val)?;
-        let (xs, _, body) = self.meta_telescope_reducing(t);
+        let (xs, _, body) = self.m.meta_telescope_reducing(t);
         if !self.m.is_def_eq(goal, body)? {
             return err("instance does not apply");
         }
@@ -999,7 +999,7 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             let ct = self.m.find(ctor).map(|c| c.ty).ok_or_else(|| Ex::Error("unknown constructor".into()))?;
-            let (xs, bis, _) = self.meta_telescope_reducing(ct);
+            let (xs, bis, _) = self.m.meta_telescope_reducing(ct);
             if bis.iter().any(|&bi| bi != BI::Default) {
                 return err("Every field of the constructor must be explicit");
             }
@@ -1037,7 +1037,7 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             let ct = self.m.find(ctor).map(|c| c.ty).ok_or_else(|| Ex::Error("unknown constructor".into()))?;
-            let (xs, _, _) = self.meta_telescope_reducing(ct);
+            let (xs, _, _) = self.m.meta_telescope_reducing(ct);
             let short = self.m.st_ref().names.last_str(ctor).unwrap_or_default().to_string();
             let vs: Vec<Syntax> = xs.iter().map(|_| self.ds_fresh("v")).collect();
             let es: Vec<Syntax> = if term { xs.iter().map(|_| self.ds_fresh("e")).collect() } else { Vec::new() };

@@ -214,7 +214,8 @@ impl<C: Core> Elab<C> {
                 _ => None,
             }).collect();
             let mut cs: Vec<Name> = if pres.is_empty() {
-                self.resolve_global(n).into_iter().filter(|(_, fs)| fs.is_empty()).map(|(c, _)| c).collect()
+                self.with_ref(&id, |me| me.resolve_global_logged(me.scope.ns, n))?
+                    .into_iter().filter(|(_, fs)| fs.is_empty()).map(|(c, _)| c).collect()
             } else {
                 pres
             };
@@ -255,11 +256,11 @@ impl<C: Core> Elab<C> {
             let saved = self.scope.clone();
             let r = (|| {
                 self.process_open(&stx.arg(1))?;
-                self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
+                self.scope.sync(&mut self.m);
                 self.elab_term(&stx.arg(3), expected, true, true)
             })();
             self.scope = saved;
-            self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
+            self.scope.sync(&mut self.m);
             return r;
         }
         if k == kk.term_clear {
@@ -314,14 +315,17 @@ impl<C: Core> Elab<C> {
             let i: usize = stx.arg(0).atom_val().unwrap().parse().unwrap();
             return Ok(self.expr_stx[i]);
         }
-        if k == kk.elab_to_syntax {
+        if k == kk.native_fixed_term {
             return self.elab_fixed(stx, expected);
         }
         if k == kk.term_do {
             return self.elab_do(stx, expected);
         }
         if k == kk.nested_action {
-            return err("Nested action must be nested inside a `do` expression.");
+            if self.m.opts().legacy_do {
+                return err("invalid use of `(<- ...)`, must be nested inside a 'do' expression");
+            }
+            return err(format!("Nested action `{}` must be nested inside a `do` expression.", self.text(stx)));
         }
         if k == kk.calc {
             return self.elab_calc(stx, expected);
@@ -333,7 +337,7 @@ impl<C: Core> Elab<C> {
             return self.elab_struct_inst(stx, expected);
         }
         if k == kk.struct_inst_default {
-            return self.elab_struct_inst_default(expected);
+            return self.elab_struct_inst_default(stx, expected);
         }
         if k == kk.let_mvar {
             let id = stx.arg(2).ident_name().unwrap_or(Name::ANON);
@@ -346,11 +350,7 @@ impl<C: Core> Elab<C> {
             let mid = self.mvar_id(mv);
             self.m.assign(mid, v);
             let body = self.elab_term(&stx.arg(6), expected, true, true)?;
-            if matches!(self.m.st_ref().get(body), E::MVar(_)) {
-                let save_info = self.m.n("save_info");
-                return Ok(self.mk_annotation(save_info, body));
-            }
-            return Ok(body);
+            return Ok(self.mk_save_info_annotation(body));
         }
         if k == kk.wait_if_type_mvar || k == kk.wait_if_type_contains_mvar || k == kk.wait_if_contains_mvar {
             let id = stx.arg(2).ident_name().unwrap_or(Name::ANON);
@@ -491,7 +491,13 @@ impl<C: Core> Elab<C> {
         let value = self.text(&stx.arg(3)).trim().to_string();
         let saved = *self.m.opts();
         self.m.opts_mut().set(&name, &value);
+        self.scope.options.push((name, value));
+        let mut depth = self.m.recursion_depth();
+        depth.limit = None;
+        let outer_depth = self.m.replace_recursion_depth(depth);
         let r = self.elab_term(&stx.arg(5), expected, true, true);
+        self.m.replace_recursion_depth(outer_depth);
+        self.scope.options.pop();
         *self.m.opts_mut() = saved;
         r
     }

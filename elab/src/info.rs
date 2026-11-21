@@ -174,8 +174,6 @@ pub struct FieldInfo {
     pub proj_fn: Name,
     pub subobject: Option<Name>,
     pub bi: BI,
-    pub default: Option<Name>,
-    pub inherited_default: Option<Name>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -305,6 +303,11 @@ pub struct SimpSet {
     /// `insertVal`): the replacement's index among `thms`, which is not in the trees.
     pub replaced: FxHashMap<u32, u32>,
 }
+
+/// The first word of a snapshot's `consts.bin`: the layout of the constant records `env::write_const` writes, changed
+/// with it. Defined here, it is part of [`SCHEMA`], so that elaborators of another layout refuse the snapshot.
+/// Constant records start with a name id, which stays far below it.
+pub const CONSTS_FORMAT: u32 = 0xC057_0002;
 
 /// A fingerprint of the sources of the types `Info` is written as, which `elab.bin` records: data written by an
 /// elaborator whose types differ is refused rather than misread.
@@ -667,6 +670,49 @@ pub enum Added {
     Namespace(Name),
     /// Mathlib's `@[eqns]` override of a declaration's equation theorems.
     Eqns(Name, Vec<Name>),
+    UnificationHint(UnificationHintEntry),
+}
+
+/// A unification hint's constant and discrimination-tree path.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct UnificationHintEntry {
+    pub name: Name,
+    pub scope: Option<Name>,
+    pub keys: Vec<crate::meta::discr::Key>,
+}
+
+/// The active unification-hint state of a Lean environment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnificationHintView {
+    pub entries: Vec<(Name, Vec<String>)>,
+    pub active: Vec<Name>,
+}
+
+/// Changes to the active hint state, interleaved with persistent registrations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnificationHintScope {
+    /// The number of persistent hint registrations this change follows.
+    pub after: usize,
+    pub action: UnificationHintAction,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UnificationHintAction {
+    Open(Name),
+    View(std::rc::Rc<UnificationHintView>),
+}
+
+pub type UnificationHintScopes = std::rc::Rc<Vec<UnificationHintScope>>;
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct UnificationHints {
+    pub(crate) entries: im::Vector<UnificationHintEntry>,
+}
+
+impl UnificationHints {
+    fn push(&mut self, entry: UnificationHintEntry) {
+        self.entries.push_back(entry);
+    }
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -706,6 +752,7 @@ pub struct Info {
     pub default_instances: SharedMap<Name, Vec<(Name, u32)>>,
     pub classes: crate::shared::LayeredMap<Name, ClassInfo>,
     pub structures: crate::shared::LayeredMap<Name, StructInfo>,
+    pub aux_parent_projections: crate::shared::LayeredMap<Name, (u32, bool)>,
     pub projections: crate::shared::LayeredMap<Name, ProjInfo>,
     pub matchers: SharedMap<Name, MatcherInfo>,
     pub sparse_cases_on: crate::shared::LayeredMap<Name, SparseCasesOnInfo>,
@@ -720,6 +767,8 @@ pub struct Info {
     pub aliases: SharedMap<Name, Vec<Name>>,
     pub protected: crate::shared::Shared<FxHashSet<Name>>,
     pub namespaces: crate::name::NameSet,
+    /// Declarations tagged by Lean’s `Meta.recExt`, including packed functions and recursive theorems.
+    pub recursive: crate::name::NameSet,
     pub structural_rec: crate::shared::LayeredMap<Name, u32>,
     /// `@[induction_eliminator]` and `@[cases_eliminator]` (Lean's `customEliminatorExt`): the
     /// eliminator by whether it is for `induction` and the head constants of the targets' types,
@@ -733,6 +782,8 @@ pub struct Info {
     /// `@[partial_fixpoint_monotone]` theorems (Lean's `monotoneExt`) with the discrimination tree keys of the body
     /// of the function they prove monotone, in import order.
     pub monotone_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>)>,
+    /// The entries from Lean's `unificationHintExtension`.
+    pub unification_hints: UnificationHints,
     /// `@[congr]` theorems (Lean's `congrExtension`) by the function they are for, in the order
     /// simp tries them: higher priority first, among equal ones the later first.
     pub congr_thms: SharedMap<Name, Vec<CongrThm>>,
@@ -829,6 +880,7 @@ struct View {
     congr_thms: SharedMap<Name, Vec<CongrThm>>,
     refl_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>)>,
     monotone_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>)>,
+    unification_hints: UnificationHints,
     match_patterns: crate::name::NameSet,
     coes: SharedMap<Name, CoeInfo>,
     aliases: SharedMap<Name, Vec<Name>>,
@@ -969,6 +1021,7 @@ impl Info {
             congr_thms: self.congr_thms.clone(),
             refl_lemmas: self.refl_lemmas.clone(),
             monotone_lemmas: self.monotone_lemmas.clone(),
+            unification_hints: self.unification_hints.clone(),
             match_patterns: self.match_patterns.clone(),
             coes: self.coes.clone(),
             aliases: self.aliases.clone(),
@@ -988,6 +1041,7 @@ impl Info {
         self.congr_thms = view.congr_thms.clone();
         self.refl_lemmas = view.refl_lemmas.clone();
         self.monotone_lemmas = view.monotone_lemmas.clone();
+        self.unification_hints = view.unification_hints.clone();
         self.match_patterns = view.match_patterns.clone();
         self.coes = view.coes.clone();
         self.aliases = view.aliases.clone();

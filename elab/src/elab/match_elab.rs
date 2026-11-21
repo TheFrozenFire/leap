@@ -20,6 +20,8 @@ pub(super) struct Discr {
 /// Lean's `MatchAltView`: the patterns and right-hand side of one alternative.
 #[derive(Clone)]
 pub(super) struct AltView {
+    pub(super) reference: Syntax,
+    pub(super) lhs: Syntax,
     pub(super) patterns: Vec<Syntax>,
     pub(super) rhs: Syntax,
 }
@@ -35,7 +37,7 @@ struct DepElim {
 impl<C: Core> Elab<C> {
     /// `match` (Lean's `elabMatch`).
     pub(super) fn elab_match(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        let alts = self.match_alt_views(stx);
+        let alts = self.match_alt_views(&stx.arg(5));
         // `elabMatchSyntax`: a match with quotation patterns is a syntax match (`match_syntax.expand`).
         if alts.iter().any(|a| a.patterns.iter().any(|p| self.is_quot(p) || p.kind() == self.k.named_pattern && self.is_quot(&p.arg(3)))) {
             let term = self.expand_syntax_match(stx)?;
@@ -80,60 +82,59 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `expandMatchAltsIntoMatch`: `fun x₁ … xₙ => match x₁, …, xₙ with alts` (`@fun` when `explicit`), one
     /// fresh variable per pattern of the first alternative.
-    pub(super) fn expand_match_alts_into_match(&mut self, alts: &Syntax, explicit: bool) -> Syntax {
+    pub(super) fn expand_match_alts_into_match(&mut self, reference: &Syntax, alts: &Syntax, explicit: bool) -> Syntax {
         let none = Syntax::node(self.k.null, vec![]);
-        self.match_alts_into_match(alts, explicit, &none)
+        self.match_alts_into_match(reference, alts, explicit, &none)
     }
 
     /// Lean's `expandMatchAltsWhereDecls`: as `expand_match_alts_into_match` (with `@fun`), the `where` declarations
     /// of `matchAlts Termination.suffix (whereDecls)?` around the `match`.
     pub(super) fn expand_match_alts_where_decls(&mut self, maw: &Syntax) -> Syntax {
-        self.match_alts_into_match(&maw.arg(0), true, &maw.arg(2))
+        self.match_alts_into_match(maw, &maw.arg(0), true, &maw.arg(2))
     }
 
     /// The `fun`s and `match` of the alternatives `alts`, the optional `where` declarations `where_opt` around the
     /// `match`.
-    fn match_alts_into_match(&mut self, alts: &Syntax, explicit: bool, where_opt: &Syntax) -> Syntax {
-        let n = alts.arg(0).arg(0).arg(1).arg(0).args().iter().filter(|p| p.atom_val() != Some(",")).count();
-        let xs: Vec<Name> = (0..n).map(|_| self.macro_scoped("x")).collect();
-        let mut discrs = Vec::new();
-        for (i, &x) in xs.iter().enumerate() {
-            if i > 0 {
-                discrs.push(Syntax::atom(","));
-            }
-            discrs.push(Syntax::node(self.k.match_discr, vec![Syntax::node(self.k.null, vec![]), Syntax::ident(x)]));
+    fn match_alts_into_match(&mut self, reference: &Syntax, alts: &Syntax, explicit: bool, where_opt: &Syntax) -> Syntax {
+        use super::stx_tmpl::Bind::{Many, One};
+        let n = alts.arg(0).arg(0).arg(1).arg(0).args().iter().step_by(2).count();
+        let info = reference.synth_info();
+        let mut xs = Vec::with_capacity(n);
+        let mut discrs = Vec::with_capacity(n);
+        for _ in 0..n {
+            let x = Syntax::with_info(crate::syntax::Node::Ident(self.macro_scoped("x"), Vec::new()), info);
+            let discr = self.stx_with_info(info, r#"(Lean.Parser.Term.matchDiscr (null) (Lean.Parser.Term.explicit "@" $x))"#,
+                &[("x", One(x.clone()))]);
+            xs.push(x);
+            discrs.push(discr);
         }
-        let null = |me: &Self, v: Vec<Syntax>| Syntax::node(me.k.null, v);
+        let comma = Syntax::with_info(crate::syntax::Node::Atom(",".into()), info);
+        let discrs = Syntax::sep(self.k.null, discrs, comma);
         let alts = self.clear_in_match_alts(alts, &xs);
-        let mut body = Syntax::node(
-            self.k.match_,
-            vec![Syntax::atom("match"), null(self, vec![]), null(self, vec![]), null(self, discrs), Syntax::atom("with"), alts],
-        );
+        let mut body = self.stx_with_info(info, r#"(Lean.Parser.Term.match "match" (null) (null) (null $ds*) "with" $as)"#,
+            &[("ds", Many(discrs.args().to_vec())), ("as", One(alts))]);
         if where_opt.nargs() > 0 {
             body = self.expand_where_decls(&where_opt.arg(0), body);
         }
-        for &x in xs.iter().rev() {
-            let bf = Syntax::node(self.k.basic_fun, vec![null(self, vec![Syntax::ident(x)]), null(self, vec![]), Syntax::atom("=>"), body]);
-            let f = Syntax::node(self.k.fun_, vec![Syntax::atom("fun"), bf]);
-            body = if explicit { Syntax::node(self.k.explicit, vec![Syntax::atom("@"), f]) } else { f };
+        for x in xs.into_iter().rev() {
+            body = self.stx_with_info(info, r#"(Lean.Parser.Term.fun "fun" (Lean.Parser.Term.basicFun (null $x) (null) "=>" $body))"#,
+                &[("x", One(x)), ("body", One(body))]);
+            if explicit {
+                body = self.stx_with_info(info, r#"(Lean.Parser.Term.explicit "@" $body)"#, &[("body", One(body))]);
+            }
         }
         body
     }
 
     /// Lean's `clearInMatch`: each alternative's right-hand side as `clear% xₙ; …; clear% x₁; rhs`.
-    fn clear_in_match_alts(&self, alts: &Syntax, xs: &[Name]) -> Syntax {
-        let cleared: Vec<Syntax> = (alts.arg(0).args().iter())
-            .map(|alt| {
-                let mut args = alt.args().to_vec();
-                for &x in xs {
-                    args[3] = Syntax::node(self.k.term_clear, vec![Syntax::atom("clear%"), Syntax::ident(x), Syntax::atom(";"), args[3].clone()]);
-                }
-                Syntax::node(alt.kind(), args)
-            })
-            .collect();
-        let mut args = alts.args().to_vec();
-        args[0] = Syntax::node(self.k.null, cleared);
-        Syntax::node(alts.kind(), args)
+    fn clear_in_match_alts(&self, alts: &Syntax, xs: &[Syntax]) -> Syntax {
+        let cleared = alts.arg(0).args().iter().map(|alt| {
+            let rhs = xs.iter().fold(alt.arg(3), |rhs, x| {
+                Syntax::node(self.k.term_clear, vec![Syntax::atom("clear%"), x.clone(), Syntax::atom(";"), rhs])
+            });
+            alt.set_arg(3, rhs)
+        }).collect();
+        alts.set_arg(0, Syntax::node(self.k.null, cleared))
     }
 
     /// Lean's `elabClear`, `clear% x; e`: `e` without the local `x` when neither the expected type nor another local
@@ -160,16 +161,16 @@ impl<C: Core> Elab<C> {
 
     /// The alternatives of a `match`, `| p₁ | p₂ => rhs` as one alternative per pattern sequence (Lean's
     /// `expandMatchAlts?`).
-    pub(super) fn match_alt_views(&self, stx: &Syntax) -> Vec<AltView> {
+    pub(super) fn match_alt_views(&self, alts: &Syntax) -> Vec<AltView> {
         let mut out = Vec::new();
-        for alt in stx.arg(5).arg(0).args() {
+        for alt in alts.arg(0).args() {
             let rhs = alt.arg(3);
             for group in alt.arg(1).args() {
                 if group.atom_val() == Some("|") {
                     continue;
                 }
                 let patterns: Vec<Syntax> = group.args().iter().filter(|p| p.atom_val() != Some(",")).cloned().collect();
-                out.push(AltView { patterns, rhs: rhs.clone() });
+                out.push(AltView { reference: alt.clone(), lhs: group.clone(), patterns, rhs: rhs.clone() });
             }
         }
         out
@@ -517,18 +518,41 @@ impl<C: Core> Elab<C> {
     }
 
     /// `transform (usedLetOnly := true)`: `let`s whose variable is unused dropped.
-    fn drop_unused_lets(&mut self, e: Expr) -> Expr {
-        match self.m.st_ref().get(e) {
-            E::Let(n, t, v, b, nd) => {
-                let b2 = self.drop_unused_lets(b);
-                if !self.m.st_ref().has_loose_bvar(b2, 0) {
-                    self.m.st().lower_loose(b2, 1, 1)
-                } else {
-                    self.m.st().mk(E::Let(n, t, v, b2, nd))
-                }
+    pub(super) fn drop_unused_lets(&mut self, e: Expr) -> Expr {
+        use crate::env::{Store, TCache};
+
+        fn visit(st: &mut Store, e: Expr, cache: &mut TCache) -> Expr {
+            if let Some(result) = cache.get(e, 0) {
+                return result;
             }
-            _ => e,
+            let node = st.get(e);
+            let updated = match node {
+                E::App(f, a) => E::App(visit(st, f, cache), visit(st, a, cache)),
+                E::Lam(n, bi, t, b) => E::Lam(n, bi, visit(st, t, cache), visit(st, b, cache)),
+                E::Pi(n, bi, t, b) => E::Pi(n, bi, visit(st, t, cache), visit(st, b, cache)),
+                E::Proj(n, i, x) => E::Proj(n, i, visit(st, x, cache)),
+                E::MData(kv, x) => E::MData(kv, visit(st, x, cache)),
+                E::Let(n, t, v, b, nd) => {
+                    let body = visit(st, b, cache);
+                    if !st.has_loose_bvar(body, 0) {
+                        let result = st.lower_loose(body, 1, 1);
+                        cache.put(e, 0, result);
+                        return result;
+                    }
+                    E::Let(n, visit(st, t, cache), visit(st, v, cache), body, nd)
+                }
+                _ => return e,
+            };
+            let result = if updated == node { e } else { st.mk(updated) };
+            cache.put(e, 0, result);
+            result
         }
+
+        let st = self.m.st();
+        let mut cache = st.pool.take();
+        let result = visit(st, e, &mut cache);
+        st.pool.give(cache);
+        result
     }
 
     /// Lean's `elabMatchAltViews`: each alternative elaborated against the match type, after generalizing the
@@ -605,7 +629,7 @@ impl<C: Core> Elab<C> {
                 .map(|a| {
                     let mut patterns = wildcards.clone();
                     patterns.extend(a.patterns);
-                    AltView { patterns, rhs: a.rhs }
+                    AltView { patterns, ..a }
                 })
                 .collect();
             let mut new_discrs = Vec::new();
@@ -859,7 +883,7 @@ impl<C: Core> Elab<C> {
             names.reverse();
             let mut pats = a.patterns.clone();
             pats.extend(names.into_iter().map(Syntax::ident));
-            new_alts.push(AltView { patterns: pats, rhs: a.rhs });
+            new_alts.push(AltView { patterns: pats, ..a });
         }
         Ok((discrs, ys, mt2, new_alts, true))
     }
@@ -1006,7 +1030,7 @@ impl<C: Core> Elab<C> {
             explicit.push(id);
         }
         // `elabPatterns`.
-        let (ps, mt) = self.with_synthesize(|me| me.elab_patterns(&patterns, discrs.len(), match_type))?;
+        let (ps, mt) = self.with_ref(&alt.lhs, |me| me.with_synthesize(|me| me.elab_patterns(&patterns, discrs.len(), match_type)))?;
         let (decls, pats, mt) = self.to_dep_elim_patterns(&explicit, &ps, mt)?;
         let eqs = self.alt_eqs(discrs, &pats)?;
         let mt = self.m.instantiate_mvars(mt);
@@ -1061,40 +1085,64 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
+    /// Lean's `checkNumPatterns`: a missing pattern becomes a hole after the diagnostic.
+    pub(super) fn check_num_patterns(&mut self, pats: &[Syntax], expected: usize) -> R<Vec<Syntax>> {
+        let actual = pats.len();
+        if actual == expected {
+            return Ok(pats.to_vec());
+        }
+        let kind = if actual < expected { "Not enough" } else { "Too many" };
+        let shown = pats.iter().map(|p| p.text(&self.m.st_ref().names)).collect::<Vec<_>>().join(", ");
+        let text = format!("{kind} patterns in match alternative: Expected {expected}, but found {actual}:\n  {shown}");
+        let base = crate::meta::Msg::PatternCount { expected, patterns: pats.to_vec() };
+        let message = self.structured_message(text, base);
+        let reference = self.get_ref().clone();
+        if actual > expected {
+            return Err(crate::meta::Ex::Error(message));
+        }
+        self.log_at(&reference, super::log::Severity::Error, message)?;
+        let mut pats = pats.to_vec();
+        pats.resize(expected, self.hole());
+        Ok(pats)
+    }
+
+    pub(super) fn with_pattern_elab_config<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let pattern = std::mem::replace(&mut self.in_pattern, true);
+        let recover = std::mem::replace(&mut self.err_to_sorry, false);
+        let result = f(self);
+        self.err_to_sorry = recover;
+        self.in_pattern = pattern;
+        result
+    }
+
     /// Lean's `elabPatterns`: each pattern elaborated in pattern mode against the match type's next domain.
     pub(super) fn elab_patterns(&mut self, stxs: &[Syntax], num_discrs: usize, match_type: Expr) -> R<(Vec<Expr>, Expr)> {
-        let mut stxs = stxs.to_vec();
-        if stxs.len() < num_discrs {
-            return err(format!("Not enough patterns in match alternative: expected {num_discrs}, found {}", stxs.len()));
-        }
-        if stxs.len() > num_discrs {
-            return err(format!("Too many patterns in match alternative: expected {num_discrs}, found {}", stxs.len()));
-        }
+        let stxs = self.check_num_patterns(stxs, num_discrs)?;
         let mut mt = match_type;
-        let mut out = Vec::new();
-        for (idx, p) in stxs.drain(..).enumerate() {
+        let mut out = Vec::with_capacity(num_discrs);
+        for (idx, p) in stxs.iter().enumerate() {
             mt = self.m.whnf(mt);
-            let E::Pi(_, _, d, b) = self.m.st_ref().get(mt) else { return err("Failed to elaborate match expression: more discriminants were found") };
-            let s = self.save_elab();
-            // `withPatternElabConfig`: in a pattern, without `errToSorry`.
-            let saved_pattern = std::mem::replace(&mut self.in_pattern, true);
-            let r = self.without_err_to_sorry(|me| me.with_synthesize(|me| me.elab_ensuring(&p, Some(d))));
-            self.in_pattern = saved_pattern;
+            let E::Pi(_, _, d, b) = self.m.st_ref().get(mt) else {
+                return err(format!("Failed to elaborate match expression: Inferred {idx} discriminants, but more were found"));
+            };
+            let saved = self.save_elab();
+            let r = self.with_synthesize(|me| me.with_pattern_elab_config(|me| me.elab_ensuring(p, Some(d))));
             let e = match r {
                 Ok(e) => e,
                 Err(ex) => {
-                    // The pattern against its discriminant's type with the indices erased: a type it has that differs
-                    // from the expected one at an index is a refinement (`PatternElabException`).
-                    self.restore_elab(&s);
-                    let saved_pattern = std::mem::replace(&mut self.in_pattern, true);
-                    let r = (|| {
-                        let d2 = self.erase_indices(d)?;
-                        let e = self.without_err_to_sorry(|me| me.with_synthesize(|me| me.elab_ensuring(&p, Some(d2))))?;
-                        self.find_discr_refinement_path(e, d)
-                    })();
-                    self.in_pattern = saved_pattern;
-                    self.restore_elab(&s);
-                    if let Ok(Some(path)) = r {
+                    self.restore_elab(&saved);
+                    self.messages = Default::default();
+                    let retry = self.with_pattern_elab_config(|me| {
+                        let expected = me.erase_indices(d)?;
+                        let e = me.with_synthesize(|me| me.elab(p, Some(expected)))?;
+                        Ok(me.m.instantiate_mvars(e))
+                    });
+                    let path = match retry {
+                        Ok(e) => self.has_errors().and_then(|errors| if errors { Ok(None) } else { self.find_discr_refinement_path(e, d) }),
+                        _ => Ok(None),
+                    };
+                    self.restore_elab(&saved);
+                    if let Ok(Some(path)) = path {
                         self.pattern_refinement = Some((idx, path));
                     }
                     return Err(ex);
@@ -1374,24 +1422,34 @@ impl<C: Core> Elab<C> {
         (self.m.st_ref().const_name(f) == Some(np) && args.len() == 4).then(|| args.to_vec())
     }
 
-    /// `arrayLit?`: the type and elements of `List.toArray [xs]` or `#[xs]`.
-    fn array_lit(&mut self, e: Expr) -> Option<(Expr, Vec<Expr>)> {
-        let (f, args) = self.m.st_ref().app_args(e);
-        let ta = self.m.n("List.toArray");
-        if self.m.st_ref().const_name(f) != Some(ta) || args.len() != 2 {
+    /// Lean's `arrayLit?` and `listLit?`: recognize literal applications through metadata on their spines.
+    pub(super) fn array_lit(&mut self, e: Expr) -> Option<(Expr, Vec<Expr>)> {
+        let (to_array, cons, nil) = (self.m.n("List.toArray"), self.m.n("List.cons"), self.m.n("List.nil"));
+        let store = self.m.st_ref();
+        let peel = |mut e| loop {
+            match store.get(e) {
+                E::MData(_, inner) => e = inner,
+                result => break result,
+            }
+        };
+        let E::App(f, mut list) = peel(e) else { return None };
+        let E::App(f, _) = peel(f) else { return None };
+        if !matches!(peel(f), E::Const(c, _) if c == to_array) {
             return None;
         }
-        let (t, mut l) = (args[0], args[1]);
-        let (cons, nil) = (self.m.n("List.cons"), self.m.n("List.nil"));
-        let mut xs = Vec::new();
+        let mut elements = Vec::new();
         loop {
-            let (g, gargs) = self.m.st_ref().app_args(l);
-            match self.m.st_ref().const_name(g) {
-                Some(c) if c == cons && gargs.len() == 3 => {
-                    xs.push(gargs[1]);
-                    l = gargs[2];
+            let E::App(head, tail) = peel(list) else { return None };
+            match peel(head) {
+                E::Const(c, _) if c == nil => return Some((tail, elements)),
+                E::App(head, element) => {
+                    let E::App(head, _) = peel(head) else { return None };
+                    if !matches!(peel(head), E::Const(c, _) if c == cons) {
+                        return None;
+                    }
+                    elements.push(element);
+                    list = tail;
                 }
-                Some(c) if c == nil && gargs.len() == 1 => return Some((t, xs)),
                 _ => return None,
             }
         }

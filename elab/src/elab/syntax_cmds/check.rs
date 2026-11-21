@@ -49,6 +49,9 @@ fn hygienic(names: &mut crate::name::Names, base: &str, module: Name, k: u64) ->
 }
 
 impl Host for Checker<'_> {
+    fn log_error(&mut self, reference: &crate::syntax::Syntax, message: String) -> R<()> {
+        self.e.log_at(reference, crate::elab::log::Severity::Error, message.into()).map_err(|e| format!("{e:?}"))
+    }
     fn st(&mut self) -> &mut crate::env::Store {
         &mut self.e.m.st
     }
@@ -199,7 +202,7 @@ fn same(e: &Elab<crate::meta::Meta>, ours: &Const) -> Result<(), String> {
         return Err("universe parameters".into());
     }
     match (&stock.kind, &ours.kind) {
-        (crate::env::Kind::Def { value: a, hints: ha }, crate::env::Kind::Def { value: b, hints: hb }) => {
+        (crate::env::Kind::Def { value: a, hints: ha, .. }, crate::env::Kind::Def { value: b, hints: hb, .. }) => {
             if !alpha_eq(&e.m.st, *a, *b, &mut FxHashSet::default()) {
                 let (x, y) = first_diff(&e.m.st, *a, *b);
                 let show = |t| crate::pp::pp(&e.m, t, 6).chars().take(300).collect::<String>();

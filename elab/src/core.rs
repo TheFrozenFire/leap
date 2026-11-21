@@ -15,6 +15,24 @@ use crate::meta::{Ctx, Delayed, FVarDecl, MKind, MVarDecl, Meta, Opts, R, Saved,
 use crate::name::Name;
 use num_bigint::BigUint;
 
+/// Native recursion accounting, with a limit supplied by the active Lean reader when there is one.
+#[derive(Clone, Copy, Default)]
+pub struct RecursionDepth {
+    pub(crate) current: u32,
+    pub(crate) limit: Option<u32>,
+}
+
+impl RecursionDepth {
+    pub(crate) fn enter(&mut self, option_limit: u32) -> R<()> {
+        let limit = self.limit.unwrap_or(option_limit);
+        if (limit != 0 && self.current == limit) || self.current == u32::MAX || !crate::stack::ok() {
+            return Err(crate::meta::Ex::Error(crate::meta::MAX_REC_DEPTH_MESSAGE.into()));
+        }
+        self.current += 1;
+        Ok(())
+    }
+}
+
 pub trait Core: 'static {
     /// A saved state of the metavariable context, to return to.
     type Saved: Clone;
@@ -27,10 +45,11 @@ pub trait Core: 'static {
     fn restore_realization(&mut self, inner: Self);
     /// A persistent environment checkpoint, independent of metavariable assignments.
     fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint;
+    /// Declarations and overlay records appended since a checkpoint, to resume the suspended branch.
+    fn branch_entries(&self, base: &crate::meta::realize::Checkpoint) -> crate::meta::realize::BranchEntries;
+    fn resume_branch_entries(&mut self, entries: &crate::meta::realize::BranchEntries);
     /// Restore the environment; whether its constants, metadata or module views changed.
     fn restore_environment(&mut self, saved: &crate::meta::realize::Checkpoint) -> bool;
-    fn kernel_pending_since(&self, saved: &crate::meta::realize::Checkpoint) -> Vec<Name>;
-    fn requeue_kernel_pending(&mut self, names: &[Name]);
 
     // Shared data.
     fn st(&mut self) -> &mut Store;
@@ -72,17 +91,19 @@ pub trait Core: 'static {
     fn add_aux(&mut self, c: Const);
     /// The auxiliary declarations' count, and their prefix of that count again.
     fn aux_len(&self) -> usize;
+    /// Auxiliary constants in declaration order, including shadowed entries.
+    fn aux_constants(&self) -> impl DoubleEndedIterator<Item = &Const>;
     /// The auxiliary declarations from the `n`-th on.
-    fn aux_since(&self, n: usize) -> Vec<Const>;
     fn truncate_aux(&mut self, len: usize);
     /// Add a constant a command's elaboration made (Lean's `addDecl`), for the rest of the run: `find` sees it at
     /// once, and importers that do not see the module's private part see it as `export` says.
     fn add_const(&mut self, c: Const, export: crate::modules::Exported);
     /// Register the structural pre-definition from which unfolding equations are stated.
     fn register_structural_eqn(&mut self, name: Name, info: crate::env::StructuralEqnInfo);
-    /// Drop constant `n` that Lean code added and then dropped with its environment (`withoutModifyingEnv`): no
-    /// lookup finds it and a constant of its name may be added again. An error when the kernel has declared it.
-    fn forget_const(&mut self, n: Name) -> Result<(), String>;
+    /// Drop constants `names` that Lean code added and then dropped with its environment (`withoutModifyingEnv`): no
+    /// lookup finds them and constants of their names may be added again. The kernel takes back the layers it
+    /// declared them in, and checks again what else those layers held that the environment keeps.
+    fn forget_consts(&mut self, names: &[Name]) -> Result<(), String>;
     /// Take up `c`, realized by the current module, as an identical constant another module added (`Meta::adopt_const`).
     fn adopt_const(&mut self, c: &Const, export: crate::modules::Exported) -> bool;
     /// The declarations of `n`'s well-founded recursion clique, when an import defined `n` by it (Lean's
@@ -95,11 +116,13 @@ pub trait Core: 'static {
     /// types, constructors and the kernel's recursors added as `add_const` adds constants (see
     /// `Meta::declare_inductive`).
     fn declare_inductive(&mut self, block: &[Const]) -> Result<(), String>;
+    /// Lean's `computeSynthOrder` of the instance `decl` (see `Meta::compute_synth_order`).
+    fn compute_synth_order(&mut self, decl: Name, strict: bool, trace: bool) -> R<crate::meta::synth_order::SynthOrder>;
     /// Lean's synchronous `addDecl` check of declarations a command publishes next, with a kernel attached: checked
     /// once and kept by the kernel unless `retract_declarations` takes them back (`BuildKernel::check_tentative`).
     fn check_declarations(&mut self, cs: &[&Const]) -> R<()>;
     /// Take back declarations `check_declarations` checked that will not be published.
-    fn retract_declarations(&mut self, names: &[Name]);
+    fn retract_declarations(&mut self, names: &[Name]) -> R<()>;
     /// The structured exception of the last declaration the kernel refused, once.
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report>;
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
@@ -112,12 +135,16 @@ pub trait Core: 'static {
     /// The open namespaces, the local instances with their priorities in the order they were added, and the
     /// erased instances.
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]);
+    fn set_unification_hint_scope(&mut self, hints: &crate::info::UnificationHintScopes);
+
     /// The scope `set_scope` last set: open namespaces, local instances, erased instances.
     fn instance_scope(&self) -> (Vec<Name>, Vec<(Name, u32)>, Vec<Name>);
     /// Bring into force what the environment of Lean code calling the engine has beyond the module's: the records
     /// `records` (Lean's extension states hold their entries), the scoped entries of the namespaces `active`, and the
     /// instances `instances` (with their priorities), until `exit_entries` brings the engine's back.
-    fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved;
+    fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)],
+        hints: Option<&crate::info::UnificationHintView>,
+    ) -> EntriesSaved;
     /// Bring the engine's entries back, with the records the native run added since `enter_entries`.
     fn exit_entries(&mut self, saved: EntriesSaved);
     fn opts(&self) -> &Opts;
@@ -151,7 +178,7 @@ pub trait Core: 'static {
     fn fvar_id(&self, e: Expr) -> u32;
     fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
     /// Extend the current context with a replacement declaration of `x` from `original`.
-    fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>) -> Expr;
+    fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr;
     /// Introduce a source binder with Lean’s `LocalDeclKind.ofBinderName`.
     fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
     /// Introduce an implementation-detail local (`LocalDeclKind.implDetail`).
@@ -160,6 +187,8 @@ pub trait Core: 'static {
     fn ctx_fvars(&self, c: Ctx) -> Vec<u32>;
     /// Whether variable `x` is in context `c`, and how many variables `c` has.
     fn ctx_contains(&self, c: Ctx, x: u32) -> bool;
+    fn local_fvar(&self, c: Ctx, x: u32) -> Option<u32>;
+    fn fvars_in_context(&mut self, c: Ctx, e: Expr) -> Expr;
     fn ctx_len(&self, c: Ctx) -> u32;
     fn ctx_find_name(&mut self, c: Ctx, name: Name) -> Option<u32>;
     /// The last declaration of `c` and its persistent prefix.
@@ -187,6 +216,27 @@ pub trait Core: 'static {
 
     // Metavariables.
     fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr;
+    /// `forallMetaTelescopeReducing`: `t`'s binders as fresh metavariables, with their binder kinds, and the rest.
+    fn meta_telescope_reducing(&mut self, t: Expr) -> (Vec<Expr>, Vec<BI>, Expr) {
+        let mut xs = Vec::new();
+        let mut bis = Vec::new();
+        let mut start = 0;
+        let mut body = t;
+        loop {
+            while let crate::expr::E::Pi(n, bi, d, b) = self.st_ref().get(body) {
+                let domain = self.st().instantiate_rev(d, &xs[start..]);
+                let kind = if bi == BI::Inst { MKind::Synthetic } else { MKind::Natural };
+                xs.push(self.new_mvar_named(domain, kind, n));
+                bis.push(bi);
+                body = b;
+            }
+            let target = self.st().instantiate_rev(body, &xs[start..]);
+            body = self.whnf(target);
+            if !matches!(self.st_ref().get(body), crate::expr::E::Pi(..)) { return (xs, bis, target); }
+            start = xs.len();
+        }
+    }
+
     /// A metavariable with the user name (a goal's tag) `name`.
     fn new_mvar_named(&mut self, ty: Expr, kind: MKind, name: Name) -> Expr;
     fn set_mvar_user_name(&mut self, m: u32, name: Name);
@@ -195,6 +245,7 @@ pub trait Core: 'static {
     fn new_type_mvar(&mut self) -> Expr;
     fn new_lmvar(&mut self) -> Level;
     fn mdecl(&self, m: u32) -> &MVarDecl;
+    fn instantiate_mvar_decl_mvars(&mut self, m: u32);
     /// Declare metavariable `m` anew (`Meta::redeclare_mvar`).
     fn redeclare_mvar(&mut self, m: u32, ty: Expr, lctx: Ctx, kind: MKind, depth: u32, user_name: Name);
     /// Declare universe metavariable `m` anew at `depth` (`Meta::redeclare_lmvar`).
@@ -203,6 +254,7 @@ pub trait Core: 'static {
     fn lmvar_depth(&self, m: u32) -> u32;
     /// The number of metavariables created so far in this declaration (Lean's `mvarCounter`).
     fn num_mvars(&self) -> usize;
+    fn num_lmvars(&self) -> usize;
     /// Revision of assignment presence, including delayed assignments and saved-state restores.
     fn assignment_revision(&self) -> u64;
     /// Metavariables assigned since `s` was saved, a superset of those assigned now and not then, when they are at
@@ -215,13 +267,15 @@ pub trait Core: 'static {
     fn delayed(&self, m: u32) -> Option<&Delayed>;
     fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32);
     fn assign(&mut self, m: u32, v: Expr);
-    fn checked_assign(&mut self, m: u32, v: Expr) -> R<bool>;
+    /// Assign after checking the candidate against the metavariable's local context and occurs check.
+    fn checked_assign(&mut self, m: u32, value: Expr) -> R<bool>;
     /// Lean's low-level assignment update, including replacement, restored by saved states and snapshots.
     fn set_assignment(&mut self, m: u32, v: Expr);
     fn lassignment(&self, m: u32) -> Option<Level>;
     fn is_lassignable(&self, m: u32) -> bool;
     fn lassign_set(&mut self, m: u32, l: Level) { self.set_level_assignment(m, Some(l)) }
     fn set_level_assignment(&mut self, m: u32, value: Option<Level>);
+    fn occurs_mvar(&mut self, m: u32, e: Expr) -> bool;
     fn get_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn collect_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T;
@@ -230,10 +284,9 @@ pub trait Core: 'static {
     fn inc_rec_depth(&mut self) -> crate::meta::R<()>;
     /// Leave a level `inc_rec_depth` entered.
     fn dec_rec_depth(&mut self);
-    /// The current recursion depth (`Core.Context.currRecDepth`).
-    fn rec_depth(&self) -> u32;
-    /// Set the recursion depth, as a caller's context gives it.
-    fn set_rec_depth(&mut self, depth: u32);
+    fn recursion_depth(&self) -> RecursionDepth;
+    /// Install the caller's recursion context and return the enclosing context.
+    fn replace_recursion_depth(&mut self, depth: RecursionDepth) -> RecursionDepth;
     fn enter_depth_scope(&mut self) -> crate::meta::DepthScope;
     fn exit_depth_scope(&mut self, scope: crate::meta::DepthScope);
     /// Change the current depth without saving or restoring metavariable state.
@@ -245,7 +298,8 @@ pub trait Core: 'static {
     fn goto(&mut self, base: &Self::Saved, snap: &Self::Snap);
     fn process_postponed(&mut self, may_postpone: bool) -> bool;
     /// The postponed level constraints, `lhs =?= rhs`.
-    fn postponed_levels(&self) -> Vec<(crate::level::Level, crate::level::Level)>;
+    fn postponed_levels(&self) -> &[crate::meta::Postponed];
+    fn replace_postponed_levels(&mut self, levels: Vec<crate::meta::Postponed>) -> Vec<crate::meta::Postponed>;
 
     // Queries.
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T;
@@ -271,6 +325,8 @@ pub trait Core: 'static {
     /// Lean's `Meta.check`.
     fn check(&mut self, e: Expr) -> R<()>;
     /// Infer `e` with the independent kernel in the current local context, rejecting metavariables and hidden constants.
+    /// Lean's `Kernel.whnf` or `Kernel.isDefEq` on terms of the current local context (`Meta::kernel_query`).
+    fn kernel_query(&mut self, terms: &[Expr], op: crate::kernel::Op) -> R<crate::kernel::Answer>;
     fn check_with_kernel(&mut self, e: Expr) -> R<Expr>;
     /// Lean's `hasExposedBody`: whether `n`'s body is visible to importers of its module.
     fn has_exposed_body(&self, n: Name) -> bool;
@@ -288,6 +344,7 @@ pub trait Core: 'static {
     /// Bring back the engine's settings; the let variables `whnf` unfolded under `trackZetaDelta`.
     fn exit_meta_config(&mut self, saved: MetaConfigSaved) -> rustc_hash::FxHashSet<u32>;
     fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
+    fn is_level_def_eq(&mut self, lhs: crate::level::Level, rhs: crate::level::Level) -> R<bool>;
     fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
     fn whnf(&mut self, e: Expr) -> Expr;
     fn whnf_r(&mut self, e: Expr) -> Expr;
@@ -382,6 +439,7 @@ pub trait Core: 'static {
 pub struct EntriesSaved {
     entries: crate::meta::localinst::EntriesSnapshot,
     scope: (Vec<Name>, Vec<(Name, u32)>, Vec<Name>),
+    hints: Option<std::rc::Rc<crate::meta::unification_hint::Overlay>>,
 }
 
 /// The reference core: Lean's `MetaM` on terms.
@@ -404,9 +462,9 @@ impl Core for Meta {
     fn fork_realization(&mut self, env: &crate::meta::realize::Environment) -> Self { Meta::fork_realization(self, env) }
     fn restore_realization(&mut self, inner: Self) { Meta::restore_realization(self, inner) }
     fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint { Meta::environment_checkpoint(self) }
+    fn branch_entries(&self, base: &crate::meta::realize::Checkpoint) -> crate::meta::realize::BranchEntries { Meta::branch_entries(self, base) }
+    fn resume_branch_entries(&mut self, entries: &crate::meta::realize::BranchEntries) { Meta::resume_branch_entries(self, entries); }
     fn restore_environment(&mut self, saved: &crate::meta::realize::Checkpoint) -> bool { Meta::restore_environment(self, saved) }
-    fn kernel_pending_since(&self, saved: &crate::meta::realize::Checkpoint) -> Vec<Name> { Meta::kernel_pending_since(self, saved) }
-    fn requeue_kernel_pending(&mut self, names: &[Name]) { Meta::requeue_kernel_pending(self, names) }
 
     fn st(&mut self) -> &mut Store {
         &mut self.st
@@ -476,11 +534,11 @@ impl Core for Meta {
     fn add_aux(&mut self, c: Const) {
         self.aux.push(c);
     }
-    fn aux_since(&self, n: usize) -> Vec<Const> {
-        self.aux.iter().skip(n).cloned().collect()
-    }
     fn aux_len(&self) -> usize {
         self.aux.len()
+    }
+    fn aux_constants(&self) -> impl DoubleEndedIterator<Item = &Const> {
+        self.aux.iter()
     }
     fn truncate_aux(&mut self, len: usize) {
         self.aux.truncate(len);
@@ -497,18 +555,24 @@ impl Core for Meta {
     fn add_const(&mut self, c: Const, export: crate::modules::Exported) {
         Meta::add_const(self, c, export)
     }
-    fn forget_const(&mut self, n: Name) -> Result<(), String> {
-        // A constant of a realization branch or of another module's environment: not this one's.
-        if self.env.get(n).is_none() {
+    fn forget_consts(&mut self, names: &[Name]) -> Result<(), String> {
+        // Constants of a realization branch or of another module's environment: not this one's.
+        let names: Vec<Name> = names.iter().copied().filter(|&n| self.env.get(n).is_some()).collect();
+        if names.is_empty() {
             return Ok(());
         }
-        if let Some(kernel) = self.kernel.as_mut() { kernel.retract(&[n]); }
-        if !self.kernel_pending.contains(&n) && self.kernel.as_mut().is_some_and(|k| k.declared(&self.st, &self.env, n)) {
-            return Err(format!("{} was dropped with its environment after the kernel declared it", self.st.names.display(n)));
+        let retracted = self.kernel.as_mut().map(|k| k.retract(&names)).unwrap_or_default();
+        for &n in &names {
+            if !self.kernel_pending.contains(&n) && self.kernel.as_mut().is_some_and(|k| k.declared(&self.st, &self.env, n)) {
+                return Err(format!("{} was dropped with its environment after the kernel declared it", self.st.names.display(n)));
+            }
+            self.kernel_pending.retain(|&x| x != n);
+            self.env.forget(n);
         }
-        self.kernel_pending.retain(|&x| x != n);
-        self.env.forget(n);
-        Ok(())
+        match self.kernel.as_mut() {
+            Some(kernel) => kernel.resubmit(&self.st, &self.env, &retracted),
+            None => Ok(()),
+        }
     }
     fn adopt_const(&mut self, c: &Const, export: crate::modules::Exported) -> bool {
         Meta::adopt_const(self, c, export)
@@ -520,11 +584,17 @@ impl Core for Meta {
     fn adopt_stand_in_realization(&mut self, c: &Const, export: crate::modules::Exported) -> bool {
         Meta::adopt_stand_in_realization(self, c, export)
     }
+    fn compute_synth_order(&mut self, decl: Name, strict: bool, trace: bool) -> R<crate::meta::synth_order::SynthOrder> {
+        Meta::compute_synth_order(self, decl, strict, trace)
+    }
     fn declare_inductive(&mut self, block: &[Const]) -> Result<(), String> {
         Meta::declare_inductive(self, block)
     }
-    fn retract_declarations(&mut self, names: &[Name]) {
-        if let Some(kernel) = self.kernel.as_mut() { kernel.retract(names); }
+    fn retract_declarations(&mut self, names: &[Name]) -> R<()> {
+        let Some(kernel) = self.kernel.as_mut() else { return Ok(()) };
+        let retracted = kernel.retract(names);
+        let kept: Vec<Name> = retracted.into_iter().filter(|n| !names.contains(n)).collect();
+        kernel.resubmit(&self.st, &self.env, &kept).map_err(crate::meta::Ex::error)
     }
     fn check_declarations(&mut self, cs: &[&Const]) -> R<()> {
         // The declaration corpus checks the whole block in its gate. Diagnostic prefix builds run
@@ -553,12 +623,21 @@ impl Core for Meta {
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         Meta::set_scope(self, active, local, erased)
     }
+    fn set_unification_hint_scope(&mut self, hints: &crate::info::UnificationHintScopes) {
+        if self.unification_hint_scope != *hints {
+            self.unification_hint_scope.clone_from(hints);
+            self.environment_generation += 1;
+            self.unification_hints_changed();
+        }
+    }
     fn instance_scope(&self) -> (Vec<Name>, Vec<(Name, u32)>, Vec<Name>) {
         (self.active_ns.clone(), self.local_insts.clone(), self.erased_insts.clone())
     }
-    fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved {
+    fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)],
+        hints: Option<&crate::info::UnificationHintView>,
+    ) -> EntriesSaved {
         let scope = Core::instance_scope(self);
-        let saved = EntriesSaved { entries: self.save_entries(), scope: scope.clone() };
+        let saved = EntriesSaved { entries: self.save_entries(), scope: scope.clone(), hints: self.hint_overlay.clone() };
         self.overlay_entries.push(Vec::new());
         for r in records {
             Meta::add_held_entry(self, r);
@@ -567,11 +646,15 @@ impl Core for Meta {
         act.extend(active.iter().filter(|n| !saved.scope.0.contains(n)));
         local.extend(instances.iter().filter(|x| !saved.scope.1.iter().any(|y| y.0 == x.0)));
         Meta::set_scope(self, &act, &local, &erased);
+        if let Some(hints) = hints {
+            self.enter_hint_overlay(hints);
+        }
         saved
     }
     fn exit_entries(&mut self, saved: EntriesSaved) {
         let added = self.overlay_entries.pop().expect("exit_entries without enter_entries");
         self.restore_entries(saved.entries);
+        self.restore_hint_overlay(saved.hints);
         let (active, local, erased) = saved.scope;
         Meta::set_scope(self, &active, &local, &erased);
         // The caller's entries go; what the native run added stays, also for an enclosing overlay.
@@ -640,8 +723,8 @@ impl Core for Meta {
     fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         Meta::push_local(self, name, ty, val, bi, nondep)
     }
-    fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>) -> Expr {
-        Meta::push_local_alias(self, original, x, ty, val)
+    fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr {
+        Meta::push_local_alias(self, original, x, ty, val, nondep)
     }
     fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         Meta::push_binder(self, name, ty, val, bi, nondep)
@@ -654,6 +737,12 @@ impl Core for Meta {
     }
     fn ctx_fvars(&self, c: Ctx) -> Vec<u32> {
         Meta::ctx_fvars(self, c)
+    }
+    fn local_fvar(&self, c: Ctx, x: u32) -> Option<u32> {
+        Meta::local_fvar(self, c, x)
+    }
+    fn fvars_in_context(&mut self, c: Ctx, e: Expr) -> Expr {
+        Meta::fvars_in_context(self, c, e)
     }
     fn ctx_contains(&self, c: Ctx, x: u32) -> bool {
         Meta::ctx_contains(self, c, x)
@@ -726,6 +815,9 @@ impl Core for Meta {
     fn mdecl(&self, m: u32) -> &MVarDecl {
         Meta::mdecl(self, m)
     }
+    fn instantiate_mvar_decl_mvars(&mut self, m: u32) {
+        Meta::instantiate_mvar_decl_mvars(self, m)
+    }
     fn redeclare_mvar(&mut self, m: u32, ty: Expr, lctx: Ctx, kind: MKind, depth: u32, user_name: Name) {
         Meta::redeclare_mvar(self, m, ty, lctx, kind, depth, user_name)
     }
@@ -737,6 +829,9 @@ impl Core for Meta {
     }
     fn num_mvars(&self) -> usize {
         self.mvars.len()
+    }
+    fn num_lmvars(&self) -> usize {
+        self.lmvars.len()
     }
     fn assignment_revision(&self) -> u64 {
         Meta::assignment_revision(self)
@@ -759,13 +854,13 @@ impl Core for Meta {
     fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32) {
         Meta::assign_delayed(self, m, fvars, pending)
     }
-    fn assign(&mut self, m: u32, v: Expr) {
-        Meta::assign(self, m, v)
-    }
-    fn checked_assign(&mut self, m: u32, v: Expr) -> R<bool> {
-        let Some(value) = self.check_assignment(m, &[], v)? else { return Ok(false) };
+    fn checked_assign(&mut self, m: u32, value: Expr) -> R<bool> {
+        let Some(value) = self.check_assignment(m, &[], value)? else { return Ok(false) };
         self.assign(m, value);
         Ok(true)
+    }
+    fn assign(&mut self, m: u32, v: Expr) {
+        Meta::assign(self, m, v)
     }
     fn set_assignment(&mut self, m: u32, v: Expr) {
         Meta::set_assignment(self, m, v)
@@ -778,6 +873,9 @@ impl Core for Meta {
     }
     fn set_level_assignment(&mut self, m: u32, value: Option<Level>) {
         Meta::set_level_assignment(self, m, value)
+    }
+    fn occurs_mvar(&mut self, m: u32, e: Expr) -> bool {
+        Meta::occurs_mvar(self, m, e)
     }
     fn get_mvars(&mut self, e: Expr) -> Vec<u32> {
         Meta::get_mvars(self, e)
@@ -801,20 +899,16 @@ impl Core for Meta {
         self.depth
     }
     fn inc_rec_depth(&mut self) -> crate::meta::R<()> {
-        if self.rec_depth >= self.opts.max_rec_depth {
-            return Err(crate::meta::Ex::Error(crate::meta::MAX_REC_DEPTH_MESSAGE.into()));
-        }
-        self.rec_depth += 1;
-        Ok(())
+        self.recursion_depth.enter(self.opts.max_rec_depth)
     }
     fn dec_rec_depth(&mut self) {
-        self.rec_depth -= 1;
+        self.recursion_depth.current -= 1;
     }
-    fn rec_depth(&self) -> u32 {
-        self.rec_depth
+    fn recursion_depth(&self) -> RecursionDepth {
+        self.recursion_depth
     }
-    fn set_rec_depth(&mut self, depth: u32) {
-        self.rec_depth = depth;
+    fn replace_recursion_depth(&mut self, depth: RecursionDepth) -> RecursionDepth {
+        std::mem::replace(&mut self.recursion_depth, depth)
     }
     fn exit_depth(&mut self) {
         self.depth -= 1;
@@ -832,10 +926,14 @@ impl Core for Meta {
         Meta::goto(self, base, snap)
     }
     fn process_postponed(&mut self, may_postpone: bool) -> bool {
-        self.process_postponed_cfg(may_postpone)
+        // Outside instance synthesis level constraints cannot be stuck (`isDefEqStuckEx` is off).
+        self.process_postponed_cfg(may_postpone).unwrap_or(false)
     }
-    fn postponed_levels(&self) -> Vec<(crate::level::Level, crate::level::Level)> {
-        self.postponed.iter().map(|p| (p.lhs, p.rhs)).collect()
+    fn postponed_levels(&self) -> &[crate::meta::Postponed] {
+        &self.postponed
+    }
+    fn replace_postponed_levels(&mut self, levels: Vec<crate::meta::Postponed>) -> Vec<crate::meta::Postponed> {
+        std::mem::replace(&mut self.postponed, levels)
     }
 
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T {
@@ -876,6 +974,9 @@ impl Core for Meta {
     fn check(&mut self, e: Expr) -> R<()> {
         Meta::check(self, e)
     }
+    fn kernel_query(&mut self, terms: &[Expr], op: crate::kernel::Op) -> R<crate::kernel::Answer> {
+        Meta::kernel_query(self, terms, op)
+    }
     fn check_with_kernel(&mut self, e: Expr) -> R<Expr> {
         Meta::check_with_kernel(self, e)
     }
@@ -909,10 +1010,10 @@ impl Core for Meta {
         let b = |x: bool, i: u32| (x as u64) << i;
         let eta = if !self.eta_struct { 2 } else if c.eta_not_classes { 1 } else { 0 };
         let proj = if c.proj_none { 0 } else if c.proj_yes { 1 } else if c.proj_i { 3 } else { 2 };
-        // `unificationHints` on; `univApprox` (whether approximations are allowed) too: the engine's `univ_approx` is
+        // `univApprox` (whether approximations are allowed) is on: the engine's `univ_approx` is
         // Lean's `Meta.Context.univApprox`, the approximation running.
         t | b(c.fo_approx, 3) | b(c.ctx_approx, 4) | b(c.quasi_pattern_approx, 5) | b(c.const_approx, 6) | b(c.stuck_ex, 7)
-            | b(true, 8) | b(!c.no_proof_irrel, 9) | b(c.assign_synthetic_opaque, 10) | b(!c.no_offset, 11) | b(!c.no_iota, 12)
+            | b(!c.no_unification_hints, 8) | b(!c.no_proof_irrel, 9) | b(c.assign_synthetic_opaque, 10) | b(!c.no_offset, 11) | b(!c.no_iota, 12)
             | b(!c.no_beta, 13) | b(!c.no_zeta, 14) | b(self.zeta_delta, 15) | b(true, 16) | eta << 17 | proj << 19
             | b(!c.no_zeta_have, 21) | b(!c.no_zeta_unused, 22) | b(self.at_matcher, 23)
     }
@@ -933,7 +1034,7 @@ impl Core for Meta {
             fo_approx: b(3), ctx_approx: b(4), quasi_pattern_approx: b(5), const_approx: b(6), stuck_ex: b(7),
             univ_approx, assign_synthetic_opaque: b(10), in_tc, proj_i: proj == 3, proj_none: proj == 0, no_iota: !b(12),
             no_beta: !b(13), no_zeta: !b(14), no_zeta_have: !b(21), no_zeta_unused: !b(22), no_proof_irrel: !b(9),
-            no_offset: !b(11), proj_yes: proj == 1, eta_not_classes: eta == 1,
+            no_offset: !b(11), proj_yes: proj == 1, eta_not_classes: eta == 1, no_unification_hints: !b(8),
         };
         let eta_on = eta != 2;
         let zeta_on = b(15);
@@ -950,6 +1051,11 @@ impl Core for Meta {
     }
     fn exit_meta_config(&mut self, saved: MetaConfigSaved) -> rustc_hash::FxHashSet<u32> {
         let tracked = saved.track.map(|t| self.exit_zeta_tracking(t)).unwrap_or_default();
+        // The frame continues its Lean caller's tracking rather than opening a scope of its own: what it recorded
+        // stays recorded in an enclosing native tracking too.
+        for &x in &tracked {
+            self.note_zeta(x);
+        }
         if let Some(c) = saved.can_unfold {
             self.exit_can_unfold(c);
         }
@@ -964,6 +1070,10 @@ impl Core for Meta {
         self.transparency = saved.transparency;
         tracked
     }
+    fn is_level_def_eq(&mut self, lhs: crate::level::Level, rhs: crate::level::Level) -> R<bool> {
+        self.is_level_defeq(lhs, rhs)
+    }
+
     fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool> {
         Meta::is_def_eq(self, t, s)
     }
@@ -1123,6 +1233,10 @@ impl Core for Meta {
         self.exporting
     }
     fn set_exporting(&mut self, exporting: bool) {
+        // The scope's candidate lists hold what the exporting view shows.
+        if self.exporting != exporting {
+            self.synth.clear_scope_caches();
+        }
         self.exporting = exporting;
     }
     fn visible_entry(&self, m: u32, n: Name) -> bool {

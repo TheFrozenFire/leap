@@ -229,6 +229,14 @@ impl LevelStore {
     pub fn is_zero(&self, l: Level) -> bool {
         l == Self::ZERO
     }
+    pub fn is_always_zero(&self, l: Level) -> bool {
+        match self.get(l) {
+            LNode::Zero => true,
+            LNode::Max(a, b) => self.is_always_zero(a) && self.is_always_zero(b),
+            LNode::IMax(_, b) => self.is_always_zero(b),
+            _ => false,
+        }
+    }
     pub fn is_never_zero(&self, l: Level) -> bool {
         match self.get(l) {
             LNode::Zero | LNode::Param(_) | LNode::MVar(_) => false,

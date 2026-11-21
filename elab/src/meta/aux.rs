@@ -9,6 +9,7 @@ pub struct AuxDecls {
     declarations: Vec<Const>,
     by_name: FxHashMap<Name, usize>,
     frozen: Snapshot,
+    revision: u64,
 }
 
 /// Closed declaration prefixes shared by realization environments. A branch appends its own declarations
@@ -27,9 +28,14 @@ impl AuxDecls {
     pub fn push(&mut self, c: Const) {
         self.by_name.insert(c.name, self.declarations.len());
         self.declarations.push(c);
+        self.revision += 1;
     }
     /// Restore the branch to its first `len` declarations. Snapshots handed to realizations retain their own prefix.
     pub fn truncate(&mut self, len: usize) {
+        if len == self.len() {
+            return;
+        }
+        self.revision += 1;
         let inherited = self.inherited.declarations.len();
         let keep = len.checked_sub(inherited).expect("cannot truncate inherited declarations");
         let removed: Vec<Name> = self.declarations.drain(keep..).map(|c| c.name).collect();
@@ -51,15 +57,22 @@ impl AuxDecls {
         }
     }
     pub fn clear(&mut self) {
+        if !self.is_empty() {
+            self.revision += 1;
+        }
         self.inherited = Snapshot::default();
         self.frozen = Snapshot::default();
         self.declarations.clear();
         self.by_name.clear();
     }
+    pub(super) fn revision(&self) -> u64 { self.revision }
     pub fn len(&self) -> usize { self.inherited.declarations.len() + self.declarations.len() }
     pub fn is_empty(&self) -> bool { self.inherited.declarations.is_empty() && self.declarations.is_empty() }
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Const> {
         self.inherited.declarations.iter().chain(self.declarations.iter())
+    }
+    pub(super) fn since(&self, len: usize) -> &[Const] {
+        &self.declarations[len - self.inherited.declarations.len()..]
     }
     pub fn get(&self, name: Name) -> Option<&Const> {
         self.by_name.get(&name).map(|&i| &self.declarations[i])
@@ -73,7 +86,7 @@ impl AuxDecls {
             let mut persist = |e| store.persist(e).expect("a realization environment's closed constant");
             c.ty = persist(c.ty);
             match &mut c.kind {
-                Kind::Def { value, .. } | Kind::Thm { value } | Kind::Opaque { value } => *value = persist(*value),
+                Kind::Def { value, .. } | Kind::Thm { value, .. } | Kind::Opaque { value, .. } => *value = persist(*value),
                 Kind::Rec { rules, .. } => for r in rules { r.rhs = persist(r.rhs); },
                 _ => {}
             }
@@ -113,9 +126,7 @@ mod tests {
         let ty = store.sort(level);
         for i in 0..193 {
             let name = store.names.of(&format!("aux{i}"));
-            aux.push(Const { name, lparams: Vec::new(), ty, kind: Kind::Def {
-                value, hints: crate::env::Hints::Opaque,
-            }, unsafe_: false });
+            aux.push(Const { name, lparams: Vec::new(), ty, kind: Kind::Def { value, hints: crate::env::Hints::Opaque, all: crate::env::Block::Alone, partial: false }, unsafe_: false });
         }
         let first = aux.snapshot(&mut store);
         let name = first.declarations[0].name;

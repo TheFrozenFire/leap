@@ -17,21 +17,28 @@ pub enum Matcher {
 }
 
 impl Meta {
-    /// Whether a constant may be unfolded at the current transparency.
+    /// Lean's `canUnfold`: whether a constant may be unfolded at the current transparency. Match reduction
+    /// (`withCanUnfoldAtMatcherPred`) uses `canUnfoldAtMatcher` in place of any custom predicate.
     pub fn can_unfold_name(&self, n: Name) -> bool {
+        if self.at_matcher {
+            return self.can_unfold_default(n) || self.can_unfold_at_matcher(n);
+        }
         if let Some(p) = &self.can_unfold_custom {
             return p(n);
         }
+        self.can_unfold_default(n)
+    }
+    /// Lean's `canUnfoldDefault`.
+    fn can_unfold_default(&self, n: Name) -> bool {
         let r = self.info.red(n);
-        let ok = match self.transparency {
+        match self.transparency {
             T::None => false,
             T::All => true,
             T::Default => r != Red::Irreducible,
             T::Instances => matches!(r, Red::Reducible | Red::InstanceReducible),
             T::Implicit => matches!(r, Red::Reducible | Red::InstanceReducible | Red::ImplicitReducible),
             T::Reducible => r == Red::Reducible,
-        };
-        ok || self.at_matcher && self.can_unfold_at_matcher(n)
+        }
     }
     /// Lean's `canUnfoldAtMatcher` beyond the transparency: `@[match_pattern]` definitions and the
     /// definitions that expose constructors of literals and decidable equality in discriminants.
@@ -46,18 +53,12 @@ impl Meta {
             NAMES.contains(&s.as_str())
         }
     }
-    /// The value of an unfoldable definition (or theorem at `All`).
+    /// Lean's `getUnfoldableConst?`: the value of a definition that unfolds at the current settings. Theorems never
+    /// do, whatever the transparency.
     pub fn unfoldable_value(&self, n: Name) -> Option<(Expr, &[Name])> {
         let c = self.find(n)?;
         match c.kind {
-            Kind::Def { value, .. } => {
-                if self.can_unfold_name(n) {
-                    Some((value, &c.lparams))
-                } else {
-                    None
-                }
-            }
-            Kind::Thm { value } if self.transparency == T::All => Some((value, &c.lparams)),
+            Kind::Def { value, .. } if self.can_unfold_name(n) => Some((value, &c.lparams)),
             _ => None,
         }
     }
@@ -146,8 +147,8 @@ impl Meta {
     /// (`trackZetaDelta`).
     fn unfolds_let(&mut self, x: u32) -> bool {
         let r = self.zeta_delta || self.zeta_delta_set.contains(&x) || self.fvars[x as usize].impl_detail;
-        if r && let Some(t) = &mut self.zeta_tracked {
-            t.insert(x);
+        if r {
+            self.note_zeta(x);
         }
         r
     }
@@ -211,7 +212,7 @@ impl Meta {
     /// Lean's `whnfAtMostI`: `whnf` at instances transparency when the current one is above it.
     pub fn whnf_at_most_i(&mut self, e: Expr) -> Expr {
         match self.transparency {
-            T::All | T::Default => self.with_transparency(T::Instances, |m| m.whnf(e)),
+            T::All | T::Default | T::Implicit => self.with_transparency(T::Instances, |m| m.whnf(e)),
             _ => self.whnf(e),
         }
     }
@@ -441,11 +442,12 @@ impl Meta {
         Some(name)
     }
 
+    /// Lean's `cleanupNatOffsetMajor`: `n + k` becomes `Nat.succ (n + (k-1))`, and `n + 0` its base `n`.
     fn cleanup_nat_offset(&mut self, e: Expr) -> Expr {
-        // `n + k` with literal `k > 0` becomes `Nat.succ (n + (k-1))`.
-        if let Some((a, k)) = self.is_nat_offset(e)
-            && k > 0
-        {
+        if let Some((a, k)) = self.is_nat_offset(e) {
+            if k == 0 {
+                return a;
+            }
             let s = self.k.nat_succ;
             let s = self.st.cnst(s, &[]);
             let inner = if k == 1 {
@@ -461,10 +463,11 @@ impl Meta {
         e
     }
 
-    /// `e` as `a + k` for a literal `k` (`Nat.succ`, `Nat.add`, `HAdd.hAdd` on `Nat`).
+    /// Lean's `isOffset?`: `e` as `a + k` for a ground `k` (`Nat.succ`, `Nat.add`, and `Add.add` and `HAdd.hAdd` with
+    /// `Nat`'s instances).
     pub fn is_nat_offset(&mut self, e: Expr) -> Option<(Expr, u64)> {
         let c = self.st.head_const(e)?;
-        if c != self.k.nat_succ && c != self.k.nat_add && c != self.k.hadd {
+        if c != self.k.nat_succ && c != self.k.nat_add && c != self.k.hadd && c != self.k.add_add {
             return None;
         }
         let (_, args) = self.st.app_args(e);
@@ -474,8 +477,18 @@ impl Meta {
         }
         let (a, b) = if c == self.k.nat_add && args.len() == 2 {
             (args[0], args[1])
+        } else if c == self.k.add_add && args.len() == 4 {
+            let inst = self.st.cnst(self.k.inst_add_nat, &[]);
+            if !self.matches_instance(args[1], inst) {
+                return None;
+            }
+            (args[2], args[3])
         } else if c == self.k.hadd && args.len() == 6 {
-            if !self.st.is_const_of(args[0], self.k.nat) {
+            let nat = self.st.cnst(self.k.nat, &[]);
+            let add = self.st.cnst(self.k.inst_add_nat, &[]);
+            let f = self.st.cnst(self.k.inst_hadd, &[crate::level::LevelStore::ZERO]);
+            let inst = self.st.apps(f, &[nat, add]);
+            if !self.matches_instance(args[3], inst) {
                 return None;
             }
             (args[4], args[5])
@@ -486,6 +499,10 @@ impl Meta {
         let k = u64::try_from(self.eval_nat(b)?).ok()?;
         let (a2, k2) = self.is_nat_offset(a).unwrap_or((a, 0));
         Some((a2, k2.checked_add(k)?))
+    }
+    /// Lean's `matchesInstance`: `e` defeq to `inst` at instances transparency, assigning no metavariable.
+    fn matches_instance(&mut self, e: Expr, inst: Expr) -> bool {
+        e == inst || self.new_depth(|m| m.with_transparency(T::Instances, |m| m.is_def_eq(e, inst))).unwrap_or(false)
     }
     /// A raw literal or `OfNat.ofNat Nat k _`.
     pub fn nat_lit_value(&self, e: Expr) -> Option<u64> {
@@ -531,17 +548,16 @@ impl Meta {
     /// no indices, not recursive (Lean's `isStructureLike`).
     pub fn is_structure_like(&self, n: Name) -> Option<(Name, u32, u32)> {
         let c = self.find(n)?;
-        if !matches!(c.kind, Kind::Induct { is_rec: false, .. }) {
+        if !matches!(c.kind, Kind::Induct { is_rec: false, nindices: 0, .. }) {
             return None;
         }
         self.one_ctor_induct(n)
     }
 
-    /// The constructor, parameter and field counts of an inductive type with one constructor and no indices, recursive
-    /// or not, which `Expr.proj` projects from (Lean's `matchConstStructure`).
+    /// Lean's `matchConstStructure`: primitive projections apply to any one-constructor inductive family.
     pub fn one_ctor_induct(&self, n: Name) -> Option<(Name, u32, u32)> {
         let c = self.find(n)?;
-        let Kind::Induct { nindices: 0, ref ctors, nparams, .. } = c.kind else { return None };
+        let Kind::Induct { ref ctors, nparams, .. } = c.kind else { return None };
         if ctors.len() != 1 {
             return None;
         }
@@ -653,7 +669,7 @@ impl Meta {
             let E::App(f, _) = self.st.get(head) else { unreachable!() };
             head = f;
         }
-        let key = (head, self.transparency);
+        let key = (head, self.transparency, self.cfg.whnf_bits());
         let plain = !self.st.ex.has_any_mvar(head);
         self.sync_reducibility();
         if plain && let Some(r) = self.caches.matcher.get(&key) {
@@ -800,7 +816,7 @@ impl Meta {
         if self.at_matcher || self.st.ex.has_any_mvar(e) {
             return self.unfold_definition_core(e, false);
         }
-        let key = (e, self.transparency);
+        let key = (e, self.transparency, self.cfg.whnf_bits());
         self.sync_reducibility();
         if let Some(&r) = self.caches.unfold.get(&key) {
             return r;
@@ -817,7 +833,8 @@ impl Meta {
     }
 
     fn unfold_definition_core(&mut self, e: Expr, ignore_transparency: bool) -> Option<Expr> {
-        let unfoldable = |me: &Self, c: Name| if ignore_transparency { matches!(me.find(c).map(|k| &k.kind), Some(Kind::Def { .. })) } else { me.unfoldable_value(c).is_some() };
+        // With `ignoreTransparency`, any definition or theorem (Lean's `env.find?` and `hasValue`).
+        let unfoldable = |me: &Self, c: Name| if ignore_transparency { matches!(me.find(c).map(|k| &k.kind), Some(Kind::Def { .. } | Kind::Thm { .. })) } else { me.unfoldable_value(c).is_some() };
         match self.st.get(e) {
             E::App(..) => {
                 let f = self.st.app_fn(e);
@@ -1145,14 +1162,14 @@ impl Meta {
                 e1
             };
         }
-        // Lean keys its `whnf` cache by the configuration as well: results with projections or iota left alone (as
-        // simp indexes terms) are neither looked up nor kept.
-        let variant = self.cfg.whnf_variant() || self.can_unfold_custom.is_some();
-        let use_cache = !self.st.has_mvar(e) && !variant;
+        // Keyed by the configuration, as Lean's `whnf` cache is; under a custom unfolding predicate, not cached.
+        let bits = self.cfg.whnf_bits();
+        let variant = bits != 0 || self.can_unfold_custom.is_some();
+        let use_cache = !self.st.has_mvar(e) && self.can_unfold_custom.is_none();
         self.sync_reducibility();
         let slot = ((e.0 ^ (self.transparency as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
         if use_cache {
-            if let Some(&r) = self.caches.whnf.get(&(e, self.transparency)) {
+            if let Some(&r) = self.caches.whnf.get(&(e, self.transparency, bits)) {
                 return r;
             }
         }
@@ -1175,7 +1192,7 @@ impl Meta {
         let let_mvar = self.whnf_let_mvar;
         self.whnf_let_mvar |= outer;
         if use_cache && !let_mvar {
-            self.caches.whnf.insert((e, self.transparency), r);
+            self.caches.whnf.insert((e, self.transparency, bits), r);
         } else if !variant {
             self.whnf_memo[slot] = (e.0, r.0, self.assign_epoch, self.transparency);
         }
@@ -1290,10 +1307,7 @@ impl Meta {
     /// Lean's `getAuxParentProjectionInfo?`: for the projection `S.toP` to a parent `P` that is not a subobject of
     /// the structure `S`, the number of parameters of `S` and whether `S` and `P` are classes (`fromClass`).
     pub fn aux_parent_projection(&self, c: Name) -> Option<(u32, bool)> {
-        let s = self.st.names.prefix(c);
-        let p = self.info.structures.get(&s)?.parents.iter().find(|p| !p.subobject && p.proj_fn == c)?;
-        let Some(Kind::Induct { nparams, .. }) = self.find(s).map(|ci| &ci.kind) else { return None };
-        Some((*nparams, self.info.classes.contains_key(&s) && self.info.classes.contains_key(&p.struct_name)))
+        self.info.aux_parent_projections.get(&c).copied()
     }
 
     /// Binder infos of the first `n` binders of a function type.
@@ -1369,17 +1383,20 @@ impl Meta {
     }
 
     /// Whether a heartbeat budget is spent, recording which.
+    /// `checkMaxHeartbeats`: the core budget, which nested checks (`checkSystem` in whnf, isDefEq, …) read.
     fn over_heartbeats(&mut self) -> bool {
         let now = self.heartbeats();
-        if let Some(s) = self.hb.synth_init
-            && self.opts.synth_max_heartbeats != 0
-            && now.saturating_sub(s) > self.opts.synth_max_heartbeats * 1000
-        {
-            self.hb.timeout = Some(super::Timeout::Synth);
-            return true;
-        }
         if self.opts.max_heartbeats != 0 && now.saturating_sub(self.hb.core_init) > self.opts.max_heartbeats * 1000 {
             self.hb.timeout = Some(super::Timeout::Core);
+            return true;
+        }
+        false
+    }
+    /// The typeclass budget (`synthInstance.maxHeartbeats`) of a running search, which Lean checks between its steps.
+    pub(crate) fn over_synth_budget(&mut self) -> bool {
+        let Some(s) = self.hb.synth_init else { return false };
+        if self.opts.synth_max_heartbeats != 0 && self.heartbeats().saturating_sub(s) > self.opts.synth_max_heartbeats * 1000 {
+            self.hb.timeout = Some(super::Timeout::Synth);
             return true;
         }
         false
@@ -1464,7 +1481,8 @@ mod tests {
         });
         let f = m.st.cnst(matcher, &[]);
         let prefix = m.st.apps(f, &[x, x]);
-        m.caches.matcher.insert((prefix, m.transparency), Ok((0, &[])));
+        m.sync_reducibility();
+        m.caches.matcher.insert((prefix, m.transparency, m.cfg.whnf_bits()), Ok((0, &[])));
         let app = m.st.app(prefix, alt);
         let wrapped = mark(&mut m, "noindex", app);
         let marked = mark(&mut m, "sunfoldMatch", wrapped);
@@ -1525,7 +1543,7 @@ mod tests {
         let name = m.n("redTarget");
         let ty = m.st.cnst(m.k.nat, &[]);
         let seven = m.st.nat_lit(7);
-        m.add_const(crate::env::Const { name, lparams: Vec::new(), ty, kind: Kind::Def { value: seven, hints: Hints::Regular(1) }, unsafe_: false },
+        m.add_const(crate::env::Const { name, lparams: Vec::new(), ty, kind: Kind::Def { value: seven, hints: Hints::Regular(1), all: crate::env::Block::Alone, partial: false }, unsafe_: false },
             crate::modules::Exported::AsIs);
         let target = m.st.cnst(name, &[]);
         // The environment's copy of the value: `add_const` persists it.
@@ -1607,8 +1625,12 @@ mod tests {
             for _ in 0..64 {
                 assert!(m.tick());
             }
-            assert!(!m.tick());
+            // The core budget is read by every 256th tick; the typeclass one between search steps only.
+            assert_eq!(m.tick(), synth);
             assert_eq!(m.caches.ticks, 512);
+            if synth {
+                assert!(m.over_synth_budget());
+            }
             assert!(matches!(
                 (synth, m.hb.timeout),
                 (false, Some(super::super::Timeout::Core)) | (true, Some(super::super::Timeout::Synth))
@@ -1635,7 +1657,10 @@ mod tests {
             assert!(m.hb.timeout.is_none());
             lean_rt::obj::set_heartbeats(start + 1001);
             m.caches.ticks = 511;
-            assert!(!m.tick());
+            assert_eq!(m.tick(), synth);
+            if synth {
+                assert!(m.over_synth_budget());
+            }
             assert!(matches!(
                 (synth, m.hb.timeout),
                 (false, Some(super::super::Timeout::Core)) | (true, Some(super::super::Timeout::Synth))

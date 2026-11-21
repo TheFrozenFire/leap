@@ -2,7 +2,7 @@
 //! `f.eq_1`, `f.eq_2`, …, realized on demand for definitions of earlier declarations with Lean's statements.
 use super::super::Elab;
 use crate::core::Core;
-use crate::env::{Const, Kind};
+use crate::env::{Const, Block, Kind};
 use crate::expr::{E, Expr};
 use crate::meta::{R, Transparency, err};
 use crate::name::Name;
@@ -33,19 +33,15 @@ impl EquationViews {
 
 impl<C: Core> Elab<C> {
     /// Equation proofs and attributes use the reducibility saved by `enableRealizationsForConst`.
-    /// A different view needs its own unification and reduction caches.
+    /// Nested realizations publish into the current environment. The caches track the reducibility version.
     fn in_equation_view<T>(&mut self, owner: Name, f: impl FnOnce(&mut Self) -> T) -> T {
         let view = self.equation_views.definitions.get(&owner).copied().or_else(|| {
             self.m.module_of(owner).filter(|&m| m != self.module).map(|_| 0)
         }).and_then(|i| self.equation_views.views.get(i));
         if let Some(red) = view.filter(|red| !red.same_view(&self.m.info().red)) {
-            let env = self.m.realization_environment(false);
-            let mut inner = self.m.fork_realization(&env);
-            inner.info_mut().red = red.clone();
-            let outer = std::mem::replace(&mut self.m, inner);
+            let outer = std::mem::replace(&mut self.m.info_mut().red, red.clone());
             let result = f(self);
-            let inner = std::mem::replace(&mut self.m, outer);
-            self.m.restore_realization(inner);
+            self.m.info_mut().red = outer;
             result
         } else {
             f(self)
@@ -78,38 +74,7 @@ impl<C: Core> Elab<C> {
 
     /// Whether `c` is defined by recursion (Lean's `isRecursiveDefinition`).
     pub(in crate::elab) fn is_recursive_definition(&self, c: Name) -> bool {
-        let i = self.m.info();
-        if i.structural_rec.contains_key(&c) || i.wf_rec.contains(&c) || i.partial_fixpoint.contains(&c) {
-            return true;
-        }
-        // WF also marks its packed function as recursive. Its equation info belongs to the source
-        // declaration, which is the prefix chosen by `mutualName` for a separate packed function.
-        let owner = self.m.st_ref().names.prefix(c);
-        match self.rec_eqn_infos.get(&owner) {
-            Some(info) => matches!(&**info, super::fun_ind::RecEqnInfo::Wf { non_rec, .. } if *non_rec == c),
-            None => self.m.env().wf.get(&owner).is_some_and(|info| info.non_rec == c),
-        }
-    }
-
-    /// Recursive calls that can justify splitting a matcher under the shallow splitting policy.
-    fn recursive_clique(&mut self, c: Name) -> Vec<Name> {
-        use super::fun_ind::RecEqnInfo;
-        if let Some(info) = self.rec_eqn_infos.get(&c) {
-            match &**info {
-                RecEqnInfo::Structural { decl_names, .. } | RecEqnInfo::Wf { decl_names, .. } => return decl_names.clone(),
-            }
-        }
-        if let Some(info) = self.m.env().structural.get(&c) {
-            return info.decl_names.clone();
-        }
-        if let Some(info) = self.m.env().wf.get(&c) {
-            return info.decl_names.clone();
-        }
-        if let Some(info) = self.pf_eqn_info(c) {
-            return info.decl_names.clone();
-        }
-        // A recursive packed function is a definition in its own right.
-        if self.is_recursive_definition(c) { vec![c] } else { Vec::new() }
+        self.m.info().recursive.contains(&c)
     }
 
     /// Lean's `mkEqLikeNameFor`: `c.suffix`, private to the current module unless `c`'s body is public.
@@ -187,7 +152,7 @@ impl<C: Core> Elab<C> {
                     };
                     Ok((ty, value))
                 }))?;
-                me.add_realized_const(c, Const { name, lparams: info.lparams, ty, kind: Kind::Thm { value }, unsafe_: false })?;
+                me.add_realized_const(c, Const { name, lparams: info.lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
                 me.infer_eqn_defeq_attr(c, name, ty, value);
                 Ok(())
             })?;
@@ -241,7 +206,7 @@ impl<C: Core> Elab<C> {
                 if self.in_file && !rfl
                     && let Some(value) = self.eqn_realization_value(|me| me.structural_unfold_proof(c, ty))?
                 {
-                    self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })?;
+                    self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
                     return Ok(Some(name));
                 }
                 self.realize_unfold_eqn(c, name, lparams, ty, rfl)?;
@@ -261,7 +226,7 @@ impl<C: Core> Elab<C> {
                 {
                     let us: Vec<crate::level::Level> = k.lparams.iter().map(|&l| self.m.st().lv.param(l)).collect();
                     let value = self.m.st().cnst(theirs, &us);
-                    self.add_realized_const(c, Const { name, lparams: k.lparams, ty: k.ty, kind: Kind::Thm { value }, unsafe_: false })?;
+                    self.add_realized_const(c, Const { name, lparams: k.lparams, ty: k.ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
                     return Ok(Some(name));
                 }
             }
@@ -427,7 +392,7 @@ impl<C: Core> Elab<C> {
     /// Publish the equation with the safety inferred by Lean's `mkThmOrUnsafeDef`.
     fn publish_equation(&mut self, owner: Name, name: Name, lparams: Vec<Name>, ty: Expr, value: Expr) -> R<()> {
         let unsafe_ = self.mentions_unsafe(ty) || self.mentions_unsafe(value);
-        let kind = if unsafe_ { Kind::Def { value, hints: crate::env::Hints::Opaque } } else { Kind::Thm { value } };
+        let kind = if unsafe_ { Kind::Def { value, hints: crate::env::Hints::Opaque, partial: false, all: Block::Alone } } else { Kind::Thm { value, all: Block::Alone } };
         self.add_realized_const(owner, Const { name, lparams, ty, kind, unsafe_ })?;
         self.infer_eqn_defeq_attr(owner, name, ty, value);
         Ok(())
@@ -497,7 +462,12 @@ impl<C: Core> Elab<C> {
         let saved = self.m.lctx();
         let types = self.with_new_mctx_depth(|me| {
             let (_, goal) = me.forall_bounded_clean(target, usize::MAX);
-            let names = if me.m.opts().deep_recursive_split { Vec::new() } else { me.recursive_clique(c) };
+            let names = if !me.m.opts().deep_recursive_split && me.is_recursive_definition(c) {
+                let info = me.m.find(c).expect("the owner of the equation");
+                info.all().to_vec()
+            } else {
+                Vec::new()
+            };
             let old = me.m.transparency();
             me.m.set_transparency(Transparency::Reducible);
             let types = me.mk_eqn_types(&names, goal);

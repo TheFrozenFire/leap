@@ -182,6 +182,7 @@ impl<C: Core> Elab<C> {
         // The command's term elaboration starts with no postponed problems (`runTermElabM`'s fresh `Term.State`): a
         // failed command's are dropped with it.
         self.pending = super::Pending::new();
+        self.level_errors.clear();
         // Messages and info trees are per command.
         self.info = super::info_tree::State { enabled: self.info.enabled, ..Default::default() };
         let span = source_span(stx);

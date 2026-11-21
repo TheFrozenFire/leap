@@ -15,6 +15,32 @@ impl<C: Core> Elab<C> {
     fn is_protected(&self, n: Name) -> bool {
         self.m.info().protected.contains(&n)
     }
+
+    /// Lean's `checkPrivateInPublic` after resolving a private name in an exporting scope.
+    fn warn_private_in_public(&mut self, name: Name) -> R<()> {
+        if self.scope_option("backward.privateInPublic.warn").as_deref() != Some("false") {
+            self.with_exporting(false, |elab| {
+                let message = elab.message_with_const("Private declaration `", name,
+                    "` accessed publicly; this is allowed only because the `backward.privateInPublic` option is enabled. \n\nDisable `backward.privateInPublic.warn` to silence this warning.");
+                elab.log_at(&elab.get_ref().clone(), super::log::Severity::Warning, message)
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Lean's `isInaccessiblePrivateName`. Exporting code may admit private names under
+    /// `backward.privateInPublic`; imported private names also require an effective `import all`.
+    pub(super) fn is_inaccessible_private(&mut self, name: Name) -> R<bool> {
+        if !self.m.st_ref().names.is_private(name) { return Ok(false); }
+        // Lean's Environment.setExporting ignores the flag in a legacy file.
+        if self.module_file && self.exporting() {
+            if !self.m.opts().private_in_public { return Ok(true); }
+            self.warn_private_in_public(name)?;
+        }
+        Ok(self.m.module_of(name).is_some_and(|module|
+            !self.module_file || !self.m.import_all_modules().contains(&module)))
+    }
+
     /// A private name in the current module, then the effective `import all` modules (Lean's `resolvePrivateName`).
     fn private_name(&mut self, n: Name) -> Option<Name> {
         if self.module_file && self.exporting() && !self.m.opts().private_in_public {
@@ -118,6 +144,18 @@ impl<C: Core> Elab<C> {
         let ns = self.scope.ns;
         self.resolve_global_in(ns, id)
     }
+
+    /// Lean's effectful `resolveGlobalName`: warn about the first private candidate in an exporting scope.
+    pub(super) fn resolve_global_logged(&mut self, ns: Name, id: Name) -> R<Vec<(Name, Vec<Name>)>> {
+        let candidates = self.resolve_global_in(ns, id);
+        if self.module_file && self.exporting()
+            && let Some((name, _)) = candidates.iter().find(|(name, _)| self.m.st_ref().names.is_private(*name))
+        {
+            self.warn_private_in_public(*name)?;
+        }
+        Ok(candidates)
+    }
+
     pub fn resolve_global_in(&mut self, ns: Name, id: Name) -> Vec<(Name, Vec<Name>)> {
         let (base, scopes) = self.split_macro_scopes(id);
         let mut projs: Vec<Name> = Vec::new();
@@ -250,9 +288,9 @@ impl<C: Core> Elab<C> {
             let part = self.m.st_ref().names.part(cur);
             let could_match_aux = (0..self.aux_rec_decls.len()).any(|i| {
                 let (x, full) = self.aux_rec_decls[i];
-                if Some(x) == indexed { return true; }
+                if indexed.is_some_and(|y| self.m.st_ref().same_fvar(x, y)) { return true; }
                 let full = self.m.st().names.erase_macro_scopes(full);
-                !full.is_anon() && self.m.st_ref().names.part(full) == part && self.m.ctx_contains(c, x)
+                !full.is_anon() && self.m.st_ref().names.part(full) == part && self.m.local_fvar(c, x).is_some()
             });
             let local = if could_match_aux {
                 let mut longer = base;
@@ -285,12 +323,19 @@ impl<C: Core> Elab<C> {
         None
     }
 
+    /// Full name attached to an auxiliary declaration's Lean FVarId, shared by its context versions.
+    pub(super) fn aux_rec_name(&self, x: u32) -> Option<Name> {
+        let st = self.m.st_ref();
+        let root = st.fvar_root(x);
+        self.aux_rec_decls.iter().find(|&&(y, _)| st.fvar_root(y) == root).map(|&(_, name)| name)
+    }
+
     /// `findLocalDecl?`: the latest local matching the name `base` with macro scopes `scopes`, then, unless
     /// `skip_aux`, an auxiliary declaration of exactly that name.
     fn find_local_decl(&mut self, fvars: &[(u32, Name)], base: Name, scopes: Option<Name>, skip_aux: bool) -> Option<u32> {
         let given = self.review(base, scopes);
         for &(x, name) in fvars.iter().rev() {
-            match self.aux_rec_decls.iter().find(|&&(y, _)| y == x).map(|&(_, full)| full) {
+            match self.aux_rec_name(x) {
                 Some(full) => {
                     if !skip_aux && self.match_aux_rec_decl(name, full, base, scopes) {
                         return Some(x);
@@ -306,7 +351,7 @@ impl<C: Core> Elab<C> {
         if skip_aux {
             return None;
         }
-        fvars.iter().rev().find(|&&(x, name)| self.aux_rec_decls.iter().any(|&(y, _)| y == x) && name == given).map(|&(x, _)| x)
+        fvars.iter().rev().find(|&&(x, name)| self.aux_rec_name(x).is_some() && name == given).map(|&(x, _)| x)
     }
 
     /// `matchAuxRecDecl?`: whether the auxiliary declaration named `local` of the definition `full` matches the given name.
@@ -411,6 +456,8 @@ impl<C: Core> Elab<C> {
         for (c, fs) in cands {
             out.push((self.mk_const(c, explicit)?, fs));
         }
+        // Lean's `mkConsts` creates each candidate in resolution order and prepends it to the result.
+        out.reverse();
         Ok(out)
     }
 
@@ -418,7 +465,7 @@ impl<C: Core> Elab<C> {
     /// (an equation index past the last is reserved but never defined); an action's error is logged and drops it.
     fn realize_global_name(&mut self, n: Name) -> R<Vec<(Name, Vec<Name>)>> {
         let mut out = Vec::new();
-        for (c, fs) in self.resolve_global(n) {
+        for (c, fs) in self.resolve_global_logged(self.scope.ns, n)? {
             if !self.exists(c) {
                 continue;
             }

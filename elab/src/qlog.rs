@@ -10,7 +10,7 @@
 //! kinds are written whenever they change. A query record carries the core's configuration and
 //! inputs and is followed by its result and the state changes it made.
 use crate::core::Core;
-use crate::env::{Const, Hints, Kind};
+use crate::env::{Const, Hints, Block, Kind};
 use crate::expr::{BI, E, Expr, KVal, KV};
 use crate::level::{LNode, Level, Levels};
 use crate::meta::{Ctx, CtxNode, Delayed, Ex, FVarDecl, LMVarDecl, MKind, MVarDecl, Meta, Postponed, R, Transparency};
@@ -592,11 +592,11 @@ impl QLog {
         }
         for c in m.aux.iter().skip(self.n_aux) {
             let (value, kind) = match c.kind {
-                Kind::Def { value, hints: Hints::Opaque } => (value, 0),
-                Kind::Def { value, hints: Hints::Abbrev } => (value, 1),
-                Kind::Def { value, hints: Hints::Regular(h) } => (value, 2 + h as u64),
-                Kind::Thm { value } => (value, u64::MAX),
-                Kind::Opaque { value } => (value, u64::MAX - 1),
+                Kind::Def { value, hints: Hints::Opaque, .. } => (value, 0),
+                Kind::Def { value, hints: Hints::Abbrev, .. } => (value, 1),
+                Kind::Def { value, hints: Hints::Regular(h), .. } => (value, 2 + h as u64),
+                Kind::Thm { value, .. } => (value, u64::MAX),
+                Kind::Opaque { value, .. } => (value, u64::MAX - 1),
                 // The type stands in for the value an axiom lacks.
                 Kind::Axiom => (c.ty, u64::MAX - 2),
                 _ => panic!("query log: an auxiliary declaration is a definition, theorem, opaque constant or axiom"),
@@ -719,7 +719,7 @@ impl Meta {
             }
             Ex::Stuck => q.rec.b(2),
             Ex::Postpone => q.rec.b(3),
-            Ex::AutoBound(_) | Ex::Abort | Ex::AbortTerm | Ex::AbortTactic => unreachable!("raised by the elaborator only"),
+            Ex::Internal(_) | Ex::AutoBound(_) | Ex::Abort | Ex::AbortTerm | Ex::AbortTactic => unreachable!("raised by the elaborator only"),
         };
         match a {
             Answer::Bool(r) => match r {
@@ -1387,7 +1387,7 @@ fn read_rec(t: u8, d: &mut Dec, m: &mut Meta, ids: &mut Ids) -> Option<Change> {
             let v = (0..n)
                 .map(|_| {
                     let lhs = ids.level(d.u32());
-                    Postponed { lhs, rhs: ids.level(d.u32()) }
+                    Postponed { lhs, rhs: ids.level(d.u32()), origin: None }
                 })
                 .collect();
             Some(Change::Postponed(v))
@@ -1399,12 +1399,12 @@ fn read_rec(t: u8, d: &mut Dec, m: &mut Meta, ids: &mut Ids) -> Option<Change> {
             let ty = ids.expr(d.u32());
             let value = ids.expr(d.u32());
             let kind = match d.u() {
-                0 => Kind::Def { value, hints: Hints::Opaque },
-                1 => Kind::Def { value, hints: Hints::Abbrev },
-                u64::MAX => Kind::Thm { value },
-                k if k == u64::MAX - 1 => Kind::Opaque { value },
+                0 => Kind::Def { value, hints: Hints::Opaque, all: Block::Alone, partial: false },
+                1 => Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false },
+                u64::MAX => Kind::Thm { value, all: Block::Alone },
+                k if k == u64::MAX - 1 => Kind::Opaque { value, all: Block::Alone },
                 k if k == u64::MAX - 2 => Kind::Axiom,
-                h => Kind::Def { value, hints: Hints::Regular((h - 2) as u32) },
+                h => Kind::Def { value, hints: Hints::Regular((h - 2) as u32), all: Block::Alone, partial: false },
             };
             Some(Change::Aux(Const { name, lparams, ty, kind, unsafe_: false }))
         }
@@ -1662,7 +1662,7 @@ fn err_tag(x: &Ex) -> u8 {
         Ex::Error(_) => 1,
         Ex::Stuck => 2,
         Ex::Postpone => 3,
-        Ex::AutoBound(_) | Ex::Abort | Ex::AbortTerm | Ex::AbortTactic => unreachable!("raised by the elaborator only"),
+        Ex::Internal(_) | Ex::AutoBound(_) | Ex::Abort | Ex::AbortTerm | Ex::AbortTactic => unreachable!("raised by the elaborator only"),
     }
 }
 

@@ -389,6 +389,27 @@ impl Names {
         let base = self.append(a_base, b_base);
         self.append(base, scopes.unwrap_or(Name::ANON))
     }
+    /// Append an atomic string component, propagating the namespace's macro scopes.
+    pub fn str_scoped(&mut self, namespace: Name, suffix: &str) -> Name {
+        if !self.has_macro_scopes(namespace) { return self.str(namespace, suffix); }
+        let component = self.str(Name::ANON, suffix);
+        self.append_scoped(namespace, component)
+    }
+    /// Look up an existing suffixed name, carrying the namespace's macro scopes to the end.
+    pub fn find_str_scoped(&self, namespace: Name, suffix: &str) -> Option<Name> {
+        let base = self.erase_macro_scopes(namespace);
+        let mut name = self.find_str(base, suffix)?;
+        if base != namespace {
+            let mut scope = Vec::new();
+            let mut n = namespace;
+            while n != base {
+                scope.push(self.part(n));
+                n = self.prefix(n);
+            }
+            for part in scope.into_iter().rev() { name = self.find(name, part)?; }
+        }
+        Some(name)
+    }
     pub fn is_prefix_of(&self, p: Name, mut n: Name) -> bool {
         let (lp, mut ln) = (self.num_parts(p), self.num_parts(n));
         while ln > lp {

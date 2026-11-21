@@ -5,7 +5,7 @@
 use super::partial_fixpoint::{EqnInfo, FixpointType};
 use super::super::Elab;
 use crate::core::Core;
-use crate::env::{Const, Kind};
+use crate::env::{Const, Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::LevelStore;
 use crate::meta::{R, err};
@@ -34,6 +34,157 @@ impl<C: Core> Elab<C> {
             "mutual_fixpoint_induct" => (info.decl_names[0] == p && info.decl_names.len() > 1 && info.types.iter().all(|&t| t == FixpointType::Partial)).then_some((p, true)),
             _ => None,
         }
+    }
+
+    /// Lean's `isPartialCorrectnessName`: the first member of an Option-valued fixpoint clique.
+    pub(in crate::elab) fn reserved_partial_correctness_name(&mut self, name: Name) -> Option<(Name, bool)> {
+        let names = &self.m.st_ref().names;
+        let mutual = match names.last_str(name)? {
+            "partial_correctness" => false,
+            "mutual_partial_correctness" => true,
+            _ => return None,
+        };
+        let parent = names.prefix(name);
+        let info = self.pf_eqn_info(parent)?;
+        if info.decl_names.first() != Some(&parent) || mutual && info.decl_names.len() < 2 {
+            return None;
+        }
+        let mut value = self.m.find(info.non_rec)?.value()?;
+        while let E::Lam(_, _, _, body) = self.m.st_ref().get(value) {
+            value = body;
+        }
+        let fix = self.m.n("Lean.Order.fix");
+        let (head, args) = self.m.st_ref().app_args(value);
+        let [_, inst, _, _] = args[..] else { return None };
+        if self.m.st_ref().const_name(head) != Some(fix) {
+            return None;
+        }
+        let pi = self.m.n("Lean.Order.instCCPOPi");
+        let option = self.m.n("Lean.Order.instCCPOOption");
+        for mut inst in self.ccpo_prod_projs(info.decl_names.len(), inst).ok()? {
+            loop {
+                let (head, args) = self.m.st_ref().app_args(inst);
+                let head = self.m.st_ref().const_name(head);
+                if head == Some(pi) && args.len() == 3 {
+                    let E::Lam(_, _, _, body) = self.m.st_ref().get(args[2]) else { return None };
+                    inst = body;
+                } else if head == Some(option) && args.len() == 1 {
+                    break;
+                } else {
+                    return None;
+                }
+            }
+        }
+        Some((parent, mutual))
+    }
+
+    /// Specialize fixpoint induction to motives that hold whenever a computation returns `some r`.
+    pub(in crate::elab) fn derive_partial_correctness(&mut self, name: Name, theorem: Name, mutual: bool) -> R<()> {
+        self.realize_const(theorem, |me| {
+            let suffix = if mutual { "mutual_fixpoint_induct" } else { "fixpoint_induct" };
+            let induct = me.m.st().names.str(name, suffix);
+            if me.m.find(induct).is_none() {
+                me.derive_fixpoint_induction(name, mutual)?;
+            }
+            let ctx = me.m.lctx();
+            let result = me.partial_correctness_decl(name, theorem, induct);
+            me.m.set_lctx(ctx);
+            let decl = result.map_err(|e| match e {
+                crate::meta::Ex::Error(m) => crate::meta::Ex::Error(format!("Cannot derive partial correctness theorem (please report this issue)\n{m}").into()),
+                e => e,
+            })?;
+            me.add_realized_const(name, decl)
+        })
+    }
+
+    fn partial_correctness_decl(&mut self, name: Name, theorem: Name, induct: Name) -> R<Const> {
+        let Some(info) = self.pf_eqn_info(name) else {
+            return err(format!("{} is not defined by partial_fixpoint", self.m.st_ref().names.display(name)));
+        };
+        let mut infos = Vec::with_capacity(info.decl_names.len());
+        for &d in &info.decl_names {
+            match self.m.find(d) {
+                Some(c @ Const { kind: Kind::Def { .. }, .. }) => infos.push(c.clone()),
+                _ => return err(format!("{} is not a definition", self.m.st_ref().names.display(d))),
+            }
+        }
+        let xs = self.fixed_forall_telescope(&info.perms.perms[0], infos[0].ty)?;
+        let option = self.m.n("Option");
+        let mut types = Vec::with_capacity(infos.len());
+        let mut motives = Vec::with_capacity(infos.len());
+        for (i, defn) in infos.iter().enumerate() {
+            let ty = self.fixed_instantiate_forall(&info.perms.perms[i], defn.ty, &xs)?;
+            types.push(ty);
+            let ctx = self.m.lctx();
+            let (mut ys, result_ty) = self.m.forall_telescope_reducing(ty);
+            let result_ty = self.m.whnf(result_ty);
+            let (head, args) = self.m.st_ref().app_args(result_ty);
+            let [result] = args[..] else { return err(format!("Expected `Option`, got:\n  {}", self.show(result_ty))) };
+            if self.m.st_ref().const_name(head) != Some(option) {
+                return err(format!("Expected `Option`, got:\n  {}", self.show(result_ty)));
+            }
+            let r = self.macro_scoped("r");
+            ys.push(self.m.push_local(r, result, None, BI::Default, false));
+            let prop = self.m.st().prop();
+            let motive_ty = self.m.mk_forall(&ys, prop);
+            self.m.set_lctx(ctx);
+            let n = self.number_name(infos.len(), i, "motive");
+            motives.push(self.m.push_local(n, motive_ty?, None, BI::Default, false));
+        }
+        let mut args: Vec<_> = xs.iter().copied().map(Some).collect();
+        for (&motive, ty) in motives.iter().zip(types) {
+            let ctx = self.m.lctx();
+            let n = self.macro_scoped("f");
+            let f = self.m.push_local(n, ty, None, BI::Default, false);
+            let motive_ty = self.m.infer(motive)?;
+            let (ysr, _) = self.m.forall_telescope(motive_ty);
+            let (&r, ys) = ysr.split_last().expect("a motive's result");
+            let applied = self.m.st().apps(f, ys);
+            let some = self.mk_app_m("Option.some", &[r])?;
+            let eq = self.mk_eq(applied, some)?;
+            let prop = self.m.st().apps(motive, &ysr);
+            let body = self.mk_arrow(eq, prop)?;
+            let body = self.m.mk_forall(&ysr, body)?;
+            args.push(Some(self.m.mk_lambda(&[f], body)?));
+            self.m.set_lctx(ctx);
+        }
+        let mut value = self.app_opt_m_of(induct, &args)?;
+        for &motive in &motives {
+            let adm = self.option_admissible(motive)?;
+            value = self.m.st().app(value, adm);
+        }
+        let value = self.m.mk_lambda(&motives, value)?;
+        let ids: Vec<_> = xs.iter().map(|&x| self.m.fvar_id(x)).collect();
+        let value = self.m.mk_binding(true, &ids, value, true)?;
+        let value = self.m.instantiate_mvars(value);
+        let ty = self.m.infer(value)?;
+        let ty = self.elim_opt_param(ty);
+        let ty = self.beta_reduce(ty);
+        let mut used = Vec::new();
+        self.collect_lparams_pub(ty, &mut used);
+        let lparams = infos[0].lparams.iter().copied().filter(|p| used.contains(p)).collect();
+        Ok(Const { name: theorem, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })
+    }
+
+    /// Pointwise admissibility of the implication from an Option computation's successful result.
+    fn option_admissible(&mut self, motive: Expr) -> R<Expr> {
+        let ctx = self.m.lctx();
+        let result = (|| {
+            let ty = self.m.infer(motive)?;
+            let (ysr, _) = self.m.forall_telescope(ty);
+            let (&r, ys) = ysr.split_last().expect("a motive's result");
+            let prop = self.m.st().apps(motive, &ysr);
+            let adm = self.mk_app_m("Lean.Order.Option.admissible_eq_some", &[prop, r])?;
+            let adm = self.m.mk_lambda(&[r], adm)?;
+            let mut adm = self.app_opt_m("Lean.Order.admissible_pi", &[None, None, None, None, Some(adm)])?;
+            for &y in ys.iter().rev() {
+                adm = self.m.mk_lambda(&[y], adm)?;
+                adm = self.app_opt_m("Lean.Order.admissible_pi_apply", &[None, None, None, None, Some(adm)])?;
+            }
+            Ok(adm)
+        })();
+        self.m.set_lctx(ctx);
+        result
     }
 
     /// Lean's `deriveInduction` (not `strong`).
@@ -79,7 +230,7 @@ impl<C: Core> Elab<C> {
         let mut used = Vec::new();
         self.collect_lparams_pub(ty, &mut used);
         let lparams: Vec<Name> = infos[0].lparams.iter().copied().filter(|p| used.contains(p)).collect();
-        self.add_realized_const(info.decl_names[idx], Const { name: induct, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })
+        self.add_realized_const(info.decl_names[idx], Const { name: induct, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })
     }
 
     /// The principle's value: Park induction on the packed fixpoint, its premise and conclusion unfolded into

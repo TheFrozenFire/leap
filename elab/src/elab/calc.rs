@@ -164,7 +164,7 @@ impl<C: Core> Elab<C> {
         let inst = match self.m.synth_instance(self_ty) {
             Ok(Some(inst)) => inst,
             Ok(None) | Err(Ex::Stuck) => {
-                let msg = Msg::Throw { lean: LeanThrow::CalcTransInstance, texts: vec![], args: vec![self_ty] };
+                let msg = Msg::Throw { lean: LeanThrow::CalcTransInstance, args: vec![self_ty] };
                 return Err(Ex::Error(self.structured_message("invalid 'calc' step, failed to synthesize `Trans` instance".into(), msg)));
             }
             Err(ex) => return Err(ex),
@@ -233,7 +233,7 @@ impl<C: Core> Elab<C> {
             let mut failed = false;
             for (side, pos, actual, wanted) in [("left", &ends.first, lhs, elhs), ("right", &ends.last, rhs, erhs)] {
                 if self.is_def_eq_guarded(actual, wanted) { continue; }
-                let msg = Msg::Throw { lean: LeanThrow::CalcEndpoint, texts: vec![side.into()], args: vec![actual, wanted] };
+                let msg = Msg::Throw { lean: LeanThrow::CalcEndpoint { right: side == "right" }, args: vec![actual, wanted] };
                 let msg = self.structured_message(format!("invalid 'calc' step, {side}-hand side mismatch"), msg);
                 self.log_at(pos, Severity::Error, msg)?;
                 failed = true;

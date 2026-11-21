@@ -38,7 +38,7 @@ fn pending_instance_assignment_keeps_its_local_context() {
     m.assign(pending_id, application);
     m.set_lctx(outer);
     let mut e = Elab::new(m);
-    e.register(pending_id, SynthKind::TypeClass);
+    e.register_instance_mvar(pending_id, None);
     assert!(e.synthesize_one(pending_id, false).unwrap());
     assert_eq!(e.m.lctx(), outer);
     let body = e.m.st.lam(h_name, BI::Default, zero, value);

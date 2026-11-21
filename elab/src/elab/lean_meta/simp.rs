@@ -821,14 +821,14 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // What the native simp adds for Lean code (`mkAuxLemma`) goes to the caller's environment.
     let outer_core = rt.host.core_state.replace(a[7] as O);
     // In the caller's options (`diagnostics` decides what the run counts).
-    let opts = rt.call_borrowing(rt.host.fns.core_options, &[a[6]])? as O;
-    let r = super::options::with_native(rt, opts, |rt| native_simp(rt, &mut m, a[0] as O))?;
+    let r = rt.call_borrowing(rt.host.fns.core_options, &[a[6]])
+        .and_then(|opts| super::options::with_native(rt, opts as O, |rt| native_simp(rt, &mut m, a[0] as O)));
     rt.host.core_state = outer_core;
     let t_simp = crate::instr::count();
     for &(p, _, _, _) in &m.terms {
         dec(p);
     }
-    let rec = if r.is_ok() { Some(recorded(rt, &m)) } else { None };
+    let rec = if matches!(&r, Ok(Ok(_))) { Some(recorded(rt, &m)) } else { None };
     drop(m);
     // Lean's metavariable context from the version synchronized at entry and what the engine added since.
     let n = senv.versions;
@@ -836,13 +836,18 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     state::truncate(rt, n);
     let v0 = rt.host.sync.versions[n - 1].obj;
     inc(v0);
+    let r = match r {
+        Ok(r) => r,
+        Err(err) => {
+            dec(v0);
+            return boundary::abort(rt, a[5] as O, old, err);
+        }
+    };
     let roots: Vec<Expr> = match &r {
         Ok(res) => std::iter::once(res.expr).chain(res.proof).collect(),
         Err(_) => Vec::new(),
     };
-    let mctx = state::write_back(rt, v0, &roots)?;
-    set_mctx(a[5] as O, mctx);
-    boundary::exit_config(rt, a[5] as O, old)?;
+    boundary::leave_from(rt, a[5] as O, old, &roots, v0)?;
     rt.host.simp_counts.native.0 += 1;
     let d = crate::instr::count() - t;
     rt.host.simp_counts.native.1 += d;
@@ -882,8 +887,7 @@ fn lean_origin<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped, o: &crate::elab::simp_sta
                 c
             }
             Origin::Fvar(x) => {
-                let n = super::handles::fvar_name(&mut rt.host, x);
-                inc(n);
+                let n = super::handles::fvar_name(&mut rt.host, x).into_raw();
                 let c = alloc_ctor(1, 1, 0);
                 ctor_set(c, 0, n);
                 c
@@ -940,11 +944,11 @@ fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta:
     let tr = |t: lean_rt::interp::Trap| crate::meta::Ex::Error(format!("meta layer: {}", t.0).into());
     rt.host.elab().add_local_thms(&mut m.ctx, &m.decls)?;
     for &(p, post, key, prio) in &m.terms {
-        let h = to_expr(&mut rt.host, p).map_err(tr)?;
+        let h = to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }).map_err(tr)?;
         rt.host.elab().add_hyp_thm_as(&mut m.ctx, h, false, !post, crate::elab::simp_stats::Origin::Other(key), prio)?;
     }
     m.ctx.erased.extend(m.erased.iter().copied());
-    let e = to_expr(&mut rt.host, e).map_err(tr)?;
+    let e = to_expr(&mut rt.host, unsafe { Ref::from_raw(e) }).map_err(tr)?;
     rt.host.elab().simp(&mut m.ctx, e)
 }
 
@@ -952,8 +956,8 @@ fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta:
 fn lean_result<C: Core>(rt: &mut Rt<H<C>>, res: SRes) -> O {
     unsafe {
         let ro = alloc_ctor(0, 2, 1);
-        ctor_set(ro, 0, expr(&mut rt.host, res.expr));
-        ctor_set(ro, 1, opt(res.proof.map(|p| expr(&mut rt.host, p))));
+        ctor_set(ro, 0, expr(&mut rt.host, res.expr).into_raw());
+        ctor_set(ro, 1, opt(res.proof.map(|p| expr(&mut rt.host, p).into_raw())));
         *ctor_scalar(ro, 2, 0) = 1;
         ro
     }
@@ -1110,8 +1114,13 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
     let [methods, sctx, sref, meta_ctx, ms_ref, core_ctx, cs_ref] = e.objs;
     state::truncate(rt, e.versions);
     let v0 = rt.host.sync.versions[e.versions - 1].obj;
+    let root_only = [root];
+    let mut roots = std::borrow::Cow::Borrowed(root_only.as_slice());
+    super::postponed::extend_roots(&mut rt.host.elab().m, &mut roots);
+    let postponed = rt.host.elab().m.postponed_levels().to_vec();
+    super::postponed::write_state(rt, ms_ref, &postponed, core_ctx, meta_ctx)?;
     inc(v0);
-    let mctx = state::hand_over(rt, v0, &[root])?;
+    let mctx = state::hand_over(rt, v0, &roots)?;
     set_mctx(ms_ref, mctx);
     let c = rt.host.elab().m.lctx();
     let lctx = state::lean_lctx(rt, c)?;
@@ -1131,8 +1140,9 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
         *(ctor_scalar(s, 10, 4) as *mut u32) = depth;
         s
     };
-    let arg = expr(&mut rt.host, root);
-    for o in [f, methods, sref, ms_ref, core_ctx, cs_ref] {
+    let arg = expr(&mut rt.host, root).into_raw();
+    let core_ctx = boundary::core_at_depth(core_ctx, rt.host.elab().m.recursion_depth().current);
+    for o in [f, methods, sref, ms_ref, cs_ref] {
         inc(o);
     }
     let t1 = crate::instr::count();
@@ -1142,18 +1152,22 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
     let r = r?;
     let t2 = crate::instr::count();
     let st = unsafe { *cell_val(ms_ref) };
-    state::sync(rt, unsafe { ctor_get(st, 0) })?;
+    let synced = state::sync(rt, unsafe { ctor_get(st, 0) });
     rt.host.elab().m.set_lctx(c);
+    let r = unsafe { Obj::from_raw(r) };
+    synced?;
+    let postponed = super::postponed::read_state(rt, ms_ref)?;
+    rt.host.elab().m.replace_postponed_levels(postponed);
     let cb = &mut rt.host.simp_counts.callbacks;
     cb.0 += 1;
     cb.1 += t1 - t0;
     cb.2 += t2 - t1;
     cb.3 += crate::instr::count() - t2;
     unsafe {
-        let v = ctor_get(r, 0);
+        let v = ctor_get(r.borrow().raw(), 0);
         inc(v);
-        let failed = tag(r) != 0;
-        dec(r);
+        let failed = tag(r.borrow().raw()) != 0;
+        drop(r);
         if failed {
             let s = rt.call(rt.host.fns.exception_to_string, &[v as u64, bx(0) as u64])? as O;
             let msg = if tag(s) == 0 { str_ref(ctor_get(s, 0)).to_string() } else { "a Lean simproc or discharger failed".to_string() };
@@ -1183,7 +1197,7 @@ impl<C: Core> Elab<C> {
         let out = if is_scalar(r) {
             None
         } else {
-            Some(engine::<C, _>(to_expr(&mut rt.host, unsafe { ctor_get(r, 0) }).map(Ok))?)
+            Some(engine::<C, _>(to_expr(&mut rt.host, unsafe { Ref::from_raw(r) }.field(0)).map(Ok))?)
         };
         dec(r);
         Ok(out)
@@ -1303,9 +1317,9 @@ impl<C: Core> Elab<C> {
             let s = (|| -> R<Step> {
                 unsafe {
                     let res = |o: O, rt: &mut Rt<H<C>>| -> R<SRes> {
-                        let ex = to_expr(&mut rt.host, ctor_get(o, 0))?;
+                        let ex = to_expr(&mut rt.host, Ref::from_raw(o).field(0))?;
                         let p = ctor_get(o, 1);
-                        let proof = if is_scalar(p) { None } else { Some(to_expr(&mut rt.host, ctor_get(p, 0))?) };
+                        let proof = if is_scalar(p) { None } else { Some(to_expr(&mut rt.host, Ref::from_raw(p).field(0))?) };
                         Ok(SRes { expr: ex, proof })
                     };
                     Ok(match tag(r) {
@@ -1346,11 +1360,11 @@ impl<C: Core> Elab<C> {
 fn transform_step<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Step> {
     unsafe {
         Ok(match tag(r) {
-            0 => Step::Done(SRes::same(to_expr(&mut rt.host, ctor_get(r, 0))?)),
-            1 => Step::Visit(SRes::same(to_expr(&mut rt.host, ctor_get(r, 0))?)),
+            0 => Step::Done(SRes::same(to_expr(&mut rt.host, Ref::from_raw(r).field(0))?)),
+            1 => Step::Visit(SRes::same(to_expr(&mut rt.host, Ref::from_raw(r).field(0))?)),
             _ => {
                 let o = ctor_get(r, 0);
-                Step::Continue(if is_scalar(o) { None } else { Some(SRes::same(to_expr(&mut rt.host, ctor_get(o, 0))?)) })
+                Step::Continue(if is_scalar(o) { None } else { Some(SRes::same(to_expr(&mut rt.host, Ref::from_raw(o).field(0))?)) })
             }
         })
     }
@@ -1387,15 +1401,13 @@ fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, a: &[u64], ctx: *mut SimpCtx, roo
     // The entry checkpoint, pinned while the run adds versions after it.
     let v0 = rt.host.sync.versions[n - 1].obj;
     inc(v0);
-    let r = match to_expr(&mut rt.host, a[0] as O) {
+    let r = match to_expr(&mut rt.host, unsafe { Ref::from_raw(a[0] as O) }) {
         Ok(e) => f(rt.host.elab(), unsafe { &mut *ctx }, e),
         Err(t) => Err(crate::meta::Ex::Error(format!("meta layer: {}", t.0).into())),
     };
     state::truncate(rt, n);
     let rs = r.as_ref().map(&roots).unwrap_or_default();
-    let mctx = state::write_back(rt, v0, &rs)?;
-    set_mctx(a[5] as O, mctx);
-    boundary::exit_config(rt, a[5] as O, old)?;
+    boundary::leave_from(rt, a[5] as O, old, &rs, v0)?;
     Ok(r)
 }
 
@@ -1454,7 +1466,7 @@ lean_rt::prim! {
             return owned(rt.fallback(&a));
         };
         let r = continue_run(rt, &a, run, |&e| vec![e], |m, ctx, e| m.dsimp(ctx, e))?;
-        owned(step_out(rt, r, |rt, e| expr(&mut rt.host, e)))
+        owned(step_out(rt, r, |rt, e| expr(&mut rt.host, e).into_raw()))
     }
 }
 
@@ -1479,7 +1491,7 @@ lean_rt::prim! {
             return owned(rt.fallback(&a));
         };
         let r = continue_run(rt, &a, run, |p: &Option<Expr>| p.iter().copied().collect(), |m, ctx, e| m.discharge_proof(ctx, e))?;
-        owned(step_out(rt, r, |rt, p| opt(p.map(|p| expr(&mut rt.host, p)))))
+        owned(step_out(rt, r, |rt, p| opt(p.map(|p| expr(&mut rt.host, p).into_raw()))))
     }
 }
 

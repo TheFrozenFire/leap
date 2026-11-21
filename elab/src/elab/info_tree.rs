@@ -40,8 +40,12 @@ pub enum Info {
     Tactic { elaborator: Elaborator, stx: Syntax, goals_before: Vec<u32>, goals_after: Vec<u32> },
     /// `MacroExpansionInfo`.
     MacroExpansion { lctx: Ctx, stx: Syntax, output: Syntax },
+    /// `CompletionInfo.fieldId` for a structure literal field.
+    FieldCompletion { stx: Syntax, name: Name, lctx: Ctx, structure: Name },
     /// `FieldInfo`.
     Field { proj: Name, field: Name, lctx: Ctx, val: Expr, stx: Syntax },
+    /// An inherited field whose default is redeclared.
+    FieldRedecl { stx: Syntax },
     /// `FVarAliasInfo`: free variable `id` stands for `base`.
     FVarAlias { user_name: Name, id: u32, base: u32 },
     /// `Term.BodyInfo` (a `CustomInfo`): a definition's body, `None` when it failed to elaborate.
@@ -89,11 +93,14 @@ pub enum Tree {
     Frozen(LeanTree),
 }
 
+/// Hole assignments saved with a speculative elaboration. A snapshot shares the existing tree bodies.
+pub type InfoAssignment = im::HashMap<u32, std::rc::Rc<Tree>, rustc_hash::FxBuildHasher>;
+
 /// `InfoState`: the trees of the node being recorded, and the trees of holes filled in.
 #[derive(Clone, Debug)]
 pub struct State {
     pub enabled: bool,
-    pub assignment: rustc_hash::FxHashMap<u32, Tree>,
+    pub assignment: InfoAssignment,
     pub trees: Vec<Tree>,
     /// The trees of the enclosing nodes being recorded, set aside for their children's.
     pub frames: Vec<Vec<Tree>>,
@@ -107,12 +114,12 @@ impl Default for State {
 
 impl Tree {
     /// `InfoTree.substitute`: holes replaced by the trees assigned to them.
-    pub fn substitute(self, a: &rustc_hash::FxHashMap<u32, Tree>) -> Tree {
+    pub fn substitute(self, a: &InfoAssignment) -> Tree {
         match self {
             Tree::Context(c, t) => Tree::Context(c, Box::new(t.substitute(a))),
             Tree::Node(i, cs) => Tree::Node(i, cs.into_iter().map(|t| t.substitute(a)).collect()),
             Tree::Hole(m) => match a.get(&m) {
-                Some(t) => t.clone().substitute(a),
+                Some(t) => t.as_ref().clone().substitute(a),
                 None => Tree::Hole(m),
             },
             Tree::Lean(t) => Tree::Lean(t),
@@ -240,7 +247,7 @@ impl<C: Core> Elab<C> {
         let r = f(self);
         let mut trees = self.pop_info_frame();
         if let Some(t) = trees.pop() {
-            self.info.assignment.insert(m, t);
+            self.info.assignment.insert(m, std::rc::Rc::new(t));
         }
         r
     }
@@ -248,7 +255,10 @@ impl<C: Core> Elab<C> {
     /// `withMacroExpansionInfo`.
     pub(crate) fn with_macro_expansion_info<T>(&mut self, stx: &Syntax, output: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let (stx, output) = (stx.clone(), output.clone());
-        self.with_info_tree_context(f, |me, cs| Tree::Node(Info::MacroExpansion { lctx: me.m.lctx(), stx, output }, cs))
+        self.term_reader.expansions.push_back((stx.clone(), output.clone()));
+        let r = self.with_info_tree_context(f, |me, cs| Tree::Node(Info::MacroExpansion { lctx: me.m.lctx(), stx, output }, cs));
+        self.term_reader.expansions.pop_back();
+        r
     }
 
     /// `isTacticOrPostponedHole?`: the metavariable `e` is when a tactic block or a postponed term fills it later.
@@ -275,6 +285,16 @@ impl<C: Core> Elab<C> {
     /// `mkPartialTermInfo`.
     pub(crate) fn mk_partial_term_info(&self, elaborator: Elaborator, stx: &Syntax, expected: Option<Expr>, lctx: Option<Ctx>) -> Info {
         Info::PartialTerm { elaborator, stx: stx.clone(), lctx: lctx.unwrap_or(self.m.lctx()), expected }
+    }
+
+    /// Keep info for a surrounding expansion when its inner term postponed.
+    pub(super) fn mk_save_info_annotation(&mut self, e: Expr) -> Expr {
+        if matches!(self.m.st_ref().get(e), E::MVar(_)) {
+            let key = self.m.n("save_info");
+            self.mk_annotation(key, e)
+        } else {
+            e
+        }
     }
 
     /// `removeSaveInfoAnnotation`.

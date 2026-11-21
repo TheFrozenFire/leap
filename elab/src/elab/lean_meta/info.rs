@@ -5,7 +5,7 @@
 //! variables and metavariables get names of the conversion's own, distinct from every other conversion's.
 use super::{MetaHost, env, handles, parser, syntax};
 use crate::core::Core;
-use crate::elab::info_tree::{Context, Elaborator, Info, LeanTree, Tree};
+use crate::elab::info_tree::{Context, Elaborator, Info, InfoAssignment, LeanTree, Tree};
 use crate::expr::{E, Expr};
 use crate::level::{LNode, Level};
 use crate::meta::Ctx;
@@ -30,6 +30,8 @@ pub struct Fns {
     tactic_info: u32,
     macro_expansion_info: u32,
     field_info: u32,
+    field_redecl_info: u32,
+    field_completion: u32,
     fvar_alias_info: u32,
     body_info: u32,
     unused_simp_args_info: u32,
@@ -61,6 +63,8 @@ impl Fns {
             tactic_info: f("Leap.tacticInfo"),
             macro_expansion_info: f("Leap.macroExpansionInfo"),
             field_info: f("Leap.fieldInfo"),
+            field_redecl_info: f("Leap.fieldRedeclInfo"),
+            field_completion: f("Leap.fieldCompletion"),
             fvar_alias_info: f("Leap.fvarAliasInfo"),
             body_info: f("Leap.bodyInfo"),
             unused_simp_args_info: f("Leap.unusedSimpArgsInfo"),
@@ -163,12 +167,18 @@ impl Conv {
         lean_rt::name::mk_name_num(prefix, i as usize)
     }
 
+    /// Every version of a local declaration has the same Lean free-variable ID.
+    fn fvar<C: Core>(&self, rt: &mut Rt<H<C>>, i: u32) -> O {
+        if self.live {
+            return handles::fvar_name(&mut rt.host, i).into_raw();
+        }
+        Self::var(self.fvar_prefix, rt.host.elab().m.st_ref().fvar_root(i))
+    }
+
     /// The conversion's name for metavariable `m`, which its context declares.
     fn mvar<C: Core>(&mut self, rt: &mut Rt<H<C>>, m: u32) -> O {
         if self.live {
-            let n = handles::mvar_name(&mut rt.host, m);
-            inc(n);
-            return n;
+            return handles::mvar_name(&mut rt.host, m).into_raw();
         }
         if self.mvars_seen.insert(m) {
             self.mvars.push(m);
@@ -235,7 +245,7 @@ impl Conv {
     /// stack since terms can be very deep.
     fn expr<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Expr) -> R<O> {
         if self.live {
-            return Ok(handles::expr(&mut rt.host, e));
+            return Ok(handles::expr(&mut rt.host, e).into_raw());
         }
         let mut stack = vec![(e, false)];
         while let Some((x, ready)) = stack.pop() {
@@ -262,7 +272,10 @@ impl Conv {
             };
             let o = match n {
                 E::BVar(j) => call(rt, ctor[tags::BVAR], &[bx(j as usize) as u64])?,
-                E::FVar(i) => call(rt, ctor[tags::FVAR], &[Self::var(self.fvar_prefix, i) as u64])?,
+                E::FVar(i) => {
+                    let name = self.fvar(rt, i);
+                    call(rt, ctor[tags::FVAR], &[name as u64])?
+                }
                 E::MVar(m) => {
                     let n = self.mvar(rt, m);
                     call(rt, ctor[tags::MVAR], &[n as u64])?
@@ -286,11 +299,11 @@ impl Conv {
                     call(rt, ctor[tags::LET], &[y as u64, kid(self, t), kid(self, v), kid(self, b), nondep as u64])?
                 }
                 E::Nat(_) | E::BigNat(_) | E::Str(_) => {
-                    let l = handles::literal(&mut rt.host, x, n);
+                    let l = handles::literal(&mut rt.host, x, n).into_raw();
                     call(rt, ctor[tags::LIT], &[l as u64])?
                 }
                 E::MData(kv, y) => {
-                    let kv = handles::kvmap(&mut rt.host, kv);
+                    let kv = handles::kvmap(&mut rt.host, kv).into_raw();
                     call(rt, ctor[tags::MDATA], &[kv as u64, kid(self, y)])?
                 }
                 E::Proj(s, j, y) => {
@@ -345,7 +358,7 @@ impl Conv {
         };
         for (ctx, x) in suffix.into_iter().rev() {
             let d = rt.host.elab().m.fdecl(x).clone();
-            let id = Self::var(self.fvar_prefix, x);
+            let id = self.fvar(rt, x);
             let un = syntax::lean_name(&mut rt.host, d.name);
             let ty = self.term(rt, d.ty)?;
             l = match d.val {
@@ -466,6 +479,13 @@ impl Conv {
                 let (stx, output) = (self.syntax(rt, stx), self.syntax(rt, output));
                 call(rt, f.macro_expansion_info, &[lctx as u64, stx as u64, output as u64])
             }
+            Info::FieldCompletion { stx, name, lctx, structure } => {
+                let stx = self.syntax(rt, stx);
+                let name = syntax::lean_name(&mut rt.host, *name);
+                let lctx = self.lctx(rt, *lctx)?;
+                let structure = syntax::lean_name(&mut rt.host, *structure);
+                call(rt, f.field_completion, &[stx as u64, name as u64, lctx as u64, structure as u64])
+            }
             Info::Field { proj, field, lctx, val, stx } => {
                 let (proj, field) = (syntax::lean_name(&mut rt.host, *proj), syntax::lean_name(&mut rt.host, *field));
                 let lctx = self.lctx(rt, *lctx)?;
@@ -473,16 +493,13 @@ impl Conv {
                 let stx = self.syntax(rt, stx);
                 call(rt, f.field_info, &[proj as u64, field as u64, lctx as u64, val as u64, stx as u64])
             }
+            Info::FieldRedecl { stx } => {
+                let stx = self.syntax(rt, stx);
+                call(rt, f.field_redecl_info, &[stx as u64])
+            }
             Info::FVarAlias { user_name, id, base } => {
                 let un = syntax::lean_name(&mut rt.host, *user_name);
-                let fvar = |s: &Self, rt: &mut Rt<H<C>>, x: u32| if s.live {
-                    let n = handles::fvar_name(&mut rt.host, x);
-                    inc(n);
-                    n
-                } else {
-                    Self::var(s.fvar_prefix, x)
-                };
-                let (id, base) = (fvar(self, rt, *id), fvar(self, rt, *base));
+                let (id, base) = (self.fvar(rt, *id), self.fvar(rt, *base));
                 call(rt, f.fvar_alias_info, &[un as u64, id as u64, base as u64])
             }
             Info::Body { stx, value } => {
@@ -536,7 +553,7 @@ impl Conv {
         let known = if mvar { hs.mvar_of.get(&NameKey(n)) } else { hs.fvar_of.get(&NameKey(n)) };
         match known {
             Some(&i) if mvar => self.mvar(rt, i),
-            Some(&i) => Self::var(self.fvar_prefix, i),
+            Some(&i) => self.fvar(rt, i),
             None => {
                 inc(n);
                 n
@@ -692,7 +709,7 @@ impl Conv {
         }
         let r = unsafe {
             if tag(o) == EXTERNAL {
-                let (_, l) = handles::handle_id(&mut rt.host, o)?;
+                let (_, l) = handles::handle_id(&mut rt.host, Ref::from_raw(o))?;
                 let l = rt.host.elab().m.instantiate_level(Level(l));
                 self.level(rt, l)?
             } else {
@@ -736,7 +753,7 @@ impl Conv {
         }
         let r = unsafe {
             if tag(o) == EXTERNAL {
-                let (_, e) = handles::handle_id(&mut rt.host, o)?;
+                let (_, e) = handles::handle_id(&mut rt.host, Ref::from_raw(o))?;
                 self.term(rt, Expr(e))?
             } else {
                 let ctor = rt.host.hs.expr_ctor;
@@ -854,14 +871,14 @@ fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<O> {
 
 /// The trees `ts` of the current declaration as Lean's, their holes, also those of the trees Lean code recorded,
 /// filled in by the trees `holes` assigns.
-pub(super) fn convert<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap<u32, Tree>) -> R<Vec<LeanTree>> {
+pub(super) fn convert<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment) -> R<Vec<LeanTree>> {
     let empty = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
     let mctx = unsafe { copy_ctor(empty) };
     dec(empty);
     convert_with(rt, ts, holes, mctx, false)
 }
 
-fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap<u32, Tree>, mctx: O, live: bool) -> R<Vec<LeanTree>> {
+fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment, mctx: O, live: bool) -> R<Vec<LeanTree>> {
     rt.host.info_epoch += 1;
     let epoch = rt.host.info_epoch;
     let prefix = |s: &str| lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), s), epoch);
@@ -892,7 +909,7 @@ fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap<u32, 
     r
 }
 
-fn convert_all<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap<u32, Tree>) -> R<Vec<LeanTree>> {
+fn convert_all<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment) -> R<Vec<LeanTree>> {
     let mut out = Vec::with_capacity(ts.len());
     for t in ts {
         out.push(tree(rt, t)?);
@@ -919,7 +936,7 @@ fn convert_all<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap<u32, T
 
 /// Hand the trees the native elaborator recorded for a command Lean code had it elaborate to the command state
 /// `s_ref` (`Command.State` in a reference) of that Lean code.
-pub(super) fn push_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, ts: &[Tree], holes: &FxHashMap<u32, Tree>) -> R<()> {
+pub(super) fn push_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, ts: &[Tree], holes: &InfoAssignment) -> R<()> {
     let ts = convert(rt, ts, holes)?;
     let objs: Vec<O> = ts.iter().map(|t| {
         inc(t.0);
@@ -1038,7 +1055,7 @@ pub(super) fn push_core_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, mctx: O, ts:
         return Ok(());
     }
     inc(mctx);
-    let ts = convert_with(rt, ts, &FxHashMap::default(), mctx, true)?;
+    let ts = convert_with(rt, ts, &InfoAssignment::default(), mctx, true)?;
     let objs: Vec<O> = ts.iter().map(|t| {
         inc(t.0);
         t.0
@@ -1068,7 +1085,7 @@ pub(super) fn freeze_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O) -> R<()
     if ts.is_empty() {
         return Ok(());
     }
-    let frozen = convert(rt, &ts, &FxHashMap::default())?;
+    let frozen = convert(rt, &ts, &InfoAssignment::default())?;
     let objs: Vec<O> = frozen.iter().map(|t| {
         inc(t.0);
         t.0

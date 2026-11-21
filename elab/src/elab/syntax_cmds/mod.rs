@@ -45,6 +45,8 @@ pub trait Host {
     fn section_var_uid(&self, id: Name) -> Option<Name>;
     /// The file's text, for identifiers' source text.
     fn source(&self) -> &str;
+    /// Log an error at its syntax, leaving the expansion available for elaboration.
+    fn log_error(&mut self, reference: &crate::syntax::Syntax, message: String) -> R<()>;
     /// A fresh hygienic name for a variable an expansion binds.
     fn fresh_name(&mut self, base: &str) -> Name;
     /// The variables a quotation's expansion binds, `info`, `scp` and `quotCtx`: hygienic names in the macro scope
@@ -105,9 +107,9 @@ impl Out {
         let mut persist = |e: Expr| st.persist(e).expect("the persistent segment is full");
         let ty = persist(c.ty);
         let kind = match c.kind {
-            crate::env::Kind::Def { value, hints } => crate::env::Kind::Def { value: persist(value), hints },
-            crate::env::Kind::Thm { value } => crate::env::Kind::Thm { value: persist(value) },
-            crate::env::Kind::Opaque { value } => crate::env::Kind::Opaque { value: persist(value) },
+            crate::env::Kind::Def { value, hints, all, partial } => crate::env::Kind::Def { value: persist(value), hints, all, partial },
+            crate::env::Kind::Thm { value, all } => crate::env::Kind::Thm { value: persist(value), all },
+            crate::env::Kind::Opaque { value, all } => crate::env::Kind::Opaque { value: persist(value), all },
             _ => unreachable!("the syntax commands make definitions, theorems and opaque constants"),
         };
         self.consts.push((Const { ty, kind, ..c }, exported));

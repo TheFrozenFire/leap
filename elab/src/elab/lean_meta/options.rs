@@ -10,14 +10,40 @@ use std::cell::Cell;
 thread_local! {
     // Native elaboration re-enters the interpreter through its thread-local pointer. Keep this snapshot
     // outside the borrowed runtime so its installation remains observable across native calls.
-    static INHERITED: Cell<Option<(O, usize)>> = const { Cell::new(None) };
+    // With the count of Lean snapshots made when it was installed: a scope's snapshot made later already has it.
+    static INHERITED: Cell<Option<(O, usize, u64)>> = const { Cell::new(None) };
+    // How many scope snapshots Lean's commands gave back (`ScopeOptions::forwarded`).
+    static SNAPSHOTS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// The Lean option reader inherited by a native term and the extent of its source option scope.
+pub(in crate::elab) struct SavedOptions(Option<(env::State, usize, u64)>);
+
+impl std::fmt::Debug for SavedOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("SavedOptions").field(&self.0.as_ref().map(|(_, from, _)| from)).finish()
+    }
+}
+
+impl SavedOptions {
+    pub(in crate::elab) fn capture() -> Self {
+        Self(INHERITED.get().map(|(opts, from, seq)| (env::State::retain(opts), from, seq)))
+    }
+
+    pub(in crate::elab) fn with<T>(&self, f: impl FnOnce() -> T) -> T {
+        let outer = INHERITED.replace(self.0.as_ref().map(|(opts, from, seq)| (opts.0, *from, *seq)));
+        let r = f();
+        INHERITED.set(outer);
+        r
+    }
 }
 
 /// A command scope's native settings and the immutable Lean Options they project.
 #[derive(Clone, Default)]
 pub struct ScopeOptions {
     entries: Vec<(String, String)>,
-    snapshot: Option<(env::State, usize)>,
+    /// The Lean options the scope's first entries project, with how many, and their place among the snapshots.
+    snapshot: Option<(env::State, usize, u64)>,
 }
 
 impl std::fmt::Debug for ScopeOptions {
@@ -28,12 +54,14 @@ impl std::fmt::Debug for ScopeOptions {
 
 impl ScopeOptions {
     pub(super) fn forwarded(options: O, entries: Vec<(String, String)>) -> Self {
-        let snapshot = Some((env::State::retain(options), entries.len()));
+        let seq = SNAPSHOTS.get() + 1;
+        SNAPSHOTS.set(seq);
+        let snapshot = Some((env::State::retain(options), entries.len(), seq));
         Self { entries, snapshot }
     }
 
     fn source(&self) -> &[(String, String)] {
-        let start = self.snapshot.as_ref().map_or(0, |(_, prefix)| *prefix);
+        let start = self.snapshot.as_ref().map_or(0, |(_, prefix, _)| *prefix);
         &self.entries[start..]
     }
 
@@ -45,8 +73,7 @@ impl ScopeOptions {
         self.entries.push(setting);
     }
 
-    #[cfg(test)]
-    pub(super) fn pop(&mut self) {
+    pub(in crate::elab) fn pop(&mut self) {
         self.entries.pop();
     }
 }
@@ -154,6 +181,12 @@ pub(super) fn prepare_import<C: Core>(rt: &mut Rt<MetaHost<C>>, settings: Option
     Ok(())
 }
 
+pub(super) fn in_server<C: Core>(rt: &Rt<MetaHost<C>>) -> bool {
+    let Some((_, setup)) = &rt.host.file_setup else { return false };
+    let key = env::State(lean_rt::images::mk_name("Elab.inServer"));
+    bool_value(unsafe { ctor_get(setup.0, 1) }, key.0, 0) != 0
+}
+
 pub(super) fn header<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
     if let Some((_, setup)) = &rt.host.file_setup {
         return Ok(env::State::retain(unsafe { ctor_get(setup.0, 1) }).into_object());
@@ -183,8 +216,10 @@ pub(super) fn imported<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
 
 /// The caller's owned options, including source scopes added since the enclosing native entry.
 pub(super) fn caller<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<u64> {
-    let Some((base, from)) = INHERITED.get() else {
-        let scope = rt.host.elab().scope.options.clone();
+    let scope = rt.host.elab().scope.options.clone();
+    // The caller's options and the settings added since, unless a Lean command gave the scope its options since then
+    // (the command ran in them).
+    let Some((base, from, _)) = INHERITED.get().filter(|&(_, _, seq)| !scope.snapshot.as_ref().is_some_and(|s| s.2 > seq)) else {
         return of_scope(rt, &scope).map(|o| o as u64);
     };
     inc(base);
@@ -194,7 +229,7 @@ pub(super) fn caller<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<u64> {
 
 /// Extend the typed caller scope or the project setup with its subsequent source settings.
 pub(super) fn of_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptions) -> R<O> {
-    if let Some((base, _)) = &scope.snapshot {
+    if let Some((base, _, _)) = &scope.snapshot {
         inc(base.0);
         extend(rt, base.0, scope.source())
     } else {
@@ -264,15 +299,20 @@ pub(super) fn with_native_from<C: Core, T>(rt: &mut Rt<MetaHost<C>>, base: env::
 }
 
 fn with_snapshot<T>(opts: O, from: usize, f: impl FnOnce() -> T) -> T {
-    let outer = INHERITED.replace(Some((opts, from)));
+    let outer = INHERITED.replace(Some((opts, from, SNAPSHOTS.get())));
     let result = f();
     INHERITED.set(outer);
     dec(opts);
     result
 }
 
-/// A native elaborator call made from CoreM retains both the Core state and its reader's options.
+/// A native elaborator call made from CoreM retains the reader's options and takes up the declarations its
+/// nested Lean frames keep into the caller's Core state.
 pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f: impl FnOnce(&mut Elab<C>) -> crate::meta::R<T>) -> R<crate::meta::R<T>> {
+    with_core_rt(rt, ctx, state, |rt| Ok(f(rt.host.elab())))
+}
+
+pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> R<T>) -> R<T> {
     let opts = rt.call_borrowing(rt.host.fns.core_options, &[ctx as u64])? as O;
     let outer = rt.host.core_state.replace(state);
     // The native elaborator names auxiliary declarations with the caller's generator, and gives it back advanced.
@@ -280,17 +320,33 @@ pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, 
     super::frame::take_macro_scope(state);
     // In the environment of the caller's Core state.
     let env = unsafe { ctor_get(*cell_val(state), 0) };
+    let engine = env::engine_environment(env);
+    if engine {
+        env::select_constants_epoch(rt, env);
+    }
     let exporting = rt.host.elab().replace_exporting(env::exporting(env));
     let caller = super::messages::Caller::Core(state);
     let scope = (rt.host.message_scope != Some(caller)).then(|| super::messages::enter(rt, caller));
-    let result = super::overlay::with(rt, env, |rt| with_native(rt, opts, |rt| f(rt.host.elab())));
+    let outer_frames = std::mem::take(&mut rt.host.exts.frames_epoch);
+    let depth = super::boundary::core_recursion_depth(ctx);
+    let result = super::overlay::with(rt, env, |rt| with_native(rt, opts, |rt| {
+        let elab = rt.host.elab();
+        let outer_depth = elab.m.replace_recursion_depth(depth);
+        let result = f(rt);
+        rt.host.elab().m.replace_recursion_depth(outer_depth);
+        result
+    }));
+    if engine {
+        env::adopt_frames_epoch(rt, state);
+    }
+    rt.host.exts.frames_epoch = outer_frames;
     let messages = scope.map(|s| super::messages::leave(rt, s)).transpose();
     rt.host.elab().set_exporting(exporting);
     super::boundary::decl_ngen_to_core(&mut rt.host, state);
     super::frame::give_macro_scope(state);
     rt.host.core_state = outer;
     messages?;
-    result
+    result?
 }
 
 #[cfg(test)]
@@ -395,6 +451,48 @@ mod tests {
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn native_reentry_preserves_the_lean_recursion_reader() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            use super::super::{boundary, frame, fun, Meta};
+            use crate::core::RecursionDepth;
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = Meta::<Native>::load().expect("meta image");
+            let mut elab = Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            let rt = &mut layer.rt;
+            rt.host.elab = &mut elab;
+            let default = elab.m.replace_recursion_depth(RecursionDepth { current: 7, limit: Some(8) });
+            let spec = env::State(frame::spec(rt, frame::FrameIn {
+                lctx: crate::meta::Ctx(0), roots: &[], ref_stx: bx(0), command: false,
+            }).unwrap());
+            let init = fun(rt, "Leap.FrameSpec.coreContext");
+            let out = rt.call_borrowing(init, &[spec.0 as u64, bx(0) as u64]).unwrap() as O;
+            let ctx = env::State(env::est_value(rt, out, "Core context").unwrap());
+            let init = fun(rt, "Leap.FrameSpec.coreState");
+            let state = rt.call_borrowing(init, &[spec.0 as u64, bx(0) as u64]).unwrap() as O;
+            let state = env::State(unsafe { alloc_cell(REF, state, bx(0)) });
+            elab.m.replace_recursion_depth(default);
+
+            with_core(rt, ctx.0, state.0, |elab| {
+                assert_eq!(elab.m.recursion_depth().current, 7);
+                assert_eq!(elab.m.recursion_depth().limit, Some(8));
+                assert_ne!(elab.m.opts().max_rec_depth, 8);
+                elab.m.inc_rec_depth()?;
+                assert!(elab.m.inc_rec_depth().is_err());
+                elab.m.dec_rec_depth();
+                Ok(())
+            }).unwrap().unwrap();
+            let exhausted = env::State(boundary::core_at_depth(ctx.0, 8));
+            let result = with_core(rt, exhausted.0, state.0, |elab| elab.m.inc_rec_depth()).unwrap();
+            assert!(result.is_err());
+            assert_eq!(elab.m.recursion_depth().current, 0);
+            assert_eq!(elab.m.recursion_depth().limit, None);
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn native_reentry_applies_lean_option_changes_and_restores_nested_errors() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
@@ -461,13 +559,14 @@ mod tests {
         assert_eq!(INHERITED.get(), None);
         let outer = (bx(10), 3);
         let inner = (bx(20), 5);
+        let installed = || INHERITED.get().map(|(o, from, _)| (o, from));
         let result: Result<(), &str> = with_snapshot(outer.0, outer.1, || {
-            assert_eq!(INHERITED.get(), Some(outer));
+            assert_eq!(installed(), Some(outer));
             let result: Result<(), &str> = with_snapshot(inner.0, inner.1, || {
-                assert_eq!(INHERITED.get(), Some(inner));
+                assert_eq!(installed(), Some(inner));
                 Err("failed native elaboration")
             });
-            assert_eq!(INHERITED.get(), Some(outer));
+            assert_eq!(installed(), Some(outer));
             result
         });
         assert_eq!(result, Err("failed native elaboration"));

@@ -4151,24 +4151,7 @@ impl<C: Core> Elab<C> {
     /// propositional ones) and its target; the main goal replaced by the result. The run's statistics.
     pub(crate) fn simp_location(&mut self, ctx: &mut SimpCtx, loc: &Syntax, goals: &mut Vec<u32>) -> R<super::simp_stats::SimpStats> {
         let g = self.main_goal_pub(goals)?;
-        let mut hyps: Vec<u32> = Vec::new();
-        let target;
-        let lctx = self.m.mdecl(g).lctx;
-        self.m.set_lctx(lctx);
-        let location = if loc.nargs() == 0 { Some((Vec::new(), true)) } else { self.expand_location(loc) };
-        if location.is_none() {
-            // Lean's `simpLocation` at `*`: `getNondepPropHyps`, inaccessible ones included.
-            hyps = self.nondep_prop_hyps(g);
-            target = true;
-        } else {
-            let (hs, t) = location.unwrap();
-            for h in &hs {
-                let Some(n) = h.ident_name() else { return err("simp at: hypothesis expected") };
-                let Some((x, _)) = self.resolve_local(n) else { return err("simp at: unknown hypothesis") };
-                hyps.push(self.m.fvar_id(x));
-            }
-            target = t;
-        }
+        let (hyps, target) = self.simp_location_targets(&self.expand_location(loc), g)?;
         let (r, stats) = self.simp_goal(ctx, g, target, &hyps, Default::default())?;
         match r {
             Some((_, ng)) => goals[0] = ng,
@@ -4545,30 +4528,21 @@ impl<C: Core> Elab<C> {
             let lctx = self.m.mdecl(g).lctx;
             self.m.set_lctx(lctx);
             let mut ctx = self.unfold_ctx(id)?;
-            let Some((hyps, target)) = self.expand_location(&stx.arg(2)) else {
-                self.simp_location(&mut ctx, &stx.arg(2), goals)?;
-                continue;
-            };
             ctx.may_close_goal = false;
-            // `withLocation`: each hypothesis (`unfoldLocalDecl`), then the target (`unfoldTarget`).
-            for h in hyps {
-                let g = self.main_goal_pub(goals)?;
-                let lctx = self.m.mdecl(g).lctx;
-                self.m.set_lctx(lctx);
-                let Some(n) = h.ident_name() else { return err("unfold at: hypothesis expected") };
-                let Some((x, _)) = self.resolve_local(n) else { return err("unfold at: unknown hypothesis") };
-                let x = self.m.fvar_id(x);
-                goals[0] = self.unfold_local_decl(&mut ctx, g, x)?;
-            }
-            if target {
-                let g = self.main_goal_pub(goals)?;
-                let t = self.goal_type(g);
-                match self.simp_target(&mut ctx, g)? {
-                    Some(ng) if ng == g && self.goal_type(ng) == t => return err("unfold: failed to unfold the target"),
-                    Some(ng) => goals[0] = ng,
-                    None => unreachable!("the goal is left open"),
+            self.with_location(&self.expand_location(&stx.arg(2)), goals, |el, hyp, gs| {
+                let g = el.main_goal_pub(gs)?;
+                if let Some(x) = hyp {
+                    gs[0] = el.unfold_local_decl(&mut ctx, g, x)?;
+                } else {
+                    let t = el.goal_type(g);
+                    match el.simp_target(&mut ctx, g)? {
+                        Some(ng) if ng == g && el.goal_type(ng) == t => return err("unfold: failed to unfold the target"),
+                        Some(ng) => gs[0] = ng,
+                        None => unreachable!("unfold leaves the goal open"),
+                    }
                 }
-            }
+                Ok(())
+            }, |el, _| err(format!("unfold: did not unfold '{}'", el.text(id))))?;
         }
         Ok(())
     }
@@ -4622,76 +4596,10 @@ impl<C: Core> Elab<C> {
     }
 
     /// The tactic of an optional `(disch := tac)`.
-    fn discharger(opt: &Syntax) -> Option<Syntax> {
+    pub(super) fn discharger(opt: &Syntax) -> Option<Syntax> {
         (opt.nargs() > 0).then(|| opt.arg(0).arg(3))
     }
 
-    /// `simpa [args] (using e)?`: simplify the target, and `e`'s type the same way, then close the
-    /// goal with it (or by assumption).
-    pub(super) fn tac_simpa(&mut self, stx: &Syntax, goals: &mut Vec<u32>) -> R<()> {
-        let rest = stx.arg(3);
-        let g = self.main_goal_pub(goals)?;
-        let only = rest.arg(2).nargs() > 0;
-        let args = if rest.arg(3).nargs() > 0 { rest.arg(3).arg(0) } else { Syntax::node(self.k.null, vec![]) };
-        let mut ctx = self.simp_ctx(only, &rest.arg(0), &args, super::simp_args::SimpKind::Simp)?;
-        ctx.disch = Self::discharger(&rest.arg(1));
-        ctx.cfg.fail_if_unchanged = false;
-        let using = rest.arg(4);
-        let Some(ng) = self.simp_target(&mut ctx, g)? else {
-            goals.remove(0);
-            return Ok(());
-        };
-        goals[0] = ng;
-        let d = self.m.mdecl(ng);
-        let (t, lctx) = (d.ty, d.lctx);
-        self.m.set_lctx(lctx);
-        if using.nargs() == 0 {
-            let this = self.m.n("this");
-            if let Some(x) = self.m.ctx_find_name(lctx, this) {
-                let Some((_, g)) = self.simp_goal(&mut ctx, ng, false, &[x], Default::default())?.0 else {
-                    goals.remove(0);
-                    return Ok(());
-                };
-                goals[0] = g;
-            }
-            return self.tac_assumption_pub(goals);
-        }
-        let first_mvar = self.m.num_mvars();
-        let e = self.with_synthesize_partial(|el| el.elab_term(&using.arg(1), None, true, true))?;
-        let e = self.m.instantiate_mvars(e);
-        if self.m.collect_mvars(e).contains(&ng) {
-            return err("simpa: using term contains the goal");
-        }
-        // Elaborate the simplified hypothesis as an identifier against the goal. This also
-        // inserts implicit arguments and implicit lambdas when its type is a function.
-        let name = self.m.n("h");
-        let name = self.inaccessible(name);
-        let ty = self.m.infer(e)?;
-        let copy = self.new_goal_of(ng, t);
-        let noted = self.assert_hyp(self.mvar_id(copy), name, ty, e)?;
-        let (xs, noted) = self.intro_n(noted, 1, &[], false, true)?;
-        if let Some((_, g)) = self.simp_goal(&mut ctx, noted, false, &xs, Default::default())?.0 {
-            let target = self.goal_type(g);
-            let h = self.elab(&Syntax::ident(name), Some(target))?;
-            self.synthesize(super::Postpone::No)?;
-            let actual = self.m.infer(h)?;
-            let old = self.m.cfg_mut().assign_synthetic_opaque;
-            self.m.cfg_mut().assign_synthetic_opaque = true;
-            let ok = self.m.with_transparency(T::Reducible, |m| m.is_def_eq(target, actual));
-            self.m.cfg_mut().assign_synthetic_opaque = old;
-            if !ok? {
-                return err(format!("simpa: type mismatch: {} expected {}", self.show(actual), self.show(target)));
-            }
-            let e = self.m.instantiate_mvars(e);
-            if self.m.collect_mvars(e).iter().any(|&m| m as usize >= first_mvar) {
-                return err("simpa: using term has unassigned metavariables");
-            }
-            self.m.assign(g, h);
-        }
-        self.m.assign(ng, copy);
-        goals.remove(0);
-        Ok(())
-    }
 
     /// `dsimp (only)? [args] (at loc)?` on the target.
     /// Lean's `dsimpGoal` at a location: each hypothesis's type dsimplified, the goal closed when
@@ -4702,18 +4610,7 @@ impl<C: Core> Elab<C> {
         self.goal_type(g);
         // Lean's `dsimpLocation`/`dsimpGoal`: the hypotheses by their place in the context, which
         // `replace_local_defeq` keeps.
-        let (xs, target) = match self.expand_location(loc) {
-            Some((hs, t)) => {
-                let mut xs = Vec::new();
-                for h in &hs {
-                    let Some(n) = h.ident_name() else { return err("dsimp at: hypothesis expected") };
-                    let Some((x, _)) = self.resolve_local(n) else { return err("dsimp at: unknown hypothesis") };
-                    xs.push(self.m.fvar_id(x));
-                }
-                (xs, t)
-            }
-            None => (self.nondep_prop_hyps(g), true),
-        };
+        let (xs, target) = self.simp_location_targets(&self.expand_location(loc), g)?;
         let order = self.m.ctx_fvars(self.m.lctx());
         let places: Vec<usize> = xs.iter().filter_map(|x| order.iter().position(|y| y == x)).collect();
         let mut progress = false;

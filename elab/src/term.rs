@@ -20,16 +20,18 @@ impl Store {
     pub fn contains_fvar(&mut self, e: Expr, x: u32) -> bool {
         if !self.ex.has_fvar(e) { return false; }
         let target = self.fvar(x);
+        let lower_bound = if self.fvar_alias.is_empty() { target.0 } else { 0 };
         // Free variables cannot be persisted. A local node precedes every local node containing it.
-        if e.0 < target.0 { return false; }
+        if e.0 < lower_bound { return false; }
         let mut seen = self.pool.take();
         let mut todo = vec![e];
         let mut found = false;
         while let Some(e) = todo.pop() {
-            if e.0 < target.0 || !self.ex.has_fvar(e) || seen.get(e, 0).is_some() { continue; }
+            if e.0 < lower_bound || !self.ex.has_fvar(e) || seen.get(e, 0).is_some() { continue; }
             if e == target { found = true; break; }
             seen.put(e, 0, e);
             match self.get(e) {
+                E::FVar(y) if self.same_fvar(x, y) => { found = true; break; }
                 E::App(f, a) => todo.extend([a, f]),
                 E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
                 E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
@@ -818,6 +820,30 @@ impl Store {
         let (f, args) = self.app_args(e);
         self.beta(f, &args)
     }
+    /// Lean's `Expr.collectMVars`. A shared subtree contributes its expression
+    /// metavariables once, in source traversal order.
+    pub fn expr_mvars(&self, roots: impl IntoIterator<Item = Expr>) -> Vec<u32> {
+        let mut ids = Vec::new();
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut stack = Vec::new();
+        for root in roots {
+            if !self.has_mvar(root) { continue; }
+            stack.push(root);
+            while let Some(e) = stack.pop() {
+                if !self.has_mvar(e) || !seen.insert(e) { continue; }
+                match self.get(e) {
+                    E::MVar(id) => ids.push(id),
+                    E::App(f, a) => stack.extend([a, f]),
+                    E::Pi(_, _, t, b) | E::Lam(_, _, t, b) => stack.extend([b, t]),
+                    E::Let(_, t, v, b, _) => stack.extend([b, v, t]),
+                    E::MData(_, e) | E::Proj(_, _, e) => stack.push(e),
+                    _ => {}
+                }
+            }
+        }
+        ids
+    }
+
     /// Whether `e` mentions an expression metavariable (and so might change).
     pub fn has_mvar(&self, e: Expr) -> bool {
         self.ex.flags(e) & F_MVAR != 0

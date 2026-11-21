@@ -1,6 +1,7 @@
 //! Lean's `elabDoFor`: `for x in xs do body` as `forIn xs s₀ (fun x s => body)` over the state tuple `s` of the
 //! `mut` variables the body reassigns (and its early return value), then the rest of the block over the final state.
 use super::super::Elab;
+use super::loop_annotations::ForInApp;
 use super::{ContInfo, DoCont, DoCtx, DoK, MutVar, ReturnCont};
 use crate::core::Core;
 use crate::expr::{BI, Expr};
@@ -26,7 +27,9 @@ impl<C: Core> Elab<C> {
             });
         }
         for x in loop_muts {
-            let v = self.do_local(x.name)?;
+            let local = self.do_local(x.name)?;
+            self.add_term_info(&x.ident, local, None, None, super::super::info_tree::Elaborator::Anonymous, false);
+            let v = self.mut_state_value(x)?;
             let t = self.m.infer(v)?;
             let u = self.dec_level_of(t)?;
             // Into the universe of the block's result type.
@@ -42,22 +45,26 @@ impl<C: Core> Elab<C> {
 
     /// `elabDoFor`.
     pub(super) fn elab_do_for(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
-        if stx.arg(2).nargs() > 0 || stx.arg(3).nargs() > 0 {
-            return err("loop annotations (`invariant`, `decreasing`) not supported yet");
+        let invariant = stx.arg(2).args().first().cloned();
+        let decreasing = stx.arg(3).args().first().cloned();
+        for clause in invariant.iter().chain(&decreasing) {
+            self.warn_intrinsic_syntax(&clause.arg(0), "clause")?;
         }
         let decls: Vec<Syntax> = stx.arg(1).args().iter().filter(|d| d.atom_val().is_none()).cloned().collect();
         let [d] = decls.as_slice() else { return err("`for` over several collections not expanded") };
         let Some(x) = d.arg(1).ident_name() else { return err("`for` with a pattern not expanded") };
         let h = (d.arg(0).nargs() > 0).then(|| d.arg(0).arg(0).ident_name().unwrap());
         let body = stx.arg(5);
-        let dec = self.ensure_unit(ctx, dec)?;
-        self.check_mut_shadowing(ctx, &[x])?;
+        let dec = self.ensure_unit_at(ctx, dec, &stx.arg(0))?;
+        self.check_mut_shadowing(ctx, &[d.arg(1)])?;
         let mi = ctx.mi;
         let (ua, ur) = (self.m.new_lmvar(), self.m.new_lmvar());
         let (sua, sur) = (self.m.st().lv.succ(ua), self.m.st().lv.succ(ur));
         let (ta, tr) = (self.m.st().sort(sua), self.m.st().sort(sur));
-        let alpha = self.m.new_mvar(ta, MKind::Natural);
-        let rho = self.m.new_mvar(tr, MKind::Natural);
+        let alpha_name = self.m.n("α");
+        let rho_name = self.m.n("ρ");
+        let alpha = self.m.new_mvar_named(ta, MKind::Natural, alpha_name);
+        let rho = self.m.new_mvar_named(tr, MKind::Natural, rho_name);
         let xs = self.elab_ensuring(&d.arg(3), Some(rho))?;
         let info = self.control_info_seq(&body)?;
         let old_ret = ctx.ci.ret.clone();
@@ -79,7 +86,8 @@ impl<C: Core> Elab<C> {
             }
             Some(_) => {
                 let mt = self.mk_const_app("Membership", &[ua, ur], &[alpha, rho]);
-                let dm = self.m.new_mvar(mt, MKind::Natural);
+                let d_name = self.m.n("d");
+                let dm = self.m.new_mvar_named(mt, MKind::Natural, d_name);
                 let cls = self.mk_const_app("ForIn'", &[ur, ua, mi.u, mi.v], &[mi.m, rho, alpha, dm]);
                 let inst = self.mk_inst_mvar(cls)?;
                 (self.mk_const_app("ForIn'.forIn'", &[ur, ua, mi.u, mi.v], &[mi.m, rho, alpha, dm, inst, sigma, xs, pre_s]), Some(dm))
@@ -90,14 +98,18 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.lctx();
         let body_e = (|| {
             let xv = self.m.push_local(x, alpha, None, BI::Default, false);
+            self.add_local_var_info(&d.arg(1), xv);
             let mut bs = vec![xv];
             if let (Some(h), Some(dm)) = (h, mem) {
                 let t = self.mk_const_app("Membership.mem", &[ua, ur], &[alpha, rho, dm, xs, xv]);
-                bs.push(self.m.push_local(h, t, None, BI::Default, false));
+                let hv = self.m.push_local(h, t, None, BI::Default, false);
+                self.add_local_var_info(&d.arg(0).arg(0), hv);
+                bs.push(hv);
             }
             let ls = self.m.push_local(s, sigma, None, BI::Default, false);
+            self.m.set_impl_detail(self.m.fvar_id(ls));
             bs.push(ls);
-            let inner = self.bind_mut_vars_from_tuple(&names, ls, |me| {
+            let inner = self.bind_mut_vars_from_tuple(ctx, &names, ls, |me| {
                 // A step of the loop: `ForInStep.yield` or `.done` of the state tuple.
                 let step = |done: bool, loop_muts: Rc<Vec<MutVar>>, ret_ty: Expr| -> DoK<C> {
                     Rc::new(move |me: &mut Self, ctx: &DoCtx<C>| {
@@ -129,11 +141,16 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(lctx);
         let body_e = body_e?;
-        let for_in = self.m.st().app(app, body_e);
+        let for_in = if invariant.is_some() || decreasing.is_some() {
+            let g = ForInApp { xs, init: pre_s, body: body_e, sigma, muts: &loop_muts, early_return: re };
+            self.annotated_for_in(ctx, &g, rho, alpha, h.is_some(), invariant.as_ref(), decreasing.as_ref())?
+        } else {
+            self.m.st().app(app, body_e)
+        };
         let gamma = ctx.block_ty;
         let rest = (|| {
             let post = self.m.push_local(s, sigma, None, BI::Default, false);
-            let k = self.bind_mut_vars_from_tuple(&names, post, |me| {
+            let k = self.bind_mut_vars_from_tuple(ctx, &names, post, |me| {
                 if !re {
                     return me.continue_with_unit(ctx, dec.clone());
                 }
@@ -142,7 +159,7 @@ impl<C: Core> Elab<C> {
                     r = me.prod_fst(r)?;
                 }
                 let rt = me.m.infer(r)?;
-                let mg = me.monad_app(ctx, gamma);
+                let mg = me.monad_app(ctx, gamma)?;
                 let mg1 = me.m.st().lift_loose(mg, 0, 1);
                 let us = me.m.n("_");
                 let motive = me.m.st().lam(us, BI::Default, rt, mg1);

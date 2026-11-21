@@ -351,19 +351,8 @@ impl<C: Core> Elab<C> {
     pub(super) fn tac_norm_cast(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         self.enter_goal(g);
-        let (hyps, target) = match self.expand_location(&stx.arg(2)) {
-            Some((hs, t)) => {
-                let mut xs = Vec::new();
-                for h in &hs {
-                    let Some(n) = h.ident_name() else { return err("norm_cast at: hypothesis expected") };
-                    let Some((x, _)) = self.resolve_local(n) else { return err("norm_cast at: unknown hypothesis") };
-                    xs.push(self.m.fvar_id(x));
-                }
-                (xs, t)
-            }
-            // `at *`: the target, then the propositions no other declaration or the target depends on.
-            None => (self.nondep_prop_hyps(g), true),
-        };
+        let loc = self.expand_location(&stx.arg(2));
+        let target = !matches!(loc, super::location::Location::Targets(_, false));
         let mut inner = vec![g];
         if target {
             let g = self.main_goal(&mut inner)?;
@@ -371,6 +360,8 @@ impl<C: Core> Elab<C> {
             let r = self.norm_cast_derive(t)?;
             self.nc_apply_target(g, t, r, &mut inner)?;
         }
+        let g = self.main_goal(&mut inner)?;
+        let (hyps, _) = self.simp_location_targets(&loc, g)?;
         for x in hyps {
             let g = self.main_goal(&mut inner)?;
             self.enter_goal(g);
@@ -395,33 +386,6 @@ impl<C: Core> Elab<C> {
         }
         goals.splice(0..1, out);
         Ok(())
-    }
-
-    /// Lean's `getNondepPropHyps` of goal `g`: the propositions without a visible value that no later
-    /// declaration's type or visible value and not the target mention. Implementation details take no
-    /// part, and a `have`'s value is not visible (`LocalDecl.value?` without `allowNondep`).
-    pub(super) fn nondep_prop_hyps(&mut self, g: u32) -> Vec<u32> {
-        let target = self.goal_type(g);
-        let locals = self.local_hyps();
-        let mut candidates = rustc_hash::FxHashSet::default();
-        let remove_deps = |el: &mut Self, expr, candidates: &mut rustc_hash::FxHashSet<u32>| {
-            if candidates.is_empty() { return; }
-            for id in el.fvars_of(expr) {
-                candidates.remove(&el.m.st_ref().fvar_root(id));
-            }
-        };
-        for &x in &locals {
-            let d = self.m.fdecl(x);
-            let (ty, value) = (d.ty, if d.nondep { None } else { d.val });
-            remove_deps(self, ty, &mut candidates);
-            if let Some(value) = value {
-                remove_deps(self, value, &mut candidates);
-            } else if self.m.is_prop(ty) {
-                candidates.insert(self.m.st_ref().fvar_root(x));
-            }
-        }
-        remove_deps(self, target, &mut candidates);
-        locals.into_iter().filter(|&x| candidates.contains(&self.m.st_ref().fvar_root(x))).collect()
     }
 
     /// Lean's `applySimpResultToTarget`.
