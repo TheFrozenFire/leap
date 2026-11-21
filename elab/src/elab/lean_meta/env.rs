@@ -1417,8 +1417,7 @@ pub fn forwarded_effects<C: Core>(rt: &mut Rt<H<C>>, before: ForwardedStart, nam
 pub(super) fn with_forwarded_extensions<C: Core, T>(
     rt: &mut Rt<H<C>>, env: O, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>,
 ) -> R<(T, State)> {
-    let completed = completed_environment(rt, env, env)?;
-    let states = State::retain(env_exts(completed.0)?);
+    let states = State::retain(env_exts(env)?);
     let outer = rt.host.exts.forwarded_exts.replace(states);
     rt.host.exts.envs.clear();
     let result = f(rt);
@@ -2951,20 +2950,23 @@ fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
 pub fn carry<C: Core>(rt: &mut Rt<H<C>>, env: O, idxs: &[usize]) -> R<()> {
     if idxs.is_empty() { return Ok(()); }
     let v = exts_version(env_exts(env)?)?;
-    for &i in idxs {
-        let s = rt.host.exts.versions[v - 1][&i].0;
-        install_state(rt, i, State::retain(s))?;
-        rt.host.exts.carried.insert(i);
-    }
     if let Some(exts) = &rt.host.exts.forwarded_exts {
+        // The enclosing Lean command selects which environment it keeps. Publishing to the
+        // module here would let its saved environments read this branch through the base.
         let from = exts_version(exts.0)?;
         let mut states = realize::version_states(rt, from);
         for i in idxs {
-            states.insert(*i, rt.host.exts.base[i].clone());
+            states.insert(*i, rt.host.exts.versions[v - 1][i].clone());
         }
         let scope = realize::extension_scope(rt, from);
         rt.host.exts.forwarded_exts = Some(State(rt.host.exts.push_version(states, scope)));
         rt.host.exts.envs.clear();
+        return Ok(());
+    }
+    for &i in idxs {
+        let s = rt.host.exts.versions[v - 1][&i].0;
+        install_state(rt, i, State::retain(s))?;
+        rt.host.exts.carried.insert(i);
     }
     Ok(())
 }
