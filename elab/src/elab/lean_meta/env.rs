@@ -3978,7 +3978,7 @@ lean_rt::prim! {
     /// Lean's `addDeclCheck (env) (maxHeartbeats) (maxRecDepth) (decl : @&) (cancelTk? : @&)` (`lean_elab_add_decl`,
     /// under `Environment.addDeclCore`): Lean code adding a declaration to an environment itself.
     pub(super) fn add_decl_check[C: Core](rt: H<C>, env: Obj, _max_heartbeats: usize, _max_rec_depth: usize, decl: Ref, _cancel: Ref) -> Obj {
-        owned(add_decl_in(rt, env.borrow().raw(), decl.raw(), true))
+        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), true))
     }
 }
 
@@ -3986,21 +3986,21 @@ lean_rt::prim! {
     /// Lean's `Kernel.Environment.addDeclCore (env) (maxHeartbeats) (maxRecDepth) (decl : @&) (cancelTk? : @&)`
     /// (`lean_add_decl`): `addDeclCheck` on a kernel environment.
     pub(super) fn kernel_add_decl[C: Core](rt: H<C>, env: Obj, _max_heartbeats: usize, _max_rec_depth: usize, decl: Ref, _cancel: Ref) -> Obj {
-        owned(add_decl_in(rt, env.borrow().raw(), decl.raw(), true))
+        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), true))
     }
 }
 
 lean_rt::prim! {
     /// Lean's `Kernel.Environment.addDeclWithoutChecking (env) (decl : @&)` (`lean_add_decl_without_checking`).
     pub(super) fn kernel_add_decl_without_checking[C: Core](rt: H<C>, env: Obj, decl: Ref) -> Obj {
-        owned(add_decl_in(rt, env.borrow().raw(), decl.raw(), false))
+        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), false))
     }
 }
 
 lean_rt::prim! {
     /// Lean's `Environment.addDeclWithoutChecking (env) (decl : @&)` (`lean_elab_add_decl_without_checking`).
     pub(super) fn add_decl_without_checking[C: Core](rt: H<C>, env: Obj, decl: Ref) -> Obj {
-        owned(add_decl_in(rt, env.borrow().raw(), decl.raw(), false))
+        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), false))
     }
 }
 
@@ -4009,7 +4009,7 @@ lean_rt::prim! {
 /// checks the published constants with the module's (our builds check every declaration). Accepted, its constants are
 /// published at a new constants epoch and the environment at that epoch is returned (one that drops it gives them up,
 /// `forget_unseen`); refused, the kernel's exception.
-fn add_decl_in<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64> {
+fn add_decl_to<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64> {
     let added: crate::meta::R<Vec<Name>> = match if is_scalar(d) { 4 } else { unsafe { tag(d) } } {
         0..=3 | 5 => {
             let aux = decode_decls(rt, d)?;
