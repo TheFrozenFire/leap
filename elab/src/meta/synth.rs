@@ -315,6 +315,12 @@ impl Meta {
         self.cfg.assign_synthetic_opaque = true;
         let r = self.with_transparency(T::Default, |m| m.is_def_eq(ty, rt));
         self.cfg = old_cfg;
+        if matches!(r, Ok(false)) {
+            self.trace_leaf(Class::Synth, |_| crate::md![
+                "❌️ result type", MsgData::Indent(rt), MsgData::Line,
+                "is not definitionally equal to", MsgData::Indent(ty),
+            ]);
+        }
         r
     }
 
@@ -565,9 +571,14 @@ impl Meta {
 
     /// `mkTableKey`: assignable metavariables become `_tc` placeholders.
     pub(crate) fn table_key(&mut self, ty: Expr) -> Expr {
+        let goal = self.table_goal(ty);
+        self.synth_alpha_key(goal)
+    }
+
+    fn table_goal(&mut self, ty: Expr) -> Expr {
         let ty = self.instantiate_mvars(ty);
         if !self.st.ex.has_any_mvar(ty) {
-            return self.synth_alpha_key(ty);
+            return ty;
         }
         let mut next = 0u32;
         let mut emap: FxHashMap<u32, Expr> = FxHashMap::default();
@@ -576,7 +587,7 @@ impl Meta {
         let mut seen = self.st.pool.take();
         let r = self.tk_go(ty, &mut next, &mut emap, &mut lmap, &mut seen);
         self.st.pool.give(seen);
-        self.synth_alpha_key(r)
+        r
     }
     fn tk_level(&mut self, l: Level, next: &mut u32, lmap: &mut FxHashMap<u32, Level>) -> Level {
         use crate::level::LNode;
@@ -921,9 +932,10 @@ impl Meta {
                 MsgData::ExprArray(insts.iter().zip(&levels).map(|(inst, levels)| me.candidate_expr(inst, levels)).collect())
             });
             Ok((insts, levels))
-        }, |_, result| {
+        }, |me, result| {
             let found = result.as_ref().is_ok_and(|(insts, _)| !insts.is_empty());
-            (crate::md![if found { "new goal " } else { "no instances for " }, mt], true)
+            let goal = me.table_goal(mt);
+            (crate::md![if found { "new goal " } else { "no instances for " }, goal], true)
         });
         self.lctx = saved;
         let (insts, levels) = candidates?;

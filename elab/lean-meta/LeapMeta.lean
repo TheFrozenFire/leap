@@ -2702,6 +2702,24 @@ def structureTrace (s : FrameSpec) (cls : Name) (parts : Array StructureTracePar
     resetTraceState
     return t
 
+/-- Run a captured message's delayed printer in its own metavariable context. -/
+@[extern "leap_render_captured_message"]
+opaque renderCapturedMessage (render : Option PPContext → BaseIO Dynamic)
+    (ctx? : Option PPContext) : BaseIO Dynamic
+
+private partial def isolateTracePrinter : MessageData → MessageData
+  | .ofLazy f hasSorry => .ofLazy (renderCapturedMessage f) hasSorry
+  | .withContext ctx msg => .withContext ctx (isolateTracePrinter msg)
+  | .withNamingContext ctx msg => .withNamingContext ctx (isolateTracePrinter msg)
+  | .ofOriginatingSyntax stx msg => .ofOriginatingSyntax stx (isolateTracePrinter msg)
+  | .ofWidget w msg => .ofWidget w (isolateTracePrinter msg)
+  | .nest n msg => .nest n (isolateTracePrinter msg)
+  | .group msg => .group (isolateTracePrinter msg)
+  | .compose lhs rhs => .compose (isolateTracePrinter lhs) (isolateTracePrinter rhs)
+  | .tagged tag msg => .tagged tag (isolateTracePrinter msg)
+  | .trace data msg children => .trace data (isolateTracePrinter msg) (children.map isolateTracePrinter)
+  | msg => msg
+
 /-- Build a trace element from a native Meta operation's contextualized message. -/
 def nativeMetaTrace (ref : Syntax) (cls : Name) (msg : MessageData) (outcome start stop : Nat)
     (heartbeats : Bool) (children : Array TraceElem) : TraceElem :=
@@ -2718,7 +2736,13 @@ def nativeMetaTrace (ref : Syntax) (cls : Name) (msg : MessageData) (outcome sta
     startTime := start.toFloat / scale
     stopTime := stop.toFloat / scale
   }
-  { ref, msg := .trace data msg (children.map (·.msg)) }
+  let node (header : MessageData) := MessageData.trace data header (children.map (·.msg))
+  let msg := isolateTracePrinter msg
+  let msg := match result?, msg with
+    | some _, .withNamingContext naming (.withContext ctx header) =>
+      .withContext ctx (node (.withNamingContext naming header))
+    | _, _ => node msg
+  { ref, msg }
 
 def appendNativeMetaTraces (state : Core.State) (entries : Array TraceElem) : Core.State :=
   { state with traceState.traces := entries.foldl (·.push ·) state.traceState.traces }
