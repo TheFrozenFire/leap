@@ -370,7 +370,7 @@ fn ordered_entries_release_each_project_field_when_the_last_reader_leaves() {
     for keep_reader in [false, true] {
         let project = State(lean_rt::prims::array::mk_array(&[bx(3)]));
         let fields = [empty_array_literal(), project.0, project.0];
-        let cached = OrderedEntries::new(&fields, vec![project.0, project.0]);
+        let cached = OrderedEntries::new(&fields, vec![project.0, project.0], false);
         let reader = keep_reader.then(|| cached.array.clone());
         assert_eq!(unsafe { (*project.0).rc }, 3);
         drop(cached);
