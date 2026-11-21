@@ -50,6 +50,7 @@ pub fn table<C: Core>() -> Vec<Extern<MetaHost<C>>> {
         t("lean_instantiate_level_mvars", "Lean.instantiateLevelMVarsImp", Opaque, boundary::instantiate_lmvars::<C>()),
         t("lean_eval_check_meta", "_private.Lean.Environment.0.Lean.Environment.evalCheckMeta", Opaque, env::eval_check_meta::<C>()),
         t("lean_eval_const", "_private.Lean.Environment.0.Lean.Environment.evalConstCore", Opaque, env::eval_const::<C>()),
+        t("lean_eval_main", "_private.Lean.Shell.0.Lean.runMain", Opaque, env::run_main::<C>()),
         t("lean_run_init", "Lean.runInit", Opaque, env::run_init::<C>()),
     ]
 }
