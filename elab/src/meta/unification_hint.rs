@@ -127,6 +127,7 @@ impl Meta {
         self.caches.defeq.clear();
         self.caches.binding.clear();
         self.whnf_memo = super::empty_whnf_memo();
+        self.zeta_stash = [None, None];
         self.dq.transient.clear();
         self.xcache.clear_answers();
         self.synth.cache.clear();
