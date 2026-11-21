@@ -917,7 +917,7 @@ impl<C: Core> Elab<C> {
     /// `tryInst`.
     fn plan_try_inst(&mut self, cls: Name, plan: Vec<Expr>, processing: Vec<Expr>, goal: Expr, val: Expr, order: &[u32]) -> R<Vec<Expr>> {
         let t = self.m.infer(val)?;
-        let (xs, _, body) = self.meta_telescope_reducing(t);
+        let (xs, _, body) = self.m.meta_telescope_reducing(t);
         if !self.m.is_def_eq(goal, body)? {
             return err("instance does not apply");
         }
@@ -999,7 +999,7 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             let ct = self.m.find(ctor).map(|c| c.ty).ok_or_else(|| Ex::Error("unknown constructor".into()))?;
-            let (xs, bis, _) = self.meta_telescope_reducing(ct);
+            let (xs, bis, _) = self.m.meta_telescope_reducing(ct);
             if bis.iter().any(|&bi| bi != BI::Default) {
                 return err("Every field of the constructor must be explicit");
             }
@@ -1037,7 +1037,7 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             let ct = self.m.find(ctor).map(|c| c.ty).ok_or_else(|| Ex::Error("unknown constructor".into()))?;
-            let (xs, _, _) = self.meta_telescope_reducing(ct);
+            let (xs, _, _) = self.m.meta_telescope_reducing(ct);
             let short = self.m.st_ref().names.last_str(ctor).unwrap_or_default().to_string();
             let vs: Vec<Syntax> = xs.iter().map(|_| self.ds_fresh("v")).collect();
             let es: Vec<Syntax> = if term { xs.iter().map(|_| self.ds_fresh("e")).collect() } else { Vec::new() };
