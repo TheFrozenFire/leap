@@ -122,6 +122,8 @@ impl<C: Core> Elab<C> {
             crate::modules::Exported::AsIs
         };
         self.add_derived(crate::env::Const { name, lparams: c.lparams, ty, kind: crate::env::Kind::Thm { value, all: crate::env::Block::Alone }, unsafe_: false }, exported, &["protected"])?;
+        let reference = self.get_ref().clone();
+        self.add_declaration_ranges(name, &reference, &Syntax::missing());
         Ok(name)
     }
 
@@ -183,6 +185,8 @@ impl<C: Core> Elab<C> {
         if !self.m.st_ref().names.prefix(name).is_anon() {
             self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::Protected, name));
         }
+        let reference = self.get_ref().clone();
+        self.add_declaration_ranges(name, &reference, &Syntax::missing());
         Ok(())
     }
 

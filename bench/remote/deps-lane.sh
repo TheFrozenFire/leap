@@ -1,36 +1,63 @@
 #!/usr/bin/env bash
-# deps-lane.sh OUT: the dependency validation of this checkout's HEAD into OUT (README): the parts of deps-part.sh,
-# each a remote-run of this checkout (core, Lean's Init and Std, first, then mathlib, the Mathlib modules the three
-# projects import, on a worker slot; then small on a worker slot, and mathlib-all and lean (Lean core's Lean on Init and Std)
-# each on an xlarge VM, at the same time), a part whose remote-run fails
-# before or around its build (exit 255) once more, then deps-board.py's board.
+# deps-lane.sh OUT: build the dependency board for this checkout, resuming incomplete parts in OUT.
 set -euo pipefail
 tree=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
-[ ! -e "$1" ] || { echo "deps-lane.sh: $1 exists" >&2; exit 1; }
+source "$tree/bench/remote/lib.sh"
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
-git -C "$tree" rev-parse HEAD > "$out/revision"
-printf '%s\n' core mathlib small mathlib-all lean > "$out/parts.txt"
+exec 8>"$out/.lock"
+flock -n 8
+shared_pin
+trap shared_unpin EXIT
+export REMOTE_SHARED_GENERATION=$SHARED_PINNED
+sha=$(git -C "$tree" rev-parse HEAD)
+for item in revision generation; do
+  value=$sha
+  [ "$item" = revision ] || value=$SHARED_PINNED
+  if [ -e "$out/$item" ] && [ "$(cat "$out/$item")" != "$value" ]; then
+    echo "deps-lane.sh: $out already belongs to a different $item" >&2
+    exit 1
+  fi
+  printf '%s\n' "$value" > "$out/$item"
+done
+parts=(core mathlib small mathlib-all lean)
+printf '%s\n' "${parts[@]}" > "$out/parts.txt"
 start=$(date +%s)
-# part PART [VAR=VALUE...]: deps-part.sh PART through remote-run, with the variables given; its stderr (the slot,
-# the build, the job's peak memory) in OUT/PART.remote.log.
+
 part() {
   local p=$1 s try t
   shift
+  [ ! -e "$out/$p.done" ] || return 0
   t=$(date +%s)
   for try in 1 2; do
     s=0
     (cd "$tree" && env "$@" bench/remote/remote-run bench/remote/deps-part.sh "$out" "$p") >> "$out/$p.remote.log" 2>&1 || s=$?
-    [ "$s" = 255 ] || break
+    if jq -e '.complete' "$out/$p/summary.json" > /dev/null 2>&1 && [ "$s" != 255 ]; then
+      touch "$out/$p.done"
+      break
+    fi
   done
   echo "$p: exit $s, $(( $(date +%s) - t )) s" >> "$out/timing.txt"
-  [ "$s" = 255 ] || echo "$p" >> "$out/complete.txt"
 }
-part core
-part mathlib
+part core &
+part mathlib REMOTE_TYPE=xlarge "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib" &
 part small &
-part mathlib-all REMOTE_TYPE=xlarge &
+part mathlib-all REMOTE_TYPE=xlarge "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib-all" &
 part lean REMOTE_TYPE=xlarge &
 wait
+
+: > "$out/complete.txt"
+for p in "${parts[@]}"; do
+  if [ -e "$out/$p.done" ]; then
+    printf '%s\n' "$p" >> "$out/complete.txt"
+  fi
+done
 echo "total: $(( $(date +%s) - start )) s" >> "$out/timing.txt"
 python3 -B "$tree/bench/deps-board.py" "$out"
+if [ "$(wc -l < "$out/complete.txt")" -ne "${#parts[@]}" ]; then
+  exit 1
+fi
+if [ -d "$out/checkpoints" ]; then
+  rm -r "$out/checkpoints"
+fi
+touch "$out/finished"

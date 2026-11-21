@@ -13,7 +13,7 @@ use std::rc::Rc;
 /// A file being parsed, and where its next command starts (`ModuleParserState`).
 pub struct File {
     pub src: Rc<str>,
-    lines: Vec<u32>,
+    pub(crate) lines: Vec<u32>,
     pub pos: u32,
     pub recovering: bool,
     has_leading: bool,

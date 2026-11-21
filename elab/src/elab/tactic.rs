@@ -661,7 +661,7 @@ impl<C: Core> Elab<C> {
             return self.tac_change(&stx.arg(1), &stx.arg(2), goals);
         }
         if k == kk.tactic_show || k == kk.tactic_show_mathlib {
-            return self.tac_change(&stx.arg(1), &Syntax::node(self.k.null, vec![]), goals);
+            return self.tac_show(&stx.arg(1), goals);
         }
         if k == kk.tactic_decide {
             return self.tac_decide(stx, goals);
@@ -982,7 +982,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `Tactic.runTermElab` shares the tactic's pending synthetic metavariables.
     /// A tactic alternative elaborates terms with error recovery disabled.
-    fn run_term_elab<T>(&mut self, postpone: Postpone, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+    pub(super) fn run_term_elab<T>(&mut self, postpone: Postpone, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let saved = self.err_to_sorry;
         self.err_to_sorry &= self.tactic_recover;
         let result = f(self).and_then(|value| {
@@ -1054,7 +1054,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `filterOldMVars (← getMVars e) mvarCounterSaved`.
-    fn fresh_term_mvars(&mut self, e: Expr, mark: u32) -> Vec<u32> {
+    pub(super) fn fresh_term_mvars(&mut self, e: Expr, mark: u32) -> Vec<u32> {
         self.m.get_mvars(e).into_iter().filter(|&m| m >= mark).collect()
     }
 
@@ -1094,7 +1094,7 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    fn collect_goal_holes(&mut self, val: Expr, mark: u32, parent: Name, suffix: Name, allow_natural: bool) -> R<Goals> {
+    pub(super) fn collect_goal_holes(&mut self, val: Expr, mark: u32, parent: Name, suffix: Name, allow_natural: bool) -> R<Goals> {
         let mut new = self.mvars_no_delayed(val);
         new.retain(|&m| m >= mark && !self.is_let_rec_aux_mvar(m));
         new.sort_unstable();
