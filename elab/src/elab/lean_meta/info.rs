@@ -5,7 +5,7 @@
 //! variables and metavariables get names of the conversion's own, distinct from every other conversion's.
 use super::{MetaHost, env, handles, parser, syntax};
 use crate::core::Core;
-use crate::elab::info_tree::{Context, Elaborator, Info, LeanTree, Tree};
+use crate::elab::info_tree::{Context, Elaborator, Info, InfoAssignment, LeanTree, Tree};
 use crate::expr::{E, Expr};
 use crate::level::{LNode, Level};
 use crate::meta::Ctx;
@@ -170,9 +170,7 @@ impl Conv {
     /// The conversion's name for metavariable `m`, which its context declares.
     fn mvar<C: Core>(&mut self, rt: &mut Rt<H<C>>, m: u32) -> O {
         if self.live {
-            let n = handles::mvar_name(&mut rt.host, m);
-            inc(n);
-            return n;
+            return handles::mvar_name(&mut rt.host, m).into_raw();
         }
         if self.mvars_seen.insert(m) {
             self.mvars.push(m);
@@ -239,7 +237,7 @@ impl Conv {
     /// stack since terms can be very deep.
     fn expr<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Expr) -> R<O> {
         if self.live {
-            return Ok(handles::expr(&mut rt.host, e));
+            return Ok(handles::expr(&mut rt.host, e).into_raw());
         }
         let mut stack = vec![(e, false)];
         while let Some((x, ready)) = stack.pop() {
@@ -290,11 +288,11 @@ impl Conv {
                     call(rt, ctor[tags::LET], &[y as u64, kid(self, t), kid(self, v), kid(self, b), nondep as u64])?
                 }
                 E::Nat(_) | E::BigNat(_) | E::Str(_) => {
-                    let l = handles::literal(&mut rt.host, x, n);
+                    let l = handles::literal(&mut rt.host, x, n).into_raw();
                     call(rt, ctor[tags::LIT], &[l as u64])?
                 }
                 E::MData(kv, y) => {
-                    let kv = handles::kvmap(&mut rt.host, kv);
+                    let kv = handles::kvmap(&mut rt.host, kv).into_raw();
                     call(rt, ctor[tags::MDATA], &[kv as u64, kid(self, y)])?
                 }
                 E::Proj(s, j, y) => {
@@ -491,9 +489,7 @@ impl Conv {
             Info::FVarAlias { user_name, id, base } => {
                 let un = syntax::lean_name(&mut rt.host, *user_name);
                 let fvar = |s: &Self, rt: &mut Rt<H<C>>, x: u32| if s.live {
-                    let n = handles::fvar_name(&mut rt.host, x);
-                    inc(n);
-                    n
+                    handles::fvar_name(&mut rt.host, x).into_raw()
                 } else {
                     Self::var(s.fvar_prefix, x)
                 };
@@ -707,7 +703,7 @@ impl Conv {
         }
         let r = unsafe {
             if tag(o) == EXTERNAL {
-                let (_, l) = handles::handle_id(&mut rt.host, o)?;
+                let (_, l) = handles::handle_id(&mut rt.host, Ref::from_raw(o))?;
                 let l = rt.host.elab().m.instantiate_level(Level(l));
                 self.level(rt, l)?
             } else {
@@ -751,7 +747,7 @@ impl Conv {
         }
         let r = unsafe {
             if tag(o) == EXTERNAL {
-                let (_, e) = handles::handle_id(&mut rt.host, o)?;
+                let (_, e) = handles::handle_id(&mut rt.host, Ref::from_raw(o))?;
                 self.term(rt, Expr(e))?
             } else {
                 let ctor = rt.host.hs.expr_ctor;
@@ -869,14 +865,14 @@ fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<O> {
 
 /// The trees `ts` of the current declaration as Lean's, their holes, also those of the trees Lean code recorded,
 /// filled in by the trees `holes` assigns.
-pub(super) fn convert<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap<u32, Tree>) -> R<Vec<LeanTree>> {
+pub(super) fn convert<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment) -> R<Vec<LeanTree>> {
     let empty = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
     let mctx = unsafe { copy_ctor(empty) };
     dec(empty);
     convert_with(rt, ts, holes, mctx, false)
 }
 
-fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap<u32, Tree>, mctx: O, live: bool) -> R<Vec<LeanTree>> {
+fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment, mctx: O, live: bool) -> R<Vec<LeanTree>> {
     rt.host.info_epoch += 1;
     let epoch = rt.host.info_epoch;
     let prefix = |s: &str| lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), s), epoch);
@@ -907,7 +903,7 @@ fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap<u32, 
     r
 }
 
-fn convert_all<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap<u32, Tree>) -> R<Vec<LeanTree>> {
+fn convert_all<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment) -> R<Vec<LeanTree>> {
     let mut out = Vec::with_capacity(ts.len());
     for t in ts {
         out.push(tree(rt, t)?);
@@ -934,7 +930,7 @@ fn convert_all<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap<u32, T
 
 /// Hand the trees the native elaborator recorded for a command Lean code had it elaborate to the command state
 /// `s_ref` (`Command.State` in a reference) of that Lean code.
-pub(super) fn push_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, ts: &[Tree], holes: &FxHashMap<u32, Tree>) -> R<()> {
+pub(super) fn push_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, ts: &[Tree], holes: &InfoAssignment) -> R<()> {
     let ts = convert(rt, ts, holes)?;
     let objs: Vec<O> = ts.iter().map(|t| {
         inc(t.0);
@@ -1053,7 +1049,7 @@ pub(super) fn push_core_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, mctx: O, ts:
         return Ok(());
     }
     inc(mctx);
-    let ts = convert_with(rt, ts, &FxHashMap::default(), mctx, true)?;
+    let ts = convert_with(rt, ts, &InfoAssignment::default(), mctx, true)?;
     let objs: Vec<O> = ts.iter().map(|t| {
         inc(t.0);
         t.0
@@ -1083,7 +1079,7 @@ pub(super) fn freeze_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O) -> R<()
     if ts.is_empty() {
         return Ok(());
     }
-    let frozen = convert(rt, &ts, &FxHashMap::default())?;
+    let frozen = convert(rt, &ts, &InfoAssignment::default())?;
     let objs: Vec<O> = frozen.iter().map(|t| {
         inc(t.0);
         t.0

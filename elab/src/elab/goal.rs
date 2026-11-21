@@ -57,12 +57,6 @@ impl<C: Core> Elab<C> {
         self.m.instantiate_mvars(ty)
     }
 
-    /// Lean's `getLocalHyps`: the current context's variables less implementation details (a recursive declaration's
-    /// own auxiliary declaration among them).
-    pub(super) fn local_hyps(&self) -> Vec<u32> {
-        self.m.ctx_fvars(self.m.lctx()).into_iter().filter(|&x| !self.m.fdecl(x).impl_detail && self.aux_rec_name(x).is_none()).collect()
-    }
-
     /// Whether `e` mentions the free variable `x`.
     pub(super) fn depends_on(&mut self, e: Expr, x: u32) -> bool {
         self.fvar_dependency(e, x, false)
@@ -116,7 +110,7 @@ impl<C: Core> Elab<C> {
     /// ordinary `let` values and every declaration's type contribute dependencies.
     pub(super) fn decl_depends_on(&mut self, y: u32, x: u32) -> bool {
         let d = self.m.fdecl(y);
-        let (t, v) = (d.ty, if d.nondep { None } else { d.val });
+        let (t, v) = (d.ty, d.visible_value());
         self.expr_depends_on(t, x) || v.is_some_and(|v| self.expr_depends_on(v, x))
     }
 
@@ -292,12 +286,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn intro_error<A>(&mut self, g: u32, message: &str) -> R<A> {
-        let header = format!("Tactic `introN` failed: {message}");
-        if self.discarding_errors > 0 {
-            return err(header);
-        }
-        let goal = self.render_goals(&[g], "Leap.tacticGoalsMessage").unwrap_or_else(|_| self.show(self.m.mdecl(g).ty));
-        err(format!("{header}\n\n{goal}"))
+        self.throw_tactic_ex("introN", g, message.into())
     }
 
     /// Lean's `mkFreshBinderNameForTactic`: under `tactic.hygienic` an inaccessible name based on `n`, otherwise

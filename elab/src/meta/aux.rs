@@ -9,6 +9,7 @@ pub struct AuxDecls {
     declarations: Vec<Const>,
     by_name: FxHashMap<Name, usize>,
     frozen: Snapshot,
+    revision: u64,
 }
 
 /// Closed declaration prefixes shared by realization environments. A branch appends its own declarations
@@ -27,9 +28,14 @@ impl AuxDecls {
     pub fn push(&mut self, c: Const) {
         self.by_name.insert(c.name, self.declarations.len());
         self.declarations.push(c);
+        self.revision += 1;
     }
     /// Restore the branch to its first `len` declarations. Snapshots handed to realizations retain their own prefix.
     pub fn truncate(&mut self, len: usize) {
+        if len == self.len() {
+            return;
+        }
+        self.revision += 1;
         let inherited = self.inherited.declarations.len();
         let keep = len.checked_sub(inherited).expect("cannot truncate inherited declarations");
         let removed: Vec<Name> = self.declarations.drain(keep..).map(|c| c.name).collect();
@@ -51,11 +57,15 @@ impl AuxDecls {
         }
     }
     pub fn clear(&mut self) {
+        if !self.is_empty() {
+            self.revision += 1;
+        }
         self.inherited = Snapshot::default();
         self.frozen = Snapshot::default();
         self.declarations.clear();
         self.by_name.clear();
     }
+    pub(super) fn revision(&self) -> u64 { self.revision }
     pub fn len(&self) -> usize { self.inherited.declarations.len() + self.declarations.len() }
     pub fn is_empty(&self) -> bool { self.inherited.declarations.is_empty() && self.declarations.is_empty() }
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Const> {

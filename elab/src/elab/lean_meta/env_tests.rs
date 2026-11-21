@@ -192,8 +192,8 @@ fn check_attribute_declarations() {
     let ty = elab.m.st().persist(ty).unwrap();
     let value = elab.m.st().persist(value).unwrap();
     elab.m.add_const(Const { name: parent, lparams: vec![], ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: crate::env::Block::Alone, partial: false }, unsafe_: false }, Exported::AsIs);
-    let cv = mk(0, &[lean_name(&mut rt.host, theorem), bx(0), expr(&mut rt.host, ty)], 0);
-    let val = mk(0, &[cv, expr(&mut rt.host, value), bx(0)], 0);
+    let cv = mk(0, &[lean_name(&mut rt.host, theorem), bx(0), expr(&mut rt.host, ty).into_raw()], 0);
+    let val = mk(0, &[cv, expr(&mut rt.host, value).into_raw(), bx(0)], 0);
     let decl = mk(2, &[val], 0);
     let env_root = environment(rt, Name(0)).unwrap();
     let env = env_root.0;
@@ -404,4 +404,29 @@ fn forwarding_an_installation_keeps_the_inner_snapshot_and_reuse_gets_a_new_bind
     assert!(!exts.hidden_at(outer.0, name));
     assert!(!exts.sees_epoch(reused, outer_epoch));
     assert!(!std::rc::Rc::ptr_eq(&inner_binding.retired, &exts.added_at[&name.0].retired));
+}
+
+#[test]
+fn discarding_realization_aliases_preserves_live_installations() {
+    let mut exts = Exts::default();
+    let module = Name(2);
+    let (native, earlier, speculative) = (Name(10), Name(11), Name(12));
+    let root = State(constants_object(&exts, 0, &exts.added_at));
+    let restored = unsafe { &*(external_data(root.0) as *const Constants) };
+    let prior = exts.enter_constants_epoch(module, 0, &[earlier]);
+    let fork = exts.enter_constants_epoch_with_ownership(
+        module, 0, [(native, false), (earlier, false), (speculative, true)],
+    );
+    let branch = State(constants_object(&exts, fork, &exts.added_at));
+    assert!(!exts.hidden_at(branch.0, native));
+    assert!(exts.hidden_at(root.0, native));
+    assert!(exts.retract_binding(native.0, prior, restored).is_none());
+    assert!(!exts.added_at.contains_key(&native.0));
+    assert!(!exts.hidden_at(root.0, native));
+
+    assert!(exts.retract_binding(earlier.0, prior, restored).is_none());
+    assert_eq!(exts.added_at[&earlier.0].epoch, prior);
+    assert!(exts.hidden_at(root.0, earlier));
+    assert!(exts.retract_binding(speculative.0, prior, restored).is_some());
+    assert!(!exts.added_at.contains_key(&speculative.0));
 }

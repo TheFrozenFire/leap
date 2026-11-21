@@ -41,6 +41,7 @@ mod simp;
 pub use simp::{LeanDisch, LeanEnv, LeanSimproc, LeanThms};
 pub use env::ScopeOp;
 mod state;
+mod tactic_dispatch;
 mod syntax;
 mod terms;
 mod trie;
@@ -138,7 +139,9 @@ pub struct HostFns {
     transform_visit: [u32; 3],
     discr_tree: [u32; 4],
     discr_keys: [u32; 5],
-    never_extract: [u32; 2],
+    never_extract_attr: u32,
+    no_fallback_attr: u32,
+    has_tag: u32,
     grind_classify: [u32; 5],
     grind_proof: [u32; 3],
     grind_mark: [u32; 7],
@@ -298,7 +301,9 @@ impl<C: Core> Host for MetaHost<C> {
         Ok(())
     }
     fn retain_value(rt: &mut Rt<Self>, value: O) -> lean_rt::interp::R<O> { env::retain_value(rt, value) }
-    fn ext_value(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<O> { handles::native_term(rt, o) }
+    fn ext_value(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<O> {
+        handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw)
+    }
     /// A task runs on its own copy of Lean's state (`Core.wrapAsync`): the auxiliary declarations it adds and the
     /// lemmas and matchers it caches are the copy's, which the task's caller does not get, and it names them from a child of the
     /// declaration name generator (`DeclNameGenerator.mkChild`), the parent moving past one index.
@@ -350,34 +355,34 @@ impl<C: Core> Host for MetaHost<C> {
         Ok(true)
     }
     fn ext_tag(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<usize> {
-        let t = handles::case_tag(rt, o);
+        let t = handles::case_tag(rt, unsafe { Ref::from_raw(o) });
         if rt.trace {
             eprintln!("[hook] case {o:?} = {t:?}");
         }
         t
     }
     fn ext_proj(rt: &mut Rt<Self>, o: O, i: usize) -> lean_rt::interp::R<O> {
-        let r = handles::proj(rt, o, i);
+        let r = handles::proj(rt, unsafe { Ref::from_raw(o) }, i).map(Ref::raw);
         if rt.trace {
             eprintln!("[hook] proj {o:?}.{i} = {r:?}");
         }
         r
     }
     fn ext_sproj(rt: &mut Rt<Self>, o: O, n: usize, off: usize) -> lean_rt::interp::R<u64> {
-        handles::sproj(rt, o, n, off)
+        handles::sproj(rt, unsafe { Ref::from_raw(o) }, n, off)
     }
     fn ext_expr_flags(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<u64> {
-        handles::expr_flags(rt, o)
+        handles::expr_flags(rt, unsafe { Ref::from_raw(o) })
     }
     fn ext_expr_app(rt: &mut Rt<Self>, f: O, a: O) -> lean_rt::interp::R<O> {
-        handles::app(rt, f, a)
+        handles::app(rt, unsafe { Obj::from_raw(f) }, unsafe { Obj::from_raw(a) }).map(Obj::into_raw)
     }
     fn ext_expr_app_fn(rt: &mut Rt<Self>, o: O, mdata: bool) -> lean_rt::interp::R<O> {
-        let (head, _) = handles::app_spine(rt, o, mdata)?;
-        Ok(handles::expr(&mut rt.host, head))
+        let (head, _) = handles::app_spine(rt, unsafe { Ref::from_raw(o) }, mdata)?;
+        Ok(handles::expr(&mut rt.host, head).into_raw())
     }
     fn ext_expr_app_num_args(rt: &mut Rt<Self>, o: O, mdata: bool) -> lean_rt::interp::R<usize> {
-        handles::app_spine(rt, o, mdata).map(|(_, n)| n)
+        handles::app_spine(rt, unsafe { Ref::from_raw(o) }, mdata).map(|(_, n)| n)
     }
 }
 
@@ -683,10 +688,21 @@ enum TermOut {
     AbortTactic,
 }
 
-/// The goals an interpreted tactic leaves, including when it calls `throwAbortTactic`.
-enum TacticOut {
-    Done(Goals),
-    Aborted(Goals),
+/// State and exception from an interpreted tactic handler.
+struct TacticOut {
+    goals: Goals,
+    result: R<()>,
+}
+
+/// An internal Lean exception whose payload is carried back to an enclosing Lean handler.
+#[derive(Clone)]
+pub struct InternalException {
+    value: env::State,
+    pub(crate) name: String,
+}
+
+impl std::fmt::Debug for InternalException {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.name) }
 }
 
 /// The entries of a `KeyedDeclsAttribute` (a `ScopedEnvExtension` of `OLeanEntry { key, declName }`:
@@ -958,7 +974,9 @@ impl<C: Core> Meta<C> {
             transform_visit: terms::transform::callbacks(&mut rt),
             unfold_queries: ["Lean.getReducibilityStatusCore", "Lean.Environment.getProjectionFnInfo?"].map(|n| fun(&mut rt, n)),
             discr_keys: ["Lean.Meta.DiscrTree.reduceDT", "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.toNatLit?", "Lean.Meta.isMatcherAppCore?", "Lean.isRecCore", "Lean.MVarId.isReadOnlyOrSyntheticOpaque"].map(|n| fun(&mut rt, n)),
-            never_extract: ["Lean.neverExtractAttr", "Lean.TagAttribute.hasTag"].map(|n| fun(&mut rt, n)),
+            never_extract_attr: fun(&mut rt, "Lean.neverExtractAttr"),
+            no_fallback_attr: fun(&mut rt, "Lean.Elab.Tactic.noFallbackAttr"),
+            has_tag: fun(&mut rt, "Lean.TagAttribute.hasTag"),
             discr_tree: ["Lean.Meta.whnfCore", "Lean.Meta.unfoldDefinition?", "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getKeyArgs", "Lean.Expr.etaExpandedStrict?"].map(|n| fun(&mut rt, n)),
             grind_classify: ["Lean.getConstInfo._at_._private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.classifyResultType.spec_0", "Lean.ConstantInfo.instantiateTypeLevelParams", "Lean.FVarId.getType", "Lean.Meta.isPropQuick", "Lean.Meta.isProofQuick"].map(|n| fun(&mut rt, n)),
             proposition_whnf: fun(&mut rt, "Lean.Meta.whnfD"),
@@ -999,9 +1017,15 @@ impl<C: Core> Meta<C> {
                 eprintln!("[init] failed: {f}");
             }
         }
-        let f = fun(&mut rt, "Leap.initSearchPath");
-        let out = rt.call(f, &[bx(0) as u64]).unwrap_or_else(|t| panic!("meta layer: Leap.initSearchPath: {}", t.0)) as O;
-        dec(env::est_value(&mut rt, out, "the search path").unwrap_or_else(|t| panic!("meta layer: {}", t.0)));
+        let initialized_modules: Vec<_> = rt.host.im.modules.iter().map(|m| {
+            inc(m.name);
+            m.name
+        }).collect();
+        let initialized_modules = env::State(lean_rt::prims::array::mk_array(&initialized_modules));
+        let f = fun(&mut rt, "Leap.initRuntime");
+        let out = rt.call_borrowing(f, &[initialized_modules.0 as u64, bx(0) as u64])
+            .unwrap_or_else(|t| panic!("meta layer: Leap.initRuntime: {}", t.0)) as O;
+        dec(env::est_value(&mut rt, out, "the import runtime").unwrap_or_else(|t| panic!("meta layer: {}", t.0)));
         if file_build() {
             let f = fun(&mut rt, "Lean.Elab.macroAttribute");
             let attr = env::State(rt.call(f, &[]).expect("the macro attribute") as O);
@@ -1420,7 +1444,7 @@ impl<C: Core> Meta<C> {
             None => bx(0),
             Some(t) => unsafe {
                 let o = alloc_ctor(1, 1, 0);
-                ctor_set(o, 0, handles::expr(&mut rt.host, t));
+                ctor_set(o, 0, handles::expr(&mut rt.host, t).into_raw());
                 o
             },
         };
@@ -1447,7 +1471,7 @@ impl<C: Core> Meta<C> {
             // The synthetic metavariables it left pending become the caller's, as in Lean's one term state.
             register_pending(rt, ctor_get(ran.out.0, frame::OUT_PENDING)).map_err(tr)?;
         }
-        let e = handles::to_expr(&mut rt.host, term).map_err(tr)?;
+        let e = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(term) }).map_err(tr)?;
         Ok(TermOut::Term(e))
     }
 
@@ -1502,7 +1526,32 @@ impl<C: Core> Meta<C> {
             Err(frame::Thrown::Unsupported) => return Ok(None),
             Err(t) => return Err(thrown_message(rt, t)),
         };
-        let aborted = unsafe { tag(gs) == 1 };
+        let result = if unsafe { tag(gs) } == 0 {
+            Ok(())
+        } else {
+            use crate::meta::{ErrMsg, Ex};
+            let ex = unsafe { ctor_get(gs, 1) };
+            Err(match frame::classify(rt, ex).map_err(tr)? {
+                frame::Thrown::Unsupported => return Ok(None),
+                frame::Thrown::AbortTactic => Ex::AbortTactic,
+                frame::Thrown::Postpone => Ex::Postpone,
+                frame::Thrown::Stuck => Ex::Stuck,
+                frame::Thrown::AutoBound(n) => Ex::AutoBound(n),
+                frame::Thrown::Abort => Ex::Abort,
+                frame::Thrown::AbortTerm => Ex::AbortTerm,
+                frame::Thrown::Internal(name) => Ex::Internal(InternalException {
+                    value: env::State(env::retain_value(rt, ex).map_err(tr)?),
+                    name,
+                }),
+                frame::Thrown::Error(text) => {
+                    let reference = syntax::of_lean(&mut rt.host, unsafe { ctor_get(ex, 0) });
+                    let data = StructuredMessage::retained(rt, unsafe { ctor_get(ex, 1) }).map_err(tr)?;
+                    let mut message = ErrMsg::from(text).with_structure(data);
+                    message.set_ref(&reference);
+                    Ex::Error(message)
+                }
+            })
+        };
         let out = goals_of(&mut rt.host, unsafe { ctor_get(gs, 0) }).map_err(tr)?;
         if rt.trace_frames {
             let e = rt.host.elab();
@@ -1516,7 +1565,7 @@ impl<C: Core> Meta<C> {
             eprintln!("[meta] {} goals in: {:?}", e.m.st_ref().names.display(e.module), show(e, goals));
             eprintln!("[meta] goals out: {:?}", show(e, &out));
         }
-        Ok(Some(if aborted { TacticOut::Aborted(out) } else { TacticOut::Done(out) }))
+        Ok(Some(TacticOut { goals: out, result }))
     }
 }
 
@@ -1546,7 +1595,7 @@ fn pending_errors<C: Core>(rt: &mut Rt<MetaHost<C>>, from: usize) -> Vec<String>
 /// unassigned.
 pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) -> lean_rt::interp::R<()> {
     for &p in boundary::objs(pending).iter() {
-        let mv = handles::to_expr(&mut rt.host, unsafe { ctor_get(p, 0) })?;
+        let mv = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }.field(0))?;
         let e = rt.host.elab();
         let crate::expr::E::MVar(id) = e.m.st_ref().get(mv) else { continue };
         if e.m.is_assigned(id) {
@@ -1556,8 +1605,8 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
         let kind = match unsafe { tag(p) } {
             0 => crate::elab::SynthKind::TypeClass,
             1 => {
-                let expected = handles::to_expr(&mut rt.host, unsafe { ctor_get(p, 1) })?;
-                let v = handles::to_expr(&mut rt.host, unsafe { ctor_get(p, 2) })?;
+                let expected = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }.field(1))?;
+                let v = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }.field(2))?;
                 crate::elab::SynthKind::Coe { e: v, expected }
             }
             2 => {
@@ -1606,8 +1655,7 @@ fn trace_classes() -> O {
 pub fn lean_goals<C: Core>(h: &mut MetaHost<C>, goals: &[u32]) -> O {
     let mut l = bx(0);
     for &g in goals.iter().rev() {
-        let n = handles::mvar_name(h, g);
-        inc(n);
+        let n = handles::mvar_name(h, g).into_raw();
         unsafe {
             let c = alloc_ctor(1, 2, 0);
             ctor_set(c, 0, n);
@@ -1839,7 +1887,7 @@ pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path, co
         let hash = blake3::hash(module.as_bytes());
         // Keep preferred mappings below the 47-bit user-address ceiling, away from low executable mappings.
         let base = (1usize << 32) + (((u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("8 bytes")) % (1 << 30)) << 16) as usize);
-        let written = lean_rt::region::write(path, root, base, &mut |o| handles::native_term(rt, o).map_err(|Trap(t)| t));
+        let written = lean_rt::region::write(path, root, base, &mut |o| handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw).map_err(|Trap(t)| t));
         dec(root);
         let written = written.map_err(|e| format!("meta layer: writing the module's entries: {e}"))?;
         let region = written.map(path).map_err(|e| format!("meta layer: reading the module's entries: {e}"))?;
@@ -1948,9 +1996,10 @@ fn env_library(roots: &[String], indirect: &[String], key: &str, profile: bool) 
         panic!("locking {}: {}", dir.display(), std::io::Error::last_os_error());
     }
     if !lib.exists() {
-        let list = dir.join(format!("{key}.modules"));
+        // The native-env argument files belong to this builder, even if another process also builds this library.
+        let list = dir.join(format!("{key}-{}.modules", std::process::id()));
         std::fs::write(&list, roots.join("\n")).unwrap_or_else(|e| panic!("{}: {e}", list.display()));
-        let ind = dir.join(format!("{key}.indirect"));
+        let ind = dir.join(format!("{key}-{}.indirect", std::process::id()));
         std::fs::write(&ind, indirect.join("\n")).unwrap_or_else(|e| panic!("{}: {e}", ind.display()));
         let args = [lib.display().to_string(), list.display().to_string(), if profile { "profile" } else { "native" }.to_string(), ind.display().to_string()];
         // Unit tests run in the test harness's executable, which has no leap-elab commands: they build in process.
@@ -2293,10 +2342,9 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         let caller = std::mem::replace(&mut rt.host.elab, self);
         let result = messages::run_frame(rt, src, self.m.lctx(), &roots, |rt, spec| {
-            let args: Vec<_> = levels.iter().map(|&l| handles::level(&mut rt.host, l)).collect();
-            let args = env::State(lean_rt::prims::array::mk_array(&args));
+            let args = Obj::array(levels.iter().map(|&l| handles::level(&mut rt.host, l)));
             let f = rt.find_str("Leap.inductiveUniverseWarning").expect("Leap.inductiveUniverseWarning");
-            rt.call_borrowing(f, &[spec as u64, args.0 as u64, bx(0) as u64])
+            rt.call_borrowing(f, &[spec as u64, args.borrow().raw() as u64, bx(0) as u64])
         });
         rt.host.elab = caller;
         result.map(drop).map_err(|Trap(text)| crate::meta::Ex::error(text))
@@ -2360,7 +2408,7 @@ impl<C: Core> Elab<C> {
 
     /// The current declaration's info trees `ts` as Lean's (`info::convert`), which outlive it, with the holes
     /// `holes` assigns filled in; `None` without the meta layer.
-    pub(crate) fn lean_meta_info_trees(&mut self, ts: &[crate::elab::info_tree::Tree], holes: &FxHashMap<u32, crate::elab::info_tree::Tree>) -> Option<Result<Vec<crate::elab::info_tree::LeanTree>, String>> {
+    pub(crate) fn lean_meta_info_trees(&mut self, ts: &[crate::elab::info_tree::Tree], holes: &crate::elab::info_tree::InfoAssignment) -> Option<Result<Vec<crate::elab::info_tree::LeanTree>, String>> {
         let meta = Meta::<C>::get()?;
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
@@ -2585,7 +2633,7 @@ impl<C: Core> Elab<C> {
         let meta = Meta::<C>::get().ok_or_else(|| crate::meta::Ex::error("term rendering requires the Lean meta layer"))?;
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
-        let r = meta.render_string("Leap.hintTerm", self.m.lctx(), &[value], |host| handles::expr(host, value));
+        let r = meta.render_string("Leap.hintTerm", self.m.lctx(), &[value], |host| handles::expr(host, value).into_raw());
         meta.rt.host.elab = saved;
         r.map_err(crate::meta::Ex::error)
     }
@@ -2623,13 +2671,13 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn message_with_const(&mut self, before: impl Into<String>, name: crate::name::Name, after: impl Into<String>) -> crate::meta::ErrMsg {
-        use crate::meta::MessagePart::{ConstName, Text};
+        use crate::meta::msg_data::MsgData::{ConstName, Text};
         self.message_from_parts(vec![Text(before.into()), ConstName(name), Text(after.into())])
     }
 
-    pub(crate) fn message_from_parts(&mut self, parts: Vec<crate::meta::MessagePart>) -> crate::meta::ErrMsg {
-        let text = crate::meta::MessagePart::render(&parts, &self.m);
-        self.structured_message(text, crate::meta::Msg::Parts(parts))
+    /// The message composed of `parts`.
+    pub(crate) fn message_from_parts(&mut self, parts: Vec<crate::meta::msg_data::MsgData>) -> crate::meta::ErrMsg {
+        self.msg(crate::meta::msg_data::MsgData::Compose(parts))
     }
 
     /// Lean's throwError captures the diagnostic before speculative elaboration can restore its state.
@@ -2765,15 +2813,15 @@ impl<C: Core> Elab<C> {
         let roots = diagnostic.roots();
         let result = meta.render_string("Leap.instanceDiagnostic", self.m.lctx(), &roots, |host| {
             fn terms<C: Core>(h: &mut MetaHost<C>, xs: &[crate::expr::Expr]) -> O {
-                let xs: Vec<_> = xs.iter().map(|&x| handles::expr(h, x)).collect();
+                let xs: Vec<_> = xs.iter().map(|&x| handles::expr(h, x).into_raw()).collect();
                 lean_rt::prims::array::mk_array(&xs)
             }
             let indices = |xs: &[u32]| lean_rt::prims::array::mk_array(&xs.iter().map(|&x| bx(x as usize)).collect::<Vec<_>>());
             match diagnostic {
-                D::NonClass(inst, target) => syntax::mk(0, &[syntax::lean_name(host, inst), handles::expr(host, target)]),
+                D::NonClass(inst, target) => syntax::mk(0, &[syntax::lean_name(host, inst), handles::expr(host, target).into_raw()]),
                 D::Impossible(pos, args) => syntax::mk(1, &[indices(&pos), terms(host, &args)]),
-                D::Stuck(inst, ty, args) => syntax::mk(2, &[syntax::lean_name(host, inst), handles::expr(host, ty), terms(host, &args)]),
-                D::OutParams(target) => syntax::mk(3, &[handles::expr(host, target)]),
+                D::Stuck(inst, ty, args) => syntax::mk(2, &[syntax::lean_name(host, inst), handles::expr(host, ty).into_raw(), terms(host, &args)]),
+                D::OutParams(target) => syntax::mk(3, &[handles::expr(host, target).into_raw()]),
                 D::SynthOrder(inst, order, tys) => syntax::mk(4, &[syntax::lean_name(host, inst), indices(&order), terms(host, &tys)]),
             }
         });
@@ -2847,34 +2895,14 @@ impl<C: Core> Elab<C> {
         let roots: Vec<_> = std::iter::once(self.m.st().mvar(goal)).chain(app).collect();
         let result = messages::run_frame(rt, reference, ctx, &roots, |rt, spec| {
             let f = rt.find_str("Leap.logUnassignedMVar").expect("Leap.logUnassignedMVar");
-            let app = env::State(app.map_or(bx(0), |e| env::some(handles::expr(&mut rt.host, e))));
+            let app = env::State(app.map_or(bx(0), |e| env::some(handles::expr(&mut rt.host, e).into_raw())));
             let lead = env::State(mk_string(lead));
             let extra = env::State(mk_string(extra));
             let goal = handles::mvar_name(&mut rt.host, goal);
-            rt.call_borrowing(f, &[spec as u64, lead.0 as u64, goal as u64, app.0 as u64, extra.0 as u64, bx(0) as u64])
+            rt.call_borrowing(f, &[spec as u64, lead.0 as u64, goal.borrow().raw() as u64, app.0 as u64, extra.0 as u64, bx(0) as u64])
         });
         rt.host.elab = saved;
         result.map(drop).map_err(|Trap(msg)| crate::meta::Ex::error(msg))
-    }
-
-    /// The error for the goals `goals` a tactic block leaves: Lean's message (`Term.reportUnsolvedGoals`), which the
-    /// meta layer renders; the first goal's type without it.
-    pub(super) fn unsolved_goals_error(&mut self, goals: &[u32]) -> crate::meta::Ex {
-        if self.discarding_errors > 0 {
-            return crate::meta::Ex::Error("unsolved goals".into());
-        }
-        let Some(meta) = Meta::<C>::get() else {
-            let ty = self.m.mdecl(goals[0]).ty;
-            let ty = self.m.instantiate_mvars(ty);
-            return crate::meta::Ex::Error(format!("unsolved goals: {}", self.show(ty)).into());
-        };
-        let saved = meta.rt.host.elab;
-        meta.rt.host.elab = self as *mut Elab<C>;
-        let r = meta.goals_message(goals, "Leap.unsolvedGoalsMessage");
-        meta.rt.host.elab = saved;
-        match r {
-            Ok(s) | Err(s) => crate::meta::Ex::Error(s.into()),
-        }
     }
 
     /// Lean's handler of the attribute `name`, whichever module registers it, applied to `decl` (`inst`, an
@@ -3509,133 +3537,6 @@ impl<C: Core> Elab<C> {
         meta.rt.host.elab = saved;
         out
     }
-
-    /// Lean's `evalTactic` on a kind with macros or `@[tactic]` elaborators (`expandEval`): each macro's expansion
-    /// evaluated, the latest first, then each elaborator, the state restored after each failure (`handleEx`), until
-    /// one succeeds; else the first failure.
-    fn lean_meta_tactic_go(&mut self, meta: &mut Meta<C>, kind: &str, stx: &Stx, goals: &mut Goals) -> Option<R<()>> {
-        let mut first: Option<crate::meta::Ex> = None;
-        let key = NameKey(syntax::lean_name(&mut meta.rt.host, stx.kind()));
-        let ms = meta.macro_fns(key);
-        for f in ms {
-            // A macro with a native expansion (core's, by its declaration) is expanded natively.
-            let decl = meta.rt.name_of(f);
-            let decl = self.m.n(&decl);
-            let expansion = match self.native_macro(decl) {
-                Some(native) => native(self, stx),
-                None => {
-                    let lstx = syntax::to_lean(&mut meta.rt.host, stx);
-                    let table = std::mem::take(&mut meta.rt.host.macros);
-                    let core = meta.is_core(&table, key, f);
-                    meta.rt.host.macros = table;
-                    match meta.core_run(core, kind, |m| m.expand_one(f, lstx)) {
-                        Ok(Some(e)) => {
-                            let s = syntax::of_lean(&mut meta.rt.host, e);
-                            dec(e);
-                            // `evalTactic` of the expansion, under its fresh scope.
-                            self.fresh_macro_scope();
-                            Ok(Some(s))
-                        }
-                        Ok(None) => Ok(None),
-                        Err(msg) => err(msg),
-                    }
-                }
-            };
-            let r = match expansion {
-                Ok(None) => continue,
-                Ok(Some(s)) => self.backtracking(goals, |me, gs| me.eval_tactic(&s, gs)),
-                Err(e) => Err(e),
-            };
-            match r {
-                Ok(()) => return Some(Ok(())),
-                Err(e) => {
-                    first.get_or_insert(e);
-                }
-            }
-        }
-        let table = std::mem::take(&mut meta.rt.host.tactics);
-        let fs: Vec<(u32, bool)> = meta.applicable(Table::Tactics, &table, key).into_iter().map(|f| (f, meta.is_core(&table, key, f))).collect();
-        meta.rt.host.tactics = table;
-        if fs.is_empty() {
-            return first.map(Err);
-        }
-        Some(self.run_tactic_handlers(meta, kind, stx, goals, fs, first))
-    }
-
-    /// Invoke a Lean tactic library operation on native goals with the same frame as a registered tactic.
-    pub(super) fn lean_builtin_tactic(&mut self, decl: &str, goals: &mut Goals) -> R<()> {
-        let Some(meta) = Meta::<C>::get() else { return err(format!("{decl} needs the meta layer")) };
-        let Some(f) = meta.rt.find_str(decl) else { return err(format!("meta layer: no IR for {decl}")) };
-        let saved = meta.rt.host.elab;
-        meta.rt.host.elab = self as *mut Self;
-        let result = self.run_tactic_handlers(meta, decl, &Stx::missing(), goals, [(f, true)], None);
-        meta.rt.host.elab = saved;
-        result
-    }
-
-    fn run_tactic_handlers(&mut self, meta: &mut Meta<C>, kind: &str, stx: &Stx, goals: &mut Goals,
-                           fs: impl IntoIterator<Item = (u32, bool)>, mut first: Option<crate::meta::Ex>) -> R<()> {
-        // A Lean tactic the native elaborator runs on behalf of a Lean tactic: the outer run's metavariable
-        // contexts wait, and the inner run takes macro scopes from where the outer Lean code is.
-        let outer = std::mem::take(&mut meta.rt.host.sync.versions);
-        let outer_depth = std::mem::replace(&mut meta.rt.host.sync.depth, 0);
-        let core_state = meta.rt.host.core_state;
-        if let Some(s) = core_state {
-            frame::take_macro_scope(s);
-        }
-        // Lean's `handleEx`: an elaborator's error (the engine back at the run's base) lets the next one run, and the
-        // first failure is reported when none succeeds; a trap of the meta layer ends the search.
-        let mut out = None;
-        let (lctx, transparency) = (self.m.lctx(), self.m.transparency());
-        for (f, core) in fs {
-            let lstx = syntax::to_lean(&mut meta.rt.host, stx);
-            let r = meta.core_run(core, kind, |m| m.run_tactic(f, lstx, goals));
-            if !matches!(r, Ok(Some(_))) {
-                // Initializing the empty Lean context can fail before creating a version.
-                if !meta.rt.host.sync.versions.is_empty() {
-                    state::restore_version(&mut meta.rt, 0);
-                }
-                self.m.set_lctx(lctx);
-                self.m.set_transparency(transparency);
-            }
-            for v in meta.rt.host.sync.versions.drain(..) {
-                dec(v.obj);
-            }
-            debug_assert_eq!(meta.rt.host.sync.depth, 0, "the engine back at the tactic's depth");
-            match r {
-                Ok(Some(TacticOut::Aborted(gs))) => {
-                    *goals = gs;
-                    out = Some(Err(crate::meta::Ex::AbortTactic));
-                    break;
-                }
-                Ok(Some(TacticOut::Done(gs))) => {
-                    *goals = gs;
-                    out = Some(Ok(()));
-                    break;
-                }
-                Ok(None) => continue,
-                Err(msg) => {
-                    if meta.rt.trace_frames {
-                        eprintln!("[meta] {kind} failed: {}", msg.chars().take(600).collect::<String>());
-                    }
-                    if msg.starts_with("meta layer:") {
-                        out = Some(err(msg));
-                        break;
-                    }
-                    first.get_or_insert(crate::meta::Ex::Error(msg.into()));
-                }
-            }
-        }
-        // The run's `MetaM` transparency is its own: the engine's is the caller's again.
-        self.m.set_transparency(transparency);
-        let out = out.unwrap_or_else(|| Err(first.unwrap_or_else(|| crate::meta::Ex::Error(format!("unsupported syntax {kind}").into()))));
-        meta.rt.host.sync.versions = outer;
-        meta.rt.host.sync.depth = outer_depth;
-        if let Some(s) = core_state {
-            frame::give_macro_scope(s);
-        }
-        out
-    }
 }
 
 /// The scope's `open`s as Lean's `List OpenDecl` (`simple ns except`, `explicit id declName`), the latest first.
@@ -3762,8 +3663,7 @@ fn native_origin<C: Core>(rt: &mut Rt<MetaHost<C>>, o: &super::simp_stats::Origi
                 c
             }
             Origin::Fvar(x) => {
-                let n = handles::fvar_name(&mut rt.host, *x);
-                inc(n);
+                let n = handles::fvar_name(&mut rt.host, *x).into_raw();
                 let c = alloc_ctor(1, 1, 0);
                 ctor_set(c, 0, n);
                 c

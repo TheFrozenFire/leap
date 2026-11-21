@@ -1,7 +1,8 @@
 //! Memoized Meta.transform on the expression cache shared with Lean's binder visitors.
 use super::*;
-use super::super::{boundary, frame::Owned, fun};
+use super::super::{boundary, fun};
 use lean_rt::interp::Own;
+use lean_rt::typed::arg;
 
 const VISIT: &str = "_private.Lean.Meta.Transform.0.Lean.Meta.transformWithCache.visit._at_.Lean.Meta.transform._at_.Lean.Meta.Sym.unfoldReducible.spec_0.spec_0";
 
@@ -9,54 +10,52 @@ pub(in super::super) fn callbacks<C: Core>(rt: &mut Rt<H<C>>) -> [u32; 3] {
     ["_closed_0", "_lam_1", "_lam_2"].map(|suffix| fun(rt, &format!("{VISIT}.{suffix}")))
 }
 
-fn cached<C: Core>(rt: &mut Rt<H<C>>, cache: O, e: O) -> R<Option<O>> {
+/// The value `cache` (a `Raw₀` keyed by `ExprStructEq`) has for `e`, borrowed from the cache.
+fn cached<'a, C: Core>(rt: &mut Rt<H<C>>, cache: Ref<'a>, e: Ref) -> R<Option<Ref<'a>>> {
     let hash = expr_data(rt, e)? as u32;
-    unsafe {
-        let buckets = ctor_get(cache, 1);
-        // ExprStructEq uses Expr.data.hash; Raw₀ folds its upper sixteen bits into the bucket index.
-        let i = ((hash ^ (hash >> 16)) as usize) & (array_size(buckets) - 1);
-        let mut bucket = array_get(buckets, i);
-        while !is_scalar(bucket) {
-            let key = ctor_get(bucket, 0);
-            if e == key || boundary::eq_go(rt, &[e as u64, key as u64], true)? != 0 {
-                return Ok(Some(ctor_get(bucket, 1)));
-            }
-            bucket = ctor_get(bucket, 2);
+    let buckets = cache.field(1);
+    // ExprStructEq uses Expr.data.hash; Raw₀ folds its upper sixteen bits into the bucket index.
+    let i = ((hash ^ (hash >> 16)) as usize) & (buckets.array_size() - 1);
+    let mut bucket = buckets.array_get(i);
+    while !bucket.is_scalar() {
+        let key = bucket.field(0);
+        if e.same(key) || boundary::eq_go(rt, &[e.raw() as u64, key.raw() as u64], true)? != 0 {
+            return Ok(Some(bucket.field(1)));
         }
-        Ok(None)
+        bucket = bucket.field(2);
     }
+    Ok(None)
 }
 
 fn visit<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (expr, cache, context) = (a[5] as O, a[6] as O, a[9] as O);
-    if let Some(value) = cached(rt, unsafe { *cell_val(cache) }, expr)? {
-        inc(value);
-        return Ok(lean_rt::prims::sys::io_ok(value) as u64);
+    let (expr, cache, context) = unsafe { (arg(a, 5), arg(a, 6), arg(a, 9)) };
+    if let Some(value) = cached(rt, cache.cell(), expr)? {
+        return Ok(io_ok(value.to_owned()).into_raw() as u64);
     }
 
-    let depth = unsafe { ctor_get(context, 1) };
-    let max_depth = unsafe { ctor_get(ctor_get(context, 0), 3) };
-    if !is_scalar(depth) || !is_scalar(max_depth) || unbx(depth) == usize::MAX / 2
-        || (max_depth != bx(0) && depth == max_depth) {
+    let depth = context.field(1);
+    let max_depth = context.field(0).field(3);
+    if !depth.is_scalar() || !max_depth.is_scalar() || depth.unbox() == usize::MAX / 2
+        || (!max_depth.same(Ref::scalar(0)) && depth.same(max_depth)) {
         return rt.fallback(a);
     }
 
-    let next_context = Owned(unsafe { copy_ctor(context) });
-    unsafe { ctor_set(next_context.0, 1, bx(unbx(depth) + 1)); }
+    // A copy of the borrowed context, which this reference makes shared.
+    let mut next_context = context.to_owned().unshared();
+    next_context.set(1, Obj::scalar(depth.unbox() + 1));
     let [component, body, save] = rt.host.fns.transform_visit;
-    let component = Owned(rt.call(component, &[])? as O);
+    let component = owned(rt.call(component, &[]))?;
     // The body checks cancellation and heartbeats, calls the supplied pre- and post-steps,
     // opens binders in MetaM, and reenters this visitor with the same cache reference.
-    let io = Owned(rt.call_borrowing(body, &[
-        component.0 as u64, a[0], a[5], a[1], a[2], a[3], a[4],
-        a[6], a[7], a[8], next_context.0 as u64, a[10], a[11],
-    ])? as O);
-    if unsafe { tag(io.0) } == 0 {
-        let value = unsafe { ctor_get(io.0, 0) };
-        rt.call_borrowing(save, &[a[6], a[5], value as u64, a[11]])?;
+    let io = owned(rt.call_borrowing(body, &[
+        component.borrow().raw() as u64, a[0], a[5], a[1], a[2], a[3], a[4],
+        a[6], a[7], a[8], next_context.borrow().raw() as u64, a[10], a[11],
+    ]))?;
+    if io.borrow().tag() == 0 {
+        let value = io.borrow().field(0);
+        rt.call_borrowing(save, &[a[6], a[5], value.raw() as u64, a[11]])?;
     }
-    inc(io.0);
-    Ok(io.0 as u64)
+    Ok(io.into_raw() as u64)
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
@@ -67,6 +66,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 mod tests {
     use super::*;
     use super::super::super as layer;
+    use layer::frame::Owned;
     use lean_rt::interp::Kind;
 
     thread_local! {
@@ -109,7 +109,7 @@ mod tests {
             ctor_set(ctx.0, 0, cold);
             ctor_set(ctx.0, 1, bx(7));
             ctor_set(ctx.0, 2, bx(0));
-            let terms: Vec<_> = (0..256).map(|i| Owned(mk_bvar(rt, (i * 23) % 79).unwrap())).collect();
+            let terms: Vec<_> = (0..256).map(|i| Owned(mk_bvar(rt, (i * 23) % 79).unwrap().into_raw())).collect();
 
             let mut results = Vec::new();
             for native in [false, true] {
