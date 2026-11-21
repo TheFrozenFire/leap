@@ -142,14 +142,17 @@ impl MsgData {
                 out.push_str(s);
             }
             MsgData::Tagged(_, m) => m.render(show, names, out),
-            MsgData::ExprArray(es) => render_array(es.iter().map(|&e| Some(e)), show, out),
+            MsgData::ExprArray(es) => {
+                out.push('#');
+                render_array(es.iter().map(|&e| Some(e)), show, out);
+            }
             MsgData::OptionalExprArray(es) => render_array(es.iter().copied(), show, out),
         }
     }
 }
 
 fn render_array(es: impl Iterator<Item = Option<Expr>>, show: &mut impl FnMut(Expr) -> String, out: &mut String) {
-    out.push_str("#[");
+    out.push('[');
     for (i, e) in es.enumerate() {
         if i != 0 { out.push_str(", "); }
         match e {
