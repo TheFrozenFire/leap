@@ -230,7 +230,10 @@ def nativeHintSuggestion (replacement : Lean.Meta.Tactic.TryThis.SuggestionText)
   previewSpan?
   suggestion := replacement
   span? := span?.map fun (start, stop) => Syntax.ofRange ⟨⟨start⟩, ⟨stop⟩⟩
-  toCodeActionTitle? := title?.map (fun title _ => title) <|> label?.map (fun _ text => s!"Change to {text}")
+  toCodeActionTitle? := match title?, label? with
+    | some title, _ => some (fun _ => title)
+    | none, some _ => some (fun text => s!"Change to {text}")
+    | none, none => none
   messageData? := label?.map fun name => m!"`{.ofConstName name}`"
   diffGranularity := if noDiff then .none else .auto
 }
