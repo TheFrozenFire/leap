@@ -900,12 +900,13 @@ def forceDiagnostic (file : String × FileMap) (env : Environment) (opts : Optio
   }
   let metaCtx : Meta.Context := { lctx, localInstances := insts, keyedConfig := keptKeyedConfig configKey }
   let make : MetaM MessageData := do
-    try action catch
-      | .error _ msg =>
+    let ex ← tryCatchRuntimeEx (do action; pure none) (fun ex => pure (some ex))
+    match ex with
+      | some (.error _ msg) =>
         let nc := { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
         return .withNamingContext nc (← addMessageContext msg)
-      | ex => throw ex
-    throwError "native diagnostic operation returned without throwing"
+      | some ex => throw ex
+      | none => throwError "native diagnostic operation returned without throwing"
   let (msg, st) ← (make.run' metaCtx { mctx }).toIO core
     { env := env.setExporting exporting, ngen := { namePrefix := `_pp_uniq } }
   return (msg, st.infoState.trees.toArray.map (·.substitute st.infoState.assignment))

@@ -483,12 +483,26 @@ impl<C: Core> Elab<C> {
         ctx.steps = 0;
         ctx.cache.clear();
         ctx.dsimp_cache.clear();
+        self.simp_catching_runtime(ctx, e)
+    }
+
+    pub(crate) fn simp_catching_runtime(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
         // `withCatchingRuntimeEx`: a failure reports the diagnostics; a runtime one is nested in a `simp` error.
         match self.simp(ctx, e) {
             Err(ex) if ctx.cfg.catch_runtime && !crate::stack::exceeded() => {
                 self.report_simp_diag(&ctx.stats.diag)?;
                 match &ex {
-                    Ex::Error(m) if ex.is_runtime() => err(format!("Tactic `simp` failed with a nested error:\n{}", m.as_str())),
+                    Ex::Error(m) if ex.is_runtime() => {
+                        use crate::meta::msg_data::MsgData;
+                        let tag = if m.contains(crate::meta::MAX_REC_DEPTH_MESSAGE) {
+                            "nested.runtime.maxRecDepth"
+                        } else {
+                            "nested.runtime.maxHeartbeats"
+                        };
+                        let tag = self.m.n(tag);
+                        let message = crate::md!["Tactic `simp` failed with a nested error:\n", m.as_str()];
+                        self.throw_msg(MsgData::Tagged(tag, Box::new(message)))
+                    }
                     _ => Err(ex),
                 }
             }
