@@ -407,9 +407,10 @@ impl<C: Core> Elab<C> {
         // `cleanPreDef`, then `registerEqnsInfo` unless the clique is all theorems or all propositions.
         let mut values = Vec::new();
         for p in clique {
-            let v = self.abstract_nested_proofs_pre_def(p, true)?;
+            let mut p = p.clone();
+            self.clean_pre_def(&mut p, true)?;
             // The equation information outlives the declaration.
-            values.push(self.m.st().persist(v).expect("the persistent segment is full"));
+            values.push(self.m.st().persist(p.value).expect("the persistent segment is full"));
         }
         if !clique.iter().all(|p| p.kind == DeclKind::Theorem) && !clique.iter().all(|p| self.m.is_prop(p.ty)) {
             let info = std::rc::Rc::new(EqnInfo {

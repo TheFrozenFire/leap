@@ -3687,6 +3687,44 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Query the error explanation extension, preserving an explanation with no removal version.
+    pub(super) fn error_explanation_version(&mut self, name: crate::name::Name) -> R<Option<Option<String>>> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(None) };
+        let rt = &mut meta.rt;
+        let saved = std::mem::replace(&mut rt.host.elab, self);
+        let result = env::environment(rt, self.module).and_then(|env| {
+            let name = syntax::lean_name(&mut rt.host, name);
+            let f = fun(rt, "Leap.errorExplanationVersion");
+            let out = env::State(rt.call_borrowing(f, &[env.0 as u64, name as u64])? as O);
+            if out.0 == bx(0) {
+                return Ok(None);
+            }
+            let version = unsafe { ctor_get(out.0, 0) };
+            Ok(Some(if version == bx(0) { None } else { Some(unsafe { str_ref(ctor_get(version, 0)) }.to_owned()) }))
+        });
+        rt.host.elab = saved;
+        result.map_err(|Trap(t)| crate::meta::Ex::error(t))
+    }
+
+    pub(super) fn check_attribute_use(&mut self, name: crate::name::Name) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(()) };
+        let rt = &mut meta.rt;
+        let saved = std::mem::replace(&mut rt.host.elab, self);
+        let result = env::environment(rt, self.module).and_then(|env| {
+            let name = syntax::lean_name(&mut rt.host, name);
+            let f = fun(rt, "Leap.attributeUseError");
+            let out = rt.call_borrowing(f, &[env.0 as u64, name as u64])? as O;
+            let error = if out == bx(0) { None } else { Some(unsafe { str_ref(ctor_get(out, 0)) }.to_owned()) };
+            dec(out);
+            Ok(error)
+        });
+        rt.host.elab = saved;
+        match result {
+            Ok(None) => Ok(()),
+            Ok(Some(error)) | Err(Trap(error)) => err(error),
+        }
+    }
+
     /// Lean’s registered application time for this attribute.
     pub(super) fn lean_attr_time(&mut self, n: crate::name::Name) -> AttrTime {
         let Some(meta) = Meta::<C>::get() else { return AttrTime::AfterTypeChecking };

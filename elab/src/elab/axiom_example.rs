@@ -32,7 +32,7 @@ impl<C: Core> Elab<C> {
         scope.sync(&mut self.m);
         let lctx = self.m.lctx();
         let before = self.aux_decls.len();
-        let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
+        let attrs = self.elab_attr_instances(mods.arg(1).arg(0).arg(1).args())?;
         let r = self.axiom_type(&d.arg(2), &user_univs, &attrs);
         self.m.set_lctx(lctx);
         self.level_names = saved_univs;

@@ -1721,9 +1721,7 @@ impl<C: Core> Elab<C> {
                                 let n = s.named[0].name;
                                 return err(format!("invalid argument name '{}'", self.m.st().names.display(n)));
                             }
-                            let ft = self.m.infer(s.f)?;
-                            let ft = self.m.instantiate_mvars(ft);
-                            return err(format!("function expected: {} : {}", self.show(s.f), self.show(ft)));
+                            return self.throw_application_function_expected(s);
                         }
                     }
                 }
@@ -1731,6 +1729,36 @@ impl<C: Core> Elab<C> {
                 return self.finalize(s);
             }
         }
+    }
+
+    /// The function type is still not a forall after synthesis and coercion.
+    fn throw_application_function_expected(&mut self, state: &AppState) -> R<Expr> {
+        use crate::meta::msg_data::MsgData;
+
+        let ty = self.m.infer(state.f)?;
+        let ty = self.m.instantiate_mvars(ty);
+        let mut parts = vec![
+            "Function expected at".into(),
+            MsgData::indent_expr(state.f),
+            "\nbut this term has type".into(),
+            MsgData::indent_expr(ty),
+        ];
+        if let Some(arg) = state.args.first() {
+            let arg = match arg {
+                Arg::Expr(e) => MsgData::Expr(*e),
+                Arg::Stx(stx) => MsgData::Syntax(stx.clone()),
+            };
+            parts.push(MsgData::note(crate::md![
+                "Expected a function because this term is being applied to the argument",
+                MsgData::indent_d(arg),
+            ]));
+        }
+        if let E::FVar(id) = self.m.st_ref().get(state.f)
+            && self.auto_bound.as_ref().is_some_and(|vars| vars.contains(&state.f))
+        {
+            parts.push(MsgData::AutoImplicitFailure { name: self.m.local_name(self.m.lctx(), id), expected: "a function" });
+        }
+        self.throw_msg(MsgData::Compose(parts))
     }
 }
 
