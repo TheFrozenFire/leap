@@ -236,6 +236,7 @@ enum RewriteArity {
 }
 
 /// What `simp` rewrites with, and its state during one call.
+#[derive(Clone)]
 pub struct SimpCtx {
     /// Simp sets, in order (`@[simp]` first unless `only`).
     pub sets: Vec<Name>,
@@ -3522,9 +3523,10 @@ impl<C: Core> Elab<C> {
     /// The native simprocs on `e` (`simproc`), the one that applies recorded as used (`recordSimpTheorem (.decl
     /// declName post)`).
     fn native_simproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool) -> R<Option<Step>> {
-        *self.simproc_fired.borrow_mut() = None;
-        let r = self.simproc(ctx, e, post)?;
-        let fired = self.simproc_fired.borrow_mut().take();
+        let outer = self.simproc_fired.take();
+        let r = self.simproc(ctx, e, post);
+        let fired = self.simproc_fired.replace(outer);
+        let r = r?;
         if r.is_some()
             && let Some(n) = fired
         {
@@ -4254,6 +4256,86 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Lean's `withLoopChecking`: test each explicit theorem's right-hand side with fresh simp state.
+    fn with_simp_loop_check<T>(
+        &mut self,
+        ctx: &mut SimpCtx,
+        args: &[(Syntax, super::simp_args::SimpArgResult)],
+        run: impl FnOnce(&mut Self, &mut SimpCtx) -> R<T>,
+    ) -> R<T> {
+        use super::simp_args::{SimpArgResult, SimpEntry};
+        let thms = args.iter().flat_map(|(reference, arg)| {
+            let entries = match arg {
+                SimpArgResult::AddEntries(entries) => entries.as_slice(),
+                _ => &[],
+            };
+            entries.iter().filter_map(move |entry| match entry {
+                SimpEntry::Thm { thm, .. } => Some((reference, thm)),
+                SimpEntry::ToUnfold(_) => None,
+            })
+        });
+        if ctx.cfg.single_pass || thms.clone().next().is_none() {
+            return run(self, ctx);
+        }
+        let mut probe = ctx.clone();
+        // Loop protection always uses the default methods, without the tactic's discharger.
+        probe.disch = None;
+        let lctx = self.m.lctx();
+        let result = run(self, ctx);
+        let forced = match &result {
+            Err(Ex::Error(msg)) => msg.contains("maximum recursion depth"),
+            _ => false,
+        };
+        if crate::stack::exceeded() || (!forced && (result.is_err() || !self.simp_loop_linter_enabled()?)) {
+            return result;
+        }
+        let current = self.m.lctx();
+        self.m.set_lctx(lctx);
+        let checked = (|| {
+            for (reference, thm) in thms {
+                self.with_ref(reference, |me| me.check_simp_theorem_loop(&mut probe, thm, forced))?;
+            }
+            Ok(())
+        })();
+        self.m.set_lctx(current);
+        checked.and(result)
+    }
+
+    fn check_simp_theorem_loop(&mut self, ctx: &mut SimpCtx, thm: &LocalThm, forced: bool) -> R<()> {
+        if matches!(thm.proof, LocalProof::Term(e, _) if self.m.st_ref().has_fvar(e)) {
+            return Ok(());
+        }
+        let saved = self.m.save();
+        let lctx = self.m.lctx();
+        let result = (|| {
+            let proof = self.local_proof(thm.proof)?;
+            let ty = self.m.infer(proof)?;
+            let (_, ty) = self.m.forall_telescope_reducing(ty);
+            let ty = self.m.whnf_r(ty);
+            let E::App(_, rhs) = self.m.st_ref().get(ty) else {
+                return err("simp theorem is missing its right-hand side");
+            };
+            ctx.steps = 0;
+            ctx.stats = Default::default();
+            ctx.cache.clear();
+            ctx.dsimp_cache.clear();
+            ctx.alpha_keys.clear();
+            let telescope = self.m.lctx();
+            if let Err(ex) = self.simp(ctx, rhs) {
+                self.m.set_lctx(telescope);
+                if crate::stack::exceeded() {
+                    return Err(ex);
+                }
+                let used = ctx.stats.used.to_array();
+                self.warn_simp_loop(&thm.origin, &used, forced, &ex)?;
+            }
+            Ok(())
+        })();
+        self.m.restore(saved);
+        self.m.set_lctx(lctx);
+        result
+    }
+
     /// `simp … at loc` on the main goal (Lean's `simpLocation`).
     pub(super) fn tac_simp(&mut self, stx: &Syntax, goals: &mut Vec<u32>) -> R<()> {
         let g = self.main_goal_pub(goals)?;
@@ -4264,7 +4346,7 @@ impl<C: Core> Elab<C> {
         }
         ctx.disch = Self::discharger(&stx.arg(2));
         let loc = stx.arg(5);
-        let stats = self.simp_location(&mut ctx, &loc, goals)?;
+        let stats = self.with_simp_loop_check(&mut ctx, &args, |me, ctx| me.simp_location(ctx, &loc, goals))?;
         if self.unused_simp_args_linter() {
             self.warn_unused_simp_args(stx, &args, &stats.used);
         }
@@ -4497,7 +4579,7 @@ impl<C: Core> Elab<C> {
         if ctx.cfg.suggestions {
             return err("+suggestions requires using simp_all? instead of simp_all");
         }
-        let (r, stats) = self.simp_all(&mut ctx, g, Default::default())?;
+        let (r, stats) = self.with_simp_loop_check(&mut ctx, &args, |me, ctx| me.simp_all(ctx, g, Default::default()))?;
         match r {
             None => {
                 goals.remove(0);

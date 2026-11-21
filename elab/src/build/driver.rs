@@ -643,6 +643,14 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
             first_error = Some(Status::Failed { stage: "parse", command: Some(k), line: Some(line), kind: None, reason: errors.join("\n") });
         }
         if Frontend::is_eoi(&cx.ps, &stx) {
+            e.enter_top_level_command(&stx, &fe.file.src);
+            if let Err(x) = e.lean_meta_frontend_linters(&stx.to_syntax()) {
+                return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: None, kind: None, reason: message(e, x) });
+            }
+            let errors = e.command_logged_errors();
+            if first_error.is_none() && !errors.is_empty() {
+                first_error = Some(Status::Failed { stage: "elaborate", command: Some(k), line: None, kind: None, reason: errors.join("\n") });
+            }
             break;
         }
         let terminal = Frontend::is_terminal(&cx.ps, &stx);
@@ -683,7 +691,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
                 }));
             }
             // A deriving handler's command runs in the namespace and visibility that generated it.
+            e.info_readers += 1;
             let r = e.run_handler_command(cmd, hscope);
+            e.info_readers -= 1;
             e.parser_frontend = None;
             let r = if todo.is_empty() && e.effects.commands.is_empty() {
                 let uses = e.record_used_syntax_kinds(&stx, &cx.ps.builtin.kinds);
@@ -701,7 +711,15 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
                     return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason: message(e, x) });
                 }
             }
-            let errors = e.command_logged_errors();
+            let last_handler = todo.is_empty() && e.effects.commands.is_empty();
+            if last_handler {
+                e.complete_command_info(0, &top_ref);
+                if let Err(x) = e.lean_meta_frontend_linters(&top_ref) {
+                    let reason = message(e, x);
+                    return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
+                }
+            }
+            let errors = if last_handler { e.command_logged_errors() } else { Vec::new() };
             if first_error.is_none() && !errors.is_empty() {
                 let mut reason = errors.join("\n");
                 if !std::rc::Rc::ptr_eq(&text, &fe.file.src) {
