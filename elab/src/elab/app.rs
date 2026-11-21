@@ -72,20 +72,21 @@ pub(super) struct EnvSaved {
 /// An overloaded alternative's state (Lean's `observing`): its metavariable assignments, pending problems, level
 /// names, and what it added to the environment, replayed onto the base state when it is chosen (`applyResult`).
 #[derive(Clone)]
-struct AppBranch<S> {
+pub(super) struct ElabBranch<S> {
     meta: S,
     pending: super::Pending,
     level_errors: super::level_errors::LevelErrors,
     synth: super::Synth,
     synth_refs: super::SynthRefs,
     level_names: Vec<Name>,
+    let_recs: Vec<Vec<super::let_rec::LetRecToLift>>,
     next_param_idx: u32,
     messages: super::log::MessageLog,
     mvar_errors: super::mvar_errors::MVarErrors,
     env: std::rc::Rc<EnvForward>,
 }
 
-type AppResults<S> = Vec<(R<Expr>, Option<AppBranch<S>>)>;
+type AppResults<S> = Vec<(R<Expr>, Option<ElabBranch<S>>)>;
 
 /// What an elaboration added to the environment since a saved state: the state after it and the logs' entries since,
 /// with the realization marks and branch declarations as it left them.
@@ -414,7 +415,23 @@ impl<C: Core> Elab<C> {
         err("overloaded, errors")
     }
 
-    fn goto_elab(&mut self, base: &ElabSaved<C>, s: &AppBranch<C::Snap>) {
+    pub(super) fn elab_branch(&self, base: &ElabSaved<C>) -> ElabBranch<C::Snap> {
+        let env = std::rc::Rc::new(self.env_forward(&base.env));
+        ElabBranch {
+            env,
+            meta: self.m.snapshot(&base.meta),
+            pending: self.pending.clone(),
+            level_errors: self.level_errors.clone(),
+            synth: self.synth.clone(),
+            level_names: self.level_names.clone(),
+            let_recs: self.let_recs_to_lift[base.let_recs..].to_vec(),
+            next_param_idx: self.next_param_idx,
+            messages: self.messages.clone(),
+            mvar_errors: self.mvar_errors.clone(),
+        }
+    }
+
+    pub(super) fn goto_elab(&mut self, base: &ElabSaved<C>, s: &ElabBranch<C::Snap>) {
         self.restore_env(&base.env);
         self.m.goto(&base.meta, &s.meta);
         self.pending = s.pending.clone();
@@ -422,6 +439,8 @@ impl<C: Core> Elab<C> {
         self.synth = s.synth.clone();
         self.synth_refs = s.synth_refs.clone();
         self.level_names = s.level_names.clone();
+        self.let_recs_to_lift.truncate(base.let_recs);
+        self.let_recs_to_lift.extend_from_slice(&s.let_recs);
         self.next_param_idx = s.next_param_idx;
         self.messages = s.messages.clone();
         self.mvar_errors = s.mvar_errors.clone();
@@ -451,19 +470,7 @@ impl<C: Core> Elab<C> {
             self.restore_elab(base);
             return Err(Ex::Postpone);
         }
-        let env = std::rc::Rc::new(self.env_forward(&base.env));
-        let snap = AppBranch {
-            env,
-            meta: self.m.snapshot(&base.meta),
-            pending: self.pending.clone(),
-            level_errors: self.level_errors.clone(),
-            synth: self.synth.clone(),
-            synth_refs: self.synth_refs.clone(),
-            level_names: self.level_names.clone(),
-            next_param_idx: self.next_param_idx,
-            messages: self.messages.clone(),
-            mvar_errors: self.mvar_errors.clone(),
-        };
+        let snap = self.elab_branch(base);
         results.push((r, Some(snap)));
         self.restore_elab(base);
         Ok(())

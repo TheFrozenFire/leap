@@ -1446,6 +1446,11 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
     };
     let mut args: Vec<State> = match msg {
         Msg::Text => vec![State(mk_string(text))],
+        Msg::Throw { lean: crate::meta::LeanThrow::RflUnsolved { heq }, args } => {
+            let (goal, rest) = args.split_first().expect("rfl goal");
+            let rest: Vec<_> = rest.iter().map(|&e| expr(&mut rt.host, e)).collect();
+            vec![State(bx(usize::from(*heq))), State(expr(&mut rt.host, *goal)), State(lean_rt::prims::array::mk_array(&rest))]
+        }
         Msg::Throw { lean, args } => {
             let mut fixed: Vec<_> = lean.name_args().into_iter().map(|n| State(super::syntax::lean_name(&mut rt.host, n))).collect();
             if let crate::meta::LeanThrow::ApplyUnification { subject, conclusion } = lean {
@@ -1598,7 +1603,7 @@ pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64>
                 Ok(r as u64)
             }
         }
-        e => meta_error(rt, &format!("{e:?}")),
+        crate::meta::Ex::Internal(ex) => Ok(super::syntax::mk(1, &[ex.value.into_object()]) as u64),
     }
 }
 
