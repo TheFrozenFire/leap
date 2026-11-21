@@ -69,7 +69,7 @@ impl Stages {
     }
 }
 
-pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>) {
+pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>, compile_targets: bool) {
     let startup = crate::instr::count_with_workers();
     let recovery = Recovery::start();
     std::fs::create_dir_all(out).expect("create OUT");
@@ -288,7 +288,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             // Messages Lean code logged outside a module's commands are not the module's.
             drop(cx.e.take_module_messages());
             let settings = settings.remove(m);
-            let s = module(&mut cx, project, m, layout.stock[k], settings.as_deref().map(|raw| raw.get()), &mut stages);
+            let complete_ir = compile_targets && (only.is_empty() || only.iter().any(|target| target == m));
+            let s = module(&mut cx, project, m, layout.stock[k], settings.as_deref().map(|raw| raw.get()), complete_ir, &mut stages);
             cx.e.leave_local_simp_scope(0);
             // The module's messages (`M.messages`, `line:column: severity: text`), as Lean's build prints them.
             let msgs = cx.e.take_module_messages();
@@ -559,7 +560,7 @@ pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
 
 /// Build module `m` of the project: its header, then each command parsed with the parser state the commands
 /// before it left, elaborated, and its constants checked; then its output written and compared with stock's.
-fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&str>, stages: &mut Stages) -> Status {
+fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&str>, complete_ir: bool, stages: &mut Stages) -> Status {
     use crate::elab::command::ParserEffect;
     use crate::parse::module::Frontend;
     use crate::parse::parsers::Src;
@@ -763,6 +764,20 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     }
     if let Some(failed) = first_error {
         return failed;
+    }
+    let meta0 = meta_instructions();
+    let i0 = crate::instr::raw();
+    let compiled = e.lean_meta_finish_compilation(complete_ir);
+    crate::elab::lean_meta::take_compile_instructions(); // Included in the measured compilation interval.
+    stages.compile += crate::instr::raw() - i0;
+    let meta1 = meta_instructions();
+    for i in 0..2 { stages.compile_meta[i] += meta1[i].saturating_sub(meta0[i]); }
+    let errors = e.command_logged_errors();
+    if let Err(error) = compiled {
+        return Status::Failed { stage: "compile", command: None, line: None, kind: None, reason: message(e, error) };
+    }
+    if !errors.is_empty() {
+        return Status::Failed { stage: "compile", command: None, line: None, kind: None, reason: errors.join("\n") };
     }
     let entries = module_records(e, entries);
     let refs: Vec<&crate::env::Const> = consts.iter().collect();
