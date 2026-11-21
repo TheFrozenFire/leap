@@ -225,7 +225,7 @@ impl Meta {
 
     pub fn fork_realization(&mut self, env: &Environment) -> Meta {
         let empty = self.realization_stores.pop().unwrap_or_else(Store::empty);
-        let mut inner = Meta::with_known(empty, Env::new(Vec::new()), Info::default(), self.k.clone());
+        let mut inner = Meta::with_known(empty, Env::new(Vec::new()), env.info.clone(), self.k.clone());
         Self::swap_realization_data(self, &mut inner);
         // The fork shares the parent's variables, so their aliases too.
         inner.st.fvar_alias.clone_from(&self.st.fvar_alias);
@@ -247,7 +247,6 @@ impl Meta {
         inner.local_insts = env.local_instances.clone();
         inner.erased_insts = env.erased.clone();
         inner.data_names = self.data_names;
-        inner.info = env.info.clone();
         inner.modules = env.modules.clone();
         inner.import_rank = env.rank.clone();
         inner.inst_trie = env.trie.clone();
