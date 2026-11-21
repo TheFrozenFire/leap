@@ -2,6 +2,7 @@ module
 
 public import Lean
 import all Lean.Elab.MutualInductive
+import all Lean.Meta.Tactic.Apply
 import all Lean.Environment
 import all Lean.Elab.StructInst
 import Lean.Meta.PPBinder
@@ -689,6 +690,24 @@ def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String)
       (← addMessageContext msg)
     msg.toString
 
+def throwApplyUnification (subject : Nat) (hasConclusion : Bool) (goal term type conclusion target : Expr) : MetaM Unit := do
+  let term? : Option MessageData := match subject with
+    | 0 => none
+    | 1 => some m!"`{term}`"
+    | _ => some m!"'{.ofConstName term.constName!}'"
+  Lean.Meta.throwApplyError goal.mvarId! type (if hasConclusion then some conclusion else none) target term?
+
+def throwApplyArity (n : Nat) (type : Expr) : MetaM Unit :=
+  throwError "Applied type takes fewer than {n} arguments:\n{indentExpr type}"
+
+def throwApplyNMismatch (n : Nat) (target type : Expr) : MetaM Unit :=
+  throwError "Type mismatch: target is{indentExpr target}\nbut applied expression has type{indentExpr type}\nafter applying {n} arguments."
+
+def throwApplyAssigned (goal : Expr) : MetaM Unit :=
+  goal.mvarId!.checkNotAssigned `apply
+
+def throwApplyAssignInstance (goal : Expr) : MetaM Unit :=
+  throwTacticEx `apply goal.mvarId! "failed to assign synthesized instance"
 /-- Print a term suggested in a source edit. Unsolved metavariables delaborate to holes. -/
 def hintTerm (s : FrameSpec) (value : Expr) : IO (Out String) :=
   runFrame s do

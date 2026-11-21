@@ -267,9 +267,9 @@ impl<C: Core> Elab<C> {
             let part = self.m.st_ref().names.part(cur);
             let could_match_aux = (0..self.aux_rec_decls.len()).any(|i| {
                 let (x, full) = self.aux_rec_decls[i];
-                if Some(x) == indexed { return true; }
+                if indexed.is_some_and(|y| self.m.st_ref().same_fvar(x, y)) { return true; }
                 let full = self.m.st().names.erase_macro_scopes(full);
-                !full.is_anon() && self.m.st_ref().names.part(full) == part && self.m.ctx_contains(c, x)
+                !full.is_anon() && self.m.st_ref().names.part(full) == part && self.m.local_fvar(c, x).is_some()
             });
             let local = if could_match_aux {
                 let mut longer = base;
@@ -302,12 +302,19 @@ impl<C: Core> Elab<C> {
         None
     }
 
+    /// Full name attached to an auxiliary declaration's Lean FVarId, shared by its context versions.
+    pub(super) fn aux_rec_name(&self, x: u32) -> Option<Name> {
+        let st = self.m.st_ref();
+        let root = st.fvar_root(x);
+        self.aux_rec_decls.iter().find(|&&(y, _)| st.fvar_root(y) == root).map(|&(_, name)| name)
+    }
+
     /// `findLocalDecl?`: the latest local matching the name `base` with macro scopes `scopes`, then, unless
     /// `skip_aux`, an auxiliary declaration of exactly that name.
     fn find_local_decl(&mut self, fvars: &[(u32, Name)], base: Name, scopes: Option<Name>, skip_aux: bool) -> Option<u32> {
         let given = self.review(base, scopes);
         for &(x, name) in fvars.iter().rev() {
-            match self.aux_rec_decls.iter().find(|&&(y, _)| y == x).map(|&(_, full)| full) {
+            match self.aux_rec_name(x) {
                 Some(full) => {
                     if !skip_aux && self.match_aux_rec_decl(name, full, base, scopes) {
                         return Some(x);
@@ -323,7 +330,7 @@ impl<C: Core> Elab<C> {
         if skip_aux {
             return None;
         }
-        fvars.iter().rev().find(|&&(x, name)| self.aux_rec_decls.iter().any(|&(y, _)| y == x) && name == given).map(|&(x, _)| x)
+        fvars.iter().rev().find(|&&(x, name)| self.aux_rec_name(x).is_some() && name == given).map(|&(x, _)| x)
     }
 
     /// `matchAuxRecDecl?`: whether the auxiliary declaration named `local` of the definition `full` matches the given name.
