@@ -22,6 +22,7 @@ use crate::parse::module::Kind;
 use crate::parse::parsers::AliasInfo;
 use crate::parse::state::Entry;
 use crate::parse::stx::Stx;
+use crate::syntax::Syntax;
 
 pub type R<T> = Result<T, String>;
 

@@ -41,7 +41,7 @@ impl<C: Core> Elab<C> {
             let io = self.io(ty.clone());
             let def = self.definition(&fn_id, io, body);
             let init_def = self.declaration(def_mods, def);
-            let init_def = Syntax::with_info((*init_def.0).clone(), reference);
+            let init_def = Syntax(init_def.0, reference);
             let mut attrs = vec![self.attr_simple(attr, Some(&fn_id))];
             attrs.extend(user_attrs);
             let attrs = self.attributes(attrs);
@@ -51,7 +51,7 @@ impl<C: Core> Elab<C> {
             let sig = self.syn("Lean.Parser.Command.declSig", vec![Syntax::node(Name::ANON, vec![]), spec]);
             let opaque = self.syn("Lean.Parser.Command.opaque", vec![Syntax::atom("opaque"), did, sig, Syntax::node(Name::ANON, vec![])]);
             let opaque_decl = self.declaration(opaque_mods, opaque);
-            let opaque_decl = Syntax::with_info((*opaque_decl.0).clone(), reference);
+            let opaque_decl = Syntax(opaque_decl.0, reference);
             let name = self.file_decl_name(&opaque_decl)?;
             self.add_builtin_declaration_ranges(name, &opaque_decl);
             self.file_declaration(&init_def)?;
@@ -66,7 +66,7 @@ impl<C: Core> Elab<C> {
             let block = self.do_block(&seq);
             let def = self.definition(&fn_id, io, block);
             let init_def = self.declaration(def_mods, def);
-            let init_def = Syntax::with_info((*init_def.0).clone(), reference);
+            let init_def = Syntax(init_def.0, reference);
             self.file_declaration(&init_def)
         }
     }
