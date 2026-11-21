@@ -994,6 +994,19 @@ def throwSubstInvalidEq (goal type : Expr) : MetaM Unit :=
   throwTacticEx `subst goal.mvarId!
     m!"invalid equality proof, it is not of the form (x = t) or (t = x){indentExpr type}"
 
+def throwChangeDefEq (pattern target : Expr) : MetaM Unit :=
+  throwError (MessageData.ofLazyM (es := #[pattern, target]) do
+    let (pattern, target) ← addPPExplicitToExposeDiff pattern target
+    Elab.Tactic.elabChangeDefaultError pattern target)
+
+def throwShowDefEq (many : Bool) (pattern target : Expr) : MetaM Unit :=
+  throwError (MessageData.ofLazyM (es := #[pattern, target]) do
+    let (pattern, target) ← addPPExplicitToExposeDiff pattern target
+    if many then
+      return m!"'show' tactic failed, no goals unify with the given pattern.\n\nIn the first goal, the pattern{indentExpr pattern}\nis not definitionally equal to the target{indentExpr target}\n(Errors for other goals omitted)"
+    else
+      return m!"'show' tactic failed, pattern{indentExpr pattern}\nis not definitionally equal to target{indentExpr target}")
+
 /-- The goals at the end of a tactic exception, in the active printing and naming context. -/
 def tacticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :=
   runFrame s do
@@ -2047,6 +2060,14 @@ unsafe def defaultInstanceEntries (n cls : Name) (priority : Nat) : IO (Array Re
   let e : DefaultInstanceEntry := { className := cls, instanceName := n, priority }
   return #[recordEntry defaultInstanceExtension.name e]
 
+/-- The source ranges of declaration `n` (`addDeclarationRanges`): the declaration's and its name's, each as line,
+column and UTF-16 column of its start and its end. -/
+unsafe def declRangeEntries (n : Name) (range selection : Array Nat) : IO (Array RecordEntry) := do
+  let mk (a : Array Nat) : DeclarationRange :=
+    { pos := ⟨a[0]!, a[1]!⟩, charUtf16 := a[2]!, endPos := ⟨a[3]!, a[4]!⟩, endCharUtf16 := a[5]! }
+  let r : DeclarationRanges := { range := mk range, selectionRange := mk selection }
+  return #[recordEntry declRangeExt.name (n, r)]
+
 /-- The alias `a` of `t` (`export`). -/
 unsafe def aliasEntries (a t : Name) : IO (Array RecordEntry) :=
   return #[recordEntry aliasExtension.name ((a, t) : AliasEntry)]
@@ -2241,7 +2262,7 @@ def recordExtensions : IO (Array Name) := do
       noncomputableExt.name, defeqAttr.ext.name, backwardDefeqAttr.ext.name, matchPatternAttr.ext.name, unificationHintExtension.ext.name,
       Elab.Term.elabAsElim.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, Meta.Match.Extension.extension.name,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
-      defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name] ++
+      defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, declRangeExt.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
@@ -2337,6 +2358,15 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
       unless old.contains n do
         out := out.push (record [("structuralRec", nameToJson n), ("recArgPos", info.recArgPos)],
           #[recordEntry Structural.eqnInfoExt.name (n, info)])
+  if changed.contains declRangeExt.name then
+    let rangeJson (r : DeclarationRange) : Json :=
+      toJson [r.pos.line, r.pos.column, r.charUtf16, r.endPos.line, r.endPos.column, r.endCharUtf16]
+    let old := declRangeExt.toPersistentEnvExtension.getState (asyncMode := .local) env₀
+    for (n, r) in (declRangeExt.toPersistentEnvExtension.getState (asyncMode := .local) env).toList do
+      unless (old.find? n).any (fun previous =>
+          decide (previous.range = r.range) && decide (previous.selectionRange = r.selectionRange)) do
+        out := out.push (record [("declRanges", nameToJson n), ("range", rangeJson r.range),
+          ("selection", rangeJson r.selectionRange)], #[recordEntry declRangeExt.name (n, r)])
   if changed.contains aliasExtension.name then
     for entry in ← newModuleEntries env₀ env aliasExtension.name do
       let (a, t) : AliasEntry := unsafeCast entry

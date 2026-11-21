@@ -187,8 +187,16 @@ done
 # When CMD exits, J/outputs lists the files and symbolic links it wrote under /home/agent (outside build directories,
 # toolchains and caches) and J/status holds its exit status; then they are copied back to the same paths here.
 J=/home/agent/.remote-jobs/current
+if [ -n "${REMOTE_DEPS_CHECKPOINT:-}" ]; then
+  exports+="export LEAP_BUILD_CHECKPOINTS=$J/checkpoints"$'\n'
+fi
 { echo '. /home/agent/.remote-env'; echo "$exports"; printf 'cd %q\n' "$cwd"; printf 'exec'; printf ' %q' "$@"; echo; } |
   vm_ssh "$id" "rm -rf $J && mkdir -p $J && cat > $J/job.sh"
+if [ -n "${REMOTE_DEPS_CHECKPOINT:-}" ]; then
+  mkdir -p "$REMOTE_DEPS_CHECKPOINT"
+  vm_ssh "$id" "mkdir -p $J/checkpoints"
+  vm_rsync "$id" -az --include='/[0-9]*/***' --exclude='*' "$REMOTE_DEPS_CHECKPOINT/" "$id:$J/checkpoints/"
+fi
 vm_ssh "$id" "cat > $J/wrap.sh" <<'EOF'
 J=/home/agent/.remote-jobs/current
 echo $$ > $J/pgid

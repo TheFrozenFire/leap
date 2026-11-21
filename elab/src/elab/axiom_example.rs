@@ -21,6 +21,7 @@ impl<C: Core> Elab<C> {
         self.aux_name_idx = 1;
         self.aux_name_parents.clear();
         self.set_exporting(!private);
+        self.add_builtin_declaration_ranges(name, c);
         let decl_id = d.arg(1);
         let mut user_univs = self.scope.univs.clone();
         if decl_id.arg(1).nargs() > 0 {
@@ -137,7 +138,8 @@ impl<C: Core> Elab<C> {
         scope.sync(&mut self.m);
         // An example's constants, metadata and native caches live in a discarded environment branch.
         let env = self.m.realization_environment(false);
-        let inner = self.m.fork_realization(&env);
+        let mut inner = self.m.fork_realization(&env);
+        inner.replace_recursion_depth(self.m.recursion_depth());
         let parent = std::mem::replace(&mut self.m, inner);
         // Outside the header and body, on the command's name generator, whose forks outlast the environment.
         let outer = std::mem::replace(&mut self.in_example, true);
