@@ -7,7 +7,7 @@ use crate::interp::Host;
 use crate::obj::*;
 use crate::prims::array::mk_array;
 use crate::prims::io::{invalid_argument, ok};
-use crate::prims::sys::{new_promise, resolve};
+use crate::tasks::{new_promise, resolve};
 use crate::typed::Erased;
 use libc::{addrinfo, c_char, sockaddr, sockaddr_in, sockaddr_in6, AF_INET, AF_INET6};
 use std::ffi::{CStr, CString};
