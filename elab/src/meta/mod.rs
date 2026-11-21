@@ -80,17 +80,27 @@ pub struct HintSuggestion {
     pub(crate) span: Option<std::ops::Range<u32>>,
     pub(crate) title: Option<String>,
     pub(crate) preview: Option<crate::syntax::Syntax>,
+    pub(crate) constant_label: Option<Name>,
     pub(crate) without_diff: bool,
 }
 
 impl HintSuggestion {
     pub fn text(text: impl Into<String>, span: std::ops::Range<u32>) -> Self {
-        Self { replacement: SuggestionReplacement::Text(text.into()), span: Some(span), title: None, preview: None, without_diff: false }
+        Self { replacement: SuggestionReplacement::Text(text.into()), span: Some(span), title: None, preview: None, constant_label: None, without_diff: false }
     }
 
     /// Use Lean's category printer for the replacement and the hint's reference for the edit.
     pub fn syntax(category: crate::name::Name, replacement: crate::syntax::Syntax) -> Self {
-        Self { replacement: SuggestionReplacement::Syntax(category, replacement), span: None, title: None, preview: None, without_diff: false }
+        Self { replacement: SuggestionReplacement::Syntax(category, replacement), span: None, title: None, preview: None, constant_label: None, without_diff: false }
+    }
+
+    /// Replace a term with a qualified constant, displaying a link to its declaration.
+    pub fn constant(category: Name, name: Name) -> Self {
+        Self {
+            constant_label: Some(name),
+            without_diff: true,
+            ..Self::syntax(category, crate::syntax::Syntax::ident(name))
+        }
     }
 
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
@@ -775,10 +785,23 @@ pub struct DepthScope {
     allow_level_assign: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone)]
 pub struct Postponed {
     pub lhs: Level,
     pub rhs: Level,
+    /// The source reference and defeq context of a constraint read from `Meta.State`.
+    pub(crate) origin: Option<Rc<PostponedOrigin>>,
+}
+
+pub(crate) struct PostponedOrigin {
+    pub reference: lean_rt::obj::Obj,
+    pub context: lean_rt::obj::Obj,
+}
+
+impl std::fmt::Debug for Postponed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Postponed").field("lhs", &self.lhs).field("rhs", &self.rhs).finish_non_exhaustive()
+    }
 }
 
 pub struct Meta {
@@ -2033,7 +2056,7 @@ impl Meta {
         }
     }
     pub fn add_postponed(&mut self, lhs: Level, rhs: Level) {
-        self.postponed.push(Postponed { lhs, rhs });
+        self.postponed.push(Postponed { lhs, rhs, origin: None });
     }
     pub fn take_postponed(&mut self) -> Vec<Postponed> {
         std::mem::take(&mut self.postponed)
