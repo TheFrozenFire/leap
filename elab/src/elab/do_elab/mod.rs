@@ -61,29 +61,30 @@ impl std::fmt::Debug for FixedScope {
 }
 
 /// A computation of the `do` elaborator (Lean's `DoElabM Expr`), run in the context it is given.
-type DoK<C> = Rc<dyn Fn(&mut Elab<C>, &DoCtx<C>) -> R<Expr>>;
+pub(super) type DoK<C> = Rc<dyn Fn(&mut Elab<C>, &DoCtx<C>) -> R<Expr>>;
+pub(super) type DoAction<C> = Rc<dyn Fn(&mut Elab<C>, &DoCtx<C>, Option<Expr>) -> R<Expr>>;
 
 /// Lean's `MonadInfo`: the monad `m : Type u → Type v`.
 #[derive(Clone, Copy)]
-struct MonadInfo {
-    m: Expr,
-    u: Level,
-    v: Level,
+pub(super) struct MonadInfo {
+    pub(super) m: Expr,
+    pub(super) u: Level,
+    pub(super) v: Level,
 }
 
 /// A `let mut` variable: its name and the variable of its declaration.
 #[derive(Clone)]
-struct MutVar {
-    name: Name,
-    ident: Syntax,
-    base: u32,
-    erased: bool,
+pub(super) struct MutVar {
+    pub(super) name: Name,
+    pub(super) ident: Syntax,
+    pub(super) base: u32,
+    pub(super) erased: bool,
 }
 
 /// Lean's `ReturnCont`: the jump of `return e`, given `e`.
-struct ReturnCont<C: Core> {
-    ty: Expr,
-    k: Rc<dyn Fn(&mut Elab<C>, &DoCtx<C>, Expr) -> R<Expr>>,
+pub(super) struct ReturnCont<C: Core> {
+    pub(super) ty: Expr,
+    pub(super) k: Rc<dyn Fn(&mut Elab<C>, &DoCtx<C>, Expr) -> R<Expr>>,
 }
 
 impl<C: Core> Clone for ReturnCont<C> {
@@ -93,10 +94,10 @@ impl<C: Core> Clone for ReturnCont<C> {
 }
 
 /// Lean's `ContInfo`: the continuations of `return`, `break` and `continue`.
-struct ContInfo<C: Core> {
-    ret: ReturnCont<C>,
-    brk: Option<DoK<C>>,
-    cont: Option<DoK<C>>,
+pub(super) struct ContInfo<C: Core> {
+    pub(super) ret: ReturnCont<C>,
+    pub(super) brk: Option<DoK<C>>,
+    pub(super) cont: Option<DoK<C>>,
 }
 
 impl<C: Core> Clone for ContInfo<C> {
@@ -106,36 +107,37 @@ impl<C: Core> Clone for ContInfo<C> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum CodeLiveness {
+pub(super) enum CodeLiveness {
     Alive,
     DeadSyntactically,
     DeadSemantically,
 }
 
 /// Lean's `Do.Context`.
-struct DoCtx<C: Core> {
-    mi: MonadInfo,
-    liveness: CodeLiveness,
+pub(super) struct DoCtx<C: Core> {
+    pub(super) mi: MonadInfo,
+    pub(super) liveness: CodeLiveness,
     /// The `mut` variables in declaration order.
-    muts: Rc<Vec<MutVar>>,
+    pub(super) muts: Rc<Vec<MutVar>>,
     /// The result type of the current block.
-    block_ty: Expr,
-    ci: Rc<ContInfo<C>>,
+    pub(super) block_ty: Expr,
+    pub(super) ci: Rc<ContInfo<C>>,
+    pub(super) ops: Option<lean_rt::obj::Obj>,
 }
 
 impl<C: Core> Clone for DoCtx<C> {
     fn clone(&self) -> Self {
-        DoCtx { mi: self.mi, liveness: self.liveness, muts: self.muts.clone(), block_ty: self.block_ty, ci: self.ci.clone() }
+        DoCtx { mi: self.mi, liveness: self.liveness, muts: self.muts.clone(), block_ty: self.block_ty, ci: self.ci.clone(), ops: self.ops.clone() }
     }
 }
 
 /// Lean's `DoElemCont`: the rest of the block, elaborated with its result bound to `name : ty`; `dup` when it may be
 /// elaborated more than once (Lean's `.duplicable`).
-struct DoCont<C: Core> {
-    name: Name,
-    ty: Expr,
-    k: DoK<C>,
-    dup: bool,
+pub(super) struct DoCont<C: Core> {
+    pub(super) name: Name,
+    pub(super) ty: Expr,
+    pub(super) k: DoK<C>,
+    pub(super) dup: bool,
 }
 
 impl<C: Core> Clone for DoCont<C> {
@@ -147,6 +149,9 @@ impl<C: Core> Clone for DoCont<C> {
 impl<C: Core> Elab<C> {
     /// `do seq` (Lean's `elabDo`).
     pub(super) fn elab_do(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        if self.m.opts().legacy_do {
+            return self.lean_legacy_do(stx, expected);
+        }
         self.try_postpone_if_none_or_mvar(expected)?;
         let (mi, ty) = self.extract_monad_info(expected)?;
         let ret = ReturnCont {
@@ -156,7 +161,7 @@ impl<C: Core> Elab<C> {
                 me.mk_pure_app(ctx, t, x)
             }),
         };
-        let ctx = DoCtx { mi, liveness: CodeLiveness::Alive, muts: Rc::new(Vec::new()), block_ty: ty, ci: Rc::new(ContInfo { ret, brk: None, cont: None }) };
+        let ctx = DoCtx { mi, liveness: CodeLiveness::Alive, muts: Rc::new(Vec::new()), block_ty: ty, ci: Rc::new(ContInfo { ret, brk: None, cont: None }), ops: None };
         let cont = self.pure_cont(ty);
         self.elab_do_seq(&ctx, &stx.arg(1), cont, true)
     }
@@ -201,10 +206,10 @@ impl<C: Core> Elab<C> {
     }
 
     /// `doElabToSyntax f (postponeElabTerm · (m γ))`: `f` postponed.
-    fn postpone_do(&mut self, ctx: &DoCtx<C>, f: impl Fn(&mut Self, &DoCtx<C>) -> R<Expr> + 'static) -> R<Expr> {
+    pub(super) fn postpone_do(&mut self, ctx: &DoCtx<C>, f: impl Fn(&mut Self, &DoCtx<C>) -> R<Expr> + 'static) -> R<Expr> {
         self.with_fixed_scope(|me| {
             let stx = me.do_elab_to_syntax(ctx, move |me, ctx, _| f(me, ctx));
-            let mg = me.monad_app(ctx, ctx.block_ty);
+            let mg = me.monad_app(ctx, ctx.block_ty)?;
             me.postpone_elab_pub(&stx, Some(mg))
         })
     }
@@ -275,8 +280,11 @@ impl<C: Core> Elab<C> {
         e
     }
 
-    fn monad_app(&mut self, ctx: &DoCtx<C>, a: Expr) -> Expr {
-        self.m.st().app(ctx.mi.m, a)
+    fn monad_app(&mut self, ctx: &DoCtx<C>, a: Expr) -> R<Expr> {
+        if ctx.ops.is_some() {
+            return self.lean_do_op(ctx, "Leap.runDoMonadApp", &[a]);
+        }
+        Ok(self.m.st().app(ctx.mi.m, a))
     }
 
     /// `PUnit` at the monad's level (`Unit` at level 0).
@@ -321,9 +329,12 @@ impl<C: Core> Elab<C> {
 
     /// `pure (α := α) e` (`DoOps.default.mkPureApp`).
     fn mk_pure_app(&mut self, ctx: &DoCtx<C>, a: Expr, e: Expr) -> R<Expr> {
+        if ctx.ops.is_some() {
+            return self.lean_do_op(ctx, "Leap.runDoPure", &[a, e]);
+        }
         let MonadInfo { m, u, v } = ctx.mi;
         if ctx.liveness == CodeLiveness::DeadSyntactically {
-            let ty = self.monad_app(ctx, a);
+            let ty = self.monad_app(ctx, a)?;
             return Ok(self.m.new_mvar(ty, MKind::Natural));
         }
         let l = self.m.st().lv.succ(u);
@@ -338,6 +349,9 @@ impl<C: Core> Elab<C> {
 
     /// `bind (α := α) (β := β) e k` (`DoOps.default.mkBindApp`).
     fn mk_bind_app(&mut self, ctx: &DoCtx<C>, a: Expr, b: Expr, e: Expr, k: Expr) -> R<Expr> {
+        if ctx.ops.is_some() {
+            return self.lean_do_op(ctx, "Leap.runDoBind", &[a, b, e, k]);
+        }
         let MonadInfo { m, u, v } = ctx.mi;
         let l = self.m.st().lv.succ(u);
         let s = self.m.st().sort(l);
@@ -353,12 +367,15 @@ impl<C: Core> Elab<C> {
     }
 
     /// `DoOps.default.isPureApp?`.
-    fn is_pure_app(&mut self, e: Expr) -> Option<Expr> {
+    fn is_pure_app(&mut self, ctx: &DoCtx<C>, e: Expr) -> R<Option<Expr>> {
+        if let Some(ops) = &ctx.ops {
+            return self.lean_do_is_pure(ops, e);
+        }
         let pure = self.m.n("Pure.pure");
         if !self.m.st_ref().is_app_of(e, pure, 4) {
-            return None;
+            return Ok(None);
         }
-        Some(self.m.st_ref().app_args(e).1[3])
+        Ok(Some(self.m.st_ref().app_args(e).1[3]))
     }
 
     /// `isDefEqGuarded`.
@@ -548,14 +565,14 @@ impl<C: Core> Elab<C> {
             let xf = self.m.push_binder(x, ety, None, BI::Default, false);
             let body = (dec.k)(self, ctx)?;
             let body1 = self.consume_mdata(body);
-            if self.is_pure_app(body1) == Some(xf) {
+            if self.is_pure_app(ctx, body1)? == Some(xf) {
                 let body2 = self.mk_pure_app(ctx, ety, xf)?;
                 if self.m.new_depth(|m| m.is_def_eq(body1, body2))? {
                     return Ok(e);
                 }
             }
             let e1 = self.consume_mdata(e);
-            if let Some(eres) = self.is_pure_app(e1) {
+            if let Some(eres) = self.is_pure_app(ctx, e1)? {
                 let e2 = self.mk_pure_app(ctx, ety, eres)?;
                 let unit = self.punit(ctx);
                 let (is_pure, is_dup) = self.m.new_depth(|m| -> R<(bool, bool)> { Ok((m.is_def_eq(e, e2)?, m.is_def_eq(ety, unit)?)) })?;
@@ -643,7 +660,7 @@ impl<C: Core> Elab<C> {
         if nondup.dup {
             return caller(self, ctx, nondup);
         }
-        let mg = self.monad_app(ctx, ctx.block_ty);
+        let mg = self.monad_app(ctx, ctx.block_ty)?;
         let muts: Rc<Vec<MutVar>> = Rc::new(ctx.muts.iter().filter(|v| info.reassigns.contains(&v.name)).cloned().collect());
         let jn = self.fresh_user_name("__do_jp");
         let mut tys = Vec::new();
@@ -879,7 +896,7 @@ impl<C: Core> Elab<C> {
             match ctx.liveness {
                 CodeLiveness::DeadSyntactically => {
                     me.log_at(stx, super::log::Severity::Warning, "This `do` element and its control-flow region are dead code. Consider removing it.".into())?;
-                    let ty = me.monad_app(ctx, ctx.block_ty);
+                    let ty = me.monad_app(ctx, ctx.block_ty)?;
                     let goal = me.m.new_mvar(ty, MKind::Natural);
                     let name = me.m.n("deadCode");
                     let id = me.mvar_id(goal);
@@ -907,15 +924,15 @@ impl<C: Core> Elab<C> {
             return self.elab_do_elems(ctx, Rc::new(lifted), dec, true);
         }
         let s = self.save_elab();
-        let result = self.elab_do_elem_core(ctx, &stx, dec.clone());
+        let result = self.elab_do_elem_core(ctx, &stx, dec.clone(), catch_postpone);
         if crate::tactic_dump::enabled() && let Ok(value) = result {
-            let expected = self.monad_app(ctx, ctx.block_ty);
+            let expected = self.monad_app(ctx, ctx.block_ty)?;
             crate::tactic_dump::do_term(self, &stx, expected, value);
         }
         match result {
             Err(Ex::Postpone) if catch_postpone => {
                 self.restore_elab(&s);
-                self.postpone_do(ctx, move |me, ctx| me.elab_do_elem_core(ctx, &stx, dec.clone()))
+                self.postpone_do(ctx, move |me, ctx| me.elab_do_elem_core(ctx, &stx, dec.clone(), false))
             }
             r => r,
         }
@@ -1157,6 +1174,7 @@ mod tests {
             liveness: CodeLiveness::Alive,
             muts: Rc::default(),
             block_ty: prop,
+            ops: None,
             ci: Rc::new(ContInfo {
                 ret: ReturnCont { ty: prop, k: Rc::new(|_, _, value| Ok(value)) },
                 brk: None,

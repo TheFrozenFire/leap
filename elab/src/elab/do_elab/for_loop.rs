@@ -159,7 +159,7 @@ impl<C: Core> Elab<C> {
                     r = me.prod_fst(r)?;
                 }
                 let rt = me.m.infer(r)?;
-                let mg = me.monad_app(ctx, gamma);
+                let mg = me.monad_app(ctx, gamma)?;
                 let mg1 = me.m.st().lift_loose(mg, 0, 1);
                 let us = me.m.n("_");
                 let motive = me.m.st().lam(us, BI::Default, rt, mg1);

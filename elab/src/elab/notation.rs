@@ -321,7 +321,10 @@ impl<C: Core> Elab<C> {
             return self.elab_do(stx, expected);
         }
         if k == kk.nested_action {
-            return err("Nested action must be nested inside a `do` expression.");
+            if self.m.opts().legacy_do {
+                return err("invalid use of `(<- ...)`, must be nested inside a 'do' expression");
+            }
+            return err(format!("Nested action `{}` must be nested inside a `do` expression.", self.text(stx)));
         }
         if k == kk.calc {
             return self.elab_calc(stx, expected);

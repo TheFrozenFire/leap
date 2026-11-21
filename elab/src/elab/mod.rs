@@ -353,6 +353,8 @@ pub struct Elab<C: Core> {
     /// The elaborators `elabToSyntax%` nodes stand for (Lean's `fixedTermElabs`).
     fixed_elabs: Vec<do_elab::FixedElab<C>>,
     fixed_elab_base: usize,
+    do_actions: Vec<do_elab::DoAction<C>>,
+    do_action_base: usize,
     term_reader: lean_meta::TermReader,
     /// Inside `withAutoBoundImplicit` with `autoImplicit` on: the implicit locals bound so far.
     pub auto_bound: Option<Vec<Expr>>,
@@ -586,6 +588,8 @@ impl<C: Core> Elab<C> {
             info_readers: 0,
             fixed_elabs: Vec::new(),
             fixed_elab_base: 0,
+            do_actions: Vec::new(),
+            do_action_base: 0,
             term_reader: Default::default(),
             auto_bound: None,
             auto_bound_forbidden: Vec::new(),
@@ -711,6 +715,8 @@ impl<C: Core> Elab<C> {
         self.expr_stx.clear();
         self.fixed_elab_base += self.fixed_elabs.len();
         self.fixed_elabs.clear();
+        self.do_action_base += self.do_actions.len();
+        self.do_actions.clear();
         self.term_reader = Default::default();
         self.auto_bound = None;
         self.auto_bound_forbidden.clear();

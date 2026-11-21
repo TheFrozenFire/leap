@@ -113,7 +113,7 @@ impl<C: Core> Elab<C> {
         let mut args = vec![self.expr_syntax(g.xs), self.expr_syntax(g.init), self.expr_syntax(g.body)];
         args.extend(annotations);
         let call = self.ds_app(Syntax::ident(gadget), args);
-        let ty = self.monad_app(ctx, g.sigma);
+        let ty = self.monad_app(ctx, g.sigma)?;
         self.elab_wp_gadget(call, ty)
     }
 
@@ -134,7 +134,7 @@ impl<C: Core> Elab<C> {
         let head = self.do_global("Std.WP.Gadget.assertGadget");
         let call = self.ds_app(head, vec![predicate]);
         let unit = self.punit(ctx);
-        let ty = self.monad_app(ctx, unit);
+        let ty = self.monad_app(ctx, unit)?;
         let action = self.elab_wp_gadget(call, ty)?;
         self.mk_bind_unless_pure(ctx, dec, action)
     }

@@ -27,7 +27,7 @@ struct LetConfig {
 
 impl<C: Core> Elab<C> {
     /// The elaborator of the `do` element `stx` (Lean's `doElemElabAttribute` entries).
-    pub(super) fn elab_do_elem_core(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
+    pub(super) fn elab_do_elem_core(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>, catch_postpone: bool) -> R<Expr> {
         let k = stx.kind();
         let kk = &self.k;
         if k == kk.do_expr {
@@ -145,7 +145,7 @@ impl<C: Core> Elab<C> {
             None
         };
         if let Some((tk, kw)) = term_kind {
-            let mg = self.monad_app(ctx, ctx.block_ty);
+            let mg = self.monad_app(ctx, ctx.block_ty)?;
             let dec = self.ensure_unit_at(ctx, dec, &stx.arg(0))?;
             return self.with_fixed_scope(|me| {
                 let body = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.continue_with_unit(ctx, dec.clone()));
@@ -153,7 +153,7 @@ impl<C: Core> Elab<C> {
                 me.elab(&term, Some(mg))
             });
         }
-        err(format!("elaboration function for `{}` has not been implemented", self.m.st_ref().names.display(k)))
+        self.registered_do_elem(ctx, stx, dec, catch_postpone)
     }
 
     /// `elabDoExpr`: `e >>= dec`.
@@ -162,7 +162,7 @@ impl<C: Core> Elab<C> {
         if let Some(arg) = self.match_do_forward(&term) {
             return self.elab_do_forward(ctx, dec, arg);
         }
-        let ma = self.monad_app(ctx, dec.ty);
+        let ma = self.monad_app(ctx, dec.ty)?;
         let e = self.elab_ensuring(&term, Some(ma))?;
         self.mk_bind_unless_pure(ctx, dec, e)
     }
@@ -311,7 +311,7 @@ impl<C: Core> Elab<C> {
         let dec = self.ensure_unit_at(ctx, dec, reference)?;
         let decl = if kind == LetKind::Reassign { self.push_type_into_reassignment(decl)? } else { decl.clone() };
         let decl = if Self::is_erased_binding(ctx, kind, &vars) { self.wrap_erased_decl(&decl)? } else { decl };
-        let mg = self.monad_app(ctx, ctx.block_ty);
+        let mg = self.monad_app(ctx, ctx.block_ty)?;
         let d = decl.arg(0);
         if d.kind() == self.k.let_eqns_decl {
             let val = self.expand_match_alts_into_match(reference, &d.arg(3), true);
@@ -583,7 +583,7 @@ impl<C: Core> Elab<C> {
     fn elab_do_let_rec(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
         let dec = self.ensure_unit_at(ctx, dec, &stx.arg(0).arg(0))?;
         self.do_let_rec_vars(&stx.arg(1))?;
-        let mg = self.monad_app(ctx, ctx.block_ty);
+        let mg = self.monad_app(ctx, ctx.block_ty)?;
         self.with_fixed_scope(|me| {
             let body = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.continue_with_unit(ctx, dec.clone()));
             let t = Syntax::node(me.k.letrec, vec![stx.arg(0), stx.arg(1), Syntax::atom(";"), body]);
@@ -606,7 +606,7 @@ impl<C: Core> Elab<C> {
             me.with_fixed_scope(|me| {
                 let t = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.elab_do_seq(ctx, &then2, dt.clone(), true));
                 let e = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.elab_do_seq(ctx, &els2, de.clone(), true));
-                let mg = me.monad_app(ctx, ctx.block_ty);
+                let mg = me.monad_app(ctx, ctx.block_ty)?;
                 let h = cond.arg(0);
                 let c = cond.arg(1);
                 let term = if h.nargs() == 0 {

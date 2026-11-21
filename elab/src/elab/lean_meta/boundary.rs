@@ -1964,16 +1964,16 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// delegates): the native one, which stands in for it, under the caller's `Term.Context.mayPostpone`.
 fn elab_do_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let stx = super::syntax::of_lean(&mut rt.host, a[0] as O);
-    run_term_callback(rt, a, |e, expected| e.elab_do(&stx, expected))
+    run_term_callback(rt, a, |rt, expected| Ok(rt.host.elab().elab_do(&stx, expected)))
 }
 
 fn run_fixed_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let id = unbx(a[0] as O);
-    run_term_callback(rt, a, |e, expected| e.run_native_fixed(id, expected))
+    run_term_callback(rt, a, |rt, expected| Ok(rt.host.elab().run_native_fixed(id, expected)))
 }
 
 fn run_term_callback<C: Core>(rt: &mut Rt<H<C>>, a: &[u64],
-    call: impl FnOnce(&mut crate::elab::Elab<C>, Option<Expr>) -> crate::meta::R<Expr>,
+    call: impl FnOnce(&mut Rt<H<C>>, Option<Expr>) -> R<crate::meta::R<Expr>>,
 ) -> R<u64> {
     let (meta_ctx, ms_ref) = (a[4] as O, a[5] as O);
     let old = enter(rt, meta_ctx, ms_ref, a[6] as O, a[7] as O)?;
@@ -1989,7 +1989,7 @@ fn run_term_callback<C: Core>(rt: &mut Rt<H<C>>, a: &[u64],
     let pending = enter_term_state(rt, a[3] as O);
     let trees0 = rt.host.elab().info.trees.len();
     let r = super::term_reader::with_caller(rt, a[2] as O, a[6] as O, |rt| with_error_recovery(rt, a[2] as O, |rt| with_term_levels(rt, a[3] as O, |rt|
-        super::options::with_core(rt, a[6] as O, a[7] as O, |e| call(e, expected))))).and_then(|r| r);
+        super::options::with_core_rt(rt, a[6] as O, a[7] as O, |rt| call(rt, expected))))).and_then(|r| r);
     rt.host.elab().aux_rec_decls.truncate(aux0);
     leave_term_state(rt, a[3] as O, pending);
     let r = r.and_then(|r| commit_command_aux(rt, a[7] as O).map(|c| r.and_then(|x| c.map(|()| x))));
@@ -2719,6 +2719,17 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
+    fn run_native_do_action[C: Core](rt: H<C>, id: Obj, reader: Ref, arg: Obj, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
+        let args = [id.borrow().raw() as u64, arg.borrow().raw() as u64, tctx.raw() as u64,
+            tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64,
+            csref.raw() as u64, bx(0) as u64];
+        owned(run_term_callback(rt, &args, |rt, arg| {
+            super::do_handlers::run_native_action(rt, id.borrow().unbox(), reader, arg)
+        }))
+    }
+}
+
+lean_rt::prim! {
     /// `Command.elabCommand (stx)` in `CommandElabM`.
     fn elab_command[C: Core](rt: H<C>, stx: Obj, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
         owned(elab_command_in(rt, &[stx.borrow().raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
@@ -2818,6 +2829,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Elab.Term.elabTerm", elab_term::<C>()),
         ("Lean.Elab.Term.elabDo", elab_do::<C>()),
         ("Leap.runFixedTerm", run_fixed_term::<C>()),
+        ("Leap.runNativeDoAction", run_native_do_action::<C>()),
         ("Lean.Elab.Command.elabCommand", elab_command::<C>()),
         ("Lean.Elab.Term.synthesizeSyntheticMVars", synthesize::<C>()),
         ("Lean.Elab.Term.synthesizeSyntheticMVarsNoPostponing", synthesize_no_postponing::<C>()),

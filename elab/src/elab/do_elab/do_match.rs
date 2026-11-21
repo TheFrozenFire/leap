@@ -142,7 +142,7 @@ impl<C: Core> Elab<C> {
                 let term = Syntax::node(me.k.match_, vec![Syntax::atom("match"), stx.arg(2), stx.arg(3), stx.arg(4), Syntax::atom("with"), alts]);
                 // A syntax match compiles its quotation patterns; a dependent match is a plain term match.
                 let term = if dependent { term } else { me.expand_syntax_match(&term)? };
-                let mg = me.monad_app(ctx, ctx.block_ty);
+                let mg = me.monad_app(ctx, ctx.block_ty)?;
                 me.elab(&term, Some(mg))
             })
         });
@@ -162,7 +162,7 @@ impl<C: Core> Elab<C> {
             let su = me.m.st().lv.succ(u);
             let sort = me.m.st().sort(su);
             let g = me.m.new_mvar(sort, crate::meta::MKind::Natural);
-            let mg = me.monad_app(ctx, g);
+            let mg = me.monad_app(ctx, g)?;
             if me.do_def_eq_guarded(ty, mg) {
                 return Ok(me.m.instantiate_mvars(g));
             }
@@ -218,7 +218,7 @@ impl<C: Core> Elab<C> {
                 let alts = Syntax::node(alts.kind(), vec![me.null(new_alts), els]);
                 let term = Syntax::node(me.k.match_expr, vec![Syntax::atom("match_expr"), discr.clone(), Syntax::atom("with"), alts]);
                 let term = me.expand_term_macros(&term).map_err(crate::meta::Ex::error)?;
-                let mg = me.monad_app(ctx, ctx.block_ty);
+                let mg = me.monad_app(ctx, ctx.block_ty)?;
                 me.elab(&term, Some(mg))
             })
         });
@@ -249,7 +249,7 @@ impl<C: Core> Elab<C> {
                     *p = self.expand_term_macros(p).map_err(Ex::error)?;
                 }
             }
-            let mg = self.monad_app(ctx, ctx.block_ty);
+            let mg = self.monad_app(ctx, ctx.block_ty)?;
             let mt = self.dep_match_motive(&discrs, mg)?;
             let mut lhss = Vec::new();
             let mut rhss = Vec::new();

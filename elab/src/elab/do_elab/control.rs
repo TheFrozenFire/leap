@@ -140,7 +140,7 @@ impl<C: Core> Elab<C> {
                     let rn = me.fresh_user_name("r");
                     let kexit = me.lambda1(rn, unit, |me| outer(me, ctx))?;
                     let ksucc = me.lambda1(dec.name, dec.ty, |me| (dec.k)(me, ctx))?;
-                    let b = me.monad_app(ctx, ctx.block_ty);
+                    let b = me.monad_app(ctx, ctx.block_ty)?;
                     let c = if brk { "Break.runK" } else { "Continue.runK" };
                     Ok(me.mk_const_app(c, &[u, v], &[dec.ty, b, e, kexit, ksucc]))
                 });
@@ -198,7 +198,7 @@ impl<C: Core> Elab<C> {
         if brk && has_continue {
             a = self.mk_const_app("Option", &[ctx.mi.u], &[a]);
         }
-        let mg = self.monad_app(ctx, ctx.block_ty);
+        let mg = self.monad_app(ctx, ctx.block_ty)?;
         let c = if brk { "BreakT.break" } else { "ContinueT.continue" };
         let j = self.mk_const_app(c, &[ctx.mi.u, ctx.mi.v], &[a, m, inst]);
         let res = self.stack_run_in_base(ctx, layers, j)?;
@@ -214,9 +214,9 @@ impl<C: Core> Elab<C> {
         let (m, inst) = self.stack_monad(ctx, layers)?;
         let rho = self.m.infer(r)?;
         let delta = self.fresh_result_type(ctx, "δ");
-        let mg = self.monad_app(ctx, ctx.block_ty);
+        let mg = self.monad_app(ctx, ctx.block_ty)?;
         let ex = self.mk_const_app("Except", &[ctx.mi.u, ctx.mi.v], &[rho, delta]);
-        let mg2 = self.monad_app(ctx, ex);
+        let mg2 = self.monad_app(ctx, ex)?;
         if !self.m.is_def_eq(mg, mg2)? {
             return err("Failed to synthesize early return result type.");
         }

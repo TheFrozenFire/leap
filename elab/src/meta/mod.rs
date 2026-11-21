@@ -556,6 +556,7 @@ pub struct Opts {
     pub hygiene: bool,
     /// `tactic.hygienic`
     pub tactic_hygienic: bool,
+    pub legacy_do: bool,
     /// `tactic.simp.trace`
     pub simp_trace: bool,
     /// `cleanup.letToHave`
@@ -626,6 +627,7 @@ impl Default for Opts {
             synth_max_size: 128,
             hygiene: true,
             tactic_hygienic: true,
+            legacy_do: false,
             simp_trace: false,
             cleanup_let_to_have: true,
             warn_sorry: true,
@@ -679,6 +681,7 @@ impl Opts {
             "Elab.async" => self.elab_async = on,
             "hygiene" => self.hygiene = on,
             "tactic.hygienic" => self.tactic_hygienic = on,
+            "backward.do.legacy" => self.legacy_do = on,
             "tactic.simp.trace" => self.simp_trace = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
             "backward.proofsInPublic" => self.proofs_in_public = on,
