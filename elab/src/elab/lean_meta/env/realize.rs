@@ -126,6 +126,7 @@ pub(super) struct View {
     epoch: usize,
     current_epoch: usize,
     forwarded_prefix: Option<usize>,
+    forwarded_exts: Option<State>,
     forks: im::OrdMap<usize, usize>,
     added_at: Bindings,
     consts: FxHashMap<u32, O>,
@@ -153,7 +154,7 @@ pub(super) struct View {
 impl Clone for View {
     fn clone(&self) -> Self {
         let out = Self {
-            base: self.base.clone(), envs: self.envs.clone(), epoch: self.epoch, current_epoch: self.current_epoch, forwarded_prefix: self.forwarded_prefix, forks: self.forks.clone(), added_at: self.added_at.clone(),
+            base: self.base.clone(), envs: self.envs.clone(), epoch: self.epoch, current_epoch: self.current_epoch, forwarded_prefix: self.forwarded_prefix, forwarded_exts: self.forwarded_exts.clone(), forks: self.forks.clone(), added_at: self.added_at.clone(),
             consts: self.consts.clone(), dependency_layer: self.dependency_layer, layers_ready: self.layers_ready,
             main_module: self.main_module, order: self.order.clone(), scoped_dependency_layer: self.scoped_dependency_layer,
             scoped_entries_layer: self.scoped_entries_layer, scope_log: self.scope_log.clone(), scope_seen: self.scope_seen.clone(),
@@ -181,7 +182,7 @@ impl View {
     }
     pub(super) fn swap(&mut self, exts: &mut Exts) {
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut exts.$f);)* } }
-        fields!(base, envs, epoch, current_epoch, forwarded_prefix, forks, added_at, consts, dependency_layer, layers_ready,
+        fields!(base, envs, epoch, current_epoch, forwarded_prefix, forwarded_exts, forks, added_at, consts, dependency_layer, layers_ready,
             main_module, order, scoped_dependency_layer, scoped_entries_layer, scope_log, scope_seen, initial,
             replay_local, record_module, visible, module_error, project, carried,
             entries_layer, applied, found, checked_env);
@@ -190,7 +191,7 @@ impl View {
     /// restored view, and the caller keeps its warmed caches.
     pub(super) fn capture(exts: &Exts) -> Self {
         Self {
-            base: exts.base.clone(), envs: Default::default(), epoch: exts.epoch, current_epoch: exts.current_epoch, forwarded_prefix: exts.forwarded_prefix, forks: exts.forks.clone(), added_at: exts.added_at.clone(),
+            base: exts.base.clone(), envs: Default::default(), epoch: exts.epoch, current_epoch: exts.current_epoch, forwarded_prefix: exts.forwarded_prefix, forwarded_exts: None, forks: exts.forks.clone(), added_at: exts.added_at.clone(),
             consts: Default::default(), dependency_layer: exts.dependency_layer, layers_ready: exts.layers_ready,
             main_module: exts.main_module, order: exts.order.clone(), scoped_dependency_layer: exts.scoped_dependency_layer,
             scoped_entries_layer: exts.scoped_entries_layer, scope_log: exts.scope_log.clone(), scope_seen: exts.scope_seen.clone(),
@@ -206,7 +207,7 @@ impl View {
             (Some(a), Some(b)) => Shared::ptr_eq(a, b),
             (a, b) => a.is_none() && b.is_none(),
         };
-        self.base.ptr_eq(&exts.base) && self.epoch == exts.epoch && self.current_epoch == exts.current_epoch && self.forwarded_prefix == exts.forwarded_prefix && self.added_at.ptr_eq(&exts.added_at)
+        self.base.ptr_eq(&exts.base) && self.epoch == exts.epoch && self.current_epoch == exts.current_epoch && self.forwarded_prefix == exts.forwarded_prefix && self.forwarded_exts == exts.forwarded_exts && self.added_at.ptr_eq(&exts.added_at)
             && self.dependency_layer == exts.dependency_layer && self.layers_ready == exts.layers_ready
             && self.main_module == exts.main_module && Shared::ptr_eq(&self.order, &exts.order) && self.scoped_dependency_layer == exts.scoped_dependency_layer
             && self.scoped_entries_layer == exts.scoped_entries_layer && Shared::ptr_eq(&self.scope_log, &exts.scope_log)
