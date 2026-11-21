@@ -69,7 +69,7 @@ impl Stages {
     }
 }
 
-pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>) {
+pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>, compile_targets: bool) {
     let startup = crate::instr::count_with_workers();
     let recovery = Recovery::start();
     std::fs::create_dir_all(out).expect("create OUT");
@@ -91,7 +91,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let deps = out.join("deps");
     let (dexport, dmeta, visibility) = layout.deps_dirs(export, meta, &deps);
     let mut settings = super::options::resolve(project, lake_workspace, &deps, &targets);
-    let roots: Vec<String> = layout.roots().iter().map(|n| n.to_string()).collect();
+    let roots: Vec<String> = layout.roots(&order).into_iter().map(str::to_owned).collect();
     std::fs::write(deps.join("roots.txt"), roots.iter().map(|n| format!("{n}\n")).collect::<String>()).expect("write roots.txt");
     // The meta layer imports the dependencies alone; the project's modules are the build's own.
     startup_phase("input plan", &mut phase);
@@ -103,6 +103,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let i0 = crate::instr::raw();
     phase = i0;
     let mut m = crate::load(snap.to_str().expect("a path in UTF-8"));
+    m.st.ex.back_persisted_terms(out).expect("back persisted file-build terms");
     startup_phase("native environment", &mut phase);
     let mut modules = crate::modules::Modules::load_cached(&snap, &mut m.st.names, &m.env);
     #[derive(serde::Deserialize)]
@@ -121,24 +122,23 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         order.iter().map(|&k| k as u32));
     startup_phase("module visibility", &mut phase);
     let first_export_name = m.st.names.len();
-    let plan = bincode::serialize(&(&layout.names, &layout.imports, &selected)).expect("parser module plan");
+    let plan = bincode::serialize(&(&layout.names, &layout.imports, layout.deps)).expect("parser module plan");
     let export_key = super::cache::parser_plan(parse, &plan);
     let plan_cache = snap.join(format!("parser-plan-{export_key}.bin"));
-    let cached = crate::parse::cache::load_plan(&plan_cache, &mut m.st.names);
-    let (mut pexport, prefixes) = match cached {
-        Some((export, prefixes)) => (export, Some(prefixes)),
-        None => (crate::parse::state::Export::load(parse.to_str().expect("parser export path"), &mut m.st.names), None),
-    };
+    let mut pexport = crate::parse::cache::load_export(&plan_cache, &mut m.st.names).unwrap_or_else(|| {
+        let export = crate::parse::state::Export::load(parse.to_str().expect("parser export path"), &mut m.st.names);
+        assert_eq!(super::cache::parser_plan(parse, &plan), export_key, "parser export changed while preparing its import plan");
+        crate::parse::cache::save_export(&plan_cache, &m.st.names, first_export_name, export)
+    });
+    drop(plan);
     pexport.omit_empty_dependencies(&layout.names[..layout.deps]);
-    let (mut pexport, parser_prefixes) = if let Some(prefixes) = prefixes {
-        (pexport, prefixes)
-    } else {
+    let parser_prefixes = {
         let dependency_names: rustc_hash::FxHashSet<&str> = layout.names[..layout.deps].iter().map(String::as_str).collect();
         // Warm each distinct parser prefix once, in first-use order. Module names borrow from the
         // export while comparing paths, so only the distinct paths need owned names in the disk plan.
         let mut seen = rustc_hash::FxHashSet::default();
         let mut prefixes = Vec::new();
-        for k in (layout.deps..layout.names.len()).filter(|&k| selected[k]) {
+        for &k in &order {
             let Some(module) = pexport.modules.get(&layout.names[k]) else { continue };
             let prefix: Vec<_> = pexport.parser_sources(&module.imports).into_iter()
                 .take_while(|name| dependency_names.contains(name)).collect();
@@ -147,10 +147,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
                 seen.insert(prefix);
             }
         }
-        assert_eq!(super::cache::parser_plan(parse, &plan), export_key, "parser export changed while preparing its import plan");
-        crate::parse::cache::save_plan(&plan_cache, &m.st.names, first_export_name, pexport, prefixes)
+        prefixes
     };
-    drop(plan);
     // Stock's parser entries of the project's modules are their stand-ins'.
     let mut stock_parse = rustc_hash::FxHashMap::default();
     for k in layout.deps..layout.names.len() {
@@ -182,9 +180,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let first_parser_name = e.m.st.names.len();
     let runtime = crate::elab::lean_meta::cache_inputs::<crate::meta::Meta>();
     startup_phase("Lean runtime load", &mut phase);
-    crate::elab::lean_meta::plan_imports(&e,
-        order.iter().map(|&k| k as u32));
-    let plan = bincode::serialize(&(&layout.names, &layout.imports, &parser_prefixes, &boot_key)).expect("parser import plan");
+    crate::elab::lean_meta::plan_imports(&e, order.iter().map(|&k| k as u32));
+    let plan = bincode::serialize(&(&parser_prefixes, &boot_key)).expect("parser import plan");
     let parser_key = super::cache::parsers(export_key.as_bytes(), &plan, &runtime);
     drop(plan);
     drop(runtime);
@@ -291,7 +288,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             // Messages Lean code logged outside a module's commands are not the module's.
             drop(cx.e.take_module_messages());
             let settings = settings.remove(m);
-            let s = module(&mut cx, project, m, layout.stock[k], settings.as_deref().map(|raw| raw.get()), &mut stages);
+            let complete_ir = compile_targets && (only.is_empty() || only.iter().any(|target| target == m));
+            let s = module(&mut cx, project, m, layout.stock[k], settings.as_deref().map(|raw| raw.get()), complete_ir, &mut stages);
             cx.e.leave_local_simp_scope(0);
             // The module's messages (`M.messages`, `line:column: severity: text`), as Lean's build prints them.
             let msgs = cx.e.take_module_messages();
@@ -332,6 +330,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let kernel0 = crate::instr::background();
         let i0 = crate::instr::raw();
         cx.e.reset();
+        cx.e.m.st.ex.release_persisted_pages();
         // Module exports own their live allocations; return the completed command's free pages.
         unsafe extern "C" { fn mi_collect(force: bool); }
         unsafe { mi_collect(true); }
@@ -561,7 +560,7 @@ pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
 
 /// Build module `m` of the project: its header, then each command parsed with the parser state the commands
 /// before it left, elaborated, and its constants checked; then its output written and compared with stock's.
-fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&str>, stages: &mut Stages) -> Status {
+fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&str>, complete_ir: bool, stages: &mut Stages) -> Status {
     use crate::elab::command::ParserEffect;
     use crate::parse::module::Frontend;
     use crate::parse::parsers::Src;
@@ -646,6 +645,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
         if Frontend::is_eoi(&cx.ps, &stx) {
             break;
         }
+        let terminal = Frontend::is_terminal(&cx.ps, &stx);
         // The command's first line, after the whitespace and comments before it.
         let cmd_line = {
             let pre = &text[..start];
@@ -736,6 +736,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
                 std::fs::write(cx.out.join("command.bin"), bin).expect("diagnostic command terms");
                 return Status::Probed;
             }
+            if terminal { break; }
             continue;
         }
         if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
@@ -751,6 +752,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
             Ok(_) => {}
         }
         e.mark_kernel_batch();
+        if terminal { break; }
     }
     let meta0 = meta_instructions();
     let kernel0 = crate::instr::background();
@@ -762,6 +764,20 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     }
     if let Some(failed) = first_error {
         return failed;
+    }
+    let meta0 = meta_instructions();
+    let i0 = crate::instr::raw();
+    let compiled = e.lean_meta_finish_compilation(complete_ir);
+    crate::elab::lean_meta::take_compile_instructions(); // Included in the measured compilation interval.
+    stages.compile += crate::instr::raw() - i0;
+    let meta1 = meta_instructions();
+    for i in 0..2 { stages.compile_meta[i] += meta1[i].saturating_sub(meta0[i]); }
+    let errors = e.command_logged_errors();
+    if let Err(error) = compiled {
+        return Status::Failed { stage: "compile", command: None, line: None, kind: None, reason: message(e, error) };
+    }
+    if !errors.is_empty() {
+        return Status::Failed { stage: "compile", command: None, line: None, kind: None, reason: errors.join("\n") };
     }
     let entries = module_records(e, entries);
     let refs: Vec<&crate::env::Const> = consts.iter().collect();

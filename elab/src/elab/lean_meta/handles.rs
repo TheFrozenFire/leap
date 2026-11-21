@@ -151,6 +151,11 @@ impl Handles {
         self.images.insert_export(region.begin, region.size);
     }
 
+    pub(super) fn immutable_image_contains(&mut self, images: &lean_rt::images::Images, object: O) -> bool {
+        self.images.update(images);
+        self.images.contains(object as usize)
+    }
+
     pub(super) fn memory_counts(&self) -> serde_json::Value {
         serde_json::json!({"lastingTerms": self.lasting.len(), "localTerms": self.local.len(),
             "lastingLevels": self.lasting_lv.len(), "localLevels": self.local_lv.len(),
@@ -667,6 +672,13 @@ impl Handles {
 
 /// The Lean name of the engine's free variable `i`, a reference of its own to the name the map borrows.
 pub fn fvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj {
+    if let Some(index) = i.checked_sub(crate::meta::synth::TC_FVAR_BASE) {
+        // Table keys use loose free variables to number the goal's assignable metavariables.
+        let names = &mut h.elab().m.st().names;
+        let prefix = names.of("_tc");
+        let name = names.num(prefix, u64::from(index));
+        return name_obj(h, name);
+    }
     if let Some(&name) = h.hs.fvar_name.get(&i) {
         return unsafe { Ref::from_raw(name) }.to_owned();
     }

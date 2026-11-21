@@ -439,8 +439,9 @@ def run(args):
             workspace = project if args.project in {'comppoly', 'compstark', 'aeneas'} else PROJECTS['comppoly']
             target_list = out / 'lake-modules.txt'
             target_list.write_text(args.module + '\n')
-            resolved = subprocess.check_output([LEAN, f"--plugin={LEAN.parent.parent / 'lib/lean/libLake_shared.so'}",
-                                                '--run', HERE / 'LakeOptions.lean', target_list],
+            prefix = subprocess.check_output([LEAN, '--print-prefix'], cwd=workspace, env=env, text=True).strip()
+            resolver = image.parents[1] / 'bin/leap-lake-options'
+            resolved = subprocess.check_output([resolver, target_list.resolve(), prefix],
                                                cwd=workspace, env=env)
             settings = {entry['name']: entry['value'] for entry in json.loads(resolved).get(args.module, [])}
         (out / 'lake-options.json').write_text(json.dumps(settings))

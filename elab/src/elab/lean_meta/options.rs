@@ -14,6 +14,13 @@ thread_local! {
     static INHERITED: Cell<Option<(O, usize, u64)>> = const { Cell::new(None) };
     // How many scope snapshots Lean's commands gave back (`ScopeOptions::forwarded`).
     static SNAPSHOTS: Cell<u64> = const { Cell::new(0) };
+    static SMART_UNFOLDING: env::State = env::State(lean_rt::images::mk_name("smartUnfolding"));
+}
+
+/// The direct reader matters for commands such as `#reduce` that set this option via `withTheReader`.
+pub(super) fn smart_unfolding(core: O) -> bool {
+    let opts = unsafe { ctor_get(ctor_get(core, 0), 2) }; // Core.Context.Cold.options
+    SMART_UNFOLDING.with(|key| bool_value(opts, key.0, 1) != 0)
 }
 
 /// The Lean option reader inherited by a native term and the extent of its source option scope.
@@ -206,6 +213,17 @@ pub(super) fn apply_module<C: Core>(rt: &mut Rt<MetaHost<C>>, environment: &env:
         (str_ref(ctor_get(pair, 0)).to_owned(), str_ref(ctor_get(pair, 1)).to_owned())
     }).collect() };
     Ok(())
+}
+
+/// Set the package supplied by Lake in the current module's environment.
+pub(super) fn install_package<C: Core>(rt: &mut Rt<MetaHost<C>>, environment: env::State) -> R<env::State> {
+    let f = super::fun(rt, "Leap.installModulePackage");
+    let setup = rt.host.file_setup.as_ref().expect("prepared file setup").1.0;
+    let output = env::State(rt.call_borrowing(f, &[environment.0 as u64, setup as u64])? as O);
+    let changed = env::changed_extensions(rt, environment.0, output.0)?;
+    let indices: Vec<_> = changed.into_iter().map(|(_, _, index)| index).collect();
+    env::carry(rt, output.0, &indices)?;
+    Ok(output)
 }
 
 /// Options used when importing the module, before any source command changes them.

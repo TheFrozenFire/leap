@@ -179,6 +179,8 @@ impl<C: Core> Elab<C> {
         // declarations enter them (`elabDeclaration`).
         self.set_exporting(false);
         self.decl_name = Name::ANON;
+        // Each command lifts term elaboration into a fresh Meta.State, even when it declares no constants.
+        self.m.reset_command_caches();
         // The section variables' locals are the declaration's (`runTermElabM`'s `sectionFVars`).
         self.section_fvars.clear();
         // `elabCommandUsing`'s `withInfoTreeContext`: the command's trees under its node, in its context.
@@ -187,7 +189,14 @@ impl<C: Core> Elab<C> {
         let reference = s.clone();
         let outer_traces = std::mem::take(&mut self.traces);
         let r = self.with_info_tree_context(
-            |me| me.with_ref(&reference, |me| me.elab_command_core(stx).and_then(|()| me.finish_command())),
+            |me| me.with_ref(&reference, |me| {
+                let result = me.elab_command_core(stx).and_then(|()| {
+                    me.retain_meta_traces()?;
+                    me.finish_command()
+                });
+                me.report_reduction_diagnostics()?;
+                result
+            }),
             |_, cs| super::info_tree::Tree::Context(super::info_tree::Context::Command, Box::new(super::info_tree::Tree::Node(super::info_tree::Info::Command { elaborator: el, stx: s }, cs))),
         );
         let traces = std::mem::replace(&mut self.traces, outer_traces);
@@ -218,6 +227,7 @@ impl<C: Core> Elab<C> {
         // Lean compiles once the declaration is done: its state goes first, so that realizations the compiler asks
         // for are of the earlier declarations they are for.
         if !self.compile_queue.is_empty() || !self.inline_marks.is_empty() || !self.implemented_by.is_empty() {
+            self.report_reduction_diagnostics()?;
             self.reset();
         }
         self.lean_meta_compile()?;
