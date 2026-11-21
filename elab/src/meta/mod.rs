@@ -5,6 +5,7 @@ pub mod aux;
 pub mod binding;
 pub mod realize;
 pub mod defeq;
+pub(crate) mod diagnostics;
 pub mod discr;
 pub mod fvbound;
 pub mod infer;
@@ -13,6 +14,7 @@ pub mod kabstract;
 pub mod levels;
 pub mod mpool;
 pub(crate) mod projection;
+pub mod trace;
 pub mod synth;
 pub mod synth_order;
 pub(crate) mod unification_hint;
@@ -225,6 +227,8 @@ pub enum LeanThrow {
     RewriteEquations(Name, bool),
     IntroAnnotation,
     SubstInvalidEq,
+    ChangeDefEq,
+    ShowDefEq { many: bool },
     MutualCodomain,
     /// `resolveLValAux e eType lval`'s exception (`Leap.throwResolveLVal`).
     ResolveLVal,
@@ -336,6 +340,8 @@ impl LeanThrow {
             LeanThrow::IntroAnnotation => "Leap.throwIntroAnnotation",
             LeanThrow::AssumptionFailed => "Leap.throwAssumptionFailed",
             LeanThrow::SubstInvalidEq => "Leap.throwSubstInvalidEq",
+            LeanThrow::ChangeDefEq => "Leap.throwChangeDefEq",
+            LeanThrow::ShowDefEq { .. } => "Leap.throwShowDefEq",
         }
     }
 }
@@ -624,6 +630,7 @@ pub struct Opts {
     pub trace_structure: bool,
     pub trace_struct_inst: bool,
     pub trace_modify_op: bool,
+    pub(crate) trace_meta: trace::Options,
     pub trace_profiler: bool,
     pub trace_profiler_heartbeats: bool,
     pub trace_profiler_threshold: u64,
@@ -690,6 +697,7 @@ impl Default for Opts {
             trace_structure: false,
             trace_struct_inst: false,
             trace_modify_op: false,
+            trace_meta: Default::default(),
             trace_profiler: false,
             trace_profiler_heartbeats: false,
             trace_profiler_threshold: 10,
@@ -711,6 +719,9 @@ impl Opts {
     /// Set option `name` to `value` as `set_option` does; options that don't change elaboration are ignored.
     pub fn set(&mut self, name: &str, value: &str) {
         let on = value == "true";
+        if name.starts_with("trace.Meta.") {
+            self.trace_meta.set(&name["trace.".len()..], on);
+        }
         match name {
             "backward.isDefEq.respectTransparency" => self.respect_transparency = on,
             "backward.isDefEq.respectTransparency.types" => self.respect_transparency_types = on,
@@ -887,6 +898,12 @@ impl std::fmt::Debug for Postponed {
     }
 }
 
+pub struct SmartUnfoldingSaved {
+    enabled: bool,
+    caches: inst::Caches,
+    memo: Box<[(u32, u32, u64, Transparency)]>,
+}
+
 pub struct Meta {
     /// Use the module's exported constant view for a scoped comparison.
     exported_lookup: bool,
@@ -910,6 +927,8 @@ pub struct Meta {
     pub fvars: Vec<FVarDecl>,
     pub ctx_nodes: Vec<CtxNode>,
     ctx_membership: ctx::Membership,
+    /// Free variable translations by term and immutable receiving context.
+    ctx_remaps: Option<Box<crate::env::TCache>>,
     ctx_names: FxHashMap<u32, im::HashMap<Name, u32>>,
     /// Binder infos a context node gives its variable other than its declaration's (Lean's `LocalDecl.binderInfo`,
     /// which Lean code changes per context, `setBinderInfosD`), by node.
@@ -944,6 +963,7 @@ pub struct Meta {
     /// then holds only while no assignment changes. Every cache keyed on metavariable-free terms must respect it, as
     /// a let variable reaches a later assignment through its value.
     whnf_let_mvar: bool,
+    pub(crate) reduction_diagnostics: diagnostics::Reduction,
     /// Inside match reduction below default transparency (Lean's `canUnfoldAtMatcher`).
     pub at_matcher: bool,
     /// Lean's `Meta.Context.customCanUnfoldPredicate?`: whether a definition may be unfolded, in place of the
@@ -977,6 +997,7 @@ pub struct Meta {
     pub caches: inst::Caches,
     pub hb: Heartbeats,
     pub synth: synth::State,
+    pub(crate) trace_journal: trace::Journal,
     /// Namespaces whose scoped instances are active.
     pub active_ns: Vec<Name>,
     pub(crate) unification_hint_scope: crate::info::UnificationHintScopes,
@@ -1120,6 +1141,7 @@ impl Meta {
             }],
             ctx_nodes: vec![CtxNode { fvar: 0, name: Name::ANON, prev: Ctx(0), len: 0, last_inst: Ctx(0), run: Ctx(0), jump: Ctx(0) }],
             ctx_membership: Default::default(),
+            ctx_remaps: None,
             ctx_names: Default::default(),
             ctx_bis: Default::default(),
             lctx: Ctx(0),
@@ -1141,6 +1163,7 @@ impl Meta {
             zeta_stash: [None, None],
             zeta_tracked: None,
             whnf_let_mvar: false,
+            reduction_diagnostics: Default::default(),
             at_matcher: false,
             can_unfold_custom: None,
             lean_fresh: 0,
@@ -1158,6 +1181,7 @@ impl Meta {
             caches: inst::Caches::default(),
             hb: Heartbeats::default(),
             synth: synth::State::default(),
+            trace_journal: Default::default(),
             active_ns: Vec::new(),
             unification_hint_scope: Default::default(),
             hint_index: Default::default(),
@@ -1218,6 +1242,7 @@ impl Meta {
     pub fn reset(&mut self) {
         self.checkpoint_tables.take();
         self.lasting_persist();
+        self.reduction_diagnostics = Default::default();
         self.aux.clear();
         self.opts = self.project_opts;
         self.fvars.truncate(1);
@@ -1496,6 +1521,9 @@ impl Meta {
     pub(crate) fn clear_ctx_membership(&mut self) {
         self.ctx_membership.clear();
         self.dq.assignment_scopes.clear();
+        if let Some(cache) = self.ctx_remaps.take() {
+            self.st.pool.give(cache);
+        }
     }
 
     fn ctx_contains_uncached(&self, c: Ctx, x: u32) -> bool {
@@ -1538,6 +1566,9 @@ impl Meta {
         if self.st.fvar_alias.is_empty() || !self.st.has_fvar(e) || ctx == UNDECLARED || ctx.0 == 0 {
             return e;
         }
+        if let Some(result) = self.ctx_remaps.as_ref().and_then(|cache| cache.get(e, ctx.0)) {
+            return result;
+        }
         let mut locals = FxHashMap::default();
         let mut c = ctx;
         while c.0 != 0 {
@@ -1545,18 +1576,9 @@ impl Meta {
             locals.entry(self.st.fvar_root(node.fvar)).or_insert(node.fvar);
             c = node.prev;
         }
-        self.replace_local_versions(&locals, e)
-    }
-
-    fn replace_local_versions(&mut self, locals: &FxHashMap<u32, u32>, e: Expr) -> Expr {
-        if locals.is_empty() || !self.st.has_fvar(e) { return e; }
-        self.st.replace(e, &mut |st, t, _| {
-            if !st.has_fvar(t) { return Some(t); }
-            if let E::FVar(x) = st.get(t) {
-                return Some(locals.get(&st.fvar_root(x)).map_or(t, |&local| st.fvar(local)));
-            }
-            None
-        })
+        // A new declaration for an existing FVarId extends the alias map without changing earlier contexts or terms.
+        let cache = self.ctx_remaps.get_or_insert_with(|| self.st.pool.take());
+        self.st.remap_fvars_in(e, &locals, ctx.0, cache)
     }
 
     /// Lean's `instantiateLCtxMVars`. Share the original prefix and retain each Lean FVarId,
@@ -1573,10 +1595,10 @@ impl Meta {
             let node = self.ctx_nodes[original.0 as usize];
             let decl = self.fvars[node.fvar as usize].clone();
             let ty = self.instantiate_mvars_in(prefix, decl.ty);
-            let ty = self.replace_local_versions(&changed, ty);
+            let ty = self.st.remap_fvars(ty, &changed);
             let val = decl.val.map(|v| {
                 let v = self.instantiate_mvars_in(prefix, v);
-                self.replace_local_versions(&changed, v)
+                self.st.remap_fvars(v, &changed)
             });
             if prefix == node.prev && ty == decl.ty && val == decl.val {
                 prefix = original;
@@ -1602,7 +1624,7 @@ impl Meta {
         let d = self.mdecl(m).clone();
         let (ctx, changes) = self.instantiate_lctx_mvars(d.lctx);
         let ty = self.instantiate_mvars_in(ctx, d.ty);
-        let ty = self.replace_local_versions(&changes, ty);
+        let ty = self.st.remap_fvars(ty, &changes);
         if ctx != d.lctx || ty != d.ty {
             self.redeclare_mvar(m, ty, ctx, d.kind, d.depth, d.user_name);
         }
@@ -2259,17 +2281,32 @@ impl Meta {
     /// Run `f` with Lean's `smartUnfolding` as `on`, on fresh caches under a setting other than the current one (as
     /// `with_eta_struct`).
     pub fn with_smart_unfolding<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T {
-        if self.smart_unfolding == on {
-            return f(self);
+        let saved = self.enter_smart_unfolding(on);
+        let result = f(self);
+        self.exit_smart_unfolding(saved);
+        result
+    }
+
+    pub fn enter_smart_unfolding(&mut self, enabled: bool) -> Option<Box<SmartUnfoldingSaved>> {
+        (self.smart_unfolding != enabled).then(|| {
+            let caches = std::mem::take(&mut self.caches);
+            self.caches.ticks = caches.ticks;
+            Box::new(SmartUnfoldingSaved {
+                enabled: std::mem::replace(&mut self.smart_unfolding, enabled),
+                caches,
+                memo: std::mem::replace(&mut self.whnf_memo, empty_whnf_memo()),
+            })
+        })
+    }
+
+    pub fn exit_smart_unfolding(&mut self, saved: Option<Box<SmartUnfoldingSaved>>) {
+        if let Some(saved) = saved {
+            self.smart_unfolding = saved.enabled;
+            let ticks = self.caches.ticks;
+            self.caches = saved.caches;
+            self.caches.ticks = ticks;
+            self.whnf_memo = saved.memo;
         }
-        let caches = std::mem::take(&mut self.caches);
-        let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
-        self.smart_unfolding = on;
-        let r = f(self);
-        self.smart_unfolding = !on;
-        self.caches = caches;
-        self.whnf_memo = memo;
-        r
     }
     /// Run `f` with Lean's `zetaDelta` as `on` and `zetaDeltaSet` as `set`.
     pub fn with_zeta_delta<T>(&mut self, on: bool, set: FxHashSet<u32>, f: impl FnOnce(&mut Self) -> T) -> T {

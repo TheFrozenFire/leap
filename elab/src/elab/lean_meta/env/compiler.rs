@@ -299,7 +299,7 @@ pub(super) struct Producer {
     pending: std::rc::Rc<FxHashSet<NameKey>>,
 }
 
-fn pending(root: O) -> FxHashSet<NameKey> {
+pub(super) fn pending(root: O) -> FxHashSet<NameKey> {
     let private = unsafe { ctor_get(root, 2) };
     let entries = Images::index_entries(private);
     let Some(&groups) = entries.get(POSTPONED) else { return FxHashSet::default() };

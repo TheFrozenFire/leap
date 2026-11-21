@@ -1691,7 +1691,9 @@ impl Meta {
         // Lean's `getDefEqCacheKind`.
         let perm = !self.st.ex.has_any_mvar(t) && !self.st.ex.has_any_mvar(s) && self.can_unfold_custom.is_none();
         let key = self.defeq_key(t, s);
-        let closed = perm && !self.st.ex.has_fvar(t) && !self.st.ex.has_fvar(s);
+        // In diagnostic mode keep Lean's per-call cache lifetime so we report the
+        // reductions from checking a closed pair again in another isDefEq call.
+        let closed = perm && !self.opts.diagnostics && !self.st.ex.has_fvar(t) && !self.st.ex.has_fvar(s);
         self.sync_reducibility();
         if closed {
             let stamp = (self.environment_generation, self.aux.revision(), self.exporting);
