@@ -131,13 +131,11 @@ fn leave_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O, outer: Option<(NativeTermS
 /// For the Lean code of a running command (not a native declaration's), the auxiliary declarations the native
 /// elaborator made for it so far: constants of the module and of the environment in the `Core.State` reference
 /// `core_ref`, with their records, as Lean's `addDecl` of an auxiliary lemma or matcher has them there at once (the
-/// compiler finds a matcher it inlines through them). That environment also sees what the Lean code of the frames
-/// the native elaborator ran added.
+/// compiler finds a matcher it inlines through them).
 pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ref: O) -> R<crate::meta::R<()>> {
     if !rt.host.command || !rt.host.realizing.is_empty() {
         return Ok(Ok(()));
     }
-    super::env::adopt_frames_epoch(rt, core_ref);
     let mark = rt.host.command_aux;
     let e = rt.host.elab();
     let names: Vec<crate::name::Name> = e.aux_decls.get(mark..).unwrap_or_default().iter().map(|d| d.name).collect();
@@ -1823,14 +1821,12 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let aux0 = enter_aux_decls(rt, meta_ctx)?;
     let pending = enter_term_state(rt, a[5] as O);
     let trees0 = rt.host.elab().info.trees.len();
-    let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
     let r = super::term_reader::with_caller(rt, a[4] as O, a[8] as O, |rt|
         with_error_recovery(rt, a[4] as O, |rt| with_term_levels(rt, a[5] as O, |rt|
             super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0))))).and_then(|r| r);
     rt.host.elab().aux_rec_decls.truncate(aux0);
     leave_term_state(rt, a[5] as O, pending);
     let r = r.and_then(|r| commit_command_aux(rt, a[9] as O).map(|c| r.and_then(|x| c.map(|()| x))));
-    rt.host.exts.frames_epoch = frames0;
     rt.host.elab().may_postpone = outer;
     rt.host.elab().holes_as_synthetic_opaque = outer_holes;
     rt.host.elab().err_to_sorry = outer_sorry;
@@ -1876,13 +1872,11 @@ fn run_term_callback<C: Core>(rt: &mut Rt<H<C>>, a: &[u64],
     let aux0 = enter_aux_decls(rt, meta_ctx)?;
     let pending = enter_term_state(rt, a[3] as O);
     let trees0 = rt.host.elab().info.trees.len();
-    let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
     let r = super::term_reader::with_caller(rt, a[2] as O, a[6] as O, |rt| with_error_recovery(rt, a[2] as O, |rt| with_term_levels(rt, a[3] as O, |rt|
         super::options::with_core(rt, a[6] as O, a[7] as O, |e| call(e, expected))))).and_then(|r| r);
     rt.host.elab().aux_rec_decls.truncate(aux0);
     leave_term_state(rt, a[3] as O, pending);
     let r = r.and_then(|r| commit_command_aux(rt, a[7] as O).map(|c| r.and_then(|x| c.map(|()| x))));
-    rt.host.exts.frames_epoch = frames0;
     rt.host.elab().may_postpone = outer;
     rt.host.elab().auto_bound = outer_auto;
     let r = r?;

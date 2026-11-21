@@ -294,7 +294,7 @@ pub struct Exts {
     /// The constants epoch: how many times Lean code has added constants. An environment object carries the epoch it
     /// was made at, and does not see the constants Lean code added later (Lean's environments are values).
     pub epoch: usize,
-    /// The epoch of the environment returned to the native caller.
+    /// The epoch of the environment in force in the native elaborator.
     current_epoch: usize,
     /// Published native declarations already visible to frames of the current forwarded command.
     forwarded_prefix: Option<usize>,
@@ -304,8 +304,8 @@ pub struct Exts {
     /// The epoch at which Lean code, or a command it elaborated natively, added each constant.
     added_at: Bindings,
     /// The highest constants epoch the environments of the Lean frames that finished during the running native call
-    /// ended at (`Out.env`): what Lean code the native elaborator ran for its Lean caller added and kept. Each call that
-    /// hands it to its caller (`elabTerm`, `elabDo`) and each Lean command counts afresh.
+    /// ended at (`Out.env`): what Lean code the native elaborator ran for its Lean caller added and kept. Each
+    /// native callback and each Lean command counts afresh.
     pub frames_epoch: usize,
     /// `ConstantInfo`s by constant name.
     pub consts: FxHashMap<u32, O>,
@@ -1104,7 +1104,7 @@ fn env_constants(env: O) -> O {
 }
 
 /// Whether the environment's constants use the engine's map.
-fn engine_environment(env: O) -> bool {
+pub(super) fn engine_environment(env: O) -> bool {
     let constants = env_constants(env);
     !is_scalar(constants) && unsafe { tag(constants) == EXTERNAL && external_kind(constants) == K_CONSTS }
 }
@@ -1231,7 +1231,7 @@ fn set_state_epoch<C: Core>(rt: &mut Rt<H<C>>, state_ref: O, epoch: usize) {
 
 /// A Lean frame the native elaborator ran ended with environment `env` (borrowed, its `Out.env`).
 pub(super) fn frame_ended<C: Core>(rt: &mut Rt<H<C>>, env: O) {
-    let seen = env_epoch(env);
+    let seen = select_constants_epoch(rt, env);
     if seen > rt.host.exts.frames_epoch {
         rt.host.exts.frames_epoch = seen;
     }
@@ -1248,15 +1248,21 @@ pub(super) fn adopt_frames_epoch<C: Core>(rt: &mut Rt<H<C>>, state_ref: O) {
     }
 }
 
-/// The constants Lean code added after constants epoch `epoch0` that environment `env` (borrowed), the one a command
-/// ends with, does not see: the command dropped them with the environment it added them to (`withoutModifyingEnv`,
-/// as `#eval` does with its `_eval`). They leave the meta layer's caches.
-pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R<Vec<Name>> {
+/// Select the constants branch of `env` for native work and any Lean frames it enters.
+pub(super) fn select_constants_epoch<C: Core>(rt: &mut Rt<H<C>>, env: O) -> usize {
     let seen = env_epoch(env);
     if rt.host.exts.current_epoch != seen {
         rt.host.exts.current_epoch = seen;
         rt.host.exts.envs.clear();
     }
+    seen
+}
+
+/// The constants Lean code added after constants epoch `epoch0` that environment `env` (borrowed), the one a command
+/// ends with, does not see: the command dropped them with the environment it added them to (`withoutModifyingEnv`,
+/// as `#eval` does with its `_eval`). They leave the meta layer's caches.
+pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R<Vec<Name>> {
+    let seen = select_constants_epoch(rt, env);
     if rt.host.exts.epoch == epoch0 {
         return Ok(Vec::new());
     }

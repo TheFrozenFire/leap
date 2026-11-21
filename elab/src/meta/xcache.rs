@@ -176,6 +176,8 @@ impl Meta {
         }
         toks.push(u32::MAX - 1);
         toks.push(self.synth.pending_depth);
+        // Whether synthPending may nest further depends on the option as well as the depth.
+        toks.push(self.opts.max_synth_pending_depth as u32);
         toks.push(self.cfg.bits());
         toks.push(self.opts.respect_transparency as u32 | (self.opts.respect_transparency_types as u32) << 1);
         // Of the open namespaces only those with scoped instances change answers.
