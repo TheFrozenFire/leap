@@ -37,11 +37,19 @@ mod util;
 
 pub use matcher_app::MatcherApp;
 
+/// Lean's `ComputeKind` for a declaration.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ComputeKind {
+    #[default]
+    Regular,
+    Meta,
+    Noncomputable,
+}
+
 /// The modifiers of a definition that decide how it is added (Lean's `Modifiers`).
 #[derive(Clone, Debug, Default)]
 pub struct Modifiers {
-    pub meta: bool,
-    pub noncomputable: bool,
+    pub compute_kind: ComputeKind,
     pub unsafe_: bool,
     pub partial: bool,
     pub nonrec: bool,
@@ -117,7 +125,7 @@ impl<C: Core> Elab<C> {
         // Lifted declarations inherit the enclosing definition's compute kind.
         for p in &preds {
             if p.name != target {
-                self.mark_compute_kind(p.name, &p.modifiers);
+                self.mark_compute_kind(p.name, p.modifiers.compute_kind);
             }
         }
         let mut out = None;
@@ -440,7 +448,7 @@ impl<C: Core> Elab<C> {
             DeclKind::Instance if self.m.is_prop(p.ty) => AuxKind::Thm,
             DeclKind::Def | DeclKind::Instance => AuxKind::Def(Hints::Regular(self.max_height(p.value) + 1)),
         };
-        let compiled = compile && p.kind != DeclKind::Theorem && !p.modifiers.noncomputable;
+        let compiled = compile && p.kind != DeclKind::Theorem && p.modifiers.compute_kind != ComputeKind::Noncomputable;
         if compiled {
             self.compile_later(&[p.name]);
         }
@@ -458,10 +466,10 @@ impl<C: Core> Elab<C> {
             };
             return Ok(Some(Elaborated { all, lparams: p.lparams, ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints, as_is: false, groups: Vec::new() }));
         }
-        let (name, modifiers) = (p.name, p.modifiers.clone());
+        let (name, compute_kind) = (p.name, p.modifiers.compute_kind);
         self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams, ty: p.ty, value: p.value, kind, exported: self.aux_export(p.name, kind), unsafe_: p.modifiers.unsafe_, partial: false, all }, None, None);
         // `addNonRec`'s compute kind: a `meta` or `noncomputable` clique's auxiliary functions (`_unary`) are too.
-        self.mark_compute_kind(name, &modifiers);
+        self.mark_compute_kind(name, compute_kind);
         self.fork_on_add(kind, compiled);
         Ok(None)
     }

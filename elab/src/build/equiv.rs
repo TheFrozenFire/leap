@@ -2,9 +2,9 @@
 //! export of the same module, under the contract. Both are read into one store. Names users can write in source and
 //! all types match stock exactly; definition bodies match up to a renaming of auxiliary declarations; a theorem's
 //! proof is anything the kernel accepts. An auxiliary declaration is one whose name is internal (`Name.isInternal`: a
-//! component starting with `_`), names a matcher or a declaration under one (a component `match_N`) or carries macro
-//! scopes; such names compare up to one injective renaming per module,
-//! and one present on one side only does not count. A binder name with macro scopes, which no other declaration
+//! component starting with `_`), names a matcher or private `unsafe` term helper (or a declaration nested under one),
+//! or carries macro scopes. Such names compare up to one injective renaming per module, and one present on one side
+//! only does not count. A binder name with macro scopes, which no other declaration
 //! refers to, compares up to an injective renaming of its own declaration. The constants compare in their universe parameters, kinds and
 //! fields, types, and values for all but theorems; the auxiliary theorems definition bodies use are proofs, free as a
 //! theorem's proof is, their statements included. Stock's structurally identical copies of an auxiliary
@@ -62,16 +62,28 @@ impl Report {
     }
 }
 
-/// Whether `n` names an auxiliary declaration: internal (`Name.isInternal` of its user name, a private name's
-/// `_private.M.0` prefix aside), a matcher (`D.match_N`, as `mkAuxName` names them, `D.match_N_M` on a branch) or a
-/// declaration under one, or carrying macro scopes.
+/// Whether `n` is internal, carries macro scopes, or names a matcher or private `unsafe` term helper (or a
+/// declaration nested under one).
 pub fn auxiliary(names: &crate::name::Names, n: Name) -> bool {
-    // `match_N`, or `match_N_M…` on a branch's name generator.
-    let matcher = |s: &str| s.strip_prefix("match_").is_some_and(|k| k.split('_').all(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit())));
+    // `mkAuxName` adds the branch indices followed by the local index.
+    let numbered = |s: &str, prefix: &str| {
+        s.strip_prefix(prefix).is_some_and(|indices| {
+            indices.split('_').all(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit()))
+        })
+    };
     let parts = names.parts(n);
-    let user = if names.is_private(n) { parts.iter().position(|p| matches!(p, crate::name::Part::Num(_))).map_or(&parts[..], |i| &parts[i + 1..]) } else { &parts[..] };
-    names.has_macro_scopes(n)
-        || user.iter().any(|p| matches!(p, crate::name::Part::Str(s) if names.sym_str(*s).starts_with('_') || matcher(names.sym_str(*s))))
+    let private = names.is_private(n);
+    let user = if private {
+        parts.iter().position(|p| matches!(p, crate::name::Part::Num(_))).map_or(&parts[..], |i| &parts[i + 1..])
+    } else {
+        &parts[..]
+    };
+    names.has_macro_scopes(n) || user.iter().enumerate().any(|(i, p)| {
+        let crate::name::Part::Str(s) = p else { return false };
+        let s = names.sym_str(*s);
+        s.starts_with('_') || numbered(s, "match_")
+            || (private && i > 0 && (numbered(s, "unsafe_") || numbered(s, "unsafe_impl_")))
+    })
 }
 
 /// What the renaming made: undone back to a checkpoint when a comparison fails.
@@ -1081,6 +1093,30 @@ fn show_level(st: &Store, l: crate::level::Level) -> String {
 #[cfg(test)]
 mod diagnostic_tests {
     use super::*;
+
+    #[test]
+    fn unsafe_helpers_are_numbered_and_nested_in_a_private_name() {
+        let mut names = crate::name::Names::new();
+        let module = names.of("_private.M");
+        let private = names.num(module, 0);
+        let declaration = names.str(private, "f");
+
+        for suffix in ["unsafe_4", "unsafe_impl_2_5"] {
+            let helper = names.str(declaration, suffix);
+            let nested = names.str(helper, "eq_1");
+            assert!(auxiliary(&names, helper));
+            assert!(auxiliary(&names, nested));
+
+            let root = names.str(private, suffix);
+            let public = names.of(&format!("f.{suffix}"));
+            assert!(!auxiliary(&names, root));
+            assert!(!auxiliary(&names, public));
+        }
+        for suffix in ["unsafe", "unsafe_", "unsafe_impl_name", "unsafe_2_"] {
+            let ordinary = names.str(declaration, suffix);
+            assert!(!auxiliary(&names, ordinary));
+        }
+    }
 
     #[test]
     fn unforced_auxiliary_pairings_check_their_references() {
