@@ -35,7 +35,7 @@ kinds! {
     ensure_type_of = "Lean.Parser.Term.ensureTypeOf",
     ensure_expected_type = "Lean.Parser.Term.ensureExpectedType",
     omission = "Lean.Parser.Term.omission",
-    with_annotate_term = "Lean.Parser.Term.withAnnotateTerm",
+    with_annotate_term = "Lean.withAnnotateTerm",
     no_error_if_unused = "Lean.Parser.Term.noErrorIfUnused",
     paren = "Lean.Parser.Term.paren",
     quoted_name = "Lean.Parser.Term.quotedName",
