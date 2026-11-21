@@ -468,7 +468,9 @@ fn resume_compilation<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
     let env = get_env();
     if !engine_environment(env) { return rt.fallback(args); }
     let Some((owner, producer)) = pending_producer(rt, name) else {
-        if !rt.host.command { return rt.fallback(args); }
+        if !super::super::file_build() || rt.host.exts.realizations.active() != 0 {
+            return rt.fallback(args);
+        }
         let env = State::retain(env);
         let result = State(rt.fallback(args)? as O);
         if unsafe { tag(result.0) } == 0 && env.0 != get_env()

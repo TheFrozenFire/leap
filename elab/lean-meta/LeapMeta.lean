@@ -1673,8 +1673,14 @@ imports, which its importers take from those modules). -/
 def pendingCompilations (env : Environment) : Array Compiler.LCNF.PostponedCompileDecls := Id.run do
   let ext := Compiler.LCNF.postponedCompileDeclsExt
   let pending := ext.getState env
-  return (ext.getEntries env).reverse.toArray.filter fun group =>
-    group.declNames[0]?.any fun n => pending.find? n == some group
+  let mut seen : NameSet := {}
+  let mut groups := #[]
+  for group in ext.getEntries env do
+    if let some name := group.declNames[0]? then
+      if !seen.contains name && pending.find? name == some group then
+        seen := seen.insert name
+        groups := groups.push group
+  return groups.reverse
 
 /-- The entries extension `ext` exports at each olean level. A module exports its still-pending compilation groups
 so a demand from an importer can resume them in the producer's environment. -/
