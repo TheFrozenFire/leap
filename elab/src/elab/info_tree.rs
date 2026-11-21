@@ -93,11 +93,14 @@ pub enum Tree {
     Frozen(LeanTree),
 }
 
+/// Hole assignments saved with a speculative elaboration. A snapshot shares the existing tree bodies.
+pub type InfoAssignment = im::HashMap<u32, std::rc::Rc<Tree>, rustc_hash::FxBuildHasher>;
+
 /// `InfoState`: the trees of the node being recorded, and the trees of holes filled in.
 #[derive(Clone, Debug)]
 pub struct State {
     pub enabled: bool,
-    pub assignment: rustc_hash::FxHashMap<u32, Tree>,
+    pub assignment: InfoAssignment,
     pub trees: Vec<Tree>,
     /// The trees of the enclosing nodes being recorded, set aside for their children's.
     pub frames: Vec<Vec<Tree>>,
@@ -111,12 +114,12 @@ impl Default for State {
 
 impl Tree {
     /// `InfoTree.substitute`: holes replaced by the trees assigned to them.
-    pub fn substitute(self, a: &rustc_hash::FxHashMap<u32, Tree>) -> Tree {
+    pub fn substitute(self, a: &InfoAssignment) -> Tree {
         match self {
             Tree::Context(c, t) => Tree::Context(c, Box::new(t.substitute(a))),
             Tree::Node(i, cs) => Tree::Node(i, cs.into_iter().map(|t| t.substitute(a)).collect()),
             Tree::Hole(m) => match a.get(&m) {
-                Some(t) => t.clone().substitute(a),
+                Some(t) => t.as_ref().clone().substitute(a),
                 None => Tree::Hole(m),
             },
             Tree::Lean(t) => Tree::Lean(t),
@@ -244,7 +247,7 @@ impl<C: Core> Elab<C> {
         let r = f(self);
         let mut trees = self.pop_info_frame();
         if let Some(t) = trees.pop() {
-            self.info.assignment.insert(m, t);
+            self.info.assignment.insert(m, std::rc::Rc::new(t));
         }
         r
     }

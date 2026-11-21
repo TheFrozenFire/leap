@@ -759,26 +759,6 @@ impl<C: Core> Elab<C> {
         self.mk_app_m("of_eq_true", &[h])
     }
 
-    /// Lean's `MVarId.refl`: an equation goal (its type in weak head normal form) closed by `Eq.refl` when its sides
-    /// are definitionally equal.
-    pub(in crate::elab) fn mvar_refl(&mut self, g: u32) -> R<()> {
-        let t = self.goal_type(g);
-        let t = self.m.whnf(t);
-        let (f, args) = self.m.st_ref().app_args(t);
-        let E::Const(c, us) = self.m.st_ref().get(f) else { return err("The rfl tactic failed: equality expected") };
-        if c != self.m.k().eq || args.len() != 3 {
-            return err("The rfl tactic failed: equality expected");
-        }
-        if !self.m.is_def_eq(args[1], args[2])? {
-            return err("The rfl tactic failed: the sides are not definitionally equal");
-        }
-        let r = self.m.n("Eq.refl");
-        let r = self.m.st().cnst_l(r, us);
-        let v = self.m.st().apps(r, &[args[0], args[1]]);
-        self.m.assign(g, v);
-        Ok(())
-    }
-
     /// Lean's `cbvHyp`: the type of hypothesis `x` evaluated in its own run (closing the goal when it becomes `False`).
     fn cbv_hyp(&mut self, cbv: &Cbv, g: u32, x: u32) -> R<Option<u32>> {
         self.goal_type(g);

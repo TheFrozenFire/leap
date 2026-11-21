@@ -950,7 +950,7 @@ impl<C: Core> Elab<C> {
                         self.restore_elab(&s);
                         Ok(false)
                     }
-                    Err(e @ (Ex::AutoBound(_) | Ex::Abort | Ex::AbortTerm | Ex::AbortTactic)) => Err(e),
+                    Err(e @ (Ex::Internal(_) | Ex::AutoBound(_) | Ex::Abort | Ex::AbortTerm | Ex::AbortTactic)) => Err(e),
                     Err(e) if postpone_on_error && !e.is_runtime() => {
                         self.restore_elab(&s);
                         Ok(false)

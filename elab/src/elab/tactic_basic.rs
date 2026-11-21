@@ -502,13 +502,16 @@ impl<C: Core> Elab<C> {
             Some(lit) => super::syntax_cmds::decode_str(lit).ok_or_else(|| crate::meta::Ex::Error(format!("invalid string literal {lit}").into()))?,
             None => "Failed: `fail` tactic was invoked".to_string(),
         };
-        let mut shown = Vec::new();
-        for &g in goals.iter() {
-            let ty = self.m.mdecl(g).ty;
-            let ty = self.m.instantiate_mvars(ty);
-            shown.push(self.show(ty));
+        use crate::meta::{MessagePart, Msg};
+        let mut parts = vec![MessagePart::Text(format!("{msg}\n"))];
+        for (i, &goal) in goals.iter().enumerate() {
+            if i != 0 {
+                parts.push(MessagePart::Text("\n\n".into()));
+            }
+            parts.push(MessagePart::Goal(self.m.st().mvar(goal)));
         }
-        err(format!("{msg}\n{}", shown.join("\n\n")))
+        let text = MessagePart::render(&parts, &self.m);
+        Err(crate::meta::Ex::Error(self.structured_message(text, Msg::Parts(parts))))
     }
 
     /// `revert xs*`.
