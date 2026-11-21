@@ -117,6 +117,9 @@ pub trait Core: 'static {
     /// The open namespaces, the local instances with their priorities in the order they were added, and the
     /// erased instances.
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]);
+    fn set_unification_hint_scope(&mut self, hints: &[crate::info::UnificationHintScope]);
+    fn unification_hint_keys(&mut self, name: Name) -> R<Vec<crate::meta::discr::Key>>;
+
     /// The scope `set_scope` last set: open namespaces, local instances, erased instances.
     fn instance_scope(&self) -> (Vec<Name>, Vec<(Name, u32)>, Vec<Name>);
     /// Bring into force what the environment of Lean code calling the engine has beyond the module's: the records
@@ -599,6 +602,17 @@ impl Core for Meta {
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         Meta::set_scope(self, active, local, erased)
     }
+    fn set_unification_hint_scope(&mut self, hints: &[crate::info::UnificationHintScope]) {
+        if self.unification_hint_scope != hints {
+            self.unification_hint_scope = hints.to_vec();
+            self.environment_generation += 1;
+            self.xcache.clear_answers();
+            self.synth.clear_scope_caches();
+        }
+    }
+    fn unification_hint_keys(&mut self, name: Name) -> R<Vec<crate::meta::discr::Key>> {
+        Meta::unification_hint_keys(self, name)
+    }
     fn instance_scope(&self) -> (Vec<Name>, Vec<(Name, u32)>, Vec<Name>) {
         (self.active_ns.clone(), self.local_insts.clone(), self.erased_insts.clone())
     }
@@ -974,10 +988,10 @@ impl Core for Meta {
         let b = |x: bool, i: u32| (x as u64) << i;
         let eta = if !self.eta_struct { 2 } else if c.eta_not_classes { 1 } else { 0 };
         let proj = if c.proj_none { 0 } else if c.proj_yes { 1 } else if c.proj_i { 3 } else { 2 };
-        // `unificationHints` on; `univApprox` (whether approximations are allowed) too: the engine's `univ_approx` is
+        // `univApprox` (whether approximations are allowed) is on: the engine's `univ_approx` is
         // Lean's `Meta.Context.univApprox`, the approximation running.
         t | b(c.fo_approx, 3) | b(c.ctx_approx, 4) | b(c.quasi_pattern_approx, 5) | b(c.const_approx, 6) | b(c.stuck_ex, 7)
-            | b(true, 8) | b(!c.no_proof_irrel, 9) | b(c.assign_synthetic_opaque, 10) | b(!c.no_offset, 11) | b(!c.no_iota, 12)
+            | b(!c.no_unification_hints, 8) | b(!c.no_proof_irrel, 9) | b(c.assign_synthetic_opaque, 10) | b(!c.no_offset, 11) | b(!c.no_iota, 12)
             | b(!c.no_beta, 13) | b(!c.no_zeta, 14) | b(self.zeta_delta, 15) | b(true, 16) | eta << 17 | proj << 19
             | b(!c.no_zeta_have, 21) | b(!c.no_zeta_unused, 22) | b(self.at_matcher, 23)
     }
@@ -998,7 +1012,7 @@ impl Core for Meta {
             fo_approx: b(3), ctx_approx: b(4), quasi_pattern_approx: b(5), const_approx: b(6), stuck_ex: b(7),
             univ_approx, assign_synthetic_opaque: b(10), in_tc, proj_i: proj == 3, proj_none: proj == 0, no_iota: !b(12),
             no_beta: !b(13), no_zeta: !b(14), no_zeta_have: !b(21), no_zeta_unused: !b(22), no_proof_irrel: !b(9),
-            no_offset: !b(11), proj_yes: proj == 1, eta_not_classes: eta == 1,
+            no_offset: !b(11), proj_yes: proj == 1, eta_not_classes: eta == 1, no_unification_hints: !b(8),
         };
         let eta_on = eta != 2;
         let zeta_on = b(15);

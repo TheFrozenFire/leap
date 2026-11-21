@@ -670,6 +670,39 @@ pub enum Added {
     Namespace(Name),
     /// Mathlib's `@[eqns]` override of a declaration's equation theorems.
     Eqns(Name, Vec<Name>),
+    UnificationHint(UnificationHintEntry),
+}
+
+/// A unification hint's constant and discrimination-tree path.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct UnificationHintEntry {
+    pub name: Name,
+    pub scope: Option<Name>,
+    pub keys: Vec<crate::meta::discr::Key>,
+}
+
+/// Opens and local additions in the order the current scope extends the imported hints.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnificationHintScope {
+    pub after: usize,
+    pub action: UnificationHintAction,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UnificationHintAction {
+    Open(Name),
+    Local(Name, Vec<crate::meta::discr::Key>),
+}
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct UnificationHints {
+    pub(crate) entries: im::Vector<UnificationHintEntry>,
+}
+
+impl UnificationHints {
+    fn push(&mut self, entry: UnificationHintEntry) {
+        self.entries.push_back(entry);
+    }
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -739,6 +772,8 @@ pub struct Info {
     /// `@[partial_fixpoint_monotone]` theorems (Lean's `monotoneExt`) with the discrimination tree keys of the body
     /// of the function they prove monotone, in import order.
     pub monotone_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>)>,
+    /// The entries from Lean's `unificationHintExtension`.
+    pub unification_hints: UnificationHints,
     /// `@[congr]` theorems (Lean's `congrExtension`) by the function they are for, in the order
     /// simp tries them: higher priority first, among equal ones the later first.
     pub congr_thms: SharedMap<Name, Vec<CongrThm>>,
@@ -835,6 +870,7 @@ struct View {
     congr_thms: SharedMap<Name, Vec<CongrThm>>,
     refl_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>)>,
     monotone_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>)>,
+    unification_hints: UnificationHints,
     match_patterns: crate::name::NameSet,
     coes: SharedMap<Name, CoeInfo>,
     aliases: SharedMap<Name, Vec<Name>>,
@@ -975,6 +1011,7 @@ impl Info {
             congr_thms: self.congr_thms.clone(),
             refl_lemmas: self.refl_lemmas.clone(),
             monotone_lemmas: self.monotone_lemmas.clone(),
+            unification_hints: self.unification_hints.clone(),
             match_patterns: self.match_patterns.clone(),
             coes: self.coes.clone(),
             aliases: self.aliases.clone(),
@@ -994,6 +1031,7 @@ impl Info {
         self.congr_thms = view.congr_thms.clone();
         self.refl_lemmas = view.refl_lemmas.clone();
         self.monotone_lemmas = view.monotone_lemmas.clone();
+        self.unification_hints = view.unification_hints.clone();
         self.match_patterns = view.match_patterns.clone();
         self.coes = view.coes.clone();
         self.aliases = view.aliases.clone();

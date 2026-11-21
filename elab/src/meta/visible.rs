@@ -252,7 +252,7 @@ impl Meta {
             self.synth.clear_scope_caches();
         }
         // Instance answers and candidates kept across declarations were found under the reducibility settings in force.
-        if matches!(r, crate::record::Record::Reducibility { .. }) {
+        if matches!(r, crate::record::Record::Reducibility { .. } | crate::record::Record::UnificationHint { .. }) {
             self.xcache.clear_answers();
             self.xcands.clear();
             self.synth.clear_scope_caches();

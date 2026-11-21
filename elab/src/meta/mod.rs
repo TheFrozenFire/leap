@@ -15,6 +15,7 @@ pub mod mpool;
 pub(crate) mod projection;
 pub mod synth;
 pub mod synth_order;
+mod unification_hint;
 pub mod whnf;
 pub mod xcache;
 pub mod xcands;
@@ -868,6 +869,8 @@ pub struct Meta {
     pub synth: synth::State,
     /// Namespaces whose scoped instances are active.
     pub active_ns: Vec<Name>,
+    pub(crate) unification_hint_scope: Vec<crate::info::UnificationHintScope>,
+    hint_index: unification_hint::Index,
     /// `attribute [local instance]` constants, and erased instances.
     pub local_insts: Vec<(Name, u32)>,
     pub local: localinst::LocalInsts,
@@ -1047,6 +1050,8 @@ impl Meta {
             hb: Heartbeats::default(),
             synth: synth::State::default(),
             active_ns: Vec::new(),
+            unification_hint_scope: Vec::new(),
+            hint_index: Default::default(),
             local_insts: Vec::new(),
             local: localinst::LocalInsts::default(),
             erased_insts: Vec::new(),

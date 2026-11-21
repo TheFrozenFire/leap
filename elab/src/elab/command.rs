@@ -438,7 +438,7 @@ impl<C: Core> Elab<C> {
         self.set_exporting(!private);
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
-        self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
+        scope.sync(&mut self.m);
         // Outside the header and body (`withDeclName`), on the command's name generator. A declaration named `A.b` is
         // elaborated, given its attributes and derived inside namespace `A` (`expandNamespacedDeclaration`), whose end
         // drops what its local attributes added to the scope.
@@ -455,7 +455,7 @@ impl<C: Core> Elab<C> {
             let r = r.and_then(|()| me.def_deriving(c, name));
             if let Some(scope) = scope {
                 me.scope = scope;
-                me.m.set_scope(&me.scope.active.clone(), &me.scope.local_instances.clone(), &me.scope.erased_instances.clone());
+                me.scope.sync(&mut me.m);
             }
             r
         })
@@ -534,7 +534,7 @@ impl<C: Core> Elab<C> {
             me.set_exporting(privates.iter().any(|p| !p));
             let vars = me.scope.vars.clone();
             let scope = me.scope.clone();
-            me.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
+            scope.sync(&mut me.m);
             me.with_command_aux_names(|me| {
                 let r = me.elab_mutual_defs(&views, &vars);
                 me.scope = scope;
@@ -796,12 +796,12 @@ impl<C: Core> Elab<C> {
             for p in self.m.st().names.parts(prefixes[0]) {
                 self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
                 let ns = self.scope.ns;
-                self.scope.active.push(ns);
+                self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
                 // `namespace A` registers it (`addNamespace`).
                 self.register_namespace(ns)?;
             }
         }
-        self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
+        self.scope.sync(&mut self.m);
         let ctor_stxs: Vec<Syntax> = ds.iter().map(|d| d.arg(4)).collect();
         let views: Vec<super::inductive::IndView> = (0..cmds.len()).map(|i| -> R<_> {
             let d = &ds[i];
@@ -844,7 +844,7 @@ impl<C: Core> Elab<C> {
             self.elab_inductives(&views, &vars, unsafe_ && !coinductive)
         })();
         self.scope = scope;
-        self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
+        self.scope.sync(&mut self.m);
         let super::inductive::InductiveBlock { constants: block, mut structures, structure_parameters } = r?;
         self.commit_aux_since(before_aux)?;
         let block = if coinductive { self.flat_inductive(block)? } else { block };
@@ -1687,6 +1687,17 @@ impl<C: Core> Elab<C> {
             "implicit_reducible" => (crate::info::Red::ImplicitReducible, "implicitReducible"),
             "instance" => return self.instance_attr(decl, inst),
             "default_instance" => return self.default_instance_attr(decl, inst),
+            "unification_hint" if inst.arg(0).has_atom("local") => {
+                self.other_attr(decl, inst, &name)?;
+                let keys = self.m.unification_hint_keys(decl)?;
+                self.scope.unification_hint_scope.push(crate::info::UnificationHintScope {
+                    after: self.m.info().unification_hints.entries.len(),
+                    action: crate::info::UnificationHintAction::Local(decl, keys),
+                });
+                self.scope.sync(&mut self.m);
+                return Ok(());
+            }
+
             "simp" => return self.simp_attr(decl, inst),
             "defeq" => return self.defeq_attr(decl),
             "backward_defeq" => return self.backward_defeq_attr(decl),
@@ -2238,7 +2249,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `activateScoped`: the scoped entries of `ns` active, for the elaborator and the parser.
     pub(super) fn activate_scoped(&mut self, ns: Name) {
-        self.scope.active.push(ns);
+        self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
         self.scope_effect(ParserEffect::Activate(ns));
     }
 

@@ -496,13 +496,13 @@ impl<C: Core> Elab<C> {
             for id in o.arg(0).args() {
                 for ns in self.resolve_namespace_id(id)? {
                     self.scope.opens.push(OpenDecl::Simple(ns, Vec::new()));
-                    self.scope.active.push(ns);
+                    self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
                 }
             }
         } else if k == self.k.open_scoped {
             for id in o.arg(1).args() {
                 for ns in self.resolve_namespace_id(id)? {
-                    self.scope.active.push(ns);
+                    self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
                 }
             }
         } else if k == self.k.open_only {
@@ -517,7 +517,7 @@ impl<C: Core> Elab<C> {
             let ns = self.resolve_namespace_id(&o.arg(0))?[0];
             let hidden: Vec<Name> = o.arg(2).args().iter().filter_map(|i| i.ident_name()).collect();
             self.scope.opens.push(OpenDecl::Simple(ns, hidden));
-            self.scope.active.push(ns);
+            self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
         } else if k == self.k.open_renaming {
             let ns = self.resolve_namespace_id(&o.arg(0))?[0];
             for item in o.arg(2).args() {
@@ -879,7 +879,7 @@ impl<C: Core> Elab<C> {
                 for p in self.m.st().names.parts(pre) {
                     self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
                     let ns = self.scope.ns;
-                    self.scope.active.push(ns);
+                    self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
                     // `namespace A` registers it (`addNamespace`).
                     self.register_namespace(ns)?;
                 }

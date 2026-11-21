@@ -110,6 +110,7 @@ pub struct Scope {
     pub omit_types: Vec<(Syntax, usize)>,
     /// Namespaces whose scoped entries are active.
     pub active: Vec<Name>,
+    pub unification_hint_scope: Vec<crate::info::UnificationHintScope>,
     /// Local instances with their priorities, in the order they were added.
     pub local_instances: Vec<(Name, u32)>,
     pub erased_instances: Vec<Name>,
@@ -147,19 +148,38 @@ pub struct LocalAttrs {
     erased_instances: Vec<Name>,
     erased_simp: Vec<Name>,
     red: Vec<(Name, crate::info::Red)>,
+    unification_hints: Vec<crate::info::UnificationHintScope>,
 }
 
 impl Scope {
-    fn local_attrs_len(&self) -> [usize; 4] {
-        [self.local_instances.len(), self.erased_instances.len(), self.erased_simp.len(), self.local_red.len()]
+    pub(crate) fn sync<C: crate::core::Core>(&self, m: &mut C) {
+        m.set_scope(&self.active, &self.local_instances, &self.erased_instances);
+        m.set_unification_hint_scope(&self.unification_hint_scope);
+    }
+
+    fn open_namespace(&mut self, ns: Name, after: usize) {
+        if !self.active.contains(&ns) {
+            self.unification_hint_scope.push(crate::info::UnificationHintScope {
+                after,
+                action: crate::info::UnificationHintAction::Open(ns),
+            });
+        }
+        self.active.push(ns);
+    }
+
+    fn local_attrs_len(&self) -> [usize; 5] {
+        [self.local_instances.len(), self.erased_instances.len(), self.erased_simp.len(), self.local_red.len(), self.unification_hint_scope.len()]
     }
     /// The local attribute entries added since the lengths `local_attrs_len` gave.
-    fn local_attrs_since(&self, [a, b, c, d]: [usize; 4]) -> LocalAttrs {
+    fn local_attrs_since(&self, [a, b, c, d, e]: [usize; 5]) -> LocalAttrs {
         LocalAttrs {
             instances: self.local_instances[a..].to_vec(),
             erased_instances: self.erased_instances[b..].to_vec(),
             erased_simp: self.erased_simp[c..].to_vec(),
             red: self.local_red[d..].to_vec(),
+            unification_hints: self.unification_hint_scope[e..].iter().filter(|site| {
+                matches!(site.action, crate::info::UnificationHintAction::Local(..))
+            }).cloned().collect(),
         }
     }
     fn add_local_attrs(&mut self, l: LocalAttrs) {
@@ -167,6 +187,7 @@ impl Scope {
         self.erased_instances.extend(l.erased_instances);
         self.erased_simp.extend(l.erased_simp);
         self.local_red.extend(l.red);
+        self.unification_hint_scope.extend(l.unification_hints);
     }
 }
 
