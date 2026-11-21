@@ -214,7 +214,8 @@ impl<C: Core> Elab<C> {
                 _ => None,
             }).collect();
             let mut cs: Vec<Name> = if pres.is_empty() {
-                self.resolve_global(n).into_iter().filter(|(_, fs)| fs.is_empty()).map(|(c, _)| c).collect()
+                self.with_ref(&id, |me| me.resolve_global_logged(me.scope.ns, n))?
+                    .into_iter().filter(|(_, fs)| fs.is_empty()).map(|(c, _)| c).collect()
             } else {
                 pres
             };
