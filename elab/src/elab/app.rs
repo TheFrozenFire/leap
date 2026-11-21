@@ -24,7 +24,9 @@ pub struct NamedArg {
 #[derive(Clone, Debug)]
 pub enum LVal {
     Idx(u32),
-    Field(Name, Vec<Level>),
+    /// A field, its explicit universe levels, and for an identifier's first field the identifier's fields from it
+    /// (`suffix?`).
+    Field(Name, Vec<Level>, Option<Name>),
 }
 
 enum LRes {
@@ -471,7 +473,7 @@ impl<C: Core> Elab<C> {
                 let n = self.m.st().names.erase_macro_scopes(n);
                 for p in self.m.st().names.parts(n) {
                     let c = self.m.st().names.mk(Name::ANON, p);
-                    lv.push(LVal::Field(c, Vec::new()));
+                    lv.push(LVal::Field(c, Vec::new(), None));
                 }
             }
             let mut all = lv;
@@ -571,7 +573,12 @@ impl<C: Core> Elab<C> {
         // `elabAppFnResolutions`: `errToSorry` only for a single resolution.
         self.with_err_to_sorry(cands.len() == 1, |me| {
             for (fe, fields) in cands {
-                let mut lv: Vec<LVal> = fields.into_iter().map(|f| LVal::Field(f, Vec::new())).collect();
+                // `elabAppFnId`'s `toLVals`: the first field knows the fields from it, for an unknown constant's error.
+                let mut lv: Vec<LVal> = Vec::new();
+                for (i, &f) in fields.iter().enumerate() {
+                    let suffix = (i == 0).then(|| fields.iter().fold(Name::ANON, |n, &g| me.m.st().names.append(n, g)));
+                    lv.push(LVal::Field(f, Vec::new(), suffix));
+                }
                 lv.extend(lvals.iter().cloned());
                 let (named2, args2) = (named.to_vec(), args.to_vec());
                 me.observe(base, overloaded, results, move |me| {
@@ -759,33 +766,45 @@ impl<C: Core> Elab<C> {
         if self.m.st_ref().const_name(f) == Some(self.m.k().auto_param) && args.len() == 2 { self.m.st_ref().const_name(args[1]) } else { None }
     }
 
+    /// `resolveLVal` and `resolveLValLoop`: the implicit arguments consumed, the field resolved on the type, else on
+    /// its unfolding, until it does not unfold; the last failure's error is Lean's (`resolveLValAux`'s).
     fn resolve_lval(&mut self, e: Expr, lval: &LVal, has_args: bool) -> R<(Expr, LRes)> {
-        let et = self.m.infer(e)?;
-        let (e, mut et) = self.consume_implicits(e, et, has_args)?;
+        let mut e = e;
+        let mut et = self.m.infer(e)?;
         loop {
-            self.try_postpone_if_mvar(et)?;
-            let et2 = self.m.instantiate_mvars(et);
+            let (e2, et2) = self.consume_implicits(e, et, has_args)?;
+            e = e2;
+            self.try_postpone_if_mvar(et2)?;
+            let et2 = self.m.instantiate_mvars(et2);
             if matches!(self.m.st_ref().get(self.m.st_ref().app_fn(et2)), E::MVar(_)) {
                 self.synthesize_with_defaults()?;
             }
             let et2 = self.m.instantiate_mvars(et2);
             match self.resolve_lval_aux(e, et2, lval) {
                 Ok(r) => return Ok((e, r)),
-                Err(Ex::Error(msg)) => match self.m.with_transparency(T::Default, |m| m.unfold_definition(et2)) {
+                Err(Ex::Error(msg)) => match self.m.unfold_definition(et2) {
                     Some(u) => et = u,
-                    None => {
-                        // whnfCore may expose more.
-                        let w = self.m.whnf_core(et2);
-                        if w != et2 {
-                            et = w;
-                            continue;
-                        }
-                        return Err(Ex::Error(msg.into()));
-                    }
+                    None => return Err(Ex::Error(self.resolve_lval_error(msg.into_text(), e, et2, lval))),
                 },
                 Err(x) => return Err(x),
             }
         }
+    }
+
+    /// The error `resolveLValAux e et lval` throws, Lean's, with `text` the native rendering.
+    fn resolve_lval_error(&mut self, text: String, e: Expr, et: Expr, lval: &LVal) -> crate::meta::ErrMsg {
+        let (field, levels, suffix) = match lval {
+            LVal::Idx(i) => (self.m.st().nat_lit(*i as u64), Vec::new(), Name::ANON),
+            LVal::Field(f, levels, suffix) => {
+                let name = self.m.st().names.display(*f);
+                let i = self.m.st().ex.strs.intern(name.as_str().into());
+                (self.m.st().mk(E::Str(i)), levels.clone(), suffix.unwrap_or(Name::ANON))
+            }
+        };
+        let levels = self.m.st().cnst(Name::ANON, &levels);
+        let suffix = self.m.st().cnst(suffix, &[]);
+        let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::ResolveLVal, args: vec![e, et, field, levels, suffix] };
+        self.structured_message(text, msg)
     }
 
     fn resolve_lval_aux(&mut self, e: Expr, et: Expr, lval: &LVal) -> R<LRes> {
@@ -806,7 +825,7 @@ impl<C: Core> Elab<C> {
                 }
                 Ok(LRes::ProjIdx(s, i - 1))
             }
-            (E::Const(s, _), LVal::Field(fname, levels)) => {
+            (E::Const(s, _), LVal::Field(fname, levels, _)) => {
                 if self.m.info().structures.contains_key(&s)
                     && let Some(b) = self.find_field(s, *fname)
                 {
@@ -829,7 +848,7 @@ impl<C: Core> Elab<C> {
                 }
                 err(format!("invalid field '{}' of {}", self.m.st().names.display(*fname), self.m.st().names.display(s)))
             }
-            (E::Pi(..), LVal::Field(fname, levels)) => {
+            (E::Pi(..), LVal::Field(fname, levels, _)) => {
                 let fun = self.n("Function");
                 let full = self.m.st().names.append(fun, *fname);
                 if self.exists(full) {

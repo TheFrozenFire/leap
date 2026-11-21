@@ -126,6 +126,8 @@ pub enum LeanThrow {
     IntroAnnotation,
     SubstInvalidEq,
     MutualCodomain,
+    /// `resolveLValAux e eType lval`'s exception (`Leap.throwResolveLVal`).
+    ResolveLVal,
 }
 
 impl LeanThrow {
@@ -133,6 +135,7 @@ impl LeanThrow {
         match self {
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
             LeanThrow::MutualCodomain => "Leap.throwMutualCodomain",
+            LeanThrow::ResolveLVal => "Leap.throwResolveLVal",
             LeanThrow::IntroAnnotation => "Leap.throwIntroAnnotation",
             LeanThrow::SubstInvalidEq => "Leap.throwSubstInvalidEq",
         }
