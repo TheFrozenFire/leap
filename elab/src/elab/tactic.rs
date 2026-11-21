@@ -814,6 +814,8 @@ impl<C: Core> Elab<C> {
             if stx.arg(1).nargs() > 0 {
                 self.tac_rename_i(stx, goals)?;
             }
+            let goal = self.main_goal(goals)?;
+            self.m.set_mvar_user_name(goal, Name::ANON);
             let r = Syntax::node(self.k.null, vec![stx.arg(2), seq.clone()]);
             return self.with_ref(&r, |me| me.tac_focus(&seq, goals));
         }
