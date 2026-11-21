@@ -192,5 +192,5 @@ pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     rt.over_typed("Lean.executeReservedNameAction", execute_reserved_name_action::<C>());
     rt.over_typed("Lean.Meta.getConstUnfoldEqnFor?", get_const_unfold_eqn_for::<C>());
     rt.over_typed("Lean.Meta.getUnfoldEqnFor?", get_unfold_eqn_for::<C>());
-    rt.over_typed("Lean.Elab.Eqns.getEqnsFor?", generate_eqns::<C>());
+    rt.over_typed("_private.Lean.Elab.PreDefinition.Eqns.0.Lean.Elab.Eqns.getEqnsFor?", generate_eqns::<C>());
 }
