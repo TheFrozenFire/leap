@@ -180,8 +180,8 @@ impl Key {
         self.0.update(&(bytes.len() as u64).to_le_bytes());
         self.0.update(bytes);
     }
-    fn file(&mut self, path: &Path) {
-        if std::fs::symlink_metadata(path).expect("build input").file_type().is_symlink() {
+    fn file(&mut self, path: &Path, symlink: bool) {
+        if symlink {
             let metadata = std::fs::metadata(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             self.bytes(&lean_rt::region::file_identity(&metadata));
             return;
@@ -199,12 +199,16 @@ pub(super) fn dependencies(dirs: &[&Path]) -> String {
     let mut key = Key::new(b"dependency snapshot");
     for dir in dirs {
         let mut files: Vec<_> = std::fs::read_dir(dir).expect("input directory")
-            .map(|e| e.expect("input entry").path()).collect();
-        files.sort();
+            .map(|entry| {
+                let entry = entry.expect("input entry");
+                (entry.file_name(), entry.file_type().expect("build input").is_symlink())
+            })
+            .collect();
+        files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         key.bytes(&(files.len() as u64).to_le_bytes());
-        for path in files {
-            key.bytes(path.file_name().expect("input name").as_encoded_bytes());
-            key.file(&path);
+        for (name, symlink) in files {
+            key.bytes(name.as_encoded_bytes());
+            key.file(&dir.join(name), symlink);
         }
     }
     key.finish()
