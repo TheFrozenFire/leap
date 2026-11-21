@@ -1149,8 +1149,7 @@ impl Info {
                 }
             }
         }
-        let layer = self.extend_view(names, modules, visible, &mut views, layer, hash.finish(), &sources[split..]);
-        self.restore_view(views.layers[layer].as_ref().expect("live import view"));
+        self.extend_view(names, modules, visible, &mut views, layer, hash.finish(), &sources[split..]);
         self.views = views;
     }
     /// Retain the shared branch points of the build's dependency import sequences. Sources between two
@@ -1207,27 +1206,48 @@ impl Info {
         self.views.disk = Some(disk);
     }
     fn extend_view(&mut self, names: &Names, modules: &crate::modules::Modules, visible: &crate::modules::ModuleSet,
-        views: &mut Views, mut layer: usize, mut prefix: u64, sources: &[u32]) -> usize {
+        views: &mut Views, mut layer: usize, mut prefix: u64, sources: &[u32]) {
+        let planned = !views.planned.is_empty();
+        let mut checkpoint = layer;
+        let mut pending = Vec::new();
         for &m in sources {
             let Some((added, instances)) = views.sources.get(&m) else { continue };
             if m != ALWAYS && !visible.contains(m) { continue; }
             let private = m == ALWAYS || modules.sees_entry(visible, m, || true);
-            if !views.planned.is_empty() { prefix = project_prefix(prefix, modules.name(m), private, added.len(), instances.len()); }
+            if planned { prefix = project_prefix(prefix, modules.name(m), private, added.len(), instances.len()); }
             let key = (layer, m, private, added.len(), instances.len());
             if let Some(&next) = views.prefixes.get(&key) {
                 layer = next;
-                continue;
+                if views.layers[layer].is_some() {
+                    checkpoint = layer;
+                    pending.clear();
+                    continue;
+                }
+            } else {
+                layer = views.layers.len();
+                views.layers.push(None);
+                views.prefixes.insert(key, layer);
+                if planned { views.project_prefixes.insert(layer, prefix); }
             }
-            self.restore_view(views.layers[layer].as_ref().expect("live import view"));
-            let mut first = views.layers[layer].as_ref().expect("live import view").first.clone();
+            pending.push((m, layer));
+        }
+        let base = views.layers[checkpoint].as_ref().expect("live import view");
+        self.restore_view(base);
+        if pending.is_empty() { return; }
+        let mut first = base.first.clone();
+        // Short suffixes are cheaper to replay than to keep as persistent maps and tries.
+        const ENTRIES_PER_CHECKPOINT: usize = 256;
+        let mut entries = 0;
+        for (m, step) in pending {
+            let (added, instances) = &views.sources[&m];
             if views.disk.is_some() { self.red.import_source(&views.red, views.source_positions[&m]); }
             self.apply_view_source(names, modules, visible, &mut first, m, added, instances, views.disk.is_some());
-            layer = views.layers.len();
-            views.layers.push(Some(Box::new(self.capture_view(first))));
-            views.prefixes.insert(key, layer);
-            if !views.planned.is_empty() { views.project_prefixes.insert(layer, prefix); }
+            entries += added.len() + instances.len();
+            if !planned || entries >= ENTRIES_PER_CHECKPOINT {
+                views.layers[step] = Some(Box::new(self.capture_view(first.clone())));
+                entries = 0;
+            }
         }
-        layer
     }
     fn apply_view_source(&mut self, names: &Names, modules: &crate::modules::Modules,
         visible: &crate::modules::ModuleSet, first: &mut SharedMap<Name, u32>, m: u32,
