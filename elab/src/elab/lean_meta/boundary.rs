@@ -1281,77 +1281,6 @@ pub(super) fn has_loose_bvar_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64>
         None => Ok(terms::has_loose_bvar(rt, unsafe { arg(a, 0) }, i as u32)? as u64),
     }
 }
-/// Structural equality: ignoring binder names and infos (`eqv`, Lean's `==`) or not (`equal`).
-fn eq_terms<C: Core>(rt: &mut Rt<H<C>>, x: Expr, y: Expr, binders: bool) -> bool {
-    if x == y {
-        return true;
-    }
-    let st = rt.host.elab().m.st_ref();
-    let mut todo = vec![(x, y)];
-    while let Some((x, y)) = todo.pop() {
-        if x == y {
-            continue;
-        }
-        match (st.get(x), st.get(y)) {
-            (E::FVar(a), E::FVar(b)) => {
-                if !st.same_fvar(a, b) { return false; }
-            }
-            (E::App(f, a), E::App(g, b)) => todo.extend([(f, g), (a, b)]),
-            (E::Lam(n, bi, t, b), E::Lam(m, bj, u, c)) | (E::Pi(n, bi, t, b), E::Pi(m, bj, u, c)) => {
-                if binders && (n != m || bi != bj) {
-                    return false;
-                }
-                todo.extend([(t, u), (b, c)]);
-            }
-            (E::Let(n, t, v, b, nd), E::Let(m, u, w, c, ne)) => {
-                if nd != ne || (binders && n != m) {
-                    return false;
-                }
-                todo.extend([(t, u), (v, w), (b, c)]);
-            }
-            (E::Proj(s, i, e), E::Proj(t, j, f)) => {
-                if s != t || i != j {
-                    return false;
-                }
-                todo.push((e, f));
-            }
-            (E::MData(k, e), E::MData(l, f)) => {
-                if k != l {
-                    return false;
-                }
-                todo.push((e, f));
-            }
-            (E::Str(i), E::Str(j)) => {
-                if st.ex.strs[i as usize] != st.ex.strs[j as usize] {
-                    return false;
-                }
-            }
-            (E::BigNat(i), E::BigNat(j)) => {
-                if st.ex.bignats[i as usize] != st.ex.bignats[j as usize] {
-                    return false;
-                }
-            }
-            // A term or level of the lasting segment and an equal one of the declaration's have different ids.
-            (E::Const(n, us), E::Const(m, vs)) => {
-                if n != m || !st.lv.same_levels(us, vs) {
-                    return false;
-                }
-            }
-            (E::Sort(u), E::Sort(v)) => {
-                if !st.lv.same_level(u, v) {
-                    return false;
-                }
-            }
-            (a, b) => {
-                if a != b {
-                    return false;
-                }
-            }
-        }
-    }
-    true
-}
-
 pub(super) fn eq_go<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], binders: bool) -> R<u64> {
     if a[0] == a[1] {
         return Ok(1);
@@ -1369,7 +1298,7 @@ pub(super) fn eq_go<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], binders: bool) -> R<u
         None => None,
     };
     match (x, y) {
-        (Some(x), Some(y)) => Ok(eq_terms(rt, x, y, binders) as u64),
+        (Some(x), Some(y)) => Ok(rt.host.elab().m.st_ref().expr_equal(x, y, binders) as u64),
         _ => Ok(terms::eq(rt, unsafe { arg(a, 0) }, unsafe { arg(a, 1) }, binders)? as u64),
     }
 }

@@ -259,7 +259,7 @@ fn alpha_eq(st: &crate::env::Store, a: crate::expr::Expr, b: crate::expr::Expr, 
         (E::MData(_, x), E::MData(_, y)) => alpha_eq(st, x, y, seen),
         (E::MData(_, x), _) => alpha_eq(st, x, b, seen),
         (_, E::MData(_, y)) => alpha_eq(st, a, y, seen),
-        _ => false,
+        (x, y) => st.same_leaf(x, y),
     }
 }
 
