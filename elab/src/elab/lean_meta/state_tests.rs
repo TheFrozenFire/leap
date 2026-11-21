@@ -66,6 +66,27 @@ fn check_goal_tags() {
     assert_eq!(elab.m.mdecl(first).ty, ty);
     let first_version = rt.host.sync.versions.len() - 1;
 
+    // Changing only the local context leaves both the target object and the goal ID intact.
+    let local_name = elab.n("p");
+    let _local = elab.m.push_local_raw(local_name, ty, None, crate::expr::BI::Default);
+    let extended = elab.m.lctx();
+    let lean_extended = lean_lctx(rt, extended).unwrap();
+    let context_only = unsafe {
+        let changed = copy_ctor(fresh);
+        let decl = copy_ctor(declaration(fresh));
+        dec(ctor_get(decl, 1));
+        inc(lean_extended);
+        ctor_set(decl, 1, lean_extended);
+        inc(name);
+        insert_field(changed, mctx::DECLS, IdKeys, name, decl);
+        changed
+    };
+    sync(rt, context_only).unwrap();
+    assert_eq!(elab.m.mdecl(first).lctx, extended);
+    sync(rt, fresh).unwrap();
+    assert_eq!(elab.m.mdecl(first).lctx, Ctx(0));
+    dec(context_only);
+
     // Replace the type at the same Lean name and declaration index, as a restored context may do.
     let changed = unsafe { copy_ctor(fresh) };
     let decl = unsafe { copy_ctor(declaration(fresh)) };
@@ -185,6 +206,22 @@ fn check_binding_context() {
     let y = rt.host.hs.fvar_of[&NameKey(id)];
     assert_ne!(y, x);
     assert_eq!(elab.m.fdecl(y).ty, ty1);
+    // Expr.equal and Expr.eqv observe the FVarId of nested occurrences.
+    let [left, right] = [x, y].map(|id| {
+        let local = elab.m.st.fvar(id);
+        let app = elab.m.st.app(local, prop);
+        expr(&mut rt.host, app)
+    });
+    for binders in [true, false] {
+        assert_eq!(super::super::boundary::eq_go(rt, &[left as u64, right as u64], binders).unwrap(), 1);
+    }
+    let left_ctx = to_ctx(rt, contexts[0]).unwrap();
+    let right_ctx = to_ctx(rt, contexts[1]).unwrap();
+    let moved = FxHashMap::default();
+    assert_eq!(to_expr_moved(rt, left_ctx, right, &moved).unwrap(), to_expr(&mut rt.host, left).unwrap());
+    assert_eq!(to_expr_moved(rt, right_ctx, left, &moved).unwrap(), to_expr(&mut rt.host, right).unwrap());
+    dec(left);
+    dec(right);
     // Each context names its own declaration.
     to_ctx(rt, contexts[0]).unwrap();
     assert_eq!(rt.host.hs.fvar_of[&NameKey(id)], x);
