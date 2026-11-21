@@ -1117,7 +1117,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `elabPatterns`: each pattern elaborated in pattern mode against the match type's next domain.
     pub(super) fn elab_patterns(&mut self, stxs: &[Syntax], num_discrs: usize, match_type: Expr) -> R<(Vec<Expr>, Expr)> {
-        let mut stxs = self.check_num_patterns(stxs, num_discrs)?;
+        let stxs = self.check_num_patterns(stxs, num_discrs)?;
         let mut mt = match_type;
         let mut out = Vec::with_capacity(num_discrs);
         for (idx, p) in stxs.iter().enumerate() {

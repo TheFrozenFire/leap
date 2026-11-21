@@ -1,5 +1,5 @@
 //! Run source-defined do element handlers with the enclosing term elaborator's state.
-use super::{Elab, Meta, MetaHost, boundary, frame, register_pending, syntax};
+use super::{Elab, Meta, MetaHost, boundary, env, frame, register_pending, syntax};
 use crate::core::Core;
 use crate::elab::do_elab::ControlInfo;
 use crate::expr::Expr;

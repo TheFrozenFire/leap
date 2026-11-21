@@ -314,7 +314,7 @@ impl<C: Core> Elab<C> {
         let mg = self.monad_app(ctx, ctx.block_ty);
         let d = decl.arg(0);
         if d.kind() == self.k.let_eqns_decl {
-            let val = self.expand_match_alts_into_match(&d.arg(3), true);
+            let val = self.expand_match_alts_into_match(reference, &d.arg(3), true);
             let assign = Syntax::with_info(Node::Atom(":=".into()), d.synth_info());
             let id = Syntax::node(self.k.let_id_decl, vec![d.arg(0), d.arg(1), d.arg(2), assign, val]);
             let expanded = Syntax::node(self.k.let_decl, vec![id]);

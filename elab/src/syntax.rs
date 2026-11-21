@@ -220,15 +220,6 @@ impl Syntax {
     pub fn arg(&self, i: usize) -> Syntax {
         self.args().get(i).cloned().unwrap_or_else(Syntax::missing)
     }
-    /// Lean's `Syntax.setArg`: retain the enclosing node's source range.
-    pub fn set_arg(&self, i: usize, value: Syntax) -> Syntax {
-        if i >= self.nargs() {
-            return self.clone();
-        }
-        let mut args = self.args().to_vec();
-        args[i] = value;
-        Syntax::with_info(Node::Node(self.kind(), args), self.1)
-    }
     pub fn nargs(&self) -> usize {
         self.args().len()
     }
