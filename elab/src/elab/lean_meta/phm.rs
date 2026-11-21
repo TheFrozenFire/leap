@@ -266,10 +266,10 @@ unsafe fn entry_all(e: O, out: &mut Vec<(O, O)>) {
     }
 }
 
-/// Whether `new` extends `old` with fewer than `limit` changed entries, appended to `out` in traversal order.
+/// Whether `new` extends `old` with fewer than `limit` changed entries, accumulated in `changes`.
 /// Stop at a removed key or once the candidate cannot improve the caller's best match.
 pub unsafe fn phm_extension(old: O, new: O, eq: &impl Fn(O, O) -> bool, limit: usize,
-    out: &mut Vec<(O, O, Option<O>)>) -> bool {
+    changes: &mut usize) -> bool {
     unsafe {
         if old == new { return true; }
         if tag(old) == 0 && tag(new) == 0
@@ -278,13 +278,28 @@ pub unsafe fn phm_extension(old: O, new: O, eq: &impl Fn(O, O) -> bool, limit: u
             for i in 0..array_size(en) {
                 let (a, b) = (array_get(eo, i), array_get(en, i));
                 if a == b { continue; }
-                if !is_scalar(a) && !is_scalar(b) && tag(a) == 1 && tag(b) == 1 {
-                    if !phm_extension(ctor_get(a, 0), ctor_get(b, 0), eq, limit, out) { return false; }
-                } else {
-                    let (mut xa, mut xb) = (Vec::new(), Vec::new());
-                    entry_all(a, &mut xa);
-                    entry_all(b, &mut xb);
-                    if !extension_lists(&xa, &xb, eq, limit, out) { return false; }
+                let kind = |entry| if is_scalar(entry) { 2 } else { tag(entry) };
+                match (kind(a), kind(b)) {
+                    (0, 2) => return false,
+                    (1, 1) => {
+                        if !phm_extension(ctor_get(a, 0), ctor_get(b, 0), eq, limit, changes) {
+                            return false;
+                        }
+                    }
+                    (0, 0) | (2, 0) => {
+                        if !is_scalar(a) {
+                            if !eq(ctor_get(a, 0), ctor_get(b, 0)) { return false; }
+                            if ctor_get(a, 1) == ctor_get(b, 1) { continue; }
+                        }
+                        *changes += 1;
+                        if *changes >= limit { return false; }
+                    }
+                    _ => {
+                        let (mut old, mut new) = (Vec::new(), Vec::new());
+                        entry_all(a, &mut old);
+                        entry_all(b, &mut new);
+                        if !extension_lists(&old, &new, eq, limit, changes) { return false; }
+                    }
                 }
             }
             true
@@ -292,21 +307,17 @@ pub unsafe fn phm_extension(old: O, new: O, eq: &impl Fn(O, O) -> bool, limit: u
             let (mut a, mut b) = (Vec::new(), Vec::new());
             phm_all(old, &mut a);
             phm_all(new, &mut b);
-            extension_lists(&a, &b, eq, limit, out)
+            extension_lists(&a, &b, eq, limit, changes)
         }
     }
 }
 
-fn extension_lists(a: &[(O, O)], b: &[(O, O)], eq: &impl Fn(O, O) -> bool, limit: usize,
-    out: &mut Vec<(O, O, Option<O>)>) -> bool {
+fn extension_lists(a: &[(O, O)], b: &[(O, O)], eq: &impl Fn(O, O) -> bool, limit: usize, changes: &mut usize) -> bool {
     if a.len() > b.len() || a.iter().any(|(k, _)| !b.iter().any(|(k2, _)| eq(*k2, *k))) { return false; }
     for &(k, v) in b {
-        match a.iter().find(|(k2, _)| eq(*k2, k)) {
-            Some(&(_, w)) if w == v => continue,
-            Some(&(_, w)) => out.push((k, v, Some(w))),
-            None => out.push((k, v, None)),
-        }
-        if out.len() >= limit { return false; }
+        if a.iter().find(|&&(old, _)| eq(old, k)).is_some_and(|&(_, value)| value == v) { continue; }
+        *changes += 1;
+        if *changes >= limit { return false; }
     }
     true
 }
@@ -353,16 +364,26 @@ mod tests {
                 inc(root);
                 maps.push(phm_insert(&mut ScalarKeys, root, 0, 1, bx(0), bx(mask + 100)).unwrap());
             }
+            // Erasing can leave a reference to an empty node behind.
+            let empty_ref = alloc_ctor(1, 1, 0);
+            inc(empty);
+            ctor_set(empty_ref, 0, empty);
+            let mut entries = [bx(2); 32];
+            entries[0] = empty_ref;
+            let empty_branch = alloc_ctor(0, 1, 0);
+            ctor_set(empty_branch, 0, lean_rt::prims::array::mk_array(&entries));
+            maps.push(empty_branch);
+
             for &old in &maps {
                 for &new in &maps {
                     let mut full = Vec::new();
                     let mut removed = false;
                     phm_diff(Some(old), new, &|a, b| a == b, &mut full, &mut removed);
                     for limit in [1, 2, 10, usize::MAX] {
-                        let mut bounded = Vec::new();
+                        let mut bounded = 0;
                         let fits = phm_extension(old, new, &|a, b| a == b, limit, &mut bounded);
                         assert_eq!(fits, !removed && full.len() < limit);
-                        if fits { assert_eq!(bounded, full); }
+                        if fits { assert_eq!(bounded, full.len()); }
                     }
                 }
             }

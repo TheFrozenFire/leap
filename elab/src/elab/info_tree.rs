@@ -42,6 +42,8 @@ pub enum Info {
     MacroExpansion { lctx: Ctx, stx: Syntax, output: Syntax },
     /// `CompletionInfo.fieldId` for a structure literal field.
     FieldCompletion { stx: Syntax, name: Name, lctx: Ctx, structure: Name },
+    /// `CompletionInfo.dotId` for an identifier inferred from the expected type.
+    DotCompletion { stx: Syntax, name: Name, lctx: Ctx, expected: Expr },
     /// `FieldInfo`.
     Field { proj: Name, field: Name, lctx: Ctx, val: Expr, stx: Syntax },
     /// An inherited field whose default is redeclared.
