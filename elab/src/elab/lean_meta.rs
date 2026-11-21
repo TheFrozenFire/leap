@@ -1943,21 +1943,45 @@ pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path, co
     meta.rt.host.elab = e as *mut Elab<C>;
     let rt = &mut meta.rt;
     let r = (|| {
-        let root = env::module_export(rt, is_module, consts).map_err(|Trap(t)| format!("meta layer: exporting entries: {t}"))?;
-        let hash = blake3::hash(module.as_bytes());
-        // Keep preferred mappings below the 47-bit user-address ceiling, away from low executable mappings.
-        let base = (1usize << 32) + (((u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("8 bytes")) % (1 << 30)) << 16) as usize);
-        let written = lean_rt::region::write(path, root, base, &mut |o| handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw).map_err(|Trap(t)| t));
-        dec(root);
-        let written = written.map_err(|e| format!("meta layer: writing the module's entries: {e}"))?;
-        let region = written.map(path).map_err(|e| format!("meta layer: reading the module's entries: {e}"))?;
-        if written.immutable { rt.host.hs.register_export(region); }
-        env::add_module_entries(rt, &module, region.root).map_err(|Trap(t)| format!("meta layer: the module's pending compilations: {t}"))?;
+        let root = env::State(env::module_export(rt, is_module, consts).map_err(|Trap(t)| format!("meta layer: exporting entries: {t}"))?);
+        let region = write_entries_region(rt, &module, path, root.0)?;
+        env::remember_compiler_producer(rt, path, region.root)
+            .map_err(|Trap(t)| format!("meta layer: saving compiler producer: {t}"))?;
+        env::add_module_entries(rt, &module, region.root);
         compile_built_native(rt, &module, path, &region);
         Ok(())
     })();
     meta.rt.host.elab = saved;
     r
+}
+
+/// Publish a compacted region and keep it owned by the runtime image tables.
+fn write_entries_region<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &std::path::Path, root: O)
+    -> Result<lean_rt::region::Region, String>
+{
+    let written = compact_entries(rt, module, path, root)?;
+    let region = written.map(path).map_err(|e| format!("meta layer: reading the module's entries: {e}"))?;
+    if written.immutable { rt.host.hs.register_export(region); }
+    Ok(region)
+}
+
+fn compact_entries<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &std::path::Path, root: O)
+    -> Result<lean_rt::region::Written, String>
+{
+    let hash = blake3::hash(module.as_bytes());
+    // Keep preferred mappings below the 47-bit user-address ceiling, away from low executable mappings.
+    let base = (1usize << 32) + (((u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("8 bytes")) % (1 << 30)) << 16) as usize);
+    lean_rt::region::write(path, root, base, &mut |o| handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw).map_err(|Trap(t)| t))
+        .map_err(|e| format!("meta layer: writing the module's entries: {e}"))
+}
+
+/// Finish the entries files of producers compiled on demand after their initial write.
+pub fn flush_compiler_producers<C: Core>(e: &mut Elab<C>) -> Result<rustc_hash::FxHashSet<String>, String> {
+    let Some(meta) = Meta::<C>::get() else { return Ok(Default::default()) };
+    let saved = std::mem::replace(&mut meta.rt.host.elab, e);
+    let result = env::flush_compiler_producers(&mut meta.rt);
+    meta.rt.host.elab = saved;
+    result
 }
 
 /// How the IR a file build exported for `module` differs from stock's `.ir` (`env::ir_difference`); `None` without the

@@ -27,6 +27,14 @@ fn instance_reducibility_is_visible_from_header_onward() {
     check_project(&[("CompPoly", include_str!("fixtures/instance_header_reducibility.lean"))]);
 }
 
+#[test]
+fn deferred_compilation_publishes_in_the_producer_module() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/compiler_producer.lean")),
+        ("CompPoly", include_str!("fixtures/compiler_importer.lean")),
+    ]);
+}
+
 fn check_project(files: &[(&str, &str)]) {
     let scratch = PathBuf::from(std::env::var_os("HOME").expect("home directory"))
         .join("code/leap-scratch");

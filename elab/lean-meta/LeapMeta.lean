@@ -2795,6 +2795,16 @@ def resumeInitsCommand : Command.CommandElab := fun _ => Command.liftCoreM do
       if (Compiler.LCNF.postponedCompileDeclsExt.getState (← getEnv)).contains n then
         Compiler.LCNF.resumeCompilation n opts
 
+/-- Resume a finished module's pending group in its completed environment. -/
+def resumeProducerCompilation (env : Environment) (decl : Name) (opts : Options)
+    (ctx : Core.Context) : EIO Exception (Option Environment) := do
+  let action : CoreM (Option Environment) := withoutExporting do
+    unless (Compiler.LCNF.postponedCompileDeclsExt.getState (← getEnv)).contains decl do
+      return none
+    Compiler.LCNF.resumeCompilation decl opts
+    return some (← getEnv)
+  return (← action.run ctx { env }).1
+
 /-- Lean's `runInitAttrForMod` for a module of the build that `env` imports as `mod` (at `modIdx`), in the build's one
 process: each `[init]` declaration at most once (`interpretedModInits`, per declaration since each module's importers
 reach it with their own phases), when the import's IR phases run it. -/

@@ -348,6 +348,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         recovery.leave();
     }
     status.flush().expect("write status");
+    drop(status);
+    compare_revised_ir(&mut cx);
     crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
     // A compiled program's report: the unverified externs the build's interpreted code reached.
     let externs = crate::elab::lean_meta::unverified_externs_reached::<crate::meta::Meta>();
@@ -361,6 +363,43 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     if profiling {
         let (reserved, live) = lean_rt::obj::small_object_memory();
         eprintln!("runtime small objects: {reserved} bytes reserved, {live} bytes live");
+    }
+}
+
+/// Refresh the comparisons of modules whose IR grew after their original status row.
+fn compare_revised_ir(cx: &mut Cx) {
+    let revised = crate::elab::lean_meta::flush_compiler_producers(&mut cx.e).expect("write deferred compiler entries");
+    if revised.is_empty() { return; }
+    let path = cx.out.join("status.jsonl");
+    let original = std::fs::read_to_string(&path).expect("read status");
+    let mut status = String::with_capacity(original.len());
+    for text in original.lines() {
+        let mut row: serde_json::Value = serde_json::from_str(text).expect("a module status");
+        let module = row["module"].as_str().expect("the module name");
+        if revised.contains(module) {
+            let path = cx.out.join(format!("{module}.diff.json"));
+            let mut diff: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).expect("read module differences"))
+                .expect("module differences");
+            let (summary, ir) = compare_ir(&mut cx.e, module);
+            diff["ir"] = ir;
+            std::fs::write(path, format!("{diff}\n")).expect("write the module's differences");
+            row["irDifference"] = json!(summary);
+            status.push_str(&row.to_string());
+        } else {
+            status.push_str(text);
+        }
+        status.push('\n');
+    }
+    let temporary = path.with_extension("tmp");
+    std::fs::write(&temporary, status).expect("write revised status");
+    std::fs::rename(temporary, path).expect("publish revised status");
+}
+
+fn compare_ir(e: &mut crate::elab::Elab<crate::meta::Meta>, module: &str) -> (Option<String>, serde_json::Value) {
+    match crate::elab::lean_meta::module_ir_difference(e, module) {
+        None => (None, serde_json::Value::Null),
+        Some(Err(e)) => (Some(format!("IR: {e}")), serde_json::Value::Null),
+        Some(Ok(d)) => (d.summary(), serde_json::to_value(&d).expect("an IR difference")),
     }
 }
 
@@ -1056,16 +1095,7 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
     }
     let display = |ns: &[crate::name::Name]| ns.iter().map(|n| st.names.display(*n)).collect::<Vec<_>>();
     // The IR the module exports, which importers' Lean code runs, against stock's `.ir`.
-    let ir = crate::elab::lean_meta::module_ir_difference(&mut cx.e, m);
-    let ir_difference = match &ir {
-        None => None,
-        Some(Ok(d)) => d.summary(),
-        Some(Err(e)) => Some(format!("IR: {e}")),
-    };
-    let ir_json = match ir {
-        Some(Ok(d)) => serde_json::to_value(&d).expect("an IR difference"),
-        _ => serde_json::Value::Null,
-    };
+    let (ir_difference, ir_json) = compare_ir(&mut cx.e, m);
     let diff = json!({"missing": display(&r.missing), "extra": display(&r.extra), "ir": ir_json,
         "differ": r.differ.iter().map(|(n, f)| json!({"name": st.names.display(*n), "field": f})).collect::<Vec<_>>(),
         "missingRecords": r.missing_records, "extraRecords": r.extra_records,

@@ -367,7 +367,7 @@ fn capture_version_state<C: Core>(rt: &mut Rt<H<C>>, base: &mut ExtensionStates,
 }
 
 /// Capture the module's persistent roots with the extension changes visible on this branch.
-fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O> {
+pub(super) fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O> {
     let module = rt.host.elab().module;
     let native = rt.host.elab().m.realization_environment(imported);
     let module_file = rt.host.elab().module_file;

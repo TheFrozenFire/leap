@@ -48,6 +48,7 @@ pub(super) fn restore_checkpoint(exts: &mut Exts, saved: Option<&Checkpoint>) {
     view.swap(exts);
 }
 mod compiler;
+pub(super) use compiler::{flush as flush_compiler_producers, remember as remember_compiler_producer};
 pub(super) mod lifetimes;
 mod maps;
 pub(super) use realize::{cell_context, owned as retain_value};
@@ -336,12 +337,13 @@ pub struct Exts {
     dependency_states: FxHashMap<(usize, usize), O>,
     /// Arbitrary import folds can depend on module indices and the importing environment.
     imported_states: FxHashMap<(u32, usize), State>,
-    /// The state of `postponedCompileDeclsExt` with the compilations every finished build module left pending, which
-    /// each module's state starts from (one persistent map, shared).
-    pending_compilations: Option<O>,
-    /// The IR declarations the build's finished modules export (their `.ir`), by name: a module that resumed an
-    /// imported module's postponed compilation exports its IR.
-    build_ir: FxHashMap<String, O>,
+    /// Finished producers with groups still eligible for on-demand compilation.
+    producers: FxHashMap<Name, compiler::Producer>,
+    revised_producers: FxHashMap<Name, String>,
+    /// Persistent extensions whose import arrays changed after their producer's initial export.
+    revised_compiler_extensions: FxHashSet<usize>,
+    /// The IR declarations the build's finished modules export, by name.
+    build_ir: FxHashMap<String, State>,
     /// The current module's constants at an epoch as a `PersistentHashMap` (`SMap.map₂`), for the last epoch asked.
     module_constant_map: Option<(u32, usize, State)>,
     /// The imported constants of the last module asked as a `Std.HashMap` (`SMap.map₁`).
@@ -2783,23 +2785,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
             let ordered = lean_entries(rt, module, i, EntrySource::Declarations, &name, |rt, m| Ok(visible_image_entries(rt, m, &image_table)), &build)?;
             for o in [add, ctx] { inc(o); }
             let out = rt.apply(add, &[ordered, ctx, bx(0)])?;
-            let mut st = est_value(rt, out, &format!("the state of {name}"))?;
-            // The build postpones compilation (`Leap.compileCommand`): the compilations the finished build modules
-            // left pending are pending here too, so that a compilation that needs them resumes them. Those of modules
-            // this one does not import are never asked for.
-            if name == POSTPONED {
-                match rt.host.exts.pending_compilations {
-                    Some(all) => {
-                        dec(st);
-                        inc(all);
-                        st = all;
-                    }
-                    None => {
-                        inc(st);
-                        rt.host.exts.pending_compilations = Some(st);
-                    }
-                }
-            }
+            let st = est_value(rt, out, &format!("the state of {name}"))?;
             rt.host.exts.imported_states.insert(key, State(st));
         }
         let st = rt.host.exts.imported_states[&key].0;
@@ -3226,7 +3212,7 @@ fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, memo: &mut FxHashMap<Na
 
 /// The IR declaration named `n` (borrowed) that a finished build module exports, wherever its compilation ran.
 pub fn build_ir_decl<C: Core>(rt: &Rt<H<C>>, n: O) -> Option<O> {
-    rt.host.exts.build_ir.get(&lean_rt::name::name_string(n)).copied()
+    rt.host.exts.build_ir.get(&lean_rt::name::name_string(n)).map(|d| d.0)
 }
 
 /// The IR declarations build module `module` exports (`Lean.IR.declMapExt`'s entries), once its exports are mapped.
@@ -3444,33 +3430,18 @@ pub fn build_imports<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Vec<String>>
 /// The extension of Lean's postponed compilations.
 const POSTPONED: &str = "Lean.Compiler.LCNF.postponedCompileDeclsExt";
 
-/// Take what build module `module` exports (the mapped result of `module_export`) for its importers, its
-/// pending compilations into the shared state later modules start from.
-pub fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) -> R<()> {
-    // Its importers take its entries from what it exports; its records were the module's own while it elaborated.
+/// Take what build module `module` exports (the mapped result of `module_export`) for its importers.
+pub fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) {
     super::drop_records(module);
     forget_record_entries(rt);
+    index_module_entries(rt, module, root);
+}
+
+fn index_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) {
     let parts = [0, 1, 2].map(|k| Images::index_entries(unsafe { ctor_get(root, k) }));
     rt.host.exts.module_entries.insert(module.to_string(), parts);
     add_module_ir(rt, module, Images::index_entries(unsafe { ctor_get(root, 3) }));
-    let module = rt.host.exts.intern_module(module);
-    let es = module_entries(rt, module, true, POSTPONED);
-    let Some(mut st) = rt.host.exts.pending_compilations.take() else { return Ok(()) };
-    if unsafe { array_size(es) } > 0 {
-        let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
-        let pexts = unsafe { *cell_val(r) };
-        let p = (0..unsafe { array_size(pexts) }).map(|k| unsafe { array_get(pexts, k) })
-            .find(|&p| lean_rt::name::name_string(unsafe { ctor_get(p, 1) }) == POSTPONED).expect("postponedCompileDeclsExt");
-        let add_entry = unsafe { ctor_get(p, 3) };
-        for k in 0..unsafe { array_size(es) } {
-            let e = unsafe { array_get(es, k) };
-            inc(e);
-            inc(add_entry);
-            st = rt.apply(add_entry, &[st, e])?;
-        }
-    }
-    rt.host.exts.pending_compilations = Some(st);
-    Ok(())
+    rt.host.exts.build_ir_names.remove(module);
 }
 
 /// The entries build module `module`'s `.ir` holds for extension `name` (borrowed), when it has any.
@@ -3481,6 +3452,8 @@ fn module_ir_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, name: &str) -> Op
 /// Take what stock's build of `module`, standing in for ours, exports: the entries of its `.olean` parts.
 pub fn add_stand_in_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<(), String> {
     forget_record_entries(rt);
+    let name = rt.host.elab().m.st().names.of(module);
+    rt.host.exts.producers.remove(&name);
     let parts = rt.host.im.find_olean(module).map_err(|e| format!("{e}"))?
         .ok_or_else(|| format!("stock's .olean of {module} is not on the search path"))?;
     let entries = parts.map(|r| Images::index_entries(unsafe { ctor_get(r.root, lean_rt::region::module_data::ENTRIES) }));
@@ -3501,7 +3474,7 @@ fn add_module_ir<C: Core>(rt: &mut Rt<H<C>>, module: &str, entries: FxHashMap<St
     if let Some(&decls) = entries.get("Lean.IR.declMapExt") {
         for k in 0..unsafe { array_size(decls) } {
             let d = unsafe { array_get(decls, k) };
-            rt.host.exts.build_ir.entry(lean_rt::name::name_string(unsafe { ctor_get(d, 0) })).or_insert(d);
+            rt.host.exts.build_ir.entry(lean_rt::name::name_string(unsafe { ctor_get(d, 0) })).or_insert_with(|| State::retain(d));
         }
     }
     rt.host.exts.module_ir_entries.insert(module.to_string(), entries);
@@ -3664,6 +3637,7 @@ lean_rt::prim! {
         }
         let _meter = super::meters::enter(super::meters::Kind::Environment);
         let state = state_from_array(rt, ext.raw(), exts.raw())?;
+        let state = compiler::refresh_imported_entries(rt, ext.raw(), exts.raw(), state)?;
         Ok(unsafe { Obj::from_raw(state.into_object()) })
     }
 }
