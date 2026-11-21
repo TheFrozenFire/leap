@@ -1019,7 +1019,10 @@ def reportSimpDiag (s : FrameSpec) (usedCounts triedCounts : Array (Meta.Origin 
     (badKeys : Array (Meta.Origin × Array DiscrTree.Key × Expr)) : IO (Out Unit) :=
   runFrame s do
     let toMap {α} [BEq α] [Hashable α] (ps : Array (α × Nat)) : PHashMap α Nat := ps.foldl (fun m p => m.insert p.1 p.2) {}
-    Simp.reportDiag { usedThmCounter := toMap usedCounts, triedThmCounter := toMap triedCounts, congrThmCounter := toMap congrCounts
+    Simp.reportDiag {
+      usedThmCounter := toMap usedCounts
+      triedThmCounter := toMap triedCounts
+      congrThmCounter := toMap congrCounts
       thmsWithBadKeys := badKeys.foldl (fun thms (origin, keys, proof) =>
         thms.push { origin, keys, proof, rfl := false, backwardRfl := false }) {} }
 
