@@ -645,7 +645,7 @@ pub struct Rt<H: Host> {
     pub fns: Functions<H>,
     /// Typed primitives whose signatures disagree with the declarations added since [`Rt::refuse_signature_errors`].
     signature_errors: Vec<String>,
-    by_name: FxHashMap<NameKey, u32>,
+    by_name: hashbrown::HashMap<NameKey, u32, rustc_hash::FxBuildHasher>,
     pub(crate) imported_names: crate::load::FunctionIndex,
     name_prefixes: Vec<(O, u64)>,
     /// The hashes (`hash_bytes`) of every dot-separated suffix of the registered primitives', overrides' and
@@ -697,7 +697,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), native: None, prepared: None }
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), native: None, prepared: None }
     }
 
     #[inline]
@@ -965,6 +965,12 @@ impl<H: Host> Rt<H> {
 
     pub fn find(&self, name: O) -> Option<u32> {
         self.by_name.get(&NameKey(name)).copied().or_else(|| self.imported_names.find(name, &self.fns))
+    }
+
+    /// Find a function by its hashed name and a structural comparison against its stored name.
+    pub(crate) fn find_hashed(&self, hash: u64, mut matches: impl FnMut(O) -> bool) -> Option<u32> {
+        self.by_name.raw_entry().from_hash(hash, |key| matches(key.0)).map(|(_, id)| *id)
+            .or_else(|| self.imported_names.find_hashed(hash, &self.fns, matches))
     }
 
     /// Find a function by dot-separated string components, releasing the temporary lookup name.

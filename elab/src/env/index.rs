@@ -102,7 +102,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("leap-term-index-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let infos: Vec<_> = (0..1000).map(|n| Info { hash: expr::hash_node(&Node::of(E::Nat(n))), data: n as u32 * 257 }).collect();
-        let table = expr::build_table(&[&infos]);
+        let table = expr::build_table(infos.len(), infos.iter().map(|inf| inf.hash));
         super::super::replace(&dir.join("info.bin"), bytemuck::cast_slice(&infos)).unwrap();
         super::super::replace(&dir.join("table.bin"), bytemuck::cast_slice(&table)).unwrap();
         let cache = dir.join("cache");
