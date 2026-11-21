@@ -1044,7 +1044,9 @@ impl<C: Core> Elab<C> {
                 let fields = if d.kind() == self.k.structure { Syntax::missing() } else { d.arg(5).arg(0).arg(1) };
                 Syntax::node(self.k.null, vec![Syntax::ident(name), fields])
             }).collect();
-            let fields = Stx::of_syntax(&Syntax::node(self.k.null, block));
+            let mut fields = Syntax::node(self.k.null, block);
+            fields.1 = self.get_ref().synth_info();
+            let fields = fields.to_stx();
             let namespace = std::mem::replace(&mut self.scope.ns, declaration_namespace);
             let result = self.lean_builtin_command("Leap.computedFieldsCommand", "computed fields", false, &fields);
             self.scope.ns = namespace;
