@@ -13,7 +13,7 @@
 //! A `TASK` cell holds a value (null until resolved) and an action (its source, function and priority).
 //! While its action runs, or while its promise is unresolved, the action field holds `Unit`. A pending task waiting on another is one of its dependents ([`Tasks::dependents`]); resolving a task
 //! runs its `sync` dependents at once and queues the others, as stock's `resolve` does.
-pub mod fiber;
+mod fiber;
 mod sync;
 mod blocking;
 
@@ -101,8 +101,7 @@ pub struct Tasks {
 }
 
 impl Tasks {
-    /// End a declaration: the dedicated tasks no wait ran and the fibers still blocked cannot run outside its
-    /// elaboration, so they are dropped.
+    /// Discard queued tasks and suspended fibers whose elaboration context is ending.
     pub fn end_declaration(&mut self) {
         for queue in &mut self.ready {
             queue.clear();
@@ -511,13 +510,15 @@ pub(crate) fn run_dedicated<H: Host>(rt: &mut Rt<H>) {
 }
 
 fn run_ready<H: Host>(rt: &mut Rt<H>) -> R<bool> {
-    run_dropped_promises(rt)?;
-    while let Some(task) = rt.tasks.ready.iter_mut().rev().find_map(VecDeque::pop_front) {
+    loop {
+        run_dropped_promises(rt)?;
+        let Some(task) = rt.tasks.ready.iter_mut().rev().find_map(VecDeque::pop_front) else {
+            return Ok(false);
+        };
         if start_task(rt, task) {
             return Ok(true);
         }
     }
-    Ok(false)
 }
 
 fn task_value<H: Host>(rt: &mut Rt<H>, task: Obj) -> R<Obj> {
