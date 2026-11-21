@@ -213,17 +213,15 @@ impl<C: Core> Elab<C> {
         if self.info.trees.len() <= start + 1 {
             return;
         }
-        if let Tree::Context(Context::Command, tree) = &self.info.trees[start]
-            && matches!(&**tree, Tree::Node(Info::Command { .. }, _))
+        let mut extra = self.info.trees.split_off(start + 1);
+        if let Tree::Context(Context::Command, tree) = &mut self.info.trees[start]
+            && let Tree::Node(Info::Command { .. }, children) = &mut **tree
         {
-            let extra = self.info.trees.split_off(start + 1);
-            let Tree::Context(_, tree) = &mut self.info.trees[start] else { unreachable!() };
-            let Tree::Node(_, children) = &mut **tree else { unreachable!() };
-            children.extend(extra);
+            children.append(&mut extra);
         } else {
-            let children = self.info.trees.split_off(start);
+            let first = self.info.trees.pop().expect("the command's first info tree");
             let info = Info::Command { elaborator: Elaborator::CommandKind(stx.kind()), stx: stx.clone() };
-            let tree = Tree::Node(info, children);
+            let tree = Tree::Node(info, std::iter::once(first).chain(extra).collect());
             self.info.trees.push(Tree::Context(Context::Command, Box::new(tree)));
         }
     }

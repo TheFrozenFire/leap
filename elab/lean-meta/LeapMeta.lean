@@ -3219,19 +3219,6 @@ def scopeLinters (env : Environment) : IO Unit := do
   Command.lintersRef.set <| all.filter fun l => match privateModule? l.name with
     | some m => core m || (env.getModuleIdx? m).isSome
     | none => core l.name || env.contains l.name
-  if (← IO.getEnv "LEAP_TRACE_FRONTEND_LINTERS").isSome && env.mainModule == `elab.linterCheckUnivs then
-    Command.lintersRef.modify (·.push {
-      name := `Leap.traceLintDecls
-      run := fun stx => do
-        for tree in ← getInfoTrees do
-          let ns := Linter.getNewDecls tree
-          unless ns.isEmpty do
-            let (kind, children) := match tree with
-              | .context _ (.node i children) => (i.stx.getKind, children.size)
-              | .node i children => (i.stx.getKind, children.size)
-              | _ => (Name.anonymous, 0)
-            IO.eprintln s!"LINT decls {ns}, command {stx.getKind}, root {kind}, children {children}"
-    })
 
 /-- The trees of `s`'s info state and `s` with them replaced by `ts`. -/
 def commandInfoTrees (s : Command.State) : Array Elab.InfoTree := s.infoState.trees.toArray
