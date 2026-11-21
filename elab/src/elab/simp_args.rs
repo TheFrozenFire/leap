@@ -476,7 +476,7 @@ impl<C: Core> Elab<C> {
         if let Some(r) = warn {
             let key = match *o {
                 Origin::Decl { name, .. } | Origin::Stx { id: name, .. } | Origin::Other(name) => self.m.st_ref().names.display(name),
-                Origin::Fvar(x) => self.m.st_ref().names.display(self.m.fdecl(x).name),
+                Origin::Fvar(x) => self.m.st_ref().names.display(self.m.local_name(self.m.lctx(), x)),
             };
             self.log_at(r, super::log::Severity::Warning, format!("`{key}` does not have the `[simp]` attribute").into())?;
         }

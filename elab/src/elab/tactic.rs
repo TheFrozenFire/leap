@@ -2411,10 +2411,8 @@ impl<C: Core> Elab<C> {
     /// `prf : type of x = t_new`, then the goals `new`.
     pub(super) fn replace_hyp_eq(&mut self, g: u32, x: u32, t_new: Expr, prf: Expr, new: Goals, goals: &mut Goals) -> R<u32> {
         let t_new = self.m.instantiate_mvars(t_new);
-        let (xname, xty) = {
-            let d = self.m.fdecl(x);
-            (d.name, d.ty)
-        };
+        let xname = self.m.local_name(self.m.mdecl(g).lctx, x);
+        let xty = self.m.fdecl(x).ty;
         let u = self.m.get_level(xty)?;
         let mp = self.m.n("Eq.mp");
         let mp = self.m.st().cnst(mp, &[u]);
