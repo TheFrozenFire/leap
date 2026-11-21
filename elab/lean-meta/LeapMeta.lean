@@ -1082,18 +1082,24 @@ inductive DoElemResult where
   | declined
   | builtin
   | value (expr : Expr)
+  | postponed (entry : KeyedDeclsAttribute.AttributeEntry Do.DoElab)
 
 /-- Run one registered elaborator. A declined alternative also rolls back the native
 caller, since the continuation can have elaborated native code before it declines. -/
 def runDoElem (s : FrameSpec) (reader : Do.Context) (resultName : Name) (resultType : Expr)
-    (continuation index : Nat) (duplicable nativeBuiltin : Bool) : IO (Out DoElemResult) :=
+    (continuation index : Nat) (selected : Option (KeyedDeclsAttribute.AttributeEntry Do.DoElab))
+    (duplicable nativeBuiltin catchPostpone : Bool) : IO (Out DoElemResult) :=
   runFrame s do
     markTermStateRoot
     let kind := s.ref.getKind
-    let entries := Do.doElemElabAttribute.getEntries (← getEnv) kind
-    if entries.isEmpty then
-      throwError "elaboration function for `{kind}` has not been implemented{indentD s.ref}"
-    let some fn := entries[index]? | throwError "unexpected `do` element syntax{indentD s.ref}"
+    let fn ← match selected with
+      | some fn => pure fn
+      | none => do
+        let entries := Do.doElemElabAttribute.getEntries (← getEnv) kind
+        if entries.isEmpty then
+          throwError "elaboration function for `{kind}` has not been implemented{indentD s.ref}"
+        let some fn := entries[index]? | throwError "unexpected `do` element syntax{indentD s.ref}"
+        pure fn
     if nativeBuiltin && fn.isBuiltin then return .builtin
     let cont : Do.DoElemCont := {
       resultName, resultType
@@ -1108,9 +1114,12 @@ def runDoElem (s : FrameSpec) (reader : Do.Context) (resultName : Name) (resultT
       return .value value
     catch ex => match ex with
       | .internal id _ =>
-        if id == unsupportedSyntaxExceptionId then
+        if selected.isNone && id == unsupportedSyntaxExceptionId then
           saved.restore
           return .declined
+        else if catchPostpone && id == postponeExceptionId then
+          saved.restore
+          return .postponed fn
         else
           throw ex
       | _ => throw ex

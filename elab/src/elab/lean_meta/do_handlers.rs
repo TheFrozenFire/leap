@@ -114,6 +114,12 @@ enum DoElemResult {
     Declined,
     Builtin,
     Value(Expr),
+    Postponed(env::State),
+}
+
+enum Selection<'a> {
+    Registered { index: usize, native_builtin: bool, catch_postpone: bool },
+    Selected(&'a env::State),
 }
 
 impl<C: Core> Elab<C> {
@@ -131,45 +137,57 @@ impl<C: Core> Elab<C> {
     ) -> R<Expr> {
         loop {
             let saved = self.save_elab();
-            match self.run_do_elem_at(ctx, stx, &cont, index, native_builtin) {
-                Ok(DoElemResult::Value(value)) => return Ok(value),
-                Ok(DoElemResult::Builtin) => return self.elab_native_do_elem(ctx, stx, cont, index, catch_postpone),
-                Ok(DoElemResult::Declined) => {
+            match self.run_do_elem_at(ctx, stx, &cont, Selection::Registered {
+                index, native_builtin, catch_postpone,
+            })? {
+                DoElemResult::Value(value) => return Ok(value),
+                DoElemResult::Builtin => return self.elab_native_do_elem(ctx, stx, cont, index, catch_postpone),
+                DoElemResult::Declined => {
                     self.restore_elab(&saved);
                     index += 1;
                 }
-                Err(Ex::Postpone) if catch_postpone => {
+                DoElemResult::Postponed(handler) => {
                     self.restore_elab(&saved);
                     let stx = stx.clone();
                     return self.postpone_do(ctx, move |e, ctx| {
-                        match e.run_do_elem_at(ctx, &stx, &cont, index, false)? {
-                            DoElemResult::Value(value) => Ok(value),
-                            _ => Err(Ex::error("unexpected `do` element syntax")),
-                        }
+                        let result = e.run_do_elem_at(ctx, &stx, &cont, Selection::Selected(&handler))?;
+                        let DoElemResult::Value(value) = result else {
+                            unreachable!("a resumed do elaborator returns an expression or propagates its exception");
+                        };
+                        Ok(value)
                     });
                 }
-                Err(ex) => return Err(ex),
             }
         }
     }
 
-    fn run_do_elem_at(&mut self, ctx: &DoCtx<C>, stx: &Syntax, cont: &DoCont<C>, index: usize,
-        native_builtin: bool,
-    ) -> R<DoElemResult> {
+    fn run_do_elem_at(&mut self, ctx: &DoCtx<C>, stx: &Syntax, cont: &DoCont<C>, selection: Selection<'_>) -> R<DoElemResult> {
         self.run_do_frame(ctx, stx, &[cont.ty], |rt, spec, reader| {
             let f = super::fun(rt, "Leap.runDoElem");
             let k = cont.k.clone();
             let action = register_action(&mut rt.host, Rc::new(move |e, ctx, _| k(e, ctx)));
             let name = frame::Owned(syntax::lean_name(&mut rt.host, cont.name));
             let ty = handles::expr(&mut rt.host, cont.ty);
+            let (index, selected, native_builtin, catch_postpone) = match selection {
+                Selection::Registered { index, native_builtin, catch_postpone } =>
+                    (index, bx(0), native_builtin, catch_postpone),
+                Selection::Selected(handler) =>
+                    (0, env::some(handler.clone().into_object()), false, false),
+            };
+            let selected = frame::Owned(selected);
             rt.call_borrowing(f, &[spec as u64, reader as u64, name.0 as u64,
-                ty.borrow().raw() as u64, action as u64, bx(index) as u64, cont.dup as u64,
-                native_builtin as u64, bx(0) as u64])
+                ty.borrow().raw() as u64, action as u64, bx(index) as u64, selected.0 as u64,
+                cont.dup as u64, native_builtin as u64, catch_postpone as u64, bx(0) as u64])
         }, |rt, value| {
             if is_scalar(value) {
                 return Ok(if unbx(value) == 0 { DoElemResult::Declined } else { DoElemResult::Builtin });
             }
-            decode_expr(rt, unsafe { ctor_get(value, 0) }).map(DoElemResult::Value)
+            let field = unsafe { ctor_get(value, 0) };
+            match unsafe { tag(value) } {
+                2 => decode_expr(rt, field).map(DoElemResult::Value),
+                3 => env::retain_value(rt, field).map(|entry| DoElemResult::Postponed(env::State(entry))),
+                _ => unreachable!("invalid registered do elaborator result"),
+            }
         })
     }
 
