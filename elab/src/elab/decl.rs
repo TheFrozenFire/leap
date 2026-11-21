@@ -577,8 +577,11 @@ impl<C: Core> Elab<C> {
                 for &n in targets.iter().flatten() {
                     // Lean's `realizeGlobalConstWithInfos`: a reserved name (an equation lemma) is realized first.
                     self.realize_reserved(n)?;
-                    // `applyAttributes` under `withDeclName`.
+                    // Each handler runs in the environment its preceding handlers leave.
+                    let before = self.aux_decls.len();
                     self.with_aux_name_base(n, |me| me.apply_attr(n, a))?;
+                    self.commit_aux_since(before)?;
+                    self.publish_pending_entries();
                 }
                 continue;
             }
