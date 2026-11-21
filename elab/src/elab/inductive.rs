@@ -28,6 +28,7 @@ pub(super) struct IndView<'a> {
     pub user_name: Name,
     pub short: Name,
     pub unsafe_: bool,
+    pub deprecated: bool,
 }
 
 /// Where a block's constructors come from.
@@ -294,7 +295,9 @@ impl<C: Core> Elab<C> {
             let cs = match v.ctors {
                 Ctors::Inductive(cs) => cs.args().to_vec(),
                 Ctors::Structure { view, class } => {
-                    let (ctor, state) = self.structure_ctor(&params, view, class, name, ind_params, &inds)?;
+                    let (ctor, state) = self.with_deprecation_context(v.deprecated, |me| {
+                        me.structure_ctor(&params, view, class, name, ind_params, &inds)
+                    })?;
                     ctors.push(ctor);
                     structures.push((name, state));
                     Vec::new()
@@ -304,7 +307,9 @@ impl<C: Core> Elab<C> {
                 let cmods = c.arg(2);
                 let cname = self.inductive_ctor_name(v, &c, &cmods)?;
                 let csig = c.arg(4);
-                let (cbinders, binders) = self.elab_param_info_updates(&params, csig.arg(0).args(), |_, _| true)?;
+                let (cbinders, binders) = self.with_deprecation_context(v.deprecated, |me| {
+                    me.elab_param_info_updates(&params, csig.arg(0).args(), |_, _| true)
+                })?;
                 let cspec = csig.arg(1);
                 let cty_stx = if cspec.kind() == self.k.type_spec {
                     Some(cspec.arg(1))
@@ -316,7 +321,7 @@ impl<C: Core> Elab<C> {
                 let lctx = self.m.lctx();
                 let exporting = self.exporting();
                 if self.m.st_ref().names.is_private(cname) { self.set_exporting(false); }
-                let result = self.with_auto_bound(|me| {
+                let result = self.with_deprecation_context(v.deprecated, |me| me.with_auto_bound(|me| {
                     let xs = me.elab_binders(&cbinders)?;
                     let t = match &cty_stx {
                         Some(t) => {
@@ -343,7 +348,7 @@ impl<C: Core> Elab<C> {
                     }
                     me.synthesize(Postpone::No)?;
                     Ok((xs, t))
-                });
+                }));
                 self.set_exporting(exporting);
                 let ((xs, t), cautos) = result?;
                 let mut t = t;

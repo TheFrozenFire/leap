@@ -99,7 +99,7 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     let section = lean_rt::prims::array::mk_array(&section);
     let var_arrays = section_variables(rt).map(|a| a as u64);
     let e = rt.host.elab();
-    let flags = [e.may_postpone, e.err_to_sorry, e.heed_elab_as_elim, e.save_rec_app_syntax, e.in_pattern, e.scope.noncomputable, e.scope.meta, e.scope.public, e.scope.expose, e.exporting()];
+    let flags = [e.may_postpone, e.err_to_sorry, e.heed_elab_as_elim, e.save_rec_app_syntax, e.in_pattern, e.scope.noncomputable, e.scope.meta, e.scope.public, e.scope.expose, e.exporting(), e.check_deprecated];
     let env = super::env::environment(rt, module_n)?;
     let mut args = vec![env.argument(rt, f, 0), opts, super::trace_classes() as u64, main_module as u64, ns as u64,
         opens as u64, bx(scope) as u64, prefix as u64, input.ref_stx as u64, lctx as u64, insts as u64, mctx as u64,

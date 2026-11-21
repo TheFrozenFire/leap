@@ -1,5 +1,7 @@
 //! Transfer native inference events into Lean's Meta.Diagnostics at the end of a Meta call or scope.
 use super::*;
+use crate::elab::app::IdentComponent;
+use crate::expr::Expr;
 use crate::meta::diagnostics::{PendingFailure, Reduction};
 
 fn counters<C: Core>(rt: &mut Rt<MetaHost<C>>, counts: rustc_hash::FxHashMap<Name, u64>) -> Obj {
@@ -82,6 +84,34 @@ pub(super) fn collect<C: Core>(rt: &mut Rt<MetaHost<C>>, reduction: O) -> lean_r
 }
 
 impl<C: Core> Elab<C> {
+    /// Check only the resolution being elaborated, so speculative application branches own their messages.
+    pub(in crate::elab) fn check_term_deprecation(&mut self, reference: &Stx, e: Expr, component: Option<IdentComponent>, allow_suggestion: bool) -> R<()> {
+        if !self.check_deprecated { return Ok(()); }
+        let Some(name) = self.m.st_ref().head_const(e) else { return Ok(()); };
+        let Some(meta) = Meta::<C>::get() else { return Ok(()); };
+        let rt = &mut meta.rt;
+        let caller = std::mem::replace(&mut rt.host.elab, self);
+        let result = (|| {
+            let env = env::environment(rt, self.module)?;
+            let name = syntax::lean_name(&mut rt.host, name);
+            let lookup = fun(rt, "Leap.isDeprecatedDecl");
+            if rt.call_borrowing(lookup, &[env.0 as u64, name as u64])? == 0 { return Ok(()); }
+            let reference = if reference.is_missing() { self.get_ref() } else { reference };
+            let none = || Obj::scalar(0);
+            let component = component.map_or_else(none, |component| {
+                let fields = component.fields.map_or_else(none, |n| Obj::ctor(1, [Obj::scalar(n)], 0));
+                let pair = Obj::ctor(0, [Obj::scalar(component.index), fields], 0);
+                Obj::ctor(1, [pair], 0)
+            });
+            messages::run_frame(rt, reference, self.m.lctx(), &[], |rt, spec| {
+                let check = fun(rt, "Leap.checkTermDeprecation");
+                rt.call_borrowing(check, &[spec as u64, name as u64, component.borrow().raw() as u64, allow_suggestion as u64, bx(0) as u64])
+            }).map(drop)
+        })();
+        rt.host.elab = caller;
+        result.map_err(|Trap(msg)| crate::meta::Ex::error(msg))
+    }
+
     pub(in crate::elab) fn report_reduction_diagnostics(&mut self) -> R<()> {
         if !self.m.opts().diagnostics || self.m.reduction_diagnostics().is_empty() { return Ok(()); }
         let reduction = std::mem::take(self.m.reduction_diagnostics());

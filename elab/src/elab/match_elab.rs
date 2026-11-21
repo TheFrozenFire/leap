@@ -1307,6 +1307,10 @@ impl<C: Core> Elab<C> {
     pub(super) fn unpack_apply(&mut self, s: &super::goal::FVarSubst, ms: &rustc_hash::FxHashMap<u32, Expr>, e: Expr) -> Expr {
         let e = self.m.instantiate_mvars(e);
         let e = self.fsub_apply(s, e);
+        self.unpack_mvars(ms, e)
+    }
+
+    pub(super) fn unpack_mvars(&mut self, ms: &rustc_hash::FxHashMap<u32, Expr>, e: Expr) -> Expr {
         if ms.is_empty() || !self.m.st_ref().ex.has_mvar(e) {
             return e;
         }

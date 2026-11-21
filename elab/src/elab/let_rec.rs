@@ -33,6 +33,7 @@ pub struct LetRecToLift {
 pub(super) struct MainDef {
     /// The declaration's selection reference, its identifier (`PreDefinition.ref`).
     pub ref_: Syntax,
+    pub declaration: Syntax,
     pub name: Name,
     pub kind: DeclKind,
     pub header: Expr,
@@ -350,6 +351,7 @@ impl<C: Core> Elab<C> {
         for (i, m) in mains.into_iter().enumerate() {
             let fval = self.m.mk_binding(true, &section_vars, values[i], false)?;
             let fty = self.m.mk_binding(false, &section_vars, headers[i], false)?;
+            self.check_theorem_type(m.kind, m.name, fty, &m.declaration)?;
             preds.push(PreDef {
                 ref_: m.ref_.clone(),
                 kind: m.kind,

@@ -204,7 +204,7 @@ impl<C: Core> Elab<C> {
             } else {
                 None
             };
-            let (((ids, bfvars), ty), autos) = self.with_aux_name_base(v.name, |me| me.with_auto_bound(|me| {
+            let (((ids, bfvars), ty), autos) = self.with_deprecation_attrs(&v.modifiers.attrs, |me| me.with_aux_name_base(v.name, |me| me.with_auto_bound(|me| {
                 let (ids, bfvars): (Vec<Syntax>, Vec<Expr>) = me.elab_binders_ex(&binders)?.into_iter().unzip();
                 let ty = match &ty_stx {
                     Some(t) => me.elab_type(t)?,
@@ -213,7 +213,7 @@ impl<C: Core> Elab<C> {
                 me.register_def_type_error(ty, &v.decl, ty_stx.as_ref(), v.kind);
                 me.synthesize(Postpone::No)?;
                 Ok(((ids, bfvars), ty))
-            }))?;
+            })))?;
             binder_ids.push(ids);
             let mut ty = ty;
             let bfvars = self.add_auto_bound(autos, bfvars, std::slice::from_mut(&mut ty))?;
@@ -254,24 +254,29 @@ impl<C: Core> Elab<C> {
         // Lean's `finishElab`: the bodies and the additions run outside the exporting context unless some
         // definition of the block is exposed (an `abbrev`, `@[expose]`, or a definition in an `@[expose] section`,
         // an explicit `meta def` only in a `meta section`).
-        let exposed = views.iter().zip(&headers).any(|(v, &(header, _))| match v.attr_expose {
-            Some(e) => e,
-            None => match v.kind {
-                DeclKind::Abbrev => true,
-                DeclKind::Def => self.scope.expose && (v.modifiers.compute_kind != ComputeKind::Meta || self.scope.meta),
-                DeclKind::Instance => !self.m.is_prop(header),
-                _ => false,
-            },
-        });
+        let mut exposed = false;
+        for (view, &(header, _)) in views.iter().zip(&headers) {
+            let default_exposure = self.default_decl_exposure(view.kind, header, &view.modifiers);
+            self.warn_expose_attributes(&view.modifiers, default_exposure)?;
+            exposed |= view.attr_expose.unwrap_or(default_exposure);
+        }
         self.set_exporting(self.exporting() && exposed);
         if views.iter().any(|v| v.kind == DeclKind::Theorem) {
             self.disable_private_decl_exports();
         }
         let mut values = Vec::new();
+        let mut theorem_vars = Vec::new();
         for (i, (v, &(header, nb))) in views.iter().zip(&headers).enumerate() {
             self.m.set_lctx(funs_lctx);
             self.decl_name = v.name;
             self.decl_short = v.short;
+            let included = if self.restrict_theorem_section_vars(v.kind) {
+                let used = self.header_sec_vars(&var_ids, header)?;
+                let erase: Vec<_> = var_ids.iter().copied().filter(|id| !used.contains(id)).collect();
+                let ctx = self.m.ctx_erase(funs_lctx, &erase);
+                self.m.set_lctx(ctx);
+                Some(used)
+            } else { None };
             let t = self.m.instantiate_mvars(header);
             let mut xs = Vec::with_capacity(nb);
             let mut rest = t;
@@ -288,7 +293,7 @@ impl<C: Core> Elab<C> {
             }
             let ty = self.m.st().instantiate_rev(rest, &xs);
             let (kind, val, unsafe_) = (v.kind, v.val.clone(), v.unsafe_);
-            let body = self.with_aux_name_base(v.name, |me| me.with_fresh_aux_names(Vec::new(), |me| {
+            let body = self.with_deprecation_attrs(&v.modifiers.attrs, |me| me.with_aux_name_base(v.name, |me| me.with_fresh_aux_names(Vec::new(), |me| {
                 let ty = me.m.instantiate_mvars(ty);
                 let body_stx = me.decl_value_term(kind, &val, unsafe_)?;
                 me.with_body_info(&body_stx, |me| {
@@ -296,9 +301,14 @@ impl<C: Core> Elab<C> {
                     me.synthesize(Postpone::No)?;
                     Ok(me.m.instantiate_mvars(b))
                 })
-            }))?;
+            })))?;
             let value = self.m.mk_lambda(&xs, body)?;
-            values.push(self.m.instantiate_mvars(value));
+            let value = self.m.instantiate_mvars(value);
+            if let Some(used) = &included {
+                self.warn_unused_section_vars(&v.decl, v.name, header, value, &var_ids, used)?;
+            }
+            values.push(value);
+            theorem_vars.push(included);
         }
         self.m.set_lctx(funs_lctx);
         // Lean's `fillHolesFromWhereFinally` for each definition in the mutual block.
@@ -320,13 +330,14 @@ impl<C: Core> Elab<C> {
                 };
                 mains.push(super::let_rec::MainDef {
                     ref_: self.declaration_selection_ref(&v.decl),
+                    declaration: v.decl.clone(),
                     name: v.name,
                     kind: v.kind,
                     header: headers[i].0,
                     value: values[i],
                     fun_local: Some(fun_locals[i]),
                     var_ids: var_ids.clone(),
-                    used: None,
+                    used: theorem_vars[i].clone(),
                     user_univs: user_univs.clone(),
                     modifiers: v.modifiers.clone(),
                     termination,
@@ -344,7 +355,8 @@ impl<C: Core> Elab<C> {
             let h = self.m.instantiate_mvars(h);
             es.extend([h, v]);
         }
-        let used = self.used_vars(&var_ids, &es);
+        let mut used = self.used_vars(&var_ids, &es);
+        used.extend(theorem_vars.into_iter().flatten().flatten());
         let section_vars: Vec<u32> = var_ids.iter().copied().filter(|x| used.contains(x)).collect();
         let args: Vec<Expr> = section_vars.iter().map(|&x| self.m.st().fvar(x)).collect();
         let mut preds = Vec::new();
@@ -358,6 +370,7 @@ impl<C: Core> Elab<C> {
             let header = self.m.instantiate_mvars(headers[i].0);
             self.m.set_lctx(saved);
             let ty = self.m.mk_binding(false, &section_vars, header, false)?;
+            self.check_theorem_type(v.kind, v.name, ty, &v.decl)?;
             let value = self.m.mk_binding(true, &section_vars, value, false)?;
             self.m.set_lctx(funs_lctx);
             let mut termination = v.termination.clone();
