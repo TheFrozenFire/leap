@@ -619,8 +619,9 @@ impl Meta {
     /// The key of `e` and its arguments to visit (last first); in match mode (`getMatch`) a
     /// metavariable is `other`, so that only patterns' wildcards match it.
     fn dt_key_args_mode(&mut self, e: Expr, root: bool, is_match: bool) -> R<(Key, Vec<Expr>)> {
-        // Without metavariables the key depends only on the term and the reduction settings, fixed in a declaration.
-        if self.st.ex.has_any_mvar(e) {
+        // Lean reduces each visited discrimination-tree term. Under diagnostics that work contributes
+        // to the reduction counters, including traversals of keys seen in an earlier query.
+        if self.opts.diagnostics || self.st.ex.has_any_mvar(e) {
             return self.dt_key_args_mode_go(e, root, is_match);
         }
         let mk = (e, root as u32 | (is_match as u32) << 1 | (self.transparency as u32) << 2 | self.cfg.bits() << 8);
