@@ -484,7 +484,7 @@ impl<C: Core> Elab<C> {
         // declaration's asynchronous proof made are realized again.
         let eq1 = self.eq_like_name(c, "eq_1");
         let realizes = self.realizes(eq1);
-        let r = self.in_empty_lctx(|me| me.without_tactic_hygiene(|me| me.eqns_for_core(c)))?;
+        let r = self.in_empty_lctx(|me| me.eqns_for_core(c))?;
         if let Some(eqs) = &r {
             if realizes {
                 for &n in eqs {
