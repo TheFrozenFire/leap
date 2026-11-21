@@ -46,16 +46,25 @@ impl Drop for Reducibility {
 #[derive(Clone, Default)]
 pub(super) struct NativeTermState {
     pending: crate::elab::Pending,
+    synth: crate::elab::Synth,
+    synth_refs: crate::elab::SynthRefs,
     level_errors: crate::elab::level_errors::LevelErrors,
 }
 
 impl NativeTermState {
     pub(super) fn capture<C: Core>(el: &crate::elab::Elab<C>) -> Self {
-        Self { pending: el.pending.clone(), level_errors: el.level_errors.clone() }
+        Self {
+            pending: el.pending.clone(),
+            synth: el.synth.clone(),
+            synth_refs: el.synth_refs.clone(),
+            level_errors: el.level_errors.clone(),
+        }
     }
 
     pub(super) fn swap<C: Core>(mut self, el: &mut crate::elab::Elab<C>) -> Self {
         std::mem::swap(&mut self.pending, &mut el.pending);
+        std::mem::swap(&mut self.synth, &mut el.synth);
+        std::mem::swap(&mut self.synth_refs, &mut el.synth_refs);
         std::mem::swap(&mut self.level_errors, &mut el.level_errors);
         self
     }
