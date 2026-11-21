@@ -30,7 +30,7 @@ impl<C: Core> Elab<C> {
         Ok((out, vars))
     }
 
-    fn collect_pattern(&mut self, stx: &Syntax, vars: &mut Vec<Syntax>) -> R<Syntax> {
+    pub(super) fn collect_pattern(&mut self, stx: &Syntax, vars: &mut Vec<Syntax>) -> R<Syntax> {
         self.with_ref(stx, |me| {
             me.fresh_macro_scope();
             me.collect_pattern_at(stx, vars)

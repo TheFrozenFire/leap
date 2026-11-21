@@ -1301,7 +1301,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn synth_app_inst_mvars(&mut self, mvars: &[u32], app: Expr) -> R<()> {
         for &id in mvars {
             if !self.synth_inst_core(id)? {
-                self.register(id, SynthKind::TypeClass);
+                self.register_instance_mvar(id, None);
                 let reference = self.get_ref().clone();
                 self.register_implicit_error(id, &reference, app);
             }

@@ -8,15 +8,17 @@ mod control_info;
 mod do_match;
 mod elems;
 mod for_loop;
+mod loop_annotations;
+mod pattern_vars;
 
 use super::Elab;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::level::{Level, LevelStore};
-use crate::meta::{Ctx, Ex, MKind, R, err};
+use crate::meta::{Ctx, Ex, MKind, R, err, msg_data::MsgData};
 use crate::name::{Name, Part};
 use crate::syntax::{Node, Pre, Syntax};
-use control_info::ControlInfo;
+pub(super) use control_info::ControlInfo;
 use std::rc::Rc;
 
 /// An elaborator an `elabToSyntax%` node stands for (Lean's `FixedTermElab`).
@@ -59,26 +61,30 @@ impl std::fmt::Debug for FixedScope {
 }
 
 /// A computation of the `do` elaborator (Lean's `DoElabM Expr`), run in the context it is given.
-type DoK<C> = Rc<dyn Fn(&mut Elab<C>, &DoCtx<C>) -> R<Expr>>;
+pub(super) type DoK<C> = Rc<dyn Fn(&mut Elab<C>, &DoCtx<C>) -> R<Expr>>;
+pub(super) type DoAction<C> = Rc<dyn Fn(&mut Elab<C>, &DoCtx<C>, Option<Expr>) -> R<Expr>>;
 
 /// Lean's `MonadInfo`: the monad `m : Type u → Type v`.
 #[derive(Clone, Copy)]
-struct MonadInfo {
-    m: Expr,
-    u: Level,
-    v: Level,
+pub(super) struct MonadInfo {
+    pub(super) m: Expr,
+    pub(super) u: Level,
+    pub(super) v: Level,
 }
 
 /// A `let mut` variable: its name and the variable of its declaration.
 #[derive(Clone)]
-struct MutVar {
-    name: Name,
+pub(super) struct MutVar {
+    pub(super) name: Name,
+    pub(super) ident: Syntax,
+    pub(super) base: u32,
+    pub(super) erased: bool,
 }
 
 /// Lean's `ReturnCont`: the jump of `return e`, given `e`.
-struct ReturnCont<C: Core> {
-    ty: Expr,
-    k: Rc<dyn Fn(&mut Elab<C>, &DoCtx<C>, Expr) -> R<Expr>>,
+pub(super) struct ReturnCont<C: Core> {
+    pub(super) ty: Expr,
+    pub(super) k: Rc<dyn Fn(&mut Elab<C>, &DoCtx<C>, Expr) -> R<Expr>>,
 }
 
 impl<C: Core> Clone for ReturnCont<C> {
@@ -88,10 +94,10 @@ impl<C: Core> Clone for ReturnCont<C> {
 }
 
 /// Lean's `ContInfo`: the continuations of `return`, `break` and `continue`.
-struct ContInfo<C: Core> {
-    ret: ReturnCont<C>,
-    brk: Option<DoK<C>>,
-    cont: Option<DoK<C>>,
+pub(super) struct ContInfo<C: Core> {
+    pub(super) ret: ReturnCont<C>,
+    pub(super) brk: Option<DoK<C>>,
+    pub(super) cont: Option<DoK<C>>,
 }
 
 impl<C: Core> Clone for ContInfo<C> {
@@ -100,29 +106,38 @@ impl<C: Core> Clone for ContInfo<C> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CodeLiveness {
+    Alive,
+    DeadSyntactically,
+    DeadSemantically,
+}
+
 /// Lean's `Do.Context`.
-struct DoCtx<C: Core> {
-    mi: MonadInfo,
+pub(super) struct DoCtx<C: Core> {
+    pub(super) mi: MonadInfo,
+    pub(super) liveness: CodeLiveness,
     /// The `mut` variables in declaration order.
-    muts: Rc<Vec<MutVar>>,
+    pub(super) muts: Rc<Vec<MutVar>>,
     /// The result type of the current block.
-    block_ty: Expr,
-    ci: Rc<ContInfo<C>>,
+    pub(super) block_ty: Expr,
+    pub(super) ci: Rc<ContInfo<C>>,
+    pub(super) ops: Option<lean_rt::obj::Obj>,
 }
 
 impl<C: Core> Clone for DoCtx<C> {
     fn clone(&self) -> Self {
-        DoCtx { mi: self.mi, muts: self.muts.clone(), block_ty: self.block_ty, ci: self.ci.clone() }
+        DoCtx { mi: self.mi, liveness: self.liveness, muts: self.muts.clone(), block_ty: self.block_ty, ci: self.ci.clone(), ops: self.ops.clone() }
     }
 }
 
 /// Lean's `DoElemCont`: the rest of the block, elaborated with its result bound to `name : ty`; `dup` when it may be
 /// elaborated more than once (Lean's `.duplicable`).
-struct DoCont<C: Core> {
-    name: Name,
-    ty: Expr,
-    k: DoK<C>,
-    dup: bool,
+pub(super) struct DoCont<C: Core> {
+    pub(super) name: Name,
+    pub(super) ty: Expr,
+    pub(super) k: DoK<C>,
+    pub(super) dup: bool,
 }
 
 impl<C: Core> Clone for DoCont<C> {
@@ -134,6 +149,9 @@ impl<C: Core> Clone for DoCont<C> {
 impl<C: Core> Elab<C> {
     /// `do seq` (Lean's `elabDo`).
     pub(super) fn elab_do(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        if self.m.opts().legacy_do {
+            return self.lean_legacy_do(stx, expected);
+        }
         self.try_postpone_if_none_or_mvar(expected)?;
         let (mi, ty) = self.extract_monad_info(expected)?;
         let ret = ReturnCont {
@@ -143,7 +161,7 @@ impl<C: Core> Elab<C> {
                 me.mk_pure_app(ctx, t, x)
             }),
         };
-        let ctx = DoCtx { mi, muts: Rc::new(Vec::new()), block_ty: ty, ci: Rc::new(ContInfo { ret, brk: None, cont: None }) };
+        let ctx = DoCtx { mi, liveness: CodeLiveness::Alive, muts: Rc::new(Vec::new()), block_ty: ty, ci: Rc::new(ContInfo { ret, brk: None, cont: None }), ops: None };
         let cont = self.pure_cont(ty);
         self.elab_do_seq(&ctx, &stx.arg(1), cont, true)
     }
@@ -188,10 +206,10 @@ impl<C: Core> Elab<C> {
     }
 
     /// `doElabToSyntax f (postponeElabTerm · (m γ))`: `f` postponed.
-    fn postpone_do(&mut self, ctx: &DoCtx<C>, f: impl Fn(&mut Self, &DoCtx<C>) -> R<Expr> + 'static) -> R<Expr> {
+    pub(super) fn postpone_do(&mut self, ctx: &DoCtx<C>, f: impl Fn(&mut Self, &DoCtx<C>) -> R<Expr> + 'static) -> R<Expr> {
         self.with_fixed_scope(|me| {
             let stx = me.do_elab_to_syntax(ctx, move |me, ctx, _| f(me, ctx));
-            let mg = me.monad_app(ctx, ctx.block_ty);
+            let mg = me.monad_app(ctx, ctx.block_ty)?;
             me.postpone_elab_pub(&stx, Some(mg))
         })
     }
@@ -201,7 +219,8 @@ impl<C: Core> Elab<C> {
     /// Lean's `extractMonadInfo`: the monad and result type of the expected type `m α`.
     fn extract_monad_info(&mut self, expected: Option<Expr>) -> R<(MonadInfo, Expr)> {
         let Some(et) = expected else { return self.unknown_monad() };
-        let mut t = self.m.instantiate_mvars(et);
+        let expected = self.m.instantiate_mvars(et);
+        let mut t = expected;
         loop {
             if let Some(r) = self.split_monad_app(t)? {
                 return Ok(r);
@@ -217,10 +236,11 @@ impl<C: Core> Elab<C> {
             match self.m.unfold_definition(t) {
                 Some(t3) => t = t3,
                 None => {
-                    return err(format!(
-                        "invalid `do` notation, expected type is not a monad application {}\nYou can use the `do` notation in pure code by writing `Id.run do` instead of `do`, where `Id` is the identity monad.",
-                        self.show(t)
-                    ));
+                    return self.throw_msg(crate::md![
+                        "invalid `do` notation, expected type is not a monad application",
+                        MsgData::indent_expr(expected),
+                        "\nYou can use the `do` notation in pure code by writing `Id.run do` instead of `do`, where `Id` is the identity monad.",
+                    ]);
                 }
             }
         }
@@ -233,6 +253,10 @@ impl<C: Core> Elab<C> {
         let arr = self.do_arrow(a, b);
         let m = self.m.new_mvar(arr, MKind::Natural);
         let ty = self.m.new_mvar(a, MKind::Natural);
+        let m_name = self.m.n("m");
+        self.m.set_mvar_user_name(self.mvar_id(m), m_name);
+        let result_name = self.m.n("α");
+        self.m.set_mvar_user_name(self.mvar_id(ty), result_name);
         Ok((MonadInfo { m, u, v }, ty))
     }
 
@@ -256,8 +280,11 @@ impl<C: Core> Elab<C> {
         e
     }
 
-    fn monad_app(&mut self, ctx: &DoCtx<C>, a: Expr) -> Expr {
-        self.m.st().app(ctx.mi.m, a)
+    fn monad_app(&mut self, ctx: &DoCtx<C>, a: Expr) -> R<Expr> {
+        if ctx.ops.is_some() {
+            return self.lean_do_op(ctx, "Leap.runDoMonadApp", &[a]);
+        }
+        Ok(self.m.st().app(ctx.mi.m, a))
     }
 
     /// `PUnit` at the monad's level (`Unit` at level 0).
@@ -278,10 +305,13 @@ impl<C: Core> Elab<C> {
     }
 
     /// `mkFreshResultType`: a fresh `α` of `m α`.
-    fn fresh_result_type(&mut self, ctx: &DoCtx<C>) -> Expr {
+    fn fresh_result_type(&mut self, ctx: &DoCtx<C>, user_name: &str) -> Expr {
         let l = self.m.st().lv.succ(ctx.mi.u);
         let s = self.m.st().sort(l);
-        self.m.new_mvar(s, MKind::Natural)
+        let ty = self.m.new_mvar(s, MKind::Natural);
+        let name = self.m.n(user_name);
+        self.m.set_mvar_user_name(self.mvar_id(ty), name);
+        ty
     }
 
     /// Lean's `mkArrow`.
@@ -299,7 +329,14 @@ impl<C: Core> Elab<C> {
 
     /// `pure (α := α) e` (`DoOps.default.mkPureApp`).
     fn mk_pure_app(&mut self, ctx: &DoCtx<C>, a: Expr, e: Expr) -> R<Expr> {
+        if ctx.ops.is_some() {
+            return self.lean_do_op(ctx, "Leap.runDoPure", &[a, e]);
+        }
         let MonadInfo { m, u, v } = ctx.mi;
+        if ctx.liveness == CodeLiveness::DeadSyntactically {
+            let ty = self.monad_app(ctx, a)?;
+            return Ok(self.m.new_mvar(ty, MKind::Natural));
+        }
         let l = self.m.st().lv.succ(u);
         let s = self.m.st().sort(l);
         let a = self.ensure_has_type(Some(s), a)?;
@@ -312,6 +349,9 @@ impl<C: Core> Elab<C> {
 
     /// `bind (α := α) (β := β) e k` (`DoOps.default.mkBindApp`).
     fn mk_bind_app(&mut self, ctx: &DoCtx<C>, a: Expr, b: Expr, e: Expr, k: Expr) -> R<Expr> {
+        if ctx.ops.is_some() {
+            return self.lean_do_op(ctx, "Leap.runDoBind", &[a, b, e, k]);
+        }
         let MonadInfo { m, u, v } = ctx.mi;
         let l = self.m.st().lv.succ(u);
         let s = self.m.st().sort(l);
@@ -327,12 +367,15 @@ impl<C: Core> Elab<C> {
     }
 
     /// `DoOps.default.isPureApp?`.
-    fn is_pure_app(&mut self, e: Expr) -> Option<Expr> {
+    fn is_pure_app(&mut self, ctx: &DoCtx<C>, e: Expr) -> R<Option<Expr>> {
+        if let Some(ops) = &ctx.ops {
+            return self.lean_do_is_pure(ops, e);
+        }
         let pure = self.m.n("Pure.pure");
         if !self.m.st_ref().is_app_of(e, pure, 4) {
-            return None;
+            return Ok(None);
         }
-        Some(self.m.st_ref().app_args(e).1[3])
+        Ok(Some(self.m.st_ref().app_args(e).1[3]))
     }
 
     /// `isDefEqGuarded`.
@@ -343,7 +386,7 @@ impl<C: Core> Elab<C> {
     /// The latest local named `n` (Lean's `getFVarFromUserName`).
     fn do_local(&mut self, n: Name) -> R<Expr> {
         let lctx = self.m.lctx();
-        match self.m.ctx_fvars(lctx).into_iter().rev().find(|&x| self.m.fdecl(x).name == n) {
+        match self.m.ctx_find_name(lctx, n) {
             Some(x) => Ok(self.m.st().fvar(x)),
             None => err(format!("unknown free variable `{}`", self.m.st_ref().names.display(n))),
         }
@@ -352,6 +395,56 @@ impl<C: Core> Elab<C> {
     fn local_type(&mut self, n: Name) -> R<Expr> {
         let x = self.do_local(n)?;
         Ok(self.m.fdecl(self.m.fvar_id(x)).ty)
+    }
+
+    fn register_mut_var_alias(&mut self, ctx: &DoCtx<C>, name: Name) -> R<()> {
+        if let Some(v) = Self::find_mut_var(ctx, name) {
+            let local = self.do_local(name)?;
+            let id = self.m.fvar_id(local);
+            if v.base != id {
+                self.push_info_leaf(super::info_tree::Info::FVarAlias { user_name: name, id, base: v.base });
+            }
+        }
+        Ok(())
+    }
+
+    fn mut_state_type(&mut self, v: &MutVar) -> R<Expr> {
+        let ty = self.local_type(v.name)?;
+        if !v.erased { return Ok(ty); }
+        let u = self.m.get_level(ty)?;
+        Ok(self.mk_const_app("Erased", &[u], &[ty]))
+    }
+
+    fn mut_state_value(&mut self, v: &MutVar) -> R<Expr> {
+        let val = self.do_local(v.name)?;
+        if !v.erased { return Ok(val); }
+        let ty = self.m.infer(val)?;
+        let u = self.m.get_level(ty)?;
+        Ok(self.mk_const_app("Erased.mk", &[u], &[ty, val]))
+    }
+
+    /// Give source occurrences the underlying type while the surrounding state carries `Erased α`.
+    fn with_erased_projections<'v>(&mut self, ctx: &DoCtx<C>, mut vars: impl Iterator<Item = &'v Syntax>, info: bool, k: impl FnOnce(&mut Self) -> R<Expr>) -> R<Expr> {
+        let Some(ident) = vars.next() else { return k(self); };
+        let name = ident.ident_name().unwrap();
+        let carried = self.do_local(name)?;
+        let carried_id = self.m.fvar_id(carried);
+        let ty = self.m.fdecl(carried_id).ty;
+        let erased = self.m.n("Erased");
+        if !self.m.st_ref().is_app_of(ty, erased, 1) {
+            return err(format!("the carried binding of erased variable `{}` has type\n  {}\ninstead of an `Erased` type", self.m.st_ref().names.display(name), self.show(ty)));
+        }
+        let E::App(head, underlying) = self.m.st_ref().get(ty) else { unreachable!() };
+        let E::Const(_, levels) = self.m.st_ref().get(head) else { unreachable!() };
+        let u = self.m.st_ref().lv.list_get(levels)[0];
+        let value = self.mk_const_app("Erased.out", &[u], &[underlying, carried]);
+        let base = Self::find_mut_var(ctx, name).map_or(carried_id, |v| v.base);
+        self.map_let_decl_zeta(name, underlying, value, |me| {
+            let projection = me.do_local(name)?;
+            if info { me.add_local_var_info(ident, projection); }
+            me.push_info_leaf(super::info_tree::Info::FVarAlias { user_name: name, id: me.m.fvar_id(projection), base });
+            me.with_erased_projections(ctx, vars, info, k)
+        })
     }
 
     /// `observingPostpone`: `None` (the state restored) when `f` postpones.
@@ -396,71 +489,90 @@ impl<C: Core> Elab<C> {
         DoCont { name: r, ty, k, dup: true }
     }
 
-    /// `DoElemCont.ensureHasTypeAt`: under `errToSorry`, a mismatch is logged and the continuation gets its result
-    /// as an implementation-detail `have` of a synthetic `sorry`.
-    fn ensure_cont_type(&mut self, dec: DoCont<C>, ty: Expr) -> R<DoCont<C>> {
-        if self.do_def_eq_guarded(dec.ty, ty) {
+    /// Adapt a continuation to a unit-valued element. On recovery the old continuation
+    /// receives a synthetic sorry of its own type when it runs.
+    fn ensure_unit_at(&mut self, ctx: &DoCtx<C>, dec: DoCont<C>, reference: &Syntax) -> R<DoCont<C>> {
+        let unit = self.punit(ctx);
+        if self.do_def_eq_guarded(dec.ty, unit) {
             return Ok(dec);
         }
-        use crate::meta::msg_data::MsgData;
-        let msg = self.msg(crate::md![
-            "Type mismatch. The `do` element has monadic result type",
-            MsgData::indent_expr(ty),
-            "\nbut the rest of the `do` block has monadic result type",
-            MsgData::indent_expr(dec.ty)
-        ]);
+        let msg = self.with_ref(reference, |el| {
+            let mut msg = el.msg(crate::md![
+                "Type mismatch. The `do` element has monadic result type",
+                MsgData::indent_expr(unit),
+                "\nbut the rest of the `do` block has monadic result type",
+                MsgData::indent_expr(dec.ty),
+            ]);
+            msg.set_ref(reference);
+            Ok(msg)
+        })?;
         if !self.err_to_sorry {
             return Err(Ex::Error(msg));
         }
-        let r = self.get_ref().clone();
-        self.log_at(&r, super::log::Severity::Error, msg)?;
-        let name = self.fresh_user_name("__r");
-        let k: DoK<C> = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>| {
-            let v = me.mk_sorry(dec.ty, true)?;
-            let lctx = me.m.lctx();
-            let r = (|| {
-                let x = me.m.push_impl_detail(dec.name, dec.ty, Some(v), true);
-                let body = (dec.k)(me, ctx)?;
-                let id = me.m.fvar_id(x);
-                me.m.mk_let_fvars(&[id], body, true)
-            })();
-            me.m.set_lctx(lctx);
-            r
+        self.log_at(reference, super::log::Severity::Error, msg)?;
+        let dup = dec.dup;
+        let k = Rc::new(move |el: &mut Self, ctx: &DoCtx<C>| {
+            let sorry = el.mk_sorry(dec.ty, true)?;
+            let saved = el.m.lctx();
+            let local = el.m.push_impl_detail(dec.name, dec.ty, Some(sorry), true);
+            let id = el.m.fvar_id(local);
+            let result = (dec.k)(el, ctx).and_then(|body| el.m.mk_let_fvars(&[id], body, true));
+            el.m.set_lctx(saved);
+            result
         });
-        Ok(DoCont { name, ty, k, dup: dec.dup })
-    }
-
-    /// `DoElemCont.ensureUnit`.
-    fn ensure_unit(&mut self, ctx: &DoCtx<C>, dec: DoCont<C>) -> R<DoCont<C>> {
-        let t = self.punit(ctx);
-        self.ensure_cont_type(dec, t)
+        Ok(DoCont { name: self.fresh_user_name("__r"), ty: unit, k, dup })
     }
 
     /// `DoElemCont.continueWithUnit`.
     fn continue_with_unit(&mut self, ctx: &DoCtx<C>, dec: DoCont<C>) -> R<Expr> {
-        let dec = self.ensure_unit(ctx, dec)?;
+        let dec = self.ensure_unit_at(ctx, dec, &self.get_ref().clone())?;
         let (t, v) = (self.punit(ctx), self.punit_unit(ctx));
         self.map_let_decl_zeta(dec.name, t, v, |me| (dec.k)(me, ctx))
+    }
+
+    /// Visit the continuation after a jump for its warnings. Its terms, assignments,
+    /// diagnostics of other severities and environment changes are speculative.
+    fn elab_as_syntactically_dead(&mut self, ctx: &DoCtx<C>, dec: DoCont<C>) -> R<()> {
+        self.with_new_mctx_depth(|me| {
+            let outer = me.m.lctx();
+            let ty = me.fresh_result_type(ctx, "α");
+            me.m.push_impl_detail(dec.name, ty, None, false);
+            let ctx = DoCtx { liveness: CodeLiveness::DeadSyntactically, ..ctx.clone() };
+            let saved = me.save_elab();
+            let outcome = me.isolate_messages().map(|()| {
+                let _ = (dec.k)(me, &ctx);
+                std::mem::take(&mut me.messages)
+            });
+            me.restore_elab(&saved);
+            me.m.set_lctx(outer);
+            me.append_warning_messages(outcome?)
+        })
+    }
+
+    /// Run the continuation after a control-flow region in its computed liveness.
+    fn continue_after_region(&mut self, ctx: &DoCtx<C>, k: &DoK<C>, no_fallthrough: bool) -> R<Expr> {
+        let liveness = if no_fallthrough { CodeLiveness::DeadSemantically } else { CodeLiveness::Alive };
+        k(self, &DoCtx { liveness, ..ctx.clone() })
     }
 
     /// `DoElemCont.mkBindUnlessPure`: `e >>= fun dec.name => dec.k`, contracted when the continuation is `pure` of its
     /// result, or `e` is `pure` of a `PUnit`.
     fn mk_bind_unless_pure(&mut self, ctx: &DoCtx<C>, dec: DoCont<C>, e: Expr) -> R<Expr> {
         let (x, ety) = (dec.name, dec.ty);
-        let kty = self.fresh_result_type(ctx);
+        let kty = self.fresh_result_type(ctx, "kResultTy");
         let lctx = self.m.lctx();
         let r = (|| {
             let xf = self.m.push_binder(x, ety, None, BI::Default, false);
             let body = (dec.k)(self, ctx)?;
             let body1 = self.consume_mdata(body);
-            if self.is_pure_app(body1) == Some(xf) {
+            if self.is_pure_app(ctx, body1)? == Some(xf) {
                 let body2 = self.mk_pure_app(ctx, ety, xf)?;
                 if self.m.new_depth(|m| m.is_def_eq(body1, body2))? {
                     return Ok(e);
                 }
             }
             let e1 = self.consume_mdata(e);
-            if let Some(eres) = self.is_pure_app(e1) {
+            if let Some(eres) = self.is_pure_app(ctx, e1)? {
                 let e2 = self.mk_pure_app(ctx, ety, eres)?;
                 let unit = self.punit(ctx);
                 let (is_pure, is_dup) = self.m.new_depth(|m| -> R<(bool, bool)> { Ok((m.is_def_eq(e, e2)?, m.is_def_eq(ety, unit)?)) })?;
@@ -477,42 +589,65 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// Extend the current context with a version of a local from `original`. Later
+    /// declarations read the version visible in this context when they refer to it.
+    fn push_do_local_decl(&mut self, original: Ctx, x: u32, ty: Expr, nondep: bool, replacements: &mut super::goal::FVarSubst) -> Expr {
+        let d = self.m.fdecl(x).clone();
+        let ty = self.fsub_apply(replacements, ty);
+        let val = d.val.map(|e| self.fsub_apply(replacements, e));
+        if (ty, val, nondep) == (d.ty, d.val, d.nondep) {
+            let name = self.m.local_name(original, x);
+            let bi = self.m.local_bi(original, x);
+            let next = self.m.ctx_push_bi(self.m.lctx(), x, name, bi);
+            self.m.set_lctx(next);
+            self.m.st().fvar(x)
+        } else {
+            let local = self.m.push_local_alias(original, x, ty, val, nondep);
+            replacements.insert(x, local);
+            local
+        }
+    }
+
     /// `withLCtxKeepingMutVarDefs`: `k` in the local context `old`, to which the latest definitions of the `mut`
     /// variables `muts` and of `result` (and what their types mention) are added, with `muts` as the `mut` variables.
     fn with_lctx_keeping_mut_var_defs(&mut self, cur: &DoCtx<C>, old: Ctx, muts: Rc<Vec<MutVar>>, result: Name, k: impl FnOnce(&mut Self, &DoCtx<C>) -> R<Expr>) -> R<Expr> {
-        let mut names: Vec<Name> = muts.iter().map(|v| v.name).collect();
-        names.push(result);
+        let mut names: rustc_hash::FxHashSet<_> = muts.iter().map(|v| v.name).collect();
+        names.insert(result);
         let child = self.m.lctx();
-        let start = self.m.ctx_fvars(old).len();
-        let ids = self.m.ctx_fvars(child);
+        let first = self.m.ctx_len(old);
         let mut tunnel = Vec::new();
-        for (i, &x) in ids.iter().enumerate().rev() {
-            if names.is_empty() || i < start {
-                break;
-            }
-            if let Some(p) = names.iter().position(|&n| n == self.m.local_name(child, x)) {
-                names.remove(p);
-                tunnel.push(x);
-            }
+        let mut prefix = child;
+        while !names.is_empty() && self.m.ctx_len(prefix) > first {
+            let (prev, x) = self.m.ctx_tail(prefix).expect("nonempty child context");
+            if names.remove(&self.m.local_name(prefix, x)) { tunnel.push(x); }
+            prefix = prev;
         }
         tunnel.reverse();
-        let mut deps = Vec::new();
+
+        // Collect the new locals mentioned in the reaching definitions' types and
+        // introduce them in declaration order before the definitions that use them.
+        let mut deps = rustc_hash::FxHashSet::default();
         for &x in &tunnel {
-            let t = self.m.fdecl(x).ty;
-            for y in self.fvars_of(t) {
-                if !deps.contains(&y) && ids.iter().position(|&z| z == y).is_some_and(|i| i >= start) {
-                    deps.push(y);
-                }
+            let ty = self.m.fdecl(x).ty;
+            deps.extend(self.fvars_of(ty));
+        }
+        let mut locals = Vec::new();
+        if !deps.is_empty() {
+            let mut prefix = child;
+            while self.m.ctx_len(prefix) > first {
+                let (prev, x) = self.m.ctx_tail(prefix).expect("nonempty child context");
+                if deps.contains(&x) { locals.push(x); }
+                prefix = prev;
             }
+            locals.reverse();
         }
-        deps.sort_by_key(|y| ids.iter().position(|z| z == y));
-        tunnel.retain(|x| !deps.contains(x));
-        let mut c = old;
-        for x in deps.into_iter().chain(tunnel) {
-            let n = self.m.local_name(child, x);
-            c = self.m.ctx_push(c, x, n);
+        locals.extend(tunnel.into_iter().filter(|x| !deps.contains(x)));
+        self.m.set_lctx(old);
+        let mut replacements = super::goal::FVarSubst::default();
+        for x in locals {
+            let d = self.m.fdecl(x);
+            self.push_do_local_decl(child, x, d.ty, d.val.is_some(), &mut replacements);
         }
-        self.m.set_lctx(c);
         let ctx = DoCtx { muts, ..cur.clone() };
         let r = k(self, &ctx);
         self.m.set_lctx(child);
@@ -525,12 +660,12 @@ impl<C: Core> Elab<C> {
         if nondup.dup {
             return caller(self, ctx, nondup);
         }
-        let mg = self.monad_app(ctx, ctx.block_ty);
+        let mg = self.monad_app(ctx, ctx.block_ty)?;
         let muts: Rc<Vec<MutVar>> = Rc::new(ctx.muts.iter().filter(|v| info.reassigns.contains(&v.name)).cloned().collect());
         let jn = self.fresh_user_name("__do_jp");
         let mut tys = Vec::new();
         for v in muts.iter() {
-            tys.push(self.local_type(v.name)?);
+            tys.push(self.mut_state_type(v)?);
         }
         let mut jty = mg;
         for &t in tys.iter().rev() {
@@ -541,7 +676,7 @@ impl<C: Core> Elab<C> {
         let rhs_id = self.mvar_id(rhs_mv);
         let lctx = self.m.lctx();
         let r = (|| {
-            let jp = self.m.push_local(jn, jty, Some(rhs_mv), BI::Default, true);
+            let jp = self.m.push_impl_detail(jn, jty, Some(rhs_mv), true);
             let (result, muts2) = (nondup.name, muts.clone());
             let jump: DoK<C> = Rc::new(move |me: &mut Self, _: &DoCtx<C>| {
                 let j = me.do_local(jn)?;
@@ -549,7 +684,9 @@ impl<C: Core> Elab<C> {
                 let mut e = me.m.st().app(j, r);
                 for v in muts2.iter() {
                     let x = me.do_local(v.name)?;
-                    e = me.m.st().app(e, x);
+                    me.add_term_info(&v.ident, x, None, None, super::info_tree::Elaborator::Anonymous, false);
+                    let value = me.mut_state_value(v)?;
+                    e = me.m.st().app(e, value);
                 }
                 Ok(e)
             });
@@ -566,15 +703,24 @@ impl<C: Core> Elab<C> {
                 let r = self.m.push_local(nondup.name, nondup.ty, None, BI::Default, false);
                 let mut xs = vec![r];
                 for (v, &t) in muts.iter().zip(&tys) {
-                    xs.push(self.m.push_local(v.name, t, None, BI::Default, false));
+                    let x = self.m.push_local(v.name, t, None, BI::Default, false);
+                    self.add_term_info(&v.ident, x, None, None, super::info_tree::Elaborator::Anonymous, false);
+                    xs.push(x);
                 }
-                let e = (nondup.k)(self, ctx)?;
+                let erased = muts.iter().filter(|v| v.erased).map(|v| &v.ident);
+                let e = self.with_erased_projections(ctx, erased, true, |me| me.continue_after_region(ctx, &nondup.k, info.no_fallthrough))?;
                 self.m.mk_lambda(&xs, e)
             })();
             self.m.set_lctx(saved);
             let rhs = rhs?;
-            if !self.assign_checked(rhs_id, rhs) {
-                return err("Bug in a `do` elaborator. Failed to assign join point RHS");
+            if !self.m.checked_assign(rhs_id, rhs)? {
+                self.m.set_lctx(mctx);
+                return self.throw_msg(crate::md![
+                    "Bug in a `do` elaborator. Failed to assign join point RHS",
+                    MsgData::indent_expr(rhs),
+                    "\nto metavariable\n",
+                    MsgData::Goal(rhs_id),
+                ]);
             }
             let body = match body {
                 Some(b) => b,
@@ -594,7 +740,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `bindMutVarsFromTuple`: `k` with the variables `vars` bound to the components of the tuple `tuple`.
-    fn bind_mut_vars_from_tuple(&mut self, vars: &[Name], tuple: Expr, k: impl FnOnce(&mut Self) -> R<Expr>) -> R<Expr> {
+    fn bind_mut_vars_from_tuple(&mut self, ctx: &DoCtx<C>, vars: &[Name], tuple: Expr, k: impl FnOnce(&mut Self) -> R<Expr>) -> R<Expr> {
         let lctx = self.m.lctx();
         let r = (|| {
             let mut lets = Vec::new();
@@ -607,6 +753,7 @@ impl<C: Core> Elab<C> {
                     [] => break,
                     [x] => {
                         let xf = self.m.push_local(*x, tty, Some(t), BI::Default, false);
+                        self.register_mut_var_alias(ctx, *x)?;
                         lets.push(self.m.fvar_id(xf));
                         break;
                     }
@@ -614,12 +761,15 @@ impl<C: Core> Elab<C> {
                         let (fst, fty, snd, sty) = self.prod_fields(t, tty)?;
                         let xf = self.m.push_local(*x, fty, Some(fst), BI::Default, false);
                         let yf = self.m.push_local(*y, sty, Some(snd), BI::Default, false);
+                        self.register_mut_var_alias(ctx, *x)?;
+                        self.register_mut_var_alias(ctx, *y)?;
                         lets.extend([self.m.fvar_id(xf), self.m.fvar_id(yf)]);
                         break;
                     }
                     [x, xs @ ..] => {
                         let (fst, fty, snd, sty) = self.prod_fields(t, tty)?;
                         let xf = self.m.push_local(*x, fty, Some(fst), BI::Default, false);
+                        self.register_mut_var_alias(ctx, *x)?;
                         let tn = self.m.fdecl(tid).name;
                         let r = self.m.push_local(tn, sty, Some(snd), BI::Default, false);
                         lets.extend([self.m.fvar_id(xf), self.m.fvar_id(r)]);
@@ -628,7 +778,8 @@ impl<C: Core> Elab<C> {
                     }
                 }
             }
-            let b = k(self)?;
+            let erased = ctx.muts.iter().filter(|v| v.erased && vars.contains(&v.name)).map(|v| &v.ident);
+            let b = self.with_erased_projections(ctx, erased, false, k)?;
             self.m.mk_binding(false, &lets, b, true)
         })();
         self.m.set_lctx(lctx);
@@ -737,65 +888,54 @@ impl<C: Core> Elab<C> {
 
     /// `elabDoElem`: the element's macro expanded, its nested actions lifted, then its elaborator.
     fn elab_do_elem(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>, catch_postpone: bool) -> R<Expr> {
+        if !self.m.tick() {
+            return Err(self.m.limit_error("do element elaborator"));
+        }
+        self.with_ref(stx, |me| me.with_inc_rec_depth(|me| {
+            me.fresh_macro_scope();
+            match ctx.liveness {
+                CodeLiveness::DeadSyntactically => {
+                    me.log_at(stx, super::log::Severity::Warning, "This `do` element and its control-flow region are dead code. Consider removing it.".into())?;
+                    let ty = me.monad_app(ctx, ctx.block_ty)?;
+                    let goal = me.m.new_mvar(ty, MKind::Natural);
+                    let name = me.m.n("deadCode");
+                    let id = me.mvar_id(goal);
+                    me.m.set_mvar_user_name(id, name);
+                    Ok(goal)
+                }
+                CodeLiveness::DeadSemantically => {
+                    me.log_at(stx, super::log::Severity::Warning, "This `do` element and its control-flow region are dead code. Consider refactoring your code to remove it.".into())?;
+                    let live = DoCtx { liveness: CodeLiveness::Alive, ..ctx.clone() };
+                    me.elab_live_do_elem(&live, stx, dec, catch_postpone)
+                }
+                CodeLiveness::Alive => me.elab_live_do_elem(ctx, stx, dec, catch_postpone),
+            }
+        }))
+    }
+
+    fn elab_live_do_elem(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>, catch_postpone: bool) -> R<Expr> {
         if let Some(r) = self.lean_meta_expand_macro(stx) {
             let s = r.map_err(Ex::error)?;
-            return self.elab_do_elem(ctx, &s, dec, catch_postpone);
+            return self.with_macro_expansion_info(stx, &s, |me| me.elab_do_elem(ctx, &s, dec, true));
         }
         let (mut lifted, stx) = self.expand_nested_actions(stx)?;
         if !lifted.is_empty() {
             lifted.push(stx);
-            return self.elab_do_elems(ctx, Rc::new(lifted), dec, catch_postpone);
+            return self.elab_do_elems(ctx, Rc::new(lifted), dec, true);
         }
-        let stx = self.expand_elem_terms(&stx)?;
         let s = self.save_elab();
-        let result = self.elab_do_elem_core(ctx, &stx, dec.clone());
+        let result = self.elab_do_elem_core(ctx, &stx, dec.clone(), catch_postpone);
         if crate::tactic_dump::enabled() && let Ok(value) = result {
-            let expected = self.monad_app(ctx, ctx.block_ty);
+            let expected = self.monad_app(ctx, ctx.block_ty)?;
             crate::tactic_dump::do_term(self, &stx, expected, value);
         }
         match result {
             Err(Ex::Postpone) if catch_postpone => {
                 self.restore_elab(&s);
-                self.postpone_do(ctx, move |me, ctx| me.elab_do_elem_core(ctx, &stx, dec.clone()))
+                self.postpone_do(ctx, move |me, ctx| me.elab_do_elem_core(ctx, &stx, dec.clone(), false))
             }
             r => r,
         }
-    }
-
-    /// The element `stx` with the macros of its terms expanded, its sequences left to their turn and its patterns to
-    /// the elaborators that take them (which treat quotations as syntax patterns).
-    fn expand_elem_terms(&mut self, stx: &Syntax) -> R<Syntax> {
-        let Node::Node(k, args) = &*stx.0 else { return Ok(stx.clone()) };
-        let kk = &self.k;
-        if [kk.do_seq_indent, kk.do_seq_bracketed, kk.term_do, kk.do_forward, kk.expr_stx, kk.native_fixed_term].contains(k) {
-            return Ok(stx.clone());
-        }
-        // Pattern positions (a `do` `match`'s alternatives, whose right-hand sides are sequences).
-        let pat_at = if *k == kk.do_let_else {
-            Some(3)
-        } else if *k == kk.do_pat_decl || *k == kk.let_pat_decl {
-            Some(0)
-        } else if *k == kk.do_match || *k == kk.do_catch_match {
-            Some(stx.nargs() - 1)
-        } else {
-            None
-        };
-        let compound = self.is_do_elem(stx) || [kk.do_id_decl, kk.do_pat_decl, kk.let_decl, kk.let_pat_decl, kk.let_id_decl, kk.let_id_decl_no_binders, kk.do_if_prop, kk.do_for_decl, kk.do_catch, kk.do_catch_match, kk.null].contains(k)
-            || self.contains_seq(stx);
-        if !compound {
-            return self.expand_term_macros(stx).map_err(Ex::error);
-        }
-        let mut out = Vec::with_capacity(args.len());
-        for (i, a) in args.iter().enumerate() {
-            out.push(if pat_at == Some(i) { a.clone() } else { self.expand_elem_terms(a)? });
-        }
-        Ok(Syntax::node(*k, out))
-    }
-
-    /// Whether `stx` has a sequence of the element in it (not one of a `do` term's).
-    fn contains_seq(&self, stx: &Syntax) -> bool {
-        let Node::Node(k, args) = &*stx.0 else { return false };
-        *k == self.k.do_seq_indent || *k == self.k.do_seq_bracketed || *k != self.k.term_do && args.iter().any(|a| self.contains_seq(a))
     }
 
     // Nested actions.
@@ -806,7 +946,7 @@ impl<C: Core> Elab<C> {
         if !self.has_nested_actions(stx) {
             return Ok((Vec::new(), stx.clone()));
         }
-        let base = self.fresh_user_name("__do_lift");
+        let base = self.macro_scoped("__do_lift");
         let mut lifts = Vec::new();
         let s = self.expand_nested_actions_aux(base, false, false, stx, &mut lifts)?;
         Ok((lifts, s))
@@ -815,7 +955,7 @@ impl<C: Core> Elab<C> {
     /// `liftNestedActionDelimiter`.
     fn nested_action_delimiter(&self, k: Name) -> bool {
         let kk = &self.k;
-        [kk.term_do, kk.do_forward, kk.do_seq_indent, kk.do_seq_bracketed, kk.term_return, kk.term_unless, kk.term_try, kk.term_for].contains(&k)
+        [kk.term_do, kk.do_seq_indent, kk.do_seq_bracketed, kk.term_return, kk.term_unless, kk.term_try, kk.term_for].contains(&k)
     }
 
     /// `hasNestedActionsToLift`.
@@ -842,18 +982,11 @@ impl<C: Core> Elab<C> {
         matches!(&*stx.0, Node::Node(..)) && matches!(self.m.st_ref().names.part(stx.kind()), Part::Str(s) if self.m.st_ref().names.sym_str(s) == "antiquot")
     }
 
-    /// `nestedActionForbiddenBinder`. Quotations reach the elaborator expanded (`syntax_cmds::quot`), where Lean lifts
-    /// their antiquotations' nested actions first: the expansion's own `fun`s, whose binders are hygienic, are no
-    /// binders of the source.
+    /// `nestedActionForbiddenBinder`.
     fn nested_action_forbidden_binder(&self, stx: &Syntax) -> bool {
         let k = stx.kind();
         let kk = &self.k;
-        if k == kk.fun_ {
-            let bs = stx.arg(1).arg(0);
-            let names = &self.m.st_ref().names;
-            return !(stx.arg(1).kind() == kk.basic_fun && bs.nargs() > 0 && bs.args().iter().all(|b| b.ident_name().is_some_and(|n| names.has_macro_scopes(n))));
-        }
-        if k == kk.match_alts || k == kk.do_let_rec || k == kk.letrec {
+        if [kk.fun_, kk.match_alts, kk.do_let_rec, kk.letrec].contains(&k) {
             return true;
         }
         if k == kk.let_decl {
@@ -868,19 +1001,25 @@ impl<C: Core> Elab<C> {
         let Node::Node(k, args) = &*stx.0 else { return Ok(stx.clone()) };
         let k = *k;
         if k == self.k.choice {
-            let mut alts = Vec::new();
+            let mut alts = Vec::with_capacity(args.len());
             let mut first: Option<Vec<Syntax>> = None;
+            let mut agree = true;
             for a in args {
                 let mut ls = Vec::new();
                 alts.push(self.expand_nested_actions_aux(base, in_quot, in_binder, a, &mut ls)?);
-                match &first {
-                    None => first = Some(ls),
-                    Some(f) if f.len() != ls.len() => return err("Cannot lift nested action over inconsistent syntax variants.\nConsider lifting out the binding manually."),
-                    _ => {}
+                if let Some(first) = &first {
+                    agree &= first.len() == ls.len() && first.iter().zip(&ls).all(|(a, b)| a.struct_eq(b));
+                } else {
+                    first = Some(ls);
                 }
             }
+            if !agree {
+                return self.with_ref(stx, |me| err(format!(
+                    "Cannot lift nested action `{}` over inconsistent syntax variants.\nConsider lifting out the binding manually.", me.text(stx)
+                )));
+            }
             lifts.extend(first.unwrap_or_default());
-            return Ok(Syntax::node(k, alts));
+            return Ok(Syntax::with_info(Node::Node(k, alts), stx.1));
         }
         if self.nested_action_delimiter(k) {
             return Ok(stx.clone());
@@ -891,36 +1030,37 @@ impl<C: Core> Elab<C> {
             let a1 = self.expand_nested_actions_aux(base, in_quot && !in_antiquot || quot, in_binder, &args[1], lifts)?;
             let mut args = args.clone();
             args[1] = a1;
-            return Ok(Syntax::node(k, args));
+            return Ok(Syntax::with_info(Node::Node(k, args), stx.1));
         }
         if k == self.k.nested_action && !in_quot {
+            self.fresh_macro_scope();
             if in_binder {
-                return err(format!(
+                return self.with_ref(stx, |me| err(format!(
                     "Cannot lift nested action `{}` over a binder.\nThis error usually happens when you are trying to lift a method nested in a `fun`, `let`, or `match`-alternative, and it can often be fixed by adding a missing `do`.",
-                    self.text(stx)
-                ));
+                    me.text(stx)
+                )));
             }
-            let arg = self.expand_nested_actions_aux(base, in_quot, in_binder, &args[1], lifts)?;
-            let act = if self.is_do_elem(&arg) { arg } else { Syntax::node(self.k.do_expr, vec![arg]) };
+            let arg = self.expand_nested_actions_aux(base, in_quot, in_binder, &stx.arg(1), lifts)?;
+            let act = if self.is_do_elem(&arg)? { arg } else { Syntax::node(self.k.do_expr, vec![arg]) };
             let id = self.m.st().names.num(base, lifts.len() as u64);
-            lifts.push(self.do_let_arrow(Syntax::ident(id), act));
-            return Ok(Syntax::ident(id));
+            let id = Syntax::with_info(Node::Ident(id, vec![]), self.get_ref().synth_info());
+            lifts.push(self.do_let_arrow(id.clone(), act));
+            return Ok(id);
         }
         let in_binder = in_binder || !in_quot && self.nested_action_forbidden_binder(stx);
         let in_quot = in_quot && !in_antiquot || quot;
         let args = args.iter().map(|a| self.expand_nested_actions_aux(base, in_quot, in_binder, a, lifts)).collect::<R<Vec<_>>>()?;
-        Ok(Syntax::node(k, args))
+        Ok(Syntax::with_info(Node::Node(k, args), stx.1))
     }
 
     /// Whether `stx` is a `do` element.
-    fn is_do_elem(&self, stx: &Syntax) -> bool {
-        let k = stx.kind();
-        let kk = &self.k;
-        [
-            kk.do_expr, kk.do_let, kk.do_let_else, kk.do_let_rec, kk.do_let_arrow, kk.do_reassign, kk.do_reassign_arrow, kk.do_have, kk.do_if, kk.do_unless, kk.do_for,
-            kk.do_match, kk.do_match_expr, kk.do_try, kk.do_break, kk.do_continue, kk.do_return, kk.do_dbg_trace, kk.do_assert, kk.do_debug_assert, kk.do_repeat, kk.do_nested, kk.do_skip,
-        ]
-        .contains(&k)
+    fn is_do_elem(&mut self, stx: &Syntax) -> R<bool> {
+        let category = self.k.do_elem_category;
+        let kind = stx.kind_in(&mut self.m.st().names);
+        if let Some(view) = &self.parser_view {
+            return Ok(view.scope.cats.get(&category).is_some_and(|cat| cat.decls.contains_key(&kind)));
+        }
+        self.imported_parser_category_contains(category, kind)
     }
 
     // Syntax.
@@ -974,6 +1114,78 @@ impl<C: Core> Elab<C> {
 mod tests {
     use super::*;
     use crate::{env::{Env, Store}, meta::Meta};
+
+    #[test]
+    fn nested_action_choices_compare_the_lifted_actions() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(vec![]), Default::default()));
+        let nested = |v: &str| Syntax::node(el.k.nested_action, vec![Syntax::atom("←"), Syntax::atom(v)]);
+        let a = nested("a");
+        let b = nested("b");
+        let span = crate::syntax::Info::Orig { lead: 0, pos: 1, end: 8, trail: 9 };
+        let agree = Syntax::with_info(Node::Node(el.k.choice, vec![a.clone(), a.clone()]), span);
+        let (lifts, result) = el.expand_nested_actions(&agree).unwrap();
+        assert_eq!(lifts.len(), 1);
+        assert_eq!(result.1, span);
+        assert!(result.arg(0).struct_eq(&result.arg(1)));
+        let disagree = Syntax::with_info(Node::Node(el.k.choice, vec![a.clone(), b.clone()]), span);
+        let ex = el.expand_nested_actions(&disagree).unwrap_err();
+        assert!(matches!(ex, Ex::Error(msg) if msg.contains("inconsistent syntax variants")));
+
+        let forbidden = Syntax::node(el.k.fun_, vec![a.clone()]);
+        let choices = Syntax::with_info(Node::Node(el.k.choice, vec![a, b, forbidden]), span);
+        let ex = el.expand_nested_actions(&choices).unwrap_err();
+        assert!(matches!(ex, Ex::Error(msg) if msg.contains("over a binder")));
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_TEST_SNAPSHOT and LEAP_LEAN_PATH with LeapMeta"]
+    fn preparsed_nested_actions_use_the_imported_do_elem_category() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            crate::elab::lean_meta::set_imports(&["Lean".into()]);
+            let snapshot = std::env::var("LEAP_TEST_SNAPSHOT").expect("an imported declaration snapshot");
+            let mut el = Elab::new(crate::load(&snapshot));
+            assert!(el.parser_view.is_none());
+            let do_expr = Syntax::node(el.k.do_expr, vec![Syntax::ident(el.m.n("act"))]);
+            let term = Syntax::ident(el.m.n("act"));
+            for argument in [do_expr.clone(), term] {
+                let nested = Syntax::node(el.k.nested_action, vec![Syntax::atom("←"), argument]);
+                let (lifts, _) = el.expand_nested_actions(&nested).unwrap();
+                let [binding] = lifts.as_slice() else { panic!("expected one lifted action") };
+                assert!(binding.arg(3).arg(3).struct_eq(&do_expr));
+            }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn join_point_rhs_cannot_capture_an_out_of_scope_local() {
+        let mut m = Meta::new(Store::empty(), Env::new(vec![]), Default::default());
+        let prop = m.st.prop();
+        let arrow = m.st.pi(Name::ANON, BI::Default, prop, prop);
+        let monad = m.push_local_raw(Name::ANON, arrow, None, BI::Default);
+        let lctx = m.lctx();
+        let escaped_name = m.n("escaped");
+        let escaped = m.push_local_raw(escaped_name, prop, None, BI::Default);
+        m.set_lctx(lctx);
+
+        let mut el = Elab::new(m);
+        let level = LevelStore::ZERO;
+        let ctx = DoCtx {
+            mi: MonadInfo { m: monad, u: level, v: level },
+            liveness: CodeLiveness::Alive,
+            muts: Rc::default(),
+            block_ty: prop,
+            ops: None,
+            ci: Rc::new(ContInfo {
+                ret: ReturnCont { ty: prop, k: Rc::new(|_, _, value| Ok(value)) },
+                brk: None,
+                cont: None,
+            }),
+        };
+        let dec = DoCont { name: el.m.n("__r"), ty: prop, k: Rc::new(move |_, _| Ok(escaped)), dup: false };
+        let result = el.with_duplicable_cont(&ctx, dec, &ControlInfo::pure(), Rc::new(move |_, _, _| Ok(prop)));
+        assert!(matches!(result, Err(Ex::Error(msg)) if msg.contains("Failed to assign join point RHS")));
+        assert_eq!(el.m.lctx(), lctx);
+    }
 
     #[test]
     fn zeta_scope_closure_preserves_assignment_application_boundaries() {

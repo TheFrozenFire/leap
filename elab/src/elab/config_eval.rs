@@ -216,14 +216,14 @@ impl<C: Core> Elab<C> {
         self.stx(r#"(Lean.Parser.Term.tuple (Lean.Parser.Term.hygienicLParen "(" (hygieneInfo `[anonymous])) (null $xs*) ")")"#, &[("xs", Many(inner))])
     }
 
-    fn q_ascription(&mut self, e: Syntax, t: Syntax) -> Syntax {
+    pub(super) fn q_ascription(&mut self, e: Syntax, t: Syntax) -> Syntax {
         self.stx(
             r#"(Lean.Parser.Term.typeAscription (Lean.Parser.Term.hygienicLParen "(" (hygieneInfo `[anonymous])) $e ":" (null $t) ")")"#,
             &[("e", One(e)), ("t", One(t))],
         )
     }
 
-    fn q_arrow(&mut self, a: Syntax, b: Syntax) -> Syntax {
+    pub(super) fn q_arrow(&mut self, a: Syntax, b: Syntax) -> Syntax {
         self.stx(r#"(Lean.Parser.Term.arrow $a "→" $b)"#, &[("a", One(a)), ("b", One(b))])
     }
 

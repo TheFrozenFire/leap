@@ -43,16 +43,6 @@ pub struct NativeMacro {
     pub alts: Vec<(Pat, Tmpl)>,
 }
 
-/// `Syntax.getKind`: an identifier's is `ident`, an atom's its text.
-fn kind_of(names: &mut Names, s: &Syntax) -> Name {
-    match &*s.0 {
-        Node::Node(k, _) => *k,
-        Node::Ident(..) => names.of("ident"),
-        Node::Atom(v) => names.of(v),
-        Node::Missing => names.of("missing"),
-    }
-}
-
 /// Whether `s` matches `p`, the variables it binds pushed to `binds`.
 pub fn matches(names: &mut Names, p: &Pat, s: &Syntax, binds: &mut Vec<(Name, Syntax)>) -> bool {
     match p {
@@ -63,7 +53,7 @@ pub fn matches(names: &mut Names, p: &Pat, s: &Syntax, binds: &mut Vec<(Name, Sy
             true
         }
         Pat::Kinds(ks, x) => {
-            let k = kind_of(names, s);
+            let k = s.kind_in(names);
             if !ks.contains(&k) {
                 return false;
             }

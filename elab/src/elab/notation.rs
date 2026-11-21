@@ -322,7 +322,10 @@ impl<C: Core> Elab<C> {
             return self.elab_do(stx, expected);
         }
         if k == kk.nested_action {
-            return err("Nested action must be nested inside a `do` expression.");
+            if self.m.opts().legacy_do {
+                return err("invalid use of `(<- ...)`, must be nested inside a 'do' expression");
+            }
+            return err(format!("Nested action `{}` must be nested inside a `do` expression.", self.text(stx)));
         }
         if k == kk.calc {
             return self.elab_calc(stx, expected);
@@ -347,11 +350,7 @@ impl<C: Core> Elab<C> {
             let mid = self.mvar_id(mv);
             self.m.assign(mid, v);
             let body = self.elab_term(&stx.arg(6), expected, true, true)?;
-            if matches!(self.m.st_ref().get(body), E::MVar(_)) {
-                let save_info = self.m.n("save_info");
-                return Ok(self.mk_annotation(save_info, body));
-            }
-            return Ok(body);
+            return Ok(self.mk_save_info_annotation(body));
         }
         if k == kk.wait_if_type_mvar || k == kk.wait_if_type_contains_mvar || k == kk.wait_if_contains_mvar {
             let id = stx.arg(2).ident_name().unwrap_or(Name::ANON);

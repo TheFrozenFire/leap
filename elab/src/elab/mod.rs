@@ -191,7 +191,7 @@ pub type SynthRefs = im::HashMap<u32, Syntax, std::hash::BuildHasherDefault<rust
 
 #[derive(Clone, Debug)]
 pub enum SynthKind {
-    TypeClass,
+    TypeClass { note: Option<crate::meta::InstanceNote> },
     Coe { e: Expr, expected: Expr },
     Postponed { stx: Syntax, lctx: Ctx, context: std::rc::Rc<SavedTermContext> },
     /// A tactic's saved term reader and the conditions under which it is ready to run.
@@ -367,6 +367,8 @@ pub struct Elab<C: Core> {
     /// The elaborators `elabToSyntax%` nodes stand for (Lean's `fixedTermElabs`).
     fixed_elabs: Vec<do_elab::FixedElab<C>>,
     fixed_elab_base: usize,
+    do_actions: Vec<do_elab::DoAction<C>>,
+    do_action_base: usize,
     term_reader: lean_meta::TermReader,
     /// Inside `withAutoBoundImplicit` with `autoImplicit` on: the implicit locals bound so far.
     pub auto_bound: Option<Vec<Expr>>,
@@ -600,6 +602,8 @@ impl<C: Core> Elab<C> {
             info_readers: 0,
             fixed_elabs: Vec::new(),
             fixed_elab_base: 0,
+            do_actions: Vec::new(),
+            do_action_base: 0,
             term_reader: Default::default(),
             auto_bound: None,
             auto_bound_forbidden: Vec::new(),
@@ -725,6 +729,8 @@ impl<C: Core> Elab<C> {
         self.expr_stx.clear();
         self.fixed_elab_base += self.fixed_elabs.len();
         self.fixed_elabs.clear();
+        self.do_action_base += self.do_actions.len();
+        self.do_actions.clear();
         self.term_reader = Default::default();
         self.auto_bound = None;
         self.auto_bound_forbidden.clear();
@@ -769,12 +775,20 @@ impl<C: Core> Elab<C> {
         self.synth_refs.insert(m, r);
     }
 
-    /// A fresh instance metavariable, synthesized now if possible.
+    pub(super) fn register_instance_mvar(&mut self, id: u32, note: Option<crate::meta::InstanceNote>) {
+        self.register(id, SynthKind::TypeClass { note });
+    }
+
+    /// `Term.mkInstMVar`: try synthesis before adding the request to the pending queue.
     pub fn mk_inst_mvar(&mut self, ty: Expr) -> R<Expr> {
+        self.mk_inst_mvar_with_note(ty, None)
+    }
+
+    pub(super) fn mk_inst_mvar_with_note(&mut self, ty: Expr, note: Option<crate::meta::InstanceNote>) -> R<Expr> {
         let mv = self.m.new_mvar(ty, MKind::Synthetic);
         let id = self.mvar_id(mv);
-        if !self.synth_inst_core(id)? {
-            self.register(id, SynthKind::TypeClass);
+        if !self.synth_inst_core_with_note(id, note.as_ref())? {
+            self.register_instance_mvar(id, note);
         }
         Ok(mv)
     }
@@ -798,18 +812,26 @@ impl<C: Core> Elab<C> {
         true
     }
 
-    /// `synthesizeInstMVarCore`'s errors (`kind`: `failed` to find one, `assign` the synthesized instance `v`,
-    /// `v` not the `inferred` value `old`), raised by Lean.
-    fn throw_synth_inst_error<T>(&mut self, kind: &str, ty: Expr, v: Expr, old: Expr) -> R<T> {
-        let (ty, v, old) = (self.m.instantiate_mvars(ty), self.m.instantiate_mvars(v), self.m.instantiate_mvars(old));
-        let text = format!("failed to synthesize {}", self.show(ty));
-        let kind = self.m.n(kind);
-        let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::SynthInstError(kind), args: vec![ty, v, old] };
-        Err(Ex::Error(self.structured_message(text, msg)))
-    }
-
     /// `synthesizeInstMVarCore`: true if solved, false to retry later.
     pub fn synth_inst_core(&mut self, id: u32) -> R<bool> {
+        let note = match self.synth.get(&id) {
+            Some(SynthKind::TypeClass { note }) => note.clone(),
+            _ => None,
+        };
+        self.synth_inst_core_with_note(id, note.as_ref())
+    }
+
+    fn inst_error(&mut self, kind: crate::meta::InstanceFailure, args: Vec<Expr>, note: Option<&crate::meta::InstanceNote>, mut text: String) -> Ex {
+        if let Some(crate::meta::InstanceNote::Text(s)) = note {
+            text.push('\n');
+            text.push_str(s);
+        }
+        let msg = crate::meta::Msg::Instance { kind, args, note: note.cloned() };
+        Ex::Error(self.structured_message(text, msg))
+    }
+
+    fn synth_inst_core_with_note(&mut self, id: u32, note: Option<&crate::meta::InstanceNote>) -> R<bool> {
+        use crate::meta::InstanceFailure;
         let ty = self.m.mdecl(id).ty;
         let ty = self.m.instantiate_mvars(ty);
         let r = self.m.synth_instance(ty);
@@ -822,16 +844,23 @@ impl<C: Core> Elab<C> {
                         if self.contains_pending_mvar(old) || self.contains_pending_mvar(v) {
                             return Ok(false);
                         }
-                        return self.throw_synth_inst_error("inferred", ty, v, old);
+                        let old_ty = self.m.infer(old)?;
+                        let val_ty = self.m.infer(v)?;
+                        if !self.m.is_def_eq(old_ty, val_ty)? {
+                            return Err(self.inst_error(InstanceFailure::Types, vec![v, old_ty, val_ty], note,
+                                format!("synthesized instance {} has type {}, expected {}", self.show(v), self.show(val_ty), self.show(old_ty))));
+                        }
+                        return Err(self.inst_error(InstanceFailure::Values, vec![old, v], note,
+                            format!("synthesized instance {} differs from inferred instance {}", self.show(v), self.show(old))));
                     }
                 } else if !self.m.is_def_eq(mv, v)? {
-                    return self.throw_synth_inst_error("assign", ty, v, v);
+                    return Err(self.inst_error(InstanceFailure::Assignment, vec![v], note, format!("failed to assign synthesized type class instance {}", self.show(v))));
                 }
                 Ok(true)
             }
             Err(Ex::Stuck) => Ok(false),
             Ok(None) if self.ignore_tc_failures => Ok(false),
-            Ok(None) => self.throw_synth_inst_error("failed", ty, ty, ty),
+            Ok(None) => Err(self.inst_error(InstanceFailure::Missing, vec![ty], note, format!("failed to synthesize {}", self.show(ty)))),
             Err(e) => Err(e),
         }
     }
@@ -905,17 +934,19 @@ impl<C: Core> Elab<C> {
             return Err(self.m.limit_error("elaborator"));
         }
         let Some(k) = self.synth.get(&id).cloned() else { return Ok(true) };
-        if self.m.is_assigned(id) && !matches!(k, SynthKind::TypeClass) {
+        if self.m.is_assigned(id) && !matches!(k, SynthKind::TypeClass { .. }) {
             return Ok(true);
         }
         match k {
-            SynthKind::TypeClass => {
-                // `synthesizePendingInstMVar`: both synthesis and assignment use the instance's context.
-                let saved = self.m.lctx();
-                self.m.set_lctx(self.m.mdecl(id).lctx);
-                let result = self.synth_inst_core(id);
-                self.m.set_lctx(saved);
-                result
+            SynthKind::TypeClass { note } => {
+                let reference = self.synth_refs.get(&id).cloned().unwrap_or_else(Syntax::missing);
+                self.with_ref(&reference, |me| {
+                    let saved = me.m.lctx();
+                    me.m.set_lctx(me.m.mdecl(id).lctx);
+                    let result = me.synth_inst_core_with_note(id, note.as_ref());
+                    me.m.set_lctx(saved);
+                    result
+                })
             },
             SynthKind::Coe { e, expected } => {
                 let lctx = self.m.mdecl(id).lctx;
@@ -1000,7 +1031,7 @@ impl<C: Core> Elab<C> {
             let r = me.synth_refs.get(&id)?;
             Some((r.tail_end()? - r.head_pos()?, r.head_pos()?))
         };
-        let is_tc = |me: &Self, id: u32| matches!(me.synth.get(&id), Some(SynthKind::TypeClass));
+        let is_tc = |me: &Self, id: u32| matches!(me.synth.get(&id), Some(SynthKind::TypeClass { .. }));
         // `mergeSort` (stable) with Lean's comparator.
         problems.sort_by(|&a, &b| {
             use std::cmp::Ordering::*;
@@ -1030,13 +1061,13 @@ impl<C: Core> Elab<C> {
         let saved = self.m.lctx();
         self.m.set_lctx(d.lctx);
         let r = (|| match self.synth.get(&id).cloned() {
-            Some(SynthKind::TypeClass) => {
+            Some(SynthKind::TypeClass { note }) => {
                 if ignore_stuck_tc || self.has_errors()? {
                     return Ok(());
                 }
                 let ty = self.m.instantiate_mvars(d.ty);
-                let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::StuckTypeclass, args: vec![ty] };
-                Err(Ex::Error(self.structured_message(format!("typeclass instance problem is stuck {}", self.show(ty)), msg)))
+                Err(self.inst_error(crate::meta::InstanceFailure::Stuck, vec![ty], note.as_ref(),
+                    format!("typeclass instance problem is stuck {}", self.show(ty))))
             }
             Some(SynthKind::Coe { e, expected }) => {
                 let e = self.m.instantiate_mvars(e);
@@ -1137,7 +1168,7 @@ impl<C: Core> Elab<C> {
         let pending = self.pending.clone();
         for prio in self.default_prios() {
             for &id in &pending {
-                if !matches!(self.synth.get(&id), Some(SynthKind::TypeClass)) {
+                if !matches!(self.synth.get(&id), Some(SynthKind::TypeClass { .. })) {
                     continue;
                 }
                 if self.try_default_instance(id, prio)? {
@@ -1395,13 +1426,13 @@ impl<C: Core> Elab<C> {
     }
 
     /// The expansion of the term `stx` by the latest macro of its kind that applies when the module or a dependency
-    /// declares one for it (Lean's own macros of a kind are the native elaborator's fallback); `None` for `by` and
-    /// `do` blocks and the kinds the native elaborator takes as written (parentheses, type ascriptions, tuples).
+    /// declares one for it (Lean's own macros of a kind are the native elaborator's fallback); `None` for `by`
+    /// blocks and the kinds the native elaborator takes as written (parentheses, type ascriptions, tuples).
     fn term_macro_expansion(&mut self, stx: &Syntax) -> R<Option<Syntax>> {
         let k = stx.kind();
         let kk = &self.k;
         if !matches!(&*stx.0, crate::syntax::Node::Node(..))
-            || [kk.by_tactic, kk.by_tactic_, kk.term_do, kk.paren, kk.type_ascription, kk.tuple].contains(&k)
+            || [kk.by_tactic, kk.by_tactic_, kk.paren, kk.type_ascription, kk.tuple].contains(&k)
         {
             return Ok(None);
         }

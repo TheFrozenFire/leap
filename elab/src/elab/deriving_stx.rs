@@ -353,7 +353,7 @@ impl<C: Core> Elab<C> {
 }
 
 /// `xs` separated by atoms `s`.
-fn sep(xs: Vec<Syntax>, s: &str) -> Vec<Syntax> {
+pub(super) fn sep(xs: Vec<Syntax>, s: &str) -> Vec<Syntax> {
     let mut out = Vec::with_capacity(xs.len() * 2);
     for (i, x) in xs.into_iter().enumerate() {
         if i > 0 {

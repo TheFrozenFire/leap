@@ -1026,7 +1026,7 @@ const UNKNOWN: &str = "a variable the engine has none for";
 
 /// The engine's free variable for Lean's `id`, which no context the engine was given declares (Lean code made it):
 /// undeclared until one does (`state::to_ctx`). Lean shows it as `_fvar.N` (`delabFVar`).
-fn undeclared_fvar<C: Core>(h: &mut MetaHost<C>, id: Ref) -> Expr {
+pub(super) fn undeclared_fvar<C: Core>(h: &mut MetaHost<C>, id: Ref) -> Expr {
     let shown = lean_rt::name::name_string(id.raw()).replacen("_uniq", "_fvar", 1);
     let name = h.elab().m.st().names.of(&shown);
     let e = h.elab().m.undeclared_fvar(name);

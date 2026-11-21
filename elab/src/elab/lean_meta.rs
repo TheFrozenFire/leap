@@ -6,6 +6,7 @@
 //! file listing the project's modules (`imports.txt` of a verification corpus). Without them the layer is off
 //! and every kind stays unsupported.
 mod boundary;
+mod do_handlers;
 mod env;
 mod frame;
 mod image_index;
@@ -181,6 +182,7 @@ pub struct MetaHost<C: Core> {
     /// The macro attribute's environment extension and the state used for negative lookups.
     macro_extension: Option<env::State>,
     macro_state: Option<env::State>,
+    do_builtins: Option<env::State>,
     /// Syntax kinds without a build macro in this state or a non-core macro in the images.
     core_macro_kinds: rustc_hash::FxHashSet<crate::name::Name>,
     tactics: FxHashMap<NameKey, Vec<Entry>>,
@@ -848,6 +850,7 @@ impl<C: Core> Meta<C> {
             macros: FxHashMap::default(),
             macro_extension: None,
             macro_state: None,
+            do_builtins: None,
             core_macro_kinds: rustc_hash::FxHashSet::default(),
             tactics: FxHashMap::default(),
             commands: FxHashMap::default(),
@@ -1069,6 +1072,10 @@ impl<C: Core> Meta<C> {
             // KeyedDeclsAttribute.ext.ext.toEnvExtension.
             rt.host.macro_extension = Some(env::State::retain(unsafe { ctor_get(ctor_get(ctor_get(attr.0, 2), 1), 0) }));
         }
+        let f = fun(&mut rt, "Leap.doElemBuiltinTable");
+        let builtins = rt.call_borrowing(f, &[bx(0) as u64]).expect("builtin do elaborator table") as O;
+        rt.host.do_builtins = Some(env::State(env::est_value(&mut rt, builtins, "builtin do elaborators")
+            .expect("builtin do elaborators")));
         for (attr, table) in [("Lean.Elab.macroAttribute", 0), ("Lean.Elab.Tactic.tacticElabAttribute", 1), ("Lean.Elab.Command.commandElabAttribute", 2)] {
             let es = builtin_entries(&mut rt, attr);
             let t = match table {
@@ -1635,12 +1642,23 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
         let mv = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }.field(0))?;
         let e = rt.host.elab();
         let crate::expr::E::MVar(id) = e.m.st_ref().get(mv) else { continue };
-        if e.m.is_assigned(id) {
+        if e.m.is_assigned(id) && unsafe { tag(p) } != 0 {
             continue;
         }
         let lctx = e.m.mdecl(id).lctx;
+        let mut reference = None;
         let kind = match unsafe { tag(p) } {
-            0 => crate::elab::SynthKind::TypeClass,
+            0 => {
+                reference = Some(syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) }));
+                let opt = unsafe { Ref::from_raw(ctor_get(p, 2)) };
+                let note = if is_scalar(opt.raw()) {
+                    None
+                } else {
+                    let data = env::retain_value(rt, opt.field(0).raw())?;
+                    Some(crate::meta::InstanceNote::Lean(unsafe { Obj::from_raw(data) }))
+                };
+                crate::elab::SynthKind::TypeClass { note }
+            }
             1 => {
                 let expected = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }.field(1))?;
                 let v = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }.field(2))?;
@@ -1667,7 +1685,11 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
                 crate::elab::SynthKind::Postponed { stx, lctx, context }
             }
         };
-        rt.host.elab().register(id, kind);
+        let elab = rt.host.elab();
+        elab.register(id, kind);
+        if let Some(reference) = reference {
+            elab.synth_refs.insert(id, reference);
+        }
     }
     Ok(())
 }
@@ -3265,6 +3287,21 @@ impl<C: Core> Elab<C> {
         let unexpanded = ["Lean.Parser.Term.byTactic", "Lean.Parser.Term.byTactic'", "Lean.Parser.Term.do",
             "Lean.Parser.Term.precheckedQuot", "Lean.Parser.Tactic.quotSeq"].map(|s| names.of(s));
         expand_go(self, &unexpanded, stx)
+    }
+
+    /// Pre-parsed declarations use their imported module's parser environment.
+    pub(super) fn imported_parser_category_contains(&mut self, category: Name, kind: Name) -> R<bool> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(false) };
+        let rt = &mut meta.rt;
+        let caller = std::mem::replace(&mut rt.host.elab, self);
+        let result = env::environment(rt, self.module).and_then(|env| {
+            let category = syntax::lean_name(&mut rt.host, category);
+            let kind = syntax::lean_name(&mut rt.host, kind);
+            let f = fun(rt, "Leap.parserCategoryContains");
+            rt.call_borrowing(f, &[env.0 as u64, category as u64, kind as u64])
+        });
+        rt.host.elab = caller;
+        result.map(|v| v != 0).map_err(|Trap(t)| crate::meta::Ex::error(t))
     }
 
     /// Lean's `expandMacro?` on `stx`: the expansion by the latest macro of its kind that does not reject it as

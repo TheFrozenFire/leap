@@ -309,6 +309,10 @@ fn with_snapshot<T>(opts: O, from: usize, f: impl FnOnce() -> T) -> T {
 /// A native elaborator call made from CoreM retains the reader's options and takes up the declarations its
 /// nested Lean frames keep into the caller's Core state.
 pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f: impl FnOnce(&mut Elab<C>) -> crate::meta::R<T>) -> R<crate::meta::R<T>> {
+    with_core_rt(rt, ctx, state, |rt| Ok(f(rt.host.elab())))
+}
+
+pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> R<T>) -> R<T> {
     let opts = rt.call_borrowing(rt.host.fns.core_options, &[ctx as u64])? as O;
     let outer = rt.host.core_state.replace(state);
     // The native elaborator names auxiliary declarations with the caller's generator, and gives it back advanced.
@@ -328,8 +332,8 @@ pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, 
     let result = super::overlay::with(rt, env, |rt| with_native(rt, opts, |rt| {
         let elab = rt.host.elab();
         let outer_depth = elab.m.replace_recursion_depth(depth);
-        let result = f(elab);
-        elab.m.replace_recursion_depth(outer_depth);
+        let result = f(rt);
+        rt.host.elab().m.replace_recursion_depth(outer_depth);
         result
     }));
     if engine {
@@ -342,7 +346,7 @@ pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, 
     super::frame::give_macro_scope(state);
     rt.host.core_state = outer;
     messages?;
-    result
+    result?
 }
 
 #[cfg(test)]

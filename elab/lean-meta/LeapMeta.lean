@@ -281,40 +281,11 @@ def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit
     | _ => none
   Term.throwTypeMismatchError header? expectedType eType e
 
-/-- `reportStuckSyntheticMVar`'s error for the stuck instance problem `type`. -/
-def throwStuckTypeclass (type : Expr) : MetaM Unit := do
-  let some note ← (Term.explainStuckTypeclassProblem type).run'
-    | throwError "typeclass instance problem is stuck, it is often due to metavariables{indentExpr type}"
-  throwError m!"typeclass instance problem is stuck{indentExpr type}{note}"
-
 /-- `decide`'s error on the goal `goal`, which the native `decide` failed to reduce to `true`: Lean's
 `evalDecideCore` run on it, whose diagnosis is the error. -/
 def throwDecideFailed (goal : Expr) : MetaM Unit := do
   let _ ← (Tactic.run goal.mvarId! (Tactic.evalDecideCore `decide {})).run'
   throwError "Tactic `decide` failed"
-
-/-- `synthesizeInstMVarCore`'s errors for the instance problem `type`: none `failed` to be found, the synthesized
-`val` failed to `assign`, or it is not the `inferred` value `oldVal`. -/
-def throwSynthInstError (kind : Name) (type val oldVal : Expr) : MetaM Unit := do
-  match kind with
-  | `assign => throwError "failed to assign synthesized type class instance{indentExpr val}"
-  | `inferred =>
-    let oldValType ← inferType oldVal
-    let valType ← inferType val
-    unless (← isDefEq oldValType valType) do
-      let (oldValType, valType) ← addPPExplicitToExposeDiff oldValType valType
-      throwError "synthesized type class instance type is not definitionally equal to expected type, synthesized{indentExpr val}\nhas type{indentExpr valType}\nexpected{indentExpr oldValType}"
-    let (oldVal, val) ← addPPExplicitToExposeDiff oldVal val
-    throwError "synthesized type class instance is not definitionally equal to expression inferred by typing rules, synthesized{indentExpr val}\ninferred{indentExpr oldVal}"
-  | _ =>
-    let msg ← match type with
-      | .app (.const cls _) (.const typ _) =>
-        if ← Term.hasDerivingHandler cls then
-          pure <| MessageData.hint' m!"Adding the command `deriving instance {cls} for {typ}` may allow Lean to derive the missing instance."
-        else
-          pure Term.useTraceSynthMsg
-      | _ => pure Term.useTraceSynthMsg
-    throwNamedError lean.synthInstanceFailed "failed to synthesize instance of type class{indentExpr type}{msg}"
 
 /-- Raise the native message `m`. -/
 def throwData (m : NativeMsg) : MetaM Unit := do throwError (← m.toMessageData)
@@ -383,7 +354,7 @@ opaque runFixedTerm (id : Nat) : Term.FixedTermElab
 /-- A synthetic metavariable the term elaborator left pending (`Term.State.syntheticMVars`), for the caller to take
 up as its own: the metavariable as an expression, and what its kind needs. -/
 inductive PendingOut where
-  | typeClass (mvar : Expr)
+  | typeClass (mvar : Expr) (ref : Syntax) (extra? : Option MessageData)
   | coe (mvar : Expr) (expectedType e : Expr)
   | tactic (mvar : Expr) (code : Syntax) (kind : Term.TacticMVarKind) (context : Term.SavedContext) (delayOnMVars : Bool)
   | postponed (mvar : Expr) (stx : Syntax) (context : Term.SavedContext)
@@ -397,7 +368,7 @@ def termReaderFields (t : Term.Context) (c : Core.Context) :
 def pendingOuts (ts : Term.State) : Array PendingOut :=
   ts.pendingMVars.reverse.toArray.filterMap fun m => ts.syntheticMVars.get? m |>.map fun d =>
     match d.kind with
-    | .typeClass .. => .typeClass (.mvar m)
+    | .typeClass extra? => .typeClass (.mvar m) d.stx extra?
     | .coe _ expectedType e .. => .coe (.mvar m) expectedType e
     | .tactic code ctx kind delayOnMVars => .tactic (.mvar m) code kind ctx delayOnMVars
     | .postponed ctx => .postponed (.mvar m) d.stx ctx
@@ -713,6 +684,54 @@ def throwSimpaMismatch (term target actual h : Expr) : MetaM Unit :=
   Term.throwTypeMismatchError target actual h
     (header? := some m!"Type mismatch: After simplification, term{indentExpr term}\n")
 
+def instanceNoteOfString (s : String) : MessageData := .ofFormat (.text s)
+
+def throwMissingInstance (type : Expr) (extra? : Option MessageData) : MetaM Unit := do
+  let extra := Term.extraMsgToMsg extra?
+  let msg ← match type with
+    | .app (.const cls _) (.const typ _) =>
+      if ← Term.hasDerivingHandler cls then
+        pure <| extra ++ .hint' m!"Adding the command `deriving instance {cls} for {typ}` may allow Lean to derive the missing instance."
+      else pure <| extra ++ Term.useTraceSynthMsg
+    | _ => pure <| extra ++ Term.useTraceSynthMsg
+  throwNamedError lean.synthInstanceFailed "failed to synthesize instance of type class{indentExpr type}{msg}"
+
+def throwUnassignedInstance (val : Expr) (extra? : Option MessageData) : MetaM Unit :=
+  throwError "failed to assign synthesized type class instance{indentExpr val}{Term.extraMsgToMsg extra?}"
+
+def throwDifferentInstances (old val : Expr) (extra? : Option MessageData) : MetaM Unit := do
+  let (old, val) ← addPPExplicitToExposeDiff old val
+  throwError "synthesized type class instance is not definitionally equal to expression inferred by typing rules, synthesized{indentExpr val}\ninferred{indentExpr old}{Term.extraMsgToMsg extra?}"
+
+def throwDifferentInstanceTypes (val oldType valType : Expr) (extra? : Option MessageData) : MetaM Unit := do
+  let (oldType, valType) ← addPPExplicitToExposeDiff oldType valType
+  throwError "synthesized type class instance type is not definitionally equal to expected type, synthesized{indentExpr val}\nhas type{indentExpr valType}\nexpected{indentExpr oldType}{Term.extraMsgToMsg extra?}"
+
+def throwStuckInstance (type : Expr) (extra? : Option MessageData) : MetaM Unit := do
+  let extra := Term.extraMsgToMsg extra?
+  let some note ← (Term.explainStuckTypeclassProblem type).run'
+    | throwError "typeclass instance problem is stuck, it is often due to metavariables{indentExpr type}{extra}"
+  throwError m!"typeclass instance problem is stuck{indentExpr type}{note}{extra}"
+
+def throwForwardHint (head : Syntax) (before : String) (ty : Option Expr) (after : String) : MetaM Unit := do
+  let arg : MessageData := ty.map (fun e => m!"`{e}`") |>.getD .nil
+  let reason := toMessageData before ++ arg ++ toMessageData after
+  throwError "`{head}` is not a valid `do←` wrapper: {reason}. The wrapper must have type `(… → m α) → m α` for some `α` that is universally quantified in the wrapper's signature and does not appear elsewhere."
+
+def throwMatchPatternCount (expected : Nat) (patterns : Array Syntax) : MetaM Unit := do
+  Meta.Match.throwIncorrectNumberOfPatternsAt (← getRef)
+    (if patterns.size < expected then "Not enough" else "Too many") expected patterns.size patterns.toList
+
+def throwDoDependentMatch (block result : Expr) : MetaM Unit := do
+  throwError "Dependent match is not supported when the result type of the `do` block \
+    {indentExpr block}\n is different to the result type of the `match` \
+    {indentExpr result}"
+
+def throwDoRefinedResult (expected monadic : Expr) : MetaM Unit := do
+  throwError "Could not determine dependently-refined result type of `do` block.\n
+        Expected type {expected} was not def eq to {monadic}"
+
+
 def throwSimpaOccurs (term goal : Expr) : MetaM Unit :=
   throwError "Occurs check failed: Expression{indentExpr term}\ncontains the goal {goal}"
 
@@ -990,6 +1009,136 @@ def runTerm (s : FrameSpec) (elabFn : Term.TermElab) (stx : Syntax) (expectedTyp
       | .internal id _ =>
         if (← read).errToSorry && id == abortTermExceptionId then Term.exceptionToSorry ex expectedType? else throw ex
     instantiateMVars e
+
+/-- Control effects returned by a source-defined do element's handler. -/
+structure DoControlResult where
+  numRegularExits : Nat
+  reassigns : Array Name
+  breaks : Bool
+  continues : Bool
+  returnsEarly : Bool
+  noFallthrough : Bool
+
+def runDoControlInfo (s : FrameSpec) : IO (Out DoControlResult) := runFrame s do
+  markTermStateRoot
+  let kind := s.ref.getKind
+  for handler in Do.controlInfoElemAttribute.getEntries (← getEnv) kind do
+    let result ← catchInternalId unsupportedSyntaxExceptionId
+      (some <$> handler.value ⟨s.ref⟩) (fun _ => pure none)
+    if let some info := result then
+      return ⟨info.numRegularExits, info.reassigns.toList.toArray, info.breaks, info.continues,
+        info.returnsEarly, info.noFallthrough⟩
+  throwError "No `ControlInfo` inference handler found for `{kind}` in syntax {indentD s.ref}\n\
+    Register a handler with `@[doElem_control_info {kind}]`."
+
+/-- Invoke a native continuation in the term and do readers of its caller. -/
+@[extern "leap_run_native_do_action"]
+opaque runNativeDoAction (id : Nat) (reader : @& Do.Context) (arg : Option Expr) : TermElabM Expr
+
+def nativeDoReader (m : Expr) (u v : Level) (muts : Array Do.MutVar) (blockType retType : Expr)
+    (retId : Nat) (breakId continueId : Option Nat) (liveness : Do.CodeLiveness)
+    (ops : Option Do.DoOpsRef) : Do.Context :=
+  let cont : Do.ContInfo := {
+    returnCont := ⟨retType, fun value reader => runNativeDoAction retId reader (some value)⟩
+    breakCont := breakId.map fun id reader => runNativeDoAction id reader none
+    continueCont := continueId.map fun id reader => runNativeDoAction id reader none
+  }
+  { monadInfo := { m, u, v }
+    mutVars := muts
+    mutVarDefs := muts.foldl (fun defs mutVar => defs.insert mutVar.getId mutVar) {}
+    doBlockResultType := blockType
+    contInfo := cont.toContInfoRef
+    deadCode := liveness
+    ops := ops.getD Do.DoOps.default.toDoOpsRef }
+
+def runDoAction (s : FrameSpec) (reader : Do.Context) (action : Do.DoElabM Expr) : IO (Out Expr) :=
+  runFrame s do
+    markTermStateRoot
+    action.run reader
+
+def runDoReturn (s : FrameSpec) (reader : Do.Context) (action : Expr → Do.DoElabM Expr)
+    (value : Expr) : IO (Out Expr) :=
+  runDoAction s reader (action value)
+
+def runDoMonadApp (s : FrameSpec) (reader : Do.Context) (type : Expr) : IO (Out Expr) :=
+  runDoAction s reader (Do.mkMonadApp type)
+
+def runDoPure (s : FrameSpec) (reader : Do.Context) (type value : Expr) : IO (Out Expr) :=
+  runDoAction s reader (Do.mkPureApp type value)
+
+def runDoBind (s : FrameSpec) (reader : Do.Context) (a b value cont : Expr) : IO (Out Expr) :=
+  runDoAction s reader (reader.ops.toDoOps.mkBindApp a b value cont)
+
+def doIsPure (ops : Do.DoOpsRef) (value : Expr) : Option Expr :=
+  ops.toDoOps.isPureApp? value
+
+abbrev DoBuiltinTable := KeyedDeclsAttribute.Table Do.DoElab
+
+def doElemBuiltinTable : IO DoBuiltinTable := do
+  return ← Do.doElemElabAttribute.tableRef.get
+
+private def isDoBuiltin (builtins : DoBuiltinTable) (kind decl : Name) : Bool :=
+  (builtins.findD kind []).any (·.declName == decl)
+
+/-- Whether the first visible registered handler takes precedence over a native builtin. -/
+def doElemOverridesBuiltin (builtins : DoBuiltinTable) (env : Environment) (kind : SyntaxNodeKind) : Bool :=
+  match Do.doElemElabAttribute.getEntries env kind with
+  | entry :: _ => !isDoBuiltin builtins kind entry.declName
+  | [] => (builtins.find? kind).isSome
+
+inductive DoElemResult where
+  | declined
+  | builtin
+  | value (expr : Expr)
+  | postponed (entry : KeyedDeclsAttribute.AttributeEntry Do.DoElab)
+
+/-- Run one registered elaborator. A declined alternative also rolls back the native
+caller, since the continuation can have elaborated native code before it declines. -/
+def runDoElem (s : FrameSpec) (reader : Do.Context) (builtins : DoBuiltinTable) (resultName : Name) (resultType : Expr)
+    (continuation index : Nat) (selected : Option (KeyedDeclsAttribute.AttributeEntry Do.DoElab))
+    (duplicable nativeBuiltin catchPostpone : Bool) : IO (Out DoElemResult) :=
+  runFrame s do
+    markTermStateRoot
+    let kind := s.ref.getKind
+    let fn ← match selected with
+      | some fn => pure fn
+      | none => do
+        let entries := Do.doElemElabAttribute.getEntries (← getEnv) kind
+        if entries.isEmpty then
+          throwError "elaboration function for `{kind}` has not been implemented{indentD s.ref}"
+        let some fn := entries[index]? | throwError "unexpected `do` element syntax{indentD s.ref}"
+        pure fn
+    if nativeBuiltin && isDoBuiltin builtins kind fn.declName then return .builtin
+    let cont : Do.DoElemCont := {
+      resultName, resultType
+      k := fun ctx => runNativeDoAction continuation ctx none
+      kind := if duplicable then .duplicable else .nonDuplicable
+    }
+    let saved ← Term.saveState
+    let expected ← (Do.mkMonadApp reader.doBlockResultType).run reader
+    try
+      let value ← Term.withTermInfoContext' fn.declName s.ref (expectedType? := expected) do
+        (fn.value ⟨s.ref⟩ cont).run reader
+      return .value value
+    catch ex => match ex with
+      | .internal id _ =>
+        if selected.isNone && id == unsupportedSyntaxExceptionId then
+          saved.restore
+          return .declined
+        else if catchPostpone && id == postponeExceptionId then
+          saved.restore
+          return .postponed fn
+        else
+          throw ex
+      | _ => throw ex
+
+/-- Run the legacy syntax translator in the current term reader. Its generated term
+returns through the normal term elaboration boundary. -/
+def runLegacyDo (s : FrameSpec) (expected : Option Expr) : IO (Out Expr) :=
+  runFrame s do
+    markTermStateRoot
+    catchInternalId unsupportedSyntaxExceptionId (Term.Do.elabDo s.ref expected) fun _ =>
+      throwError "unexpected syntax{indentD s.ref}"
 
 /-! Simprocs of a native simp run: the sets a `simp` call uses, and what a simproc it calls back runs in. -/
 
@@ -1339,6 +1488,10 @@ def scopeOps (env : Environment) (ext : ScopedEnvExtension EnvExtensionEntry Env
     | 1 => ext.popScope env
     | 2 => ext.activateScoped env ns
     | _ => ext.setDelimitsLocal env depth
+
+/-- Parser-category membership in the environment of a pre-parsed declaration. -/
+def parserCategoryContains (env : Environment) (category kind : Name) : Bool :=
+  (Parser.getParserCategory? env category).any (·.kinds.contains kind)
 
 /-- The declarations of the `[macro]`, `[command_elab]`, `[term_elab]` or `[tactic]` entries (`table` 0 to 3) for
 syntax kind `kind` in `env`, the latest first (`KeyedDeclsAttribute.getEntries`). -/
