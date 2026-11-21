@@ -225,21 +225,18 @@ impl Store {
         let mut inline = [Expr(0); 8];
         let mut begin = inline.len();
         loop {
-            let n = self.ex.node(e);
-            if n.tag != T_APP {
+            let Some((fun, arg)) = self.ex.app_children(e) else {
                 return (e, Args::from_slice(&inline[begin..]));
-            }
+            };
             if begin == 0 { break; }
             begin -= 1;
-            inline[begin] = Expr(n.b);
-            e = Expr(n.a);
+            inline[begin] = arg;
+            e = fun;
         }
         let mut prefix = Args::new();
-        loop {
-            let n = self.ex.node(e);
-            if n.tag != T_APP { break; }
-            prefix.push(Expr(n.b));
-            e = Expr(n.a);
+        while let Some((fun, arg)) = self.ex.app_children(e) {
+            prefix.push(arg);
+            e = fun;
         }
         prefix.reverse();
         prefix.extend_from_slice(&inline);
@@ -303,7 +300,7 @@ impl Store {
     }
     /// The root is known to contain a loose variable and occurs only once in its traversal.
     fn inst_root(&mut self, e: Expr, subst: &[Expr]) -> Expr {
-        let node = *self.ex.node(e);
+        let node = self.ex.node(e);
         if node.tag == T_BVAR {
             let index = node.a as usize;
             return if index < subst.len() { subst[subst.len() - 1 - index] }
@@ -325,7 +322,7 @@ impl Store {
 
     #[inline(never)]
     fn inst_open(&mut self, e: Expr, off: u32, subst: &[Expr], cache: &mut TCache) -> Expr {
-        let node = *self.ex.node(e);
+        let node = self.ex.node(e);
         // Substitute variable leaves without a traversal-cache lookup.
         if node.tag == T_BVAR {
             let n = subst.len() as u32;
