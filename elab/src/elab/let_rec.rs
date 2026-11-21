@@ -225,7 +225,7 @@ impl<C: Core> Elab<C> {
     fn closure_preprocess(&mut self, e: Expr, zeta: &mut FxHashSet<u32>) -> R<Expr> {
         let e = self.m.instantiate_mvars(e);
         let (r, z) = self.m.with_zeta_delta_tracking(|m| m.check(e));
-        zeta.extend(z);
+        zeta.extend(z.into_iter().map(|x| self.m.st_ref().fvar_root(x)));
         r?;
         Ok(e)
     }
@@ -389,10 +389,18 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkFreeVarMap`: for each `let rec`, the free variables its closure takes, those of its context its value
     /// and type use, directly or through the `let rec`s it calls (to a fixpoint), not the functions being defined.
     fn let_rec_free_vars(&mut self, section_vars: &[u32], mains: &[u32], rec_fvars: &[u32], lrs: &[LetRecToLift]) -> FxHashMap<u32, Vec<u32>> {
+        // The dependency graph is keyed by Lean FVarId. A saved tactic can refer
+        // to a different declaration of the same ID than the closure's telescope.
+        let roots = |ids: &[u32]| -> FxHashSet<u32> {
+            let st = self.m.st_ref();
+            ids.iter().map(|&x| st.fvar_root(x)).collect()
+        };
+        let section_vars = roots(section_vars);
+        let rec_fvars = roots(rec_fvars);
         // `mkInitialUsedFVarsMap`.
         let mut used: FxHashMap<u32, FxHashSet<u32>> = FxHashMap::default();
         for &f in mains {
-            used.insert(f, section_vars.iter().copied().collect());
+            used.insert(self.m.st_ref().fvar_root(f), section_vars.clone());
         }
         for lr in lrs {
             let mut set = FxHashSet::default();
@@ -414,16 +422,18 @@ impl<C: Core> Elab<C> {
                     }
                 }
             }
-            used.insert(lr.fvar, set);
+            let st = self.m.st_ref();
+            used.insert(st.fvar_root(lr.fvar), set.into_iter().map(|x| st.fvar_root(x)).collect());
         }
         // `FixPoint.run` over the `let rec`s.
         loop {
             let mut modified = false;
             for lr in lrs {
-                let Some(mine) = used.get(&lr.fvar).cloned() else { continue };
+                let f = self.m.st_ref().fvar_root(lr.fvar);
+                let Some(mine) = used.get(&f).cloned() else { continue };
                 let mut new = mine.clone();
                 for &y in &mine {
-                    if y == lr.fvar {
+                    if y == f {
                         continue;
                     }
                     if let Some(other) = used.get(&y) {
@@ -434,7 +444,7 @@ impl<C: Core> Elab<C> {
                         }
                     }
                 }
-                used.insert(lr.fvar, new);
+                used.insert(f, new);
             }
             if !modified {
                 break;
@@ -442,8 +452,11 @@ impl<C: Core> Elab<C> {
         }
         let mut out = FxHashMap::default();
         for lr in lrs {
-            let ctx: FxHashSet<u32> = self.m.ctx_fvars(lr.lctx).into_iter().collect();
-            let mut fvs: Vec<u32> = used[&lr.fvar].iter().copied().filter(|x| ctx.contains(x) && !rec_fvars.contains(x)).collect();
+            let f = self.m.st_ref().fvar_root(lr.fvar);
+            let mut fvs: Vec<u32> = used[&f].iter().copied()
+                .filter(|x| !rec_fvars.contains(x))
+                .filter_map(|x| self.m.local_fvar(lr.lctx, x))
+                .collect();
             fvs.sort_unstable();
             out.insert(lr.fvar, fvs);
         }
@@ -484,7 +497,7 @@ impl<C: Core> Elab<C> {
             let d = self.m.fdecl(x).clone();
             let mut fresh = FxHashSet::default();
             match d.val {
-                Some(v) if !d.nondep && zeta.contains(&x) => {
+                Some(v) if !d.nondep && zeta.contains(&self.m.st_ref().fvar_root(x)) => {
                     let ty = self.closure_preprocess(d.ty, zeta)?;
                     let v = self.closure_preprocess(v, zeta)?;
                     new_lets.push((x, d.name, BI::Default, ty, Some(v)));
@@ -505,6 +518,7 @@ impl<C: Core> Elab<C> {
             let mut fresh: Vec<u32> = fresh.into_iter().collect();
             fresh.sort_unstable();
             for y in fresh {
+                let y = self.m.local_fvar(self.m.lctx(), y).unwrap_or(y);
                 if !to_process.contains(&y) {
                     to_process.push(y);
                 }
