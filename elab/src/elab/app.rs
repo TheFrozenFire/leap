@@ -941,27 +941,48 @@ impl<C: Core> Elab<C> {
                 Ok(r) => return Ok((e, r)),
                 Err(Ex::Error(msg)) => match self.m.unfold_definition(et2) {
                     Some(u) => et = u,
-                    None => return Err(Ex::Error(self.resolve_lval_error(msg.into_text(), e, et2, lval))),
+                    None => return self.throw_resolve_lval_error(msg.into_text(), e, et2, lval),
                 },
                 Err(x) => return Err(x),
             }
         }
     }
 
-    /// The error `resolveLValAux e et lval` throws, Lean's, with `text` the native rendering.
-    fn resolve_lval_error(&mut self, text: String, e: Expr, et: Expr, lval: &LVal) -> crate::meta::ErrMsg {
-        let (field, levels, suffix) = match lval {
-            LVal::Idx(i, _) => (self.m.st().nat_lit(*i as u64), Vec::new(), Name::ANON),
-            LVal::Field(f, levels, suffix, ..) => {
+    /// Report the final resolution failure at the field, the full identifier, or the surrounding term.
+    fn throw_resolve_lval_error<U>(&mut self, text: String, e: Expr, et: Expr, lval: &LVal) -> R<U> {
+        let mut reference = self.get_ref().clone();
+        let (field, levels, suffix, field_ref, full_ref) = match lval {
+            LVal::Idx(i, stx) => (self.m.st().nat_lit(*i as u64), &[][..], Name::ANON, stx.clone(), Syntax::missing()),
+            LVal::Field(f, levels, suffix, stx, component) => {
+                let mut field_ref = Syntax::ident(*f);
+                field_ref.1 = stx.1;
+                if let (Some(component), Some(id)) = (component, stx.ident_name()) {
+                    let names = &self.m.st_ref().names;
+                    let count = names.num_parts(names.erase_macro_scopes(id));
+                    let index = component.fields.map_or(component.index, |fields| count.saturating_sub(fields) + component.index - 1);
+                    let spans = super::lean_meta::with_file_source::<C, _>(|source| stx.identifier_component_spans(source, count));
+                    if let Some(&info) = spans.get(index) {
+                        field_ref.1 = info;
+                    }
+                }
+                let store = self.m.st_ref();
+                let full_ref = if suffix.is_some() { stx.clone() } else { Syntax::missing() };
+                match store.get(store.app_fn(et)) {
+                    E::Const(..) => reference = field_ref.clone(),
+                    E::MVar(_) => {},
+                    _ if suffix.is_some() && store.head_const(e).is_some() => reference = full_ref.clone(),
+                    E::Pi(..) => reference = field_ref.clone(),
+                    _ => {},
+                }
                 let name = self.m.st().names.display(*f);
                 let i = self.m.st().ex.strs.intern(name.as_str().into());
-                (self.m.st().mk(E::Str(i)), levels.clone(), suffix.unwrap_or(Name::ANON))
+                (self.m.st().mk(E::Str(i)), levels.as_slice(), suffix.unwrap_or(Name::ANON), field_ref, full_ref)
             }
         };
-        let levels = self.m.st().cnst(Name::ANON, &levels);
+        let levels = self.m.st().cnst(Name::ANON, levels);
         let suffix = self.m.st().cnst(suffix, &[]);
-        let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::ResolveLVal, args: vec![e, et, field, levels, suffix] };
-        self.structured_message(text, msg)
+        let msg = crate::meta::Msg::ResolveLVal { args: [e, et, field, levels, suffix], field_ref, full_ref };
+        self.with_ref(&reference, |me| Err(Ex::Error(me.structured_message(text, msg))))
     }
 
     fn resolve_lval_aux(&mut self, e: Expr, et: Expr, lval: &LVal) -> R<LRes> {

@@ -160,6 +160,7 @@ pub enum Msg {
     Instance { kind: InstanceFailure, args: Vec<Expr>, note: Option<InstanceNote> },
     ForwardHint { head: crate::syntax::Syntax, prefix: &'static str, ty: Option<crate::expr::Expr>, suffix: &'static str },
     PatternCount { expected: usize, patterns: Vec<crate::syntax::Syntax> },
+    ResolveLVal { args: [Expr; 5], field_ref: crate::syntax::Syntax, full_ref: crate::syntax::Syntax },
     /// The exception Lean's function `lean` throws on the terms `args` (its explicit arguments, in order;
     /// metavariables instantiated).
     Throw { lean: LeanThrow, args: Vec<crate::expr::Expr> },
@@ -173,6 +174,7 @@ impl Msg {
             Msg::Text | Msg::PatternCount { .. } => std::borrow::Cow::Borrowed(&[]),
             Msg::ForwardHint { ty, .. } => std::borrow::Cow::Borrowed(ty.as_slice()),
             Msg::Throw { args, .. } | Msg::Instance { args, .. } => std::borrow::Cow::Borrowed(args),
+            Msg::ResolveLVal { args, .. } => std::borrow::Cow::Borrowed(args),
             Msg::Data { roots, .. } => std::borrow::Cow::Borrowed(roots),
         }
     }
@@ -230,8 +232,6 @@ pub enum LeanThrow {
     ChangeDefEq,
     ShowDefEq { many: bool },
     MutualCodomain,
-    /// `resolveLValAux e eType lval`'s exception (`Leap.throwResolveLVal`).
-    ResolveLVal,
     DottedAtomic(Name),
     DottedNoExpectedType(Name),
     DottedInvalidType(Name),
@@ -332,7 +332,6 @@ impl LeanThrow {
             LeanThrow::SimpaOccurs => "Leap.throwSimpaOccurs",
             LeanThrow::SimpaClose => "Leap.throwSimpaClose",
             LeanThrow::MutualCodomain => "Leap.throwMutualCodomain",
-            LeanThrow::ResolveLVal => "Leap.throwResolveLVal",
             LeanThrow::DottedAtomic(_) => "Leap.throwDottedAtomic",
             LeanThrow::DottedNoExpectedType(_) => "Leap.throwDottedNoExpectedType",
             LeanThrow::DottedInvalidType(_) => "Leap.throwDottedInvalidType",
