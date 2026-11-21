@@ -393,7 +393,8 @@ mod tests {
     #[ignore = "requires LEAP_LEAN_PATH with LeapMeta"]
     fn projection_error_keeps_the_inference_telescope_and_unsolved_type() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
-            use crate::meta::{Ctx, Ex, Meta as Native, MessagePart, Msg};
+            use crate::meta::{Ctx, Ex, Meta as Native};
+            use crate::meta::msg_data::MsgData;
             use crate::expr::{BI, E};
             set_imports(&["Lean".into()]);
             let mut el = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Default::default()));
@@ -405,10 +406,10 @@ mod tests {
             let operand = el.m.push_local(name, ty, None, BI::Default, false);
             let struct_name = el.m.n("Prod");
             let proj = el.m.st.mk(E::Proj(struct_name, 0, operand));
-            let expected = el.structured_message("projection error".into(), Msg::Parts(vec![
-                MessagePart::Text("invalid projection".into()), MessagePart::Indent(proj),
-                MessagePart::Text("\nfrom type".into()), MessagePart::Indent(ty),
-            ]));
+            let expected = el.message_from_parts(vec![
+                MsgData::Text("invalid projection".into()), MsgData::Indent(proj),
+                MsgData::Text("\nfrom type".into()), MsgData::Indent(ty),
+            ]);
             let Ex::Error(actual) = el.m.infer(proj).unwrap_err() else { panic!("expected projection error") };
             {
                 let data = actual.structure().expect("structured projection error");

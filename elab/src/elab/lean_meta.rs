@@ -2619,13 +2619,13 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn message_with_const(&mut self, before: impl Into<String>, name: crate::name::Name, after: impl Into<String>) -> crate::meta::ErrMsg {
-        use crate::meta::MessagePart::{ConstName, Text};
+        use crate::meta::msg_data::MsgData::{ConstName, Text};
         self.message_from_parts(vec![Text(before.into()), ConstName(name), Text(after.into())])
     }
 
-    pub(crate) fn message_from_parts(&mut self, parts: Vec<crate::meta::MessagePart>) -> crate::meta::ErrMsg {
-        let text = crate::meta::MessagePart::render(&parts, &self.m);
-        self.structured_message(text, crate::meta::Msg::Parts(parts))
+    /// The message composed of `parts`.
+    pub(crate) fn message_from_parts(&mut self, parts: Vec<crate::meta::msg_data::MsgData>) -> crate::meta::ErrMsg {
+        self.msg(crate::meta::msg_data::MsgData::Compose(parts))
     }
 
     /// Lean's throwError captures the diagnostic before speculative elaboration can restore its state.

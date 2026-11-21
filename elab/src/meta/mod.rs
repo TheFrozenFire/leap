@@ -112,46 +112,11 @@ impl HintSuggestion {
 #[derive(Clone)]
 pub enum Msg {
     Text,
-    Parts(Vec<MessagePart>),
     /// The exception Lean's function `lean` throws on the terms `args` (its explicit arguments, in order;
     /// metavariables instantiated).
     Throw { lean: LeanThrow, args: Vec<crate::expr::Expr> },
     /// `throwError data`, with the terms `data` mentions.
     Data { data: std::rc::Rc<msg_data::MsgData>, roots: Vec<crate::expr::Expr> },
-}
-
-/// Pieces of a diagnostic whose expressions need the user's pretty-printing context.
-#[derive(Clone)]
-pub enum MessagePart {
-    Text(String),
-    Indent(Expr),
-    TypeMismatch(Expr, Expr),
-    ConstName(Name),
-    Note(Vec<MessagePart>),
-    Hint(String),
-}
-
-impl MessagePart {
-    pub(crate) fn render<C: crate::core::Core>(parts: &[MessagePart], m: &C) -> String {
-        let mut text = String::new();
-        for part in parts {
-            match part {
-                MessagePart::Text(s) => text.push_str(s),
-                MessagePart::ConstName(n) => text.push_str(&m.st_ref().names.display(*n)),
-                MessagePart::Note(parts) => {
-                    text.push_str("\n\nNote: ");
-                    text.push_str(&Self::render(parts, m));
-                }
-                MessagePart::Hint(s) => {
-                    text.push_str("\n\nHint: ");
-                    text.push_str(s);
-                }
-                MessagePart::Indent(e) => text.push_str(&format!("\n  {}", crate::pp::pp(m, *e, 8))),
-                MessagePart::TypeMismatch(a, b) => text.push_str(&format!("has type\n  {}\nbut is expected to have type\n  {}", crate::pp::pp(m, *a, 8), crate::pp::pp(m, *b, 8))),
-            }
-        }
-        text
-    }
 }
 
 impl Msg {
@@ -160,21 +125,6 @@ impl Msg {
             Msg::Text => std::borrow::Cow::Borrowed(&[]),
             Msg::Throw { args, .. } => std::borrow::Cow::Borrowed(args),
             Msg::Data { roots, .. } => std::borrow::Cow::Borrowed(roots),
-            Msg::Parts(parts) => {
-                let mut roots = Vec::new();
-                fn collect(parts: &[MessagePart], roots: &mut Vec<Expr>) {
-                    for part in parts {
-                        match part {
-                            MessagePart::Text(_) | MessagePart::ConstName(_) | MessagePart::Hint(_) => (),
-                            MessagePart::Note(parts) => collect(parts, roots),
-                            MessagePart::Indent(e) => roots.push(*e),
-                            MessagePart::TypeMismatch(a, b) => roots.extend([*a, *b]),
-                        }
-                    }
-                }
-                collect(parts, &mut roots);
-                std::borrow::Cow::Owned(roots)
-            }
         }
     }
 }

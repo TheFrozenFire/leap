@@ -7,7 +7,7 @@ use crate::name::Name;
 #[derive(Clone, Debug)]
 pub enum MsgData {
     /// `MessageData.ofFormat` of a string.
-    Text(std::rc::Rc<str>),
+    Text(String),
     /// `MessageData.ofExpr`.
     Expr(Expr),
     /// `MessageData.ofGoal` of a metavariable.
@@ -22,10 +22,16 @@ pub enum MsgData {
     Nest(u32, Box<MsgData>),
     /// `++` of the parts in order.
     Compose(Vec<MsgData>),
+    /// `indentExpr`.
+    Indent(Expr),
     /// `inlineExpr`.
     InlineExpr(Expr),
-    /// `MessageData.note`.
-    Note(Box<MsgData>),
+    /// `mkHasTypeButIsExpectedMsg actual expected`.
+    HasTypeButIsExpected(Expr, Expr),
+    /// `MessageData.note` of the parts composed.
+    Note(Vec<MsgData>),
+    /// `MessageData.hint'`.
+    Hint(String),
     /// `MessageData.tagged`.
     Tagged(Name, Box<MsgData>),
 }
@@ -38,7 +44,7 @@ impl From<&str> for MsgData {
 
 impl From<String> for MsgData {
     fn from(s: String) -> MsgData {
-        MsgData::Text(s.into())
+        MsgData::Text(s)
     }
 }
 
@@ -64,22 +70,23 @@ impl MsgData {
 
     /// `indentExpr e`.
     pub fn indent_expr(e: Expr) -> MsgData {
-        MsgData::indent_d(MsgData::Expr(e))
+        MsgData::Indent(e)
     }
 
     /// `MessageData.note m`.
     pub fn note(m: impl Into<MsgData>) -> MsgData {
-        MsgData::Note(Box::new(m.into()))
+        MsgData::Note(vec![m.into()])
     }
 
     /// The terms the message mentions (goals as their metavariables), which Lean's metavariable context must have.
     pub fn roots(&self, st: &mut crate::env::Store, out: &mut Vec<Expr>) {
         match self {
-            MsgData::Expr(e) | MsgData::InlineExpr(e) => out.push(*e),
+            MsgData::Expr(e) | MsgData::InlineExpr(e) | MsgData::Indent(e) => out.push(*e),
+            MsgData::HasTypeButIsExpected(a, b) => out.extend([*a, *b]),
             MsgData::Goal(g) => out.push(st.mvar(*g)),
-            MsgData::Nest(_, m) | MsgData::Note(m) | MsgData::Tagged(_, m) => m.roots(st, out),
-            MsgData::Compose(ms) => ms.iter().for_each(|m| m.roots(st, out)),
-            MsgData::Text(_) | MsgData::ConstName(_) | MsgData::Name(_) | MsgData::Line => {}
+            MsgData::Nest(_, m) | MsgData::Tagged(_, m) => m.roots(st, out),
+            MsgData::Compose(ms) | MsgData::Note(ms) => ms.iter().for_each(|m| m.roots(st, out)),
+            MsgData::Text(_) | MsgData::ConstName(_) | MsgData::Name(_) | MsgData::Line | MsgData::Hint(_) => {}
         }
     }
 
@@ -102,9 +109,20 @@ impl MsgData {
                 out.push_str(&inner.replace('\n', &format!("\n{}", " ".repeat(*k as usize))));
             }
             MsgData::Compose(ms) => ms.iter().for_each(|m| m.render(show, names, out)),
-            MsgData::Note(m) => {
+            MsgData::Indent(e) => {
+                out.push_str("\n  ");
+                out.push_str(&show(*e));
+            }
+            MsgData::HasTypeButIsExpected(a, b) => {
+                out.push_str(&format!("has type\n  {}\nbut is expected to have type\n  {}", show(*a), show(*b)));
+            }
+            MsgData::Note(ms) => {
                 out.push_str("\n\nNote: ");
-                m.render(show, names, out);
+                ms.iter().for_each(|m| m.render(show, names, out));
+            }
+            MsgData::Hint(s) => {
+                out.push_str("\n\nHint: ");
+                out.push_str(s);
             }
             MsgData::Tagged(_, m) => m.render(show, names, out),
         }

@@ -232,29 +232,6 @@ def nativeHintSuggestion (replacement : Lean.Meta.Tactic.TryThis.SuggestionText)
   diffGranularity := if noDiff then .none else .auto
 }
 
-inductive NativeMessagePart where
-  | text (s : String)
-  | indent (e : Expr)
-  | typeMismatch (actual expected : Expr)
-  | constName (n : Name)
-  | note (parts : Array NativeMessagePart)
-  | hint (s : String)
-
-private partial def messageOfParts (parts : Array NativeMessagePart) : MetaM MessageData := do
-  let mut msg : MessageData := .nil
-  for part in parts do
-    match part with
-    | .text s => msg := msg ++ s
-    | .indent e => msg := msg ++ indentExpr e
-    | .typeMismatch actual expected => msg := msg ++ (← mkHasTypeButIsExpectedMsg actual expected)
-    | .constName n => msg := msg ++ .ofConstName n
-    | .note parts => msg := msg ++ .note (← messageOfParts parts)
-    | .hint s => msg := msg ++ .hint' s
-  return msg
-
-def throwMessageParts (parts : Array NativeMessagePart) : MetaM Unit := do
-  throwError (← messageOfParts parts)
-
 def throwText (text : String) : MetaM Unit := throwError text
 
 /-- A message the native elaborator makes, as `MessageData` (`MsgData` in `meta/msg_data.rs`). -/
@@ -268,21 +245,27 @@ inductive NativeMsg where
   | nest (n : Nat) (m : NativeMsg)
   | compose (ms : Array NativeMsg)
   | inlineExpr (e : Expr)
-  | note (m : NativeMsg)
+  | note (ms : Array NativeMsg)
   | tagged (tag : Name) (m : NativeMsg)
+  | indent (e : Expr)
+  | hasTypeButIsExpected (actual expected : Expr)
+  | hint (s : String)
 
-partial def NativeMsg.toMessageData : NativeMsg → MessageData
-  | .text s => .ofFormat (format s)
-  | .expr e => .ofExpr e
-  | .goal m => .ofGoal m
-  | .constName n => .ofConstName n
-  | .name n => .ofName n
-  | .line => .ofFormat .line
-  | .nest n m => .nest n m.toMessageData
-  | .compose ms => ms.foldl (fun acc m => acc ++ m.toMessageData) .nil
-  | .inlineExpr e => Lean.inlineExpr e
-  | .note m => .note m.toMessageData
-  | .tagged t m => .tagged t m.toMessageData
+partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
+  | .text s => pure (.ofFormat (format s))
+  | .expr e => pure (.ofExpr e)
+  | .goal m => pure (.ofGoal m)
+  | .constName n => pure (.ofConstName n)
+  | .name n => pure (.ofName n)
+  | .line => pure (.ofFormat .line)
+  | .nest n m => return .nest n (← m.toMessageData)
+  | .compose ms => ms.foldlM (fun acc m => return acc ++ (← m.toMessageData)) .nil
+  | .inlineExpr e => pure (Lean.inlineExpr e)
+  | .note ms => return .note (← ms.foldlM (fun acc m => return acc ++ (← m.toMessageData)) .nil)
+  | .tagged t m => return .tagged t (← m.toMessageData)
+  | .indent e => pure (indentExpr e)
+  | .hasTypeButIsExpected actual expected => mkHasTypeButIsExpectedMsg actual expected
+  | .hint s => pure (.hint' s)
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=
@@ -345,7 +328,7 @@ def throwSynthInstError (kind : Name) (type val oldVal : Expr) : MetaM Unit := d
     throwNamedError lean.synthInstanceFailed "failed to synthesize instance of type class{indentExpr type}{msg}"
 
 /-- Raise the native message `m`. -/
-def throwData (m : NativeMsg) : MetaM Unit := throwError m.toMessageData
+def throwData (m : NativeMsg) : MetaM Unit := do throwError (← m.toMessageData)
 
 /-- Add a hint to the original diagnostic while recording its edits in the caller's info state. -/
 def throwWithHint (base : MetaM Unit) (ref : Syntax) (hint : String)

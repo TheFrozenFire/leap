@@ -1457,18 +1457,6 @@ fn hand_info_trees<C: Core>(rt: &mut Rt<H<C>>, trees0: usize, core_ref: O, ms_re
     super::info::push_core_trees(rt, core_ref, mctx, &trees)
 }
 
-fn message_parts<C: Core>(host: &mut H<C>, parts: &[crate::meta::MessagePart]) -> O {
-    use crate::meta::MessagePart::*;
-    let parts = parts.iter().map(|part| match part {
-        Text(s) => super::syntax::mk(0, &[mk_string(s)]),
-        Indent(e) => super::syntax::mk(1, &[expr(host, *e)]),
-        TypeMismatch(a, b) => super::syntax::mk(2, &[expr(host, *a), expr(host, *b)]),
-        ConstName(n) => super::syntax::mk(3, &[super::syntax::lean_name(host, *n)]),
-        Note(parts) => super::syntax::mk(4, &[message_parts(host, parts)]),
-        Hint(s) => super::syntax::mk(5, &[mk_string(s)]),
-    }).collect::<Vec<_>>();
-    lean_rt::prims::array::mk_array(&parts)
-}
 
 /// Build the throwing MetaM operation in the context in which the diagnostic arises.
 pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::meta::Msg) -> R<super::env::State> {
@@ -1476,13 +1464,11 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
     use crate::meta::Msg;
     let lean = match msg {
         Msg::Text => "Leap.throwText",
-        Msg::Parts(_) => "Leap.throwMessageParts",
         Msg::Throw { lean, .. } => lean.name(),
         Msg::Data { .. } => "Leap.throwData",
     };
     let mut args: Vec<State> = match msg {
         Msg::Text => vec![State(mk_string(text))],
-        Msg::Parts(parts) => vec![State(message_parts(&mut rt.host, parts))],
         Msg::Throw { lean, args } => {
             let mut fixed: Vec<_> = lean.name_args().into_iter().map(|n| State(super::syntax::lean_name(&mut rt.host, n))).collect();
             fixed.extend(args.iter().map(|&x| State(expr(&mut rt.host, x))));
@@ -1561,15 +1547,18 @@ fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::MsgData) ->
             mk(7, &[lean_rt::prims::array::mk_array(&parts)])
         }
         MsgData::InlineExpr(e) => mk(8, &[expr(&mut rt.host, *e)]),
-        MsgData::Note(m) => {
-            let inner = native_msg(rt, m);
-            mk(9, &[inner])
+        MsgData::Note(ms) => {
+            let parts: Vec<O> = ms.iter().map(|m| native_msg(rt, m)).collect();
+            mk(9, &[lean_rt::prims::array::mk_array(&parts)])
         }
         MsgData::Tagged(t, m) => {
             let t = name(rt, *t);
             let inner = native_msg(rt, m);
             mk(10, &[t, inner])
         }
+        MsgData::Indent(e) => mk(11, &[expr(&mut rt.host, *e)]),
+        MsgData::HasTypeButIsExpected(a, b) => mk(12, &[expr(&mut rt.host, *a), expr(&mut rt.host, *b)]),
+        MsgData::Hint(s) => mk(13, &[mk_string(s)]),
     }
 }
 
