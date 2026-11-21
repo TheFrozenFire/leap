@@ -242,6 +242,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn elab_command_core(&mut self, stx: &Stx) -> R<()> {
+        self.m.set_unification_hint_scope(&self.scope.unification_hint_scope);
         // `elabCommand` runs every command, a macro's expansion and each command of a sequence too, under
         // `withFreshMacroScope`: the command's quotations take that scope.
         let k = self.fresh_macro_scope();

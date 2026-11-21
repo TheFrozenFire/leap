@@ -31,6 +31,7 @@ pub struct Environment {
     opts: Opts,
     active: Vec<Name>,
     unification_hint_scope: Vec<UnificationHintScope>,
+    hint_overlay: Option<std::rc::Rc<super::unification_hint::Overlay>>,
     local_instances: Vec<(Name, u32)>,
     erased: Vec<Name>,
 }
@@ -44,6 +45,7 @@ pub struct Checkpoint {
     tables: std::rc::Rc<Tables>,
     active: Vec<Name>,
     unification_hint_scope: Vec<UnificationHintScope>,
+    hint_overlay: Option<std::rc::Rc<super::unification_hint::Overlay>>,
     instances: Vec<(Name, u32)>,
     erased: Vec<Name>,
     pending: crate::shared::Shared<Vec<Name>>,
@@ -96,6 +98,7 @@ impl Meta {
             exporting: self.exporting, revision: self.env.revision(), generation: self.environment_generation, tables,
             active: self.active_ns.clone(), instances: self.local_insts.clone(), erased: self.erased_insts.clone(),
             unification_hint_scope: self.unification_hint_scope.clone(),
+            hint_overlay: self.hint_overlay.clone(),
             pending: self.kernel_pending.clone(), aux: self.aux.len(), limit: self.environment_limit,
             overlay: self.overlay_entries.iter().map(Vec::len).collect(),
         }
@@ -151,6 +154,7 @@ impl Meta {
         self.xcands = saved.tables.xcands.environment(self.info.instances.len());
         self.active_ns = saved.active.clone();
         self.unification_hint_scope.clone_from(&saved.unification_hint_scope);
+        self.hint_overlay.clone_from(&saved.hint_overlay);
         self.local_insts = saved.instances.clone();
         self.erased_insts = saved.erased.clone();
         self.environment_limit = saved.limit;
@@ -213,6 +217,7 @@ impl Meta {
             opts: if imported { self.project_opts } else { self.opts },
             active: if imported { Vec::new() } else { self.active_ns.clone() },
             unification_hint_scope: if imported { Vec::new() } else { self.unification_hint_scope.clone() },
+            hint_overlay: if imported { None } else { self.hint_overlay.clone() },
             local_instances: if imported { Vec::new() } else { self.local_insts.clone() },
             erased: if imported { Vec::new() } else { self.erased_insts.clone() },
         }
@@ -238,6 +243,7 @@ impl Meta {
         inner.project_opts = env.opts;
         inner.active_ns = env.active.clone();
         inner.unification_hint_scope.clone_from(&env.unification_hint_scope);
+        inner.hint_overlay.clone_from(&env.hint_overlay);
         inner.local_insts = env.local_instances.clone();
         inner.erased_insts = env.erased.clone();
         inner.data_names = self.data_names;

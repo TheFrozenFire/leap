@@ -681,6 +681,12 @@ pub struct UnificationHintEntry {
     pub keys: Vec<crate::meta::discr::Key>,
 }
 
+/// The active unification-hint state of a Lean environment passed to a native callback.
+pub struct UnificationHintView {
+    pub entries: Vec<(Name, Vec<String>)>,
+    pub active: Vec<Name>,
+}
+
 /// Opens and local additions in the order the current scope extends the imported hints.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnificationHintScope {

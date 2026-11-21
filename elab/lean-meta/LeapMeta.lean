@@ -2157,6 +2157,17 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
           out := out.push (record [(key, nameToJson n)], #[recordEntry ext n])
   return out
 
+/-- The active hint view of a changed environment passed to a native callback. -/
+unsafe def unificationHintOverlay (env₀ env : Environment) : Option (Array (Name × Array String) × Array Name) := do
+  let top (env : Environment) := (unificationHintExtension.ext.getState env).stateStack.head?
+  let after ← top env
+  if let some before := top env₀ then
+    if ptrAddrUnsafe before.state == ptrAddrUnsafe after.state &&
+        ptrAddrUnsafe before.activeScopes == ptrAddrUnsafe after.activeScopes then
+      failure
+  let hints := after.state.discrTree.toArray.map fun (keys, n) => (n, keys.map keyToString)
+  return (hints, after.activeScopes.toList.toArray)
+
 /-- What the environment `env` of Lean code has beyond the module's `env₀` that the native elaborator takes up for a
 run the Lean code calls: the records of the entries `newRecords` finds in the extensions named `changed` (but the simp
 sets'); the records of every theorem and declaration to unfold a simp set's state in `env` has beyond its state in

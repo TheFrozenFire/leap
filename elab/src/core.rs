@@ -143,7 +143,9 @@ pub trait Core: 'static {
     /// Bring into force what the environment of Lean code calling the engine has beyond the module's: the records
     /// `records` (Lean's extension states hold their entries), the scoped entries of the namespaces `active`, and the
     /// instances `instances` (with their priorities), until `exit_entries` brings the engine's back.
-    fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved;
+    fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)],
+        hints: Option<&crate::info::UnificationHintView>,
+    ) -> EntriesSaved;
     /// Bring the engine's entries back, with the records the native run added since `enter_entries`.
     fn exit_entries(&mut self, saved: EntriesSaved);
     fn opts(&self) -> &Opts;
@@ -436,6 +438,7 @@ pub trait Core: 'static {
 pub struct EntriesSaved {
     entries: crate::meta::localinst::EntriesSnapshot,
     scope: (Vec<Name>, Vec<(Name, u32)>, Vec<Name>),
+    hints: Option<std::rc::Rc<crate::meta::unification_hint::Overlay>>,
 }
 
 /// The reference core: Lean's `MetaM` on terms.
@@ -623,8 +626,7 @@ impl Core for Meta {
         if self.unification_hint_scope != hints {
             self.unification_hint_scope = hints.to_vec();
             self.environment_generation += 1;
-            self.xcache.clear_answers();
-            self.synth.clear_scope_caches();
+            self.unification_hints_changed();
         }
     }
     fn unification_hint_keys(&mut self, name: Name) -> R<Vec<crate::meta::discr::Key>> {
@@ -633,9 +635,11 @@ impl Core for Meta {
     fn instance_scope(&self) -> (Vec<Name>, Vec<(Name, u32)>, Vec<Name>) {
         (self.active_ns.clone(), self.local_insts.clone(), self.erased_insts.clone())
     }
-    fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved {
+    fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)],
+        hints: Option<&crate::info::UnificationHintView>,
+    ) -> EntriesSaved {
         let scope = Core::instance_scope(self);
-        let saved = EntriesSaved { entries: self.save_entries(), scope: scope.clone() };
+        let saved = EntriesSaved { entries: self.save_entries(), scope: scope.clone(), hints: self.hint_overlay.clone() };
         self.overlay_entries.push(Vec::new());
         for r in records {
             Meta::add_held_entry(self, r);
@@ -644,11 +648,15 @@ impl Core for Meta {
         act.extend(active.iter().filter(|n| !saved.scope.0.contains(n)));
         local.extend(instances.iter().filter(|x| !saved.scope.1.iter().any(|y| y.0 == x.0)));
         Meta::set_scope(self, &act, &local, &erased);
+        if let Some(hints) = hints {
+            self.enter_hint_overlay(hints);
+        }
         saved
     }
     fn exit_entries(&mut self, saved: EntriesSaved) {
         let added = self.overlay_entries.pop().expect("exit_entries without enter_entries");
         self.restore_entries(saved.entries);
+        self.restore_hint_overlay(saved.hints);
         let (active, local, erased) = saved.scope;
         Meta::set_scope(self, &active, &local, &erased);
         // The caller's entries go; what the native run added stays, also for an enclosing overlay.

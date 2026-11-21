@@ -98,7 +98,7 @@ impl Cfg {
     /// The flags whnf results depend on, 0 for the default configuration: with the transparency, the whnf caches' part
     /// of Lean's `configKey` (structure eta and `zetaDelta` choose the cache set).
     pub fn whnf_bits(&self) -> u32 {
-        [self.proj_none, self.proj_i, self.proj_yes, self.no_iota, self.no_beta, self.no_zeta, self.no_zeta_have, self.no_zeta_unused, self.eta_not_classes]
+        [self.proj_none, self.proj_i, self.proj_yes, self.no_iota, self.no_beta, self.no_zeta, self.no_zeta_have, self.no_zeta_unused, self.eta_not_classes, self.no_unification_hints]
             .iter().enumerate().fold(0, |acc, (i, &b)| acc | ((b as u32) << i))
     }
     /// The configuration with Lean's `withImplicitConfig`, `withExactInstancesConfig` and `withInferTypeConfig`
@@ -2495,7 +2495,7 @@ impl Meta {
             return self.defeq(t, s2);
         }
         if !self.cfg.no_unification_hints
-            && !(self.info.unification_hints.entries.is_empty() && self.unification_hint_scope.is_empty())
+            && !(self.info.unification_hints.entries.is_empty() && self.unification_hint_scope.is_empty() && self.hint_overlay.is_none())
         {
             return Ok(self.try_unification_hints(t, s)? || self.try_unification_hints(s, t)?);
         }

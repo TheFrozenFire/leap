@@ -1,22 +1,39 @@
 //! Unification hints in the last resort of definitional equality.
-use super::{Ex, Meta, MKind, R, Transparency, defeq::Cfg, discr::{Key, Trie}};
+use super::{Ex, Meta, MKind, R, Transparency, defeq::Cfg, discr::{Key, Trie, parse_key}};
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
-use crate::info::{UnificationHintAction, UnificationHintEntry, UnificationHintScope};
+use crate::info::{UnificationHintAction, UnificationHintEntry, UnificationHintScope, UnificationHintView};
 use crate::name::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
+
+/// The caller's active hints at the point where its environment came into force.
+pub(crate) struct Overlay {
+    entries: Vec<(Name, Vec<Key>)>,
+    active: Vec<Name>,
+    persistent: usize,
+    scope: Vec<UnificationHintScope>,
+}
 
 #[derive(Default)]
 pub(super) struct Index {
     generation: Option<u64>,
     trie: Trie,
     names: Rc<Vec<Name>>,
+    entries: im::Vector<UnificationHintEntry>,
+    scope: Vec<UnificationHintScope>,
+    overlay: Option<Rc<Overlay>>,
 }
 
 impl Index {
-    fn new(generation: u64, entries: &im::Vector<UnificationHintEntry>, scope: &[UnificationHintScope]) -> Self {
-        let mut index = Self { generation: Some(generation), ..Self::default() };
+    fn new(
+        generation: u64, entries: &im::Vector<UnificationHintEntry>, scope: &[UnificationHintScope],
+        overlay: Option<Rc<Overlay>>,
+    ) -> Self {
+        let mut index = Self {
+            generation: Some(generation), entries: entries.clone(), scope: scope.to_vec(), overlay: overlay.clone(),
+            ..Self::default()
+        };
         let mut seen = FxHashSet::default();
         let names = Rc::get_mut(&mut index.names).unwrap();
         let mut insert = |name: Name, keys: &[Key]| {
@@ -26,6 +43,16 @@ impl Index {
             }
         };
         let mut active = FxHashSet::default();
+        let (start, scope) = if let Some(overlay) = &overlay {
+            active.extend(overlay.active.iter().copied());
+            for (name, keys) in &overlay.entries {
+                insert(*name, keys);
+            }
+            let common = scope.iter().zip(&overlay.scope).take_while(|(a, b)| a == b).count();
+            (overlay.persistent, &scope[common..])
+        } else {
+            (0, scope)
+        };
         let mut scoped: FxHashMap<Name, Vec<&UnificationHintEntry>> = FxHashMap::default();
         let mut pending = entries.iter().enumerate().peekable();
         for event in scope.iter().map(Some).chain(std::iter::once(None)) {
@@ -37,7 +64,7 @@ impl Index {
                     scoped.entry(ns).or_default().push(entry);
                     if !active.contains(&ns) { continue; }
                 }
-                insert(entry.name, &entry.keys);
+                if i >= start { insert(entry.name, &entry.keys); }
             }
             match event.map(|event| &event.action) {
                 Some(UnificationHintAction::Open(ns)) if active.insert(*ns) => {
@@ -53,10 +80,6 @@ impl Index {
     }
 }
 
-fn hint_discr_config() -> Cfg {
-    Cfg { proj_none: true, no_iota: true, ..Cfg::default() }
-}
-
 struct Hint {
     lhs: Expr,
     rhs: Expr,
@@ -64,24 +87,68 @@ struct Hint {
 }
 
 impl Meta {
+    pub(crate) fn enter_hint_overlay(&mut self, view: &UnificationHintView) {
+        let entries = view.entries.iter().map(|(name, keys)| {
+            let keys = keys.iter().map(|s| parse_key(&mut self.st.names, &mut self.info.big_lits, s)).collect();
+            (*name, keys)
+        }).collect();
+        self.restore_hint_overlay(Some(Rc::new(Overlay {
+            entries, active: view.active.clone(), persistent: self.info.unification_hints.entries.len(),
+            scope: self.unification_hint_scope.clone(),
+        })));
+    }
+
+    pub(crate) fn restore_hint_overlay(&mut self, overlay: Option<Rc<Overlay>>) {
+        let same = match (&self.hint_overlay, &overlay) {
+            (None, None) => true,
+            (Some(old), Some(new)) => Rc::ptr_eq(old, new),
+            _ => false,
+        };
+        if !same {
+            self.hint_overlay = overlay;
+            self.environment_generation += 1;
+            self.unification_hints_changed();
+        }
+    }
+
+    pub(crate) fn unification_hints_changed(&mut self) {
+        self.caches.whnf.clear();
+        self.caches.matcher.clear();
+        self.caches.dt_key.clear();
+        self.caches.defeq.clear();
+        self.caches.binding.clear();
+        self.whnf_memo = super::empty_whnf_memo();
+        self.dq.transient.clear();
+        self.xcache.clear_answers();
+        self.synth.cache.clear();
+    }
+
     pub(super) fn try_unification_hints(&mut self, t: Expr, s: Expr) -> R<bool> {
         if matches!(self.st.get(t), E::MVar(_)) {
             return Ok(false);
         }
         if self.hint_index.generation != Some(self.environment_generation) {
-            self.hint_index = Index::new(
-                self.environment_generation, &self.info.unification_hints.entries, &self.unification_hint_scope,
-            );
+            let entries = &self.info.unification_hints.entries;
+            let same_overlay = match (&self.hint_index.overlay, &self.hint_overlay) {
+                (None, None) => true,
+                (Some(old), Some(new)) => Rc::ptr_eq(old, new),
+                _ => false,
+            };
+            if self.hint_index.entries.ptr_eq(entries) && self.hint_index.scope == self.unification_hint_scope && same_overlay {
+                self.hint_index.generation = Some(self.environment_generation);
+            } else {
+                self.hint_index = Index::new(
+                    self.environment_generation, entries, &self.unification_hint_scope, self.hint_overlay.clone(),
+                );
+            }
         }
         if self.hint_index.names.is_empty() {
             return Ok(false);
         }
         let trie = self.hint_index.trie.clone();
         let names = self.hint_index.names.clone();
-        let old = std::mem::replace(&mut self.cfg, hint_discr_config());
-        let matches = self.dt_get_match(&trie, t);
-        self.cfg = old;
-        for i in matches? {
+        let matches = self.with_hint_discr_config(|m| m.dt_get_match(&trie, t))?;
+        for i in matches {
             let name = names[i as usize];
             if self.checkpoint_defeq(true, |m| m.try_unification_hint(name, t, s))? {
                 return Ok(true);
@@ -134,11 +201,18 @@ impl Meta {
             let Some(hint) = m.decode_unification_hint(body) else {
                 return super::err("invalid unification hint constraint");
             };
-            let old = std::mem::replace(&mut m.cfg, hint_discr_config());
-            let keys = m.dt_path(hint.lhs);
-            m.cfg = old;
-            keys
+            m.with_hint_discr_config(|m| m.dt_path(hint.lhs))
         })
+    }
+
+    fn with_hint_discr_config<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let cfg = Cfg { proj_none: true, no_iota: true, ..Cfg::default() };
+        let old_cfg = std::mem::replace(&mut self.cfg, cfg);
+        let at_matcher = std::mem::replace(&mut self.at_matcher, false);
+        let result = self.with_eta_struct(true, |m| m.with_zeta_delta(true, FxHashSet::default(), f));
+        self.at_matcher = at_matcher;
+        self.cfg = old_cfg;
+        result
     }
 
     fn hint_telescope(&mut self, mut body: Expr) -> (Expr, Vec<Expr>) {
