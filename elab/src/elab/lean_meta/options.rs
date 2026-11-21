@@ -73,8 +73,7 @@ impl ScopeOptions {
         self.entries.push(setting);
     }
 
-    #[cfg(test)]
-    pub(super) fn pop(&mut self) {
+    pub(in crate::elab) fn pop(&mut self) {
         self.entries.pop();
     }
 }
@@ -325,7 +324,14 @@ pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, 
     let caller = super::messages::Caller::Core(state);
     let scope = (rt.host.message_scope != Some(caller)).then(|| super::messages::enter(rt, caller));
     let outer_frames = std::mem::take(&mut rt.host.exts.frames_epoch);
-    let result = super::overlay::with(rt, env, |rt| with_native(rt, opts, |rt| f(rt.host.elab())));
+    let depth = super::boundary::core_recursion_depth(ctx);
+    let result = super::overlay::with(rt, env, |rt| with_native(rt, opts, |rt| {
+        let elab = rt.host.elab();
+        let outer_depth = elab.m.replace_recursion_depth(depth);
+        let result = f(elab);
+        elab.m.replace_recursion_depth(outer_depth);
+        result
+    }));
     if engine {
         env::adopt_frames_epoch(rt, state);
     }
@@ -436,6 +442,48 @@ mod tests {
                     }
                 }
             }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn native_reentry_preserves_the_lean_recursion_reader() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            use super::super::{boundary, frame, fun, Meta};
+            use crate::core::RecursionDepth;
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = Meta::<Native>::load().expect("meta image");
+            let mut elab = Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            let rt = &mut layer.rt;
+            rt.host.elab = &mut elab;
+            let default = elab.m.replace_recursion_depth(RecursionDepth { current: 7, limit: Some(8) });
+            let spec = env::State(frame::spec(rt, frame::FrameIn {
+                lctx: crate::meta::Ctx(0), roots: &[], ref_stx: bx(0), command: false,
+            }).unwrap());
+            let init = fun(rt, "Leap.FrameSpec.coreContext");
+            let out = rt.call_borrowing(init, &[spec.0 as u64, bx(0) as u64]).unwrap() as O;
+            let ctx = env::State(env::est_value(rt, out, "Core context").unwrap());
+            let init = fun(rt, "Leap.FrameSpec.coreState");
+            let state = rt.call_borrowing(init, &[spec.0 as u64, bx(0) as u64]).unwrap() as O;
+            let state = env::State(unsafe { alloc_cell(REF, state, bx(0)) });
+            elab.m.replace_recursion_depth(default);
+
+            with_core(rt, ctx.0, state.0, |elab| {
+                assert_eq!(elab.m.recursion_depth().current, 7);
+                assert_eq!(elab.m.recursion_depth().limit, Some(8));
+                assert_ne!(elab.m.opts().max_rec_depth, 8);
+                elab.m.inc_rec_depth()?;
+                assert!(elab.m.inc_rec_depth().is_err());
+                elab.m.dec_rec_depth();
+                Ok(())
+            }).unwrap().unwrap();
+            let exhausted = env::State(boundary::core_at_depth(ctx.0, 8));
+            let result = with_core(rt, exhausted.0, state.0, |elab| elab.m.inc_rec_depth()).unwrap();
+            assert!(result.is_err());
+            assert_eq!(elab.m.recursion_depth().current, 0);
+            assert_eq!(elab.m.recursion_depth().limit, None);
+            rt.host.elab = std::ptr::null_mut();
         }).unwrap().join().unwrap();
     }
 

@@ -1101,10 +1101,10 @@ impl<C: Core> Elab<C> {
     /// Publish `recExt` before a declaration's attributes or realization environment can observe it.
     pub(super) fn begin_predef_group(&mut self, group: &super::decl::PreDefGroup) -> R<()> {
         if !group.recursive { return Ok(()); }
-        if super::lean_meta::in_file_build() {
-            let names = group.packed.into_iter().chain(group.members.iter().map(|(n, _)| *n));
-            let args = Syntax::node(self.k.null, names.map(Syntax::ident).collect());
-            self.lean_builtin_command("Leap.markRecursivePreDefs", "mark recursive declarations", false, &args.to_stx())?;
+        for name in group.packed.into_iter().chain(group.members.iter().map(|(n, _)| *n)) {
+            let record = crate::record::Record::Tag(crate::record::Tag::Recursive, name);
+            self.m.add_entry(&record);
+            self.effects.entries.push(record);
         }
         if let Some(packed) = group.packed {
             let attrs: Vec<_> = group.members[0].1.iter().filter(|a| self.attr_inst_name(a) != "implemented_by").cloned().collect();
