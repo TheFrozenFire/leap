@@ -133,7 +133,7 @@ impl<C: Core> Elab<C> {
 
     fn log_unnecessary_simpa(&mut self, initial: &ElabSaved<C>, g: u32, stx: &Syntax, at: Option<Name>) -> R<()> {
         // With a true default, enabled linter sets cannot change the value of this option.
-        if !self.unnecessary_simpa_enabled()? { return Ok(()); }
+        if !self.default_on_linter_enabled("linter.unnecessarySimpa")? { return Ok(()); }
         let replacement = self.simp_replacement(stx, at);
         let valid = self.with_saved_tactic_state(initial, |el| {
             let sorry = std::mem::replace(&mut el.err_to_sorry, false);

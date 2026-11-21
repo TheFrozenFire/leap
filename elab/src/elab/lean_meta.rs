@@ -2698,9 +2698,9 @@ impl<C: Core> Elab<C> {
         r.map_err(crate::meta::Ex::error)
     }
 
-    pub(super) fn unnecessary_simpa_enabled(&mut self) -> R<bool> {
+    pub(super) fn default_on_linter_enabled(&mut self, option: &str) -> R<bool> {
         let Some(meta) = Meta::<C>::get() else {
-            return Ok(self.scope_option("linter.unnecessarySimpa").or_else(|| self.scope_option("linter.all"))
+            return Ok(self.scope_option(option).or_else(|| self.scope_option("linter.all"))
                 .as_deref() != Some("false"));
         };
         let rt = &mut meta.rt;
@@ -2708,7 +2708,7 @@ impl<C: Core> Elab<C> {
         let result = options::caller(rt).map(|opts| {
             let opts = env::State(opts as O);
             let mut enabled = 1;
-            for key in ["linter.all", "linter.unnecessarySimpa"] {
+            for key in ["linter.all", option] {
                 let name = rt.host.elab().m.n(key);
                 let key = env::State(syntax::lean_name(&mut rt.host, name));
                 enabled = options::bool_value(opts.0, key.0, enabled);

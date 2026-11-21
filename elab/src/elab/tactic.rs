@@ -1879,69 +1879,115 @@ impl<C: Core> Elab<C> {
         err("constructor: no constructor applies")
     }
 
-    /// `rwa rules (at h)?` (Lean's `evalRwaCore`), on the main goal: `rewrite rules (at h)`, then the
-    /// goal closed by `with_reducible rfl`, else by `assumption` (by the rewritten `h` with `at h`),
-    /// then each side goal closed by `with_reducible rfl` or `assumption` where it can be.
+    /// Validate the replacement in the focused initial state, then log the warning in the current state.
+    /// Lean's `TryThis.isValidTactic` retains elaboration info even from an unsuccessful replay.
+    pub(super) fn log_unnecessary_tactic(&mut self, initial: &super::app::ElabSaved<C>, g: u32, stx: &Syntax,
+        replacement: Syntax, option: &str, original: &str, shorter: &str) -> R<()> {
+        let valid = self.with_saved_tactic_state(initial, |el| {
+            let sorry = std::mem::replace(&mut el.err_to_sorry, false);
+            let result = el.without_recover(|el| el.eval_tactic(&replacement, &mut vec![g]));
+            el.err_to_sorry = sorry;
+            result.is_ok()
+        });
+        let mut msg = crate::meta::ErrMsg::from(format!("`{shorter}` already closes the goal"));
+        if valid {
+            let suggestion = crate::meta::HintSuggestion::syntax(self.m.n("tactic"), replacement).without_diff();
+            msg = self.with_message_hint(msg, stx.clone(), format!("Use `{shorter}` instead of `{original}`:"), vec![suggestion]);
+        }
+        let option = self.m.n(option);
+        self.log_lint(option, stx, msg)
+    }
+
+    /// `Tactic.focus`: run on the first unsolved goal, keeping its remaining goals before the siblings.
+    fn focus_goal<A>(&mut self, goals: &mut Goals, f: impl FnOnce(&mut Self, &mut Goals) -> R<A>) -> R<A> {
+        self.prune(goals);
+        self.main_goal(goals)?;
+        let rest = goals.split_off(1);
+        let result = f(self, goals)?;
+        self.prune(goals);
+        goals.extend(rest);
+        Ok(result)
+    }
+
     fn tac_rwa(&mut self, stx: &Syntax, at: bool, goals: &mut Goals) -> R<()> {
-        let g = self.main_goal(goals)?;
-        let rest: Goals = goals[1..].to_vec();
-        let mut gs: Goals = vec![g];
-        let cfg = RewriteConfig::default();
+        self.focus_goal(goals, |me, gs| me.eval_rwa_core(stx, at, gs))
+    }
+
+    /// `Lean.Elab.Tactic.evalRwaCore`: rewrite, close the rewritten goal, then try reflexivity and
+    /// assumption on each remaining side goal. Only a reflexivity proof without side goals triggers a hint.
+    fn eval_rwa_core(&mut self, stx: &Syntax, at: bool, goals: &mut Goals) -> R<()> {
+        let initial = self.save_elab();
+        let g = goals[0];
+        let empty = Syntax::node(self.k.null, vec![]);
+        let cfg = Syntax::node(self.k.opt_config, vec![empty.clone()]);
+        let rules = stx.arg(1);
         let hypothesis = if at {
             self.enter_goal(g);
             let mut hyp = self.location_fvar(&stx.arg(3))?;
-            self.with_rw_rules(stx, &stx.arg(1), &mut gs, |me, rule, symm, gs| {
-                hyp = me.rewrite_hyp(rule, symm, hyp, &cfg, gs)?;
+            self.with_rw_rules(stx, &rules, goals, |me, rule, symm, gs| {
+                hyp = me.rewrite_hyp(rule, symm, hyp, &RewriteConfig::default(), gs)?;
                 Ok(())
             })?;
             Some(hyp)
         } else {
-            self.tac_rewrite(stx, &stx.arg(1), &Syntax::node(self.k.null, vec![]), &cfg, &mut gs)?;
+            let rewrite = Syntax::node(self.k.tactic_rewrite, vec![Syntax::atom("rewrite"), cfg.clone(), rules.clone(), empty.clone()]);
+            self.eval_tactic(&rewrite, goals)?;
             None
         };
-        let reducible_rfl = |me: &mut Self, gs: &mut Goals| {
-            me.backtracking(gs, |me, gs| {
-                let old = me.m.transparency();
-                me.m.set_transparency(T::Reducible);
-                let r = me.tac_rfl(gs);
-                me.m.set_transparency(old);
-                r
-            })
+        let rfl = Syntax::node(self.k.tactic_rfl, vec![Syntax::atom("rfl")]);
+        let rfl = Syntax::node(self.k.tactic_with_reducible, vec![Syntax::atom("with_reducible"), rfl]);
+        let assumption = Syntax::node(self.k.tactic_assumption, vec![Syntax::atom("assumption")]);
+        let try_tactic = |me: &mut Self, stx: &Syntax, gs: &mut Goals| {
+            me.backtracking(gs, |me, gs| me.without_recover(|me| me.eval_tactic(stx, gs)))
         };
-        if reducible_rfl(self, &mut gs).is_err() {
-            match hypothesis {
-                None => self.tac_assumption(&mut gs)?,
-                Some(hyp) => {
-                    let g = self.main_goal(&mut gs)?;
-                    let target = self.enter_goal(g);
-                    let x = self.m.st().fvar(hyp);
-                    let xt = self.m.infer(x)?;
-                    let old = std::mem::replace(&mut self.m.cfg_mut().assign_synthetic_opaque, true);
-                    let compatible = self.m.is_def_eq(xt, target);
-                    self.m.cfg_mut().assign_synthetic_opaque = old;
-                    if !compatible? {
-                        return Err(self.apply_error(crate::meta::LeanThrow::RwaTypeMismatch, vec![x, xt, target],
-                            format!("Type mismatch: The rewritten hypothesis {} has type {} but is expected to have type {}", self.show(x), self.show(xt), self.show(target))));
-                    }
-                    self.m.assign(g, x);
-                    gs.remove(0);
+        let closed_by_rfl = self.focus_goal(goals, |me, gs| {
+            if try_tactic(me, &rfl, gs).is_ok() { return Ok(true); }
+            if let Some(hyp) = hypothesis {
+                let g = me.main_goal(gs)?;
+                let target = me.enter_goal(g);
+                let x = me.m.st().fvar(hyp);
+                let xt = me.m.infer(x)?;
+                let old = std::mem::replace(&mut me.m.cfg_mut().assign_synthetic_opaque, true);
+                let compatible = me.m.is_def_eq(xt, target);
+                me.m.cfg_mut().assign_synthetic_opaque = old;
+                if !compatible? {
+                    return Err(me.apply_error(crate::meta::LeanThrow::RwaTypeMismatch, vec![x, xt, target],
+                        format!("Type mismatch: The rewritten hypothesis {} has type {} but is expected to have type {}", me.show(x), me.show(xt), me.show(target))));
                 }
+                if !me.m.checked_assign(g, x)? {
+                    return me.throw_tactic_ex("rwa", g, crate::md![
+                        "attempting to close the goal using", MsgData::indent_expr(x),
+                        "\nthis is often due to an occurs-check failure",
+                    ]);
+                }
+                gs.remove(0);
+            } else {
+                me.eval_tactic(&assumption, gs)?;
             }
+            Ok(false)
+        })?;
+        self.prune(goals);
+        let option = "linter.unnecessaryRwa";
+        if closed_by_rfl && goals.is_empty() && self.default_on_linter_enabled(option)? {
+            let loc = if at {
+                let terms = Syntax::node(self.k.null, vec![stx.arg(3)]);
+                let hyp = Syntax::node(self.m.n("Lean.Parser.Tactic.locationHyp"), vec![terms]);
+                let loc = Syntax::node(self.m.n("Lean.Parser.Tactic.location"), vec![stx.arg(2), hyp]);
+                Syntax::node(self.k.null, vec![loc])
+            } else { empty };
+            let rw = Syntax::node(self.k.tactic_rw, vec![Syntax::atom("rw"), cfg, rules, loc]);
+            self.log_unnecessary_tactic(&initial, g, stx, rw, option, "rwa", "rw")?;
         }
-        // `all_goals (first | with_reducible rfl | assumption | skip)`.
-        let mut out = Vec::new();
-        for g in gs {
-            if self.m.is_assigned(g) {
-                continue;
-            }
+        let mut remaining = Vec::new();
+        for g in std::mem::take(goals) {
+            if self.m.is_assigned(g) { continue; }
             let mut one = vec![g];
-            if reducible_rfl(self, &mut one).is_err() {
-                let _ = self.backtracking(&mut one, |me, gs| me.tac_assumption(gs));
+            if try_tactic(self, &rfl, &mut one).is_err() {
+                let _ = try_tactic(self, &assumption, &mut one);
             }
-            out.extend(one.into_iter().filter(|&g| !self.m.is_assigned(g)));
+            remaining.extend(one);
         }
-        out.extend(rest);
-        *goals = out;
+        *goals = remaining;
         Ok(())
     }
 
