@@ -2085,10 +2085,9 @@ unsafe def instanceEntries (env : Environment) (n : Name) (keys : Array DiscrTre
   return #[recordEntry instanceExtension.ext.name (scopedEntry scope e)]
 
 /-- `n`'s reducibility `status`: in the core extension for a global status of a declaration of the module, else in the
-scoped one. None for a declaration `env` lacks. -/
+scoped one. An instance header can set its status before its declaration is in the environment. -/
 unsafe def reducibilityEntries (env : Environment) (n : Name) (status : String) (scope : Name) :
     IO (Array RecordEntry) := do
-  unless env.contains n do return #[]
   let status ← IO.ofExcept (reducibilityOfString status)
   if scope.isAnonymous && (env.getModuleIdxFor? n).isNone then
     return #[recordEntry reducibilityCoreExt.name (n, status)]
