@@ -12,7 +12,7 @@ use crate::syntax::Syntax;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::level::{Level, Levels};
-use crate::meta::discr::Trie;
+use crate::meta::discr::{SimpMatch, SimpMatchTree, Trie};
 use crate::meta::{Ex, R, Transparency as T, err};
 use crate::name::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -2511,75 +2511,50 @@ impl<C: Core> Elab<C> {
         // sets follow.
         let sets = ctx.sets.clone();
         for gi in 0..sets.len().max(1) {
-            // (the set and theorem, or the local theorem; extra arguments; priority; keys)
-            let mut cands: Vec<(Option<Name>, u32, u32, u32, Vec<crate::meta::discr::Key>)> = Vec::new();
-            if let Some(&set) = sets.get(gi)
-                && let Some(s) = self.m.info().simp_set(set)
-            {
-                let (trie, added, from) = (s.trie(post), s.added_trie(post).map(|t| t as *const Trie), s.added_from());
-                let mut found = match trie {
-                    Some(t) => self.simp_matches(ctx, &t, e)?,
-                    None => Vec::new(),
-                };
-                let mapped = found.len();
-                if let Some(t) = added {
-                    // SAFETY: what the run added to the set is not modified while rewriting.
-                    let more = self.simp_matches(ctx, unsafe { &*t }, e)?;
-                    found.extend(more.into_iter().map(|(i, extra)| (from + i, extra)));
-                }
-                let merge = mapped > 0 && found.len() > mapped;
-                let s = self.m.info().simp_set(set).expect("the set");
-                for (i, extra) in found {
-                    let t = s.thm(i);
-                    if !self.m.visible_entry(t.module, t.origin) {
-                        continue;
-                    }
-                    cands.push((Some(set), i, extra, t.prio, s.keys(i)));
-                }
-                if merge {
-                    // The set's one tree in Lean: by extra arguments, then in the order of its depth-first traversal,
-                    // the mapped entries before the run's at the same node.
-                    if ctx.cfg.index {
-                        cands.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| crate::meta::discr::dfs_order(&a.4, &b.4)));
-                    } else {
-                        cands.sort_by(|a, b| self.m.dt_key_order(&a.4, &b.4));
-                    }
+            let set = sets.get(gi).copied();
+            let (mapped, added, added_from) = set.and_then(|set| self.m.info().simp_set(set))
+                .map_or((None, None, 0), |s| (s.trie(post), s.added_trie(post).map(std::ptr::from_ref), s.added_from()));
+            // The set is not modified while computing query keys.
+            let added = added.map(|t| unsafe { &*t });
+            let local = (gi == 0).then(|| if post { &ctx.local_post } else { &ctx.local_pre });
+            let tree = SimpMatchTree { mapped, added, local, added_from };
+            let found = self.simp_matches(ctx, &tree, e)?;
+            if self.trace_simp {
+                let count = found.iter().filter(|(m, _)| matches!(m, SimpMatch::Local(_))).count();
+                if count != 0 {
+                    eprintln!("  local candidates {} for {}", count, self.show(e));
                 }
             }
-            if gi == 0 {
-                let trie: *const Trie = if post { &ctx.local_post } else { &ctx.local_pre };
-                // SAFETY: `ctx.local_*` are not modified while rewriting.
-                let found = self.simp_matches(ctx, unsafe { &*trie }, e)?;
-                if self.trace_simp && !found.is_empty() {
-                    eprintln!("  local candidates {} for {}", found.len(), self.show(e));
-                }
-                let merge = !cands.is_empty() && !found.is_empty();
-                for (i, extra) in found {
-                    let l = &ctx.local[i as usize];
-                    // `insertVal`: an argument with the proof of one of the set's theorems replaces that
-                    // entry in place.
-                    let same = cands.iter().position(|c| {
-                        c.0.is_some_and(|set| matches!(l.proof, LocalProof::Const(p) if p == self.m.info().simp_set(set).expect("the set").thm(c.1).proof)) && c.2 == extra
-                    });
-                    let cand = (None, i, extra, l.prio, l.keys.clone());
-                    match same {
-                        Some(k) => cands[k] = cand,
-                        None => cands.push(cand),
+            let view = set.and_then(|set| self.m.info().simp_set(set));
+            // (the set of a global theorem; theorem index; extra arguments; priority)
+            let mut cands: Vec<(Option<Name>, u32, u32, u32)> = Vec::new();
+            for (matched, extra) in found {
+                match matched {
+                    SimpMatch::Set(i) => {
+                        let t = view.expect("the set").thm(i);
+                        if self.m.visible_entry(t.module, t.origin) {
+                            cands.push((set, i, extra, t.prio));
+                        }
                     }
-                }
-                if merge {
-                    // `getMatchWithExtra` on the shared tree: by extra arguments, then in the order
-                    // of its depth-first traversal (wildcards first), the set's entries before the
-                    // arguments at the same node.
-                    if ctx.cfg.index {
-                        cands.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| crate::meta::discr::dfs_order(&a.4, &b.4)));
-                    } else {
-                        cands.sort_by(|a, b| self.m.dt_key_order(&a.4, &b.4));
+                    SimpMatch::Local(i) => {
+                        let l = &ctx.local[i as usize];
+                        // `insertVal` replaces a theorem with the same proof at the same leaf.
+                        let same = match (view, l.proof) {
+                            (Some(s), LocalProof::Const(p)) => cands.iter().position(|c| {
+                                c.0.is_some() && c.2 == extra && s.thm(c.1).proof == p && s.keys(c.1) == l.keys
+                            }),
+                            _ => None,
+                        };
+                        let cand = (None, i, extra, l.prio);
+                        match same {
+                            Some(k) => cands[k] = cand,
+                            None => cands.push(cand),
+                        }
                     }
                 }
             }
             cands.sort_by(|a, b| b.3.cmp(&a.3));
-            for (set, i, args, _, keys) in cands {
+            for (set, i, args, _) in cands {
                 let arity = if ctx.cfg.index { RewriteArity::Extra(args) } else { RewriteArity::Root(args) };
                 if let Some(set) = set {
                     let (origin, inv, proof, perm, rfl, scope, erased) = {
@@ -2610,7 +2585,7 @@ impl<C: Core> Elab<C> {
                     let o = super::simp_stats::Origin::Decl { name: origin, post, inv };
                     self.record_tried_simp_theorem(ctx, &o);
                     if let Some(r) = self.try_theorem_with_arity(ctx, e, LocalProof::Const(proof), perm, rfl, arity)? {
-                        self.record_unindexed_match(ctx, e, post, Some(set), i, &o, keys, LocalProof::Const(proof))?;
+                        self.record_unindexed_match(ctx, e, post, Some(set), i, &o, LocalProof::Const(proof))?;
                         self.record_simp_theorem(ctx, o);
                         return Ok(Some(r));
                     }
@@ -2628,7 +2603,7 @@ impl<C: Core> Elab<C> {
                     }
                     self.record_tried_simp_theorem(ctx, &origin);
                     if let Some(r) = self.try_theorem_with_arity(ctx, e, proof, perm, rfl, arity)? {
-                        self.record_unindexed_match(ctx, e, post, None, i, &origin, keys, proof)?;
+                        self.record_unindexed_match(ctx, e, post, None, i, &origin, proof)?;
                         self.record_simp_theorem(ctx, origin);
                         return Ok(Some(r));
                     }
@@ -2638,7 +2613,7 @@ impl<C: Core> Elab<C> {
         Ok(None)
     }
 
-    fn simp_matches(&mut self, ctx: &SimpCtx, trie: &impl crate::meta::discr::TrieRead, e: Expr) -> R<Vec<(u32, u32)>> {
+    fn simp_matches<T: crate::meta::discr::MatchTree>(&mut self, ctx: &SimpCtx, trie: &T, e: Expr) -> R<Vec<(T::Value, u32)>> {
         self.with_simp_reductions(ctx.cfg, true, |me| {
             if ctx.cfg.index {
                 me.m.dt_get_match_with_extra(trie, e)
@@ -2649,10 +2624,15 @@ impl<C: Core> Elab<C> {
     }
 
     fn record_unindexed_match(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool, set: Option<Name>, id: u32,
-        origin: &super::simp_stats::Origin, keys: Vec<crate::meta::discr::Key>, proof: LocalProof) -> R<()> {
-        if ctx.cfg.index || !self.m.opts().diagnostics
-            || ctx.stats.diag.bad_keys.iter().any(|(o, k, _)| o.id() == origin.id() && *k == keys)
-        {
+        origin: &super::simp_stats::Origin, proof: LocalProof) -> R<()> {
+        if ctx.cfg.index || !self.m.opts().diagnostics {
+            return Ok(());
+        }
+        let keys = match set {
+            Some(set) => self.m.info().simp_set(set).expect("the matched set").keys(id),
+            None => ctx.local[id as usize].keys.clone(),
+        };
+        if ctx.stats.diag.bad_keys.iter().any(|(o, k, _)| o.id() == origin.id() && *k == keys) {
             return Ok(());
         }
         let found = self.with_simp_reductions(ctx.cfg, true, |me| {

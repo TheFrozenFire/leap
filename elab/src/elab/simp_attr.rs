@@ -45,18 +45,24 @@ impl<C: Core> Elab<C> {
     fn validate_defeq_attr(&mut self, decl: Name) -> R<()> {
         self.m.set_hidden(&[]);
         let ty = self.const_type(decl)?;
+        // The validator runs in AttrM with a fresh Meta.State. Its counters do
+        // not belong to the enclosing declaration's Meta diagnostics.
+        let outer = std::mem::take(self.m.reduction_diagnostics());
         let ok = self.with_eq_sides(ty, |me, l, r| {
-            let s = me.m.save();
-            let mut ok = me.m.with_transparency(Transparency::Default, |m| m.is_def_eq(l, r)).unwrap_or(false);
-            me.m.restore(s);
-            if !ok {
-                let s = me.m.save();
-                ok = me.m.with_transparency(Transparency::All, |m| m.is_def_eq(l, r)).unwrap_or(false);
-                me.m.restore(s);
-            }
-            Ok(ok)
-        })?;
-        if !ok {
+            Ok(me.m.with_smart_unfolding(false, |m| {
+                let s = m.save();
+                let mut ok = m.with_transparency(Transparency::Default, |m| m.is_def_eq(l, r)).unwrap_or(false);
+                m.restore(s);
+                if !ok {
+                    let s = m.save();
+                    ok = m.with_transparency(Transparency::All, |m| m.is_def_eq(l, r)).unwrap_or(false);
+                    m.restore(s);
+                }
+                ok
+            }))
+        });
+        *self.m.reduction_diagnostics() = outer;
+        if !ok? {
             return err(format!("Not a definitional equality: {}", self.m.st_ref().names.display(decl)));
         }
         Ok(())
