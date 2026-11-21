@@ -121,6 +121,7 @@ struct ScopedImports {
     /// By entry key.
     states: FxHashMap<usize, (O, O)>,
     finalized: FxHashMap<usize, O>,
+    published_layer: Option<usize>,
     lifetime: lifetimes::ScopedPlan,
 }
 
@@ -882,6 +883,34 @@ struct OrderedEntries {
     array: State,
     /// Fields outside the dependency images for which the array owns a reference.
     owned: Vec<O>,
+}
+
+/// An import fold can return declaration-local values. Its entry array, assembled
+/// from compacted module exports, already outlives the declaration.
+struct ImportState {
+    entries: Option<State>,
+    payload: State,
+    scoped_layer: Option<usize>,
+}
+
+impl ImportState {
+    fn publish<C: Core>(self, rt: &mut Rt<H<C>>, index: usize) -> R<State> {
+        let Self { entries, payload, scoped_layer } = self;
+        // Borrow a prior fold from the import cache. Do not keep an otherwise
+        // dead module view alive for a later publication.
+        let previous = scoped_layer
+            .and_then(|_| rt.host.exts.scoped_imports[&index].published_layer)
+            .and_then(|layer| rt.host.exts.dependency_states.get(&(layer, index)).copied())
+            .unwrap_or_else(|| bx(0));
+        let published = realize::imported_state(rt, &payload, previous)?;
+        if let Some(layer) = scoped_layer {
+            rt.host.exts.scoped_imports.get_mut(&index).expect("scoped imports").published_layer = Some(layer);
+        }
+        Ok(State(match entries {
+            Some(entries) => mk(0, &[entries.into_object(), published], 0),
+            None => published,
+        }))
+    }
 }
 
 impl OrderedEntries {
@@ -2573,8 +2602,10 @@ fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<State> {
             let (r, d) = crate::instr::excluding(|| build_state(rt, ext));
             rt.host.exts.excluded += d;
             // The cache holds a reference: Lean code sees the state shared, so it never updates it in place.
-            let s = r?;
-            install_state(rt, i, State(s))?
+            let state = r?.publish(rt, i)?;
+            let s = state.0;
+            rt.host.exts.base.insert(i, state);
+            s
         }
     };
     // The current module's records made since the state was built, or all of them for a state built now.
@@ -2637,7 +2668,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, ctx: O, target: usiz
         let insert = rt.find_str("Lean.ScopedEnvExtension.ScopedEntries.insert").expect("scoped entry insertion");
         let mut states = FxHashMap::default();
         states.insert(0, (state, scoped));
-        rt.host.exts.scoped_imports.insert(i, ScopedImports { descr, template, insert, states, finalized: FxHashMap::default(), lifetime: lifetimes::ScopedPlan::default() });
+        rt.host.exts.scoped_imports.insert(i, ScopedImports { descr, template, insert, states, finalized: FxHashMap::default(), published_layer: None, lifetime: lifetimes::ScopedPlan::default() });
         lifetimes::plan_scoped(rt, i, p)?;
     }
     // A module without entries of the extension leaves its state as it is: states are kept by the sequence of the
@@ -2728,14 +2759,15 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, ctx: O, target: usiz
 /// The state extension `ext` has in the environment, as Lean's import makes it: for a persistent extension
 /// (one in `persistentEnvExtensionsRef`), its `addImportedFn` on the entries of every imported module; for
 /// another, its initial state.
-fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
+fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
     let i = ext_idx(ext);
     let Some(p) = persistent_ext(rt, i)? else {
         rt.host.exts.initial.insert(i);
         let init = unsafe { ctor_get(ext, 1) };
         inc(init);
         let out = rt.apply(init, &[bx(0)])?;
-        return est_value(rt, out, "the initial state of an environment extension");
+        let payload = State(est_value(rt, out, "the initial state of an environment extension")?);
+        return Ok(ImportState { entries: None, payload, scoped_layer: None });
     };
     let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
     if rt.trace_frames {
@@ -2773,8 +2805,9 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
         build.insert(rt.host.exts.module_name(*m).to_string(), es);
     }
     let from_entries = exported && !module_arrays_empty;
+    let scoped_layer = scoped.map(|_| if from_entries { rt.host.exts.scoped_entries_layer } else { rt.host.exts.scoped_dependency_layer });
     let mut st = if let Some(descr) = scoped {
-        let target = if from_entries { rt.host.exts.scoped_entries_layer } else { rt.host.exts.scoped_dependency_layer };
+        let target = scoped_layer.expect("scoped import layer");
         scoped_state(rt, p, descr, ctx, target, |_, m, private| {
             Ok(image_table.get(m, private).unwrap_or_else(empty_array_literal))
         })?
@@ -2868,8 +2901,9 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     }
     dec(ctx);
     // The states are shared across the build; the entries Lean code reads by `ModuleIdx` are in the module's order.
+    let payload = State(st);
     let lean = lean_entries(rt, module, i, EntrySource::Declarations, &name, |rt, m| Ok(visible_image_entries(rt, m, &image_table)), &build)?;
-    Ok(mk(0, &[lean, st], 0))
+    Ok(ImportState { entries: Some(State(lean)), payload, scoped_layer })
 }
 
 /// See the entries of the modules of `view` from now on, each module's private ones when its flag is set (the
