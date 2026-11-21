@@ -57,7 +57,7 @@ pub struct Checkpoint {
 
 /// Append-only declaration and overlay entries since a checkpoint, for resuming a tactic branch.
 pub struct BranchEntries {
-    aux: Vec<crate::env::Const>,
+    aux: Vec<super::aux::Entry>,
     overlays: Vec<Vec<crate::record::Record>>,
 }
 
@@ -175,7 +175,7 @@ impl Meta {
     }
 
     pub fn resume_branch_entries(&mut self, entries: &BranchEntries) {
-        for decl in &entries.aux { self.aux.push(decl.clone()); }
+        for decl in &entries.aux { self.aux.push_entry(decl.clone()); }
         for (overlay, delta) in self.overlay_entries.iter_mut().zip(&entries.overlays) { overlay.extend(delta.iter().cloned()); }
     }
 

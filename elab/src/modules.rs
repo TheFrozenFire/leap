@@ -488,6 +488,58 @@ mod tests {
     }
 
     #[test]
+    fn exported_defeq_scopes_constant_views_and_reduction_caches() {
+        use crate::{env::{Block, Hints}, meta::Meta};
+
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let dependency_name = m.st.names.of("Dependency");
+        let current_name = m.st.names.of("Current");
+        let legacy_name = m.st.names.of("Legacy");
+        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(),
+            names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
+            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(),
+            axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+        let dependency = modules.add_module(dependency_name, &[], true);
+        let current = modules.add_module(current_name, &[(dependency, false, false, false)], true);
+        modules.add_module(legacy_name, &[(current, true, true, false)], false);
+        m.modules = Some(modules);
+        let prop = m.st.prop();
+        let one = m.st.lv.one();
+        let ty = m.st.sort(one);
+        let hidden = m.st.names.of("Current.hiddenBody");
+        let exposed = m.st.names.of("Current.exposedBody");
+        let helper = m.st.names.of("Current.pendingHelper");
+        let private_import = m.st.names.of("Dependency.body");
+        let definition = Const { name: hidden, lparams: vec![], ty, unsafe_: false,
+            kind: Kind::Def { value: prop, hints: Hints::Abbrev, all: Block::Alone, partial: false } };
+        m.enter_module(dependency_name);
+        m.add_const(Const { name: private_import, ..definition.clone() }, Exported::AsIs);
+        m.enter_module(current_name);
+        m.add_const(definition.clone(), Exported::Axiom);
+        m.add_const(Const { name: exposed, ..definition.clone() }, Exported::AsIs);
+        m.aux.push(Const { name: helper, ..definition }, Exported::Axiom);
+        let hidden = m.st.cnst(hidden, &[]);
+        let exposed = m.st.cnst(exposed, &[]);
+        let helper = m.st.cnst(helper, &[]);
+        let private_import = m.st.cnst(private_import, &[]);
+
+        for expr in [hidden, helper] {
+            assert!(m.is_def_eq(expr, prop).unwrap());
+            assert!(!m.is_def_eq_exported(expr, prop).unwrap());
+            assert!(m.is_def_eq(expr, prop).unwrap());
+        }
+        assert!(m.is_def_eq(private_import, prop).unwrap());
+        assert!(!m.is_def_eq_exported(private_import, prop).unwrap_or(false));
+        assert!(m.is_def_eq_exported(exposed, prop).unwrap());
+        m.with_zeta_delta(false, FxHashSet::default(), |m| {
+            assert!(m.is_def_eq(hidden, prop).unwrap());
+            assert!(!m.is_def_eq_exported(hidden, prop).unwrap());
+        });
+        m.enter_module(legacy_name);
+        assert!(m.is_def_eq_exported(hidden, prop).unwrap());
+    }
+
+    #[test]
     fn realization_replay_replaces_only_its_owners_public_view() {
         let mut st = Store::empty();
         let c = Const { name: st.names.of("Origin.realized"), lparams: vec![], ty: st.prop(),
@@ -1119,19 +1171,43 @@ impl Modules {
     /// Whether the constant has its original form in the current public environment. An independently
     /// realizing owner can expose it; private imports and `import all` do not re-export their declarations.
     pub fn exposed(&self, i: usize, view: Option<&ModuleSet>) -> bool {
-        let public = |m: u32, f: Exported| {
-            view.is_none_or(|v| has(&v.exported, m)) && (!self.is_module[m as usize] || f == Exported::AsIs)
-        };
-        public(self.of_const[i], self.form[i])
-            || self.adopted.get(&(i as u32)).into_iter().flatten().any(|&(m, f)| public(m, f))
+        self.public_form(i, view) == Exported::AsIs
     }
     /// Whether the constant exists in the current public environment, including an axiom view.
     pub fn contains_public(&self, i: usize, view: Option<&ModuleSet>) -> bool {
+        self.public_form(i, view) != Exported::Absent
+    }
+
+    /// The constant in the public environment, merging the views of independently realizing owners.
+    pub(crate) fn as_public<'a>(&'a self, view: Option<&ModuleSet>, i: usize, c: &'a Const) -> Option<&'a Const> {
+        match self.public_form(i, view) {
+            Exported::AsIs => Some(c),
+            Exported::Axiom => self.axioms.get(&(i as u32), c),
+            Exported::Absent => None,
+        }
+    }
+
+    fn public_form(&self, i: usize, view: Option<&ModuleSet>) -> Exported {
         let public = |m: u32, f: Exported| {
-            view.is_none_or(|v| has(&v.exported, m)) && (!self.is_module[m as usize] || f != Exported::Absent)
+            if m == crate::info::ALWAYS || view.is_some_and(|v| !has(&v.exported, m)) {
+                Exported::Absent
+            } else if self.is_module[m as usize] {
+                f
+            } else {
+                Exported::AsIs
+            }
         };
-        public(self.of_const[i], self.form[i])
-            || self.adopted.get(&(i as u32)).into_iter().flatten().any(|&(m, f)| public(m, f))
+        let mut form = public(self.of_const[i], self.form[i]);
+        if form != Exported::AsIs {
+            for &(m, exported) in self.adopted.get(&(i as u32)).into_iter().flatten() {
+                match public(m, exported) {
+                    Exported::AsIs => return Exported::AsIs,
+                    Exported::Axiom => form = Exported::Axiom,
+                    Exported::Absent => {}
+                }
+            }
+        }
+        form
     }
     /// The module of the `i`-th constant.
     #[inline]

@@ -1926,11 +1926,11 @@ mod kernel_query_tests {
         };
         let mut bad = c.clone();
         bad.kind = Kind::Thm { value: m.st.prop(), all: Block::Alone };
-        m.add_aux(bad);
+        m.add_aux(bad, crate::modules::Exported::Absent);
         // The valid stock declaration of the same name cannot conceal the invalid current proof.
         assert!(m.check_with_kernel(term).is_err());
         m.aux.clear();
-        m.add_aux(c.clone());
+        m.add_aux(c.clone(), crate::modules::Exported::Absent);
         let ty = m.check_with_kernel(term).unwrap();
         assert!(m.defeq(ty, c.ty).unwrap());
         let worker::BuildKernel::Local(k) = m.kernel.as_ref().unwrap() else { unreachable!() };

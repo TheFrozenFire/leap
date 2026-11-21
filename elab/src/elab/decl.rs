@@ -214,7 +214,7 @@ impl<C: Core> Elab<C> {
         if self.async_proof {
             self.branch_decls.insert(d.name);
         }
-        self.m.add_aux(crate::env::Const { name: d.name, lparams: d.lparams.clone(), ty: d.ty, kind, unsafe_: d.unsafe_ });
+        self.m.add_aux(crate::env::Const { name: d.name, lparams: d.lparams.clone(), ty: d.ty, kind, unsafe_: d.unsafe_ }, d.exported);
         self.lean_code_aux(d.name);
         if let Some(mi) = matcher {
             let prev = self.m.info_mut().matchers.insert(d.name, mi);
@@ -447,7 +447,15 @@ impl<C: Core> Elab<C> {
     /// Add a constant realized for an older declaration (an equation lemma Lean makes on demand): later elaboration
     /// of the current declaration sees it, and it is not the command's own, so the gate does not check it.
     pub fn add_realized(&mut self, c: crate::env::Const) {
-        self.m.add_aux(c);
+        use crate::{env::Kind, modules::Exported};
+        let exported = match c.kind {
+            Kind::Def { hints, .. } => self.aux_export(c.name, AuxKind::Def(hints)),
+            Kind::Thm { .. } => self.aux_export(c.name, AuxKind::Thm),
+            Kind::Opaque { .. } => self.aux_export(c.name, AuxKind::Opaque),
+            Kind::Axiom => self.aux_export(c.name, AuxKind::Axiom),
+            _ => self.private_decl_export(c.name).unwrap_or(Exported::AsIs),
+        };
+        self.m.add_aux(c, exported);
     }
 
     /// The hints Lean gives a definition it adds with `mkDefinitionValInferringUnsafe` and regular hints:

@@ -195,7 +195,7 @@ fn read<C: Core>(rt: &mut Rt<H<C>>, rep: &Report) -> Read {
         let ty = r.term(&mut e.m, *ty);
         let c = crate::env::Const { name: r.names[*n as usize], lparams: ps.iter().map(|&p| r.names[p as usize]).collect(), ty, kind: crate::env::Kind::Axiom, unsafe_: false };
         provisional.push(c.name);
-        e.m.add_aux(c);
+        e.m.add_aux(c, crate::modules::Exported::Absent);
     }
     Read { kind, name, exprs, msg: msg.to_string(), saved, aux, provisional }
 }
