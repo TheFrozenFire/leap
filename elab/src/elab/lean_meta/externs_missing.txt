@@ -1,4 +1,0 @@
-Lean.Kernel.Environment.addDeclCore
-Lean.Kernel.Environment.addDeclWithoutChecking
-_private.Lean.Environment.0.Lean.Environment.addDeclWithoutChecking
-_private.Lean.Shell.0.Lean.runMain

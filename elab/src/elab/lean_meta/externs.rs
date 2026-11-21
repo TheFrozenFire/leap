@@ -35,6 +35,9 @@ pub fn table<C: Core>() -> Vec<Extern<MetaHost<C>>> {
         t("lean_kernel_whnf", "Lean.Kernel.whnf", Opaque, env::kernel_whnf::<C>()),
         t("lean_kernel_is_def_eq", "Lean.Kernel.isDefEq", Opaque, env::kernel_is_def_eq::<C>()),
         t("lean_elab_add_decl", "_private.Lean.Environment.0.Lean.Environment.addDeclCheck", Opaque, env::add_decl_check::<C>()),
+        t("lean_elab_add_decl_without_checking", "_private.Lean.Environment.0.Lean.Environment.addDeclWithoutChecking", Opaque, env::add_decl_without_checking::<C>()),
+        t("lean_add_decl", "Lean.Kernel.Environment.addDeclCore", Opaque, env::kernel_add_decl::<C>()),
+        t("lean_add_decl_without_checking", "Lean.Kernel.Environment.addDeclWithoutChecking", Opaque, env::kernel_add_decl_without_checking::<C>()),
         t("lean_level_eq", "Lean.Level.beq", Opaque, boundary::level_beq::<C>()),
         t("lean_mk_cases_on", "Lean.mkCasesOnImp", Opaque, env::mk_cases_on_imp::<C>()),
         t("lean_level_mk_data", "Lean.Level.mkData", Opaque, boundary::level_mk_data::<C>()),
@@ -47,6 +50,7 @@ pub fn table<C: Core>() -> Vec<Extern<MetaHost<C>>> {
         t("lean_instantiate_level_mvars", "Lean.instantiateLevelMVarsImp", Opaque, boundary::instantiate_lmvars::<C>()),
         t("lean_eval_check_meta", "_private.Lean.Environment.0.Lean.Environment.evalCheckMeta", Opaque, env::eval_check_meta::<C>()),
         t("lean_eval_const", "_private.Lean.Environment.0.Lean.Environment.evalConstCore", Opaque, env::eval_const::<C>()),
+        t("lean_eval_main", "_private.Lean.Shell.0.Lean.runMain", Opaque, env::run_main::<C>()),
         t("lean_run_init", "Lean.runInit", Opaque, env::run_init::<C>()),
     ]
 }
