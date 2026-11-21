@@ -40,7 +40,7 @@ meta section
 
 deriving instance TypeName for Nat
 
-initialize forwardedState : EnvExtension Nat ← registerEnvExtension (pure 0)
+builtin_initialize forwardedState : EnvExtension Nat ← registerEnvExtension (pure 0)
 
 elab "#bump_forwarded_state" : command => do
   modifyEnv fun env => forwardedState.setState env (forwardedState.getState env + 1)
