@@ -4735,7 +4735,7 @@ impl<C: Core> Elab<C> {
                 UnfoldPre::Delta(c)
             }
         };
-        let cfg = SimpCfg::neutral();
+        let cfg = SimpCfg { let_to_have: true, ..SimpCfg::neutral() };
         let mut ctx = SimpCtx::new(Vec::new(), cfg);
         ctx.simprocs = false;
         ctx.unfold_pre = Some(pre);
