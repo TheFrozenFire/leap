@@ -65,10 +65,6 @@ struct Captured {
     config: u64,
     exporting: bool,
     action: env::State,
-    /// The native matchers at capture: those of the declaration in progress join Lean's matcher extension only as
-    /// its command ends, and Lean code finds them in the native table (`getMatcherInfo?`) meanwhile, as Lean's
-    /// captured environment has them.
-    matchers: crate::info::SharedMap<crate::name::Name, crate::info::MatcherInfo>,
 }
 
 impl Captured {
@@ -77,10 +73,7 @@ impl Captured {
             self.traces.0 as u64, self.namespace.0 as u64, self.opens.0 as u64, self.reference.0 as u64,
             self.lctx.0 as u64, self.insts.0 as u64, self.mctx.0 as u64, self.config,
             self.exporting as u64, self.action.0 as u64, bx(0) as u64];
-        let live = std::mem::replace(&mut rt.host.elab().m.info_mut().matchers, self.matchers.clone());
-        let r = rt.call_borrowing(rt.host.fns.messages.force, &args);
-        rt.host.elab().m.info_mut().matchers = live;
-        let r = r?;
+        let r = rt.call_borrowing(rt.host.fns.messages.force, &args)?;
         let out = env::State(env::est_value(rt, r as O, "a diagnostic")?);
         env::retain_value(rt, out.0).map(env::State)
     }
@@ -101,7 +94,7 @@ impl StructuredMessage {
             let Diagnostic::Native(ctx, msg) = &*current else { return Ok(()) };
             let action = boundary::throw_action(rt, "", msg)?;
             let mctx = env::State(state::captured_context(rt, ctx)?);
-            Self::pending(rt, reference, ctx.local, ctx.config, mctx, action, ctx.matchers.clone())?
+            Self::pending(rt, reference, ctx.local, ctx.config, mctx, action, &ctx.auxiliary, &ctx.matchers)?
         };
         *self.0.borrow_mut() = Diagnostic::Pending(pending);
         Ok(())
@@ -117,6 +110,7 @@ impl StructuredMessage {
         let el = rt.host.elab();
         let lctx = el.m.lctx();
         let config = el.m.meta_config_key();
+        let auxiliary = crate::meta::projection::DiagnosticContext::auxiliary_constants(&el.m);
         let matchers = el.m.info().matchers.clone();
         let mut roots = roots.to_vec();
         for x in el.m.ctx_fvars(lctx) {
@@ -125,18 +119,19 @@ impl StructuredMessage {
             roots.extend(decl.val);
         }
         let mctx = env::State(state::capture(rt, &roots)?);
-        let pending = Self::pending(rt, reference, lctx, config, mctx, action, matchers)?;
+        let pending = Self::pending(rt, reference, lctx, config, mctx, action, &auxiliary, &matchers)?;
         Ok(Self(Rc::new(std::cell::RefCell::new(Diagnostic::Pending(pending)))))
     }
 
     fn pending<C: Core>(
         rt: &mut Rt<MetaHost<C>>, reference: &crate::syntax::Syntax, lctx: crate::meta::Ctx,
         config: u64, mctx: env::State, action: env::State,
-        matchers: crate::info::SharedMap<crate::name::Name, crate::info::MatcherInfo>,
+        auxiliary: &[(crate::env::Const, crate::modules::Exported)],
+        matchers: &crate::info::SharedMap<crate::name::Name, crate::info::MatcherInfo>,
     ) -> RuntimeResult<Rc<Captured>> {
         let el = rt.host.elab();
         let (module, ns, exporting) = (el.module, el.scope.ns, el.exporting());
-        let environment = env::diagnostic_environment(rt, module)?;
+        let environment = env::diagnostic_environment(rt, module, auxiliary, matchers)?;
         let options = env::State(options::caller(rt)? as O);
         let ns = env::State(syntax::lean_name(&mut rt.host, ns));
         let opens = env::State(open_decls(&mut rt.host));
@@ -157,7 +152,6 @@ impl StructuredMessage {
             config,
             exporting,
             action: env::State(env::retain_value(rt, action.0)?),
-            matchers,
         };
         Ok(Rc::new(pending))
     }

@@ -649,6 +649,10 @@ def throwSimpaClose (proof goal : Expr) : MetaM Unit :=
 /-- The file pair belongs to the diagnostic even after another module installs its file map. -/
 def diagnosticFile : BaseIO (String × FileMap) := fileRef.get
 
+/-- Include a matcher in the diagnostic's environment for delayed delaboration. -/
+def addDiagnosticMatcher (env : Environment) (name : Name) (info : MatcherInfo) : Environment :=
+  Meta.Match.Extension.addMatcherInfo env name info
+
 /-- Construct the diagnostic readers when an exception is observed. Their inputs belong to the
 throwing context, including its file, environment, options and metavariable declarations. -/
 def forceDiagnostic (file : String × FileMap) (env : Environment) (opts : Options) (traces : List Name)

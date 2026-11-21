@@ -73,6 +73,8 @@ pub trait Core: 'static {
     fn add_aux(&mut self, c: Const);
     /// The auxiliary declarations' count, and their prefix of that count again.
     fn aux_len(&self) -> usize;
+    /// Auxiliary constants in declaration order, including shadowed entries.
+    fn aux_constants(&self) -> impl DoubleEndedIterator<Item = &Const>;
     /// The auxiliary declarations from the `n`-th on.
     fn truncate_aux(&mut self, len: usize);
     /// Add a constant a command's elaboration made (Lean's `addDecl`), for the rest of the run: `find` sees it at
@@ -487,6 +489,9 @@ impl Core for Meta {
     }
     fn aux_len(&self) -> usize {
         self.aux.len()
+    }
+    fn aux_constants(&self) -> impl DoubleEndedIterator<Item = &Const> {
+        self.aux.iter()
     }
     fn truncate_aux(&mut self, len: usize) {
         self.aux.truncate(len);

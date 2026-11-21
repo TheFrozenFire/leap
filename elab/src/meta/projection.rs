@@ -79,6 +79,7 @@ pub(crate) struct DiagnosticContext {
     pub config: u64,
     pub exprs: Vec<(u32, MVarDecl, Option<Expr>, Option<Delayed>)>,
     pub levels: Vec<(u32, u32, Option<Level>)>,
+    pub auxiliary: Vec<(crate::env::Const, crate::modules::Exported)>,
     /// The native matchers at the exception: the declaration in progress's join Lean's matcher extension only as the
     /// command ends.
     pub matchers: crate::info::SharedMap<crate::name::Name, crate::info::MatcherInfo>,
@@ -100,7 +101,22 @@ impl DiagnosticContext {
         let mut levels = levels.into_iter().map(|i| (i, m.lmvar_depth(i), m.lassignment(i))).collect::<Vec<_>>();
         exprs.sort_unstable_by_key(|d| d.0);
         levels.sort_unstable_by_key(|d| d.0);
-        Self { local, depth: m.mctx_depth(), config: m.meta_config_key(), exprs, levels, matchers: m.info().matchers.clone() }
+        Self { local, depth: m.mctx_depth(), config: m.meta_config_key(), exprs, levels, auxiliary: Self::auxiliary_constants(m), matchers: m.info().matchers.clone() }
+    }
+    pub(crate) fn auxiliary_constants<C: Core>(m: &C) -> Vec<(crate::env::Const, crate::modules::Exported)> {
+        use crate::modules::Exported;
+        let mut seen = rustc_hash::FxHashSet::default();
+        m.aux_constants().rev().filter(|c| seen.insert(c.name)).filter_map(|c| {
+            let c = m.find(c.name)?;
+            let public = if !m.contains_public(c.name) {
+                Exported::Absent
+            } else if c.value().is_none() || m.has_exposed_body(c.name) {
+                Exported::AsIs
+            } else {
+                Exported::Axiom
+            };
+            Some((c.clone(), public))
+        }).collect()
     }
 }
 
