@@ -488,6 +488,9 @@ impl<C: Core> Elab<C> {
             let ended = self.end_scopes(None);
             return r.and(ended);
         }
+        if let Some(block) = self.expand_mutual_element(c)? {
+            return self.with_macro_expansion_info(c, &block, |el| el.elab_command_core(&block.to_stx()));
+        }
         if let Some((namespace, block)) = self.expand_mutual_namespace(c)? {
             let open = Syntax::node(self.k.namespace, vec![Syntax::atom("namespace"), Syntax::ident(namespace)]);
             self.scope_command(&open)?;
@@ -1098,10 +1101,10 @@ impl<C: Core> Elab<C> {
     /// Publish `recExt` before a declaration's attributes or realization environment can observe it.
     pub(super) fn begin_predef_group(&mut self, group: &super::decl::PreDefGroup) -> R<()> {
         if !group.recursive { return Ok(()); }
-        if super::lean_meta::in_file_build() {
-            let names = group.packed.into_iter().chain(group.members.iter().map(|(n, _)| *n));
-            let args = Syntax::node(self.k.null, names.map(Syntax::ident).collect());
-            self.lean_builtin_command("Leap.markRecursivePreDefs", "mark recursive declarations", false, &args.to_stx())?;
+        for name in group.packed.into_iter().chain(group.members.iter().map(|(n, _)| *n)) {
+            let record = crate::record::Record::Tag(crate::record::Tag::Recursive, name);
+            self.m.add_entry(&record);
+            self.effects.entries.push(record);
         }
         if let Some(packed) = group.packed {
             let attrs: Vec<_> = group.members[0].1.iter().filter(|a| self.attr_inst_name(a) != "implemented_by").cloned().collect();
@@ -2198,15 +2201,13 @@ impl<C: Core> Elab<C> {
         } else if k == self.k.attribute {
             self.process_attribute(c)?;
         } else if k == self.k.set_option {
-            // `elabSetOption`: the option's name with its macro scopes erased.
-            let name = c.arg(1).ident_name().map(|n| {
-                let n = self.m.st().names.erase_macro_scopes(n);
-                self.m.st().names.display(n)
-            }).unwrap_or_default();
-            // The value is the node's last part (`set_option` ident ppSpace optionValue).
-            let value = self.text(&c.arg(c.nargs() - 1)).trim().to_string();
-            self.m.opts_mut().set(&name, &value);
-            self.scope.options.push((name, value));
+            // `elabSetOption`, Lean's: the option's declaration and its value's type checked, its info leaf, and the
+            // scope's options (taken up as the command's scopes); the engine reads its settings from them.
+            self.with_ref(c, |me| me.lean_builtin_command("Lean.Elab.Command.elabSetOption", "set_option", false, &c.to_stx()))?;
+            let options: Vec<(String, String)> = self.scope.options.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            for (key, value) in options {
+                self.m.opts_mut().set(&key, &value);
+            }
         } else {
             return Ok(false);
         }

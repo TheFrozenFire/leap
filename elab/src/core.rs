@@ -15,6 +15,24 @@ use crate::meta::{Ctx, Delayed, FVarDecl, MKind, MVarDecl, Meta, Opts, R, Saved,
 use crate::name::Name;
 use num_bigint::BigUint;
 
+/// Native recursion accounting, with a limit supplied by the active Lean reader when there is one.
+#[derive(Clone, Copy, Default)]
+pub struct RecursionDepth {
+    pub(crate) current: u32,
+    pub(crate) limit: Option<u32>,
+}
+
+impl RecursionDepth {
+    pub(crate) fn enter(&mut self, option_limit: u32) -> R<()> {
+        let limit = self.limit.unwrap_or(option_limit);
+        if (limit != 0 && self.current == limit) || self.current == u32::MAX || !crate::stack::ok() {
+            return Err(crate::meta::Ex::Error(crate::meta::MAX_REC_DEPTH_MESSAGE.into()));
+        }
+        self.current += 1;
+        Ok(())
+    }
+}
+
 pub trait Core: 'static {
     /// A saved state of the metavariable context, to return to.
     type Saved: Clone;
@@ -262,10 +280,9 @@ pub trait Core: 'static {
     fn inc_rec_depth(&mut self) -> crate::meta::R<()>;
     /// Leave a level `inc_rec_depth` entered.
     fn dec_rec_depth(&mut self);
-    /// The current recursion depth (`Core.Context.currRecDepth`).
-    fn rec_depth(&self) -> u32;
-    /// Set the recursion depth, as a caller's context gives it.
-    fn set_rec_depth(&mut self, depth: u32);
+    fn recursion_depth(&self) -> RecursionDepth;
+    /// Install the caller's recursion context and return the enclosing context.
+    fn replace_recursion_depth(&mut self, depth: RecursionDepth) -> RecursionDepth;
     fn enter_depth_scope(&mut self) -> crate::meta::DepthScope;
     fn exit_depth_scope(&mut self, scope: crate::meta::DepthScope);
     /// Change the current depth without saving or restoring metavariable state.
@@ -862,20 +879,16 @@ impl Core for Meta {
         self.depth
     }
     fn inc_rec_depth(&mut self) -> crate::meta::R<()> {
-        if self.rec_depth >= self.opts.max_rec_depth {
-            return Err(crate::meta::Ex::Error(crate::meta::MAX_REC_DEPTH_MESSAGE.into()));
-        }
-        self.rec_depth += 1;
-        Ok(())
+        self.recursion_depth.enter(self.opts.max_rec_depth)
     }
     fn dec_rec_depth(&mut self) {
-        self.rec_depth -= 1;
+        self.recursion_depth.current -= 1;
     }
-    fn rec_depth(&self) -> u32 {
-        self.rec_depth
+    fn recursion_depth(&self) -> RecursionDepth {
+        self.recursion_depth
     }
-    fn set_rec_depth(&mut self, depth: u32) {
-        self.rec_depth = depth;
+    fn replace_recursion_depth(&mut self, depth: RecursionDepth) -> RecursionDepth {
+        std::mem::replace(&mut self.recursion_depth, depth)
     }
     fn exit_depth(&mut self) {
         self.depth -= 1;

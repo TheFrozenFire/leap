@@ -169,6 +169,8 @@ pub enum LeanThrow {
     IntroAnnotation,
     SubstInvalidEq,
     MutualCodomain,
+    /// `resolveLValAux e eType lval`'s exception (`Leap.throwResolveLVal`).
+    ResolveLVal,
     AssumptionFailed,
     UnassignedLevels(LevelErrorSite),
     InductiveParamMismatch,
@@ -260,6 +262,7 @@ impl LeanThrow {
             LeanThrow::SimpaOccurs => "Leap.throwSimpaOccurs",
             LeanThrow::SimpaClose => "Leap.throwSimpaClose",
             LeanThrow::MutualCodomain => "Leap.throwMutualCodomain",
+            LeanThrow::ResolveLVal => "Leap.throwResolveLVal",
             LeanThrow::IntroAnnotation => "Leap.throwIntroAnnotation",
             LeanThrow::AssumptionFailed => "Leap.throwAssumptionFailed",
             LeanThrow::SubstInvalidEq => "Leap.throwSubstInvalidEq",
@@ -901,7 +904,7 @@ pub struct Meta {
     pub trace_tc_stats: bool,
     pub defeq_depth: usize,
     /// Lean's `currRecDepth` of the engine's `isDefEq` and `inferType` (`withIncRecDepth`).
-    pub rec_depth: u32,
+    pub(crate) recursion_depth: crate::core::RecursionDepth,
     /// The query log being written, and the nesting of logged queries (only the outermost is logged).
     pub qlog: Option<Box<crate::qlog::QLog>>,
     pub qdepth: u32,
@@ -974,12 +977,9 @@ impl Meta {
     /// Lean's `withIncRecDepth`: `f` one level deeper, or the `maxRecDepth` error at the limit.
     #[inline]
     pub fn with_inc_rec_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
-        if self.rec_depth >= self.opts.max_rec_depth {
-            return Err(Ex::Error(MAX_REC_DEPTH_MESSAGE.into()));
-        }
-        self.rec_depth += 1;
+        self.recursion_depth.enter(self.opts.max_rec_depth)?;
         let r = f(self);
-        self.rec_depth -= 1;
+        self.recursion_depth.current -= 1;
         r
     }
 
@@ -1064,7 +1064,7 @@ impl Meta {
             trace_defeq: std::env::var_os("LEAP_TRACE_DEFEQ").is_some(),
             trace_tc_stats: std::env::var_os("LEAP_TC_STATS").is_some(),
             defeq_depth: 0,
-            rec_depth: 0,
+            recursion_depth: Default::default(),
             qlog: None,
             qdepth: 0,
             track: false,
