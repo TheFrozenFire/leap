@@ -1110,7 +1110,7 @@ def runDoElem (s : FrameSpec) (reader : Do.Context) (resultName : Name) (resultT
       | .internal id _ =>
         if id == unsupportedSyntaxExceptionId then
           saved.restore
-          return none
+          return .declined
         else
           throw ex
       | _ => throw ex
