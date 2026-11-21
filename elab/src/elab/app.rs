@@ -22,11 +22,18 @@ pub struct NamedArg {
 }
 
 #[derive(Clone, Debug)]
-pub enum LVal {
-    Idx(u32),
+pub(super) enum LVal {
+    Idx(u32, Syntax),
     /// A field, its explicit universe levels, and for an identifier's first field the identifier's fields from it
     /// (`suffix?`).
-    Field(Name, Vec<Level>, Option<Name>),
+    Field(Name, Vec<Level>, Option<Name>, Syntax, Option<IdentComponent>),
+}
+
+/// A component of a dotted identifier. `fields` keeps the remaining prefix as one identifier.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct IdentComponent {
+    pub index: usize,
+    pub fields: Option<usize>,
 }
 
 enum DottedResolution {
@@ -546,12 +553,12 @@ impl<C: Core> Elab<C> {
             let mut lv = Vec::new();
             if field.kind() == self.k.field_idx {
                 let i: u32 = field.arg(0).atom_val().unwrap_or("1").parse().unwrap_or(1);
-                lv.push(LVal::Idx(i));
+                lv.push(LVal::Idx(i, field));
             } else if let Some(n) = field.ident_name() {
                 let n = self.m.st().names.erase_macro_scopes(n);
-                for p in self.m.st().names.parts(n) {
+                for (index, p) in self.m.st().names.parts(n).into_iter().enumerate() {
                     let c = self.m.st().names.mk(Name::ANON, p);
-                    lv.push(LVal::Field(c, Vec::new(), None));
+                    lv.push(LVal::Field(c, Vec::new(), None, field.clone(), Some(IdentComponent { index, fields: None })));
                 }
             }
             let mut all = lv;
@@ -649,12 +656,15 @@ impl<C: Core> Elab<C> {
                 let mut lv: Vec<LVal> = Vec::new();
                 for (i, &f) in fields.iter().enumerate() {
                     let suffix = (i == 0).then(|| fields.iter().fold(Name::ANON, |n, &g| me.m.st().names.append(n, g)));
-                    lv.push(LVal::Field(f, Vec::new(), suffix));
+                    let component = IdentComponent { index: i + 1, fields: Some(fields.len()) };
+                    lv.push(LVal::Field(f, Vec::new(), suffix, id.clone(), Some(component)));
                 }
                 lv.extend(lvals.iter().cloned());
                 let (named2, args2) = (named.to_vec(), args.to_vec());
                 me.observe(base, overloaded, results, move |me| {
                     // `elabAppFn`'s `addTermInfo` for the function the identifier resolved to.
+                    let component = (!fields.is_empty()).then_some(IdentComponent { index: 0, fields: Some(fields.len()) });
+                    me.check_term_deprecation(id, fe, component, true)?;
                     me.add_term_info(id, fe, expected, None, super::info_tree::Elaborator::Anonymous, false);
                     let e = me.elab_app_lvals(fe, lv, named2, args2, expected, explicit, ellipsis)?;
                     if overloaded { me.ensure_has_type(expected, e) } else { Ok(e) }
@@ -689,6 +699,7 @@ impl<C: Core> Elab<C> {
                         DottedResolution::Constant(c) => me.mk_const(c, levels)?,
                         DottedResolution::Local(x) => x,
                     };
+                    me.check_term_deprecation(reference, f, None, true)?;
                     me.add_term_info(reference, f, expected, None, super::info_tree::Elaborator::Anonymous, false);
                     let e = me.elab_app_lvals(f, lvals, named, args, expected, explicit, ellipsis)?;
                     if overloaded { me.ensure_has_type(expected, e) } else { Ok(e) }
@@ -791,7 +802,7 @@ impl<C: Core> Elab<C> {
 
     // Field notation.
 
-    pub fn elab_app_lvals_pub(&mut self, f: Expr, lvals: Vec<LVal>) -> R<Expr> {
+    pub(super) fn elab_app_lvals_pub(&mut self, f: Expr, lvals: Vec<LVal>) -> R<Expr> {
         self.elab_app_lvals(f, lvals, Vec::new(), Vec::new(), None, false, false)
     }
 
@@ -811,6 +822,10 @@ impl<C: Core> Elab<C> {
             let last = i + 1 == n;
             let has_args = !named.is_empty() || !args.is_empty();
             let (f2, res) = self.resolve_lval(f, &lval, has_args)?;
+            let (reference, component) = match &lval {
+                LVal::Idx(_, reference) => (reference, None),
+                LVal::Field(_, _, _, reference, component) => (reference, *component),
+            };
             f = f2;
             match res {
                 LRes::ProjIdx(s, idx) => {
@@ -829,6 +844,7 @@ impl<C: Core> Elab<C> {
                         return Err(Ex::Error(self.message_with_const(prefix, s, "` is private")));
                     }
                     let pf = self.mk_const(fi.proj_fn, &levels)?;
+                    self.check_term_deprecation(reference, pf, component, false)?;
                     let np = match self.m.const_kind(base_s) {
                         Some(crate::env::Kind::Induct { nparams, .. }) => *nparams,
                         _ => 0,
@@ -845,6 +861,7 @@ impl<C: Core> Elab<C> {
                 LRes::Const(base_s, s, c, levels) => {
                     let f3 = if base_s != s { self.mk_base_projections(base_s, s, f)? } else { f };
                     let pf = self.mk_const(c, &levels)?;
+                    self.check_term_deprecation(reference, pf, component, false)?;
                     if last {
                         let (args2, named2) = self.add_lval_arg(base_s, f3, args.clone(), named.clone(), pf, explicit)?;
                         return self.elab_app_args(pf, named2, args2, expected, explicit, ellipsis, true);
@@ -934,8 +951,8 @@ impl<C: Core> Elab<C> {
     /// The error `resolveLValAux e et lval` throws, Lean's, with `text` the native rendering.
     fn resolve_lval_error(&mut self, text: String, e: Expr, et: Expr, lval: &LVal) -> crate::meta::ErrMsg {
         let (field, levels, suffix) = match lval {
-            LVal::Idx(i) => (self.m.st().nat_lit(*i as u64), Vec::new(), Name::ANON),
-            LVal::Field(f, levels, suffix) => {
+            LVal::Idx(i, _) => (self.m.st().nat_lit(*i as u64), Vec::new(), Name::ANON),
+            LVal::Field(f, levels, suffix, ..) => {
                 let name = self.m.st().names.display(*f);
                 let i = self.m.st().ex.strs.intern(name.as_str().into());
                 (self.m.st().mk(E::Str(i)), levels.clone(), suffix.unwrap_or(Name::ANON))
@@ -950,7 +967,7 @@ impl<C: Core> Elab<C> {
     fn resolve_lval_aux(&mut self, e: Expr, et: Expr, lval: &LVal) -> R<LRes> {
         let head = self.m.st().app_fn(et);
         match (self.m.st().get(head), lval) {
-            (E::Const(s, _), LVal::Idx(i)) => {
+            (E::Const(s, _), LVal::Idx(i, _)) => {
                 let i = *i;
                 if i == 0 {
                     return err("invalid projection: index must be greater than 0");
@@ -965,7 +982,7 @@ impl<C: Core> Elab<C> {
                 }
                 Ok(LRes::ProjIdx(s, i - 1))
             }
-            (E::Const(s, _), LVal::Field(fname, levels, _)) => {
+            (E::Const(s, _), LVal::Field(fname, levels, ..)) => {
                 if self.m.info().structures.contains_key(&s)
                     && let Some(b) = self.find_field(s, *fname)
                 {
@@ -988,7 +1005,7 @@ impl<C: Core> Elab<C> {
                 }
                 err(format!("invalid field '{}' of {}", self.m.st().names.display(*fname), self.m.st().names.display(s)))
             }
-            (E::Pi(..), LVal::Field(fname, levels, _)) => {
+            (E::Pi(..), LVal::Field(fname, levels, ..)) => {
                 let fun = self.n("Function");
                 let full = self.m.st().names.append(fun, *fname);
                 if self.exists(full) {
@@ -1254,18 +1271,15 @@ impl<C: Core> Elab<C> {
 
     fn elab_and_add_arg(&mut self, s: &mut AppState, a: Arg) -> R<()> {
         let et = self.arg_expected_type(s);
+        let (v, reference) = match a {
+            Arg::Expr(v) => (v, Syntax::missing()),
+            Arg::Stx(stx) => (self.elab(&stx, Some(et))?, stx),
+        };
         // `ensureArgType`: under `errToSorry`, a mismatch is logged and the argument is a `sorry`.
-        let check = |me: &mut Self, value| match me.ensure_has_type_of(Some(et), value, Some(s.f)) {
+        let v = self.with_ref(&reference, |me| match me.ensure_has_type_of(Some(et), v, Some(s.f)) {
             Err(ex @ Ex::Error(_)) if me.err_to_sorry && !ex.is_runtime() => me.exception_to_sorry(&ex, Some(et)),
-            result => result,
-        };
-        let v = match a {
-            Arg::Expr(v) => check(self, v)?,
-            Arg::Stx(stx) => {
-                let v = self.elab(&stx, Some(et))?;
-                self.with_ref(&stx, |me| check(me, v))?
-            }
-        };
+            r => r,
+        })?;
         self.add_new_arg(s, v);
         Ok(())
     }
