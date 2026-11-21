@@ -227,11 +227,15 @@ def raiseDiagnostic (data : MessageData) : MetaM Unit := do
 
 /-- Construct a native edit using Lean's source ranges and pretty printer. -/
 def nativeHintSuggestion (replacement : Lean.Meta.Tactic.TryThis.SuggestionText) (span? : Option (Nat × Nat))
-    (previewSpan? : Option Syntax) (title? : Option String) (noDiff : Bool) : Hint.Suggestion := {
+    (previewSpan? : Option Syntax) (title? : Option String) (label? : Option Name) (noDiff : Bool) : Hint.Suggestion := {
   previewSpan?
   suggestion := replacement
   span? := span?.map fun (start, stop) => Syntax.ofRange ⟨⟨start⟩, ⟨stop⟩⟩
-  toCodeActionTitle? := title?.map fun title _ => title
+  toCodeActionTitle? := match title?, label? with
+    | some title, _ => some (fun _ => title)
+    | none, some _ => some (fun text => s!"Change to {text}")
+    | none, none => none
+  messageData? := label?.map fun name => m!"`{.ofConstName name}`"
   diffGranularity := if noDiff then .none else .auto
 }
 
