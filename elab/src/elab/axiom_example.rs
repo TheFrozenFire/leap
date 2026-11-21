@@ -38,7 +38,7 @@ impl<C: Core> Elab<C> {
         let (lparams, ty) = r?;
         self.commit_aux_since(before)?;
         let unsafe_ = mods.arg(5).nargs() > 0;
-        let export = if self.module_file && private { crate::modules::Exported::Absent } else { crate::modules::Exported::AsIs };
+        let export = self.aux_export(name, super::decl::AuxKind::Axiom);
         self.m.add_const(crate::env::Const { name, lparams, ty, kind: crate::env::Kind::Axiom, unsafe_ }, export);
         self.register_name_prefixes(name)?;
         let added = self.m.env().get(name).cloned().expect("a constant add_const added");
@@ -145,7 +145,7 @@ impl<C: Core> Elab<C> {
         // discards (`withoutModifyingEnv`): its messages (compiler traces) stay, its constants and code go with the branch.
         let r = self.with_command_aux_names(|me| {
             let r = me.elab_declaration(&c, &vars);
-            me.file_declaration_add(std::slice::from_ref(&c), &[name], false, r)
+            me.file_declaration_add(std::slice::from_ref(&c), &[name], r)
         });
         let r = r.and_then(|()| self.lean_meta_compile());
         self.freeze_info_trees();

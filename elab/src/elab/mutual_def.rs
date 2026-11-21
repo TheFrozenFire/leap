@@ -157,7 +157,13 @@ impl<C: Core> Elab<C> {
         for v in views {
             self.mark_compute_kind(v.name, v.modifiers.compute_kind);
         }
+        let private_exports = (self.m.opts().private_in_public && views.iter().any(|v| v.kind == DeclKind::Theorem))
+            .then(|| self.scope.options.clone());
         let r = self.elab_mutual_defs_core(views, vars, user_univs);
+        if let Some(options) = private_exports {
+            self.scope.options = options;
+            self.m.opts_mut().private_in_public = true;
+        }
         for v in views {
             if v.kind == DeclKind::Abbrev {
                 self.set_inline(v.name, 0);
@@ -255,6 +261,9 @@ impl<C: Core> Elab<C> {
             },
         });
         self.set_exporting(self.exporting() && exposed);
+        if views.iter().any(|v| v.kind == DeclKind::Theorem) {
+            self.disable_private_decl_exports();
+        }
         let mut values = Vec::new();
         for (i, (v, &(header, nb))) in views.iter().zip(&headers).enumerate() {
             self.m.set_lctx(funs_lctx);

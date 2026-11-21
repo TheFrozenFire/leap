@@ -216,10 +216,10 @@ impl<C: Core> Elab<C> {
 
     pub(super) fn syntax_export(&self, c: &Const, attrs: &Stx) -> crate::modules::Exported {
         use crate::modules::Exported;
-        if !self.module_file {
+        if let Some(export) = self.private_decl_export(c.name) {
+            export
+        } else if !self.module_file {
             Exported::AsIs
-        } else if self.m.st_ref().names.is_private(c.name) {
-            Exported::Absent
         } else if matches!(c.kind, crate::env::Kind::Thm { .. }) || !self.syntax_exposed(attrs) {
             Exported::Axiom
         } else {
