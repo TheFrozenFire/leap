@@ -65,7 +65,7 @@ impl<C: Core> Elab<C> {
                     return me.throw_msg(crate::md![
                         "AppBuilder for `mkAppOptM`, too many arguments provided to",
                         MsgData::indent_expr(f), MsgData::Line, "arguments",
-                        MsgData::ExprList(xs.iter().flatten().copied().collect()),
+                        MsgData::OptionalExprArray(xs.to_vec()),
                     ]);
                 };
                 let arg = if let Some(x) = x {
@@ -115,7 +115,7 @@ impl<C: Core> Elab<C> {
                 if !matches!(self.m.st_ref().get(w), E::Pi(..)) {
                     return self.throw_msg(crate::md![
                         "AppBuilder for `mkAppM`, too many explicit arguments provided to", MsgData::indent_expr(f),
-                        MsgData::Line, "arguments", MsgData::indent_d(MsgData::ExprList(xs.to_vec())),
+                        MsgData::Line, "arguments", MsgData::indent_d(MsgData::ExprArray(xs.to_vec())),
                     ]);
                 }
                 t = w;

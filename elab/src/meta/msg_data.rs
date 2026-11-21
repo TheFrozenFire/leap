@@ -35,8 +35,8 @@ pub enum MsgData {
     ExprArray(Vec<Expr>),
     /// `MessageData.tagged`.
     Tagged(Name, Box<MsgData>),
-    /// A list of expressions rendered together by `MessageData.ofList`.
-    ExprList(Vec<Expr>),
+    /// An array of optional expression arguments.
+    OptionalExprArray(Vec<Option<Expr>>),
 }
 
 impl From<&str> for MsgData {
@@ -99,7 +99,8 @@ impl MsgData {
             MsgData::Expr(e) | MsgData::InlineExpr(e) | MsgData::Indent(e) => out.push(*e),
             MsgData::HasTypeButIsExpected(a, b) => out.extend([*a, *b]),
             MsgData::Goal(g) => out.push(st.mvar(*g)),
-            MsgData::ExprArray(es) | MsgData::ExprList(es) => out.extend(es),
+            MsgData::ExprArray(es) => out.extend(es),
+            MsgData::OptionalExprArray(es) => out.extend(es.iter().flatten()),
             MsgData::Nest(_, m) | MsgData::Tagged(_, m) => m.roots(st, out),
             MsgData::Compose(ms) | MsgData::Note(ms) => ms.iter().for_each(|m| m.roots(st, out)),
             MsgData::Text(_) | MsgData::ConstName(_) | MsgData::Name(_) | MsgData::Line | MsgData::Hint(_) => {}
@@ -141,15 +142,20 @@ impl MsgData {
                 out.push_str(s);
             }
             MsgData::Tagged(_, m) => m.render(show, names, out),
-            MsgData::ExprArray(es) | MsgData::ExprList(es) => {
-                if matches!(self, MsgData::ExprArray(_)) { out.push('#'); }
-                out.push('[');
-                for (i, &e) in es.iter().enumerate() {
-                    if i != 0 { out.push_str(", "); }
-                    out.push_str(&show(e));
-                }
-                out.push(']');
-            }
+            MsgData::ExprArray(es) => render_array(es.iter().map(|&e| Some(e)), show, out),
+            MsgData::OptionalExprArray(es) => render_array(es.iter().copied(), show, out),
         }
     }
+}
+
+fn render_array(es: impl Iterator<Item = Option<Expr>>, show: &mut impl FnMut(Expr) -> String, out: &mut String) {
+    out.push_str("#[");
+    for (i, e) in es.enumerate() {
+        if i != 0 { out.push_str(", "); }
+        match e {
+            Some(e) => out.push_str(&show(e)),
+            None => out.push_str("<not-available>"),
+        }
+    }
+    out.push(']');
 }

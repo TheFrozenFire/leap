@@ -1710,7 +1710,10 @@ fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::MsgData) ->
         MsgData::HasTypeButIsExpected(a, b) => Obj::ctor(12, [expr(&mut rt.host, *a), expr(&mut rt.host, *b)], 0),
         MsgData::Hint(s) => Obj::ctor(13, [Obj::string(s)], 0),
         MsgData::ExprArray(es) => Obj::ctor(14, [Obj::array(es.iter().map(|&e| expr(&mut rt.host, e)))], 0),
-        MsgData::ExprList(es) => Obj::ctor(15, [Obj::array(es.iter().map(|&e| expr(&mut rt.host, e)))], 0),
+        MsgData::OptionalExprArray(es) => Obj::ctor(15, [Obj::array(es.iter().map(|e| match e {
+            Some(e) => Obj::ctor(1, [expr(&mut rt.host, *e)], 0),
+            None => Obj::scalar(0),
+        }))], 0),
     }
 }
 

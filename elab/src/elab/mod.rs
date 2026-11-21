@@ -1458,6 +1458,10 @@ impl<C: Core> Elab<C> {
             Some(Err(m)) => err(m),
             None if k == self.k.explicit => Ok(self.explicit_fun_macro(stx)),
             None if k == self.k.struct_inst => self.struct_inst_macro(stx),
+            None if k == self.k.show_term => {
+                let term = Syntax::node(self.k.show_term_impl, stx.args().to_vec());
+                Ok(Some(Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), term])))
+            }
             None => Ok(None),
         }
     }
