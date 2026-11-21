@@ -2717,7 +2717,13 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `Tactic.evalTactic (stx)` in `TacticM`.
     fn eval_tactic[C: Core](rt: H<C>, stx: Obj, tctx: Ref, tsref: Ref, ttctx: Ref, ttsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        owned(eval_tactic_in(rt, &[stx.borrow().raw() as u64, tctx.raw() as u64, tsref.raw() as u64, ttctx.raw() as u64, ttsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+        let args = [stx.borrow().raw() as u64, tctx.raw() as u64, tsref.raw() as u64, ttctx.raw() as u64, ttsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64];
+        let env = unsafe { ctor_get(*cell_val(csref.raw()), 0) };
+        if super::env::engine_environment(env) {
+            owned(eval_tactic_in(rt, &args))
+        } else {
+            owned(rt.fallback(&args))
+        }
     }
 }
 
