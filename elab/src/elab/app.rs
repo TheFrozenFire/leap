@@ -1634,7 +1634,7 @@ mod replay_tests {
         el.log_at(&stx, Severity::Information, "current".into()).unwrap();
         for success in [false, true] {
             let result = el.with_saved_tactic_state(&initial, |el| {
-                assert!(el.m.aux.get(kept).is_none());
+                assert!(el.m.aux_const(kept).is_none());
                 assert!(!el.m.is_assigned(goal));
                 assert_eq!(el.messages.len(), 0);
                 assert!(el.m.env.get(permanent).is_none());
@@ -1649,8 +1649,8 @@ mod replay_tests {
             });
             assert_eq!(result.is_ok(), success);
             assert_eq!(el.m.instantiate_mvars(hole), proof);
-            assert!(el.m.aux.get(kept).is_some());
-            assert!(el.m.aux.get(discarded).is_none());
+            assert!(el.m.aux_const(kept).is_some());
+            assert!(el.m.aux_const(discarded).is_none());
             assert_eq!(el.aux_decls.len(), 1);
             assert_eq!(el.aux_decls[0].name, kept);
             assert!(!el.branch_decls.contains(&kept));
