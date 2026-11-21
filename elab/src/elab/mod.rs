@@ -226,6 +226,11 @@ pub struct Elab<C: Core> {
     messages: log::MessageLog,
     traces: lean_meta::traces::Traces,
     module_messages: Vec<String>,
+    /// Where each declaration the module added was added (`addDecl`'s reference), for the kernel's later refusal.
+    decl_refs: rustc_hash::FxHashMap<Name, Syntax>,
+    /// The length of `module_messages` when the last batch of declarations went to the kernel: its refusals'
+    /// messages go there, after the messages of the command that added them.
+    kernel_mark: usize,
     /// Whether the last of `module_messages` is a line the module printed without ending it (`print_console`).
     console_open: bool,
     pub k: Kinds,
@@ -523,6 +528,8 @@ impl<C: Core> Elab<C> {
             messages: Default::default(),
             traces: Default::default(),
             module_messages: Vec::new(),
+            decl_refs: Default::default(),
+            kernel_mark: 0,
             console_open: false,
             k,
             scope: Scope::default(),
@@ -1827,28 +1834,33 @@ impl<C: Core> Elab<C> {
 
     // Universe levels.
 
+    /// `checkUniverseOffset`: the level offset literal `text`, which `maxUniverseOffset` bounds.
+    fn universe_offset(&mut self, text: &str) -> R<u64> {
+        let max = self.m.opts().max_universe_offset;
+        match text.parse::<u64>() {
+            Ok(v) if v <= max => Ok(v),
+            _ => err(format!("Universe level offset `{text}` exceeds maximum offset `{max}`\n\nNote: This code is probably misusing universe levels, since they are usually small natural numbers. If you are confident this is not the case, you can increase the limit using `set_option maxUniverseOffset <limit>`")),
+        }
+    }
+
     pub fn elab_level(&mut self, stx: &Syntax) -> R<Level> {
         let k = stx.kind();
+        if k == self.k.level_num || k == self.k.num {
+            let v = self.with_ref(stx, |e| e.universe_offset(stx.arg(0).atom_val().unwrap_or("0")))?;
+            return Ok(self.m.st().lv.of_nat(v));
+        }
+        if k == self.k.level_add_lit {
+            let l = self.elab_level(&stx.arg(0))?;
+            let n = stx.arg(2);
+            let v = self.with_ref(stx, |e| e.universe_offset(n.arg(0).atom_val().or(n.atom_val()).unwrap_or("0")))?;
+            return Ok(self.m.st().lv.add_offset(l, v));
+        }
         let kk = &self.k;
-        if k == kk.level_num {
-            let v: u64 = stx.arg(0).atom_val().unwrap_or("0").parse().unwrap_or(0);
-            return Ok(self.m.st().lv.of_nat(v));
-        }
-        if k == kk.num {
-            let v: u64 = stx.arg(0).atom_val().unwrap_or("0").parse().unwrap_or(0);
-            return Ok(self.m.st().lv.of_nat(v));
-        }
         if k == kk.level_hole {
             return Ok(self.m.new_lmvar());
         }
         if k == kk.level_paren {
             return self.elab_level(&stx.arg(1));
-        }
-        if k == kk.level_add_lit {
-            let l = self.elab_level(&stx.arg(0))?;
-            let n = stx.arg(2);
-            let v: u64 = n.arg(0).atom_val().or(n.atom_val()).unwrap_or("0").parse().unwrap_or(0);
-            return Ok(self.m.st().lv.add_offset(l, v));
         }
         if k == kk.level_max || k == kk.level_imax {
             // Right to left, as Lean's `foldrM` from the last argument: auto-bound universes are bound in that order.

@@ -502,6 +502,8 @@ pub struct Opts {
     pub simp_trace: bool,
     /// `cleanup.letToHave`
     pub cleanup_let_to_have: bool,
+    /// `warn.sorry`
+    pub warn_sorry: bool,
     /// `backward.proofsInPublic`
     pub proofs_in_public: bool,
     pub check_synth_order: bool,
@@ -515,6 +517,8 @@ pub struct Opts {
     pub defeq_use_backward: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
+    /// `maxUniverseOffset`
+    pub max_universe_offset: u64,
     /// `inductive.autoPromoteIndices`
     pub inductive_auto_promote_indices: bool,
     /// `bootstrap.inductiveCheckResultingUniverse`
@@ -564,6 +568,7 @@ impl Default for Opts {
             tactic_hygienic: true,
             simp_trace: false,
             cleanup_let_to_have: true,
+            warn_sorry: true,
             proofs_in_public: false,
             check_synth_order: true,
             trace_synth_order: false,
@@ -573,6 +578,7 @@ impl Default for Opts {
             deep_recursive_split: true,
             defeq_use_backward: false,
             max_rec_depth: 512,
+            max_universe_offset: 32,
             inductive_auto_promote_indices: true,
             inductive_check_resulting_universe: true,
             strict_resolution_order: false,
@@ -625,6 +631,7 @@ impl Opts {
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
             "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
+            "maxUniverseOffset" => self.max_universe_offset = value.parse().expect("maxUniverseOffset: number expected"),
             "bootstrap.inductiveCheckResultingUniverse" => self.inductive_check_resulting_universe = on,
             "inductive.autoPromoteIndices" => self.inductive_auto_promote_indices = on,
             "structure.strictResolutionOrder" => self.strict_resolution_order = on,
@@ -645,6 +652,7 @@ impl Opts {
             "diagnostics" => self.diagnostics = on,
             "linter.unusedSimpArgs" => self.linter_unused_simp_args = Some(on),
             "linter.all" => self.linter_all = Some(on),
+            "warn.sorry" => self.warn_sorry = on,
             _ => {}
         }
     }

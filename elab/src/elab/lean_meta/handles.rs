@@ -793,8 +793,10 @@ pub fn proj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, i: usize) -> R<O> {
 /// Materialize a handle field, including the constants map's current-module projection.
 #[cold]
 fn proj_uncached<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, i: usize, k: usize, d: usize) -> R<O> {
-    // The constants map (`SMap`): `map₂`, the current module's constants, is materialized; `map₁`, the imported
-    // ones, is not.
+    // The constants map (`SMap`): `map₁`, the imported constants, and `map₂`, the current module's, are materialized.
+    if k == super::env::K_CONSTS && i == 0 {
+        return super::env::imported_constant_map(rt, o);
+    }
     if k == super::env::K_CONSTS && i == 1 {
         return super::env::module_constant_map(rt, o);
     }

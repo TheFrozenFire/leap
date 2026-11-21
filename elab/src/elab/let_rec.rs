@@ -15,6 +15,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// Lean's `LetRecToLift`.
 #[derive(Clone)]
 pub struct LetRecToLift {
+    /// The declaration's identifier (Lean's `ref`).
+    ref_: Syntax,
     fvar: u32,
     attrs: Vec<Syntax>,
     decl_name: Name,
@@ -29,6 +31,8 @@ pub struct LetRecToLift {
 
 /// The declaration a command defines, as `MutualClosure.main` takes it.
 pub(super) struct MainDef {
+    /// The declaration's selection reference, its identifier (`PreDefinition.ref`).
+    pub ref_: Syntax,
     pub name: Name,
     pub kind: DeclKind,
     pub header: Expr,
@@ -53,6 +57,8 @@ struct LetRecClosure {
 }
 
 struct LetRecDeclView {
+    /// The declaration's identifier (Lean's `LetRecDeclView.ref`).
+    decl_id: Syntax,
     attrs: Vec<Syntax>,
     short: Name,
     decl_name: Name,
@@ -122,13 +128,19 @@ impl<C: Core> Elab<C> {
                 values.push(r?);
             }
             let body = self.elab_ensuring(&stx.arg(3), expected)?;
-            // `registerLetRecsToLift`.
+            // `registerLetRecsToLift`: a function a `let rec` registered earlier in the declaration names.
+            for v in &views {
+                if self.let_recs_to_lift.iter().flatten().any(|l| l.decl_name == v.decl_name) {
+                    return self.with_ref(&v.decl_id, |me| err(format!("`{}` has already been declared", me.m.st_ref().names.display(v.decl_name))));
+                }
+            }
             let lctx = self.m.lctx();
             let mut block = Vec::new();
             for ((v, &x), &value) in views.iter().zip(&fvars).zip(&values) {
                 let mut termination = v.termination.clone();
                 termination.extra_params = self.head_lambdas(value) - v.nbinders;
                 block.push(LetRecToLift {
+                    ref_: v.decl_id.clone(),
                     fvar: self.m.fvar_id(x),
                     attrs: v.attrs.clone(),
                     decl_name: v.decl_name,
@@ -170,9 +182,11 @@ impl<C: Core> Elab<C> {
             if self.module_file && !self.exporting() {
                 decl_name = self.mk_private_name(decl_name);
             }
-            if views.iter().any(|v| v.decl_name == decl_name) || self.let_recs_to_lift.iter().flatten().any(|l| l.decl_name == decl_name) {
-                return err(format!("`{}` has already been declared", self.m.st_ref().names.display(decl_name)));
+            if views.iter().any(|v| v.decl_name == decl_name) {
+                let id = decl.arg(0).arg(0);
+                return self.with_ref(&id, |me| err(format!("`{}` has already been declared", me.m.st_ref().names.display(decl_name))));
             }
+            self.check_not_already_declared(decl_name)?;
             let binders: Vec<Syntax> = decl.arg(1).args().to_vec();
             let ty_stx = if decl.arg(2).nargs() > 0 { decl.arg(2).arg(0).arg(1) } else { self.hole() };
             let saved = self.m.lctx();
@@ -187,7 +201,7 @@ impl<C: Core> Elab<C> {
             let mvar = self.m.new_mvar(ty, MKind::SyntheticOpaque);
             let val_stx = if decl.kind() == self.k.let_id_decl { decl.arg(4) } else { self.expand_match_alts_into_match(&decl, &decl.arg(3), true) };
             let termination = self.termination_suffix(&d.arg(3))?;
-            views.push(LetRecDeclView { attrs, short, decl_name, binders: decl.arg(1), nbinders, ty, mvar, val_stx, termination });
+            views.push(LetRecDeclView { decl_id: decl.arg(0).arg(0), attrs, short, decl_name, binders: decl.arg(1), nbinders, ty, mvar, val_stx, termination });
         }
         Ok(views)
     }
@@ -314,7 +328,7 @@ impl<C: Core> Elab<C> {
                 _ => DeclKind::Def,
             };
             preds.push(PreDef {
-                ref_: Syntax::missing(),
+                ref_: c.to_lift.ref_.clone(),
                 kind,
                 lparams: Vec::new(),
                 modifiers: Modifiers { attrs: c.to_lift.attrs.clone(), ..modifiers.clone() },
@@ -330,7 +344,7 @@ impl<C: Core> Elab<C> {
             let fval = self.m.mk_binding(true, &section_vars, values[i], false)?;
             let fty = self.m.mk_binding(false, &section_vars, headers[i], false)?;
             preds.push(PreDef {
-                ref_: Syntax::missing(),
+                ref_: m.ref_.clone(),
                 kind: m.kind,
                 lparams: Vec::new(),
                 modifiers: m.modifiers,

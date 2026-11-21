@@ -422,11 +422,13 @@ fn declaration_and_expression_failures_keep_their_lean_payloads() {
             (
                 4,
                 KernelException::LetTypeMismatch {
+                    binder,
                     given_type,
                     expected_type,
                     ..
                 },
             ) => {
+                assert!(matches!(input.t.nodes[*binder as usize], Node::Let(t, v, _) if t == at && v == prop));
                 assert_eq!(*given_type, ty);
                 assert_eq!(*expected_type, at);
             }

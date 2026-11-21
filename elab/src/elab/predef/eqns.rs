@@ -2,7 +2,7 @@
 //! `f.eq_1`, `f.eq_2`, …, realized on demand for definitions of earlier declarations with Lean's statements.
 use super::super::Elab;
 use crate::core::Core;
-use crate::env::{Const, Kind};
+use crate::env::{Const, Block, Kind};
 use crate::expr::{E, Expr};
 use crate::meta::{R, Transparency, err};
 use crate::name::Name;
@@ -187,7 +187,7 @@ impl<C: Core> Elab<C> {
                     };
                     Ok((ty, value))
                 }))?;
-                me.add_realized_const(c, Const { name, lparams: info.lparams, ty, kind: Kind::Thm { value }, unsafe_: false })?;
+                me.add_realized_const(c, Const { name, lparams: info.lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
                 me.infer_eqn_defeq_attr(c, name, ty, value);
                 Ok(())
             })?;
@@ -241,7 +241,7 @@ impl<C: Core> Elab<C> {
                 if self.in_file && !rfl
                     && let Some(value) = self.eqn_realization_value(|me| me.structural_unfold_proof(c, ty))?
                 {
-                    self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })?;
+                    self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
                     return Ok(Some(name));
                 }
                 self.realize_unfold_eqn(c, name, lparams, ty, rfl)?;
@@ -261,7 +261,7 @@ impl<C: Core> Elab<C> {
                 {
                     let us: Vec<crate::level::Level> = k.lparams.iter().map(|&l| self.m.st().lv.param(l)).collect();
                     let value = self.m.st().cnst(theirs, &us);
-                    self.add_realized_const(c, Const { name, lparams: k.lparams, ty: k.ty, kind: Kind::Thm { value }, unsafe_: false })?;
+                    self.add_realized_const(c, Const { name, lparams: k.lparams, ty: k.ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
                     return Ok(Some(name));
                 }
             }
@@ -427,7 +427,7 @@ impl<C: Core> Elab<C> {
     /// Publish the equation with the safety inferred by Lean's `mkThmOrUnsafeDef`.
     fn publish_equation(&mut self, owner: Name, name: Name, lparams: Vec<Name>, ty: Expr, value: Expr) -> R<()> {
         let unsafe_ = self.mentions_unsafe(ty) || self.mentions_unsafe(value);
-        let kind = if unsafe_ { Kind::Def { value, hints: crate::env::Hints::Opaque } } else { Kind::Thm { value } };
+        let kind = if unsafe_ { Kind::Def { value, hints: crate::env::Hints::Opaque, partial: false, all: Block::Alone } } else { Kind::Thm { value, all: Block::Alone } };
         self.add_realized_const(owner, Const { name, lparams, ty, kind, unsafe_ })?;
         self.infer_eqn_defeq_attr(owner, name, ty, value);
         Ok(())

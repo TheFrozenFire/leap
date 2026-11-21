@@ -2,6 +2,7 @@ module
 
 public import Lean
 import all Lean.Elab.MutualInductive
+import all Lean.Environment
 import all Lean.Elab.StructInst
 import Lean.Meta.PPBinder
 public import Lean.Compiler.LCNF.Internalize
@@ -263,17 +264,15 @@ def throwWithHint (base : MetaM Unit) (ref : Syntax) (hint : String)
     | .error errRef msg => throw <| .error errRef (msg ++ (← MessageData.hint hint suggestions (ref? := ref)))
     | ex => throw ex
 
-/-- Log at `ref` the error `addDecl` raises for a kernel exception (`throwKernelException`): the constructor of
-`Kernel.Exception` numbered `kind`, its name, terms (over the local context `lctx`) and message. A declaration type
-mismatch is a definition's (`toMessageData` reads its name and type). The message is made at once, in the
-environment that has the kernel's provisional constants. -/
-def logKernelException (ref : Syntax) (env : Environment) (lctx : LocalContext) (kind : Nat) (names : Array Name)
-    (exprs : Array Expr) (msg : String) : Command.CommandElabM Unit := do
+/-- The kernel exception of constructor index `kind` (`Kernel.Exception`'s order) with the name `names[0]`, the terms
+`exprs` and the text `msg` it holds, in the kernel environment of `env` and the local context `lctx`. -/
+def kernelException (env : Environment) (lctx : LocalContext) (kind : Nat) (names : Array Name) (exprs : Array Expr)
+    (msg : String) : Kernel.Exception :=
   let env := env.toKernelEnv
   let n := names.getD 0 .anonymous
   let e (i : Nat) : Expr := exprs.getD i default
   let decl : DefinitionVal := { name := n, levelParams := [], type := e 0, value := e 0, hints := .opaque, safety := .safe }
-  let ex : Kernel.Exception := match kind with
+  match kind with
     | 0 => .unknownConstant env n
     | 1 => .alreadyDeclared env n
     | 2 => .declTypeMismatch env (.defnDecl decl) (e 1)
@@ -291,6 +290,14 @@ def logKernelException (ref : Syntax) (env : Environment) (lctx : LocalContext) 
     | 14 => .excessiveMemory
     | 15 => .deepRecursion
     | _ => .interrupted
+
+/-- Log at `ref` the error `addDecl` raises for a kernel exception (`throwKernelException`): `kernelException`
+of `kind`, its name, terms (over the local context `lctx`) and message. A declaration type
+mismatch is a definition's (`toMessageData` reads its name and type). The message is made at once, in the
+environment that has the kernel's provisional constants. -/
+def logKernelException (ref : Syntax) (env : Environment) (lctx : LocalContext) (kind : Nat) (names : Array Name)
+    (exprs : Array Expr) (msg : String) : Command.CommandElabM Unit := do
+  let ex := kernelException env lctx kind names exprs msg
   -- With the command's context and naming context, as `logErrorAt` gives them to a message (`addMessageContext`,
   -- `logMessage`).
   let msg ← addMessageContext (ex.toMessageData (← getOptions))
@@ -632,6 +639,13 @@ def inductiveUniverseWarning (s : FrameSpec) (levels : Array Level) : IO (Out Un
   logWarning <| m!"Inferred universe level for type may be unnecessarily high. The inferred resulting universe is{indentD <| mkSort result}\nbut it possibly could be{indentD <| mkSort ideal}\nExplicitly providing a resulting universe with no metavariables will silence this warning."
     ++ .note m!"The elaborated resulting universe after constructor elaboration is{indentD <| mkSort u}\nThe inference algorithm attempts to compute the smallest level for `{r}` such that all universe constraints for all constructor fields are satisfied, with some approximations. The following derived constraint(s) are the cause of this possible unnecessarily high universe:{MessageData.joinSep constraints.toList ""}\nFor example, if the resulting universe is of the form `Sort (?r + 1)` and a constructor field is in universe `Sort u`, the constraint `u ≤ ?r + 1` leads to the unnecessarily high resulting universe `Sort (u + 1)`. Using `Sort (max 1 u)` avoids this universe bump, if using it is possible."
 
+/-- The kernel's refusal of a declaration it checked after the command that added it (`addDeclCore`'s checking task):
+`Kernel.Exception.toMessageData` of `kernelException`, logged as an error at the reference. -/
+def nativeKernelMessage (s : FrameSpec) (env : Environment) (lctx : LocalContext) (kind : Nat) (names : Array Name)
+    (exprs : Array Expr) (msg : String) : IO (Out Unit) :=
+  runFrame s do
+    logError ((kernelException env lctx kind names exprs msg).toMessageData (← getOptions))
+
 /-- Report a stand-alone tactic suggestion at the keyword while replacing its whole original tactic. -/
 def nativeTacticSuggestion (s : FrameSpec) (original : Syntax) (replacement : TSyntax `tactic) : IO (Out Unit) :=
   runFrame s do
@@ -911,6 +925,10 @@ def simpCallbackEnv (config : Simp.Config) (cached : Option SimpTheoremsArray) (
 def mkError (msg : String) : Exception :=
   .error .missing (MessageData.ofFormat (.text msg))
 
+/-- The error `addDecl` throws for the kernel exception `ex` (`throwKernelException`). -/
+def kernelError (ex : Kernel.Exception) (opts : Options) : Exception :=
+  .error .missing (ex.toMessageData opts)
+
 /-- The internal exception caught when instance search waits for unresolved metavariables. -/
 def mkStuckException (_ : Unit) : Exception :=
   .internal isDefEqStuckExceptionId
@@ -1161,6 +1179,22 @@ command. -/
 def runEraseAttribute (s : FrameSpec) (attrName decl : Name) (stx : Syntax) :
     IO (Option (Environment × Nat × Array Elab.InfoTree × Option (List Command.Scope))) :=
   runCommand s (fun _ => Command.liftTermElabM <| Attribute.erase decl attrName) stx
+
+/-- `finalizeImport`'s map of the imported constants at the private level (`SMap.map₁`): the constants of each of
+`moduleData` in turn, into a map made with room for all of them, a constant imported again replaced or kept as
+`subsumesInfo` decides. -/
+def importedConstantMap (moduleData : Array ModuleData) : Std.HashMap Name ConstantInfo := Id.run do
+  let numConsts := moduleData.foldl (init := 0) fun n data => n + data.constants.size
+  let mut map : Std.HashMap Name ConstantInfo := Std.HashMap.emptyWithCapacity (capacity := numConsts)
+  for data in moduleData do
+    for cname in data.constNames, cinfo in data.constants do
+      match map.getThenInsertIfNew? cname cinfo with
+      | (cinfoPrev?, map') =>
+        map := map'
+        if let some cinfoPrev := cinfoPrev? then
+          if Lean.subsumesInfo map cinfo cinfoPrev then
+            map := map.insert cname cinfo
+  return map
 
 /-- The entries of the current module that extension `ext` exports (its `exportEntriesFn` on `env`'s state). -/
 unsafe def moduleEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) :

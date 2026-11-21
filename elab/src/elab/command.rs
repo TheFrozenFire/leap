@@ -565,10 +565,10 @@ impl<C: Core> Elab<C> {
         let value = crate::env::strip_unexported_mdata(self.m.st(), el.value);
         let theorem = el.kind == super::decl::DeclKind::Theorem || (el.kind == super::decl::DeclKind::Instance && self.m.is_prop(ty));
         let kind = match el.kind {
-            _ if theorem => crate::env::Kind::Thm { value },
-            super::decl::DeclKind::Abbrev => crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev },
-            super::decl::DeclKind::Opaque => crate::env::Kind::Opaque { value },
-            _ => crate::env::Kind::Def { value, hints: el.hints.unwrap_or_else(|| self.regular_hints(value)) },
+            _ if theorem => crate::env::Kind::Thm { value, all: el.all },
+            super::decl::DeclKind::Abbrev => crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev, all: el.all, partial: false },
+            super::decl::DeclKind::Opaque => crate::env::Kind::Opaque { value, all: el.all },
+            _ => crate::env::Kind::Def { value, hints: el.hints.unwrap_or_else(|| self.regular_hints(value)), all: el.all, partial: false },
         };
         let export = if el.as_is { crate::modules::Exported::AsIs } else { exported(theorem, self.exporting()) };
         let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.arg(5).nargs() > 0 }, export);
@@ -579,19 +579,30 @@ impl<C: Core> Elab<C> {
                 consts.push(main.clone());
             }
             let (ty, value) = (crate::env::strip_unexported_mdata(self.m.st(), a.ty), crate::env::strip_unexported_mdata(self.m.st(), a.value));
-            let kind = match a.kind {
-                super::decl::AuxKind::Thm | super::decl::AuxKind::ExposedThm => crate::env::Kind::Thm { value },
-                super::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value, hints },
-                super::decl::AuxKind::Opaque => crate::env::Kind::Opaque { value },
-                super::decl::AuxKind::Axiom => crate::env::Kind::Axiom,
-            };
+            let kind = a.const_kind(value);
             consts.push((crate::env::Const { name: a.name, lparams: a.lparams.clone(), ty, kind, unsafe_: a.unsafe_ }, a.exported));
         }
         if el.aux_before >= aux.len() {
             consts.push(main);
         }
         self.commit_aux_info();
+        // `addDecl` under `withRef preDef.ref`: each declaration's identifier.
+        // An example's is its keyword (`mkDefViewOfExample`'s identifier).
+        let decl_id = |me: &Self, cmd: &Syntax| {
+            let d = cmd.arg(1);
+            if d.kind() == me.k.instance { d.arg(3).arg(0) } else if d.kind() == me.k.example { d.arg(0) } else { d.arg(1) }
+        };
+        let main_id = decl_id(self, &commands[0]);
         for (c, e) in consts {
+            // A declaration of the block at its identifier, an auxiliary one where it was made.
+            let reference = match names.iter().position(|&n| n == c.name) {
+                Some(i) => decl_id(self, &commands[i]),
+                None => self.decl_refs.get(&c.name).cloned().unwrap_or_else(|| main_id.clone()),
+            };
+            self.with_ref(&reference, |me| {
+                me.note_added(c.name);
+                me.warn_if_uses_sorry(&c)
+            })?;
             self.publish_decl(c, e)?;
         }
         // Attributes run on the main branch, without the realizations known only on the proof branch.
@@ -690,9 +701,8 @@ impl<C: Core> Elab<C> {
             None => self.m.st().names.append(self.scope.ns, id),
         };
         let name = if private { self.mk_private_name(name) } else { name };
-        if self.m.find(name).is_some() {
-            return err(format!("'{}' has already been declared", self.m.st_ref().names.display(name)));
-        }
+        // `applyVisibility`.
+        self.with_ref(&decl_id, |me| me.check_not_already_declared(name))?;
         Ok(name)
     }
 
@@ -856,7 +866,7 @@ impl<C: Core> Elab<C> {
             }
         }
         if let Err(e) = self.m.declare_inductive(&block) {
-            self.add_as_axiom(&block);
+            self.add_block_as_axiom(&block);
             return Err(Ex::Error(e.into()));
         }
         // `elabInductiveViews` compiles the types before their constructions; a `meta` type and its constructors are
@@ -1119,24 +1129,18 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// `addDecl`'s `addAsAxiom` for an inductive block the kernel refused, against follow-up errors: the first of the
-    /// block's names (`Declaration.getNames`) the kernel accepts as an axiom of type `sorryAx Prop true`, which is the
-    /// first one not declared.
-    fn add_as_axiom(&mut self, block: &[crate::env::Const]) {
+    /// `addDecl`'s `addAsAxiom` for an inductive block the kernel refused, against follow-up errors: the axiom for
+    /// the block's names (`Declaration.getNames`: each type, its recursor and its constructors).
+    fn add_block_as_axiom(&mut self, block: &[crate::env::Const]) {
         let mut names = Vec::new();
         for k in block.iter().filter(|k| matches!(k.kind, crate::env::Kind::Induct { .. })) {
             names.push(k.name);
             names.push(self.m.st().names.str(k.name, "rec"));
             names.extend(block.iter().filter(|c| matches!(&c.kind, crate::env::Kind::Ctor { induct, .. } if *induct == k.name)).map(|c| c.name));
         }
-        let Some(name) = names.into_iter().find(|&n| self.m.find(n).is_none()) else { return };
-        let st = self.m.st();
-        let (sorry, true_) = (st.names.of("sorryAx"), st.names.of("Bool.true"));
-        let one = st.lv.succ(crate::level::LevelStore::ZERO);
-        let (f, p, t) = (st.cnst(sorry, &[one]), st.sort(crate::level::LevelStore::ZERO), st.cnst(true_, &[]));
-        let ty = st.app(f, p);
-        let ty = st.app(ty, t);
-        self.m.add_const(crate::env::Const { name, lparams: vec![], ty, kind: crate::env::Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
+        let Some(axiom) = self.add_as_axiom(&names, None) else { return };
+        let name = axiom.name;
+        self.m.add_const(axiom, crate::modules::Exported::AsIs);
         let added = self.m.env().get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
     }
@@ -1371,7 +1375,7 @@ impl<C: Core> Elab<C> {
                 let ty = me.m.infer(value)?;
                 let ty = me.m.instantiate_mvars(ty);
                 let unsafe_ = me.mentions_unsafe(ty) || me.mentions_unsafe(value);
-                let c = crate::env::Const { name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_ };
+                let c = crate::env::Const { name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false }, unsafe_ };
                 me.add_structure_derived(c, &[])?;
                 me.fork_command_aux_names(1);
             }
@@ -1593,14 +1597,12 @@ impl<C: Core> Elab<C> {
         self.commit_aux_info();
         for a in made {
             let (ty, value) = (crate::env::strip_unexported_mdata(self.m.st(), a.ty), crate::env::strip_unexported_mdata(self.m.st(), a.value));
-            let kind = match a.kind {
-                super::decl::AuxKind::Thm | super::decl::AuxKind::ExposedThm => crate::env::Kind::Thm { value },
-                super::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value, hints },
-                super::decl::AuxKind::Opaque => crate::env::Kind::Opaque { value },
-                super::decl::AuxKind::Axiom => crate::env::Kind::Axiom,
-            };
+            let kind = a.const_kind(value);
             let name = a.name;
-            self.publish_decl(crate::env::Const { name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ }, a.exported)?;
+            let c = crate::env::Const { name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ };
+            self.note_added(c.name);
+            self.warn_if_uses_sorry(&c)?;
+            self.publish_decl(c, a.exported)?;
         }
         Ok(())
     }
@@ -2151,7 +2153,7 @@ impl<C: Core> Elab<C> {
             let made: Vec<super::decl::AuxDecl> = self.aux_decls.drain(before..).collect();
             for a in made {
                 let kind = match a.kind {
-                    super::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value: a.value, hints },
+                    super::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value: a.value, hints, all: crate::env::Block::Alone, partial: false },
                     _ => unreachable!("a tactic's syntax is a definition"),
                 };
                 let c = crate::env::Const { name: a.name, lparams: a.lparams, ty: a.ty, kind, unsafe_: false };
