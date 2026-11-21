@@ -256,7 +256,7 @@ fn do_elem_overrides_builtin<C: Core>(rt: &mut Rt<MetaHost<C>>, kind: Name) -> R
     }
     let f = super::fun(rt, "Leap.doElemOverridesBuiltin");
     let name = frame::Owned(syntax::lean_name(&mut rt.host, kind));
-    let is_override = rt.call_borrowing(f, &[state.0 as u64, name.0 as u64])? != 0;
+    let is_override = rt.call_borrowing(f, &[env.0 as u64, name.0 as u64])? != 0;
     rt.host.do_dispatch.overrides.insert(kind, is_override);
     Ok(is_override)
 }

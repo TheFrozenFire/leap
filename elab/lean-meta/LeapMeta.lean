@@ -1073,8 +1073,8 @@ def doIsPure (ops : Do.DoOpsRef) (value : Expr) : Option Expr :=
   ops.toDoOps.isPureApp? value
 
 /-- Whether the first visible registered handler takes precedence over a native builtin. -/
-def doElemOverridesBuiltin (state : KeyedDeclsAttribute.ExtensionState Do.DoElab)
-    (kind : SyntaxNodeKind) : Bool :=
+def doElemOverridesBuiltin (env : Environment) (kind : SyntaxNodeKind) : Bool :=
+  let state := Do.doElemElabAttribute.ext.getState env
   let entries := state.table.findD kind []
   !entries.isEmpty && !(entries.find? fun entry => !state.erased.contains entry.declName).any (·.isBuiltin)
 
