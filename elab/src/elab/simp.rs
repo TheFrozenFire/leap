@@ -482,6 +482,10 @@ impl<C: Core> Elab<C> {
         ctx.steps = 0;
         ctx.cache.clear();
         ctx.dsimp_cache.clear();
+        self.simp_catching_runtime(ctx, e)
+    }
+
+    pub(crate) fn simp_catching_runtime(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
         // `withCatchingRuntimeEx`: a failure reports the diagnostics; a runtime one is nested in a `simp` error.
         match self.simp(ctx, e) {
             Err(ex) if ctx.cfg.catch_runtime && !crate::stack::exceeded() => {
