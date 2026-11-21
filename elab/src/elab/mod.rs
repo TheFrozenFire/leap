@@ -105,10 +105,9 @@ pub struct Scope {
     pub ns: Name,
     pub opens: Vec<OpenDecl>,
     pub univs: Vec<Name>,
+    /// Unique section-variable names from Lean's `include` and `omit` commands.
     pub includes: Vec<Name>,
     pub omits: Vec<Name>,
-    /// `omit [T]`: instance variables among the first `n` whose type is `T` (type, `n`).
-    pub omit_types: Vec<(Syntax, usize)>,
     /// Namespaces whose scoped entries are active.
     pub active: Vec<Name>,
     pub unification_hint_scope: crate::info::UnificationHintScopes,

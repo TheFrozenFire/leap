@@ -181,12 +181,6 @@ impl<C: Core> Elab<C> {
         let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
         self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars[var_fvars.len() - vars.len()..].iter().copied()).collect();
         let var_ids: Vec<u32> = var_fvars.iter().map(|&x| self.m.fvar_id(x)).collect();
-        let theorem_vars = if views.iter().any(|v| v.kind == DeclKind::Theorem) {
-            let names: Vec<Name> = var_ids.iter().map(|&id| self.m.fdecl(id).name).collect();
-            Some((names, self.omitted_section_types(&var_fvars, vars.len())?))
-        } else {
-            None
-        };
         // Headers (`elabHeaders`), each under its own name generator and from the scope's universe names, its binders'
         // locals gone after; every header must end with the same universe names (`checkLevelNames`).
         let mut headers: Vec<(Expr, usize)> = Vec::new();
@@ -268,10 +262,18 @@ impl<C: Core> Elab<C> {
             self.disable_private_decl_exports();
         }
         let mut values = Vec::new();
+        let mut theorem_vars = Vec::new();
         for (i, (v, &(header, nb))) in views.iter().zip(&headers).enumerate() {
             self.m.set_lctx(funs_lctx);
             self.decl_name = v.name;
             self.decl_short = v.short;
+            let included = if self.restrict_theorem_section_vars(v.kind) {
+                let used = self.header_sec_vars(&var_ids, header)?;
+                let erase: Vec<_> = var_ids.iter().copied().filter(|id| !used.contains(id)).collect();
+                let ctx = self.m.ctx_erase(funs_lctx, &erase);
+                self.m.set_lctx(ctx);
+                Some(used)
+            } else { None };
             let t = self.m.instantiate_mvars(header);
             let mut xs = Vec::with_capacity(nb);
             let mut rest = t;
@@ -298,17 +300,14 @@ impl<C: Core> Elab<C> {
                 })
             }))?;
             let value = self.m.mk_lambda(&xs, body)?;
-            values.push(self.m.instantiate_mvars(value));
+            let value = self.m.instantiate_mvars(value);
+            if let Some(used) = &included {
+                self.warn_unused_section_vars(&v.decl, v.name, header, value, &var_ids, used)?;
+            }
+            values.push(value);
+            theorem_vars.push(included);
         }
         self.m.set_lctx(funs_lctx);
-        if let Some((names, omitted)) = &theorem_vars {
-            for ((view, &(header, _)), &value) in views.iter().zip(&headers).zip(&values) {
-                if view.kind == DeclKind::Theorem {
-                    let included = self.header_sec_vars(&var_ids, header, names, omitted)?;
-                    self.warn_unused_section_vars(&view.decl, view.name, header, value, &var_ids, &included)?;
-                }
-            }
-        }
         // Lean's `fillHolesFromWhereFinally` for each definition in the mutual block.
         for (v, value) in views.iter().zip(values.iter_mut()) {
             *value = self.fill_holes_from_where_finally(v.name, *value, &v.val)?;
@@ -334,7 +333,7 @@ impl<C: Core> Elab<C> {
                     value: values[i],
                     fun_local: Some(fun_locals[i]),
                     var_ids: var_ids.clone(),
-                    used: None,
+                    used: theorem_vars[i].clone(),
                     user_univs: user_univs.clone(),
                     modifiers: v.modifiers.clone(),
                     termination,
@@ -352,7 +351,8 @@ impl<C: Core> Elab<C> {
             let h = self.m.instantiate_mvars(h);
             es.extend([h, v]);
         }
-        let used = self.used_vars(&var_ids, &es);
+        let mut used = self.used_vars(&var_ids, &es);
+        used.extend(theorem_vars.into_iter().flatten().flatten());
         let section_vars: Vec<u32> = var_ids.iter().copied().filter(|x| used.contains(x)).collect();
         let args: Vec<Expr> = section_vars.iter().map(|&x| self.m.st().fvar(x)).collect();
         let mut preds = Vec::new();

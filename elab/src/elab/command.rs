@@ -2260,31 +2260,9 @@ impl<C: Core> Elab<C> {
                 }
             }
         } else if k == self.k.include {
-            for u in c.arg(1).args() {
-                if let Some(n) = u.ident_name() {
-                    self.scope.includes.push(n);
-                    self.scope.omits.retain(|&x| x != n);
-                }
-            }
+            self.with_ref(c, |me| me.lean_builtin_command("Lean.Elab.Command.elabInclude", "include", false, &c.to_stx()))?;
         } else if k == self.k.omit {
-            for u in c.arg(1).args() {
-                if let Some(n) = u.ident_name() {
-                    self.scope.omits.push(n);
-                    self.scope.includes.retain(|&x| x != n);
-                } else if u.kind() == self.k.inst_binder {
-                    // `[x : T]` omits `x`; `[T]` the variables declared so far whose type is `T`.
-                    match u.arg(1).arg(0).ident_name() {
-                        Some(n) => {
-                            self.scope.omits.push(n);
-                            self.scope.includes.retain(|&x| x != n);
-                        }
-                        None => {
-                            let n = self.scope.vars.len();
-                            self.scope.omit_types.push((u.arg(2), n));
-                        }
-                    }
-                }
-            }
+            self.with_ref(c, |me| me.lean_builtin_command("Lean.Elab.Command.elabOmit", "omit", false, &c.to_stx()))?;
         } else if k == self.k.attribute {
             self.process_attribute(c)?;
         } else if k == self.k.set_option {

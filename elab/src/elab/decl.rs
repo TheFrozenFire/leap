@@ -1121,8 +1121,6 @@ impl<C: Core> Elab<C> {
         // variables bound.
         self.add_decl_univs(decl_id)?;
         self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars[var_fvars.len() - vars.len()..].iter().copied()).collect();
-        let var_names: Vec<Name> = var_fvars.iter().map(|&x| self.m.fdecl(self.m.fvar_id(x)).name).collect();
-        let omitted = self.omitted_section_types(&var_fvars, vars.len())?;
         // Header (Lean's `elabHeaders`).
         let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
         let ty_spec = sig.arg(1);
@@ -1170,7 +1168,9 @@ impl<C: Core> Elab<C> {
         let user_univs = self.level_names.clone();
         // Section variables of the declaration.
         let var_ids: Vec<u32> = var_fvars.iter().map(|&x| self.m.fvar_id(x)).collect();
-        let used_for_thm = if kind == DeclKind::Theorem { Some(self.header_sec_vars(&var_ids, header, &var_names, &omitted)?) } else { None };
+        let used_for_thm = if self.restrict_theorem_section_vars(kind) {
+            Some(self.header_sec_vars(&var_ids, header)?)
+        } else { None };
         // Body.
         let saved = self.m.lctx();
         if let Some(used) = &used_for_thm {
@@ -1607,34 +1607,14 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// The section instances excluded by `omit [T]`.
-    pub(super) fn omitted_section_types(&mut self, var_fvars: &[Expr], variables: usize) -> R<Vec<u32>> {
-        let n_autos = var_fvars.len() - variables;
-        // `omit [T]`, resolved against the variables as Lean's `elabOmit` does.
-        let mut omitted: Vec<u32> = Vec::new();
-        for (stx, n) in self.scope.omit_types.clone() {
-            let t = self.without_err_to_sorry(|me| {
-                let t = me.elab_type(&stx)?;
-                me.synthesize(Postpone::No)?;
-                Ok(t)
-            })?;
-            for &x in &var_fvars[..n_autos + n] {
-                let xt = self.m.fdecl(self.m.fvar_id(x)).ty;
-                let s = self.m.save();
-                let same = self.m.is_def_eq(t, xt)?;
-                self.m.restore(s);
-                if same {
-                    omitted.push(self.m.fvar_id(x));
-                }
-            }
-        }
-        Ok(omitted)
+    pub(super) fn restrict_theorem_section_vars(&self, kind: DeclKind) -> bool {
+        kind == DeclKind::Theorem && self.scope_option("deprecated.oldSectionVars").as_deref() != Some("true")
     }
 
     /// Lean's `unusedSectionVars` at the end of a theorem's body.
     pub(super) fn warn_unused_section_vars(&mut self, reference: &Syntax, name: Name, header: Expr, value: Expr,
         vars: &[u32], included: &[u32]) -> R<()> {
-        if included.is_empty() || self.scope_option("deprecated.oldSectionVars").as_deref() == Some("true")
+        if included.is_empty()
             || !self.default_on_linter_enabled("linter.unusedSectionVars")?
             || self.has_sorry(header) || self.has_sorry(value)
         {
@@ -1645,10 +1625,7 @@ impl<C: Core> Elab<C> {
         for &id in vars.iter().filter(|id| included.contains(id)) {
             let decl = self.m.fdecl(id);
             let ty = decl.ty;
-            // Lean's includedVars holds unique section-variable names.
-            if self.scope.vars.iter().any(|var| var.uid == decl.name && self.scope.includes.contains(&var.name)) {
-                used.push(id);
-            }
+            if self.scope.includes.contains(&decl.name) { used.push(id); }
             used.extend(self.fvars_of(ty));
         }
         let mut unused = Vec::new();
@@ -1676,23 +1653,27 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `withHeaderSecVars`: variables used in the header, included,
     /// their dependencies, and instance variables whose types they cover.
-    pub(super) fn header_sec_vars(&mut self, var_ids: &[u32], header: Expr, var_names: &[Name], omitted: &[u32]) -> R<Vec<u32>> {
+    pub(super) fn header_sec_vars(&mut self, var_ids: &[u32], header: Expr) -> R<Vec<u32>> {
         let mut used = self.fvars_of(header);
-        for (i, &x) in var_ids.iter().enumerate() {
-            if self.scope.includes.contains(&var_names[i]) && !used.contains(&x) {
-                used.push(x);
+        let names: rustc_hash::FxHashMap<_, _> = self.section_fvars.iter().map(|&(uid, e)| (self.m.fvar_id(e), uid)).collect();
+        for &id in var_ids {
+            if names.get(&id).is_some_and(|uid| self.scope.includes.contains(uid)) && !used.contains(&id) {
+                used.push(id);
             }
         }
         self.add_dependencies(&mut used);
-        for (i, &x) in var_ids.iter().enumerate() {
-            if self.scope.omits.contains(&var_names[i]) || omitted.contains(&x) {
-                continue;
+        let is_omitted = |me: &Self, id: u32| names.get(&id).is_some_and(|uid| me.scope.omits.contains(uid));
+        for &id in &used {
+            if is_omitted(self, id) {
+                let var = self.m.st().fvar(id);
+                return self.throw_msg(crate::md!["cannot omit referenced section variable `", var, "`"]);
             }
-            if self.m.fdecl(x).bi == BI::Inst && !used.contains(&x) {
-                let t = self.m.fdecl(x).ty;
-                let fs = self.fvars_of(t);
-                if fs.iter().all(|f| used.contains(f)) {
-                    used.push(x);
+        }
+        for &id in var_ids {
+            if !is_omitted(self, id) && self.m.fdecl(id).bi == BI::Inst && !used.contains(&id) {
+                let ty = self.m.fdecl(id).ty;
+                if self.fvars_of(ty).iter().all(|id| used.contains(id)) {
+                    used.push(id);
                 }
             }
         }
