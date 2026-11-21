@@ -4,9 +4,7 @@
 use super::cmd::{attr_kind, private_name};
 use super::quot::{Alternative, Pat, Q};
 use super::{Host, Out, R, arg, ident, is_none};
-use crate::env::Const;
 use crate::name::{Name, Part};
-use crate::modules::Exported;
 use crate::parse::module::Kind;
 use crate::parse::stx::Stx;
 use crate::syntax::Syntax;
@@ -208,17 +206,24 @@ pub fn rules<H: Host>(h: &mut H, kind: Kind, k: Name, mut alts: Vec<Alternative>
     alts.push(Alternative::generated(vec![Pat::Hole], throw));
     let body = q.compile_alternatives(vec![Syntax::ident(x)], alts)?;
     let value = q.fun_pub(x, body);
-    for (c, exported) in elab_def(h, name, "Lean.Macro", &value, attrs)? {
-        if c.name == name { out.add_meta_def(h, c, exported) } else { out.add_const(h, c, exported) }
-    }
+    elab_def(h, name, "Lean.Macro", &value, attrs, out)?;
     out.macros.push((k, name, kind));
     Ok(name)
 }
 
 /// The definition `name : ty := value` as `meta def` adds it, after the auxiliary declarations it makes.
-pub fn elab_def<H: Host>(h: &mut H, name: Name, ty: &str, value: &Syntax, attrs: &Stx) -> R<Vec<(Const, Exported)>> {
+pub fn elab_def<H: Host>(h: &mut H, name: Name, ty: &str, value: &Syntax, attrs: &Stx, out: &mut Out) -> R<()> {
     let ty = h.st().names.of(ty);
-    h.elab_value(value, ty, name, attrs)
+    let definition = h.elab_value(value, ty, name, attrs)?;
+    for (c, exported) in definition.consts {
+        if c.name == name {
+            out.add_meta_def(h, c, exported);
+        } else {
+            out.add_const(h, c, exported);
+        }
+    }
+    out.groups.extend(definition.groups);
+    Ok(())
 }
 
 /// The macro of kind `k` whose alternatives are `alts` (a pattern and its quotation's content), for native expansion
@@ -313,9 +318,7 @@ pub fn elab_aux<H: Host>(h: &mut H, kind: Kind, attr_kind: &Stx, k: Name, cat: O
     };
     let er = h.st().names.of("elabRules");
     let name = aux_def_name(h, &[er, k], matches!(kind, Kind::Local));
-    for (c, exported) in elab_def(h, name, ty, &value, attrs)? {
-        if c.name == name { out.add_meta_def(h, c, exported) } else { out.add_const(h, c, exported) }
-    }
+    elab_def(h, name, ty, &value, attrs, out)?;
     let attrs = with_attribute(h, attrs, attr_kind, attr, k);
     out.decorate(h, name, doc, &attrs);
     Ok(())
