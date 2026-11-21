@@ -1621,17 +1621,15 @@ impl<C: Core> Elab<C> {
             }
             let original = inst.arg(1);
             let attr = me.expand_attr_macros(&original, 0)?;
-            if attr.kind().is_anon() {
+            let Some(name) = me.attr_syntax_name(&attr) else {
                 return me.with_ref(&attr, |_| err("Unknown attribute"));
-            }
+            };
             let instance = if std::rc::Rc::ptr_eq(&attr.0, &original.0) {
                 inst.clone()
             } else {
                 inst.set_arg(1, attr)
             };
             if me.in_file {
-                let name = me.attr_inst_name(&instance);
-                let name = me.m.n(&name);
                 me.check_attribute_use(name)?;
             }
             Ok(instance)
@@ -1658,14 +1656,22 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    pub(super) fn attr_inst_name(&mut self, inst: &Syntax) -> String {
-        let attr = inst.arg(1);
-        if attr.kind() == self.m.n("Lean.Parser.Attr.simple") {
+    fn attr_syntax_name(&mut self, attr: &Syntax) -> Option<Name> {
+        let kind = attr.kind_in(&mut self.m.st().names);
+        if kind == self.m.n("Lean.Parser.Attr.simple") {
             let n = attr.arg(0).ident_name().unwrap_or(Name::ANON);
-            let n = self.m.st().names.erase_macro_scopes(n);
-            return self.m.st_ref().names.display(n);
+            return Some(self.m.st().names.erase_macro_scopes(n));
         }
-        self.m.st_ref().names.last_str(attr.kind()).unwrap_or_default().to_string()
+        let names = &mut self.m.st().names;
+        match names.part(kind) {
+            crate::name::Part::Str(s) => Some(names.mk(Name::ANON, crate::name::Part::Str(s))),
+            _ => None,
+        }
+    }
+
+    pub(super) fn attr_inst_name(&mut self, inst: &Syntax) -> String {
+        let name = self.attr_syntax_name(&inst.arg(1)).unwrap_or(Name::ANON);
+        self.m.st_ref().names.display(name)
     }
 
     /// Whether Lean applies the attribute `inst` after compilation (its `applicationTime`): of the builtin ones,
