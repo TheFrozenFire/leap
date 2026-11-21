@@ -413,6 +413,7 @@ fn unmapped<T>(why: &str) -> Result<T, String> {
 }
 
 /// User options elaborated by Lean's `elabSimpConfig`, retained for simproc callbacks.
+#[derive(Clone)]
 pub struct LeanSimpOptions(env::State);
 
 // Lean's Config has three object fields and one scalar byte per remaining field.
