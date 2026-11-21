@@ -1,6 +1,6 @@
 module
 
-meta import Lean.Elab.Tactic.Basic
+public import Lean.Elab.Tactic.Basic
 meta import Lean.Meta.Closure
 
 public section
