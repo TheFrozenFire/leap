@@ -1,5 +1,6 @@
 //! `rcases`, `obtain`, `rintro` (Lean's `Elab/Tactic/RCases.lean`) and Batteries' `by_contra`, on Lean's `MVarId.cases`
 //! (`Meta/Tactic/Cases.lean` and the `casesOn` instance of `MVarId.induction`).
+use crate::meta::kabstract::Occurrences;
 use super::Elab;
 use super::goal::FVarSubst;
 use super::tactic::Goals;
@@ -293,7 +294,7 @@ impl<C: Core> Elab<C> {
     fn generalize_term(&mut self, g: u32, e: Expr, name: Name) -> R<(u32, u32)> {
         let target = self.goal_type(g);
         let et = self.m.infer(e)?;
-        let abst = self.m.kabstract(target, e)?;
+        let abst = self.m.kabstract(target, e, &Occurrences::All)?;
         let t = self.m.st().pi(name, BI::Default, et, abst);
         let ng = self.new_goal_of(g, t);
         let v = self.m.st().app(ng, e);

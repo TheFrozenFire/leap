@@ -7,6 +7,7 @@ import all Lean.Meta.Tactic.Apply
 import all Lean.Environment
 import all Lean.Elab.StructInst
 import Lean.Meta.PPBinder
+import Lean.Elab.DeprecatedSyntax
 import Lean.Util.ProfilerServer
 public import Lean.Compiler.LCNF.Internalize
 public import Lean.Compiler.Options
@@ -679,6 +680,63 @@ def exceptionInfo (e : Exception) : IO (Nat × String) := do
     if Lean.Elab.isAbortExceptionId id then return (4, "")
     return (5, s!"internal exception {← id.getName}")
 
+def throwTacticOccurs (term goal : Expr) : MetaM Unit :=
+  throwError "Occurs check failed: Expression{indentExpr term}\ncontains the goal {goal}"
+
+def withInstancesNote (base : MetaM Unit) (e : Expr) : MetaM Unit :=
+  withInstancesTypeCheckNote e base
+
+def throwRewriteMotive (base : MetaM Unit) (goal motive : Expr) : MetaM Unit := do
+  try base catch ex =>
+    throwTacticEx `rewrite goal.mvarId! m!"\
+      motive is not type correct:{indentD motive}\nError: {ex.toMessageData}\
+      \n\n\
+      Explanation: The rewrite tactic rewrites an expression 'e' using an equality 'a = b' by the following process. \
+      First, it looks for all 'a' in 'e'. Second, it tries to abstract these occurrences of 'a' to create a function 'm := fun _a => ...', called the *motive*, \
+      with the property that 'm a' is definitionally equal to 'e'. \
+      Third, we observe that '{.ofConstName ``congrArg}' implies that 'm a = m b', which can be used with lemmas such as '{.ofConstName ``Eq.mpr}' to change the goal. \
+      However, if 'e' depends on specific properties of 'a', then the motive 'm' might not typecheck.\
+      \n\n\
+      Possible solutions: use rewrite's 'occs' configuration option to limit which occurrences are rewritten, \
+      or use 'simp' or 'conv' mode, which have strategies for certain kinds of dependencies \
+      (these tactics can handle proofs and '{.ofConstName ``Decidable}' instances whose types depend on the rewritten term, \
+      and 'simp' can apply user-defined '@[congr]' theorems as well)."
+
+def throwRewriteInvalid (heq type : Expr) : MetaM Unit := do
+  let valueDescr := if ← Meta.isProp type then "a proof of" else "a value of type"
+  throwError m!"Invalid rewrite argument: Expected an equality or iff proof or definition name, but{inlineExpr heq}is {valueDescr}{indentExpr type}"
+
+def throwRewriteMVar (lhs type : Expr) : MetaM Unit :=
+  throwError "Invalid rewrite argument: The pattern to be substituted is a metavariable (`{lhs}`) in this equality{indentExpr type}"
+
+def throwRewriteNoOccurrence (goal e lhs : Expr) : MetaM Unit := do
+  let (tgt, pat) ← addPPExplicitToExposeDiff e lhs
+  throwTacticEx `rewrite goal.mvarId! m!"Did not find an occurrence of the pattern{indentExpr pat}\nin the target expression{indentExpr tgt}"
+
+def throwRewriteDependent (goal motive e lhs : Expr) : MetaM Unit :=
+  throwTacticEx `rewrite goal.mvarId! <| m!"Motive is dependent:{indentD motive}"
+    ++ MessageData.note m!"The rewrite tactic cannot substitute terms on which the type of the target expression depends. \
+      The type of the expression{indentExpr e}\ndepends on the value{indentExpr lhs}"
+
+def throwRewriteAssigned (goal : Expr) : MetaM Unit :=
+  goal.mvarId!.checkNotAssigned `rewrite
+
+def throwRewriteAssignInstance (goal : Expr) : MetaM Unit :=
+  throwTacticEx `rewrite goal.mvarId! "failed to assign synthesized instance"
+
+def throwRewriteNoLocation (goal : Expr) : MetaM Unit :=
+  throwTacticEx `rewrite goal.mvarId! "Did not find an occurrence of the pattern in the current goal"
+
+def throwRewriteEquations (decl : Name) (hint : Bool) : MetaM Unit := do
+  let hint := if hint then MessageData.hint' m!"Try rewriting with `{Name.str decl unfoldThmSuffix}`" else m!""
+  throwError m!"Failed to rewrite using equation theorems for `{.ofConstName decl}`" ++ hint
+
+def throwRwaTypeMismatch (hyp actual target : Expr) : MetaM Unit := do
+  throwError "Type mismatch: The rewritten hypothesis{indentExpr hyp}\n{← Meta.mkHasTypeButIsExpectedMsg actual target}"
+
+def throwLocationFVar (e : Expr) : MetaM Unit :=
+  throwError "Unexpected term `{e}`; expected single reference to variable"
+
 /-- The error raised by the final type check of a native `simpa using`. -/
 def throwSimpaMismatch (term target actual h : Expr) : MetaM Unit :=
   Term.throwTypeMismatchError target actual h
@@ -983,6 +1041,15 @@ def simplifyOrSplitMatcherIf : Tactic.Tactic := fun _ => Tactic.liftMetaTactic f
   let some (pos, neg) ← splitIfTarget? g (useNewSemantics := true) | failure
   return [← trySubst pos.mvarId pos.fvarId, neg.mvarId]
 
+def isDeprecatedSyntax (env : Environment) (kind : SyntaxNodeKind) : Bool :=
+  (deprecatedSyntaxExt.getState env).contains kind
+
+def checkTacticSyntaxDeprecation (s : FrameSpec) : IO (Out Unit) :=
+  runFrame s do
+    let ctx ← readThe Term.Context
+    if ctx.checkDeprecated then
+      checkDeprecatedSyntax s.ref ctx.macroStack
+
 /-- A tactic handler returns the goal list at the point where it succeeded or threw. -/
 inductive TacticResult where
   | done (goals : List MVarId)
@@ -996,6 +1063,14 @@ def runTactic (s : FrameSpec) (tac : Tactic.Tactic) (elaborator : Name) (stx : S
       (do tac stx; return .done (← Tactic.getUnsolvedGoals))
       fun ex => return .failed (← Tactic.getGoals) ex
     run.run { elaborator, recover } |>.run' { goals }
+
+/-- Evaluate rewrite's generated configuration elaborator in the calling tactic context. -/
+def rewriteConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover : Bool) :
+    IO (Out (TransparencyMode × Bool × Meta.Occurrences)) :=
+  runFrame s do
+    let run := Tactic.elabRewriteConfig cfg
+    let config ← run.run { elaborator := ``Tactic.evalRewriteSeq, recover } |>.run' { goals }
+    return (config.transparency, config.offsetCnstrs, config.occs)
 
 /-- The term elaborator `elabFn` on `stx` with expected type `expectedType?`: the term, its metavariables
 instantiated; the synthetic metavariables it leaves pending go back to the native caller (`Out.pending`). -/
@@ -2767,6 +2842,7 @@ def realizationNativeOptions (opts : Options) : Array String := #[
   toString (Elab.async.get opts), toString (maxHeartbeats.get opts),
   toString (synthInstance.maxHeartbeats.get opts), toString (backward.inferInstanceAs.wrap.reuseSubInstances.get opts),
   toString (Lean.Meta.tactic.hygienic.get opts), toString (opts.getBool `tactic.simp.trace false),
+  toString (Lean.Meta.tactic.skipAssignedInstances.get opts),
   toString (backward.inferInstanceAs.wrap.get opts), toString (backward.inferInstanceAs.wrap.instances.get opts),
   toString (backward.inferInstanceAs.wrap.data.get opts)]
 

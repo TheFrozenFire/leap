@@ -2,6 +2,7 @@
 //! variants) of structurally and well-founded recursive functions, and functional case splitting principles
 //! (`f.fun_cases`, `f.fun_cases_unfolding`). The body of the function is replicated into its tail positions, each a
 //! case of the principle with the induction hypotheses of the recursive calls it makes.
+use crate::meta::kabstract::Occurrences;
 use super::super::Elab;
 use super::args_packer::ArgsPacker;
 use super::fixed_params::{FixedParamPerms, build_args};
@@ -207,7 +208,7 @@ impl<C: Core> Elab<C> {
                     let id = me.m.fvar_id(new);
                     let mut t = me.m.fdecl(id).ty;
                     for i in (0..ma.discrs.len()).rev() {
-                        let a = me.m.kabstract(t, ma.discrs[i])?;
+                        let a = me.m.kabstract(t, ma.discrs[i], &Occurrences::All)?;
                         t = me.m.st().instantiate1(a, xs[i]);
                     }
                     let tru = me.mk_const_app("True", &[], &[]);

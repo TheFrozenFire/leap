@@ -341,10 +341,6 @@ pub struct Elab<C: Core> {
     pub trace_simp: bool,
     /// The native simproc the dispatcher last found enabled, which a step it returns is recorded as.
     pub(super) simproc_fired: std::cell::RefCell<Option<String>>,
-    /// `Rewrite.Config.transparency` of the running rewrite: reducible, default for `erw`.
-    pub rw_transparency: crate::meta::Transparency,
-    /// `Rewrite.Config.occs` of the running rewrite: all occurrences, or the given ones (`nth_rw`).
-    pub rw_occs: tactic::Occs,
     /// omega's rendered head constant names, for this declaration.
     pub omega_heads: rustc_hash::FxHashMap<Name, std::rc::Rc<str>>,
     pub trace_omega: bool,
@@ -588,8 +584,6 @@ impl<C: Core> Elab<C> {
             realizing_async: false,
             trace_simp: std::env::var_os("LEAP_TRACE_SIMP").is_some(),
             simproc_fired: Default::default(),
-            rw_transparency: crate::meta::Transparency::Reducible,
-            rw_occs: tactic::Occs::All,
             omega_heads: Default::default(),
             trace_omega: std::env::var_os("LEAP_TRACE_OMEGA").is_some(),
             module: Name::ANON,
