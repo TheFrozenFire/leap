@@ -1102,9 +1102,14 @@ mod tests {
         assert_eq!(lifts.len(), 1);
         assert_eq!(result.1, span);
         assert!(result.arg(0).struct_eq(&result.arg(1)));
-        let disagree = Syntax::with_info(Node::Node(el.k.choice, vec![a, b]), span);
+        let disagree = Syntax::with_info(Node::Node(el.k.choice, vec![a.clone(), b.clone()]), span);
         let ex = el.expand_nested_actions(&disagree).unwrap_err();
         assert!(matches!(ex, Ex::Error(msg) if msg.contains("inconsistent syntax variants")));
+
+        let forbidden = Syntax::node(el.k.fun_, vec![a.clone()]);
+        let choices = Syntax::with_info(Node::Node(el.k.choice, vec![a, b, forbidden]), span);
+        let ex = el.expand_nested_actions(&choices).unwrap_err();
+        assert!(matches!(ex, Ex::Error(msg) if msg.contains("over a binder")));
     }
 
     #[test]
