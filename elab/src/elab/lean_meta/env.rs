@@ -3705,7 +3705,6 @@ lean_rt::prim! {
 /// the persistent state's payload, at this environment version.
 fn persistent_state_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64; 5]) -> R<u64> {
     let _meter = super::meters::enter(super::meters::Kind::Environment);
-    if !is_scalar(a[3] as O) || lean_states(env_exts(a[2] as O)?) { return rt.fallback(a); }
     let ext = unsafe { ctor_get(a[1] as O, 0) };
     let checked = unbx(a[3] as O) == 0;
     let exts = if checked { checked_exts(rt, a[2] as O)? } else { env_exts(a[2] as O)? };
@@ -3720,7 +3719,6 @@ fn persistent_state_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64; 5]) -> R<u64> {
 /// `SimplePersistentEnvExtension.getState._redArg`, as [`persistent_state_in`] takes its arguments: the state.
 fn simple_state_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64; 5]) -> R<u64> {
     let _meter = super::meters::enter(super::meters::Kind::Environment);
-    if !is_scalar(a[3] as O) || lean_states(env_exts(a[2] as O)?) { return rt.fallback(a); }
     let pair = persistent_state_in(rt, a)? as O;
     let value = unsafe { ctor_get(pair, 1) };
     inc(value);
@@ -3730,15 +3728,23 @@ fn simple_state_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64; 5]) -> R<u64> {
 
 lean_rt::prim! {
     fn persistent_state[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Obj, async_mode: Ref, async_decl: Obj) -> Obj {
-        owned(persistent_state_in(rt, &[inst.borrow().raw() as u64, ext.raw() as u64, env.borrow().raw() as u64,
-            async_mode.raw() as u64, async_decl.borrow().raw() as u64]))
+        let args = [inst.borrow().raw() as u64, ext.raw() as u64, env.borrow().raw() as u64,
+            async_mode.raw() as u64, async_decl.borrow().raw() as u64];
+        if !async_mode.is_scalar() || lean_states(env_exts(env.borrow().raw())?) {
+            return owned(rt.fallback(&args));
+        }
+        owned(persistent_state_in(rt, &args))
     }
 }
 
 lean_rt::prim! {
     fn simple_state[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Obj, async_mode: Ref, async_decl: Obj) -> Obj {
-        owned(simple_state_in(rt, &[inst.borrow().raw() as u64, ext.raw() as u64, env.borrow().raw() as u64,
-            async_mode.raw() as u64, async_decl.borrow().raw() as u64]))
+        let args = [inst.borrow().raw() as u64, ext.raw() as u64, env.borrow().raw() as u64,
+            async_mode.raw() as u64, async_decl.borrow().raw() as u64];
+        if !async_mode.is_scalar() || lean_states(env_exts(env.borrow().raw())?) {
+            return owned(rt.fallback(&args));
+        }
+        owned(simple_state_in(rt, &args))
     }
 }
 

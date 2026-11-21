@@ -658,6 +658,7 @@ pub struct Rt<H: Host> {
     specialized: ByText<H>,
     /// Original reduced bodies behind full-arity overrides, without the adapter back to the override.
     pub(crate) reduced_original: FxHashMap<u32, u32>,
+    pub(crate) exported_original: FxHashMap<u32, u32>,
     /// Initializers: a nullary declaration's value is computed by the `IO` action of its `[init]` function.
     pub inits: FxHashMap<u32, u32>,
     pub(crate) stack: Stack,
@@ -697,7 +698,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), native: None, prepared: None }
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), native: None, prepared: None }
     }
 
     #[inline]
@@ -790,10 +791,12 @@ impl<H: Host> Rt<H> {
         None
     }
 
-    /// Run the IR of the function a primitive of [`Rt::over_specialized`] or a borrowing [`Rt::over`] replaces, on the
-    /// arguments it received.
+    /// Run the original Lean implementation on the borrowed arguments received by an override.
     pub fn fallback(&mut self, args: &[u64]) -> R<u64> {
         let mut f = self.current();
+        if let Some(&imp) = self.exported_original.get(&f) {
+            return self.call_borrowing(imp, args);
+        }
         let reduced;
         let args = if let Some(&r) = self.reduced_original.get(&f) {
             reduced = self.fns[f as usize].head.as_ref().expect("full-arity signature").params.iter().zip(args)
@@ -835,6 +838,8 @@ impl<H: Host> Rt<H> {
     pub fn export(&mut self, f: u32, imp: u32) {
         if matches!(self.fns[f as usize].kind, Kind::Missing) {
             self.fns[f as usize].kind = Kind::Alias(imp);
+        } else if self.fns[f as usize].host {
+            self.exported_original.entry(f).or_insert(imp);
         }
     }
 
@@ -2804,6 +2809,34 @@ mod tests {
             unsafe { assert_eq!((*value).rc, 2); }
             dec(out);
         }
+        dec(value);
+    }
+
+    #[test]
+    fn override_can_call_the_lean_export_of_an_extern() {
+        fn fallback(rt: &mut Rt<TestHost>, args: &[u64]) -> R<u64> { rt.fallback(args) }
+        let mut rt = Rt::new(TestHost);
+        rt.over("opaque", fallback, Own::Borrow);
+        let f = named(&mut rt, "opaque");
+        rt.fns[f as usize].head = Some(DeclHead {
+            name: rt.fns[f as usize].name,
+            params: vec![Param { x: 0, borrow: true, ty: Ty::Object }],
+            ret: Ty::Object,
+            ext: Some(vec!["exported".into()]),
+            body: bx(0),
+        }.into());
+        let imp = ir(&mut rt, "implementation", 1, vec![Op::Ret { y: 0 }], vec![]);
+        let head = rt.fns[imp as usize].head.as_mut().unwrap();
+        head.params[0].ty = Ty::Object;
+        head.params[0].borrow = false;
+        head.ret = Ty::Object;
+        rt.export(f, imp);
+
+        let value = mk_string("borrowed by the extern");
+        let result = rt.call_borrowing(f, &[value as u64]).unwrap() as O;
+        assert_eq!(result, value);
+        unsafe { assert_eq!((*value).rc, 2); }
+        dec(result);
         dec(value);
     }
 
