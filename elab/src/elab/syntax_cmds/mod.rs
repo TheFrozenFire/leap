@@ -45,6 +45,8 @@ pub trait Host {
     fn section_var_uid(&self, id: Name) -> Option<Name>;
     /// The file's text, for identifiers' source text.
     fn source(&self) -> &str;
+    /// Log an error at its syntax, leaving the expansion available for elaboration.
+    fn log_error(&mut self, reference: &crate::syntax::Syntax, message: String) -> R<()>;
     /// A fresh hygienic name for a variable an expansion binds.
     fn fresh_name(&mut self, base: &str) -> Name;
     /// The variables a quotation's expansion binds, `info`, `scp` and `quotCtx`: hygienic names in the macro scope

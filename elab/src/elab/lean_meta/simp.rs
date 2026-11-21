@@ -1131,7 +1131,8 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
         s
     };
     let arg = expr(&mut rt.host, root).into_raw();
-    for o in [f, methods, sref, ms_ref, core_ctx, cs_ref] {
+    let core_ctx = boundary::core_at_depth(core_ctx, rt.host.elab().m.recursion_depth().current);
+    for o in [f, methods, sref, ms_ref, cs_ref] {
         inc(o);
     }
     let t1 = crate::instr::count();

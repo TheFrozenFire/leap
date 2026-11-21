@@ -74,38 +74,7 @@ impl<C: Core> Elab<C> {
 
     /// Whether `c` is defined by recursion (Lean's `isRecursiveDefinition`).
     pub(in crate::elab) fn is_recursive_definition(&self, c: Name) -> bool {
-        let i = self.m.info();
-        if i.structural_rec.contains_key(&c) || i.wf_rec.contains(&c) || i.partial_fixpoint.contains(&c) {
-            return true;
-        }
-        // WF also marks its packed function as recursive. Its equation info belongs to the source
-        // declaration, which is the prefix chosen by `mutualName` for a separate packed function.
-        let owner = self.m.st_ref().names.prefix(c);
-        match self.rec_eqn_infos.get(&owner) {
-            Some(info) => matches!(&**info, super::fun_ind::RecEqnInfo::Wf { non_rec, .. } if *non_rec == c),
-            None => self.m.env().wf.get(&owner).is_some_and(|info| info.non_rec == c),
-        }
-    }
-
-    /// Recursive calls that can justify splitting a matcher under the shallow splitting policy.
-    fn recursive_clique(&mut self, c: Name) -> Vec<Name> {
-        use super::fun_ind::RecEqnInfo;
-        if let Some(info) = self.rec_eqn_infos.get(&c) {
-            match &**info {
-                RecEqnInfo::Structural { decl_names, .. } | RecEqnInfo::Wf { decl_names, .. } => return decl_names.clone(),
-            }
-        }
-        if let Some(info) = self.m.env().structural.get(&c) {
-            return info.decl_names.clone();
-        }
-        if let Some(info) = self.m.env().wf.get(&c) {
-            return info.decl_names.clone();
-        }
-        if let Some(info) = self.pf_eqn_info(c) {
-            return info.decl_names.clone();
-        }
-        // A recursive packed function is a definition in its own right.
-        if self.is_recursive_definition(c) { vec![c] } else { Vec::new() }
+        self.m.info().recursive.contains(&c)
     }
 
     /// Lean's `mkEqLikeNameFor`: `c.suffix`, private to the current module unless `c`'s body is public.
@@ -493,7 +462,12 @@ impl<C: Core> Elab<C> {
         let saved = self.m.lctx();
         let types = self.with_new_mctx_depth(|me| {
             let (_, goal) = me.forall_bounded_clean(target, usize::MAX);
-            let names = if me.m.opts().deep_recursive_split { Vec::new() } else { me.recursive_clique(c) };
+            let names = if !me.m.opts().deep_recursive_split && me.is_recursive_definition(c) {
+                let info = me.m.find(c).expect("the owner of the equation");
+                info.all().to_vec()
+            } else {
+                Vec::new()
+            };
             let old = me.m.transparency();
             me.m.set_transparency(Transparency::Reducible);
             let types = me.mk_eqn_types(&names, goal);
