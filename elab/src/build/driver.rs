@@ -91,7 +91,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let deps = out.join("deps");
     let (dexport, dmeta, visibility) = layout.deps_dirs(export, meta, &deps);
     let mut settings = super::options::resolve(project, lake_workspace, &deps, &targets);
-    let roots: Vec<String> = layout.roots().iter().map(|n| n.to_string()).collect();
+    let roots: Vec<String> = layout.roots(&order).into_iter().map(str::to_owned).collect();
     std::fs::write(deps.join("roots.txt"), roots.iter().map(|n| format!("{n}\n")).collect::<String>()).expect("write roots.txt");
     // The meta layer imports the dependencies alone; the project's modules are the build's own.
     startup_phase("input plan", &mut phase);

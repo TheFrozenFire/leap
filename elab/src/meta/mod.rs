@@ -573,6 +573,8 @@ pub struct Opts {
     pub max_synth_pending_depth: u32,
     /// `autoImplicit`
     pub auto_implicit: bool,
+    /// `autoLift`
+    pub auto_lift: bool,
     /// `relaxedAutoImplicit`
     pub relaxed_auto_implicit: bool,
     /// `match.ignoreUnusedAlts`
@@ -662,6 +664,7 @@ impl Default for Opts {
             lazy_whnf_core: true,
             max_synth_pending_depth: 1,
             auto_implicit: true,
+            auto_lift: true,
             relaxed_auto_implicit: true,
             match_ignore_unused_alts: false,
             wrap_inferred_instances: true,
@@ -728,6 +731,7 @@ impl Opts {
             "backward.isDefEq.lazyWhnfCore" => self.lazy_whnf_core = on,
             "maxSynthPendingDepth" => self.max_synth_pending_depth = value.parse().expect("maxSynthPendingDepth: number expected"),
             "autoImplicit" => self.auto_implicit = on,
+            "autoLift" => self.auto_lift = on,
             "relaxedAutoImplicit" => self.relaxed_auto_implicit = on,
             "match.ignoreUnusedAlts" => self.match_ignore_unused_alts = on,
             "backward.inferInstanceAs.wrap" => self.wrap_inferred_instances = on,
@@ -2054,6 +2058,7 @@ impl Meta {
         // recorded is computed again, and records it again.
         if zeta_undone {
             self.caches.whnf.clear();
+            crate::shared::clear_map(&mut self.caches.diagnostic_whnf);
             self.caches.unfold.clear();
             self.caches.matcher.clear();
             self.whnf_memo = empty_whnf_memo();
