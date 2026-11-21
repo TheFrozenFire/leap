@@ -1431,19 +1431,6 @@ fn hand_info_trees<C: Core>(rt: &mut Rt<H<C>>, trees0: usize, core_ref: O, ms_re
     super::info::push_core_trees(rt, core_ref, mctx, &trees)
 }
 
-fn message_parts<C: Core>(host: &mut H<C>, parts: &[crate::meta::MessagePart]) -> O {
-    use crate::meta::MessagePart::*;
-    let parts = parts.iter().map(|part| match part {
-        Text(s) => super::syntax::mk(0, &[mk_string(s)]),
-        Indent(e) => super::syntax::mk(1, &[expr(host, *e).into_raw()]),
-        TypeMismatch(a, b) => super::syntax::mk(2, &[expr(host, *a).into_raw(), expr(host, *b).into_raw()]),
-        ConstName(n) => super::syntax::mk(3, &[super::syntax::lean_name(host, *n)]),
-        Note(parts) => super::syntax::mk(4, &[message_parts(host, parts)]),
-        Hint(s) => super::syntax::mk(5, &[mk_string(s)]),
-        Goal(e) => super::syntax::mk(6, &[expr(host, *e).into_raw()]),
-    }).collect::<Vec<_>>();
-    lean_rt::prims::array::mk_array(&parts)
-}
 
 /// Build the throwing MetaM operation in the context in which the diagnostic arises.
 pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::meta::Msg) -> R<super::env::State> {
@@ -1451,12 +1438,11 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
     use crate::meta::Msg;
     let lean = match msg {
         Msg::Text => "Leap.throwText",
-        Msg::Parts(_) => "Leap.throwMessageParts",
         Msg::Throw { lean, .. } => lean.name(),
+        Msg::Data { .. } => "Leap.throwData",
     };
     let mut args: Vec<State> = match msg {
         Msg::Text => vec![State(mk_string(text))],
-        Msg::Parts(parts) => vec![State(message_parts(&mut rt.host, parts))],
         Msg::Throw { lean: crate::meta::LeanThrow::RflUnsolved { heq }, args } => {
             let (goal, rest) = args.split_first().expect("rfl goal");
             let rest = Obj::array(rest.iter().map(|&e| expr(&mut rt.host, e)));
@@ -1473,6 +1459,7 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
             fixed.extend(args.iter().map(|&x| State(expr(&mut rt.host, x).into_raw())));
             fixed
         }
+        Msg::Data { data, .. } => vec![State(native_msg(rt, data).into_raw())],
     };
     meta_action(rt, lean, &mut args)
 }
@@ -1508,6 +1495,30 @@ pub(super) fn hint_action<C: Core>(rt: &mut Rt<H<C>>, message: &crate::meta::Err
     let mut args = vec![k, State(super::syntax::to_lean(&mut rt.host, &hint.reference)),
         State(mk_string(&hint.text)), State(lean_rt::prims::array::mk_array(&edits))];
     meta_action(rt, "Leap.throwWithHint", &mut args)
+}
+
+/// `Leap.NativeMsg` of `m` (owned).
+fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::MsgData) -> Obj {
+    use crate::meta::msg_data::MsgData;
+    let name = |rt: &mut Rt<H<C>>, n| {
+        unsafe { Ref::from_raw(super::syntax::lean_name(&mut rt.host, n)) }.to_owned()
+    };
+    match m {
+        MsgData::Text(s) => Obj::ctor(0, [Obj::string(s)], 0),
+        MsgData::Expr(e) => Obj::ctor(1, [expr(&mut rt.host, *e)], 0),
+        MsgData::Goal(g) => Obj::ctor(2, [super::handles::mvar_name(&mut rt.host, *g)], 0),
+        MsgData::ConstName(n) => Obj::ctor(3, [name(rt, *n)], 0),
+        MsgData::Name(n) => Obj::ctor(4, [name(rt, *n)], 0),
+        MsgData::Line => Obj::scalar(5),
+        MsgData::Nest(k, m) => Obj::ctor(6, [Obj::scalar(*k as usize), native_msg(rt, m)], 0),
+        MsgData::Compose(ms) => Obj::ctor(7, [Obj::array(ms.iter().map(|m| native_msg(rt, m)))], 0),
+        MsgData::InlineExpr(e) => Obj::ctor(8, [expr(&mut rt.host, *e)], 0),
+        MsgData::Note(ms) => Obj::ctor(9, [Obj::array(ms.iter().map(|m| native_msg(rt, m)))], 0),
+        MsgData::Tagged(t, m) => Obj::ctor(10, [name(rt, *t), native_msg(rt, m)], 0),
+        MsgData::Indent(e) => Obj::ctor(11, [expr(&mut rt.host, *e)], 0),
+        MsgData::HasTypeButIsExpected(a, b) => Obj::ctor(12, [expr(&mut rt.host, *a), expr(&mut rt.host, *b)], 0),
+        MsgData::Hint(s) => Obj::ctor(13, [Obj::string(s)], 0),
+    }
 }
 
 /// A partially applied MetaM function, including any erased type arguments before its fixed arguments.

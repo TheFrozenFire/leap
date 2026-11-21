@@ -363,10 +363,10 @@ impl<C: Core> Elab<C> {
             _ => None,
         };
         let projection_error = |el: &mut Self, reason: String| {
-            use crate::meta::MessagePart;
+            use crate::meta::msg_data::MsgData;
             let parts = vec![
-                MessagePart::Text(format!("AppBuilder for `mkProjection`, {reason}")),
-                MessagePart::Indent(s), MessagePart::Text("\nhas type".into()), MessagePart::Indent(t),
+                MsgData::Text(format!("AppBuilder for `mkProjection`, {reason}")),
+                MsgData::Indent(s), MsgData::Text("\nhas type".into()), MsgData::Indent(t),
             ];
             Ex::Error(el.message_from_parts(parts))
         };

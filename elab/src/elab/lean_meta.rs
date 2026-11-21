@@ -2681,13 +2681,13 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn message_with_const(&mut self, before: impl Into<String>, name: crate::name::Name, after: impl Into<String>) -> crate::meta::ErrMsg {
-        use crate::meta::MessagePart::{ConstName, Text};
+        use crate::meta::msg_data::MsgData::{ConstName, Text};
         self.message_from_parts(vec![Text(before.into()), ConstName(name), Text(after.into())])
     }
 
-    pub(crate) fn message_from_parts(&mut self, parts: Vec<crate::meta::MessagePart>) -> crate::meta::ErrMsg {
-        let text = crate::meta::MessagePart::render(&parts, &self.m);
-        self.structured_message(text, crate::meta::Msg::Parts(parts))
+    /// The message composed of `parts`.
+    pub(crate) fn message_from_parts(&mut self, parts: Vec<crate::meta::msg_data::MsgData>) -> crate::meta::ErrMsg {
+        self.msg(crate::meta::msg_data::MsgData::Compose(parts))
     }
 
     /// Lean's throwError captures the diagnostic before speculative elaboration can restore its state.
@@ -2913,26 +2913,6 @@ impl<C: Core> Elab<C> {
         });
         rt.host.elab = saved;
         result.map(drop).map_err(|Trap(msg)| crate::meta::Ex::error(msg))
-    }
-
-    /// The error for the goals `goals` a tactic block leaves: Lean's message (`Term.reportUnsolvedGoals`), which the
-    /// meta layer renders; the first goal's type without it.
-    pub(super) fn unsolved_goals_error(&mut self, goals: &[u32]) -> crate::meta::Ex {
-        if self.discarding_errors > 0 {
-            return crate::meta::Ex::Error("unsolved goals".into());
-        }
-        let Some(meta) = Meta::<C>::get() else {
-            let ty = self.m.mdecl(goals[0]).ty;
-            let ty = self.m.instantiate_mvars(ty);
-            return crate::meta::Ex::Error(format!("unsolved goals: {}", self.show(ty)).into());
-        };
-        let saved = meta.rt.host.elab;
-        meta.rt.host.elab = self as *mut Elab<C>;
-        let r = meta.goals_message(goals, "Leap.unsolvedGoalsMessage");
-        meta.rt.host.elab = saved;
-        match r {
-            Ok(s) | Err(s) => crate::meta::Ex::Error(s.into()),
-        }
     }
 
     /// Lean's handler of the attribute `name`, whichever module registers it, applied to `decl` (`inst`, an
