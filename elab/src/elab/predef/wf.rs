@@ -703,7 +703,10 @@ impl<C: Core> Elab<C> {
             let (v, made) = self.with_aux_name_base(unary.name, |me| {
                 let rel = me.elab_wf_rel(&names, &perms, &fixed, &ap, arg_type, &measures)?;
                 me.fork_on_add_axioms(1);
-                let (v, made) = me.without_modifying_env(|me| me.mk_fix(&processed, &fixed, &ap, rel, &names, &decr));
+                let (v, made) = me.without_modifying_env(|me| {
+                    let value = me.mk_fix(&processed, &fixed, &ap, rel, &names, &decr)?;
+                    Ok(me.erase_rec_app_syntax(value))
+                });
                 Ok((v?, made))
             })?;
             Ok(self.unfold_decls_from(v, &made))
