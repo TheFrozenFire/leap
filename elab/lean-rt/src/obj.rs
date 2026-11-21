@@ -1175,6 +1175,15 @@ unsafe fn destroy(mut o: O) {
             (*releases).pending.push(o);
             return;
         }
+        // A small constructor has no finalizer. Release its fields directly; if they all
+        // stay alive, there is no worklist to drain. An aliased field reaches zero once.
+        let size = (*o).cs_sz as usize;
+        if (*o).tag <= MAX_CTOR_TAG && size <= SMALL {
+            release_children(o, &mut (*releases).pending);
+            raw_free(o, size);
+            let Some(next) = (*releases).pending.pop() else { return; };
+            o = next;
+        }
         (*releases).draining = true;
         loop {
             release_children(o, &mut (*releases).pending);
