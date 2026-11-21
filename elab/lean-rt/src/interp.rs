@@ -457,8 +457,8 @@ pub trait Host: Sized {
     /// The task's action has ended.
     fn task_end(_: &mut Rt<Self>) {}
     /// What Lean code writes to the process's standard output (`fd` 1) or error (2).
-    fn console(_: &mut Rt<Self>, fd: i32, b: &[u8]) -> std::io::Result<()> {
-        crate::prims::io::write_process(fd, b)
+    fn console(rt: &mut Rt<Self>, fd: i32, b: &[u8]) -> std::io::Result<()> {
+        crate::prims::io::write_process(rt, fd, b)
     }
 }
 

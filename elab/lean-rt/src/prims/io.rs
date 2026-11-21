@@ -412,8 +412,11 @@ fn write_bytes<H: Host>(rt: &mut Rt<H>, h: Ref, b: &[u8]) -> R<Obj> {
     }
 }
 /// Write to the process's own standard output (`fd` 1) or error (2).
-pub fn write_process(fd: i32, b: &[u8]) -> std::io::Result<()> {
-    if fd == 1 { std::io::stdout().write_all(b) } else { std::io::stderr().write_all(b) }
+pub fn write_process<H: Host>(rt: &mut Rt<H>, fd: i32, b: &[u8]) -> std::io::Result<()> {
+    let b = b.to_vec();
+    crate::tasks::blocking(rt, move || {
+        if fd == 1 { std::io::stdout().write_all(&b) } else { std::io::stderr().write_all(&b) }
+    }).map_err(|error| std::io::Error::other(error.0))?
 }
 crate::prim! {
     /// `IO.FS.Handle.putStr (h : @&) (s : @&)`.
@@ -431,7 +434,10 @@ crate::prim! {
     pub(crate) fn flush(rt, h: Ref, _w: Erased) -> Obj {
         match handle(h) {
             Handle::Std(fd) => {
-                let r = if *fd == 1 { std::io::stdout().flush() } else { std::io::stderr().flush() };
+                let fd = *fd;
+                let r = crate::tasks::blocking(rt, move || {
+                    if fd == 1 { std::io::stdout().flush() } else { std::io::stderr().flush() }
+                })?;
                 match r {
                     Ok(()) => unit(),
                     Err(e) => fail(io_error(e.raw_os_error().unwrap_or(libc::EIO), None)),

@@ -296,7 +296,7 @@ impl<C: Core> Host for MetaHost<C> {
     /// Printed output goes into the message lines of the module elaborating.
     fn console(rt: &mut Rt<Self>, fd: i32, b: &[u8]) -> std::io::Result<()> {
         if rt.host.elab.is_null() {
-            return lean_rt::prims::io::write_process(fd, b);
+            return lean_rt::prims::io::write_process(rt, fd, b);
         }
         rt.host.elab().print_console(&String::from_utf8_lossy(b));
         Ok(())
