@@ -333,37 +333,10 @@ pub(super) fn exit_config<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: Option<cra
     Ok(())
 }
 
-/// `e` with each free variable whose Lean ID the current context declares with another of the engine's variables (a
-/// declaration Lean code replaced, `fvar_alts`) as the context's: in Lean an ID means the declaration the context has.
+/// Interpret the free variable names of a Lean expression in the caller's local context.
 pub(super) fn in_context<C: Core>(rt: &mut Rt<H<C>>, e: Expr) -> Expr {
-    if rt.host.hs.fvar_alts.is_empty() || !rt.host.elab().m.st_ref().has_fvar(e) {
-        return e;
-    }
-    let groups: Vec<Vec<u32>> = rt.host.hs.fvar_alts.values().cloned().collect();
     let m = &mut rt.host.elab().m;
-    let have: rustc_hash::FxHashSet<u32> = m.ctx_fvars(m.lctx()).into_iter().collect();
-    let mut map = rustc_hash::FxHashMap::default();
-    for g in groups {
-        if let Some(&x) = g.iter().find(|y| have.contains(y)) {
-            for &y in &g {
-                if y != x {
-                    map.insert(y, x);
-                }
-            }
-        }
-    }
-    if map.is_empty() {
-        return e;
-    }
-    m.st().replace(e, &mut |st, s, _| {
-        if !st.has_fvar(s) {
-            return Some(s);
-        }
-        match st.get(s) {
-            E::FVar(y) => map.get(&y).map(|&x| st.fvar(x)),
-            _ => None,
-        }
-    })
+    m.fvars_in_context(m.lctx(), e)
 }
 
 /// Add the caller's auxiliary declarations (`LocalContext.auxDeclToFullName` of `meta_ctx`'s local context, borrowed)
@@ -389,7 +362,7 @@ fn enter_aux_decls<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O) -> R<usize> {
         };
         let n = super::syntax::native_name(&mut rt.host, n);
         let e = rt.host.elab();
-        if !e.aux_rec_decls.iter().any(|&(y, _)| y == x) {
+        if e.aux_rec_name(x).is_none() {
             e.aux_rec_decls.push((x, n));
         }
     }
@@ -778,15 +751,16 @@ fn synth_instance_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let mut v = Vec::new();
         for i in 0..array_size(arr) {
             let fv = to_expr(&mut rt.host, ctor_get(array_get(arr, i), 1))?;
-            if let E::FVar(x) = rt.host.elab().m.st_ref().get(fv) {
-                v.push(x);
+            let st = rt.host.elab().m.st_ref();
+            if let E::FVar(x) = st.get(fv) {
+                v.push(st.fvar_root(x));
             }
         }
         v
     };
     let m = &mut rt.host.elab().m;
     let c = m.lctx();
-    let left_out: Vec<u32> = m.ctx_insts(c).into_iter().filter(|x| !lean_insts.contains(x)).collect();
+    let left_out: Vec<u32> = m.ctx_insts(c).into_iter().filter(|&x| !lean_insts.contains(&m.st_ref().fvar_root(x))).collect();
     if !left_out.is_empty() {
         let c2 = m.ctx_erase(c, &left_out);
         m.set_lctx(c2);
@@ -1175,6 +1149,9 @@ fn eq_terms<C: Core>(rt: &mut Rt<H<C>>, x: Expr, y: Expr, binders: bool) -> bool
             continue;
         }
         match (st.get(x), st.get(y)) {
+            (E::FVar(a), E::FVar(b)) => {
+                if !st.same_fvar(a, b) { return false; }
+            }
             (E::App(f, a), E::App(g, b)) => todo.extend([(f, g), (a, b)]),
             (E::Lam(n, bi, t, b), E::Lam(m, bj, u, c)) | (E::Pi(n, bi, t, b), E::Pi(m, bj, u, c)) => {
                 if binders && (n != m || bi != bj) {
@@ -1482,6 +1459,12 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
         Msg::Parts(parts) => vec![State(message_parts(&mut rt.host, parts))],
         Msg::Throw { lean, args } => {
             let mut fixed: Vec<_> = lean.name_args().into_iter().map(|n| State(super::syntax::lean_name(&mut rt.host, n))).collect();
+            if let crate::meta::LeanThrow::ApplyUnification { subject, conclusion } = lean {
+                fixed.push(State(bx(*subject as usize)));
+                fixed.push(State(bx(usize::from(*conclusion))));
+            } else if let crate::meta::LeanThrow::ApplyArity(n) | crate::meta::LeanThrow::ApplyNMismatch(n) = lean {
+                fixed.push(State(bx(*n)));
+            }
             fixed.extend(args.iter().map(|&x| State(expr(&mut rt.host, x))));
             fixed
         }
