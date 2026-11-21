@@ -625,7 +625,12 @@ pub(super) fn diagnostic_environment<C: Core>(
     {
         value.clone()
     } else {
-        let owned = State(retain_value(rt, current.0)?);
+        let previous = rt.host.exts.diagnostic_env.as_ref().map(|(_, owned)| owned.clone());
+        let value = match previous {
+            Some(previous) => realize::updated_state(rt, current.0, previous.0)?.0,
+            None => retain_value(rt, current.0)?,
+        };
+        let owned = State(value);
         rt.host.exts.diagnostic_env = Some((current, owned.clone()));
         owned
     };
