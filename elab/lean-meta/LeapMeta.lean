@@ -683,7 +683,7 @@ anonymous); the field's and the identifier's reference the caller's. -/
 def throwResolveLVal (e eType field levels suffix : Expr) : MetaM Unit := do
   let ref ← getRef
   let us := levels.constLevels!
-  let lval : LVal := match field with
+  let lval : Term.LVal := match field with
     | .lit (.natVal i) => .fieldIdx ref i us
     | .lit (.strVal s) => .fieldName ref s us (if suffix.constName!.isAnonymous then none else some suffix.constName!) ref
     | _ => .fieldIdx ref 0 us

@@ -17,21 +17,21 @@ thread_local! {
 }
 
 /// The Lean option reader inherited by a native term and the extent of its source option scope.
-pub(in crate::elab) struct SavedOptions(Option<(env::State, usize)>);
+pub(in crate::elab) struct SavedOptions(Option<(env::State, usize, u64)>);
 
 impl std::fmt::Debug for SavedOptions {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("SavedOptions").field(&self.0.as_ref().map(|(_, from)| from)).finish()
+        f.debug_tuple("SavedOptions").field(&self.0.as_ref().map(|(_, from, _)| from)).finish()
     }
 }
 
 impl SavedOptions {
     pub(in crate::elab) fn capture() -> Self {
-        Self(INHERITED.get().map(|(opts, from)| (env::State::retain(opts), from)))
+        Self(INHERITED.get().map(|(opts, from, seq)| (env::State::retain(opts), from, seq)))
     }
 
     pub(in crate::elab) fn with<T>(&self, f: impl FnOnce() -> T) -> T {
-        let outer = INHERITED.replace(self.0.as_ref().map(|(opts, from)| (opts.0, *from)));
+        let outer = INHERITED.replace(self.0.as_ref().map(|(opts, from, seq)| (opts.0, *from, *seq)));
         let r = f();
         INHERITED.set(outer);
         r
