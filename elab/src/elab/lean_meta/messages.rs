@@ -64,6 +64,10 @@ struct Captured {
     config: u64,
     exporting: bool,
     action: env::State,
+    /// The native matchers at capture: those of the declaration in progress join Lean's matcher extension only as
+    /// its command ends, and Lean code finds them in the native table (`getMatcherInfo?`) meanwhile, as Lean's
+    /// captured environment has them.
+    matchers: crate::info::SharedMap<crate::name::Name, crate::info::MatcherInfo>,
 }
 
 impl Captured {
@@ -72,7 +76,10 @@ impl Captured {
             self.traces.0 as u64, self.namespace.0 as u64, self.opens.0 as u64, self.reference.0 as u64,
             self.lctx.0 as u64, self.insts.0 as u64, self.mctx.0 as u64, self.config,
             self.exporting as u64, self.action.0 as u64, bx(0) as u64];
-        let r = rt.call_borrowing(rt.host.fns.messages.force, &args)?;
+        let live = std::mem::replace(&mut rt.host.elab().m.info_mut().matchers, self.matchers.clone());
+        let r = rt.call_borrowing(rt.host.fns.messages.force, &args);
+        rt.host.elab().m.info_mut().matchers = live;
+        let r = r?;
         let out = env::State(env::est_value(rt, r as O, "a diagnostic")?);
         env::retain_value(rt, out.0).map(env::State)
     }
@@ -85,6 +92,7 @@ impl StructuredMessage {
         let el = rt.host.elab();
         let (module, ns, lctx) = (el.module, el.scope.ns, el.m.lctx());
         let (config, exporting) = (el.m.meta_config_key(), el.exporting());
+        let matchers = el.m.info().matchers.clone();
         let mut roots = roots.to_vec();
         for x in el.m.ctx_fvars(lctx) {
             let decl = el.m.fdecl(x);
@@ -113,6 +121,7 @@ impl StructuredMessage {
             config,
             exporting,
             action: env::State(env::retain_value(rt, action.0)?),
+            matchers,
         };
         Ok(Self(Rc::new(std::cell::RefCell::new(Diagnostic::Pending(Rc::new(pending))))))
     }

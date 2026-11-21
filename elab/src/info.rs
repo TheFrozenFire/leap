@@ -6,7 +6,7 @@ use crate::name::{Name, Names};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use serde_json::Value;
 
-type SharedMap<K, V> = im::HashMap<K, V, FxBuildHasher>;
+pub(crate) type SharedMap<K, V> = im::HashMap<K, V, FxBuildHasher>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Red {
