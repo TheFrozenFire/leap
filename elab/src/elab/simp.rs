@@ -245,6 +245,8 @@ pub struct SimpCtx {
     /// Whether the `@[congr]` theorems apply (Lean's `Simp.Context.congrTheorems`, empty in `WF.preprocess`).
     pub user_congr: bool,
     pub(crate) discharge_depth: u32,
+    /// The reader's mode while `dsimp` visits a term, including in its Lean callbacks.
+    pub(super) in_dsimp: bool,
     /// Simp's cache, keyed as Lean's `SExprMap` is, by `Expr.eqv` (up to binder names and annotations): the terms
     /// with their binders anonymous and default (`alpha_keys`).
     cache: FxHashMap<Expr, SRes>,
@@ -298,6 +300,7 @@ impl SimpCtx {
             wf_param: false,
             user_congr: true,
             discharge_depth: 0,
+            in_dsimp: false,
             cache: FxHashMap::default(),
             dsimp_cache: FxHashMap::default(),
             alpha_keys: FxHashMap::default(),
@@ -3094,7 +3097,9 @@ impl<C: Core> Elab<C> {
         let t = self.m.transparency();
         self.m.set_transparency(T::Reducible);
         let mut cache = std::mem::take(&mut ctx.dsimp_cache);
+        let in_dsimp = std::mem::replace(&mut ctx.in_dsimp, true);
         let r = self.dsimp_go(ctx, e, 0, &mut cache);
+        ctx.in_dsimp = in_dsimp;
         ctx.dsimp_cache = cache;
         self.m.set_transparency(t);
         self.m.exit_zeta_delta(saved);
