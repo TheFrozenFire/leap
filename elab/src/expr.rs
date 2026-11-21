@@ -353,8 +353,6 @@ struct Slab<T: Copy> {
     plen: usize,
     /// Largest local prefix truncated since unused pages were returned to the OS.
     truncated: usize,
-    /// Whole pages already released in the file-backed persistent segment.
-    released_persisted: usize,
 }
 
 impl<T: Copy> Slab<T> {
@@ -365,7 +363,7 @@ impl<T: Copy> Slab<T> {
             libc::mmap(std::ptr::null_mut(), bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0)
         };
         assert!(p != libc::MAP_FAILED, "mapping the term store");
-        Slab { ptr: p as *mut T, len: 0, plen: 0, truncated: 0, released_persisted: 0 }
+        Slab { ptr: p as *mut T, len: 0, plen: 0, truncated: 0 }
     }
     #[inline(always)]
     fn at(&self, i: usize) -> &T {
@@ -416,21 +414,22 @@ impl<T: Copy> Slab<T> {
                 file.as_raw_fd(), offset as libc::off_t)
         };
         if mapped == libc::MAP_FAILED { return Err(std::io::Error::last_os_error()); }
+        // A sparse lookup of an old expression should bring in its own page.
+        if unsafe { libc::madvise(mapped, self.persisted_capacity_bytes(), libc::MADV_RANDOM) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
         Ok(())
     }
 
     fn release_persisted(&mut self, page: usize) {
         let end = self.plen * std::mem::size_of::<T>() / page * page;
-        let start = self.released_persisted;
-        if start == end { return; }
+        if end == 0 { return; }
         // SAFETY: the slab's persistent region is file-backed. Releasing its page mappings
         // leaves the stored entries in the file so their IDs and values remain valid.
         let result = unsafe {
-            let base = self.ptr.add(LOCAL_CAP).cast::<u8>();
-            libc::madvise(base.add(start).cast(), end - start, libc::MADV_DONTNEED)
+            libc::madvise(self.ptr.add(LOCAL_CAP).cast(), end, libc::MADV_DONTNEED)
         };
         assert_eq!(result, 0, "release persisted term pages: {}", std::io::Error::last_os_error());
-        self.released_persisted = end;
     }
 
     fn local(&self) -> &[T] {
@@ -1001,14 +1000,19 @@ impl Exprs {
 
     /// Back persisted file-build terms with an unlinked file so old proof pages can be reclaimed.
     pub(crate) fn back_persisted_terms(&mut self, dir: &std::path::Path) -> std::io::Result<()> {
-        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::{fd::FromRawFd, unix::ffi::OsStrExt};
         assert!(self.persistent_page_size.is_none());
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
         assert!(page > 0, "the OS page size");
         let page = page as usize;
         let properties = self.nodes.persisted_capacity_bytes().next_multiple_of(page);
-        let file = std::fs::OpenOptions::new().read(true).write(true).mode(0o600)
-            .custom_flags(libc::O_TMPFILE).open(dir)?;
+        let mut name = std::ffi::CString::new(dir.join(".leap-terms-XXXXXX").as_os_str().as_bytes())?
+            .into_bytes_with_nul();
+        // SAFETY: mkostemp replaces the six Xs in this writable, NUL-terminated name.
+        let fd = unsafe { libc::mkostemp(name.as_mut_ptr().cast(), libc::O_CLOEXEC) };
+        if fd < 0 { return Err(std::io::Error::last_os_error()); }
+        let file = unsafe { std::fs::File::from_raw_fd(fd) };
+        std::fs::remove_file(std::ffi::OsStr::from_bytes(&name[..name.len() - 1]))?;
         file.set_len((properties + self.properties.persisted_capacity_bytes()) as u64)?;
         self.nodes.map_persisted(&file, 0)?;
         self.properties.map_persisted(&file, properties)?;
