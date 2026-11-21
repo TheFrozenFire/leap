@@ -1086,7 +1086,10 @@ unsafe fn release_children(o: O, todo: &mut Vec<O>) {
                 PROMISE | REF | THUNK | TASK => {
                     if t == PROMISE {
                         let task = *cell_val(o);
-                        if (*cell_val(task)).is_null() { *cell_val(task) = bx(0); }
+                        if (*cell_val(task)).is_null() {
+                            *cell_val(task) = bx(0);
+                            DROPPED_PROMISES.with(|d| d.borrow_mut().push(task as usize));
+                        }
                     }
                     rel(*cell_val(o), todo);
                     rel(*cell_fun(o), todo);
@@ -1095,6 +1098,16 @@ unsafe fn release_children(o: O, todo: &mut Vec<O>) {
             }
         }
     }
+}
+
+thread_local! {
+    /// The tasks of promises dropped unresolved (resolved to `none`) since [`take_dropped_promises`], whose dependents
+    /// can run. An address is a key only: the task may be gone.
+    static DROPPED_PROMISES: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+/// The tasks of promises dropped since the last call.
+pub fn take_dropped_promises() -> Vec<usize> {
+    DROPPED_PROMISES.with(|d| std::mem::take(&mut *d.borrow_mut()))
 }
 
 /// Free the memory of `o` alone (the IR's `del`, and after `destroy` released its children).

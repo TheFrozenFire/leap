@@ -2,6 +2,7 @@ module
 
 public import Lean
 import all Lean.Elab.MutualInductive
+import all Lean.Environment
 import all Lean.Elab.StructInst
 import Lean.Meta.PPBinder
 public import Lean.Compiler.LCNF.Internalize
@@ -1161,6 +1162,22 @@ command. -/
 def runEraseAttribute (s : FrameSpec) (attrName decl : Name) (stx : Syntax) :
     IO (Option (Environment × Nat × Array Elab.InfoTree × Option (List Command.Scope))) :=
   runCommand s (fun _ => Command.liftTermElabM <| Attribute.erase decl attrName) stx
+
+/-- `finalizeImport`'s map of the imported constants at the private level (`SMap.map₁`): the constants of each of
+`moduleData` in turn, into a map made with room for all of them, a constant imported again replaced or kept as
+`subsumesInfo` decides. -/
+def importedConstantMap (moduleData : Array ModuleData) : Std.HashMap Name ConstantInfo := Id.run do
+  let numConsts := moduleData.foldl (init := 0) fun n data => n + data.constants.size
+  let mut map : Std.HashMap Name ConstantInfo := Std.HashMap.emptyWithCapacity (capacity := numConsts)
+  for data in moduleData do
+    for cname in data.constNames, cinfo in data.constants do
+      match map.getThenInsertIfNew? cname cinfo with
+      | (cinfoPrev?, map') =>
+        map := map'
+        if let some cinfoPrev := cinfoPrev? then
+          if Lean.subsumesInfo map cinfo cinfoPrev then
+            map := map.insert cname cinfo
+  return map
 
 /-- The entries of the current module that extension `ext` exports (its `exportEntriesFn` on `env`'s state). -/
 unsafe def moduleEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) :

@@ -3661,6 +3661,7 @@ impl<'a> Engine<'a> {
                     let tv = self.eval(env, ty)?;
                     if !self.conv_types(tv, vt)? {
                         return Err(self.diagnostic(DiagnosticKind::LetTypeMismatch {
+                            binder: e,
                             given_type: vt,
                             expected_type: tv,
                         }));
