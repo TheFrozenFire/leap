@@ -35,6 +35,14 @@ pub fn uv_loop() -> *mut uv_loop_t {
     unsafe { uv_default_loop() }
 }
 
+/// Schedule a timer against the current clock, including after time spent running Lean between polls.
+pub(crate) unsafe fn start_timer(h: *mut uv_handle_t, cb: uv_timer_cb, timeout: u64, repeat: u64) -> i32 {
+    unsafe {
+        uv_update_time(uv_loop());
+        uv_timer_start(h, cb, timeout, repeat)
+    }
+}
+
 pub(crate) fn inside_run() -> bool {
     CURRENT.with(|c| !c.get().is_null())
 }

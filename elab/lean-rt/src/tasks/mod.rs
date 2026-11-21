@@ -765,11 +765,19 @@ extern "C" fn on_alarm<H: Host>(h: *mut c_void) {
 pub fn sleep<H: Host>(rt: &mut Rt<H>, ms: u64) -> R<()> {
     use crate::prims::uv::ffi::*;
     let h = crate::prims::uv::alloc_handle(UV_TIMER);
+    let initialized = unsafe { uv_timer_init(crate::prims::uv::uv_loop(), h) };
+    if initialized != 0 {
+        crate::prims::uv::free_handle(h);
+        return trap(format!("initializing sleep timer: {initialized}"));
+    }
     let mut alarm = Box::new(Alarm { fiber: running(rt), fired: false });
-    unsafe {
-        uv_timer_init(crate::prims::uv::uv_loop(), h);
+    let started = unsafe {
         uv_handle_set_data(h, &mut *alarm as *mut Alarm as *mut c_void);
-        uv_timer_start(h, on_alarm::<H>, ms, 0);
+        crate::prims::uv::start_timer(h, on_alarm::<H>, ms, 0)
+    };
+    if started != 0 {
+        crate::prims::uv::close(h);
+        return trap(format!("starting sleep timer: {started}"));
     }
     let mut r = Ok(());
     while !alarm.fired && r.is_ok() {

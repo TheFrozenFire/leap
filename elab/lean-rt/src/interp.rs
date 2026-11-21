@@ -2340,6 +2340,8 @@ mod tests {
         ORDER.with(|order| assert_eq!(*order.borrow(), [4, 1, 3, 2, 0]));
     }
 
+    static TASK_UV_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn task_scheduler_polls_uv_during_blocking_io_with_no_other_fiber() {
         use crate::prims::uv::{self, ffi::*};
@@ -2352,6 +2354,7 @@ mod tests {
             uv::close(handle);
         }
 
+        let _event_loop = TASK_UV_TEST.lock().unwrap();
         let mut rt = Rt::new(TestHost);
         let (sender, receiver) = channel::<()>();
         let timer = uv::alloc_handle(UV_TIMER);
@@ -2382,6 +2385,7 @@ mod tests {
             Ok(bx(result.borrow().field(0).unbox() + 1) as u64)
         }
 
+        let _event_loop = TASK_UV_TEST.lock().unwrap();
         let mut rt = Rt::new(TestHost);
         rt.prim("delay_timer_result", delay, Own::Decl);
         let f = named(&mut rt, "delay_timer_result");
@@ -2401,6 +2405,22 @@ mod tests {
             assert_eq!(uv_timer_start(timer, signal, 1, 0), 0);
         }
         assert_eq!((io_wait().imp)(&mut rt, &[0, task, 0]).unwrap(), bx(42) as u64);
+        while uv::run_once(&mut rt).unwrap() {}
+    }
+
+    #[test]
+    fn task_scheduler_sleeps_from_the_current_time() {
+        use crate::prims::uv::{self, ffi::uv_update_time};
+        use std::time::{Duration, Instant};
+
+        let _event_loop = TASK_UV_TEST.lock().unwrap();
+        let mut rt = Rt::new(TestHost);
+        // Leave the cached loop clock behind the current time before starting a new sleep.
+        unsafe { uv_update_time(uv::uv_loop()) };
+        std::thread::sleep(Duration::from_millis(40));
+        let start = Instant::now();
+        crate::tasks::sleep(&mut rt, 25).unwrap();
+        assert!(start.elapsed() >= Duration::from_millis(20));
         while uv::run_once(&mut rt).unwrap() {}
     }
 
