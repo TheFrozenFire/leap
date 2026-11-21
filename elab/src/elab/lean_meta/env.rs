@@ -620,25 +620,28 @@ pub(super) fn diagnostic_environment<C: Core>(
     rt: &mut Rt<H<C>>, module: Name, auxiliary: &[crate::meta::projection::DiagnosticAuxiliary],
 ) -> R<State> {
     let current = environment(rt, module)?;
-    if !auxiliary.is_empty() {
-        return diagnostic_auxiliary_environment(rt, current.0, module, auxiliary);
-    }
-    if let Some((key, owned)) = &rt.host.exts.diagnostic_env
+    let owned = if let Some((key, value)) = &rt.host.exts.diagnostic_env
         && *key == current
     {
-        return Ok(owned.clone());
+        value.clone()
+    } else {
+        let owned = State(retain_value(rt, current.0)?);
+        rt.host.exts.diagnostic_env = Some((current, owned.clone()));
+        owned
+    };
+    if auxiliary.is_empty() {
+        Ok(owned)
+    } else {
+        diagnostic_auxiliary_environment(rt, &owned, module, auxiliary)
     }
-    let owned = State(retain_value(rt, current.0)?);
-    rt.host.exts.diagnostic_env = Some((current, owned.clone()));
-    Ok(owned)
 }
 
 /// Preserve the temporary declarations and match metadata a delayed diagnostic can still query.
 fn diagnostic_auxiliary_environment<C: Core>(
-    rt: &mut Rt<H<C>>, env: O, module: Name, auxiliary: &[crate::meta::projection::DiagnosticAuxiliary],
+    rt: &mut Rt<H<C>>, base: &State, module: Name, auxiliary: &[crate::meta::projection::DiagnosticAuxiliary],
 ) -> R<State> {
     use crate::modules::Exported;
-    let constants = unsafe { &*(external_data(env_constants(env)) as *const Constants) };
+    let constants = unsafe { &*(external_data(env_constants(base.0)) as *const Constants) };
     let epoch = realize::epoch(constants.epoch_scope);
     let mut bindings = constants.bindings.clone();
     for aux in auxiliary {
@@ -660,7 +663,7 @@ fn diagnostic_auxiliary_environment<C: Core>(
         bindings.insert(c.name.0, binding);
     }
     let consts = constants_object(&rt.host.exts, constants.epoch_scope, &bindings);
-    let mut env = State(with_env_constants(env, consts));
+    let mut env = State(with_env_constants(base.0, consts));
     let f = rt.find_str("Leap.addDiagnosticMatcher").expect("Leap.addDiagnosticMatcher");
     for aux in auxiliary {
         if let Some(info) = &aux.matcher {
@@ -669,7 +672,8 @@ fn diagnostic_auxiliary_environment<C: Core>(
             env = State(rt.call_borrowing(f, &[env.0 as u64, name as u64, info.0 as u64])? as O);
         }
     }
-    Ok(State(retain_value(rt, env.0)?))
+    // The new wrapper shares the already-owned environment fields and extension roots.
+    Ok(State(realize::updated_state(rt, env.0, base.0)?.0))
 }
 
 /// Lean's `Import`.
