@@ -517,9 +517,9 @@ impl<C: Core> Elab<C> {
 
     fn invalid_subst_eq(&mut self, g: u32, ty: Expr) -> crate::meta::Ex {
         let goal = self.m.st().mvar(g);
-        let text = format!("Tactic `subst` failed: invalid equality proof, it is not of the form (x = t) or (t = x)\n  {}", self.show(ty));
+        let text = "Tactic `subst` failed: invalid equality proof, it is not of the form (x = t) or (t = x)";
         let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::SubstInvalidEq, args: vec![goal, ty] };
-        crate::meta::Ex::Error(self.structured_message(text, msg))
+        crate::meta::Ex::Error(self.structured_message(text.into(), msg))
     }
 
     /// Lean's `substEq`: `h : a = b` (after `heqToEq`) with a free variable on either side (the right
@@ -683,7 +683,7 @@ impl<C: Core> Elab<C> {
             t = self.m.st().pi(x, BI::Default, ety, abst);
         }
         if !self.m.is_type_correct(t) {
-            return err(format!("generalize: result is not type correct: {}", self.show(t)));
+            return self.throw_tactic_ex("generalize", g, crate::md!["result is not type correct", crate::meta::msg_data::MsgData::indent_expr(t)]);
         }
         let es: Vec<Expr> = args.iter().map(|&(e, _, _)| e).collect();
         let named = args.iter().filter(|(_, _, h)| h.is_some()).count();

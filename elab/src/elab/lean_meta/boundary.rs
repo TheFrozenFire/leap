@@ -1562,6 +1562,8 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
                 fixed.push(State(bx(*n)));
             } else if let crate::meta::LeanThrow::CalcEndpoint { right } = lean {
                 fixed.push(State(bx(usize::from(*right))));
+            } else if let crate::meta::LeanThrow::ShowDefEq { many } = lean {
+                fixed.push(State(bx(usize::from(*many))));
             }
             if let crate::meta::LeanThrow::RewriteEquations(decl, hint) = lean {
                 fixed.push(State(super::syntax::lean_name(&mut rt.host, *decl)));
