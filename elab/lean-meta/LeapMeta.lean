@@ -288,6 +288,15 @@ def throwDecideFailed (goal : Expr) : MetaM Unit := do
   let _ ← (Tactic.run goal.mvarId! (Tactic.evalDecideCore `decide {})).run'
   throwError "Tactic `decide` failed"
 
+def throwCalcEndpoint (right : Bool) (actual expected : Expr) : MetaM Unit := do
+  let side := if right then "right" else "left"
+  let (actual, expected) ← addPPExplicitToExposeDiff actual expected
+  let (actualType, expectedType) ← addPPExplicitToExposeDiff (← inferType actual) (← inferType expected)
+  throwError "invalid 'calc' step, {side}-hand side is{indentD m!"{actual} : {actualType}"}\nbut is expected to be{indentD m!"{expected} : {expectedType}"}"
+
+def throwCalcTransInstance (type : Expr) : MetaM Unit :=
+  throwError "invalid 'calc' step, failed to synthesize `Trans` instance{indentExpr type}{useDiagnosticMsg}"
+
 /-- Raise the native message `m`. -/
 def throwData (m : NativeMsg) : MetaM Unit := do throwError (← m.toMessageData)
 
@@ -2842,7 +2851,9 @@ def realizationNativeOptions (opts : Options) : Array String := #[
   toString (Elab.async.get opts), toString (maxHeartbeats.get opts),
   toString (synthInstance.maxHeartbeats.get opts), toString (backward.inferInstanceAs.wrap.reuseSubInstances.get opts),
   toString (Lean.Meta.tactic.hygienic.get opts), toString (opts.getBool `tactic.simp.trace false),
-   toString (Lean.Meta.tactic.skipAssignedInstances.get opts)]
+  toString (Lean.Meta.tactic.skipAssignedInstances.get opts),
+  toString (backward.inferInstanceAs.wrap.get opts), toString (backward.inferInstanceAs.wrap.instances.get opts),
+  toString (backward.inferInstanceAs.wrap.data.get opts)]
 
 /-- Run a realization callback with the native state belonging to its saved environment. -/
 @[extern "leap_realize_value_isolated"]
