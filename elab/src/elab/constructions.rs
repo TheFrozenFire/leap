@@ -5,7 +5,7 @@
 //! `noConfusion` (`mkNoConfusionCtors`), and `below`/`brecOn` (`mkBelow`, `mkBRecOn`).
 use super::Elab;
 use crate::core::Core;
-use crate::env::{Const, Hints, Kind};
+use crate::env::{Const, Hints, Block, Kind};
 use crate::expr::{E, Expr};
 use crate::level::Level;
 use crate::meta::{R, err};
@@ -98,7 +98,7 @@ impl<C: Core> Elab<C> {
         let value = self.m.mk_lambda(&ys, app)?;
         self.m.set_lctx(lctx);
         let name = self.m.st().names.str(ind, "casesOn");
-        Ok(Const { name, lparams: rec.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: rec.unsafe_ })
+        Ok(Const { name, lparams: rec.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: rec.unsafe_ })
     }
 
     /// Lean's `mkCasesOn`: `I.casesOn`, the recursor of `ind` on one motive with its minor premises' inductive
@@ -202,7 +202,7 @@ impl<C: Core> Elab<C> {
         let value = self.m.mk_lambda(&bs, value)?;
         self.m.set_lctx(lctx);
         let name = self.m.st().names.str(ind, "casesOn");
-        Ok(Const { name, lparams: rec.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: rec.unsafe_ })
+        Ok(Const { name, lparams: rec.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: rec.unsafe_ })
     }
 
     /// Lean's `mkRecOn`: `I.recOn`, the recursor of `ind` with its minor premises after its major premise; for a
@@ -213,7 +213,7 @@ impl<C: Core> Elab<C> {
             let us: Vec<Level> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
             let value = self.m.st().cnst(c.name, &us);
             let name = self.m.st().names.str(ind, "recOn");
-            return Ok(Const { name, lparams: c.lparams, ty: c.ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: c.unsafe_ });
+            return Ok(Const { name, lparams: c.lparams, ty: c.ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: c.unsafe_ });
         }
         let (rec, np, nmotives, nminors, nindices) = self.recursor(ind)?;
         let lctx = self.m.lctx();
@@ -231,7 +231,7 @@ impl<C: Core> Elab<C> {
         let value = self.m.mk_lambda(&bs, value)?;
         self.m.set_lctx(lctx);
         let name = self.m.st().names.str(ind, "recOn");
-        Ok(Const { name, lparams: rec.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: rec.unsafe_ })
+        Ok(Const { name, lparams: rec.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: rec.unsafe_ })
     }
 }
 
@@ -306,7 +306,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         let hints = self.regular_hints(value);
         let name = self.m.st().names.str(ind, "ctorIdx");
-        Ok(Some(Const { name, lparams: c.lparams.clone(), ty, kind: Kind::Def { value, hints }, unsafe_: c.unsafe_ }))
+        Ok(Some(Const { name, lparams: c.lparams.clone(), ty, kind: Kind::Def { value, hints, all: Block::Alone, partial: false }, unsafe_: c.unsafe_ }))
     }
 }
 
@@ -469,7 +469,7 @@ impl<C: Core> Elab<C> {
             let value = self.m.mk_lambda(&bs, table)?;
             let ty = self.m.infer(value)?;
             self.m.set_lctx(lctx);
-            let c = Const { name: ty_name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: cases.unsafe_ };
+            let c = Const { name: ty_name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: cases.unsafe_ };
             self.m.add_aux(c.clone());
             out.push(c);
         }
@@ -536,7 +536,7 @@ impl<C: Core> Elab<C> {
             let value = self.m.mk_lambda(&bs, body)?;
             let ty = self.m.infer(value)?;
             self.m.set_lctx(lctx);
-            let c = Const { name: elim_name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: cases.unsafe_ };
+            let c = Const { name: elim_name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: cases.unsafe_ };
             self.m.add_aux(c.clone());
             out.push(c);
         }
@@ -580,7 +580,7 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(lctx);
             let elim = self.m.st().names.str(ctor, "elim");
             let name = self.as_private_as(elim, ind);
-            out.push(Const { name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: cases.unsafe_ });
+            out.push(Const { name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: cases.unsafe_ });
         }
         Ok(out)
     }
@@ -873,7 +873,7 @@ impl<C: Core> Elab<C> {
         let ty = self.m.infer(value)?;
         self.m.set_lctx(lctx);
         let name = self.m.st().names.str(ind, "noConfusionType");
-        Ok(Const { name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: info.unsafe_ })
+        Ok(Const { name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: info.unsafe_ })
     }
 }
 
@@ -930,7 +930,7 @@ impl<C: Core> Elab<C> {
         let value = self.m.mk_lambda(&[p, x, y], body)?;
         self.m.set_lctx(lctx);
         let nct = self.m.st().names.str(ind, "noConfusionType");
-        let nct_c = Const { name: nct, lparams, ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: false };
+        let nct_c = Const { name: nct, lparams, ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false };
         // `noConfusion`.
         let vn = self.macro_scoped("v");
         let v = self.m.st().lv.param(vn);
@@ -959,7 +959,7 @@ impl<C: Core> Elab<C> {
         let value = self.m.mk_lambda(&[p, x, y, h], body)?;
         self.m.set_lctx(lctx);
         let nc = self.m.st().names.str(ind, "noConfusion");
-        let nc_c = Const { name: nc, lparams, ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: false };
+        let nc_c = Const { name: nc, lparams, ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false };
         Ok((nct_c, nc_c))
     }
 }
@@ -1121,7 +1121,7 @@ impl<C: Core> Elab<C> {
         let ty = self.m.infer(value)?;
         self.m.set_lctx(lctx);
         let name = self.m.st().names.str(ind, "noConfusion");
-        Ok(Const { name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: info.unsafe_ })
+        Ok(Const { name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: info.unsafe_ })
     }
 }
 
@@ -1271,7 +1271,7 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(lctx);
             let name = self.m.st().names.str(ctor, "noConfusion");
             let arity = nparams + 1 + 2 * nfields + eqvs.len() as u32;
-            out.push((Const { name, lparams: rec.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: info.unsafe_ }, arity, heads));
+            out.push((Const { name, lparams: rec.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: info.unsafe_ }, arity, heads));
         }
         Ok(out)
     }
@@ -1488,8 +1488,8 @@ fn rename_first_lparam<C: Core>(e: &mut Elab<C>, mut c: Const, to: Name) -> Cons
     let from = c.lparams[0];
     let p = e.m.st().lv.param(to);
     c.ty = e.m.st().instantiate_lparams(c.ty, &[from], &[p]);
-    if let Kind::Def { value, hints } = c.kind {
-        c.kind = Kind::Def { value: e.m.st().instantiate_lparams(value, &[from], &[p]), hints };
+    if let Kind::Def { value, .. } = &mut c.kind {
+        *value = e.m.st().instantiate_lparams(*value, &[from], &[p]);
     }
     c.lparams[0] = to;
     c

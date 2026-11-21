@@ -130,7 +130,7 @@ impl<C: Core> Elab<C> {
         let E::Const(c, us) = self.m.st_ref().get(cs[0].0) else { return err("resolveId? returned an unexpected expression") };
         let ci = self.m.find(c).expect("a resolved constant").clone();
         let value = match ci.kind {
-            crate::env::Kind::Def { value, .. } | crate::env::Kind::Thm { value } => value,
+            crate::env::Kind::Def { value, .. } | crate::env::Kind::Thm { value, .. } => value,
             _ => return err("Constant has no value."),
         };
         let us: Vec<crate::level::Level> = self.m.st_ref().lv.list_get(us).to_vec();

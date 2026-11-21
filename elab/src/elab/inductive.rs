@@ -12,7 +12,7 @@ use super::lean_meta::traces::Part as TracePart;
 use super::decl::Var;
 use super::{Elab, Postpone};
 use crate::core::Core;
-use crate::env::{Const, Kind};
+use crate::env::{Const, Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
 use crate::meta::{Ex, MKind, MessagePart, R, err};
@@ -1514,9 +1514,9 @@ impl<C: Core> Elab<C> {
                 let value = el.with_lambda_binder_infos(value, &bis);
                 let unsafe_ = el.mentions_unsafe(ty) || el.mentions_unsafe(value);
                 let kind = match (is_prop, unsafe_) {
-                    (true, false) => Kind::Thm { value },
-                    (true, true) => Kind::Opaque { value },
-                    (false, _) => Kind::Def { value, hints: crate::env::Hints::Abbrev },
+                    (true, false) => Kind::Thm { value, all: crate::env::Block::Alone },
+                    (true, true) => Kind::Opaque { value, all: crate::env::Block::Alone },
+                    (false, _) => Kind::Def { value, hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false },
                 };
                 let c = Const { name, lparams: info.lparams.clone(), ty, kind, unsafe_ };
                 let tags: &[&str] = match (!is_prop && !class, field.protected) {
@@ -1580,9 +1580,9 @@ impl<C: Core> Elab<C> {
             let value = self.eta_struct_reduce(value, ancestors)?;
             let value = self.m.mk_lambda(&binders, value)?;
             let kind = match (is_prop, info.unsafe_) {
-                (true, false) => Kind::Thm { value },
-                (true, true) => Kind::Opaque { value },
-                (false, _) => Kind::Def { value, hints: crate::env::Hints::Abbrev },
+                (true, false) => Kind::Thm { value, all: Block::Alone },
+                (true, true) => Kind::Opaque { value, all: Block::Alone },
+                (false, _) => Kind::Def { value, hints: crate::env::Hints::Abbrev, all: Block::Alone, partial: false },
             };
             let tags: &[&str] = if !is_prop && !instance { &["reducible"] } else { &[] };
             let c = Const { name: proj, lparams: info.lparams.clone(), ty, kind, unsafe_: info.unsafe_ };
@@ -1670,7 +1670,7 @@ impl<C: Core> Elab<C> {
             let ty = self.infer_implicit(ty, context.parameters.len());
             let name = self.m.st().names.str_scoped(ctor, "_flat_ctor");
             let unsafe_ = self.mentions_unsafe(ty) || self.mentions_unsafe(value);
-            Ok(Const { name, lparams, ty, kind: Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_ })
+            Ok(Const { name, lparams, ty, kind: Kind::Def { value, hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false }, unsafe_ })
         })();
         self.m.set_lctx(saved);
         result

@@ -4,7 +4,7 @@
 //! `C.injEq` by substituting the fields one equation at a time.
 use super::Elab;
 use crate::core::Core;
-use crate::env::{Const, Kind};
+use crate::env::{Const, Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
 use crate::meta::{R, err};
@@ -171,7 +171,7 @@ impl<C: Core> Elab<C> {
             let value = self.all_implicit(value, nimp);
             let lparams = self.m.find(c).unwrap().lparams.clone();
             let name = self.m.st().names.str(c, "inj");
-            Ok(Some(Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false }))
+            Ok(Some(Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false }))
         })();
         self.m.set_lctx(saved);
         r
@@ -337,7 +337,7 @@ impl<C: Core> Elab<C> {
             let pi = self.mk_const_app("Eq.propIntro", &[], &[eq, conj, inj, conv]);
             let value = self.m.mk_lambda(&bs, pi)?;
             let name = self.m.st().names.str(c, "injEq");
-            Ok(Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })
+            Ok(Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })
         })();
         self.m.set_lctx(saved);
         r

@@ -7,7 +7,7 @@ use super::args_packer::ArgsPacker;
 use super::fixed_params::{FixedParamPerms, build_args};
 use super::match_rewrite::Rewrite;
 use crate::core::Core;
-use crate::env::{Const, Kind};
+use crate::env::{Const, Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
 use crate::meta::{MKind, R, Transparency, err};
@@ -977,7 +977,7 @@ impl<C: Core> Elab<C> {
         let mask: Vec<bool> = fn_lparams.iter().map(|p| used.contains(p)).collect();
         let lparams: Vec<Name> = fn_lparams.iter().zip(&mask).filter(|(_, m)| **m).map(|(p, _)| *p).collect();
         let owner = self.m.st_ref().names.prefix(name);
-        self.add_realized_const(owner, Const { name, lparams, ty: t, kind: Kind::Thm { value }, unsafe_: false })?;
+        self.add_realized_const(owner, Const { name, lparams, ty: t, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
         Ok(mask)
     }
 
@@ -1182,7 +1182,7 @@ impl<C: Core> Elab<C> {
             })?;
             let t = self.m.infer(value)?;
             let t = self.let_to_have(t)?;
-            self.add_realized_const(name, Const { name: induct, lparams: ci.lparams.clone(), ty: t, kind: Kind::Thm { value }, unsafe_: false })?;
+            self.add_realized_const(name, Const { name: induct, lparams: ci.lparams.clone(), ty: t, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
         }
         Ok(())
     }
@@ -1241,7 +1241,7 @@ impl<C: Core> Elab<C> {
         let t = self.m.infer(value)?;
         let t = self.elim_opt_param(t);
         let t = self.let_to_have(t)?;
-        self.add_realized_const(decl_names[0], Const { name: induct, lparams: ci.lparams.clone(), ty: t, kind: Kind::Thm { value }, unsafe_: false })?;
+        self.add_realized_const(decl_names[0], Const { name: induct, lparams: ci.lparams.clone(), ty: t, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
         if decl_names.len() == 1 {
             let unary_info = self.fun_ind_infos.get(&unary).cloned().ok_or_else(|| crate::meta::Ex::Error("unary induction principle has no argument metadata".into()))?;
             let mut j = 0;
@@ -1804,7 +1804,7 @@ mod reserved_tests {
         let ty = st.prop();
         let consts = ["first", "second", "plain", "unsafe", "theorem"].into_iter().map(|s| {
             let name = st.names.of(s);
-            let kind = if s == "theorem" { Kind::Thm { value: ty } } else { Kind::Def { value: ty, hints: Hints::Abbrev } };
+            let kind = if s == "theorem" { Kind::Thm { value: ty, all: Block::Alone } } else { Kind::Def { value: ty, hints: Hints::Abbrev, all: Block::Alone, partial: false } };
             Const { name, lparams: vec![], ty, kind, unsafe_: s == "unsafe" }
         }).collect();
         let mut e = Elab::new(Meta::new(st, Env::new(consts), Default::default()));

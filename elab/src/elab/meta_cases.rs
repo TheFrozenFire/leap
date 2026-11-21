@@ -4,7 +4,7 @@
 use super::Elab;
 use super::goal::FVarSubst;
 use crate::core::Core;
-use crate::env::Kind;
+use crate::env::{Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
 use crate::meta::{MKind, R, err};
@@ -788,7 +788,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(saved);
         let value = r?;
         let ty = self.m.infer(value)?;
-        let d = super::decl::AuxDecl { name, lparams: c.lparams.clone(), ty, value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(name, super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_: c.unsafe_ };
+        let d = super::decl::AuxDecl { name, lparams: c.lparams.clone(), ty, value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(name, super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_: c.unsafe_, partial: false, all: crate::env::Block::Alone };
         self.add_aux_decl(d, None, Some(crate::info::Red::Reducible));
         // `mkSparseCasesOn` calls `addDecl` without `compileDecls`; in a realization, `addDecl` forks once more.
         self.fork_on_add(super::decl::AuxKind::Def(crate::env::Hints::Abbrev), false);
@@ -903,7 +903,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let (ty, value) = r?;
-        Ok(crate::env::Const { name: thm, lparams: c.lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })
+        Ok(crate::env::Const { name: thm, lparams: c.lparams.clone(), ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })
     }
 
     pub(super) fn sparse_cases_on_record(&self, name: Name, si: &crate::info::SparseCasesOnInfo) -> crate::record::Record {
