@@ -120,7 +120,7 @@ impl<C: Core> Elab<C> {
         if self.unfold_eqn_for(c, true)?.is_none() { return Ok(None); }
         let name = self.eq_like_name(c, "eq_unfold");
         if self.realizes(name) {
-            self.realize_const(name, |me| {
+            self.realize_const(name, |me| me.with_equation_options(c, |me| {
                 let pointwise = me.unfold_eqn_for(c, true)?.expect("unfolding equation in its realization context");
                 let info = me.m.find(pointwise).cloned().ok_or_else(|| crate::meta::Ex::error("missing unfolding equation"))?;
                 let (ty, value) = me.in_empty_lctx(|me| me.with_new_mctx_depth(|me| {
@@ -155,7 +155,7 @@ impl<C: Core> Elab<C> {
                 me.add_realized_const(c, Const { name, lparams: info.lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
                 me.infer_eqn_defeq_attr(c, name, ty, value);
                 Ok(())
-            })?;
+            }))?;
         }
         Ok(Some(name))
     }
@@ -187,30 +187,7 @@ impl<C: Core> Elab<C> {
         }
         if self.is_recursive_definition(c) {
             if self.m.info().structural_rec.contains_key(&c) {
-                // Structural `mkUnfoldEq` uses the registered pre-definition, including unused lets.
-                let Some(info) = self.m.env().structural.get(&c).cloned() else { return Ok(None) };
-                let lparams = info.lparams;
-                let v = self.m.st().strip_mdata(info.value);
-                let (ty, rfl) = self.unfold_eq_type(c, &lparams, v, false)?;
-                if self.in_file && !rfl {
-                    // `Structural.mkProof`'s `go` tries `simpMatch?` before splitting on the argument: the equations
-                    // of the matchers it visits are realized within this realization.
-                    let matchers = self.simp_match_visits(v);
-                    self.with_aux_name_base(name, |me| -> R<()> {
-                        for m in matchers {
-                            me.match_eqns(m)?;
-                        }
-                        Ok(())
-                    })?;
-                }
-                if self.in_file && !rfl
-                    && let Some(value) = self.eqn_realization_value(|me| me.structural_unfold_proof(c, ty))?
-                {
-                    self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
-                    return Ok(Some(name));
-                }
-                self.realize_unfold_eqn(c, name, lparams, ty, rfl)?;
-                return Ok(Some(name));
+                return self.with_equation_options(c, |me| me.structural_unfold_eqn(c, name));
             }
             // `copyPrivateUnfoldTheorem`: a definition by well-founded recursion of another module that does not
             // expose its body has its eagerly proved `eq_def` private to that module; this module's aliases it.
@@ -237,6 +214,35 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         }
         self.with_equation_options(c, |me| me.simple_equation(c, name))?;
+        Ok(Some(name))
+    }
+
+    fn structural_unfold_eqn(&mut self, c: Name, name: Name) -> R<Option<Name>> {
+        // Structural `mkUnfoldEq` uses the registered pre-definition, including unused lets.
+        let Some(info) = self.m.env().structural.get(&c).cloned() else { return Ok(None) };
+        let lparams = info.lparams;
+        let v = self.m.st().strip_mdata(info.value);
+        let (ty, rfl) = self.unfold_eq_type(c, &lparams, v, false)?;
+        let proof = if self.in_file && !rfl {
+            // `Structural.mkProof`'s `go` tries `simpMatch?` before splitting on the argument: the equations
+            // of the matchers it visits are realized within this realization.
+            let matchers = self.simp_match_visits(v);
+            self.with_aux_name_base(name, |me| -> R<()> {
+                for m in matchers {
+                    me.match_eqns(m)?;
+                }
+                Ok(())
+            })?;
+            self.eqn_realization_value(|me| me.structural_unfold_proof(c, ty))?
+        } else {
+            None
+        };
+        let ty = self.let_to_have(ty)?;
+        if let Some(value) = proof {
+            self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
+        } else {
+            self.realize_unfold_eqn(c, name, lparams, ty, rfl)?;
+        }
         Ok(Some(name))
     }
 
