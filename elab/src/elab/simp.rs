@@ -135,6 +135,11 @@ impl Default for SimpCfg {
 }
 
 impl SimpCfg {
+    /// The reduction settings for a global simp theorem's keys (Lean's `simpGlobalConfig`).
+    pub(super) fn global_index() -> Self {
+        Self { iota: false, ..Self::default() }
+    }
+
     pub fn neutral() -> Self {
         Self {
             zeta: false, beta: false, eta: false, iota: false, proj: false,
@@ -509,10 +514,15 @@ impl<C: Core> Elab<C> {
         }
         let set = if ctx.cfg.zeta_delta { Default::default() } else { ctx.unfold_fvars.clone() };
         let saved = self.m.enter_zeta_delta(ctx.cfg.zeta_delta, set);
+        let old_eta_not_classes = self.m.cfg_mut().eta_not_classes;
+        self.m.cfg_mut().eta_not_classes = ctx.cfg.eta_struct == 1;
+        let eta = self.m.enter_eta_struct(ctx.cfg.eta_struct != 2);
         let t = self.m.transparency();
         self.m.set_transparency(T::Reducible);
         let r = self.simp_loop(ctx, e);
         self.m.set_transparency(t);
+        self.m.exit_eta_struct(eta);
+        self.m.cfg_mut().eta_not_classes = old_eta_not_classes;
         self.m.exit_zeta_delta(saved);
         r
     }
@@ -4066,7 +4076,7 @@ impl<C: Core> Elab<C> {
     fn local_proof_keys_val(&mut self, p: LocalProof) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
         let s = self.m.save();
         self.m.enter_depth();
-        let r = self.local_proof(p).and_then(|v| self.thm_keys(v, false, FxHashSet::default(), false));
+        let r = self.local_proof(p).and_then(|v| self.thm_keys(v, SimpCfg::global_index(), FxHashSet::default()));
         self.m.exit_depth();
         self.m.restore(s);
         r
@@ -4147,16 +4157,6 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// `withSimpIndexConfig` and `simpGlobalConfig` for discrimination tree keys: projections are left alone
-    /// (`proj := .no`), so that `f (a, b).1` is an instance of the pattern `f ?x.1`.
-    fn with_simp_index<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
-        let old = self.m.cfg_mut().proj_none;
-        self.m.cfg_mut().proj_none = true;
-        let r = f(self);
-        self.m.cfg_mut().proj_none = old;
-        r
-    }
-
     /// `withParent`: `f` with `e` as the term whose parts simp visits.
     fn with_parent<T>(&mut self, ctx: &mut SimpCtx, e: Expr, f: impl FnOnce(&mut Self, &mut SimpCtx) -> R<T>) -> R<T> {
         let outer = ctx.parent.replace(e);
@@ -4205,7 +4205,7 @@ impl<C: Core> Elab<C> {
     pub(crate) fn mk_simp_theorems_from_expr(&mut self, ctx: &SimpCtx, origin: super::simp_stats::Origin, h: Expr, ps: Levels, inv: bool, prio: u32) -> R<Vec<LocalThm>> {
         let mut out = Vec::new();
         for (p, _) in self.preprocess(h, inv)? {
-            let Some((keys, perm)) = self.thm_keys(p, ctx.cfg.zeta_delta, ctx.index_zeta_set.clone(), ctx.cfg.iota)? else { continue };
+            let Some((keys, perm)) = self.thm_keys(p, ctx.cfg, ctx.index_zeta_set.clone())? else { continue };
             // `mkSimpTheoremFromExpr` indexes a proof term with `noIndexAtArgs`.
             let keys = no_index_at_args(&keys);
             out.push(LocalThm { proof: LocalProof::Term(p, ps), perm, rfl: false, origin: origin.clone(), keys, prio });
@@ -4213,10 +4213,8 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
-    /// The discrimination tree path of the left side of a theorem's equation, under the index configuration's
-    /// `zetaDelta`, the let-variables it unfolds and `iota` (Lean's `simpGlobalConfig` for a global theorem, without
-    /// either; a simp call's `indexConfig` and `toZetaDeltaSet` for its term arguments).
-    pub(super) fn thm_keys(&mut self, val: Expr, zeta_delta: bool, zeta_set: FxHashSet<u32>, iota: bool) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
+    /// The discrimination tree path of an equation's left side under its index configuration and unfolded lets.
+    pub(super) fn thm_keys(&mut self, val: Expr, cfg: SimpCfg, zeta_set: FxHashSet<u32>) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
         let s = self.m.save();
         self.m.enter_depth();
         let r = (|| {
@@ -4228,11 +4226,9 @@ impl<C: Core> Elab<C> {
             let lhs = self.m.instantiate_mvars(lhs);
             let rhs = self.m.instantiate_mvars(rhs);
             let perm = self.is_perm(lhs, rhs, &mut FxHashMap::default());
-            let old = self.m.cfg_mut().no_iota;
-            self.m.cfg_mut().no_iota = !iota;
-            let keys = self.with_simp_index(|me| me.m.with_zeta_delta(zeta_delta, zeta_set, |m| m.dt_path(lhs)));
-            self.m.cfg_mut().no_iota = old;
-            let keys = keys?;
+            let keys = self.with_simp_reductions(cfg, true, |me| {
+                me.m.with_zeta_delta(cfg.zeta_delta, zeta_set, |m| m.dt_path(lhs))
+            })?;
             if self.trace_simp {
                 eprintln!("  keys of {}: {:?}", self.show(lhs), keys);
             }

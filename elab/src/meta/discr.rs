@@ -818,6 +818,9 @@ impl Meta {
             if let Some(star) = trie.star(0) {
                 out.extend(trie.vals(star).iter().map(|&v| (v, num_args)));
             }
+            if key == Key::Star {
+                return Ok(out);
+            }
             let mut todo = trie.child(0, key).into_iter().collect::<Vec<_>>();
             while let Some(node) = todo.pop() {
                 out.extend(trie.vals(node).iter().map(|&v| (v, num_args)));
