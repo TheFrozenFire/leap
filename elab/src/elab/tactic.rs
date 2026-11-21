@@ -10,6 +10,7 @@ use crate::expr::{BI, E, Expr};
 use crate::meta::{Ex, MKind, R, Transparency as T, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
+use crate::meta::msg_data::MsgData;
 
 /// The goals of a tactic block, the main goal first.
 pub type Goals = Vec<u32>;
@@ -104,15 +105,13 @@ impl<C: Core> Elab<C> {
         } else {
             mvar
         };
+        // `withExporting (isExporting := wasExporting && !isNoLongerExporting)` around the run, its report and its
+        // error handler; the proof's auxiliary theorem is made back in the exporting context.
+        if leaving {
+            self.set_exporting(false);
+        }
         let r = (|| {
-            if leaving {
-                self.set_exporting(false);
-            }
-            let remaining = self.tactic_run(goal, &by.arg(1), kind);
-            if leaving {
-                self.set_exporting(true);
-            }
-            let remaining = remaining?;
+            let remaining = self.tactic_run(goal, &by.arg(1), kind)?;
             if !remaining.is_empty() {
                 self.log_tactic_kind_error(by, kind)?;
                 self.report_unsolved_goals(&remaining)?;
@@ -128,7 +127,9 @@ impl<C: Core> Elab<C> {
                     let ty = self.m.instantiate_mvars(d.ty);
                     let cache = !self.has_sorry(e);
                     let base = self.aux_name_base;
+                    self.set_exporting(true);
                     let r = self.mk_aux_theorem(ty, e, base, cache);
+                    self.set_exporting(false);
                     self.m.set_lctx(saved_lctx);
                     r?
                 };
@@ -136,9 +137,9 @@ impl<C: Core> Elab<C> {
             }
             Ok(())
         })();
-        match r {
+        let r = match r {
             // `tryCatchRuntimeEx`; the native stack guard's failure is not Lean's.
-            Err(ex) if !crate::stack::exceeded() => {
+            Err(ex) if !crate::stack::exceeded() => (|| {
                 self.log_tactic_kind_error(by, kind)?;
                 if !self.err_to_sorry {
                     return Err(ex);
@@ -149,9 +150,13 @@ impl<C: Core> Elab<C> {
                     self.admit_goal(m, true)?;
                 }
                 self.log_exception(&ex)
-            }
+            })(),
             r => r,
+        };
+        if leaving {
+            self.set_exporting(true);
         }
+        r
     }
 
     /// Lean's `Tactic.run`: `code` on the goal `g` in a fresh tactic context (recovering, except an auto-param's block:
@@ -1002,7 +1007,7 @@ impl<C: Core> Elab<C> {
             let ok = self.m.is_def_eq(et, t);
             self.m.cfg_mut().assign_synthetic_opaque = old;
             if !ok? {
-                return err(format!("type mismatch: {} expected {}", self.show(et), self.show(t)));
+                return self.throw_type_mismatch("", t, et, e);
             }
         }
         Ok(e)
@@ -1025,8 +1030,8 @@ impl<C: Core> Elab<C> {
         let pending = self.fresh_term_mvars(r, mark);
         self.log_unassigned_and_abort(&pending)?;
         if !self.m.checked_assign(g, r)? {
-            let goal = self.render_goals(&[g], "Leap.tacticGoalsMessage").map_err(crate::meta::Ex::error)?;
-            return err(format!("Tactic `exact` failed: attempting to close the goal using\n  {}\nthis is often due to an occurs-check failure\n\n{goal}", self.show(r)));
+            let m = crate::md!["attempting to close the goal using", MsgData::indent_expr(r), "\nthis is often due to an occurs-check failure"];
+            return self.throw_tactic_ex("exact", g, m);
         }
         goals.remove(0);
         Ok(())
@@ -1083,7 +1088,7 @@ impl<C: Core> Elab<C> {
         } else {
             if self.mentions_mvar_raw(val, g) {
                 let goal = self.m.st().mvar(g);
-                return err(format!("`refine` tactic failed, value\n  {}\ndepends on the main goal metavariable `{}`", self.show(val), self.show(goal)));
+                return self.throw_msg(crate::md!["`refine` tactic failed, value", MsgData::indent_expr(val), "\ndepends on the main goal metavariable `", goal, "`"]);
             }
             self.m.assign(g, val);
             goals.splice(0..1, new);

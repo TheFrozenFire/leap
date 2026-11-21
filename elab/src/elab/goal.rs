@@ -286,12 +286,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn intro_error<A>(&mut self, g: u32, message: &str) -> R<A> {
-        let header = format!("Tactic `introN` failed: {message}");
-        if self.discarding_errors > 0 {
-            return err(header);
-        }
-        let goal = self.render_goals(&[g], "Leap.tacticGoalsMessage").unwrap_or_else(|_| self.show(self.m.mdecl(g).ty));
-        err(format!("{header}\n\n{goal}"))
+        self.throw_tactic_ex("introN", g, message.into())
     }
 
     /// Lean's `mkFreshBinderNameForTactic`: under `tactic.hygienic` an inaccessible name based on `n`, otherwise

@@ -15,7 +15,7 @@ use super::Elab;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::level::{Level, LevelStore};
-use crate::meta::{Ctx, Ex, MKind, MessagePart, Msg, R, err};
+use crate::meta::{Ctx, Ex, MKind, R, err, msg_data::MsgData};
 use crate::name::{Name, Part};
 use crate::syntax::{Node, Pre, Syntax};
 pub(super) use control_info::ControlInfo;
@@ -231,13 +231,11 @@ impl<C: Core> Elab<C> {
             match self.m.unfold_definition(t) {
                 Some(t3) => t = t3,
                 None => {
-                    let parts = vec![
-                        MessagePart::Text("invalid `do` notation, expected type is not a monad application".into()),
-                        MessagePart::Indent(expected),
-                        MessagePart::Text("\nYou can use the `do` notation in pure code by writing `Id.run do` instead of `do`, where `Id` is the identity monad.".into()),
-                    ];
-                    let text = MessagePart::render(&parts, &self.m);
-                    return Err(Ex::Error(self.structured_message(text, Msg::Parts(parts))));
+                    return self.throw_msg(crate::md![
+                        "invalid `do` notation, expected type is not a monad application",
+                        MsgData::indent_expr(expected),
+                        "\nYou can use the `do` notation in pure code by writing `Id.run do` instead of `do`, where `Id` is the identity monad.",
+                    ]);
                 }
             }
         }
@@ -481,12 +479,16 @@ impl<C: Core> Elab<C> {
         if self.do_def_eq_guarded(dec.ty, unit) {
             return Ok(dec);
         }
-        let text = format!(
-            "Type mismatch. The `do` element has monadic result type\n  {}\nbut the rest of the `do` block has monadic result type\n  {}",
-            self.show(unit), self.show(dec.ty)
-        );
-        let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::DoResultTypeMismatch, args: vec![dec.ty, unit] };
-        let msg = self.with_ref(reference, |el| Ok(el.structured_message(text, msg)))?;
+        let msg = self.with_ref(reference, |el| {
+            let mut msg = el.msg(crate::md![
+                "Type mismatch. The `do` element has monadic result type",
+                MsgData::indent_expr(unit),
+                "\nbut the rest of the `do` block has monadic result type",
+                MsgData::indent_expr(dec.ty),
+            ]);
+            msg.set_ref(reference);
+            Ok(msg)
+        })?;
         if !self.err_to_sorry {
             return Err(Ex::Error(msg));
         }

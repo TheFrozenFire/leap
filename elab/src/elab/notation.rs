@@ -9,6 +9,7 @@ use crate::level::Level;
 use crate::meta::{Ex, MKind, R, Transparency as T, err};
 use crate::name::{Name, Part};
 use crate::syntax::Syntax;
+use crate::meta::msg_data::MsgData;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OpKind {
@@ -1148,7 +1149,7 @@ impl<C: Core> Elab<C> {
     fn elab_anonymous_ctor(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         self.try_postpone_if_none_or_mvar(expected)?;
         const UNKNOWN: &str = "Invalid `⟨...⟩` notation: The expected type of this term could not be determined";
-        const NOTE: &str = "\n\nNote: This notation can only be used when the expected type is an inductive type with a single constructor";
+        let note = || MsgData::note("This notation can only be used when the expected type is an inductive type with a single constructor");
         let Some(et) = expected else { return err(UNKNOWN) };
         let et = self.m.whnf(et);
         let h = self.m.st().app_fn(et);
@@ -1163,18 +1164,15 @@ impl<C: Core> Elab<C> {
             _ => None,
         };
         let Some(ctors) = ctors else {
-            let t = self.inline_expr(et);
-            return err(format!("Invalid `⟨...⟩` notation: The expected type{t}is not an inductive type{NOTE}"));
+            return self.throw_msg(crate::md!["Invalid `⟨...⟩` notation: The expected type", MsgData::InlineExpr(et), "is not an inductive type", note()]);
         };
         let ctor = match ctors.as_slice() {
             [c] => *c,
             [] => {
-                let t = self.inline_expr(et);
-                return err(format!("Invalid `⟨...⟩` notation: The expected type{t}has no constructors"));
+                return self.throw_msg(crate::md!["Invalid `⟨...⟩` notation: The expected type", MsgData::InlineExpr(et), "has no constructors"]);
             }
             _ => {
-                let t = self.inline_expr(et);
-                return err(format!("Invalid `⟨...⟩` notation: The expected type{t}has more than one constructor{NOTE}"));
+                return self.throw_msg(crate::md!["Invalid `⟨...⟩` notation: The expected type", MsgData::InlineExpr(et), "has more than one constructor", note()]);
             }
         };
         let Some(crate::env::Kind::Ctor { nparams, .. }) = self.m.const_kind(ctor).cloned() else { return err("constructor expected") };
@@ -1236,16 +1234,6 @@ impl<C: Core> Elab<C> {
         self.with_macro_expansion_info(stx, &new_stx, |me| me.elab_term(&new_stx, expected, true, true))
     }
 
-    /// Lean's `inlineExpr`: ` `e` ` when short, else `e` indented on a line of its own.
-    pub(super) fn inline_expr(&mut self, e: Expr) -> String {
-        let e = self.m.instantiate_mvars(e);
-        let s = self.show(e);
-        if s.chars().count() > 30 || s.contains('\n') {
-            format!("\n  {}\n", s.replace('\n', "\n  "))
-        } else {
-            format!(" `{s}` ")
-        }
-    }
 
     // The `binop%` family.
 

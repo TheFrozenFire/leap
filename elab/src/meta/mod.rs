@@ -20,6 +20,7 @@ pub mod xcache;
 pub mod xcands;
 pub mod lasting;
 pub mod localinst;
+pub mod msg_data;
 mod ctx;
 mod termcache;
 mod visible;
@@ -144,52 +145,13 @@ impl InstanceFailure {
 pub enum Msg {
     Text,
     Instance { kind: InstanceFailure, args: Vec<Expr>, note: Option<InstanceNote> },
-    Parts(Vec<MessagePart>),
     ForwardHint { head: crate::syntax::Syntax, prefix: &'static str, ty: Option<crate::expr::Expr>, suffix: &'static str },
     PatternCount { expected: usize, patterns: Vec<crate::syntax::Syntax> },
     /// The exception Lean's function `lean` throws on the terms `args` (its explicit arguments, in order;
     /// metavariables instantiated).
     Throw { lean: LeanThrow, args: Vec<crate::expr::Expr> },
-}
-
-/// Pieces of a diagnostic whose expressions need the user's pretty-printing context.
-#[derive(Clone)]
-pub enum MessagePart {
-    Text(String),
-    Indent(Expr),
-    TypeMismatch(Expr, Expr),
-    ConstName(Name),
-    Note(Vec<MessagePart>),
-    Hint(String),
-    Goal(Expr),
-}
-
-impl MessagePart {
-    pub(crate) fn render<C: crate::core::Core>(parts: &[MessagePart], m: &C) -> String {
-        let mut text = String::new();
-        for part in parts {
-            match part {
-                MessagePart::Text(s) => text.push_str(s),
-                MessagePart::ConstName(n) => text.push_str(&m.st_ref().names.display(*n)),
-                MessagePart::Note(parts) => {
-                    text.push_str("\n\nNote: ");
-                    text.push_str(&Self::render(parts, m));
-                }
-                MessagePart::Hint(s) => {
-                    text.push_str("\n\nHint: ");
-                    text.push_str(s);
-                }
-                MessagePart::Goal(e) => {
-                    let E::MVar(g) = m.st_ref().get(*e) else { unreachable!("diagnostic goal") };
-                    text.push_str("⊢ ");
-                    text.push_str(&crate::pp::pp(m, m.mdecl(g).ty, 8));
-                }
-                MessagePart::Indent(e) => text.push_str(&format!("\n  {}", crate::pp::pp(m, *e, 8))),
-                MessagePart::TypeMismatch(a, b) => text.push_str(&format!("has type\n  {}\nbut is expected to have type\n  {}", crate::pp::pp(m, *a, 8), crate::pp::pp(m, *b, 8))),
-            }
-        }
-        text
-    }
+    /// `throwError data`, with the terms `data` mentions.
+    Data { data: std::rc::Rc<msg_data::MsgData>, roots: Vec<crate::expr::Expr> },
 }
 
 impl Msg {
@@ -198,21 +160,7 @@ impl Msg {
             Msg::Text | Msg::PatternCount { .. } => std::borrow::Cow::Borrowed(&[]),
             Msg::ForwardHint { ty, .. } => std::borrow::Cow::Borrowed(ty.as_slice()),
             Msg::Throw { args, .. } | Msg::Instance { args, .. } => std::borrow::Cow::Borrowed(args),
-            Msg::Parts(parts) => {
-                let mut roots = Vec::new();
-                fn collect(parts: &[MessagePart], roots: &mut Vec<Expr>) {
-                    for part in parts {
-                        match part {
-                            MessagePart::Text(_) | MessagePart::ConstName(_) | MessagePart::Hint(_) => (),
-                            MessagePart::Note(parts) => collect(parts, roots),
-                            MessagePart::Indent(e) | MessagePart::Goal(e) => roots.push(*e),
-                            MessagePart::TypeMismatch(a, b) => roots.extend([*a, *b]),
-                        }
-                    }
-                }
-                collect(parts, &mut roots);
-                std::borrow::Cow::Owned(roots)
-            }
+            Msg::Data { roots, .. } => std::borrow::Cow::Borrowed(roots),
         }
     }
 }
@@ -229,9 +177,12 @@ pub enum ApplySubject {
 pub enum LeanThrow {
     /// `throwAppTypeMismatch f a`.
     AppTypeMismatch,
-    DoResultTypeMismatch,
     DoDependentMatch,
     DoRefinedResult,
+    /// `throwTypeMismatchError header? expectedType eType e`: the header as a one-component name, anonymous for none.
+    TypeMismatch(Name),
+    /// `decide`'s error on the goal given, whose proposition did not reduce to `true`.
+    DecideFailed,
     ApplyUnification { subject: ApplySubject, conclusion: bool },
     ApplyArity(usize),
     ApplyNMismatch(usize),
@@ -292,6 +243,7 @@ impl LevelErrorSite {
 impl LeanThrow {
     pub fn name_args(self) -> smallvec::SmallVec<[Name; 2]> {
         match self {
+            Self::TypeMismatch(n) => smallvec::smallvec![n],
             Self::DeclarationValueLevel(n) | Self::InductiveTypeLevel(n) | Self::InductiveFieldLevel(n) | Self::InductiveCtorLevel(n) | Self::InferredFieldType(n) | Self::UnknownConstant(n) => smallvec::smallvec![n],
             Self::UnassignedLevels(LevelErrorSite::Binder(n) | LevelErrorSite::Field(n) | LevelErrorSite::FieldDefault(n)) => smallvec::smallvec![n],
             Self::ProjectedFieldType { field, parent } | Self::InheritedFieldType { field, parent } => smallvec::smallvec![field, parent],
@@ -301,7 +253,6 @@ impl LeanThrow {
 
     pub fn name(self) -> &'static str {
         match self {
-            LeanThrow::DoResultTypeMismatch => "Leap.throwDoResultTypeMismatch",
             LeanThrow::DoDependentMatch => "Leap.throwDoDependentMatch",
             LeanThrow::DoRefinedResult => "Leap.throwDoRefinedResult",
             LeanThrow::ApplyUnification { .. } => "Leap.throwApplyUnification",
@@ -330,6 +281,8 @@ impl LeanThrow {
             LeanThrow::InferredFieldType(_) => "Leap.throwInferredFieldType",
             LeanThrow::UnknownConstant(_) => "Leap.throwUnknownConstInTerm",
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
+            LeanThrow::TypeMismatch(_) => "Leap.throwTypeMismatch",
+            LeanThrow::DecideFailed => "Leap.throwDecideFailed",
             LeanThrow::InductiveParamMismatch => "Leap.throwInductiveParamMismatch",
             LeanThrow::InductiveParamMissing => "Leap.throwInductiveParamMissing",
             LeanThrow::DeclarationValueLevel(_) => "Leap.throwDeclarationValueLevel",
