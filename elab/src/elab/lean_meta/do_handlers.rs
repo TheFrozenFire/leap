@@ -49,11 +49,13 @@ impl<C: Core> Elab<C> {
                 let d = self.m.fdecl(id);
                 terms.extend(std::iter::once(d.ty).chain(d.val).filter(|&e| self.m.st_ref().ex.has_any_mvar(e)));
             }
+            let epoch0 = rt.host.exts.epoch;
             let spec = frame::Owned(frame::spec(rt, frame::FrameIn { lctx: ctx, roots: &terms, ref_stx: stx, command: false }).map_err(trap)?);
             let mark = rt.host.term_states.roots();
             let out = run(rt, spec.0);
             rt.host.term_states.end_roots(mark);
-            let ran = frame::finish(rt, out.map_err(trap)? as O).map_err(trap)?;
+            let env0 = env::State::retain(unsafe { ctor_get(spec.0, frame::SPEC_ENV) });
+            let ran = frame::finish(rt, &env0, out.map_err(trap)? as O, epoch0).map_err(trap)?;
             let levels = unsafe { ctor_get(ran.out.0, frame::OUT_LEVEL_NAMES) };
             self.level_names = frame::decode_levels(rt, levels);
             register_pending(rt, unsafe { ctor_get(ran.out.0, frame::OUT_PENDING) }).map_err(trap)?;
