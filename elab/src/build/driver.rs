@@ -656,6 +656,16 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
         if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
             return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
         }
+        // A refused declaration is replaced (`addAsAxiom`) and the module goes on, failing at its end as Lean's
+        // logged kernel error fails it.
+        match kernel_refusals(e, &mut consts) {
+            Err(reason) => return Status::Failed { stage: "check", command: None, line: None, kind: None, reason },
+            Ok(refused) if first_error.is_none() && !refused.is_empty() => {
+                first_error = Some(Status::Failed { stage: "check", command: None, line: None, kind: None, reason: refused.join("\n") });
+            }
+            Ok(_) => {}
+        }
+        e.mark_kernel_batch();
     }
     let meta0 = meta_instructions();
     let kernel0 = crate::instr::background();
@@ -696,6 +706,15 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
         }
     }
+    drop(refs);
+    match kernel_refusals(&mut cx.e, &mut consts) {
+        Err(reason) => return Status::Failed { stage: "check", command: None, line: None, kind: None, reason },
+        Ok(refused) if !refused.is_empty() => {
+            return Status::Failed { stage: "check", command: None, line: None, kind: None, reason: refused.join("\n") };
+        }
+        Ok(_) => {}
+    }
+    let refs: Vec<&crate::env::Const> = consts.iter().collect();
     let i0 = crate::instr::count_with_workers();
     if let Some(kernel) = &mut cx.e.m.kernel {
         if let Err(reason) = kernel.commit_module() {
@@ -711,6 +730,14 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     let s = finish(cx, m, stock, &refs, &entries, &parser, stages);
     cx.export.add(m.to_string(), parser);
     s
+}
+
+/// The declarations the kernel refused in the batches it answered since the last call: their messages and their
+/// replacements in the module's constants (`Elab::report_kernel_refusals`).
+fn kernel_refusals(e: &mut crate::elab::Elab<crate::meta::Meta>, consts: &mut Vec<crate::env::Const>) -> Result<Vec<String>, String> {
+    let Some(kernel) = &mut e.m.kernel else { return Ok(Vec::new()) };
+    let refusals = kernel.take_refusals();
+    e.report_kernel_refusals(refusals, consts).map_err(|x| message(e, x))
 }
 
 /// Serialize extension entries in registration order. Environment queries used by the stock exporter

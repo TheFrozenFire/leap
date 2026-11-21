@@ -61,7 +61,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(saved);
         let Ok(Some((ty, value))) = r else { return Ok(()) };
         self.realize_const(name, |me| {
-            me.add_realized_const(c, Const { name, lparams, ty, kind: CKind::Thm { value }, unsafe_: false })?;
+            me.add_realized_const(c, Const { name, lparams, ty, kind: CKind::Thm { value, all: crate::env::Block::Alone }, unsafe_: false })?;
             // The entry belongs to the realization; an `example` discards it with its environment.
             if me.in_file && !me.in_example {
                 let kinds: Vec<String> = kinds.iter().map(|k| match k {

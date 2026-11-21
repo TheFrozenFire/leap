@@ -20,6 +20,7 @@ mod handles;
 mod info;
 mod instances;
 mod kernel_exception;
+pub(in crate::elab) use kernel_exception::log_refusal as log_kernel_refusal;
 mod meters;
 mod messages;
 pub(super) mod traces;
@@ -1413,6 +1414,7 @@ impl<C: Core> Meta<C> {
             }
         }
         inc(stx);
+        let epoch0 = rt.host.exts.epoch;
         let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: stx, command: false }).map_err(tr)?;
         let expected = match expected {
             None => bx(0),
@@ -1428,7 +1430,7 @@ impl<C: Core> Meta<C> {
         let r = rt.call(rt.host.fns.run_term, &[spec as u64, elab_fn as u64, stx as u64, expected as u64, bx(0) as u64]);
         rt.host.term_states.end_roots(roots);
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()))? as O;
-        let ran = frame::finish(rt, &env0, r).map_err(tr)?;
+        let ran = frame::finish(rt, &env0, r, epoch0).map_err(tr)?;
         let term = match ran.result {
             Ok(term) => term,
             Err(frame::Thrown::AutoBound(n)) => return Ok(TermOut::AutoBound(n)),
@@ -1479,6 +1481,7 @@ impl<C: Core> Meta<C> {
             None => rt.host.elab().m.lctx(),
         };
         inc(stx);
+        let epoch0 = rt.host.exts.epoch;
         let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: stx, command: false }).map_err(tr)?;
         let gl = lean_goals(&mut rt.host, goals);
         let tac = closure(rt, f).map_err(tr)?;
@@ -1493,7 +1496,7 @@ impl<C: Core> Meta<C> {
         let r = rt.call(rt.host.fns.run_tactic, &[spec as u64, tac as u64, elaborator as u64, stx as u64, gl as u64, recover, bx(0) as u64]);
         rt.host.term_states.end_roots(roots);
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()))? as O;
-        let ran = frame::finish(rt, &env0, r).map_err(tr)?;
+        let ran = frame::finish(rt, &env0, r, epoch0).map_err(tr)?;
         let gs = match ran.result {
             Ok(gs) => gs,
             Err(frame::Thrown::Unsupported) => return Ok(None),
@@ -1695,9 +1698,10 @@ fn interpreted_report<C: Core>(rt: &Rt<MetaHost<C>>) {
 /// they leave the module with their auxiliary declarations and records (an `_eval`'s matcher's `Match.Extension`
 /// entry), as with the environment that had them.
 pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
-    for n in env::dropped_constants(rt, epoch0, env).map_err(|Trap(t)| t)? {
+    let dropped = env::dropped_constants(rt, epoch0, env).map_err(|Trap(t)| t)?;
+    rt.host.elab().m.forget_consts(&dropped)?;
+    for n in dropped {
         let e = rt.host.elab();
-        e.m.forget_const(n)?;
         e.effects.consts.retain(|c| c.name != n);
         e.aux_decls.retain(|a| a.name != n);
         e.module_aux_lemmas.retain(|a| a.name != n);
@@ -3033,12 +3037,7 @@ impl<C: Core> Elab<C> {
             return err(format!("addDecl from Lean code: {} has free variables or metavariables", st.names.display(d.name)));
         }
         let thm = matches!(d.kind, super::decl::AuxKind::Thm);
-        let kind = match d.kind {
-            super::decl::AuxKind::Thm | super::decl::AuxKind::ExposedThm => crate::env::Kind::Thm { value },
-            super::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value, hints },
-            super::decl::AuxKind::Opaque => crate::env::Kind::Opaque { value },
-            super::decl::AuxKind::Axiom => crate::env::Kind::Axiom,
-        };
+        let kind = d.const_kind(value);
         let private = self.m.st_ref().names.display(self.m.st_ref().names.root(d.name)) == "_private";
         let export = match () {
             _ if !self.module_file => crate::modules::Exported::AsIs,
@@ -3051,8 +3050,10 @@ impl<C: Core> Elab<C> {
         Ok((c, export))
     }
 
-    fn publish_lean_const(&mut self, c: crate::env::Const, export: crate::modules::Exported) -> R<()> {
+    pub(super) fn publish_lean_const(&mut self, c: crate::env::Const, export: crate::modules::Exported) -> R<()> {
         let name = c.name;
+        self.note_added(name);
+        self.warn_if_uses_sorry(&c)?;
         // The kernel's `alreadyDeclared`: a constant of the name this module sees.
         if self.m.sees_name(name) {
             return err(format!("(kernel) constant has already been declared '{}'", self.m.st_ref().names.display(name)));

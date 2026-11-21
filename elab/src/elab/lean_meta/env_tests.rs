@@ -191,7 +191,7 @@ fn check_attribute_declarations() {
     let value = elab.m.st().lam(p, BI::Default, prop, body);
     let ty = elab.m.st().persist(ty).unwrap();
     let value = elab.m.st().persist(value).unwrap();
-    elab.m.add_const(Const { name: parent, lparams: vec![], ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: false }, Exported::AsIs);
+    elab.m.add_const(Const { name: parent, lparams: vec![], ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: crate::env::Block::Alone, partial: false }, unsafe_: false }, Exported::AsIs);
     let cv = mk(0, &[lean_name(&mut rt.host, theorem), bx(0), expr(&mut rt.host, ty)], 0);
     let val = mk(0, &[cv, expr(&mut rt.host, value), bx(0)], 0);
     let decl = mk(2, &[val], 0);
@@ -216,7 +216,7 @@ fn check_attribute_declarations() {
     let result = add_decl_in(rt, &args).unwrap() as O;
     assert_eq!(unsafe { tag(result) }, 0);
     dec(result);
-    assert!(matches!(elab.m.find(theorem).unwrap().kind, Kind::Thm { value: proof } if proof == value));
+    assert!(matches!(elab.m.find(theorem).unwrap().kind, Kind::Thm { value: proof, .. } if proof == value));
     assert_eq!(elab.effects.consts.len(), 1);
     assert_eq!(elab.effects.consts[0].name, theorem);
     assert_eq!(rt.host.exts.added_at.get(&theorem.0).map(|b| b.epoch), Some(1));

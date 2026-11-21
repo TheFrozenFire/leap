@@ -4,7 +4,7 @@
 //! unfolding equation of a function by well-founded recursion needs (`WF.mkUnfoldProof`).
 use super::Elab;
 use crate::core::Core;
-use crate::env::{Const, Kind};
+use crate::env::{Const, Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::{Level, LevelStore};
 use crate::meta::{R, Transparency, err};
@@ -33,14 +33,14 @@ impl<C: Core> Elab<C> {
         let value = c.value();
         if self.mentions_any(c.ty, &pending) || value.is_some_and(|v| self.mentions_any(v, &pending)) {
             let (value, kind) = match c.kind {
-                Kind::Thm { value } => (value, super::decl::AuxKind::Thm),
-                Kind::Def { value, hints } => (value, super::decl::AuxKind::Def(hints)),
+                Kind::Thm { value, .. } => (value, super::decl::AuxKind::Thm),
+                Kind::Def { value, hints, .. } => (value, super::decl::AuxKind::Def(hints)),
                 _ => return err("a realized constant is a theorem or a definition"),
             };
             // `realizeConst` adds it in a context of its own: the declaration's name generator does not move.
             let idx = self.aux_name_idx;
             self.branch_decls.insert(name);
-            self.add_aux_decl(super::decl::AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, exported, unsafe_: c.unsafe_ }, None, None);
+            self.add_aux_decl(super::decl::AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, exported, unsafe_: c.unsafe_, partial: false, all: crate::env::Block::Alone }, None, None);
             self.aux_name_idx = idx;
             return Ok(());
         }
@@ -166,7 +166,7 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         let value = self.prove_cond_eq_thm(for_const, ty, 0, 0)?;
-        self.add_realized_const(for_const, Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })
+        self.add_realized_const(for_const, Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })
     }
 
     /// `mkArrow`: its binder named by `mkFreshUserName`.
@@ -329,7 +329,7 @@ impl<C: Core> Elab<C> {
             let value = self.m.mk_lambda(&bs, proof)?;
             let mut lparams = c.lparams.clone();
             lparams.extend([u, v]);
-            Ok(Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })
+            Ok(Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })
         })();
         self.m.set_lctx(saved);
         self.add_realized_const(m, r?)?;

@@ -80,9 +80,10 @@ pub trait Core: 'static {
     fn add_const(&mut self, c: Const, export: crate::modules::Exported);
     /// Register the structural pre-definition from which unfolding equations are stated.
     fn register_structural_eqn(&mut self, name: Name, info: crate::env::StructuralEqnInfo);
-    /// Drop constant `n` that Lean code added and then dropped with its environment (`withoutModifyingEnv`): no
-    /// lookup finds it and a constant of its name may be added again. An error when the kernel has declared it.
-    fn forget_const(&mut self, n: Name) -> Result<(), String>;
+    /// Drop constants `names` that Lean code added and then dropped with its environment (`withoutModifyingEnv`): no
+    /// lookup finds them and constants of their names may be added again. The kernel takes back the layers it
+    /// declared them in, and checks again what else those layers held that the environment keeps.
+    fn forget_consts(&mut self, names: &[Name]) -> Result<(), String>;
     /// Take up `c`, realized by the current module, as an identical constant another module added (`Meta::adopt_const`).
     fn adopt_const(&mut self, c: &Const, export: crate::modules::Exported) -> bool;
     /// The declarations of `n`'s well-founded recursion clique, when an import defined `n` by it (Lean's
@@ -99,7 +100,7 @@ pub trait Core: 'static {
     /// once and kept by the kernel unless `retract_declarations` takes them back (`BuildKernel::check_tentative`).
     fn check_declarations(&mut self, cs: &[&Const]) -> R<()>;
     /// Take back declarations `check_declarations` checked that will not be published.
-    fn retract_declarations(&mut self, names: &[Name]);
+    fn retract_declarations(&mut self, names: &[Name]) -> R<()>;
     /// The structured exception of the last declaration the kernel refused, once.
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report>;
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
@@ -275,6 +276,8 @@ pub trait Core: 'static {
     /// Lean's `Meta.check`.
     fn check(&mut self, e: Expr) -> R<()>;
     /// Infer `e` with the independent kernel in the current local context, rejecting metavariables and hidden constants.
+    /// Lean's `Kernel.whnf` or `Kernel.isDefEq` on terms of the current local context (`Meta::kernel_query`).
+    fn kernel_query(&mut self, terms: &[Expr], op: crate::kernel::Op) -> R<crate::kernel::Answer>;
     fn check_with_kernel(&mut self, e: Expr) -> R<Expr>;
     /// Lean's `hasExposedBody`: whether `n`'s body is visible to importers of its module.
     fn has_exposed_body(&self, n: Name) -> bool;
@@ -498,18 +501,24 @@ impl Core for Meta {
     fn add_const(&mut self, c: Const, export: crate::modules::Exported) {
         Meta::add_const(self, c, export)
     }
-    fn forget_const(&mut self, n: Name) -> Result<(), String> {
-        // A constant of a realization branch or of another module's environment: not this one's.
-        if self.env.get(n).is_none() {
+    fn forget_consts(&mut self, names: &[Name]) -> Result<(), String> {
+        // Constants of a realization branch or of another module's environment: not this one's.
+        let names: Vec<Name> = names.iter().copied().filter(|&n| self.env.get(n).is_some()).collect();
+        if names.is_empty() {
             return Ok(());
         }
-        if let Some(kernel) = self.kernel.as_mut() { kernel.retract(&[n]); }
-        if !self.kernel_pending.contains(&n) && self.kernel.as_mut().is_some_and(|k| k.declared(&self.st, &self.env, n)) {
-            return Err(format!("{} was dropped with its environment after the kernel declared it", self.st.names.display(n)));
+        let retracted = self.kernel.as_mut().map(|k| k.retract(&names)).unwrap_or_default();
+        for &n in &names {
+            if !self.kernel_pending.contains(&n) && self.kernel.as_mut().is_some_and(|k| k.declared(&self.st, &self.env, n)) {
+                return Err(format!("{} was dropped with its environment after the kernel declared it", self.st.names.display(n)));
+            }
+            self.kernel_pending.retain(|&x| x != n);
+            self.env.forget(n);
         }
-        self.kernel_pending.retain(|&x| x != n);
-        self.env.forget(n);
-        Ok(())
+        match self.kernel.as_mut() {
+            Some(kernel) => kernel.resubmit(&self.st, &self.env, &retracted),
+            None => Ok(()),
+        }
     }
     fn adopt_const(&mut self, c: &Const, export: crate::modules::Exported) -> bool {
         Meta::adopt_const(self, c, export)
@@ -524,8 +533,11 @@ impl Core for Meta {
     fn declare_inductive(&mut self, block: &[Const]) -> Result<(), String> {
         Meta::declare_inductive(self, block)
     }
-    fn retract_declarations(&mut self, names: &[Name]) {
-        if let Some(kernel) = self.kernel.as_mut() { kernel.retract(names); }
+    fn retract_declarations(&mut self, names: &[Name]) -> R<()> {
+        let Some(kernel) = self.kernel.as_mut() else { return Ok(()) };
+        let retracted = kernel.retract(names);
+        let kept: Vec<Name> = retracted.into_iter().filter(|n| !names.contains(n)).collect();
+        kernel.resubmit(&self.st, &self.env, &kept).map_err(crate::meta::Ex::error)
     }
     fn check_declarations(&mut self, cs: &[&Const]) -> R<()> {
         // The declaration corpus checks the whole block in its gate. Diagnostic prefix builds run
@@ -885,6 +897,9 @@ impl Core for Meta {
     }
     fn check(&mut self, e: Expr) -> R<()> {
         Meta::check(self, e)
+    }
+    fn kernel_query(&mut self, terms: &[Expr], op: crate::kernel::Op) -> R<crate::kernel::Answer> {
+        Meta::kernel_query(self, terms, op)
     }
     fn check_with_kernel(&mut self, e: Expr) -> R<Expr> {
         Meta::check_with_kernel(self, e)
