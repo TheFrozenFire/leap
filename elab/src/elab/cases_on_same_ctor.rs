@@ -5,7 +5,7 @@
 use super::Elab;
 use super::deriving::Induct;
 use crate::core::Core;
-use crate::env::{Const, Hints, Kind};
+use crate::env::{Const, Hints, Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
 use crate::meta::{MKind, R, err};
@@ -146,7 +146,7 @@ impl<C: Core> Elab<C> {
         let value = r?;
         let ty = self.m.infer(value)?;
         let ty = self.m.instantiate_mvars(ty);
-        let c = Const { name: decl, lparams, ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: co.unsafe_ };
+        let c = Const { name: decl, lparams, ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: co.unsafe_ };
         let exported = self.same_ctor_export(decl);
         // `markMatcherLike`, `markAuxRecursor`, `addProtected`, `elabAsElim`, `setReducibleAttribute`.
         self.add_derived(c, exported, &["matcherLike", "auxRecursor", "protected", "elabAsElim", "reducible"])
@@ -318,7 +318,7 @@ impl<C: Core> Elab<C> {
         let (value, alt_infos) = r?;
         let ty = self.m.infer(value)?;
         let ty = self.m.instantiate_mvars(ty);
-        let c = Const { name: decl, lparams, ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: co.unsafe_ };
+        let c = Const { name: decl, lparams, ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: co.unsafe_ };
         let exported = self.same_ctor_export(decl);
         self.add_derived(c, exported, &["elabAsElim"])?;
         self.set_inline(decl, 0);

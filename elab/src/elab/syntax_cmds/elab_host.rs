@@ -147,6 +147,7 @@ impl<C: Core> Elab<C> {
         let (mut lparams, mut ty, mut aux_before, mut custom_hints) = (Vec::new(), ty, None, None);
         if !self.let_recs_to_lift.is_empty() {
             let main = crate::elab::let_rec::MainDef {
+                ref_: crate::syntax::Syntax::missing(),
                 name: decl,
                 kind: crate::elab::decl::DeclKind::Def,
                 header: ty,
@@ -176,12 +177,7 @@ impl<C: Core> Elab<C> {
             if me.m.st_ref().ex.has_any_mvar(ty) || me.m.st_ref().ex.has_any_mvar(value) {
                 return Err("elaboration: an auxiliary declaration has metavariables left".into());
             }
-            let kind = match a.kind {
-                crate::elab::decl::AuxKind::Thm | crate::elab::decl::AuxKind::ExposedThm => crate::env::Kind::Thm { value },
-                crate::elab::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value, hints },
-                crate::elab::decl::AuxKind::Opaque => crate::env::Kind::Opaque { value },
-                crate::elab::decl::AuxKind::Axiom => crate::env::Kind::Axiom,
-            };
+            let kind = a.const_kind(value);
             out.push((Const { name: a.name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ }, a.exported));
             Ok(())
         };
@@ -194,7 +190,7 @@ impl<C: Core> Elab<C> {
             return Err("elaboration: the value has metavariables left".into());
         }
         let hints = custom_hints.unwrap_or_else(|| self.regular_hints(x));
-        let c = Const { name: decl, lparams, ty, kind: crate::env::Kind::Def { value: x, hints }, unsafe_: false };
+        let c = Const { name: decl, lparams, ty, kind: crate::env::Kind::Def { value: x, hints, all: crate::env::Block::Alone, partial: false }, unsafe_: false };
         let exported = self.syntax_export(&c, attrs);
         out.push((c, exported));
         for a in aux_iter {

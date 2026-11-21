@@ -43,6 +43,7 @@ pub enum DeclKind {
 }
 
 pub struct Elaborated {
+    pub all: crate::env::Block,
     pub lparams: Vec<Name>,
     pub ty: Expr,
     pub value: Expr,
@@ -93,8 +94,26 @@ pub struct AuxDecl {
     pub kind: AuxKind,
     /// The exported view fixed in the context that added the declaration, including reserved-name realizations.
     pub exported: crate::modules::Exported,
-    /// Unsafe (a `partial` definition's `_unsafe_rec`, a member of an `unsafe` clique).
+    /// Unsafe (a member of an `unsafe` clique).
     pub unsafe_: bool,
+    /// A definition of Lean's `DefinitionSafety.partial` (a `partial` definition's `_unsafe_rec`).
+    pub partial: bool,
+    /// The mutual block (Lean's `all`).
+    pub all: crate::env::Block,
+}
+
+impl AuxDecl {
+    /// The kind of the constant the declaration adds, with the value `value`.
+    pub fn const_kind(&self, value: Expr) -> crate::env::Kind {
+        use crate::env::Kind;
+        let all = self.all.clone();
+        match self.kind {
+            AuxKind::Thm | AuxKind::ExposedThm => Kind::Thm { value, all },
+            AuxKind::Def(hints) => Kind::Def { value, hints, all, partial: self.partial },
+            AuxKind::Opaque => Kind::Opaque { value, all },
+            AuxKind::Axiom => Kind::Axiom,
+        }
+    }
 }
 
 /// What an auxiliary declaration is.
@@ -172,12 +191,9 @@ impl<C: Core> Elab<C> {
     /// reducibility `red`): later elaboration sees it in place of the hidden stock constant of the same name, and
     /// the gate checks it.
     pub fn add_aux_decl(&mut self, d: AuxDecl, matcher: Option<crate::info::MatcherInfo>, red: Option<Red>) {
-        let kind = match d.kind {
-            AuxKind::Thm | AuxKind::ExposedThm => crate::env::Kind::Thm { value: d.value },
-            AuxKind::Def(hints) => crate::env::Kind::Def { value: d.value, hints },
-            AuxKind::Opaque => crate::env::Kind::Opaque { value: d.value },
-            AuxKind::Axiom => crate::env::Kind::Axiom,
-        };
+        // Lean's `addDecl` of it happens here, at the current reference.
+        self.note_added(d.name);
+        let kind = d.const_kind(d.value);
         if self.async_proof {
             self.branch_decls.insert(d.name);
         }
@@ -298,6 +314,105 @@ impl<C: Core> Elab<C> {
             let p = self.mk_private_name(n);
             taken(self, p)
         }
+    }
+
+    /// Lean's `checkNotAlreadyDeclared`: `n` names no constant of the environment, private ones included, is not a
+    /// reserved name, and neither its private nor its public form is taken. The constant found gets an info leaf
+    /// at the current reference, as Lean adds one.
+    pub(super) fn check_not_already_declared(&mut self, n: Name) -> R<()> {
+        let names = &self.m.st_ref().names;
+        let private = names.is_private(n);
+        let shown = |me: &Self, n: Name| me.m.st_ref().names.display(n).to_string();
+        if self.m.sees_name(n) {
+            self.add_declared_info(n);
+            let user = self.private_to_user_name(n);
+            return err(if private {
+                format!("private declaration `{}` has already been declared", shown(self, user))
+            } else {
+                format!("`{}` has already been declared", shown(self, n))
+            });
+        }
+        let user = self.private_to_user_name(n);
+        let as_private = if private { n } else { self.mk_private_name(n) };
+        if self.reserved_name(user).is_some() || self.reserved_name(as_private).is_some() {
+            return err(format!("`{}` is a reserved name", shown(self, n)));
+        }
+        if !private && self.m.sees_name(as_private) {
+            self.add_declared_info(as_private);
+            return err(format!("a private declaration `{}` has already been declared", shown(self, n)));
+        }
+        if private && self.m.sees_name(user) {
+            self.add_declared_info(user);
+            return err(format!("a non-private declaration `{}` has already been declared", shown(self, user)));
+        }
+        Ok(())
+    }
+
+    /// `checkNotAlreadyDeclared`'s info leaf: the constant `n` with its universe parameters, at the current
+    /// reference, in an empty local context.
+    fn add_declared_info(&mut self, n: Name) {
+        let Some(lparams) = self.m.find(n).map(|c| c.lparams.clone()) else { return };
+        let us: Vec<crate::level::Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+        let e = self.m.st().cnst(n, &us);
+        let stx = self.get_ref().clone();
+        self.add_term_info(&stx, e, None, Some(crate::meta::Ctx(0)), super::info_tree::Elaborator::Anonymous, false);
+    }
+
+    /// Lean's `addAsAxiom` after the kernel refused a declaration: for a single definition or theorem a safe axiom at
+    /// its type (`at_type`), else `axiom n : sorryAx.{1} Prop true` for the first of its names (`Declaration.getNames`)
+    /// the kernel accepts one for. The accepted axiom, checked as a tentative layer.
+    pub(crate) fn add_as_axiom(&mut self, names: &[Name], at_type: Option<crate::env::Const>) -> Option<crate::env::Const> {
+        use crate::env::{Const, Kind};
+        if let Some(a) = at_type.filter(|a| self.m.check_declarations(&[a]).is_ok()) {
+            return Some(a);
+        }
+        let st = self.m.st();
+        let sorry = st.names.of("sorryAx");
+        let one = st.lv.succ(crate::level::LevelStore::ZERO);
+        let f = st.cnst(sorry, &[one]);
+        let prop = st.prop();
+        let tt = st.names.of("Bool.true");
+        let tt = st.cnst(tt, &[]);
+        let ty = st.apps(f, &[prop, tt]);
+        names.iter().map(|&name| Const { name, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false })
+            .find(|a| self.m.check_declarations(&[a]).is_ok())
+    }
+
+    /// Lean code's synchronous `addDecl` of `decls` that the kernel refused: `addAsAxiom`'s axiom published. A single
+    /// declaration stays for elaboration (Lean's main environment has its preliminary constant), the module's constant
+    /// being the axiom; a mutual block's only constant is the axiom.
+    pub(crate) fn publish_refused(&mut self, decls: Vec<(crate::env::Const, crate::modules::Exported)>) -> R<()> {
+        use crate::env::{Const, Kind};
+        let names: Vec<Name> = decls.iter().map(|(c, _)| c.name).collect();
+        let at_type = match &decls[..] {
+            [(c, _)] if matches!(c.kind, Kind::Def { .. } | Kind::Thm { .. }) =>
+                Some(Const { name: c.name, lparams: c.lparams.clone(), ty: c.ty, kind: Kind::Axiom, unsafe_: false }),
+            _ => None,
+        };
+        let Some(axiom) = self.add_as_axiom(&names, at_type) else { return Ok(()) };
+        if decls.len() == 1 {
+            let (c, export) = decls.into_iter().next().expect("one declaration");
+            self.publish_lean_const(c, export)?;
+            let ty = self.m.st().persist(axiom.ty).expect("the persistent segment is full");
+            let last = self.effects.consts.iter().rposition(|c| c.name == axiom.name).expect("the published declaration's entry");
+            self.effects.consts[last] = Const { ty, ..axiom };
+        } else {
+            self.publish_lean_const(axiom, crate::modules::Exported::AsIs)?;
+        }
+        Ok(())
+    }
+
+    /// Lean's `warnIfUsesSorry` as `addDecl` calls it: with `warn.sorry` and no error logged yet, a declaration that
+    /// mentions `sorry` gets the warning, at the current reference.
+    pub(super) fn warn_if_uses_sorry(&mut self, c: &crate::env::Const) -> R<()> {
+        if !self.m.opts().warn_sorry || self.has_errors()? {
+            return Ok(());
+        }
+        if !self.has_sorry(c.ty) && !c.value().is_some_and(|v| self.has_sorry(v)) {
+            return Ok(());
+        }
+        let reference = self.get_ref().clone();
+        self.log_at(&reference, super::log::Severity::Warning, "declaration uses `sorry`".into())
     }
 
     /// Lean's `privateToUserName`: `n` without its `_private.M.0` prefix.
@@ -1081,7 +1196,7 @@ impl<C: Core> Elab<C> {
         };
         // `let rec`s and `where` declarations: `MutualClosure.main` and `addPreDefinitions` on all the definitions.
         if !self.let_recs_to_lift.is_empty() {
-            let main = super::let_rec::MainDef { name: self.decl_name, kind, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
+            let main = super::let_rec::MainDef { ref_: self.declaration_selection_ref(decl), name: self.decl_name, kind, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
             return self.add_on_branch(branch, |me| me.let_rec_closure(vec![main]));
         }
         let used: Vec<u32> = match used_for_thm {
@@ -1137,7 +1252,7 @@ impl<C: Core> Elab<C> {
         }
         // The pre-definition added (`addNonRec`, or structural or well-founded recursion).
         let pd = super::predef::PreDef {
-            ref_: Syntax::missing(),
+            ref_: self.declaration_selection_ref(decl),
             kind,
             lparams,
             modifiers,
@@ -1466,6 +1581,8 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Free variables in occurrence order, using each Lean FVarId's declaration in
+    /// the receiving context. Terms from saved tactic contexts may use another version.
     pub fn fvars_of(&mut self, e: Expr) -> Vec<u32> {
         let e = self.m.instantiate_mvars(e);
         let mut out = Vec::new();
@@ -1477,6 +1594,11 @@ impl<C: Core> Elab<C> {
             }
             match self.m.st().get(e) {
                 E::FVar(x) => {
+                    let x = if self.m.st_ref().fvar_alias.is_empty() {
+                        x
+                    } else {
+                        self.m.local_fvar(self.m.lctx(), x).unwrap_or(x)
+                    };
                     if !out.contains(&x) {
                         out.push(x)
                     }

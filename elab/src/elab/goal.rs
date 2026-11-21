@@ -60,7 +60,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `getLocalHyps`: the current context's variables less implementation details (a recursive declaration's
     /// own auxiliary declaration among them).
     pub(super) fn local_hyps(&self) -> Vec<u32> {
-        self.m.ctx_fvars(self.m.lctx()).into_iter().filter(|&x| !self.m.fdecl(x).impl_detail && !self.aux_rec_decls.iter().any(|&(y, _)| y == x)).collect()
+        self.m.ctx_fvars(self.m.lctx()).into_iter().filter(|&x| !self.m.fdecl(x).impl_detail && self.aux_rec_name(x).is_none()).collect()
     }
 
     /// Whether `e` mentions the free variable `x`.
@@ -142,7 +142,7 @@ impl<C: Core> Elab<C> {
     /// goal `∀ xs, target`.
     pub(super) fn revert(&mut self, g: u32, xs: &[u32], preserve_order: bool) -> R<(Vec<u32>, u32)> {
         for &x in xs {
-            if self.aux_rec_decls.iter().any(|&(id, _)| id == x) {
+            if self.aux_rec_name(x).is_some() {
                 let name = self.m.local_name(self.m.mdecl(g).lctx, x);
                 return err(format!("Failed to revert `{}`: It is an auxiliary declaration created to represent a recursive reference to an in-progress definition", self.m.st_ref().names.display(name)));
             }
@@ -159,11 +159,11 @@ impl<C: Core> Elab<C> {
         let mut to_revert = self.collect_forward_deps(xs, preserve_order);
         if !self.aux_rec_decls.is_empty() {
             for &x in &to_revert {
-                if self.aux_rec_decls.iter().any(|&(id, _)| id == x) {
+                if self.aux_rec_name(x).is_some() {
                     g = self.clear(g, x)?;
                 }
             }
-            to_revert.retain(|x| !self.aux_rec_decls.iter().any(|(id, _)| id == x));
+            to_revert.retain(|x| self.aux_rec_name(*x).is_none());
         }
         let target = self.goal_type(g);
         let lctx = self.m.lctx();

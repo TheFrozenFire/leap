@@ -282,6 +282,7 @@ impl<C: Core> Elab<C> {
                     n - headers[i].1
                 };
                 mains.push(super::let_rec::MainDef {
+                    ref_: self.declaration_selection_ref(&v.decl),
                     name: v.name,
                     kind: v.kind,
                     header: headers[i].0,
@@ -332,7 +333,7 @@ impl<C: Core> Elab<C> {
                 n - headers[i].1
             };
             preds.push(PreDef {
-                ref_: Syntax::missing(),
+                ref_: self.declaration_selection_ref(&v.decl),
                 kind: v.kind,
                 lparams: Vec::new(),
                 modifiers: v.modifiers.clone(),

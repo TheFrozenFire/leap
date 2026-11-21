@@ -57,7 +57,7 @@ impl Meta {
                     None
                 }
             }
-            Kind::Thm { value } if self.transparency == T::All => Some((value, &c.lparams)),
+            Kind::Thm { value, .. } if self.transparency == T::All => Some((value, &c.lparams)),
             _ => None,
         }
     }
@@ -1521,7 +1521,7 @@ mod tests {
         let name = m.n("redTarget");
         let ty = m.st.cnst(m.k.nat, &[]);
         let seven = m.st.nat_lit(7);
-        m.add_const(crate::env::Const { name, lparams: Vec::new(), ty, kind: Kind::Def { value: seven, hints: Hints::Regular(1) }, unsafe_: false },
+        m.add_const(crate::env::Const { name, lparams: Vec::new(), ty, kind: Kind::Def { value: seven, hints: Hints::Regular(1), all: crate::env::Block::Alone, partial: false }, unsafe_: false },
             crate::modules::Exported::AsIs);
         let target = m.st.cnst(name, &[]);
         // The environment's copy of the value: `add_const` persists it.

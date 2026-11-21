@@ -1,7 +1,1 @@
-Lean.Kernel.Environment.addDeclCore
-Lean.Kernel.Environment.addDeclWithoutChecking
-Lean.Kernel.isDefEq
-Lean.Kernel.whnf
-_private.Lean.Environment.0.Lean.Environment.addDeclCheck
-_private.Lean.Environment.0.Lean.Environment.addDeclWithoutChecking
 _private.Lean.Shell.0.Lean.runMain

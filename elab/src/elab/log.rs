@@ -125,13 +125,77 @@ impl<C: Core> Elab<C> {
     pub(crate) fn command_logged_errors(&mut self) -> Vec<String> {
         let errors = self.messages.errors_since(0);
         let messages = std::mem::take(&mut self.messages);
-        // `line:column[-line:column]: severity[(name)]: text`, `SerialMessage.toString`'s parts.
-        for m in messages.iter() {
-            let end = m.end.map_or(String::new(), |(l, c)| format!("-{l}:{c}"));
-            let name = m.name.as_ref().map_or(String::new(), |n| format!("({n})"));
-            self.module_line(format!("{}:{}{end}: {}{name}: {}", m.line, m.column, m.severity.label(), m.text));
+        for line in Self::module_lines(&messages) {
+            self.module_line(line);
         }
         errors
+    }
+
+    /// Messages as the module's message list has them: `line:column[-line:column]: severity[(name)]: text`,
+    /// `SerialMessage.toString`'s parts.
+    fn module_lines(messages: &MessageLog) -> Vec<String> {
+        messages.iter().map(|m| {
+            let end = m.end.map_or(String::new(), |(l, c)| format!("-{l}:{c}"));
+            let name = m.name.as_ref().map_or(String::new(), |n| format!("({n})"));
+            format!("{}:{}{end}: {}{name}: {}", m.line, m.column, m.severity.label(), m.text)
+        }).collect()
+    }
+
+    /// The kernel's refusals of declarations it checked after their commands (Lean's `addDeclCore` checking task):
+    /// each one's message after the messages of the command that added it, and in the module's constants the
+    /// replacement `addAsAxiom` gave it (a safe axiom at its type, `axiom n : sorryAx.{1} Prop true`, or none).
+    /// Elaboration keeps the declaration, as Lean's main environment keeps its preliminary constant.
+    pub(crate) fn report_kernel_refusals(&mut self, refusals: Vec<crate::kernel::worker::Refusal>, consts: &mut Vec<crate::env::Const>) -> R<Vec<String>> {
+        use crate::kernel::worker::Fallback;
+        let mut messages = Vec::with_capacity(refusals.len());
+        for r in refusals {
+            let name = r.name(self.m.st());
+            messages.push(format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message));
+            let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
+            let outer = std::mem::take(&mut self.messages);
+            let logged = match &r.report {
+                Some(rep) => super::lean_meta::log_kernel_refusal(self, &reference, rep),
+                None => self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into()),
+            };
+            let lines = Self::module_lines(&std::mem::replace(&mut self.messages, outer));
+            logged?;
+            let n = lines.len();
+            self.module_messages.splice(self.kernel_mark..self.kernel_mark, lines);
+            self.kernel_mark += n;
+            let Some(i) = consts.iter().position(|c| c.name == name) else { continue };
+            match r.fallback {
+                Fallback::AtType => {
+                    let c = &mut consts[i];
+                    c.kind = crate::env::Kind::Axiom;
+                    c.unsafe_ = false;
+                }
+                Fallback::Sorry => {
+                    let st = self.m.st();
+                    let sorry = st.names.of("sorryAx");
+                    let one = st.lv.succ(crate::level::LevelStore::ZERO);
+                    let f = st.cnst(sorry, &[one]);
+                    let prop = st.prop();
+                    let tt = st.names.of("Bool.true");
+                    let tt = st.cnst(tt, &[]);
+                    let ty = st.apps(f, &[prop, tt]);
+                    let ty = st.persist(ty).expect("the persistent segment is full");
+                    consts[i] = crate::env::Const { name, lparams: Vec::new(), ty, kind: crate::env::Kind::Axiom, unsafe_: false };
+                }
+                Fallback::None => drop(consts.remove(i)),
+            }
+        }
+        Ok(messages)
+    }
+
+    /// A batch of declarations went to the kernel: its refusals' messages follow the messages logged so far.
+    pub(crate) fn mark_kernel_batch(&mut self) {
+        self.kernel_mark = self.module_messages.len();
+    }
+
+    /// Where `addDecl` added the declaration `n`: the current reference.
+    pub(super) fn note_added(&mut self, n: crate::name::Name) {
+        let reference = self.get_ref().clone();
+        self.decl_refs.insert(n, reference);
     }
 
     /// What Lean code writes to the process's standard output or error while the module elaborates: `lean` prints it

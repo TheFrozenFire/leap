@@ -2,6 +2,7 @@ module
 
 public import Lean
 import all Lean.Elab.MutualInductive
+import all Lean.Meta.Tactic.Apply
 import all Lean.Environment
 import all Lean.Elab.StructInst
 import Lean.Meta.PPBinder
@@ -286,24 +287,6 @@ def throwDecideFailed (goal : Expr) : MetaM Unit := do
   let _ ← (Tactic.run goal.mvarId! (Tactic.evalDecideCore `decide {})).run'
   throwError "Tactic `decide` failed"
 
-/-- `MVarId.apply`'s `throwApplyError`, the term named `term?`: the conclusion `conclusionType`, which is the type
-`eType` itself when the type has none apart from it (`conclusionType?.getD eType`). -/
-def throwApplyErrorCore (term? : Option MessageData) (goal eType conclusionType targetType : Expr) : MetaM Unit := do
-  let hasConclusion := conclusionType != eType
-  throwTacticEx `apply goal.mvarId! <| MessageData.ofLazyM (es := #[eType, targetType]) do
-    let note := if hasConclusion then .note m!"The full type of {term?.getD "the term"} is{indentExpr eType}" else m!""
-    let (conclusionType, targetType) ← addPPExplicitToExposeDiff conclusionType targetType
-    let conclusion := if hasConclusion then "conclusion" else "type"
-    return m!"could not unify the {conclusion} of {term?.getD "the term"}{indentExpr conclusionType}\n\
-      with the goal{indentExpr targetType}{note}{← mkUnfoldAxiomsNote conclusionType targetType}"
-
-def throwApplyError (goal eType conclusionType targetType : Expr) : MetaM Unit :=
-  throwApplyErrorCore none goal eType conclusionType targetType
-
-/-- `throwApplyError` naming the term `term` (`apply`'s `term? := some m!"`{e}`"`). -/
-def throwApplyErrorOf (goal eType conclusionType targetType term : Expr) : MetaM Unit :=
-  throwApplyErrorCore (some m!"`{term}`") goal eType conclusionType targetType
-
 /-- `synthesizeInstMVarCore`'s errors for the instance problem `type`: none `failed` to be found, the synthesized
 `val` failed to `assign`, or it is not the `inferred` value `oldVal`. -/
 def throwSynthInstError (kind : Name) (type val oldVal : Expr) : MetaM Unit := do
@@ -337,17 +320,15 @@ def throwWithHint (base : MetaM Unit) (ref : Syntax) (hint : String)
     | .error errRef msg => throw <| .error errRef (msg ++ (← MessageData.hint hint suggestions (ref? := ref)))
     | ex => throw ex
 
-/-- Log at `ref` the error `addDecl` raises for a kernel exception (`throwKernelException`): the constructor of
-`Kernel.Exception` numbered `kind`, its name, terms (over the local context `lctx`) and message. A declaration type
-mismatch is a definition's (`toMessageData` reads its name and type). The message is made at once, in the
-environment that has the kernel's provisional constants. -/
-def logKernelException (ref : Syntax) (env : Environment) (lctx : LocalContext) (kind : Nat) (names : Array Name)
-    (exprs : Array Expr) (msg : String) : Command.CommandElabM Unit := do
+/-- The kernel exception of constructor index `kind` (`Kernel.Exception`'s order) with the name `names[0]`, the terms
+`exprs` and the text `msg` it holds, in the kernel environment of `env` and the local context `lctx`. -/
+def kernelException (env : Environment) (lctx : LocalContext) (kind : Nat) (names : Array Name) (exprs : Array Expr)
+    (msg : String) : Kernel.Exception :=
   let env := env.toKernelEnv
   let n := names.getD 0 .anonymous
   let e (i : Nat) : Expr := exprs.getD i default
   let decl : DefinitionVal := { name := n, levelParams := [], type := e 0, value := e 0, hints := .opaque, safety := .safe }
-  let ex : Kernel.Exception := match kind with
+  match kind with
     | 0 => .unknownConstant env n
     | 1 => .alreadyDeclared env n
     | 2 => .declTypeMismatch env (.defnDecl decl) (e 1)
@@ -365,6 +346,14 @@ def logKernelException (ref : Syntax) (env : Environment) (lctx : LocalContext) 
     | 14 => .excessiveMemory
     | 15 => .deepRecursion
     | _ => .interrupted
+
+/-- Log at `ref` the error `addDecl` raises for a kernel exception (`throwKernelException`): `kernelException`
+of `kind`, its name, terms (over the local context `lctx`) and message. A declaration type
+mismatch is a definition's (`toMessageData` reads its name and type). The message is made at once, in the
+environment that has the kernel's provisional constants. -/
+def logKernelException (ref : Syntax) (env : Environment) (lctx : LocalContext) (kind : Nat) (names : Array Name)
+    (exprs : Array Expr) (msg : String) : Command.CommandElabM Unit := do
+  let ex := kernelException env lctx kind names exprs msg
   -- With the command's context and naming context, as `logErrorAt` gives them to a message (`addMessageContext`,
   -- `logMessage`).
   let msg ← addMessageContext (ex.toMessageData (← getOptions))
@@ -706,6 +695,13 @@ def inductiveUniverseWarning (s : FrameSpec) (levels : Array Level) : IO (Out Un
   logWarning <| m!"Inferred universe level for type may be unnecessarily high. The inferred resulting universe is{indentD <| mkSort result}\nbut it possibly could be{indentD <| mkSort ideal}\nExplicitly providing a resulting universe with no metavariables will silence this warning."
     ++ .note m!"The elaborated resulting universe after constructor elaboration is{indentD <| mkSort u}\nThe inference algorithm attempts to compute the smallest level for `{r}` such that all universe constraints for all constructor fields are satisfied, with some approximations. The following derived constraint(s) are the cause of this possible unnecessarily high universe:{MessageData.joinSep constraints.toList ""}\nFor example, if the resulting universe is of the form `Sort (?r + 1)` and a constructor field is in universe `Sort u`, the constraint `u ≤ ?r + 1` leads to the unnecessarily high resulting universe `Sort (u + 1)`. Using `Sort (max 1 u)` avoids this universe bump, if using it is possible."
 
+/-- The kernel's refusal of a declaration it checked after the command that added it (`addDeclCore`'s checking task):
+`Kernel.Exception.toMessageData` of `kernelException`, logged as an error at the reference. -/
+def nativeKernelMessage (s : FrameSpec) (env : Environment) (lctx : LocalContext) (kind : Nat) (names : Array Name)
+    (exprs : Array Expr) (msg : String) : IO (Out Unit) :=
+  runFrame s do
+    logError ((kernelException env lctx kind names exprs msg).toMessageData (← getOptions))
+
 /-- Report a stand-alone tactic suggestion at the keyword while replacing its whole original tactic. -/
 def nativeTacticSuggestion (s : FrameSpec) (original : Syntax) (replacement : TSyntax `tactic) : IO (Out Unit) :=
   runFrame s do
@@ -740,6 +736,24 @@ def instanceDiagnostic (s : FrameSpec) (problem : InstanceDiagnostic) : IO (Out 
       let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls } (← addMessageContext msg)
       msg.toString
 
+def throwApplyUnification (subject : Nat) (hasConclusion : Bool) (goal term type conclusion target : Expr) : MetaM Unit := do
+  let term? : Option MessageData := match subject with
+    | 0 => none
+    | 1 => some m!"`{term}`"
+    | _ => some m!"'{.ofConstName term.constName!}'"
+  Lean.Meta.throwApplyError goal.mvarId! type (if hasConclusion then some conclusion else none) target term?
+
+def throwApplyArity (n : Nat) (type : Expr) : MetaM Unit :=
+  throwError "Applied type takes fewer than {n} arguments:\n{indentExpr type}"
+
+def throwApplyNMismatch (n : Nat) (target type : Expr) : MetaM Unit :=
+  throwError "Type mismatch: target is{indentExpr target}\nbut applied expression has type{indentExpr type}\nafter applying {n} arguments."
+
+def throwApplyAssigned (goal : Expr) : MetaM Unit :=
+  goal.mvarId!.checkNotAssigned `apply
+
+def throwApplyAssignInstance (goal : Expr) : MetaM Unit :=
+  throwTacticEx `apply goal.mvarId! "failed to assign synthesized instance"
 /-- Print a term suggested in a source edit. Unsolved metavariables delaborate to holes. -/
 def hintTerm (s : FrameSpec) (value : Expr) : IO (Out String) :=
   runFrame s do
@@ -975,6 +989,10 @@ def simpCallbackEnv (config : Simp.Config) (cached : Option SimpTheoremsArray) (
 /-- The exception `throwError msg` raises. -/
 def mkError (msg : String) : Exception :=
   .error .missing (MessageData.ofFormat (.text msg))
+
+/-- The error `addDecl` throws for the kernel exception `ex` (`throwKernelException`). -/
+def kernelError (ex : Kernel.Exception) (opts : Options) : Exception :=
+  .error .missing (ex.toMessageData opts)
 
 /-- The internal exception caught when instance search waits for unresolved metavariables. -/
 def mkStuckException (_ : Unit) : Exception :=

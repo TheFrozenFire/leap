@@ -5,7 +5,7 @@
 use super::partial_fixpoint::{EqnInfo, FixpointType};
 use super::super::Elab;
 use crate::core::Core;
-use crate::env::{Const, Kind};
+use crate::env::{Const, Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::LevelStore;
 use crate::meta::{R, err};
@@ -79,7 +79,7 @@ impl<C: Core> Elab<C> {
         let mut used = Vec::new();
         self.collect_lparams_pub(ty, &mut used);
         let lparams: Vec<Name> = infos[0].lparams.iter().copied().filter(|p| used.contains(p)).collect();
-        self.add_realized_const(info.decl_names[idx], Const { name: induct, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })
+        self.add_realized_const(info.decl_names[idx], Const { name: induct, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })
     }
 
     /// The principle's value: Park induction on the packed fixpoint, its premise and conclusion unfolded into

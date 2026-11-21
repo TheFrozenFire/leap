@@ -306,7 +306,7 @@ impl<C: Core> Elab<C> {
         let r = f(self);
         let mut added: Vec<(Name, Vec<Name>, Expr)> = Vec::new();
         for c in self.m.env().since(consts0) {
-            if let crate::env::Kind::Def { value, .. } | crate::env::Kind::Thm { value } = c.kind {
+            if let crate::env::Kind::Def { value, .. } | crate::env::Kind::Thm { value, .. } = c.kind {
                 added.push((c.name, c.lparams.clone(), value));
             }
         }
@@ -717,6 +717,10 @@ impl<C: Core> Elab<C> {
                     let Some(fi) = self.m.info().structures.get(&base_s).and_then(|si| si.field(field)).cloned() else {
                         return err("field not found");
                     };
+                    if self.is_inaccessible_private(fi.proj_fn)? {
+                        let prefix = format!("Field `{}` from structure `", self.m.st_ref().names.display(field));
+                        return Err(Ex::Error(self.message_with_const(prefix, s, "` is private")));
+                    }
                     let pf = self.mk_const(fi.proj_fn, &levels)?;
                     let np = match self.m.const_kind(base_s) {
                         Some(crate::env::Kind::Induct { nparams, .. }) => *nparams,
@@ -852,7 +856,7 @@ impl<C: Core> Elab<C> {
                 let user = self.private_to_user(s);
                 let full = self.m.st().names.append(user, *fname);
                 for x in self.m.ctx_fvars(self.m.lctx()) {
-                    let Some(&(_, decl)) = self.aux_rec_decls.iter().find(|&&(y, _)| y == x) else { continue };
+                    let Some(decl) = self.aux_rec_name(x) else { continue };
                     if self.private_to_user(decl) == full {
                         if !levels.is_empty() {
                             return err("invalid use of explicit universe parameters for a local");
@@ -1574,7 +1578,7 @@ mod replay_tests {
         };
         let add = |el: &mut Elab<Meta>, name| {
             el.add_aux_decl(AuxDecl { name, lparams: vec![], ty: prop, value: prop, kind: AuxKind::Axiom,
-                exported: Exported::AsIs, unsafe_: false }, None, Some(Red::Reducible));
+                exported: Exported::AsIs, unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, Some(Red::Reducible));
         };
         let stx = Syntax::missing();
         let pending = el.m.n("checkBeforeTactic");

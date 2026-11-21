@@ -656,7 +656,7 @@ mod tests {
                 let name = elab.m.st.names.of(&text);
                 let kind = match i {
                     0 | 1 => crate::env::Kind::Axiom,
-                    2 => crate::env::Kind::Def { value: identity, hints: crate::env::Hints::Abbrev },
+                    2 => crate::env::Kind::Def { value: identity, hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false },
                     _ => crate::env::Kind::Ctor { induct: crate::name::Name::ANON, cidx: 0, nparams: (i as u32 - 3) / 2, nfields: (i as u32 - 3) % 2 },
                 };
                 elab.m.add_const(crate::env::Const { name, lparams: vec![], ty, kind, unsafe_: false }, crate::modules::Exported::AsIs);
@@ -680,7 +680,7 @@ mod tests {
                 let sort_two = elab.m.st.sort(two);
                 let alias_type = if suffix == "Prop" { type_ } else { sort_two };
                 elab.m.add_const(crate::env::Const { name: alias, lparams: vec![], ty: alias_type,
-                    kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: false }, crate::modules::Exported::AsIs);
+                    kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false }, unsafe_: false }, crate::modules::Exported::AsIs);
                 let ty = elab.m.st.cnst(alias, &[]);
                 let name = elab.m.st.names.of(&format!("ClassifierTest.typedBy{suffix}"));
                 elab.m.add_const(crate::env::Const { name, lparams: vec![], ty,
