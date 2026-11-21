@@ -1461,7 +1461,7 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
         Msg::Text => vec![State(mk_string(text))],
         Msg::Parts(parts) => vec![State(message_parts(&mut rt.host, parts))],
         Msg::Instance { args, note, .. } => {
-            let mut args: Vec<State> = args.iter().map(|&e| State(expr(&mut rt.host, e))).collect();
+            let mut args: Vec<State> = args.iter().map(|&e| State(expr(&mut rt.host, e).into_raw())).collect();
             let extra = match note {
                 None => bx(0),
                 Some(crate::meta::InstanceNote::Text(s)) => {
@@ -1474,7 +1474,7 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
             args
         }
         Msg::ForwardHint { head, prefix, ty, suffix } => {
-            let arg = ty.map_or(bx(0), |e| super::env::some(expr(&mut rt.host, e)));
+            let arg = ty.map_or(bx(0), |e| super::env::some(expr(&mut rt.host, e).into_raw()));
             vec![State(super::syntax::to_lean(&mut rt.host, head)), State(mk_string(prefix)), State(arg), State(mk_string(suffix))]
         }
         Msg::PatternCount { expected, patterns } => {
