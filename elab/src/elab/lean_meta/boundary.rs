@@ -1907,8 +1907,8 @@ fn enter_ignore_tc_failures<C: Core>(rt: &mut Rt<H<C>>, term_ctx: O) -> bool {
 const TERM_CTX_AUTO_BOUND: usize = 2;
 
 /// The caller's `Term.Context.autoBoundImplicitContext` (`term_ctx` borrowed) in force natively: inside
-/// `withAutoBoundImplicit` with `autoImplicit` on, the variables it bound so far; Lean binds unknown universes and
-/// raises for unknown identifiers there. The native elaborator's own, to restore after the call.
+/// `withAutoBoundImplicit`, the variables it bound so far. An empty scope with `autoImplicit` off still
+/// affects unknown-identifier diagnostics. Return the native caller's context for restoration.
 fn enter_auto_bound<C: Core>(rt: &mut Rt<H<C>>, term_ctx: O) -> R<Option<Vec<Expr>>> {
     let opt = unsafe { ctor_get(term_ctx, TERM_CTX_AUTO_BOUND) };
     let bound = if is_scalar(opt) {
@@ -1916,7 +1916,7 @@ fn enter_auto_bound<C: Core>(rt: &mut Rt<H<C>>, term_ctx: O) -> R<Option<Vec<Exp
     } else {
         let ctx = unsafe { ctor_get(opt, 0) };
         if unsafe { *ctor_scalar(ctx, 1, 0) } == 0 {
-            None
+            Some(Vec::new())
         } else {
             let f = rt.find_str("Lean.PersistentArray.toArray").expect("Lean.PersistentArray.toArray");
             let pa = unsafe { ctor_get(ctx, 0) };

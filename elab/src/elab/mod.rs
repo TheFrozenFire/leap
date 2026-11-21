@@ -2055,7 +2055,7 @@ impl<C: Core> Elab<C> {
         }
         if let Some(n) = stx.ident_name() {
             if !self.level_names.contains(&n) {
-                if self.auto_bound.is_none() || !self.auto_bound_level_ok(n) {
+                if !self.m.opts().auto_implicit || self.auto_bound.is_none() || !self.auto_bound_level_ok(n) {
                     return err(format!("unknown universe level {}", self.m.st().names.display(n)));
                 }
                 self.level_names.push(n);
