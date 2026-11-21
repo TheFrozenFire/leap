@@ -2070,13 +2070,13 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
       let m : Meta.Match.Extension.Entry := unsafeCast e
       out := out.push (matcherRecord m.name m.info, #[⟨Meta.Match.Extension.extension.name, e⟩])
   for (ext, key) in [(Elab.Term.elabAsElim.ext, "elabAsElim"),
-      (Elab.Term.elabWithoutExpectedTypeAttr.ext, "elabWithoutExpectedType"), (Meta.recExt, "recursive")] do
+      (Elab.Term.elabWithoutExpectedTypeAttr.ext, "elabWithoutExpectedType")] do
     if changed.contains ext.name then
       let old := ext.getState env₀
       for n in (ext.getState env).toList do
         unless old.contains n do
           out := out.push (record [(key, nameToJson n)], #[recordEntry ext.name n])
-  for (ext, key) in [(metaExtName, "meta"), (noncomputableExt.name, "noncomputable")] do
+  for (ext, key) in [(metaExtName, "meta"), (noncomputableExt.name, "noncomputable"), (Meta.recExt.name, "recursive")] do
     if changed.contains ext then
       let old ← tagState ext env₀
       for n in (← tagState ext env).toList do
