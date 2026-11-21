@@ -99,6 +99,7 @@ pub struct SimpDiag {
     pub tried: im::HashMap<OriginId, (Origin, u32)>,
     /// How often each congruence theorem was tried (`congrThmCounter`).
     pub congr: im::HashMap<Name, u32>,
+    pub bad_keys: Vec<(Origin, Vec<crate::meta::discr::Key>, crate::expr::Expr)>,
 }
 
 fn count(m: &mut im::HashMap<OriginId, (Origin, u32)>, o: &Origin) {

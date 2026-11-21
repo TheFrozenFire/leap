@@ -906,7 +906,8 @@ struct Views {
     bases: FxHashMap<u64, usize>,
     checkpoints: FxHashSet<u64>,
     readers: FxHashMap<u32, usize>,
-    last_reader: FxHashMap<u64, usize>,
+    /// The materialized checkpoints of each distinct dependency import chain and its last reader.
+    dependency_chains: Vec<(usize, Box<[u64]>)>,
     /// Planned visibility and dependency prefixes, in build order.
     planned: Vec<(crate::modules::ModuleSet, u64)>,
     /// Original module IDs: a replacement of the same name has the same future importers.
@@ -927,12 +928,22 @@ impl Views {
         let Some(&reader) = self.readers.get(&module) else { return false };
         if reader <= self.reader { return false; }
         self.reader = reader;
+        // A deeper resident checkpoint supersedes its ancestors for this chain.
+        let remaining = self.dependency_chains.partition_point(|&(last, _)| last < reader);
+        let needed: FxHashSet<u64> = self.dependency_chains[remaining..].iter()
+            .filter_map(|(_, chain)| chain.iter().rev().find(|key| self.bases.contains_key(key)))
+            .copied().collect();
         self.bases.retain(|key, layer| {
-            if self.last_reader.get(key).is_some_and(|&last| last >= reader) { return true; }
+            if needed.contains(key) { return true; }
             self.layers[*layer] = None;
             false
         });
         true
+    }
+
+    /// A dependency fold can materialize its end, geometric checkpoints, and branch points.
+    fn materializes(&self, count: usize, len: usize, key: u64) -> bool {
+        count == len || count.is_power_of_two() || self.checkpoints.contains(&key)
     }
 
     /// Extend the import plan with the project entries available so far, then retire unread prefixes.
@@ -1126,7 +1137,7 @@ impl Info {
         let mut first = prefix;
         for (i, &(_, key)) in dependencies.iter().enumerate().skip(prefix) {
             let count = i + 1;
-            if count != dependencies.len() && !count.is_power_of_two() && !views.checkpoints.contains(&key) { continue; }
+            if !views.materializes(count, dependencies.len(), key) { continue; }
             self.restore_view(views.layers[layer].as_ref().expect("live import view"));
             let mut instances = views.layers[layer].as_ref().expect("live import view").first.clone();
             for &(m, _) in &dependencies[first..count] {
@@ -1165,26 +1176,38 @@ impl Info {
         views.project_sources.clear();
         views.project_paths.clear();
         views.project_last.clear();
+        let mut chains = FxHashMap::default();
         for (index, target) in targets.into_iter().enumerate() {
             let reader = index + 1;
             views.readers.insert(target, reader);
             let visible = modules.visible(target);
             let mut hash = rustc_hash::FxHasher::default();
             let mut previous = 0;
+            let mut chain = Vec::new();
             for &m in &self.source_order[..views.base_sources] {
                 if !views.sources.contains_key(&m) || (m != ALWAYS && !visible.contains(m)) { continue; }
                 (m, m == ALWAYS || modules.sees_entry(&visible, m, || true)).hash(&mut hash);
                 let key = hash.finish();
-                views.last_reader.insert(key, reader);
+                chain.push(key);
                 if let Some(child) = children.insert(previous, key) && child != key {
                     views.checkpoints.insert(previous);
                 }
                 previous = key;
             }
             views.checkpoints.insert(previous);
-            views.planned.push((visible, hash.finish()));
-            views.project_paths.push(hash.finish());
+            let key = hash.finish();
+            views.planned.push((visible, key));
+            views.project_paths.push(key);
+            chains.insert(key, (reader, chain));
         }
+        views.dependency_chains = chains.into_values().map(|(reader, chain)| {
+            let len = chain.len();
+            let checkpoints = chain.into_iter().enumerate()
+                .filter_map(|(i, key)| views.materializes(i + 1, len, key).then_some(key))
+                .collect();
+            (reader, checkpoints)
+        }).collect();
+        views.dependency_chains.sort_unstable_by_key(|&(reader, _)| reader);
         self.views = views;
     }
 

@@ -341,6 +341,8 @@ pub struct Elab<C: Core> {
     /// attribute this elaborator runs as a command of its own after the one that makes it, by the declaration the
     /// attribute applies to: an inductive command's constants while its `sizeOf_spec` theorems get `grind =`.
     pub realizations_off: rustc_hash::FxHashMap<Name, std::rc::Rc<Vec<Name>>>,
+    /// Owners without a realization context in any active declaration-attribute frame.
+    realization_barriers: Vec<std::rc::Rc<Vec<Name>>>,
     /// Whether the synthesis step runs tactic blocks.
     run_tactics: bool,
     /// Inside a realization under `Elab.async`, where an `addDecl` forks the declaration name generator once more
@@ -677,6 +679,7 @@ impl<C: Core> Elab<C> {
             simp_const_thms_decl: Default::default(),
             simp_local_blocks: Default::default(),
             realizations_off: Default::default(),
+            realization_barriers: Vec::new(),
         }
     }
 
