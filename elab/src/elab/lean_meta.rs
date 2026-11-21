@@ -163,6 +163,8 @@ const IGNORED_EXTENSIONS: &[&str] = &["Lean.docStringExt", "Batteries.Tactic.Ali
 /// The interpreter's host: the elaborator it runs on behalf of.
 pub struct MetaHost<C: Core> {
     elab: *mut Elab<C>,
+    /// Frontend output written directly to the process, such as the profiler's listening address.
+    console_to_process: bool,
     /// Native names as Lean objects (persistent), and the native names of persistent Lean names by address.
     names: FxHashMap<u32, O>,
     native_names: FxHashMap<usize, crate::name::Name>,
@@ -300,7 +302,7 @@ impl<C: Core> Host for MetaHost<C> {
     fn cell_context(rt: &mut Rt<Self>) -> usize { env::cell_context(rt) }
     /// Printed output goes into the message lines of the module elaborating.
     fn console(rt: &mut Rt<Self>, fd: i32, b: &[u8]) -> std::io::Result<()> {
-        if rt.host.elab.is_null() {
+        if rt.host.console_to_process || rt.host.elab.is_null() {
             return lean_rt::prims::io::write_process(rt, fd, b);
         }
         rt.host.elab().print_console(&String::from_utf8_lossy(b));
@@ -816,6 +818,7 @@ impl<C: Core> Meta<C> {
         let roots: Vec<O> = names.iter().map(|n| mk_name(n)).collect();
         let host = MetaHost {
             elab: std::ptr::null_mut(),
+            console_to_process: false,
             names: FxHashMap::default(),
             native_names: FxHashMap::default(),
             source: { let s = mk_string(""); mark_persistent(s); s },

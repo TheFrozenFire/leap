@@ -15,15 +15,16 @@ pub(crate) fn finish_profile<C: Core>(elab: &mut Elab<C>, name: &str) -> Result<
     let Some(meta) = Meta::<C>::get() else { return Ok(()) };
     let rt = &mut meta.rt;
     let caller = std::mem::replace(&mut rt.host.elab, elab);
-    let opts = options::caller(rt).map(|o| env::State(o as O));
     // The server prints its URL before waiting for a request.
-    rt.host.elab = std::ptr::null_mut();
-    let result = opts.and_then(|opts| {
+    let console = std::mem::replace(&mut rt.host.console_to_process, true);
+    let result = (|| {
+        let opts = env::State(options::caller(rt)? as O);
         let name = env::State(mk_string(name));
         let f = super::fun(rt, "Leap.finishFrontendProfile");
         let result = rt.call_borrowing(f, &[name.0 as u64, opts.0 as u64, bx(0) as u64])?;
         env::est_value(rt, result as O, "export the frontend profile").map(dec)
-    });
+    })();
+    rt.host.console_to_process = console;
     rt.host.elab = caller;
     result.map_err(|Trap(message)| message)
 }
