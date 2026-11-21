@@ -1689,7 +1689,7 @@ impl Meta {
         let closed = perm && !self.st.ex.has_fvar(t) && !self.st.ex.has_fvar(s);
         self.sync_reducibility();
         if closed {
-            let stamp = (self.environment_generation, self.exporting);
+            let stamp = (self.environment_generation, self.aux.revision(), self.exporting);
             if self.caches.closed_stamp != stamp {
                 self.caches.closed_stamp = stamp;
                 self.caches.defeq_closed.clear();

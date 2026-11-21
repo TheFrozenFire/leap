@@ -1221,9 +1221,14 @@ impl Meta {
         self.hidden.into_iter().chain(self.hidden_added.iter().copied())
     }
     pub(crate) fn set_hidden_names(&mut self, hidden: &[Name]) {
-        self.hidden = hidden.first().copied();
-        self.hidden_added.clear();
-        self.hidden_added.extend_from_slice(hidden.get(1..).unwrap_or_default());
+        let head = hidden.first().copied();
+        let rest = hidden.get(1..).unwrap_or_default();
+        if self.hidden != head || self.hidden_added != rest {
+            self.environment_generation += 1;
+            self.hidden = head;
+            self.hidden_added.clear();
+            self.hidden_added.extend_from_slice(rest);
+        }
     }
     /// The auxiliary declaration of the current declaration named `n`, without `find`'s bookkeeping; a later one
     /// supersedes an earlier (the axiom a recursive function is while its definition is made).
