@@ -28,6 +28,15 @@ struct LetConfig {
 impl<C: Core> Elab<C> {
     /// The elaborator of the `do` element `stx` (Lean's `doElemElabAttribute` entries).
     pub(super) fn elab_do_elem_core(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>, catch_postpone: bool) -> R<Expr> {
+        if self.do_elem_overrides_builtin(stx.kind())? {
+            return self.registered_do_elem(ctx, stx, dec, 0, true, catch_postpone);
+        }
+        self.elab_native_do_elem(ctx, stx, dec, 0, catch_postpone)
+    }
+
+    pub(in crate::elab) fn elab_native_do_elem(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>,
+        index: usize, catch_postpone: bool,
+    ) -> R<Expr> {
         let k = stx.kind();
         let kk = &self.k;
         if k == kk.do_expr {
@@ -153,7 +162,7 @@ impl<C: Core> Elab<C> {
                 me.elab(&term, Some(mg))
             });
         }
-        self.registered_do_elem(ctx, stx, dec, catch_postpone)
+        self.registered_do_elem(ctx, stx, dec, index, false, catch_postpone)
     }
 
     /// `elabDoExpr`: `e >>= dec`.

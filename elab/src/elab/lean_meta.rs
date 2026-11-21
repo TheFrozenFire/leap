@@ -182,6 +182,7 @@ pub struct MetaHost<C: Core> {
     /// The macro attribute's environment extension and the state used for negative lookups.
     macro_extension: Option<env::State>,
     macro_state: Option<env::State>,
+    do_dispatch: do_handlers::DispatchCache,
     /// Syntax kinds without a build macro in this state or a non-core macro in the images.
     core_macro_kinds: rustc_hash::FxHashSet<crate::name::Name>,
     tactics: FxHashMap<NameKey, Vec<Entry>>,
@@ -830,6 +831,7 @@ impl<C: Core> Meta<C> {
             macros: FxHashMap::default(),
             macro_extension: None,
             macro_state: None,
+            do_dispatch: Default::default(),
             core_macro_kinds: rustc_hash::FxHashSet::default(),
             tactics: FxHashMap::default(),
             commands: FxHashMap::default(),

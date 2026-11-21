@@ -3,6 +3,7 @@ use super::{Elab, InternalException, Meta, MetaHost, StructuredMessage, boundary
 use crate::core::Core;
 use crate::elab::do_elab::{CodeLiveness, ContInfo, ControlInfo, DoAction, DoCont, DoCtx, DoK, MonadInfo, MutVar, ReturnCont};
 use crate::level::Level;
+use crate::name::Name;
 use std::rc::Rc;
 use crate::expr::Expr;
 use crate::meta::{Ex, R};
@@ -102,14 +103,38 @@ impl<C: Core> Elab<C> {
 }
 
 
+#[derive(Default)]
+pub(super) struct DispatchCache {
+    extension: Option<env::State>,
+    state: Option<env::State>,
+    overrides: rustc_hash::FxHashMap<Name, bool>,
+}
+
+enum DoElemResult {
+    Declined,
+    Builtin,
+    Value(Expr),
+}
+
 impl<C: Core> Elab<C> {
-    pub(in crate::elab) fn registered_do_elem(&mut self, ctx: &DoCtx<C>, stx: &Syntax, cont: DoCont<C>, catch_postpone: bool) -> R<Expr> {
-        let mut index = 0;
+    pub(in crate::elab) fn do_elem_overrides_builtin(&mut self, kind: Name) -> R<bool> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(false) };
+        let rt = &mut meta.rt;
+        let caller = std::mem::replace(&mut rt.host.elab, self);
+        let result = do_elem_overrides_builtin(rt, kind);
+        rt.host.elab = caller;
+        result.map_err(|Trap(s)| Ex::error(s))
+    }
+
+    pub(in crate::elab) fn registered_do_elem(&mut self, ctx: &DoCtx<C>, stx: &Syntax, cont: DoCont<C>,
+        mut index: usize, native_builtin: bool, catch_postpone: bool,
+    ) -> R<Expr> {
         loop {
             let saved = self.save_elab();
-            match self.run_do_elem_at(ctx, stx, &cont, index) {
-                Ok(Some(value)) => return Ok(value),
-                Ok(None) => {
+            match self.run_do_elem_at(ctx, stx, &cont, index, native_builtin) {
+                Ok(DoElemResult::Value(value)) => return Ok(value),
+                Ok(DoElemResult::Builtin) => return self.elab_native_do_elem(ctx, stx, cont, index, catch_postpone),
+                Ok(DoElemResult::Declined) => {
                     self.restore_elab(&saved);
                     index += 1;
                 }
@@ -117,9 +142,10 @@ impl<C: Core> Elab<C> {
                     self.restore_elab(&saved);
                     let stx = stx.clone();
                     return self.postpone_do(ctx, move |e, ctx| {
-                        e.run_do_elem_at(ctx, &stx, &cont, index)?.ok_or_else(|| {
-                            Ex::error("unexpected `do` element syntax")
-                        })
+                        match e.run_do_elem_at(ctx, &stx, &cont, index, false)? {
+                            DoElemResult::Value(value) => Ok(value),
+                            _ => Err(Ex::error("unexpected `do` element syntax")),
+                        }
                     });
                 }
                 Err(ex) => return Err(ex),
@@ -127,7 +153,9 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn run_do_elem_at(&mut self, ctx: &DoCtx<C>, stx: &Syntax, cont: &DoCont<C>, index: usize) -> R<Option<Expr>> {
+    fn run_do_elem_at(&mut self, ctx: &DoCtx<C>, stx: &Syntax, cont: &DoCont<C>, index: usize,
+        native_builtin: bool,
+    ) -> R<DoElemResult> {
         self.run_do_frame(ctx, stx, &[cont.ty], |rt, spec, reader| {
             let f = super::fun(rt, "Leap.runDoElem");
             let k = cont.k.clone();
@@ -135,10 +163,13 @@ impl<C: Core> Elab<C> {
             let name = frame::Owned(syntax::lean_name(&mut rt.host, cont.name));
             let ty = handles::expr(&mut rt.host, cont.ty);
             rt.call_borrowing(f, &[spec as u64, reader as u64, name.0 as u64,
-                ty.borrow().raw() as u64, action as u64, bx(index) as u64, cont.dup as u64, bx(0) as u64])
+                ty.borrow().raw() as u64, action as u64, bx(index) as u64, cont.dup as u64,
+                native_builtin as u64, bx(0) as u64])
         }, |rt, value| {
-            if is_scalar(value) { return Ok(None); }
-            decode_expr(rt, unsafe { ctor_get(value, 0) }).map(Some)
+            if is_scalar(value) {
+                return Ok(if unbx(value) == 0 { DoElemResult::Declined } else { DoElemResult::Builtin });
+            }
+            decode_expr(rt, unsafe { ctor_get(value, 0) }).map(DoElemResult::Value)
         })
     }
 
@@ -180,6 +211,36 @@ impl<C: Core> Elab<C> {
             run(rt, spec, reader.0)
         }, decode)
     }
+}
+
+fn do_elem_overrides_builtin<C: Core>(rt: &mut Rt<MetaHost<C>>, kind: Name) -> RuntimeResult<bool> {
+    if rt.host.do_dispatch.extension.is_none() {
+        let f = super::fun(rt, "Lean.Elab.Do.doElemElabAttribute");
+        let attr = env::State(rt.call(f, &[])? as O);
+        // KeyedDeclsAttribute.ext.ext.toEnvExtension
+        rt.host.do_dispatch.extension = Some(env::State::retain(unsafe {
+            ctor_get(ctor_get(ctor_get(attr.0, 2), 1), 0)
+        }));
+    }
+    let module = rt.host.elab().module;
+    let env = env::environment(rt, module)?;
+    let extension = rt.host.do_dispatch.extension.as_ref().unwrap().0;
+    let Some(state) = env::built_state(rt, extension, env.0)? else {
+        return Ok(false);
+    };
+    let dispatch = &mut rt.host.do_dispatch;
+    if dispatch.state.as_ref() != Some(&state) {
+        dispatch.overrides.clear();
+        dispatch.state = Some(state.clone());
+    }
+    if let Some(&is_override) = dispatch.overrides.get(&kind) {
+        return Ok(is_override);
+    }
+    let f = super::fun(rt, "Leap.doElemOverridesBuiltin");
+    let name = frame::Owned(syntax::lean_name(&mut rt.host, kind));
+    let is_override = rt.call_borrowing(f, &[state.0 as u64, name.0 as u64])? != 0;
+    rt.host.do_dispatch.overrides.insert(kind, is_override);
+    Ok(is_override)
 }
 
 fn decode_expr<C: Core>(rt: &mut Rt<MetaHost<C>>, value: O) -> RuntimeResult<Expr> {

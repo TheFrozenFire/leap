@@ -1072,10 +1072,21 @@ def runDoBind (s : FrameSpec) (reader : Do.Context) (a b value cont : Expr) : IO
 def doIsPure (ops : Do.DoOpsRef) (value : Expr) : Option Expr :=
   ops.toDoOps.isPureApp? value
 
+/-- Whether the first visible registered handler takes precedence over a native builtin. -/
+def doElemOverridesBuiltin (state : KeyedDeclsAttribute.ExtensionState Do.DoElab)
+    (kind : SyntaxNodeKind) : Bool :=
+  let entries := state.table.findD kind []
+  !entries.isEmpty && !(entries.find? fun entry => !state.erased.contains entry.declName).any (·.isBuiltin)
+
+inductive DoElemResult where
+  | declined
+  | builtin
+  | value (expr : Expr)
+
 /-- Run one registered elaborator. A declined alternative also rolls back the native
 caller, since the continuation can have elaborated native code before it declines. -/
 def runDoElem (s : FrameSpec) (reader : Do.Context) (resultName : Name) (resultType : Expr)
-    (continuation index : Nat) (duplicable : Bool) : IO (Out (Option Expr)) :=
+    (continuation index : Nat) (duplicable nativeBuiltin : Bool) : IO (Out DoElemResult) :=
   runFrame s do
     markTermStateRoot
     let kind := s.ref.getKind
@@ -1083,6 +1094,7 @@ def runDoElem (s : FrameSpec) (reader : Do.Context) (resultName : Name) (resultT
     if entries.isEmpty then
       throwError "elaboration function for `{kind}` has not been implemented{indentD s.ref}"
     let some fn := entries[index]? | throwError "unexpected `do` element syntax{indentD s.ref}"
+    if nativeBuiltin && fn.isBuiltin then return .builtin
     let cont : Do.DoElemCont := {
       resultName, resultType
       k := fun ctx => runNativeDoAction continuation ctx none
@@ -1093,7 +1105,7 @@ def runDoElem (s : FrameSpec) (reader : Do.Context) (resultName : Name) (resultT
     try
       let value ← Term.withTermInfoContext' fn.declName s.ref (expectedType? := expected) do
         (fn.value ⟨s.ref⟩ cont).run reader
-      return some value
+      return .value value
     catch ex => match ex with
       | .internal id _ =>
         if id == unsupportedSyntaxExceptionId then
