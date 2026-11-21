@@ -1474,7 +1474,7 @@ impl Meta {
         }
         let v2 = self.whnf(v);
         if v2 != v {
-            if mvar_app == v2 {
+            if self.st.expr_eqv(mvar_app, v2) {
                 return Ok(true);
             }
             return self.process_assignment(mvar_app, v2);
@@ -1497,7 +1497,9 @@ impl Meta {
         let t = self.consume_let(t);
         let s = self.consume_let(s);
         match (self.st.get(t), self.st.get(s)) {
-            (E::Nat(_) | E::BigNat(_) | E::Str(_), E::Nat(_) | E::BigNat(_) | E::Str(_)) => Ok(lb(t == s)),
+            (a @ (E::Nat(_) | E::BigNat(_) | E::Str(_)), b @ (E::Nat(_) | E::BigNat(_) | E::Str(_))) => {
+                Ok(lb(self.st.same_leaf(a, b)))
+            }
             (E::Sort(u), E::Sort(v)) => Ok(lb(self.is_level_defeq(u, v)?)),
             (E::Lam(..), E::Lam(..)) | (E::Pi(..), E::Pi(..)) => {
                 if t == s {
@@ -1520,7 +1522,8 @@ impl Meta {
     }
 
     fn eta_eq(&mut self, t: Expr, s: Expr) -> bool {
-        matches!(self.st.get(t), E::Lam(..)) && self.eta_expanded(t) == Some(s)
+        matches!(self.st.get(t), E::Lam(..))
+            && self.eta_expanded(t).is_some_and(|t| self.st.expr_eqv(t, s))
     }
 
     fn expand_delayed(&mut self, t: Expr) -> Option<Expr> {
@@ -1945,13 +1948,7 @@ impl Meta {
         if self.eval_nat(e).is_some_and(|v| v == BigUint::default()) {
             return lit;
         }
-        let nat = self.st.cnst(self.k.nat, &[]);
-        let add = self.st.cnst(self.k.inst_add_nat, &[]);
-        let inst = self.st.cnst(self.k.inst_hadd, &[crate::level::LevelStore::ZERO]);
-        let inst = self.st.apps(inst, &[nat, add]);
-        let z = crate::level::LevelStore::ZERO;
-        let hadd = self.st.cnst(self.k.hadd, &[z, z, z]);
-        self.st.apps(hadd, &[nat, nat, nat, inst, e, lit])
+        crate::core::Core::mk_nat_add(self, e, lit)
     }
     fn defeq_offset(&mut self, s: Expr, t: Expr) -> R<LB> {
         if self.cfg.no_offset {
@@ -2569,6 +2566,66 @@ impl From<Ex> for CA {
 mod tests {
     use super::*;
     use crate::env::{Const, Env, Store};
+
+    #[test]
+    fn literal_equality_survives_persistence() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let numeral = m.st.nat_lit(499);
+        let big = m.st.ex.bignats.intern(BigUint::from(u64::MAX) + 1u32);
+        let big = m.st.mk(E::BigNat(big));
+        let text = m.st.ex.strs.intern("same literal".into());
+        let text = m.st.mk(E::Str(text));
+        for literal in [numeral, big, text] {
+            let persisted = m.st.persist(literal).unwrap();
+            assert_ne!(literal, persisted);
+            assert!(m.is_def_eq(literal, persisted).unwrap());
+        }
+        let other = m.st.nat_lit(500);
+        assert!(!m.is_def_eq(numeral, other).unwrap());
+    }
+
+    #[test]
+    fn eta_equality_of_read_only_metavariable_survives_persistence() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let nat_name = m.k.nat;
+        let type_level = m.st.lv.succ(Level(0));
+        let nat_type = m.st.sort(type_level);
+        m.env.push(Const { name: nat_name, ty: nat_type, lparams: vec![], kind: Kind::Axiom, unsafe_: false });
+        let nat = m.st.cnst(nat_name, &[]);
+        let output = m.st.pi(Name::ANON, BI::Default, nat, nat);
+        let ty = m.st.pi(Name::ANON, BI::Default, nat, output);
+        let f = m.new_mvar(ty, MKind::SyntheticOpaque);
+        let numeral = m.st.nat_lit(499);
+        let persisted = m.st.persist(numeral).unwrap();
+        assert_ne!(numeral, persisted);
+        let bvar = m.st.bvar(0);
+        let body = m.st.apps(f, &[numeral, bvar]);
+        let eta = m.st.lam(Name::ANON, BI::Default, nat, body);
+        let app = m.st.app(f, persisted);
+        assert!(m.is_def_eq(eta, app).unwrap());
+        let E::MVar(id) = m.st.get(f) else { unreachable!() };
+        assert!(!m.is_assigned(id));
+    }
+
+    #[test]
+    fn assignment_retry_recognizes_the_same_application_after_persistence() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        m.cfg.fo_approx = false;
+        m.cfg.const_approx = false;
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let ty = m.st.pi(Name::ANON, BI::Default, nat, nat);
+        let f = m.new_mvar(ty, MKind::Natural);
+        let numeral = m.st.nat_lit(499);
+        let original = m.st.app(f, numeral);
+        let persisted = m.st.persist(numeral).unwrap();
+        let rhs = m.st.app(f, persisted);
+        assert_ne!(original, rhs);
+        let redex = m.st.lam(Name::ANON, BI::Default, nat, rhs);
+        let redex = m.st.app(redex, numeral);
+        assert!(m.process_assignment2(original, redex).unwrap());
+        let E::MVar(id) = m.st.get(f) else { unreachable!() };
+        assert!(!m.is_assigned(id));
+    }
 
     #[test]
     fn checking_binder_telescopes_does_not_copy_each_remaining_body() {

@@ -210,8 +210,6 @@ pub struct MetaHost<C: Core> {
     simp_runs: Vec<simp::ActiveRun>,
     /// Native simproc tables by their immutable roots and their default-set interpretation. Source states are held.
     simprocs_cache: rustc_hash::FxHashMap<([usize; 4], bool), (lean_rt::obj::O, std::rc::Rc<simp::SimprocsOf>)>,
-    /// `closest` answers for simp sets of Lean code's simp calls, by the set's address (`simp::closest_base`).
-    closest_cache: rustc_hash::FxHashMap<usize, simp::ClosestEntry>,
     grind_simprocs: grind::Simprocs,
     /// Instructions synchronizing the engine and Lean's metavariable contexts in the declaration.
     sync_instr: u64,
@@ -309,7 +307,7 @@ impl<C: Core> Host for MetaHost<C> {
         rt.host.elab().print_console(&String::from_utf8_lossy(b));
         Ok(())
     }
-    fn retain_value(rt: &mut Rt<Self>, value: O) -> lean_rt::interp::R<O> { env::retain_value(rt, value) }
+    fn retain_value(rt: &mut Rt<Self>, value: O) -> lean_rt::interp::R<O> { env::retain_cell_value(rt, value) }
     fn ext_value(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<O> {
         handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw)
     }
@@ -864,14 +862,13 @@ impl<C: Core> Meta<C> {
             hs: handles::Handles::default(),
             sync: state::Sync::new(state::Fns::default()),
             fns: HostFns::default(),
-            exts: env::Exts::default(),
+            exts: env::Exts::bootstrapping(),
             reducibility: boundary::Reducibility::default(),
             runs: 0,
             im: Images::new(Vec::new()),
             simp_counts: simp::Counts::default(),
             simp_runs: Vec::new(),
             simprocs_cache: Default::default(),
-            closest_cache: Default::default(),
             grind_simprocs: grind::Simprocs::default(),
             sync_instr: 0,
             core_state: None,
@@ -1104,6 +1101,7 @@ impl<C: Core> Meta<C> {
             if file_build() { rt.meter = Some(lean_rt::interp::RunMeter::new(crate::instr::raw)); }
             rt.categories = Some(lean_rt::interp::CategoryProfile::new(crate::instr::raw));
         }
+        rt.host.exts.finish_bootstrap();
         let m = Box::new(Meta { rt, methods });
         if std::env::var_os("LEAP_META_SEGV").is_some() {
             m.rt.install_segv_backtrace();
@@ -2529,6 +2527,31 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Run stock's command linters on the info trees collected by the file frontend.
+    pub(crate) fn lean_meta_frontend_linters(&mut self, stx: &crate::syntax::Syntax) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(()); };
+        let saved = std::mem::replace(&mut meta.rt.host.elab, self);
+        let result = (|| {
+            let trees = info::convert(&mut meta.rt, &self.info.trees, &self.info.assignment)
+                .map_err(|Trap(t)| format!("linter info trees: {t}"))?;
+            let trees: Vec<O> = trees.iter().map(|tree| {
+                inc(tree.0);
+                tree.0
+            }).collect();
+            let array = lean_rt::prims::array::mk_array(&trees);
+            let stx = syntax::to_lean(&mut meta.rt.host, stx);
+            inc(stx);
+            let f = fun(&mut meta.rt, "Leap.runFrontendLinters");
+            meta.run_lean_command(f, &[stx as u64, array as u64], stx)
+        })();
+        meta.rt.host.elab = saved;
+        match result {
+            Ok(Some(records)) => self.take_records(records),
+            Ok(None) => err("unsupported frontend linter command"),
+            Err(message) => err(message),
+        }
+    }
+
     /// The current declaration's info trees `ts` as Lean's (`info::convert`), which outlive it, with the holes
     /// `holes` assigns filled in; `None` without the meta layer.
     pub(crate) fn lean_meta_info_trees(&mut self, ts: &[crate::elab::info_tree::Tree], holes: &crate::elab::info_tree::InfoAssignment) -> Option<Result<Vec<crate::elab::info_tree::LeanTree>, String>> {
@@ -2687,7 +2710,7 @@ impl<C: Core> Elab<C> {
                 }
             };
             if let Some(s) = expansion {
-                return self.elab_command(&s);
+                return self.with_macro_expansion_info(&stx.to_syntax(), &s.to_syntax(), |me| me.elab_command(&s));
             }
         }
         // Lean's `elabCommandUsing`: an elaborator that throws `unsupportedSyntax` lets the next one run.
@@ -2823,6 +2846,11 @@ impl<C: Core> Elab<C> {
         })
     }
 
+    pub(super) fn app_ambiguity(&mut self, messages: &[crate::meta::ErrMsg]) -> crate::meta::ErrMsg {
+        let text = format!("Ambiguous term with {} possible interpretations", messages.len());
+        self.capture_message(text.into(), &[], |rt, _| boundary::ambiguity_action(rt, messages).map(messages::Action::Throw))
+    }
+
     pub(crate) fn with_message_hint(
         &mut self, msg: crate::meta::ErrMsg, reference: Stx, text: String, suggestions: Vec<crate::meta::HintSuggestion>,
     ) -> crate::meta::ErrMsg {
@@ -2951,6 +2979,22 @@ impl<C: Core> Elab<C> {
         result.map(drop).map_err(|Trap(text)| crate::meta::Ex::error(text))
     }
 
+    pub(super) fn add_term_suggestion(
+        &mut self, keyword: &Stx, original: Stx, replacement: crate::expr::Expr,
+    ) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return err("term suggestions require the Lean meta layer") };
+        let rt = &mut meta.rt;
+        let caller = std::mem::replace(&mut rt.host.elab, self);
+        let result = messages::run_frame(rt, keyword, self.m.lctx(), &[replacement], |rt, spec| {
+            let original = env::State(syntax::to_lean(&mut rt.host, &original));
+            let replacement = handles::expr(&mut rt.host, replacement);
+            let f = fun(rt, "Leap.nativeTermSuggestion");
+            rt.call_borrowing(f, &[spec as u64, original.0 as u64, replacement.borrow().raw() as u64, bx(0) as u64])
+        });
+        rt.host.elab = caller;
+        result.map(drop).map_err(|Trap(text)| crate::meta::Ex::error(text))
+    }
+
     /// `elabRewriteConfig` runs the registered configuration evaluators, including their
     /// completion info, field references and per-item error recovery.
     pub(super) fn rw_config(&mut self, cfg: &Stx, goals: &[u32]) -> R<super::tactic::RewriteConfig> {
@@ -3039,6 +3083,53 @@ impl<C: Core> Elab<C> {
         let r = meta.goals_message(goals, entry);
         meta.rt.host.elab = saved;
         r
+    }
+
+    pub(super) fn simp_loop_linter_enabled(&mut self) -> R<bool> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(false) };
+        let rt = &mut meta.rt;
+        let caller = std::mem::replace(&mut rt.host.elab, self);
+        let result = (|| {
+            let env = env::environment(rt, self.module)?;
+            let opts = env::State(options::caller(rt)? as O);
+            let f = fun(rt, "Leap.simpLoopLinterEnabled");
+            let result = rt.call_borrowing(f, &[env.0 as u64, opts.0 as u64, bx(0) as u64])? as O;
+            Ok(unbx(env::est_value(rt, result, "loopingSimpArgs linter option")?) != 0)
+        })();
+        rt.host.elab = caller;
+        result.map_err(|Trap(msg)| crate::meta::Ex::error(msg))
+    }
+
+    pub(super) fn warn_simp_loop(
+        &mut self,
+        origin: &super::simp_stats::Origin,
+        used: &[super::simp_stats::Origin],
+        forced: bool,
+        exception: &crate::meta::Ex,
+    ) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(()); };
+        let rt = &mut meta.rt;
+        let saved = std::mem::replace(&mut rt.host.elab, self);
+        let reference = self.get_ref().clone();
+        let roots: Vec<_> = used.iter().filter_map(|origin| match origin {
+            super::simp_stats::Origin::Fvar(x) => Some(self.m.st().fvar(*x)),
+            _ => None,
+        }).collect();
+        let result = messages::run_frame(rt, &reference, self.m.lctx(), &roots, |rt, spec| {
+            let theorem = unsafe { Obj::from_raw(native_origin(rt, origin)) };
+            let others = used.iter().filter(|o| o.id() != origin.id())
+                .map(|o| unsafe { Obj::from_raw(native_origin(rt, o)) }).collect::<Vec<_>>();
+            let others = Obj::array(others.into_iter());
+            let message = match exception {
+                crate::meta::Ex::Error(msg) => msg.to_string(),
+                _ => format!("{exception:?}"),
+            };
+            let message = Obj::string(&message);
+            let f = fun(rt, "Leap.warnNativeSimpLoop");
+            rt.call_borrowing(f, &[spec as u64, theorem.borrow().raw() as u64, others.borrow().raw() as u64, message.borrow().raw() as u64, forced as u64, bx(0) as u64])
+        });
+        rt.host.elab = saved;
+        result.map(drop).map_err(|Trap(msg)| crate::meta::Ex::error(msg))
     }
 
     /// Lean's `withSimpDiagnostics`: `Simp.reportDiag` of a simp tactic's counters `diag`, at the current reference.

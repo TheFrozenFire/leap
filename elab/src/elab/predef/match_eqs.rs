@@ -549,7 +549,7 @@ impl<C: Core> Elab<C> {
             if k == 0 {
                 return None;
             }
-            let arg = if k == 1 { base } else { let kk = self.mk_nat_lit_of(k - 1); self.mk_nat_add(base, kk) };
+            let arg = if k == 1 { base } else { let kk = self.mk_nat_lit_of(k - 1); self.m.mk_nat_add(base, kk) };
             return Some((self.m.k().nat_succ, vec![arg]));
         }
         if let Some(r) = self.constructor_app(e) {
@@ -610,20 +610,6 @@ impl<C: Core> Elab<C> {
             }
             _ => None,
         }
-    }
-
-    /// `a + b` at `Nat` (Lean's `mkNatAdd`).
-    fn mk_nat_add(&mut self, a: Expr, b: Expr) -> Expr {
-        let nat = self.m.k().nat;
-        let nat = self.cnst(nat, &[]);
-        let inst = self.m.n("instAddNat");
-        let inst = self.cnst(inst, &[]);
-        let hinst = self.m.n("instHAdd");
-        let hinst = self.cnst(hinst, &[crate::level::Level(0)]);
-        let hinst = self.m.st().apps(hinst, &[nat, inst]);
-        let f = self.m.n("HAdd.hAdd");
-        let f = self.cnst(f, &[crate::level::Level(0), crate::level::Level(0), crate::level::Level(0)]);
-        self.m.st().apps(f, &[nat, nat, nat, hinst, a, b])
     }
 
     /// Lean's `getIntValue?`: `OfNat.ofNat Int n _`, or its negation.

@@ -5,7 +5,7 @@
 //! identifier with the expansion's macro scope in the quotation context (`addMacroScope`) and the names the
 //! quotation preresolved it to where the macro was declared.
 use crate::name::{Name, Names};
-use crate::syntax::{Node, Pre, Syntax};
+use crate::syntax::{Info, Node, Pre, Syntax};
 use std::rc::Rc;
 
 /// A pattern of a macro alternative, as Lean's compiled match tests it.
@@ -74,14 +74,15 @@ pub fn matches(names: &mut Names, p: &Pat, s: &Syntax, binds: &mut Vec<(Name, Sy
     }
 }
 
-/// The syntax `t` builds with the variables `binds`, each identifier's name given its macro scope by `scoped`.
-pub fn instantiate(t: &Tmpl, binds: &[(Name, Syntax)], scoped: &mut dyn FnMut(Name) -> Name) -> Syntax {
-    match t {
-        Tmpl::Atom(v) => Syntax::of_node(Node::Atom(v.clone())),
-        Tmpl::Ident(n, pre) => Syntax::of_node(Node::Ident(scoped(*n), pre.clone())),
-        Tmpl::Node(k, args) => Syntax::node(*k, args.iter().map(|a| instantiate(a, binds, scoped)).collect()),
-        Tmpl::Var(x) => binds.iter().rev().find(|(y, _)| y == x).map(|(_, s)| s.clone()).expect("a pattern variable"),
-    }
+/// Quoted syntax uses the macro invocation's source information and scope. Antiquoted syntax keeps its own info.
+pub fn instantiate(t: &Tmpl, binds: &[(Name, Syntax)], info: Info, scoped: &mut dyn FnMut(Name) -> Name) -> Syntax {
+    let node = match t {
+        Tmpl::Atom(v) => Node::Atom(v.clone()),
+        Tmpl::Ident(n, pre) => Node::Ident(scoped(*n), pre.clone()),
+        Tmpl::Node(k, args) => Node::Node(*k, args.iter().map(|a| instantiate(a, binds, info, scoped)).collect()),
+        Tmpl::Var(x) => return binds.iter().rev().find(|(y, _)| y == x).map(|(_, s)| s.clone()).expect("a pattern variable"),
+    };
+    Syntax::with_info(node, info)
 }
 
 /// Whether every variable of `t` is one `p` binds.

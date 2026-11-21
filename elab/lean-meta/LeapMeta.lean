@@ -1,6 +1,7 @@
 module
 
 public import Lean
+import LeapMeta.CompilerWorklists
 import all Lean.Elab.MutualInductive
 import all Lean.Elab.App
 import all Lean.Meta.Tactic.Apply
@@ -208,6 +209,44 @@ private def throwUnassignedLevels (msg : MessageData) (e : Expr) : MetaM Unit :=
 
 def throwUnknownConstInTerm (name : Name) : MetaM Unit := throwUnknownConstant name
 
+def throwDottedAtomic (id : Name) : MetaM Unit :=
+  throwError "Invalid dotted identifier notation: The name `{id}` must be atomic"
+
+def throwDottedNoExpectedType (id : Name) : MetaM Unit := do
+  let env ← getEnv
+  let suggestions := env.constants.fold (init := #[]) (fun names name _ =>
+    match name with
+    | .str _ s => if s == id.getString! && !name.isInternal then names.push name else names
+    | _ => names) |>.qsort Name.lt
+  let hint ← if suggestions.isEmpty then pure MessageData.nil else do
+    let choice := if suggestions.size == 1 then m!"`{.ofConstName suggestions[0]!}`" else m!"one of these"
+    m!"Using {choice} would be unambiguous:".hint (suggestions.map fun name => {
+      suggestion := mkIdent name
+      toCodeActionTitle? := some (s!"Change to {·}")
+      messageData? := some m!"`{.ofConstName name}`"
+    })
+  throwNamedError lean.invalidDottedIdent
+    (m!"Invalid dotted identifier notation: The expected type of `.{id}` could not be determined" ++ hint)
+
+def throwDottedInvalidType (id : Name) (expected : Expr) : MetaM Unit :=
+  throwNamedError lean.invalidDottedIdent
+    "Invalid dotted identifier notation: The expected type of `.{id}`{indentExpr expected}\n\
+    is not of the form `C ...` or `... → C ...` where C is a constant"
+
+def throwDottedUnknown (id full : Name) (expected : Expr) : MetaM Unit := do
+  throwUnknownIdentifierAt (← getRef) (declHint := full) <|
+    m!"Unknown constant `{.ofConstName full}`" ++
+    .note m!"Inferred this name from the expected resulting type of `.{id}`:{indentExpr expected}"
+
+def throwDottedUniverse (sort : Expr) : MetaM Unit :=
+  throwNamedError lean.invalidDottedIdent "Invalid dotted identifier notation: Not supported on type universe{indentExpr sort}"
+
+def throwDottedPrivate (decl : Name) : MetaM Unit :=
+  throwError "The private declaration `{.ofConstName decl}` is not accessible in the current context"
+
+def throwDottedLocalUniverses (e : Expr) : MetaM Unit :=
+  throwError "invalid use of explicit universe parameters, `{e}` is a local variable"
+
 def throwBinderLevel (n : Name) (e : Expr) : MetaM Unit :=
   throwUnassignedLevels (if n.hasMacroScopes then m!"Failed to infer universe levels in binder type"
     else m!"Failed to infer universe levels in type of binder `{n}`") e
@@ -239,6 +278,10 @@ def throwInductiveCtorLevel (name : Name) (e type : Expr) : MetaM Unit := do
 /-- Raise an exception whose data already carries the context of its construction. -/
 def raiseDiagnostic (data : MessageData) : MetaM Unit := do
   throw <| .error (← getRef) data
+
+/-- Each interpretation carries the context of its successful elaboration branch. -/
+def throwAppAmbiguity (interpretations : Array MessageData) : MetaM Unit := do
+  throwError "Ambiguous term{indentD (← getRef)}\nPossible interpretations:{toMessageList interpretations}"
 
 /-- Construct a native edit using Lean's source ranges and pretty printer. -/
 def nativeHintSuggestion (replacement : Lean.Meta.Tactic.TryThis.SuggestionText) (span? : Option (Nat × Nat))
@@ -273,6 +316,7 @@ inductive NativeMsg where
   | hasTypeButIsExpected (actual expected : Expr)
   | hint (s : String)
   | exprArray (es : Array Expr)
+  | optionalExprArray (es : Array (Option Expr))
   | captured (data : MessageData)
 
 partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
@@ -291,6 +335,7 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .hasTypeButIsExpected actual expected => mkHasTypeButIsExpectedMsg actual expected
   | .hint s => pure (.hint' s)
   | .exprArray es => pure (es : MessageData)
+  | .optionalExprArray es => pure (Lean.toMessageData es)
   | .captured data => pure data
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
@@ -467,6 +512,7 @@ structure FrameSpec where
   /-- The active reader limit, if the caller inherited a Lean reader. -/
   maxRecDepth? : Option Nat
   postponed : Array Meta.PostponedEntry
+  checkDeprecated : Bool
 
 /-- A command scope from the native elaborator's parts. -/
 def mkScope (header : String) (opts : Options) (currNamespace : Name) (openDecls : List OpenDecl)
@@ -510,10 +556,10 @@ def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainM
     (macroStack : MacroStack) (fixedTermElabs : Array Term.FixedTermElabRef) (scopeHeader : String) (includedVars omittedVars : List Name)
     (outerScopes : List Command.Scope) (recDepth : Nat) (maxRecDepth? : Option Nat)
     (postponed : Array Meta.PostponedEntry)
-    (mayPostpone errToSorry heedElabAsElim saveRecAppSyntax inPattern isNoncomputableSection isMetaSection isPublic expose isExporting : Bool) : FrameSpec :=
+    (mayPostpone errToSorry heedElabAsElim saveRecAppSyntax inPattern isNoncomputableSection isMetaSection isPublic expose isExporting checkDeprecated : Bool) : FrameSpec :=
   { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
     mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, saveRecAppSyntax, inPattern,
-    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, macroStack, fixedTermElabs, scopeHeader, includedVars, omittedVars, outerScopes, recDepth, maxRecDepth?, postponed }
+    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, macroStack, fixedTermElabs, scopeHeader, includedVars, omittedVars, outerScopes, recDepth, maxRecDepth?, postponed, checkDeprecated }
 
 def postponedFromArray (entries : Array Meta.PostponedEntry) : PersistentArray Meta.PostponedEntry :=
   entries.foldl PersistentArray.push {}
@@ -586,7 +632,7 @@ def FrameSpec.termContext (s : FrameSpec) : Term.Context :=
   { declName? := s.declName?, macroStack := s.macroStack, fixedTermElabs := s.fixedTermElabs,
     mayPostpone := s.mayPostpone, errToSorry := s.errToSorry,
     heedElabAsElim := s.heedElabAsElim, saveRecAppSyntax := s.saveRecAppSyntax, inPattern := s.inPattern, implicitLambda := !s.inPattern, isNoncomputableSection := s.isNoncomputableSection,
-    isMetaSection := s.isMetaSection, sectionVars, sectionFVars
+    isMetaSection := s.isMetaSection, sectionVars, sectionFVars, checkDeprecated := s.checkDeprecated
     autoBoundImplicitContext := s.autoBoundVars?.map fun xs =>
       { autoImplicitEnabled := autoImplicit.get s.opts, boundVariables := xs.toPArray' } }
 
@@ -870,12 +916,13 @@ def forceDiagnostic (file : String × FileMap) (env : Environment) (opts : Optio
   }
   let metaCtx : Meta.Context := { lctx, localInstances := insts, keyedConfig := keptKeyedConfig configKey }
   let make : MetaM MessageData := do
-    try action catch
-      | .error _ msg =>
+    let ex ← tryCatchRuntimeEx (do action; pure none) (fun ex => pure (some ex))
+    match ex with
+      | some (.error _ msg) =>
         let nc := { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
         return .withNamingContext nc (← addMessageContext msg)
-      | ex => throw ex
-    throwError "native diagnostic operation returned without throwing"
+      | some ex => throw ex
+      | none => throwError "native diagnostic operation returned without throwing"
   let (msg, st) ← (make.run' metaCtx { mctx }).toIO core
     { env := env.setExporting exporting, ngen := { namePrefix := `_pp_uniq } }
   return (msg, st.infoState.trees.toArray.map (·.substitute st.infoState.assignment))
@@ -907,6 +954,10 @@ def nativeKernelMessage (s : FrameSpec) (env : Environment) (lctx : LocalContext
 def nativeTacticSuggestion (s : FrameSpec) (original : Syntax) (replacement : TSyntax `tactic) : IO (Out Unit) :=
   runFrame s do
     Meta.Tactic.TryThis.addSuggestion (← getRef) replacement (origSpan? := original)
+
+def nativeTermSuggestion (s : FrameSpec) (original : Syntax) (replacement : Expr) : IO (Out Unit) :=
+  runFrame s do
+    Meta.Tactic.TryThis.addTermSuggestion (← getRef) replacement (origSpan? := original)
 
 /-- Terms from native instance registration, in the telescope where the diagnostic arose. -/
 inductive InstanceDiagnostic where
@@ -940,14 +991,14 @@ def instanceDiagnostic (s : FrameSpec) (problem : InstanceDiagnostic) : IO (Out 
 /-- The exception Lean's `resolveLValAux e eType lval` throws, for the native field notation's `lval`: `field` the
 projection index (a natural literal) or the field name (a string literal), `levels` its explicit universe levels (a
 constant's), and for an identifier's first field `suffix` the identifier's fields from it (a constant's name, else
-anonymous); the field's and the identifier's reference the caller's. -/
-def throwResolveLVal (e eType field levels suffix : Expr) : MetaM Unit := do
-  let ref ← getRef
+anonymous). -/
+def throwResolveLVal (fieldRef fullRef : Syntax) (e eType field levels suffix : Expr) : MetaM Unit := do
+  let fieldRef ← if fieldRef.getPos?.isSome then pure fieldRef else getRef
   let us := levels.constLevels!
   let lval : Term.LVal := match field with
-    | .lit (.natVal i) => .fieldIdx ref i us
-    | .lit (.strVal s) => .fieldName ref s us (if suffix.constName!.isAnonymous then none else some suffix.constName!) ref
-    | _ => .fieldIdx ref 0 us
+    | .lit (.natVal i) => .fieldIdx fieldRef i us
+    | .lit (.strVal s) => .fieldName fieldRef s us (if suffix.constName!.isAnonymous then none else some suffix.constName!) fullRef
+    | _ => .fieldIdx fieldRef 0 us
   discard <| (Term.resolveLValAux e eType lval).run'
 
 def throwApplyUnification (subject : Nat) (hasConclusion : Bool) (goal term type conclusion target : Expr) : MetaM Unit := do
@@ -1009,7 +1060,7 @@ def throwDefEqAttr (privateCheck : Bool) (lhs rhs : Expr) : MetaM Unit := do
       not definitionally equal to the right-hand side{indentExpr rhs}"
     if privateCheck then
       return msg ++ .note m!"This theorem is exported from the current module. \
-        This requires that all definitions that need to be unfolded to prove the theorem must be exposed."
+        This requires that all definitions that need to be unfolded to prove this theorem must be exposed."
     return msg
   throwError explanation
 
@@ -1087,6 +1138,23 @@ def reportNativeDiagnostics (s : FrameSpec) (events : NativeDiagnostics) : IO (O
     modifyThe Meta.State fun state => addNativeDiagnostics state events
     Meta.reportDiag
 
+def simpLoopLinterEnabled (env : Environment) (opts : Options) : IO Bool := do
+  let linterOpts := (Linter.linterSetsExt.getState env).merged
+  return Linter.getLinterValue Simp.linter.loopingSimpArgs ⟨opts, linterOpts⟩
+
+/-- Report the origin and the other rewrites used by a looping native simp run. -/
+def warnNativeSimpLoop (s : FrameSpec) (origin : Meta.Origin) (others : Array Meta.Origin)
+    (exception : String) (force : Bool) : IO (Out Unit) := runFrame s do
+  let name ← Meta.ppOrigin origin
+  trace[Meta.Tactic.simp.loopProtection] "loop protection for {name}: got exception{indentD (m!"{exception}")}"
+  let mut msg := m!"Possibly looping simp theorem: `{name}`"
+  unless others.isEmpty do
+    let causes := MessageData.andList (← others.mapM (return m!"`{← Meta.ppOrigin ·}`")).toList
+    msg := msg ++ .note m!"Possibly caused by: {causes}"
+  msg := msg ++ .hint' m!"You can disable a simp theorem from the default simp set by passing `- theoremName` to `simp`."
+  if force then logWarning msg
+  else Linter.logLint Simp.linter.loopingSimpArgs (← getRef) msg
+
 /-- `Simp.reportDiag` of a native simp tactic's counters (`withSimpDiagnostics`). -/
 def reportSimpDiag (s : FrameSpec) (usedCounts triedCounts : Array (Meta.Origin × Nat)) (congrCounts : Array (Name × Nat))
     (badKeys : Array (Meta.Origin × Array DiscrTree.Key × Expr)) : IO (Out Unit) :=
@@ -1140,6 +1208,19 @@ def simplifyOrSplitMatcherIf : Tactic.Tactic := fun _ => Tactic.liftMetaTactic f
   if newGoal != g then return [newGoal]
   let some (pos, neg) ← splitIfTarget? g (useNewSemantics := true) | failure
   return [← trySubst pos.mvarId pos.fvarId, neg.mvarId]
+
+def isDeprecatedDecl (env : Environment) (name : Name) : Bool :=
+  Linter.isDeprecated env name
+
+def checkTermDeprecation (s : FrameSpec) (name : Name) (component : Option (Nat × Option Nat))
+    (allowSuggestion : Bool) : IO (Out Unit) := runFrame s do
+  let ref := match component with
+    | none => s.ref
+    | some (i, nFields) => (s.ref.identComponents nFields)[i]?.getD s.ref
+  withRef ref <| Term.checkDeprecatedCore name allowSuggestion
+
+def termChecksDeprecation (ctx : Term.Context) : Bool :=
+  ctx.checkDeprecated
 
 def isDeprecatedSyntax (env : Environment) (kind : SyntaxNodeKind) : Bool :=
   (deprecatedSyntaxExt.getState env).contains kind
@@ -1536,7 +1617,7 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
   let opts := s.traces.foldl (fun o c => o.setBool (`trace ++ c) true) s.opts
   let (fileName, fileMap) ← fileRef.get
   let ctx : Command.Context := {
-    fileName, fileMap, quotContext? := s.mainModule, currMacroScope := s.nextMacroScope, ref := s.ref,
+    fileName, fileMap, quotContext? := s.mainModule, currMacroScope := s.nextMacroScope, ref := s.ref, macroStack := s.macroStack,
     snap? := none, cancelTk? := none, suppressElabErrors := ← suppressElabErrors }
   let st : Command.State := { Command.mkState s.env {} opts with
     messages := ← currentMessages
@@ -2021,7 +2102,7 @@ def decodedExtensions : IO (Array Name) := do
       namespacesExtName, Elab.Term.elabAsElim.ext.name, matchPatternAttr.ext.name, customEliminatorExt.ext.name,
       unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, `eqnsAttribute,
       Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name, defaultInstanceExtension.name,
-      aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name]
+      aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, declRangeExt.name]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -2698,6 +2779,10 @@ def equationOptions (env : Environment) (decl : Name) : Array (String × String)
     opts := opts.insert key value
   return Meta.eqnAffectingOptions.map fun o => (o.name.toString, toString (o.get opts))
 
+/-- Query this runtime's registered equation getters, newest first. -/
+def queryEqns (s : FrameSpec) (decl : Name) : IO (Out (Option (Array Name))) :=
+  runFrame s do Meta.getEqnsFor? decl
+
 /-- Save equation-affecting options and enable the clique's realizations in elaboration order. -/
 def finishPreDefRealizations : Command.CommandElab := fun actions => Command.liftTermElabM do
   for action in actions.getArgs do
@@ -3066,7 +3151,7 @@ def realizationNativeOptions (opts : Options) : Array String := #[
   toString (Lean.Meta.tactic.hygienic.get opts), toString (opts.getBool `tactic.simp.trace false),
   toString (Lean.Meta.tactic.skipAssignedInstances.get opts),
   toString (backward.inferInstanceAs.wrap.get opts), toString (backward.inferInstanceAs.wrap.instances.get opts),
-  toString (backward.inferInstanceAs.wrap.data.get opts), toString (Lean.Meta.autoLift.get opts),
+  toString (backward.inferInstanceAs.wrap.data.get opts),
   toString (backward.isDefEq.lazyWhnfCore.get opts), toString (backward.isDefEq.lazyProjDelta.get opts),
   toString (backward.isDefEq.implicitBump.get opts), toString (backward.isDefEq.throwOnStuckAfterApp.get opts),
   toString (backward.isDefEq.respectTransparency.instanceSearchTypes.get opts),
@@ -3110,9 +3195,15 @@ def fieldRedeclInfo (stx : Syntax) : Elab.Info := .ofFieldRedeclInfo { stx }
 def fieldCompletion (stx : Syntax) (name : Name) (lctx : LocalContext) (structName : Name) : Elab.Info :=
   .ofCompletionInfo (.fieldId stx (some name) lctx structName)
 
+def dotCompletion (stx : Syntax) (name : Name) (lctx : LocalContext) (expected : Expr) : Elab.Info :=
+  .ofCompletionInfo (.dotId stx name lctx (some expected))
+
 def fvarAliasInfo (userName : Name) (id baseId : FVarId) : Elab.Info := .ofFVarAliasInfo { userName, id, baseId }
 
 def bodyInfo (stx : Syntax) (value? : Option Expr) : Elab.Info := Term.mkBodyInfo stx value?
+
+def coeExpansionInfo (stx : Syntax) (decls : Array Name) : Elab.Info :=
+  .ofCustomInfo { stx, value := Dynamic.mk (Term.CoeExpansionTrace.mk decls.toList) }
 
 def unusedSimpArgsInfo (stx : Syntax) (mask : Array Bool) : Elab.Info :=
   .ofCustomInfo { stx, value := .mk ({ mask } : Tactic.UnusedSimpArgsInfo) }
@@ -3196,9 +3287,42 @@ def substituteInfoTrees (ts : Array Elab.InfoTree) (ids : Array MVarId) (vals : 
 /-- Every linter registered: the meta layer runs the initializers of all the build's modules. -/
 initialize allLintersRef : IO.Ref (Array Command.Linter) ← IO.mkRef #[]
 
+/-- Apply the ambiguous-open linter to an identifier and its resolved namespaces. -/
+def lintOpenNamespace : Command.CommandElab := fun stx => do
+  Linter.checkAmbiguousOpen ⟨stx[0]⟩ (stx[1].getArgs.toList.map Syntax.getId)
+
+private initialize frontendLintCommands : IO.Ref (Array Syntax) ← IO.mkRef #[]
+private initialize frontendLinterStates : IO.Ref (Option (Array Command.LinterState)) ← IO.mkRef none
+
+/-- Run the file frontend's linters with the completed command's messages and info trees. -/
+def runFrontendLinters (s : FrameSpec) (stx : Syntax) (trees : Array InfoTree) :
+    IO (Option (Environment × Nat × Array InfoTree × Option (List Command.Scope))) := do
+  let result ← runCommand s (fun stx => do
+    if !Parser.isTerminalCommand stx then
+      frontendLintCommands.modify (·.push stx)
+    -- The guard elaborator runs its own top-level command and collects its linter messages.
+    unless (stx.find? (·.isOfKind ``Lean.guardMsgsCmd)).isSome do
+      let old ← getInfoState
+      modifyInfoState fun i => { i with trees := trees.toPArray' }
+      try
+        withoutModifyingEnv do
+          Command.runLinters stx
+          if Parser.isTerminalCommand stx then
+            Command.runModuleLinters (← frontendLintCommands.get)
+          unless (← Command.statefulLintersRef.get).isEmpty do
+            let prev ← match ← frontendLinterStates.get with
+              | some xs => pure xs
+              | none => Command.initialLinterStates
+            frontendLinterStates.set (some (← Command.runStatefulLinters stx prev))
+      finally
+        modifyInfoState fun _ => old) stx
+  return result.map fun (env, _, infos, scopes) => (env, s.nextMacroScope, infos, scopes)
+
 /-- Lean's linters for elaborating a module whose environment is `env`, as a `lean` process elaborating it has
 them: Lean's own (builtin) ones and those its imports declare. -/
 def scopeLinters (env : Environment) : IO Unit := do
+  frontendLintCommands.set #[]
+  frontendLinterStates.set none
   let all ← allLintersRef.get
   let all := all ++ (← Command.lintersRef.get).filter fun l => !all.any (·.name == l.name)
   allLintersRef.set all

@@ -118,8 +118,9 @@ impl<C: Core> Elab<C> {
         self.scope.public = !types.iter().any(|&t| self.m.st_ref().names.is_private(t));
         let expose = self.scope.expose;
         self.scope.expose |= cls.arg(0).nargs() > 0;
-        let outer_ref = std::mem::replace(&mut self.deriving_ref, cls.clone());
-        let r = self.resolve_deriving_ident(&cls.arg(1))
+        let class = cls.arg(1);
+        let outer_ref = std::mem::replace(&mut self.deriving_ref, class.clone());
+        let r = self.resolve_deriving_ident(&class)
             .and_then(|class| self.derive_targets(class, types.to_vec().into_iter()));
         self.deriving_ref = outer_ref;
         self.scope.expose = expose;
