@@ -257,7 +257,7 @@ fn constants_data(o: O) -> usize {
 #[derive(Default)]
 pub struct Exts {
     compiler_entries: compiler::Entries,
-    demanded_compilations: FxHashMap<usize, State>,
+    demanded_compilations: FxHashSet<compiler::Demand>,
     persistent_registry: Option<PersistentRegistry>,
     pub base: ExtensionStates,
     realizations: realize::Scopes,
@@ -3267,7 +3267,7 @@ impl IrDifference {
 /// named after the callee, followed by the caller between `_at_` and `spec_N`.
 fn compilation_origin<C: Core>(rt: &mut Rt<H<C>>, mut name: Name, pending: &FxHashSet<Name>) -> Option<Name> {
     while !name.is_anon() {
-        if pending.contains(&name) || rt.host.elab().m.find(name).is_some() {
+        if pending.contains(&name) || rt.host.elab().m.env().get(name).is_some() {
             return Some(name);
         }
         let names = &rt.host.elab().m.st_ref().names;
