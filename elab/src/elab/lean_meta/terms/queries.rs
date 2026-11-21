@@ -285,9 +285,8 @@ fn app_of_arity<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], skip_metadata: bool) -> R
     }
 }
 
-/// `Raw₀.Const.get?` for erased FVarId keys, with its derived hash and scrambled bucket index.
-fn fvar_hashmap_get<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (map, key) = unsafe { (arg(a, 0), arg(a, 1)) };
+/// Find an erased FVarId key in a Lean hash map using its derived hash and scrambled bucket index.
+fn fvar_hashmap_find<'a>(map: Ref<'a>, key: Ref<'_>) -> Option<Ref<'a>> {
     let buckets = map.field(1);
     let hash = lean_rt::name::mix_hash(0, unsafe { lean_rt::name::name_hash(key.raw()) });
     let fold = hash ^ (hash >> 32);
@@ -295,15 +294,29 @@ fn fvar_hashmap_get<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let mut list = buckets.array_get(index);
     while !list.is_scalar() {
         if unsafe { name_eq(list.field(0).raw(), key.raw()) } {
-            return Ok(some(list.field(1)).into_raw() as u64);
+            return Some(list.field(1));
         }
         list = list.field(2);
     }
-    Ok(bx(0) as u64)
+    None
+}
+
+fn fvar_hashmap_get<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let (map, key) = unsafe { (arg(a, 0), arg(a, 1)) };
+    Ok(fvar_hashmap_find(map, key).map_or(bx(0), |value| some(value).into_raw()) as u64)
+}
+
+fn fvar_hashmap_get_default<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let (map, key, default) = unsafe { (arg(a, 0), arg(a, 1), arg(a, 2)) };
+    Ok(fvar_hashmap_find(map, key).unwrap_or(default).to_owned().into_raw() as u64)
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Std.DHashMap.Internal.Raw₀.Const.get?._at_.Lean.Compiler.LCNF.getType.spec_0._redArg", fvar_hashmap_get, Own::Borrow);
+    if std::env::var_os("LEAP_AB_BRANCH_HASH_LOOKUP").is_some() {
+        rt.over("Std.DHashMap.Internal.Raw₀.Const.getD._at_.Lean.Compiler.LCNF.UnreachableBranches.findVarValue.spec_0._redArg",
+            fvar_hashmap_get_default, Own::Borrow);
+    }
     rt.over("Lean.Expr.isAppOfArity", |rt, a| app_of_arity(rt, a, false), Own::Borrow);
     rt.over("Lean.Expr.isAppOfArity'", |rt, a| app_of_arity(rt, a, true), Own::Borrow);
     rt.over("Lean.NameMap.find?", name_map_find, Own::Borrow);
