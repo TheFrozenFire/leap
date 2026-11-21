@@ -1016,6 +1016,7 @@ fn message(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> 
         Ex::Error(s) => s.into_text(),
         Ex::Postpone => "postponed".to_string(),
         Ex::Stuck => "stuck".to_string(),
+        Ex::Internal(ex) => ex.name,
         Ex::AutoBound(n) => format!("Unknown identifier `{}`", e.m.st.names.display(n)),
         Ex::Abort | Ex::AbortTerm | Ex::AbortTactic => e.logged_errors_message(),
     }
