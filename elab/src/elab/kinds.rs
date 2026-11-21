@@ -36,6 +36,8 @@ kinds! {
     ensure_expected_type = "Lean.Parser.Term.ensureExpectedType",
     omission = "Lean.Parser.Term.omission",
     with_annotate_term = "Lean.withAnnotateTerm",
+    for_in_term = "Lean.Parser.Term.forInMacro",
+    for_in_prime_term = "Lean.Parser.Term.forInMacro'",
     no_error_if_unused = "Lean.Parser.Term.noErrorIfUnused",
     paren = "Lean.Parser.Term.paren",
     quoted_name = "Lean.Parser.Term.quotedName",

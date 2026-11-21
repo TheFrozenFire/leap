@@ -2,10 +2,11 @@
 //! not elaborated elsewhere: `sorry` (with `mkLabeledSorry`), `type_of%`, `value_of%`, `ensure_type_of%`,
 //! `ensure_expected_type%`, `⋯`, `with_annotate_term` and `no_error_if_unused%`.
 use super::Elab;
+use super::app::{Arg, NamedArg};
 use super::log::Severity;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
-use crate::meta::{Ex, R, err};
+use crate::meta::{Ex, MKind, R, Transparency, err, msg_data::MsgData};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -28,6 +29,8 @@ impl<C: Core> Elab<C> {
             self.elab_omission(stx, expected)
         } else if k == kk.with_annotate_term {
             self.elab_with_annotate_term(stx, expected)
+        } else if k == kk.for_in_term || k == kk.for_in_prime_term {
+            self.elab_for_in_term(stx, expected, k == kk.for_in_prime_term)
         } else if k == kk.no_error_if_unused {
             self.elab_term(&stx.arg(1), expected, true, true)
         } else {
@@ -182,6 +185,68 @@ impl<C: Core> Elab<C> {
     fn elab_omission(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         self.log_at(stx, Severity::Warning, "The '⋯' token is used by the pretty printer to indicate omitted terms, and it should not be used directly. It logs this warning and then elaborates like '_'.\n\nThe presence of '⋯' in pretty printing output is controlled by the 'pp.maxSteps', 'pp.deepTerms' and 'pp.proofs' options. These options can be further adjusted using 'pp.deepTerms.threshold' and 'pp.proofs.threshold'. If this '⋯' was copied from the Infoview, the hover there for the original '⋯' explains which of these options led to the omission.".into())?;
         self.elab_hole(stx, expected)
+    }
+
+    /// The type-directed `for_in%` and `for_in'%` terms used by the legacy do translator.
+    fn elab_for_in_term(&mut self, stx: &Syntax, expected: Option<Expr>, membership: bool) -> R<Expr> {
+        self.try_postpone_if_none_or_mvar(expected)?;
+        let collection = self.elab(&stx.arg(1), None)?;
+        let Some(expected) = expected else {
+            return err("invalid 'for_in%' notation, expected type is not available");
+        };
+        let expected_whnf = self.m.with_transparency(Transparency::Reducible, |m| m.whnf(expected));
+        let E::App(monad, _) = self.m.st_ref().get(expected_whnf) else {
+            return self.throw_msg(crate::md![
+                "invalid 'for_in%' notation, expected type is not of the form `M α`",
+                MsgData::indent_expr(expected),
+            ]);
+        };
+        let monad = self.m.instantiate_mvars(monad);
+        let collection_type = self.m.infer(collection)?;
+        let level = self.m.new_lmvar();
+        let level = self.m.st().lv.succ(level);
+        let sort = self.m.st().sort(level);
+        let element_type = self.m.new_mvar(sort, MKind::Natural);
+        let class = if membership {
+            self.mk_app_m("Membership", &[element_type, collection_type]).and_then(|ty| {
+                let mem = self.m.new_mvar(ty, MKind::Natural);
+                self.mk_app_m("ForIn'", &[monad, collection_type, element_type, mem])
+            })
+        } else {
+            self.mk_app_m("ForIn", &[monad, collection_type, element_type])
+        };
+        let class = match class {
+            Ok(class) => class,
+            Err(_) => {
+                self.try_postpone()?;
+                let name = if membership { "`ForIn'`" } else { "'ForIn'" };
+                return self.throw_msg(crate::md![
+                    format!("failed to construct {name} instance for collection"),
+                    MsgData::indent_expr(collection_type), "\nand monad", MsgData::indent_expr(monad),
+                ]);
+            }
+        };
+        let inst = match self.m.synth_instance(class) {
+            Ok(Some(inst)) => Some(inst),
+            Ok(None) => None,
+            Err(Ex::Stuck) => {
+                self.try_postpone()?;
+                None
+            }
+            Err(ex) => return Err(ex),
+        };
+        let Some(inst) = inst else {
+            return self.throw_msg(crate::md![
+                "failed to synthesize instance for 'for_in%' notation", MsgData::indent_expr(class),
+            ]);
+        };
+        let name = self.m.n(if membership { "forIn'" } else { "forIn" });
+        let function = self.const_fresh(name);
+        let named = [("m", monad), ("α", element_type), ("self", inst)].into_iter().map(|(name, expr)| {
+            NamedArg { name: self.m.n(name), val: Arg::Expr(expr), num_implicit: 0 }
+        }).collect();
+        let args = vec![Arg::Expr(collection), Arg::Stx(stx.arg(2)), Arg::Stx(stx.arg(3))];
+        self.elab_app_args(function, named, args, Some(expected), false, false, false)
     }
 
     /// Lean's `elabWithAnnotateTerm`: `stx[2]` elaborated under a term info node for the syntax `stx[1]`.
