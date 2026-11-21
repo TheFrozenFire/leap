@@ -467,10 +467,8 @@ impl Meta {
             let inner = if k == 1 {
                 a
             } else {
-                let add = self.k.nat_add;
-                let add = self.st.cnst(add, &[]);
-                let lit = self.st.nat_lit(k - 1);
-                self.st.apps(add, &[a, lit])
+                let lit = self.mk_nat_lit(BigUint::from(k - 1));
+                crate::core::Core::mk_nat_add(self, a, lit)
             };
             return self.st.app(s, inner);
         }

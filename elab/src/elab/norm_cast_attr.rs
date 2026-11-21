@@ -5,7 +5,8 @@ use super::Elab;
 use super::instances::AttrKind;
 use crate::core::Core;
 use crate::expr::{E, Expr};
-use crate::meta::{Ex, R, err};
+use crate::meta::{Ex, R};
+use crate::meta::msg_data::MsgData;
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -73,10 +74,16 @@ impl<C: Core> Elab<C> {
         } else if head == Some(iff) && args.len() == 2 {
             (args[0], args[1])
         } else {
-            return err(format!("Invalid `norm_cast` lemma: Expected an equality or iff, but found {}", self.show(t)));
+            return self.throw_msg(crate::md![
+                "Invalid `norm_cast` lemma: Expected an equality or iff, but found", MsgData::indent_expr(t),
+            ]);
         };
+        let coe_note = || MsgData::note("coe functions are registered using the `[coe]` attribute");
         if self.count_coes(lhs)? == 0 {
-            return err(format!("Invalid `norm_cast` lemma: At least one coe function must appear in the left-hand side {}", self.show(lhs)));
+            return self.throw_msg(crate::md![
+                "Invalid `norm_cast` lemma: At least one coe function must appear in the left-hand side",
+                MsgData::indent_expr(lhs), coe_note(),
+            ]);
         }
         let lhs_head = self.count_head_coes(lhs);
         let rhs_head = self.count_head_coes(rhs);
@@ -86,14 +93,20 @@ impl<C: Core> Elab<C> {
         }
         if lhs_head == 1 {
             if rhs_head != 0 {
-                return err(format!("Invalid `norm_cast` lemma: The right-hand side cannot start with a coe function {}", self.show(rhs)));
+                return self.throw_msg(crate::md![
+                    "Invalid `norm_cast` lemma: The right-hand side cannot start with a coe function",
+                    MsgData::indent_expr(rhs), coe_note(),
+                ]);
             }
             return Ok(if rhs_internal == 0 { Label::Squash } else { Label::Move });
         }
         if rhs_head < lhs_head {
             return Ok(Label::Squash);
         }
-        err(format!("Invalid `norm_cast` squash lemma: The right-hand side must have fewer coe functions in head position than the left-hand side {}", self.show(t)))
+        self.throw_msg(crate::md![
+            "Invalid `norm_cast` squash lemma: The right-hand side must have fewer coe functions in head position than the left-hand side",
+            MsgData::indent_expr(t), coe_note(),
+        ])
     }
 
     /// The coercion function heading `e`, applied to at least its arguments: its coerced argument and its arity.

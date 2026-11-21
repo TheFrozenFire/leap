@@ -6,6 +6,7 @@ pub(super) const K_MODULES: usize = 15;
 const SCOPE_BITS: usize = 32;
 const EPOCH_MASK: usize = (1 << SCOPE_BITS) - 1;
 const FROZEN: usize = 1 << 63;
+const BOOTSTRAP_CONTEXT: usize = ESCAPED_CONTEXT - 1;
 
 #[derive(Default)]
 pub(super) struct Scopes {
@@ -218,6 +219,29 @@ impl View {
             && Shared::ptr_eq(&self.project, &exts.project) && Shared::ptr_eq(&self.carried, &exts.carried)
             && self.entries_layer == exts.entries_layer && Shared::ptr_eq(&self.applied, &exts.applied)
     }
+}
+
+impl Exts {
+    pub(in crate::elab::lean_meta) fn bootstrapping() -> Self {
+        Self { realizations: Scopes { invocation: BOOTSTRAP_CONTEXT, ..Scopes::default() }, ..Self::default() }
+    }
+
+    pub(in crate::elab::lean_meta) fn finish_bootstrap(&mut self) {
+        debug_assert_eq!(self.realizations.invocation, BOOTSTRAP_CONTEXT);
+        self.realizations.invocation = 0;
+    }
+}
+
+/// Convert the value written into a cell that outlives its invocation.
+pub(in crate::elab::lean_meta) fn retain_cell_value<C: Core>(rt: &mut Rt<H<C>>, value: O) -> R<O> {
+    if rt.host.exts.realizations.invocation == BOOTSTRAP_CONTEXT {
+        // Before the elaborator attaches, values cannot contain its local handles. Any cells
+        // reachable from them will have a different context from later elaboration calls.
+        debug_assert!(rt.host.elab.is_null());
+        inc(value);
+        return Ok(value);
+    }
+    owned(rt, value)
 }
 
 pub(in crate::elab::lean_meta) fn owned<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<O> {
@@ -510,7 +534,7 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut 
     let active = std::mem::replace(&mut rt.host.exts.realizations.active, id);
     let scopes = &mut rt.host.exts.realizations;
     scopes.next_invocation = scopes.next_invocation.checked_add(1).expect("realization context identities");
-    assert_ne!(scopes.next_invocation, ESCAPED_CONTEXT);
+    assert!(scopes.next_invocation < BOOTSTRAP_CONTEXT);
     let invocation = std::mem::replace(&mut scopes.invocation, scopes.next_invocation);
     let mut names = super::super::handles::Handles::default();
     rt.host.hs.swap_context(&mut names);
@@ -726,7 +750,7 @@ fn native_options<C: Core>(rt: &mut Rt<H<C>>, opts: O) -> R<crate::meta::Opts> {
         "maxSynthPendingDepth", "autoImplicit", "relaxedAutoImplicit", "match.ignoreUnusedAlts", "Elab.async",
         "maxHeartbeats", "synthInstance.maxHeartbeats", "backward.inferInstanceAs.wrap.reuseSubInstances",
         "tactic.hygienic", "tactic.simp.trace", "tactic.skipAssignedInstances", "backward.inferInstanceAs.wrap",
-        "backward.inferInstanceAs.wrap.instances", "backward.inferInstanceAs.wrap.data", "autoLift"].iter().enumerate() {
+        "backward.inferInstanceAs.wrap.instances", "backward.inferInstanceAs.wrap.data"].iter().enumerate() {
         value.set(key, unsafe { str_ref(array_get(values, i)) });
     }
     dec(values);
@@ -864,6 +888,13 @@ mod tests {
             rt.host.elab().m.env.push(crate::env::Const { name: n, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
             let key = rt.host.elab().m.new_mvar(ty, crate::meta::MKind::Natural);
             let key = expr(&mut rt.host, key).into_raw();
+            let bootstrap_child = super::super::super::fun(rt, "Leap.RealizeTests.bootstrapChild");
+            let reference = State(rt.call(bootstrap_child, &[bx(0) as u64]).unwrap() as O);
+            inc(key);
+            lean_rt::prims::sys::ref_set(rt, reference.0, key).unwrap();
+            // A nonpersistent child was written into a persistent reference during initialization.
+            assert_ne!(unsafe { *cell_val(reference.0) }, key);
+            assert_eq!(unsafe { lean_rt::obj::cell_context(reference.0) }, ESCAPED_CONTEXT);
             let closed = expr(&mut rt.host, ty).into_raw();
             let first = mk(0, &[closed], 0);
             super::super::super::handles::make_lasting(&mut rt.host, unsafe { Ref::from_raw(first) }, Ref::scalar(0)).unwrap();

@@ -3,7 +3,7 @@ use crate::core::Core;
 use super::{Elab, Postpone, SynthKind};
 use crate::expr::{E, Expr, BI};
 use crate::level::Level;
-use crate::meta::{Ex, MKind, R, Transparency as T, err};
+use crate::meta::{Ex, LeanThrow, Msg, MKind, R, Transparency as T, err};
 use crate::name::Name;
 use rustc_hash::FxHashSet;
 use crate::syntax::Syntax;
@@ -34,6 +34,11 @@ pub(super) enum LVal {
 pub(super) struct IdentComponent {
     pub index: usize,
     pub fields: Option<usize>,
+}
+
+enum DottedResolution {
+    Constant(Name),
+    Local(Expr),
 }
 
 enum LRes {
@@ -393,9 +398,13 @@ impl<C: Core> Elab<C> {
             // Prefer alternatives whose pending problems can all be solved.
             let mut good = Vec::new();
             for &i in &ok {
+                let e = *results[i].0.as_ref().unwrap();
+                if !matches!(self.m.st_ref().get(e), E::MVar(_)) {
+                    good.push(i);
+                    continue;
+                }
                 let snap = results[i].1.as_ref().unwrap().clone();
                 self.goto_elab(&base, &snap);
-                let e = *results[i].0.as_ref().unwrap();
                 let fine = self.synthesize(Postpone::Yes).is_ok() && {
                     let e2 = self.m.instantiate_mvars(e);
                     !(matches!(self.m.st().get(e2), E::MVar(m) if matches!(self.synth.get(&m), Some(SynthKind::Coe { .. }))))
@@ -410,13 +419,14 @@ impl<C: Core> Elab<C> {
                 self.goto_elab(&base, snap.as_ref().unwrap());
                 return r;
             }
-            let pick = if good.len() > 1 { good } else { ok };
             let mut fully = Vec::new();
-            for &i in &pick {
-                let snap = results[i].1.as_ref().unwrap().clone();
-                self.goto_elab(&base, &snap);
-                if self.synthesize(Postpone::No).is_ok() {
-                    fully.push(i);
+            if !good.is_empty() {
+                for &i in &ok {
+                    let snap = results[i].1.as_ref().unwrap().clone();
+                    self.goto_elab(&base, &snap);
+                    if self.synthesize(Postpone::No).is_ok() {
+                        fully.push(i);
+                    }
                 }
             }
             self.restore_elab(&base);
@@ -425,7 +435,18 @@ impl<C: Core> Elab<C> {
                 self.goto_elab(&base, snap.as_ref().unwrap());
                 return r;
             }
-            return err(format!("ambiguous, possible interpretations: {}", pick.len()));
+            let interpretations = if fully.is_empty() { &ok } else { &fully };
+            let mut messages = Vec::with_capacity(interpretations.len());
+            for &i in interpretations {
+                let (result, branch) = &results[i];
+                self.goto_elab(&base, branch.as_ref().unwrap());
+                let expr = *result.as_ref().unwrap();
+                let ty = self.m.infer(expr);
+                let message = ty.map(|ty| self.msg(crate::md![expr, " : ", ty]));
+                self.restore_elab(&base);
+                messages.push(message?);
+            }
+            return self.with_ref(f, |me| Err(Ex::Error(me.app_ambiguity(&messages))));
         }
         // All failed: report the first error.
         self.restore_elab(&base);
@@ -565,23 +586,16 @@ impl<C: Core> Elab<C> {
                 us.push(self.elab_level(l)?);
             }
             us.reverse();
+            if id.kind() == self.k.dot_ident {
+                return self.elab_dotted_app(f, &id.arg(1), &us, lvals, named, args, expected, explicit, ellipsis, overloaded, base, results);
+            }
             return self.elab_app_fn_id(&id, &us, lvals, named, args, expected, explicit, ellipsis, overloaded, base, results);
         }
         if f.is_ident() {
             return self.elab_app_fn_id(f, &[], lvals, named, args, expected, explicit, ellipsis, overloaded, base, results);
         }
         if k == self.k.dot_ident {
-            let id = f.arg(1).ident_name().unwrap_or(Name::ANON);
-            let id = self.m.st().names.erase_macro_scopes(id);
-            let lvals2 = lvals.clone();
-            let (named2, args2) = (named.to_vec(), args.to_vec());
-            self.observe(base, overloaded, results, move |me| {
-                let fe = me.resolve_dotted(id, expected)?;
-                me.check_term_deprecation(f, fe, None, true)?;
-                let e = me.elab_app_lvals(fe, lvals2, named2, args2, expected, explicit, ellipsis)?;
-                if overloaded { me.ensure_has_type(expected, e) } else { Ok(e) }
-            })?;
-            return Ok(());
+            return self.elab_dotted_app(f, &f.arg(1), &[], lvals, named, args, expected, explicit, ellipsis, overloaded, base, results);
         }
         if k == self.k.explicit {
             return self.elab_app_fn(&f.arg(1), lvals, named, args, expected, true, ellipsis, overloaded, base, results);
@@ -660,51 +674,116 @@ impl<C: Core> Elab<C> {
         })
     }
 
-    /// `.id` with the namespace of the expected type's head.
-    fn resolve_dotted(&mut self, id: Name, expected: Option<Expr>) -> R<Expr> {
+    #[allow(clippy::too_many_arguments)]
+    fn elab_dotted_app(
+        &mut self, reference: &Syntax, ident: &Syntax, levels: &[Level], lvals: Vec<LVal>,
+        named: &[NamedArg], args: &[Arg], expected: Option<Expr>, explicit: bool, ellipsis: bool,
+        overloaded: bool, base: &ElabSaved<C>, results: &mut AppResults<C::Snap>,
+    ) -> R<()> {
+        let Some(id) = ident.ident_name() else { return err("expected an identifier after `.`") };
+        let id = self.m.st().names.erase_macro_scopes(id);
+        let candidates = match self.with_ref(reference, |me| me.resolve_dotted(id, ident, expected, levels)) {
+            Ok(candidates) => candidates,
+            Err(Ex::Postpone) => return Err(Ex::Postpone),
+            Err(e) => {
+                results.push((Err(e), None));
+                return Ok(());
+            }
+        };
+        let overloaded = overloaded || candidates.len() > 1;
+        self.with_err_to_sorry(candidates.len() == 1, |me| {
+            for candidate in candidates {
+                let (lvals, named, args) = (lvals.clone(), named.to_vec(), args.to_vec());
+                me.observe(base, overloaded, results, |me| {
+                    let f = match candidate {
+                        DottedResolution::Constant(c) => me.mk_const(c, levels)?,
+                        DottedResolution::Local(x) => x,
+                    };
+                    me.check_term_deprecation(reference, f, None, true)?;
+                    me.add_term_info(reference, f, expected, None, super::info_tree::Elaborator::Anonymous, false);
+                    let e = me.elab_app_lvals(f, lvals, named, args, expected, explicit, ellipsis)?;
+                    if overloaded { me.ensure_has_type(expected, e) } else { Ok(e) }
+                })?;
+            }
+            Ok(())
+        })
+    }
+
+    fn dotted_error(&mut self, error: LeanThrow, args: Vec<Expr>) -> Ex {
+        Ex::Error(self.structured_message("Invalid dotted identifier notation".into(), Msg::Throw { lean: error, args }))
+    }
+
+    /// Lean's `resolveDottedIdentFn`: use the result type's namespace, opening
+    /// function binders and unfolding only after resolution fails.
+    fn resolve_dotted(&mut self, id: Name, ident: &Syntax, expected: Option<Expr>, levels: &[Level]) -> R<Vec<DottedResolution>> {
+        if id.is_anon() || !self.m.st_ref().names.prefix(id).is_anon() {
+            return Err(self.dotted_error(LeanThrow::DottedAtomic(id), Vec::new()));
+        }
         self.try_postpone_if_none_or_mvar(expected)?;
-        let Some(et) = expected else { return err("invalid dotted identifier: expected type not known") };
-        let saved = self.m.lctx();
-        let r = (|| {
-            let mut t = self.m.instantiate_mvars(et);
+        let Some(expected) = expected else {
+            return Err(self.dotted_error(LeanThrow::DottedNoExpectedType(id), Vec::new()));
+        };
+        self.push_info_leaf(super::info_tree::Info::DotCompletion { stx: ident.clone(), name: id, lctx: self.m.lctx(), expected });
+        let outer = self.m.lctx();
+        let result = (|| {
+            let mut target = expected;
+            let mut errors = Vec::new();
             loop {
-                t = self.m.whnf_core(t);
-                t = self.m.consume_type_annotations(t);
-                while let E::Pi(x, bi, d, b) = self.m.st().get(t) {
-                    let h = self.m.push_local_raw(x, d, None, bi);
-                    t = self.m.st().instantiate1(b, h);
-                    t = self.m.whnf_core(t);
+                let target_whnf = self.m.whnf_core(target);
+                target = self.m.consume_type_annotations(target_whnf);
+                while let E::Pi(name, bi, domain, body) = self.m.st_ref().get(target) {
+                    let local = self.m.push_local_raw(name, domain, None, bi);
+                    let body = self.m.st().instantiate1(body, local);
+                    let body = self.m.whnf_core(body);
+                    target = self.m.consume_type_annotations(body);
                 }
-                let t2 = self.m.instantiate_mvars(t);
-                let head = self.m.st().app_fn(t2);
-                if let E::Const(c, _) = self.m.st().get(head) {
-                    let c = self.private_to_user(c);
-                    let full = self.m.st().names.append_scoped(c, id);
-                    let cands: Vec<Name> =
-                        self.resolve_global_in(Name::ANON, full).into_iter().filter(|(_, fs)| fs.is_empty()).map(|(n, _)| n).collect();
-                    if let Some(&c) = cands.first() {
-                        return self.mk_const(c, &[]);
+                target = self.m.instantiate_mvars(target);
+                let head = self.m.st_ref().app_fn(target);
+                let error = match self.m.st_ref().get(head) {
+                    E::Const(decl, _) if self.is_inaccessible_private(decl)? => {
+                        self.dotted_error(LeanThrow::DottedPrivate(decl), Vec::new())
                     }
-                    // `resolveLocalName`: a local of that name, such as the function a recursive definition defines.
-                    if let Some((x, fs)) = self.resolve_local(full)
-                        && fs.is_empty()
-                    {
-                        return Ok(x);
+                    E::Const(decl, _) => {
+                        let user = self.private_to_user(decl);
+                        let full = self.m.st().names.append(user, id);
+                        let matches: Vec<_> = self.resolve_global_in(Name::ANON, full).into_iter()
+                            .filter(|(_, fields)| fields.is_empty())
+                            .map(|(c, _)| DottedResolution::Constant(c)).collect();
+                        if !matches.is_empty() {
+                            return Ok(matches);
+                        }
+                        if let Some((x, fields)) = self.resolve_local(full) && fields.is_empty() {
+                            if levels.is_empty() {
+                                return Ok(vec![DottedResolution::Local(x)]);
+                            }
+                            self.dotted_error(LeanThrow::DottedLocalUniverses, vec![x])
+                        } else {
+                            self.dotted_error(LeanThrow::DottedUnknown { ident: id, full }, vec![expected])
+                        }
                     }
-                    if let Some(u) = self.m.unfold_definition(t2) {
-                        t = u;
-                        continue;
+                    E::Sort(_) => self.dotted_error(LeanThrow::DottedUniverse, vec![head]),
+                    _ => {
+                        self.try_postpone_if_mvar(head)?;
+                        if matches!(self.m.st_ref().get(self.m.st_ref().app_fn(expected)), E::MVar(_)) {
+                            self.dotted_error(LeanThrow::DottedNoExpectedType(id), Vec::new())
+                        } else {
+                            self.dotted_error(LeanThrow::DottedInvalidType(id), vec![expected])
+                        }
                     }
-                    return err(format!("unknown constant {}", self.m.st().names.display(full)));
+                };
+                if let Some(value) = self.m.unfold_definition(target) {
+                    errors.push(error);
+                    target = value;
+                } else {
+                    for previous in errors {
+                        self.log_exception(&previous)?;
+                    }
+                    return Err(error);
                 }
-                if matches!(self.m.st().get(head), E::MVar(_)) {
-                    self.try_postpone()?;
-                }
-                return err("invalid dotted identifier");
             }
         })();
-        self.m.set_lctx(saved);
-        r
+        self.m.set_lctx(outer);
+        result
     }
 
     pub fn private_to_user(&mut self, c: Name) -> Name {
@@ -862,27 +941,48 @@ impl<C: Core> Elab<C> {
                 Ok(r) => return Ok((e, r)),
                 Err(Ex::Error(msg)) => match self.m.unfold_definition(et2) {
                     Some(u) => et = u,
-                    None => return Err(Ex::Error(self.resolve_lval_error(msg.into_text(), e, et2, lval))),
+                    None => return self.throw_resolve_lval_error(msg.into_text(), e, et2, lval),
                 },
                 Err(x) => return Err(x),
             }
         }
     }
 
-    /// The error `resolveLValAux e et lval` throws, Lean's, with `text` the native rendering.
-    fn resolve_lval_error(&mut self, text: String, e: Expr, et: Expr, lval: &LVal) -> crate::meta::ErrMsg {
-        let (field, levels, suffix) = match lval {
-            LVal::Idx(i, _) => (self.m.st().nat_lit(*i as u64), Vec::new(), Name::ANON),
-            LVal::Field(f, levels, suffix, ..) => {
+    /// Report the final resolution failure at the field, the full identifier, or the surrounding term.
+    fn throw_resolve_lval_error<U>(&mut self, text: String, e: Expr, et: Expr, lval: &LVal) -> R<U> {
+        let mut reference = self.get_ref().clone();
+        let (field, levels, suffix, field_ref, full_ref) = match lval {
+            LVal::Idx(i, stx) => (self.m.st().nat_lit(*i as u64), &[][..], Name::ANON, stx.clone(), Syntax::missing()),
+            LVal::Field(f, levels, suffix, stx, component) => {
+                let mut field_ref = Syntax::ident(*f);
+                field_ref.1 = stx.1;
+                if let (Some(component), Some(id)) = (component, stx.ident_name()) {
+                    let names = &self.m.st_ref().names;
+                    let count = names.num_parts(names.erase_macro_scopes(id));
+                    let index = component.fields.map_or(component.index, |fields| count.saturating_sub(fields) + component.index - 1);
+                    let spans = super::lean_meta::with_file_source::<C, _>(|source| stx.identifier_component_spans(source, count));
+                    if let Some(&info) = spans.get(index) {
+                        field_ref.1 = info;
+                    }
+                }
+                let store = self.m.st_ref();
+                let full_ref = if suffix.is_some() { stx.clone() } else { Syntax::missing() };
+                match store.get(store.app_fn(et)) {
+                    E::Const(..) => reference = field_ref.clone(),
+                    E::MVar(_) => {},
+                    _ if suffix.is_some() && store.head_const(e).is_some() => reference = full_ref.clone(),
+                    E::Pi(..) => reference = field_ref.clone(),
+                    _ => {},
+                }
                 let name = self.m.st().names.display(*f);
                 let i = self.m.st().ex.strs.intern(name.as_str().into());
-                (self.m.st().mk(E::Str(i)), levels.clone(), suffix.unwrap_or(Name::ANON))
+                (self.m.st().mk(E::Str(i)), levels.as_slice(), suffix.unwrap_or(Name::ANON), field_ref, full_ref)
             }
         };
-        let levels = self.m.st().cnst(Name::ANON, &levels);
+        let levels = self.m.st().cnst(Name::ANON, levels);
         let suffix = self.m.st().cnst(suffix, &[]);
-        let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::ResolveLVal, args: vec![e, et, field, levels, suffix] };
-        self.structured_message(text, msg)
+        let msg = crate::meta::Msg::ResolveLVal { args: [e, et, field, levels, suffix], field_ref, full_ref };
+        self.with_ref(&reference, |me| Err(Ex::Error(me.structured_message(text, msg))))
     }
 
     fn resolve_lval_aux(&mut self, e: Expr, et: Expr, lval: &LVal) -> R<LRes> {

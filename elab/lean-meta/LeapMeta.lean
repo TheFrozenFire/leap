@@ -209,6 +209,44 @@ private def throwUnassignedLevels (msg : MessageData) (e : Expr) : MetaM Unit :=
 
 def throwUnknownConstInTerm (name : Name) : MetaM Unit := throwUnknownConstant name
 
+def throwDottedAtomic (id : Name) : MetaM Unit :=
+  throwError "Invalid dotted identifier notation: The name `{id}` must be atomic"
+
+def throwDottedNoExpectedType (id : Name) : MetaM Unit := do
+  let env ← getEnv
+  let suggestions := env.constants.fold (init := #[]) (fun names name _ =>
+    match name with
+    | .str _ s => if s == id.getString! && !name.isInternal then names.push name else names
+    | _ => names) |>.qsort Name.lt
+  let hint ← if suggestions.isEmpty then pure MessageData.nil else do
+    let choice := if suggestions.size == 1 then m!"`{.ofConstName suggestions[0]!}`" else m!"one of these"
+    m!"Using {choice} would be unambiguous:".hint (suggestions.map fun name => {
+      suggestion := mkIdent name
+      toCodeActionTitle? := some (s!"Change to {·}")
+      messageData? := some m!"`{.ofConstName name}`"
+    })
+  throwNamedError lean.invalidDottedIdent
+    (m!"Invalid dotted identifier notation: The expected type of `.{id}` could not be determined" ++ hint)
+
+def throwDottedInvalidType (id : Name) (expected : Expr) : MetaM Unit :=
+  throwNamedError lean.invalidDottedIdent
+    "Invalid dotted identifier notation: The expected type of `.{id}`{indentExpr expected}\n\
+    is not of the form `C ...` or `... → C ...` where C is a constant"
+
+def throwDottedUnknown (id full : Name) (expected : Expr) : MetaM Unit := do
+  throwUnknownIdentifierAt (← getRef) (declHint := full) <|
+    m!"Unknown constant `{.ofConstName full}`" ++
+    .note m!"Inferred this name from the expected resulting type of `.{id}`:{indentExpr expected}"
+
+def throwDottedUniverse (sort : Expr) : MetaM Unit :=
+  throwNamedError lean.invalidDottedIdent "Invalid dotted identifier notation: Not supported on type universe{indentExpr sort}"
+
+def throwDottedPrivate (decl : Name) : MetaM Unit :=
+  throwError "The private declaration `{.ofConstName decl}` is not accessible in the current context"
+
+def throwDottedLocalUniverses (e : Expr) : MetaM Unit :=
+  throwError "invalid use of explicit universe parameters, `{e}` is a local variable"
+
 def throwBinderLevel (n : Name) (e : Expr) : MetaM Unit :=
   throwUnassignedLevels (if n.hasMacroScopes then m!"Failed to infer universe levels in binder type"
     else m!"Failed to infer universe levels in type of binder `{n}`") e
@@ -240,6 +278,10 @@ def throwInductiveCtorLevel (name : Name) (e type : Expr) : MetaM Unit := do
 /-- Raise an exception whose data already carries the context of its construction. -/
 def raiseDiagnostic (data : MessageData) : MetaM Unit := do
   throw <| .error (← getRef) data
+
+/-- Each interpretation carries the context of its successful elaboration branch. -/
+def throwAppAmbiguity (interpretations : Array MessageData) : MetaM Unit := do
+  throwError "Ambiguous term{indentD (← getRef)}\nPossible interpretations:{toMessageList interpretations}"
 
 /-- Construct a native edit using Lean's source ranges and pretty printer. -/
 def nativeHintSuggestion (replacement : Lean.Meta.Tactic.TryThis.SuggestionText) (span? : Option (Nat × Nat))
@@ -274,6 +316,7 @@ inductive NativeMsg where
   | hasTypeButIsExpected (actual expected : Expr)
   | hint (s : String)
   | exprArray (es : Array Expr)
+  | optionalExprArray (es : Array (Option Expr))
 
 partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .text s => pure (.ofFormat (format s))
@@ -291,6 +334,7 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .hasTypeButIsExpected actual expected => mkHasTypeButIsExpectedMsg actual expected
   | .hint s => pure (.hint' s)
   | .exprArray es => pure (es : MessageData)
+  | .optionalExprArray es => pure (Lean.toMessageData es)
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=
@@ -857,12 +901,13 @@ def forceDiagnostic (file : String × FileMap) (env : Environment) (opts : Optio
   }
   let metaCtx : Meta.Context := { lctx, localInstances := insts, keyedConfig := keptKeyedConfig configKey }
   let make : MetaM MessageData := do
-    try action catch
-      | .error _ msg =>
+    let ex ← tryCatchRuntimeEx (do action; pure none) (fun ex => pure (some ex))
+    match ex with
+      | some (.error _ msg) =>
         let nc := { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
         return .withNamingContext nc (← addMessageContext msg)
-      | ex => throw ex
-    throwError "native diagnostic operation returned without throwing"
+      | some ex => throw ex
+      | none => throwError "native diagnostic operation returned without throwing"
   let (msg, st) ← (make.run' metaCtx { mctx }).toIO core
     { env := env.setExporting exporting, ngen := { namePrefix := `_pp_uniq } }
   return (msg, st.infoState.trees.toArray.map (·.substitute st.infoState.assignment))
@@ -894,6 +939,10 @@ def nativeKernelMessage (s : FrameSpec) (env : Environment) (lctx : LocalContext
 def nativeTacticSuggestion (s : FrameSpec) (original : Syntax) (replacement : TSyntax `tactic) : IO (Out Unit) :=
   runFrame s do
     Meta.Tactic.TryThis.addSuggestion (← getRef) replacement (origSpan? := original)
+
+def nativeTermSuggestion (s : FrameSpec) (original : Syntax) (replacement : Expr) : IO (Out Unit) :=
+  runFrame s do
+    Meta.Tactic.TryThis.addTermSuggestion (← getRef) replacement (origSpan? := original)
 
 /-- Terms from native instance registration, in the telescope where the diagnostic arose. -/
 inductive InstanceDiagnostic where
@@ -927,14 +976,14 @@ def instanceDiagnostic (s : FrameSpec) (problem : InstanceDiagnostic) : IO (Out 
 /-- The exception Lean's `resolveLValAux e eType lval` throws, for the native field notation's `lval`: `field` the
 projection index (a natural literal) or the field name (a string literal), `levels` its explicit universe levels (a
 constant's), and for an identifier's first field `suffix` the identifier's fields from it (a constant's name, else
-anonymous); the field's and the identifier's reference the caller's. -/
-def throwResolveLVal (e eType field levels suffix : Expr) : MetaM Unit := do
-  let ref ← getRef
+anonymous). -/
+def throwResolveLVal (fieldRef fullRef : Syntax) (e eType field levels suffix : Expr) : MetaM Unit := do
+  let fieldRef ← if fieldRef.getPos?.isSome then pure fieldRef else getRef
   let us := levels.constLevels!
   let lval : Term.LVal := match field with
-    | .lit (.natVal i) => .fieldIdx ref i us
-    | .lit (.strVal s) => .fieldName ref s us (if suffix.constName!.isAnonymous then none else some suffix.constName!) ref
-    | _ => .fieldIdx ref 0 us
+    | .lit (.natVal i) => .fieldIdx fieldRef i us
+    | .lit (.strVal s) => .fieldName fieldRef s us (if suffix.constName!.isAnonymous then none else some suffix.constName!) fullRef
+    | _ => .fieldIdx fieldRef 0 us
   discard <| (Term.resolveLValAux e eType lval).run'
 
 def throwApplyUnification (subject : Nat) (hasConclusion : Bool) (goal term type conclusion target : Expr) : MetaM Unit := do
@@ -2019,7 +2068,7 @@ def decodedExtensions : IO (Array Name) := do
       namespacesExtName, Elab.Term.elabAsElim.ext.name, matchPatternAttr.ext.name, customEliminatorExt.ext.name,
       unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, `eqnsAttribute,
       Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name, defaultInstanceExtension.name,
-      aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name]
+      aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, declRangeExt.name]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -3060,7 +3109,7 @@ def realizationNativeOptions (opts : Options) : Array String := #[
   toString (Lean.Meta.tactic.hygienic.get opts), toString (opts.getBool `tactic.simp.trace false),
   toString (Lean.Meta.tactic.skipAssignedInstances.get opts),
   toString (backward.inferInstanceAs.wrap.get opts), toString (backward.inferInstanceAs.wrap.instances.get opts),
-  toString (backward.inferInstanceAs.wrap.data.get opts), toString (Lean.Meta.autoLift.get opts)]
+  toString (backward.inferInstanceAs.wrap.data.get opts)]
 
 /-- Run a realization callback with the native state belonging to its saved environment. -/
 @[extern "leap_realize_value_isolated"]
@@ -3099,6 +3148,9 @@ def fieldRedeclInfo (stx : Syntax) : Elab.Info := .ofFieldRedeclInfo { stx }
 
 def fieldCompletion (stx : Syntax) (name : Name) (lctx : LocalContext) (structName : Name) : Elab.Info :=
   .ofCompletionInfo (.fieldId stx (some name) lctx structName)
+
+def dotCompletion (stx : Syntax) (name : Name) (lctx : LocalContext) (expected : Expr) : Elab.Info :=
+  .ofCompletionInfo (.dotId stx name lctx (some expected))
 
 def fvarAliasInfo (userName : Name) (id baseId : FVarId) : Elab.Info := .ofFVarAliasInfo { userName, id, baseId }
 
