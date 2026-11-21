@@ -141,26 +141,23 @@ impl Cache {
             || dir.inits.iter().chain(&dir.reduced).any(|(a, b)| !valid(a) || !valid(b))
             || dir.names.slots.iter().any(|&word| word != 0 && !(1..=n).contains(&((word & dir.names.id_mask) as usize)))
         { return Ok(false); }
-        // Validate the complete directory before changing the interpreter.
-        let resolve = |row: Row| {
-            if matches!(&row.binding, Binding::Alias(g) | Binding::Expand(g) if !valid(g)) { return None; }
-            let source = regions.resolve(&row.declaration)?;
-            if is_scalar(source) { return None; }
-            Some((regions.resolve(&row.name)?, source, row.binding))
-        };
-        let Some(rows) = dir.rows.into_iter().map(resolve).collect::<Option<Vec<_>>>() else { return Ok(false) };
-        rt.fns.reserve_imports(n);
-        for (name, source, binding) in rows {
+        // Keep the linked directory private until all its rows have been validated.
+        let mut functions = Vec::with_capacity(n);
+        for Row { name, declaration, binding } in dir.rows {
+            let (Some(name), Some(source)) = (regions.resolve(&name), regions.resolve(&declaration)) else { return Ok(false) };
+            if is_scalar(source) { return Ok(false); }
             let (kind, host) = match binding {
                 Binding::Ir => (Kind::Ir, false),
                 Binding::Missing => (Kind::Missing, false),
-                Binding::Alias(g) => (Kind::Alias(g), false),
-                Binding::Expand(g) => (Kind::Expand(g), false),
+                Binding::Alias(g) if valid(&g) => (Kind::Alias(g), false),
+                Binding::Expand(g) if valid(&g) => (Kind::Expand(g), false),
                 Binding::Registered => rt.registered_kind(name),
+                Binding::Alias(_) | Binding::Expand(_) => return Ok(false),
             };
             // These immutable mappings outlive the interpreter.
-            rt.install_head(name, Some(unsafe { Head::from_image(source) }), kind, host);
+            functions.push(Fun::new(name, Some(unsafe { Head::from_image(source) }), kind, host));
         }
+        rt.install_imports(functions);
         rt.imported_names = dir.names;
         rt.inits = dir.inits;
         rt.init_order = dir.init_order;
