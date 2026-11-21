@@ -52,6 +52,8 @@ pub enum Info {
     Body { stx: Syntax, value: Option<Expr> },
     /// `Tactic.UnusedSimpArgsInfo` (a `CustomInfo`): which arguments of the `simp` call `stx` a run used.
     UnusedSimpArgs { stx: Syntax, mask: Vec<bool> },
+    /// `Term.CoeExpansionTrace`: the instances unfolded when elaborating a coercion.
+    CoeExpansion { stx: Syntax, declarations: Vec<Name> },
 }
 
 /// `PartialContextInfo`.
@@ -204,6 +206,24 @@ impl<C: Core> Elab<C> {
         let t = mk(self, children);
         self.info.trees.push(t);
         r
+    }
+
+    /// A command's deriving handlers and finalizers complete the same command info tree.
+    pub(crate) fn complete_command_info(&mut self, start: usize, stx: &Syntax) {
+        if self.info.trees.len() <= start + 1 {
+            return;
+        }
+        let mut extra = self.info.trees.split_off(start + 1);
+        if let Tree::Context(Context::Command, tree) = &mut self.info.trees[start]
+            && let Tree::Node(Info::Command { .. }, children) = &mut **tree
+        {
+            children.append(&mut extra);
+        } else {
+            let first = self.info.trees.pop().expect("the command's first info tree");
+            let info = Info::Command { elaborator: Elaborator::CommandKind(stx.kind()), stx: stx.clone() };
+            let tree = Tree::Node(info, std::iter::once(first).chain(extra).collect());
+            self.info.trees.push(Tree::Context(Context::Command, Box::new(tree)));
+        }
     }
 
     /// `withSaveInfoContext`: the trees `f` records, holes filled in, each in the command's context.
@@ -381,11 +401,13 @@ impl<C: Core> Elab<C> {
 
     /// `Term.mkBodyInfo`'s node around the elaboration of a definition's body `stx`.
     pub(crate) fn with_body_info(&mut self, stx: &Syntax, f: impl FnOnce(&mut Self) -> R<Expr>) -> R<Expr> {
-        self.with_info_context(
-            f,
-            |_, &e| Made::Node(Info::Body { stx: stx.clone(), value: Some(e) }),
-            |_| Info::Body { stx: stx.clone(), value: None },
-        )
+        self.with_save_parent_decl_info_context(self.decl_name, |me| {
+            me.with_info_context(
+                f,
+                |_, &e| Made::Node(Info::Body { stx: stx.clone(), value: Some(e) }),
+                |_| Info::Body { stx: stx.clone(), value: None },
+            )
+        })
     }
 
     /// `runTactic`'s `withTacticInfoContext tacticCode`: the info node of the `by` block `stx` solving goal `m`.
