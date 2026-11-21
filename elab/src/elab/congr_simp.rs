@@ -3,7 +3,7 @@
 //! `getCongrSimpKinds`), when an application headed by `f` it visits has an argument kind other than fixed or
 //! rewritten.
 use super::Elab;
-use super::simp::Kind;
+use super::simp::{Kind, ParamDeps};
 use crate::core::Core;
 use crate::env::{Const, Kind as CKind};
 use crate::expr::{BI, E, Expr};
@@ -18,7 +18,68 @@ enum EqInfo {
     Subsingleton { lhs: Expr, rhs: Expr },
 }
 
+#[derive(Clone)]
+pub(super) struct SimpCongrTheorem {
+    pub proof: Expr,
+    pub ty: Expr,
+    pub kinds: Vec<Kind>,
+}
+
 impl<C: Core> Elab<C> {
+    /// Lean's `mkCongrSimpForConst?`: request the global theorem at the function's levels.
+    pub(super) fn global_simp_congr(&mut self, f: Expr, kinds: &[Kind]) -> R<Option<(Expr, Expr)>> {
+        let E::Const(c, levels) = self.m.st_ref().get(f) else { return Ok(None) };
+        self.realize_congr_simp(f)?;
+        let name = self.m.st().names.str(c, "congr_simp");
+        if self.m.find(name).is_none() {
+            return Ok(None);
+        }
+        let Some((head, _)) = self.congr_simp_generic_head(c) else { return Ok(None) };
+        if Self::congr_kinds(&self.param_deps(head, usize::MAX)) != kinds {
+            return Ok(None);
+        }
+        let proof = self.m.st().cnst_l(name, levels);
+        Ok(Some((proof, self.m.infer(proof)?)))
+    }
+
+    /// Lean's `mkCongrSimp?`: omit the generic form used by simple applications and matchers,
+    /// otherwise prefer the global theorem when its argument kinds agree.
+    pub(super) fn simp_congr_theorem(&mut self, f: Expr, global: bool) -> R<Option<SimpCongrTheorem>> {
+        if self.m.st_ref().const_name(f).is_some_and(|c| self.m.info().matchers.contains_key(&c)) {
+            return Ok(None);
+        }
+        let infos = self.param_deps(f, usize::MAX);
+        let mut kinds = Self::congr_kinds(&infos);
+        if kinds.iter().all(|k| matches!(k, Kind::Fixed | Kind::Eq)) {
+            return Ok(None);
+        }
+        if global && let Some((proof, ty)) = self.global_simp_congr(f, &kinds)? {
+            return Ok(Some(SimpCongrTheorem { proof, ty, kinds }));
+        }
+        let theorem = self.local_simp_congr(f, &infos, &kinds);
+        let theorem = match theorem {
+            Some(thm) => Some(thm),
+            None => {
+                // `mkCongrSimpCore?` retries with the cast-like arguments held fixed.
+                for kind in &mut kinds {
+                    if matches!(kind, Kind::Cast | Kind::Subsingleton) {
+                        *kind = Kind::Fixed;
+                    }
+                }
+                self.local_simp_congr(f, &infos, &kinds)
+            }
+        };
+        Ok(theorem.map(|(ty, proof)| SimpCongrTheorem { proof, ty, kinds }))
+    }
+
+    fn local_simp_congr(&mut self, f: Expr, infos: &[ParamDeps], kinds: &[Kind]) -> Option<(Expr, Expr)> {
+        let backs: Vec<_> = infos.iter().map(|p| p.back.clone()).collect();
+        let saved = self.m.lctx();
+        let r = self.mk_congr_simp(f, &backs, kinds, BI::Inst);
+        self.m.set_lctx(saved);
+        r.ok().flatten()
+    }
+
     /// `mkCongrSimp?` at the head `f` of an application simp visits: `f.congr_simp` realized for a constant `f` of
     /// the environment (not a matcher, nor one of the declaration's own pending constants) whose kinds cast or
     /// resynthesize an argument. Lean's realization swallows a theorem it cannot make; so does this.

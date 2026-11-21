@@ -32,7 +32,8 @@ impl<C: Core> Elab<C> {
         scope.sync(&mut self.m);
         let lctx = self.m.lctx();
         let before = self.aux_decls.len();
-        let r = self.axiom_type(&d.arg(2), &user_univs);
+        let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
+        let r = self.axiom_type(&d.arg(2), &user_univs, &attrs);
         self.m.set_lctx(lctx);
         self.level_names = saved_univs;
         self.scope = scope;
@@ -45,7 +46,6 @@ impl<C: Core> Elab<C> {
         let added = self.m.env().get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
         self.m.set_hidden(&[]);
-        let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
         let previous = std::mem::replace(&mut self.decl_attrs, true);
         let result = (|| {
             self.apply_decl_attrs_at(name, &attrs, false)?;
@@ -62,7 +62,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// The axiom's type and universe parameters from its signature `sig` (`declSig`).
-    fn axiom_type(&mut self, sig: &Syntax, user_univs: &[Name]) -> R<(Vec<Name>, Expr)> {
+    fn axiom_type(&mut self, sig: &Syntax, user_univs: &[Name], attrs: &[Syntax]) -> R<(Vec<Name>, Expr)> {
         let vars = self.scope.vars.clone();
         let (var_fvars, var_autos) = self.with_auto_bound(|me| {
             let mut xs = Vec::new();
@@ -79,12 +79,12 @@ impl<C: Core> Elab<C> {
         let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
         let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
         let ty_stx = sig.arg(1).arg(1);
-        let ((xs, ty), autos) = self.with_auto_bound(|me| {
+        let ((xs, ty), autos) = self.with_deprecation_attrs(attrs, |me| me.with_auto_bound(|me| {
             let xs = me.elab_binders(&binders)?;
             let ty = me.elab_type(&ty_stx)?;
             me.synthesize(Postpone::No)?;
             Ok((xs, ty))
-        })?;
+        }))?;
         let mut ty = ty;
         let xs = self.add_auto_bound(autos, xs, std::slice::from_mut(&mut ty))?;
         let ty = self.m.instantiate_mvars(ty);
