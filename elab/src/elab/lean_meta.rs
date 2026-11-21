@@ -912,13 +912,18 @@ impl<C: Core> Meta<C> {
         // Hashing an image is once per file on a machine (`image-hashes`), uncharged as compiling native code is.
         let hashed: Vec<[u8; 32]> = crate::instr::uncharged(|| im.modules.iter().map(|m| hashes.hash(&m.path).unwrap_or_else(|e| panic!("{}: {e}", m.path.display()))).collect());
         hashes.save();
+        let prepared: Vec<_> = im.modules.iter().zip(hashed).map(|(m, hash)| lean_rt::prepared::PreparedImage {
+            name: name_string(m.name), begin: m.ir.begin, size: m.ir.size, hash,
+        }).collect();
         let mode = native_mode();
         if mode != NativeMode::Off {
             let indirect = rt.not_from_ir();
-            let key = lean_native::env_key(im.modules.iter().zip(&hashed).map(|(m, h)| (name_string(m.name), *h)), mode == NativeMode::Profile, &indirect);
+            let key = lean_native::env_key(prepared.iter().map(|m| (&m.name, m.hash)), mode == NativeMode::Profile, &indirect);
             let lib = env_library(&names, &indirect, &key, mode == NativeMode::Profile);
-            let images: FxHashMap<String, (usize, [u8; 32])> = im.modules.iter().zip(&hashed).map(|(m, h)| (name_string(m.name), (m.ir.begin, *h))).collect();
-            let mut image = |n: O| images.get(&name_string(n)).map(|&(begin, hash)| lean_rt::native::Image { hash, begin });
+            let images: FxHashMap<NameKey, lean_rt::native::Image> = im.modules.iter().zip(&prepared).map(|(m, p)| {
+                (NameKey(m.name), lean_rt::native::Image { hash: p.hash, begin: p.begin })
+            }).collect();
+            let mut image = |n: O| images.get(&NameKey(n)).copied();
             let before = lean_rt::native::resident();
             let loaded = rt.load_native(&lib, &mut image).unwrap_or_else(|e| panic!("native code: {e}"));
             if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
@@ -928,10 +933,7 @@ impl<C: Core> Meta<C> {
             rt.host.native_lib = Some(lib);
             rt.host.native_stale = loaded.stale;
         }
-        let images = im.modules.iter().zip(&hashed).map(|(m, h)| lean_rt::prepared::PreparedImage {
-            name: name_string(m.name), begin: m.ir.begin, size: m.ir.size, hash: *h,
-        }).collect();
-        rt.open_prepared(cache.join("prepared"), images);
+        rt.open_prepared(cache.join("prepared"), prepared);
         rt.host.macros = keyed_entries(&mut rt, &mut im, "Lean.Elab.macroAttribute");
         rt.host.tactics = keyed_entries(&mut rt, &mut im, "Lean.Elab.Tactic.tacticElabAttribute");
         rt.host.commands = keyed_entries(&mut rt, &mut im, "Lean.Elab.Command.commandElabAttribute");
