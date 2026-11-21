@@ -672,6 +672,13 @@ impl Handles {
 
 /// The Lean name of the engine's free variable `i`, a reference of its own to the name the map borrows.
 pub fn fvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj {
+    if let Some(index) = i.checked_sub(crate::meta::synth::TC_FVAR_BASE) {
+        // Table keys use loose free variables to number the goal's assignable metavariables.
+        let names = &mut h.elab().m.st().names;
+        let prefix = names.of("_tc");
+        let name = names.num(prefix, u64::from(index));
+        return name_obj(h, name);
+    }
     if let Some(&name) = h.hs.fvar_name.get(&i) {
         return unsafe { Ref::from_raw(name) }.to_owned();
     }

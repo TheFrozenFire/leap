@@ -1,7 +1,7 @@
 //! Type class instance synthesis by tabled resolution (Lean's `SynthInstance.lean`).
-use super::{Ex, MKind, Meta, R, Saved, Snap, Transparency as T};
-use crate::expr::{E, Expr, BI};
-use crate::level::Level;
+use super::{Ex, MKind, Meta, R, Saved, Snap, Transparency as T, msg_data::MsgData, trace::Class};
+use crate::expr::{E, Expr, BI, KVal, KV, Node};
+use crate::level::{LNode, Level, Levels};
 use crate::name::Name;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
@@ -20,6 +20,14 @@ pub struct State {
     pub pending_depth: u32,
     /// Lean's Expr equality for cache keys ignores binder names and binder annotations.
     alpha_keys: FxHashMap<Expr, Expr>,
+    /// Canonical children identify a term even if it was copied to persistent storage.
+    alpha_nodes: FxHashMap<Node, Expr>,
+    level_keys: FxHashMap<Level, Level>,
+    level_nodes: FxHashMap<LNode, Level>,
+    level_lists: FxHashMap<smallvec::SmallVec<[Level; 4]>, Levels>,
+    numeric_literals: FxHashMap<num_bigint::BigUint, u32>,
+    string_literals: FxHashMap<Box<str>, u32>,
+    metadata_maps: FxHashMap<Box<[(Name, KVal)]>, KV>,
     /// The global candidates of a class applied to unassigned metavariables only (every instance of the class, in
     /// trying order), by class and number of arguments; valid for one instance scope.
     pub(crate) star_insts: FxHashMap<(Name, usize), Rc<(Vec<Cand>, bool)>>,
@@ -98,6 +106,10 @@ struct Search {
 /// Placeholder free variables `_tc.i` in table keys.
 pub(crate) const TC_FVAR_BASE: u32 = 0xF000_0000;
 
+fn trace_result(result: Option<Expr>) -> MsgData {
+    result.map_or_else(|| "<not-available>".into(), MsgData::Expr)
+}
+
 impl Meta {
     /// `synthInstance?`: an instance of the class `ty`, if one is found.
     pub fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>> {
@@ -115,7 +127,9 @@ impl Meta {
         self.cfg.in_tc = true;
         self.transparency = T::Instances;
         let i0 = if self.trace_tc_stats { crate::instr::count() } else { 0 };
-        let r = self.synth_core(ty);
+        let r = self.trace_action(Class::Synth, |me| me.synth_core(ty), |me, result| {
+            (me.instantiate_mvars(ty).into(), matches!(result, Ok(Some(_))))
+        });
         if self.trace_tc_stats {
             let ok = matches!(r, Ok(Some(_)));
             eprintln!("TCSTAT {} {} {} {}", self.depth, crate::instr::count() - i0, ok, crate::pp::pp(self, ty, 4).chars().take(200).collect::<String>().replace('\n', " "));
@@ -131,15 +145,21 @@ impl Meta {
         let insts = self.ctx_insts(self.lctx);
         let key = (insts, self.synth_alpha_key(key_ty), self.synth.pending_depth);
         if let Some(c) = self.synth.cache.get(&key).cloned() {
-            return self.use_cached(ty, c);
+            return self.trace_cached(ty, c);
         }
-        let xk = self.xkey(key_ty, &key.0);
+        // Lean's declaration-local cache alone determines whether the search appears in a trace.
+        let xk = if self.opts.trace_meta.any_enabled() || self.opts.trace_profiler {
+            None
+        } else {
+            self.xkey(key_ty, &key.0)
+        };
         if let Some(k) = &xk
             && let Some(c) = self.xcache_get(k)
         {
             self.synth.cache.insert(key, c.clone());
-            return self.use_cached(ty, c);
+            return self.trace_cached(ty, c);
         }
+        self.trace_leaf(Class::Cache, |_| crate::md!["new: ", ty]);
         let saved = self.save();
         let old_allow = self.allow_level_assign;
         self.depth += 1;
@@ -176,6 +196,14 @@ impl Meta {
             }
             self.synth.cache.insert(key, v);
         }
+        self.trace_leaf(Class::Synth, |_| crate::md!["result ", trace_result(result)]);
+        Ok(result)
+    }
+
+    fn trace_cached(&mut self, ty: Expr, answer: Option<Cached>) -> R<Option<Expr>> {
+        self.trace_leaf(Class::Cache, |_| crate::md!["cached: ", ty]);
+        let result = self.use_cached(ty, answer)?;
+        self.trace_leaf(Class::Synth, |_| crate::md!["result ", trace_result(result), " (cached)"]);
         Ok(result)
     }
 
@@ -295,6 +323,12 @@ impl Meta {
         self.cfg.assign_synthetic_opaque = true;
         let r = self.with_transparency(T::Default, |m| m.is_def_eq(ty, rt));
         self.cfg = old_cfg;
+        if matches!(r, Ok(false)) {
+            self.trace_leaf(Class::Synth, |_| crate::md![
+                "❌️ result type", MsgData::Indent(rt), MsgData::Line,
+                "is not definitionally equal to", MsgData::Indent(ty),
+            ]);
+        }
         r
     }
 
@@ -389,7 +423,6 @@ impl Meta {
         self.abst_level_go(l, lmap, lparams, &mut cache)
     }
     fn abst_level_go(&mut self, l: Level, lmap: &mut FxHashMap<u32, Level>, lparams: &mut Vec<Name>, c: &mut FxHashMap<Level, Level>) -> Level {
-        use crate::level::LNode;
         if !self.st.lv.has_mvar(l) {
             return l;
         }
@@ -508,46 +541,66 @@ impl Meta {
         Ok(r)
     }
 
-    /// Canonical representatives for Lean's `Expr.eqv`, retaining metadata and the let dependency flag.
+    /// Choose the first current representative of each structural shape. The store may
+    /// promote a closed term to persistent storage while this cache is live.
     fn synth_alpha_key(&mut self, e: Expr) -> Expr {
-        if let Some(&r) = self.synth.alpha_keys.get(&e) { return r; }
-        let r = match self.st.get(e) {
-            E::App(f, a) => {
-                let f = self.synth_alpha_key(f);
-                let a = self.synth_alpha_key(a);
-                self.st.app(f, a)
+        if let Some(&key) = self.synth.alpha_keys.get(&e) { return key; }
+        let shape = match self.st.get(e) {
+            E::App(f, a) => E::App(self.synth_alpha_key(f), self.synth_alpha_key(a)),
+            E::Lam(_, _, t, b) => E::Lam(Name::ANON, BI::Default, self.synth_alpha_key(t), self.synth_alpha_key(b)),
+            E::Pi(_, _, t, b) => E::Pi(Name::ANON, BI::Default, self.synth_alpha_key(t), self.synth_alpha_key(b)),
+            E::Let(_, t, v, b, nd) => E::Let(Name::ANON, self.synth_alpha_key(t), self.synth_alpha_key(v), self.synth_alpha_key(b), nd),
+            E::Proj(name, index, arg) => E::Proj(name, index, self.synth_alpha_key(arg)),
+            E::Const(name, levels) => {
+                let ls: smallvec::SmallVec<[Level; 4]> = self.st.lv.list_get(levels).into();
+                let keys = ls.into_iter().map(|l| self.synth_level_key(l)).collect();
+                E::Const(name, *self.synth.level_lists.entry(keys).or_insert(levels))
             }
-            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
-                let t = self.synth_alpha_key(t);
-                let b = self.synth_alpha_key(b);
-                if matches!(self.st.get(e), E::Lam(..)) { self.st.lam(Name::ANON, BI::Default, t, b) }
-                else { self.st.pi(Name::ANON, BI::Default, t, b) }
+            E::Sort(level) => E::Sort(self.synth_level_key(level)),
+            E::BigNat(id) => {
+                let value = &self.st.ex.bignats[id as usize];
+                let key = *self.synth.numeric_literals.entry(value.clone()).or_insert(id);
+                E::BigNat(key)
             }
-            E::Let(_, t, v, b, nd) => {
-                let t = self.synth_alpha_key(t);
-                let v = self.synth_alpha_key(v);
-                let b = self.synth_alpha_key(b);
-                self.st.mk(E::Let(Name::ANON, t, v, b, nd))
+            E::Str(id) => {
+                let value = &self.st.ex.strs[id as usize];
+                let key = *self.synth.string_literals.entry(value.clone()).or_insert(id);
+                E::Str(key)
             }
-            E::Proj(s, i, x) => {
-                let x = self.synth_alpha_key(x);
-                self.st.mk(E::Proj(s, i, x))
+            E::MData(kv, arg) => {
+                let kv = *self.synth.metadata_maps.entry(self.st.kv_entries(kv).into()).or_insert(kv);
+                E::MData(kv, self.synth_alpha_key(arg))
             }
-            E::MData(kv, x) => {
-                let x = self.synth_alpha_key(x);
-                self.st.mdata(kv, x)
-            }
-            _ => e,
+            node => node,
         };
-        self.synth.alpha_keys.insert(e, r);
-        r
+        let key = *self.synth.alpha_nodes.entry(Node::of(shape)).or_insert(e);
+        self.synth.alpha_keys.insert(e, key);
+        key
+    }
+
+    fn synth_level_key(&mut self, level: Level) -> Level {
+        if let Some(&key) = self.synth.level_keys.get(&level) { return key; }
+        let shape = match self.st.lv.get(level) {
+            LNode::Succ(l) => LNode::Succ(self.synth_level_key(l)),
+            LNode::Max(l, r) => LNode::Max(self.synth_level_key(l), self.synth_level_key(r)),
+            LNode::IMax(l, r) => LNode::IMax(self.synth_level_key(l), self.synth_level_key(r)),
+            node => node,
+        };
+        let key = *self.synth.level_nodes.entry(shape).or_insert(level);
+        self.synth.level_keys.insert(level, key);
+        key
     }
 
     /// `mkTableKey`: assignable metavariables become `_tc` placeholders.
     pub(crate) fn table_key(&mut self, ty: Expr) -> Expr {
+        let goal = self.table_goal(ty);
+        self.synth_alpha_key(goal)
+    }
+
+    fn table_goal(&mut self, ty: Expr) -> Expr {
         let ty = self.instantiate_mvars(ty);
         if !self.st.ex.has_any_mvar(ty) {
-            return self.synth_alpha_key(ty);
+            return ty;
         }
         let mut next = 0u32;
         let mut emap: FxHashMap<u32, Expr> = FxHashMap::default();
@@ -556,10 +609,9 @@ impl Meta {
         let mut seen = self.st.pool.take();
         let r = self.tk_go(ty, &mut next, &mut emap, &mut lmap, &mut seen);
         self.st.pool.give(seen);
-        self.synth_alpha_key(r)
+        r
     }
     fn tk_level(&mut self, l: Level, next: &mut u32, lmap: &mut FxHashMap<u32, Level>) -> Level {
-        use crate::level::LNode;
         if !self.st.lv.has_mvar(l) {
             return l;
         }
@@ -891,16 +943,26 @@ impl Meta {
         let mt = self.instantiate_mvars(mt);
         let saved = self.lctx;
         self.lctx = self.mvars[m as usize].lctx;
-        let insts = self.get_instances(mt);
+        let candidates = self.trace_action(Class::Synth, |me| {
+            let insts = me.get_instances(mt)?;
+            let levels: Vec<Vec<Level>> = insts.iter().map(|c| match c.val {
+                CandVal::Const(_, nl) => (0..nl).map(|_| me.new_lmvar()).collect(),
+                CandVal::FVar(_) => Vec::new(),
+            }).collect();
+            me.trace_leaf(Class::Instances, |me| {
+                MsgData::ExprArray(insts.iter().zip(&levels).map(|(inst, levels)| me.candidate_expr(inst, levels)).collect())
+            });
+            Ok((insts, levels))
+        }, |me, result| {
+            let found = result.as_ref().is_ok_and(|(insts, _)| !insts.is_empty());
+            let goal = me.table_goal(mt);
+            (crate::md![if found { "new goal " } else { "no instances for " }, goal], true)
+        });
         self.lctx = saved;
-        let insts = insts?;
+        let (insts, levels) = candidates?;
         if insts.is_empty() {
             return Ok(());
         }
-        let levels: Vec<Vec<Level>> = insts.iter().map(|c| match c.val {
-            CandVal::Const(_, nl) => (0..nl).map(|_| self.new_lmvar()).collect(),
-            CandVal::FVar(_) => Vec::new(),
-        }).collect();
         let has = self.st.ex.has_any_mvar(mt);
         let snap = self.snapshot(&s.base);
         let n = insts.len();
@@ -910,6 +972,13 @@ impl Meta {
         s.gstack.push(GNode { mvar, key, snap, insts, levels, idx: n, type_has_mvars: has });
         s.table.insert(key, Entry { waiters: vec![w], answers: Vec::new() });
         Ok(())
+    }
+
+    fn candidate_expr(&mut self, candidate: &Cand, levels: &[Level]) -> Expr {
+        match candidate.val {
+            CandVal::Const(n, _) => self.st.cnst(n, levels),
+            CandVal::FVar(x) => self.st.fvar(x),
+        }
     }
 
     fn tc_generate(&mut self, s: &mut Search) -> R<()> {
@@ -940,11 +1009,19 @@ impl Meta {
             };
             eprintln!("TC try {}", crate::pp::pp(self, v, 2));
         }
-        if let Some(subgoals) = self.try_resolve(mvar, &inst, us)? {
-            let snap = self.snapshot(&s.base);
-            self.consume(s, CNode { mvar, key, snap, subgoals, size: 0 })?;
-        }
-        Ok(())
+        let E::MVar(m) = self.st.get(mvar) else { unreachable!() };
+        let trace_us = (self.trace_enabled(Class::Apply) || self.opts.trace_profiler).then(|| us.clone());
+        let r = self.trace_action(Class::Apply, |me| {
+            let Some(subgoals) = me.try_resolve(mvar, &inst, us)? else { return Ok(false) };
+            let snap = me.snapshot(&s.base);
+            me.consume(s, CNode { mvar, key, snap, subgoals, size: 0 })?;
+            Ok(true)
+        }, |me, result| {
+            let value = me.candidate_expr(&inst, trace_us.as_deref().unwrap_or(&[]));
+            let ty = me.instantiate_mvars(me.mvars[m as usize].ty);
+            (crate::md!["apply ", value, " to ", ty], matches!(result, Ok(true)))
+        });
+        r.map(drop)
     }
 
     fn try_resolve(&mut self, mvar: Expr, inst: &Cand, us: Vec<Level>) -> R<Option<Vec<Expr>>> {
@@ -1005,24 +1082,30 @@ impl Meta {
                 self.mvars[gm as usize].instance_typed = true;
             }
             let i0 = if self.trace_tc { crate::instr::count() } else { 0 };
-            let ok = self.is_def_eq(body, ity);
-            if self.trace_tc {
-                let di = crate::instr::count() - i0;
-                eprintln!("TC   [{}K] {} =?= {} : {:?}", di / 1000, crate::pp::pp(self, body, 6), crate::pp::pp(self, ity, 6), ok);
-            }
-            if !ok? {
-                return Ok(None);
-            }
-            let lam = self.mk_lambda_eta_pub(&xs, val)?;
-            let body_i = self.instantiate_mvars(body);
-            if !self.st.has_mvar(body_i) {
-                if !self.is_assigned(m) {
-                    self.assign(m, lam);
+            self.trace_action(Class::TryResolve, |me| {
+                let ok = me.is_def_eq(body, ity);
+                if me.trace_tc {
+                    let di = crate::instr::count() - i0;
+                    eprintln!("TC   [{}K] {} =?= {} : {:?}", di / 1000, crate::pp::pp(me, body, 6), crate::pp::pp(me, ity, 6), ok);
                 }
-            } else if !self.is_def_eq(mvar, lam)? {
-                return Ok(None);
-            }
-            Ok(Some(subgoals))
+                if !ok? {
+                    return Ok(None);
+                }
+                let lam = me.mk_lambda_eta_pub(&xs, val)?;
+                let body_i = me.instantiate_mvars(body);
+                if !me.st.has_mvar(body_i) {
+                    if !me.is_assigned(m) {
+                        me.assign(m, lam);
+                    }
+                } else if !me.is_def_eq(mvar, lam)? {
+                    return Ok(None);
+                }
+                Ok(Some(subgoals))
+            }, |me, result| {
+                let lhs = me.instantiate_mvars(body);
+                let rhs = me.instantiate_mvars(ity);
+                (crate::md![lhs, " ≟ ", rhs], matches!(result, Ok(Some(_))))
+            })
         })();
         self.lctx = saved;
         r
@@ -1116,6 +1199,8 @@ impl Meta {
             let fys = self.st.apps(f, &ys);
             let inner = self.mk_lambda_eta_pub(&xs, fys)?;
             let tr = self.mk_lambda_eta_pub(&[f], inner)?;
+            self.trace_leaf(Class::UnusedArgs, |_| crate::md![t, "\nhas unused arguments, reduced type",
+                MsgData::Indent(ty2), "\nTransformer", MsgData::Indent(tr)]);
             Ok(Some((ty2, tr)))
         })();
         self.lctx = saved;
@@ -1127,11 +1212,24 @@ impl Meta {
     }
 
     fn add_answer(&mut self, s: &mut Search, cn: CNode) -> R<()> {
+        self.goto(&s.base, &cn.snap);
+        let E::MVar(id) = self.st.get(cn.mvar) else { unreachable!() };
+        let ty = self.mvars[id as usize].ty;
         if cn.size >= self.opts.synth_max_size {
+            self.trace_leaf(Class::Answer, |me| {
+                crate::md!["❌️ ", me.instantiate_mvars(ty), MsgData::Line,
+                    format!("(size: {} ≥ {})", cn.size, me.opts.synth_max_size)]
+            });
             return Ok(());
         }
-        self.goto(&s.base, &cn.snap);
+        self.trace_action(Class::Answer, |me| me.insert_answer(s, cn), |me, _| {
+            (me.instantiate_mvars(ty).into(), true)
+        })
+    }
+
+    fn insert_answer(&mut self, s: &mut Search, cn: CNode) -> R<()> {
         let v = self.instantiate_mvars(cn.mvar);
+        self.trace_leaf(Class::NewAnswer, |_| crate::md![format!("size: {}, val: ", cn.size), v]);
         let res = self.abstract_mvars(v)?;
         let ty = self.infer(res.expr)?;
         let key = self.synth_alpha_key(ty);
@@ -1147,6 +1245,11 @@ impl Meta {
                 Waiter::Root => {
                     if ans.res.num_mvars == 0 {
                         s.result = Some(ans.res.clone());
+                    } else {
+                        self.trace_leaf(Class::Synth, |me| {
+                            let value = me.open_abstract(&ans.res);
+                            crate::md!["skip answer containing metavariables ", value]
+                        });
                     }
                 }
                 Waiter::Consumer(c) => s.rstack.push((c.clone(), ans.clone())),
@@ -1166,9 +1269,30 @@ impl Meta {
         if !self.is_def_eq(g, val)? {
             return Ok(());
         }
-        let snap = self.snapshot(&s.base);
-        let rest = cn.subgoals[1..].to_vec();
-        self.consume(s, CNode { mvar: cn.mvar, key: cn.key, snap, subgoals: rest, size: cn.size + ans.size })
+        let E::MVar(parent) = self.st.get(cn.mvar) else { unreachable!() };
+        let (goal, subgoal) = if self.trace_enabled(Class::Resume) || self.opts.trace_profiler {
+            let after = self.snapshot(&s.base);
+            self.goto(&s.base, &cn.snap);
+            let goal = self.instantiate_mvars(self.mvars[parent as usize].ty);
+            let subgoal = self.instantiate_mvars(self.mvars[gm as usize].ty);
+            self.goto(&s.base, &after);
+            (goal, subgoal)
+        } else {
+            (self.mvars[parent as usize].ty, self.mvars[gm as usize].ty)
+        };
+        let size = cn.size + ans.size;
+        let cnode = CNode {
+            mvar: cn.mvar, key: cn.key, snap: self.snapshot(&s.base),
+            subgoals: cn.subgoals[1..].to_vec(), size,
+        };
+        self.trace_action(Class::Resume, |me| {
+            me.trace_leaf(Class::Resume, |_| format!("size: {size}").into());
+            me.consume(s, cnode)
+        }, |me, _| {
+            let answer = me.instantiate_mvars(ans.ty);
+            let msg = crate::md!["propagating ", answer, " to subgoal ", subgoal, " of ", goal];
+            (msg, true)
+        })
     }
 
     /// Lean's `mkLambdaFVars xs v (etaReduce := true)`: `v`'s metavariables instantiated, and each binder, from the
@@ -1209,11 +1333,13 @@ impl Meta {
             return Ok(false);
         }
         if self.synth.pending_depth > self.opts.max_synth_pending_depth {
+            self.trace_leaf(Class::Pending, |_| "too many nested synthPending invocations".into());
             return Ok(false);
         }
         self.synth.pending_depth += 1;
         let saved = self.lctx;
         self.lctx = lctx;
+        self.trace_leaf(Class::Pending, |me| crate::md!["synthPending ", me.st.mvar(m)]);
         let r = self.synth_instance(ty);
         self.lctx = saved;
         self.synth.pending_depth -= 1;
@@ -1235,6 +1361,22 @@ impl Meta {
 mod tests {
     use super::*;
     use crate::env::{Env, Store};
+
+    #[test]
+    fn synthesis_key_survives_persisting_the_type() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let class = m.st.names.of("PersistentClass");
+        let level = m.st.lv.param(m.st.names.of("u"));
+        let class = m.st.cnst(class, &[level]);
+        let value = m.st.nat_lit(37);
+        let ty = m.st.app(class, value);
+        let before = m.synth_alpha_key(ty);
+        let persisted = m.st.persist(ty).unwrap();
+        assert_ne!(ty, persisted);
+        assert_eq!(before, m.synth_alpha_key(persisted));
+        let rebuilt = m.st.app(class, value);
+        assert_eq!(before, m.synth_alpha_key(rebuilt));
+    }
 
     #[test]
     fn cached_instance_retains_the_first_alpha_equivalent_type() {

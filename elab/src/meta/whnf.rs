@@ -220,6 +220,7 @@ impl Meta {
     fn whnf_core_app(&mut self, e: Expr) -> Expr {
         let f = self.st.app_fn(e);
         if let E::Const(c, _) = self.st.get(f)
+            && !self.opts.diagnostics
             && !self.info.matchers.contains_key(&c)
             && !self.find(c).is_some_and(|ci| match ci.kind {
                 Kind::Rec { .. } | Kind::Quot(_) => true,
@@ -260,20 +261,33 @@ impl Meta {
         let Some(ci) = self.find(c) else { return e };
         match &ci.kind {
             Kind::Rec { .. } => match self.reduce_rec(c, us, &args) {
-                Some(r) => self.whnf_core(r),
+                Some(r) => {
+                    self.record_unfold(c);
+                    self.whnf_core(r)
+                }
                 None => e,
             },
             Kind::Quot(k) => {
                 let k = *k;
                 match self.reduce_quot(k, &args) {
+                    Some(r) => {
+                        self.record_unfold(c);
+                        self.whnf_core(r)
+                    }
+                    None => e,
+                }
+            }
+            Kind::Def { .. } if self.info.aux_recursors.contains(&c) => {
+                self.record_unfold(c);
+                match self.delta_beta(c, us, &args, e) {
                     Some(r) => self.whnf_core(r),
                     None => e,
                 }
             }
-            Kind::Def { .. } if self.info.aux_recursors.contains(&c) => match self.delta_beta(c, us, &args, e) {
-                Some(r) => self.whnf_core(r),
-                None => e,
-            },
+            Kind::Axiom => {
+                self.record_unfold_axiom(c);
+                e
+            }
             _ => e,
         }
     }
@@ -809,11 +823,12 @@ impl Meta {
         let s2 = self.with_transparency(T::Instances, |m| m.whnf(s));
         let p = self.project_core(s2, i)?;
         let r = self.st.apps(p, &rargs);
+        self.record_unfold(c);
         Some(self.st.head_beta(r))
     }
 
     pub fn unfold_definition(&mut self, e: Expr) -> Option<Expr> {
-        if self.at_matcher || self.st.ex.has_any_mvar(e) {
+        if self.opts.diagnostics || self.at_matcher || self.st.ex.has_any_mvar(e) {
             return self.unfold_definition_core(e, false);
         }
         let key = (e, self.transparency, self.cfg.whnf_bits());
@@ -840,6 +855,9 @@ impl Meta {
                 let f = self.st.app_fn(e);
                 let E::Const(c, us) = self.st.get(f) else { return None };
                 if !unfoldable(self, c) {
+                    if ignore_transparency && self.opts.diagnostics && matches!(self.const_kind(c), Some(Kind::Axiom)) {
+                        self.record_unfold_axiom(c);
+                    }
                     if matches!(self.transparency, T::Instances | T::Implicit) {
                         return self.unfold_proj_inst(e);
                     }
@@ -863,12 +881,14 @@ impl Meta {
                         self.at_matcher = old;
                         self.is_constructor_app(a)?;
                     }
+                    self.record_unfold(c);
                     return Some(r);
                 }
                 if self.smart_unfolding && self.info.matchers.contains_key(&c) {
                     return None;
                 }
                 let r = self.delta_beta(c, us, &args, e)?;
+                self.record_unfold(c);
                 if self.transparency == T::Reducible && self.is_proj_inst(c) {
                     let (rf, rargs) = self.st.app_args(r);
                     if let E::Proj(_, i, s) = self.st.get(rf) {
@@ -883,12 +903,17 @@ impl Meta {
             }
             E::Const(c, us) => {
                 if !unfoldable(self, c) {
+                    if self.opts.diagnostics && matches!(self.const_kind(c), Some(Kind::Axiom)) {
+                        self.record_unfold_axiom(c);
+                    }
                     return None;
                 }
                 if self.smart_unfolding(c).is_some() {
                     return None;
                 }
-                self.instantiate_value(c, us)
+                let value = self.instantiate_value(c, us)?;
+                self.record_unfold(c);
+                Some(value)
             }
             _ => None,
         }
@@ -1163,9 +1188,19 @@ impl Meta {
             };
         }
         // Keyed by the configuration, as Lean's `whnf` cache is; under a custom unfolding predicate, not cached.
-        let bits = self.cfg.whnf_bits();
+        // Reduction diagnostics observe when Lean would compute a whnf. Its cache
+        // distinguishes the entire Meta configuration, even flags immaterial to the result.
+        let bits = if self.opts.diagnostics {
+            (1 << 31) | crate::core::Core::meta_config_key(self) as u32
+        } else {
+            self.cfg.whnf_bits()
+        };
         let variant = bits != 0 || self.can_unfold_custom.is_some();
-        let use_cache = !self.st.has_mvar(e) && self.can_unfold_custom.is_none();
+        let use_cache = if self.opts.diagnostics {
+            !self.st.ex.has_mvar(e) && !self.st.ex.has_fvar(e) && self.can_unfold_custom.is_none()
+        } else {
+            !self.st.has_mvar(e) && self.can_unfold_custom.is_none()
+        };
         self.sync_reducibility();
         let slot = ((e.0 ^ (self.transparency as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
         if use_cache {
