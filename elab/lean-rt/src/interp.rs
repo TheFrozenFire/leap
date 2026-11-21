@@ -2471,7 +2471,8 @@ mod tests {
             }
         }
         for trace in [false, true] {
-            for escaped in [false, true] {
+            for (context, persistent) in [(7, false), (ESCAPED_CONTEXT, false), (7, true)] {
+                let escaped = context == ESCAPED_CONTEXT || persistent;
                 for fail in [false, true] {
                     let mut rt = Rt::new(Retaining { calls: 0, fail });
                     rt.trace = trace;
@@ -2499,7 +2500,10 @@ mod tests {
                     let (old, value) = (mk_string("old"), mk_string("new"));
                     inc(old); inc(value);
                     let cell = unsafe { alloc_cell(REF, old, bx(0)) };
-                    unsafe { set_cell_context(cell, if escaped { ESCAPED_CONTEXT } else { 7 }); }
+                    unsafe {
+                        set_cell_context(cell, context);
+                        if persistent { (*cell).rc = 0; }
+                    }
                     let result = rt.call(f, &[cell as u64, value as u64]);
                     assert_eq!(result.is_err(), escaped && fail);
                     if let Ok(result) = result { assert_eq!(result, bx(0) as u64); }
@@ -2507,6 +2511,7 @@ mod tests {
                     unsafe {
                         assert_eq!(*cell_val(cell), if escaped && fail { old } else { value });
                         assert_eq!(cell_context(cell), if escaped { ESCAPED_CONTEXT } else { 7 });
+                        if persistent { (*cell).rc = 1; }
                     }
                     dec(cell);
                     assert!(unsafe { is_exclusive(old) && is_exclusive(value) });
