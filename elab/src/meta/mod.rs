@@ -126,6 +126,7 @@ pub enum MessagePart {
     ConstName(Name),
     Note(Vec<MessagePart>),
     Hint(String),
+    Goal(Expr),
 }
 
 impl MessagePart {
@@ -142,6 +143,11 @@ impl MessagePart {
                 MessagePart::Hint(s) => {
                     text.push_str("\n\nHint: ");
                     text.push_str(s);
+                }
+                MessagePart::Goal(e) => {
+                    let E::MVar(g) = m.st_ref().get(*e) else { unreachable!("diagnostic goal") };
+                    text.push_str("⊢ ");
+                    text.push_str(&crate::pp::pp(m, m.mdecl(g).ty, 8));
                 }
                 MessagePart::Indent(e) => text.push_str(&format!("\n  {}", crate::pp::pp(m, *e, 8))),
                 MessagePart::TypeMismatch(a, b) => text.push_str(&format!("has type\n  {}\nbut is expected to have type\n  {}", crate::pp::pp(m, *a, 8), crate::pp::pp(m, *b, 8))),
@@ -163,7 +169,7 @@ impl Msg {
                         match part {
                             MessagePart::Text(_) | MessagePart::ConstName(_) | MessagePart::Hint(_) => (),
                             MessagePart::Note(parts) => collect(parts, roots),
-                            MessagePart::Indent(e) => roots.push(*e),
+                            MessagePart::Indent(e) | MessagePart::Goal(e) => roots.push(*e),
                             MessagePart::TypeMismatch(a, b) => roots.extend([*a, *b]),
                         }
                     }

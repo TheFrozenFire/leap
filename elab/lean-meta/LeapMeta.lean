@@ -240,6 +240,7 @@ inductive NativeMessagePart where
   | constName (n : Name)
   | note (parts : Array NativeMessagePart)
   | hint (s : String)
+  | goal (e : Expr)
 
 private partial def messageOfParts (parts : Array NativeMessagePart) : MetaM MessageData := do
   let mut msg : MessageData := .nil
@@ -251,6 +252,7 @@ private partial def messageOfParts (parts : Array NativeMessagePart) : MetaM Mes
     | .constName n => msg := msg ++ .ofConstName n
     | .note parts => msg := msg ++ .note (← messageOfParts parts)
     | .hint s => msg := msg ++ .hint' s
+    | .goal e => msg := msg ++ .ofGoal e.mvarId!
   return msg
 
 def throwMessageParts (parts : Array NativeMessagePart) : MetaM Unit := do

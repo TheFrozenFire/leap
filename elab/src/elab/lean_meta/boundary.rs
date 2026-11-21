@@ -1443,6 +1443,7 @@ fn message_parts<C: Core>(host: &mut H<C>, parts: &[crate::meta::MessagePart]) -
         ConstName(n) => super::syntax::mk(3, &[super::syntax::lean_name(host, *n)]),
         Note(parts) => super::syntax::mk(4, &[message_parts(host, parts)]),
         Hint(s) => super::syntax::mk(5, &[mk_string(s)]),
+        Goal(e) => super::syntax::mk(6, &[expr(host, *e)]),
     }).collect::<Vec<_>>();
     lean_rt::prims::array::mk_array(&parts)
 }
