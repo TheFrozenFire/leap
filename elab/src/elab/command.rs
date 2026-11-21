@@ -488,6 +488,9 @@ impl<C: Core> Elab<C> {
             let ended = self.end_scopes(None);
             return r.and(ended);
         }
+        if let Some(block) = self.expand_mutual_element(c)? {
+            return self.with_macro_expansion_info(c, &block, |el| el.elab_command_core(&block.to_stx()));
+        }
         if let Some((namespace, block)) = self.expand_mutual_namespace(c)? {
             let open = Syntax::node(self.k.namespace, vec![Syntax::atom("namespace"), Syntax::ident(namespace)]);
             self.scope_command(&open)?;
