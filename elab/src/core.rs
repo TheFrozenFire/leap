@@ -659,19 +659,13 @@ impl Core for Meta {
     fn enter_entries(&mut self, records: &[crate::record::Record], instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
         hints: Option<&crate::info::UnificationHintView>,
     ) -> EntriesSaved {
-        use crate::info::{InstanceScopeAction, InstanceScopeEvent};
         let saved = EntriesSaved { entries: self.save_entries(), hints: self.hint_overlay.clone() };
         self.overlay_entries.push(Vec::new());
         for r in records {
             Meta::add_held_entry(self, r);
         }
         if let Some(instances) = instances {
-            let after = self.info.instance_record_count();
-            let mut scope = self.local.scope.clone();
-            std::rc::Rc::make_mut(&mut scope).push(InstanceScopeEvent {
-                after, action: InstanceScopeAction::View(instances.clone()),
-            });
-            Meta::set_instance_scope(self, &scope);
+            self.enter_instance_view_change(instances.clone());
         }
         if let Some(hints) = hints {
             self.enter_hint_overlay(hints);

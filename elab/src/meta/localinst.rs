@@ -50,6 +50,15 @@ impl Meta {
         }
     }
 
+    pub(crate) fn enter_instance_view_change(&mut self, change: Rc<InstanceViewChange>) {
+        let mut scope = self.local.scope.clone();
+        Rc::make_mut(&mut scope).push(InstanceScopeEvent {
+            after: self.info.instance_record_count(),
+            action: InstanceScopeAction::View(change),
+        });
+        self.set_instance_scope(&scope);
+    }
+
     pub(crate) fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         let after = self.info.instance_record_count();
         let effects = active.iter().copied().map(InstanceScopeAction::Open)

@@ -119,6 +119,16 @@ impl Children {
         };
         small.iter().chain(large.into_iter().flat_map(|xs| xs.iter()))
     }
+    fn remove(&mut self, key: Key) {
+        let edges: Vec<_> = self.iter().copied().filter(|&(current, _)| current != key).collect();
+        *self = if edges.is_empty() {
+            Self::Empty
+        } else if edges.len() < INDEX_MIN {
+            Self::Small(Rc::new(edges))
+        } else {
+            Self::Large(Rc::new(edges.into()))
+        };
+    }
     fn push(&mut self, value: (Key, u32)) {
         match self {
             Self::Empty => *self = Self::Small(Rc::new(vec![value])),
@@ -556,8 +566,10 @@ impl Trie {
                 if key == Key::Star {
                     entry.star = None;
                 } else {
-                    entry.children.retain(|(candidate, _)| *candidate != key);
-                    if let Some(index) = &mut entry.index {
+                    entry.children.remove(key);
+                    if entry.children.len() < INDEX_MIN {
+                        entry.index = None;
+                    } else if let Some(index) = &mut entry.index {
                         Rc::make_mut(index).remove(&key);
                     }
                 }
