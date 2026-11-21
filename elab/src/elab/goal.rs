@@ -396,11 +396,19 @@ impl<C: Core> Elab<C> {
         self.m.st().instantiate1(ab, v)
     }
 
-    /// `(_, lhs, rhs)` of an equality (up to instances transparency).
+    /// Lean's `matchEq?`: recognize an equation directly, or reduce using the caller's transparency.
     pub(super) fn match_eq(&mut self, t: Expr) -> Option<(Expr, Expr, Expr)> {
-        let t = self.m.whnf_r(t);
-        let (f, args) = self.m.st_ref().app_args(t);
-        (self.m.st_ref().is_const_of(f, self.m.k().eq) && args.len() == 3).then(|| (args[0], args[1], args[2]))
+        let eq_args = |el: &Self, t| {
+            let st = el.m.st_ref();
+            let E::App(ab, rhs) = st.get(t) else { return None };
+            let E::App(a, lhs) = st.get(ab) else { return None };
+            let E::App(head, ty) = st.get(a) else { return None };
+            st.is_const_of(head, el.m.k().eq).then_some((ty, lhs, rhs))
+        };
+        eq_args(self, t).or_else(|| {
+            let t = self.m.whnf(t);
+            eq_args(self, t)
+        })
     }
 
     /// Lean's `substCore`: with `h : a = b` (`b = a` when `symm`) and `a` a free variable, replace

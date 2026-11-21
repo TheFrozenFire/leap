@@ -2293,18 +2293,9 @@ impl<C: Core> Elab<C> {
             heq = self.m.st().apps(pe, &[a, b, heq]);
             ht = self.mk_eq(a, b)?;
         }
-        // `matchEq?`: the type itself, else its `whnf`.
-        let eqn = self.m.n("Eq");
-        let is_eq = |me: &Self, t: Expr| {
-            let (f, args) = me.m.st_ref().app_args(t);
-            me.m.st_ref().is_const_of(f, eqn) && args.len() == 3
-        };
-        let ht_w = if is_eq(self, ht) { ht } else { self.m.whnf(ht) };
-        let (f, args) = self.m.st_ref().app_args(ht_w);
-        if !self.m.st_ref().is_const_of(f, eqn) || args.len() != 3 {
+        let Some((alpha, mut lhs, mut rhs)) = self.match_eq(ht) else {
             return Err(self.rewrite_error(LeanThrow::RewriteInvalid, vec![heq, ht], format!("Invalid rewrite argument: equality or iff proof expected, got {}", self.show(ht))));
-        }
-        let (alpha, mut lhs, mut rhs) = (args[0], args[1], args[2]);
+        };
         if symm {
             // `mkEqSymm` on the equation as matched (its type may be one whose `whnf` is the equation).
             let u = self.m.get_level(alpha)?;
