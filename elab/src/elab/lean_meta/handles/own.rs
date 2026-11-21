@@ -154,24 +154,24 @@ impl Objects {
         crate::shared::clear_map(&mut self.stable);
     }
 
-    pub(crate) fn copy<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O) -> R<O> {
+    pub(crate) fn copy<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref) -> R<Obj> {
         self.copy_immutable(rt, root).map(|(value, _)| value)
     }
 
     /// The converted value, and whether no mutable cell or extension version can introduce local handles.
-    pub(crate) fn copy_immutable<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O) -> R<(O, bool)> {
-        self.copy_graph::<_, false>(rt, root, bx(0))
+    pub(crate) fn copy_immutable<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref) -> R<(Obj, bool)> {
+        self.copy_graph::<_, false>(rt, root.raw(), bx(0)).map(|(value, stable)| (unsafe { Obj::from_raw(value) }, stable))
     }
 
     /// Convert a changed extension state. The previous state has already escaped the declaration,
     /// so physically shared parts can be retained, including cells with the runtime's escape barrier.
-    pub(crate) fn copy_delta<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O, previous: O) -> R<(O, bool)> {
-        self.copy_graph::<_, true>(rt, root, previous)
+    pub(crate) fn copy_delta<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: Ref) -> R<(Obj, bool)> {
+        self.copy_graph::<_, true>(rt, root.raw(), previous.raw()).map(|(value, stable)| (unsafe { Obj::from_raw(value) }, stable))
     }
 
     fn copy_graph<C: Core, const PUBLISH: bool>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O, previous: O) -> R<(O, bool)> {
         let _meter = super::super::meters::enter(super::super::meters::Kind::Terms);
-        if is_scalar(root) || root.is_null() { return Ok((root, true)); }
+        if is_scalar(root) { return Ok((root, true)); }
         // This memo owns both graphs. Its entries are only a conversion shortcut; live realization values
         // and extension states keep their own references independently of the memo.
         if self.stable.len() >= 65536 { self.clear_memo(); }
@@ -241,15 +241,16 @@ impl Objects {
                                         let l = st.lv.persist(Level(slot.id)).expect("a closed level");
                                         level(&mut rt.host, l)
                                     };
-                                    values.insert(State::retain(o), (output, true));
+                                    values.insert(State::retain(o), (output.into_raw(), true));
                                     continue;
                                 }
-                                let t = case_tag(rt, o)?;
+                                let handle = Ref::from_raw(o);
+                                let t = case_tag(rt, handle)?;
                                 let n = if kind == K_EXPR { [1, 1, 1, 1, 2, 2, 3, 3, 4, 1, 2, 3][t] }
                                     else { [0, 1, 2, 2, 1, 1][t] };
-                                for i in 0..n { children.push(proj(rt, o, i)?); }
+                                for i in 0..n { children.push(proj(rt, handle, i)?.raw()); }
                                 let scalar = (kind == K_EXPR && matches!(t, tags::LAM | tags::FORALL | tags::LET))
-                                    .then(|| sproj(rt, o, n, 8)).transpose()?;
+                                    .then(|| sproj(rt, handle, n, 8)).transpose()?;
                                 let function = if kind == K_EXPR { rt.host.hs.expr_ctor[t] } else { rt.host.hs.level_ctor[t] };
                                 Shape::Native { function, scalar }
                             }
@@ -382,6 +383,10 @@ impl Objects {
 mod tests {
     use super::*;
 
+    fn copy<C: Core>(objects: &mut Objects, rt: &mut Rt<MetaHost<C>>, root: O) -> R<O> {
+        objects.copy(rt, unsafe { Ref::from_raw(root) }).map(Obj::into_raw)
+    }
+
     #[test]
     fn dropping_conversion_memos_preserves_live_values_and_extension_traversals() {
         let input = mk_string("input");
@@ -411,37 +416,37 @@ mod tests {
             let mut objects = Objects::default();
             unsafe {
                 let term = rt.host.elab().m.st().nat_lit(19);
-                let local = expr(&mut rt.host, term);
-                let saved = objects.copy(rt, local).unwrap();
+                let local = expr(&mut rt.host, term).into_raw();
+                let saved = copy(&mut objects, rt, local).unwrap();
                 let id = rt.host.hs.slot(external_data(saved)).id;
                 objects.end_declaration();
                 rt.host.hs.end_declaration();
                 dec(local);
                 rt.host.hs.collect_lasting();
-                assert_eq!(to_expr(&mut rt.host, saved).unwrap(), Expr(id));
+                assert_eq!(to_expr(&mut rt.host, Ref::from_raw(saved)).unwrap(), Expr(id));
                 dec(saved);
                 rt.host.hs.collect_lasting();
                 assert!(!rt.host.hs.lasting.contains_key(&id));
 
                 let immutable = alloc_ctor(0, 1, 0);
                 ctor_set(immutable, 0, mk_string("immutable imported state"));
-                let converted = objects.copy(rt, immutable).unwrap();
+                let converted = copy(&mut objects, rt, immutable).unwrap();
                 assert_eq!(converted, immutable);
                 mark_persistent(converted);
                 objects.end_declaration();
                 assert!(objects.persistent.contains(converted as usize));
-                assert_eq!(objects.copy(rt, immutable).unwrap(), immutable);
+                assert_eq!(copy(&mut objects, rt, immutable).unwrap(), immutable);
                 assert!(objects.stable.is_empty());
 
                 let imported = alloc_ctor(0, 1, 0);
                 ctor_set(imported, 0, mk_string("persistent immutable state"));
                 mark_persistent(imported);
-                assert_eq!(objects.copy(rt, imported).unwrap(), imported);
+                assert_eq!(copy(&mut objects, rt, imported).unwrap(), imported);
                 assert!(objects.persistent.contains(imported as usize));
                 assert!(objects.stable.is_empty());
 
-                let zero = level(&mut rt.host, crate::level::LevelStore::ZERO);
-                let owned_zero = objects.copy(rt, zero).unwrap();
+                let zero = level(&mut rt.host, crate::level::LevelStore::ZERO).into_raw();
+                let owned_zero = copy(&mut objects, rt, zero).unwrap();
                 objects.end_declaration();
                 dec(owned_zero); dec(zero);
 
@@ -450,7 +455,7 @@ mod tests {
                 inc(immutable);
                 ctor_set(graph, 0, immutable);
                 ctor_set(graph, 1, cell);
-                let first = objects.copy(rt, graph).unwrap();
+                let first = copy(&mut objects, rt, graph).unwrap();
                 mark_persistent(first);
                 objects.end_declaration();
                 assert!(!objects.persistent.contains(first as usize));
@@ -465,16 +470,16 @@ mod tests {
                 let app = rt.host.elab().m.st().app(term, argument);
                 let roots = alloc_ctor(0, 2, 0);
                 ctor_set(roots, 0, alloc_cell(REF, record, bx(0)));
-                ctor_set(roots, 1, expr(&mut rt.host, app));
-                let saved = objects.copy(rt, roots).unwrap();
+                ctor_set(roots, 1, expr(&mut rt.host, app).into_raw());
+                let saved = copy(&mut objects, rt, roots).unwrap();
                 let saved_app = ctor_get(saved, 1);
                 assert_eq!(tag(ctor_get(saved_app, 0)), tags::MVAR as u8);
-                assert_eq!(to_expr(&mut rt.host, saved_app).unwrap(), app);
+                assert_eq!(to_expr(&mut rt.host, Ref::from_raw(saved_app)).unwrap(), app);
                 dec(saved); dec(roots);
 
-                *cell_val(cell) = expr(&mut rt.host, term);
+                *cell_val(cell) = expr(&mut rt.host, term).into_raw();
                 set_cell_context(cell, 17);
-                let second = objects.copy(rt, first).unwrap();
+                let second = copy(&mut objects, rt, first).unwrap();
                 assert_eq!(cell_context(cell), ESCAPED_CONTEXT);
                 let value = *cell_val(ctor_get(second, 1));
                 assert_eq!(tag(value), tags::MVAR as u8);
@@ -482,10 +487,10 @@ mod tests {
                 let recursive_cell = alloc_cell(REF, bx(0), bx(0));
                 let recursive = alloc_ctor(0, 2, 0);
                 ctor_set(recursive, 0, recursive_cell);
-                ctor_set(recursive, 1, expr(&mut rt.host, term));
+                ctor_set(recursive, 1, expr(&mut rt.host, term).into_raw());
                 inc(recursive);
                 *cell_val(recursive_cell) = recursive;
-                let copied = objects.copy(rt, recursive).unwrap();
+                let copied = copy(&mut objects, rt, recursive).unwrap();
                 assert_ne!(copied, recursive);
                 assert_eq!(*cell_val(recursive_cell), copied);
                 assert_eq!(ctor_get(copied, 0), recursive_cell);

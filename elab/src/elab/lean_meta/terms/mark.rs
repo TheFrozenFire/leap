@@ -1,52 +1,43 @@
 //! Grind's nested-subsingleton traversal, with Lean's pointer map and binder/preprocessing helpers.
 use super::*;
 use lean_rt::interp::Own;
+use lean_rt::typed::arg;
 
-fn ok(e: O) -> u64 { lean_rt::prims::sys::io_ok(e) as u64 }
-
-fn cache(ref_: O, e: O, value: O) {
-    unsafe {
-        let map = *cell_val(ref_);
-        *cell_val(ref_) = bx(0);
-        inc(e); inc(value);
-        *cell_val(ref_) = sharing::pointer_insert(map, e, value);
-    }
+/// Insert `e ↦ value` into the pointer map the `ST.Ref` `cell` holds.
+fn cache(cell: Ref, e: Ref, value: Obj) {
+    let map = cell.cell_replace(Obj::scalar(0));
+    cell.cell_replace(sharing::pointer_insert(map, e.to_owned(), value));
 }
 
 pub(super) fn visit<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let e = a[0] as O;
+    let (e, map) = unsafe { (arg(a, 0), arg(a, 1)) };
     let fs = rt.host.fns.grind_mark;
-    if rt.call_borrowing(fs[0], &[e as u64])? != 0 { inc(e); return Ok(ok(e)); }
-    if let Some(value) = unsafe { sharing::pointer_find(*cell_val(a[1] as O), e) } {
-        inc(value); return Ok(ok(value));
+    if rt.call_borrowing(fs[0], &[e.raw() as u64])? != 0 { return done(io_ok(e.to_owned())); }
+    if let Some(value) = sharing::pointer_find(map.cell(), e) {
+        return done(io_ok(value.to_owned()));
     }
     let mut args = [0; 12];
     args.copy_from_slice(a);
     let mut classify_args = [0; 6];
-    classify_args[0] = e as u64;
+    classify_args[0] = e.raw() as u64;
     classify_args[1..].copy_from_slice(&a[7..]);
-    let classified = rt.call_borrowing(fs[1], &classify_args)? as O;
-    if unsafe { tag(classified) } != 0 { return Ok(classified as u64); }
-    let classification = unsafe { ctor_get(classified, 0) };
-    let kind = obj_tag(classification);
+    let classified = owned(rt.call_borrowing(fs[1], &classify_args))?;
+    if classified.borrow().tag() != 0 { return done(classified); }
+    let classification = classified.borrow().field(0);
+    let kind = classification.obj_tag();
     if kind != 0 {
-        args[0] = unsafe { ctor_get(classification, 0) } as u64;
+        args[0] = classification.field(0).raw() as u64;
         let preprocessed = rt.call_borrowing(fs[2], &args);
-        dec(classified);
-        let preprocessed = preprocessed? as O;
-        if unsafe { tag(preprocessed) } != 0 { return Ok(preprocessed as u64); }
-        let constant = rt.call_borrowing(fs[if kind == 1 { 5 } else { 6 }], &[]);
-        let result = (|| {
-            let constant = constant? as O;
-            let argument = unsafe { ctor_get(preprocessed, 0) };
-            let f = apply(rt, constant, &[argument, e])?;
-            cache(a[1] as O, e, f);
-            Ok(ok(f))
-        })();
-        dec(preprocessed);
-        return result;
+        drop(classified);
+        let preprocessed = owned(preprocessed)?;
+        if preprocessed.borrow().tag() != 0 { return done(preprocessed); }
+        let constant = owned(rt.call_borrowing(fs[if kind == 1 { 5 } else { 6 }], &[]))?;
+        let argument = preprocessed.borrow().field(0);
+        let f = apply(rt, constant, &[argument, e])?;
+        cache(map, e, f.clone());
+        return done(io_ok(f));
     }
-    dec(classified);
+    drop(classified);
     let t = tag_of(rt, e)?;
     let value = match t {
         APP => {
@@ -59,55 +50,46 @@ pub(super) fn visit<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             let mut values = Vec::with_capacity(children.len());
             let mut changed = false;
             for &child in children.iter().rev() {
-                args[0] = child as u64;
-                let result = visit(rt, &args);
-                let result = match result {
-                    Ok(result) => result as O,
-                    Err(error) => { for value in values { dec(value); } return Err(error); }
-                };
-                if unsafe { tag(result) } != 0 {
-                    for value in values { dec(value); }
-                    return Ok(result as u64);
-                }
-                let value = unsafe { ctor_get(result, 0) };
-                inc(value); dec(result);
-                changed |= child != value;
+                args[0] = child.raw() as u64;
+                let result = owned(visit(rt, &args))?;
+                if result.borrow().tag() != 0 { return done(result); }
+                let value = result.borrow().field(0).to_owned();
+                drop(result);
+                changed |= !child.same(value.borrow());
                 values.push(value);
             }
-            let result = if changed { inc(head); apply(rt, head, &values) } else { inc(e); Ok(e) };
-            for value in values { dec(value); }
+            let result = if changed {
+                let values: Vec<Ref> = values.iter().map(Obj::borrow).collect();
+                apply(rt, head.to_owned(), &values)
+            } else { Ok(e.to_owned()) };
+            drop(values);
             result?
         }
         PROJ | MDATA => {
             let index = if t == PROJ { 2 } else { 1 };
             let child = field(rt, e, index)?;
-            args[0] = child as u64;
-            let result = visit(rt, &args)? as O;
-            if unsafe { tag(result) } != 0 { return Ok(result as u64); }
-            let value = unsafe { ctor_get(result, 0) };
-            let rebuilt = if value == child { inc(e); Ok(e) } else {
-                let mut fields = [0; 3];
-                for (i, slot) in fields[..index].iter_mut().enumerate() {
-                    let field = field(rt, e, i)?;
-                    inc(field); *slot = field as u64;
-                }
-                inc(value); fields[index] = value as u64;
-                build(rt, t, &fields[..index + 1])
+            args[0] = child.raw() as u64;
+            let result = owned(visit(rt, &args))?;
+            if result.borrow().tag() != 0 { return done(result); }
+            let value = result.borrow().field(0);
+            let rebuilt = if value.same(child) { Ok(e.to_owned()) } else {
+                let mut fields = smallvec::SmallVec::<[Obj; 3]>::new();
+                for i in 0..index { fields.push(field(rt, e, i)?.to_owned()); }
+                fields.push(value.to_owned());
+                build(rt, t, fields, &[])
             };
-            dec(result);
+            drop(result);
             rebuilt?
         }
         FORALL | LAM => {
-            let result = rt.call_borrowing(fs[if t == FORALL { 3 } else { 4 }], a)? as O;
-            if unsafe { tag(result) } != 0 { return Ok(result as u64); }
-            let value = unsafe { ctor_get(result, 0) };
-            inc(value); dec(result);
-            value
+            let result = owned(rt.call_borrowing(fs[if t == FORALL { 3 } else { 4 }], a))?;
+            if result.borrow().tag() != 0 { return done(result); }
+            result.borrow().field(0).to_owned()
         }
-        _ => { inc(e); return Ok(ok(e)); }
+        _ => return done(io_ok(e.to_owned())),
     };
-    cache(a[1] as O, e, value);
-    Ok(ok(value))
+    cache(map, e, value.clone());
+    done(io_ok(value))
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
