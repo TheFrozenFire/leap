@@ -303,7 +303,7 @@ impl Store {
     }
     /// The root is known to contain a loose variable and occurs only once in its traversal.
     fn inst_root(&mut self, e: Expr, subst: &[Expr]) -> Expr {
-        let node = *self.ex.node(e);
+        let node = self.ex.node(e);
         if node.tag == T_BVAR {
             let index = node.a as usize;
             return if index < subst.len() { subst[subst.len() - 1 - index] }
@@ -325,7 +325,7 @@ impl Store {
 
     #[inline(never)]
     fn inst_open(&mut self, e: Expr, off: u32, subst: &[Expr], cache: &mut TCache) -> Expr {
-        let node = *self.ex.node(e);
+        let node = self.ex.node(e);
         // Substitute variable leaves without a traversal-cache lookup.
         if node.tag == T_BVAR {
             let n = subst.len() as u32;
