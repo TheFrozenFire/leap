@@ -5,6 +5,7 @@ use crate::expr::{E, Expr, BI};
 use crate::level::Level;
 use crate::name::Name;
 use num_bigint::BigUint;
+use num_traits::ToPrimitive;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
@@ -1490,7 +1491,13 @@ impl Meta {
         let t = self.consume_let(t);
         let s = self.consume_let(s);
         match (self.st.get(t), self.st.get(s)) {
-            (E::Nat(_) | E::BigNat(_) | E::Str(_), E::Nat(_) | E::BigNat(_) | E::Str(_)) => Ok(lb(t == s)),
+            (E::Nat(a), E::Nat(b)) => Ok(lb(a == b)),
+            (E::BigNat(a), E::BigNat(b)) => Ok(lb(self.st.ex.bignats[a as usize] == self.st.ex.bignats[b as usize])),
+            (E::Nat(a), E::BigNat(b)) | (E::BigNat(b), E::Nat(a)) => {
+                Ok(lb(self.st.ex.bignats[b as usize].to_u64() == Some(a)))
+            }
+            (E::Str(a), E::Str(b)) => Ok(lb(self.st.ex.strs[a as usize] == self.st.ex.strs[b as usize])),
+            (E::Nat(_) | E::BigNat(_) | E::Str(_), E::Nat(_) | E::BigNat(_) | E::Str(_)) => Ok(LB::False),
             (E::Sort(u), E::Sort(v)) => Ok(lb(self.is_level_defeq(u, v)?)),
             (E::Lam(..), E::Lam(..)) | (E::Pi(..), E::Pi(..)) => {
                 if t == s {
@@ -2551,6 +2558,23 @@ impl From<Ex> for CA {
 mod tests {
     use super::*;
     use crate::env::{Const, Env, Store};
+
+    #[test]
+    fn literal_equality_survives_persistence() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let numeral = m.st.nat_lit(499);
+        let big = m.st.ex.bignats.intern(BigUint::from(u64::MAX) + 1u32);
+        let big = m.st.mk(E::BigNat(big));
+        let text = m.st.ex.strs.intern("same literal".into());
+        let text = m.st.mk(E::Str(text));
+        for literal in [numeral, big, text] {
+            let persisted = m.st.persist(literal).unwrap();
+            assert_ne!(literal, persisted);
+            assert!(m.is_def_eq(literal, persisted).unwrap());
+        }
+        let other = m.st.nat_lit(500);
+        assert!(!m.is_def_eq(numeral, other).unwrap());
+    }
 
     #[test]
     fn checking_binder_telescopes_does_not_copy_each_remaining_body() {
