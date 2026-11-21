@@ -4816,10 +4816,6 @@ impl<C: Core> Elab<C> {
             let t = self.m.fdecl(x).ty;
             let t = self.m.instantiate_mvars(t);
             let t2 = self.dsimp(ctx, t)?;
-            if t2 == t {
-                continue;
-            }
-            progress = true;
             if self.is_false(t2) {
                 let target = self.goal_type(g);
                 let u = self.m.get_level(target)?;
@@ -4829,7 +4825,10 @@ impl<C: Core> Elab<C> {
                 goals.remove(0);
                 return Ok(());
             }
-            g = self.replace_local_defeq(g, x, t2)?.1;
+            if t2 != t {
+                progress = true;
+                g = self.replace_local_defeq(g, x, t2)?.1;
+            }
         }
         goals[0] = g;
         if target {
