@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # watch-main.sh: the validation lane. Every minute, when origin/main's head has no validation with a board yet (a run
-# that was stopped is followed by another, at most three) and none is running, validates it with lane.sh (from a
+# that was stopped is followed by another, at most three), none is running and the current generation of the shared
+# data has the export identity the head's exporter writes (otherwise the head waits for the regeneration that
+# publishes it, and the journal says so once), validates it with lane.sh (from a
 # temporary worktree at the head, as systemd user unit validate-lane-SHORT) into
 # ~/code/leap-scratch/validate/MMDD-HHMM-SHORT. Every five minutes it fast-forwards the shared checkout ~/code/leap,
 # whose bench/remote scripts the workers run, to origin/main. Every ten minutes it returns quarantined VMs that came up
@@ -8,7 +10,7 @@
 # the host's disk above 350 GB free (host-disk.sh), warns when the plan's compute runs low (budget_warn), and keeps
 # each role at the number of VMs targets.tsv asks for (refill_pool). Runs as the user service validate-watch.
 main() {
-  local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate head short running out runs boards n=0 ff_said= err
+  local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate head short running out runs boards n=0 ff_said= err want have why fmt_said=
   source "$repo/bench/remote/lib.sh"
   while :; do
     n=$((n + 1))
@@ -45,7 +47,20 @@ main() {
     # The head is taken by a run with its board, or by three runs.
     runs=$(grep -lxF "$head" "$v"/*/revision 2>/dev/null | wc -l)
     boards=$(for r in $(grep -lxF "$head" "$v"/*/revision 2>/dev/null); do [ -e "$(dirname "$r")/passes.txt" ] && echo x; done | wc -l)
+    # A head whose exporter writes another export identity than the current generation of the shared data has would
+    # be refused (validate.sh): it waits for the regeneration that publishes its data, saying so once; when none is
+    # running, once that none is.
+    why=
     if [ "$boards" = 0 ] && [ "$runs" -lt 3 ] && [ "$running" -lt 1 ]; then
+      want=$(python3 -B "$REMOTE_DIR/export-format.py" rev "$head" 2>&1) || want="none ($want)"
+      have=$(python3 -B "$REMOTE_DIR/export-format.py" published "$GENERATIONS/$(shared_generation)" 2>&1) || have="none ($have)"
+      if [ "$want" != "$have" ]; then
+        if shared_regenerating; then why="waits for the regeneration of the shared data that runs"; else why="waits: no regeneration of the shared data runs"; fi
+        why="$why (its exporter writes $want; generation $(shared_generation) has $have)"
+        [ "$short $why" = "$fmt_said" ] || { echo "not validating $short yet: $why"; fmt_said="$short $why"; }
+      fi
+    fi
+    if [ -z "$why" ] && [ "$boards" = 0 ] && [ "$runs" -lt 3 ] && [ "$running" -lt 1 ]; then
       out=$v/$(date +%m%d-%H%M)-$short
       echo "$out" > "$v/.lane-$short.out"
       # Four hours at most, however it progresses (its VMs then get the idle stop from reap).
