@@ -32,6 +32,7 @@ pub enum MsgData {
     Note(Vec<MsgData>),
     /// `MessageData.hint'`.
     Hint(String),
+    ExprArray(Vec<Expr>),
     /// `MessageData.tagged`.
     Tagged(Name, Box<MsgData>),
     /// A list of expressions rendered together by `MessageData.ofList`.
@@ -97,8 +98,8 @@ impl MsgData {
         match self {
             MsgData::Expr(e) | MsgData::InlineExpr(e) | MsgData::Indent(e) => out.push(*e),
             MsgData::HasTypeButIsExpected(a, b) => out.extend([*a, *b]),
-            MsgData::ExprList(es) => out.extend(es),
             MsgData::Goal(g) => out.push(st.mvar(*g)),
+            MsgData::ExprArray(es) | MsgData::ExprList(es) => out.extend(es),
             MsgData::Nest(_, m) | MsgData::Tagged(_, m) => m.roots(st, out),
             MsgData::Compose(ms) | MsgData::Note(ms) => ms.iter().for_each(|m| m.roots(st, out)),
             MsgData::Text(_) | MsgData::ConstName(_) | MsgData::Name(_) | MsgData::Line | MsgData::Hint(_) => {}
@@ -140,7 +141,8 @@ impl MsgData {
                 out.push_str(s);
             }
             MsgData::Tagged(_, m) => m.render(show, names, out),
-            MsgData::ExprList(es) => {
+            MsgData::ExprArray(es) | MsgData::ExprList(es) => {
+                if matches!(self, MsgData::ExprArray(_)) { out.push('#'); }
                 out.push('[');
                 for (i, &e) in es.iter().enumerate() {
                     if i != 0 { out.push_str(", "); }

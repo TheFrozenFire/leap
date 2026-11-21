@@ -22,9 +22,10 @@ enum OpKind {
 }
 
 enum Tree {
-    Term(Expr),
-    BinOp(OpKind, Expr, Box<Tree>, Box<Tree>),
-    UnOp(Expr, Box<Tree>),
+    Term(Syntax, Expr),
+    BinOp(Syntax, OpKind, Expr, Box<Tree>, Box<Tree>),
+    UnOp(Syntax, Expr, Box<Tree>),
+    Macro(Syntax, Box<Tree>),
 }
 
 #[derive(Default)]
@@ -492,15 +493,19 @@ impl<C: Core> Elab<C> {
         let value = self.text(&stx.arg(3)).trim().to_string();
         let saved = *self.m.opts();
         self.m.opts_mut().set(&name, &value);
+        let report_diagnostics = name == "diagnostics";
         self.scope.options.push((name, value));
         let mut depth = self.m.recursion_depth();
         depth.limit = None;
         let outer_depth = self.m.replace_recursion_depth(depth);
-        let r = self.elab_term(&stx.arg(5), expected, true, true);
+        let mut result = self.elab_term(&stx.arg(5), expected, true, true);
+        if report_diagnostics && let Err(error) = self.report_reduction_diagnostics() {
+            result = Err(error);
+        }
         self.m.replace_recursion_depth(outer_depth);
         self.scope.options.pop();
         *self.m.opts_mut() = saved;
-        r
+        result
     }
 
     fn elab_default_or_of_nonempty(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
@@ -1168,12 +1173,12 @@ impl<C: Core> Elab<C> {
             let f = self.resolve_op(&s.arg(1))?;
             let lhs = if kind == OpKind::LeftAct { self.leaf(&s.arg(2))? } else { self.to_tree_go(&s.arg(2))? };
             let rhs = if kind == OpKind::RightAct { self.leaf(&s.arg(3))? } else { self.to_tree_go(&s.arg(3))? };
-            return Ok(Tree::BinOp(kind, f, Box::new(lhs), Box::new(rhs)));
+            return Ok(Tree::BinOp(s.clone(), kind, f, Box::new(lhs), Box::new(rhs)));
         }
         if k == kk.unop {
             let f = self.resolve_op(&s.arg(1))?;
             let a = self.to_tree_go(&s.arg(2))?;
-            return Ok(Tree::UnOp(f, Box::new(a)));
+            return Ok(Tree::UnOp(s.clone(), f, Box::new(a)));
         }
         if k == kk.paren {
             // A `·` function in parentheses is a leaf.
@@ -1184,14 +1189,14 @@ impl<C: Core> Elab<C> {
             return self.to_tree_go(&s.arg(1));
         }
         // `toTree.go`: a macro's expansion is part of the tree.
-        match self.lean_meta_expand_macro(s) {
-            Some(Ok(x)) => self.to_tree_go(&x),
+        self.with_ref(s, |me| match me.lean_meta_expand_macro(s) {
+            Some(Ok(x)) => Ok(Tree::Macro(s.clone(), Box::new(me.to_tree_go(&x)?))),
             Some(Err(m)) => err(m),
-            None => self.leaf(s),
-        }
+            None => me.leaf(s),
+        })
     }
     fn leaf(&mut self, s: &Syntax) -> R<Tree> {
-        Ok(Tree::Term(self.elab(s, None)?))
+        Ok(Tree::Term(s.clone(), self.elab(s, None)?))
     }
 
     fn is_unknown(&self, mut e: Expr) -> bool {
@@ -1240,14 +1245,14 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         match t {
-            Tree::BinOp(OpKind::LeftAct, _, _, r) => self.analyze_go(r, a),
-            Tree::BinOp(OpKind::RightAct, _, l, _) => self.analyze_go(l, a),
-            Tree::BinOp(_, _, l, r) => {
+            Tree::BinOp(_, OpKind::LeftAct, _, _, r) => self.analyze_go(r, a),
+            Tree::BinOp(_, OpKind::RightAct, _, l, _) => self.analyze_go(l, a),
+            Tree::BinOp(_, _, _, l, r) => {
                 self.analyze_go(l, a)?;
                 self.analyze_go(r, a)
             }
-            Tree::UnOp(_, x) => self.analyze_go(x, a),
-            Tree::Term(e) => {
+            Tree::UnOp(_, _, x) | Tree::Macro(_, x) => self.analyze_go(x, a),
+            Tree::Term(_, e) => {
                 let ty = self.m.infer(*e)?;
                 let ty = self.m.instantiate_mvars(ty);
                 let ty = self.cleanup_annotations(ty);
@@ -1300,16 +1305,17 @@ impl<C: Core> Elab<C> {
 
     fn to_expr_core(&mut self, t: Tree) -> R<Expr> {
         match t {
-            Tree::Term(e) => Ok(e),
-            Tree::BinOp(kind, f, l, r) => {
-                let l = self.to_expr_core(*l)?;
-                let r = self.to_expr_core(*r)?;
-                self.mk_binop(kind == OpKind::Lazy, f, l, r)
-            }
-            Tree::UnOp(f, a) => {
-                let a = self.to_expr_core(*a)?;
-                self.mk_unop(f, a)
-            }
+            Tree::Term(_, e) => Ok(e),
+            Tree::BinOp(reference, kind, f, l, r) => self.with_ref(&reference, |me| {
+                let l = me.to_expr_core(*l)?;
+                let r = me.to_expr_core(*r)?;
+                me.mk_binop(kind == OpKind::Lazy, f, l, r)
+            }),
+            Tree::UnOp(reference, f, a) => self.with_ref(&reference, |me| {
+                let a = me.to_expr_core(*a)?;
+                me.mk_unop(f, a)
+            }),
+            Tree::Macro(reference, tree) => self.with_ref(&reference, |me| me.to_expr_core(*tree)),
         }
     }
 
@@ -1343,22 +1349,11 @@ impl<C: Core> Elab<C> {
     fn has_homogeneous_instance(&mut self, f: Expr, max: Expr) -> bool {
         let Some(fname) = self.m.st().const_name(f) else { return false };
         let class = self.m.st().names.prefix(fname);
-        let Some(ci) = self.m.find(class) else { return false };
-        let n = ci.lparams.len();
-        let s = self.m.save();
-        let r = (|| {
-            let us: Vec<Level> = (0..n).map(|_| self.m.new_lmvar()).collect();
-            let c = self.m.st().cnst(class, &us);
-            let ty = self.m.st().apps(c, &[max, max, max]);
-            let cty = self.m.infer(ty).ok()?;
-            let _ = cty;
-            match self.m.synth_instance(ty) {
-                Ok(Some(_)) => Some(true),
-                _ => Some(false),
-            }
-        })();
-        self.m.restore(s);
-        r.unwrap_or(false)
+        let saved = self.m.save();
+        let result = self.mk_app_m_of(class, &[max, max, max])
+            .and_then(|ty| self.m.synth_instance(ty));
+        self.m.restore(saved);
+        matches!(result, Ok(Some(_)))
     }
 
     fn apply_coe(&mut self, t: Tree, max: Expr, is_pred: bool) -> R<Tree> {
@@ -1366,21 +1361,37 @@ impl<C: Core> Elab<C> {
     }
     fn apply_coe_go(&mut self, t: Tree, max: Expr, f: Option<Expr>, lhs: bool, is_pred: bool) -> R<Tree> {
         match t {
-            Tree::BinOp(OpKind::LeftAct, g, l, r) => Ok(Tree::BinOp(OpKind::LeftAct, g, l, Box::new(self.apply_coe_go(*r, max, None, false, false)?))),
-            Tree::BinOp(OpKind::RightAct, g, l, r) => Ok(Tree::BinOp(OpKind::RightAct, g, Box::new(self.apply_coe_go(*l, max, None, false, false)?), r)),
-            Tree::BinOp(kind, g, l, r) => {
+            Tree::BinOp(reference, OpKind::LeftAct, g, l, r) => {
+                let r = self.apply_coe_go(*r, max, None, false, false)?;
+                Ok(Tree::BinOp(reference, OpKind::LeftAct, g, l, Box::new(r)))
+            }
+            Tree::BinOp(reference, OpKind::RightAct, g, l, r) => {
+                let l = self.apply_coe_go(*l, max, None, false, false)?;
+                Ok(Tree::BinOp(reference, OpKind::RightAct, g, Box::new(l), r))
+            }
+            Tree::BinOp(reference, kind, g, l, r) => {
                 if is_pred || self.has_homogeneous_instance(g, max) {
                     let l = self.apply_coe_go(*l, max, Some(g), true, false)?;
                     let r = self.apply_coe_go(*r, max, Some(g), false, false)?;
-                    Ok(Tree::BinOp(kind, g, Box::new(l), Box::new(r)))
+                    Ok(Tree::BinOp(reference, kind, g, Box::new(l), Box::new(r)))
                 } else {
-                    let l = self.op_to_expr(*l, None)?;
-                    let r = self.op_to_expr(*r, None)?;
-                    Ok(Tree::Term(self.mk_binop(kind == OpKind::Lazy, g, l, r)?))
+                    let value = self.with_ref(&reference, |me| {
+                        let l = me.op_to_expr(*l, None)?;
+                        let r = me.op_to_expr(*r, None)?;
+                        me.mk_binop(kind == OpKind::Lazy, g, l, r)
+                    })?;
+                    Ok(Tree::Term(reference, value))
                 }
             }
-            Tree::UnOp(g, a) => Ok(Tree::UnOp(g, Box::new(self.apply_coe_go(*a, max, None, false, false)?))),
-            Tree::Term(e) => {
+            Tree::UnOp(reference, g, a) => {
+                let a = self.apply_coe_go(*a, max, None, false, false)?;
+                Ok(Tree::UnOp(reference, g, Box::new(a)))
+            }
+            Tree::Macro(reference, tree) => {
+                let result = self.with_ref(&reference, |me| me.apply_coe_go(*tree, max, f, lhs, is_pred))?;
+                Ok(Tree::Macro(reference, Box::new(result)))
+            }
+            Tree::Term(reference, e) => {
                 let ty = self.m.infer(e)?;
                 let ty = self.m.instantiate_mvars(ty);
                 let ty = self.cleanup_annotations(ty);
@@ -1388,12 +1399,13 @@ impl<C: Core> Elab<C> {
                     && let Some(g) = f
                     && self.has_heterogeneous_default_instances(g, max, lhs)
                 {
-                    return Ok(Tree::Term(e));
+                    return Ok(Tree::Term(reference, e));
                 }
                 if self.m.is_def_eq(max, ty).unwrap_or(false) {
-                    return Ok(Tree::Term(e));
+                    return Ok(Tree::Term(reference, e));
                 }
-                Ok(Tree::Term(self.mk_coe_pub(max, e)?))
+                let value = self.with_ref(&reference, |me| me.mk_coe_pub(max, e))?;
+                Ok(Tree::Term(reference, value))
             }
         }
     }
@@ -1422,9 +1434,9 @@ impl<C: Core> Elab<C> {
         self.with_synthesize_partial(|me| {
             let lhs = me.to_tree(&stx.arg(2))?;
             let rhs = me.to_tree(&stx.arg(3))?;
-            let tree = Tree::BinOp(OpKind::Regular, f, Box::new(lhs), Box::new(rhs));
+            let tree = Tree::BinOp(stx.clone(), OpKind::Regular, f, Box::new(lhs), Box::new(rhs));
             let a = me.analyze(&tree, None)?;
-            let Tree::BinOp(_, _, lhs, rhs) = tree else { unreachable!() };
+            let Tree::BinOp(_, _, _, lhs, rhs) = tree else { unreachable!() };
             if a.uncomparable || a.max.is_none() {
                 let l = me.to_expr_core(*lhs)?;
                 let r = me.to_expr_core(*rhs)?;
@@ -1445,7 +1457,7 @@ impl<C: Core> Elab<C> {
                     max = me.m.st().cnst(b, &[]);
                 }
             }
-            let tree = Tree::BinOp(OpKind::Regular, f, lhs, rhs);
+            let tree = Tree::BinOp(stx.clone(), OpKind::Regular, f, lhs, rhs);
             let t = me.apply_coe(tree, max, true)?;
             me.to_expr_core(t)
         })
