@@ -114,14 +114,14 @@ impl Meta {
             return;
         };
         let (base, takes) = (journal.base.clone(), journal.takes.clone());
-        let local = self.local.applied.clone();
+        // The instance scope in force stays: the base's entries come back under it.
+        let scope = self.local.scope.clone();
         self.restore_entries((*base).clone());
-        self.set_local_instances(&[]);
         let kept: im::Vector<_> = takes.into_iter().filter(|(layer, _)| !dropped(*layer)).collect();
         for (_, t) in &kept {
             self.apply_take(t);
         }
-        self.set_local_instances(&local);
+        self.set_instance_scope(&scope);
         self.unification_hints_changed();
         self.environment_generation += 1;
         self.entry_journals.last_mut().expect("the overlay depth's journal").takes = kept;
