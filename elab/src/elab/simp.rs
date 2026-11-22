@@ -3018,7 +3018,8 @@ impl<C: Core> Elab<C> {
     /// Lean's `checkBadRewrite`: an equation whose left side reduces (`DiscrTree.reduceDT` at the root) to the
     /// local variable that is its right side.
     fn check_bad_rewrite(&mut self, lhs: Expr, rhs: Expr) -> R<()> {
-        let lhs = self.m.dt_reduce(lhs, true);
+        // Under `withSimpGlobalConfig`, as the theorem's keys are computed.
+        let lhs = self.with_simp_reductions(SimpCfg::global_index(), true, |me| Ok(me.m.dt_reduce(lhs, true)))?;
         if lhs == rhs && matches!(self.m.st_ref().get(lhs), E::FVar(_)) {
             let eq = self.mk_eq(lhs, rhs)?;
             return self.throw_msg(crate::md!["Invalid simp theorem: Equation is equivalent to", crate::meta::msg_data::MsgData::Indent(eq)]);
