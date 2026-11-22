@@ -625,8 +625,23 @@ impl<C: Core> Elab<C> {
         if k == self.k.dot_ident {
             return self.elab_dotted_app(f, &f.arg(1), &[], lvals, named, args, expected, explicit, ellipsis, overloaded, base, results);
         }
+        if k == self.k.named_pattern && f.arg(0).is_ident() {
+            use crate::meta::msg_data::MsgData;
+            return self.throw_msg(crate::md!["Expected a function, but found the named pattern", MsgData::Nest(2, Box::new(crate::md![MsgData::Line, MsgData::Syntax(f.clone())])),
+                MsgData::Note(vec!["Named patterns `<identifier>@<term>` can only be used when pattern-matching".into()])]);
+        }
         if k == self.k.explicit {
-            return self.elab_app_fn(&f.arg(1), lvals, named, args, expected, true, ellipsis, overloaded, base, results);
+            // `@x`, `@x.{us}`, `@e.f`, `@e.i`, `@e.f.{us}`, `@.x` and `@.x.{us}`; any other `@` is no application.
+            let g = f.arg(1);
+            let gk = g.kind();
+            let head = if gk == self.k.explicit_univ { g.arg(0).kind() } else { gk };
+            if !(g.is_ident() || head == self.k.dot_ident || head == self.k.proj || (gk == self.k.explicit_univ && g.arg(0).is_ident())) {
+                return err(format!("unsupported syntax {}", self.m.st().names.display(k)));
+            }
+            return self.elab_app_fn(&g, lvals, named, args, expected, true, ellipsis, overloaded, base, results);
+        }
+        if k == self.k.hole {
+            return err("A placeholder `_` cannot be used where a function is expected");
         }
         let (named2, args2) = (named.to_vec(), args.to_vec());
         let fs = f.clone();
