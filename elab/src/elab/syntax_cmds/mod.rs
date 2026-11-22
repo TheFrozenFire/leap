@@ -24,7 +24,56 @@ use crate::parse::state::Entry;
 use crate::parse::stx::Stx;
 use crate::syntax::Syntax;
 
-pub type R<T> = Result<T, String>;
+pub type R<T> = Result<T, Error>;
+
+/// A syntax command's error: its message and the syntax it is at (`throwErrorAt`, or the innermost `withRef`), the
+/// command's when none.
+#[derive(Debug)]
+pub struct Error {
+    pub message: String,
+    pub at: Option<Syntax>,
+}
+
+impl Error {
+    pub fn at(stx: &Stx, message: impl Into<String>) -> Error {
+        Error { message: message.into(), at: None }.or_at(stx)
+    }
+    /// `withRef stx`: `stx` as the error's syntax unless it has a positioned one.
+    pub fn or_at(mut self, stx: &Stx) -> Error {
+        if self.at.as_ref().is_none_or(|s| s.head_pos().is_none()) {
+            self.at = Some(stx.to_syntax());
+        }
+        self
+    }
+}
+
+impl From<String> for Error {
+    fn from(message: String) -> Error {
+        Error { message, at: None }
+    }
+}
+
+/// An elaborator error: its text, at its reference.
+impl From<crate::meta::Ex> for Error {
+    fn from(e: crate::meta::Ex) -> Error {
+        match e {
+            crate::meta::Ex::Error(m) => Error { at: m.reference().cloned(), message: m.to_string() },
+            e => Error { message: format!("{e:?}"), at: None },
+        }
+    }
+}
+
+impl From<&str> for Error {
+    fn from(message: &str) -> Error {
+        Error { message: message.into(), at: None }
+    }
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
 
 /// The constants and publication actions of a generated `meta def`.
 pub struct Definition {
@@ -92,7 +141,7 @@ pub struct Out {
     pub docs: Vec<(Name, Stx)>,
     pub attrs: Vec<(Name, Stx)>,
     /// The errors of the commands the command is made of, which Lean logs: what the others made stays.
-    pub errors: Vec<String>,
+    pub errors: Vec<Error>,
     /// The macros the command declares, `@[macro kind] decl`, with how they are in force.
     pub macros: Vec<(Name, Name, Kind)>,
     /// The unexpanders the command declares, `@[app_unexpander c] decl`, as `(c, decl, kind)`.

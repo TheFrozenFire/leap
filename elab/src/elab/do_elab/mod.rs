@@ -915,7 +915,7 @@ impl<C: Core> Elab<C> {
 
     fn elab_live_do_elem(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>, catch_postpone: bool) -> R<Expr> {
         if let Some(r) = self.lean_meta_expand_macro(stx) {
-            let s = r.map_err(Ex::error)?;
+            let s = r?;
             return self.with_macro_expansion_info(stx, &s, |me| me.elab_do_elem(ctx, &s, dec, true));
         }
         let (mut lifted, stx) = self.expand_nested_actions(stx)?;

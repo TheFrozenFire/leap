@@ -87,6 +87,15 @@ impl MessageLog {
 
     pub fn iter(&self) -> impl Iterator<Item = &Rc<Message>> { self.entries.iter().flat_map(|log| &log.items) }
 
+    /// Keep the first `n` messages.
+    pub(super) fn truncate(&mut self, n: usize) {
+        let Some(log) = &mut self.entries else { return };
+        if n >= log.items.len() { return; }
+        let log = Rc::make_mut(log);
+        log.items.truncate(n);
+        log.errors = log.items.iter().filter(|m| m.severity == Severity::Error).count();
+    }
+
     pub fn errors_since(&self, from: usize) -> Vec<String> {
         if !self.has_errors() { return Vec::new(); }
         self.iter().skip(from)
@@ -98,6 +107,16 @@ impl<C: Core> Elab<C> {
     pub(crate) fn get_ref(&self) -> &Syntax { &self.reference }
 
     #[inline]
+    /// Lean's `withReuseContext`: `stx` as the reference, its elaboration errors suppressed only if it has a parse
+    /// error itself.
+    pub(crate) fn with_reuse_context<T>(&mut self, stx: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let outer = self.suppress_elab_errors;
+        self.suppress_elab_errors = outer && stx.has_missing();
+        let r = self.with_ref(stx, f);
+        self.suppress_elab_errors = outer;
+        r
+    }
+
     pub(crate) fn with_ref<T>(&mut self, reference: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.retain_meta_traces()?;
         let outer = reference.head_pos().map(|_| std::mem::replace(&mut self.reference, reference.clone()));

@@ -241,7 +241,7 @@ impl<C: Core> Elab<C> {
         let spec = crate::env::Const { name: dest, lparams: c.lparams.clone(), ty, kind: crate::env::Kind::Thm { value, all: crate::env::Block::Alone }, unsafe_: false };
         let exported = self.realized_export(inst, &spec, false);
         let d = super::decl::AuxDecl { name: dest, lparams: c.lparams.clone(), ty, value, kind, exported, unsafe_: false, partial: false, all: crate::env::Block::Alone };
-        self.add_aux_decl(d, None, None);
+        self.add_aux_decl(d, None, None)?;
         Ok(())
     }
 

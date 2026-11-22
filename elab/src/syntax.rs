@@ -248,6 +248,14 @@ impl Syntax {
     pub fn is_missing(&self) -> bool {
         matches!(&*self.0, Node::Missing)
     }
+    /// Lean's `hasMissing`.
+    pub fn has_missing(&self) -> bool {
+        match &*self.0 {
+            Node::Missing => true,
+            Node::Node(_, args) => args.iter().any(Syntax::has_missing),
+            _ => false,
+        }
+    }
     pub fn is_ident(&self) -> bool {
         matches!(&*self.0, Node::Ident(..))
     }
