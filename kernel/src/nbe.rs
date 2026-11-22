@@ -344,7 +344,7 @@ pub struct Store {
     lists: Vec<Box<[Level]>>,
     list_ids: FxHashMap<Box<[Level]>, List>,
     nats: Vec<Arc<BigUint>>,
-    nat_ids: FxHashMap<BigUint, V>,
+    nat_ids: FxHashMap<Arc<BigUint>, V>,
     substs: Vec<Subst>,
     locals: Vec<LocalInfo>,
     /// Applications by function and argument; projections by `projections`.
@@ -1351,7 +1351,8 @@ impl<'a> Engine<'a> {
             return v;
         }
         let i = id(self.s.nats.len());
-        self.s.nats.push(Arc::new(n.clone()));
+        let n = Arc::new(n);
+        self.s.nats.push(Arc::clone(&n));
         let v = self.push(Val::Nat(i));
         self.s.nat_ids.insert(n, v);
         v
