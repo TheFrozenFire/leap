@@ -213,7 +213,7 @@ impl<C: Core> Elab<C> {
     pub(crate) fn trace_simp_call(&mut self, stx: &Syntax, used: &UsedSimps) -> R<()> {
         let only = self.mk_simp_only(stx, used)?;
         let msg = self.msg(crate::md!["Try this: ", crate::meta::msg_data::MsgData::Syntax(only)]);
-        self.log_at(&stx.arg(0), super::log::Severity::Info, msg)
+        self.log_at(&stx.arg(0), super::log::Severity::Information, msg)
     }
 
     /// Lean's `mkSimpOnly`: `stx` (a `simp`, `simp_all` or `dsimp` call) as `… only [args]` with exactly the theorems
