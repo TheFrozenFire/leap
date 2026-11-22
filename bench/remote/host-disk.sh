@@ -1,20 +1,24 @@
 #!/usr/bin/env bash
 # host-disk.sh: the host's disk guard (watch-main.sh runs it every ten minutes). Below 350 GB free on /home, removes
-# the pool's rebuildable data on the host, least recently used first, until 400 GB are free: entries of the
-# verification environment cache (env-cache) and of the file-build cache (build-cache), guards.sh's outputs, lane and bisection worktrees left in /tmp, files of leap-elab's cache (~/.cache/leap; its native objects last), and kernel base files of older kernel ABIs (each export's newest stays). An entry changed in the last six hours,
-# held by a process or locked (env-cache's .lock) stays.
+# the pool's rebuildable data on the host, least recently used first, until 400 GB are free: verification and
+# file-build caches, guard outputs, Cargo check targets, superseded dependency checkpoints, temporary validation
+# worktrees, leap-elab caches (native objects last), and kernel base caches. Recent, open and locked entries stay.
 set -euo pipefail
 python3 - <<'PY'
-import os, shutil, subprocess, time
+from contextlib import ExitStack
+import fcntl, os, re, shutil, subprocess, time
 from pathlib import Path
 home = Path.home(); s = home/'code/leap-scratch'
+repo = home/'code/leap'
+lease_dir = s/'remote/lock'
 LOW, HIGH, RECENT = 350, 400, 6 * 3600
 def free():
     st = os.statvfs(home); return st.f_bavail * st.f_frsize / 2**30
 if free() >= LOW:
     raise SystemExit
 def newest(p):
-    t = p.lstat().st_mtime
+    try: t = p.lstat().st_mtime
+    except FileNotFoundError: return 0
     for root, dirs, files in os.walk(p):
         for n in dirs + files:
             try: t = max(t, os.lstat(os.path.join(root, n)).st_mtime)
@@ -23,23 +27,78 @@ def newest(p):
 cands = [p for d in ('env-cache', 'build-cache') if (s/d).is_dir() for p in (s/d).iterdir() if p.is_dir()]
 cands += [p for p in (s/'guards').glob('*') if p.is_dir()]
 cands += [p for p in Path('/tmp').glob('lane.*')] + [p for p in Path('/tmp').glob('bisect.*')]
+# The check slots own their persistent targets. Worktree-local Cargo check outputs use either slot.
+slots = tuple(lease_dir/p for p in ('host-1', 'host-2'))
+locks = {}
+for slot in slots:
+    target = s/'check-target'/slot.name
+    if target.is_dir() and not target.is_symlink():
+        locks[target] = (slot,)
+worktrees = subprocess.check_output(['git', '-C', str(repo), 'worktree', 'list', '--porcelain', '-z'])
+for item in worktrees.split(b'\0'):
+    if item.startswith(b'worktree '):
+        worktree = Path(os.fsdecode(item.removeprefix(b'worktree ')))
+        target = worktree/'elab/target'
+        debug = target/'debug'
+        if 'heldout' not in str(worktree) and not target.is_symlink() and not debug.is_symlink() and (debug/'.cargo-lock').is_file():
+            locks[debug] = slots
+# A superseded daily run keeps its board and logs. The pending run keeps its checkpoints across service restarts.
+pending_file = s/'remote/deps-pending'
+def pending_run():
+    try: return pending_file.read_text().strip()
+    except FileNotFoundError: return ''
+
+pending = pending_run()
+for run in (s/'validate-deps').glob('*'):
+    checkpoints = run/'checkpoints'
+    guard = run/'.lock'
+    if (re.fullmatch(r'[0-9]{4}-[0-9]{4}-[0-9a-f]{9}', run.name) and str(run) != pending and guard.is_file()
+            and checkpoints.is_dir() and newest(checkpoints) < time.time() - 7 * 86400):
+        locks[checkpoints] = (guard,)
+cands += locks.keys()
 # (Its lock files stay: removing one a process holds would let a second take the lock.)
 cands += [Path(r)/f for r, _, fs in os.walk(home/'.cache/leap') for f in fs if not f.endswith('.lock')]
-# Kernel base files (FILE.kernelbase-ABI, beside the export FILE they were made from) other than each export's newest:
-# those of older kernel ABIs, which a gate makes again when it needs one.
+# Kernel base files are rebuilt from their exports when a gate needs them.
 found = subprocess.run(['find', str(s), '-xdev', '(', '-path', str(s/'generations'), '-o', '-name', '.lake', '-o', '-name', '.git',
-                        '-o', '-name', 'target', '-o', '-path', str(s/'env-cache'), '-o', '-path', str(s/'build-cache'), ')', '-prune',
-                        '-o', '-name', '*.kernelbase*', '-type', 'f', '-print'], capture_output=True, text=True).stdout.split()
+                        '-o', '-name', 'target', '-o', '-name', '*heldout*', '-o', '-path', str(s/'env-cache'), '-o', '-path', str(s/'build-cache'), ')', '-prune',
+                        '-o', '(', '-name', '*.kernelbase*', '-o', '-name', '*.gatesnap', ')', '-type', 'f', '-print0'], capture_output=True).stdout.split(b'\0')
 bases = {}
-for f in map(Path, found):
-    bases.setdefault(str(f).split('.kernelbase')[0], []).append(f)
-cands += [f for fs in bases.values() for f in sorted(fs, key=lambda f: f.stat().st_mtime)[:-1]]
-def busy(p):
-    lock = Path(str(p) + '.lock')
-    if lock.exists() and subprocess.run(['flock', '-n', str(lock), 'true']).returncode != 0:
-        return True
-    # A file goes even while open (its reader keeps the inode); a directory in use stays.
-    return p.is_dir() and subprocess.run(['lsof', '+D', str(p)], capture_output=True).stdout.strip() != b''
+for f in (Path(os.fsdecode(name)) for name in found if name):
+    if f.suffix == '.gatesnap':
+        cands.append(f)
+    else:
+        bases.setdefault(str(f).split('.kernelbase')[0], []).append(f)
+for fs in bases.values():
+    fs.sort(key=newest)
+    cands.extend(fs[:-1])
+    # A base can be rebuilt from its export. Keep its most recent version warm for a day.
+    if newest(fs[-1]) < time.time() - 86400:
+        cands.append(fs[-1])
+
+def remove(p):
+    with ExitStack() as stack:
+        side_lock = Path(str(p) + '.lock')
+        for lock in (*locks.get(p, ()), side_lock):
+            if not lock.exists():
+                continue
+            handle = stack.enter_context(lock.open('a'))
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+        if p.name == 'checkpoints' and str(p.parent) == pending_run():
+            return False
+        if p.is_dir() and subprocess.run(['lsof', '+D', str(p)], capture_output=True).stdout.strip():
+            return False
+        if ('.kernelbase' in p.name or p.suffix == '.gatesnap') and subprocess.run(['lsof', '--', str(p)], capture_output=True).stdout.strip():
+            return False
+        if p.parent == Path('/tmp'):
+            subprocess.run(['git', '-C', str(repo), 'worktree', 'remove', '--force', str(p)], capture_output=True)
+        if p.is_dir() and not p.is_symlink():
+            shutil.rmtree(p, ignore_errors=True)
+        else:
+            p.unlink(missing_ok=True)
+        return not p.exists()
 before, removed = free(), []
 # The native objects last: VMs fetch them from here (lib.sh's native_objects_get), and each takes minutes to compile.
 objects = home/'.cache/leap/native/objects'
@@ -48,16 +107,8 @@ for _, t, p in sorted((objects in p.parents, newest(p), p) for p in cands):
         break
     if time.time() - t < RECENT:
         continue
-    if busy(p):
-        continue
-    if p.parent == Path('/tmp'):
-        subprocess.run(['git', '-C', str(home/'code/leap'), 'worktree', 'remove', '--force', str(p)], capture_output=True)
-    if p.is_dir() and not p.is_symlink():
-        shutil.rmtree(p, ignore_errors=True)
-    else:
-        p.unlink(missing_ok=True)
-    Path(str(p) + '.lock').unlink(missing_ok=True)
-    removed.append(p.name)
-subprocess.run(['git', '-C', str(home/'code/leap'), 'worktree', 'prune'])
+    if remove(p):
+        removed.append(p.name)
+subprocess.run(['git', '-C', str(repo), 'worktree', 'prune'])
 print(f'host disk: {before:.0f} GB free; removed {len(removed)} entries ({", ".join(removed[:6])}{" …" if len(removed) > 6 else ""}); {free():.0f} GB free')
 PY

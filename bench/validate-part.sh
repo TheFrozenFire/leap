@@ -7,6 +7,8 @@
 #                   OUT/verification/{term,tac}/P, verification-P.log;
 #   files-P         the file build of project P (bench/file-build/board.sh's build): OUT/files/P, files/P.log; with
 #                   MODULEs, of those modules and the project modules they import.
+#   perf-P          repeat the given guard closure for project P after warming its native build cache:
+#                   OUT/performance/files/P and its log. Uses the same release build as the landing guard.
 #   rc-check        the elaborator built with lean-rt's `rc-check` feature (elab/target/rc), file-building for each
 #                   project the modules of rc_modules below and the project modules they import, with native code
 #                   (compiled checked, as rc-check's runtime is): OUT/rc-check/P, rc-check/P.log, and
@@ -66,6 +68,23 @@ case $part in
     p=${part#files-}
     mkdir -p "$out/files"
     file_build "$bin" "$p" "$out/files/$p" "$@"
+    ;;
+  perf-*)
+    p=${part#perf-}
+    [ "$#" -gt 0 ] || { echo "no performance targets for $p" >&2; exit 2; }
+    mkdir -p "$out/performance/files"
+    dest=$out/performance/files/$p
+    warm=$(mktemp -d)
+    trap 'rm -rf "$warm"' EXIT
+    file_build "$bin" "$p" "$warm/$p" "$@"
+    if ! grep -q '^file build: ' "$warm/$p.log" || grep -q '^build failed: ' "$warm/$p.log"; then
+      cp "$warm/$p.log" "$dest.log"
+      exit 1
+    fi
+    rm -rf "$warm/$p"
+    file_build "$bin" "$p" "$dest" "$@"
+    grep -q '^file build: ' "$dest.log"
+    ! grep -q '^build failed: ' "$dest.log"
     ;;
   rc-check|rc-check-interp)
     d=$out/$part

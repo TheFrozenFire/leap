@@ -327,9 +327,51 @@ impl LocalTable {
     }
 }
 
-/// The environment's part of the store, as slices (from a mapped snapshot).
+/// Immutable dependency nodes. All node reads borrow this owner, so releasing the
+/// mapping between modules cannot overlap a borrow of its contents.
+pub struct BaseNodes {
+    nodes: std::ptr::NonNull<[Node]>,
+    image: Option<memmap2::Mmap>,
+}
+
+impl BaseNodes {
+    pub fn from_static(nodes: &'static [Node]) -> Self {
+        Self { nodes: std::ptr::NonNull::from(nodes), image: None }
+    }
+
+    pub(crate) fn from_snapshot(image: Option<memmap2::Mmap>, prefix: Option<usize>) -> Self {
+        let nodes: &[Node] = image.as_ref().map_or(&[], |map| bytemuck::cast_slice(&map[..]));
+        let nodes = std::ptr::NonNull::from(&nodes[..prefix.unwrap_or(nodes.len())]);
+        Self { nodes, image }
+    }
+
+    pub(crate) fn release_pages(&mut self) {
+        if let Some(image) = &mut self.image {
+            // SAFETY: this owner exclusively borrows the mapped range. Snapshot writers
+            // replace the file by rename, so subsequent faults restore the same nodes.
+            unsafe { image.unchecked_advise(memmap2::UncheckedAdvice::DontNeed) }.expect("release dependency node pages");
+        }
+    }
+}
+
+impl Default for BaseNodes {
+    fn default() -> Self { Self::from_static(&[]) }
+}
+
+impl std::ops::Deref for BaseNodes {
+    type Target = [Node];
+
+    #[inline]
+    fn deref(&self) -> &[Node] {
+        // SAFETY: the node slice is static or comes from the immutable mapping owned by self.
+        unsafe { self.nodes.as_ref() }
+    }
+}
+
+/// The dependency terms and their lookup tables.
+#[derive(Default)]
 pub struct Base<'a> {
-    pub nodes: &'a [Node],
+    pub nodes: BaseNodes,
     pub info: &'a [Info],
     pub properties: &'a [u16],
     /// Open-addressing index of `nodes` by hash, with fingerprints above `id + 1`, 0 empty.
@@ -550,7 +592,7 @@ impl<'a, T> IntoIterator for &'a Pool<T> {
 }
 
 pub struct Exprs {
-    base_nodes: &'static [Node],
+    base_nodes: BaseNodes,
     base_info: &'static [Info],
     base_properties: &'static [u16],
     base_table: &'static [u32],
@@ -722,7 +764,7 @@ impl Exprs {
     }
     /// Write canonical snapshot nodes in id order, excluding application spine caches.
     pub fn write_nodes(&self, out: &mut impl std::io::Write) -> std::io::Result<()> {
-        out.write_all(bytemuck::cast_slice(self.base_nodes))?;
+        out.write_all(bytemuck::cast_slice(&self.base_nodes))?;
         let mut buffer = Vec::with_capacity(4096);
         for chunk in self.nodes.local().chunks(4096) {
             buffer.clear();
@@ -1020,7 +1062,8 @@ impl Exprs {
         Ok(())
     }
 
-    pub(crate) fn release_persisted_pages(&mut self) {
+    pub(crate) fn release_file_pages(&mut self) {
+        self.base_nodes.release_pages();
         let Some(page) = self.persistent_page_size else { return; };
         self.nodes.release_persisted(page);
         self.properties.release_persisted(page);
@@ -1148,7 +1191,7 @@ mod tests {
             let encoded = encode_index(&raw, infos);
             assert_eq!(raw.len(), encoded.len());
             for (&s, &e) in raw.iter().zip(&encoded) { assert_eq!(s == 0, e == 0); }
-            let ex = Exprs::new(Base { nodes, info: infos, properties: Vec::leak(vec![0; infos.len()]), table: Vec::leak(encoded) }, Vec::new(), Vec::new(), Vec::new());
+            let ex = Exprs::new(Base { nodes: BaseNodes::from_static(nodes), info: infos, properties: Vec::leak(vec![0; infos.len()]), table: Vec::leak(encoded) }, Vec::new(), Vec::new(), Vec::new());
             for (i, n) in nodes.iter().enumerate() {
                 assert_eq!(ex.base_find(n, infos[i].hash), Some(Expr(i as u32)));
                 assert_eq!(ex.base_find(&Node::of(E::Nat(i as u64 + nodes.len() as u64)), infos[i].hash), None);
@@ -1170,7 +1213,7 @@ mod tests {
         let lv = LevelStore::new();
         let nodes = Box::leak(vec![Node::of(E::Nat(7)), Node::of(E::App(Expr(0), Expr(0)))].into_boxed_slice());
         let infos = Box::leak(vec![Info::default(); nodes.len()].into_boxed_slice());
-        let mut ex = Exprs::new(Base { nodes, info: infos, properties: &[0, 0], table: &[] }, Vec::new(), Vec::new(), Vec::new());
+        let mut ex = Exprs::new(Base { nodes: BaseNodes::from_static(nodes), info: infos, properties: &[0, 0], table: &[] }, Vec::new(), Vec::new(), Vec::new());
         assert_eq!(ex.app_head(Expr(1)), (Expr(0), 1));
         let kept = ex.intern(&lv, Node::of(E::App(Expr(1), Expr(0))));
         assert_eq!(ex.app_head(kept), (Expr(0), 2));
@@ -1211,7 +1254,7 @@ mod tests {
         let nodes: Vec<_> = (0..4096).map(|i| {
             st.ex.intern_persisted(&st.lv, Node::of(E::BVar(i))).unwrap()
         }).collect();
-        st.ex.release_persisted_pages();
+        st.ex.release_file_pages();
         for (i, e) in nodes.into_iter().enumerate() {
             let i = i as u32;
             assert_eq!(st.ex.get(e), E::BVar(i));
@@ -1220,7 +1263,7 @@ mod tests {
         }
         let node = Node::of(E::BVar(4096));
         let e = st.ex.intern_persisted(&st.lv, node).unwrap();
-        st.ex.release_persisted_pages();
+        st.ex.release_file_pages();
         assert_eq!(st.ex.lbr(e), 4097);
     }
 

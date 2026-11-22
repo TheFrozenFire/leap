@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Score compatibility and performance of a paired guard run."""
+from pathlib import Path
+import sys
+
+here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here.parent))
+from performance import LIMITS, compare, files, own, project_changes, regression, stock_allowance, stock_costs
+
+out = Path(sys.argv[1])
+before, after = files(out / 'reference'), files(out)
+costs = stock_costs(here.parent.parent, *sys.argv[2:])
+want = {}
+for line in (here / 'guards.txt').read_text().splitlines():
+    if line.strip() and not line.startswith('#'):
+        project, module = line.split()
+        want.setdefault(project, set()).add(module)
+
+scores = {c.item: c for c in project_changes(out / 'reference', out, want.keys(), costs)}
+bad = 0
+for project, targets in want.items():
+    rows = after.get(project, {})
+    reference = before.get(project, {})
+    print(f'{project}: compatible {sum(own(row) for row in rows.values())}/{len(rows)} ({len(targets)} guards)')
+    for module in sorted((targets | reference.keys()) - rows.keys()):
+        print(f'  not built: {module}')
+        bad += 1
+    for module in sorted(targets - reference.keys()):
+        print(f'  missing from reference: {module}')
+        bad += 1
+    for module, row in sorted(rows.items()):
+        if not own(row):
+            reason = 'on stand-ins' if row['onStandIns'] else (row.get('reason') or row.get('firstDifference') or row['status'])
+            print(f'  {module}: {row["status"]}, {str(reason)[:200]}')
+            bad += 1
+
+    for metric in LIMITS:
+        change = scores.get(f'{metric} {project}')
+        if change is None:
+            print(f'  {project}: missing comparable closure {metric}')
+            bad += 1
+        else:
+            failed = regression(change)
+            print(f'  {"regression " if failed else ""}{change.report()}')
+            bad += failed
+
+    deltas = list(compare(before, after, {project}))
+    instructions = sorted((c for c in deltas if c.metric == 'instructions'), key=lambda c: c.increase)
+    increases = [c for c in reversed(instructions) if c.increase > 0][:3]
+    decreases = [c for c in instructions if c.increase < 0][:3]
+    for change in increases + decreases:
+        print(f'    {change.report()}')
+    for change in deltas:
+        if amount := stock_allowance(change, costs):
+            _, reason = costs[change.item]
+            print(f'    stock cost {change.report()} (up to {amount:,} justified). {reason}')
+print('guards: pass' if not bad else f'guards: FAIL ({bad} issues), logs in {out}')
+sys.exit(bool(bad))

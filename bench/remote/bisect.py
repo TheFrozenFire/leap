@@ -20,10 +20,10 @@ here = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(here.parent))
 from passes import passes
+from performance import LIMITS, comparable_projects, project_changes, regression, stock_costs
 
 out = Path(sys.argv[1]).resolve()
 repo = here.parent.parent
-s = Path.home() / 'code/leap-scratch'
 
 
 def git(*a):
@@ -32,7 +32,9 @@ def git(*a):
 
 # (An rc-check, rc-check-interp or interp item's report follows it, indented.)
 items = [l for l in (out / 'newly-failing.txt').read_text().splitlines() if l and not l[0].isspace()]
-prev = (s / 'validate' / (out / 'previous').read_text().strip() / 'revision').read_text().strip()
+previous = out.parent / (out / 'previous').read_text().strip()
+prev = (previous / 'revision').read_text().strip()
+prior_performance = previous / 'performance'
 head = (out / 'revision').read_text().strip()
 commits = git('rev-list', '--first-parent', '--reverse', f'{prev}..{head}').split()
 # No round starts after this; the ranges still open are reported unresolved.
@@ -84,6 +86,10 @@ def passing_again():
         rev = r.read_text().strip()
         if rev != head and subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', head, rev]).returncode == 0:
             ok = set((d / 'passes.txt').read_text().splitlines())
+            if any(i.split(' ', 1)[0] in LIMITS for i in reps):
+                costs = stock_costs(repo, prev, rev)
+                ok.update(c.item for c in project_changes(prior_performance, d / 'performance',
+                                                          comparable_projects(previous, d), costs) if not regression(c))
             if all(i in ok for i in reps):
                 return d.name
     return None
@@ -107,7 +113,7 @@ stopped = None
 
 def spec(group):
     """probe.sh's part arguments for the items."""
-    parts, modules = set(), {}
+    parts, modules, performance = set(), {}, set()
     for item in group:
         kind, rest = item.split(' ', 1)
         if kind == 'term':
@@ -116,28 +122,39 @@ def spec(group):
             parts.add(f'verification-{rest.split(" ", 1)[0]}')
         elif kind in ('rc-check', 'rc-check-interp', 'interp'):
             parts.add(kind)
+        elif kind in LIMITS:
+            performance.add(rest)
         else:
             p, m = rest.split(' ', 1)
             modules.setdefault(p, set()).add(m)
-    return sorted(parts) + [f'files-{p}:{",".join(sorted(ms))}' for p, ms in sorted(modules.items())]
+    parts.update(f'perf-{p}' for p in performance)
+    options = ['--performance-base', prev, ','.join(sorted(performance))] if performance else []
+    return options + sorted(parts) + [f'files-{p}:{",".join(sorted(ms))}' for p, ms in sorted(modules.items())]
 
 
 def probe(commit, group):
     """The items of group that fail at commit, and whether commit built."""
     d = out / 'bisect' / commit[:12]
     r = subprocess.run([str(here / 'probe.sh'), commit, str(d), *spec(group)], capture_output=True, text=True)
-    if r.returncode == 3:
-        return set(group), False
-    if r.returncode == 4:
-        refused.add(commit)
-        return set(group), False
+    performance = {i for i in group if i.split(' ', 1)[0] in LIMITS}
+    if r.returncode in (3, 4):
+        if r.returncode == 4:
+            refused.add(commit)
+        return set(group) - performance, False, performance
     if r.returncode != 0:
         raise RuntimeError(f'probe.sh {commit[:12]} failed: {r.stderr[-2000:]}')
     ok = passes(d)[0]
-    return {i for i in group if i not in ok}, True
+    bad = {i for i in group if i not in performance and i not in ok}
+    changes = {}
+    if performance:
+        costs = stock_costs(repo, prev, commit)
+        changes = {c.item: c for c in project_changes(d / 'reference', d / 'performance',
+                                                       {i.split()[1] for i in performance}, costs)}
+        bad.update(i for i in performance & changes.keys() if regression(changes[i]))
+    return bad, True, performance - changes.keys()
 
 
-known = {}  # commit: ({item: whether it fails there}, whether it built)
+known = {}  # commit: ({item: True for failure, False for pass, None without a measurement}, whether it built)
 refused = set()  # commits whose exporter writes another format than the probed generation has (probe.sh's exit 4)
 
 
@@ -149,11 +166,12 @@ def run_round(jobs):
     todo = [c for c in merged if merged[c]]
     if todo:
         with ThreadPoolExecutor(max_workers=len(todo)) as ex:
-            for c, (f, built) in zip(todo, ex.map(lambda c: probe(c, merged[c]), todo)):
+            for c, (f, built, unknown) in zip(todo, ex.map(lambda c: probe(c, merged[c]), todo)):
                 seen, _ = known.setdefault(c, ({}, built))
-                seen.update({i: i in f for i in merged[c]})
+                seen.update({i: None if i in unknown else i in f for i in merged[c]})
                 known[c] = (seen, known[c][1] and built)
-    return {c: ({i for i, bad in known[c][0].items() if bad}, known[c][1]) for c in merged}
+    return {c: ({i for i, bad in known[c][0].items() if bad}, known[c][1],
+                {i for i, bad in known[c][0].items() if bad is None}) for c in merged}
 
 
 def search(chain, group):
@@ -174,11 +192,13 @@ def search(chain, group):
         ranges = done
         for lo, hi, g in open_:
             mid = (lo + hi) // 2
-            f, built = results[chain[mid]]
+            f, built, unknown = results[chain[mid]]
             if not built:
                 broken.add(chain[mid])
             fail = sorted(set(g) & f)
-            ok = sorted(set(g) - f)
+            ok = sorted(set(g) - f - unknown)
+            if missing := sorted(set(g) & unknown):
+                unresolved.append((chain[lo] if lo >= 0 else None, chain[hi], missing))
             if fail:
                 ranges.append((lo, mid, fail))
             if ok:
@@ -202,12 +222,15 @@ def resolve(c, group):
         return {c: group}
     results = run_round([(p, group) for p in parents])
     base = git('merge-base', *parents)
-    found, rest = {}, set(group)
+    missing = set(group) & set().union(*(results[p][2] for p in parents))
+    if missing:
+        unresolved.append((base, c, sorted(missing)))
+    found, rest = {}, set(group) - missing
     for p in parents:
-        f, built = results[p]
+        f, built, _ = results[p]
         if not built:
             broken.add(p)
-        g = sorted(set(group) & f)
+        g = sorted((set(group) - missing) & f)
         if not g:
             continue
         rest -= set(g)
@@ -245,7 +268,11 @@ elif commits and reps:
     # input that changed since the previous run), not through a commit, and are not bisected.
     ends = run_round([(commits[-1], reps), (prev, reps)])
     failing = ends[commits[-1]][0]
-    unreproduced = sorted(set(reps) - failing)
+    missing = ends[commits[-1]][2] | ends[prev][2]
+    if missing:
+        unresolved.append((prev, head, sorted(missing)))
+    unreproduced = sorted(set(reps) - failing - missing)
+    failing -= missing
     prev_failing, prev_broken = ends[prev][0], not ends[prev][1]
     if not prev_broken:
         data = sorted(failing & prev_failing)
@@ -290,7 +317,7 @@ if prev_broken:
     why = 'its exporter writes another export format than the probed generation has' if prev in refused else 'it did not build in a focused run'
     lines.append(f'the previous run\'s revision {prev[:12]} was not probed ({why}): the culprits are not checked against it')
 for lo, hi, g in unresolved:
-    lines.append(f'unresolved between {lo[:12] if lo else "the previous revision"} and {hi[:12]} (the bisection stopped):')
+    lines.append(f'unresolved between {lo[:12] if lo else "the previous revision"} and {hi[:12]}:')
     lines += [f'  {i}' for i in g]
 if stopped:
     lines.append(f'the bisection stopped early: {stopped}')
