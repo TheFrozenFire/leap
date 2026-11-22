@@ -352,7 +352,8 @@ impl<C: Core> Elab<C> {
     pub fn elab_app_stx(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let f = stx.arg(0);
         let (named, args, ellipsis) = self.expand_app_args(stx.arg(1).args());
-        self.elab_app_aux(&f, named, args, ellipsis, expected)
+        let value = self.elab_app_aux(&f, named, args, ellipsis, expected)?;
+        Ok(self.annotate_rec_app(stx, value))
     }
 
     /// Lean's `expandArgs`: named arguments, positional arguments, and the ellipsis flag.
@@ -374,7 +375,29 @@ impl<C: Core> Elab<C> {
         (named, args, ellipsis)
     }
     pub fn elab_atom(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        self.elab_app_aux(stx, Vec::new(), Vec::new(), false, expected)
+        let value = self.elab_app_aux(stx, Vec::new(), Vec::new(), false, expected)?;
+        Ok(self.annotate_rec_app(stx, value))
+    }
+
+    /// `annotateIfRec`: preserve the reference while a recursive call is elaborated,
+    /// including distinct occurrences of identical terms.
+    fn annotate_rec_app(&mut self, stx: &Syntax, value: Expr) -> Expr {
+        if !self.save_rec_app_syntax || self.aux_rec_decls.is_empty() {
+            return value;
+        }
+        let E::FVar(f) = self.m.st_ref().get(self.m.st_ref().app_fn(value)) else { return value };
+        if self.aux_rec_name(f).is_none() {
+            return value;
+        }
+        let source = self.parser_view.as_ref().map_or_else(|| "".into(), |view| view.src.clone());
+        let syntax = crate::expr::syntax_value::SyntaxValue::capture(stx, &self.m.st_ref().names, &source);
+        let key = self.m.n("_recApp");
+        let mut fields = vec![(key, crate::expr::KVal::Syntax(syntax.into()))];
+        if let Some(pos) = stx.head_pos() {
+            fields.push((self.m.n("_recAppPos"), crate::expr::KVal::Nat(pos.into())));
+        }
+        let kv = self.m.st().kv(&fields);
+        self.m.st().mdata(kv, value)
     }
 
     fn elab_app_aux(&mut self, f: &Syntax, named: Vec<NamedArg>, args: Vec<Arg>, ellipsis: bool, expected: Option<Expr>) -> R<Expr> {
@@ -1698,9 +1721,7 @@ impl<C: Core> Elab<C> {
                                 let n = s.named[0].name;
                                 return err(format!("invalid argument name '{}'", self.m.st().names.display(n)));
                             }
-                            let ft = self.m.infer(s.f)?;
-                            let ft = self.m.instantiate_mvars(ft);
-                            return err(format!("function expected: {} : {}", self.show(s.f), self.show(ft)));
+                            return self.throw_application_function_expected(s);
                         }
                     }
                 }
@@ -1708,6 +1729,36 @@ impl<C: Core> Elab<C> {
                 return self.finalize(s);
             }
         }
+    }
+
+    /// The function type is still not a forall after synthesis and coercion.
+    fn throw_application_function_expected(&mut self, state: &AppState) -> R<Expr> {
+        use crate::meta::msg_data::MsgData;
+
+        let ty = self.m.infer(state.f)?;
+        let ty = self.m.instantiate_mvars(ty);
+        let mut parts = vec![
+            "Function expected at".into(),
+            MsgData::indent_expr(state.f),
+            "\nbut this term has type".into(),
+            MsgData::indent_expr(ty),
+        ];
+        if let Some(arg) = state.args.first() {
+            let arg = match arg {
+                Arg::Expr(e) => MsgData::Expr(*e),
+                Arg::Stx(stx) => MsgData::Syntax(stx.clone()),
+            };
+            parts.push(MsgData::note(crate::md![
+                "Expected a function because this term is being applied to the argument",
+                MsgData::indent_d(arg),
+            ]));
+        }
+        if let E::FVar(id) = self.m.st_ref().get(state.f)
+            && self.auto_bound.as_ref().is_some_and(|vars| vars.contains(&state.f))
+        {
+            parts.push(MsgData::AutoImplicitFailure { name: self.m.local_name(self.m.lctx(), id), expected: "a function" });
+        }
+        self.throw_msg(MsgData::Compose(parts))
     }
 }
 

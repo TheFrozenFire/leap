@@ -21,6 +21,7 @@ pub struct ModuleSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::Core;
     use crate::env::Store;
 
     #[test]

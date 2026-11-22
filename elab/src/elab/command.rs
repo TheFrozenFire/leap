@@ -579,7 +579,7 @@ impl<C: Core> Elab<C> {
             let scope = me.scope.clone();
             scope.sync(&mut me.m);
             me.with_command_aux_names(|me| {
-                let r = me.elab_mutual_defs(&views, &vars);
+                let r = me.elab_mutual_defs(&mut views, &vars);
                 me.scope = scope;
                 me.file_declaration_add(&cmds, &names, r)?;
                 for (i, d) in cmds.iter().enumerate() {
@@ -760,7 +760,6 @@ impl<C: Core> Elab<C> {
         if c.arg(1).kind() == self.k.definition && self.m.opts().warn_class_def_reducibility {
             self.class_def_checks.push((name, c.arg(1)));
         }
-        self.implicit_defeq(c, name)?;
         self.publish_pending_entries();
         Ok(())
     }
@@ -841,7 +840,7 @@ impl<C: Core> Elab<C> {
                 let class = Syntax::node(self.m.n("Lean.Parser.Attr.class"), vec![]);
                 attributes.insert(0, Syntax::node(self.k.attr_instance, vec![Syntax::missing(), class]));
             }
-            attrs.push(attributes);
+            attrs.push(self.elab_attr_instances(&attributes)?);
             let name = self.file_decl_name(c)?;
             names.push(name);
         }
@@ -926,7 +925,7 @@ impl<C: Core> Elab<C> {
                 let mut later = Vec::new();
                 for stx in std::mem::take(a) {
                     if stx.atom_val().is_some() { continue; }
-                    let inst = self.expand_attr_instance(&stx)?;
+                    let inst = stx;
                     let attr = self.attr_inst_name(&inst);
                     let attr = self.m.n(&attr);
                     if self.lean_attr_time(attr) == super::lean_meta::AttrTime::BeforeElaboration {
@@ -1602,22 +1601,38 @@ impl<C: Core> Elab<C> {
         Ok((outs, out_levels))
     }
 
-    /// The name of the attribute of the `attrInstance` `inst` (Lean's `elabAttr`): a simple attribute's identifier
-    /// without macro scopes (a quotation's `irreducible`), else the last component of the attribute syntax's kind,
-    /// which names the attribute it registers (`rust_type`'s `rustType`).
-    /// Lean's `elabAttr`: expand the attribute's syntax before the handler receives it, including its arguments.
-    pub(super) fn expand_attr_instance(&mut self, inst: &Syntax) -> R<Syntax> {
-        let original = inst.arg(1);
-        let exporting = self.replace_exporting(false);
-        let attr = self.expand_attr_macros(&original, 0);
-        self.set_exporting(exporting);
-        let attr = attr?;
-        if std::rc::Rc::ptr_eq(&attr.0, &original.0) {
-            return Ok(inst.clone());
+    /// Elaborate each attribute in private visibility and retain the well-formed instances.
+    pub(super) fn elab_attr_instances(&mut self, attrs: &[Syntax]) -> R<Vec<Syntax>> {
+        let mut instances = Vec::new();
+        for inst in attrs.iter().filter(|a| a.atom_val().is_none()) {
+            match self.with_ref(inst, |me| me.elab_attr_instance(inst)) {
+                Ok(instance) => instances.push(instance),
+                Err(ex) => self.log_exception(&ex)?,
+            }
         }
-        let mut args = inst.args().to_vec();
-        args[1] = attr;
-        Ok(Syntax::with_info(crate::syntax::Node::Node(inst.kind(), args), inst.1))
+        Ok(instances)
+    }
+
+    fn elab_attr_instance(&mut self, inst: &Syntax) -> R<Syntax> {
+        self.with_exporting(false, |me| {
+            if inst.arg(0).has_atom("scoped") && me.scope.ns.is_anon() {
+                return err("Scoped attributes must be used inside namespaces");
+            }
+            let original = inst.arg(1);
+            let attr = me.expand_attr_macros(&original, 0)?;
+            let Some(name) = me.attr_syntax_name(&attr) else {
+                return me.with_ref(&attr, |_| err("Unknown attribute"));
+            };
+            let instance = if std::rc::Rc::ptr_eq(&attr.0, &original.0) {
+                inst.clone()
+            } else {
+                inst.set_arg(1, attr)
+            };
+            if me.in_file {
+                me.check_attribute_use(name)?;
+            }
+            Ok(instance)
+        })
     }
 
     /// `expandMacros` leaves the macro choices inside a `by` block to the tactic elaborator.
@@ -1640,14 +1655,22 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    pub(super) fn attr_inst_name(&mut self, inst: &Syntax) -> String {
-        let attr = inst.arg(1);
-        if attr.kind() == self.m.n("Lean.Parser.Attr.simple") {
+    fn attr_syntax_name(&mut self, attr: &Syntax) -> Option<Name> {
+        let kind = attr.kind_in(&mut self.m.st().names);
+        if kind == self.m.n("Lean.Parser.Attr.simple") {
             let n = attr.arg(0).ident_name().unwrap_or(Name::ANON);
-            let n = self.m.st().names.erase_macro_scopes(n);
-            return self.m.st_ref().names.display(n);
+            return Some(self.m.st().names.erase_macro_scopes(n));
         }
-        self.m.st_ref().names.last_str(attr.kind()).unwrap_or_default().to_string()
+        let names = &mut self.m.st().names;
+        match names.part(kind) {
+            crate::name::Part::Str(s) => Some(names.mk(Name::ANON, crate::name::Part::Str(s))),
+            _ => None,
+        }
+    }
+
+    pub(super) fn attr_inst_name(&mut self, inst: &Syntax) -> String {
+        let name = self.attr_syntax_name(&inst.arg(1)).unwrap_or(Name::ANON);
+        self.m.st_ref().names.display(name)
     }
 
     /// Whether Lean applies the attribute `inst` after compilation (its `applicationTime`): of the builtin ones,
@@ -1714,18 +1737,16 @@ impl<C: Core> Elab<C> {
     /// Lean's `applyAttributesAt` for one application time: the attributes of `attrs` applied after compilation
     /// when `after_compilation`, else those applied after type checking, in order.
     pub(super) fn apply_decl_attrs_at(&mut self, decl: Name, attrs: &[Syntax], after_compilation: bool) -> R<()> {
-        let attrs: Vec<&Syntax> = attrs.iter().filter(|a| a.atom_val().is_none()).collect();
         // `applyAttributesCore` under `withDeclName`.
         self.with_aux_name_base(decl, |me| {
             for a in attrs {
-                let a = me.expand_attr_instance(a)?;
-                if me.attr_after_compilation(&a) == after_compilation {
+                if me.attr_after_compilation(a) == after_compilation {
                     if after_compilation {
-                        me.defer_attribute(decl, &a);
+                        me.defer_attribute(decl, a);
                         continue;
                     }
                     let before = me.aux_decls.len();
-                    me.apply_attr(decl, &a)?;
+                    me.apply_attr(decl, a)?;
                     me.commit_aux_since(before)?;
                     if me.decl_attrs {
                         me.publish_pending_entries();
@@ -1781,9 +1802,9 @@ impl<C: Core> Elab<C> {
                 self.new_entries.push(rec);
                 return Ok(());
             }
-            // Taken up when the declaration is elaborated: whether importers see its body (the `Exported` its
-            // constants are added with).
-            "expose" | "no_expose" => return Ok(()),
+            "expose" | "no_expose" => {
+                return err(format!("Cannot add attribute `[{name}]`: This attribute can only be added when declaring a `def`"));
+            }
             "init" | "builtin_init" => return self.apply_init_attr(decl, inst, &name),
             "method_specs" => return self.method_specs_attr(decl),
             "reducible" => (crate::info::Red::Reducible, "reducible"),

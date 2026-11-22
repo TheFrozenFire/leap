@@ -232,6 +232,9 @@ pub enum LeanThrow {
     ChangeDefEq,
     ShowDefEq { many: bool },
     MutualCodomain,
+    DefEqAttr { private: bool },
+    /// `resolveLValAux e eType lval`'s exception (`Leap.throwResolveLVal`).
+    ResolveLVal,
     DottedAtomic(Name),
     DottedNoExpectedType(Name),
     DottedInvalidType(Name),
@@ -332,6 +335,8 @@ impl LeanThrow {
             LeanThrow::SimpaOccurs => "Leap.throwSimpaOccurs",
             LeanThrow::SimpaClose => "Leap.throwSimpaClose",
             LeanThrow::MutualCodomain => "Leap.throwMutualCodomain",
+            LeanThrow::DefEqAttr { .. } => "Leap.throwDefEqAttr",
+            LeanThrow::ResolveLVal => "Leap.throwResolveLVal",
             LeanThrow::DottedAtomic(_) => "Leap.throwDottedAtomic",
             LeanThrow::DottedNoExpectedType(_) => "Leap.throwDottedNoExpectedType",
             LeanThrow::DottedInvalidType(_) => "Leap.throwDottedInvalidType",
@@ -596,6 +601,8 @@ pub struct Opts {
     pub max_synth_pending_depth: u32,
     /// `autoImplicit`
     pub auto_implicit: bool,
+    /// `autoLift`
+    pub auto_lift: bool,
     /// `relaxedAutoImplicit`
     pub relaxed_auto_implicit: bool,
     /// `match.ignoreUnusedAlts`
@@ -687,6 +694,7 @@ impl Default for Opts {
             lazy_whnf_core: true,
             max_synth_pending_depth: 1,
             auto_implicit: true,
+            auto_lift: true,
             relaxed_auto_implicit: true,
             match_ignore_unused_alts: false,
             wrap_inferred_instances: true,
@@ -757,6 +765,7 @@ impl Opts {
             "backward.dsimp.instances" => self.dsimp_instances = on,
             "exponentiation.threshold" => self.exponentiation_threshold = value.parse().unwrap_or(u64::MAX),
             "autoImplicit" => self.auto_implicit = on,
+            "autoLift" => self.auto_lift = on,
             "relaxedAutoImplicit" => self.relaxed_auto_implicit = on,
             "match.ignoreUnusedAlts" => self.match_ignore_unused_alts = on,
             "backward.inferInstanceAs.wrap" => self.wrap_inferred_instances = on,
@@ -2089,7 +2098,7 @@ impl Meta {
         // recorded is computed again, and records it again.
         if zeta_undone {
             self.caches.whnf.clear();
-            crate::shared::clear_map(&mut self.caches.diagnostic_whnf);
+            self.caches.diagnostic_whnf.clear();
             self.caches.unfold.clear();
             self.caches.matcher.clear();
             self.whnf_memo = empty_whnf_memo();
@@ -2404,10 +2413,10 @@ impl Meta {
         (caches, memo, infer_memo)
     }
 
-    /// Unify with only the declarations and bodies visible to Lean's `withExporting`.
-    pub fn is_def_eq_exported(&mut self, t: Expr, s: Expr) -> R<bool> {
+    /// Run Meta operations with the exported constants and their exposed bodies.
+    pub fn with_exported_lookup<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
         if self.exported_lookup || !self.is_export_module() {
-            return self.is_def_eq(t, s);
+            return run(self);
         }
         let (caches, memo, infer_memo) = self.reset_reduction_caches();
         let dq = std::mem::take(&mut self.dq);
@@ -2423,7 +2432,7 @@ impl Meta {
         let exporting = std::mem::replace(&mut self.exporting, true);
         self.exported_lookup = true;
 
-        let result = self.is_def_eq(t, s);
+        let result = run(self);
 
         self.exported_lookup = false;
         self.exporting = exporting;

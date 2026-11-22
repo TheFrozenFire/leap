@@ -3,6 +3,7 @@
 //! `add_pre_definitions` can run on stock's pre-definition and the gate compares the constants it makes with
 //! stock's. The constants under the target that value mentions (matchers, abstracted proofs) are copied from stock
 //! as auxiliary declarations, standing in for the front end's.
+use crate::meta::alpha_eq;
 use super::super::Elab;
 use super::super::decl::{AuxDecl, AuxKind, Elaborated};
 use super::termination::TerminationMeasure;
@@ -639,7 +640,7 @@ impl<C: Core> Elab<C> {
                     self.m.mk_lambda(&params, body)
                 })();
                 self.m.set_lctx(saved2);
-                measures.push(TerminationMeasure { structural: false, fn_: m? });
+                measures.push(TerminationMeasure { structural: false, fn_: m?, ref_: crate::syntax::Syntax::missing() });
             }
             Ok((preds, consts, measures))
         })();
@@ -841,21 +842,6 @@ fn deps_under_find<C: Core>(e: &mut Elab<C>, target: Name, es: &[Expr]) -> Vec<c
 
 /// Whether `a` and `b` are equal up to binder names and binder infos. The let/have flag is not compared: stock's
 /// environment exports have `nondep := false` on every let.
-fn alpha_eq(st: &crate::env::Store, a: Expr, b: Expr, seen: &mut rustc_hash::FxHashSet<(Expr, Expr)>) -> bool {
-    if a == b || !seen.insert((a, b)) {
-        return true;
-    }
-    match (st.get(a), st.get(b)) {
-        (E::App(f, x), E::App(g, y)) => alpha_eq(st, f, g, seen) && alpha_eq(st, x, y, seen),
-        (E::Lam(_, _, t, x), E::Lam(_, _, u, y)) | (E::Pi(_, _, t, x), E::Pi(_, _, u, y)) => alpha_eq(st, t, u, seen) && alpha_eq(st, x, y, seen),
-        (E::Let(_, t, v, x, _), E::Let(_, u, w, y, _)) => alpha_eq(st, t, u, seen) && alpha_eq(st, v, w, seen) && alpha_eq(st, x, y, seen),
-        (E::Proj(s, i, x), E::Proj(t, j, y)) => s == t && i == j && alpha_eq(st, x, y, seen),
-        (E::MData(_, x), _) => alpha_eq(st, x, b, seen),
-        (_, E::MData(_, y)) => alpha_eq(st, a, y, seen),
-        _ => false,
-    }
-}
-
 /// `alpha_eq` with abstracted proofs (`_proof_i`) of equal statements identified: ours (`a`'s) and stock's (`b`'s)
 /// may name the same lemma differently, as Lean's module-wide auxiliary lemma cache picks an earlier declaration's.
 fn alpha_eq_proofs<C: Core>(e: &Elab<C>, a: Expr, b: Expr, seen: &mut rustc_hash::FxHashSet<(Expr, Expr)>) -> bool {

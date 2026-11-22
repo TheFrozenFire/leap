@@ -3,7 +3,8 @@ use crate::env::{Store, TCache};
 use crate::expr::{E, Expr, KVal, KV, Node, BI, F_FVAR, F_LPARAM, F_MDATA, F_MVAR, T_APP, T_BVAR, T_LAM, T_LET, T_MDATA, T_PI, T_PROJ};
 use crate::level::{Level, Levels};
 use crate::name::Name;
-use rustc_hash::FxHashMap;
+use num_traits::ToPrimitive;
+use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
 pub type Args = SmallVec<[Expr; 8]>;
@@ -206,6 +207,109 @@ impl Store {
             }
         })
     }
+    /// Move a recursive application annotation across arguments subsequently supplied to the call.
+    /// The recursion compiler can then inspect the entire call, including applications made by tactics.
+    pub(crate) fn hoist_app_annotation(&mut self, e: Expr, marker: Name) -> Expr {
+        fn visit(st: &mut Store, e: Expr, marker: Name, cache: &mut TCache) -> Expr {
+            if st.ex.flags(e) & F_MDATA == 0 {
+                return e;
+            }
+            if let Some(result) = cache.get(e, 0) {
+                return result;
+            }
+            let node = st.get(e);
+            let result = match node {
+                E::App(f, a) => {
+                    let f = visit(st, f, marker, cache);
+                    let a = visit(st, a, marker, cache);
+                    if let E::MData(kv, head) = st.get(f)
+                        && st.kv_get(kv, marker).is_some()
+                    {
+                        let app = st.app(head, a);
+                        let result = st.mdata(kv, app);
+                        cache.put(e, 0, result);
+                        return result;
+                    }
+                    E::App(f, a)
+                }
+                E::Lam(n, bi, t, b) => E::Lam(n, bi, visit(st, t, marker, cache), visit(st, b, marker, cache)),
+                E::Pi(n, bi, t, b) => E::Pi(n, bi, visit(st, t, marker, cache), visit(st, b, marker, cache)),
+                E::Let(n, t, v, b, nd) => E::Let(n, visit(st, t, marker, cache), visit(st, v, marker, cache),
+                    visit(st, b, marker, cache), nd),
+                E::Proj(n, i, a) => E::Proj(n, i, visit(st, a, marker, cache)),
+                E::MData(kv, a) => E::MData(kv, visit(st, a, marker, cache)),
+                _ => node,
+            };
+            let result = if result == node { e } else { st.mk(result) };
+            cache.put(e, 0, result);
+            result
+        }
+        let mut cache = self.pool.take();
+        let result = visit(self, e, marker, &mut cache);
+        self.pool.give(cache);
+        result
+    }
+
+    /// Compare expression leaves by their Lean values, independently of storage promotion.
+    pub(crate) fn same_leaf(&self, a: E, b: E) -> bool {
+        match (a, b) {
+            (E::BVar(a), E::BVar(b)) | (E::MVar(a), E::MVar(b)) => a == b,
+            (E::FVar(a), E::FVar(b)) => self.same_fvar(a, b),
+            (E::Sort(a), E::Sort(b)) => self.lv.same_level(a, b),
+            (E::Const(a, us), E::Const(b, vs)) => a == b && self.lv.same_levels(us, vs),
+            (E::Nat(a), E::Nat(b)) => a == b,
+            (E::BigNat(a), E::BigNat(b)) => self.ex.bignats[a as usize] == self.ex.bignats[b as usize],
+            (E::Nat(a), E::BigNat(b)) | (E::BigNat(b), E::Nat(a)) => self.ex.bignats[b as usize].to_u64() == Some(a),
+            (E::Str(a), E::Str(b)) => self.ex.strs[a as usize] == self.ex.strs[b as usize],
+            _ => false,
+        }
+    }
+
+    /// Lean's `Expr.eqv`: compare the tree up to binder names and binder annotations.
+    pub(crate) fn expr_eqv(&self, a: Expr, b: Expr) -> bool {
+        self.expr_equal(a, b, false)
+    }
+
+    /// Compare the Lean expressions, including binder names and annotations when requested.
+    pub(crate) fn expr_equal(&self, a: Expr, b: Expr, binders: bool) -> bool {
+        if a == b {
+            return true;
+        }
+        let mut todo = SmallVec::<[(Expr, Expr); 8]>::new();
+        let mut seen = FxHashSet::default();
+        todo.push((a, b));
+        while let Some((a, b)) = todo.pop() {
+            if a == b || !seen.insert((a, b)) {
+                continue;
+            }
+            match (self.get(a), self.get(b)) {
+                (E::App(f, x), E::App(g, y)) => todo.extend([(x, y), (f, g)]),
+                (E::Lam(n, bi, t, x), E::Lam(m, bj, u, y))
+                | (E::Pi(n, bi, t, x), E::Pi(m, bj, u, y)) if !binders || n == m && bi == bj => {
+                    todo.extend([(x, y), (t, u)]);
+                }
+                (E::Let(n, t, v, x, nd), E::Let(m, u, w, y, ne)) if nd == ne && (!binders || n == m) => {
+                    todo.extend([(x, y), (v, w), (t, u)]);
+                }
+                (E::MData(k, x), E::MData(l, y)) if self.mdata_eqv(k, l) => todo.push((x, y)),
+                (E::Proj(n, i, x), E::Proj(m, j, y)) if n == m && i == j => todo.push((x, y)),
+                (x, y) if self.same_leaf(x, y) => {}
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    fn mdata_eqv(&self, a: KV, b: KV) -> bool {
+        let subset = |a, b| self.kv_entries(a).iter().all(|(key, v)| {
+            self.kv_get(b, *key).is_some_and(|w| match (v, w) {
+                (KVal::Syntax(s), KVal::Syntax(t)) => s.equiv(t),
+                _ => v == w,
+            })
+        });
+        a == b || subset(a, b) && subset(b, a)
+    }
+
     pub fn is_app(&self, e: Expr) -> bool {
         matches!(self.get(e), E::App(..))
     }
@@ -933,6 +1037,27 @@ mod tests {
         st.lv.checkpoint();
         st.ex.set_checkpoint();
         st
+    }
+
+    #[test]
+    fn expression_equality_survives_persistence() {
+        let mut st = store();
+        let name = st.names.of("x");
+        let key = st.names.of("annotation");
+        let u_name = st.names.of("u");
+        let u = st.lv.mk(crate::level::LNode::Param(u_name));
+        let ty = st.sort(u);
+        let value = st.ex.strs.intern("literal".into());
+        let literal = st.mk(E::Str(value));
+        let annotation = st.kv(&[(key, KVal::Bool(true))]);
+        let body = st.mdata(annotation, literal);
+        let original = st.lam(name, BI::Default, ty, body);
+        let persisted = st.persist(original).unwrap();
+        assert_ne!(original, persisted);
+        assert!(st.expr_equal(original, persisted, true));
+        let renamed = st.lam(Name::ANON, BI::Implicit, ty, body);
+        assert!(st.expr_eqv(renamed, persisted));
+        assert!(!st.expr_equal(renamed, persisted, true));
     }
 
     #[test]

@@ -44,6 +44,9 @@ pub enum Info {
     FieldCompletion { stx: Syntax, name: Name, lctx: Ctx, structure: Name },
     /// `CompletionInfo.dotId` for an identifier inferred from the expected type.
     DotCompletion { stx: Syntax, name: Name, lctx: Ctx, expected: Expr },
+    /// Error name completion spans the identifier, including a trailing dot.
+    ErrorNameCompletion { stx: Syntax, partial: Syntax },
+    ErrorName { stx: Syntax, name: Name },
     /// `FieldInfo`.
     Field { proj: Name, field: Name, lctx: Ctx, val: Expr, stx: Syntax },
     /// An inherited field whose default is redeclared.

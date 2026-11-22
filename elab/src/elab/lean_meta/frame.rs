@@ -99,7 +99,7 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     let section = lean_rt::prims::array::mk_array(&section);
     let var_arrays = section_variables(rt).map(|a| a as u64);
     let e = rt.host.elab();
-    let flags = [e.may_postpone, e.err_to_sorry, e.heed_elab_as_elim, e.in_pattern, e.scope.noncomputable, e.scope.meta, e.scope.public, e.scope.expose, e.exporting(), e.check_deprecated];
+    let flags = [e.may_postpone, e.err_to_sorry, e.heed_elab_as_elim, e.save_rec_app_syntax, e.in_pattern, e.scope.noncomputable, e.scope.meta, e.scope.public, e.scope.expose, e.exporting(), e.check_deprecated];
     let env = super::env::environment(rt, module_n)?;
     let mut args = vec![env.argument(rt, f, 0), opts, super::trace_classes() as u64, main_module as u64, ns as u64,
         opens as u64, bx(scope) as u64, prefix as u64, input.ref_stx as u64, lctx as u64, insts as u64, mctx as u64,
@@ -234,13 +234,13 @@ impl Drop for Owned {
 /// `FrameSpec.env`, the environment a run starts in.
 pub(super) const SPEC_ENV: usize = 0;
 
-/// `Out`'s fields: result, env, mctx, nextMacroScope, levelNames, pending, infoTrees, postponed, reduction?.
+/// `Out`'s fields: result, env, mctx, nextMacroScope, levelNames, pending, infoTrees, postponed, diagnostics?.
 pub(super) const OUT_ENV: usize = 1;
 pub(super) const OUT_LEVEL_NAMES: usize = 4;
 pub(super) const OUT_PENDING: usize = 5;
 pub(super) const OUT_INFO_TREES: usize = 6;
 const OUT_POSTPONED: usize = 7;
-const OUT_REDUCTION: usize = 8;
+const OUT_DIAGNOSTICS: usize = 8;
 
 /// Share `Core.State.nextMacroScope` with the native elaborator across a callback.
 pub(super) fn take_macro_scope(state: O) {
@@ -291,7 +291,7 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::State, r: O,
         state::sync(rt, ctor_get(out, 2))?;
         let levels = super::postponed::decode(rt, Ref::from_raw(ctor_get(out, OUT_POSTPONED)))?;
         rt.host.elab().m.replace_postponed_levels(levels);
-        super::diagnostics::collect(rt, ctor_get(out, OUT_REDUCTION));
+        super::diagnostics::collect(rt, ctor_get(out, OUT_DIAGNOSTICS))?;
         // The info trees the run recorded, the native elaborator's where it ran the code.
         let trees = super::info::lean_trees(ctor_get(out, OUT_INFO_TREES));
         rt.host.elab().push_lean_info_trees(trees);

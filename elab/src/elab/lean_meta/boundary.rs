@@ -184,7 +184,8 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: O, core_r
     let f = rt.find_str("Leap.compileDeclarations").expect("compiler declarations entry point");
     let args = [inlines.0 as u64, impls.0 as u64, groups.0 as u64, postpone as u64,
         core_ctx as u64, core_ref as u64, bx(0) as u64];
-    let result = super::env::State(rt.call_borrowing(f, &args)? as O);
+    // The compiler opens its own MetaM while the command may still be elaborating a term.
+    let result = super::env::State(state::isolated(rt, |rt| rt.call_borrowing(f, &args))? as O);
     if unsafe { tag(result.0) } == 0 { return Ok(Ok(())); }
     let ex = unsafe { ctor_get(result.0, 0) };
     let thrown = super::frame::classify(rt, ex)?;
@@ -1281,77 +1282,6 @@ pub(super) fn has_loose_bvar_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64>
         None => Ok(terms::has_loose_bvar(rt, unsafe { arg(a, 0) }, i as u32)? as u64),
     }
 }
-/// Structural equality: ignoring binder names and infos (`eqv`, Lean's `==`) or not (`equal`).
-fn eq_terms<C: Core>(rt: &mut Rt<H<C>>, x: Expr, y: Expr, binders: bool) -> bool {
-    if x == y {
-        return true;
-    }
-    let st = rt.host.elab().m.st_ref();
-    let mut todo = vec![(x, y)];
-    while let Some((x, y)) = todo.pop() {
-        if x == y {
-            continue;
-        }
-        match (st.get(x), st.get(y)) {
-            (E::FVar(a), E::FVar(b)) => {
-                if !st.same_fvar(a, b) { return false; }
-            }
-            (E::App(f, a), E::App(g, b)) => todo.extend([(f, g), (a, b)]),
-            (E::Lam(n, bi, t, b), E::Lam(m, bj, u, c)) | (E::Pi(n, bi, t, b), E::Pi(m, bj, u, c)) => {
-                if binders && (n != m || bi != bj) {
-                    return false;
-                }
-                todo.extend([(t, u), (b, c)]);
-            }
-            (E::Let(n, t, v, b, nd), E::Let(m, u, w, c, ne)) => {
-                if nd != ne || (binders && n != m) {
-                    return false;
-                }
-                todo.extend([(t, u), (v, w), (b, c)]);
-            }
-            (E::Proj(s, i, e), E::Proj(t, j, f)) => {
-                if s != t || i != j {
-                    return false;
-                }
-                todo.push((e, f));
-            }
-            (E::MData(k, e), E::MData(l, f)) => {
-                if k != l {
-                    return false;
-                }
-                todo.push((e, f));
-            }
-            (E::Str(i), E::Str(j)) => {
-                if st.ex.strs[i as usize] != st.ex.strs[j as usize] {
-                    return false;
-                }
-            }
-            (E::BigNat(i), E::BigNat(j)) => {
-                if st.ex.bignats[i as usize] != st.ex.bignats[j as usize] {
-                    return false;
-                }
-            }
-            // A term or level of the lasting segment and an equal one of the declaration's have different ids.
-            (E::Const(n, us), E::Const(m, vs)) => {
-                if n != m || !st.lv.same_levels(us, vs) {
-                    return false;
-                }
-            }
-            (E::Sort(u), E::Sort(v)) => {
-                if !st.lv.same_level(u, v) {
-                    return false;
-                }
-            }
-            (a, b) => {
-                if a != b {
-                    return false;
-                }
-            }
-        }
-    }
-    true
-}
-
 pub(super) fn eq_go<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], binders: bool) -> R<u64> {
     if a[0] == a[1] {
         return Ok(1);
@@ -1369,7 +1299,7 @@ pub(super) fn eq_go<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], binders: bool) -> R<u
         None => None,
     };
     match (x, y) {
-        (Some(x), Some(y)) => Ok(eq_terms(rt, x, y, binders) as u64),
+        (Some(x), Some(y)) => Ok(rt.host.elab().m.st_ref().expr_equal(x, y, binders) as u64),
         _ => Ok(terms::eq(rt, unsafe { arg(a, 0) }, unsafe { arg(a, 1) }, binders)? as u64),
     }
 }
@@ -1634,6 +1564,8 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
                 fixed.push(State(bx(usize::from(*right))));
             } else if let crate::meta::LeanThrow::ShowDefEq { many } = lean {
                 fixed.push(State(bx(usize::from(*many))));
+            } else if let crate::meta::LeanThrow::DefEqAttr { private } = lean {
+                fixed.push(State(bx(usize::from(*private))));
             }
             if let crate::meta::LeanThrow::RewriteEquations(decl, hint) = lean {
                 fixed.push(State(super::syntax::lean_name(&mut rt.host, *decl)));
@@ -1642,7 +1574,7 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
             fixed.extend(args.iter().map(|&x| State(expr(&mut rt.host, x).into_raw())));
             fixed
         }
-        Msg::Data { data, .. } => vec![State(native_msg(rt, data).into_raw())],
+        Msg::Data { data, .. } => vec![State(native_msg(rt, data)?.into_raw())],
     };
     meta_action(rt, lean, &mut args)
 }
@@ -1709,23 +1641,23 @@ pub(super) fn hint_action<C: Core>(rt: &mut Rt<H<C>>, message: &crate::meta::Err
 }
 
 /// `Leap.NativeMsg` of `m` (owned).
-fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::MsgData) -> Obj {
+fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::MsgData) -> R<Obj> {
     use crate::meta::msg_data::MsgData;
     let name = |rt: &mut Rt<H<C>>, n| {
         unsafe { Ref::from_raw(super::syntax::lean_name(&mut rt.host, n)) }.to_owned()
     };
-    match m {
+    Ok(match m {
         MsgData::Text(s) => Obj::ctor(0, [Obj::string(s)], 0),
         MsgData::Expr(e) => Obj::ctor(1, [expr(&mut rt.host, *e)], 0),
         MsgData::Goal(g) => Obj::ctor(2, [super::handles::mvar_name(&mut rt.host, *g)], 0),
         MsgData::ConstName(n) => Obj::ctor(3, [name(rt, *n)], 0),
         MsgData::Name(n) => Obj::ctor(4, [name(rt, *n)], 0),
         MsgData::Line => Obj::scalar(5),
-        MsgData::Nest(k, m) => Obj::ctor(6, [Obj::scalar(*k as usize), native_msg(rt, m)], 0),
-        MsgData::Compose(ms) => Obj::ctor(7, [Obj::array(ms.iter().map(|m| native_msg(rt, m)))], 0),
+        MsgData::Nest(k, m) => Obj::ctor(6, [Obj::scalar(*k as usize), native_msg(rt, m)?], 0),
+        MsgData::Compose(ms) => Obj::ctor(7, [Obj::array(ms.iter().map(|m| native_msg(rt, m)).collect::<R<Vec<_>>>()?.into_iter())], 0),
         MsgData::InlineExpr(e) => Obj::ctor(8, [expr(&mut rt.host, *e)], 0),
-        MsgData::Note(ms) => Obj::ctor(9, [Obj::array(ms.iter().map(|m| native_msg(rt, m)))], 0),
-        MsgData::Tagged(t, m) => Obj::ctor(10, [name(rt, *t), native_msg(rt, m)], 0),
+        MsgData::Note(ms) => Obj::ctor(9, [Obj::array(ms.iter().map(|m| native_msg(rt, m)).collect::<R<Vec<_>>>()?.into_iter())], 0),
+        MsgData::Tagged(t, m) => Obj::ctor(10, [name(rt, *t), native_msg(rt, m)?], 0),
         MsgData::Indent(e) => Obj::ctor(11, [expr(&mut rt.host, *e)], 0),
         MsgData::HasTypeButIsExpected(a, b) => Obj::ctor(12, [expr(&mut rt.host, *a), expr(&mut rt.host, *b)], 0),
         MsgData::Hint(s) => Obj::ctor(13, [Obj::string(s)], 0),
@@ -1734,7 +1666,13 @@ fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::MsgData) ->
             Some(e) => Obj::ctor(1, [expr(&mut rt.host, *e)], 0),
             None => Obj::scalar(0),
         }))], 0),
-    }
+        MsgData::Captured(msg) => match msg.structure() {
+            Some(data) => Obj::ctor(16, [unsafe { Obj::from_raw(data.data(rt)?.into_object()) }], 0),
+            None => Obj::ctor(0, [Obj::string(msg)], 0),
+        },
+        MsgData::Syntax(stx) => Obj::ctor(17, [unsafe { Obj::from_raw(super::syntax::to_lean(&mut rt.host, stx)) }], 0),
+        MsgData::AutoImplicitFailure { name: id, expected } => Obj::ctor(18, [name(rt, *id), Obj::string(expected)], 0),
+    })
 }
 
 /// A partially applied MetaM function, including any erased type arguments before its fixed arguments.

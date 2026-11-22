@@ -483,7 +483,7 @@ impl<C: Core> Elab<C> {
     fn generalize_indices(&mut self, g: u32, x: u32) -> R<GeneralizeIndices> {
         let target = self.goal_type(g);
         let lctx = self.m.lctx();
-        let var_name = self.m.fdecl(x).name;
+        let var_name = self.m.local_name(lctx, x);
         let e = self.m.st().fvar(x);
         let ty = self.m.fdecl(x).ty;
         let ty = self.m.whnf(ty);

@@ -18,12 +18,13 @@ impl<C: Core> Elab<C> {
         let all = crate::env::Block::of(names[0], names.clone());
         let mut out = None;
         for p in clique {
+            let value = self.erase_rec_app_syntax(p.value);
             let kind = AuxKind::Def(Hints::Opaque);
             let exported = self.clique_export(p.name, kind, clique.len());
             if p.name == target {
-                out = Some(Elaborated { all: all.clone(), lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints: Some(Hints::Opaque), exported, groups: Vec::new() });
+                out = Some(Elaborated { all: all.clone(), lparams: p.lparams.clone(), ty: p.ty, value, kind: p.kind, aux_before: self.aux_decls.len(), hints: Some(Hints::Opaque), exported, groups: Vec::new() });
             } else {
-                self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind, exported, unsafe_: true, partial: false, all: all.clone() }, None, None);
+                self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams.clone(), ty: p.ty, value, kind, exported, unsafe_: true, partial: false, all: all.clone() }, None, None);
             }
         }
         // One mutual declaration: one `addDecl`, one `compileDecl`.
@@ -46,6 +47,7 @@ impl<C: Core> Elab<C> {
                 E::Const(n, us) => names.iter().position(|&m| m == n).map(|i| st.cnst_l(recs[i], us)),
                 _ => None,
             });
+            let value = self.erase_rec_app_syntax(value);
             self.add_aux_decl(AuxDecl { name: rec, lparams: p.lparams.clone(), ty: p.ty, value, kind: AuxKind::Def(Hints::Opaque), exported: self.clique_export(rec, AuxKind::Def(Hints::Opaque), clique.len()), unsafe_: false, partial: true, all: crate::env::Block::of(rec, recs.clone()) }, None, None);
         }
         // `addAndCompileUnsafe`: one mutual declaration, one `addDecl` and one `compileDecl`.

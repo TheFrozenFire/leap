@@ -467,6 +467,7 @@ pub struct Elab<C: Core> {
     pub holes_as_synthetic_opaque: bool,
     /// Lean's `ignoreTCFailures` (Lean code's `elabPattern`): a failed instance search leaves its metavariable.
     pub ignore_tc_failures: bool,
+    pub save_rec_app_syntax: bool,
     /// Lean's `suppressElabErrors`: the command being elaborated has a parse error (it has `missing` syntax) and
     /// `showPartialSyntaxErrors` is unset; its elaboration errors are discarded.
     pub suppress_elab_errors: bool,
@@ -661,6 +662,7 @@ impl<C: Core> Elab<C> {
             in_pattern: false,
             holes_as_synthetic_opaque: false,
             ignore_tc_failures: false,
+            save_rec_app_syntax: true,
             suppress_elab_errors: false,
             method_specs: Default::default(),
             pattern_refinement: None,
@@ -1731,10 +1733,9 @@ impl<C: Core> Elab<C> {
     /// Lean's `throwTypeMismatchError header? expectedType eType e` (no header when `header` is empty).
     pub(crate) fn throw_type_mismatch<T>(&mut self, header: &str, expected: Expr, et: Expr, e: Expr) -> R<T> {
         let (ex, et, e) = (self.m.instantiate_mvars(expected), self.m.instantiate_mvars(et), self.m.instantiate_mvars(e));
-        let text = format!("type mismatch: {} : {} expected {}", self.show(e), self.show(et), self.show(ex));
         let header = if header.is_empty() { Name::ANON } else { self.m.st().names.str(Name::ANON, header) };
         let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::TypeMismatch(header), args: vec![ex, et, e] };
-        Err(Ex::Error(self.structured_message(text, msg)))
+        Err(Ex::Error(self.structured_message("Type mismatch".into(), msg)))
     }
 
     fn mk_coe(&mut self, expected: Expr, e: Expr, f: Option<Expr>, header: &str) -> R<Expr> {
@@ -1744,13 +1745,10 @@ impl<C: Core> Elab<C> {
                 let et = self.m.infer(e)?;
                 // `throwTypeMismatchError` with `f?`.
                 let Some(f) = f else { return self.throw_type_mismatch(header, expected, et, e) };
-                let et = self.m.instantiate_mvars(et);
-                let ex = self.m.instantiate_mvars(expected);
                 let e = self.m.instantiate_mvars(e);
-                let text = format!("type mismatch: {} : {} expected {}", self.show(e), self.show(et), self.show(ex));
                 let args = vec![self.m.instantiate_mvars(f), e];
                 let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AppTypeMismatch, args };
-                Err(Ex::Error(self.structured_message(text, msg)))
+                Err(Ex::Error(self.structured_message("Application type mismatch".into(), msg)))
             }
             Err(Ex::Stuck) => {
                 // Delay the coercion until the types are known.
@@ -1806,12 +1804,18 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// The universes `u, v` of a type constructor `m : Type u → Type v`.
-    fn type_ctor_levels(&mut self, m: Expr) -> R<Option<(Level, Level)>> {
+    /// The domain and codomain sorts of a candidate monad constructor.
+    fn type_ctor_sorts(&mut self, m: Expr) -> R<Option<(Level, Level)>> {
         let t = self.m.infer(m)?;
         let t = self.m.whnf(t);
         let E::Pi(_, _, d, b) = self.m.st_ref().get(t) else { return Ok(None) };
         let (E::Sort(a), E::Sort(c)) = (self.m.st_ref().get(d), self.m.st_ref().get(b)) else { return Ok(None) };
+        Ok(Some((a, c)))
+    }
+
+    /// The universes `u, v` of a type constructor `m : Type u → Type v`.
+    fn type_ctor_levels(&mut self, m: Expr) -> R<Option<(Level, Level)>> {
+        let Some((a, c)) = self.type_ctor_sorts(m)? else { return Ok(None) };
         Ok(self.m.dec_level(a).zip(self.m.dec_level(c)))
     }
 
@@ -1865,8 +1869,15 @@ impl<C: Core> Elab<C> {
             };
         }
         self.restore_elab(&saved);
+        if !self.m.opts().auto_lift {
+            return Ok(None);
+        }
         // `liftM` through `MonadLiftT m n`, the domains of `m` and `n` at one universe.
-        let (Some((u, v)), Some((u2, w))) = (self.type_ctor_levels(m)?, self.type_ctor_levels(n)?) else { return Ok(None) };
+        // Check both constructor types before `decLevel` can assign a universe.
+        let Some((md, mc)) = self.type_ctor_sorts(m)? else { return Ok(None) };
+        let Some((nd, nc)) = self.type_ctor_sorts(n)? else { return Ok(None) };
+        let Some((u, v)) = self.m.dec_level(md).zip(self.m.dec_level(mc)) else { return Ok(None) };
+        let Some((u2, w)) = self.m.dec_level(nd).zip(self.m.dec_level(nc)) else { return Ok(None) };
         let (su, su2) = (self.m.st().sort(u), self.m.st().sort(u2));
         if !self.m.is_def_eq(su, su2)? {
             return Ok(None);
