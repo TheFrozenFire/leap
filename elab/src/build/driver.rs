@@ -464,36 +464,25 @@ fn profile_command(module: &str, line: usize, entering: bool) {
     eprintln!("command profile: {}.{:09} {} {module}:{line}", clock.tv_sec, clock.tv_nsec, if entering { "begin" } else { "end" });
 }
 
-/// The snapshot of the dependencies in `snap`, built from their export, or kept as it is when it was built by this
-/// program from the same inputs (`inputs.key`): it is the dependencies' prebuilt state, as their `.olean` files are
-/// stock's.
+/// Hold the published dependency snapshot for the duration of the build.
 pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path, source: &Path) -> super::cache::Lease {
     let mut phase = crate::instr::raw();
     let key = super::cache::dependencies(&[export, meta]);
     startup_phase("cache input identities", &mut phase);
     let mut lease = super::cache::Lease::acquire(source, &key);
     startup_phase("cache retention", &mut phase);
-    let saved = &lease.path;
-    if !saved.exists() {
-        let temp = saved.with_file_name(format!("{key}.{}.tmp", std::process::id()));
-        std::fs::create_dir(&temp).expect("create dependency snapshot transaction");
-        let (mut st, env, modules, table, dups) = crate::ingest::build(export, &temp);
+    lease.prepare_snapshot(|temp| {
+        let (mut st, env, modules, table, dups) = crate::ingest::build(export, temp);
         startup_phase("cache export ingest", &mut phase);
         let env_names = st.names.len() as u32;
         let info = crate::info::Info::load(&mut st.names, meta);
         startup_phase("cache metadata ingest", &mut phase);
-        let stamp = crate::env::save(&temp, &st, &env, env_names, export, &modules, &table, &dups).expect("save the dependencies' snapshot");
-        info.save(&temp, stamp).expect("save the dependencies' elaboration data");
+        let stamp = crate::env::save(temp, &st, &env, env_names, export, &modules, &table, &dups).expect("save the dependencies' snapshot");
+        info.save(temp, stamp).expect("save the dependencies' elaboration data");
         startup_phase("cache snapshot write", &mut phase);
         assert_eq!(super::cache::dependencies(&[export, meta]), key, "dependency inputs changed while snapshotting");
-        crate::env::replace(&temp.join("inputs.key"), key.as_bytes()).expect("write inputs.key");
-        match std::fs::rename(&temp, &saved) {
-            Ok(()) => {},
-            Err(_) if saved.join("inputs.key").is_file() => { std::fs::remove_dir_all(&temp).expect("remove duplicate snapshot"); },
-            Err(e) => panic!("publish dependency snapshot: {e}"),
-        }
-    }
-    let target = std::fs::canonicalize(saved).expect("dependency cache path");
+    }).expect("prepare dependency snapshot");
+    let target = std::fs::canonicalize(&lease.path).expect("dependency cache path");
     if snap.is_symlink() && std::fs::read_link(snap).is_ok_and(|p| p == target) {
         lease.published();
         return lease;
@@ -606,6 +595,12 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     e.file_lines.clone_from(&fe.file.lines);
     if let Err(reason) = crate::elab::lean_meta::begin_module(e, &file.to_string_lossy(), &text, settings) {
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
+    }
+    // Lean's commands and attributes compile their own declarations with this same module policy.
+    let postpone = "compiler.postponeCompile";
+    if !e.project_options.iter().any(|(key, _)| key == postpone) {
+        let defer = !e.compiled_at_once.contains(&name);
+        e.project_options.push((postpone.into(), defer.to_string()));
     }
     crate::tactic_dump::options(e);
     for (key, value) in &e.project_options { e.m.project_opts.set(key, value); }
