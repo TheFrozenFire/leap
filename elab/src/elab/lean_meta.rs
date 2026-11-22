@@ -2009,6 +2009,7 @@ pub fn finish_run<C: Core>() {
     }
     // Kept for later runs, which skip preparing the code: uncharged, as compiling native code is.
     crate::instr::uncharged(|| meta.rt.save_prepared());
+    crate::instr::uncharged(|| meta.rt.save_resolved_slots());
     // A profiling run's report: the functions that ran, added to those of earlier runs (`lean_native::HOT`).
     if native_mode() == NativeMode::Profile {
         let path = std::env::var("LEAP_NATIVE_HOT_OUT").unwrap();

@@ -113,7 +113,7 @@ struct Directory {
     exported: FxHashMap<u32, u32>,
 }
 
-pub(super) struct Cache { path: PathBuf, key: blake3::Hash }
+pub(super) struct Cache { path: PathBuf, pub(super) key: blake3::Hash }
 
 impl Cache {
     pub(super) fn new<H: Host>(rt: &Rt<H>, images: &Images) -> Option<Self> {
