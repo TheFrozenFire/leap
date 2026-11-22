@@ -179,10 +179,9 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: O, core_r
     let inlines: Vec<_> = e.inline_marks.extract_if(.., |(n, _, _)| names.contains(n)).collect();
     let impls: Vec<_> = e.implemented_by.extract_if(.., |(n, _)| names.contains(n)).collect();
     if groups.is_empty() && inlines.is_empty() && impls.is_empty() { return Ok(Ok(())); }
-    let postpone = !e.compiled_at_once.contains(&e.module);
     let [inlines, impls, groups] = super::compile_arguments(rt, &groups, &inlines, &impls).map(super::env::State);
     let f = rt.find_str("Leap.compileDeclarations").expect("compiler declarations entry point");
-    let args = [inlines.0 as u64, impls.0 as u64, groups.0 as u64, postpone as u64,
+    let args = [inlines.0 as u64, impls.0 as u64, groups.0 as u64,
         core_ctx as u64, core_ref as u64, bx(0) as u64];
     // The compiler opens its own MetaM while the command may still be elaborating a term.
     let result = super::env::State(state::isolated(rt, |rt| rt.call_borrowing(f, &args))? as O);
