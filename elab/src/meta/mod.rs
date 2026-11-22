@@ -1040,7 +1040,7 @@ pub struct TaskRegisters {
     smart_unfolding: bool,
     zeta_delta: bool,
     zeta_delta_set: FxHashSet<u32>,
-    zeta_stash: [Option<(inst::Caches, Box<[(u32, u32, u64, Transparency)]>)>; 2],
+    zeta_stash: [Option<(Box<inst::Caches>, Box<[(u32, u32, u64, Transparency)]>)>; 2],
     zeta_tracked: Option<FxHashSet<u32>>,
     whnf_let_mvar: bool,
     reduction_diagnostics: diagnostics::Reduction,
@@ -1062,7 +1062,7 @@ pub struct TaskRegisters {
 
 /// The caches valid under a task's settings that depend on them.
 pub struct TaskCaches {
-    caches: inst::Caches,
+    caches: Box<inst::Caches>,
     transient: FxHashMap<defeq::DefEqKey, bool>,
     whnf_memo: Box<[(u32, u32, u64, Transparency)]>,
     infer_memo: Box<[(u32, u32, u64)]>,
