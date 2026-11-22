@@ -159,8 +159,8 @@ impl<C: Core> Elab<C> {
                             self.fresh_macro_scope();
                             s
                         })),
-                        Err(msg) if msg.starts_with("meta layer:") => return err(msg),
-                        Err(msg) => err(msg),
+                        Err(e) if e.is_trap() => return Err(e.into_ex()),
+                        Err(e) => Err(e.into_ex()),
                     }
                 }
             }
@@ -200,9 +200,15 @@ impl<C: Core> Elab<C> {
     /// `decl`, `Some(None)` when it was removed. Each declaration's entries are read once per module (and again after
     /// its `[deprecated_arg]` attribute); without the meta layer no parameter is deprecated.
     pub(in crate::elab) fn deprecated_arg_of(&mut self, decl: Name, arg: Name) -> R<Option<Option<Name>>> {
-        let Some(meta) = Meta::<C>::get() else { return Ok(None) };
+        Ok(self.deprecated_args_of(decl)?.iter().find(|(old, _)| *old == arg).map(|&(_, new)| new))
+    }
+
+    /// `decl`'s `[deprecated_arg]` entries (`deprecatedArgExt`): each deprecated parameter and its new parameter, read
+    /// once per module (and again after its `[deprecated_arg]` attribute).
+    pub(in crate::elab) fn deprecated_args_of(&mut self, decl: Name) -> R<Vec<(Name, Option<Name>)>> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(Vec::new()) };
         if let Some(entries) = meta.rt.host.deprecated_args.get(&decl) {
-            return Ok(entries.iter().find(|(old, _)| *old == arg).map(|&(_, new)| new));
+            return Ok(entries.clone());
         }
         let rt = &mut meta.rt;
         let outer = std::mem::replace(&mut rt.host.elab, self);
@@ -220,9 +226,8 @@ impl<C: Core> Elab<C> {
         });
         rt.host.elab = outer;
         let entries = result.map_err(|Trap(t)| Ex::error(t))?;
-        let found = entries.iter().find(|(old, _)| *old == arg).map(|&(_, new)| new);
-        meta.rt.host.deprecated_args.insert(decl, entries);
-        Ok(found)
+        meta.rt.host.deprecated_args.insert(decl, entries.clone());
+        Ok(entries)
     }
 
     /// `decl`'s `[deprecated_arg]` entries change.

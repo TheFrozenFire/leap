@@ -122,8 +122,9 @@ pub struct Handles {
     pub mvar_of: FxHashMap<NameKey, u32>,
     pub lmvar_name: FxHashMap<u32, O>,
     pub lmvar_of: FxHashMap<NameKey, u32>,
-    /// The engine's universe metavariables in the order they got Lean names.
+    /// The engine's universe metavariables in the order the running Lean task first named them, and those it named.
     pub lmvar_log: Vec<u32>,
+    pub lmvar_logged: rustc_hash::FxHashSet<u32>,
     /// Names of metavariables (universe ones with `true`) as Lean declared them, with the engine metavariable
     /// they named before, in order: a version records how many it has seen, and restoring it undoes the later
     /// ones, so that the names of a context Lean dropped are unknown to the steps that do not synchronize (Lean
@@ -172,7 +173,7 @@ impl Handles {
         other.applications = None;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
         fields!(conv, conv_held, conv_collected, fvar_name, fvar_of, fvar_alts, fvar_decl, mvar_name, mvar_of,
-            lmvar_name, lmvar_of, lmvar_log, renamed, retired, variable_names);
+            lmvar_name, lmvar_of, lmvar_log, lmvar_logged, renamed, retired, variable_names);
     }
     pub(super) fn retain_variable_name(&mut self, name: Ref) { self.variable_names.retain(name); }
     pub fn set_fvar_decl(&mut self, x: u32, d: Ref) {
@@ -212,6 +213,7 @@ impl Handles {
         crate::shared::clear_map(&mut self.lmvar_name);
         crate::shared::clear_map(&mut self.lmvar_of);
         crate::shared::clear_vec(&mut self.lmvar_log);
+        crate::shared::clear_set(&mut self.lmvar_logged);
         crate::shared::clear_vec(&mut self.renamed);
         crate::shared::clear_map(&mut self.retired);
         self.variable_names.clear();
@@ -698,7 +700,7 @@ pub fn mvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj {
 }
 /// The Lean name of the engine's universe metavariable `i`, as [`fvar_name`].
 pub fn lmvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj {
-    if !h.hs.lmvar_name.contains_key(&i) {
+    if h.hs.lmvar_logged.insert(i) {
         h.hs.lmvar_log.push(i);
     }
     let name = var_name(&mut h.hs.lmvar_name, &mut h.hs.lmvar_of, &mut h.hs.generated_names[2], &mut h.hs.generated_prefixes[2], "_leap_lmvar", i);
@@ -1252,6 +1254,7 @@ pub fn to_level<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Level> {
                 let LNode::MVar(m) = h.elab().m.st_ref().lv.get(l) else { unreachable!("a universe metavariable") };
                 h.hs.retain_variable_name(f(0));
                 h.hs.lmvar_name.insert(m, f(0).raw());
+                h.hs.lmvar_logged.insert(m);
                 h.hs.lmvar_of.insert(NameKey(f(0).raw()), m);
                 l
             }

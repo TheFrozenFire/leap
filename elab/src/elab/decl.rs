@@ -278,7 +278,7 @@ impl<C: Core> Elab<C> {
         // One group for the realization, its nested realizations' effects among its own.
         if r.is_ok() && self.effects.consts.len() > consts {
             self.realized_effects.truncate(groups);
-            self.realized_effects.push((self.effects.consts[consts..].to_vec(), self.effects.entries[entries..].to_vec()));
+            self.realized_effects.push((self.effects.consts[consts..].to_vec(), self.effects.entries.since(entries)));
         }
         self.module_matchers.truncate(matchers);
         self.module_aux_lemmas.truncate(aux_lemmas);
@@ -623,7 +623,7 @@ impl<C: Core> Elab<C> {
             self.lint_open_namespace(&id, &nss)?;
             for id in o.arg(2).args() {
                 if let Some(x) = id.ident_name() {
-                    let full = self.resolve_name_using_namespaces(&nss, x)?;
+                    let full = self.resolve_name_using_namespaces(&nss, id)?;
                     std::rc::Rc::make_mut(&mut self.scope.opens).push(OpenDecl::Explicit(x, full));
                 }
             }
@@ -1161,6 +1161,22 @@ impl<C: Core> Elab<C> {
         Ok(h)
     }
 
+    /// `f` with the body `val`'s `by` block, if it is one without `where` declarations, run incrementally (Lean's
+    /// `mkTacTask` of `getBodyTerm?`).
+    pub(super) fn with_incremental_body<T>(&mut self, val: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let by = (val.kind() == self.k.decl_val_simple && val.arg(3).nargs() == 0 && val.arg(1).kind() == self.k.by_tactic).then(|| val.arg(1));
+        let saved = std::mem::replace(&mut self.incremental_by, by);
+        let r = f(self);
+        self.incremental_by = saved;
+        r
+    }
+
+    /// Lean's `DefView.headerRef`: the keyword, name and signature of the declaration `d`.
+    pub(super) fn header_ref(&self, d: &Syntax) -> Syntax {
+        let n = if d.kind() == self.k.instance { 5 } else if d.kind() == self.k.example { 2 } else { 3 };
+        Syntax::node(self.k.null, d.args()[..n].to_vec())
+    }
+
     /// Lean's `cleanupOfNat` on an instance's type: `OfNat T (OfNat.ofNat Nat n _)` as `OfNat T n`.
     fn cleanup_of_nat(&mut self, e: Expr) -> Expr {
         let (of_nat, of_nat_of_nat, nat) = (self.m.n("OfNat"), self.m.n("OfNat.ofNat"), self.m.n("Nat"));
@@ -1183,7 +1199,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `declValToTerm`: the body, `declValEqns` as `@fun x₁ … xₙ => match x₁, …, xₙ with alts`; an
     /// `opaque` without one is `default_or_ofNonempty%` (`mkDefViewOfOpaque`).
-    pub(super) fn decl_value_term(&mut self, kind: DeclKind, val: &Syntax, unsafe_: bool) -> R<Syntax> {
+    pub(super) fn decl_value_term(&mut self, kind: DeclKind, val: &Syntax, unsafe_: bool, header: Expr) -> R<Syntax> {
         Ok(if kind == DeclKind::Opaque && val.is_missing() {
             let unsafe_ = if unsafe_ { vec![Syntax::atom("unsafe")] } else { Vec::new() };
             Syntax::node(self.k.default_or_of_nonempty, vec![Syntax::atom("default_or_ofNonempty%"), Syntax::node(self.k.null, unsafe_)])
@@ -1191,7 +1207,7 @@ impl<C: Core> Elab<C> {
             // `expandWhereDeclsOpt`.
             if val.arg(3).nargs() > 0 { self.expand_where_decls(&val.arg(3).arg(0), val.arg(1)) } else { val.arg(1) }
         } else if val.kind() == self.k.decl_val_eqns {
-            self.expand_match_alts_where_decls(&val.arg(0))
+            self.expand_match_alts_where_decls(&val.arg(0), header)?
         } else if val.kind() == self.k.where_struct_inst {
             self.expand_where_struct_inst(&val)?
         } else {
@@ -1242,8 +1258,9 @@ impl<C: Core> Elab<C> {
         };
         // The header under `withDeclName`: a fresh name generator.
         let decl_name = self.decl_name;
-        let (((binder_ids, bfvars), ty), autos) = self.with_deprecation_attrs(&modifiers.attrs, |me| me.with_aux_name_base(decl_name, |me| me.with_auto_bound(|me| {
-            let (binder_ids, bfvars): (Vec<Syntax>, Vec<Expr>) = me.elab_binders_ex(&binders)?.into_iter().unzip();
+        let header_ref = self.header_ref(decl);
+        let (((binder_ids, bfvars), ty), autos) = self.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| me.with_aux_name_base(decl_name, |me| me.with_auto_bound(|me| me.elab_binders_ex_then(&binders, |me, xs| {
+            let (binder_ids, bfvars): (Vec<Syntax>, Vec<Expr>) = xs.into_iter().unzip();
             let ty = match &ty_stx {
                 Some(t) => me.elab_type(t)?,
                 None => me.m.new_type_mvar(),
@@ -1251,7 +1268,7 @@ impl<C: Core> Elab<C> {
             me.register_def_type_error(ty, decl, ty_stx.as_ref(), kind);
             me.synthesize(Postpone::No)?;
             Ok(((binder_ids, bfvars), ty))
-        })))?;
+        })))))?;
         let mut ty = ty;
         let mut bfvars = self.add_auto_bound(autos, bfvars, std::slice::from_mut(&mut ty))?;
         let mut ty = self.m.instantiate_mvars(ty);
@@ -1342,17 +1359,17 @@ impl<C: Core> Elab<C> {
             if fork {
                 me.m.begin_heartbeats();
             }
-            let r = me.with_deprecation_attrs(&modifiers.attrs, |me| {
+            let r = me.with_reuse_context(val, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| {
                 let ty = me.m.instantiate_mvars(ty);
                 // `declValToTerm`, as the value is elaborated (its scopes after the header's).
-                let body_stx = me.decl_value_term(kind, val, unsafe_)?;
+                let body_stx = me.decl_value_term(kind, val, unsafe_, header)?;
                 // The body, instantiated, in the info trees for the unused variables linter (`mkBodyInfo`).
-                me.with_body_info(&body_stx, |me| {
+                me.with_incremental_body(val, |me| me.with_body_info(&body_stx, |me| {
                     let v = me.elab_ensuring(&body_stx, Some(ty))?;
                     me.synthesize(Postpone::No)?;
                     Ok(me.m.instantiate_mvars(v))
-                })
-            });
+                }))
+            }));
             (me.async_branch, me.async_proof) = saved;
             (r, me.aux_name_idx)
         }));

@@ -25,11 +25,89 @@ pub enum ParserEffect {
 #[derive(Default)]
 pub struct CommandEffects {
     pub consts: Vec<crate::env::Const>,
-    pub entries: Vec<crate::record::Record>,
+    pub entries: Entries,
     pub parser: Vec<ParserEffect>,
     /// Commands the command elaborates next in its scope (a deriving handler's `elabCommand`), each with whether the
     /// handler ran in a `meta` scope (`applyDerivingHandlers`' `withScope`).
     pub commands: Vec<(HandlerCommand, HandlerScope)>,
+}
+
+/// A command's records, each with the environment layer it was taken in (`crate::record::RecordLayer`): a record
+/// pushed takes `layer`, the layer of the native work running.
+#[derive(Default)]
+pub struct Entries {
+    records: Vec<crate::record::Record>,
+    layers: Vec<crate::record::RecordLayer>,
+    pub layer: crate::record::RecordLayer,
+    /// Whether `layer` took a record.
+    used: bool,
+}
+
+/// Records with their layers, as `Entries::since` copies them.
+pub type TaggedEntries = Vec<(crate::record::RecordLayer, crate::record::Record)>;
+
+impl Entries {
+    pub fn push(&mut self, r: crate::record::Record) {
+        self.records.push(r);
+        self.layers.push(self.layer);
+        self.used = true;
+    }
+    /// Take records in `layer` from now on: the layer before and whether it had taken one, for `leave_layer`.
+    pub fn enter_layer(&mut self, layer: crate::record::RecordLayer) -> (crate::record::RecordLayer, bool) {
+        (std::mem::replace(&mut self.layer, layer), std::mem::replace(&mut self.used, false))
+    }
+    /// Go back to the layer `enter_layer` left: whether the layer it entered took a record.
+    pub fn leave_layer(&mut self, outer: (crate::record::RecordLayer, bool)) -> bool {
+        self.layer = outer.0;
+        std::mem::replace(&mut self.used, outer.1)
+    }
+    pub fn extend(&mut self, rs: impl IntoIterator<Item = crate::record::Record>) {
+        for r in rs { self.push(r); }
+    }
+    pub fn len(&self) -> usize { self.records.len() }
+    pub fn is_empty(&self) -> bool { self.records.is_empty() }
+    pub fn truncate(&mut self, n: usize) {
+        self.records.truncate(n);
+        self.layers.truncate(n);
+    }
+    pub fn contains(&self, r: &crate::record::Record) -> bool { self.records.contains(r) }
+    pub fn iter(&self) -> std::slice::Iter<'_, crate::record::Record> { self.records.iter() }
+    pub fn retain(&mut self, mut keep: impl FnMut(&crate::record::Record) -> bool) {
+        let mut layers = self.layers.iter();
+        let mut kept = Vec::with_capacity(self.layers.len());
+        self.records.retain(|r| {
+            let layer = *layers.next().expect("a layer per record");
+            keep(r).then(|| kept.push(layer)).is_some()
+        });
+        self.layers = kept;
+    }
+    /// The records from the `n`-th on, with their layers.
+    pub fn since(&self, n: usize) -> TaggedEntries {
+        self.layers[n..].iter().copied().zip(self.records[n..].iter().cloned()).collect()
+    }
+    pub fn extend_tagged(&mut self, rs: &[(crate::record::RecordLayer, crate::record::Record)]) {
+        for (layer, r) in rs {
+            self.records.push(r.clone());
+            self.layers.push(*layer);
+        }
+    }
+    /// Drop the records of the layers `dropped` says Lean code dropped with their environments.
+    pub fn drop_layers(&mut self, dropped: &impl Fn(crate::record::RecordLayer) -> bool) {
+        if !self.layers.iter().any(|&l| dropped(l)) { return; }
+        let mut layers = self.layers.iter();
+        self.records.retain(|_| !dropped(*layers.next().expect("a layer per record")));
+        self.layers.retain(|&l| !dropped(l));
+    }
+    pub fn into_records(self) -> Vec<crate::record::Record> { self.records }
+}
+
+impl std::ops::Index<usize> for Entries {
+    type Output = crate::record::Record;
+    fn index(&self, i: usize) -> &crate::record::Record { &self.records[i] }
+}
+
+impl std::ops::IndexMut<usize> for Entries {
+    fn index_mut(&mut self, i: usize) -> &mut crate::record::Record { &mut self.records[i] }
 }
 
 #[derive(Clone)]
@@ -177,9 +255,9 @@ impl<C: Core> Elab<C> {
     /// Lean's `elabCommand`: one command, its effects added to those `take_effects` returns. A command a syntax
     /// command expands to is elaborated by calling this again.
     pub fn elab_command(&mut self, stx: &Stx) -> R<()> {
-        // A command elaborator starts outside the public scope and outside any declaration (`declName?` none);
-        // declarations enter them (`elabDeclaration`).
-        self.set_exporting(false);
+        // A command elaborator starts in its caller's scope (outside the public one for a command of the file) and
+        // outside any declaration (`declName?` none); declarations enter them (`elabDeclaration`).
+        self.set_exporting(self.command_exporting);
         self.decl_name = Name::ANON;
         // Each command lifts term elaboration into a fresh Meta.State, even when it declares no constants.
         self.m.reset_command_caches();
@@ -247,7 +325,17 @@ impl<C: Core> Elab<C> {
             (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents) =
                 (ctx.decl_attrs, ctx.aux_name_base, idx, ctx.aux_name_parents.clone());
             let before = self.aux_decls.len();
+            let moved = ctx.ns != self.scope.ns || ctx.active != self.scope.active;
+            let outer = moved.then(|| {
+                let outer = (std::mem::replace(&mut self.scope.ns, ctx.ns), std::mem::replace(&mut self.scope.active, ctx.active.clone()));
+                self.scope.sync(&mut self.m);
+                outer
+            });
             let r = self.apply_attr(decl, &inst).and_then(|()| self.commit_aux_since(before));
+            if let Some((ns, active)) = outer {
+                (self.scope.ns, self.scope.active) = (ns, active);
+                self.scope.sync(&mut self.m);
+            }
             last = Some((ctx.aux_name_base, ctx.aux_name_parents, self.aux_name_idx));
             (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents) = saved;
             r?;
@@ -309,7 +397,7 @@ impl<C: Core> Elab<C> {
                         let expansion = Stx::of_syntax(&x);
                         return self.with_macro_expansion_info(&input, &x, |me| me.elab_command_core(&expansion));
                     }
-                    Some(Err(m)) => return err(m),
+                    Some(Err(e)) => return Err(e),
                     _ => {}
                 }
             }
@@ -402,7 +490,7 @@ impl<C: Core> Elab<C> {
 
     /// Restore registrations shadowed by local simp attributes in the scopes being left.
     pub(crate) fn leave_local_simp_scope(&mut self, depth: usize) {
-        self.m.info_mut().leave_local_simp_scope(depth);
+        self.m.leave_local_simp_scope(depth);
     }
 
     /// Lean's `elabDeclaration` for a non-recursive `def`, `theorem` or `abbrev` of a file: the declaration named
@@ -1645,7 +1733,7 @@ impl<C: Core> Elab<C> {
             return err("maximum recursion depth has been reached");
         }
         if let Some(expanded) = self.lean_meta_expand_macro(stx) {
-            return self.expand_attr_macros(&expanded.map_err(Ex::error)?, depth + 1);
+            return self.expand_attr_macros(&expanded?, depth + 1);
         }
         let expanded = args.iter().map(|a| self.expand_attr_macros(a, depth + 1)).collect::<R<Vec<_>>>()?;
         if args.iter().zip(&expanded).all(|(a, b)| std::rc::Rc::ptr_eq(&a.0, &b.0)) {
@@ -1792,10 +1880,21 @@ impl<C: Core> Elab<C> {
             "deprecated" => return if super::lean_meta::in_file_build() {
                 self.lean_attribute(decl, inst, &name)
             } else { Ok(()) },
-            "deprecated_arg" => return if super::lean_meta::in_file_build() {
+            "deprecated_arg" => {
+                if !super::lean_meta::in_file_build() {
+                    return Ok(());
+                }
+                // Lean's handler, its `deprecatedArgExt` entry the module's record.
+                let before = self.deprecated_args_of(decl)?;
                 self.forget_deprecated_args(decl);
-                self.lean_attribute(decl, inst, &name)
-            } else { Ok(()) },
+                self.lean_attribute(decl, inst, &name)?;
+                for (old_arg, new_arg) in self.deprecated_args_of(decl)? {
+                    if !before.contains(&(old_arg, new_arg)) {
+                        self.new_entries.push(crate::record::Record::DeprecatedArg { name: decl, old_arg, new_arg });
+                    }
+                }
+                return Ok(());
+            }
             "expose" | "no_expose" => {
                 return err(format!("Cannot add attribute `[{name}]`: This attribute can only be added when declaring a `def`"));
             }
@@ -2159,7 +2258,7 @@ impl<C: Core> Elab<C> {
         }
         for id in c.arg(3).args() {
             let x = id.ident_name().unwrap_or(Name::ANON);
-            let decl = self.resolve_name_using_namespaces(&nss, x)?;
+            let decl = self.resolve_name_using_namespaces(&nss, id)?;
             let alias = self.m.st().names.append(curr, x);
             let rec = crate::record::Record::Alias { name: alias, target: decl };
             self.new_entries.push(rec);
@@ -2167,8 +2266,10 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Lean's `resolveNameUsingNamespaces`: the constant `x` names in exactly one of `nss`, by `resolveId`.
-    pub(super) fn resolve_name_using_namespaces(&mut self, nss: &[Name], x: Name) -> R<Name> {
+    /// Lean's `resolveNameUsingNamespaces`: the constant the identifier `id` names in exactly one of `nss`, by
+    /// `resolveId`; its errors at the identifier.
+    pub(super) fn resolve_name_using_namespaces(&mut self, nss: &[Name], id: &Syntax) -> R<Name> {
+        let x = id.ident_name().unwrap_or(Name::ANON);
         let mut found = Vec::new();
         let mut errs = Vec::new();
         for &ns in nss {
@@ -2181,15 +2282,27 @@ impl<C: Core> Elab<C> {
             let cs: Vec<Name> = self.resolve_global_logged(self.scope.ns, d)?.into_iter().filter(|(_, fs)| fs.is_empty()).map(|(n, _)| n).collect();
             match cs[..] {
                 [n] => found.push(n),
-                [] => errs.push(format!("unknown constant '{}'", self.m.st_ref().names.display(d))),
-                _ => errs.push(format!("ambiguous identifier '{}'", self.m.st_ref().names.display(d))),
+                [] => errs.push(self.unknown_constant(d)),
+                _ => errs.push(format!("ambiguous identifier '{}'", self.m.st_ref().names.display(d)).into()),
             }
         }
         match (&found[..], &errs[..]) {
-            ([], [e]) => err(e.clone()),
-            ([], _) => err(format!("failed to open: {}", errs.join("; "))),
+            ([], [e]) => self.with_ref(id, |_| Err(Ex::Error(e.clone()))),
+            ([], _) => self.with_ref(id, |_| err(format!("failed to open: {}", errs.iter().map(|e| e.text()).collect::<Vec<_>>().join("; ")))),
             ([n], _) => Ok(*n),
-            _ => err(format!("ambiguous identifier '{}'", self.m.st_ref().names.display(x))),
+            _ => {
+                use crate::meta::msg_data::MsgData;
+                let mut list = vec![MsgData::from("[")];
+                for (i, &n) in found.iter().enumerate() {
+                    if i > 0 {
+                        list.push(MsgData::from(", "));
+                    }
+                    list.push(MsgData::Expr(self.m.st().cnst(n, &[])));
+                }
+                list.push(MsgData::from("]"));
+                let msg = crate::md![format!("ambiguous identifier `{}`, possible interpretations: ", self.m.st_ref().names.display(x)), MsgData::Compose(list)];
+                self.with_ref(id, |me| me.throw_msg(msg))
+            }
         }
     }
 
@@ -2218,8 +2331,12 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// The effects of the commands since the last call.
+    /// The effects of the commands since the last call, at the end of a command of the file: its records are the
+    /// module's, whatever Lean environment layers they were taken in.
     pub fn take_effects(&mut self) -> CommandEffects {
+        debug_assert_eq!(self.effects.entries.layer, crate::record::MODULE_LAYER, "a file's command ends in the module's layer");
+        self.m.settle_record_layers();
+        super::lean_meta::settle_record_layers::<C>();
         self.realized_effects.clear();
         let mut effects = std::mem::take(&mut self.effects);
         // `mkMapDeclarationExtension`'s export: the entries of the declarations the module's environment contains.
@@ -2287,7 +2404,21 @@ impl<C: Core> Elab<C> {
                 }
             }
         } else if k == self.k.end {
-            self.end_scopes(c.arg(1).arg(0).ident_name())?;
+            let id = c.arg(1).arg(0).ident_name();
+            // `elabEnd`: the scopes it closes, else the error its checks throw, which the command frame logs as the
+            // command loop does; the scopes stay.
+            if !self.end_closes_scopes(id) {
+                self.lean_builtin_command("Leap.checkEndCommand", "end", false, &Stx::of_syntax(c))?;
+                return Ok(true);
+            }
+            if self.info.enabled {
+                // `CompletionInfo.endSection`: the scope names, innermost first.
+                let names = &self.m.st_ref().names;
+                let scopes: Vec<String> = self.scopes.iter().rev().map(|s| names.display(s.header).to_string()).chain(std::iter::once(String::new())).collect();
+                let dangling = c.arg(1).arg(1).nargs() > 0;
+                self.push_info_leaf(super::info_tree::Info::EndSectionCompletion { stx: c.clone(), id, dangling, scopes });
+            }
+            self.end_scopes(id)?;
         } else if k == self.k.open {
             // Lean's `activateScoped` for the namespaces it opens.
             let before = self.scope.active.len();
@@ -2319,12 +2450,10 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(lctx);
             r?;
             let made: Vec<super::decl::AuxDecl> = self.aux_decls.drain(before..).collect();
+            // The tactic defaults' syntax definitions and the auxiliary theorems their tactics made (`mkAuxTheorem`).
             for a in made {
-                let kind = match a.kind {
-                    super::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value: a.value, hints, all: crate::env::Block::Alone, partial: false },
-                    _ => unreachable!("a tactic's syntax is a definition"),
-                };
-                let c = crate::env::Const { name: a.name, lparams: a.lparams, ty: a.ty, kind, unsafe_: false };
+                let kind = a.const_kind(a.value);
+                let c = crate::env::Const { name: a.name, lparams: a.lparams, ty: a.ty, kind, unsafe_: a.unsafe_ };
                 self.add_derived(c, a.exported, &[])?;
             }
             let mut vars = std::mem::take(&mut self.scope.vars);
@@ -2404,6 +2533,16 @@ impl<C: Core> Elab<C> {
     /// Lean's `isNamespace`: a namespace of the imports, or one this file registered.
     pub fn is_namespace(&self, n: Name) -> bool {
         self.m.info().namespaces.contains(&n) || self.file_namespaces.contains(&n)
+    }
+
+    /// Whether `end id` closes the innermost scopes, as `elabEnd`'s checks find: `end` an anonymous section, `end A.B`
+    /// the scopes named `A` and `B`.
+    fn end_closes_scopes(&mut self, id: Option<Name>) -> bool {
+        let headers: Vec<Name> = match id {
+            Some(id) => self.m.st().names.parts(id).into_iter().map(|p| self.m.st().names.mk(Name::ANON, p)).collect(),
+            None => vec![Name::ANON],
+        };
+        headers.len() <= self.scopes.len() && self.scopes.iter().rev().zip(headers.iter().rev()).all(|(s, h)| s.header == *h)
     }
 
     /// Lean's `elabEnd`: `end` closes an anonymous section, `end A.B` the scopes its components opened.

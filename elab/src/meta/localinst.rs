@@ -441,6 +441,7 @@ mod tests {
 
 /// The engine's environment entries `Meta::save_entries` saved: its records' effects on `Info` and the instance
 /// index, with the local instances in force then.
+#[derive(Clone)]
 pub struct EntriesSnapshot {
     info: crate::info::Info,
     inst_trie: super::discr::Trie,

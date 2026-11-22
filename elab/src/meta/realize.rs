@@ -53,12 +53,13 @@ pub struct Checkpoint {
     limit: usize,
     /// How many records each open overlay had added (`Meta::overlay_entries`).
     overlay: Vec<usize>,
+    journals: crate::shared::Shared<Vec<super::layers::EntryJournal>>,
 }
 
 /// Append-only declaration and overlay entries since a checkpoint, for resuming a tactic branch.
 pub struct BranchEntries {
     aux: Vec<super::aux::Entry>,
-    overlays: Vec<Vec<crate::record::Record>>,
+    overlays: Vec<Vec<(crate::record::RecordLayer, crate::record::Record)>>,
 }
 
 /// The metadata and instance tables of a checkpoint. Checkpoints taken while the environment is unchanged
@@ -101,6 +102,7 @@ impl Meta {
             hint_overlay: self.hint_overlay.clone(),
             pending: self.kernel_pending.clone(), aux: self.aux.len(), limit: self.environment_limit,
             overlay: self.overlay_entries.iter().map(Vec::len).collect(),
+            journals: self.entry_journals.clone(),
         }
     }
 
@@ -137,6 +139,9 @@ impl Meta {
         // The records the native run added after the checkpoint are gone with it, also for the overlays they were in.
         for (added, &n) in self.overlay_entries.iter_mut().zip(&saved.overlay) {
             added.truncate(n);
+        }
+        if !crate::shared::Shared::ptr_eq(&self.entry_journals, &saved.journals) {
+            self.entry_journals = saved.journals.clone();
         }
         if self.env.revision() == saved.revision && self.environment_generation == saved.generation && self.exporting == saved.exporting {
             return false;

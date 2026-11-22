@@ -8,6 +8,7 @@ use super::syntax::{lean_name, native_name};
 use crate::core::Core;
 use crate::env::{Const, Hints, Kind};
 use crate::name::Name;
+use crate::record::RecordLayer;
 use lean_rt::images::Images;
 use lean_rt::interp::{Own, Prim, R, Rt, trap};
 use lean_rt::typed::{Erased, Typed};
@@ -404,6 +405,16 @@ pub struct Exts {
     pub found: Found,
     /// The last environment whose shape was checked, owned until the declaration ends.
     checked_env: Option<CheckedEnvironment>,
+    /// The environment layers of native work Lean code entered that took records Lean code can still drop, each
+    /// with the constants epoch of the Lean environment it is in (`bind_record_layer`).
+    record_layers: Shared<Vec<(RecordLayer, usize)>>,
+    /// The last layer made, and the last one whose records are the module's (`settle_record_layers`).
+    last_record_layer: RecordLayer,
+    settled_record_layer: RecordLayer,
+    /// For each extension taking the module's records (`applied`), its state before it took up the first record of
+    /// a layer not yet settled, with how many of the module's records and scope changes it had taken up then
+    /// (`catch_up`): what it goes back to when Lean code drops such a layer.
+    layered_bases: Shared<FxHashMap<usize, (State, usize, usize)>>,
 }
 
 impl Exts {
@@ -578,7 +589,11 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
         rt.host.exts.envs.insert(module.0, env.clone());
         return Ok(env);
     }
-    let consts = constants_object(&rt.host.exts, rt.host.exts.current_epoch, &rt.host.exts.added_at);
+    // A frame entered for the Lean code the native elaborator runs for shares that code's constants.
+    let consts = match rt.host.core_state.get().map(|state| env_constants(unsafe { ctor_get(*cell_val(state), 0) })) {
+        Some(own) if constants_data(own) == rt.host.exts.current_epoch => { inc(own); own }
+        _ => constants_object(&rt.host.exts, rt.host.exts.current_epoch, &rt.host.exts.added_at),
+    };
     let exts = rt.host.exts.forwarded_exts.as_ref().map_or_else(
         || rt.host.exts.version_object(0), |states| states.clone().into_object());
     let empty_phm = rt.call(rt.host.fns.phm_empty, &[bx(0) as u64, bx(0) as u64, bx(0) as u64, bx(0) as u64])? as O;
@@ -1316,6 +1331,11 @@ impl Exts {
     }
 }
 
+/// Whether Lean code's environments have constant `n` of the module: an environment holds it when it sees its binding.
+pub(super) fn bound<C: Core>(rt: &Rt<H<C>>, n: Name) -> bool {
+    rt.host.exts.added_at.contains_key(&n.0)
+}
+
 /// Whether environment `env` does not see constant `n`: Lean code added it after `env` was made.
 pub(super) fn hidden<C: Core>(rt: &mut Rt<H<C>>, env: O, n: Name) -> bool {
     rt.host.exts.hidden_at(env_constants(env), n)
@@ -1358,25 +1378,34 @@ fn with_env_kernel(env: O, update: impl FnOnce(O) -> O) -> O {
 }
 
 /// Lean code added the constants `names` (`addDecl`, `mkAuxTheorem`): a new constants epoch, the environment in the
-/// Core state (`state_ref`) at it, as Lean's `addDecl` sets the environment it adds to.
-pub fn added_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O) {
-    bind_constants(rt, names.iter().copied().map(|name| (name, true)), state_ref);
+/// Core state (`state_ref`) at it, as Lean's `addDecl` sets the environment it adds to; the epoch at which the
+/// environment has them.
+pub fn added_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O) -> Option<usize> {
+    bind_constants(rt, names.iter().copied().map(|name| (name, true)), state_ref)
 }
 
-fn bind_constants<C: Core>(rt: &mut Rt<H<C>>, names: impl ExactSizeIterator<Item = (Name, bool)>, state_ref: O) {
+fn bind_constants<C: Core>(rt: &mut Rt<H<C>>, names: impl ExactSizeIterator<Item = (Name, bool)>, state_ref: O) -> Option<usize> {
     if names.len() == 0 {
-        return;
+        return None;
     }
     let parent = unsafe { env_epoch(ctor_get(*cell_val(state_ref), 0)) };
     let names: Vec<(Name, bool)> = names.collect();
-    // The environment has them already (the native elaborator put them there for the same Lean code).
+    // The environment has them already (the native elaborator put them there for the same Lean code), at the
+    // epochs of their bindings.
     let exts = &rt.host.exts;
-    if names.iter().all(|(n, _)| exts.added_at.get(&n.0).is_some_and(|b| exts.sees_epoch(parent, b.epoch))) {
-        return;
+    let bound: Option<Vec<usize>> = names.iter()
+        .map(|(n, _)| exts.added_at.get(&n.0).filter(|b| exts.sees_epoch(parent, b.epoch)).map(|b| b.epoch)).collect();
+    if let Some(epochs) = bound {
+        return epochs.into_iter().max();
     }
     let module = rt.host.elab().module;
     let epoch = rt.host.exts.enter_constants_epoch_with_ownership(module, parent, names);
     set_state_epoch(rt, state_ref, epoch);
+    // The native elaborator goes on in the environment of the Core state it runs in, and so do the frames it enters.
+    if rt.host.core_state.get() == Some(state_ref) {
+        select_constants_epoch(rt, unsafe { ctor_get(*cell_val(state_ref), 0) });
+    }
+    Some(epoch)
 }
 
 /// The environment in the Core state reference `state_ref` at constants epoch `epoch`.
@@ -1424,13 +1453,38 @@ pub(super) fn frame_ended<C: Core>(rt: &mut Rt<H<C>>, env: O) {
     if seen > rt.host.exts.frames_epoch {
         rt.host.exts.frames_epoch = seen;
     }
+    // The Lean code the native elaborator runs the frame for shares its Core state: what the frame keeps is in that
+    // state's environment from now on, which what the native elaborator adds next extends.
+    if let Some(state) = rt.host.core_state.get() {
+        adopt_constants(rt, state, env);
+    }
+}
+
+/// The Core state reference `state_ref` with the constants of environment `env` (borrowed) when they extend its own:
+/// the state shares the environment's constants, as Lean's environments are values.
+fn adopt_constants<C: Core>(rt: &mut Rt<H<C>>, state_ref: O, env: O) {
+    let own = unsafe { ctor_get(*cell_val(state_ref), 0) };
+    let (epoch, seen) = (env_epoch(env), env_epoch(own));
+    if !(epoch > seen && rt.host.exts.sees_epoch(epoch, seen)) {
+        return;
+    }
+    if realize::scope(env) != realize::scope(own) {
+        return set_state_epoch(rt, state_ref, epoch);
+    }
+    let consts = env_constants(env);
+    inc(consts);
+    update_state_environment(state_ref, |own| with_env_constants(own, consts));
 }
 
 /// The Lean caller with the Core state reference `state_ref` sees the constants the Lean code of the frames the native
 /// elaborator ran for it added, as the one `Core.State` they share in Lean (a `term_elab` adding a matcher, for
 /// instance).
 pub(super) fn adopt_frames_epoch<C: Core>(rt: &mut Rt<H<C>>, state_ref: O) {
-    let epoch = rt.host.exts.frames_epoch;
+    adopt_epoch(rt, state_ref, rt.host.exts.frames_epoch);
+}
+
+/// The Core state reference `state_ref` at constants epoch `epoch` when that extends its environment's.
+fn adopt_epoch<C: Core>(rt: &mut Rt<H<C>>, state_ref: O, epoch: usize) {
     let seen = unsafe { env_epoch(ctor_get(*cell_val(state_ref), 0)) };
     if epoch > seen && rt.host.exts.sees_epoch(epoch, seen) {
         set_state_epoch(rt, state_ref, epoch);
@@ -1516,7 +1570,7 @@ fn sync_forwarded_declarations<C: Core>(rt: &mut Rt<H<C>>) {
 /// `names`, starting from the module's extension states `before`: a new constants epoch, at which the caller's
 /// environment sees them, what Lean code added under the command and the extension states it left; an earlier
 /// environment sees none of it ([`end_forwarded`]).
-pub fn forwarded_effects<C: Core>(rt: &mut Rt<H<C>>, before: ForwardedStart, names: &[Name], states: State, state_ref: O) {
+pub fn forwarded_effects<C: Core>(rt: &mut Rt<H<C>>, before: ForwardedStart, names: &[Name], states: State, state_ref: O) -> usize {
     let parent = unsafe { env_epoch(ctor_get(*cell_val(state_ref), 0)) };
     let module = rt.host.elab().module;
     let current = rt.host.exts.current_epoch;
@@ -1534,6 +1588,7 @@ pub fn forwarded_effects<C: Core>(rt: &mut Rt<H<C>>, before: ForwardedStart, nam
         })
     });
     rt.host.exts.forwarded.push(Forwarded { epoch, base: before.0, carried: before.1 });
+    epoch
 }
 
 /// Use the caller's explicit extension states when a forwarded command runs Lean code.
@@ -1597,6 +1652,83 @@ pub fn end_forwarded<C: Core>(rt: &mut Rt<H<C>>, mark: usize, env: O) {
         exts.carried = f.carried;
         exts.envs.clear();
     }
+}
+
+/// A layer of its own for the records of native work Lean code entered.
+pub(super) fn new_record_layer<C: Core>(rt: &mut Rt<H<C>>) -> RecordLayer {
+    rt.host.exts.last_record_layer += 1;
+    rt.host.exts.last_record_layer
+}
+
+/// The records of `layer` are in the Lean environments at constants epoch `epoch`.
+pub(super) fn bind_record_layer_at<C: Core>(rt: &mut Rt<H<C>>, layer: RecordLayer, epoch: usize) {
+    rt.host.exts.record_layers.push((layer, epoch));
+}
+
+/// Native work for the Lean caller with the Core state reference `state_ref` took records in `layer`: a new constants
+/// epoch, at which the caller's environment holds them, as Lean code that adds entries makes a new environment.
+pub(super) fn bind_record_layer<C: Core>(rt: &mut Rt<H<C>>, layer: RecordLayer, state_ref: O) {
+    let parent = unsafe { env_epoch(ctor_get(*cell_val(state_ref), 0)) };
+    let module = rt.host.elab().module;
+    let epoch = rt.host.exts.enter_constants_epoch(module, parent, &[]);
+    set_state_epoch(rt, state_ref, epoch);
+    bind_record_layer_at(rt, layer, epoch);
+}
+
+/// The layers bound after constants epoch `epoch0` that environment `env` (borrowed) does not see: Lean code went back
+/// to an environment before them. They leave the registry.
+pub(super) fn unseen_record_layers<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> Vec<RecordLayer> {
+    if rt.host.exts.record_layers.is_empty() {
+        return Vec::new();
+    }
+    let seen = env_epoch(env);
+    let exts = &rt.host.exts;
+    let unseen = |&(_, epoch): &(RecordLayer, usize)| epoch > epoch0 && !exts.sees_epoch(seen, epoch);
+    let dropped: Vec<RecordLayer> = exts.record_layers.iter().filter(|b| unseen(b)).map(|&(layer, _)| layer).collect();
+    if !dropped.is_empty() {
+        rt.host.exts.record_layers.retain(|(layer, _)| !dropped.contains(layer));
+    }
+    dropped
+}
+
+/// The extensions that took up records `removed` of the module (which Lean code dropped with their layers) go back to
+/// their states before the first record of a layer they took up; they take up the module's records since again.
+pub(super) fn restore_layered_states<C: Core>(rt: &mut Rt<H<C>>, removed: &[std::rc::Rc<super::Logged>]) -> R<()> {
+    if removed.is_empty() || rt.host.exts.layered_bases.is_empty() {
+        return Ok(());
+    }
+    let module = rt.host.elab().module;
+    let env_root = environment(rt, module)?;
+    let mut names = rustc_hash::FxHashSet::default();
+    for rec in removed {
+        let es = State(record_entries(rt, env_root.0, rec)?);
+        for k in 0..unsafe { array_size(es.0) } {
+            names.insert(lean_rt::name::name_string(unsafe { ctor_get(array_get(es.0, k), 0) }));
+        }
+    }
+    let restored: Vec<(usize, State, usize, usize)> = rt.host.exts.layered_bases.iter()
+        .filter(|(i, _)| rt.host.exts.applied.get(i).is_some_and(|&(p, _)| names.contains(&lean_rt::name::name_string(unsafe { ctor_get(p, 1) }))))
+        .map(|(&i, (s, n, seen))| (i, s.clone(), *n, *seen)).collect();
+    if restored.is_empty() {
+        return Ok(());
+    }
+    for (i, s, n, seen) in restored {
+        let &(p, _) = rt.host.exts.applied.get(&i).expect("an extension taking the module's records");
+        inc(p);
+        if let Some((old, _)) = rt.host.exts.applied.insert(i, (p, n)) { dec(old); }
+        rt.host.exts.base.insert(i, s);
+        rt.host.exts.scope_seen.insert(i, seen);
+    }
+    rt.host.exts.envs.clear();
+    Ok(())
+}
+
+/// The records of the layers made so far are the module's: no Lean code drops them any more.
+pub(super) fn settle_record_layers<C: Core>(rt: &mut Rt<H<C>>) {
+    let exts = &mut rt.host.exts;
+    exts.settled_record_layer = exts.last_record_layer;
+    if !exts.record_layers.is_empty() { exts.record_layers = Default::default(); }
+    if !exts.layered_bases.is_empty() { exts.layered_bases = Default::default(); }
 }
 
 pub(super) fn some(o: O) -> O {
@@ -2606,6 +2738,12 @@ fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
     let module = rt.host.elab().module;
     let env_root = environment(rt, module)?;
     let env = env_root.0;
+    // The state before the first record of a layer Lean code can still drop.
+    let settled = rt.host.exts.settled_record_layer;
+    if !rt.host.exts.layered_bases.contains_key(&i) && recs.iter().any(|r| r.layer > settled) {
+        let seen = rt.host.exts.scope_seen.get(&i).copied().unwrap_or(0);
+        rt.host.exts.layered_bases.insert(i, (State::retain(s), n, seen));
+    }
     let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
     let imported = unsafe { ctor_get(s, 0) };
     let mut st = unsafe { ctor_get(s, 1) };
@@ -3042,6 +3180,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     if rt.host.exts.visible.as_deref() == Some(&visible) && *rt.host.exts.project == project && same_order {
         forget_states(rt);
         rt.host.exts.forget_terms();
+        if super::file_build() { rt.host.exts.realizations.end_module(); }
         return;
     }
     let compact_order: Vec<_> = order.iter().map(|(m, private)| (rt.host.exts.intern_module(m), *private)).collect();
@@ -3069,7 +3208,10 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     rt.host.exts.ordered_entries.clear();
     if let Some(paths) = &mut rt.host.exts.imported_paths { paths.release_unused(); }
     rt.host.exts.forget_terms();
-    if super::file_build() { rt.host.hs.collect_lasting(); }
+    if super::file_build() {
+        rt.host.hs.collect_lasting();
+        rt.host.exts.realizations.end_module();
+    }
 }
 
 /// Forget the extension states and constant forms computed for the current module.
@@ -3357,11 +3499,6 @@ fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, memo: &mut FxHashMap<Na
 /// The IR declaration named `n` (borrowed) that a finished build module exports.
 pub fn build_ir_decl<C: Core>(rt: &Rt<H<C>>, n: O) -> Option<O> {
     rt.host.exts.build_ir.get(&lean_rt::name::name_string(n)).map(|d| d.0)
-}
-
-/// The IR declarations build module `module` exports (`Lean.IR.declMapExt`'s entries), once its exports are mapped.
-pub fn module_ir_decls<C: Core>(rt: &Rt<H<C>>, module: &str) -> Option<O> {
-    rt.host.exts.module_ir_entries.get(module)?.get("Lean.IR.declMapExt").copied()
 }
 
 /// How build module `module`'s IR (its exported `.ir` entries, `exportIREntries`) differs from stock's `.ir` of the

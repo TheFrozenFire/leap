@@ -129,8 +129,18 @@ pub trait Core: 'static {
     fn add_entry(&mut self, r: &crate::record::Record);
     /// `add_entry` of a record whose entry the meta layer's extension state already holds (Lean code made it).
     fn add_held_entry(&mut self, r: &crate::record::Record);
+    /// Take records in Lean environment layer `layer` from now on (`Meta::enter_record_layer`).
+    fn enter_record_layer(&mut self, layer: crate::record::RecordLayer) -> (crate::record::RecordLayer, bool);
+    /// Go back to the layer `enter_record_layer` left: whether the layer it entered took a record.
+    fn leave_record_layer(&mut self, outer: (crate::record::RecordLayer, bool)) -> bool;
+    /// Take out the records of the layers Lean code dropped with their environments (`Meta::drop_record_layers`).
+    fn drop_record_layers(&mut self, dropped: &dyn Fn(crate::record::RecordLayer) -> bool);
+    /// The records taken so far are the module's.
+    fn settle_record_layers(&mut self);
     /// Register a local simp record down to its delimiting section.
     fn add_local_simp_entry(&mut self, r: &crate::record::Record, depth: usize);
+    /// The local simp entries of the scopes from `depth` on end (`Info::leave_local_simp_scope`).
+    fn leave_local_simp_scope(&mut self, depth: usize);
     /// Simp set `n` as the current declaration sees it.
     fn simp_set(&self, n: Name) -> Option<crate::info::SimpSetView<'_>>;
     /// The simp attribute's `erase` of declaration `decl` from simp set `set` (`attribute [-simp]`, Lean's
@@ -269,6 +279,7 @@ pub trait Core: 'static {
     /// Metavariables assigned since `s` was saved, a superset of those assigned now and not then, when they are at
     /// most `limit` trail entries (`Meta::assigned_since`).
     fn assigned_since(&self, s: &Self::Saved, limit: usize) -> Option<Vec<u32>>;
+    fn lassigned_since(&self, s: &Self::Saved, limit: usize) -> Option<Vec<u32>>;
     /// The assignment of `m`, if `m` exists and is assigned.
     fn assignment(&self, m: u32) -> Option<Expr>;
     fn is_assigned(&self, m: u32) -> bool;
@@ -305,7 +316,18 @@ pub trait Core: 'static {
     fn restore(&mut self, s: Self::Saved);
     fn snapshot(&self, base: &Self::Saved) -> Self::Snap;
     fn goto(&mut self, base: &Self::Saved, snap: &Self::Snap);
+    /// `Meta::origin`, `Meta::adopt_snapshot`.
+    fn origin(&self) -> Self::Saved;
+    fn adopt_snapshot(&mut self, base: &Self::Saved, snap: &Self::Snap);
+    /// `Meta::new_task_registers`, `Meta::swap_task_registers`.
+    fn new_task_registers(&self) -> crate::meta::TaskRegisters;
+    fn swap_task_registers(&mut self, r: &mut crate::meta::TaskRegisters);
+    /// `Meta::switch_task_caches`.
+    fn switch_task_caches(&mut self, out: &mut crate::meta::TaskRegisters);
     fn process_postponed(&mut self, may_postpone: bool) -> bool;
+    /// `processPostponed (mayPostpone := true) (exceptionOnFailure := true)`: retry the postponed level constraints,
+    /// those still stuck staying postponed; the constraint `lhs =?= rhs` that fails, if one does.
+    fn retry_postponed_levels(&mut self) -> Option<(Level, Level)>;
     /// The postponed level constraints, `lhs =?= rhs`.
     fn postponed_levels(&self) -> &[crate::meta::Postponed];
     fn replace_postponed_levels(&mut self, levels: Vec<crate::meta::Postponed>) -> Vec<crate::meta::Postponed>;
@@ -355,6 +377,9 @@ pub trait Core: 'static {
     fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
     /// Run in the module's exported constant view.
     fn with_exported_lookup<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T;
+    /// Look constants up in the exported view or the declaration's until `leave_view` (`Meta::enter_view`).
+    fn enter_view(&mut self, exported: bool) -> Option<crate::meta::ViewSaved>;
+    fn leave_view(&mut self, saved: Option<crate::meta::ViewSaved>);
     fn is_def_eq_exported(&mut self, t: Expr, s: Expr) -> R<bool>;
     fn is_level_def_eq(&mut self, lhs: crate::level::Level, rhs: crate::level::Level) -> R<bool>;
     fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
@@ -652,21 +677,29 @@ impl Core for Meta {
     fn add_entry(&mut self, r: &crate::record::Record) {
         Meta::add_entry(self, r)
     }
+    fn enter_record_layer(&mut self, layer: crate::record::RecordLayer) -> (crate::record::RecordLayer, bool) {
+        Meta::enter_record_layer(self, layer)
+    }
+    fn leave_record_layer(&mut self, outer: (crate::record::RecordLayer, bool)) -> bool {
+        Meta::leave_record_layer(self, outer)
+    }
+    fn drop_record_layers(&mut self, dropped: &dyn Fn(crate::record::RecordLayer) -> bool) {
+        Meta::drop_record_layers(self, &dropped)
+    }
+    fn settle_record_layers(&mut self) {
+        Meta::settle_record_layers(self)
+    }
     fn add_local_simp_entry(&mut self, r: &crate::record::Record, depth: usize) {
-        let modules = self.modules.as_ref().expect("local simp outside a module");
-        let module = modules.current.expect("local simp outside a module");
-        self.environment_generation += 1;
-        self.info.apply_record(&mut self.st.names, r, module, Some(depth));
+        self.take(self.record_layer, crate::meta::layers::Take::LocalSimp(r.clone(), depth));
+    }
+    fn leave_local_simp_scope(&mut self, depth: usize) {
+        self.take(self.record_layer, crate::meta::layers::Take::LeaveSimpScope(depth));
     }
     fn simp_set(&self, n: Name) -> Option<crate::info::SimpSetView<'_>> {
         self.info.simp_set(n, self)
     }
     fn erase_simp(&mut self, set: Name, decl: Name, depth: usize) -> bool {
-        let Some(origins) = Core::simp_set(self, set).and_then(|s| s.erase_origins(decl)) else { return false };
-        let module = self.modules.as_ref().and_then(|modules| modules.current).unwrap_or(crate::info::ALWAYS);
-        self.environment_generation += 1;
-        self.info.erase_simp(set, depth, module, origins);
-        true
+        self.take(self.record_layer, crate::meta::layers::Take::EraseSimp { set, decl, depth })
     }
     fn add_held_entry(&mut self, r: &crate::record::Record) {
         Meta::add_held_entry(self, r)
@@ -686,8 +719,9 @@ impl Core for Meta {
     ) -> EntriesSaved {
         let saved = EntriesSaved { entries: self.save_entries(), hints: self.hint_overlay.clone() };
         self.overlay_entries.push(Vec::new());
+        // The caller's records are its environment's, in force for the native run only.
         for r in records {
-            Meta::add_held_entry(self, r);
+            self.apply_entry(r);
         }
         if let Some(instances) = instances {
             self.enter_instance_view_change(instances.clone());
@@ -699,11 +733,12 @@ impl Core for Meta {
     }
     fn exit_entries(&mut self, saved: EntriesSaved) {
         let added = self.overlay_entries.pop().expect("exit_entries without enter_entries");
+        self.close_entry_journals(self.overlay_entries.len());
         self.restore_entries(saved.entries);
         self.restore_hint_overlay(saved.hints);
         // The caller's entries go; what the native run added stays, also for an enclosing overlay.
-        for r in &added {
-            Meta::add_held_entry(self, r);
+        for (layer, r) in &added {
+            self.take_entry(*layer, r);
         }
         if let Some(outer) = self.overlay_entries.last_mut() {
             outer.extend(added);
@@ -716,6 +751,7 @@ impl Core for Meta {
         &mut self.opts
     }
     fn reset_command_caches(&mut self) {
+        self.view_epoch += 1;
         self.synth.cache.clear();
         self.caches.diagnostic_whnf.clear();
     }
@@ -903,6 +939,9 @@ impl Core for Meta {
     fn assigned_since(&self, s: &Saved, limit: usize) -> Option<Vec<u32>> {
         Meta::assigned_since(self, s, limit)
     }
+    fn lassigned_since(&self, s: &Saved, limit: usize) -> Option<Vec<u32>> {
+        Meta::lassigned_since(self, s, limit)
+    }
     fn assignment(&self, m: u32) -> Option<Expr> {
         self.massign.get(m as usize).copied().flatten()
     }
@@ -989,9 +1028,30 @@ impl Core for Meta {
     fn goto(&mut self, base: &Saved, snap: &Snap) {
         Meta::goto(self, base, snap)
     }
+    fn origin(&self) -> Saved {
+        Meta::origin(self)
+    }
+    fn adopt_snapshot(&mut self, base: &Saved, snap: &Snap) {
+        Meta::adopt_snapshot(self, base, snap)
+    }
+    fn new_task_registers(&self) -> crate::meta::TaskRegisters {
+        Meta::new_task_registers(self)
+    }
+    fn swap_task_registers(&mut self, r: &mut crate::meta::TaskRegisters) {
+        Meta::swap_task_registers(self, r)
+    }
+    fn switch_task_caches(&mut self, out: &mut crate::meta::TaskRegisters) {
+        Meta::switch_task_caches(self, out)
+    }
     fn process_postponed(&mut self, may_postpone: bool) -> bool {
         // Outside instance synthesis level constraints cannot be stuck (`isDefEqStuckEx` is off).
         self.process_postponed_cfg(may_postpone).unwrap_or(false)
+    }
+    fn retry_postponed_levels(&mut self) -> Option<(Level, Level)> {
+        match self.retry_postponed(true) {
+            Ok(Err(crate::meta::levels::PostponedFailure::Constraint(lhs, rhs))) => Some((lhs, rhs)),
+            _ => None,
+        }
     }
     fn postponed_levels(&self) -> &[crate::meta::Postponed] {
         &self.postponed
@@ -1143,6 +1203,12 @@ impl Core for Meta {
     }
     fn with_exported_lookup<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
         Meta::with_exported_lookup(self, run)
+    }
+    fn enter_view(&mut self, exported: bool) -> Option<crate::meta::ViewSaved> {
+        Meta::enter_view(self, exported)
+    }
+    fn leave_view(&mut self, saved: Option<crate::meta::ViewSaved>) {
+        Meta::leave_view(self, saved)
     }
     fn is_def_eq_exported(&mut self, t: Expr, s: Expr) -> R<bool> {
         self.with_exported_lookup(|m| m.is_def_eq(t, s))

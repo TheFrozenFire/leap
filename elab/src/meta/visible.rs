@@ -234,15 +234,19 @@ impl Meta {
     /// built on instances dropped.
     pub fn add_entry(&mut self, r: &crate::record::Record) {
         let module = self.modules.as_ref().and_then(|m| m.current).expect("add_entry outside a module");
-        crate::elab::lean_meta::log_record(|| self.st.names.display(self.modules.as_ref().expect("modules").name(module)).to_string(), r);
+        crate::elab::lean_meta::log_record(|| self.st.names.display(self.modules.as_ref().expect("modules").name(module)).to_string(), r, self.record_layer);
         if let Some(added) = self.overlay_entries.last_mut() {
-            added.push(r.clone());
+            added.push((self.record_layer, r.clone()));
         }
         self.add_held_entry(r);
     }
     /// `add_entry` of a record whose entry Lean's extension state already holds (Lean code made it): in force
     /// natively, and not logged for the meta layer's states.
     pub fn add_held_entry(&mut self, r: &crate::record::Record) {
+        self.take_entry(self.record_layer, r);
+    }
+    /// Record `r` in force (`add_held_entry`), whatever layer takes it.
+    pub(crate) fn apply_entry(&mut self, r: &crate::record::Record) {
         self.environment_generation += 1;
         let module = self.modules.as_ref().and_then(|m| m.current).expect("add_entry outside a module");
         crate::elab::lean_meta::note_record(&self.st.names, r);

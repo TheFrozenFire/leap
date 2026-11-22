@@ -217,7 +217,7 @@ impl<C: Core> Elab<C> {
             Err(Ex::Stuck) => {
                 let mv = self.m.new_mvar(expected, MKind::SyntheticOpaque);
                 let id = self.mvar_id(mv);
-                self.register(id, SynthKind::Coe { e: value, expected, calc: Some(ends) });
+                self.register(id, SynthKind::Coe { e: value, expected, header: String::new(), f: None, calc: Some(ends) });
                 Ok(mv)
             }
             Ok(None) | Err(_) => self.calc_failure(&ends, expected, value),
