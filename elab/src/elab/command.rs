@@ -325,7 +325,17 @@ impl<C: Core> Elab<C> {
             (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents) =
                 (ctx.decl_attrs, ctx.aux_name_base, idx, ctx.aux_name_parents.clone());
             let before = self.aux_decls.len();
+            let moved = ctx.ns != self.scope.ns || ctx.active != self.scope.active;
+            let outer = moved.then(|| {
+                let outer = (std::mem::replace(&mut self.scope.ns, ctx.ns), std::mem::replace(&mut self.scope.active, ctx.active.clone()));
+                self.scope.sync(&mut self.m);
+                outer
+            });
             let r = self.apply_attr(decl, &inst).and_then(|()| self.commit_aux_since(before));
+            if let Some((ns, active)) = outer {
+                (self.scope.ns, self.scope.active) = (ns, active);
+                self.scope.sync(&mut self.m);
+            }
             last = Some((ctx.aux_name_base, ctx.aux_name_parents, self.aux_name_idx));
             (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents) = saved;
             r?;

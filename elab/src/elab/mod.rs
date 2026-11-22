@@ -244,6 +244,11 @@ pub struct AttrCtx {
     pub aux_name_base: Name,
     pub aux_name_idx: usize,
     pub aux_name_parents: Vec<usize>,
+    /// The namespace and the namespaces whose scoped entries were active where the attribute was applied: a
+    /// declaration `A.b` applies its attributes inside namespace `A` (`expandNamespacedDeclaration`), also those
+    /// that run after compilation, at the end of the command.
+    pub ns: Name,
+    pub active: Vec<Name>,
 }
 
 pub struct Elab<C: Core> {
