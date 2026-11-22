@@ -263,8 +263,9 @@ impl<C: Core> Elab<C> {
                 // that a class-typed binder becomes a local instance.
                 let mut body_ty = None;
                 if let Some(et) = exp {
-                    let et = self.m.instantiate_mvars(et);
-                    let et = self.m.whnf(et);
+                    // Unfold the expected type before substituting its assigned metavariables.
+                    // An assignment may become a beta-redex at an application exposed by unfolding.
+                    let et = self.m.whnf_forall(et);
                     if let E::Pi(_, _, d, b2) = self.m.st().get(et) {
                         let d = self.cleanup_annotations(d);
                         let _ = self.m.is_def_eq(t, d)?;
