@@ -1534,6 +1534,23 @@ pub(super) fn with_forwarded_extensions<C: Core, T>(
     result.map(|value| (value, states))
 }
 
+/// Run the native elaborator for Lean code inside a Lean command, the caller's Core state reference `state_ref`: the
+/// Lean code it runs works in the caller's extension states, and the states it leaves are the caller's environment's
+/// (Lean code shares one environment with the code it calls). The command's environment decides what the module
+/// takes up (`run_lean_command`), so what Lean code adds to an environment the command discards
+/// (`withoutModifyingEnv`, as `#eval` does) is not the module's.
+pub(super) fn with_caller_extensions<C: Core, T>(
+    rt: &mut Rt<H<C>>, state_ref: O, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>,
+) -> R<T> {
+    let env = unsafe { ctor_get(*cell_val(state_ref), 0) };
+    let (value, states) = with_forwarded_extensions(rt, env, f)?;
+    let env = unsafe { ctor_get(*cell_val(state_ref), 0) };
+    if env_exts(env)? != states.0 {
+        update_state_environment(state_ref, |env| with_env_kernel(env, |kernel| replace_field(kernel, 3, states.into_object())));
+    }
+    Ok(value)
+}
+
 /// A command Lean code elaborated natively: its constants epoch and the module's extension states before it.
 struct Forwarded {
     epoch: usize,

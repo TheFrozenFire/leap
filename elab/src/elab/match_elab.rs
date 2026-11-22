@@ -322,6 +322,30 @@ impl<C: Core> Elab<C> {
         self.elab_term(&body, expected, true, true)
     }
 
+    /// `reportMatcherResultErrors` on the unused alternative `lhs`: its patterns, with its pattern variables in
+    /// scope (`withExistingLocalDecls`), at its patterns (`lean.redundantMatchAlt`).
+    fn log_redundant_alt(&mut self, lhs: &AltLhs) -> R<()> {
+        use crate::meta::msg_data::MsgData;
+        let saved = self.m.lctx();
+        let mut c = saved;
+        for &x in &lhs.fvar_decls {
+            let name = self.m.fdecl(x).name;
+            c = self.m.ctx_push(c, x, name);
+        }
+        self.m.set_lctx(c);
+        let mut pats = Vec::new();
+        for (k, p) in lhs.patterns.iter().enumerate() {
+            if k > 0 { pats.push(MsgData::Text(", ".into())); }
+            pats.push(MsgData::Expr(self.pattern_expr(p)));
+        }
+        let msg = crate::md!["Redundant alternative: Any expression matching", MsgData::indent_d(MsgData::Compose(pats)),
+            "\nwill match one of the preceding alternatives"];
+        let msg = self.msg(msg);
+        let r = self.log_at(&lhs.reference, super::log::Severity::Error, msg);
+        self.m.set_lctx(saved);
+        r
+    }
+
     /// Lean's `elabMatchAux`.
     fn elab_match_aux(&mut self, generalizing: Option<bool>, discr_stxs: &[Syntax], alts: Vec<AltView>, motive: &Syntax, expected: Expr) -> R<Expr> {
         let generalizing = if motive.nargs() > 0 {
@@ -352,11 +376,22 @@ impl<C: Core> Elab<C> {
             is_splitter: None,
         })?;
         if !res.counter_examples.is_empty() {
-            let shown: Vec<String> = res.counter_examples.iter().take(5).cloned().collect();
-            return err(format!("Missing cases:\n{}", shown.join("\n")));
+            // `reportMatcherResultErrors`, at the head token of the `match` (`withHeadRefOnly`).
+            let max = self.max_counter_examples();
+            let shown: Vec<String> = res.counter_examples.iter().take(max).cloned().collect();
+            let mut msg = format!("Missing cases:\n{}", shown.join("\n"));
+            if res.counter_examples.len() > max {
+                msg.push_str(&format!("\n(further cases omitted, increase `set_option match.maxCounterExamples {max}` to see more)"));
+            }
+            let r = self.get_ref().clone();
+            let head = r.head().unwrap_or(r);
+            return self.with_ref(&head, |el| el.throw_msg(msg.into()));
         }
         if !res.unused_alts.is_empty() && !self.m.opts().match_ignore_unused_alts {
-            return err("Redundant alternative: Any expression matching this pattern will match one of the preceding alternatives");
+            for (i, lhs) in lhss.iter().enumerate() {
+                if !res.unused_alts.contains(&i) { continue; }
+                self.log_redundant_alt(lhs)?;
+            }
         }
         let saved = self.m.lctx();
         let mut t = match_type;
@@ -429,7 +464,7 @@ impl<C: Core> Elab<C> {
                 }
                 pats.push(p);
             }
-            out.push(AltLhs { fvar_decls: l.fvar_decls, patterns: pats });
+            out.push(AltLhs { reference: l.reference, fvar_decls: l.fvar_decls, patterns: pats });
         }
         Ok(out)
     }
@@ -1066,7 +1101,7 @@ impl<C: Core> Elab<C> {
         } else {
             self.m.mk_lambda(&xs, rhs)?
         };
-        Ok((AltLhs { fvar_decls: decls, patterns: pats }, rhs))
+        Ok((AltLhs { reference: alt.lhs.clone(), fvar_decls: decls, patterns: pats }, rhs))
     }
 
     /// Lean's `withEqs`: `h : discr = pattern` for each discriminant named `h :`.

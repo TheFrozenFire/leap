@@ -8,6 +8,7 @@ use crate::core::Core;
 use crate::env::{Const, Hints, Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
+use crate::meta::msg_data::MsgData;
 use crate::meta::{R, err};
 use crate::name::Name;
 

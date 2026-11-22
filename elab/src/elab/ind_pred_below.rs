@@ -558,7 +558,7 @@ impl<C: Core> Elab<C> {
         patterns.extend_from_slice(&lhs.patterns[idx + 1..]);
         let mut fvar_decls = lhs.fvar_decls.clone();
         fvar_decls.extend(decls.iter().map(|d| d.decl()));
-        Ok((AltLhs { fvar_decls, patterns }, decls))
+        Ok((AltLhs { reference: lhs.reference.clone(), fvar_decls, patterns }, decls))
     }
 
     /// The fields of `below` constructor `ctor` that hold motive proofs: per recursive argument, its motive's index
