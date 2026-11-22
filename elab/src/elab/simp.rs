@@ -218,6 +218,7 @@ pub(crate) const DEFAULT_PRIO: u32 = 1000;
 #[derive(Clone)]
 pub struct LocalThm {
     pub proof: LocalProof,
+    pub post: bool,
     pub perm: bool,
     pub rfl: bool,
     /// What it came from (Lean's `SimpTheorem.origin`): its identity in the statistics and for erasure.
@@ -292,9 +293,12 @@ pub struct SimpCtx {
     /// The context of the `mainCore` call the run stands for, where its Lean simprocs and discharger run; none for a
     /// native simp tactic's run.
     pub lean_env: Option<super::lean_meta::LeanEnv>,
-    /// For a native simp tactic's run, its theorems as Lean's `SimpTheoremsArray`, made when Lean code it calls
-    /// back first needs them (`Simp.Context.simpTheorems`).
+    /// The run's theorems as Lean code it calls back reads them, made at the first callback and kept while the
+    /// overlay they were made at is current.
     pub lean_thms: Option<super::lean_meta::LeanThms>,
+    /// Changes with every change of the overlay of local theorems, erasures and declarations to unfold (`local`,
+    /// `erased`, `unfold`, `unfold_fvars`), which `lean_thms` was made at.
+    pub overlay_version: u32,
     /// The simprocs of Lean code that calls `Simp.main` that leap-elab does not implement, run from IR after
     /// the native ones; `lean_simproc_pre`/`post` index them by their keys.
     pub lean_simprocs: Vec<super::lean_meta::LeanSimproc>,
@@ -359,6 +363,7 @@ impl SimpCtx {
             lean_disch: None,
             lean_env: None,
             lean_thms: None,
+            overlay_version: 0,
             lean_simprocs: Vec::new(),
             lean_simproc_pre: Trie::new(),
             lean_simproc_post: Trie::new(),
@@ -2329,6 +2334,7 @@ impl<C: Core> Elab<C> {
             ctx.local_post.pop(&keys, i as u32);
         }
         ctx.local.truncate(start);
+        ctx.overlay_version += 1;
         ctx.cache = cache;
         ctx.dsimp_cache = dsimp_cache;
         out
@@ -3946,6 +3952,7 @@ impl<C: Core> Elab<C> {
             && b.aux.iter().all(|&n| self.module_aux_lemmas.iter().any(|l| l.name == n) && self.m.find(n).is_some())
         {
             ctx.local = b.local.clone();
+            ctx.overlay_version += 1;
             ctx.local_pre = b.pre.clone();
             ctx.local_post = b.post.clone();
             for &(c, inv, post, _) in decls {
@@ -4007,7 +4014,7 @@ impl<C: Core> Elab<C> {
     /// The theorems of constant `c` added to `ctx` (`uneraseSimpEntry`, `addSimpEntry`).
     pub(crate) fn add_local_thm(&mut self, ctx: &mut SimpCtx, c: Name, inv: bool, pre: bool, prio: u32) -> R<()> {
         for thm in self.mk_simp_theorems_from_const(c, !pre, inv, prio)? {
-            self.apply_simp_entry(ctx, super::simp_args::SimpEntry::Thm { thm, post: !pre });
+            self.apply_simp_entry(ctx, super::simp_args::SimpEntry::Thm(thm));
         }
         Ok(())
     }
@@ -4045,7 +4052,7 @@ impl<C: Core> Elab<C> {
                 LocalProof::Const(n) => self.m.info().defeq.contains(&n),
                 _ => false,
             };
-            out.push(LocalThm { proof, perm: *perm, rfl, origin: origin.clone(), keys: keys.clone(), prio });
+            out.push(LocalThm { proof, post, perm: *perm, rfl, origin: origin.clone(), keys: keys.clone(), prio });
         }
         Ok(out)
     }
@@ -4225,21 +4232,21 @@ impl<C: Core> Elab<C> {
 
     /// The theorems of the term `h` over the universe parameters `ps` added to `ctx`.
     fn add_term_thm(&mut self, ctx: &mut SimpCtx, h: Expr, ps: Levels, inv: bool, pre: bool, origin: super::simp_stats::Origin, prio: u32) -> R<()> {
-        for thm in self.mk_simp_theorems_from_expr(ctx, origin, h, ps, inv, prio)? {
-            self.apply_simp_entry(ctx, super::simp_args::SimpEntry::Thm { thm, post: !pre });
+        for thm in self.mk_simp_theorems_from_expr(ctx, origin, h, ps, !pre, inv, prio)? {
+            self.apply_simp_entry(ctx, super::simp_args::SimpEntry::Thm(thm));
         }
         Ok(())
     }
 
     /// Lean's `mkSimpTheoremFromExpr origin ps h inv`: the theorems of the term `h` over the universe parameters `ps`,
     /// indexed under `ctx`'s index configuration.
-    pub(crate) fn mk_simp_theorems_from_expr(&mut self, ctx: &SimpCtx, origin: super::simp_stats::Origin, h: Expr, ps: Levels, inv: bool, prio: u32) -> R<Vec<LocalThm>> {
+    pub(crate) fn mk_simp_theorems_from_expr(&mut self, ctx: &SimpCtx, origin: super::simp_stats::Origin, h: Expr, ps: Levels, post: bool, inv: bool, prio: u32) -> R<Vec<LocalThm>> {
         let mut out = Vec::new();
         for (p, _) in self.preprocess(h, inv)? {
             let Some((keys, perm)) = self.thm_keys(p, ctx.cfg, ctx.index_zeta_set.clone())? else { continue };
             // `mkSimpTheoremFromExpr` indexes a proof term with `noIndexAtArgs`.
             let keys = no_index_at_args(&keys);
-            out.push(LocalThm { proof: LocalProof::Term(p, ps), perm, rfl: false, origin: origin.clone(), keys, prio });
+            out.push(LocalThm { proof: LocalProof::Term(p, ps), post, perm, rfl: false, origin: origin.clone(), keys, prio });
         }
         Ok(out)
     }
@@ -4304,7 +4311,7 @@ impl<C: Core> Elab<C> {
                 _ => &[],
             };
             entries.iter().filter_map(move |entry| match entry {
-                SimpEntry::Thm { thm, .. } => Some((reference, thm)),
+                SimpEntry::Thm(thm) => Some((reference, thm)),
                 SimpEntry::ToUnfold(_) => None,
             })
         });
@@ -4427,10 +4434,12 @@ impl<C: Core> Elab<C> {
             let ty = self.m.instantiate_mvars(ty);
             // A hypothesis is simplified without itself as a theorem (`eraseTheorem (.fvar fvarId)`).
             let fresh = ctx.erased.insert(super::simp_stats::OriginId::Fvar(x));
+            ctx.overlay_version += 1;
             let r = self.simp_main(ctx, ty);
             if fresh {
                 ctx.erased.remove(&super::simp_stats::OriginId::Fvar(x));
             }
+            ctx.overlay_version += 1;
             let r = r?;
             let xe = self.m.st().fvar(x);
             match r.proof {
@@ -4694,6 +4703,7 @@ impl<C: Core> Elab<C> {
                     // The hypothesis as it was is no longer a theorem (`eraseTheorem (.fvar entry.fvarId)`); its new
                     // form is, by a new id (`.other (← mkFreshId)`).
                     ctx.erased.insert(super::simp_stats::OriginId::Fvar(entries[i].fvar));
+                    ctx.overlay_version += 1;
                     let id2 = super::simp_stats::Origin::Other(self.m.st().names.num(id_base, next_id));
                     next_id += 1;
                     let hint = self.mk_const_app("id", &[crate::level::LevelStore::ZERO], &[r.expr, proof2]);

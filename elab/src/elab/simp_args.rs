@@ -22,7 +22,7 @@ pub enum SimpKind {
 /// Lean's `SimpEntry`, as an argument adds it.
 #[derive(Clone)]
 pub enum SimpEntry {
-    Thm { thm: LocalThm, post: bool },
+    Thm(LocalThm),
     ToUnfold(Name),
 }
 
@@ -104,6 +104,7 @@ impl<C: Core> Elab<C> {
                 }
                 SimpArgResult::AddLetToUnfold(x) => {
                     ctx.unfold_fvars.insert(*x);
+                    ctx.overlay_version += 1;
                 }
                 &SimpArgResult::AddSimproc { name, post } => {
                     ctx.listed_simprocs.insert(name);
@@ -263,7 +264,7 @@ impl<C: Core> Elab<C> {
                 let ty = self.m.find(c).expect("a resolved constant").ty;
                 if self.m.is_prop(ty) {
                     let thms = self.mk_simp_theorems_from_const(c, post, inv, super::simp::DEFAULT_PRIO)?;
-                    return Ok(SimpArgResult::AddEntries(thms.into_iter().map(|thm| SimpEntry::Thm { thm, post }).collect()));
+                    return Ok(SimpArgResult::AddEntries(thms.into_iter().map(SimpEntry::Thm).collect()));
                 }
                 if inv {
                     let n = self.m.st_ref().names.display(c);
@@ -281,8 +282,8 @@ impl<C: Core> Elab<C> {
                 };
                 if self.m.is_prop(ty) {
                     let ps = self.m.st().lv.list(&[]);
-                    let thms = self.mk_simp_theorems_from_expr(ctx, origin, e, ps, inv, super::simp::DEFAULT_PRIO)?;
-                    return Ok(SimpArgResult::AddEntries(thms.into_iter().map(|thm| SimpEntry::Thm { thm, post }).collect()));
+                    let thms = self.mk_simp_theorems_from_expr(ctx, origin, e, ps, post, inv, super::simp::DEFAULT_PRIO)?;
+                    return Ok(SimpArgResult::AddEntries(thms.into_iter().map(SimpEntry::Thm).collect()));
                 }
                 if !has_value {
                     return self.throw_msg(crate::md!["Invalid argument: Variable `", e, "` is not a proposition or let-declaration"]);
@@ -297,8 +298,8 @@ impl<C: Core> Elab<C> {
             }
             _ => {
                 let ps = self.m.st().lv.list(&[]);
-                let thms = self.mk_simp_theorems_from_expr(ctx, origin, e, ps, inv, super::simp::DEFAULT_PRIO)?;
-                Ok(SimpArgResult::AddEntries(thms.into_iter().map(|thm| SimpEntry::Thm { thm, post }).collect()))
+                let thms = self.mk_simp_theorems_from_expr(ctx, origin, e, ps, post, inv, super::simp::DEFAULT_PRIO)?;
+                Ok(SimpArgResult::AddEntries(thms.into_iter().map(SimpEntry::Thm).collect()))
             }
         }
     }
@@ -321,7 +322,7 @@ impl<C: Core> Elab<C> {
         for (i, &eqn) in eqns.iter().enumerate() {
             let prio = if n > 100 { if i + 1 == n { 0 } else { 1 } } else { 100 - i as u32 };
             for thm in self.mk_simp_theorems_from_const(eqn, true, false, prio)? {
-                entries.push(SimpEntry::Thm { thm, post: true });
+                entries.push(SimpEntry::Thm(thm));
             }
         }
         // `Simp.unfoldEvenWithEqns`.
@@ -364,6 +365,7 @@ impl<C: Core> Elab<C> {
         for c in candidates {
             if dsimp {
                 ctx.unfold.insert(c);
+                ctx.overlay_version += 1;
             } else if let Ok(entries) = self.mk_simp_entry_of_decl_to_unfold(c) {
                 for entry in entries {
                     self.apply_simp_entry(ctx, entry);
@@ -393,18 +395,19 @@ impl<C: Core> Elab<C> {
         }
         let e = self.expr_eta(e);
         let (e, ps) = self.abstract_term_mvars(e)?;
-        let thms = self.mk_simp_theorems_from_expr(ctx, origin, e, ps, inv, super::simp::DEFAULT_PRIO)?;
-        Ok(SimpArgResult::AddEntries(thms.into_iter().map(|thm| SimpEntry::Thm { thm, post }).collect()))
+        let thms = self.mk_simp_theorems_from_expr(ctx, origin, e, ps, post, inv, super::simp::DEFAULT_PRIO)?;
+        Ok(SimpArgResult::AddEntries(thms.into_iter().map(SimpEntry::Thm).collect()))
     }
 
     /// `uneraseSimpEntry` then `addSimpEntry`: a theorem no longer erased, added (`addSimpTheorem`, the forward
     /// theorem of a `←` one erased if present: `eraseFwdIfBwd`); a declaration to unfold.
     pub(crate) fn apply_simp_entry(&mut self, ctx: &mut SimpCtx, e: SimpEntry) {
+        ctx.overlay_version += 1;
         match e {
-            SimpEntry::Thm { thm, post } => {
+            SimpEntry::Thm(thm) => {
                 self.note_added_origin(ctx, &thm.origin);
                 let i = ctx.local.len() as u32;
-                if post { ctx.local_post.insert(&thm.keys, i) } else { ctx.local_pre.insert(&thm.keys, i) }
+                if thm.post { ctx.local_post.insert(&thm.keys, i) } else { ctx.local_pre.insert(&thm.keys, i) }
                 ctx.local.push(thm);
             }
             SimpEntry::ToUnfold(n) => {
@@ -418,6 +421,7 @@ impl<C: Core> Elab<C> {
     pub(crate) fn note_added_origin(&mut self, ctx: &mut SimpCtx, o: &Origin) {
         let id = o.id();
         ctx.erased.remove(&id);
+        ctx.overlay_version += 1;
         if let Origin::Decl { name, post, inv: true } = *o {
             let fwd = Origin::Decl { name, post, inv: false };
             if self.is_lemma(ctx, &fwd) {
@@ -447,6 +451,7 @@ impl<C: Core> Elab<C> {
     pub(crate) fn erase_core(&mut self, ctx: &mut SimpCtx, o: &Origin) {
         let id = o.id();
         ctx.erased.insert(id);
+        ctx.overlay_version += 1;
         ctx.lemma_names.remove(&id);
         if let Origin::Decl { name, .. } = *o {
             ctx.unfold.remove(&name);
