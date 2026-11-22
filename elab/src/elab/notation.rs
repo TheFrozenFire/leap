@@ -1224,25 +1224,19 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `hasCoe`: `coerceSimple?` of a local of type `from` to `to`, under `withLocalDeclD`. What the coercion
-    /// problem assigned stays assigned, as in Lean (a level of `from` or `to` unified with the other's).
-    fn has_coe(&mut self, from: Expr, to: Expr) -> bool {
-        let coe_t = self.m.n("CoeT");
-        if self.m.find(coe_t).is_none() {
-            return false;
-        }
+    /// Lean's `hasCoe`: `coerceSimple?` of a local of type `from` to `to`, under `withLocalDeclD`, an undecided
+    /// problem being none. What the coercion problem assigned stays assigned, as in Lean (a level of `from` or `to`
+    /// unified with the other's); a coercion whose result type does not unify is an error.
+    fn has_coe(&mut self, from: Expr, to: Expr) -> R<bool> {
         let saved = self.m.lctx();
         let xn = self.m.st().names.of("x");
         let x = self.m.push_local_raw(xn, from, None, crate::expr::BI::Default);
-        let r = matches!(self.coerce_simple_pub(x, to), Ok(Some(_)));
+        let r = self.coerce_simple(x, to);
         self.m.set_lctx(saved);
-        r
-    }
-    pub fn coerce_simple_pub(&mut self, e: Expr, to: Expr) -> R<Option<Expr>> {
-        // `coerceSimple?`, treating an undecided problem as no coercion.
-        match self.coerce(e, to) {
-            Err(Ex::Stuck) => Ok(None),
-            r => r,
+        match r {
+            Ok(r) => Ok(r.is_some()),
+            Err(Ex::Stuck) => Ok(false),
+            Err(e) => Err(e),
         }
     }
 
@@ -1288,8 +1282,8 @@ impl<C: Core> Elab<C> {
                         self.m.cfg_mut().stuck_ex = old;
                         self.m.restore(s);
                         if !eq {
-                            if self.has_coe(ty, max) {
-                            } else if self.has_coe(max, ty) {
+                            if self.has_coe(ty, max)? {
+                            } else if self.has_coe(max, ty)? {
                                 a.max = Some(ty);
                             } else {
                                 a.uncomparable = true;
