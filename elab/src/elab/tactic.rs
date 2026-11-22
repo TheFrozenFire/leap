@@ -2633,7 +2633,7 @@ mod tactic_term_tests {
         let p = el.m.push_local(Name::ANON, prop, None, BI::Default, false);
         let hole = el.m.new_mvar(prop, MKind::Synthetic);
         let id = el.mvar_id(hole);
-        el.register(id, SynthKind::Coe { e: p, expected: prop, calc: None });
+        el.register(id, SynthKind::Coe { e: p, expected: prop, header: String::new(), f: None, calc: None });
 
         el.without_recover(|el| {
             el.run_term_elab(Postpone::No, |el| {

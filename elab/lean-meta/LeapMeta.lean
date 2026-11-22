@@ -246,6 +246,22 @@ def throwInvalidNamedArg (ref : Syntax) (name fn : Name) (validNames : Array Nam
   Term.TermElabM.run' <| Term.throwInvalidNamedArg { ref, name, val := .stx .missing }
     (if fn.isAnonymous then none else some fn) validNames
 
+/-- `elabNotation`'s quotation precheck of its right-hand side with antiquotations `qrhs`, as elaborating the
+`macro_rules` it makes runs it (`elabPrecheckedQuot`'s `runPrecheck`, in the command's term context), for a local
+notation with section variables allowed. Its error is logged. -/
+def precheckNotation (allowSectionVars : Bool) (qrhs : Syntax) : Command.CommandElabM Unit := do
+  let run := Command.runTermElabM fun _ => Term.Quotation.runPrecheck qrhs
+  try
+    if allowSectionVars then
+      Command.withScope (fun sc => { sc with opts := Term.Quotation.quotPrecheck.allowSectionVars.set sc.opts true }) run
+    else
+      run
+  catch ex => logException ex
+
+def precheckNotationCommand : Command.CommandElab := precheckNotation false
+
+def precheckLocalNotationCommand : Command.CommandElab := precheckNotation true
+
 /-- `addLValArg`'s `funMsg`: `f`'s head (eta-reduced), and when `coerced` the function `fPre` it was coerced from. -/
 private def lvalFunMsg (coerced : Bool) (f fPre : Expr) : MessageData :=
   let msg (e : Expr) : MessageData :=
@@ -535,7 +551,7 @@ opaque runFixedTerm (id : Nat) : Term.FixedTermElab
 up as its own: the metavariable as an expression, and what its kind needs. -/
 inductive PendingOut where
   | typeClass (mvar : Expr) (ref : Syntax) (extra? : Option MessageData)
-  | coe (mvar : Expr) (expectedType e : Expr)
+  | coe (mvar : Expr) (expectedType e : Expr) (header? : Option String) (f? : Option Expr)
   | tactic (mvar : Expr) (code : Syntax) (kind : Term.TacticMVarKind) (context : Term.SavedContext) (delayOnMVars : Bool)
   | postponed (mvar : Expr) (stx : Syntax) (context : Term.SavedContext)
 
@@ -554,7 +570,7 @@ def pendingOuts (ts : Term.State) : Array PendingOut :=
   ts.pendingMVars.reverse.toArray.filterMap fun m => ts.syntheticMVars.get? m |>.map fun d =>
     match d.kind with
     | .typeClass extra? => .typeClass (.mvar m) d.stx extra?
-    | .coe _ expectedType e .. => .coe (.mvar m) expectedType e
+    | .coe header? expectedType e f? _ => .coe (.mvar m) expectedType e header? f?
     | .tactic code ctx kind delayOnMVars => .tactic (.mvar m) code kind ctx delayOnMVars
     | .postponed ctx => .postponed (.mvar m) d.stx ctx
 
@@ -2393,6 +2409,13 @@ unsafe def instanceEntries (env : Environment) (n : Name) (keys : Array DiscrTre
   let val := mkConst n (c.levelParams.map Level.param)
   let e : InstanceEntry := { keys, val, priority, globalName? := some n, attrKind, synthOrder }
   return #[recordEntry instanceExtension.ext.name (scopedEntry scope e)]
+
+/-- Install a prepared instance entry in the current local scope, as `addInstance` adds a `local` instance. -/
+unsafe def addLocalInstanceEntry (env : Environment) (entries : Array RecordEntry) : IO (Environment × Nat) := do
+  let #[r] := entries | throw <| IO.userError "expected one instance entry"
+  let .global e := (unsafeCast r.entry : ScopedEnvExtension.Entry InstanceEntry)
+    | throw <| IO.userError "unexpected namespace on a local instance entry"
+  return (instanceExtension.addLocalEntry env { e with attrKind := .local }, instanceExtension.ext.toEnvExtension.idx)
 
 /-- `n`'s reducibility `status`: in the core extension for a global status of a declaration of the module, else in the
 scoped one. An instance header can set its status before its declaration is in the environment. -/

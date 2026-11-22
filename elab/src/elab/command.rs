@@ -25,11 +25,89 @@ pub enum ParserEffect {
 #[derive(Default)]
 pub struct CommandEffects {
     pub consts: Vec<crate::env::Const>,
-    pub entries: Vec<crate::record::Record>,
+    pub entries: Entries,
     pub parser: Vec<ParserEffect>,
     /// Commands the command elaborates next in its scope (a deriving handler's `elabCommand`), each with whether the
     /// handler ran in a `meta` scope (`applyDerivingHandlers`' `withScope`).
     pub commands: Vec<(HandlerCommand, HandlerScope)>,
+}
+
+/// A command's records, each with the environment layer it was taken in (`crate::record::RecordLayer`): a record
+/// pushed takes `layer`, the layer of the native work running.
+#[derive(Default)]
+pub struct Entries {
+    records: Vec<crate::record::Record>,
+    layers: Vec<crate::record::RecordLayer>,
+    pub layer: crate::record::RecordLayer,
+    /// Whether `layer` took a record.
+    used: bool,
+}
+
+/// Records with their layers, as `Entries::since` copies them.
+pub type TaggedEntries = Vec<(crate::record::RecordLayer, crate::record::Record)>;
+
+impl Entries {
+    pub fn push(&mut self, r: crate::record::Record) {
+        self.records.push(r);
+        self.layers.push(self.layer);
+        self.used = true;
+    }
+    /// Take records in `layer` from now on: the layer before and whether it had taken one, for `leave_layer`.
+    pub fn enter_layer(&mut self, layer: crate::record::RecordLayer) -> (crate::record::RecordLayer, bool) {
+        (std::mem::replace(&mut self.layer, layer), std::mem::replace(&mut self.used, false))
+    }
+    /// Go back to the layer `enter_layer` left: whether the layer it entered took a record.
+    pub fn leave_layer(&mut self, outer: (crate::record::RecordLayer, bool)) -> bool {
+        self.layer = outer.0;
+        std::mem::replace(&mut self.used, outer.1)
+    }
+    pub fn extend(&mut self, rs: impl IntoIterator<Item = crate::record::Record>) {
+        for r in rs { self.push(r); }
+    }
+    pub fn len(&self) -> usize { self.records.len() }
+    pub fn is_empty(&self) -> bool { self.records.is_empty() }
+    pub fn truncate(&mut self, n: usize) {
+        self.records.truncate(n);
+        self.layers.truncate(n);
+    }
+    pub fn contains(&self, r: &crate::record::Record) -> bool { self.records.contains(r) }
+    pub fn iter(&self) -> std::slice::Iter<'_, crate::record::Record> { self.records.iter() }
+    pub fn retain(&mut self, mut keep: impl FnMut(&crate::record::Record) -> bool) {
+        let mut layers = self.layers.iter();
+        let mut kept = Vec::with_capacity(self.layers.len());
+        self.records.retain(|r| {
+            let layer = *layers.next().expect("a layer per record");
+            keep(r).then(|| kept.push(layer)).is_some()
+        });
+        self.layers = kept;
+    }
+    /// The records from the `n`-th on, with their layers.
+    pub fn since(&self, n: usize) -> TaggedEntries {
+        self.layers[n..].iter().copied().zip(self.records[n..].iter().cloned()).collect()
+    }
+    pub fn extend_tagged(&mut self, rs: &[(crate::record::RecordLayer, crate::record::Record)]) {
+        for (layer, r) in rs {
+            self.records.push(r.clone());
+            self.layers.push(*layer);
+        }
+    }
+    /// Drop the records of the layers `dropped` says Lean code dropped with their environments.
+    pub fn drop_layers(&mut self, dropped: &impl Fn(crate::record::RecordLayer) -> bool) {
+        if !self.layers.iter().any(|&l| dropped(l)) { return; }
+        let mut layers = self.layers.iter();
+        self.records.retain(|_| !dropped(*layers.next().expect("a layer per record")));
+        self.layers.retain(|&l| !dropped(l));
+    }
+    pub fn into_records(self) -> Vec<crate::record::Record> { self.records }
+}
+
+impl std::ops::Index<usize> for Entries {
+    type Output = crate::record::Record;
+    fn index(&self, i: usize) -> &crate::record::Record { &self.records[i] }
+}
+
+impl std::ops::IndexMut<usize> for Entries {
+    fn index_mut(&mut self, i: usize) -> &mut crate::record::Record { &mut self.records[i] }
 }
 
 #[derive(Clone)]
@@ -177,9 +255,9 @@ impl<C: Core> Elab<C> {
     /// Lean's `elabCommand`: one command, its effects added to those `take_effects` returns. A command a syntax
     /// command expands to is elaborated by calling this again.
     pub fn elab_command(&mut self, stx: &Stx) -> R<()> {
-        // A command elaborator starts outside the public scope and outside any declaration (`declName?` none);
-        // declarations enter them (`elabDeclaration`).
-        self.set_exporting(false);
+        // A command elaborator starts in its caller's scope (outside the public one for a command of the file) and
+        // outside any declaration (`declName?` none); declarations enter them (`elabDeclaration`).
+        self.set_exporting(self.command_exporting);
         self.decl_name = Name::ANON;
         // Each command lifts term elaboration into a fresh Meta.State, even when it declares no constants.
         self.m.reset_command_caches();
@@ -402,7 +480,7 @@ impl<C: Core> Elab<C> {
 
     /// Restore registrations shadowed by local simp attributes in the scopes being left.
     pub(crate) fn leave_local_simp_scope(&mut self, depth: usize) {
-        self.m.info_mut().leave_local_simp_scope(depth);
+        self.m.leave_local_simp_scope(depth);
     }
 
     /// Lean's `elabDeclaration` for a non-recursive `def`, `theorem` or `abbrev` of a file: the declaration named
@@ -2181,13 +2259,13 @@ impl<C: Core> Elab<C> {
             let cs: Vec<Name> = self.resolve_global_logged(self.scope.ns, d)?.into_iter().filter(|(_, fs)| fs.is_empty()).map(|(n, _)| n).collect();
             match cs[..] {
                 [n] => found.push(n),
-                [] => errs.push(format!("unknown constant '{}'", self.m.st_ref().names.display(d))),
-                _ => errs.push(format!("ambiguous identifier '{}'", self.m.st_ref().names.display(d))),
+                [] => errs.push(self.unknown_constant(d)),
+                _ => errs.push(format!("ambiguous identifier '{}'", self.m.st_ref().names.display(d)).into()),
             }
         }
         match (&found[..], &errs[..]) {
-            ([], [e]) => err(e.clone()),
-            ([], _) => err(format!("failed to open: {}", errs.join("; "))),
+            ([], [e]) => Err(Ex::Error(e.clone())),
+            ([], _) => err(format!("failed to open: {}", errs.iter().map(|e| e.text()).collect::<Vec<_>>().join("; "))),
             ([n], _) => Ok(*n),
             _ => err(format!("ambiguous identifier '{}'", self.m.st_ref().names.display(x))),
         }
@@ -2218,8 +2296,12 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// The effects of the commands since the last call.
+    /// The effects of the commands since the last call, at the end of a command of the file: its records are the
+    /// module's, whatever Lean environment layers they were taken in.
     pub fn take_effects(&mut self) -> CommandEffects {
+        debug_assert_eq!(self.effects.entries.layer, crate::record::MODULE_LAYER, "a file's command ends in the module's layer");
+        self.m.settle_record_layers();
+        super::lean_meta::settle_record_layers::<C>();
         self.realized_effects.clear();
         let mut effects = std::mem::take(&mut self.effects);
         // `mkMapDeclarationExtension`'s export: the entries of the declarations the module's environment contains.

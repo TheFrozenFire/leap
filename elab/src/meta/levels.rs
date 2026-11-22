@@ -9,6 +9,12 @@ enum LB {
     Undef,
 }
 
+/// Why `retry_postponed` failed: the constraint `lhs =?= rhs` does not hold, or constraints are left stuck.
+pub enum PostponedFailure {
+    Constraint(Level, Level),
+    Stuck,
+}
+
 fn lb(b: bool) -> LB {
     if b { LB::True } else { LB::False }
 }
@@ -226,16 +232,22 @@ impl Meta {
     /// Retry postponed level constraints; with `may_postpone`, constraints
     /// still stuck stay postponed, otherwise they fail.
     pub fn process_postponed(&mut self, may_postpone: bool) -> R<bool> {
+        Ok(self.retry_postponed(may_postpone)?.is_ok())
+    }
+
+    /// Lean's `processPostponed`: retry the postponed level constraints while that makes progress. A constraint
+    /// that fails is the error (`exceptionOnFailure` reports it); without `may_postpone`, constraints left stuck fail.
+    pub fn retry_postponed(&mut self, may_postpone: bool) -> R<Result<(), PostponedFailure>> {
         loop {
             let ps = self.take_postponed();
             if ps.is_empty() {
-                return Ok(true);
+                return Ok(Ok(()));
             }
             let n = ps.len();
             for p in ps {
                 let start = self.postponed.len();
                 if !self.is_level_defeq(p.lhs, p.rhs)? {
-                    return Ok(false);
+                    return Ok(Err(PostponedFailure::Constraint(p.lhs, p.rhs)));
                 }
                 if let Some(origin) = p.origin {
                     for entry in &mut self.postponed[start..] {
@@ -246,11 +258,11 @@ impl Meta {
             if self.postponed.len() >= n {
                 // No progress.
                 if may_postpone {
-                    return Ok(true);
+                    return Ok(Ok(()));
                 }
                 // Lean tries to solve `?u =?= max ...` by approximations
                 // only with `univApprox`; report failure.
-                return Ok(false);
+                return Ok(Err(PostponedFailure::Stuck));
             }
         }
     }
