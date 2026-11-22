@@ -1671,7 +1671,12 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
             1 => {
                 let expected = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }.field(1))?;
                 let v = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }.field(2))?;
-                crate::elab::SynthKind::Coe { e: v, expected, calc: None }
+                // `.coe header? expectedType e f? mkErrorMsg?`.
+                let header = unsafe { ctor_get(p, 0) };
+                let header = if is_scalar(header) { String::new() } else { unsafe { str_ref(ctor_get(header, 0)) }.to_owned() };
+                let f = unsafe { ctor_get(p, 3) };
+                let f = if is_scalar(f) { None } else { Some(handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(f) }.field(0))?) };
+                crate::elab::SynthKind::Coe { e: v, expected, header, f, calc: None }
             }
             2 => {
                 // The `by` block (`tacticCode`).

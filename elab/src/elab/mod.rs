@@ -201,7 +201,9 @@ pub type SynthRefs = im::HashMap<u32, Syntax, std::hash::BuildHasherDefault<rust
 #[derive(Clone, Debug)]
 pub enum SynthKind {
     TypeClass { note: Option<crate::meta::InstanceNote> },
-    Coe { e: Expr, expected: Expr, calc: Option<calc::Endpoints> },
+    /// `.coe header? expectedType e f? mkErrorMsg?`: the error header (empty for none), the application whose argument
+    /// `e` is (for "Application type mismatch"), and `calc`'s message for its endpoints.
+    Coe { e: Expr, expected: Expr, header: String, f: Option<Expr>, calc: Option<calc::Endpoints> },
     Postponed { stx: Syntax, lctx: Ctx, context: std::rc::Rc<SavedTermContext> },
     /// A tactic's saved term reader and the conditions under which it is ready to run.
     Tactic { stx: Syntax, lctx: Ctx, context: std::rc::Rc<SavedTermContext>, kind: tactic::TacticKind, delay_on_mvars: bool },
@@ -1101,11 +1103,11 @@ impl<C: Core> Elab<C> {
                 let ty = self.m.instantiate_mvars(d.ty);
                 Err(self.inst_error(crate::meta::InstanceFailure::Stuck, vec![ty], note.as_ref()))
             }
-            Some(SynthKind::Coe { e, expected, calc }) => {
+            Some(SynthKind::Coe { e, expected, header, f, calc }) => {
                 if let Some(ends) = calc { return self.calc_failure(&ends, expected, e); }
                 let e = self.m.instantiate_mvars(e);
                 let et = self.m.infer(e)?;
-                self.throw_type_mismatch("", expected, et, e)
+                self.throw_type_mismatch_error(&header, expected, et, e, f)
             }
             Some(SynthKind::Tactic { delay_on_mvars: true, .. }) => {
                 let ty = self.m.instantiate_mvars(d.ty);
@@ -1768,26 +1770,33 @@ impl<C: Core> Elab<C> {
         Err(Ex::Error(self.structured_message("Type mismatch".into(), msg)))
     }
 
+    /// Lean's `throwTypeMismatchError header? expectedType eType e f?`: for an argument of the application `f`,
+    /// `throwAppTypeMismatch`.
+    fn throw_type_mismatch_error<T>(&mut self, header: &str, expected: Expr, et: Expr, e: Expr, f: Option<Expr>) -> R<T> {
+        let Some(f) = f else { return self.throw_type_mismatch(header, expected, et, e) };
+        let e = self.m.instantiate_mvars(e);
+        let args = vec![self.m.instantiate_mvars(f), e];
+        let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AppTypeMismatch, args };
+        Err(Ex::Error(self.structured_message("Application type mismatch".into(), msg)))
+    }
+
+    /// Lean's `mkCoe`: the coercion, else postponed while it cannot be decided; when there is none or it fails (any
+    /// exception but a runtime one), `throwTypeMismatchError`.
     fn mk_coe(&mut self, expected: Expr, e: Expr, f: Option<Expr>, header: &str) -> R<Expr> {
         match self.coerce_with_info(e, expected) {
             Ok(Some(c)) => Ok(c),
-            Ok(None) => {
-                let et = self.m.infer(e)?;
-                // `throwTypeMismatchError` with `f?`.
-                let Some(f) = f else { return self.throw_type_mismatch(header, expected, et, e) };
-                let e = self.m.instantiate_mvars(e);
-                let args = vec![self.m.instantiate_mvars(f), e];
-                let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AppTypeMismatch, args };
-                Err(Ex::Error(self.structured_message("Application type mismatch".into(), msg)))
-            }
             Err(Ex::Stuck) => {
-                // Delay the coercion until the types are known.
+                // `.undef`: delay the coercion until the types are known.
                 let mv = self.m.new_mvar(expected, MKind::SyntheticOpaque);
                 let id = self.mvar_id(mv);
-                self.register(id, SynthKind::Coe { e, expected, calc: None });
+                self.register(id, SynthKind::Coe { e, expected, header: header.to_string(), f, calc: None });
                 Ok(mv)
             }
-            Err(x) => Err(x),
+            Err(ex) if ex.is_runtime() || matches!(ex, Ex::Internal(_)) => Err(ex),
+            Ok(None) | Err(_) => {
+                let et = self.m.infer(e)?;
+                self.throw_type_mismatch_error(header, expected, et, e, f)
+            }
         }
     }
 
