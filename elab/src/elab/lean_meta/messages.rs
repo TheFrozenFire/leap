@@ -4,7 +4,7 @@ use super::*;
 use crate::elab::log::{Message, MessageLog, Severity};
 use crate::expr::Expr;
 use lean_rt::interp::R as RuntimeResult;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 #[derive(Default, Clone, Copy)]
 pub(super) struct Functions {
@@ -44,9 +44,78 @@ impl Functions {
 pub(crate) struct StructuredMessage(Rc<std::cell::RefCell<Diagnostic>>);
 
 enum Diagnostic {
-    Native(crate::meta::projection::DiagnosticContext, crate::meta::Msg),
+    Native(Rc<crate::meta::projection::DiagnosticReader>, crate::meta::Msg),
+    Deferred(Rc<Deferred>),
     Pending(Rc<Captured>),
     Ready(env::State),
+    Invalid(String),
+}
+
+/// A native reader and action retained without projecting their terms into Lean.
+struct Deferred {
+    environment: env::DiagnosticEnvironmentInput,
+    options: options::ScopeOptions,
+    inherited: options::SavedOptions,
+    opens: Rc<Vec<crate::elab::OpenDecl>>,
+    recursive_locals: Rc<Vec<(u32, crate::name::Name)>>,
+    namespace: crate::name::Name,
+    module: crate::name::Name,
+    exporting: bool,
+    reference: crate::syntax::Syntax,
+    file: env::State,
+    traces: env::State,
+    context: Rc<crate::meta::projection::DiagnosticReader>,
+    action: NativeAction,
+}
+
+pub(super) enum NativeAction {
+    Throw(crate::meta::ErrMsg, crate::meta::Msg),
+    Ambiguity(Vec<crate::meta::ErrMsg>),
+    Rewrite {
+        cause: crate::meta::ErrMsg,
+        function: &'static str,
+        roots: Vec<Expr>,
+    },
+    Hint(crate::meta::ErrMsg, crate::meta::DiagnosticHint),
+}
+
+impl NativeAction {
+    fn roots(&self) -> &[Expr] {
+        match self {
+            Self::Throw(_, msg) => msg.roots(),
+            Self::Rewrite { roots, .. } => roots,
+            _ => &[],
+        }
+    }
+
+    fn lower<C: Core>(&self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<Action> {
+        Ok(match self {
+            Self::Throw(text, msg) => Action::Throw(boundary::throw_action(rt, text, msg)?),
+            Self::Ambiguity(messages) => Action::Ambiguity(messages.clone()),
+            Self::Rewrite { cause, function, roots } => boundary::wrap_diagnostic(rt, cause, function, roots)?,
+            Self::Hint(message, hint) => Action::Throw(boundary::hint_action(rt, message, hint)?),
+        })
+    }
+}
+
+/// Weak references keep discarded diagnostics out of declaration teardown.
+#[derive(Default)]
+pub(in crate::elab) struct Captures(Vec<Weak<std::cell::RefCell<Diagnostic>>>);
+
+impl Captures {
+    fn record(&mut self, msg: &StructuredMessage) {
+        while self.0.last().is_some_and(|m| m.strong_count() == 0) { self.0.pop(); }
+        self.0.push(Rc::downgrade(&msg.0));
+    }
+}
+
+pub(super) fn freeze<C: Core>(rt: &mut Rt<MetaHost<C>>) {
+    let captures = std::mem::take(&mut rt.host.elab().pending_diagnostics);
+    for msg in captures.0.into_iter().filter_map(|m| m.upgrade()).map(StructuredMessage) {
+        if let Err(Trap(error)) = msg.materialize(rt) {
+            *msg.0.borrow_mut() = Diagnostic::Invalid(error);
+        }
+    }
 }
 
 /// Lean values containing engine terms own their declaration-local handles. The file map,
@@ -69,6 +138,7 @@ struct Captured {
 
 pub(super) enum Action {
     Throw(env::State),
+    Ambiguity(Vec<crate::meta::ErrMsg>),
     Rewrite {
         cause: StructuredMessage,
         function: &'static str,
@@ -81,6 +151,7 @@ impl Action {
         let mut keep = |value: env::State| env::retain_value(rt, value.0).map(env::State);
         Ok(match self {
             Self::Throw(action) => Self::Throw(keep(action)?),
+            Self::Ambiguity(causes) => Self::Ambiguity(causes),
             Self::Rewrite { cause, function, arguments } => Self::Rewrite {
                 cause, function, arguments: arguments.into_iter().map(keep).collect::<RuntimeResult<_>>()?,
             },
@@ -90,6 +161,7 @@ impl Action {
     fn prepare<C: Core>(&self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
         match self {
             Self::Throw(action) => Ok(action.clone()),
+            Self::Ambiguity(causes) => boundary::ambiguity_action(rt, causes),
             Self::Rewrite { cause, function, arguments } => {
                 let cause = cause.data(rt)?;
                 let action = boundary::meta_action(rt, "Leap.raiseDiagnostic", &mut vec![cause])?;
@@ -114,8 +186,8 @@ impl Captured {
 }
 
 impl StructuredMessage {
-    pub(crate) fn native(ctx: crate::meta::projection::DiagnosticContext, msg: crate::meta::Msg) -> Self {
-        Self(Rc::new(std::cell::RefCell::new(Diagnostic::Native(ctx, msg))))
+    pub(crate) fn native(ctx: crate::meta::projection::DiagnosticReader, msg: crate::meta::Msg) -> Self {
+        Self(Rc::new(std::cell::RefCell::new(Diagnostic::Native(Rc::new(ctx), msg))))
     }
 
     /// Complete the reader at the native Meta to Elab boundary. The inference telescope and
@@ -123,14 +195,14 @@ impl StructuredMessage {
     pub(super) fn bind<C: Core>(
         &self, rt: &mut Rt<MetaHost<C>>, reference: &crate::syntax::Syntax,
     ) -> RuntimeResult<()> {
-        let pending = {
+        let (context, action) = {
             let current = self.0.borrow();
             let Diagnostic::Native(ctx, msg) = &*current else { return Ok(()) };
-            let action = boundary::throw_action(rt, "", msg)?;
-            let mctx = env::State(state::captured_context(rt, ctx)?);
-            Self::pending(rt, reference, ctx.local, ctx.config, mctx, Action::Throw(action), &ctx.auxiliary)?
+            (ctx.clone(), NativeAction::Throw("".into(), msg.clone()))
         };
-        *self.0.borrow_mut() = Diagnostic::Pending(pending);
+        let pending = Self::reader(rt, reference.clone(), context, action)?;
+        *self.0.borrow_mut() = Diagnostic::Deferred(Rc::new(pending));
+        rt.host.elab().pending_diagnostics.record(self);
         Ok(())
     }
 
@@ -144,53 +216,78 @@ impl StructuredMessage {
     }
 
     pub(super) fn capture<C: Core>(
-        rt: &mut Rt<MetaHost<C>>, reference: &crate::syntax::Syntax, roots: &[Expr], action: Action,
+        rt: &mut Rt<MetaHost<C>>, reference: crate::syntax::Syntax, action: NativeAction,
     ) -> RuntimeResult<Self> {
-        let el = rt.host.elab();
-        let lctx = el.m.lctx();
-        let config = el.m.meta_config_key();
-        let auxiliary = crate::meta::projection::DiagnosticContext::auxiliary_constants(&el.m);
-        let mut roots = roots.to_vec();
-        for x in el.m.ctx_fvars(lctx) {
-            let decl = el.m.fdecl(x);
-            roots.push(decl.ty);
-            roots.extend(decl.val);
-        }
-        let mctx = env::State(state::capture(rt, &roots)?);
-        let pending = Self::pending(rt, reference, lctx, config, mctx, action, &auxiliary)?;
-        Ok(Self(Rc::new(std::cell::RefCell::new(Diagnostic::Pending(pending)))))
+        let context = Rc::new(rt.host.elab().m.diagnostic_reader());
+        let deferred = Self::reader(rt, reference, context, action)?;
+        let message = Self(Rc::new(std::cell::RefCell::new(Diagnostic::Deferred(Rc::new(deferred)))));
+        rt.host.elab().pending_diagnostics.record(&message);
+        Ok(message)
     }
 
-    fn pending<C: Core>(
-        rt: &mut Rt<MetaHost<C>>, reference: &crate::syntax::Syntax, lctx: crate::meta::Ctx,
-        config: u64, mctx: env::State, action: Action,
-        auxiliary: &[crate::meta::projection::DiagnosticAuxiliary],
-    ) -> RuntimeResult<Rc<Captured>> {
-        let el = rt.host.elab();
-        let (module, ns, exporting) = (el.module, el.scope.ns, el.exporting());
-        let environment = env::diagnostic_environment(rt, module, auxiliary)?;
-        let options = env::State(options::caller(rt)? as O);
-        let ns = env::State(syntax::lean_name(&mut rt.host, ns));
-        let opens = env::State(open_decls(&mut rt.host));
-        let ref_stx = env::State(syntax::to_lean(&mut rt.host, reference));
-        let insts = state::lean_insts(rt, lctx)?;
-        let lctx = state::lean_lctx(rt, lctx)?;
+    fn reader<C: Core>(
+        rt: &mut Rt<MetaHost<C>>, reference: crate::syntax::Syntax,
+        context: Rc<crate::meta::projection::DiagnosticReader>, action: NativeAction,
+    ) -> RuntimeResult<Deferred> {
+        let e = rt.host.elab();
+        let module = e.module;
+        let (namespace, exporting) = (e.scope.ns, e.exporting());
+        let options = e.scope.options.clone();
+        let opens = e.scope.opens.clone();
+        let recursive_locals = e.aux_rec_decls.clone();
+        let inherited = options::SavedOptions::capture();
+        let environment = env::capture_diagnostic_environment(rt, module)?;
+        let file = env::State(rt.call(rt.host.fns.messages.file, &[bx(0) as u64])? as O);
+        let traces = env::State(trace_classes());
+        if let NativeAction::Rewrite { cause, .. } = &action
+            && let Some(cause) = cause.structure()
+        {
+            cause.bind(rt, &reference)?;
+        }
+        Ok(Deferred {
+            module, options, opens, recursive_locals, namespace, exporting, inherited, environment, file, traces,
+            reference, context, action,
+        })
+    }
+
+    fn materialize<C: Core>(&self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<()> {
+        let deferred = match &*self.0.borrow() {
+            Diagnostic::Deferred(deferred) => deferred.clone(),
+            _ => return Ok(()),
+        };
+        let ctx = rt.host.elab().m.project_diagnostic(&deferred.context, deferred.action.roots());
+        let recursive_locals = std::mem::replace(&mut rt.host.elab().aux_rec_decls, deferred.recursive_locals.clone());
+        let context = (|| {
+            Ok::<_, Trap>((
+                env::State(state::captured_context(rt, &ctx)?),
+                state::lean_insts(rt, ctx.local)?,
+                state::lean_lctx(rt, ctx.local)?,
+            ))
+        })();
+        rt.host.elab().aux_rec_decls = recursive_locals;
+        let (mctx, insts, lctx) = context?;
+        let options = deferred.inherited.with(|| options::caller_scope(rt, &deferred.options))?;
+        let environment = env::own_diagnostic_environment(rt, deferred.environment.clone(), deferred.module, &ctx.auxiliary)?;
+        let namespace = env::State(syntax::lean_name(&mut rt.host, deferred.namespace));
+        let opens = env::State(super::scopes::open_decls(&mut rt.host, &deferred.opens));
+        let reference = env::State(syntax::to_lean(&mut rt.host, &deferred.reference));
         let pending = Captured {
-            file: env::State(rt.call(rt.host.fns.messages.file, &[bx(0) as u64])? as O),
+            file: deferred.file.clone(),
             environment,
-            options,
-            traces: env::State(trace_classes()),
-            namespace: ns,
+            options: env::State(options as O),
+            traces: deferred.traces.clone(),
+            namespace,
             opens,
-            reference: ref_stx,
+            reference,
             lctx: env::State(env::retain_value(rt, lctx)?),
             insts: env::State(env::retain_value(rt, insts)?),
             mctx: env::State(env::retain_value(rt, mctx.0)?),
-            config,
-            exporting,
-            action: action.retain(rt)?,
+            config: ctx.config,
+            exporting: deferred.exporting,
+            action: deferred.action.lower(rt)?.retain(rt)?,
         };
-        Ok(Rc::new(pending))
+        *self.0.borrow_mut() = Diagnostic::Pending(Rc::new(pending));
+        Ok(())
     }
 
     pub(super) fn data<C: Core>(&self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
@@ -198,10 +295,12 @@ impl StructuredMessage {
             let reference = rt.host.elab().get_ref().clone();
             self.bind(rt, &reference)?;
         }
+        self.materialize(rt)?;
         let pending = match &*self.0.borrow() {
-            Diagnostic::Native(..) => unreachable!("bound diagnostic"),
+            Diagnostic::Native(..) | Diagnostic::Deferred(_) => unreachable!("materialized diagnostic"),
             Diagnostic::Ready(data) => return Ok(data.clone()),
             Diagnostic::Pending(pending) => pending.clone(),
+            Diagnostic::Invalid(error) => return Err(Trap(error.clone())),
         };
         // A wrapped tactic error may be discarded before either reader runs.
         let action = pending.action.prepare(rt)?;
@@ -478,7 +577,8 @@ mod tests {
             {
                 let data = actual.structure().expect("structured projection error");
                 let message = data.0.borrow();
-                let Diagnostic::Native(ctx, _) = &*message else { panic!("expected native diagnostic") };
+                let Diagnostic::Native(reader, msg) = &*message else { panic!("expected native diagnostic") };
+                let ctx = reader.project(&mut el.m, msg.roots());
                 assert_eq!(ctx.local, el.m.lctx());
                 assert!(ctx.exprs.iter().any(|(i, _, val, _)| *i == id && val.is_none()));
             }
@@ -523,9 +623,10 @@ mod tests {
             let early = capture(&mut el);
             let across_reset = capture(&mut el);
             let wrapped = el.with_rewrite_diagnostic(across_reset.clone(), "Leap.withInstancesNote", &[sort]);
-            assert!(matches!(&*across_reset.structure().unwrap().0.borrow(), Diagnostic::Pending(_)));
+            assert!(matches!(&*across_reset.structure().unwrap().0.borrow(), Diagnostic::Deferred(_)));
             let capture_before = capture(&mut el);
             let unassigned = record(&mut el, capture_before);
+            let base = el.m.save();
             let one = el.m.st.lv.succ(crate::level::Level(0));
             el.m.lassign_set(uid, one);
             let with_level = capture(&mut el);
@@ -533,6 +634,7 @@ mod tests {
             let assigned_level = record(&mut el, capture_level);
             el.m.assign(id, prop);
             let late = capture(&mut el);
+            let across_rollback = capture(&mut el);
             let capture_both = capture(&mut el);
             let assigned_both = record(&mut el, capture_both);
             assert_ne!(unassigned, assigned_level);
@@ -544,6 +646,10 @@ mod tests {
             let assigned = el.m.lassignment(uid).unwrap();
             let crate::level::LNode::Succ(zero) = el.m.st.lv.get(assigned) else { panic!("expected universe one") };
             assert_eq!(el.m.st.lv.get(zero), crate::level::LNode::Zero);
+            el.m.restore(base);
+            assert_eq!(el.m.assignment(id), None);
+            assert_eq!(el.m.lassignment(uid), None);
+            assert_eq!(record(&mut el, across_rollback), assigned_both);
             el.reset();
             assert_eq!(record(&mut el, wrapped), unassigned);
             assert_eq!(record(&mut el, across_reset), unassigned);

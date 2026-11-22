@@ -208,7 +208,7 @@ pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: O) -> R<crate::meta::
             o = unsafe { ctor_get(o, 1) };
         }
         opens.reverse();
-        scope.opens = opens;
+        scope.opens = std::rc::Rc::new(opens);
         let mut univs = names_of(h, p[4]);
         univs.reverse();
         scope.univs = univs;

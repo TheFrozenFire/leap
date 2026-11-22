@@ -550,6 +550,7 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut 
         dec(initial);
         f(rt)
     });
+    super::super::messages::freeze(rt);
     rt.host.adds_native = adds_native;
     rt.host.realizing = realizing;
     rt.host.core_state = core_state;

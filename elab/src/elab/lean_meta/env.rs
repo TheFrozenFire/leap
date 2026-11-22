@@ -621,28 +621,45 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     Ok(env)
 }
 
+#[derive(Clone)]
+pub(super) struct DiagnosticEnvironmentInput {
+    env: State,
+    base: ExtensionStates,
+}
+
 struct DiagnosticEnvironment {
     // Only a live input environment can serve as the identity key.
-    input: Option<State>,
+    input: Option<DiagnosticEnvironmentInput>,
     owned: State,
 }
 
-/// A diagnostic owns the environment that produced it. The environment is a persistent value,
-/// and writes to its escaped cells retain their contents. Further messages can share its owned
-/// representation while the environment has the same identity.
-pub(super) fn diagnostic_environment<C: Core>(
-    rt: &mut Rt<H<C>>, module: Name, auxiliary: &[crate::meta::projection::DiagnosticAuxiliary],
+pub(super) fn capture_diagnostic_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<DiagnosticEnvironmentInput> {
+    let env = environment(rt, module)?;
+    Ok(DiagnosticEnvironmentInput { env, base: rt.host.exts.base.clone() })
+}
+
+/// Own the saved environment and its declaration-local terms. A live extension view
+/// receives an explicit version so later queries see the roots from the throw.
+pub(super) fn own_diagnostic_environment<C: Core>(
+    rt: &mut Rt<H<C>>, current: DiagnosticEnvironmentInput, module: Name,
+    auxiliary: &[crate::meta::projection::DiagnosticAuxiliary],
 ) -> R<State> {
-    let current = environment(rt, module)?;
     let owned = if let Some(base) = &rt.host.exts.diagnostic_env
-        && base.input.as_ref() == Some(&current)
+        && base.input.as_ref().is_some_and(|input| input.env == current.env && input.base.ptr_eq(&current.base))
     {
         base.owned.clone()
     } else {
+        let version = exts_version(env_exts(current.env.0)?)?;
+        let environment = if version == 0 && !current.base.is_empty() {
+            let states = rt.host.exts.push_version(current.base.clone(), 0);
+            State(with_env_kernel(current.env.0, |kernel| replace_field(kernel, 3, states)))
+        } else {
+            current.env.clone()
+        };
         let previous = rt.host.exts.diagnostic_env.as_ref().map(|base| base.owned.clone());
         let value = match previous {
-            Some(previous) => realize::updated_state(rt, current.0, previous.0)?.0,
-            None => retain_value(rt, current.0)?,
+            Some(previous) => realize::updated_state(rt, environment.0, previous.0)?.0,
+            None => retain_value(rt, environment.0)?,
         };
         let owned = State(value);
         rt.host.exts.diagnostic_env = Some(DiagnosticEnvironment { input: Some(current), owned: owned.clone() });

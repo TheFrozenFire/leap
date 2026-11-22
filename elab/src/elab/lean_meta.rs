@@ -31,6 +31,7 @@ pub(crate) use traces::finish_profile;
 pub(super) use options::SavedOptions;
 
 pub(crate) use messages::StructuredMessage;
+pub(super) use messages::Captures;
 pub(super) use messages::{LeanMessage, LeanMessageLog, has_errors};
 mod options;
 mod term_reader;
@@ -2841,23 +2842,19 @@ impl<C: Core> Elab<C> {
 
     /// Lean's throwError captures the diagnostic before speculative elaboration can restore its state.
     pub(crate) fn structured_message(&mut self, text: String, msg: crate::meta::Msg) -> crate::meta::ErrMsg {
-        self.capture_message(text.into(), &msg.roots(), |rt, text| {
-            boundary::throw_action(rt, text, &msg).map(messages::Action::Throw)
-        })
+        self.capture_message(text.into(), |text| messages::NativeAction::Throw(text.clone(), msg))
     }
 
     pub(super) fn app_ambiguity(&mut self, messages: &[crate::meta::ErrMsg]) -> crate::meta::ErrMsg {
         let text = format!("Ambiguous term with {} possible interpretations", messages.len());
-        self.capture_message(text.into(), &[], |rt, _| boundary::ambiguity_action(rt, messages).map(messages::Action::Throw))
+        self.capture_message(text.into(), |_| messages::NativeAction::Ambiguity(messages.to_vec()))
     }
 
     pub(crate) fn with_message_hint(
         &mut self, msg: crate::meta::ErrMsg, reference: Stx, text: String, suggestions: Vec<crate::meta::HintSuggestion>,
     ) -> crate::meta::ErrMsg {
         let hint = crate::meta::DiagnosticHint { reference, text, suggestions };
-        let msg = self.capture_message(msg, &[], |rt, msg| {
-            boundary::hint_action(rt, msg, &hint).map(messages::Action::Throw)
-        });
+        let msg = self.capture_message(msg, |msg| messages::NativeAction::Hint(msg.clone(), hint));
         // Lean records a hint's code action at the operation that attaches it, even when a caller catches the error.
         if let Some(data) = msg.structure() {
             let rt = &mut Meta::<C>::get().expect("runtime of a captured diagnostic").rt;
@@ -2872,24 +2869,34 @@ impl<C: Core> Elab<C> {
     pub(super) fn with_rewrite_diagnostic(&mut self, msg: crate::meta::ErrMsg, function: &'static str,
         roots: &[crate::expr::Expr],
     ) -> crate::meta::ErrMsg {
-        self.capture_message(msg, roots, |rt, msg| boundary::wrap_diagnostic(rt, msg, function, roots))
+        self.capture_message(msg, |cause| messages::NativeAction::Rewrite {
+            cause: cause.clone(), function, roots: roots.to_vec(),
+        })
     }
 
     fn capture_message(
-        &mut self, mut msg: crate::meta::ErrMsg, roots: &[crate::expr::Expr],
-        action: impl FnOnce(&mut Rt<MetaHost<C>>, &crate::meta::ErrMsg) -> lean_rt::interp::R<messages::Action>,
+        &mut self, mut msg: crate::meta::ErrMsg,
+        action: impl FnOnce(&crate::meta::ErrMsg) -> messages::NativeAction,
     ) -> crate::meta::ErrMsg {
         let Some(meta) = Meta::<C>::get() else { return msg };
         let rt = &mut meta.rt;
         let caller = std::mem::replace(&mut rt.host.elab, self);
         let reference = self.get_ref().clone();
         msg.set_ref(&reference);
-        let data = action(rt, &msg).and_then(|k| StructuredMessage::capture(rt, &reference, roots, k));
+        let data = StructuredMessage::capture(rt, reference, action(&msg));
         rt.host.elab = caller;
         match data {
             Ok(data) => msg.with_structure(data),
             Err(Trap(error)) => format!("could not construct diagnostic ({msg}): {error}").into(),
         }
+    }
+
+    pub(super) fn freeze_diagnostics(&mut self) {
+        let Some(meta) = Meta::<C>::get() else { return };
+        let rt = &mut meta.rt;
+        let caller = std::mem::replace(&mut rt.host.elab, self);
+        messages::freeze(rt);
+        rt.host.elab = caller;
     }
 
     /// Log a previously constructed message at its reporting location.
