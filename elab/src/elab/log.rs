@@ -142,7 +142,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub(crate) fn log_lint(&mut self, option: crate::name::Name, reference: &Syntax, msg: MessageData) -> R<()> {
-        let msg = if msg.structure().is_some() { msg } else { self.structured_message(msg.into_text(), crate::meta::Msg::Text) };
+        let msg = if msg.structure().is_some() || msg.deferred().is_some() { msg } else { self.structured_message(msg.into_text(), crate::meta::Msg::Text) };
         self.emit_message(reference, Severity::Warning, msg, Some(option))
     }
 

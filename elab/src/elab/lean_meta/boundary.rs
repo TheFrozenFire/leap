@@ -1579,11 +1579,22 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
     meta_action(rt, lean, &mut args)
 }
 
+/// The structure of `msg` as Lean code observes it: a deferred context-free throw made now, at its reference.
+pub(super) fn observed_structure<C: Core>(rt: &mut Rt<H<C>>, msg: &crate::meta::ErrMsg) -> R<Option<super::StructuredMessage>> {
+    if let Some(data) = msg.structure() {
+        return Ok(Some(data.clone()));
+    }
+    let Some(deferred) = msg.deferred() else { return Ok(None) };
+    let reference = msg.reference().cloned().unwrap_or_else(|| rt.host.elab().get_ref().clone());
+    let action = throw_action(rt, msg, deferred)?;
+    super::StructuredMessage::capture(rt, &reference, &[], super::messages::Action::Throw(action)).map(Some)
+}
+
 pub(super) fn ambiguity_action<C: Core>(rt: &mut Rt<H<C>>, messages: &[crate::meta::ErrMsg]) -> R<super::env::State> {
     use super::env::State;
     let mut data = Vec::with_capacity(messages.len());
     for msg in messages {
-        let message = msg.structure().ok_or_else(|| lean_rt::interp::Trap(msg.to_string()))?;
+        let message = observed_structure(rt, msg)?.ok_or_else(|| lean_rt::interp::Trap(msg.to_string()))?;
         data.push(message.data(rt)?);
     }
     let data = data.into_iter().map(State::into_object).collect::<Vec<_>>();
@@ -1595,7 +1606,7 @@ pub(super) fn wrap_diagnostic<C: Core>(rt: &mut Rt<H<C>>, msg: &crate::meta::Err
     roots: &[Expr],
 ) -> R<super::messages::Action> {
     use super::{env::State, messages::Action};
-    if let Some(cause) = msg.structure() {
+    if let Some(cause) = observed_structure(rt, msg)? {
         let reference = rt.host.elab().get_ref().clone();
         cause.bind(rt, &reference)?;
         let arguments = roots.iter().map(|&e| State(expr(&mut rt.host, e).into_raw())).collect();
@@ -1609,7 +1620,7 @@ pub(super) fn wrap_diagnostic<C: Core>(rt: &mut Rt<H<C>>, msg: &crate::meta::Err
 pub(super) fn hint_action<C: Core>(rt: &mut Rt<H<C>>, message: &crate::meta::ErrMsg, hint: &crate::meta::DiagnosticHint) -> R<super::env::State> {
     use super::env::State;
     use crate::meta::SuggestionReplacement;
-    let k = match message.structure() {
+    let k = match observed_structure(rt, message)? {
         Some(data) => {
             let data = data.data(rt)?;
             meta_action(rt, "Leap.raiseDiagnostic", &mut vec![data])?
@@ -1666,7 +1677,7 @@ fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::MsgData) ->
             Some(e) => Obj::ctor(1, [expr(&mut rt.host, *e)], 0),
             None => Obj::scalar(0),
         }))], 0),
-        MsgData::Captured(msg) => match msg.structure() {
+        MsgData::Captured(msg) => match observed_structure(rt, msg)? {
             Some(data) => Obj::ctor(16, [unsafe { Obj::from_raw(data.data(rt)?.into_object()) }], 0),
             None => Obj::ctor(0, [Obj::string(msg)], 0),
         },
@@ -1695,7 +1706,7 @@ pub(super) fn meta_action<C: Core>(rt: &mut Rt<H<C>>, name: &str, fixed: &mut Ve
 pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64> {
     match e {
         crate::meta::Ex::Error(msg) => {
-            let Some(data) = msg.structure() else { return meta_error(rt, &msg) };
+            let Some(data) = observed_structure(rt, &msg)? else { return meta_error(rt, &msg) };
             let reference = msg.reference().cloned().unwrap_or_else(|| rt.host.elab().get_ref().clone());
             data.bind(rt, &reference)?;
             let reference = super::syntax::to_lean(&mut rt.host, &reference);

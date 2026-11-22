@@ -61,6 +61,9 @@ struct ErrBody {
     reference: Option<crate::syntax::Syntax>,
     text: String,
     structure: Option<crate::elab::lean_meta::StructuredMessage>,
+    /// A Lean throw that reads no local or metavariable context, made into the structure only when the message is
+    /// observed (logged, or raised into Lean code), so errors the elaborator catches and discards cost no Lean call.
+    deferred: Option<Msg>,
 }
 
 #[derive(Clone)]
@@ -370,6 +373,14 @@ impl LeanThrow {
     }
 }
 
+impl LeanThrow {
+    /// Whether Lean's function reads nothing of the local and metavariable contexts (only its arguments, the
+    /// environment, options, namespace, open declarations and reference), so its message can be made later.
+    pub(crate) fn context_free(&self) -> bool {
+        matches!(self, LeanThrow::UnknownIdentifier { .. } | LeanThrow::UnknownConstant(_))
+    }
+}
+
 impl ErrMsg {
     pub(crate) fn reference(&self) -> Option<&crate::syntax::Syntax> { self.0.reference.as_ref() }
     pub(crate) fn set_ref(&mut self, reference: &crate::syntax::Syntax) {
@@ -384,6 +395,13 @@ impl ErrMsg {
     pub(crate) fn structure(&self) -> Option<&crate::elab::lean_meta::StructuredMessage> {
         self.0.structure.as_ref()
     }
+    /// The message `text` whose structure is the context-free throw `msg`, made when observed.
+    pub(crate) fn deferred_throw(text: String, msg: Msg) -> Self {
+        ErrMsg(Box::new(ErrBody { reference: None, text, structure: None, deferred: Some(msg) }))
+    }
+    pub(crate) fn deferred(&self) -> Option<&Msg> {
+        self.0.deferred.as_ref()
+    }
     pub fn into_text(self) -> String {
         self.0.text
     }
@@ -394,7 +412,7 @@ impl ErrMsg {
 
 impl From<String> for ErrMsg {
     fn from(text: String) -> ErrMsg {
-        ErrMsg(Box::new(ErrBody { reference: None, text, structure: None }))
+        ErrMsg(Box::new(ErrBody { reference: None, text, structure: None, deferred: None }))
     }
 }
 
