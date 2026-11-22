@@ -1027,6 +1027,55 @@ pub struct DepthScope {
     allow_level_assign: bool,
 }
 
+/// The engine's settings of the running Lean task, which each task has of its own as a thread of its own has in stock
+/// (`Meta::swap_task_registers`), and the caches it holds while another task runs under other settings
+/// (`Meta::switch_task_caches`). The metavariable assignments are the task's world, which a switch reaches with
+/// `snapshot` and `goto` from `Meta::origin`.
+pub struct TaskRegisters {
+    lctx: Ctx,
+    depth: u32,
+    allow_level_assign: bool,
+    transparency: Transparency,
+    eta_struct: bool,
+    smart_unfolding: bool,
+    zeta_delta: bool,
+    zeta_delta_set: FxHashSet<u32>,
+    zeta_stash: [Option<(inst::Caches, Box<[(u32, u32, u64, Transparency)]>)>; 2],
+    zeta_tracked: Option<FxHashSet<u32>>,
+    whnf_let_mvar: bool,
+    reduction_diagnostics: diagnostics::Reduction,
+    at_matcher: bool,
+    can_unfold_custom: Option<CanUnfold>,
+    lean_fresh: u64,
+    mvars_to_abstract: Vec<u32>,
+    cfg: defeq::Cfg,
+    opts: Opts,
+    hb: Heartbeats,
+    defeq_depth: usize,
+    recursion_depth: crate::core::RecursionDepth,
+    qdepth: u32,
+    track: bool,
+    exporting: bool,
+    synth_pending_depth: u32,
+    caches: Option<TaskCaches>,
+}
+
+/// The caches valid under a task's settings that depend on them.
+pub struct TaskCaches {
+    caches: inst::Caches,
+    transient: FxHashMap<defeq::DefEqKey, bool>,
+    whnf_memo: Box<[(u32, u32, u64, Transparency)]>,
+    infer_memo: Box<[(u32, u32, u64)]>,
+}
+
+impl TaskRegisters {
+    /// `Meta::cache_settings` of these registers.
+    fn cache_settings(&self) -> Option<(bool, bool, bool)> {
+        (self.zeta_tracked.is_none() && self.can_unfold_custom.is_none() && self.zeta_delta_set.is_empty())
+            .then_some((self.eta_struct, self.zeta_delta, self.smart_unfolding))
+    }
+}
+
 #[derive(Clone)]
 pub struct Postponed {
     pub lhs: Level,
@@ -1157,12 +1206,10 @@ pub struct Meta {
     pub local: localinst::LocalInsts,
     pub erased_insts: Vec<Name>,
     pub fresh: u64,
-    /// The base trail length of the last `goto`, the trail length right
-    /// after it, and its snapshot.
-    snap_mark: Option<(usize, usize, Rc<Snap>)>,
-    /// The base trail length of the last `goto`, and the chain of deltas it replayed (root first), each with the
-    /// trail length right after it; levels are dropped when the trail is restored below them.
-    snap_path: (usize, Vec<(Rc<Vec<SnapEntry>>, usize)>),
+    /// The base trail length of the last `goto`, and the chain of snapshots the state is made of (root first, as
+    /// `goto` replayed them or `adopt_snapshot` took them), each with the trail length right after it; levels are
+    /// dropped when the trail is restored below them.
+    snap_path: (usize, Vec<(Rc<Snap>, usize)>),
     /// Changes whenever an assignment is made or undone (not when one is replaced by an equivalent one).
     assign_epoch: u64,
     /// Results of `instantiate_mvars` by term, with the assignment and undo epochs they were computed in.
@@ -1346,7 +1393,6 @@ impl Meta {
             local: localinst::LocalInsts::default(),
             erased_insts: Vec::new(),
             fresh: 0,
-            snap_mark: None,
             snap_path: (0, Vec::new()),
             assign_epoch: 1,
             // These integer tables also use epoch zero for empty entries.
@@ -1422,7 +1468,6 @@ impl Meta {
         crate::shared::clear_vec(&mut self.lassign);
         crate::shared::clear_vec(&mut self.trail);
         self.diagnostic_versions = Default::default();
-        self.snap_mark = None;
         self.snap_path.1.clear();
         self.assign_epoch += 1;
         self.undo_epoch += 1;
@@ -2138,20 +2183,29 @@ impl Meta {
     /// saved, possibly repeated: among them every metavariable assigned now that was not when `s` was saved. `None`
     /// when those entries outnumber `limit`.
     pub fn assigned_since(&self, s: &Saved, limit: usize) -> Option<Vec<u32>> {
-        let first = self.undo_floors.partition_point(|&(e, _)| e <= s.undo);
-        let floor = self.undo_floors.get(first).map_or(s.trail, |&(_, t)| t.min(s.trail)).min(self.trail.len());
+        let floor = self.floor_since(s);
         if self.trail.len() - floor > limit { return None; }
         Some(self.trail[floor..].iter().filter_map(|u| match *u {
             Undo::Assign(m) | Undo::SetAssignment(m, _) | Undo::Reassign(m, _) | Undo::Delayed(m, _) => Some(m),
             _ => None,
         }).collect())
     }
+    /// The universe metavariables the trail assigns past the lowest point it went down to since `s` was saved, as
+    /// `assigned_since`.
+    pub fn lassigned_since(&self, s: &Saved, limit: usize) -> Option<Vec<u32>> {
+        let floor = self.floor_since(s);
+        if self.trail.len() - floor > limit { return None; }
+        Some(self.trail[floor..].iter().filter_map(|u| match *u {
+            Undo::LAssign(m, _) | Undo::LReassign(m, _) => Some(m),
+            _ => None,
+        }).collect())
+    }
+    /// The lowest point the trail went down to since `s` was saved.
+    fn floor_since(&self, s: &Saved) -> usize {
+        let first = self.undo_floors.partition_point(|&(e, _)| e <= s.undo);
+        self.undo_floors.get(first).map_or(s.trail, |&(_, t)| t.min(s.trail)).min(self.trail.len())
+    }
     pub fn restore(&mut self, s: Saved) {
-        if let Some((_, mark, _)) = &self.snap_mark
-            && *mark > s.trail
-        {
-            self.snap_mark = None;
-        }
         if self.snap_path.0 > s.trail {
             self.snap_path.1.clear();
         } else {
@@ -2246,16 +2300,103 @@ impl Meta {
         }
         entries
     }
-    /// The assignments made since `base`: a delta on the snapshot last
-    /// returned to, when the state still extends it.
+    /// The state of the declaration before any assignment, which every later state extends.
+    pub fn origin(&self) -> Saved {
+        Saved { trail: 0, user_names: Default::default(), postponed: Vec::new(), undo: 0 }
+    }
+    /// Take `snap`, just returned by `snapshot(base)`, as the state's last level: the state is `base` extended by
+    /// it, so that the next `snapshot` is a delta on it and a `goto` to it or past it replays nothing it holds.
+    pub fn adopt_snapshot(&mut self, base: &Saved, snap: &Snap) {
+        if self.snap_path.0 == base.trail && self.snap_path.1.last().is_some_and(|(l, _)| Rc::ptr_eq(&l.entries, &snap.entries)) { return; }
+        let d = snap.depth as usize;
+        let on_path = match &snap.parent {
+            None => true,
+            Some(p) => self.snap_path.0 == base.trail && self.snap_path.1.len() == d && Rc::ptr_eq(&self.snap_path.1[d - 1].0.entries, &p.entries),
+        };
+        if !on_path {
+            self.snap_path.1.clear();
+            return;
+        }
+        if snap.parent.is_none() { self.snap_path = (base.trail, Vec::new()); }
+        self.snap_path.1.push((Rc::new(snap.clone()), self.trail.len()));
+    }
+    /// The registers of a task that starts now: the settings of the running one, whose caches it shares, outside the
+    /// native scopes running (zeta tracking, a custom unfolding predicate on the running caller's objects).
+    pub fn new_task_registers(&self) -> TaskRegisters {
+        TaskRegisters {
+            lctx: self.lctx,
+            depth: self.depth,
+            allow_level_assign: self.allow_level_assign,
+            transparency: self.transparency,
+            eta_struct: self.eta_struct,
+            smart_unfolding: self.smart_unfolding,
+            zeta_delta: self.zeta_delta,
+            zeta_delta_set: self.zeta_delta_set.clone(),
+            zeta_stash: [None, None],
+            zeta_tracked: None,
+            whnf_let_mvar: self.whnf_let_mvar,
+            reduction_diagnostics: Default::default(),
+            at_matcher: self.at_matcher,
+            can_unfold_custom: None,
+            lean_fresh: self.lean_fresh,
+            mvars_to_abstract: Vec::new(),
+            cfg: self.cfg,
+            opts: self.opts,
+            hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, counted: self.st.ex.local_len() },
+            defeq_depth: self.defeq_depth,
+            recursion_depth: self.recursion_depth,
+            qdepth: self.qdepth,
+            track: self.track,
+            exporting: self.exporting,
+            synth_pending_depth: self.synth.pending_depth,
+            caches: None,
+        }
+    }
+    /// Exchange the running task's registers with `r`.
+    pub fn swap_task_registers(&mut self, r: &mut TaskRegisters) {
+        use std::mem::swap;
+        macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut self.$f, &mut r.$f);)* } }
+        fields!(lctx, depth, allow_level_assign, transparency, eta_struct, smart_unfolding, zeta_delta, zeta_delta_set,
+            zeta_stash, zeta_tracked, whnf_let_mvar, reduction_diagnostics, at_matcher, can_unfold_custom, lean_fresh,
+            mvars_to_abstract, cfg, opts, hb, defeq_depth, recursion_depth, qdepth, track, exporting);
+        swap(&mut self.synth.pending_depth, &mut r.synth_pending_depth);
+    }
+    /// The settings under which the caches that depend on settings serve every task with the same ones: `None` when
+    /// a native scope's caches are its own (zeta tracking, a custom unfolding predicate, a `zetaDeltaSet`).
+    fn cache_settings(&self) -> Option<(bool, bool, bool)> {
+        (self.zeta_tracked.is_none() && self.can_unfold_custom.is_none() && self.zeta_delta_set.is_empty())
+            .then_some((self.eta_struct, self.zeta_delta, self.smart_unfolding))
+    }
+    /// After `swap_task_registers` installed the next task's registers and gave `out` the running one's: the
+    /// installed caches stay when both run under the same settings and the next holds none of its own; otherwise
+    /// `out` takes them, and the next task's own (or new ones) are installed.
+    pub fn switch_task_caches(&mut self, out: &mut TaskRegisters) {
+        let own = out.caches.take();
+        if own.is_none() && self.cache_settings().is_some() && self.cache_settings() == out.cache_settings() { return; }
+        let next = own.unwrap_or_else(|| TaskCaches { caches: Default::default(), transient: Default::default(),
+            whnf_memo: empty_whnf_memo(), infer_memo: empty_infer_memo() });
+        out.caches = Some(TaskCaches {
+            caches: std::mem::replace(&mut self.caches, next.caches),
+            transient: std::mem::replace(&mut self.dq.transient, next.transient),
+            whnf_memo: std::mem::replace(&mut self.whnf_memo, next.whnf_memo),
+            infer_memo: std::mem::replace(&mut self.infer_memo, next.infer_memo),
+        });
+    }
+    /// The assignments made since `base`: a delta on the deepest level of the snapshot path the state still
+    /// extends.
     pub fn snapshot(&self, base: &Saved) -> Snap {
-        if let Some((b, mark, parent)) = &self.snap_mark
-            && *b == base.trail
-            && *mark <= self.trail.len()
+        if self.snap_path.0 == base.trail
+            && let Some((parent, end)) = self.snap_path.1.last()
         {
+            // Nothing since the level: the level itself.
+            if self.trail.len() == *end && self.postponed.is_empty() && parent.postponed.is_empty()
+                && self.user_names.ptr_eq(&parent.user_names)
+            {
+                return (**parent).clone();
+            }
             return Snap {
                 user_names: self.user_names.clone(),
-                entries: Rc::new(self.snap_entries(*mark)),
+                entries: Rc::new(self.snap_entries(*end)),
                 depth: parent.depth + 1,
                 parent: Some(parent.clone()),
                 postponed: self.postponed.clone(),
@@ -2268,17 +2409,18 @@ impl Meta {
         // The levels the state already holds since the last `goto` (a level determines its ancestors) need no
         // replay; collect the others, deepest first.
         let path_valid = self.snap_path.0 == base.trail;
-        let mut chain: smallvec::SmallVec<[Rc<Vec<SnapEntry>>; 16]> = smallvec::SmallVec::new();
+        let top = Rc::new(snap.clone());
+        let mut chain: smallvec::SmallVec<[Rc<Snap>; 16]> = smallvec::SmallVec::new();
         let mut k = 0;
-        let mut cur = Some(snap);
+        let mut cur = Some(top);
         while let Some(s) = cur {
             let d = s.depth as usize;
-            if path_valid && d < self.snap_path.1.len() && Rc::ptr_eq(&self.snap_path.1[d].0, &s.entries) {
+            if path_valid && d < self.snap_path.1.len() && Rc::ptr_eq(&self.snap_path.1[d].0.entries, &s.entries) {
                 k = d + 1;
                 break;
             }
-            chain.push(s.entries.clone());
-            cur = s.parent.as_deref();
+            cur = s.parent.clone();
+            chain.push(s);
         }
         let trail = if k == 0 { base.trail } else { self.snap_path.1[k - 1].1 };
         self.restore(Saved { trail, user_names: base.user_names.clone(), postponed: base.postponed.clone(), undo: base.undo });
@@ -2287,15 +2429,14 @@ impl Meta {
         } else {
             self.snap_path.1.truncate(k);
         }
-        for entries in chain.iter().rev() {
-            for e in entries.iter() {
+        for level in chain.into_iter().rev() {
+            for e in level.entries.iter() {
                 self.replay(e);
             }
-            self.snap_path.1.push((entries.clone(), self.trail.len()));
+            self.snap_path.1.push((level, self.trail.len()));
         }
         self.postponed = snap.postponed.clone();
         self.user_names = snap.user_names.clone();
-        self.snap_mark = Some((base.trail, self.trail.len(), Rc::new(snap.clone())));
     }
     fn replay(&mut self, e: &SnapEntry) {
         match e {
