@@ -7,24 +7,57 @@ use super::{Host, Out, R, arg, ident, is_none};
 use crate::name::{Name, Part};
 use crate::parse::module::Kind;
 use crate::parse::stx::Stx;
-use crate::syntax::Syntax;
+use crate::syntax::{Info, Node, Syntax};
+
+struct RuleGroup {
+    kind: Name,
+    alts: Vec<Stx>,
+    remaining_end: Option<u32>,
+}
+
+fn tail_end(stx: &Stx) -> Option<u32> {
+    match stx {
+        Stx::Missing => None,
+        Stx::Atom(info, _) | Stx::Ident(info, ..) => info.end(),
+        Stx::Node(info, _, args) => info.end().or_else(|| args.iter().rev().find_map(tail_end)),
+    }
+}
+
+/// A positioned reference spanning the given syntax, without converting its subtrees.
+fn span<'a>(parts: impl DoubleEndedIterator<Item = &'a Stx> + Clone) -> Syntax {
+    let pos = parts.clone().find_map(Stx::head_info).and_then(Info::pos);
+    let end = parts.rev().find_map(tail_end);
+    span_ref(pos, end)
+}
+
+fn span_ref(pos: Option<u32>, end: Option<u32>) -> Syntax {
+    let info = match (pos, end) {
+        (Some(pos), Some(end)) => Info::Synth { pos, end, canonical: false },
+        _ => Info::None,
+    };
+    Syntax::with_info(Node::Atom("".into()), info)
+}
 
 /// The kinds of a `macro_rules` or `elab_rules` command `cmd`'s alternatives `alts`, each with its alternatives:
 /// `(kind := k)` resolved, else `expandNoKindMacroRulesAux`'s grouping, the first alternative's kind first.
-fn kind_groups<H: Host>(h: &mut H, opt_kind: &Stx, alts: Vec<Stx>, cmd: &str) -> R<Vec<(Name, Vec<Stx>)>> {
+fn kind_groups<H: Host>(h: &mut H, opt_kind: &Stx, alts: Vec<Stx>, cmd: &str) -> R<Vec<RuleGroup>> {
     if !is_none(h, opt_kind) {
         let id = ident(&arg(opt_kind, 3)).ok_or("unsupported syntax")?;
-        return Ok(vec![(resolve_syntax_kind(h, id)?, alts)]);
+        return Ok(vec![RuleGroup { kind: resolve_syntax_kind(h, id)?, alts, remaining_end: None }]);
     }
     let mut groups = Vec::new();
     let mut rest = alts;
     while !rest.is_empty() {
+        // Each recursive expansion uses the alternatives that remain in its reference.
+        let remaining_end = rest.iter().rev().find_map(tail_end);
         let mut k = alt_kind(h, &rest[0])?;
         if h.st_ref().names.last_str(k) == Some("antiquot") {
             k = h.st_ref().names.prefix(k);
         }
         if h.st_ref().names.display(k) == "choice" {
-            return Err(format!("invalid {cmd} alternative, multiple interpretations for pattern"));
+            return Err(format!(
+                "invalid {cmd} alternative, multiple interpretations for pattern (solution: specify node kind using `{cmd} (kind := ...) ...`)"
+            ));
         }
         let (mut of_k, mut others) = (Vec::new(), Vec::new());
         for a in rest {
@@ -32,7 +65,7 @@ fn kind_groups<H: Host>(h: &mut H, opt_kind: &Stx, alts: Vec<Stx>, cmd: &str) ->
             if check_rule_kind(h, ak, k) { of_k.push(a) } else { others.push(a) }
         }
         // `(kind := k)` resolves `k` again.
-        groups.push((resolve_syntax_kind(h, k)?, of_k));
+        groups.push(RuleGroup { kind: resolve_syntax_kind(h, k)?, alts: of_k, remaining_end });
         rest = others;
     }
     Ok(groups)
@@ -41,13 +74,13 @@ fn kind_groups<H: Host>(h: &mut H, opt_kind: &Stx, alts: Vec<Stx>, cmd: &str) ->
 /// Each syntax kind expands to a separate command. Its handlers must be compiled
 /// and registered before later groups elaborate quotations of that kind.
 fn elab_rule_groups<H: Host>(
-    h: &mut H, groups: Vec<(Name, Vec<Stx>)>, out: &mut Out,
-    mut elaborate: impl FnMut(&mut H, Name, Vec<Stx>, &mut Out) -> R<()>,
+    h: &mut H, groups: Vec<RuleGroup>, out: &mut Out,
+    mut elaborate: impl FnMut(&mut H, RuleGroup, &mut Out) -> R<()>,
 ) -> R<()> {
     let several = groups.len() > 1;
     let mut errors = Vec::new();
-    for (kind, alts) in groups {
-        let r = elaborate(h, kind, alts, out);
+    for group in groups {
+        let r = elaborate(h, group, out);
         if several {
             if let Err(e) = r.and_then(|()| h.finish_syntax(out)) {
                 errors.push(e);
@@ -95,8 +128,7 @@ pub fn aux_def_name<H: Host>(h: &mut H, suggestions: &[Name], private: bool) -> 
 
 /// `checkRuleKind`.
 fn check_rule_kind<H: Host>(h: &mut H, actual: Name, expected: Name) -> bool {
-    let anti = h.st().names.str(expected, "antiquot");
-    actual == expected || actual == anti
+    actual == expected || h.st_ref().names.last_str(actual) == Some("antiquot") && h.st_ref().names.prefix(actual) == expected
 }
 
 /// `resolveSyntaxKind`: `k` in the innermost enclosing namespace where it is a node kind.
@@ -116,21 +148,54 @@ fn resolve_syntax_kind<H: Host>(h: &mut H, k: Name) -> R<Name> {
 
 /// The kind of an alternative's first pattern's quotation (`inferMacroRulesAltKind`).
 fn alt_kind<H: Host>(h: &mut H, alt: &Stx) -> R<Name> {
-    let pat = super::quot::alt_pats(alt)?.into_iter().next().ok_or("unsupported syntax")?;
+    let mut pats = super::quot::alt_pats_iter(alt)?;
+    let (Some(pat), None) = (pats.next(), pats.next()) else { return Err("unsupported syntax".into()) };
     let q = Q::new(&mut *h);
-    if !q.is_quot(&pat) {
-        return Err(format!("macro_rules alternative whose pattern is no quotation ({})", q.kind_pub(&pat)));
+    if !q.is_quot(pat) {
+        return Err("unsupported syntax".into());
     }
-    let content = q.quot_content_pub(&pat);
-    Ok(match &content {
+    let content = q.quot_content_pub(pat);
+    Ok(quoted_kind(h, &content))
+}
+
+fn quoted_kind<H: Host>(h: &mut H, content: &Stx) -> Name {
+    match content {
         Stx::Ident(..) => h.st().names.of("ident"),
-        Stx::Atom(_, v) => {
-            let v = v.to_string();
-            h.st().names.str(Name::ANON, &v)
-        }
+        Stx::Atom(_, v) => h.st().names.str(Name::ANON, v),
         Stx::Missing => h.st().names.of("missing"),
         Stx::Node(_, k, _) => *k,
-    })
+    }
+}
+
+fn rule_patterns<H: Host>(q: &mut Q<'_, H>, alt: &Stx, expected: Name, cmd: &str) -> R<Vec<Pat>> {
+    let mut pats = super::quot::alt_pats_iter(alt)?;
+    let first = pats.next().ok_or("unsupported syntax")?;
+    if !q.is_quot(first) {
+        return Err("unsupported syntax".into());
+    }
+    let mut quoted = q.quot_content_pub(first);
+    let actual = quoted_kind(q.h, &quoted);
+    if !check_rule_kind(q.h, actual, expected) {
+        let choice = q.h.st().names.of("choice");
+        if actual != choice {
+            let actual = q.h.st_ref().names.display(actual);
+            return Err(format!("invalid {cmd} alternative, unexpected syntax node kind `{actual}`"));
+        }
+        let matching = quoted.args().iter().find(|alt| {
+            let actual = quoted_kind(q.h, alt);
+            check_rule_kind(q.h, actual, expected)
+        });
+        let Some(matching) = matching else {
+            let expected = q.h.st_ref().names.display(expected);
+            return Err(format!("invalid {cmd} alternative, expected syntax node kind `{expected}`"));
+        };
+        quoted = matching.clone();
+    }
+    let mut compiled = vec![Pat::Quot(quoted)];
+    for pat in pats {
+        compiled.push(q.pat_pub(pat)?);
+    }
+    Ok(compiled)
 }
 
 /// A `macro_rules` command. Without `(kind := k)`, `expandNoKindMacroRulesAux`: the alternatives of the first
@@ -140,33 +205,48 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
     let kind = attr_kind(h, &arg(stx, 2));
     let alts: Vec<Stx> = arg(&arg(stx, 5), 0).args().to_vec();
     let opt_kind = arg(stx, 4);
-    if !is_none(h, &opt_kind) && alts.len() == 1 && matches!(super::quot::alt_pats(&alts[0])?.as_slice(), [Stx::Ident(..)]) {
-        return Err("macro_rules (kind := k) | x => rhs".into());
-    }
-    let keyword = arg(stx, 3).to_syntax();
-    let null = h.st().names.of("null");
     let explicit_kind = !is_none(h, &opt_kind);
-    let selection = if explicit_kind {
-        keyword.clone()
-    } else {
-        let command = Syntax::node(null, vec![keyword.clone(), arg(stx, 5).to_syntax()]);
-        Syntax::with_info(crate::syntax::Node::Atom("".into()), command.synth_info())
-    };
-    let groups = kind_groups(h, &opt_kind, alts, "macro_rules")?;
-    elab_rule_groups(h, groups, out, |h, k, alts, out| {
-        // `elabMacroRulesAux`.
-        for a in &alts {
-            let ak = alt_kind(h, a)?;
-            if !check_rule_kind(h, ak, k) {
-                return Err(format!("macro_rules alternative of kind `{}`", h.st_ref().names.display(ak)));
-            }
+    let keyword = arg(stx, 3);
+    let keyword_pos = keyword.head_info().and_then(Info::pos);
+    let doc = arg(stx, 0);
+    let attrs = arg(stx, 1);
+    if explicit_kind
+        && let [alt] = alts.as_slice()
+        && let [Stx::Ident(_, _, binder, _)] = super::quot::alt_pats(alt)?.as_slice()
+    {
+        let kind_id = arg(&opt_kind, 3);
+        let raw_kind = ident(&kind_id).ok_or("unsupported syntax")?;
+        let k = resolve_syntax_kind(h, raw_kind)?;
+        let name = aux_def_name(h, &[raw_kind, raw_kind], matches!(kind, Kind::Local));
+        let rhs = arg(alt, 3);
+        let mut q = Q::new(&mut *h);
+        let quoted = q.is_quot(&rhs).then(|| q.quot_content_pub(&rhs));
+        let value = q.conv(&rhs)?;
+        let value = q.fun_pub(*binder, value);
+        publish_macro(h, kind, k, name, &value, &attrs, out)?;
+        if let Some(quoted) = quoted {
+            native(h, kind, k, name, &[(Pat::Var(*binder), quoted)], out);
         }
+        let range = span([&doc, &attrs, &keyword, &rhs].into_iter());
+        let selection = span([&keyword, &kind_id].into_iter());
+        out.ranges.push((name, range, selection));
+        out.decorate(h, name, &doc, &attrs);
+        return Ok(());
+    }
+    let groups = kind_groups(h, &opt_kind, alts, "macro_rules")?;
+    let explicit_selection = explicit_kind.then(|| keyword.to_syntax());
+    let mut keyword_end = tail_end(&keyword);
+    elab_rule_groups(h, groups, out, |h, RuleGroup { kind: k, alts, remaining_end }, out| {
+        let selection = explicit_selection.clone().unwrap_or_else(|| {
+            keyword_end = remaining_end.or(keyword_end);
+            span_ref(keyword_pos, keyword_end)
+        });
         let mut q = Q::new(&mut *h);
         let mut compiled = Vec::new();
         // The alternatives with one pattern and a syntax quotation on the right, for native expansion.
         let mut pure = Some(Vec::new());
         for alt in &alts {
-            let pats = super::quot::alt_pats(alt)?.iter().map(|p| q.pat_pub(p)).collect::<R<Vec<_>>>()?;
+            let pats = rule_patterns(&mut q, alt, k, "macro_rules")?;
             let rhs_stx = arg(alt, 3);
             pure = match (pure, pats.as_slice()) {
                 (Some(mut v), [p]) if q.is_quot(&rhs_stx) => {
@@ -178,18 +258,15 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
             let rhs = q.conv(&rhs_stx)?;
             compiled.push(Alternative { patterns: pats, rhs, reference: Some(arg(alt, 0).to_syntax()) });
         }
-        let name = rules(h, kind, k, compiled, &arg(stx, 1), out)?;
-        let mut span = if explicit_kind {
-            vec![arg(stx, 0).to_syntax(), arg(stx, 1).to_syntax(), keyword.clone()]
-        } else {
-            vec![keyword.clone()]
-        };
-        span.extend(alts.iter().map(Stx::to_syntax));
-        out.ranges.push((name, Syntax::node(null, span), selection.clone()));
+        let name = rules(h, kind, k, compiled, &attrs, out)?;
+        let modifiers = explicit_kind.then_some([&doc, &attrs]);
+        let parts = modifiers.iter().flatten().copied();
+        let range = span(parts.chain(std::iter::once(&keyword)).chain(&alts));
+        out.ranges.push((name, range, selection));
         if let Some(alts) = pure {
             native(h, kind, k, name, &alts, out);
         }
-        out.decorate(h, name, &arg(stx, 0), &arg(stx, 1));
+        out.decorate(h, name, &doc, &attrs);
         Ok(())
     })
 }
@@ -206,9 +283,14 @@ pub fn rules<H: Host>(h: &mut H, kind: Kind, k: Name, mut alts: Vec<Alternative>
     alts.push(Alternative::generated(vec![Pat::Hole], throw));
     let body = q.compile_alternatives(vec![Syntax::ident(x)], alts)?;
     let value = q.fun_pub(x, body);
-    elab_def(h, name, "Lean.Macro", &value, attrs, out)?;
-    out.macros.push((k, name, kind));
+    publish_macro(h, kind, k, name, &value, attrs, out)?;
     Ok(name)
+}
+
+fn publish_macro<H: Host>(h: &mut H, kind: Kind, k: Name, name: Name, value: &Syntax, attrs: &Stx, out: &mut Out) -> R<()> {
+    elab_def(h, name, "Lean.Macro", value, attrs, out)?;
+    out.macros.push((k, name, kind));
+    Ok(())
 }
 
 /// The definition `name : ty := value` as `meta def` adds it, after the auxiliary declarations it makes.
@@ -256,17 +338,11 @@ pub fn elab_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
     let cat = opt_ident(h, arg(stx, 5));
     let expty = opt_ident(h, arg(stx, 6));
     let groups = kind_groups(h, &arg(stx, 4), alts, "elab_rules")?;
-    elab_rule_groups(h, groups, out, |h, k, alts, out| {
-        for a in &alts {
-            let ak = alt_kind(h, a)?;
-            if !check_rule_kind(h, ak, k) {
-                return Err(format!("invalid elab_rules alternative, unexpected syntax node kind `{}`", h.st_ref().names.display(ak)));
-            }
-        }
+    elab_rule_groups(h, groups, out, |h, RuleGroup { kind: k, alts, .. }, out| {
         let mut q = Q::new(&mut *h);
         let mut compiled = Vec::new();
         for alt in &alts {
-            let pats = super::quot::alt_pats(alt)?.iter().map(|p| q.pat_pub(p)).collect::<R<Vec<_>>>()?;
+            let pats = rule_patterns(&mut q, alt, k, "elab_rules")?;
             let rhs = q.conv(&arg(alt, 3))?;
             compiled.push(Alternative { patterns: pats, rhs, reference: Some(arg(alt, 0).to_syntax()) });
         }

@@ -855,7 +855,7 @@ mod tests {
         let mut names = Names::new();
         let ns = names.of("X");
         let mut parsers = Parsers::empty(&mut names);
-        let exprs = Exprs::new(Base { nodes: &[], info: &[], table: &[], properties: &[] }, vec![], vec![], vec![]);
+        let exprs = Exprs::new(Base::default(), vec![], vec![], vec![]);
         let env = Env::new(vec![]);
         let mut src = Src { names: &mut names, ex: &exprs, env: &env, boot: None };
         let mut export = Export::default();
