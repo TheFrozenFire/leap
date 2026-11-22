@@ -61,6 +61,16 @@ impl Syntax {
         self.head_info().and_then(|info| info.pos())
     }
 
+    /// Lean's `getHead?`: the leftmost token with a position, or the leftmost node with source information.
+    pub fn head(&self) -> Option<Syntax> {
+        match &*self.0 {
+            Node::Missing => None,
+            Node::Node(_, children) if self.1 == Info::None => children.iter().find_map(Syntax::head),
+            Node::Node(..) => Some(self.clone()),
+            _ => self.1.pos().map(|_| self.clone()),
+        }
+    }
+
     /// Lean's `Syntax.getHeadInfo?`. A leaf with no source info still supplies the head.
     pub fn head_info(&self) -> Option<Info> {
         match &*self.0 {

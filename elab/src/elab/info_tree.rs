@@ -42,6 +42,8 @@ pub enum Info {
     MacroExpansion { lctx: Ctx, stx: Syntax, output: Syntax },
     /// `CompletionInfo.fieldId` for a structure literal field.
     FieldCompletion { stx: Syntax, name: Name, lctx: Ctx, structure: Name },
+    /// `CompletionInfo.dot` for a field of the term `expr` (`addDotCompletionInfo`).
+    DotTermCompletion { stx: Syntax, lctx: Ctx, expr: Expr, expected: Option<Expr> },
     /// `CompletionInfo.dotId` for an identifier inferred from the expected type.
     DotCompletion { stx: Syntax, name: Name, lctx: Ctx, expected: Expr },
     /// Error name completion spans the identifier, including a trailing dot.

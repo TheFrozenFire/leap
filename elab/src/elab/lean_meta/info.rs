@@ -34,6 +34,7 @@ pub struct Fns {
     field_redecl_info: u32,
     field_completion: u32,
     dot_completion: u32,
+    dot_term_completion: u32,
     error_name_completion: u32,
     error_name_info: u32,
     fvar_alias_info: u32,
@@ -71,6 +72,7 @@ impl Fns {
             field_redecl_info: f("Leap.fieldRedeclInfo"),
             field_completion: f("Leap.fieldCompletion"),
             dot_completion: f("Leap.dotCompletion"),
+            dot_term_completion: f("Leap.dotTermCompletion"),
             error_name_completion: f("Leap.errorNameCompletion"),
             error_name_info: f("Leap.errorNameInfo"),
             fvar_alias_info: f("Leap.fvarAliasInfo"),
@@ -519,6 +521,13 @@ impl Conv {
                 let lctx = self.lctx(rt, *lctx)?;
                 let structure = syntax::lean_name(&mut rt.host, *structure);
                 call(rt, f.field_completion, &[stx as u64, name as u64, lctx as u64, structure as u64])
+            }
+            Info::DotTermCompletion { stx, lctx, expr, expected } => {
+                let stx = self.syntax(rt, stx);
+                let lctx = self.lctx(rt, *lctx)?;
+                let expr = self.term(rt, *expr)?;
+                let expected = self.opt_term(rt, *expected)?;
+                call(rt, f.dot_term_completion, &[stx as u64, lctx as u64, expr as u64, expected as u64])
             }
             Info::DotCompletion { stx, name, lctx, expected } => {
                 let stx = self.syntax(rt, stx);

@@ -257,6 +257,15 @@ pub enum LeanThrow {
     ParentTypeMismatch,
     InferredFieldType(Name),
     UnknownConstant(Name),
+    /// `addLValArg`'s `throwUnusableParameter`: the parameter's user name, whether named arguments were allowed,
+    /// whether the function was coerced (the arguments: the function, the function before coercion, the parameter's
+    /// type).
+    LValUnusableParameter { user_name: Name, allow_named: bool, coerced: bool },
+    /// `addLValArg`'s failure to find a parameter of type `base ...` (the arguments: the function, the function
+    /// before coercion, the value).
+    LValNoParameter { base: Name, coerced: bool },
+    /// `elabAppFnId`'s `throwUnknownIdWithSuggestions n`, inside an auto-bound context or not.
+    UnknownIdentifier { name: Name, auto_bound: bool },
     DeclarationValueLevel(Name),
     InductiveTypeLevel(Name),
     InductiveFieldLevel(Name),
@@ -295,6 +304,9 @@ impl LeanThrow {
             Self::DeclarationValueLevel(n) | Self::InductiveTypeLevel(n) | Self::InductiveFieldLevel(n) | Self::InductiveCtorLevel(n) | Self::InferredFieldType(n) | Self::UnknownConstant(n) => smallvec::smallvec![n],
             Self::UnassignedLevels(LevelErrorSite::Binder(n) | LevelErrorSite::Field(n) | LevelErrorSite::FieldDefault(n)) => smallvec::smallvec![n],
             Self::ProjectedFieldType { field, parent } | Self::InheritedFieldType { field, parent } => smallvec::smallvec![field, parent],
+            Self::UnknownIdentifier { name, .. } => smallvec::smallvec![name],
+            Self::LValUnusableParameter { user_name, .. } => smallvec::smallvec![user_name],
+            Self::LValNoParameter { base, .. } => smallvec::smallvec![base],
             _ => smallvec::SmallVec::new(),
         }
     }
@@ -328,6 +340,9 @@ impl LeanThrow {
             LeanThrow::ParentTypeMismatch => "Leap.throwParentTypeMismatch",
             LeanThrow::InferredFieldType(_) => "Leap.throwInferredFieldType",
             LeanThrow::UnknownConstant(_) => "Leap.throwUnknownConstInTerm",
+            LeanThrow::UnknownIdentifier { .. } => "Leap.throwUnknownId",
+            LeanThrow::LValUnusableParameter { .. } => "Leap.throwLValUnusableParameter",
+            LeanThrow::LValNoParameter { .. } => "Leap.throwLValNoParameter",
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
             LeanThrow::TypeMismatch(_) => "Leap.throwTypeMismatch",
             LeanThrow::DecideFailed => "Leap.throwDecideFailed",

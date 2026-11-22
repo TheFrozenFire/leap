@@ -124,6 +124,12 @@ impl<C: Core> Elab<C> {
         Err(Ex::Error(self.msg(data)))
     }
 
+    /// `throwNamedError name data`: `data` tagged with the kind of error name `name` (`kindOfErrorName`).
+    pub(crate) fn throw_named_msg<T>(&mut self, name: &str, data: crate::meta::msg_data::MsgData) -> R<T> {
+        let kind = self.m.n(&format!("{name}._namedError"));
+        self.throw_msg(crate::meta::msg_data::MsgData::Tagged(kind, Box::new(data)))
+    }
+
     /// Lean's `throwFailedToSynthesize`, including its diagnostics hint.
     pub(crate) fn throw_failed_to_synthesize<T>(&mut self, ty: crate::expr::Expr) -> R<T> {
         let message = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::FailedToSynthesize, args: vec![ty] };

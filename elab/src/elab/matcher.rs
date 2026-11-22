@@ -27,6 +27,8 @@ pub(super) enum Pattern {
 /// variable's type from its declaration in any context.
 #[derive(Clone)]
 pub(super) struct AltLhs {
+    /// The alternative's patterns (`lhsStx`), where its redundancy is reported.
+    pub reference: crate::syntax::Syntax,
     pub fvar_decls: Vec<u32>,
     pub patterns: Vec<Pattern>,
 }
@@ -67,6 +69,8 @@ struct MState {
     used: FxHashSet<usize>,
     overlaps: FxHashMap<usize, Vec<usize>>,
     counter_examples: Vec<Vec<Example>>,
+    /// `match.maxCounterExamples`.
+    max_counter_examples: usize,
 }
 
 /// Lean's `DiscrInfo`.
@@ -90,7 +94,7 @@ pub(super) struct MkMatcherInput {
 pub(super) struct MatcherResult {
     /// The matcher applied to the variables it closes over.
     pub matcher: Expr,
-    pub counter_examples: Vec<String>,
+    pub counter_examples: Vec<Vec<Example>>,
     pub unused_alts: Vec<usize>,
 }
 
@@ -110,7 +114,6 @@ pub(super) struct Closure {
     pub expr_args: Vec<Expr>,
 }
 
-const MAX_COUNTER_EXAMPLES: usize = 5;
 
 /// A source matcher's closed cache key, or the name of a sparse casesOn or a matcher in a replay prefix.
 #[derive(Clone, Copy)]
@@ -257,24 +260,93 @@ impl<C: Core> Elab<C> {
             e => e.clone(),
         }
     }
-    fn example_show(&mut self, ex: &Example) -> String {
+    /// `match.maxCounterExamples`.
+    fn max_counter_examples(&self) -> usize {
+        self.scope_option("match.maxCounterExamples").and_then(|v| v.parse().ok()).unwrap_or(5)
+    }
+
+    /// `Example.toMessageData` of the example with its variables as `_` (`varsToUnderscore`).
+    fn example_msg(&mut self, ex: &Example) -> crate::meta::msg_data::MsgData {
+        use crate::meta::msg_data::MsgData;
         match ex {
             Example::Var(_) | Example::Underscore => "_".into(),
-            Example::Ctor(n, es) if es.is_empty() => self.m.st_ref().names.display(*n),
+            Example::Ctor(n, es) if es.is_empty() => MsgData::Expr(self.m.st().cnst(*n, &[])),
             Example::Ctor(n, es) => {
-                let mut s = format!("({}", self.m.st_ref().names.display(*n));
+                let mut parts = vec![MsgData::from("("), MsgData::ConstName(*n)];
                 for e in es {
-                    s.push(' ');
-                    s.push_str(&self.example_show(e));
+                    parts.push(" ".into());
+                    parts.push(self.example_msg(e));
                 }
-                s + ")"
+                parts.push(")".into());
+                MsgData::Compose(parts)
             }
             Example::ArrayLit(es) => {
-                let es: Vec<String> = es.iter().map(|e| self.example_show(e)).collect();
-                format!("#[{}]", es.join(", "))
+                let mut parts = vec![MsgData::from("#[")];
+                for (i, e) in es.iter().enumerate() {
+                    if i > 0 { parts.push(", ".into()); }
+                    parts.push(self.example_msg(e));
+                }
+                parts.push("]".into());
+                MsgData::Compose(parts)
             }
-            Example::Val(e) => self.show(*e),
+            Example::Val(e) => MsgData::Expr(*e),
         }
+    }
+
+    /// Lean's `reportMatcherResultErrors`: the missing cases, else each redundant alternative, logged.
+    pub(super) fn report_matcher_result_errors(&mut self, lhss: &[AltLhs], res: &MatcherResult) -> R<()> {
+        use crate::meta::msg_data::MsgData;
+        if !res.counter_examples.is_empty() {
+            let max = self.max_counter_examples();
+            let mut parts = vec![MsgData::from("Missing cases:\n")];
+            for (i, cex) in res.counter_examples.iter().take(max).enumerate() {
+                if i > 0 { parts.push(MsgData::Line); }
+                for (j, e) in cex.iter().enumerate() {
+                    if j > 0 { parts.push(", ".into()); }
+                    parts.push(self.example_msg(e));
+                }
+            }
+            if res.counter_examples.len() > max {
+                parts.push(format!("\n(further cases omitted, increase `set_option match.maxCounterExamples {max}` to see more)").into());
+            }
+            // `withHeadRefOnly`.
+            let head = self.get_ref().head().unwrap_or_else(|| self.get_ref().clone());
+            return self.with_ref(&head, |me| {
+                let msg = me.msg(MsgData::Compose(parts));
+                me.log_at(&head, super::log::Severity::Error, msg)
+            });
+        }
+        if self.m.opts().match_ignore_unused_alts {
+            return Ok(());
+        }
+        for &i in &res.unused_alts {
+            let lhs = &lhss[i];
+            // `withExistingLocalDecls`.
+            let lctx = self.m.lctx();
+            let mut c = lctx;
+            for &x in &lhs.fvar_decls {
+                let name = self.m.fdecl(x).name;
+                c = self.m.ctx_push(c, x, name);
+            }
+            self.m.set_lctx(c);
+            let mut pats = Vec::new();
+            for (j, p) in lhs.patterns.iter().enumerate() {
+                if j > 0 { pats.push(", ".into()); }
+                pats.push(MsgData::Expr(self.pattern_expr(p)));
+            }
+            // `mkRedundantAlternativeMsg none pats`, its patterns `indentD`.
+            let pats = MsgData::Nest(2, Box::new(MsgData::Compose(vec![MsgData::Line, MsgData::Compose(pats)])));
+            let data = crate::md!["Redundant alternative: Any expression matching", pats, "\nwill match one of the preceding alternatives"];
+            let kind = self.m.n("lean.redundantMatchAlt._namedError");
+            let r = lhs.reference.clone();
+            let logged = self.with_ref(&r, |me| {
+                let msg = me.msg(MsgData::Tagged(kind, Box::new(data)));
+                me.log_at(&r, super::log::Severity::Error, msg)
+            });
+            self.m.set_lctx(lctx);
+            logged?;
+        }
+        Ok(())
     }
 
     // Values.
@@ -482,7 +554,7 @@ impl<C: Core> Elab<C> {
             return false;
         }
         if p.alts.is_empty() {
-            return st.counter_examples.len() < MAX_COUNTER_EXAMPLES;
+            return st.counter_examples.len() < st.max_counter_examples;
         }
         self.has_ctor_pattern(p) && p.alts.iter().all(|a| matches!(a.patterns.first(), Some(Pattern::Ctor(..) | Pattern::Inaccessible(_))))
     }
@@ -1730,7 +1802,7 @@ impl<C: Core> Elab<C> {
                     patterns.push(self.to_pattern(arg)?);
                 }
                 self.m.set_lctx(saved2);
-                lhss.push(AltLhs { fvar_decls, patterns });
+                lhss.push(AltLhs { reference: crate::syntax::Syntax::missing(), fvar_decls, patterns });
                 t = self.m.st().instantiate1(b, a);
             }
             Ok(MkMatcherInput {
@@ -1859,7 +1931,8 @@ impl<C: Core> Elab<C> {
                 _ => Example::Underscore,
             })
             .collect();
-        let mut st = MState::default();
+        let max_counter_examples = self.max_counter_examples();
+        let mut st = MState { max_counter_examples, ..MState::default() };
         let matcher_lctx = self.m.lctx();
         self.process(Problem { g: self.mvar_id(mv), vars: vars.clone(), alts, examples }, &mut st)?;
         // Branch refinement may remove captured locals; the matcher closes in its original context.
@@ -1938,7 +2011,7 @@ impl<C: Core> Elab<C> {
             let _ = mname;
             self.register_matcher(mi)?;
         }
-        let counter_examples = st.counter_examples.iter().map(|ex| ex.iter().map(|e| self.example_show(e)).collect::<Vec<_>>().join(", ")).collect();
+        let counter_examples = st.counter_examples;
         let unused_alts = (0..input.lhss.len()).filter(|i| !st.used.contains(i)).collect();
         Ok(MatcherResult { matcher, counter_examples, unused_alts })
     }

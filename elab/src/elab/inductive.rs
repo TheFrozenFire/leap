@@ -1031,8 +1031,10 @@ impl<C: Core> Elab<C> {
     /// Lean's `withParent` for a direct `extends` entry.
     fn structure_parent(&mut self, p: &StructureParentView, class: bool, members: &mut StructureFields, result: Expr, mutual: &[Expr], direct: &[OpenParent]) -> R<Option<OpenParent>> {
         let auto_bound = self.auto_bound.take();
+        let disabled = std::mem::replace(&mut self.auto_bound_disabled, false);
         let ty = self.elab_type(&p.ty);
         self.auto_bound = auto_bound;
+        self.auto_bound_disabled = disabled;
         let t = ty?;
         self.synthesize(Postpone::No)?;
         let t = self.m.instantiate_mvars(t);

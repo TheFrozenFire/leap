@@ -1568,6 +1568,13 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
                 fixed.push(State(bx(usize::from(*many))));
             } else if let crate::meta::LeanThrow::DefEqAttr { private } = lean {
                 fixed.push(State(bx(usize::from(*private))));
+            } else if let crate::meta::LeanThrow::UnknownIdentifier { auto_bound, .. } = lean {
+                fixed.push(State(bx(usize::from(*auto_bound))));
+            } else if let crate::meta::LeanThrow::LValUnusableParameter { allow_named, coerced, .. } = lean {
+                fixed.push(State(bx(usize::from(*allow_named))));
+                fixed.push(State(bx(usize::from(*coerced))));
+            } else if let crate::meta::LeanThrow::LValNoParameter { coerced, .. } = lean {
+                fixed.push(State(bx(usize::from(*coerced))));
             }
             if let crate::meta::LeanThrow::RewriteEquations(decl, hint) = lean {
                 fixed.push(State(super::syntax::lean_name(&mut rt.host, *decl)));

@@ -383,6 +383,9 @@ pub struct Elab<C: Core> {
     term_reader: lean_meta::TermReader,
     /// Inside `withAutoBoundImplicit` with `autoImplicit` on: the implicit locals bound so far.
     pub auto_bound: Option<Vec<Expr>>,
+    /// Inside `withAutoBoundImplicit` with `autoImplicit` off (`autoBoundImplicitContext` set but disabled), which
+    /// unknown identifiers' errors say.
+    pub auto_bound_disabled: bool,
     /// Identifiers excluded by enclosing auto-implicit contexts.
     pub auto_bound_forbidden: Vec<Name>,
     /// The auxiliary declarations the current declaration's elaboration added, in order.
@@ -633,6 +636,7 @@ impl<C: Core> Elab<C> {
             term_reader: Default::default(),
             auto_bound: None,
             auto_bound_forbidden: Vec::new(),
+            auto_bound_disabled: false,
             aux_decls: Vec::new(),
             compile_queue: Vec::new(),
             after_compile: Vec::new(),
@@ -1158,8 +1162,10 @@ impl<C: Core> Elab<C> {
     fn run_saved_tactic(&mut self, id: u32, stx: &Syntax, lctx: Ctx, context: &SavedTermContext, kind: tactic::TacticKind) -> R<()> {
         self.with_saved_term_context(context, lctx, |me| {
             let auto_bound = me.auto_bound.take();
+            let disabled = std::mem::replace(&mut me.auto_bound_disabled, false);
             let r = me.with_ref(stx, |me| me.with_info_hole(id, |me| me.with_by_info(id, stx, |me| me.run_tactic(id, stx, kind))));
             me.auto_bound = auto_bound;
+            me.auto_bound_disabled = disabled;
             r
         })
     }

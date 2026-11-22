@@ -1545,7 +1545,10 @@ impl<C: Core> Elab<C> {
     /// again. Returns `k`'s result with the locals bound, oldest first.
     pub(super) fn with_auto_bound<T>(&mut self, mut k: impl FnMut(&mut Self) -> R<T>) -> R<(T, Vec<Expr>)> {
         if !self.m.opts().auto_implicit {
-            return Ok((k(self)?, Vec::new()));
+            let disabled = std::mem::replace(&mut self.auto_bound_disabled, true);
+            let r = k(self);
+            self.auto_bound_disabled = disabled;
+            return Ok((r?, Vec::new()));
         }
         let outer = self.auto_bound.replace(Vec::new());
         // Lean's `loop` recurses under `withIncRecDepth`: each pass one level deeper.
