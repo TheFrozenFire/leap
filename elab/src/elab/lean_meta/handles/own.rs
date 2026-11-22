@@ -36,10 +36,7 @@ impl Published {
     fn immutable<const DELTA: bool>(&mut self, root: O, previous: O, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
         let mut pending = vec![(root, previous, false)];
         let mut path = rustc_hash::FxHashSet::default();
-        let mut walked = 0u64;
-        let certified = 'walk: {
         while let Some((o, prior, visited)) = pending.pop() {
-            walked += 1;
             if visited {
                 path.remove(&o);
                 if unsafe { is_persistent(o) } {
@@ -60,15 +57,15 @@ impl Published {
                     t if t <= MAX_CTOR_TAG => (ctor_objs(o), ctor_num_objs(o)),
                     ARRAY => (array_data(o), array_size(o)),
                     CLOSURE => (closure_args(o), closure_fixed(o)),
-                    PROMISE | REF | THUNK | TASK => break 'walk false,
+                    PROMISE | REF | THUNK | TASK => return false,
                     EXTERNAL if external_kind(o) == super::super::env::K_EXTS
-                        || (matches!(external_kind(o), K_EXPR | K_LEVEL) && external_data(o) & LOCAL != 0) => break 'walk false,
+                        || (matches!(external_kind(o), K_EXPR | K_LEVEL) && external_data(o) & LOCAL != 0) => return false,
                     _ => continue,
                 }
             };
             if count == 0 { continue; }
             if o == root || rc != 1 {
-                if !path.insert(o) { break 'walk false; }
+                if !path.insert(o) { return false; }
                 pending.push((o, bx(0), true));
             }
             let fields = unsafe { std::slice::from_raw_parts(fields, count) };
@@ -80,9 +77,6 @@ impl Published {
             }
         }
         true
-        };
-        super::super::meters::walked(walked);
-        certified
     }
 
     /// Release dead roots and then children whose last parent was such a root. Scan after the

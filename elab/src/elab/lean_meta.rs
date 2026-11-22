@@ -2286,7 +2286,7 @@ fn report_profile_of<C: Core>(m: &mut Meta<C>) {
             let names = env::extension_names(&mut m.rt).unwrap_or_default();
             for ((index, path), p) in publications {
                 let name = names.get(&index).map_or("?", String::as_str);
-                eprintln!("extension publication {name} ({index}) by {path}: {} calls, {:.3} M instructions, {} objects walked, {} unchanged", p.calls, p.instructions as f64 / 1e6, p.walked, p.certified);
+                eprintln!("extension publication {name} ({index}) by {path}: {} calls, {:.3} M instructions, {} unchanged", p.calls, p.instructions as f64 / 1e6, p.certified);
             }
         }
     }
