@@ -269,8 +269,10 @@ pub struct Exts {
     build_data: FxHashMap<(u32, bool), State>,
     /// The image of each auxiliary declaration of the compiler (images' IR `extraConstNames`).
     extra_owners: FxHashMap<NameKey, usize>,
-    /// The IR declarations of each build module (its exported `declMapExt` entries), by name.
-    build_ir_names: FxHashMap<String, rustc_hash::FxHashSet<NameKey>>,
+    /// The build modules whose IR (`declMapExt` entries) declares each name, in the order they were added.
+    build_ir_owners: FxHashMap<NameKey, Vec<ModuleId>>,
+    /// The position of each module in the current view's build modules (`project`), for the view it was made of.
+    project_rank: Option<(crate::shared::Shared<Vec<(ModuleId, bool)>>, FxHashMap<ModuleId, usize>)>,
     /// The current view's IR extension states (`irBaseExts`), by module and extension index.
     ir_states: FxHashMap<(u32, usize), State>,
     server_states: FxHashMap<(Name, usize, OLeanLevel), State>,
@@ -2208,18 +2210,15 @@ pub fn is_build_constant<C: Core>(rt: &mut Rt<H<C>>, n: O) -> bool {
 
 /// The build module among the current module's imports whose IR declares `n` (a Lean name, borrowed).
 fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<String> {
-    for (m, _) in rt.host.exts.project.clone().iter().copied() {
-        let m = rt.host.exts.module_name(m);
-        if !rt.host.exts.build_ir_names.contains_key(m.as_ref()) {
-            let Some(decls) = module_ir_entries(rt, &m, "Lean.IR.declMapExt") else { continue };
-            let names = (0..unsafe { array_size(decls) }).map(|k| NameKey(unsafe { ctor_get(array_get(decls, k), 0) })).collect();
-            rt.host.exts.build_ir_names.insert(m.to_string(), names);
-        }
-        if rt.host.exts.build_ir_names[m.as_ref()].contains(&NameKey(n)) {
-            return Some(m.to_string());
-        }
+    let exts = &mut rt.host.exts;
+    let owners = exts.build_ir_owners.get(&NameKey(n))?;
+    if exts.project_rank.as_ref().is_none_or(|(view, _)| !crate::shared::Shared::ptr_eq(view, &exts.project)) {
+        let rank = exts.project.iter().enumerate().map(|(k, &(m, _))| (m, k)).rev().collect();
+        exts.project_rank = Some((exts.project.clone(), rank));
     }
-    None
+    let rank = &exts.project_rank.as_ref().expect("the view's module ranks").1;
+    let owner = *owners.iter().filter(|m| rank.contains_key(m)).min_by_key(|m| rank[m])?;
+    Some(exts.module_name(owner).to_string())
 }
 
 /// The image whose IR lists `n` (a Lean name, borrowed) among its `extraConstNames`, the first in the images' order.
@@ -3583,7 +3582,6 @@ fn index_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) {
     let parts = [0, 1, 2].map(|k| Images::index_entries(unsafe { ctor_get(root, k) }));
     rt.host.exts.module_entries.insert(module.to_string(), parts);
     add_module_ir(rt, module, Images::index_entries(unsafe { ctor_get(root, 3) }));
-    rt.host.exts.build_ir_names.remove(module);
 }
 
 /// The entries build module `module`'s `.ir` holds for extension `name` (borrowed), when it has any.
@@ -3611,10 +3609,20 @@ pub fn add_stand_in_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<
 /// for the interpreter of a module that has `module` only in its IR closure: one that reaches it through a private
 /// import of a `meta import`ed module, which Lean's import loads at the IR phase only.
 fn add_module_ir<C: Core>(rt: &mut Rt<H<C>>, module: &str, entries: FxHashMap<String, O>) {
+    let id = rt.host.exts.intern_module(module);
+    if let Some(&decls) = rt.host.exts.module_ir_entries.get(module).and_then(|old| old.get("Lean.IR.declMapExt")) {
+        for k in 0..unsafe { array_size(decls) } {
+            let name = NameKey(unsafe { ctor_get(array_get(decls, k), 0) });
+            let owners = rt.host.exts.build_ir_owners.get_mut(&name).expect("an indexed IR declaration");
+            owners.retain(|&m| m != id);
+            if owners.is_empty() { rt.host.exts.build_ir_owners.remove(&name); }
+        }
+    }
     if let Some(&decls) = entries.get("Lean.IR.declMapExt") {
         for k in 0..unsafe { array_size(decls) } {
             let d = unsafe { array_get(decls, k) };
             rt.host.exts.build_ir.entry(lean_rt::name::name_string(unsafe { ctor_get(d, 0) })).or_insert_with(|| State::retain(d));
+            rt.host.exts.build_ir_owners.entry(NameKey(unsafe { ctor_get(d, 0) })).or_default().push(id);
         }
     }
     rt.host.exts.module_ir_entries.insert(module.to_string(), entries);
