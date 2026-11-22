@@ -52,10 +52,10 @@ echo "land: $(git rev-parse --short HEAD) is on main" >&2
 # under shared-write, and land returns once it is published.
 landed=$(git rev-parse HEAD)
 if [ "$(python3 -B "$remote/export-format.py" rev "$checked")" != "$(python3 -B "$remote/export-format.py" rev "$landed")" ]; then
-  echo "land: ${landed:0:12} changes the module exports' format; re-exporting them and rebuilding the four shared snapshots with it" >&2
-  # The landed checkout's own copy: export-snapshots.sh exports and builds from the checkout it is in.
-  "$remote/shared-write" "$PWD/bench/remote/export-snapshots.sh" ||
-    { echo "land: the re-export failed (above); run bench/remote/shared-write bench/remote/export-snapshots.sh again" >&2; exit 1; }
+  echo "land: ${landed:0:12} changes the module exports' format; re-exporting them (the projects', with their snapshots, and the Lean test suite's) with it" >&2
+  # The landed checkout's own copies: export-snapshots.sh and run.py export and build from the checkout they are in.
+  "$remote/shared-write" bash -euc '"$1/bench/remote/export-snapshots.sh"; cd "$1"; REMOTE_TYPE=xlarge "$1/bench/remote/remote-run" python3 -B bench/lean-tests/run.py exports' _ "$PWD" ||
+    { echo "land: the re-export failed (above); run it again from the landed checkout: bench/remote/shared-write bash -euc 'bench/remote/export-snapshots.sh; REMOTE_TYPE=xlarge bench/remote/remote-run python3 -B bench/lean-tests/run.py exports'" >&2; exit 1; }
 elif git diff --name-only "$checked" "$landed" | grep -qxF -f <(python3 -B "$remote/snap-schema.py" files "$landed"); then
   echo "land: ${landed:0:12} changes the snapshots' data types; rebuilding the four shared snapshots with it" >&2
   "$remote/shared-write" "$remote/snap-rebuild.sh" "$landed" ||
