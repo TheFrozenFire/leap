@@ -761,10 +761,8 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
-    /// Lean's `WF.mkUnfoldEq` where the fixpoint's one-step unfolding is the preprocessed body definitionally (no
-    /// matcher took an extra argument): `c.eq_def : ∀ xs, c xs = body` proved by rewriting `body` to the
-    /// preprocessed body with `preprocessed`'s proof, then `fix_eq` and `rfl` (`rwFixEq`). `value` is the
-    /// non-recursive value of `c`. Returns whether it was made.
+    /// Lean's `WF.mkUnfoldEq`: rewrite the body to its preprocessed form, apply `fix_eq`, then prove the
+    /// resulting equation. `value` is the non-recursive value of `c`.
     pub(super) fn wf_mk_unfold_eq(&mut self, pre: &PreDef, unary_name: Name, value: Expr, unary_value: Expr, preprocessed: &(Expr, Option<Expr>)) -> R<bool> {
         let name = self.eq_like_name(pre.name, "eq_def");
         let us: Vec<Level> = pre.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
@@ -810,7 +808,9 @@ impl<C: Core> Elab<C> {
             let alpha = self.m.infer(lhs)?;
             let u = self.m.get_level(alpha)?;
             let unfolded = self.mk_eq(lhs_new, body2)?;
-            let h2 = self.wf_unfold_proof(unfolded)?;
+            let h2 = self.with_exporting(false, |me| {
+                me.without_tactic_hygiene(|me| me.wf_unfold_proof(unfolded))
+            })?;
             let trans = self.m.n("Eq.trans");
             let trans = self.cnst(trans, &[u]);
             let mut prf = self.m.st().apps(trans, &[alpha, lhs, lhs_new, body2, h, h2]);
