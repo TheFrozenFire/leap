@@ -169,7 +169,10 @@ def commandStateMessages (s : Command.State) : MessageLog := s.messages
 def setCoreMessages (s : Core.State) (messages : MessageLog) : Core.State := { s with messages }
 def setCommandMessages (s : Command.State) (messages : MessageLog) : Command.State := { s with messages }
 
-def allMessages (log : MessageLog) : Array Message := log.reportedPlusUnreported.toArray
+/-- The log with message `i` of `reportedPlusUnreported` replaced by `m`. -/
+def setMessage (log : MessageLog) (i : Nat) (m : Message) : MessageLog :=
+  if i < log.reported.size then { log with reported := log.reported.set i m }
+  else { log with unreported := log.unreported.set (i - log.reported.size) m }
 
 /-- Start runtime imports with the toolchain search path and the modules whose image initializers have run. -/
 def initRuntime (initializedModules : Array Name) : IO Unit := do

@@ -25,12 +25,13 @@ pub(super) struct Scopes {
     /// slot expires.
     lookups: FxHashMap<(usize, usize, bool, u32), Option<O>>,
     /// Answers of the read-only extension queries in frozen contexts (`env::kept_query`), by context, environment
-    /// epoch, exporting view, query, extension, name and the query's other input: the answer, and whether it is a
-    /// Lean object (retained).
+    /// epoch, extension version, exporting view, query, extension, name and the query's other input: the answer, and
+    /// whether it is a Lean object (retained). A version's answers go when the version dies, before its index is
+    /// reused.
     queries: FxHashMap<QueryKey, (u64, bool)>,
 }
 
-pub(super) type QueryKey = (usize, usize, bool, u8, usize, u32, u64);
+pub(super) type QueryKey = (usize, usize, usize, bool, u8, usize, u32, u64);
 
 struct NativeOptions {
     source: O,
@@ -50,6 +51,9 @@ struct Context {
     view: View,
     epoch: usize,
     template: State,
+    /// The extension states built in the context because its view lacks them, by extension index: its view and
+    /// records are frozen, so each is built once.
+    built: std::cell::RefCell<FxHashMap<usize, State>>,
     _slot: ContextSlot,
 }
 
@@ -249,6 +253,15 @@ pub(in crate::elab::lean_meta) fn retain_cell_value<C: Core>(rt: &mut Rt<H<C>>, 
     r.map(Obj::into_raw)
 }
 
+/// `o` (borrowed) made lasting with its immutable compound values published, so that later values sharing them
+/// convert only what they add.
+pub(in crate::elab::lean_meta) fn published<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<O> {
+    let mut objects = std::mem::take(&mut rt.host.exts.realizations.objects);
+    let r = objects.copy_published(rt, unsafe { Ref::from_raw(o) });
+    rt.host.exts.realizations.objects = objects;
+    r.map(Obj::into_raw)
+}
+
 pub(in crate::elab::lean_meta) fn owned<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<O> {
     owned_state(rt, o).map(|(value, _)| value)
 }
@@ -322,6 +335,14 @@ impl Scopes {
     pub(super) fn keep_lookup(&mut self, key: (usize, usize, bool, u32), value: Option<O>) {
         if let Some(o) = value { inc(o); }
         if let Some(Some(old)) = self.lookups.insert(key, value) { dec(old); }
+    }
+    /// Forget the answers about the dead extension versions `dead`.
+    pub(super) fn forget_versions(&mut self, dead: &rustc_hash::FxHashSet<usize>) {
+        self.queries.retain(|k, &mut (v, object)| {
+            if !dead.contains(&k.2) { return true; }
+            if object { dec(v as O); }
+            false
+        });
     }
     /// The answer of a query `kept_query` answered in a frozen context, if it did (an object borrowed).
     pub(super) fn query(&self, key: QueryKey) -> Option<u64> {
@@ -462,7 +483,7 @@ pub(super) fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O>
     let epoch = env_epoch(env);
     let realization_barriers = if imported { Vec::new() } else { rt.host.elab().realization_barriers.clone() };
     let context = Rc::new(Context { module, module_file, native, records, view, realization_barriers,
-        epoch, template: environment_template(env),
+        epoch, template: environment_template(env), built: Default::default(),
         _slot: ContextSlot { id, expired: rt.host.exts.realizations.expired.clone() } });
     if id <= rt.host.exts.realizations.contexts.len() {
         rt.host.exts.realizations.contexts[id - 1] = Rc::downgrade(&context);
@@ -576,6 +597,18 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut 
     rt.host.elab = outer;
     rt.host.elab().m.restore_realization(elab.m);
     result
+}
+
+/// Extension `index`'s state in context `id` that its view lacks, `build` building it there. A context entered from
+/// outside builds from its frozen view and records, so the state is kept with the context; the running context
+/// builds it in its live view.
+pub(super) fn context_state<C: Core>(rt: &mut Rt<H<C>>, id: usize, index: usize, build: impl FnOnce(&mut Rt<H<C>>) -> R<State>) -> R<State> {
+    if rt.host.exts.realizations.active == id { return build(rt); }
+    let ctx = rt.host.exts.realizations.context(id);
+    if let Some(s) = ctx.built.borrow().get(&index) { return Ok(s.clone()); }
+    let s = isolated_scope(rt, id, build)?;
+    ctx.built.borrow_mut().insert(index, s.clone());
+    Ok(s)
 }
 
 pub(super) fn with_constants<C: Core, T>(rt: &mut Rt<H<C>>, consts: O, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {

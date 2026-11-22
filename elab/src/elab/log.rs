@@ -87,6 +87,15 @@ impl MessageLog {
 
     pub fn iter(&self) -> impl Iterator<Item = &Rc<Message>> { self.entries.iter().flat_map(|log| &log.items) }
 
+    /// Keep the first `n` messages.
+    pub(super) fn truncate(&mut self, n: usize) {
+        let Some(log) = &mut self.entries else { return };
+        if n >= log.items.len() { return; }
+        let log = Rc::make_mut(log);
+        log.items.truncate(n);
+        log.errors = log.items.iter().filter(|m| m.severity == Severity::Error).count();
+    }
+
     pub fn errors_since(&self, from: usize) -> Vec<String> {
         if !self.has_errors() { return Vec::new(); }
         self.iter().skip(from)

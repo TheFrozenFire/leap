@@ -11,6 +11,11 @@ pub(crate) struct Objects {
     persistent: super::persistent::Persistent,
     published: Published,
     pub(crate) versions: rustc_hash::FxHashSet<usize>,
+    /// The extension versions whose states the declaration has made lasting, and those states' addresses. Each entry
+    /// holds its version's object: a version's states change in place only while that object is exclusive, and the
+    /// version's map holds its states.
+    pub(crate) owned_versions: FxHashMap<usize, State>,
+    pub(crate) owned_states: rustc_hash::FxHashSet<usize>,
 }
 
 impl Drop for Objects {
@@ -162,6 +167,8 @@ impl Objects {
     }
 
     pub(crate) fn end_declaration(&mut self) {
+        self.owned_states.clear();
+        self.owned_versions.clear();
         self.clear_memo();
         self.published.collect(&mut self.persistent);
         crate::shared::clear_map(&mut self.stable);
@@ -174,6 +181,12 @@ impl Objects {
     /// The converted value, and whether no mutable cell or extension version can introduce local handles.
     pub(crate) fn copy_immutable<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref) -> R<(Obj, bool)> {
         self.copy_graph::<_, false>(rt, root.raw(), bx(0)).map(|(value, stable)| (unsafe { Obj::from_raw(value) }, stable))
+    }
+
+    /// Convert a value that outlives the declaration (an extension state, a logged message), indexing its immutable
+    /// compound values as published.
+    pub(crate) fn copy_published<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref) -> R<Obj> {
+        self.copy_graph::<_, true>(rt, root.raw(), bx(0)).map(|(value, _)| unsafe { Obj::from_raw(value) })
     }
 
     /// Convert a changed extension state. The previous state has already escaped the declaration,

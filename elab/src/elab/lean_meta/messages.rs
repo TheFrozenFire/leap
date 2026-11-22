@@ -11,7 +11,7 @@ pub(super) struct Functions {
     empty: u32,
     add: u32,
     has_errors: u32,
-    all: u32,
+    set: u32,
     parts: u32,
     force: u32,
     core_get: u32,
@@ -26,7 +26,7 @@ impl Functions {
             empty: fun(rt, "Lean.MessageLog.empty"),
             add: fun(rt, "Lean.MessageLog.add"),
             has_errors: fun(rt, "Lean.MessageLog.hasErrors"),
-            all: fun(rt, "Leap.allMessages"),
+            set: fun(rt, "Leap.setMessage"),
             parts: fun(rt, "Leap.messageParts"),
             force: fun(rt, "Leap.forceDiagnostic"),
             core_get: fun(rt, "Leap.coreStateMessages"),
@@ -501,20 +501,108 @@ fn render<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> RuntimeResult<Rc<Mes
     Ok(Rc::new(Message { severity, line, column, end, name, text, lean: Some(LeanMessage(env::State::retain(message))) }))
 }
 
+/// Lean's `MessageLog` as the native log mirrors it: `reported ++ unreported`, two `PersistentArray`s.
+mod sequence {
+    use lean_rt::obj::*;
+
+    const BRANCH_BITS: usize = 5;
+
+    fn size(pa: O) -> usize { lean_rt::prims::num::nat_u64(unsafe { ctor_get(pa, 2) }) as usize }
+    fn tail_offset(pa: O) -> usize { lean_rt::prims::num::nat_u64(unsafe { ctor_get(pa, 3) }) as usize }
+    fn shift(pa: O) -> usize { unsafe { *(ctor_scalar(pa, 4, 0) as *const usize) } }
+    fn children(node: O) -> O { unsafe { ctor_get(node, 0) } }
+
+    /// Element `i` of a `PersistentArray` (borrowed).
+    fn get(pa: O, i: usize) -> O {
+        unsafe {
+            let offset = tail_offset(pa);
+            if i >= offset { return array_get(ctor_get(pa, 1), i - offset); }
+            let (mut node, mut shift) = (ctor_get(pa, 0), shift(pa));
+            while tag(node) == 0 {
+                node = array_get(children(node), (i >> shift) & ((1 << BRANCH_BITS) - 1));
+                shift -= BRANCH_BITS;
+            }
+            array_get(children(node), i & ((1 << BRANCH_BITS) - 1))
+        }
+    }
+
+    /// How many leading elements, of the first `limit`, the trees `a` and `b` (borrowed, both at `shift`) share.
+    /// Physically equal subtrees are not visited.
+    fn tree_prefix(a: O, b: O, shift: usize, limit: usize) -> usize {
+        if a == b || limit == 0 { return limit; }
+        unsafe {
+            let (xs, ys) = (children(a), children(b));
+            if tag(a) != 0 {
+                return (0..limit).take_while(|&i| array_get(xs, i) == array_get(ys, i)).count();
+            }
+            let span = 1 << shift;
+            let mut shared = 0;
+            for i in 0..array_size(xs).min(array_size(ys)) {
+                let want = (limit - shared).min(span);
+                if want == 0 { break; }
+                let got = tree_prefix(array_get(xs, i), array_get(ys, i), shift - BRANCH_BITS, want);
+                shared += got;
+                if got < want { break; }
+            }
+            shared
+        }
+    }
+
+    /// How many leading elements the `PersistentArray`s `a` and `b` (borrowed) share: subtrees they share physically
+    /// are skipped, so an array grown from another by pushes compares in logarithmic time.
+    fn array_prefix(a: O, b: O) -> usize {
+        if a == b { return size(a); }
+        let limit = tail_offset(a).min(tail_offset(b));
+        let (mut ra, mut sa, mut rb, mut sb) = unsafe { (ctor_get(a, 0), shift(a), ctor_get(b, 0), shift(b)) };
+        // The deeper tree's leftmost subtree at the other's height holds the same leading elements.
+        while sa > sb { ra = unsafe { array_get(children(ra), 0) }; sa -= BRANCH_BITS; }
+        while sb > sa { rb = unsafe { array_get(children(rb), 0) }; sb -= BRANCH_BITS; }
+        let mut shared = if limit == 0 { 0 } else { tree_prefix(ra, rb, sa, limit) };
+        if shared < limit { return shared; }
+        let end = size(a).min(size(b));
+        while shared < end && get(a, shared) == get(b, shared) { shared += 1; }
+        shared
+    }
+
+    /// The length of a `MessageLog` (borrowed).
+    pub(super) fn len(log: O) -> usize { unsafe { size(ctor_get(log, 0)) + size(ctor_get(log, 1)) } }
+
+    /// Message `i` of a `MessageLog` (borrowed).
+    pub(super) fn message(log: O, i: usize) -> O {
+        let reported = unsafe { ctor_get(log, 0) };
+        let n = size(reported);
+        if i < n { get(reported, i) } else { get(unsafe { ctor_get(log, 1) }, i - n) }
+    }
+
+    /// How many leading messages the logs `a` and `b` (borrowed) share.
+    pub(super) fn prefix(a: O, b: O) -> usize {
+        let (ra, rb) = unsafe { (ctor_get(a, 0), ctor_get(b, 0)) };
+        if ra == rb { return size(ra) + array_prefix(unsafe { ctor_get(a, 1) }, unsafe { ctor_get(b, 1) }); }
+        let shared = array_prefix(ra, rb);
+        if shared < size(ra) && shared < size(rb) { return shared; }
+        // One log's reported messages continue in the other's unreported ones (`markAllReported`, say).
+        let end = len(a).min(len(b));
+        (shared..end).find(|&i| message(a, i) != message(b, i)).unwrap_or(end)
+    }
+}
+
+/// Make `log` (borrowed) the native log's Lean log. The messages it shares with the current Lean log, in order from
+/// the start, keep their native entries; each later one is retained and rendered.
 fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, log: O) -> RuntimeResult<()> {
-    // Lazy printers can close over declaration-local handles, including through a saved metavariable context.
-    let log = env::State(env::retain_value(rt, log)?);
-    let objs = env::State(rt.call_borrowing(rt.host.fns.messages.all, &[log.0 as u64])? as O);
-    let known: FxHashMap<_, _> = rt.host.elab().messages.iter().filter_map(|m| {
-        m.lean.as_ref().map(|l| (l.0.0, m.clone()))
-    }).collect();
-    let mut updated = MessageLog::default();
-    for &m in boundary::objs(objs.0).iter() {
-        let item = match known.get(&m) {
-            Some(existing) => existing.clone(),
-            None => render(rt, m)?,
-        };
-        updated.push_shared(item);
+    let mut updated = rt.host.elab().messages.clone();
+    let shared = updated.lean.as_ref().map_or(0, |previous| sequence::prefix(previous.0.0, log)).min(updated.len());
+    updated.truncate(shared);
+    // A log's messages are its only parts that can hold declaration-local handles: lazy printers can close over them,
+    // including through a saved metavariable context.
+    let mut log = env::State::retain(log);
+    for i in shared..sequence::len(log.0) {
+        let message = sequence::message(log.0, i);
+        let kept = env::State(env::publish_value(rt, message)?);
+        if kept.0 != message {
+            let index = env::State(lean_rt::prims::num::mk_nat_u64(i as u64));
+            log = env::State(rt.call_borrowing(rt.host.fns.messages.set, &[log.0 as u64, index.0 as u64, kept.0 as u64])? as O);
+        }
+        updated.push_shared(render(rt, kept.0)?);
     }
     updated.lean = Some(LeanMessageLog(log));
     rt.host.elab().messages = updated;
