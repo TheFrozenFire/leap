@@ -3555,6 +3555,17 @@ impl<C: Core> Elab<C> {
         result.or_else(|Trap(t)| err(format!("local simp entry: {t}")))
     }
 
+    /// A `local` instance (`record`) mirrored in the local scope of `instanceExtension` in the current module's Lean
+    /// environment.
+    pub(super) fn lean_meta_local_instance(&mut self, record: &crate::record::Record) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(()) };
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let result = records::local_instance(&mut meta.rt, record);
+        meta.rt.host.elab = saved;
+        result.or_else(|Trap(t)| err(format!("local instance entry: {t}")))
+    }
+
     /// A scope change mirrored on the scoped extensions of the current module's Lean environment.
     pub(crate) fn lean_meta_scope(&mut self, op: ScopeOp) {
         if !file_build() {
