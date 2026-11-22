@@ -483,6 +483,12 @@ pub struct Elab<C: Core> {
     /// Lean's `suppressElabErrors`: the command being elaborated has a parse error (it has `missing` syntax) and
     /// `showPartialSyntaxErrors` is unset; its elaboration errors are discarded.
     pub suppress_elab_errors: bool,
+    /// The body of the declaration being elaborated when it is a `by` block (Lean's `DefViewElabHeader.tacSnap?`):
+    /// its tactics run incrementally.
+    pub incremental_by: Option<Syntax>,
+    /// Lean's `Term.Context.tacSnap?` is set: the running tactic is reached from the declaration's body `by` block
+    /// through incremental tactics only.
+    pub tac_incremental: bool,
     /// Set by `elab_patterns` when a pattern's type mismatch can be repaired by matching on an index of its
     /// discriminant's type (Lean's `PatternElabException`): the pattern's position and the path to the index.
     pub(in crate::elab) pattern_refinement: Option<(usize, Vec<usize>)>,
@@ -677,6 +683,8 @@ impl<C: Core> Elab<C> {
             ignore_tc_failures: false,
             save_rec_app_syntax: true,
             suppress_elab_errors: false,
+            incremental_by: None,
+            tac_incremental: false,
             method_specs: Default::default(),
             pattern_refinement: None,
             simp_unify_failed: Default::default(),

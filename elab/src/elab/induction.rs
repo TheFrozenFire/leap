@@ -754,9 +754,13 @@ impl<C: Core> Elab<C> {
                         let msg = format!("Alternative `{}` is not needed", self.m.st_ref().names.display(alt.name));
                         self.throw_or_log_error_at(lhs, msg)?;
                     }
-                    for g in remaining {
-                        self.eval_alt_rhs(g, rhs, &mut out)?;
-                    }
+                    // `withNarrowedArgTacticReuse` on the right-hand side; `withoutTacticIncrementality` if it runs
+                    // more than once.
+                    let incremental = self.tac_incremental;
+                    self.tac_incremental &= remaining.len() == 1 && head.kind() != self.k.hole;
+                    let r = self.with_reuse_context(rhs, |me| remaining.into_iter().try_for_each(|g| me.eval_alt_rhs(g, rhs, &mut out)));
+                    self.tac_incremental = incremental;
+                    r?;
                 }
             }
         }
