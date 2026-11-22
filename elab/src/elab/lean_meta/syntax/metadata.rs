@@ -11,7 +11,7 @@ pub(in crate::elab::lean_meta) fn metadata_syntax<C: Core>(
 ) -> SyntaxValue {
     fn name<C: Core>(h: &mut MetaHost<C>, n: O) -> SyntaxName {
         let n = native_name(h, n);
-        SyntaxName::capture(&h.elab().m.st_ref().names, n)
+        SyntaxName::capture(&h.elab_held().m.st_ref().names, n)
     }
     fn span(
         o: O,
@@ -109,7 +109,7 @@ pub(in crate::elab::lean_meta) fn metadata_syntax<C: Core>(
     let mut sources = Vec::new();
     let source = h.source;
     let current = h
-        .elab()
+        .elab_held()
         .parser_view
         .as_ref()
         .map(|v| (source, v.src.clone()));
@@ -122,7 +122,7 @@ pub(in crate::elab::lean_meta) fn lean_metadata_syntax<C: Core>(
     stx: &SyntaxValue,
 ) -> O {
     fn name<C: Core>(h: &mut MetaHost<C>, n: &SyntaxName) -> O {
-        let n = n.intern(&mut h.elab().m.st().names);
+        let n = n.intern(&mut h.elab_held().m.st().names);
         lean_name(h, n)
     }
     fn span(s: &Substring, strings: &[O]) -> O {

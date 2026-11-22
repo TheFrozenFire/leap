@@ -10,7 +10,7 @@
 //! fixed-width and `Array` primitives; everything else is a call into the runtime.
 use lean_rt::ir::*;
 use lean_rt::name::{NameKey, name_string};
-use lean_rt::native::{NativeCtx, SLOT_WORDS, encode_name, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT, EXTERNAL_FIELDS_OFFSET, EXTERNAL_TAG_OFFSET};
+use lean_rt::native::{NativeCtx, SLOT_WORDS, encode_name, encode_slot_name, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT, EXTERNAL_FIELDS_OFFSET, EXTERNAL_TAG_OFFSET};
 use lean_rt::obj::*;
 use lean_rt::prog::{Bi, builtin};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -1558,7 +1558,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
     cstr(&mut out, "mod.name", &encode_name(name), "lean_load");
     cstr(&mut out, "mod.hash", image_hash, "lean_load");
     for (k, s) in slots.slots.iter().enumerate() {
-        cstr(&mut out, &format!("slot.name.{k}"), &encode_name(s.name), "lean_lazy");
+        cstr(&mut out, &format!("slot.name.{k}"), &encode_slot_name(s.name), "lean_lazy");
     }
     for (j, (kind, s)) in lits.items.iter().enumerate() {
         if *kind != 2 { cstr(&mut out, &format!("lit.{j}"), s.as_bytes(), "lean_lazy"); }

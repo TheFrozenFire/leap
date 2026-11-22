@@ -47,6 +47,7 @@ impl Meta {
         if self.local.scope != *scope {
             self.local.scope.clone_from(scope);
             self.rebuild_instance_view();
+            self.synth.change_view(&**scope);
         }
     }
 
@@ -79,7 +80,6 @@ impl Meta {
     fn invalidate_instance_scope(&mut self) {
         self.environment_generation += 1;
         self.entries_changed();
-        self.synth.cache.clear();
         self.synth.clear_scope_caches();
         self.xcache.clear_answers();
         self.xcands.clear();
@@ -449,6 +449,7 @@ pub struct EntriesSnapshot {
     active: Vec<Name>,
     local_insts: Vec<(Name, u32)>,
     erased: Vec<Name>,
+    view: u64,
 }
 
 impl Meta {
@@ -461,6 +462,7 @@ impl Meta {
             active: self.active_ns.clone(),
             local_insts: self.local_insts.clone(),
             erased: self.erased_insts.clone(),
+            view: self.synth.view,
         }
     }
 
@@ -476,5 +478,6 @@ impl Meta {
         self.truncate_instance_lparams(self.local.base);
         self.prepare_instance_indexes();
         self.invalidate_instance_scope();
+        self.synth.view = saved.view;
     }
 }

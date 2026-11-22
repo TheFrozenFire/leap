@@ -197,6 +197,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 
 #[cfg(test)]
 mod tests {
+    use crate::elab::lean_meta::lend::Lend as _;
     use super::*;
 
     fn eq_raw<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O, binders: bool) -> R<bool> {
@@ -213,7 +214,7 @@ mod tests {
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             let prop = elab.m.st().prop();
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let f = rt.host.hs.expr_ctor[APP];
             let handle = expr(&mut rt.host, prop).into_raw();
@@ -227,7 +228,7 @@ mod tests {
                     assert!(eq_raw(rt, actual, expected, false).unwrap());
                     assert_eq!(expr_data(rt, unsafe { Ref::from_raw(actual) }).unwrap(), expr_data(rt, unsafe { Ref::from_raw(expected) }).unwrap());
                     let native = super::super::super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(actual) }).unwrap();
-                    assert_eq!(native, rt.host.elab().m.st().app(prop, prop));
+                    assert_eq!(native, rt.elab().m.st().app(prop, prop));
                     if unsafe { tag(actual) } == EXTERNAL {
                         let object = super::super::super::handles::native_term(rt, unsafe { Ref::from_raw(actual) }).unwrap().into_raw();
                         assert_eq!(unsafe { tag(object) } as usize, APP);
@@ -239,7 +240,7 @@ mod tests {
             }
             dec(handle); dec(object);
             rt.host.hs.end_declaration();
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 
@@ -251,7 +252,7 @@ mod tests {
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let name = lean_rt::images::mk_name("Constructor.x");
             for (wrapper, args) in [
@@ -271,7 +272,7 @@ mod tests {
             }
             assert_eq!(unsafe { (*name).rc }, 1);
             dec(name);
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 
@@ -284,9 +285,9 @@ mod tests {
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
-            let prop = rt.host.elab().m.st.prop();
+            let prop = rt.elab().m.st.prop();
             let handle = expr(&mut rt.host, prop).into_raw();
             let name = lean_rt::images::mk_name("Query.x");
             let mut pool = vec![handle, mk_bvar(rt, 3).unwrap().into_raw()];
@@ -336,7 +337,7 @@ mod tests {
             }
             for e in pool { dec(e); }
             dec(name);
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 
@@ -430,7 +431,7 @@ mod tests {
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             for f in rt.host.hs.expr_ctor.into_iter().chain(rt.host.hs.level_ctor).filter(|&f| f != 0) {
                 rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
@@ -497,7 +498,7 @@ mod tests {
             for a in lists { dec(a); }
             for a in levels { dec(a); }
             dec(name);
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 
@@ -510,7 +511,7 @@ mod tests {
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             let native = elab.m.st().prop();
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             for kind in [LAM, FORALL, LET] {
                 let f = rt.host.hs.expr_ctor[kind];
@@ -557,7 +558,7 @@ mod tests {
             }
             for e in terms { dec(e); }
             dec(name);
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 }

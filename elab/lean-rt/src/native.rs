@@ -18,7 +18,7 @@
 //! (a failure of the runtime, never a Lean exception) sets `trapped`; native code returns at once after any call
 //! that set it, and the interpreter's entry turns it back into the [`Trap`].
 use crate::interp::{Host, Kind, Rt, Trap};
-use crate::name::{Comp, mix_hash, name_hash, string_hash};
+use crate::name::Comp;
 use crate::obj::*;
 use std::hash::BuildHasher;
 
@@ -66,56 +66,39 @@ pub(crate) unsafe fn decode_name_temp(p: *const u8) -> O {
     }
 }
 
-/// A native callee name borrowed from its library. Components arrive in root-first order, while Lean names link
-/// toward the root. Hold the components inline for short names so the lookup can compare in Lean's order.
-struct EncodedName<'a> {
-    hash: u64,
-    components: smallvec::SmallVec<[(Comp<'a>, u64); 8]>,
-}
-
-impl<'a> EncodedName<'a> {
-    unsafe fn read(p: *const u8) -> Self {
-        unsafe {
-            let count = u32::from_le(p.cast::<u32>().read_unaligned());
-            let mut p = p.add(4);
-            let mut hash = name_hash(bx(0));
-            let mut components = smallvec::SmallVec::new();
-            for _ in 0..count {
-                let (component, part_hash, size) = if *p == 1 {
-                    let len = u32::from_le(p.add(1).cast::<u32>().read_unaligned()) as usize;
-                    let text = std::slice::from_raw_parts(p.add(5), len);
-                    (Comp::Str(std::str::from_utf8_unchecked(text)), string_hash(text), 5 + len)
-                } else {
-                    let value = u64::from_le(p.add(1).cast::<u64>().read_unaligned());
-                    (Comp::Num(value), value, 9)
-                };
-                hash = mix_hash(hash, part_hash);
-                components.push((component, hash));
-                p = p.add(size);
+/// Whether [`encode_name`]'s bytes at `p` are `name`. Components arrive in root-first order, while Lean names link
+/// toward the root: short names are read inline, then compared in Lean's order.
+unsafe fn encoded_is(p: *const u8, mut name: O) -> bool {
+    unsafe {
+        let count = u32::from_le(p.cast::<u32>().read_unaligned());
+        let mut p = p.add(4);
+        let mut components: smallvec::SmallVec<[Comp<'_>; 8]> = smallvec::SmallVec::new();
+        for _ in 0..count {
+            if *p == 1 {
+                let len = u32::from_le(p.add(1).cast::<u32>().read_unaligned()) as usize;
+                components.push(Comp::Str(std::str::from_utf8_unchecked(std::slice::from_raw_parts(p.add(5), len))));
+                p = p.add(5 + len);
+            } else {
+                components.push(Comp::Num(u64::from_le(p.add(1).cast::<u64>().read_unaligned())));
+                p = p.add(9);
             }
-            Self { hash, components }
         }
-    }
-
-    fn matches(&self, mut name: O) -> bool {
-        unsafe {
-            for (component, hash) in self.components.iter().rev() {
-                if is_scalar(name) || name_hash(name) != *hash {
-                    return false;
-                }
-                let value = ctor_get(name, 1);
-                let matches = match (component, tag(name)) {
-                    (Comp::Str(text), 1) => str_bytes(value) == text.as_bytes(),
-                    (Comp::Num(number), 2) => value == bx(*number as usize),
-                    _ => false,
-                };
-                if !matches {
-                    return false;
-                }
-                name = ctor_get(name, 0);
+        for component in components.iter().rev() {
+            if is_scalar(name) {
+                return false;
             }
-            name == bx(0)
+            let value = ctor_get(name, 1);
+            let matches = match (component, tag(name)) {
+                (Comp::Str(text), 1) => str_bytes(value) == text.as_bytes(),
+                (Comp::Num(number), 2) => value == bx(*number as usize),
+                _ => false,
+            };
+            if !matches {
+                return false;
+            }
+            name = ctor_get(name, 0);
         }
+        name == bx(0)
     }
 }
 
@@ -220,18 +203,48 @@ fn module_index(d: *const Desc) -> u64 {
     })
 }
 
-/// A loaded module: its descriptor, where its IR image is mapped, and its table once made.
+/// A loaded module: its descriptor, where its IR image is mapped, its table once made, and its library and position
+/// in the library's index.
 struct Module {
     desc: *const Desc,
     begin: usize,
     table: Option<Box<[u64]>>,
+    library: usize,
+    position: usize,
+}
+
+/// A loaded library and the callees of its slots that earlier runs under the same function directory resolved to
+/// imported functions (`Rt::directory_key`), by module position: each slot's function plus one, 0 for none. A module's
+/// table starts with them resolved, so that a run looks up only the slots no earlier run used.
+struct Library {
+    path: std::path::PathBuf,
+    modules: usize,
+    resolved: Vec<Box<[u32]>>,
+}
+
+/// Where the slots of library `lib` resolved under function directory `key` are kept.
+fn resolved_path(lib: &std::path::Path, key: &blake3::Hash) -> std::path::PathBuf {
+    let mut name = lib.file_name().expect("a library file").to_os_string();
+    name.push(format!(".slots-{}", hex(&key.as_bytes()[..16])));
+    lib.with_file_name(name)
+}
+
+/// The resolved slots kept at `path`, when they are intact and of a library with modules of `nslots` slots (none kept
+/// for a module whose list is empty).
+fn read_resolved(path: &std::path::Path, nslots: &[usize]) -> Option<Vec<Box<[u32]>>> {
+    let bytes = std::fs::read(path).ok()?;
+    let (checksum, payload) = bytes.split_at_checked(32)?;
+    if checksum != blake3::hash(payload).as_bytes() { return None; }
+    let resolved: Vec<Box<[u32]>> = bincode::deserialize(payload).ok()?;
+    (resolved.len() == nslots.len() && resolved.iter().zip(nslots).all(|(r, &n)| r.is_empty() || r.len() == n)).then_some(resolved)
 }
 
 /// A runtime's native code: the context, the modules' tables and the trap native code raised.
 pub struct State {
     pub ctx: Box<NativeCtx>,
     tables: Box<[*mut u64]>,
-    /// The loaded modules, and their position by module index.
+    /// The loaded libraries and modules, and the modules' position by module index.
+    libraries: Vec<Library>,
     modules: Vec<Module>,
     by_index: rustc_hash::FxHashMap<u64, usize>,
     pub trap: Option<Trap>,
@@ -275,7 +288,7 @@ impl State {
             inc: n_inc,
             live: n_live,
         });
-        Box::new(State { ctx, tables, modules: Vec::new(), by_index: Default::default(), trap: None, pending: Default::default(), by_decl: Default::default(), late: 0 })
+        Box::new(State { ctx, tables, libraries: Vec::new(), modules: Vec::new(), by_index: Default::default(), trap: None, pending: Default::default(), by_decl: Default::default(), late: 0 })
     }
 }
 
@@ -471,13 +484,20 @@ unsafe extern "C" fn n_app_data(f: u64, a: u64) -> u64 {
 
 unsafe extern "C" fn n_table<H: Host>(ctx: *mut NativeCtx, mi: u64) -> *mut u64 {
     let rt = unsafe { rt::<H>(ctx) };
-    let st = rt.native.as_mut().expect("native state");
-    let m = &mut st.modules[st.by_index[&mi]];
+    let st = rt.native.as_ref().expect("native state");
+    let m = &st.modules[st.by_index[&mi]];
     let d = unsafe { &*m.desc };
     let ns = d.nslots as usize;
     let mut table = vec![0u64; SLOT_WORDS * ns + d.nlits as usize].into_boxed_slice();
+    let resolved = st.libraries[m.library].resolved.get(m.position).filter(|r| !r.is_empty());
     for k in 0..ns {
-        table[SLOT_WORDS * k] = unsafe { rel(d.slot_stubs.add(k)) } as u64;
+        let stub = unsafe { rel(d.slot_stubs.add(k)) } as u64;
+        table[SLOT_WORDS * k] = stub;
+        // Resolved as on its first use, which still marks a primitive's slot (`n_first`) when it reaches the stub.
+        if let Some(&w) = resolved.and_then(|r| r.get(k)) && w != 0 {
+            table[SLOT_WORDS * k] = rt.fns[w as usize - 1].native.map_or(stub, |n| n.direct as u64);
+            table[SLOT_WORDS * k + 1] = w as u64;
+        }
     }
     for j in 0..d.nlits as usize {
         let l = unsafe { &*d.lits.add(j) };
@@ -495,6 +515,8 @@ unsafe extern "C" fn n_table<H: Host>(ctx: *mut NativeCtx, mi: u64) -> *mut u64 
             }
         };
     }
+    let st = rt.native.as_mut().expect("native state");
+    let m = &mut st.modules[st.by_index[&mi]];
     let p = table.as_mut_ptr();
     m.table = Some(table);
     st.tables[mi as usize] = p;
@@ -502,15 +524,18 @@ unsafe extern "C" fn n_table<H: Host>(ctx: *mut NativeCtx, mi: u64) -> *mut u64 
 }
 
 impl<H: Host> Rt<H> {
-    /// Run native code through its adapter on `args`, as the interpreter calls a function.
+    /// Run native code through its adapter on `args`, as the interpreter calls a function. Native code reaches the
+    /// runtime through `ctx.rt`, which holds a pointer derived from this call's `&mut self` while it runs and the outer
+    /// native call's again once it returns: the callbacks of native code always use the innermost live reference.
     #[inline]
     pub(crate) fn call_native(&mut self, adapter: Adapter, args: &[u64]) -> Result<u64, Trap> {
         let me = self as *mut Rt<H> as *mut ();
         let st = self.native.as_mut().expect("native state");
         let ctx = &mut *st.ctx as *mut NativeCtx;
         unsafe {
-            (*ctx).rt = me;
+            let outer = std::mem::replace(&mut (*ctx).rt, me);
             let r = adapter(ctx, args.as_ptr());
+            (*ctx).rt = outer;
             if (*ctx).trapped != 0 {
                 (*ctx).trapped = 0;
                 let st = self.native.as_mut().expect("native state");
@@ -558,12 +583,18 @@ impl<H: Host> Rt<H> {
             let module = crate::name::name_string(name);
             dec(name);
             match im {
-                Some(im) if im.hash == unsafe { *d.image_hash } => found.push((d, im)),
+                Some(im) if im.hash == unsafe { *d.image_hash } => found.push((d, im, i)),
                 _ => loaded.stale.push(module),
             }
         }
+        let library = self.native.as_ref().unwrap().libraries.len();
+        let resolved = self.directory_key.as_ref().and_then(|key| {
+            let nslots: Vec<usize> = (0..index.n as usize).map(|i| unsafe { (**index.modules.add(i)).nslots } as usize).collect();
+            read_resolved(&resolved_path(lib, key), &nslots)
+        });
+        self.native.as_mut().unwrap().libraries.push(Library { path: lib.to_path_buf(), modules: index.n as usize, resolved: resolved.unwrap_or_default() });
         let mut checked_prims = rustc_hash::FxHashSet::default();
-        for (d, im) in found {
+        for (d, im, position) in found {
             self.check_prims(d, &mut checked_prims)?;
             let mi = module_index(d);
             for k in 0..d.nfuns as usize {
@@ -583,7 +614,7 @@ impl<H: Host> Rt<H> {
             let st = self.native.as_mut().unwrap();
             if !st.by_index.contains_key(&mi) {
                 st.by_index.insert(mi, st.modules.len());
-                st.modules.push(Module { desc: d, begin: im.begin, table: None });
+                st.modules.push(Module { desc: d, begin: im.begin, table: None, library, position });
             }
             loaded.modules += 1;
         }
@@ -667,12 +698,13 @@ impl<H: Host> Rt<H> {
         }
     }
 
-    /// The function named by the encoded name at `p`, registered if it is new.
+    /// The function named by the slot name at `p` ([`encode_slot_name`]), registered if it is new.
     fn slot_fun(&mut self, p: *const u8) -> u32 {
-        let name = unsafe { EncodedName::read(p) };
-        let hash = rustc_hash::FxBuildHasher.hash_one(name.hash);
-        self.find_hashed(hash, |candidate| name.matches(candidate))
-            .unwrap_or_else(|| self.fun_id(unsafe { decode_name(p) }))
+        let lean_hash = u64::from_le(unsafe { p.cast::<u64>().read_unaligned() });
+        let name = unsafe { p.add(8) };
+        let hash = rustc_hash::FxBuildHasher.hash_one(lean_hash);
+        self.find_hashed(hash, |candidate| unsafe { encoded_is(name, candidate) })
+            .unwrap_or_else(|| self.fun_id(unsafe { decode_name(name) }))
     }
 
     /// Check each distinct name and inline rule once per library load. Installing native code
@@ -743,6 +775,40 @@ impl<H: Host> Rt<H> {
     }
 
     /// Point every resolved slot at its callee's native code, or at the slot's stub.
+    /// Keep the slots this run resolved to imported functions for the next runs under the same function directory, with
+    /// those kept before (see [`Library`]): for each library with a slot resolved anew.
+    pub fn save_resolved_slots(&self) {
+        let (Some(st), Some(key)) = (self.native.as_ref(), self.directory_key.as_ref()) else { return };
+        let imported = self.fns.imported_len() as u64;
+        let mut merged: Vec<Option<Vec<Box<[u32]>>>> = vec![None; st.libraries.len()];
+        for m in &st.modules {
+            let Some(table) = &m.table else { continue };
+            let lib = &st.libraries[m.library];
+            let d = unsafe { &*m.desc };
+            let ns = d.nslots as usize;
+            for k in 0..ns {
+                let w = table[SLOT_WORDS * k + 1] & !PRIM_BIT;
+                if w == 0 || w > imported { continue; }
+                let kept = lib.resolved.get(m.position).and_then(|r| r.get(k)).copied().unwrap_or(0);
+                if kept as u64 == w { continue; }
+                let libs = merged[m.library].get_or_insert_with(|| {
+                    if lib.resolved.is_empty() { vec![Box::default(); lib.modules] } else { lib.resolved.clone() }
+                });
+                if libs[m.position].is_empty() { libs[m.position] = vec![0; ns].into_boxed_slice(); }
+                libs[m.position][k] = w as u32;
+            }
+        }
+        for (lib, resolved) in st.libraries.iter().zip(merged) {
+            let Some(resolved) = resolved else { continue };
+            let payload = bincode::serialize(&resolved).expect("encode resolved slots");
+            let path = resolved_path(&lib.path, key);
+            let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+            let mut bytes = blake3::hash(&payload).as_bytes().to_vec();
+            bytes.extend(payload);
+            if std::fs::write(&tmp, bytes).is_ok() { let _ = std::fs::rename(&tmp, &path); }
+        }
+    }
+
     pub(crate) fn link_native(&mut self) {
         let Some(st) = self.native.as_mut() else { return };
         for m in &mut st.modules {
@@ -761,7 +827,7 @@ impl<H: Host> Rt<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::name::{mk_name_num, mk_name_str, name_eq};
+    use crate::name::{mk_name_num, mk_name_str, name_eq, name_hash};
 
     #[test]
     fn encoded_lookup_matches_decoded_name() {
@@ -773,11 +839,11 @@ mod tests {
         let mut encoded_number = vec![1, 0, 0, 0, 2];
         encoded_number.extend(u64::MAX.to_le_bytes());
         for bytes in [encode_name(bx(0)), encode_name(name), encode_name(other), encoded_number] {
-            let encoded = unsafe { EncodedName::read(bytes.as_ptr()) };
             let decoded = unsafe { decode_name_temp(bytes.as_ptr()) };
-            assert_eq!(encoded.hash, unsafe { name_hash(decoded) });
+            let slot = encode_slot_name(decoded);
+            assert_eq!(u64::from_le_bytes(slot[..8].try_into().unwrap()), unsafe { name_hash(decoded) });
             for candidate in [bx(0), name, other, decoded] {
-                assert_eq!(encoded.matches(candidate), unsafe { name_eq(decoded, candidate) });
+                assert_eq!(unsafe { encoded_is(bytes.as_ptr(), candidate) }, unsafe { name_eq(decoded, candidate) });
             }
             dec(decoded);
         }

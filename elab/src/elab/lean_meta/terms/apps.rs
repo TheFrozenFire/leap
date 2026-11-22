@@ -61,7 +61,7 @@ mod tests {
             crate::elab::lean_meta::set_imports(&["Lean".into()]);
             let mut layer = crate::elab::lean_meta::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let functions = ["getAppArgsAux", "getBoundedAppArgsAux", "getAppRevArgsAux"]
                 .map(|name| crate::elab::lean_meta::fun(rt, &format!("_private.Lean.Expr.0.Lean.Expr.{name}")));
@@ -116,7 +116,7 @@ mod tests {
             }
             dec(huge);
             for e in nodes { dec(e); }
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 }

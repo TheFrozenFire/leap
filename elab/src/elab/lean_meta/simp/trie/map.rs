@@ -484,7 +484,7 @@ mod tests {
             super::super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let f = rt.find_str("Lean.Meta.addInstanceEntry").unwrap();
             rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
@@ -531,7 +531,7 @@ mod tests {
                 for name in names { dec(name); }
                 for key in keys { dec(key); }
             }
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 
@@ -689,7 +689,7 @@ mod tests {
             super::super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let f = rt.find(mk_name("Lean.Meta.SimpTheorems.addSimpTheorem")).unwrap();
             rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
@@ -758,7 +758,7 @@ mod tests {
                 dec(a);
                 dec(b);
             }
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 
@@ -770,7 +770,7 @@ mod tests {
             super::super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::super::Meta::<Native>::load().expect("meta image");
             let mut e = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut e;
+            layer.rt.host.set_test_elab(&mut e);
             let rt = &mut layer.rt;
             for (simproc, instance) in [(false, false), (true, false), (false, true)] {
                 let alter_name = if instance { INSTANCE_ALTER } else if simproc { "Lean.PersistentHashMap.alterAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.Simp.Simprocs.addCore.spec_0.spec_1" } else { ALTER };
@@ -843,7 +843,7 @@ mod tests {
                     for ks in keys { dec(ks); }
                 }
             }
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 }

@@ -45,8 +45,16 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
     let a = &a[a.len() - 3..];
     let (env, ext, name) = (a[0] as O, a[1] as O, a[2] as O);
     if !engine_environment(env) { return rt.fallback(original); }
-    realize::with_environment(rt, env, |rt| {
-        check_env(env)?;
+    check_env(env)?;
+    // A `.sync` extension's state is read from the checked environment, whose version the answer depends on too.
+    let mode = unsafe { ctor_get(ctor_get(ext, 0), 2) };
+    let checked = if is_scalar(mode) && unbx(mode) == 0 {
+        let checked = checked_exts(rt, env)?;
+        let version = exts_version(checked)?;
+        dec(checked);
+        version as u64
+    } else { 0 };
+    kept_query(rt, env, 5 + sig as u8, ext, name, checked, true, |rt| {
         let ext = unsafe { ctor_get(ext, 0) };
         let exported = exts_version(env_exts(env)?)?;
         if let Some(module) = lean_module_idx(rt, name)? {
@@ -93,7 +101,7 @@ mod tests {
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
                 crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let env = environment(rt, Name::ANON).unwrap();
             let attribute = State(rt.call(rt.host.fns.never_extract_attr, &[]).unwrap() as O);
@@ -143,7 +151,7 @@ mod tests {
                     assert_eq!(actual != 0, tagged && inherits, "{text}");
                 }
             }
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 
@@ -156,7 +164,7 @@ mod tests {
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
                 crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let env_root = environment(rt, Name::ANON).unwrap();
             let env = env_root.0;
@@ -240,7 +248,7 @@ mod tests {
                 assert!(!is_scalar(present)); dec(present);
                 dec(branch); dec(local); dec(absent); dec(ext);
             }
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 }

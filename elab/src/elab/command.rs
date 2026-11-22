@@ -729,7 +729,7 @@ impl<C: Core> Elab<C> {
             };
             self.with_ref(&reference, |me| {
                 me.note_added(c.name);
-                me.warn_if_uses_sorry(&c)
+                Ok(())
             })?;
             self.publish_decl(c, e)?;
         }
@@ -1054,6 +1054,9 @@ impl<C: Core> Elab<C> {
                 self.register_name_prefixes(rec)?;
             }
         }
+        // `elabInductiveViews` adds the block and its constructions at the first type's view.
+        let view_ref = views[0].d.clone();
+        self.warn_if_uses_sorry(&view_ref, &block.iter().collect::<Vec<_>>())?;
         if let Err(e) = self.m.declare_inductive(&block) {
             self.add_block_as_axiom(&block);
             return Err(Ex::Error(e.into()));
@@ -1105,14 +1108,17 @@ impl<C: Core> Elab<C> {
         } else {
             exported
         };
-        self.add_constructions(&types, constructions_export, exported)?;
-        if !coinductive && !class {
-            self.add_size_of_instances(name, constructions_export, exported)?;
-            self.add_ind_pred_below(name, constructions_export)?;
-            for &t in &types {
-                self.add_injective_theorems(t)?;
+        self.with_ref(&view_ref, |me| {
+            me.add_constructions(&types, constructions_export, exported)?;
+            if !coinductive && !class {
+                me.add_size_of_instances(name, constructions_export, exported)?;
+                me.add_ind_pred_below(name, constructions_export)?;
+                for &t in &types {
+                    me.add_injective_theorems(t)?;
+                }
             }
-        }
+            Ok(())
+        })?;
         let realization_names = block.iter().filter_map(|c| match &c.kind {
             crate::env::Kind::Induct { ctors, .. } => {
                 let ctors = if coinductive { &[] } else { ctors.as_slice() };
@@ -1141,7 +1147,7 @@ impl<C: Core> Elab<C> {
         }
         let mut projections = Vec::with_capacity(structures.len());
         for (name, state) in &mut structures {
-            projections.push(self.prefinalize_structure(*name, state, &structure_parameters)?);
+            projections.push(self.with_ref(&view_ref, |me| me.prefinalize_structure(*name, state, &structure_parameters))?);
         }
         // `elabInductiveViewsFinalize` and `elabInductiveViewsPostprocessing`: each type's attributes applied after
         // type checking, the deriving handlers, then the attributes applied after compilation.
@@ -1340,6 +1346,9 @@ impl<C: Core> Elab<C> {
     /// constructions give it: `reducible`, `protected`, `auxRecursor`, `elabAsElim`.
     pub(super) fn add_derived(&mut self, c: crate::env::Const, exported: crate::modules::Exported, tags: &[&str]) -> R<()> {
         let n = c.name;
+        // Its `addDecl`, at the current reference.
+        let reference = self.get_ref().clone();
+        self.warn_if_uses_sorry(&reference, &[&c])?;
         let exported = if let Some(export) = self.private_decl_export(n) {
             export
         } else if self.module_file && exported == crate::modules::Exported::AsIs && matches!(c.kind, crate::env::Kind::Thm { .. }) {
@@ -1353,6 +1362,14 @@ impl<C: Core> Elab<C> {
         self.effects.consts.push(added);
         self.tag_construction(n, tags);
         Ok(())
+    }
+
+    /// `withOptions (warn.sorry.set · false)`: `f` with `addDecl` not warning about `sorry`.
+    fn without_sorry_warning<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let warn = std::mem::replace(&mut self.m.opts_mut().warn_sorry, false);
+        let r = f(self);
+        self.m.opts_mut().warn_sorry = warn;
+        r
     }
 
     /// Export a structure-generated declaration from the environment in which Lean calls addDecl.
@@ -1511,7 +1528,7 @@ impl<C: Core> Elab<C> {
         let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.env().get(s).map(|c| c.kind.clone()) else {
             return err("not an inductive type");
         };
-        let projs = self.mk_projections(s, state)?;
+        let projs = self.without_sorry_warning(|me| me.mk_projections(s, state))?;
         let ctor = ctors[0];
         let mut ranges = Vec::new();
         for field in state.constructor_fields.iter().filter(|f| f.subobject.is_some()) {
@@ -1547,12 +1564,14 @@ impl<C: Core> Elab<C> {
         let super::inductive::ResolutionOrder { names: order, conflicts } =
             self.structure_resolution_order(s, &parent_names, self.m.opts().strict_resolution_order);
         self.with_exporting(!self.m.st_ref().names.is_private(ctor), |me| {
-            let c = me.mk_flat_ctor(s, state, parameters)?;
-            if let crate::env::Kind::Def { value, .. } = c.kind {
-                use super::lean_meta::traces::Part;
-                me.structure_trace(&[Part::Text("created flat constructor:"), Part::Indent(value)])?;
-            }
-            me.add_structure_derived(c, &[])?;
+            me.without_sorry_warning(|me| {
+                let c = me.mk_flat_ctor(s, state, parameters)?;
+                if let crate::env::Kind::Def { value, .. } = c.kind {
+                    use super::lean_meta::traces::Part;
+                    me.structure_trace(&[Part::Text("created flat constructor:"), Part::Indent(value)])?;
+                }
+                me.add_structure_derived(c, &[])
+            })?;
             me.fork_command_aux_names(1);
             // Lean's `addDefaults`: `S.x._default`, the default value as an abbreviation over the parameters and the
             // fields it uses.
@@ -1576,7 +1595,7 @@ impl<C: Core> Elab<C> {
         for p in &state.parents {
             let proj = self.m.st().names.append_scoped(s, p.field);
             if let Some(terms) = p.copied {
-                self.add_copied_parent_projection(s, proj, p.structure, terms, &projs, &order[1..], state.class)?;
+                self.without_sorry_warning(|me| me.add_copied_parent_projection(s, proj, p.structure, terms, &projs, &order[1..], state.class))?;
                 let range = self.declaration_range_entry(proj, &state.view.reference, &p.reference);
                 self.add_inductive_ranges(vec![range])?;
                 self.fork_command_aux_names(1);
@@ -1816,7 +1835,6 @@ impl<C: Core> Elab<C> {
             let name = a.name;
             let c = crate::env::Const { name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ };
             self.note_added(c.name);
-            self.warn_if_uses_sorry(&c)?;
             self.publish_decl(c, a.exported)?;
         }
         Ok(())

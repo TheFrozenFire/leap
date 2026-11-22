@@ -1,3 +1,4 @@
+use crate::elab::lean_meta::lend::Lend as _;
 use super::*;
 use crate::elab::Elab;
 use crate::env::{Env, Store};
@@ -41,7 +42,7 @@ fn check_goal_tags() {
     super::super::set_imports(&["Lean".into()]);
     let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
     let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
-    layer.rt.host.elab = &mut elab;
+    layer.rt.host.set_test_elab(&mut elab);
     let rt = &mut layer.rt;
     let ty = elab.m.st.prop();
     let level = elab.m.st.lv.succ(crate::level::Level(0));
@@ -153,7 +154,7 @@ fn check_goal_tags() {
     dec(base);
     rt.host.sync.end_declaration();
     rt.host.hs.end_declaration();
-    rt.host.elab = std::ptr::null_mut();
+    rt.host.set_test_elab(std::ptr::null_mut());
 }
 
 #[test]
@@ -167,7 +168,7 @@ fn check_binding_context() {
     super::super::set_imports(&["Lean".into()]);
     let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
     let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
-    layer.rt.host.elab = &mut elab;
+    layer.rt.host.set_test_elab(&mut elab);
     let rt = &mut layer.rt;
     let f = rt.host.sync.f;
     let empty = call(rt, f.lctx_empty, &[]).unwrap();
@@ -257,7 +258,7 @@ fn check_binding_context() {
     for l in contexts.into_iter().chain(lets).chain([empty]) { dec(l); }
     rt.host.sync.end_declaration();
     rt.host.hs.end_declaration();
-    rt.host.elab = std::ptr::null_mut();
+    rt.host.set_test_elab(std::ptr::null_mut());
 }
 
 #[test]
@@ -294,7 +295,7 @@ fn declaration_indices_survive_partial_and_nested_projections() {
         super::super::set_imports(&["Lean".into()]);
         let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
         let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
-        layer.rt.host.elab = &mut elab;
+        layer.rt.host.set_test_elab(&mut elab);
         let rt = &mut layer.rt;
         let hole = |m: &mut Native| {
             let u = m.new_lmvar();
@@ -325,7 +326,7 @@ fn declaration_indices_survive_partial_and_nested_projections() {
         }
         dec(outer);
         elab.m.exit_depth();
-        rt.host.elab = std::ptr::null_mut();
+        rt.host.set_test_elab(std::ptr::null_mut());
     }).unwrap().join().unwrap();
 }
 
@@ -345,7 +346,7 @@ fn read_only_writeback_follows_term_delayed_and_level_assignments_and_restores()
         let universe = elab.m.new_lmvar();
         let universe_id = match elab.m.st.lv.get(universe) { crate::level::LNode::MVar(i) => i, _ => unreachable!() };
         let sort = elab.m.st.sort(universe);
-        layer.rt.host.elab = &mut elab;
+        layer.rt.host.set_test_elab(&mut elab);
         let rt = &mut layer.rt;
         let universe_name = super::super::handles::lmvar_name(&mut rt.host, universe_id).borrow().raw();
         let mut all = roots.clone(); all.push(sort);
@@ -389,7 +390,7 @@ fn read_only_writeback_follows_term_delayed_and_level_assignments_and_restores()
         dec(base);
         rt.host.sync.end_declaration();
         rt.host.hs.end_declaration();
-        rt.host.elab = std::ptr::null_mut();
+        rt.host.set_test_elab(std::ptr::null_mut());
     }).unwrap().join().unwrap();
 }
 
@@ -401,11 +402,11 @@ fn lazy_native_terms_declare_reachable_universes_before_returning_to_lean() {
         super::super::set_imports(&["Lean".into()]);
         let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
         let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
-        layer.rt.host.elab = &mut elab;
+        layer.rt.host.set_test_elab(&mut elab);
         let rt = &mut layer.rt;
         let empty = initial(rt, &[]).unwrap();
-        let u = rt.host.elab().m.new_lmvar();
-        let sort = rt.host.elab().m.st.sort(u);
+        let u = rt.elab().m.new_lmvar();
+        let sort = rt.elab().m.st.sort(u);
         assert!(rt.host.hs.lmvar_log.is_empty());
         let ctx = hand_over(rt, empty, &[sort]).unwrap();
         assert_eq!(rt.host.sync.versions.last().unwrap().lmvars.len(), 1);
@@ -417,18 +418,18 @@ fn lazy_native_terms_declare_reachable_universes_before_returning_to_lean() {
         assert!(!is_scalar(decl));
         dec(decl);
         // A metavariable's type and its assignment can expose universes without projecting their handles.
-        let v = rt.host.elab().m.new_lmvar();
-        let ty = rt.host.elab().m.st.sort(v);
-        let term = rt.host.elab().m.new_mvar(ty, MKind::Natural);
+        let v = rt.elab().m.new_lmvar();
+        let ty = rt.elab().m.st.sort(v);
+        let term = rt.elab().m.new_mvar(ty, MKind::Natural);
         let ctx = hand_over(rt, ctx, &[term]).unwrap();
         assert_eq!(rt.host.sync.versions.last().unwrap().lmvars.len(), 2);
-        let w = rt.host.elab().m.new_lmvar();
-        let crate::level::LNode::MVar(i) = rt.host.elab().m.st.lv.get(u) else { unreachable!() };
-        rt.host.elab().m.lassign_set(i, w);
+        let w = rt.elab().m.new_lmvar();
+        let crate::level::LNode::MVar(i) = rt.elab().m.st.lv.get(u) else { unreachable!() };
+        rt.elab().m.lassign_set(i, w);
         let ctx = hand_over(rt, ctx, &[]).unwrap();
         assert_eq!(rt.host.sync.versions.last().unwrap().lmvars.len(), 3);
         dec(ctx);
-        rt.host.elab = std::ptr::null_mut();
+        rt.host.set_test_elab(std::ptr::null_mut());
     }).unwrap().join().unwrap();
 }
 
@@ -445,7 +446,7 @@ fn released_sync_contexts_are_collected_and_pinned_contexts_restore() {
         let ty = elab.m.st.sort(one);
         let root = elab.m.new_mvar(ty, MKind::Natural);
         let E::MVar(id) = elab.m.st.get(root) else { unreachable!() };
-        layer.rt.host.elab = &mut elab;
+        layer.rt.host.set_test_elab(&mut elab);
         let rt = &mut layer.rt;
         let base = initial(rt, &[root]).unwrap();
         let pinned = rt.host.sync.versions.len() - 1;
@@ -469,7 +470,7 @@ fn released_sync_contexts_are_collected_and_pinned_contexts_restore() {
         dec(pin);
         rt.host.sync.end_declaration();
         rt.host.hs.end_declaration();
-        rt.host.elab = std::ptr::null_mut();
+        rt.host.set_test_elab(std::ptr::null_mut());
     }).unwrap().join().unwrap();
 }
 
@@ -481,7 +482,7 @@ fn undeclared_variables_translate_and_are_declared_in_place() {
         super::super::set_imports(&["Lean".into()]);
         let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
         let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
-        layer.rt.host.elab = &mut elab;
+        layer.rt.host.set_test_elab(&mut elab);
         let rt = &mut layer.rt;
         let f = rt.host.sync.f;
         // A free variable Lean code made (`withLocalDecl`) that no context the engine was given declares.
@@ -513,7 +514,7 @@ fn undeclared_variables_translate_and_are_declared_in_place() {
         dec(lean_fvar);
         rt.host.sync.end_declaration();
         rt.host.hs.end_declaration();
-        rt.host.elab = std::ptr::null_mut();
+        rt.host.set_test_elab(std::ptr::null_mut());
     }).unwrap().join().unwrap();
 }
 
@@ -549,7 +550,7 @@ fn check_native_updates() {
     super::super::set_imports(&["Lean".into()]);
     let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
     let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
-    layer.rt.host.elab = &mut elab;
+    layer.rt.host.set_test_elab(&mut elab);
     let rt = &mut layer.rt;
     let f = rt.host.sync.f;
     let base = initial(rt, &[]).unwrap();
@@ -591,5 +592,5 @@ fn check_native_updates() {
     dec(ty);
     rt.host.sync.end_declaration();
     rt.host.hs.end_declaration();
-    rt.host.elab = std::ptr::null_mut();
+    rt.host.set_test_elab(std::ptr::null_mut());
 }

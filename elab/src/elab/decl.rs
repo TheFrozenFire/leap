@@ -115,6 +115,11 @@ impl AuxDecl {
             AuxKind::Axiom => Kind::Axiom,
         }
     }
+
+    /// The constant the declaration adds.
+    pub fn constant(&self) -> crate::env::Const {
+        crate::env::Const { name: self.name, lparams: self.lparams.clone(), ty: self.ty, kind: self.const_kind(self.value), unsafe_: self.unsafe_ }
+    }
 }
 
 /// What an auxiliary declaration is.
@@ -204,17 +209,25 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Add an auxiliary declaration of the current declaration (a matcher when `matcher` is given, with the
-    /// reducibility `red`): later elaboration sees it in place of the hidden stock constant of the same name, and
-    /// the gate checks it.
-    pub fn add_aux_decl(&mut self, d: AuxDecl, matcher: Option<crate::info::MatcherInfo>, red: Option<Red>) {
+    /// Lean's `addDecl` of an auxiliary declaration of the current declaration (a matcher when `matcher` is given,
+    /// with the reducibility `red`) at the current reference: `warnIfUsesSorry`, then `push_aux_decl`.
+    pub fn add_aux_decl(&mut self, d: AuxDecl, matcher: Option<crate::info::MatcherInfo>, red: Option<Red>) -> R<()> {
+        let reference = self.get_ref().clone();
+        self.warn_if_uses_sorry(&reference, &[&d.constant()])?;
+        self.push_aux_decl(d, matcher, red);
+        Ok(())
+    }
+
+    /// Add an auxiliary declaration whose `addDecl` has run `warnIfUsesSorry` already (a matcher when `matcher` is
+    /// given, with the reducibility `red`): later elaboration sees it in place of the hidden stock constant of the
+    /// same name, and the gate checks it.
+    pub fn push_aux_decl(&mut self, d: AuxDecl, matcher: Option<crate::info::MatcherInfo>, red: Option<Red>) {
         // Lean's `addDecl` of it happens here, at the current reference.
         self.note_added(d.name);
-        let kind = d.const_kind(d.value);
         if self.async_proof {
             self.branch_decls.insert(d.name);
         }
-        self.m.add_aux(crate::env::Const { name: d.name, lparams: d.lparams.clone(), ty: d.ty, kind, unsafe_: d.unsafe_ }, d.exported);
+        self.m.add_aux(d.constant(), d.exported);
         self.lean_code_aux(d.name);
         if let Some(mi) = matcher {
             let prev = self.m.info_mut().matchers.insert(d.name, mi);
@@ -490,19 +503,6 @@ impl<C: Core> Elab<C> {
             }
         }
         Ok(())
-    }
-
-    /// Lean's `warnIfUsesSorry` as `addDecl` calls it: with `warn.sorry` and no error logged yet, a declaration that
-    /// mentions `sorry` gets the warning, at the current reference.
-    pub(super) fn warn_if_uses_sorry(&mut self, c: &crate::env::Const) -> R<()> {
-        if !self.m.opts().warn_sorry || self.has_errors()? {
-            return Ok(());
-        }
-        if !self.has_sorry(c.ty) && !c.value().is_some_and(|v| self.has_sorry(v)) {
-            return Ok(());
-        }
-        let reference = self.get_ref().clone();
-        self.log_at(&reference, super::log::Severity::Warning, "declaration uses `sorry`".into())
     }
 
     /// Lean's `privateToUserName`: `n` without its `_private.M.0` prefix.
@@ -1400,7 +1400,7 @@ impl<C: Core> Elab<C> {
         };
         // `let rec`s and `where` declarations: `MutualClosure.main` and `addPreDefinitions` on all the definitions.
         if !self.let_recs_to_lift.is_empty() {
-            let main = super::let_rec::MainDef { ref_: self.declaration_selection_ref(decl), declaration: decl.clone(), name: self.decl_name, kind, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
+            let main = super::let_rec::MainDef { ref_: self.pre_def_ref(decl), declaration: decl.clone(), name: self.decl_name, kind, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
             return self.add_on_branch(branch, |me| me.let_rec_closure(vec![main]));
         }
         let used: Vec<u32> = match used_for_thm {
@@ -1457,7 +1457,7 @@ impl<C: Core> Elab<C> {
         }
         // The pre-definition added (`addNonRec`, or structural or well-founded recursion).
         let pd = super::predef::PreDef {
-            ref_: self.declaration_selection_ref(decl),
+            ref_: self.pre_def_ref(decl),
             kind,
             lparams,
             modifiers,

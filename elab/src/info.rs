@@ -120,7 +120,7 @@ pub struct InstEntry {
     pub module: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum InstanceScopeAction {
     Open(Name),
     Local(Name, u32),
@@ -128,7 +128,7 @@ pub enum InstanceScopeAction {
     View(std::rc::Rc<InstanceViewChange>),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct InstanceViewChange {
     pub leaves: Vec<InstanceLeafChange>,
     pub opened: Vec<Name>,
@@ -137,14 +137,14 @@ pub struct InstanceViewChange {
     pub restored: Vec<Name>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct InstanceLeafChange {
     pub keys: Vec<String>,
     pub values: Vec<(Name, u32, Vec<u32>)>,
 }
 
 /// One operation in a command's active instance scope, after a prefix of registrations.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct InstanceScopeEvent {
     pub after: usize,
     pub action: InstanceScopeAction,
