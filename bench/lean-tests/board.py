@@ -12,6 +12,8 @@ import json, re, subprocess, sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from run import checkpoint_rows, shard_targets
+
 out = Path(sys.argv[1]).resolve()
 repo = Path(__file__).resolve().parent.parent.parent
 
@@ -39,13 +41,31 @@ def first_difference(got, want):
     return 'exit status'
 
 
-prep = Path.home() / 'code/leap-scratch/lean-tests/inputs'
+scratch = Path.home() / 'code/leap-scratch'
+generation = out / 'generation'
+prep = out / 'inputs' if generation.is_file() else scratch / 'lean-tests/inputs'
+shards = []
+if generation.is_file():
+    for k in range(2):
+        count = len(shard_targets(prep, k, 2))
+        path = out / f'ours-{k}.jsonl'
+        if not (out / 'finished').is_file():
+            results = checkpoint_rows(out / f'checkpoints-{k}', count)
+            tmp = path.with_suffix('.tmp')
+            tmp.write_text(''.join(json.dumps(results[i]) + '\n' for i in sorted(results)))
+            tmp.replace(path)
+        shards.append((len(rows(path.name)), count))
 items = [json.loads(l) for l in (prep / 'items.jsonl').read_text().splitlines()]
 stock = {(r['dir'], r['name']): r for r in map(json.loads, (prep / 'stock.jsonl').read_text().splitlines())}
 ours = [json.loads(l) for f in sorted(out.glob('ours-*.jsonl')) for l in f.read_text().splitlines()]
-tests = repo / 'bench/lean-tests'
-src = Path.home() / 'code/leap-scratch/lean4-src/tests'
+src = scratch / 'lean4-src/tests'
 lines = ['# Lean 4.35 test suite through leap', '']
+complete = all(n == count for n, count in shards)
+if shards:
+    for k, (n, count) in enumerate(shards):
+        state = 'complete' if n == count else 'incomplete' if n else 'missing'
+        lines.append(f'Shard {k}: {n} / {count} ({state})')
+    lines.append('')
 lines += ['| directory | files | skipped | run | stock passes | ours pass | ours, ignoring end positions |', '| --- | ---: | ---: | ---: | ---: | ---: | ---: |']
 for d in sorted({i['dir'] for i in items}):
     n = sum(i['dir'] == d for i in items)
@@ -91,10 +111,16 @@ def git(*a):
     return subprocess.run(['git', '-C', str(repo), *a], capture_output=True, text=True)
 
 
-if rev:
+if rev and complete:
     runs = []
     for p in out.parent.iterdir():
         if p != out and (p / 'passes.txt').exists() and (p / 'revision').exists():
+            if (p / 'generation').is_file():
+                if not (p / 'finished').is_file():
+                    continue
+            elif any(not f.is_file() or not f.stat().st_size for f in
+                     (p / 'ours-0.jsonl', p / 'ours-1.jsonl')):
+                continue
             r = (p / 'revision').read_text().strip()
             if git('merge-base', '--is-ancestor', r, rev).returncode == 0:
                 runs.append((int(git('rev-list', '--count', r).stdout), p))
@@ -108,3 +134,6 @@ if rev:
         lines += ['', f'Against {prev.name}: {len(lost)} newly failing, {len(set(passes) - before)} newly passing.']
 (out / 'board.md').write_text('\n'.join(lines) + '\n')
 print('\n'.join(lines))
+
+if '--require-complete' in sys.argv[2:] and not complete:
+    sys.exit('Lean test suite has incomplete shards')
