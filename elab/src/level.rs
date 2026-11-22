@@ -41,8 +41,6 @@ pub struct LevelStore {
 }
 
 const PERSIST_BASE: u32 = crate::expr::PERSIST_BASE;
-/// The number of levels, and of level lists, the persistent segment holds at most.
-const PERSIST_CAP: usize = 1 << 20;
 
 impl Default for LevelStore {
     fn default() -> Self {
@@ -133,10 +131,7 @@ impl LevelStore {
         {
             return Some(p);
         }
-        if self.pnodes.len() >= PERSIST_CAP {
-            return None;
-        }
-        let p = Level(PERSIST_BASE + self.pnodes.len() as u32);
+        let p = Level(PERSIST_BASE.checked_add(u32::try_from(self.pnodes.len()).ok()?)?);
         let f = self.node_flags(n);
         self.pnodes.push(n);
         self.pflags.push(f);
@@ -162,13 +157,12 @@ impl LevelStore {
         {
             return Some(p);
         }
-        if self.plists.len() >= PERSIST_CAP {
-            return None;
-        }
-        let id = Levels(PERSIST_BASE + self.plists.len() as u32);
-        let start = self.plist_data.len() as u32;
+        let id = Levels(PERSIST_BASE.checked_add(u32::try_from(self.plists.len()).ok()?)?);
+        let start = u32::try_from(self.plist_data.len()).ok()?;
+        let len = u32::try_from(pv.len()).ok()?;
+        start.checked_add(len)?;
         self.plist_data.extend_from_slice(&pv);
-        self.plists.push((start, pv.len() as u32));
+        self.plists.push((start, len));
         let f = pv.iter().fold(0, |f, &l| f | self.flags(l));
         self.plist_flags.push(f);
         self.list_map.insert(pv.into(), id);
