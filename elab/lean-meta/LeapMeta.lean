@@ -3022,8 +3022,7 @@ def defDerivingCommand (declName : Name) (classes : Array Syntax) : Command.Comm
 attribute's `add`, Lean's own marks `setInlineAttribute`) and the
 implementations `impls` (`setImplementedBy`), then Lean's `compileDecls` on each group of `groups` in turn.
 A group in a `noncomputable section` logs no error unless one of its definitions is `meta` (`PreDefinition.compileDecl`). -/
-def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × Bool))
-    (postpone : Bool) : CoreM Unit := do
+def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × Bool)) : CoreM Unit := do
   for (n, k, attr) in inlines do
     let kind : Compiler.InlineAttributeKind := match k with
       | 0 => .inline | 1 => .noinline | 2 => .macroInline | 3 => .inlineIfReduce | _ => .alwaysInline
@@ -3035,26 +3034,18 @@ def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (
       setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
   for (n, i) in impls do
     Lean.setImplementedBy n i
-  -- With `postpone`, Lean's checks run now and code is generated when something needs it
-  -- (`compiler.postponeCompile`): `meta` definitions at once, others when a compilation that runs code reaches them
-  -- (`resumeCompilation`). A module whose code other modules run at compile time is compiled at once. A file that
-  -- sets `compiler.postponeCompile` itself has it as set.
-  let opts ← getOptions
-  let postpone := if opts.contains `compiler.postponeCompile then Compiler.compiler.postponeCompile.get opts else postpone
-  withOptions (Compiler.compiler.postponeCompile.set · postpone) do
-    for (names, noncomputableSection) in groups do
-      compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
+  for (names, noncomputableSection) in groups do
+    compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
 
-def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × Bool))
-    (postpone : Bool) : Command.CommandElab := fun _ =>
-  Command.liftCoreM <| compileDeclarations inlines impls groups postpone
+def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × Bool)) : Command.CommandElab := fun _ =>
+  Command.liftCoreM <| compileDeclarations inlines impls groups
 
 /-- Synchronous compilation in a recursive recovery attempt. A compilation error
 returns the discarded command result to the caller so it can restore the attempt. -/
 def compileRecoveryCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
-    (groups : Array (Array Name × Bool)) (postpone : Bool) : Command.CommandElab := fun _ =>
+    (groups : Array (Array Name × Bool)) : Command.CommandElab := fun _ =>
   Command.liftCoreM do
-    try compileDeclarations inlines impls groups postpone
+    try compileDeclarations inlines impls groups
     catch _ => throwUnsupportedSyntax
 
 /-- Lean's parser extension takes up the entries a command of the native elaborator registered (`scope`: 0 global, 1
@@ -3197,7 +3188,11 @@ def realizationNativeOptions (opts : Options) : Array String := #[
   toString (Lean.Meta.tactic.hygienic.get opts), toString (opts.getBool `tactic.simp.trace false),
   toString (Lean.Meta.tactic.skipAssignedInstances.get opts),
   toString (backward.inferInstanceAs.wrap.get opts), toString (backward.inferInstanceAs.wrap.instances.get opts),
-  toString (backward.inferInstanceAs.wrap.data.get opts), toString (Lean.Meta.autoLift.get opts)]
+  toString (backward.inferInstanceAs.wrap.data.get opts), toString (Lean.Meta.autoLift.get opts),
+  toString (backward.isDefEq.lazyWhnfCore.get opts), toString (backward.isDefEq.lazyProjDelta.get opts),
+  toString (backward.isDefEq.implicitBump.get opts), toString (backward.isDefEq.throwOnStuckAfterApp.get opts),
+  toString (backward.isDefEq.respectTransparency.instanceSearchTypes.get opts),
+  toString (backward.whnf.reducibleClassField.get opts), toString (backward.synthInstance.canonInstances.get opts)]
 
 /-- Run a realization callback with the native state belonging to its saved environment. -/
 @[extern "leap_realize_value_isolated"]

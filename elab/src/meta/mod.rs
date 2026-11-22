@@ -580,6 +580,14 @@ pub struct MVarDecl {
     pub instance_typed: bool,
 }
 
+impl MVarDecl {
+    /// Whether the engine has the declaration: an undeclared metavariable (`UNDECLARED`) is Lean's own, declared in
+    /// Lean's metavariable context, and its context is no context of the engine's.
+    pub fn declared(&self) -> bool {
+        self.lctx != UNDECLARED
+    }
+}
+
 /// The Lean options of the declaration being elaborated that change elaboration, with Lean's defaults.
 #[derive(Clone, Copy, Debug)]
 pub struct Opts {
@@ -589,6 +597,12 @@ pub struct Opts {
     pub respect_transparency_types: bool,
     /// `backward.isDefEq.lazyWhnfCore`
     pub lazy_whnf_core: bool,
+    pub lazy_proj_delta: bool,
+    pub implicit_bump: bool,
+    pub throw_on_stuck_after_app: bool,
+    pub respect_instance_search_types: bool,
+    pub reducible_class_field: bool,
+    pub canon_instances: bool,
     /// `maxSynthPendingDepth`
     pub max_synth_pending_depth: u32,
     /// `autoImplicit`
@@ -684,6 +698,12 @@ impl Default for Opts {
             respect_transparency: true,
             respect_transparency_types: true,
             lazy_whnf_core: true,
+            lazy_proj_delta: true,
+            implicit_bump: true,
+            throw_on_stuck_after_app: false,
+            respect_instance_search_types: true,
+            reducible_class_field: true,
+            canon_instances: true,
             max_synth_pending_depth: 1,
             auto_implicit: true,
             auto_lift: true,
@@ -743,6 +763,33 @@ impl Default for Opts {
 }
 
 impl Opts {
+    /// Reader options that can change unification or reduction under the same Meta configuration.
+    pub(crate) fn defeq_options_key(&self) -> u8 {
+        self.respect_transparency as u8
+            | (self.respect_transparency_types as u8) << 1
+            | (!self.lazy_whnf_core as u8) << 2
+            | (!self.lazy_proj_delta as u8) << 3
+            | (!self.implicit_bump as u8) << 4
+            | (self.throw_on_stuck_after_app as u8) << 5
+            | (!self.respect_instance_search_types as u8) << 6
+            | (!self.reducible_class_field as u8) << 7
+    }
+
+    pub(crate) fn set_defeq_options_key(&mut self, key: u8) {
+        self.respect_transparency = key & 1 != 0;
+        self.respect_transparency_types = key & 2 != 0;
+        self.lazy_whnf_core = key & 4 == 0;
+        self.lazy_proj_delta = key & 8 == 0;
+        self.implicit_bump = key & 16 == 0;
+        self.throw_on_stuck_after_app = key & 32 != 0;
+        self.respect_instance_search_types = key & 64 == 0;
+        self.reducible_class_field = key & 128 == 0;
+    }
+
+    pub(crate) fn synth_options_key(&self) -> u16 {
+        self.defeq_options_key() as u16 | (!self.canon_instances as u16) << 8
+    }
+
     /// Set option `name` to `value` as `set_option` does; options that don't change elaboration are ignored.
     pub fn set(&mut self, name: &str, value: &str) {
         let on = value == "true";
@@ -753,6 +800,12 @@ impl Opts {
             "backward.isDefEq.respectTransparency" => self.respect_transparency = on,
             "backward.isDefEq.respectTransparency.types" => self.respect_transparency_types = on,
             "backward.isDefEq.lazyWhnfCore" => self.lazy_whnf_core = on,
+            "backward.isDefEq.lazyProjDelta" => self.lazy_proj_delta = on,
+            "backward.isDefEq.implicitBump" => self.implicit_bump = on,
+            "backward.isDefEq.throwOnStuckAfterApp" => self.throw_on_stuck_after_app = on,
+            "backward.isDefEq.respectTransparency.instanceSearchTypes" => self.respect_instance_search_types = on,
+            "backward.whnf.reducibleClassField" => self.reducible_class_field = on,
+            "backward.synthInstance.canonInstances" => self.canon_instances = on,
             "maxSynthPendingDepth" => self.max_synth_pending_depth = value.parse().expect("maxSynthPendingDepth: number expected"),
             "backward.dsimp.instances" => self.dsimp_instances = on,
             "exponentiation.threshold" => self.exponentiation_threshold = value.parse().unwrap_or(u64::MAX),
@@ -1970,8 +2023,8 @@ impl Meta {
     pub fn redeclare_mvar(&mut self, m: u32, ty: Expr, lctx: Ctx, kind: MKind, depth: u32, user_name: Name) {
         let d = MVarDecl { ty, lctx, kind, depth, user_name, ..self.mvars[m as usize].clone() };
         let old = std::mem::replace(&mut self.mvars[m as usize], d);
-        if old.user_name != user_name || old.lctx == UNDECLARED {
-            if old.lctx != UNDECLARED && !old.user_name.is_anon() {
+        if old.user_name != user_name || !old.declared() {
+            if old.declared() && !old.user_name.is_anon() {
                 self.user_names.remove(&old.user_name);
             }
             if lctx != UNDECLARED && !user_name.is_anon() {
