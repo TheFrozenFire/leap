@@ -321,6 +321,8 @@ unsafe fn rt<'a, H: Host>(ctx: *mut NativeCtx) -> &'a mut Rt<H> {
     unsafe { &mut *((*ctx).rt as *mut Rt<H>) }
 }
 
+#[cold]
+#[inline(never)]
 unsafe fn raise<H: Host>(ctx: *mut NativeCtx, t: Trap) -> u64 {
     unsafe {
         let st = rt::<H>(ctx).native.as_mut().expect("native state");

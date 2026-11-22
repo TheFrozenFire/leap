@@ -1024,7 +1024,9 @@ impl<C: Core> Elab<C> {
 
         let mods = stx.arg(0);
         let mut attrs = self.elab_attr_instances(mods.arg(1).arg(0).arg(1).args())?;
-        self.mark_defeq_syntax(&val, &mut attrs);
+        if !self.in_example {
+            self.mark_defeq_syntax(&val, &mut attrs);
+        }
         let undo = self.apply_scope_attrs();
         let termination = self.termination_hints(&val)?;
         let modifiers = super::predef::Modifiers {

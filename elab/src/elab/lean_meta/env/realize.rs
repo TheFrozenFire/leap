@@ -232,8 +232,10 @@ impl Exts {
     }
 }
 
-/// Convert the value written into a cell that outlives its invocation.
-pub(in crate::elab::lean_meta) fn retain_cell_value<C: Core>(rt: &mut Rt<H<C>>, value: O) -> R<O> {
+/// Convert the value written into a cell that outlives its invocation, replacing `previous`: as a changed extension
+/// state is, sharing the parts earlier writes already certified, so that a cell updated once per command (a module's
+/// list of commands, linter states) costs what changed, not what it holds.
+pub(in crate::elab::lean_meta) fn retain_cell_value<C: Core>(rt: &mut Rt<H<C>>, value: O, previous: O) -> R<O> {
     if rt.host.exts.realizations.invocation == BOOTSTRAP_CONTEXT {
         // Before the elaborator attaches, values cannot contain its local handles. Any cells
         // reachable from them will have a different context from later elaboration calls.
@@ -241,7 +243,10 @@ pub(in crate::elab::lean_meta) fn retain_cell_value<C: Core>(rt: &mut Rt<H<C>>, 
         inc(value);
         return Ok(value);
     }
-    owned(rt, value)
+    let mut objects = std::mem::take(&mut rt.host.exts.realizations.objects);
+    let r = objects.copy_cell(rt, unsafe { Ref::from_raw(value) }, unsafe { Ref::from_raw(previous) });
+    rt.host.exts.realizations.objects = objects;
+    r.map(Obj::into_raw)
 }
 
 pub(in crate::elab::lean_meta) fn owned<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<O> {

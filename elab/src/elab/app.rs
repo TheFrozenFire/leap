@@ -769,7 +769,7 @@ impl<C: Core> Elab<C> {
                     }
                     E::Const(decl, _) => {
                         let user = self.private_to_user(decl);
-                        let full = self.m.st().names.append(user, id);
+                        let full = self.m.st().names.append_scoped(user, id);
                         let matches: Vec<_> = self.resolve_global_in(Name::ANON, full).into_iter()
                             .filter(|(_, fields)| fields.is_empty())
                             .map(|(c, _)| DottedResolution::Constant(c)).collect();
