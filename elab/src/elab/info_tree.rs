@@ -46,8 +46,6 @@ pub enum Info {
     DotTermCompletion { stx: Syntax, lctx: Ctx, expr: Expr, expected: Option<Expr> },
     /// `CompletionInfo.dotId` for an identifier inferred from the expected type.
     DotCompletion { stx: Syntax, name: Name, lctx: Ctx, expected: Option<Expr> },
-    /// `CompletionInfo.id` for an identifier `resolveName` resolves, not after a dot.
-    IdCompletion { stx: Syntax, id: Name, lctx: Ctx, expected: Option<Expr> },
     /// `CompletionInfo.endSection` for an `end` command: its name, whether a dot trails it, and the names of the
     /// scopes, innermost first.
     EndSectionCompletion { stx: Syntax, id: Option<Name>, dangling: bool, scopes: Vec<String> },
@@ -226,16 +224,6 @@ impl<C: Core> Elab<C> {
             let info = Info::Command { elaborator: Elaborator::CommandKind(stx.kind()), stx: stx.clone() };
             self.info.trees.push(Tree::Context(Context::Command, Box::new(Tree::Node(info, Vec::new()))));
         }
-    }
-
-    /// `getResetInfoTrees`: the info trees made since the enclosing context, taken.
-    pub(crate) fn take_info_trees(&mut self) -> Vec<Tree> {
-        std::mem::take(&mut self.info.trees)
-    }
-
-    /// `modifyInfoState (·.trees ++ trees)`.
-    pub(crate) fn restore_info_trees(&mut self, trees: Vec<Tree>) {
-        self.info.trees.extend(trees);
     }
 
     /// A command's deriving handlers and finalizers complete the same command info tree.
