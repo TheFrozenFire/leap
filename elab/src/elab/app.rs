@@ -2038,7 +2038,7 @@ mod replay_tests {
                 kind: crate::env::Kind::Axiom, unsafe_: false }, Exported::AsIs);
         };
         let add = |el: &mut Elab<Meta>, name| {
-            el.add_aux_decl(AuxDecl { name, lparams: vec![], ty: prop, value: prop, kind: AuxKind::Axiom,
+            el.push_aux_decl(AuxDecl { name, lparams: vec![], ty: prop, value: prop, kind: AuxKind::Axiom,
                 exported: Exported::AsIs, unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, Some(Red::Reducible));
         };
         let stx = Syntax::missing();

@@ -182,9 +182,7 @@ impl<C: Core> Elab<C> {
                 for predef in &mut clique {
                     predef.value = self.m.st().hoist_app_annotation(predef.value, marker);
                 }
-                let reference = clique[0].ref_.clone();
-                let command = self.get_ref().clone();
-                let result = match self.with_ref(&reference, |me| me.elab_recursive_clique(&clique, target, &mut group, &command)) {
+                let result = match self.elab_recursive_clique(&clique, target, &mut group) {
                     Ok(result) => { group.recursive = true; result },
                     Err(ex) => {
                         group.realizations.clear();
@@ -203,7 +201,7 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn elab_recursive_clique(&mut self, clique: &[PreDef], target: Name, group: &mut PreDefGroup, command: &Syntax) -> R<Option<Elaborated>> {
+    fn elab_recursive_clique(&mut self, clique: &[PreDef], target: Name, group: &mut PreDefGroup) -> R<Option<Elaborated>> {
         if clique.len() > 1 { self.check_codomains_level(clique)?; }
         self.check_termination_by_hints(clique)?;
         let measures = self.elab_termination_by_hints(clique)?;
@@ -216,36 +214,39 @@ impl<C: Core> Elab<C> {
             group.realizations.extend(clique.iter().rev().map(|p| Enable(p.name)));
             return self.partial_fixpoint(clique, target, group);
         } else if wf {
-            self.wf_recursion(clique, measures, target, group, command)?
+            self.wf_recursion(clique, measures, target, group)?
         } else {
-            // `orelseMergeErrors`: the structural candidate's environment and assignments
+            // `orelseMergeErrors` at the first pre-definition: the structural candidate's environment and assignments
             // are discarded before the well-founded attempt.
-            let saved = self.save_elab();
-            let lctx = self.m.lctx();
-            match self.structural_recursion(clique, &measures, target, group) {
-                Ok(r) => r,
-                Err(crate::meta::Ex::Error(structural)) => {
-                    group.realizations.clear();
-                    group.packed = None;
-                    self.restore_elab(&saved);
-                    self.m.set_lctx(lctx);
-                    match self.wf_recursion(clique, measures, target, group, command) {
-                        Ok(result) => result,
-                        Err(crate::meta::Ex::Error(well_founded)) => {
-                            use crate::meta::msg_data::MsgData;
-                            let names = clique.iter().enumerate().flat_map(|(i, p)| {
-                                (i != 0).then_some(MsgData::Line).into_iter().chain([MsgData::Name(p.name)])
-                            }).collect();
-                            return self.throw_msg(crate::md!("fail to show termination for",
-                                MsgData::indent_d(MsgData::Compose(names)), "\nwith errors\n",
-                                MsgData::Captured(structural), MsgData::Line, MsgData::Line,
-                                MsgData::Captured(well_founded)));
+            let reference = clique[0].ref_.clone();
+            self.with_ref(&reference, |me| {
+                let saved = me.save_elab();
+                let lctx = me.m.lctx();
+                match me.structural_recursion(clique, &measures, target, group) {
+                    Ok(r) => Ok(r),
+                    Err(crate::meta::Ex::Error(structural)) => {
+                        group.realizations.clear();
+                        group.packed = None;
+                        me.restore_elab(&saved);
+                        me.m.set_lctx(lctx);
+                        match me.wf_recursion(clique, measures, target, group) {
+                            Ok(result) => Ok(result),
+                            Err(crate::meta::Ex::Error(well_founded)) => {
+                                use crate::meta::msg_data::MsgData;
+                                let names = clique.iter().enumerate().flat_map(|(i, p)| {
+                                    (i != 0).then_some(MsgData::Line).into_iter().chain([MsgData::Name(p.name)])
+                                }).collect();
+                                me.throw_msg(crate::md!("fail to show termination for",
+                                    MsgData::indent_d(MsgData::Compose(names)), "\nwith errors\n",
+                                    MsgData::Captured(structural), MsgData::Line, MsgData::Line,
+                                    MsgData::Captured(well_founded)))
+                            }
+                            Err(ex) => Err(ex),
                         }
-                        Err(ex) => return Err(ex),
                     }
+                    Err(ex) => Err(ex),
                 }
-                Err(ex) => return Err(ex),
-            }
+            })?
         };
         self.add_and_compile_partial_rec(clique)?;
         Ok(r)
@@ -376,7 +377,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `wfRecursion` without `wf_preprocess` and without the unfold lemmas it proves eagerly.
-    pub(super) fn wf_recursion(&mut self, clique: &[PreDef], measures: Vec<Option<termination::TerminationMeasure>>, target: Name, group: &mut PreDefGroup, command: &Syntax) -> R<Option<Elaborated>> {
+    pub(super) fn wf_recursion(&mut self, clique: &[PreDef], measures: Vec<Option<termination::TerminationMeasure>>, target: Name, group: &mut PreDefGroup) -> R<Option<Elaborated>> {
         let mut nr = self.wf_non_rec(clique, measures)?;
         let names: Vec<Name> = clique.iter().map(|p| p.name).collect();
         let info = std::rc::Rc::new(fun_ind::RecEqnInfo::Wf { decl_names: names.clone(), non_rec: nr.unary.name, ap: nr.ap.clone(), perms: nr.perms.clone() });
@@ -421,8 +422,8 @@ impl<C: Core> Elab<C> {
             clean.push(q);
         }
         if !self.m.is_prop(unary_pre.ty) {
-            // `WF.mkUnfoldEq` and `mkBinaryUnfoldEq` add declarations at the command's reference.
-            self.with_ref(command, |me| {
+            // `WF.mkUnfoldEq` and `mkBinaryUnfoldEq`, at the reference recursion runs at.
+            (|me: &mut Self| -> R<()> {
                 let proved = me.wf_mk_unfold_eq(&unary_pre, unary_name, unary_value, unary_value, &preprocessed)?;
                 if !proved {
                     me.realize_unfold_eq_statement(&unary_pre)?;
@@ -438,7 +439,7 @@ impl<C: Core> Elab<C> {
                     }
                 }
                 Ok(())
-            })?;
+            })(self)?;
         }
         // `wfRecursion` enables the unary function's realizations before `addPreDefAttributes`
         // marks the user definitions irreducible. For a unary definition these are the same constant.
@@ -492,6 +493,9 @@ impl<C: Core> Elab<C> {
         if compiled {
             self.compile_predefinition(&[p.name]);
         }
+        // `addNonRec`'s `addDecl`, at the pre-definition.
+        let decl = AuxDecl { name: p.name, lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind, exported: self.aux_export(p.name, kind), unsafe_: p.modifiers.unsafe_, partial: false, all: all.clone() };
+        self.warn_if_uses_sorry(&p.ref_, &[&decl.constant()])?;
         if p.name == target {
             self.fork_on_add(kind, compiled);
             // The declaration is in Lean's environment from here on: its height counts for what follows it.
@@ -507,7 +511,7 @@ impl<C: Core> Elab<C> {
             return Ok(Some(Elaborated { all, lparams: p.lparams, ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints, exported: self.aux_export(p.name, kind), groups: Vec::new() }));
         }
         let (name, compute_kind) = (p.name, p.modifiers.compute_kind);
-        self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams, ty: p.ty, value: p.value, kind, exported: self.aux_export(p.name, kind), unsafe_: p.modifiers.unsafe_, partial: false, all }, None, None);
+        self.push_aux_decl(decl, None, None);
         // `addNonRec`'s compute kind: a `meta` or `noncomputable` clique's auxiliary functions (`_unary`) are too.
         self.mark_compute_kind(name, compute_kind);
         self.fork_on_add(kind, compiled);
