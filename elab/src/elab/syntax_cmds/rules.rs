@@ -199,9 +199,13 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
         let name = aux_def_name(h, &[raw_kind, raw_kind], matches!(kind, Kind::Local));
         let rhs = arg(alt, 3);
         let mut q = Q::new(&mut *h);
+        let quoted = q.is_quot(&rhs).then(|| q.quot_content_pub(&rhs));
         let value = q.conv(&rhs)?;
         let value = q.fun_pub(*binder, value);
         publish_macro(h, kind, k, name, &value, &attrs, out)?;
+        if let Some(quoted) = quoted {
+            native(h, kind, k, name, &[(Pat::Var(*binder), quoted)], out);
+        }
         let range = Syntax::node(null, vec![doc.to_syntax(), attrs.to_syntax(), keyword.clone(), rhs.to_syntax()]);
         let selection = Syntax::node(null, vec![keyword, kind_id.to_syntax()]);
         out.ranges.push((name, range, selection));
