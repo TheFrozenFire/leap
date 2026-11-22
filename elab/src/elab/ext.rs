@@ -120,6 +120,9 @@ impl<C: Core> Elab<C> {
             }
             self.restore_elab(&s);
         }
-        err(format!("ext: no applicable extensionality theorem for {}", self.show(alpha)))
+        self.throw_msg(crate::md![
+            "No applicable extensionality theorem found for type", crate::meta::msg_data::MsgData::Indent(alpha),
+            crate::meta::msg_data::MsgData::note("Extensionality theorems can be registered by marking them with the `[ext]` attribute"),
+        ])
     }
 }

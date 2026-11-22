@@ -246,7 +246,7 @@ impl<C: Core> Elab<C> {
         let c = self.cnst(wfr, &[v]);
         let goal = self.m.st().app(c, beta);
         let Some(inst) = self.m.synth_instance(goal)? else {
-            return err(format!("failed to synthesize WellFoundedRelation {}", self.show(beta)));
+            return self.throw_failed_to_synthesize(goal);
         };
         let ii = self.m.n("invImage");
         let f = self.cnst(ii, &[u, v]);
@@ -525,7 +525,7 @@ impl<C: Core> Elab<C> {
                     }
                 }
             }
-            _ => return err(format!("unexpected occurrence of recursive application {}", self.show(e))),
+            _ => return self.throw_msg(crate::md!["unexpected occurrence of recursive application", crate::meta::msg_data::MsgData::Indent(e)]),
         };
         let at = self.m.ctx_fvars(self.m.lctx()).last().copied();
         memo.insert(e, (r, at));
@@ -657,7 +657,7 @@ impl<C: Core> Elab<C> {
         if let Some(&g) = goals.first() {
             let ty = self.m.mdecl(g).ty;
             let ty = self.m.instantiate_mvars(ty);
-            return err(format!("failed to prove termination: unsolved goal {}", self.show(ty)));
+            return self.throw_msg(crate::md!["failed to prove termination: unsolved goal ", ty]);
         }
         Ok(())
     }

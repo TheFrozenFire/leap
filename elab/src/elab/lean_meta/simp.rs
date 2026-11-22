@@ -534,14 +534,14 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
         if let Some(j) = base {
             let n = native_name(&mut rt.host, simp_bases[j].0);
             // A set without theorems or declarations to unfold has no native index (the export has no entries).
-            if rt.host.elab().m.info().simp_set(n).is_some() {
+            if rt.host.elab().m.simp_set(n).is_some() {
                 // The first theorem set (`thmsArray[0]`) holds the context's erasures.
                 if i == 0 {
                     ctx.base = Some(n);
                 }
                 ctx.sets.push(n);
                 // Its declarations to unfold (`SimpTheorems.toUnfold`), as the native simp's own contexts take them.
-                rt.host.elab().add_set_unfolds(&mut ctx, n);
+                rt.host.elab().add_set_state(&mut ctx, n);
             } else if !unsafe { phm_empty(ctor_get(simp_bases[j].1.0, 2)) && phm_empty(ctor_get(simp_bases[j].1.0, 3)) } {
                 return Err(format!("simp set {} with no native index", rt.host.elab().m.st_ref().names.display(n)));
             }
@@ -594,9 +594,17 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
         let mut unfold = Vec::new();
         let mut removed = false;
         unsafe { phm_diff(b.map(|b| ctor_get(b, 3)), ctor_get(t, 3), &|x, y| name_eq(x, y), &mut unfold, &mut removed) };
+        // `addLetDeclToUnfold` puts a `let` variable's name among the declarations (`isLetDeclToUnfold`).
         for (n, _, _) in unfold {
-            let n = native_name(&mut rt.host, n);
-            ctx.unfold.insert(n);
+            match rt.host.hs.fvar_of.get(&NameKey(n)) {
+                Some(&id) => {
+                    ctx.unfold_fvars.insert(id);
+                }
+                None => {
+                    let n = native_name(&mut rt.host, n);
+                    ctx.unfold.insert(n);
+                }
+            }
         }
     }
     // `zetaDeltaSet`: `let` variables to unfold.
@@ -842,11 +850,11 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     m.ctx.steps = nat_value(unsafe { ctor_get(a[2] as O, 4) })
         .and_then(|n| u32::try_from(n).ok()).unwrap_or(u32::MAX);
     // What the native simp adds for Lean code (`mkAuxLemma`) goes to the caller's environment.
-    let outer_core = rt.host.core_state.replace(a[7] as O);
+    let outer_core = rt.host.core_state.replace(Some(a[7] as O));
     // In the caller's options (`diagnostics` decides what the run counts).
     let r = rt.call_borrowing(rt.host.fns.core_options, &[a[6]])
         .and_then(|opts| super::options::with_native(rt, opts as O, |rt| native_simp(rt, &mut m, a[0] as O)));
-    rt.host.core_state = outer_core;
+    rt.host.core_state.set(outer_core);
     let t_simp = crate::instr::count();
     let rec = if matches!(&r, Ok(Ok(_))) { Some(recorded(rt, &m)) } else { None };
     drop(m);

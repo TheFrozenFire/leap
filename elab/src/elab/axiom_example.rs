@@ -2,7 +2,7 @@
 use super::{Elab, Postpone};
 use crate::core::Core;
 use crate::expr::Expr;
-use crate::meta::{R, err};
+use crate::meta::R;
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -79,12 +79,11 @@ impl<C: Core> Elab<C> {
         let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
         let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
         let ty_stx = sig.arg(1).arg(1);
-        let ((xs, ty), autos) = self.with_deprecation_attrs(attrs, |me| me.with_auto_bound(|me| {
-            let xs = me.elab_binders(&binders)?;
+        let ((xs, ty), autos) = self.with_deprecation_attrs(attrs, |me| me.with_auto_bound(|me| me.elab_binders_then(&binders, |me, xs| {
             let ty = me.elab_type(&ty_stx)?;
             me.synthesize(Postpone::No)?;
             Ok((xs, ty))
-        }))?;
+        })))?;
         let mut ty = ty;
         let xs = self.add_auto_bound(autos, xs, std::slice::from_mut(&mut ty))?;
         let ty = self.m.instantiate_mvars(ty);
@@ -94,7 +93,7 @@ impl<C: Core> Elab<C> {
         let ty = self.level_mvar_to_param(ty, false);
         let ty = self.m.instantiate_mvars(ty);
         if self.m.st().ex.has_any_mvar(ty) {
-            return err(format!("don't know how to synthesize placeholder in the axiom's type: {}", self.show(ty)));
+            return self.throw_msg(crate::md!["don't know how to synthesize placeholder in the axiom's type: ", ty]);
         }
         let lparams = self.sort_level_params(user_univs, &[ty]);
         Ok((lparams, ty))

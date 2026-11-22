@@ -141,33 +141,14 @@ impl Terms {
     /// with the metadata `import_node` computes for it. Unlike leaves, such
     /// nodes are not shared with equal ones.
     pub fn import_compound(&mut self, n: Node) -> Expr {
-        use crate::verified_scope::*;
         let (a, b, binder) = match n {
             Node::App(a, b) => (a, b, false),
             Node::Lam(a, b) | Node::Pi(a, b) => (a, b, true),
             _ => unreachable!("import_compound of a leaf"),
         };
         let (a, b) = (self.scope.meta[a as usize], self.scope.meta[b as usize]);
-        let mb = if binder && b.mask != ALL_VARIABLES {
-            b.mask >> 1
-        } else {
-            b.mask
-        };
-        let meta = Meta {
-            loose: if binder {
-                binder_bound(a.loose, b.loose)
-            } else {
-                scope_join(a.loose, b.loose)
-            },
-            mask: if a.mask == ALL_VARIABLES || mb == ALL_VARIABLES {
-                ALL_VARIABLES
-            } else {
-                a.mask | mb
-            },
-            // Exports have no locals.
-            free: 0,
-            polymorphic: a.polymorphic || b.polymorphic,
-        };
+        // Exports have no locals.
+        let meta = a.combine(b, binder, 0);
         self.scope.append(n, meta)
     }
     /// Make room for `n` more nodes.
@@ -538,8 +519,8 @@ mod tests {
         let domain = terms.node(Node::Sort(0));
         let variable = terms.node(Node::Bound(u32::MAX));
         let body = terms.node(Node::Lam(domain, variable));
-        assert_eq!(terms.meta[variable as usize].loose, u64::from(u32::MAX) + 1);
-        assert_eq!(terms.meta[body as usize].loose, u64::from(u32::MAX));
+        assert_eq!(terms.meta[variable as usize].loose(), u64::from(u32::MAX) + 1);
+        assert_eq!(terms.meta[body as usize].loose(), u64::from(u32::MAX));
         let result = terms.subst_at(body, domain, u32::MAX - 1);
         let expected = terms.node(Node::Lam(domain, domain));
         assert_eq!(result, expected);

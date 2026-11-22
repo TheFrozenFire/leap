@@ -432,7 +432,7 @@ impl<C: Core> Elab<C> {
         let ty = self.m.fdecl(carried_id).ty;
         let erased = self.m.n("Erased");
         if !self.m.st_ref().is_app_of(ty, erased, 1) {
-            return err(format!("the carried binding of erased variable `{}` has type\n  {}\ninstead of an `Erased` type", self.m.st_ref().names.display(name), self.show(ty)));
+            return self.throw_msg(crate::md!["the carried binding of erased variable `", MsgData::Name(name), "` has type", MsgData::Indent(ty), "\ninstead of an `Erased` type"]);
         }
         let E::App(head, underlying) = self.m.st_ref().get(ty) else { unreachable!() };
         let E::Const(_, levels) = self.m.st_ref().get(head) else { unreachable!() };
@@ -791,7 +791,7 @@ impl<C: Core> Elab<C> {
         let ty = if matches!(self.m.st_ref().get(self.m.st_ref().app_fn(ty)), E::MVar(_)) { self.m.instantiate_mvars(ty) } else { ty };
         let prod = self.m.n("Prod");
         if !self.m.st_ref().is_app_of(ty, prod, 2) {
-            return err(format!("Internal error: Expected Prod, got {}", self.show(ty)));
+            return self.throw_msg(crate::md!["Internal error: Expected Prod, got ", tuple, " of type ", ty]);
         }
         let (f, args) = self.m.st_ref().app_args(ty);
         let E::Const(_, us) = self.m.st_ref().get(f) else { unreachable!() };

@@ -34,6 +34,7 @@ pub struct Fns {
     field_redecl_info: u32,
     field_completion: u32,
     dot_completion: u32,
+    dot_term_completion: u32,
     error_name_completion: u32,
     error_name_info: u32,
     fvar_alias_info: u32,
@@ -71,6 +72,7 @@ impl Fns {
             field_redecl_info: f("Leap.fieldRedeclInfo"),
             field_completion: f("Leap.fieldCompletion"),
             dot_completion: f("Leap.dotCompletion"),
+            dot_term_completion: f("Leap.dotTermCompletion"),
             error_name_completion: f("Leap.errorNameCompletion"),
             error_name_info: f("Leap.errorNameInfo"),
             fvar_alias_info: f("Leap.fvarAliasInfo"),
@@ -126,7 +128,8 @@ pub struct Conv {
     live: bool,
 }
 
-/// The metavariable contexts conversions made, each owned so that its address names it while a tree can hold it.
+/// The metavariable contexts the current top-level command's conversions made, each owned so that its address names it
+/// while the command's trees can hold it.
 #[derive(Default)]
 pub struct FrozenContexts {
     owned: rustc_hash::FxHashSet<usize>,
@@ -134,6 +137,14 @@ pub struct FrozenContexts {
 }
 
 impl FrozenContexts {
+    /// The command's trees are gone (its linters ran, or a module begins): later trees mention none of its contexts.
+    pub(super) fn clear(&mut self) {
+        for o in self.owned.drain() {
+            dec(o as O);
+        }
+        self.live_after_sweep = 0;
+    }
+
     fn insert(&mut self, m: O) {
         // A context only this set holds is in no tree any more (a persistent one, rc 0, lives on): release those once
         // the set doubles.
@@ -396,10 +407,10 @@ impl Conv {
             let un = syntax::lean_name(&mut rt.host, d.name);
             let ty = self.term(rt, d.ty)?;
             l = match d.val {
-                None => call(rt, f.mk_local_decl, &[l as u64, id as u64, un as u64, ty as u64, handles::bi_byte(d.bi), 0])?,
+                None => call(rt, f.mk_local_decl, &[l as u64, id as u64, un as u64, ty as u64, handles::bi_byte(d.bi), d.kind as u64])?,
                 Some(v) => {
                     let v = self.term(rt, v)?;
-                    call(rt, f.mk_let_decl, &[l as u64, id as u64, un as u64, ty as u64, v as u64, d.nondep as u64, 0])?
+                    call(rt, f.mk_let_decl, &[l as u64, id as u64, un as u64, ty as u64, v as u64, d.nondep as u64, d.kind as u64])?
                 }
             };
             inc(l);
@@ -519,6 +530,13 @@ impl Conv {
                 let lctx = self.lctx(rt, *lctx)?;
                 let structure = syntax::lean_name(&mut rt.host, *structure);
                 call(rt, f.field_completion, &[stx as u64, name as u64, lctx as u64, structure as u64])
+            }
+            Info::DotTermCompletion { stx, lctx, expr, expected } => {
+                let stx = self.syntax(rt, stx);
+                let lctx = self.lctx(rt, *lctx)?;
+                let expr = self.term(rt, *expr)?;
+                let expected = self.opt_term(rt, *expected)?;
+                call(rt, f.dot_term_completion, &[stx as u64, lctx as u64, expr as u64, expected as u64])
             }
             Info::DotCompletion { stx, name, lctx, expected } => {
                 let stx = self.syntax(rt, stx);

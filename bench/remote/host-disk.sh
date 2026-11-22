@@ -27,13 +27,14 @@ def newest(p):
 cands = [p for d in ('env-cache', 'build-cache') if (s/d).is_dir() for p in (s/d).iterdir() if p.is_dir()]
 cands += [p for p in (s/'guards').glob('*') if p.is_dir()]
 cands += [p for p in Path('/tmp').glob('lane.*')] + [p for p in Path('/tmp').glob('bisect.*')]
-# The check slots own their persistent targets. Worktree-local Cargo check outputs use either slot.
+# Each check slot's targets, one per checkout (check-target/SLOT/KEY), each held while the slot is leased.
+# Worktree-local Cargo check outputs use either slot.
 slots = tuple(lease_dir/p for p in ('host-1', 'host-2'))
 locks = {}
 for slot in slots:
-    target = s/'check-target'/slot.name
-    if target.is_dir() and not target.is_symlink():
-        locks[target] = (slot,)
+    for target in (s/'check-target'/slot.name).glob('*'):
+        if target.is_dir() and not target.is_symlink():
+            locks[target] = (slot,)
 worktrees = subprocess.check_output(['git', '-C', str(repo), 'worktree', 'list', '--porcelain', '-z'])
 for item in worktrees.split(b'\0'):
     if item.startswith(b'worktree '):

@@ -395,7 +395,7 @@ impl<C: Core> Elab<C> {
                         let alt_type = me.m.infer(body)?;
                         for &x in xs2 {
                             if me.has_local(alt_type, x) {
-                                return err(format!("Type {} of alternative {} still depends on {}", me.show(alt_type), me.show(alt), me.show(x)));
+                                return me.throw_msg(crate::md!["Type ", alt_type, " of alternative ", alt, " still depends on ", x]);
                             }
                         }
                         me.m.mk_lambda(xs1, alt_type)
