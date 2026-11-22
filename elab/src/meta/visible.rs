@@ -263,13 +263,13 @@ impl Meta {
             self.prepare_instance_indexes();
             self.xcache.clear_answers();
             self.xcands.clear();
-            self.synth.clear_scope_caches();
+            self.synth.clear_answers();
         }
         // Instance answers and candidates kept across declarations were found under the reducibility settings in force.
         if matches!(r, crate::record::Record::Reducibility { .. }) {
             self.xcache.clear_answers();
             self.xcands.clear();
-            self.synth.clear_scope_caches();
+            self.synth.clear_answers();
         }
         if matches!(r, crate::record::Record::UnificationHint { .. }) {
             self.unification_hints_changed();
@@ -339,6 +339,7 @@ impl Meta {
         self.prepare_instance_indexes();
         self.xcache.clear_answers();
         self.xcands.clear();
+        self.synth.clear_answers();
     }
 }
 

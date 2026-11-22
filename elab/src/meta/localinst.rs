@@ -183,7 +183,7 @@ mod tests {
         m.prepare_instance_indexes();
         m.xcache.clear_answers();
         m.xcands.clear();
-        m.synth.clear_scope_caches();
+        m.synth.clear_answers();
         // Synthesis while entered finds the instance, and caches its candidates.
         assert_eq!(m.get_instances(ty).unwrap().len(), 1);
         m.restore_entries(saved);
@@ -234,6 +234,6 @@ impl Meta {
         self.prepare_instance_indexes();
         self.xcache.clear_answers();
         self.xcands.clear();
-        self.synth.clear_scope_caches();
+        self.synth.clear_answers();
     }
 }
