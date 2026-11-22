@@ -285,7 +285,7 @@ impl<C: Core> Elab<C> {
             let (kind, val, unsafe_) = (v.kind, v.val.clone(), v.unsafe_);
             let body = self.with_reuse_context(&val, |me| me.with_deprecation_attrs(&v.modifiers.attrs, |me| me.with_aux_name_base(v.name, |me| me.with_fresh_aux_names(Vec::new(), |me| {
                 let ty = me.m.instantiate_mvars(ty);
-                let body_stx = me.decl_value_term(kind, &val, unsafe_)?;
+                let body_stx = me.decl_value_term(kind, &val, unsafe_, header)?;
                 me.with_incremental_body(&val, |me| me.with_body_info(&body_stx, |me| {
                     let b = me.elab_ensuring(&body_stx, Some(ty))?;
                     me.synthesize(Postpone::No)?;

@@ -305,7 +305,7 @@ impl<C: Core> Elab<C> {
         [kk.null, kk.tactic_seq, kk.tactic_seq1, kk.tactic_seq_bracketed, kk.tactic_paren, kk.tactic_cdot, kk.tactic_focus, kk.tactic_next, kk.tactic_classical, kk.tactic_induction, kk.tactic_cases].contains(&k)
     }
 
-    fn with_tactic_info<T>(
+    pub(super) fn with_tactic_info<T>(
         &mut self, stx: &Syntax, kind: Name, goals: &mut Goals, f: impl FnOnce(&mut Self, &mut Goals) -> R<T>,
     ) -> R<T> {
         if stx.is_missing() || !self.info.enabled {

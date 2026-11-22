@@ -623,7 +623,7 @@ impl<C: Core> Elab<C> {
             self.lint_open_namespace(&id, &nss)?;
             for id in o.arg(2).args() {
                 if let Some(x) = id.ident_name() {
-                    let full = self.resolve_name_using_namespaces(&nss, x)?;
+                    let full = self.resolve_name_using_namespaces(&nss, id)?;
                     std::rc::Rc::make_mut(&mut self.scope.opens).push(OpenDecl::Explicit(x, full));
                 }
             }
@@ -1199,7 +1199,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `declValToTerm`: the body, `declValEqns` as `@fun x₁ … xₙ => match x₁, …, xₙ with alts`; an
     /// `opaque` without one is `default_or_ofNonempty%` (`mkDefViewOfOpaque`).
-    pub(super) fn decl_value_term(&mut self, kind: DeclKind, val: &Syntax, unsafe_: bool) -> R<Syntax> {
+    pub(super) fn decl_value_term(&mut self, kind: DeclKind, val: &Syntax, unsafe_: bool, header: Expr) -> R<Syntax> {
         Ok(if kind == DeclKind::Opaque && val.is_missing() {
             let unsafe_ = if unsafe_ { vec![Syntax::atom("unsafe")] } else { Vec::new() };
             Syntax::node(self.k.default_or_of_nonempty, vec![Syntax::atom("default_or_ofNonempty%"), Syntax::node(self.k.null, unsafe_)])
@@ -1207,7 +1207,7 @@ impl<C: Core> Elab<C> {
             // `expandWhereDeclsOpt`.
             if val.arg(3).nargs() > 0 { self.expand_where_decls(&val.arg(3).arg(0), val.arg(1)) } else { val.arg(1) }
         } else if val.kind() == self.k.decl_val_eqns {
-            self.expand_match_alts_where_decls(&val.arg(0))
+            self.expand_match_alts_where_decls(&val.arg(0), header)?
         } else if val.kind() == self.k.where_struct_inst {
             self.expand_where_struct_inst(&val)?
         } else {
@@ -1362,7 +1362,7 @@ impl<C: Core> Elab<C> {
             let r = me.with_reuse_context(val, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| {
                 let ty = me.m.instantiate_mvars(ty);
                 // `declValToTerm`, as the value is elaborated (its scopes after the header's).
-                let body_stx = me.decl_value_term(kind, val, unsafe_)?;
+                let body_stx = me.decl_value_term(kind, val, unsafe_, header)?;
                 // The body, instantiated, in the info trees for the unused variables linter (`mkBodyInfo`).
                 me.with_incremental_body(val, |me| me.with_body_info(&body_stx, |me| {
                     let v = me.elab_ensuring(&body_stx, Some(ty))?;

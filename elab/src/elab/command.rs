@@ -2237,7 +2237,7 @@ impl<C: Core> Elab<C> {
         }
         for id in c.arg(3).args() {
             let x = id.ident_name().unwrap_or(Name::ANON);
-            let decl = self.resolve_name_using_namespaces(&nss, x)?;
+            let decl = self.resolve_name_using_namespaces(&nss, id)?;
             let alias = self.m.st().names.append(curr, x);
             let rec = crate::record::Record::Alias { name: alias, target: decl };
             self.new_entries.push(rec);
@@ -2245,8 +2245,10 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Lean's `resolveNameUsingNamespaces`: the constant `x` names in exactly one of `nss`, by `resolveId`.
-    pub(super) fn resolve_name_using_namespaces(&mut self, nss: &[Name], x: Name) -> R<Name> {
+    /// Lean's `resolveNameUsingNamespaces`: the constant the identifier `id` names in exactly one of `nss`, by
+    /// `resolveId`; its errors at the identifier.
+    pub(super) fn resolve_name_using_namespaces(&mut self, nss: &[Name], id: &Syntax) -> R<Name> {
+        let x = id.ident_name().unwrap_or(Name::ANON);
         let mut found = Vec::new();
         let mut errs = Vec::new();
         for &ns in nss {
@@ -2264,10 +2266,22 @@ impl<C: Core> Elab<C> {
             }
         }
         match (&found[..], &errs[..]) {
-            ([], [e]) => Err(Ex::Error(e.clone())),
-            ([], _) => err(format!("failed to open: {}", errs.iter().map(|e| e.text()).collect::<Vec<_>>().join("; "))),
+            ([], [e]) => self.with_ref(id, |_| Err(Ex::Error(e.clone()))),
+            ([], _) => self.with_ref(id, |_| err(format!("failed to open: {}", errs.iter().map(|e| e.text()).collect::<Vec<_>>().join("; ")))),
             ([n], _) => Ok(*n),
-            _ => err(format!("ambiguous identifier '{}'", self.m.st_ref().names.display(x))),
+            _ => {
+                use crate::meta::msg_data::MsgData;
+                let mut list = vec![MsgData::from("[")];
+                for (i, &n) in found.iter().enumerate() {
+                    if i > 0 {
+                        list.push(MsgData::from(", "));
+                    }
+                    list.push(MsgData::Expr(self.m.st().cnst(n, &[])));
+                }
+                list.push(MsgData::from("]"));
+                let msg = crate::md![format!("ambiguous identifier `{}`, possible interpretations: ", self.m.st_ref().names.display(x)), MsgData::Compose(list)];
+                self.with_ref(id, |me| me.throw_msg(msg))
+            }
         }
     }
 
@@ -2370,10 +2384,11 @@ impl<C: Core> Elab<C> {
             }
         } else if k == self.k.end {
             let id = c.arg(1).arg(0).ident_name();
-            // `elabEnd`: the scopes it closes, else the error its checks throw.
+            // `elabEnd`: the scopes it closes, else the error its checks throw, which the command frame logs as the
+            // command loop does; the scopes stay.
             if !self.end_closes_scopes(id) {
                 self.lean_builtin_command("Leap.checkEndCommand", "end", false, &Stx::of_syntax(c))?;
-                return err("end: Lean's check accepts the scopes the native one rejects");
+                return Ok(true);
             }
             if self.info.enabled {
                 // `CompletionInfo.endSection`: the scope names, innermost first.
