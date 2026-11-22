@@ -116,11 +116,13 @@ pub struct SimpStats {
 impl SimpCtx {
     /// `eraseTheorem o` on the run's theorems; whether `o` was not erased before.
     pub fn erase_origin(&mut self, o: &Origin) -> bool {
+        self.overlay_version += 1;
         self.erased.insert(o.id())
     }
 
     /// Undo an `erase_origin` that returned `true`.
     pub fn unerase_origin(&mut self, o: &Origin) {
+        self.overlay_version += 1;
         self.erased.remove(&o.id());
     }
 

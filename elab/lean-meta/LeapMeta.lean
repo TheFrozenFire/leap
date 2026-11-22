@@ -1527,22 +1527,25 @@ def callbackSimpTheorems (sets : Array Name) (hasBase : Bool) (thms : Array Simp
 /-- What a simproc a native simp run calls back runs in (`SimpM` and below): the native run's methods, a
 `Simp.Context` with `config`, the run's theorems and simp congruence theorems, a fresh
 `Simp.State`, and the frame's Meta and Core contexts and states (`s`), the Meta context as `SimpM.run` sets it
-(`withSimpContext`: reducible, `config`'s `etaStruct`); and the unmodified theorem sets, for the next callback. -/
-def simpCallbackEnv (config : Simp.Config) (userConfig : Options) (cached : Option SimpTheoremsArray) (mkThms : Option SimpTheoremsArray → MetaM (SimpTheoremsArray × SimpTheoremsArray))
-    (s : FrameSpec) :
+(`withSimpContext`: reducible, `config`'s `etaStruct`); and the run's theorems and its unmodified theorem sets, for the next
+callbacks: `full` and `cached` when the run's overlay has not changed since, `cached` alone when only the overlay has. -/
+def simpCallbackEnv (config : Simp.Config) (userConfig : Options) (full : Option SimpTheoremsArray) (cached : Option SimpTheoremsArray)
+    (mkThms : Option SimpTheoremsArray → MetaM (SimpTheoremsArray × SimpTheoremsArray)) (s : FrameSpec) :
     IO (Except String (Simp.MethodsRef × Simp.Context × IO.Ref Simp.State × Meta.Context × IO.Ref Meta.State ×
-      Core.Context × IO.Ref Core.State × SimpTheoremsArray)) := do
+      Core.Context × IO.Ref Core.State × SimpTheoremsArray × SimpTheoremsArray)) := do
   let coreCtx ← s.coreContext
   let coreRef ← IO.mkRef (← s.coreState)
   let metaRef ← IO.mkRef s.metaState
-  let mk : MetaM (Simp.Context × Meta.Context × SimpTheoremsArray) := do
-    let (thms, base) ← mkThms cached
+  let mk : MetaM (Simp.Context × Meta.Context × SimpTheoremsArray × SimpTheoremsArray) := do
+    let (thms, base) ← match full, cached with
+      | some thms, some base => pure (thms, base)
+      | _, _ => mkThms cached
     let sctx ← (← Simp.mkContext config thms (← getSimpCongrTheorems) userConfig).setLctxInitIndices
     withConfig (fun c => { c with etaStruct := config.etaStruct }) <| withReducible do
-      return (sctx, ← read, base)
+      return (sctx, ← read, thms, base)
   match ← ((mk s.metaContext metaRef) coreCtx coreRef).toBaseIO with
-  | .ok (sctx, metaCtx, thms) =>
-    return .ok (nativeMethods.toMethodsRef, sctx, ← IO.mkRef {}, metaCtx, metaRef, coreCtx, coreRef, thms)
+  | .ok (sctx, metaCtx, thms, base) =>
+    return .ok (nativeMethods.toMethodsRef, sctx, ← IO.mkRef {}, metaCtx, metaRef, coreCtx, coreRef, thms, base)
   | .error e => return .error (← e.toMessageData.toString)
 
 /-- The exception `throwError msg` raises. -/

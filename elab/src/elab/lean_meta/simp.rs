@@ -34,12 +34,15 @@ pub struct LeanFn {
 #[derive(Clone)]
 pub struct LeanEnv(Rc<SimpEnv>);
 
-/// The base simp sets of a native run before its local changes.
+/// A native run's theorems as Lean's `SimpTheoremsArray`s for the Lean code it calls back: its simp sets before its
+/// local changes, and with the overlay of its local theorems and erasures at `version` (`SimpCtx::overlay_version`).
 #[derive(Clone)]
 pub struct LeanThms {
     sets: Vec<Name>,
     base: Option<Name>,
     thms: env::State,
+    version: u32,
+    full: env::State,
 }
 
 /// A `SimpM` and `MetaM` context: methods, `Simp.Context`, `Simp.State` reference, `Meta.Context`, `Meta.State`
@@ -1073,8 +1076,18 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
     let r = (|| -> R<Result<O, String>> {
         let ctx = unsafe { &mut *ctx };
         let mut roots = vec![root];
-        let inputs = callback_thms_inputs(rt, ctx, &mut roots)?;
-        let mk = env::State(callback_thms_closure(rt, inputs)?);
+        let same_sets = |t: &LeanThms| t.base == ctx.base && t.sets == ctx.sets;
+        let current = ctx.lean_thms.as_ref().filter(|t| same_sets(t) && t.version == ctx.overlay_version).map(|t| t.full.clone());
+        let mk = match current {
+            Some(_) => {
+                callback_thms_roots(rt, ctx, &mut roots);
+                env::State(bx(0))
+            }
+            None => {
+                let inputs = callback_thms_inputs(rt, ctx, &mut roots)?;
+                env::State(callback_thms_closure(rt, inputs)?)
+            }
+        };
         let c = rt.host.elab().m.lctx();
         let spec = env::State(super::frame::spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0), command: false })?);
         let config = lean_config(&ctx.cfg);
@@ -1082,21 +1095,20 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
             Some(options) => options.0.clone(),
             None => env::State(rt.call(rt.host.fns.options_empty, &[])? as O),
         };
-        let cached = match &ctx.lean_thms {
-            Some(t) if t.base == ctx.base && t.sets == ctx.sets => unsafe {
-                inc(t.thms.0);
-                let o = alloc_ctor(1, 1, 0);
-                ctor_set(o, 0, t.thms.0);
-                o
-            },
-            _ => bx(0),
+        let some = |o: O| unsafe {
+            inc(o);
+            let c = alloc_ctor(1, 1, 0);
+            ctor_set(c, 0, o);
+            c
         };
+        let cached = ctx.lean_thms.as_ref().filter(|t| same_sets(t)).map_or(bx(0), |t| some(t.thms.0));
+        let full = current.as_ref().map_or(bx(0), |t| some(t.0));
         let initial_messages = super::messages::current(rt)?;
         let entry = rt.host.fns.simp_callback_env;
-        let args = [config as u64, user.argument(rt, entry, 1), cached as u64, mk.argument(rt, entry, 3), spec.argument(rt, entry, 4), bx(0) as u64];
+        let args = [config as u64, user.argument(rt, entry, 1), full as u64, cached as u64, mk.argument(rt, entry, 4), spec.argument(rt, entry, 5), bx(0) as u64];
         let out = rt.call(entry, &args)? as O;
         drop(spec);
-        // `EST.Out.ok (Except String (MethodsRef × Context × … × IO.Ref Core.State × SimpTheoremsArray))`.
+        // `EST.Out.ok (Except String (MethodsRef × Context × … × IO.Ref Core.State × SimpTheoremsArray × SimpTheoremsArray))`.
         let ex = unsafe { ctor_get(out, 0) };
         if unsafe { tag(ex) } == 0 {
             let msg = unsafe { str_ref(ctor_get(ex, 0)) }.to_string();
@@ -1111,8 +1123,11 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
             *o = x;
             t = unsafe { ctor_get(t, 1) };
         }
-        if is_scalar(cached) {
-            ctx.lean_thms = Some(LeanThms { sets: ctx.sets.clone(), base: ctx.base, thms: env::State::retain(t) });
+        if is_scalar(full) {
+            let (thms, base) = unsafe { (ctor_get(t, 0), ctor_get(t, 1)) };
+            ctx.lean_thms = Some(LeanThms {
+                sets: ctx.sets.clone(), base: ctx.base, thms: env::State::retain(base), version: ctx.overlay_version, full: env::State::retain(thms),
+            });
         }
         dec(out);
         let entry = rt.host.sync.versions.last().expect("the callback's entry state").obj;
@@ -1128,6 +1143,16 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
     rt.host.sync.versions = outer;
     rt.host.sync.depth = outer_depth;
     r
+}
+
+/// The local theorem proofs with metavariables, which the callback's frame must have for the run's cached theorems.
+fn callback_thms_roots<C: Core>(rt: &mut Rt<H<C>>, ctx: &SimpCtx, roots: &mut Vec<Expr>) {
+    let st = rt.host.elab().m.st_ref();
+    for t in &ctx.local {
+        if let crate::elab::simp::LocalProof::Term(proof, _) = t.proof && !ctx.erased.contains(&t.origin.id()) && st.ex.has_any_mvar(proof) {
+            roots.push(proof);
+        }
+    }
 }
 
 /// Encode the run's theorem overlay, putting each proof's metavariables in the callback's frame.

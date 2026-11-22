@@ -104,6 +104,7 @@ impl<C: Core> Elab<C> {
                 }
                 SimpArgResult::AddLetToUnfold(x) => {
                     ctx.unfold_fvars.insert(*x);
+                    ctx.overlay_version += 1;
                 }
                 &SimpArgResult::AddSimproc { name, post } => {
                     ctx.listed_simprocs.insert(name);
@@ -364,6 +365,7 @@ impl<C: Core> Elab<C> {
         for c in candidates {
             if dsimp {
                 ctx.unfold.insert(c);
+                ctx.overlay_version += 1;
             } else if let Ok(entries) = self.mk_simp_entry_of_decl_to_unfold(c) {
                 for entry in entries {
                     self.apply_simp_entry(ctx, entry);
@@ -400,6 +402,7 @@ impl<C: Core> Elab<C> {
     /// `uneraseSimpEntry` then `addSimpEntry`: a theorem no longer erased, added (`addSimpTheorem`, the forward
     /// theorem of a `←` one erased if present: `eraseFwdIfBwd`); a declaration to unfold.
     pub(crate) fn apply_simp_entry(&mut self, ctx: &mut SimpCtx, e: SimpEntry) {
+        ctx.overlay_version += 1;
         match e {
             SimpEntry::Thm(thm) => {
                 self.note_added_origin(ctx, &thm.origin);
@@ -418,6 +421,7 @@ impl<C: Core> Elab<C> {
     pub(crate) fn note_added_origin(&mut self, ctx: &mut SimpCtx, o: &Origin) {
         let id = o.id();
         ctx.erased.remove(&id);
+        ctx.overlay_version += 1;
         if let Origin::Decl { name, post, inv: true } = *o {
             let fwd = Origin::Decl { name, post, inv: false };
             if self.is_lemma(ctx, &fwd) {
@@ -447,6 +451,7 @@ impl<C: Core> Elab<C> {
     pub(crate) fn erase_core(&mut self, ctx: &mut SimpCtx, o: &Origin) {
         let id = o.id();
         ctx.erased.insert(id);
+        ctx.overlay_version += 1;
         ctx.lemma_names.remove(&id);
         if let Origin::Decl { name, .. } = *o {
             ctx.unfold.remove(&name);
