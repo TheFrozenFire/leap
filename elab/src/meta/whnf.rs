@@ -17,6 +17,10 @@ pub enum Matcher {
 }
 
 impl Meta {
+    fn whnf_cache_bits(&self) -> u32 {
+        self.cfg.whnf_bits() | ((!self.opts.reducible_class_field as u32) << 31)
+    }
+
     /// Lean's `canUnfold`: whether a constant may be unfolded at the current transparency. Match reduction
     /// (`withCanUnfoldAtMatcherPred`) uses `canUnfoldAtMatcher` in place of any custom predicate.
     pub fn can_unfold_name(&self, n: Name) -> bool {
@@ -681,7 +685,7 @@ impl Meta {
             let E::App(f, _) = self.st.get(head) else { unreachable!() };
             head = f;
         }
-        let key = (head, self.transparency, self.cfg.whnf_bits());
+        let key = (head, self.transparency, self.whnf_cache_bits());
         // Lean reduces an auxiliary application with fresh locals for the alternatives.
         // Its whnf cache cannot reuse that reduction across calls.
         let plain = !self.opts.diagnostics && !self.st.ex.has_any_mvar(head);
@@ -831,7 +835,7 @@ impl Meta {
         if self.opts.diagnostics || self.at_matcher || self.st.ex.has_any_mvar(e) {
             return self.unfold_definition_core(e, false);
         }
-        let key = (e, self.transparency, self.cfg.whnf_bits());
+        let key = (e, self.transparency, self.whnf_cache_bits());
         self.sync_reducibility();
         if let Some(&r) = self.caches.unfold.get(&key) {
             return r;
@@ -889,7 +893,7 @@ impl Meta {
                 }
                 let r = self.delta_beta(c, us, &args, e)?;
                 self.record_unfold(c);
-                if self.transparency == T::Reducible && self.is_proj_inst(c) {
+                if self.opts.reducible_class_field && self.transparency == T::Reducible && self.is_proj_inst(c) {
                     let (rf, rargs) = self.st.app_args(r);
                     if let E::Proj(_, i, s) = self.st.get(rf) {
                         let s2 = self.with_transparency(T::Instances, |m| m.whnf(s));
@@ -1191,7 +1195,7 @@ impl Meta {
         // Reduction diagnostics observe when Lean would compute a whnf. Its cache
         // distinguishes the entire Meta configuration, even flags immaterial to the result.
         let diagnostics = self.opts.diagnostics;
-        let bits = self.cfg.whnf_bits();
+        let bits = self.whnf_cache_bits();
         let variant = bits != 0 || self.can_unfold_custom.is_some() || diagnostics;
         let use_cache = self.can_unfold_custom.is_none() && if diagnostics {
             !self.st.ex.has_mvar(e) && !self.st.ex.has_fvar(e)
@@ -1200,7 +1204,7 @@ impl Meta {
         };
         self.sync_reducibility();
         let diagnostic = (use_cache && diagnostics).then(|| {
-            let config = crate::core::Core::meta_config_key(self);
+            let config = crate::core::Core::meta_config_key(self) | ((!self.opts.reducible_class_field as u64) << 63);
             self.caches.diagnostic_whnf.key(&self.st, e, config)
         });
         let slot = ((e.0 ^ (self.transparency as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
