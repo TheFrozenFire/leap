@@ -44,7 +44,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `getLocalHyps`: the current context's variables less implementation details (a recursive declaration's
     /// own auxiliary declaration among them).
     pub(super) fn local_hyps(&self) -> Vec<u32> {
-        self.m.ctx_fvars(self.m.lctx()).into_iter().filter(|&x| !self.m.fdecl(x).impl_detail && self.aux_rec_name(x).is_none()).collect()
+        self.m.ctx_fvars(self.m.lctx()).into_iter().filter(|&x| !self.m.fdecl(x).is_implementation_detail()).collect()
     }
 
     /// Lean's `getNondepPropHyps` of goal `g`: the propositions without a visible value that no later

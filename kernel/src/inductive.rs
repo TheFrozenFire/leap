@@ -2392,7 +2392,7 @@ impl Nested {
                     )
                 })
             {
-                if args[..np].iter().any(|&a| input.t.meta[a as usize].loose > 0) {
+                if args[..np].iter().any(|&a| input.t.meta[a as usize].short_bound() > 0) {
                     return Err(format!("invalid nested inductive datatype '{}', nested inductive datatypes parameters cannot contain local variables.", input.env.names[n as usize]).into());
                 }
                 let nested = input.t.apps(f, &args[..np]);

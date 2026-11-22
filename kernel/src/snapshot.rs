@@ -237,12 +237,7 @@ fn decode_node(image: &Image, i: usize) -> Node {
 fn decode_meta(image: &Image, i: usize) -> Meta {
     let m = &image.u64s(META)[i * 3..i * 3 + 3];
     assert!(m[2] >> 33 == 0, "invalid metadata flags");
-    Meta {
-        loose: m[0],
-        mask: m[1],
-        free: m[2] as u32,
-        polymorphic: m[2] >> 32 != 0,
-    }
+    Meta::new(m[0], m[1], m[2] as u32, m[2] >> 32 != 0)
 }
 fn decode_level(image: &Image, i: usize) -> Univ {
     let r = record(image, LEVELS, 3, i);
@@ -453,8 +448,8 @@ fn encode(input: &Input) -> Image {
     for i in 0..input.t.meta.len() {
         let m = input.t.meta[i];
         meta.extend_from_slice(&[
-            m.loose,
-            m.mask,
+            m.loose(),
+            m.mask(),
             m.free as u64 | (m.polymorphic as u64) << 32,
         ]);
     }

@@ -131,6 +131,12 @@ pub trait Core: 'static {
     fn add_held_entry(&mut self, r: &crate::record::Record);
     /// Register a local simp record down to its delimiting section.
     fn add_local_simp_entry(&mut self, r: &crate::record::Record, depth: usize);
+    /// Simp set `n` as the current declaration sees it.
+    fn simp_set(&self, n: Name) -> Option<crate::info::SimpSetView<'_>>;
+    /// The simp attribute's `erase` of declaration `decl` from simp set `set` (`attribute [-simp]`, Lean's
+    /// `SimpTheorems.erase` then `modifyState`), in force until the scope at `depth` ends. Whether there was anything to
+    /// erase.
+    fn erase_simp(&mut self, set: Name, decl: Name, depth: usize) -> bool;
     /// The open namespaces, the local instances with their priorities in the order they were added, and the
     /// erased instances.
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]);
@@ -173,7 +179,7 @@ pub trait Core: 'static {
     fn set_lctx(&mut self, c: Ctx);
     fn fdecl(&self, x: u32) -> &FVarDecl;
     /// Mark free variable `x` as an implementation detail (Lean's `LocalDeclKind.implDetail`).
-    fn set_impl_detail(&mut self, x: u32);
+    fn set_local_kind(&mut self, x: u32, kind: crate::meta::LocalKind);
     /// Replace the type and value of `x`'s declaration (Lean's `LocalContext.modifyLocalDecl`); returns the old ones.
     fn set_local_type_value(&mut self, x: u32, ty: Expr, val: Option<Expr>) -> (Expr, Option<Expr>);
     /// The fresh names Lean's implementation of the engine's work so far would have drawn (`Meta::lean_fresh`).
@@ -649,6 +655,16 @@ impl Core for Meta {
         self.environment_generation += 1;
         self.info.apply_record(&mut self.st.names, r, module, Some(depth));
     }
+    fn simp_set(&self, n: Name) -> Option<crate::info::SimpSetView<'_>> {
+        self.info.simp_set(n, self)
+    }
+    fn erase_simp(&mut self, set: Name, decl: Name, depth: usize) -> bool {
+        let Some(origins) = Core::simp_set(self, set).and_then(|s| s.erase_origins(decl)) else { return false };
+        let module = self.modules.as_ref().and_then(|modules| modules.current).unwrap_or(crate::info::ALWAYS);
+        self.environment_generation += 1;
+        self.info.erase_simp(set, depth, module, origins);
+        true
+    }
     fn add_held_entry(&mut self, r: &crate::record::Record) {
         Meta::add_held_entry(self, r)
     }
@@ -753,8 +769,8 @@ impl Core for Meta {
     fn set_lctx(&mut self, c: Ctx) {
         self.lctx = c;
     }
-    fn set_impl_detail(&mut self, x: u32) {
-        Meta::set_impl_detail(self, x)
+    fn set_local_kind(&mut self, x: u32, kind: crate::meta::LocalKind) {
+        Meta::set_local_kind(self, x, kind)
     }
     fn set_local_type_value(&mut self, x: u32, ty: Expr, val: Option<Expr>) -> (Expr, Option<Expr>) {
         Meta::set_local_type_value(self, x, ty, val)
