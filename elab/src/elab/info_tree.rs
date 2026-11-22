@@ -45,7 +45,10 @@ pub enum Info {
     /// `CompletionInfo.dot` for a field of the term `expr` (`addDotCompletionInfo`).
     DotTermCompletion { stx: Syntax, lctx: Ctx, expr: Expr, expected: Option<Expr> },
     /// `CompletionInfo.dotId` for an identifier inferred from the expected type.
-    DotCompletion { stx: Syntax, name: Name, lctx: Ctx, expected: Expr },
+    DotCompletion { stx: Syntax, name: Name, lctx: Ctx, expected: Option<Expr> },
+    /// `CompletionInfo.endSection` for an `end` command: its name, whether a dot trails it, and the names of the
+    /// scopes, innermost first.
+    EndSectionCompletion { stx: Syntax, id: Option<Name>, dangling: bool, scopes: Vec<String> },
     /// Error name completion spans the identifier, including a trailing dot.
     ErrorNameCompletion { stx: Syntax, partial: Syntax },
     ErrorName { stx: Syntax, name: Name },
@@ -213,6 +216,14 @@ impl<C: Core> Elab<C> {
         let t = mk(self, children);
         self.info.trees.push(t);
         r
+    }
+
+    /// `elabCommand` of the end of input (`elabEoi`, which does nothing): its command info node.
+    pub(crate) fn elab_eoi(&mut self, stx: &Syntax) {
+        if self.info.enabled {
+            let info = Info::Command { elaborator: Elaborator::CommandKind(stx.kind()), stx: stx.clone() };
+            self.info.trees.push(Tree::Context(Context::Command, Box::new(Tree::Node(info, Vec::new()))));
+        }
     }
 
     /// A command's deriving handlers and finalizers complete the same command info tree.

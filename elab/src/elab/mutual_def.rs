@@ -8,7 +8,7 @@ use super::{Elab, Postpone};
 use crate::core::Core;
 use crate::expr::{E, Expr};
 use crate::level::Level;
-use crate::meta::{Ex, R, err};
+use crate::meta::{R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -38,20 +38,30 @@ impl<C: Core> Elab<C> {
             let expansion = if member.kind() == self.k.declaration {
                 None
             } else {
-                self.with_ref(member, |el| el.lean_meta_expand_macro(member).transpose().map_err(Ex::error))?
+                self.with_ref(member, |el| el.lean_meta_expand_macro(member).transpose())?
             };
             if let Some(expansion) = expansion {
                 changed = true;
-                if expansion.kind() == self.k.null {
-                    elements.extend_from_slice(expansion.args());
-                } else {
-                    elements.push(expansion);
-                }
+                let expanded = if expansion.kind() == self.k.null { expansion.args().to_vec() } else { vec![expansion] };
+                elements.extend(expanded.iter().map(|e| self.with_decl_id_node(e)));
             } else {
                 elements.push(member.clone());
             }
         }
         Ok(changed.then(|| block.set_arg(1, Syntax::node(self.k.null, elements))))
+    }
+
+    /// A declaration whose `declId` is a bare identifier (as a quotation `$id` puts it, which `expandDeclId` accepts)
+    /// with the identifier in a `declId` node.
+    fn with_decl_id_node(&mut self, c: &Syntax) -> Syntax {
+        let d = c.arg(1);
+        let kinds = [self.k.definition, self.k.theorem, self.k.abbrev, self.k.opaque, self.k.inductive, self.k.class_inductive, self.k.coinductive, self.k.structure];
+        if c.kind() != self.k.declaration || !kinds.contains(&d.kind()) || !d.arg(1).is_ident() {
+            return c.clone();
+        }
+        let decl_id = self.m.st().names.of("Lean.Parser.Command.declId");
+        let id = Syntax::node(decl_id, vec![d.arg(1), Syntax::node(self.k.null, vec![])]);
+        c.set_arg(1, d.set_arg(1, id))
     }
 
     /// Lean's `expandMutualNamespace`: move a common declaration-name prefix to an enclosing
@@ -195,8 +205,9 @@ impl<C: Core> Elab<C> {
             } else {
                 None
             };
-            let (((ids, bfvars), ty), autos) = self.with_deprecation_attrs(&v.modifiers.attrs, |me| me.with_aux_name_base(v.name, |me| me.with_auto_bound(|me| {
-                let (ids, bfvars): (Vec<Syntax>, Vec<Expr>) = me.elab_binders_ex(&binders)?.into_iter().unzip();
+            let header_ref = self.header_ref(&v.decl);
+            let (((ids, bfvars), ty), autos) = self.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&v.modifiers.attrs, |me| me.with_aux_name_base(v.name, |me| me.with_auto_bound(|me| me.elab_binders_ex_then(&binders, |me, xs| {
+                let (ids, bfvars): (Vec<Syntax>, Vec<Expr>) = xs.into_iter().unzip();
                 let ty = match &ty_stx {
                     Some(t) => me.elab_type(t)?,
                     None => me.m.new_type_mvar(),
@@ -204,7 +215,7 @@ impl<C: Core> Elab<C> {
                 me.register_def_type_error(ty, &v.decl, ty_stx.as_ref(), v.kind);
                 me.synthesize(Postpone::No)?;
                 Ok(((ids, bfvars), ty))
-            })))?;
+            })))))?;
             binder_ids.push(ids);
             let mut ty = ty;
             let bfvars = self.add_auto_bound(autos, bfvars, std::slice::from_mut(&mut ty))?;
@@ -282,15 +293,15 @@ impl<C: Core> Elab<C> {
             }
             let ty = self.m.st().instantiate_rev(rest, &xs);
             let (kind, val, unsafe_) = (v.kind, v.val.clone(), v.unsafe_);
-            let body = self.with_deprecation_attrs(&v.modifiers.attrs, |me| me.with_aux_name_base(v.name, |me| me.with_fresh_aux_names(Vec::new(), |me| {
+            let body = self.with_reuse_context(&val, |me| me.with_deprecation_attrs(&v.modifiers.attrs, |me| me.with_aux_name_base(v.name, |me| me.with_fresh_aux_names(Vec::new(), |me| {
                 let ty = me.m.instantiate_mvars(ty);
-                let body_stx = me.decl_value_term(kind, &val, unsafe_)?;
-                me.with_body_info(&body_stx, |me| {
+                let body_stx = me.decl_value_term(kind, &val, unsafe_, header)?;
+                me.with_incremental_body(&val, |me| me.with_body_info(&body_stx, |me| {
                     let b = me.elab_ensuring(&body_stx, Some(ty))?;
                     me.synthesize(Postpone::No)?;
                     Ok(me.m.instantiate_mvars(b))
-                })
-            })))?;
+                }))
+            }))))?;
             let value = self.m.mk_lambda(&xs, body)?;
             let value = self.m.instantiate_mvars(value);
             if let Some(used) = &included {

@@ -91,8 +91,53 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `expandMatchAltsWhereDecls`: as `expand_match_alts_into_match` (with `@fun`), the `where` declarations
     /// of `matchAlts Termination.suffix (whereDecls)?` around the `match`.
-    pub(super) fn expand_match_alts_where_decls(&mut self, maw: &Syntax) -> Syntax {
-        self.match_alts_into_match(maw, &maw.arg(0), true, &maw.arg(2))
+    pub(super) fn expand_match_alts_where_decls(&mut self, maw: &Syntax, expected: Expr) -> R<Syntax> {
+        let alts = maw.arg(0);
+        let num_discrs = alts.arg(0).arg(0).arg(1).arg(0).args().iter().step_by(2).count();
+        self.check_match_alt_pattern_counts(&alts, num_discrs, expected)?;
+        Ok(self.match_alts_into_match(maw, &alts, true, &maw.arg(2)))
+    }
+
+    /// Lean's `checkMatchAltPatternCounts`: the alternatives (with one pattern group, `getMatchAlt`) of a definition
+    /// by pattern matching of type `expected` have `num_discrs` patterns, at most as many as `expected` has arrows.
+    fn check_match_alt_pattern_counts(&mut self, alts: &Syntax, num_discrs: usize, expected: Expr) -> R<()> {
+        let sep_pats = |pats: &[Syntax]| {
+            let mut parts = Vec::new();
+            for (i, p) in pats.iter().enumerate() {
+                if i > 0 {
+                    parts.push(MsgData::Text(", ".into()));
+                }
+                parts.push(MsgData::Syntax(p.clone()));
+            }
+            MsgData::Compose(parts)
+        };
+        let num_patterns = |n: usize| format!("{n} {}", if n == 1 { "pattern" } else { "patterns" });
+        let saved = self.m.lctx();
+        let (xs, body) = self.m.forall_telescope_reducing(expected);
+        let head = self.m.st().app_fn(body);
+        let max_discrs = (!matches!(self.m.st().get(head), E::MVar(_))).then_some(xs.len());
+        self.m.set_lctx(saved);
+        // `(lhs, patterns)` of each alternative with one pattern group.
+        let views: Vec<(Syntax, Vec<Syntax>)> = alts.arg(0).args().iter()
+            .filter(|alt| alt.arg(1).nargs() == 1)
+            .map(|alt| (alt.arg(1), alt.arg(1).arg(0).args().iter().step_by(2).cloned().collect()))
+            .collect();
+        let Some((lhs0, pats0)) = views.first() else { return Ok(()) };
+        if let Some(max) = max_discrs && num_discrs > max {
+            let msg = if max == 0 {
+                crate::md!["Cannot define a value of type", MsgData::Indent(expected), "\nby pattern matching because it is not a function type"]
+            } else {
+                crate::md![format!("Too many patterns in match alternative: At most {} expected in a definition of type ", num_patterns(max)), MsgData::Indent(expected), format!("\nbut found {num_discrs}:"), MsgData::indent_d(sep_pats(pats0))]
+            };
+            return self.with_ref(lhs0, |me| me.throw_msg(msg));
+        }
+        for (lhs, pats) in &views {
+            if pats.len() != num_discrs {
+                let msg = crate::md![format!("Inconsistent number of patterns in match alternatives: This alternative contains {}:", num_patterns(pats.len())), MsgData::indent_d(sep_pats(pats)), format!("\nbut a preceding alternative contains {num_discrs}:"), MsgData::indent_d(sep_pats(pats0))];
+                return self.with_ref(lhs, |me| me.throw_msg(msg));
+            }
+        }
+        Ok(())
     }
 
     /// The `fun`s and `match` of the alternatives `alts`, the optional `where` declarations `where_opt` around the
@@ -406,12 +451,25 @@ impl<C: Core> Elab<C> {
                 let t = self.m.instantiate_mvars(t);
                 if self.m.st_ref().has_mvar(t) {
                     self.try_postpone()?;
-                    self.run_pending_tactics_at(t)?;
-                    let t = self.m.instantiate_mvars(t);
-                    if self.m.st_ref().has_mvar(t) {
-                        let xe = self.m.st().fvar(x);
-                        return self.throw_msg(crate::md!["Invalid match expression: The type of pattern variable '", xe, "' contains metavariables:", MsgData::Indent(t)]);
+                    // `withExistingLocalDecls altLHS.fvarDecls`.
+                    let saved = self.m.lctx();
+                    let mut c = saved;
+                    for &y in &l.fvar_decls {
+                        let name = self.m.fdecl(y).name;
+                        c = self.m.ctx_push(c, y, name);
                     }
+                    self.m.set_lctx(c);
+                    let r = (|| {
+                        self.run_pending_tactics_at(t)?;
+                        let t = self.m.instantiate_mvars(t);
+                        if self.m.st_ref().has_mvar(t) {
+                            let xe = self.m.st().fvar(x);
+                            return self.throw_msg(crate::md!["Invalid match expression: The type of pattern variable '", xe, "' contains metavariables:", MsgData::Indent(t)]);
+                        }
+                        Ok(())
+                    })();
+                    self.m.set_lctx(saved);
+                    r?;
                 }
             }
             let mut pats = Vec::new();
@@ -1003,9 +1061,10 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `elabMatchAltView`: the alternative's left-hand side and its right-hand side abstracted over the pattern
     /// variables and the equations (a `Unit` thunk without them).
+    /// Lean's `elabMatchAltView`, under `withRef alt.ref`.
     fn elab_match_alt_view(&mut self, discrs: &[Discr], alt: &AltView, match_type: Expr, to_clear: &[u32]) -> R<(AltLhs, Expr)> {
         let saved = self.m.lctx();
-        let r = self.elab_match_alt_view_core(discrs, alt, match_type, to_clear);
+        let r = self.with_ref(&alt.reference, |me| me.elab_match_alt_view_core(discrs, alt, match_type, to_clear));
         self.m.set_lctx(saved);
         r
     }

@@ -180,6 +180,8 @@ pub enum UnfoldPre {
     Conditionals { use_decide: bool },
     /// `split`'s `simpMatchCore`: an application of the matcher reduced, or else rewritten by its equation.
     Match { matcher: Name, eqn: Name, arity: usize },
+    /// `WF.mkUnfoldProof` moves an extra argument into the matcher's alternatives.
+    MatcherPushArg,
 }
 
 /// The proof of a local theorem: a constant (instantiated with fresh universe levels at each
@@ -725,6 +727,11 @@ impl<C: Core> Elab<C> {
                     return Ok(Step::Done(SRes::same(r)));
                 }
                 UnfoldPre::Conditionals { use_decide } => return self.split_conditional_pre(ctx, e, use_decide),
+                UnfoldPre::MatcherPushArg => {
+                    let head_beta = self.m.st().head_beta(e);
+                    let result = self.push_matcher_arg_step(head_beta)?;
+                    return Ok(Step::Continue(result.map(|(expr, proof)| SRes { expr, proof: Some(proof) })));
+                }
                 UnfoldPre::Matchers => {
                     let Some(app) = self.match_matcher_app(e, false) else { return Ok(Step::Continue(None)) };
                     if let crate::meta::whnf::Matcher::Reduced(r) = self.m.reduce_matcher(e) {
@@ -4442,7 +4449,9 @@ impl<C: Core> Elab<C> {
         ctx.disch = Self::discharger(&stx.arg(2));
         let loc = stx.arg(5);
         let stats = self.with_simp_loop_check(&mut ctx, &args, |me, ctx| me.simp_location(ctx, &loc, goals))?;
-        if self.unused_simp_args_linter() {
+        if self.m.opts().simp_trace {
+            self.trace_simp_call(stx, &stats.used)?;
+        } else if self.unused_simp_args_linter() {
             self.warn_unused_simp_args(stx, &args, &stats.used);
         }
         self.report_simp_diag(&stats.diag)
@@ -4681,7 +4690,9 @@ impl<C: Core> Elab<C> {
             }
             Some(ng) => goals[0] = ng,
         }
-        if self.unused_simp_args_linter() {
+        if self.m.opts().simp_trace {
+            self.trace_simp_call(stx, &stats.used)?;
+        } else if self.unused_simp_args_linter() {
             self.warn_unused_simp_args(stx, &args, &stats.used);
         }
         self.report_simp_diag(&stats.diag)
@@ -5003,7 +5014,11 @@ impl<C: Core> Elab<C> {
             return err("Tactic `dsimp` does not support the `discharger` option");
         }
         let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), super::simp_args::SimpKind::DSimp, goals)?;
-        self.dsimp_at(&mut ctx, &stx.arg(5), goals)
+        self.dsimp_at(&mut ctx, &stx.arg(5), goals)?;
+        if self.m.opts().simp_trace {
+            self.trace_simp_call(stx, &ctx.stats.used)?;
+        }
+        Ok(())
     }
 }
 
