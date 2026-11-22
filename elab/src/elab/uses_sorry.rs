@@ -1,0 +1,176 @@
+//! Lean's `warnIfUsesSorry` (`AddDecl.lean`), which `addDecl` runs on the declaration it adds: with `warn.sorry` and
+//! no error logged yet, a declaration that mentions `sorryAx` gets the warning "declaration uses `s`", tagged
+//! `hasSorry`, for its first synthetic `sorry`, else its first one, in `Declaration.forEachSorryM`'s order.
+use super::Elab;
+use crate::core::Core;
+use crate::env::Const;
+use crate::expr::{BI, E, Expr};
+use crate::meta::msg_data::MsgData;
+use crate::meta::{Ctx, R};
+use crate::name::Name;
+use crate::syntax::Syntax;
+
+impl<C: Core> Elab<C> {
+    /// `addDecl`'s `warnIfUsesSorry` at `reference` for the declaration of the constants `consts`.
+    pub(crate) fn warn_if_uses_sorry(&mut self, reference: &Syntax, consts: &[&Const]) -> R<()> {
+        self.warn_if_declaration_uses_sorry(reference, consts, false)
+    }
+
+    /// `warn_if_uses_sorry` for the constant `c` a `realizeConst` adds at the current reference: the realization
+    /// starts a message log of its own (`realizeAndReport`), so the messages logged before it do not count.
+    pub(crate) fn warn_if_realization_uses_sorry(&mut self, c: &Const) -> R<()> {
+        let reference = self.get_ref().clone();
+        self.warn_if_declaration_uses_sorry(&reference, &[c], true)
+    }
+
+    fn warn_if_declaration_uses_sorry(&mut self, reference: &Syntax, consts: &[&Const], realized: bool) -> R<()> {
+        if !self.m.opts().warn_sorry || (!realized && self.has_errors()?) {
+            return Ok(());
+        }
+        let exprs: Vec<Expr> = consts.iter().flat_map(|c| std::iter::once(c.ty).chain(c.value())).collect();
+        if !exprs.iter().any(|&e| self.has_sorry(e)) {
+            return Ok(());
+        }
+        // `Declaration.forEachSorryM`, each sorry with the local context it was found in.
+        let saved = self.m.lctx();
+        let mut found: Vec<(Expr, Ctx, bool)> = Vec::new();
+        let mut visited = rustc_hash::FxHashSet::default();
+        for e in exprs {
+            self.collect_sorries(e, &mut visited, &mut found);
+            self.m.set_lctx(saved);
+        }
+        // Prefer a synthetic sorry: it stands for an error the user should look at first.
+        let Some(&(s, lctx, _)) = found.iter().find(|f| f.2).or(found.first()) else { return Ok(()) };
+        let has_sorry = self.m.n("hasSorry");
+        self.m.set_lctx(lctx);
+        let msg = self.msg(MsgData::Tagged(has_sorry, Box::new(crate::md!["declaration uses `", s, "`"])));
+        self.m.set_lctx(saved);
+        self.log_at(reference, super::log::Severity::Warning, msg)
+    }
+
+    /// `Meta.forEachSorryM` (`forEachExpr'`): the sorries of `e` in visiting order, binder types before the bodies
+    /// under a local for each binder, a function before its argument; a sorry's own arguments are not visited.
+    fn collect_sorries(&mut self, e: Expr, visited: &mut rustc_hash::FxHashSet<Expr>, found: &mut Vec<(Expr, Ctx, bool)>) {
+        if !visited.insert(e) {
+            return;
+        }
+        if let Some(s) = self.get_sorry(e) {
+            let synthetic = self.is_synthetic_sorry(s);
+            found.push((s, self.m.lctx(), synthetic));
+            return;
+        }
+        match self.m.st_ref().get(e) {
+            E::Lam(n, bi, d, b) | E::Pi(n, bi, d, b) => {
+                self.collect_sorries(d, visited, found);
+                let x = self.m.push_local(n, d, None, bi, false);
+                let b = self.m.st().instantiate1(b, x);
+                self.collect_sorries(b, visited, found);
+            }
+            E::Let(n, d, v, b, nondep) => {
+                self.collect_sorries(d, visited, found);
+                self.collect_sorries(v, visited, found);
+                let x = self.m.push_local(n, d, Some(v), BI::Default, nondep);
+                let b = self.m.st().instantiate1(b, x);
+                self.collect_sorries(b, visited, found);
+            }
+            E::App(f, a) => {
+                self.collect_sorries(f, visited, found);
+                self.collect_sorries(a, visited, found);
+            }
+            E::MData(_, b) | E::Proj(_, _, b) => self.collect_sorries(b, visited, found),
+            _ => {}
+        }
+    }
+
+    /// Lean's `Expr.getSorry?`: a `sorryAx` application without the arguments it stands for as a function (beyond
+    /// a labeled sorry's three, any other's two).
+    fn get_sorry(&mut self, e: Expr) -> Option<Expr> {
+        let sorry = self.m.k().sorry_ax;
+        let (f, args) = self.m.st_ref().app_args(e);
+        if !self.m.st_ref().is_const_of(f, sorry) {
+            return None;
+        }
+        let keep = if self.is_labeled_sorry(&args) { 3 } else { 2 }.min(args.len());
+        Some(self.m.st().apps(f, &args[..keep]))
+    }
+
+    /// Lean's `Expr.isSyntheticSorry`: `sorryAx _ true …`.
+    fn is_synthetic_sorry(&self, s: Expr) -> bool {
+        let st = self.m.st_ref();
+        let (_, args) = st.app_args(s);
+        args.len() >= 2 && st.is_const_of(args[1], self.m.k().bool_true)
+    }
+
+    /// Lean's `isLabeledSorry?` on `sorryAx`'s arguments: its third a `SorryLabelView` label, as a `Name` literal or
+    /// under `Function.const Unit Name ()`.
+    fn is_labeled_sorry(&mut self, args: &[Expr]) -> bool {
+        let Some(&arg) = args.get(2) else { return false };
+        if let Some(tag) = self.name_literal(arg) {
+            return self.is_sorry_label(tag);
+        }
+        let (f, xs) = self.m.st_ref().app_args(arg);
+        let (function_const, unit) = (self.m.n("Function.const"), self.m.n("Unit.unit"));
+        if !self.m.st_ref().is_const_of(f, function_const) || xs.len() != 4 || !self.m.st_ref().is_const_of(xs[2], unit) {
+            return false;
+        }
+        self.name_literal(xs[3]).is_some_and(|tag| self.is_sorry_label(tag))
+    }
+
+    /// Lean's `SorryLabelView.decode?` succeeds: a macro-scoped `module.line.col.endLine.endCol.utf16.endUtf16._sorry`.
+    fn is_sorry_label(&self, tag: Name) -> bool {
+        let names = &self.m.st_ref().names;
+        if !names.has_macro_scopes(tag) {
+            return false;
+        }
+        let erased = names.erase_macro_scopes(tag);
+        if names.last_str(erased) != Some("_sorry") {
+            return false;
+        }
+        let parts = names.parts(names.prefix(erased));
+        parts.len() >= 7 && parts[parts.len() - 6..].iter().all(|p| matches!(p, crate::name::Part::Num(_)))
+    }
+
+    /// Lean's `Expr.name?`: the `Name` a literal of `Name.anonymous`, `Name.str`, `Name.num` and `Name.mkStr1`…`8`
+    /// denotes.
+    fn name_literal(&mut self, e: Expr) -> Option<Name> {
+        let (f, args) = self.m.st_ref().app_args(e);
+        let head = self.m.st_ref().const_name(f)?;
+        let head_str = self.m.st_ref().names.display(head);
+        let string = |me: &Self, e: Expr| match me.m.st_ref().get(e) {
+            E::Str(i) => Some(me.m.st_ref().ex.strs[i as usize].to_string()),
+            _ => None,
+        };
+        match (head_str.as_str(), args.len()) {
+            ("Lean.Name.anonymous", 0) => Some(Name::ANON),
+            ("Lean.Name.str", 2) => {
+                let p = self.name_literal(args[0])?;
+                let s = string(self, args[1])?;
+                Some(self.m.st().names.str(p, &s))
+            }
+            ("Lean.Name.num", 2) => {
+                let p = self.name_literal(args[0])?;
+                let k = self.nat_literal(args[1])?;
+                Some(self.m.st().names.num(p, k))
+            }
+            (s, n) if s.strip_prefix("Lean.Name.mkStr").is_some_and(|k| k.parse() == Ok(n)) && (1..=8).contains(&n) => {
+                let parts: Vec<String> = args.iter().map(|&a| string(self, a)).collect::<Option<_>>()?;
+                Some(parts.iter().fold(Name::ANON, |p, s| self.m.st().names.str(p, s)))
+            }
+            _ => None,
+        }
+    }
+
+    /// Lean's `rawNatLit? <|> nat?`: a raw natural number literal, or `OfNat.ofNat _ n _` of one.
+    fn nat_literal(&self, e: Expr) -> Option<u64> {
+        let st = self.m.st_ref();
+        if let E::Nat(k) = st.get(e) {
+            return Some(k);
+        }
+        let (f, args) = st.app_args(e);
+        let of_nat = st.const_name(f).is_some_and(|n| st.names.display(n) == "OfNat.ofNat");
+        match (of_nat, args.len()) {
+            (true, 3) => match st.get(args[1]) { E::Nat(k) => Some(k), _ => None },
+            _ => None,
+        }
+    }
+}

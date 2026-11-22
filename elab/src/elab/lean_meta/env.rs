@@ -4685,6 +4685,18 @@ lean_rt::prim! {
     }
 }
 
+/// Lean's `warnIfUsesSorry (decl)` of `addDecl (decl) (forceExpose)` in the caller's Core context and state (`a`,
+/// borrowed): the exception's result when it throws.
+fn warn_if_uses_sorry<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<Option<u64>> {
+    let f = super::fun(rt, "Lean.warnIfUsesSorry");
+    let r = rt.call_borrowing(f, &[a[0], a[2], a[3], bx(0) as u64])? as O;
+    if unsafe { tag(r) } != 0 {
+        return Ok(Some(r as u64));
+    }
+    dec(r);
+    Ok(None)
+}
+
 /// `addDecl`, its arguments `a` borrowed.
 fn add_decl_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     realize::with_core_environment(rt, a[3] as O, |rt| add_decl_active(rt, a))
@@ -4759,10 +4771,21 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let d = a[0] as O;
     match if is_scalar(d) { 4 } else { unsafe { tag(d) } } {
         0..=3 | 5 => {}
-        6 => return add_inductive_decl(rt, a),
+        6 => {
+            if let Some(error) = warn_if_uses_sorry(rt, a)? {
+                return Ok(error);
+            }
+            return add_inductive_decl(rt, a);
+        }
         _ => return super::boundary::meta_error(rt, "addDecl from Lean code: the quotient"),
     }
     let aux = decode_decls(rt, d)?;
+    // `warnIfUsesSorry` before the kernel checks the declaration; it logs nothing unless the declaration mentions
+    // `sorryAx`.
+    let elab = rt.host.elab();
+    if aux.iter().any(|x| elab.has_sorry(x.ty) || elab.has_sorry(x.value)) && let Some(error) = warn_if_uses_sorry(rt, a)? {
+        return Ok(error);
+    }
     // Attributes use the native declaration's equations, while realizations for an already visible
     // declaration run in the attribute's context and keep their original proofs and export metadata.
     let older = rt.host.realizing.last().copied().flatten();
@@ -4858,7 +4881,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             }
         } else {
             let kind = x.kind;
-            rt.host.elab().add_aux_decl(x, None, None);
+            rt.host.elab().push_aux_decl(x, None, None);
             rt.host.elab().fork_on_add(kind, true);
         }
         bindings.push((name, owns_installation));
