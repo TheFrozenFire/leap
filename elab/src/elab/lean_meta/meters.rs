@@ -18,9 +18,46 @@ impl Counts {
     }
 }
 
+/// Publication of one extension's state across the declaration-lifetime boundary, by the path that published it.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Publication { pub calls: u64, pub instructions: u64, pub walked: u64, pub certified: u64 }
+
 thread_local! {
+    static PUBLICATIONS: std::cell::RefCell<rustc_hash::FxHashMap<(usize, &'static str), Publication>> = Default::default();
+    static WALKED: Cell<u64> = const { Cell::new(0) };
     static ENABLED: Cell<bool> = const { Cell::new(false) };
     static COUNTS: Cell<Counts> = const { Cell::new(Counts { active: None, since: 0, totals: [0; 4] }) };
+}
+
+pub(super) fn enabled() -> bool { ENABLED.get() }
+
+/// One object visited by a publication walk.
+#[inline]
+pub(super) fn walked(n: u64) { if ENABLED.get() { WALKED.set(WALKED.get() + n); } }
+
+/// Measure `f`, the publication of extension `index`'s state by `path`; `certified` reads whether its result is
+/// the input itself.
+pub(super) fn publication<T>(index: usize, path: &'static str, f: impl FnOnce() -> T, certified: impl FnOnce(&T) -> bool) -> T {
+    if !ENABLED.get() { return f(); }
+    let (start, walked) = (crate::instr::raw(), WALKED.get());
+    let r = f();
+    let (instructions, walked) = (crate::instr::raw() - start, WALKED.get() - walked);
+    let same = certified(&r);
+    PUBLICATIONS.with(|t| {
+        let mut t = t.borrow_mut();
+        let e = t.entry((index, path)).or_default();
+        e.calls += 1;
+        e.instructions += instructions;
+        e.walked += walked;
+        e.certified += same as u64;
+    });
+    r
+}
+
+pub(super) fn take_publications() -> Vec<((usize, &'static str), Publication)> {
+    let mut v: Vec<_> = PUBLICATIONS.with(|t| t.borrow_mut().drain().collect());
+    v.sort_unstable_by(|a, b| b.1.instructions.cmp(&a.1.instructions));
+    v
 }
 
 pub(super) fn enable() {
