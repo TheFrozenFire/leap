@@ -280,7 +280,7 @@ pub struct AttrCtx {
     /// declaration `A.b` applies its attributes inside namespace `A` (`expandNamespacedDeclaration`), also those
     /// that run after compilation, at the end of the command.
     pub ns: Name,
-    pub active: Vec<Name>,
+    pub active: LocalEntries<Name>,
 }
 
 pub struct Elab<C: Core> {
