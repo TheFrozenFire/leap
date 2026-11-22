@@ -78,12 +78,8 @@ fn map_file(path: &std::path::Path, f: &File, deps: &[Region]) -> Result<Region,
         }
     }
     let begin = begin as usize;
-    let mut hash = blake3::Hasher::new();
-    // Use the identity of the open file that supplies the mapping, including its inode and change time.
-    hash.update(&file_identity(&metadata));
-    hash.update(&(deps.len() as u64).to_le_bytes());
-    for dependency in deps { hash.update(&dependency.fingerprint); }
-    let mut r = Region { base, begin, size, root: std::ptr::null_mut(), fingerprint: *hash.finalize().as_bytes() };
+    let fingerprint = file_fingerprint(&metadata, deps);
+    let mut r = Region { base, begin, size, root: std::ptr::null_mut(), fingerprint };
     if begin == base && deps.iter().all(|d| d.begin == d.base) {
         // The root word follows the header. Reading it with the header leaves unused
         // image parts (including relocation dependencies) out of the resident set.
@@ -92,6 +88,27 @@ fn map_file(path: &std::path::Path, f: &File, deps: &[Region]) -> Result<Region,
         r.root = unsafe { relocate(&r, deps) }.map_err(|e| Error::Format(format!("{}: {e}", path.display())))?;
     }
     Ok(r)
+}
+
+/// Identity of the open file supplying a mapping and the regions its pointers may reference.
+fn file_fingerprint(metadata: &std::fs::Metadata, deps: &[Region]) -> [u8; 32] {
+    let mut hash = blake3::Hasher::new();
+    hash.update(&file_identity(metadata));
+    hash.update(&(deps.len() as u64).to_le_bytes());
+    for dependency in deps { hash.update(&dependency.fingerprint); }
+    *hash.finalize().as_bytes()
+}
+
+impl Region {
+    /// Hash the backing file if it still supplies this mapping.
+    pub fn content_hash(&self, path: &std::path::Path, deps: &[Region]) -> std::io::Result<Option<[u8; 32]>> {
+        let file = File::open(path)?;
+        let metadata = file.metadata()?;
+        if file_fingerprint(&metadata, deps) != self.fingerprint { return Ok(None); }
+        let mut hash = blake3::Hasher::new();
+        hash.update_reader(&file)?;
+        Ok((file_identity(&file.metadata()?) == file_identity(&metadata)).then(|| *hash.finalize().as_bytes()))
+    }
 }
 
 /// Change time also detects in-place rewrites that preserve length and modification time.

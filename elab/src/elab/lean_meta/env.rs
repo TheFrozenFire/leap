@@ -589,7 +589,11 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
         rt.host.exts.envs.insert(module.0, env.clone());
         return Ok(env);
     }
-    let consts = constants_object(&rt.host.exts, rt.host.exts.current_epoch, &rt.host.exts.added_at);
+    // A frame entered for the Lean code the native elaborator runs for shares that code's constants.
+    let consts = match rt.host.core_state.get().map(|state| env_constants(unsafe { ctor_get(*cell_val(state), 0) })) {
+        Some(own) if constants_data(own) == rt.host.exts.current_epoch => { inc(own); own }
+        _ => constants_object(&rt.host.exts, rt.host.exts.current_epoch, &rt.host.exts.added_at),
+    };
     let exts = rt.host.exts.forwarded_exts.as_ref().map_or_else(
         || rt.host.exts.version_object(0), |states| states.clone().into_object());
     let empty_phm = rt.call(rt.host.fns.phm_empty, &[bx(0) as u64, bx(0) as u64, bx(0) as u64, bx(0) as u64])? as O;
@@ -1397,6 +1401,10 @@ fn bind_constants<C: Core>(rt: &mut Rt<H<C>>, names: impl ExactSizeIterator<Item
     let module = rt.host.elab().module;
     let epoch = rt.host.exts.enter_constants_epoch_with_ownership(module, parent, names);
     set_state_epoch(rt, state_ref, epoch);
+    // The native elaborator goes on in the environment of the Core state it runs in, and so do the frames it enters.
+    if rt.host.core_state.get() == Some(state_ref) {
+        select_constants_epoch(rt, unsafe { ctor_get(*cell_val(state_ref), 0) });
+    }
     Some(epoch)
 }
 
@@ -1445,13 +1453,38 @@ pub(super) fn frame_ended<C: Core>(rt: &mut Rt<H<C>>, env: O) {
     if seen > rt.host.exts.frames_epoch {
         rt.host.exts.frames_epoch = seen;
     }
+    // The Lean code the native elaborator runs the frame for shares its Core state: what the frame keeps is in that
+    // state's environment from now on, which what the native elaborator adds next extends.
+    if let Some(state) = rt.host.core_state.get() {
+        adopt_constants(rt, state, env);
+    }
+}
+
+/// The Core state reference `state_ref` with the constants of environment `env` (borrowed) when they extend its own:
+/// the state shares the environment's constants, as Lean's environments are values.
+fn adopt_constants<C: Core>(rt: &mut Rt<H<C>>, state_ref: O, env: O) {
+    let own = unsafe { ctor_get(*cell_val(state_ref), 0) };
+    let (epoch, seen) = (env_epoch(env), env_epoch(own));
+    if !(epoch > seen && rt.host.exts.sees_epoch(epoch, seen)) {
+        return;
+    }
+    if realize::scope(env) != realize::scope(own) {
+        return set_state_epoch(rt, state_ref, epoch);
+    }
+    let consts = env_constants(env);
+    inc(consts);
+    update_state_environment(state_ref, |own| with_env_constants(own, consts));
 }
 
 /// The Lean caller with the Core state reference `state_ref` sees the constants the Lean code of the frames the native
 /// elaborator ran for it added, as the one `Core.State` they share in Lean (a `term_elab` adding a matcher, for
 /// instance).
 pub(super) fn adopt_frames_epoch<C: Core>(rt: &mut Rt<H<C>>, state_ref: O) {
-    let epoch = rt.host.exts.frames_epoch;
+    adopt_epoch(rt, state_ref, rt.host.exts.frames_epoch);
+}
+
+/// The Core state reference `state_ref` at constants epoch `epoch` when that extends its environment's.
+fn adopt_epoch<C: Core>(rt: &mut Rt<H<C>>, state_ref: O, epoch: usize) {
     let seen = unsafe { env_epoch(ctor_get(*cell_val(state_ref), 0)) };
     if epoch > seen && rt.host.exts.sees_epoch(epoch, seen) {
         set_state_epoch(rt, state_ref, epoch);
@@ -3167,6 +3200,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     if rt.host.exts.visible.as_deref() == Some(&visible) && *rt.host.exts.project == project && same_order {
         forget_states(rt);
         rt.host.exts.forget_terms();
+        if super::file_build() { rt.host.exts.realizations.end_module(); }
         return;
     }
     let compact_order: Vec<_> = order.iter().map(|(m, private)| (rt.host.exts.intern_module(m), *private)).collect();
@@ -3194,7 +3228,10 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     rt.host.exts.ordered_entries.clear();
     if let Some(paths) = &mut rt.host.exts.imported_paths { paths.release_unused(); }
     rt.host.exts.forget_terms();
-    if super::file_build() { rt.host.hs.collect_lasting(); }
+    if super::file_build() {
+        rt.host.hs.collect_lasting();
+        rt.host.exts.realizations.end_module();
+    }
 }
 
 /// Forget the extension states and constant forms computed for the current module.
@@ -3482,11 +3519,6 @@ fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, memo: &mut FxHashMap<Na
 /// The IR declaration named `n` (borrowed) that a finished build module exports.
 pub fn build_ir_decl<C: Core>(rt: &Rt<H<C>>, n: O) -> Option<O> {
     rt.host.exts.build_ir.get(&lean_rt::name::name_string(n)).map(|d| d.0)
-}
-
-/// The IR declarations build module `module` exports (`Lean.IR.declMapExt`'s entries), once its exports are mapped.
-pub fn module_ir_decls<C: Core>(rt: &Rt<H<C>>, module: &str) -> Option<O> {
-    rt.host.exts.module_ir_entries.get(module)?.get("Lean.IR.declMapExt").copied()
 }
 
 /// How build module `module`'s IR (its exported `.ir` entries, `exportIREntries`) differs from stock's `.ir` of the
