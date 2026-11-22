@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""snap-schema.py files REV | rev REV | published: the elab.bin schema (info.rs's SCHEMA, a fingerprint of the sources
+"""snap-schema.py files REV | rev REV | published SCRATCH: the elab.bin schema (info.rs's SCHEMA, a fingerprint of the sources
 of the snapshot's types) as hex. `files REV` lists the sources SCHEMA reads (paths in the repository); `rev REV`
 computes SCHEMA of revision REV; `published` reads it from the four shared snapshots' elab.bin and simp.bin
-(~/code/leap-scratch/snap/{mathlib,comppoly,compstark,aeneas}), printing `mixed` when they differ and `missing` when one
+(SCRATCH/snap/{mathlib,comppoly,compstark,aeneas}), printing `mixed` when they differ and `missing` when one
 is missing."""
 import re, struct, subprocess, sys
 from pathlib import Path
@@ -36,15 +36,19 @@ def schema(rev):
     return f'{s:016x}'
 
 
-def published():
+def published(scratch):
     seen = set()
     for p in ('mathlib', 'comppoly', 'compstark', 'aeneas'):
         for f in ('elab.bin', 'simp.bin'):
-            path = Path.home() / 'code/leap-scratch/snap' / p / f
-            if not path.exists():
+            path = scratch / 'snap' / p / f
+            try:
+                with path.open('rb') as stream:
+                    header = stream.read(16)
+            except FileNotFoundError:
                 return 'missing'
-            with path.open('rb') as stream:
-                seen.add(f'{struct.unpack("<QQ", stream.read(16))[1]:016x}')
+            if len(header) != 16:
+                return 'missing'
+            seen.add(f'{struct.unpack("<QQ", header)[1]:016x}')
     return seen.pop() if len(seen) == 1 else 'mixed'
 
 
@@ -53,4 +57,4 @@ if sys.argv[1] == 'files':
 elif sys.argv[1] == 'rev':
     print(schema(sys.argv[2]))
 else:
-    print(published())
+    print(published(Path(sys.argv[2])))
