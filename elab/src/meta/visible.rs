@@ -260,9 +260,7 @@ impl Meta {
                 self.index_instance_registration(index as u32);
             }
             self.extend_instance_view(first, rebuild);
-            if let crate::record::Record::Instance { name, class, priority, synth_order, scope, keys } = r {
-                self.synth.change_view((name, class, priority, synth_order, scope, keys));
-            }
+            self.registered_view(r);
         }
         // Instance answers and candidates kept across declarations were found under the reducibility settings in force.
         if let crate::record::Record::Reducibility { name, status, scope } = r {

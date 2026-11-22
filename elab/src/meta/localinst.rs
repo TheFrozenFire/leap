@@ -77,6 +77,13 @@ impl Meta {
         }
     }
 
+    /// The instance view after registering the instance record `r`.
+    pub(super) fn registered_view(&mut self, r: &crate::record::Record) {
+        if let crate::record::Record::Instance { name, class, priority, synth_order, scope, keys } = r {
+            self.synth.change_view((name, class, priority, synth_order, scope, keys));
+        }
+    }
+
     fn invalidate_instance_scope(&mut self) {
         self.environment_generation += 1;
         self.entries_changed();
@@ -346,6 +353,7 @@ mod tests {
         assert!(m.info.add_record(&mut m.st.names, &record, ALWAYS));
         m.index_instance_registration(index as u32);
         m.extend_instance_view(index, rebuild);
+        m.registered_view(&record);
     }
 
     fn chosen(m: &mut Meta, ty: crate::expr::Expr) -> Option<Name> {
