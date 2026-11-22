@@ -1588,6 +1588,12 @@ def simpStateWith (s : Simp.State) (used : Array Meta.Origin) (usedCounts triedC
 def isSimprocDecl (n : Name) (env : Environment) (opts : Options) : IO Bool := do
   IO.ofExcept (← runCoreIO (Simp.isSimproc n) env opts)
 
+/-- `env` with the auxiliary lemma `name` the native elaborator made in the module-local auxiliary lemma cache, as
+`mkAuxLemma`'s `mkNewAuxLemma` enters a new one. -/
+def addCachedAuxLemma (env : Environment) (name : Name) (levelParams : List Name) (type : Expr) (isPrivate defeq : Bool) :
+    Environment :=
+  auxLemmasExt.modifyState env fun ⟨lemmas⟩ => ⟨lemmas.insert { type, isPrivate, defeq } (name, levelParams)⟩
+
 /-- The lemma for this statement and visibility in the module-local auxiliary lemma cache. -/
 def cachedAuxLemma (s : AuxLemmas) (type : Expr) (isPrivate defeq : Bool) : Name :=
   (s.lemmas.find? { type, isPrivate, defeq }).map (·.1) |>.getD .anonymous
