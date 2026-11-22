@@ -1035,7 +1035,10 @@ impl<C: Core> Elab<C> {
             }
             self.elab_inductives(&views, &vars, unsafe_ && !coinductive)
         })();
+        // `end_local_scope`: what local attributes added inside the declaration's namespace stays.
+        let added = self.scope.local_attrs_since(scope.local_attrs_len());
         self.scope = scope;
+        self.scope.add_local_attrs(added);
         self.scope.sync(&mut self.m);
         let super::inductive::InductiveBlock { constants: block, mut structures, structure_parameters } = r?;
         self.commit_aux_since(before_aux)?;
