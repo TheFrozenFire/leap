@@ -6,7 +6,7 @@ first-parent commits after the previous run's revision up to OUT's. Both endpoin
 data the probes read: an item is bisected when it fails at OUT's revision and passes at the previous one; one that
 fails at both fails through the data (or another input that changed), not a commit. Each round runs probe.sh at the midpoint of every open range, all ranges in parallel on validation slots,
 with only the parts the range's items need (the term corpus, a project's verification corpus, a project's file build
-restricted to the item modules, the rc-check part), and splits the range's items by whether they pass there. A culprit
+restricted to the item modules, a paired full-project build for peak PSS, the rc-check part), and splits the range's items by whether they pass there. A culprit
 that is a merge (a landing) is followed into the parent where its items fail, bisecting that parent's first-parent
 commits since the merge base, until the culprits are commits that are not merges, or a merge whose parents pass on
 their own. Writes OUT/culprits.txt (each culprit commit with the branch it landed from and its items, then the items
