@@ -535,7 +535,7 @@ opaque runFixedTerm (id : Nat) : Term.FixedTermElab
 up as its own: the metavariable as an expression, and what its kind needs. -/
 inductive PendingOut where
   | typeClass (mvar : Expr) (ref : Syntax) (extra? : Option MessageData)
-  | coe (mvar : Expr) (expectedType e : Expr)
+  | coe (mvar : Expr) (expectedType e : Expr) (header? : Option String) (f? : Option Expr)
   | tactic (mvar : Expr) (code : Syntax) (kind : Term.TacticMVarKind) (context : Term.SavedContext) (delayOnMVars : Bool)
   | postponed (mvar : Expr) (stx : Syntax) (context : Term.SavedContext)
 
@@ -554,7 +554,7 @@ def pendingOuts (ts : Term.State) : Array PendingOut :=
   ts.pendingMVars.reverse.toArray.filterMap fun m => ts.syntheticMVars.get? m |>.map fun d =>
     match d.kind with
     | .typeClass extra? => .typeClass (.mvar m) d.stx extra?
-    | .coe _ expectedType e .. => .coe (.mvar m) expectedType e
+    | .coe header? expectedType e f? _ => .coe (.mvar m) expectedType e header? f?
     | .tactic code ctx kind delayOnMVars => .tactic (.mvar m) code kind ctx delayOnMVars
     | .postponed ctx => .postponed (.mvar m) d.stx ctx
 
