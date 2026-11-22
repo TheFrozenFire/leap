@@ -1107,7 +1107,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         let mut moved: FxHashMap<Expr, Expr> = FxHashMap::default();
         for (k, d, old) in decls {
             let before = rt.host.hs.mvar_of.get(&NameKey(k)).copied();
-            let undeclared = before.is_some_and(|j| rt.host.elab().m.mdecl(j).lctx == crate::meta::UNDECLARED);
+            let undeclared = before.is_some_and(|j| !rt.host.elab().m.mdecl(j).declared());
             if let Some(j) = before
                 && !undeclared
                 && !redeclared(old, d, 6)
@@ -1366,7 +1366,7 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     let mut decls: Vec<u32> = reach.iter().copied()
         .filter(|&i| i as usize >= known || rt.host.sync.versions[top].skipped.contains(&i))
         .collect();
-    decls.retain(|&i| rt.host.elab().m.mdecl(i).lctx != crate::meta::UNDECLARED);
+    decls.retain(|&i| rt.host.elab().m.mdecl(i).declared());
     decls.sort_unstable();
     if decls.is_empty() && fresh.is_empty() && !levels_new {
         return Ok(m);

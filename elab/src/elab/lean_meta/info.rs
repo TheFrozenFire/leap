@@ -639,6 +639,10 @@ impl Conv {
             let x = self.mvars[i];
             i += 1;
             let d = rt.host.elab().m.mdecl(x).clone();
+            // Lean's own metavariables keep Lean's declarations, as the meta layer's synchronization leaves them.
+            if !d.declared() {
+                continue;
+            }
             let un = syntax::lean_name(&mut rt.host, d.user_name);
             let lctx = self.lctx(rt, d.lctx)?;
             let insts = self.insts(rt, d.lctx)?;

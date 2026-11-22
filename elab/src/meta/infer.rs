@@ -96,7 +96,7 @@ impl Meta {
                 err(format!("unknown free variable '{}'", self.st.names.display(self.fvars[x as usize].name)))
             }
             E::FVar(x) => Ok(self.fvars[x as usize].ty),
-            E::MVar(m) if self.mvars[m as usize].lctx == super::UNDECLARED => {
+            E::MVar(m) if !self.mvars[m as usize].declared() => {
                 err(format!("unknown metavariable '?{}'", self.st.names.display(self.mvars[m as usize].user_name)))
             }
             E::MVar(m) => Ok(self.mvars[m as usize].ty),
@@ -359,7 +359,7 @@ impl Meta {
                 (ps.len() == us.len()).then_some((ty, LSub(ps, us)))
             }
             E::FVar(x) if self.fvars[x as usize].home != super::UNDECLARED => Some((self.fvars[x as usize].ty, LSub::default())),
-            E::MVar(m) if self.mvars[m as usize].lctx != super::UNDECLARED => Some((self.mvars[m as usize].ty, LSub::default())),
+            E::MVar(m) if self.mvars[m as usize].declared() => Some((self.mvars[m as usize].ty, LSub::default())),
             _ => None,
         }
     }
