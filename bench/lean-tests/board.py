@@ -23,6 +23,13 @@ def rows(name):
     return [json.loads(l) for l in p.read_text().splitlines()] if p.exists() else []
 
 
+def publish(name, text):
+    path = out / name
+    tmp = path.with_name(path.name + '.tmp')
+    tmp.write_text(text)
+    tmp.replace(path)
+
+
 def normal(text):
     text = str(text or '').strip().splitlines()[0] if str(text or '').strip() else ''
     return re.sub(r'\s+', ' ', re.sub(r'`[^`]*`|«[^»]*»|_private\S*|\S*[.]\S+|\d+', '…', text)).strip()[:90]
@@ -51,9 +58,7 @@ if generation.is_file():
         path = out / f'ours-{k}.jsonl'
         if not (out / 'finished').is_file():
             results = checkpoint_rows(out / f'checkpoints-{k}', count)
-            tmp = path.with_suffix('.tmp')
-            tmp.write_text(''.join(json.dumps(results[i]) + '\n' for i in sorted(results)))
-            tmp.replace(path)
+            publish(path.name, ''.join(json.dumps(results[i]) + '\n' for i in sorted(results)))
         shards.append((len(rows(path.name)), count))
 items = [json.loads(l) for l in (prep / 'items.jsonl').read_text().splitlines()]
 stock = {(r['dir'], r['name']): r for r in map(json.loads, (prep / 'stock.jsonl').read_text().splitlines())}
@@ -103,7 +108,7 @@ if both:
     lines += ['', f'Instructions for the {len(both)} files both pass: ours {a / 1e9:.1f} G, stock {b / 1e9:.1f} G ({a / b:.2f}×; ours '
               'counts the module build, stock the whole `lean` process).']
 passes = sorted(f'lean-tests {r["dir"]}/{r["name"]}.lean' for r in ours if r['pass'])
-(out / 'passes.txt').write_text(''.join(p + '\n' for p in passes))
+publish('passes.txt', ''.join(p + '\n' for p in passes))
 rev = (out / 'revision').read_text().strip() if (out / 'revision').exists() else None
 
 
@@ -129,10 +134,10 @@ if rev and complete:
         ran = {f'lean-tests {r["dir"]}/{r["name"]}.lean' for r in ours}
         before = {x for x in (prev / 'passes.txt').read_text().splitlines() if x in ran}
         lost = sorted(before - set(passes))
-        (out / 'previous').write_text(prev.name + '\n')
-        (out / 'newly-failing.txt').write_text(''.join(x + '\n' for x in lost))
+        publish('previous', prev.name + '\n')
+        publish('newly-failing.txt', ''.join(x + '\n' for x in lost))
         lines += ['', f'Against {prev.name}: {len(lost)} newly failing, {len(set(passes) - before)} newly passing.']
-(out / 'board.md').write_text('\n'.join(lines) + '\n')
+publish('board.md', '\n'.join(lines) + '\n')
 print('\n'.join(lines))
 
 if '--require-complete' in sys.argv[2:] and not complete:

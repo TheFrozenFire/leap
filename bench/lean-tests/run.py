@@ -322,6 +322,8 @@ def build(out, shard, shards, files):
     checkpoint_env = os.environ.get('LEAP_BUILD_CHECKPOINTS')
     checkpoints = Path(checkpoint_env) if checkpoint_env else None
     results = checkpoint_rows(checkpoints, len(targets)) if checkpoints else {}
+    if results:
+        print(f'Resuming shard {shard} with {len(results)} of {len(targets)} tests checkpointed', flush=True)
     # Daily jobs use a temporary directory so remote-run only transfers completed rows.
     temp = tempfile.TemporaryDirectory(dir=checkpoints.parent) if checkpoints else None
     work = Path(temp.name) if temp else out / f'work-{shard}'
