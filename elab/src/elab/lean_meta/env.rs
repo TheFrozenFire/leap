@@ -2673,6 +2673,36 @@ pub fn changed_plain_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> 
 }
 
 impl<C: Core> crate::elab::Elab<C> {
+    /// Enter the auxiliary lemma `name` the native elaborator made into the `auxLemmasExt` of the environment Lean
+    /// code sees (the caller's in a Lean callback), so that Lean's `mkAuxLemma` finds it as it finds its own.
+    pub(in crate::elab) fn share_aux_lemma(&mut self, name: Name, lparams: &[Name], ty: crate::expr::Expr, private: bool, defeq: bool) {
+        if !super::Meta::<C>::loaded() { return; }
+        let Some(mut meta) = super::Meta::enter(self) else { return };
+        let rt = &mut meta.rt;
+        let result = (|| -> R<()> {
+            let module = rt.elab().module;
+            let env = match rt.host.core_state.get() {
+                Some(cell) => State::retain(unsafe { ctor_get(*cell_val(cell), 0) }),
+                None => environment(rt, module)?,
+            };
+            let ext = State(rt.call(rt.host.fns.aux_lemma_cache[0], &[])? as O);
+            let idx = ext_idx(ext.0);
+            let f = super::fun(rt, "Leap.addCachedAuxLemma");
+            // `lean_name` lends a name the host keeps.
+            let n = lean_name(&mut rt.host, name);
+            let ps = State(lparams.iter().rev().fold(bx(0), |tail, &p| {
+                let head = lean_name(&mut rt.host, p);
+                inc(head);
+                mk(1, &[head, tail], 0)
+            }));
+            let ty = State(expr(&mut rt.host, ty).into_raw());
+            let env1 = State(rt.call_borrowing(f, &[env.0 as u64, n as u64, ps.0 as u64, ty.0 as u64, private as u64, defeq as u64])? as O);
+            carry(rt, env1.0, &[idx])
+        })();
+        drop(meta);
+        result.unwrap_or_else(|e| panic!("meta layer: auxLemmasExt entry: {e:?}"))
+    }
+
     /// Look up a lemma created by Lean code in its current environment's `auxLemmasExt`.
     pub(in crate::elab) fn interpreted_aux_lemma(&mut self, ty: crate::expr::Expr, private: bool, defeq: bool) -> Option<Name> {
         if !super::Meta::<C>::loaded() { return None; }
