@@ -184,8 +184,6 @@ pub struct MetaHost<C: Core> {
     frozen_mctxs: info::FrozenContexts,
     /// The `[deprecated_arg]` entries of the declarations whose applications named arguments so far in the module.
     pub(in crate::elab) deprecated_args: FxHashMap<crate::name::Name, Vec<(crate::name::Name, Option<crate::name::Name>)>>,
-    /// Whether Lean's unknown identifier errors add hints, by name, exporting scope and environment size.
-    pub(in crate::elab) unknown_id_hints: FxHashMap<(crate::name::Name, bool, usize), bool>,
     /// Macros and tactic elaborators by syntax kind, in import order, with the namespace scoped ones need.
     macros: FxHashMap<NameKey, Vec<Entry>>,
     /// The macro attribute's environment extension and the state used for negative lookups.
@@ -860,7 +858,6 @@ impl<C: Core> Meta<C> {
             info_conv: None,
             frozen_mctxs: Default::default(),
             deprecated_args: FxHashMap::default(),
-            unknown_id_hints: FxHashMap::default(),
             macros: FxHashMap::default(),
             macro_extension: None,
             macro_state: None,
@@ -1923,7 +1920,6 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     let rt = &mut meta.rt;
     rt.host.frozen_mctxs.clear();
     rt.host.deprecated_args.clear();
-    rt.host.unknown_id_hints.clear();
     let source = mk_string(text);
     mark_persistent(source);
     rt.host.source = source;
@@ -2868,6 +2864,11 @@ impl<C: Core> Elab<C> {
 
     /// Lean's throwError captures the diagnostic before speculative elaboration can restore its state.
     pub(crate) fn structured_message(&mut self, text: String, msg: crate::meta::Msg) -> crate::meta::ErrMsg {
+        if let crate::meta::Msg::Throw { lean, args } = &msg && args.is_empty() && lean.context_free() {
+            let mut deferred = crate::meta::ErrMsg::deferred_throw(text, msg);
+            deferred.set_ref(&self.get_ref().clone());
+            return deferred;
+        }
         self.capture_message(text.into(), |text| match msg {
             crate::meta::Msg::Text => messages::NativeAction::Text(text.text().into()),
             msg => messages::NativeAction::Throw(msg),
@@ -2967,15 +2968,14 @@ impl<C: Core> Elab<C> {
             let severity = if severity == Severity::Warning && self.scope_option("warningAsError").as_deref() == Some("true") {
                 Severity::Error
             } else { severity };
-            let name = msg.error_name().map(|n| self.m.st_ref().names.display(n));
-            self.messages.push(Message { line, column, end: None, name, severity, text: msg.into_text(), lean: None });
+            self.messages.push(Message { line, column, end: None, name: None, severity, text: msg.into_text(), lean: None });
             return Ok(());
         };
         let rt = &mut meta.rt;
         let caller = std::mem::replace(&mut rt.host.elab, self);
         let result = (|| {
             let sev = bx(severity as usize) as u64;
-            if let Some(data) = msg.structure() {
+            if let Some(data) = boundary::observed_structure(rt, &msg)? {
                 let data = data.data(rt)?;
                 messages::run_frame(rt, reference, self.m.lctx(), &[], |rt, spec| {
                     let f = fun(rt, "Leap.nativeStructuredMessage");
@@ -2987,8 +2987,7 @@ impl<C: Core> Elab<C> {
                 let text = mk_string(&msg);
                 let f = rt.find_str("Leap.nativeTextMessage").expect("Leap.nativeTextMessage");
                 let stop = stop.map_or(bx(0), |p| env::some(bx(p as usize)));
-                let name = msg.error_name().map_or(bx(0), |n| env::some(syntax::lean_name(&mut rt.host, n)));
-                let m = env::State(rt.call(f, &[bx(start as usize) as u64, stop as u64, sev, text as u64, name as u64, opts, bx(0) as u64])? as O);
+                let m = env::State(rt.call(f, &[bx(start as usize) as u64, stop as u64, sev, text as u64, opts, bx(0) as u64])? as O);
                 messages::append(rt, m.0)?;
             }
             Ok(())

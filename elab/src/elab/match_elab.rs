@@ -322,6 +322,7 @@ impl<C: Core> Elab<C> {
         self.elab_term(&body, expected, true, true)
     }
 
+
     /// Lean's `elabMatchAux`.
     fn elab_match_aux(&mut self, generalizing: Option<bool>, discr_stxs: &[Syntax], alts: Vec<AltView>, motive: &Syntax, expected: Expr) -> R<Expr> {
         let generalizing = if motive.nargs() > 0 {

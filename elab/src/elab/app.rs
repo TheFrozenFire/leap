@@ -644,10 +644,12 @@ impl<C: Core> Elab<C> {
     ) -> R<()> {
         let n = id.ident_name().unwrap();
         let cands = match self.resolve_name_cands(n, id.pre(), us) {
-            Ok(c) if c.is_empty() && self.auto_bound.is_some() && self.auto_bound_name_ok(n) => return Err(Ex::AutoBound(n)),
             Ok(c) if c.is_empty() => {
-                let r = self.with_ref(id, |me| me.throw_unknown_identifier(n));
-                results.push((r, None));
+                let result = self.with_ref(id, |me| me.throw_unknown_app_identifier(n));
+                if let Err(ex @ Ex::AutoBound(_)) = result {
+                    return Err(ex);
+                }
+                results.push((result, None));
                 return Ok(());
             }
             Ok(c) => c,
@@ -815,43 +817,6 @@ impl<C: Core> Elab<C> {
 
     pub(super) fn elab_app_lvals_pub(&mut self, f: Expr, lvals: Vec<LVal>) -> R<Expr> {
         self.elab_app_lvals(f, lvals, Vec::new(), Vec::new(), None, false, false)
-    }
-
-    /// `elabAppFnId`'s `throwUnknownIdWithSuggestions n`, at the current reference.
-    pub(super) fn throw_unknown_identifier<T>(&mut self, n: Name) -> R<T> {
-        let auto_bound = (self.auto_bound.is_some() || self.auto_bound_disabled) && !self.auto_bound_forbidden.contains(&n);
-        if self.unknown_id_has_hints(n)? {
-            let d = self.m.st().names.erase_macro_scopes(n);
-            let text = format!("Unknown identifier `{}`", self.m.st().names.display(d));
-            let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::UnknownIdentifier { name: n, auto_bound }, args: Vec::new() };
-            return Err(Ex::Error(self.structured_message(text, msg)));
-        }
-        // `throwUnknownNameWithSuggestions n` with nothing to suggest: `n` as `ppConstNameWithInfos` writes an
-        // unknown constant (sanitized), and in an auto-bound context why it was not bound.
-        let shown = {
-            let names = &mut self.m.st().names;
-            let sanitized = crate::pretty::sanitize::Sanitizer::new(true).sanitize_name(names, n);
-            let sanitized = if names.has_macro_scopes(n) { sanitized } else { n };
-            crate::pretty::names::to_string(names, sanitized)
-        };
-        let mut text = format!("Unknown identifier `{shown}`");
-        if auto_bound {
-            let names = &self.m.st_ref().names;
-            let atomic = names.prefix(n).is_anon() && names.last_str(n).is_some_and(|s| !s.is_empty());
-            let allowed = self.m.opts().auto_implicit;
-            let relaxed = self.m.opts().relaxed_auto_implicit;
-            if atomic && !(allowed && (relaxed || names.last_str(n).is_some_and(super::decl::auto_bound_suffix_ok))) {
-                let why = if !allowed {
-                    "because the `autoImplicit` option is set to `false`."
-                } else {
-                    "because it has multiple characters while the `relaxedAutoImplicit` option is set to `false`."
-                };
-                text.push_str(&format!("\n\nNote: It is not possible to treat `{shown}` as an implicitly bound variable here {why}"));
-            }
-        }
-        let name = self.m.n("lean.unknownIdentifier");
-        let reference = self.get_ref().clone();
-        Err(Ex::Error(crate::meta::ErrMsg::named(text, name, &reference)))
     }
 
     /// Lean's `elabExplicitUnivs`: the levels of `.{us,*}`, right to left (`foldrM`), as auto-bound universes are
@@ -1885,6 +1850,27 @@ impl<C: Core> Elab<C> {
         self.with_ref(&na.reference, |me| Err(Ex::Error(me.structured_message(text, msg))))
     }
 
+    fn throw_unknown_app_identifier(&mut self, ident: Name) -> R<Expr> {
+        let hidden = if self.module_file && self.exporting() {
+            self.with_exporting(false, |me| Ok(me.resolve_global(ident)))?
+        } else {
+            Vec::new()
+        };
+        let hidden_hint = match hidden.as_slice() {
+            [(name, _)] => Some(*name),
+            _ => None,
+        };
+        let auto_bound = hidden_hint.is_none() && self.auto_bound.is_some() && !self.auto_bound_forbidden.contains(&ident);
+        if auto_bound && self.auto_bound_name_ok(ident) {
+            return Err(Ex::AutoBound(ident));
+        }
+        let names = &self.m.st_ref().names;
+        let text = format!("Unknown identifier `{}`", names.display(names.erase_macro_scopes(ident)));
+        let hint = hidden_hint.unwrap_or(ident);
+        let message = Msg::Throw { lean: LeanThrow::UnknownIdentifier { ident, hint, auto_bound }, args: Vec::new() };
+        Err(Ex::Error(self.structured_message(text, message)))
+    }
+
     /// The function type is still not a forall after synthesis and coercion.
     fn throw_application_function_expected(&mut self, state: &AppState) -> R<Expr> {
         use crate::meta::msg_data::MsgData;
@@ -1907,12 +1893,16 @@ impl<C: Core> Elab<C> {
                 MsgData::indent_d(arg),
             ]));
         }
-        if let E::FVar(id) = self.m.st_ref().get(state.f)
-            && self.auto_bound.as_ref().is_some_and(|vars| vars.contains(&state.f))
-        {
-            parts.push(MsgData::AutoImplicitFailure { name: self.m.local_name(self.m.lctx(), id), expected: "a function" });
-        }
+        parts.extend(self.auto_implicit_failure_hint(state.f, "a function"));
         self.throw_msg(MsgData::Compose(parts))
+    }
+
+    pub(super) fn auto_implicit_failure_hint(&self, e: Expr, expected: &'static str) -> Option<crate::meta::msg_data::MsgData> {
+        let E::FVar(id) = self.m.st_ref().get(e) else { return None };
+        self.auto_bound.as_ref()?.contains(&e).then(|| crate::meta::msg_data::MsgData::AutoImplicitFailure {
+            name: self.m.local_name(self.m.lctx(), id),
+            expected,
+        })
     }
 }
 

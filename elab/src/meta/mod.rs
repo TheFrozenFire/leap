@@ -61,9 +61,10 @@ pub struct ErrMsg(Box<ErrBody>);
 struct ErrBody {
     reference: Option<crate::syntax::Syntax>,
     text: String,
-    /// The error name of a plain message (`throwNamedError`'s, which tags it `kindOfErrorName`).
-    error_name: Option<crate::name::Name>,
     structure: Option<crate::elab::lean_meta::StructuredMessage>,
+    /// A Lean throw that reads no local or metavariable context, made into the structure only when the message is
+    /// observed (logged, or raised into Lean code), so errors the elaborator catches and discards cost no Lean call.
+    deferred: Option<Msg>,
 }
 
 #[derive(Clone)]
@@ -272,8 +273,7 @@ pub enum LeanThrow {
     /// `addLValArg`'s failure to find a parameter of type `base ...` (the arguments: the function, the function
     /// before coercion, the value).
     LValNoParameter { base: Name, coerced: bool },
-    /// `elabAppFnId`'s `throwUnknownIdWithSuggestions n`, inside an auto-bound context or not.
-    UnknownIdentifier { name: Name, auto_bound: bool },
+    UnknownIdentifier { ident: Name, hint: Name, auto_bound: bool },
     DeclarationValueLevel(Name),
     InductiveTypeLevel(Name),
     InductiveFieldLevel(Name),
@@ -309,10 +309,10 @@ impl LeanThrow {
             Self::TypeMismatch(n) => smallvec::smallvec![n],
             Self::DottedAtomic(n) | Self::DottedNoExpectedType(n) | Self::DottedInvalidType(n) | Self::DottedPrivate(n) => smallvec::smallvec![n],
             Self::DottedUnknown { ident, full } => smallvec::smallvec![ident, full],
+            Self::UnknownIdentifier { ident, hint, .. } => smallvec::smallvec![ident, hint],
             Self::DeclarationValueLevel(n) | Self::InductiveTypeLevel(n) | Self::InductiveFieldLevel(n) | Self::InductiveCtorLevel(n) | Self::InferredFieldType(n) | Self::UnknownConstant(n) => smallvec::smallvec![n],
             Self::UnassignedLevels(LevelErrorSite::Binder(n) | LevelErrorSite::Field(n) | LevelErrorSite::FieldDefault(n)) => smallvec::smallvec![n],
             Self::ProjectedFieldType { field, parent } | Self::InheritedFieldType { field, parent } => smallvec::smallvec![field, parent],
-            Self::UnknownIdentifier { name, .. } => smallvec::smallvec![name],
             Self::LValUnusableParameter { user_name, .. } => smallvec::smallvec![user_name],
             Self::LValNoParameter { base, .. } => smallvec::smallvec![base],
             _ => smallvec::SmallVec::new(),
@@ -348,9 +348,10 @@ impl LeanThrow {
             LeanThrow::ParentTypeMismatch => "Leap.throwParentTypeMismatch",
             LeanThrow::InferredFieldType(_) => "Leap.throwInferredFieldType",
             LeanThrow::UnknownConstant(_) => "Leap.throwUnknownConstInTerm",
-            LeanThrow::UnknownIdentifier { .. } => "Leap.throwUnknownId",
             LeanThrow::LValUnusableParameter { .. } => "Leap.throwLValUnusableParameter",
             LeanThrow::LValNoParameter { .. } => "Leap.throwLValNoParameter",
+            LeanThrow::UnknownIdentifier { auto_bound: true, .. } => "Leap.throwAppUnknownAutoImplicit",
+            LeanThrow::UnknownIdentifier { auto_bound: false, .. } => "Leap.throwAppUnknownIdentifier",
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
             LeanThrow::TypeMismatch(_) => "Leap.throwTypeMismatch",
             LeanThrow::DecideFailed => "Leap.throwDecideFailed",
@@ -395,6 +396,14 @@ impl LeanThrow {
     }
 }
 
+impl LeanThrow {
+    /// Whether Lean's function reads nothing of the local and metavariable contexts (only its arguments, the
+    /// environment, options, namespace, open declarations and reference), so its message can be made later.
+    pub(crate) fn context_free(&self) -> bool {
+        matches!(self, LeanThrow::UnknownIdentifier { .. } | LeanThrow::UnknownConstant(_))
+    }
+}
+
 impl ErrMsg {
     pub(crate) fn reference(&self) -> Option<&crate::syntax::Syntax> { self.0.reference.as_ref() }
     pub(crate) fn set_ref(&mut self, reference: &crate::syntax::Syntax) {
@@ -409,15 +418,12 @@ impl ErrMsg {
     pub(crate) fn structure(&self) -> Option<&crate::elab::lean_meta::StructuredMessage> {
         self.0.structure.as_ref()
     }
-    /// A plain message with the error name `name`, at `reference`.
-    pub(crate) fn named(text: String, name: crate::name::Name, reference: &crate::syntax::Syntax) -> Self {
-        let mut msg = ErrMsg::from(text);
-        msg.0.error_name = Some(name);
-        msg.set_ref(reference);
-        msg
+    /// The message `text` whose structure is the context-free throw `msg`, made when observed.
+    pub(crate) fn deferred_throw(text: String, msg: Msg) -> Self {
+        ErrMsg(Box::new(ErrBody { reference: None, text, structure: None, deferred: Some(msg) }))
     }
-    pub(crate) fn error_name(&self) -> Option<crate::name::Name> {
-        self.0.error_name
+    pub(crate) fn deferred(&self) -> Option<&Msg> {
+        self.0.deferred.as_ref()
     }
     pub fn into_text(self) -> String {
         self.0.text
@@ -429,7 +435,7 @@ impl ErrMsg {
 
 impl From<String> for ErrMsg {
     fn from(text: String) -> ErrMsg {
-        ErrMsg(Box::new(ErrBody { reference: None, text, error_name: None, structure: None }))
+        ErrMsg(Box::new(ErrBody { reference: None, text, structure: None, deferred: None }))
     }
 }
 

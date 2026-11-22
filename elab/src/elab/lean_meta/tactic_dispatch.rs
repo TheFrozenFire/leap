@@ -225,34 +225,6 @@ impl<C: Core> Elab<C> {
         Ok(found)
     }
 
-    /// Whether Lean's unknown identifier error for `n` adds hints (`Leap.unknownIdHasHints`), for the environment as it
-    /// is; without the meta layer there are none.
-    pub(in crate::elab) fn unknown_id_has_hints(&mut self, n: Name) -> R<bool> {
-        let Some(meta) = Meta::<C>::get() else { return Ok(false) };
-        let key = (n, self.exporting(), self.m.env().len());
-        if let Some(&hints) = meta.rt.host.unknown_id_hints.get(&key) {
-            return Ok(hints);
-        }
-        let rt = &mut meta.rt;
-        let outer = std::mem::replace(&mut rt.host.elab, self);
-        let result = messages::run_frame(rt, self.get_ref(), self.m.lctx(), &[], |rt, spec| {
-            let f = fun(rt, "Leap.unknownIdHasHints");
-            let name = syntax::lean_name(&mut rt.host, n);
-            rt.call_borrowing(f, &[spec as u64, name as u64, bx(0) as u64])
-        }).map(|out| out.0 as usize != bx(0) as usize);
-        rt.host.elab = outer;
-        let hints = result.map_err(|Trap(t)| Ex::error(t))?;
-        meta.rt.host.unknown_id_hints.insert(key, hints);
-        Ok(hints)
-    }
-
-    /// Attributes Lean code applies can add suggestions for unknown identifiers.
-    pub(in crate::elab) fn forget_unknown_id_hints(&mut self) {
-        if let Some(meta) = Meta::<C>::get() {
-            meta.rt.host.unknown_id_hints.clear();
-        }
-    }
-
     /// `decl`'s `[deprecated_arg]` entries change.
     pub(in crate::elab) fn forget_deprecated_args(&mut self, decl: Name) {
         if let Some(meta) = Meta::<C>::get() {

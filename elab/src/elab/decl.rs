@@ -1108,7 +1108,7 @@ impl<C: Core> Elab<C> {
                 let vars_stx = t.arg(2);
                 let vars: Vec<Syntax> = if vars_stx.nargs() > 0 { vars_stx.arg(0).args().to_vec() } else { Vec::new() };
                 if vars_stx.nargs() > 0 && vars.is_empty() {
-                    return err("no extra parameters bounds, please omit the `=>`");
+                    return self.with_ref(&t, |el| el.throw_msg("no extra parameters bounds, please omit the `=>`".into()));
                 }
                 h.by = Some(super::predef::TerminationBy { ref_: t.clone(), structural: t.arg(1).nargs() > 0, vars, body: t.arg(3) });
             } else if tk == self.k.termination_by_q {
@@ -1544,13 +1544,12 @@ impl<C: Core> Elab<C> {
     /// implicitly, restore the state, add the name as an implicit local of a fresh type, and run `k`
     /// again. Returns `k`'s result with the locals bound, oldest first.
     pub(super) fn with_auto_bound<T>(&mut self, mut k: impl FnMut(&mut Self) -> R<T>) -> R<(T, Vec<Expr>)> {
-        if !self.m.opts().auto_implicit {
-            let disabled = std::mem::replace(&mut self.auto_bound_disabled, true);
-            let r = k(self);
-            self.auto_bound_disabled = disabled;
-            return Ok((r?, Vec::new()));
-        }
         let outer = self.auto_bound.replace(Vec::new());
+        if !self.m.opts().auto_implicit {
+            let result = k(self);
+            self.auto_bound = outer;
+            return Ok((result?, Vec::new()));
+        }
         // Lean's `loop` recurses under `withIncRecDepth`: each pass one level deeper.
         let mut depth = 0;
         let r = loop {
@@ -1680,9 +1679,9 @@ impl<C: Core> Elab<C> {
         out
     }
 
-    /// Lean's `checkValidAutoBoundImplicitName` with `autoImplicit` on.
+    /// Lean's `checkValidAutoBoundImplicitName`.
     pub fn auto_bound_name_ok(&self, n: Name) -> bool {
-        if self.auto_bound_forbidden.contains(&n) {
+        if !self.m.opts().auto_implicit || self.auto_bound_forbidden.contains(&n) {
             return false;
         }
         let names = &self.m.st_ref().names;
@@ -1944,7 +1943,7 @@ impl<C: Core> Elab<C> {
 }
 
 /// Lean's `isValidAutoBoundSuffix`: after the first character, digits, subscripts, `_` and `'` only.
-pub(super) fn auto_bound_suffix_ok(s: &str) -> bool {
+fn auto_bound_suffix_ok(s: &str) -> bool {
     s.chars().skip(1).all(|c| {
         c.is_ascii_digit() || ('₀'..='₉').contains(&c) || (('ₐ'..='ₜ').contains(&c) && c != 'ₔ') || ('ᵢ'..='ᵪ').contains(&c) || c == '_' || c == '\''
     })
