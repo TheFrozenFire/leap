@@ -1359,6 +1359,12 @@ fn bind_constants<C: Core>(rt: &mut Rt<H<C>>, names: impl ExactSizeIterator<Item
         return;
     }
     let parent = unsafe { env_epoch(ctor_get(*cell_val(state_ref), 0)) };
+    let names: Vec<(Name, bool)> = names.collect();
+    // The environment has them already (the native elaborator put them there for the same Lean code).
+    let exts = &rt.host.exts;
+    if names.iter().all(|(n, _)| exts.added_at.get(&n.0).is_some_and(|b| exts.sees_epoch(parent, b.epoch))) {
+        return;
+    }
     let module = rt.host.elab().module;
     let epoch = rt.host.exts.enter_constants_epoch_with_ownership(module, parent, names);
     set_state_epoch(rt, state_ref, epoch);
