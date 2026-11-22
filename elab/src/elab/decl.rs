@@ -1088,7 +1088,7 @@ impl<C: Core> Elab<C> {
                 let vars_stx = t.arg(2);
                 let vars: Vec<Syntax> = if vars_stx.nargs() > 0 { vars_stx.arg(0).args().to_vec() } else { Vec::new() };
                 if vars_stx.nargs() > 0 && vars.is_empty() {
-                    return err("no extra parameters bounds, please omit the `=>`");
+                    return self.with_ref(&t, |el| el.throw_msg("no extra parameters bounds, please omit the `=>`".into()));
                 }
                 h.by = Some(super::predef::TerminationBy { ref_: t.clone(), structural: t.arg(1).nargs() > 0, vars, body: t.arg(3) });
             } else if tk == self.k.termination_by_q {
