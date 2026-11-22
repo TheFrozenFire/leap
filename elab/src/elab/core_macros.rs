@@ -402,7 +402,7 @@ impl<C: Core> Elab<C> {
             return s;
         }
         let f = self.core_macro_global(sc, "GetElem.getElem");
-        let tac = Syntax::node(self.k.tactic_get_elem, vec![Syntax::atom("get_elem_tactic")]);
+        let tac = Syntax::with_info(Node::Node(self.k.tactic_get_elem, vec![Syntax::atom("get_elem_tactic")]), stx.synth_info());
         let by = self.ds_by(vec![tac]);
         self.core_macro_app(f, vec![stx.arg(0), stx.arg(2), by])
     }
