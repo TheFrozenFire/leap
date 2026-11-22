@@ -1047,11 +1047,7 @@ impl<C: Core> Elab<C> {
         }
         // Lean's withSynthesize (postpone := .yes) tries default instances within the
         // ascribed type before the term receives it as its expected type.
-        let t = self.with_synthesize_partial(|elab| {
-            let t = elab.elab_type(&ty.arg(0))?;
-            elab.synthesize_with_defaults()?;
-            Ok(t)
-        })?;
+        let t = self.with_synthesize_partial(|elab| elab.elab_type(&ty.arg(0)))?;
         let v = self.elab_ensuring(&e, Some(t))?;
         Ok(v)
     }
@@ -1217,13 +1213,17 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Lean's `hasCoe`: `coerceSimple?` of a local of type `from` to `to`, under `withLocalDeclD`. What the coercion
+    /// problem assigned stays assigned, as in Lean (a level of `from` or `to` unified with the other's).
     fn has_coe(&mut self, from: Expr, to: Expr) -> bool {
+        let coe_t = self.m.n("CoeT");
+        if self.m.find(coe_t).is_none() {
+            return false;
+        }
         let saved = self.m.lctx();
-        let s = self.m.save();
         let xn = self.m.st().names.of("x");
         let x = self.m.push_local_raw(xn, from, None, crate::expr::BI::Default);
         let r = matches!(self.coerce_simple_pub(x, to), Ok(Some(_)));
-        self.m.restore(s);
         self.m.set_lctx(saved);
         r
     }
@@ -1438,7 +1438,7 @@ impl<C: Core> Elab<C> {
 
     fn elab_binrel(&mut self, stx: &Syntax, expected: Option<Expr>, no_prop: bool) -> R<Expr> {
         let f = self.resolve_op(&stx.arg(1))?;
-        self.with_synthesize_partial(|me| {
+        self.with_synthesize_light(|me| {
             let lhs = me.to_tree(&stx.arg(2))?;
             let rhs = me.to_tree(&stx.arg(3))?;
             let tree = Tree::BinOp(stx.clone(), OpKind::Regular, f, Box::new(lhs), Box::new(rhs));

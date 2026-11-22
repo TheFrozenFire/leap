@@ -6,6 +6,7 @@ pub mod binding;
 pub mod realize;
 pub mod defeq;
 pub(crate) mod diagnostics;
+mod diagnostic_state;
 pub mod discr;
 pub mod fvbound;
 pub mod infer;
@@ -165,17 +166,22 @@ pub enum Msg {
     /// metavariables instantiated).
     Throw { lean: LeanThrow, args: Vec<crate::expr::Expr> },
     /// `throwError data`, with the terms `data` mentions.
-    Data { data: std::rc::Rc<msg_data::MsgData>, roots: Vec<crate::expr::Expr> },
+    Data { data: std::rc::Rc<msg_data::MsgData> },
 }
 
 impl Msg {
-    pub(crate) fn roots(&self) -> std::borrow::Cow<'_, [Expr]> {
+    pub(crate) fn roots(&self, st: &mut Store) -> std::borrow::Cow<'_, [Expr]> {
+        use std::borrow::Cow;
         match self {
-            Msg::Text | Msg::PatternCount { .. } => std::borrow::Cow::Borrowed(&[]),
-            Msg::ForwardHint { ty, .. } => std::borrow::Cow::Borrowed(ty.as_slice()),
-            Msg::Throw { args, .. } | Msg::Instance { args, .. } => std::borrow::Cow::Borrowed(args),
-            Msg::ResolveLVal { args, .. } => std::borrow::Cow::Borrowed(args),
-            Msg::Data { roots, .. } => std::borrow::Cow::Borrowed(roots),
+            Msg::Text | Msg::PatternCount { .. } => Cow::Borrowed(&[]),
+            Msg::ForwardHint { ty, .. } => Cow::Borrowed(ty.as_slice()),
+            Msg::Throw { args, .. } | Msg::Instance { args, .. } => Cow::Borrowed(args),
+            Msg::ResolveLVal { args, .. } => Cow::Borrowed(args),
+            Msg::Data { data } => {
+                let mut roots = Vec::new();
+                data.roots(st, &mut roots);
+                Cow::Owned(roots)
+            }
         }
     }
 }
@@ -487,11 +493,25 @@ pub struct FVarDecl {
     pub home: Ctx,
     /// Whether its type is a class (a local instance).
     pub inst: bool,
-    /// Lean's `LocalDeclKind.implDetail`: a let variable `whnf` unfolds whatever `zetaDelta` says.
-    pub impl_detail: bool,
+    pub kind: LocalKind,
+}
+
+/// Lean's `LocalDeclKind`, in its constructor order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum LocalKind {
+    #[default]
+    Default,
+    /// A temporary variable of a macro or tactic: a let variable `whnf` unfolds whatever `zetaDelta` says.
+    ImplDetail,
+    /// A recursive declaration's own local (`withAuxDecl`).
+    AuxDecl,
 }
 
 impl FVarDecl {
+    /// Lean's `LocalDecl.isImplementationDetail`: hidden from tactics, instance search and goal display.
+    pub fn is_implementation_detail(&self) -> bool { self.kind != LocalKind::Default }
+
     /// Lean's `LocalDecl.value?`: a nondependent `have` hides its value.
     pub fn visible_value(&self) -> Option<Expr> {
         if self.nondep { None } else { self.val }
@@ -901,7 +921,7 @@ enum Undo {
     Assign(u32),
     SetAssignment(u32, Expr),
     LAssign(u32, Option<Level>),
-    Delayed(u32),
+    Delayed(u32, Option<Box<Delayed>>),
     Kind(u32, MKind),
     UserName(u32, Name),
     Reassign(u32, Expr),
@@ -1030,6 +1050,7 @@ pub struct Meta {
     pub lmvars: Vec<LMVarDecl>,
     pub lassign: Vec<Option<Level>>,
     trail: Vec<Undo>,
+    diagnostic_versions: diagnostic_state::Versions,
     pub postponed: Vec<Postponed>,
     pub depth: u32,
     pub allow_level_assign: bool,
@@ -1225,7 +1246,7 @@ impl Meta {
                 nondep: false,
                 home: Ctx(0),
                 inst: false,
-                impl_detail: false,
+                kind: LocalKind::Default,
             }],
             ctx_nodes: vec![CtxNode { fvar: 0, name: Name::ANON, prev: Ctx(0), len: 0, last_inst: Ctx(0), run: Ctx(0), jump: Ctx(0) }],
             ctx_membership: Default::default(),
@@ -1240,6 +1261,7 @@ impl Meta {
             lmvars: Vec::new(),
             lassign: Vec::new(),
             trail: Vec::new(),
+            diagnostic_versions: Default::default(),
             postponed: Vec::new(),
             depth: 0,
             allow_level_assign: false,
@@ -1350,6 +1372,7 @@ impl Meta {
         crate::shared::clear_vec(&mut self.lmvars);
         crate::shared::clear_vec(&mut self.lassign);
         crate::shared::clear_vec(&mut self.trail);
+        self.diagnostic_versions = Default::default();
         self.snap_mark = None;
         self.snap_path.1.clear();
         self.assign_epoch += 1;
@@ -1514,7 +1537,7 @@ impl Meta {
     }
     /// Add a local declaration to the current context; returns the fvar.
     pub fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
-        self.push_local_kind(name, ty, val, bi, nondep, false)
+        self.push_local_kind(name, ty, val, bi, nondep, LocalKind::Default)
     }
     /// Add a declaration for the same Lean free variable to the current context.
     /// The two engine declarations have independent types, values and instance indexes.
@@ -1522,7 +1545,7 @@ impl Meta {
         let name = self.local_name(original, x);
         let bi = self.local_bi(original, x);
         let d = self.fdecl(x);
-        let alias = self.push_local_kind(name, ty, val, bi, nondep, d.impl_detail);
+        let alias = self.push_local_kind(name, ty, val, bi, nondep, d.kind);
         let root = self.st.fvar_root(x);
         let id = self.fvar_id(alias);
         self.st.fvar_alias.insert(id, root);
@@ -1532,16 +1555,16 @@ impl Meta {
     pub fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         let names = &self.st.names;
         let detail = names.last_str(names.root(name)).is_some_and(|s| s.starts_with("__"));
-        self.push_local_kind(name, ty, val, bi, nondep, detail)
+        self.push_local_kind(name, ty, val, bi, nondep, if detail { LocalKind::ImplDetail } else { LocalKind::Default })
     }
     /// Add an implementation-detail local (`LocalDeclKind.implDetail`) to the current context.
     pub fn push_impl_detail(&mut self, name: Name, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr {
-        self.push_local_kind(name, ty, val, BI::Default, nondep, true)
+        self.push_local_kind(name, ty, val, BI::Default, nondep, LocalKind::ImplDetail)
     }
-    fn push_local_kind(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, impl_detail: bool) -> Expr {
-        let inst = !impl_detail && self.is_class(ty).is_some();
+    fn push_local_kind(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) -> Expr {
+        let inst = kind == LocalKind::Default && self.is_class(ty).is_some();
         let id = self.fvars.len() as u32;
-        self.fvars.push(FVarDecl { name, ty, val, bi, nondep, home: Ctx(0), inst, impl_detail });
+        self.fvars.push(FVarDecl { name, ty, val, bi, nondep, home: Ctx(0), inst, kind });
         let c = self.push_node(self.lctx, id);
         self.fvars[id as usize].home = c;
         self.lctx = c;
@@ -1551,14 +1574,14 @@ impl Meta {
     pub fn undeclared_fvar(&mut self, name: Name) -> Expr {
         let id = self.fvars.len() as u32;
         let e = self.st.fvar(id);
-        self.fvars.push(FVarDecl { name, ty: e, val: None, bi: BI::Default, nondep: false, home: UNDECLARED, inst: false, impl_detail: false });
+        self.fvars.push(FVarDecl { name, ty: e, val: None, bi: BI::Default, nondep: false, home: UNDECLARED, inst: false, kind: LocalKind::Default });
         e
     }
     /// Give the undeclared free variable `x` its declaration, added to the current context.
     pub fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) {
         debug_assert_eq!(self.fvars[x as usize].home, UNDECLARED);
         let inst = self.is_class(ty).is_some();
-        self.fvars[x as usize] = FVarDecl { name, ty, val, bi, nondep, home: UNDECLARED, inst, impl_detail: false };
+        self.fvars[x as usize] = FVarDecl { name, ty, val, bi, nondep, home: UNDECLARED, inst, kind: LocalKind::Default };
         let c = self.push_node(self.lctx, x);
         self.fvars[x as usize].home = c;
         self.lctx = c;
@@ -1585,9 +1608,9 @@ impl Meta {
         let d = &mut self.fvars[x as usize];
         (std::mem::replace(&mut d.ty, ty), std::mem::replace(&mut d.val, val))
     }
-    /// Mark free variable `x` as an implementation detail (Lean's `LocalDeclKind.implDetail`).
-    pub fn set_impl_detail(&mut self, x: u32) {
-        self.fvars[x as usize].impl_detail = true;
+    /// Set the kind of free variable `x` (Lean's `LocalDeclKind`).
+    pub fn set_local_kind(&mut self, x: u32, kind: LocalKind) {
+        self.fvars[x as usize].kind = kind;
     }
     pub fn fdecl(&self, x: u32) -> &FVarDecl {
         &self.fvars[x as usize]
@@ -1985,8 +2008,8 @@ impl Meta {
             self.undo_epoch += 1;
         }
         self.assign_epoch += 1;
-        self.dassign.insert(m, Delayed { fvars, pending });
-        self.trail.push(Undo::Delayed(m));
+        let old = self.dassign.insert(m, Delayed { fvars, pending });
+        self.trail.push(Undo::Delayed(m, old.map(Box::new)));
         self.mark_m(m);
     }
     pub fn set_kind(&mut self, m: u32, k: MKind) {
@@ -2070,7 +2093,7 @@ impl Meta {
         let floor = self.undo_floors.get(first).map_or(s.trail, |&(_, t)| t.min(s.trail)).min(self.trail.len());
         if self.trail.len() - floor > limit { return None; }
         Some(self.trail[floor..].iter().filter_map(|u| match *u {
-            Undo::Assign(m) | Undo::SetAssignment(m, _) | Undo::Reassign(m, _) | Undo::Delayed(m) => Some(m),
+            Undo::Assign(m) | Undo::SetAssignment(m, _) | Undo::Reassign(m, _) | Undo::Delayed(m, _) => Some(m),
             _ => None,
         }).collect())
     }
@@ -2093,8 +2116,11 @@ impl Meta {
             self.undo_floors.push((self.undo_epoch, s.trail));
         }
         let mut zeta_undone = false;
+        let mut diagnostic_rollback = self.diagnostic_versions.rollback(s.trail);
         while self.trail.len() > s.trail {
-            match self.trail.pop().unwrap() {
+            let undo = self.trail.pop().unwrap();
+            if let Some(rollback) = &mut diagnostic_rollback { rollback.record(self, &undo); }
+            match undo {
                 // Lean's `SavedState.restore` restores `zetaDeltaFVarIds`.
                 Undo::Zeta(x) => {
                     if let Some(t) = &mut self.zeta_tracked { t.remove(&x); }
@@ -2108,8 +2134,8 @@ impl Meta {
                     self.lassign[m as usize] = old;
                     self.mark_l(m);
                 }
-                Undo::Delayed(m) => {
-                    self.dassign.remove(&m);
+                Undo::Delayed(m, old) => {
+                    if let Some(old) = old { self.dassign.insert(m, *old); } else { self.dassign.remove(&m); }
                     self.mark_m(m);
                 }
                 Undo::UserName(m, name) => {
@@ -2138,6 +2164,9 @@ impl Meta {
                 }
             }
         }
+        if let Some(rollback) = diagnostic_rollback {
+            rollback.finish(&mut self.diagnostic_versions, self.trail.len());
+        }
         self.postponed = s.postponed;
         // Lean's whnf caches no terms with free variables: a reduction that unfolded a let variable no longer
         // recorded is computed again, and records it again.
@@ -2157,7 +2186,7 @@ impl Meta {
                 Undo::Assign(m) => SnapEntry::Assign(m, self.massign[m as usize].unwrap()),
                 Undo::SetAssignment(m, _) => SnapEntry::SetAssignment(m, self.massign[m as usize].unwrap()),
                 Undo::LAssign(m, _) | Undo::LReassign(m, _) => SnapEntry::LAssign(m, self.lassign[m as usize]),
-                Undo::Delayed(m) => SnapEntry::Delayed(m, self.dassign[&m].clone()),
+                Undo::Delayed(m, _) => SnapEntry::Delayed(m, self.dassign[&m].clone()),
                 Undo::UserName(m, _) => SnapEntry::UserName(m, self.mvars[m as usize].user_name),
                 Undo::Kind(m, _) => SnapEntry::Kind(m, self.mvars[m as usize].kind),
                 Undo::Reassign(m, _) => SnapEntry::Reassign(m, self.massign[m as usize].unwrap()),

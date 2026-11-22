@@ -334,12 +334,12 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
             }
             (None, None) => {
                 let id = super::env::borrowed_argument(rt, f.mk_local_decl, 1, id.borrow().raw());
-                call(rt, f.mk_local_decl, &[l as u64, id, un as u64, ty as u64, bi, d.impl_detail as u64])?
+                call(rt, f.mk_local_decl, &[l as u64, id, un as u64, ty as u64, bi, d.kind as u64])?
             },
             (Some(v), _) => {
                 let v = expr(&mut rt.host, v).into_raw();
                 let id = super::env::borrowed_argument(rt, f.mk_let_decl, 1, id.borrow().raw());
-                call(rt, f.mk_let_decl, &[l as u64, id, un as u64, ty as u64, v as u64, d.nondep as u64, d.impl_detail as u64])?
+                call(rt, f.mk_let_decl, &[l as u64, id, un as u64, ty as u64, v as u64, d.nondep as u64, d.kind as u64])?
             }
         };
         inc(l);
@@ -423,9 +423,15 @@ fn decl_bi(d: O) -> crate::expr::BI {
 
 /// Whether Lean's local declaration `d` (borrowed) is an implementation detail (`LocalDeclKind.implDetail`, after
 /// the binder info or `nondep` scalar).
-fn impl_detail(d: O) -> bool {
+/// The `LocalDeclKind` of Lean's local declaration `d` (borrowed).
+fn local_kind(d: O) -> crate::meta::LocalKind {
+    use crate::meta::LocalKind;
     let objs = if unsafe { tag(d) } == 0 { 4 } else { 5 };
-    unsafe { *ctor_scalar(d, objs, 1) == 1 }
+    match unsafe { *ctor_scalar(d, objs, 1) } {
+        0 => LocalKind::Default,
+        1 => LocalKind::ImplDetail,
+        _ => LocalKind::AuxDecl,
+    }
 }
 
 pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
@@ -531,9 +537,7 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
                 && rt.host.elab().m.fdecl(x).home == crate::meta::UNDECLARED
             {
                 rt.host.elab().m.declare_fvar(x, un, ty, val, bi, nondep);
-                if impl_detail(d) {
-                    rt.host.elab().m.set_impl_detail(x);
-                }
+                rt.host.elab().m.set_local_kind(x, local_kind(d));
                 rt.host.hs.set_fvar_decl(x, unsafe { Ref::from_raw(d) });
                 c = rt.host.elab().m.lctx();
                 continue;
@@ -541,9 +545,7 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
             // A local of a class type is a local instance, as Lean's `withLocalDecl` and `intro` make it.
             let fv = rt.host.elab().m.push_local(un, ty, val, bi, nondep);
             let x = rt.host.elab().m.fvar_id(fv);
-            if impl_detail(d) {
-                rt.host.elab().m.set_impl_detail(x);
-            }
+            rt.host.elab().m.set_local_kind(x, local_kind(d));
             rt.host.hs.retain_variable_name(unsafe { Ref::from_raw(id) });
             rt.host.hs.fvar_name.insert(x, id);
             // Lean replaced the declaration of a known ID (`replaceLocalDeclDefEq`): both stay, each in its contexts.
@@ -593,23 +595,12 @@ fn same_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, x: u32, d: O) -> R<bool> {
     let val = if unsafe { tag(d) } == 0 { None } else { Some(to_expr(&mut rt.host, unsafe { Ref::from_raw(d) }.field(4))?) };
     let m = &mut rt.host.elab().m;
     let native = m.fdecl(x).clone();
-    let same = native.impl_detail == impl_detail(d) && m.instantiate_mvars(native.ty) == m.instantiate_mvars(ty)
+    let same = native.kind == local_kind(d) && m.instantiate_mvars(native.ty) == m.instantiate_mvars(ty)
         && native.val.map(|v| m.instantiate_mvars(v)) == val.map(|v| m.instantiate_mvars(v));
     if same { rt.host.hs.set_fvar_decl(x, unsafe { Ref::from_raw(d) }); }
     Ok(same)
 }
 
-
-/// A read-only projection of the current assignments that does not enter a Lean frame.
-pub(super) fn capture<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
-    if roots.iter().all(|&e| !rt.host.elab().m.st_ref().ex.has_any_mvar(e)) {
-        return empty_context(rt);
-    }
-    let suspended = rt.host.sync.suspend();
-    let result = initial(rt, roots);
-    rt.host.sync.resume(suspended);
-    result
-}
 
 /// Materialize an exception's captured native declarations without modifying the engine state.
 pub(super) fn captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: &crate::meta::projection::DiagnosticContext) -> R<O> {
@@ -627,7 +618,8 @@ pub(super) fn captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: &crate::m
         m = add_captured_decl(rt, m, *i, decl)?;
         if let Some(d) = delayed {
             m = add_delayed_value(rt, m, *i, d)?;
-        } else if let Some(v) = value {
+        }
+        if let Some(v) = value {
             let id = mvar_name(&mut rt.host, *i);
             let value = expr(&mut rt.host, *v);
             m = assign_field(m, mctx::EASSIGNMENT, id.borrow().raw(), value.into_raw());

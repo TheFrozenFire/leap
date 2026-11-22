@@ -22,7 +22,7 @@ pub enum SimpKind {
 /// Lean's `SimpEntry`, as an argument adds it.
 #[derive(Clone)]
 pub enum SimpEntry {
-    Thm { thm: LocalThm, post: bool },
+    Thm(LocalThm),
     ToUnfold(Name),
 }
 
@@ -104,6 +104,7 @@ impl<C: Core> Elab<C> {
                 }
                 SimpArgResult::AddLetToUnfold(x) => {
                     ctx.unfold_fvars.insert(*x);
+                    ctx.overlay_version += 1;
                 }
                 &SimpArgResult::AddSimproc { name, post } => {
                     ctx.listed_simprocs.insert(name);
@@ -123,9 +124,9 @@ impl<C: Core> Elab<C> {
                     ctx.erased_simprocs.insert(n);
                 }
                 &SimpArgResult::Ext(n) => {
-                    if self.m.info().simp_set(n).is_some() {
+                    if self.m.simp_set(n).is_some() {
                         ctx.sets.push(n);
-                        self.add_set_unfolds(ctx, n);
+                        self.add_set_state(ctx, n);
                     }
                     lean_sets.push(n);
                 }
@@ -244,14 +245,14 @@ impl<C: Core> Elab<C> {
             }
         }
         // `resolveExt`.
-        if self.m.info().simp_set(plain).is_some() || self.lean_meta_simp_ext_registered(plain)? {
+        if self.m.simp_set(plain).is_some() || self.lean_meta_simp_ext_registered(plain)? {
             return Ok(ResolveSimpId::Ext(plain));
         }
         Ok(ResolveSimpId::None)
     }
 
     /// Lean's `Simp.isSimproc`: a simproc declaration, native or Lean's, builtin ones included.
-    fn is_simproc_decl(&mut self, c: Name) -> R<bool> {
+    pub(super) fn is_simproc_decl(&mut self, c: Name) -> R<bool> {
         let builtin = super::method_specs::BUILTIN_SIMPROC_DECLS.contains(&self.m.st_ref().names.display(c).as_str());
         Ok(self.is_simproc(c) || builtin || self.lean_meta_is_simproc(c)?)
     }
@@ -263,7 +264,7 @@ impl<C: Core> Elab<C> {
                 let ty = self.m.find(c).expect("a resolved constant").ty;
                 if self.m.is_prop(ty) {
                     let thms = self.mk_simp_theorems_from_const(c, post, inv, super::simp::DEFAULT_PRIO)?;
-                    return Ok(SimpArgResult::AddEntries(thms.into_iter().map(|thm| SimpEntry::Thm { thm, post }).collect()));
+                    return Ok(SimpArgResult::AddEntries(thms.into_iter().map(SimpEntry::Thm).collect()));
                 }
                 if inv {
                     let n = self.m.st_ref().names.display(c);
@@ -281,8 +282,8 @@ impl<C: Core> Elab<C> {
                 };
                 if self.m.is_prop(ty) {
                     let ps = self.m.st().lv.list(&[]);
-                    let thms = self.mk_simp_theorems_from_expr(ctx, origin, e, ps, inv, super::simp::DEFAULT_PRIO)?;
-                    return Ok(SimpArgResult::AddEntries(thms.into_iter().map(|thm| SimpEntry::Thm { thm, post }).collect()));
+                    let thms = self.mk_simp_theorems_from_expr(ctx, origin, e, ps, post, inv, super::simp::DEFAULT_PRIO)?;
+                    return Ok(SimpArgResult::AddEntries(thms.into_iter().map(SimpEntry::Thm).collect()));
                 }
                 if !has_value {
                     return self.throw_msg(crate::md!["Invalid argument: Variable `", e, "` is not a proposition or let-declaration"]);
@@ -297,8 +298,8 @@ impl<C: Core> Elab<C> {
             }
             _ => {
                 let ps = self.m.st().lv.list(&[]);
-                let thms = self.mk_simp_theorems_from_expr(ctx, origin, e, ps, inv, super::simp::DEFAULT_PRIO)?;
-                Ok(SimpArgResult::AddEntries(thms.into_iter().map(|thm| SimpEntry::Thm { thm, post }).collect()))
+                let thms = self.mk_simp_theorems_from_expr(ctx, origin, e, ps, post, inv, super::simp::DEFAULT_PRIO)?;
+                Ok(SimpArgResult::AddEntries(thms.into_iter().map(SimpEntry::Thm).collect()))
             }
         }
     }
@@ -321,7 +322,7 @@ impl<C: Core> Elab<C> {
         for (i, &eqn) in eqns.iter().enumerate() {
             let prio = if n > 100 { if i + 1 == n { 0 } else { 1 } } else { 100 - i as u32 };
             for thm in self.mk_simp_theorems_from_const(eqn, true, false, prio)? {
-                entries.push(SimpEntry::Thm { thm, post: true });
+                entries.push(SimpEntry::Thm(thm));
             }
         }
         // `Simp.unfoldEvenWithEqns`.
@@ -364,6 +365,7 @@ impl<C: Core> Elab<C> {
         for c in candidates {
             if dsimp {
                 ctx.unfold.insert(c);
+                ctx.overlay_version += 1;
             } else if let Ok(entries) = self.mk_simp_entry_of_decl_to_unfold(c) {
                 for entry in entries {
                     self.apply_simp_entry(ctx, entry);
@@ -393,18 +395,19 @@ impl<C: Core> Elab<C> {
         }
         let e = self.expr_eta(e);
         let (e, ps) = self.abstract_term_mvars(e)?;
-        let thms = self.mk_simp_theorems_from_expr(ctx, origin, e, ps, inv, super::simp::DEFAULT_PRIO)?;
-        Ok(SimpArgResult::AddEntries(thms.into_iter().map(|thm| SimpEntry::Thm { thm, post }).collect()))
+        let thms = self.mk_simp_theorems_from_expr(ctx, origin, e, ps, post, inv, super::simp::DEFAULT_PRIO)?;
+        Ok(SimpArgResult::AddEntries(thms.into_iter().map(SimpEntry::Thm).collect()))
     }
 
     /// `uneraseSimpEntry` then `addSimpEntry`: a theorem no longer erased, added (`addSimpTheorem`, the forward
     /// theorem of a `←` one erased if present: `eraseFwdIfBwd`); a declaration to unfold.
     pub(crate) fn apply_simp_entry(&mut self, ctx: &mut SimpCtx, e: SimpEntry) {
+        ctx.overlay_version += 1;
         match e {
-            SimpEntry::Thm { thm, post } => {
+            SimpEntry::Thm(thm) => {
                 self.note_added_origin(ctx, &thm.origin);
                 let i = ctx.local.len() as u32;
-                if post { ctx.local_post.insert(&thm.keys, i) } else { ctx.local_pre.insert(&thm.keys, i) }
+                if thm.post { ctx.local_post.insert(&thm.keys, i) } else { ctx.local_pre.insert(&thm.keys, i) }
                 ctx.local.push(thm);
             }
             SimpEntry::ToUnfold(n) => {
@@ -418,6 +421,7 @@ impl<C: Core> Elab<C> {
     pub(crate) fn note_added_origin(&mut self, ctx: &mut SimpCtx, o: &Origin) {
         let id = o.id();
         ctx.erased.remove(&id);
+        ctx.overlay_version += 1;
         if let Origin::Decl { name, post, inv: true } = *o {
             let fwd = Origin::Decl { name, post, inv: false };
             if self.is_lemma(ctx, &fwd) {
@@ -437,7 +441,7 @@ impl<C: Core> Elab<C> {
             return true;
         }
         match (o, ctx.base_set()) {
-            (&Origin::Decl { name, inv, .. }, Some(set)) => self.m.info().simp_set(set).is_some_and(|s| s.has_lemma(name, inv)),
+            (&Origin::Decl { name, inv, .. }, Some(set)) => self.m.simp_set(set).is_some_and(|s| s.has_lemma(name, inv)),
             _ => false,
         }
     }
@@ -447,10 +451,11 @@ impl<C: Core> Elab<C> {
     pub(crate) fn erase_core(&mut self, ctx: &mut SimpCtx, o: &Origin) {
         let id = o.id();
         ctx.erased.insert(id);
+        ctx.overlay_version += 1;
         ctx.lemma_names.remove(&id);
         if let Origin::Decl { name, .. } = *o {
             ctx.unfold.remove(&name);
-            let eqns = ctx.base_set().and_then(|s| self.m.info().simp_set(s)?.unfold_thms(name).map(|(e, _)| e.to_vec()));
+            let eqns = ctx.base_set().and_then(|s| self.m.simp_set(s)?.unfold_thms(name).map(<[Name]>::to_vec));
             for eqn in eqns.unwrap_or_default() {
                 self.erase_core(ctx, &Origin::Decl { name: eqn, post: true, inv: false });
             }
@@ -462,7 +467,7 @@ impl<C: Core> Elab<C> {
     pub(crate) fn simp_theorems_erase(&mut self, ctx: &mut SimpCtx, o: &Origin, warn: Option<&Syntax>) -> R<()> {
         let known = self.is_lemma(ctx, o) || match *o {
             Origin::Decl { name, .. } => ctx.unfold.contains(&name)
-                || ctx.base_set().is_some_and(|s| self.m.info().simp_set(s).is_some_and(|s| s.unfold_thms(name).is_some())),
+                || ctx.base_set().is_some_and(|s| self.m.simp_set(s).is_some_and(|s| s.unfold_thms(name).is_some())),
             _ => false,
         };
         if known {

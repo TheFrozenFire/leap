@@ -107,7 +107,7 @@ impl<C: Core> Elab<C> {
                 let ok = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.is_def_eq(arg, rhs)).unwrap_or(false);
                 self.m.restore(s);
                 if !ok {
-                    return err(format!("internal error: equation `{}` does not hold definitionally", self.show(eq)));
+                    return self.throw_msg(crate::md!["internal error: equation `", eq, "` does not hold definitionally"]);
                 }
                 info.field_impls.push((field.name, impl_name));
                 info.thms.push((impl_name, c.lparams.clone(), thm));
@@ -219,10 +219,9 @@ impl<C: Core> Elab<C> {
         };
         let ps: Vec<_> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let ps = self.m.st().lv.list(&ps);
-        let i = ctx.local.len() as u32;
-        ctx.local_post.insert(&keys, i);
         let prio = super::simp::DEFAULT_PRIO;
-        ctx.local.push(LocalThm { proof: LocalProof::Term(proof, ps), perm, rfl: true, origin: crate::elab::simp_stats::Origin::decl(impl_name), keys, prio });
+        let thm = LocalThm { proof: LocalProof::Term(proof, ps), post: true, perm, rfl: true, origin: crate::elab::simp_stats::Origin::decl(impl_name), keys, prio };
+        self.apply_simp_entry(ctx, super::simp_args::SimpEntry::Thm(thm));
         Ok(())
     }
 

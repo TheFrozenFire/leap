@@ -604,6 +604,16 @@ shared_format_check() {
   [ "$want" = "$have" ] || { say "${1:0:12}'s exporter writes $want; generation $SHARED_PINNED of the shared data has $have"; return 1; }
 }
 
+# shared_validation_check SHA: the full validation trains on the pinned snapshots as well as reading the exports.
+shared_validation_check() {
+  shared_format_check "$1" || return 1
+  local want have
+  want=$(python3 -B "$REMOTE_DIR/snap-schema.py" rev "$1") || return 1
+  have=$(python3 -B "$REMOTE_DIR/snap-schema.py" published "$GENERATIONS/$SHARED_PINNED") || return 1
+  [ "$want" = "$have" ] ||
+    { say "${1:0:12} expects snapshot schema $want; generation $SHARED_PINNED has $have"; return 1; }
+}
+
 # shared_regenerating: whether a regeneration of the shared data runs (shared-write holds its lock).
 shared_regenerating() { ! flock -n "$R/shared-write.lock" true; }
 

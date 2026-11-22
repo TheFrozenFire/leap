@@ -2078,6 +2078,27 @@ impl Nested {
         }
         Ok(())
     }
+    /// Each member key of a group has the same parameter spine. Does a
+    /// parameter apply a member of that mutual block to a proper prefix
+    /// of the spine? The member's universe instance is unrestricted.
+    fn has_own_prefix(t: &Terms, members: &[Name], params: &[Expr]) -> bool {
+        for &param in params {
+            let (head, prefix) = t.spine(param);
+            if let Node::Const(name, _) = t.nodes[head as usize]
+                && members.contains(&name)
+                && prefix.len() < params.len()
+            {
+                let mut i = 0;
+                while i < prefix.len() && t.same_nested_key(prefix[i], params[i]) {
+                    i += 1;
+                }
+                if i == prefix.len() {
+                    return true;
+                }
+            }
+        }
+        false
+    }
     /// Order the ordinary groups, whose container is not nested itself, so
     /// that each comes after every other ordinary group its auxiliaries'
     /// constructors mention, and reject the block if no such order exists.
@@ -2087,6 +2108,7 @@ impl Nested {
         let ngroups = self.groups.len();
         let mut group_of = FxHashMap::default();
         let mut ordinary = Vec::with_capacity(ngroups);
+        let mut own_prefix = false;
         let mut g = 0;
         while g < ngroups {
             let end = if g + 1 < ngroups { self.groups[g + 1] } else { self.mapping.len() };
@@ -2095,14 +2117,17 @@ impl Nested {
                 group_of.insert(self.mapping[k].0, g);
                 k += 1;
             }
-            let (head, _) = input.t.head_arity(self.mapping[self.groups[g]].1);
+            let (head, params) = input.t.spine(self.mapping[self.groups[g]].1);
             let Node::Const(container, _) = input.t.nodes[head as usize] else {
                 return Err("nested occurrence is not headed by its container".into());
             };
-            let Kind::Inductive { nested, .. } = input.env.get(container)?.kind else {
+            let Kind::Inductive { nested, all, .. } = &input.env.get(container)?.kind else {
                 return Err("nested mutual group is not inductive".into());
             };
-            ordinary.push(nested == 0);
+            if *nested == 0 && Self::has_own_prefix(&input.t, all, params.as_slice()) {
+                own_prefix = true;
+            }
+            ordinary.push(*nested == 0);
             g += 1;
         }
         // `waiting[g]` counts the edges from `g` to ordinary groups not yet
@@ -2169,6 +2194,9 @@ impl Nested {
                 input.env.names[self.inds[0].d.name as usize]
             )
             .into());
+        }
+        if own_prefix {
+            return Err("nested container parameter applies a mutual member to its own parameter prefix".into());
         }
         Ok(order)
     }
@@ -2364,7 +2392,7 @@ impl Nested {
                     )
                 })
             {
-                if args[..np].iter().any(|&a| input.t.meta[a as usize].loose > 0) {
+                if args[..np].iter().any(|&a| input.t.meta[a as usize].short_bound() > 0) {
                     return Err(format!("invalid nested inductive datatype '{}', nested inductive datatypes parameters cannot contain local variables.", input.env.names[n as usize]).into());
                 }
                 let nested = input.t.apps(f, &args[..np]);
@@ -3780,6 +3808,24 @@ mod group_order_tests {
                 .collect();
             (nested.group_order(input), heads)
         }
+    }
+
+    #[test]
+    fn own_prefix_compares_siblings_and_prefix_arguments() {
+        let mut w = World::new();
+        let left = w.input.env.name("Left");
+        let right = w.input.env.name("Right");
+        let t = &mut w.input.t;
+        let head = t.constant(right, &[0]);
+        let a = t.node(Node::Sort(0));
+        let b = t.node(Node::Sort(1));
+        let partial = t.app(head, a);
+        let full = t.app(partial, partial);
+        assert!(Nested::has_own_prefix(t, &[left, right], &[a, partial, partial]));
+        assert!(Nested::has_own_prefix(t, &[left, right], &[head]));
+        assert!(!Nested::has_own_prefix(t, &[left], &[a, partial]));
+        assert!(!Nested::has_own_prefix(t, &[left, right], &[b, partial]));
+        assert!(!Nested::has_own_prefix(t, &[left, right], &[a, full]));
     }
 
     #[test]

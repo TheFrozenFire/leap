@@ -13,7 +13,7 @@ top=$(git -C "$cwd" rev-parse --show-toplevel)
 # data).
 case ${REMOTE_BUILD:-release} in
   release) cargo='cargo build --release -q' ;;
-  check) cargo='cargo check -q' ;;
+  check) ;;
   *) echo "remote-run: REMOTE_BUILD is release, check or unset" >&2; exit 2 ;;
 esac
 case $top in
@@ -72,7 +72,13 @@ if is_host "$id"; then
   if [ "$role" != kernel ]; then
     build=$(mktemp)
     tmps+=("$build")
-    host_run "$id" bash -c "cd '$top/elab' && $cargo && cd lean-meta && lake build -q" > "$build" 2>&1 ||
+    # A target per slot and checkout (KEY, the checkout's path): cargo leaves a path dependency's directory out of its
+    # identity and trusts source mtimes, so another checkout's build of lean-rt would pass for this one's. Cargo checks
+    # need metadata, not incremental codegen.
+    host_run "$id" bash -c '
+      cd "$1/elab" && CARGO_TARGET_DIR="$2" CARGO_INCREMENTAL=0 cargo check -q &&
+        cd lean-meta && lake build -q
+    ' _ "$top" "$HOME/code/leap-scratch/check-target/$id/$key" > "$build" 2>&1 ||
       { cat "$build" >&2; exit 1; }
   fi
   ran=1

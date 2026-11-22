@@ -2021,7 +2021,12 @@ impl<C: Core> Elab<C> {
         if goals.is_empty() || self.backtracking(goals, |me, gs| me.tac_assumption(gs)).is_ok() {
             return Ok(());
         }
-        self.backtracking(goals, |me, gs| me.get_elem_extensible(gs)).or_else(|_| err("failed to prove index is valid"))
+        self.backtracking(goals, |me, gs| me.get_elem_extensible(gs)).or_else(|_| {
+            self.throw_msg(crate::md![
+                "failed to prove index is valid, possible solutions:\n  - Use `have`-expressions to prove the index is valid\n  - Use `a[i]!` notation instead, runtime check is performed, and 'Panic' error message is produced if index is not valid\n  - Use `a[i]?` notation instead, result is an `Option` type\n  - Use `a[i]'h` notation instead, where `h` is a proof that index is valid\n",
+                MsgData::goals(goals),
+            ])
+        })
     }
 
     /// `get_elem_tactic_extensible`: the polymorphic range extension when imported, then the Fin rule,
@@ -2469,7 +2474,7 @@ mod apply_tests {
         let aux_name = el.m.n("example.helper");
         let local = el.m.push_local_raw(a, missing, None, BI::Default);
         let original = el.m.fvar_id(local);
-        el.aux_rec_decls.push((original, aux_name));
+        el.register_aux_decl(original, aux_name);
         let value = el.m.new_mvar(missing, MKind::Natural);
         let h = el.m.push_local(Name::ANON, missing, Some(value), BI::Implicit, true);
         let original_ctx = el.m.lctx();

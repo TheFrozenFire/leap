@@ -31,6 +31,7 @@ pub(crate) use traces::finish_profile;
 pub(super) use options::SavedOptions;
 
 pub(crate) use messages::StructuredMessage;
+pub(super) use messages::Captures;
 pub(super) use messages::{LeanMessage, LeanMessageLog, has_errors};
 mod options;
 mod term_reader;
@@ -172,11 +173,15 @@ pub struct MetaHost<C: Core> {
     native_names: FxHashMap<usize, crate::name::Name>,
     /// The current module's text (a persistent Lean string), which source information spans.
     source: O,
+    diagnostic_file: env::State,
     /// The LeapMeta functions building Lean's info trees, and the number of info tree conversions so far.
     info_fns: info::Fns,
     info_epoch: usize,
     /// The info tree conversion running, if any.
     info_conv: Option<Box<info::Conv>>,
+    /// The metavariable contexts info tree conversions made that frozen trees still hold, which they keep
+    /// (`info::frozen_mctx_in`).
+    frozen_mctxs: info::FrozenContexts,
     /// Macros and tactic elaborators by syntax kind, in import order, with the namespace scoped ones need.
     macros: FxHashMap<NameKey, Vec<Entry>>,
     /// The macro attribute's environment extension and the state used for negative lookups.
@@ -845,9 +850,11 @@ impl<C: Core> Meta<C> {
             names: FxHashMap::default(),
             native_names: FxHashMap::default(),
             source: { let s = mk_string(""); mark_persistent(s); s },
+            diagnostic_file: env::State(bx(0)),
             info_fns: info::Fns::default(),
             info_epoch: 0,
             info_conv: None,
+            frozen_mctxs: Default::default(),
             macros: FxHashMap::default(),
             macro_extension: None,
             macro_state: None,
@@ -903,9 +910,7 @@ impl<C: Core> Meta<C> {
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
         };
-        let mut images = Images::imported(path.split(':').map(Into::into).collect(), &roots)
-            .unwrap_or_else(|e| panic!("loading imported Lean images: {e}"));
-        image_index::prepare(&mut images);
+        let images = image_index::imported(path.split(':').map(Into::into).collect(), &roots);
         let (mut rt, mut im) = lean_rt::load::load(host, images, |rt| {
             rt.over("leap.macro.expandMacro?", m_expand_macro::<C>, Own::Decl);
             rt.over("leap.macro.getCurrNamespace", m_curr_namespace::<C>, Own::Decl);
@@ -1101,6 +1106,8 @@ impl<C: Core> Meta<C> {
             if file_build() { rt.meter = Some(lean_rt::interp::RunMeter::new(crate::instr::raw)); }
             rt.categories = Some(lean_rt::interp::CategoryProfile::new(crate::instr::raw));
         }
+        rt.host.diagnostic_file = messages::initial_file(&mut rt)
+            .unwrap_or_else(|t| panic!("meta layer: {}", t.0));
         rt.host.exts.finish_bootstrap();
         let m = Box::new(Meta { rt, methods });
         if std::env::var_os("LEAP_META_SEGV").is_some() {
@@ -1875,6 +1882,12 @@ pub(super) fn with_file_source<C: Core, T>(f: impl FnOnce(&str) -> T) -> T {
     f(text)
 }
 
+fn set_source_file<C: Core>(rt: &mut Rt<MetaHost<C>>, file: &str, source: O) -> lean_rt::interp::R<()> {
+    let out = rt.call(rt.host.fns.set_file, &[mk_string(file) as u64, source as u64, bx(0) as u64])?;
+    rt.host.diagnostic_file = env::State(env::est_value(rt, out as O, "the source file")?);
+    Ok(())
+}
+
 /// The source backing the positioned syntax of a corpus diagnostic.
 pub fn diagnostic_file<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Result<(), String> {
     let Some(meta)=Meta::<C>::get() else {return Ok(())};
@@ -1884,8 +1897,7 @@ pub fn diagnostic_file<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Resu
     let source=mk_string(text);
     mark_persistent(source);
     rt.host.source=source;
-    let result=rt.call(rt.host.fns.set_file,&[mk_string(file) as u64,source as u64,bx(0) as u64])
-        .and_then(|out|env::est_value(rt,out as O,"diagnostic source").map(dec)).map_err(|Trap(t)|t);
+    let result = set_source_file(rt, file, source).map_err(|Trap(t)| t);
     meta.rt.host.elab=saved;
     result
 }
@@ -1907,8 +1919,7 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     mark_persistent(source);
     rt.host.source = source;
     let r = load_built_native(rt, e.module)
-        .and_then(|()| rt.call(rt.host.fns.set_file, &[mk_string(file) as u64, source as u64, bx(0) as u64]))
-        .and_then(|out| env::est_value(rt, out as O, "the module's file").map(dec))
+        .and_then(|()| set_source_file(rt, file, source))
         .and_then(|()| options::prepare_import(rt, settings))
         .and_then(|()| traces::begin_profile(rt))
         .and_then(|()| env::run_initializers(rt, e.module))
@@ -2281,6 +2292,14 @@ fn report_profile_of<C: Core>(m: &mut Meta<C>) {
     let [terms, environment, building, overlay] = meters::take();
     if m.rt.profile.is_some() {
         eprintln!("meta layer boundaries: term translation {:.3} M; environment/extension access {:.3} M; extension-state construction {:.3} M; calling-environment overlays {:.3} M instructions (exclusive)", terms as f64 / 1e6, environment as f64 / 1e6, building as f64 / 1e6, overlay as f64 / 1e6);
+        let publications = meters::take_publications();
+        if !publications.is_empty() {
+            let names = env::extension_names(&mut m.rt).unwrap_or_default();
+            for ((index, path), p) in publications {
+                let name = names.get(&index).map_or("?", String::as_str);
+                eprintln!("extension publication {name} ({index}) by {path}: {} calls, {:.3} M instructions, {} unchanged", p.calls, p.instructions as f64 / 1e6, p.certified);
+            }
+        }
     }
     if let Some(p) = m.rt.profile.take() {
         let top = |t: &[u64], k: usize, keep: &dyn Fn(u32) -> bool| {
@@ -2345,16 +2364,16 @@ pub fn end_declaration<C: Core>() {
     }
 }
 
-fn compile_arguments<C: Core>(rt: &mut Rt<MetaHost<C>>, groups: &[(Vec<Name>, bool)],
+fn compile_arguments<C: Core>(rt: &mut Rt<MetaHost<C>>, groups: &[(Vec<Name>, super::CompileErrors)],
     inlines: &[(Name, u8, bool)], impls: &[(Name, Name)],
 ) -> [O; 3] {
-    let arr: Vec<O> = groups.iter().map(|(g, noncomputable)| {
+    let arr: Vec<O> = groups.iter().map(|(g, errors)| {
         let g: Vec<O> = g.iter().map(|&n| syntax::lean_name(&mut rt.host, n)).collect();
         let g = lean_rt::prims::array::mk_array(&g);
         unsafe {
             let pair = alloc_ctor(0, 2, 0);
             ctor_set(pair, 0, g);
-            ctor_set(pair, 1, bx(*noncomputable as usize));
+            ctor_set(pair, 1, bx(*errors as usize));
             pair
         }
     }).collect();
@@ -2396,7 +2415,7 @@ impl<C: Core> Elab<C> {
 
     /// Compile a published declaration group before elaborating its dependents.
     pub(super) fn compile_published(&mut self, names: &[Name]) -> R<()> {
-        self.compile_batch(&[(names.to_vec(), self.scope.noncomputable)], &[], &[], false)
+        self.compile_batch(&[(names.to_vec(), super::CompileErrors::Report)], &[], &[], false)
     }
 
     /// Compile the executable part of recursive recovery within its synchronous attempt.
@@ -2406,7 +2425,7 @@ impl<C: Core> Elab<C> {
         self.compile_batch(&groups, &[], &[], true)
     }
 
-    fn compile_batch(&mut self, groups: &[(Vec<Name>, bool)], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
+    fn compile_batch(&mut self, groups: &[(Vec<Name>, super::CompileErrors)], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
         let start = crate::instr::raw();
         let before = run_instructions::<C>();
         let r = self.lean_meta_compile_go(groups, inlines, impls, recovering);
@@ -2419,7 +2438,7 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    fn lean_meta_compile_go(&mut self, groups: &[(Vec<Name>, bool)], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
+    fn lean_meta_compile_go(&mut self, groups: &[(Vec<Name>, super::CompileErrors)], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
         if (groups.is_empty() && inlines.is_empty() && impls.is_empty()) || !file_build() {
             return Ok(());
         }
@@ -2838,23 +2857,22 @@ impl<C: Core> Elab<C> {
 
     /// Lean's throwError captures the diagnostic before speculative elaboration can restore its state.
     pub(crate) fn structured_message(&mut self, text: String, msg: crate::meta::Msg) -> crate::meta::ErrMsg {
-        self.capture_message(text.into(), &msg.roots(), |rt, text| {
-            boundary::throw_action(rt, text, &msg).map(messages::Action::Throw)
+        self.capture_message(text.into(), |text| match msg {
+            crate::meta::Msg::Text => messages::NativeAction::Text(text.text().into()),
+            msg => messages::NativeAction::Throw(msg),
         })
     }
 
     pub(super) fn app_ambiguity(&mut self, messages: &[crate::meta::ErrMsg]) -> crate::meta::ErrMsg {
         let text = format!("Ambiguous term with {} possible interpretations", messages.len());
-        self.capture_message(text.into(), &[], |rt, _| boundary::ambiguity_action(rt, messages).map(messages::Action::Throw))
+        self.capture_message(text.into(), |_| messages::NativeAction::Ambiguity(messages.to_vec()))
     }
 
     pub(crate) fn with_message_hint(
         &mut self, msg: crate::meta::ErrMsg, reference: Stx, text: String, suggestions: Vec<crate::meta::HintSuggestion>,
     ) -> crate::meta::ErrMsg {
         let hint = crate::meta::DiagnosticHint { reference, text, suggestions };
-        let msg = self.capture_message(msg, &[], |rt, msg| {
-            boundary::hint_action(rt, msg, &hint).map(messages::Action::Throw)
-        });
+        let msg = self.capture_message(msg, |msg| messages::NativeAction::Hint(msg.clone(), hint));
         // Lean records a hint's code action at the operation that attaches it, even when a caller catches the error.
         if let Some(data) = msg.structure() {
             let rt = &mut Meta::<C>::get().expect("runtime of a captured diagnostic").rt;
@@ -2869,24 +2887,35 @@ impl<C: Core> Elab<C> {
     pub(super) fn with_rewrite_diagnostic(&mut self, msg: crate::meta::ErrMsg, function: &'static str,
         roots: &[crate::expr::Expr],
     ) -> crate::meta::ErrMsg {
-        self.capture_message(msg, roots, |rt, msg| boundary::wrap_diagnostic(rt, msg, function, roots))
+        self.capture_message(msg, |cause| messages::NativeAction::Rewrite {
+            cause: cause.clone(), function, roots: roots.to_vec(),
+        })
     }
 
     fn capture_message(
-        &mut self, mut msg: crate::meta::ErrMsg, roots: &[crate::expr::Expr],
-        action: impl FnOnce(&mut Rt<MetaHost<C>>, &crate::meta::ErrMsg) -> lean_rt::interp::R<messages::Action>,
+        &mut self, mut msg: crate::meta::ErrMsg,
+        action: impl FnOnce(&crate::meta::ErrMsg) -> messages::NativeAction,
     ) -> crate::meta::ErrMsg {
         let Some(meta) = Meta::<C>::get() else { return msg };
         let rt = &mut meta.rt;
         let caller = std::mem::replace(&mut rt.host.elab, self);
         let reference = self.get_ref().clone();
         msg.set_ref(&reference);
-        let data = action(rt, &msg).and_then(|k| StructuredMessage::capture(rt, &reference, roots, k));
+        let data = StructuredMessage::capture(rt, reference, action(&msg));
         rt.host.elab = caller;
         match data {
             Ok(data) => msg.with_structure(data),
             Err(Trap(error)) => format!("could not construct diagnostic ({msg}): {error}").into(),
         }
+    }
+
+    pub(super) fn freeze_diagnostics(&mut self) {
+        if !self.pending_diagnostics.has_live() { return; }
+        let Some(meta) = Meta::<C>::get() else { return };
+        let rt = &mut meta.rt;
+        let caller = std::mem::replace(&mut rt.host.elab, self);
+        messages::freeze(rt);
+        rt.host.elab = caller;
     }
 
     /// Log a previously constructed message at its reporting location.
@@ -3423,6 +3452,26 @@ impl<C: Core> Elab<C> {
         });
         meta.rt.host.elab = saved;
         result.map(|b| b != 0).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
+    }
+
+    /// The enclosing declaration's noncomputable tag, including a Lean caller's environment.
+    pub(super) fn term_decl_noncomputable(&mut self) -> R<bool> {
+        let name = self.decl_name;
+        if name == crate::name::Name::ANON {
+            return Ok(false);
+        }
+        let tag = crate::record::Record::Tag(crate::record::Tag::Noncomputable, name);
+        if self.new_entries.contains(&tag) {
+            return Ok(true);
+        }
+        let Some(meta) = Meta::<C>::get() else { return Ok(self.effects.entries.contains(&tag)) };
+        let rt = &mut meta.rt;
+        let Some(state) = rt.host.core_state else { return Ok(self.effects.entries.contains(&tag)) };
+        let env = env::State::retain(unsafe { ctor_get(*cell_val(state), 0) });
+        let f = fun(rt, "Leap.isNoncomputableDecl");
+        let name = env::State(syntax::lean_name(&mut rt.host, name));
+        rt.call_borrowing(f, &[env.0 as u64, name.0 as u64])
+            .map(|b| b != 0).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
     }
 
     /// Options saved by the owner of a realization, read from the current environment.

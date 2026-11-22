@@ -12,6 +12,7 @@ use crate::meta::Ctx;
 use crate::syntax::Syntax;
 use handles::tags;
 use lean_rt::interp::{R, Rt};
+use lean_rt::typed::Erased;
 use lean_rt::name::NameKey;
 use lean_rt::obj::*;
 use rustc_hash::FxHashMap;
@@ -123,6 +124,31 @@ pub struct Conv {
     /// A conversion for Lean code running in the declaration: the engine's terms, local contexts and variables as
     /// the meta layer gives them to Lean code, which the trees are frozen with when the declaration ends.
     live: bool,
+}
+
+/// The metavariable contexts conversions made, each owned so that its address names it while a tree can hold it.
+#[derive(Default)]
+pub struct FrozenContexts {
+    owned: rustc_hash::FxHashSet<usize>,
+    live_after_sweep: usize,
+}
+
+impl FrozenContexts {
+    fn insert(&mut self, m: O) {
+        // A context only this set holds is in no tree any more (a persistent one, rc 0, lives on): release those once
+        // the set doubles.
+        if self.owned.len() >= self.live_after_sweep.saturating_mul(2).max(64) {
+            self.owned.retain(|&o| unsafe { (*(o as O)).rc != 1 } || { dec(o as O); false });
+            self.live_after_sweep = self.owned.len();
+        }
+        if self.owned.insert(m as usize) {
+            inc(m);
+        }
+    }
+
+    fn contains(&self, m: O) -> bool {
+        self.owned.contains(&(m as usize))
+    }
 }
 
 impl Drop for Conv {
@@ -370,10 +396,10 @@ impl Conv {
             let un = syntax::lean_name(&mut rt.host, d.name);
             let ty = self.term(rt, d.ty)?;
             l = match d.val {
-                None => call(rt, f.mk_local_decl, &[l as u64, id as u64, un as u64, ty as u64, handles::bi_byte(d.bi), 0])?,
+                None => call(rt, f.mk_local_decl, &[l as u64, id as u64, un as u64, ty as u64, handles::bi_byte(d.bi), d.kind as u64])?,
                 Some(v) => {
                     let v = self.term(rt, v)?;
-                    call(rt, f.mk_let_decl, &[l as u64, id as u64, un as u64, ty as u64, v as u64, d.nondep as u64, 0])?
+                    call(rt, f.mk_let_decl, &[l as u64, id as u64, un as u64, ty as u64, v as u64, d.nondep as u64, d.kind as u64])?
                 }
             };
             inc(l);
@@ -719,17 +745,18 @@ impl Conv {
             let name = Self::var(self.mvar_prefix, x);
             m = call(rt, f.assign, &[m as u64, name as u64, v as u64])?;
         }
-        // The context every object of the conversion shares, which no one has read yet, takes the declarations, and
-        // the counter that marks it frozen.
+        // The context every object of the conversion shares, which no one has read yet, takes the declarations; later
+        // conversions keep it as it is (`frozen_mctx_in`).
         unsafe {
             for k in 0..ctor_num_objs(m) {
                 let (a, b) = (ctor_get(self.mctx, k), ctor_get(m, k));
-                let b = if k == LMVAR_COUNTER { bx(FROZEN_COUNTER + unbx(b)) } else { inc(b); b };
+                inc(b);
                 ctor_set(self.mctx, k, b);
                 dec(a);
             }
         }
         dec(m);
+        rt.host.frozen_mctxs.insert(self.mctx);
         Ok(())
     }
 
@@ -1011,16 +1038,12 @@ fn freeze_var_in<const MVAR: bool, C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u
     with_conv(rt, |c, rt| Ok(c.lean_var_id(rt, a[0] as O, MVAR) as u64))
 }
 
-/// The universe metavariable counter (`MetavarContext.lmvarCounter`) a frozen tree's context starts from: freezing
-/// again keeps such a context, whose counter Lean code adding declarations to it only raises.
-const FROZEN_COUNTER: usize = 1 << 40;
-const LMVAR_COUNTER: usize = 2;
-
+/// The context a frozen tree's `m` stands for: a context a conversion made, itself; any other (Lean code's own, or one
+/// Lean code made from a frozen context, which can declare and assign more since), the conversion's.
 fn frozen_mctx_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let m = a[0] as O;
-    let frozen = unsafe { let c = ctor_get(m, LMVAR_COUNTER); is_scalar(c) && unbx(c) >= FROZEN_COUNTER };
     let o = match &rt.host.info_conv {
-        Some(c) if !frozen => c.mctx,
+        Some(c) if c.mctx != m && !rt.host.frozen_mctxs.contains(m) => c.mctx,
         _ => m,
     };
     inc(o);
@@ -1068,6 +1091,16 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
+    /// `Leap.freezeObject (α) (a : @&)`.
+    fn freeze_object[C: Core](rt: H<C>, _t: Erased, a: Ref) -> Obj {
+        if rt.host.info_conv.is_none() {
+            return Ok(a.to_owned());
+        }
+        env::retain_value(rt, a.raw()).map(|o| unsafe { Obj::from_raw(o) })
+    }
+}
+
+lean_rt::prim! {
     /// `Leap.freezeLCtx (lctx : @&)`.
     fn freeze_lctx[C: Core](rt: H<C>, lctx: Ref) -> Obj {
         super::owned(freeze_lctx_in(rt, &[lctx.raw() as u64]))
@@ -1080,6 +1113,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_typed("Leap.freezeMVarId", freeze_var::<true, C>());
     rt.over_typed("Leap.frozenMCtx", frozen_mctx::<C>());
     rt.over_typed("Leap.freezeLCtx", freeze_lctx::<C>());
+    rt.over_typed("Leap.freezeObject", freeze_object::<C>());
 }
 
 /// Hand the trees the native elaborator recorded for Lean code that had it elaborate in the current declaration to
