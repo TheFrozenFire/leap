@@ -517,6 +517,7 @@ impl Exts {
     pub fn forget_terms(&mut self) {
         if let Some(env) = &mut self.diagnostic_env {
             env.input = None;
+            env.extensions = None;
         }
         self.checked_env = None;
         for (_, o) in self.consts.drain() { dec(o); }
@@ -629,8 +630,9 @@ pub(super) struct DiagnosticEnvironmentInput {
 
 struct DiagnosticEnvironment {
     // Only a live input environment can serve as the identity key.
-    input: Option<DiagnosticEnvironmentInput>,
+    input: Option<State>,
     owned: State,
+    extensions: Option<(ExtensionStates, State)>,
 }
 
 pub(super) fn capture_diagnostic_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<DiagnosticEnvironmentInput> {
@@ -644,26 +646,35 @@ pub(super) fn own_diagnostic_environment<C: Core>(
     rt: &mut Rt<H<C>>, current: DiagnosticEnvironmentInput, module: Name,
     auxiliary: &[crate::meta::projection::DiagnosticAuxiliary],
 ) -> R<State> {
-    let owned = if let Some(base) = &rt.host.exts.diagnostic_env
-        && base.input.as_ref().is_some_and(|input| input.env == current.env && input.base.ptr_eq(&current.base))
+    let base = if let Some(base) = &rt.host.exts.diagnostic_env
+        && base.input.as_ref() == Some(&current.env)
     {
         base.owned.clone()
     } else {
-        let version = exts_version(env_exts(current.env.0)?)?;
-        let environment = if version == 0 && !current.base.is_empty() {
-            let states = rt.host.exts.push_version(current.base.clone(), 0);
-            State(with_env_kernel(current.env.0, |kernel| replace_field(kernel, 3, states)))
-        } else {
-            current.env.clone()
-        };
         let previous = rt.host.exts.diagnostic_env.as_ref().map(|base| base.owned.clone());
         let value = match previous {
-            Some(previous) => realize::updated_state(rt, environment.0, previous.0)?.0,
-            None => retain_value(rt, environment.0)?,
+            Some(previous) => realize::updated_state(rt, current.env.0, previous.0)?.0,
+            None => retain_value(rt, current.env.0)?,
         };
         let owned = State(value);
-        rt.host.exts.diagnostic_env = Some(DiagnosticEnvironment { input: Some(current), owned: owned.clone() });
+        rt.host.exts.diagnostic_env = Some(DiagnosticEnvironment { input: Some(current.env), owned: owned.clone(), extensions: None });
         owned
+    };
+    let version = exts_version(env_exts(base.0)?)?;
+    let owned = if version != 0 || current.base.is_empty() {
+        base
+    } else if let Some((states, environment)) = rt.host.exts.diagnostic_env.as_ref().and_then(|saved| saved.extensions.as_ref())
+        && current.base.ptr_eq(states)
+    {
+        environment.clone()
+    } else {
+        // Replacing the extension version changes only the environment wrapper. Start
+        // from the owned base so unchanged fields are the delta's ownership witnesses.
+        let states = rt.host.exts.push_version(current.base.clone(), 0);
+        let environment = State(with_env_kernel(base.0, |kernel| replace_field(kernel, 3, states)));
+        let environment = State(realize::updated_state(rt, environment.0, base.0)?.0);
+        rt.host.exts.diagnostic_env.as_mut().expect("owned diagnostic base").extensions = Some((current.base, environment.clone()));
+        environment
     };
     if auxiliary.is_empty() {
         Ok(owned)
