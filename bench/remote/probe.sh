@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# probe.sh SHA OUT PART[:MODULE,...]...: a focused run of commit SHA on a validation VM,
+# probe.sh SHA OUT PART[:MODULE,...]...: a focused run of commit SHA on a worker VM,
 # for bisect.py: SHA's elaborator (a plain release build for the one target, -Ctarget-cpu=x86-64-v3 as elab/build.sh,
 # without its profile-guided passes, which change instruction counts but not results) and meta-layer image, then each
 # validate-part.sh PART (a file build restricted to the MODULEs given). OUT gets the parts' results in validate.sh's
@@ -36,7 +36,10 @@ shared_format_check "$sha" 2> "$out/vm.log" || exit 4
 if [ -n "$performance_base" ] && ! shared_format_check "$performance_base" 2>> "$out/vm.log"; then
   performance_base=
 fi
-lease_up validate probe >> "$out/vm.log" 2>&1
+# A bisection's probes run several at once, on the workers' VMs, ahead of waiting jobs (a regression on main): the
+# validation VMs are mostly the next validation's. Each position in a round (PROBE_SLOT) has a lease key of its own,
+# whose home VM keeps the probes' builds, caches and kernel bases warm from round to round.
+REMOTE_PRIORITY=1 lease_up worker "probe-${PROBE_SLOT:?}" >> "$out/vm.log" 2>&1
 id=$LEASED
 trap 'vm_release "$id"; shared_unpin' EXIT
 tree=/home/agent/validate/probe vout=/home/agent/validate/probe-out snaps=/home/agent/validate/probe-snap
