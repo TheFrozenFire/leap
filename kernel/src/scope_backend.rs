@@ -27,15 +27,38 @@ fn next_index(len: usize) -> Option<u32> {
 /// What is known about a node without walking it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Meta {
-    /// One more than the greatest loose bound variable (0 when there is none).
-    pub loose: u64,
-    /// The loose bound variables as a bit set, `ALL_VARIABLES` when some are
-    /// 64 or beyond.
-    pub mask: u64,
+    /// Exact support mask, or the full loose bound when `short_bound` is saturated.
+    support_or_bound: u64,
+    short_bound: u16,
     /// One more than the greatest local (0 when there is none).
     pub free: u32,
     /// Whether a sort or constant in it mentions a universe parameter.
     pub polymorphic: bool,
+}
+
+impl Meta {
+    #[inline]
+    pub fn new(loose: u64, mask: u64, free: u32, polymorphic: bool) -> Self {
+        let (support_or_bound, short_bound) = if loose < u64::from(u16::MAX) {
+            (mask, loose as u16)
+        } else {
+            // A variable this far out makes the 64-bit support mask inexact.
+            assert_eq!(mask, ALL_VARIABLES);
+            (loose, u16::MAX)
+        };
+        Self { support_or_bound, short_bound, free, polymorphic }
+    }
+
+    /// One more than the greatest loose variable, or zero when closed.
+    #[inline]
+    pub fn loose(self) -> u64 {
+        if self.short_bound == u16::MAX { self.support_or_bound } else { u64::from(self.short_bound) }
+    }
+
+    #[inline]
+    pub fn mask(self) -> u64 {
+        if self.short_bound == u16::MAX { ALL_VARIABLES } else { self.support_or_bound }
+    }
 }
 
 pub struct Storage {
@@ -136,7 +159,7 @@ impl Store for Storage {
         crate::verified_metadata::shape(&self.nodes[e as usize], e)
     }
     fn bound(&self, e: u32) -> u64 {
-        self.meta[e as usize].loose
+        self.meta[e as usize].loose()
     }
     fn argument_count(&self) -> usize {
         self.values.len()
@@ -235,12 +258,7 @@ impl Storage {
         let free = var.checked_add(1)?;
         let index = next_index(self.nodes.len())?;
         self.nodes.push(Node::Free(var));
-        self.meta.push(Meta {
-            loose: 0,
-            mask: 0,
-            free,
-            polymorphic: false,
-        });
+        self.meta.push(Meta { free, ..Meta::default() });
         self.free_names.insert((var, 0, 0), index);
         Some(index)
     }
@@ -249,46 +267,41 @@ impl Storage {
     fn meta_of(&self, node: &Node, leaf: bool) -> Option<Meta> {
         let m = |e: &u32| self.meta[*e as usize];
         Some(match node {
-            Node::Bound(i) => Meta {
-                loose: verified_scope::variable_bound(*i),
-                mask: if *i < 64 { 1 << i } else { ALL_VARIABLES },
-                free: 0,
-                polymorphic: false,
-            },
+            Node::Bound(i) => Meta::new(
+                verified_scope::variable_bound(*i),
+                if *i < 64 { 1 << i } else { ALL_VARIABLES },
+                0,
+                false,
+            ),
             Node::App(a, b) => {
                 let (a, b) = (m(a), m(b));
-                Meta {
-                    loose: verified_scope::scope_join(a.loose, b.loose),
-                    mask: union(a.mask, b.mask),
-                    free: max_free(a.free, b.free),
-                    polymorphic: a.polymorphic || b.polymorphic,
-                }
+                Meta::new(
+                    verified_scope::scope_join(a.loose(), b.loose()),
+                    union(a.mask(), b.mask()),
+                    max_free(a.free, b.free),
+                    a.polymorphic || b.polymorphic,
+                )
             }
             Node::Lam(a, b) | Node::Pi(a, b) => {
                 let (a, b) = (m(a), m(b));
-                Meta {
-                    loose: verified_scope::binder_bound(a.loose, b.loose),
-                    mask: union(a.mask, under(b.mask)),
-                    free: max_free(a.free, b.free),
-                    polymorphic: a.polymorphic || b.polymorphic,
-                }
+                Meta::new(
+                    verified_scope::binder_bound(a.loose(), b.loose()),
+                    union(a.mask(), under(b.mask())),
+                    max_free(a.free, b.free),
+                    a.polymorphic || b.polymorphic,
+                )
             }
             Node::Let(a, v, b) => {
                 let (a, v, b) = (m(a), m(v), m(b));
-                Meta {
-                    loose: verified_scope::let_bound(a.loose, v.loose, b.loose),
-                    mask: union(union(a.mask, v.mask), under(b.mask)),
-                    free: max_free(a.free, max_free(v.free, b.free)),
-                    polymorphic: a.polymorphic || v.polymorphic || b.polymorphic,
-                }
+                Meta::new(
+                    verified_scope::let_bound(a.loose(), v.loose(), b.loose()),
+                    union(union(a.mask(), v.mask()), under(b.mask())),
+                    max_free(a.free, max_free(v.free, b.free)),
+                    a.polymorphic || v.polymorphic || b.polymorphic,
+                )
             }
             Node::Proj(_, _, a) => m(a),
-            Node::Free(i) => Meta {
-                loose: 0,
-                mask: 0,
-                free: i.checked_add(1)?,
-                polymorphic: false,
-            },
+            Node::Free(i) => Meta { free: i.checked_add(1)?, ..Meta::default() },
             Node::Sort(_) | Node::Const(..) => Meta {
                 polymorphic: leaf,
                 ..Meta::default()
@@ -436,6 +449,16 @@ impl Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_metadata_preserves_large_bounds_and_conservative_masks() {
+        assert_eq!(std::mem::size_of::<Meta>(), 16);
+        for (bound, mask) in [(0, 0), (64, u64::MAX), (1, ALL_VARIABLES),
+            (65_534, ALL_VARIABLES), (65_535, ALL_VARIABLES), (u64::from(u32::MAX) + 1, ALL_VARIABLES)] {
+            let meta = Meta::new(bound, mask, u32::MAX, true);
+            assert_eq!((meta.loose(), meta.mask(), meta.free, meta.polymorphic), (bound, mask, u32::MAX, true));
+        }
+    }
 
     #[test]
     fn same_node_with_different_parameter_flags_keeps_newest_eligible_id() {

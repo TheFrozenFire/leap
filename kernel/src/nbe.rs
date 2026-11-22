@@ -985,7 +985,7 @@ impl<'v, 'a> View<'v, 'a> {
     /// The loose bound variables of `e`, as a bit set (or `ALL_VARIABLES`).
     #[inline]
     fn mask(self, e: Expr) -> u64 {
-        self.meta(e).mask
+        self.meta(e).mask()
     }
 
     #[inline(always)]
@@ -1006,7 +1006,7 @@ impl<'v, 'a> View<'v, 'a> {
 
     #[inline]
     fn loose(self, e: Expr) -> u64 {
-        self.meta(e).loose
+        self.meta(e).loose()
     }
 
     /// Whether `e` mentions a local; only an engine with locals evaluates
