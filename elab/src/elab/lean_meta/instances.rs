@@ -117,7 +117,7 @@ mod tests {
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
                 crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
             let extension = State(rt.call(rt.host.fns.local_instance_helpers[0], &[]).unwrap() as O);
@@ -164,7 +164,7 @@ mod tests {
                     }
                 }
             }
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 }

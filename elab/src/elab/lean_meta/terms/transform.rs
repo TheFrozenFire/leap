@@ -93,7 +93,7 @@ mod tests {
             layer::set_imports(&["Lean".into()]);
             let mut m = layer::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            m.rt.host.elab = &mut elab;
+            m.rt.host.set_test_elab(&mut elab);
             let rt = &mut m.rt;
             let visitor = fun(rt, VISIT);
             let miss = rt.host.fns.transform_visit[1] as usize;

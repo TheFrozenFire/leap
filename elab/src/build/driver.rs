@@ -640,14 +640,13 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
             let kernel0 = crate::instr::background();
             let i0 = crate::instr::raw();
             e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text.clone() });
-            // The parser state while the command runs: the frontend, parser tables and importers' entries, and the
-            // elaborator, which outlive the command (the hook is dropped after it).
+            // The parser state while the command runs: the frontend, parser tables and importers' entries, which
+            // outlive the command (the hook is dropped after it) and which the driver leaves alone meanwhile.
             {
-                let (fe_p, ps_p, pe_p, e_p) = (&mut fe as *mut Frontend, &mut cx.ps as *mut crate::parse::parsers::Parsers, &mut parser_entries as *mut Vec<_>, &mut *e as *mut crate::elab::Elab<crate::meta::Meta>);
+                let (fe_p, ps_p, pe_p) = (&mut fe as *mut Frontend, &mut cx.ps as *mut crate::parse::parsers::Parsers, &mut parser_entries as *mut Vec<_>);
                 let boot_p = boot.map(|(ex, env)| (ex as *const crate::expr::Exprs, env as *const crate::env::Env));
                 let (aliases, text) = (aliases.clone(), text.clone());
-                e.parser_frontend = Some(Box::new(move |effects| unsafe {
-                    let e = &mut *e_p;
+                e.parser_frontend = Some(Box::new(move |e: &mut crate::elab::Elab<crate::meta::Meta>, effects: Vec<crate::elab::command::ParserEffect>| unsafe {
                     let boot = boot_p.map(|(ex, env)| (&*ex, &*env));
                     let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
                     apply_parser_effects(&mut *fe_p, &mut *ps_p, &mut src, &mut *pe_p, effects)?;

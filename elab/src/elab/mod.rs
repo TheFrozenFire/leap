@@ -340,8 +340,8 @@ pub struct Elab<C: Core> {
     pub(crate) syntax_ranges: syntax_cmds::elab_host::SyntaxRanges,
     /// The file build's parser frontend for the running command: applies parser effects at once and refreshes
     /// `parser_view` (a command Lean code has the engine elaborate changes the parser state as it returns, as
-    /// `elabCommand` does).
-    pub parser_frontend: Option<Box<dyn FnMut(Vec<command::ParserEffect>) -> Result<(), String>>>,
+    /// `elabCommand` does). It is given the elaborator, whose parser view it refreshes.
+    pub parser_frontend: Option<Box<dyn FnMut(&mut Elab<C>, Vec<command::ParserEffect>) -> Result<(), String>>>,
     /// Lean's `sectionFVars`: the section variables' unique names (`varUIds`) with their locals in the declaration.
     pub section_fvars: Vec<(Name, Expr)>,
     /// Lean's `letRecsToLift`: the `let rec` blocks registered, in registration order.
