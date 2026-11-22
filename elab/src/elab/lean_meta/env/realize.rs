@@ -943,7 +943,7 @@ mod tests {
             {
                 let context = rt.host.exts.realizations.context(scope(frozen));
                 assert!(context.view.base.ptr_eq(&rt.host.exts.base));
-                install_state(rt, cached_index, State(mk_string("later state"))).unwrap();
+                install_state(rt, cached_index, State(mk_string("later state")), "test").unwrap();
                 assert!(!context.view.base.ptr_eq(&rt.host.exts.base));
                 assert_eq!(version_state(rt, version, cached_index), Some(cached));
             }

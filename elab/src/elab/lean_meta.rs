@@ -2859,6 +2859,11 @@ impl<C: Core> Elab<C> {
 
     /// Lean's throwError captures the diagnostic before speculative elaboration can restore its state.
     pub(crate) fn structured_message(&mut self, text: String, msg: crate::meta::Msg) -> crate::meta::ErrMsg {
+        if let crate::meta::Msg::Throw { lean, args } = &msg && args.is_empty() && lean.context_free() {
+            let mut deferred = crate::meta::ErrMsg::deferred_throw(text, msg);
+            deferred.set_ref(&self.get_ref().clone());
+            return deferred;
+        }
         self.capture_message(text.into(), |text| match msg {
             crate::meta::Msg::Text => messages::NativeAction::Text(text.text().into()),
             msg => messages::NativeAction::Throw(msg),
@@ -2965,7 +2970,7 @@ impl<C: Core> Elab<C> {
         let caller = std::mem::replace(&mut rt.host.elab, self);
         let result = (|| {
             let sev = bx(severity as usize) as u64;
-            if let Some(data) = msg.structure() {
+            if let Some(data) = boundary::observed_structure(rt, &msg)? {
                 let data = data.data(rt)?;
                 messages::run_frame(rt, reference, self.m.lctx(), &[], |rt, spec| {
                     let f = fun(rt, "Leap.nativeStructuredMessage");
