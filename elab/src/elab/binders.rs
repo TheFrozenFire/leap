@@ -133,13 +133,22 @@ impl<C: Core> Elab<C> {
         Ok(Syntax::node(self.k.app, vec![Syntax::ident(ap), Syntax::node(self.k.null, vec![ty.clone(), c])]))
     }
 
-    /// Elaborate binders, pushing them on the local context; returns the fvars.
-    pub fn elab_binders(&mut self, bs: &[Syntax]) -> R<Vec<Expr>> {
-        Ok(self.elab_binders_ex(bs)?.into_iter().map(|(_, x)| x).collect())
+    /// Lean's `elabBinders`: `k` on the binders' variables, pushed on the local context (see `elab_binders_ex_then`).
+    pub fn elab_binders_then<T>(&mut self, bs: &[Syntax], k: impl FnOnce(&mut Self, Vec<Expr>) -> R<T>) -> R<T> {
+        self.elab_binders_ex_then(bs, |me, xs| k(me, xs.into_iter().map(|(_, x)| x).collect()))
     }
 
-    /// `elabBindersEx`: the binders' variables, each with the syntax it is recorded at.
-    pub fn elab_binders_ex(&mut self, bs: &[Syntax]) -> R<Vec<(Syntax, Expr)>> {
+    /// Lean's `elabBindersEx`: `k` on the binders' variables, pushed on the local context, each with the syntax it is
+    /// recorded at, under `universeConstraintsCheckpoint`.
+    pub fn elab_binders_ex_then<T>(&mut self, bs: &[Syntax], k: impl FnOnce(&mut Self, Vec<(Syntax, Expr)>) -> R<T>) -> R<T> {
+        self.universe_constraints_checkpoint(|me| {
+            let xs = me.push_binders(bs)?;
+            k(me, xs)
+        })
+    }
+
+    /// `elabBindersAux`: the binders' variables, pushed on the local context, each with the syntax it is recorded at.
+    fn push_binders(&mut self, bs: &[Syntax]) -> R<Vec<(Syntax, Expr)>> {
         let mut xs = Vec::new();
         for b in bs {
             let mut declared = None;
@@ -178,11 +187,10 @@ impl<C: Core> Elab<C> {
             }
         }
         let saved = self.m.lctx();
-        let r = (|| {
-            let xs = self.elab_binders(&bs)?;
-            let body = self.elab_type(&stx.arg(4))?;
-            self.m.mk_forall(&xs, body)
-        })();
+        let r = self.elab_binders_then(&bs, |me, xs| {
+            let body = me.elab_type(&stx.arg(4))?;
+            me.m.mk_forall(&xs, body)
+        });
         self.m.set_lctx(saved);
         r
     }
@@ -197,11 +205,10 @@ impl<C: Core> Elab<C> {
 
     pub fn elab_dep_arrow(&mut self, stx: &Syntax) -> R<Expr> {
         let saved = self.m.lctx();
-        let r = (|| {
-            let xs = self.elab_binders(&[stx.arg(0)])?;
-            let body = self.elab_type(&stx.arg(2))?;
-            self.m.mk_forall(&xs, body)
-        })();
+        let r = self.elab_binders_then(&[stx.arg(0)], |me, xs| {
+            let body = me.elab_type(&stx.arg(2))?;
+            me.m.mk_forall(&xs, body)
+        });
         self.m.set_lctx(saved);
         r
     }
@@ -331,21 +338,20 @@ impl<C: Core> Elab<C> {
         let val_stx = d.arg(4);
         let saved = self.m.lctx();
         let (ty, val) = {
-            let r = (|| {
-                let xs = self.elab_binders(&binders)?;
-                let ty = self.with_synthesize_as(super::Postpone::Partial, |me| me.elab_type(&ty_stx))?;
-                self.register_level_error(ty, &ty_stx, if nondep { crate::meta::LevelErrorSite::Have } else { crate::meta::LevelErrorSite::Let });
-                self.register_let_type_error(ty, &ty_stx, nondep);
+            let r = self.elab_binders_then(&binders, |me, xs| {
+                let ty = me.with_synthesize_as(super::Postpone::Partial, |me| me.elab_type(&ty_stx))?;
+                me.register_level_error(ty, &ty_stx, if nondep { crate::meta::LevelErrorSite::Have } else { crate::meta::LevelErrorSite::Let });
+                me.register_let_type_error(ty, &ty_stx, nondep);
                 if postpone_value {
-                    let ty = self.m.mk_forall(&xs, ty)?;
-                    let val = self.m.new_mvar(ty, crate::meta::MKind::Natural);
+                    let ty = me.m.mk_forall(&xs, ty)?;
+                    let val = me.m.new_mvar(ty, crate::meta::MKind::Natural);
                     return Ok((ty, val));
                 }
-                let val = self.elab_ensuring(&val_stx, Some(ty))?;
-                let val = self.m.mk_lambda(&xs, val)?;
-                let ty = self.m.mk_forall(&xs, ty)?;
+                let val = me.elab_ensuring(&val_stx, Some(ty))?;
+                let val = me.m.mk_lambda(&xs, val)?;
+                let ty = me.m.mk_forall(&xs, ty)?;
                 Ok((ty, val))
-            })();
+            });
             self.m.set_lctx(saved);
             r?
         };

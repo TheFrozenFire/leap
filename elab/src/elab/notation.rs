@@ -91,6 +91,10 @@ impl<C: Core> Elab<C> {
             if k == kk.app {
                 return self.elab_app_stx(stx, expected);
             }
+            // Lean's `elabPipeProj`, under `universeConstraintsCheckpoint`.
+            if k == kk.pipe_proj {
+                return self.universe_constraints_checkpoint(|me| me.elab_atom(stx, expected));
+            }
             if k == kk.explicit && !stx.arg(1).is_ident() && stx.arg(1).kind() != kk.explicit_univ && stx.arg(1).kind() != kk.proj {
                 let term = stx.arg(1);
                 // Lean's `elabExplicit` strips the parentheses of `@(term)` before disabling implicit lambdas.
@@ -485,7 +489,10 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.lean_meta_term(stx, expected) {
             return r;
         }
-        err(format!("unsupported syntax {}", self.m.st().names.display(k)))
+        // `elabUsingElabFns` with no elaborator of the kind.
+        use crate::meta::msg_data::MsgData;
+        self.throw_msg(crate::md!["elaboration function for `", MsgData::Name(k), "` has not been implemented",
+            MsgData::Nest(2, Box::new(crate::md![MsgData::Line, MsgData::Syntax(stx.clone())]))])
     }
 
     /// Lean's `elabDefaultOrNonempty`: `default` of the expected type (`Inhabited`), else `Classical.ofNonempty`

@@ -319,6 +319,9 @@ pub trait Core: 'static {
     fn snapshot(&self, base: &Self::Saved) -> Self::Snap;
     fn goto(&mut self, base: &Self::Saved, snap: &Self::Snap);
     fn process_postponed(&mut self, may_postpone: bool) -> bool;
+    /// `processPostponed (mayPostpone := true) (exceptionOnFailure := true)`: retry the postponed level constraints,
+    /// those still stuck staying postponed; the constraint `lhs =?= rhs` that fails, if one does.
+    fn retry_postponed_levels(&mut self) -> Option<(Level, Level)>;
     /// The postponed level constraints, `lhs =?= rhs`.
     fn postponed_levels(&self) -> &[crate::meta::Postponed];
     fn replace_postponed_levels(&mut self, levels: Vec<crate::meta::Postponed>) -> Vec<crate::meta::Postponed>;
@@ -1023,6 +1026,12 @@ impl Core for Meta {
     fn process_postponed(&mut self, may_postpone: bool) -> bool {
         // Outside instance synthesis level constraints cannot be stuck (`isDefEqStuckEx` is off).
         self.process_postponed_cfg(may_postpone).unwrap_or(false)
+    }
+    fn retry_postponed_levels(&mut self) -> Option<(Level, Level)> {
+        match self.retry_postponed(true) {
+            Ok(Err(crate::meta::levels::PostponedFailure::Constraint(lhs, rhs))) => Some((lhs, rhs)),
+            _ => None,
+        }
     }
     fn postponed_levels(&self) -> &[crate::meta::Postponed] {
         &self.postponed
