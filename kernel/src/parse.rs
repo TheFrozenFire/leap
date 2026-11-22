@@ -914,7 +914,7 @@ impl Input {
         scope: &[(Name, usize)],
     ) -> Result<()> {
         let meta = self.t.meta[root as usize];
-        if meta.loose() != 0 {
+        if meta.short_bound() != 0 {
             return Err("type checker does not support loose bound variables, replace them with free variables before invoking it".into());
         }
         if meta.free != 0 {

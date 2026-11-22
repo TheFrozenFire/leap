@@ -24,12 +24,34 @@ fn next_index(len: usize) -> Option<u32> {
     u32::try_from(len).ok().filter(|&index| index != u32::MAX)
 }
 
+/// Which environment projection the evaluation key requires.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum KeySupport {
+    #[default]
+    Closed,
+    Masked,
+    Sparse,
+}
+
+impl KeySupport {
+    fn classify(bound: u16, mask: u64) -> Self {
+        if bound == 0 {
+            Self::Closed
+        } else if mask == ALL_VARIABLES {
+            Self::Sparse
+        } else {
+            Self::Masked
+        }
+    }
+}
+
 /// What is known about a node without walking it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Meta {
     /// Exact support mask, or the full loose bound when `short_bound` is saturated.
     support_or_bound: u64,
     short_bound: u16,
+    key_support: KeySupport,
     /// One more than the greatest local (0 when there is none).
     pub free: u32,
     /// Whether a sort or constant in it mentions a universe parameter.
@@ -46,7 +68,58 @@ impl Meta {
             assert_eq!(mask, ALL_VARIABLES);
             (loose, u16::MAX)
         };
-        Self { support_or_bound, short_bound, free, polymorphic }
+        Self {
+            support_or_bound,
+            short_bound,
+            key_support: KeySupport::classify(short_bound, mask),
+            free,
+            polymorphic,
+        }
+    }
+
+    /// Metadata for an application or a binder. When both bounds fit in
+    /// the short fields, their maximum and predecessor still fit there.
+    #[inline]
+    pub(crate) fn combine(self, body: Self, binder: bool, free: u32) -> Self {
+        let polymorphic = self.polymorphic | body.polymorphic;
+        if self.short_bound != u16::MAX && body.short_bound != u16::MAX {
+            let right_mask = if binder {
+                under(body.support_or_bound)
+            } else {
+                body.support_or_bound
+            };
+            let right_bound = body.short_bound.saturating_sub(u16::from(binder));
+            let short_bound = self.short_bound.max(right_bound);
+            let mask = self.support_or_bound | right_mask;
+            return Self {
+                short_bound,
+                key_support: KeySupport::classify(short_bound, mask),
+                support_or_bound: mask,
+                free,
+                polymorphic,
+            };
+        }
+        let loose = if binder {
+            verified_scope::binder_bound(self.loose(), body.loose())
+        } else {
+            verified_scope::scope_join(self.loose(), body.loose())
+        };
+        // At least one child has a wide bound, so its mask remains saturated
+        // even if lowering the bound puts the parent in the short range.
+        Self::new(loose, ALL_VARIABLES, free, polymorphic)
+    }
+
+    /// The second field is the exact projection mask when the tag is Masked.
+    #[inline]
+    pub(crate) fn key_support(self) -> (KeySupport, u64) {
+        (self.key_support, self.support_or_bound)
+    }
+
+    /// The loose bound saturated at 65535. Comparisons with smaller bounds
+    /// can use this field without decoding the support word.
+    #[inline]
+    pub fn short_bound(self) -> u16 {
+        self.short_bound
     }
 
     /// One more than the greatest loose variable, or zero when closed.
@@ -235,10 +308,10 @@ impl Storage {
         crate::verified_scope_engine::subst(self, e, value, depth)
     }
     pub fn many(&mut self, e: u32, values: Vec<u32>) -> Option<u32> {
-        if values.is_empty() || self.bound(e) == 0 {
+        if values.is_empty() || self.meta[e as usize].short_bound() == 0 {
             return Some(e);
         }
-        if self.bound(e) == 1 {
+        if self.meta[e as usize].short_bound() == 1 {
             let value = values[values.len() - 1];
             return self.single(e, value, 0);
         }
@@ -275,21 +348,11 @@ impl Storage {
             ),
             Node::App(a, b) => {
                 let (a, b) = (m(a), m(b));
-                Meta::new(
-                    verified_scope::scope_join(a.loose(), b.loose()),
-                    union(a.mask(), b.mask()),
-                    max_free(a.free, b.free),
-                    a.polymorphic || b.polymorphic,
-                )
+                a.combine(b, false, max_free(a.free, b.free))
             }
             Node::Lam(a, b) | Node::Pi(a, b) => {
                 let (a, b) = (m(a), m(b));
-                Meta::new(
-                    verified_scope::binder_bound(a.loose(), b.loose()),
-                    union(a.mask(), under(b.mask())),
-                    max_free(a.free, b.free),
-                    a.polymorphic || b.polymorphic,
-                )
+                a.combine(b, true, max_free(a.free, b.free))
             }
             Node::Let(a, v, b) => {
                 let (a, v, b) = (m(a), m(v), m(b));
@@ -453,11 +516,38 @@ mod tests {
     #[test]
     fn compact_metadata_preserves_large_bounds_and_conservative_masks() {
         assert_eq!(std::mem::size_of::<Meta>(), 16);
-        for (bound, mask) in [(0, 0), (64, u64::MAX), (1, ALL_VARIABLES),
-            (65_534, ALL_VARIABLES), (65_535, ALL_VARIABLES), (u64::from(u32::MAX) + 1, ALL_VARIABLES)] {
+        for (bound, mask, expected) in [
+            (0, 0, KeySupport::Closed),
+            (0, ALL_VARIABLES, KeySupport::Closed),
+            (5, 0b10010, KeySupport::Masked),
+            (64, u64::MAX, KeySupport::Sparse),
+            (1, ALL_VARIABLES, KeySupport::Sparse),
+            (65_534, ALL_VARIABLES, KeySupport::Sparse),
+            (65_535, ALL_VARIABLES, KeySupport::Sparse),
+            (u64::from(u32::MAX) + 1, ALL_VARIABLES, KeySupport::Sparse),
+        ] {
             let meta = Meta::new(bound, mask, u32::MAX, true);
-            assert_eq!((meta.loose(), meta.mask(), meta.free, meta.polymorphic), (bound, mask, u32::MAX, true));
+            assert_eq!(meta.key_support().0, expected);
+            if expected == KeySupport::Masked {
+                assert_eq!(meta.key_support().1, mask);
+            }
+            assert_eq!(
+                (meta.loose(), meta.mask(), meta.free, meta.polymorphic),
+                (bound, mask, u32::MAX, true),
+            );
         }
+    }
+
+    #[test]
+    fn binder_lowers_wide_bound_into_short_range() {
+        let domain = Meta::default();
+        let wide = Meta::new(u64::from(u16::MAX), ALL_VARIABLES, 7, true);
+        let body = domain.combine(wide, true, wide.free);
+        assert_eq!(body.short_bound(), u16::MAX - 1);
+        assert_eq!(body.loose(), u64::from(u16::MAX - 1));
+        assert_eq!(body.mask(), ALL_VARIABLES);
+        assert_eq!(body.key_support().0, KeySupport::Sparse);
+        assert_eq!((body.free, body.polymorphic), (7, true));
     }
 
     #[test]

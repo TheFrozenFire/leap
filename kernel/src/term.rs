@@ -141,22 +141,14 @@ impl Terms {
     /// with the metadata `import_node` computes for it. Unlike leaves, such
     /// nodes are not shared with equal ones.
     pub fn import_compound(&mut self, n: Node) -> Expr {
-        use crate::verified_scope::*;
         let (a, b, binder) = match n {
             Node::App(a, b) => (a, b, false),
             Node::Lam(a, b) | Node::Pi(a, b) => (a, b, true),
             _ => unreachable!("import_compound of a leaf"),
         };
         let (a, b) = (self.scope.meta[a as usize], self.scope.meta[b as usize]);
-        let mb = if binder && b.mask() != ALL_VARIABLES {
-            b.mask() >> 1
-        } else {
-            b.mask()
-        };
-        let loose = if binder { binder_bound(a.loose(), b.loose()) } else { scope_join(a.loose(), b.loose()) };
-        let mask = if a.mask() == ALL_VARIABLES || mb == ALL_VARIABLES { ALL_VARIABLES } else { a.mask() | mb };
         // Exports have no locals.
-        let meta = Meta::new(loose, mask, 0, a.polymorphic || b.polymorphic);
+        let meta = a.combine(b, binder, 0);
         self.scope.append(n, meta)
     }
     /// Make room for `n` more nodes.
