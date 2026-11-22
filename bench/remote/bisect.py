@@ -20,7 +20,7 @@ here = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(here.parent))
 from passes import passes
-from performance import LIMITS, comparable_projects, compare, files as performance_files, regression, stock_costs
+from performance import LIMITS, comparable_projects, project_changes, regression, stock_costs
 
 out = Path(sys.argv[1]).resolve()
 repo = here.parent.parent
@@ -34,7 +34,7 @@ def git(*a):
 items = [l for l in (out / 'newly-failing.txt').read_text().splitlines() if l and not l[0].isspace()]
 previous = out.parent / (out / 'previous').read_text().strip()
 prev = (previous / 'revision').read_text().strip()
-prior_performance = performance_files(previous / 'performance')
+prior_performance = previous / 'performance'
 head = (out / 'revision').read_text().strip()
 commits = git('rev-list', '--first-parent', '--reverse', f'{prev}..{head}').split()
 # No round starts after this; the ranges still open are reported unresolved.
@@ -88,8 +88,8 @@ def passing_again():
             ok = set((d / 'passes.txt').read_text().splitlines())
             if any(i.split(' ', 1)[0] in LIMITS for i in reps):
                 costs = stock_costs(repo, prev, rev)
-                ok.update(c.item for c in compare(prior_performance, performance_files(d / 'performance'), comparable_projects(previous, d))
-                          if not regression(c) or c.increase <= costs.get(c.item, (0, ''))[0])
+                ok.update(c.item for c in project_changes(prior_performance, d / 'performance',
+                                                          comparable_projects(previous, d), costs) if not regression(c))
             if all(i in ok for i in reps):
                 return d.name
     return None
@@ -122,12 +122,11 @@ def spec(group):
             parts.add(f'verification-{rest.split(" ", 1)[0]}')
         elif kind in ('rc-check', 'rc-check-interp', 'interp'):
             parts.add(kind)
+        elif kind in LIMITS:
+            performance.add(rest)
         else:
             p, m = rest.split(' ', 1)
-            if kind in LIMITS:
-                performance.add(p)
-            else:
-                modules.setdefault(p, set()).add(m)
+            modules.setdefault(p, set()).add(m)
     parts.update(f'perf-{p}' for p in performance)
     options = ['--performance-base', prev, ','.join(sorted(performance))] if performance else []
     return options + sorted(parts) + [f'files-{p}:{",".join(sorted(ms))}' for p, ms in sorted(modules.items())]
@@ -145,13 +144,13 @@ def probe(commit, group):
     if r.returncode != 0:
         raise RuntimeError(f'probe.sh {commit[:12]} failed: {r.stderr[-2000:]}')
     ok = passes(d)[0]
-    changes = {c.item: c for c in compare(performance_files(d / 'reference'), performance_files(d / 'performance'),
-                                        {i.split()[1] for i in performance})} if performance else {}
     bad = {i for i in group if i not in performance and i not in ok}
+    changes = {}
     if performance:
         costs = stock_costs(repo, prev, commit)
-        bad.update(i for i in performance & changes.keys()
-                   if regression(changes[i]) and changes[i].increase > costs.get(i, (0, ''))[0])
+        changes = {c.item: c for c in project_changes(d / 'reference', d / 'performance',
+                                                       {i.split()[1] for i in performance}, costs)}
+        bad.update(i for i in performance & changes.keys() if regression(changes[i]))
     return bad, True, performance - changes.keys()
 
 
