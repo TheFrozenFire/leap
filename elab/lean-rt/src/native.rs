@@ -18,7 +18,7 @@
 //! (a failure of the runtime, never a Lean exception) sets `trapped`; native code returns at once after any call
 //! that set it, and the interpreter's entry turns it back into the [`Trap`].
 use crate::interp::{Host, Kind, Rt, Trap};
-use crate::name::{Comp, mix_hash, name_hash, string_hash};
+use crate::name::{Comp, name_hash};
 use crate::obj::*;
 use std::hash::BuildHasher;
 
@@ -66,56 +66,39 @@ pub(crate) unsafe fn decode_name_temp(p: *const u8) -> O {
     }
 }
 
-/// A native callee name borrowed from its library. Components arrive in root-first order, while Lean names link
-/// toward the root. Hold the components inline for short names so the lookup can compare in Lean's order.
-struct EncodedName<'a> {
-    hash: u64,
-    components: smallvec::SmallVec<[(Comp<'a>, u64); 8]>,
-}
-
-impl<'a> EncodedName<'a> {
-    unsafe fn read(p: *const u8) -> Self {
-        unsafe {
-            let count = u32::from_le(p.cast::<u32>().read_unaligned());
-            let mut p = p.add(4);
-            let mut hash = name_hash(bx(0));
-            let mut components = smallvec::SmallVec::new();
-            for _ in 0..count {
-                let (component, part_hash, size) = if *p == 1 {
-                    let len = u32::from_le(p.add(1).cast::<u32>().read_unaligned()) as usize;
-                    let text = std::slice::from_raw_parts(p.add(5), len);
-                    (Comp::Str(std::str::from_utf8_unchecked(text)), string_hash(text), 5 + len)
-                } else {
-                    let value = u64::from_le(p.add(1).cast::<u64>().read_unaligned());
-                    (Comp::Num(value), value, 9)
-                };
-                hash = mix_hash(hash, part_hash);
-                components.push((component, hash));
-                p = p.add(size);
+/// Whether [`encode_name`]'s bytes at `p` are `name`. Components arrive in root-first order, while Lean names link
+/// toward the root: short names are read inline, then compared in Lean's order.
+unsafe fn encoded_is(p: *const u8, mut name: O) -> bool {
+    unsafe {
+        let count = u32::from_le(p.cast::<u32>().read_unaligned());
+        let mut p = p.add(4);
+        let mut components: smallvec::SmallVec<[Comp<'_>; 8]> = smallvec::SmallVec::new();
+        for _ in 0..count {
+            if *p == 1 {
+                let len = u32::from_le(p.add(1).cast::<u32>().read_unaligned()) as usize;
+                components.push(Comp::Str(std::str::from_utf8_unchecked(std::slice::from_raw_parts(p.add(5), len))));
+                p = p.add(5 + len);
+            } else {
+                components.push(Comp::Num(u64::from_le(p.add(1).cast::<u64>().read_unaligned())));
+                p = p.add(9);
             }
-            Self { hash, components }
         }
-    }
-
-    fn matches(&self, mut name: O) -> bool {
-        unsafe {
-            for (component, hash) in self.components.iter().rev() {
-                if is_scalar(name) || name_hash(name) != *hash {
-                    return false;
-                }
-                let value = ctor_get(name, 1);
-                let matches = match (component, tag(name)) {
-                    (Comp::Str(text), 1) => str_bytes(value) == text.as_bytes(),
-                    (Comp::Num(number), 2) => value == bx(*number as usize),
-                    _ => false,
-                };
-                if !matches {
-                    return false;
-                }
-                name = ctor_get(name, 0);
+        for component in components.iter().rev() {
+            if is_scalar(name) {
+                return false;
             }
-            name == bx(0)
+            let value = ctor_get(name, 1);
+            let matches = match (component, tag(name)) {
+                (Comp::Str(text), 1) => str_bytes(value) == text.as_bytes(),
+                (Comp::Num(number), 2) => value == bx(*number as usize),
+                _ => false,
+            };
+            if !matches {
+                return false;
+            }
+            name = ctor_get(name, 0);
         }
+        name == bx(0)
     }
 }
 
@@ -667,12 +650,13 @@ impl<H: Host> Rt<H> {
         }
     }
 
-    /// The function named by the encoded name at `p`, registered if it is new.
+    /// The function named by the slot name at `p` ([`encode_slot_name`]), registered if it is new.
     fn slot_fun(&mut self, p: *const u8) -> u32 {
-        let name = unsafe { EncodedName::read(p) };
-        let hash = rustc_hash::FxBuildHasher.hash_one(name.hash);
-        self.find_hashed(hash, |candidate| name.matches(candidate))
-            .unwrap_or_else(|| self.fun_id(unsafe { decode_name(p) }))
+        let lean_hash = u64::from_le(unsafe { p.cast::<u64>().read_unaligned() });
+        let name = unsafe { p.add(8) };
+        let hash = rustc_hash::FxBuildHasher.hash_one(lean_hash);
+        self.find_hashed(hash, |candidate| unsafe { encoded_is(name, candidate) })
+            .unwrap_or_else(|| self.fun_id(unsafe { decode_name(name) }))
     }
 
     /// Check each distinct name and inline rule once per library load. Installing native code
@@ -773,11 +757,11 @@ mod tests {
         let mut encoded_number = vec![1, 0, 0, 0, 2];
         encoded_number.extend(u64::MAX.to_le_bytes());
         for bytes in [encode_name(bx(0)), encode_name(name), encode_name(other), encoded_number] {
-            let encoded = unsafe { EncodedName::read(bytes.as_ptr()) };
             let decoded = unsafe { decode_name_temp(bytes.as_ptr()) };
-            assert_eq!(encoded.hash, unsafe { name_hash(decoded) });
+            let slot = encode_slot_name(decoded);
+            assert_eq!(u64::from_le_bytes(slot[..8].try_into().unwrap()), unsafe { name_hash(decoded) });
             for candidate in [bx(0), name, other, decoded] {
-                assert_eq!(encoded.matches(candidate), unsafe { name_eq(decoded, candidate) });
+                assert_eq!(unsafe { encoded_is(bytes.as_ptr(), candidate) }, unsafe { name_eq(decoded, candidate) });
             }
             dec(decoded);
         }

@@ -45,8 +45,16 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
     let a = &a[a.len() - 3..];
     let (env, ext, name) = (a[0] as O, a[1] as O, a[2] as O);
     if !engine_environment(env) { return rt.fallback(original); }
-    realize::with_environment(rt, env, |rt| {
-        check_env(env)?;
+    check_env(env)?;
+    // A `.sync` extension's state is read from the checked environment, whose version the answer depends on too.
+    let mode = unsafe { ctor_get(ctor_get(ext, 0), 2) };
+    let checked = if is_scalar(mode) && unbx(mode) == 0 {
+        let checked = checked_exts(rt, env)?;
+        let version = exts_version(checked)?;
+        dec(checked);
+        version as u64
+    } else { 0 };
+    kept_query(rt, env, 5 + sig as u8, ext, name, checked, true, |rt| {
         let ext = unsafe { ctor_get(ext, 0) };
         let exported = exts_version(env_exts(env)?)?;
         if let Some(module) = lean_module_idx(rt, name)? {

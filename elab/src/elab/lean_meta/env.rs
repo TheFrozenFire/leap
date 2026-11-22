@@ -51,7 +51,7 @@ pub(super) fn restore_checkpoint(exts: &mut Exts, saved: Option<&Checkpoint>) {
 mod compiler;
 pub(super) mod lifetimes;
 mod maps;
-pub(super) use realize::{cell_context, owned as retain_value, retain_cell_value};
+pub(super) use realize::{cell_context, owned as retain_value, published as publish_value, retain_cell_value};
 
 /// External objects standing for the parts of an environment the engine keeps.
 pub const K_CONSTS: usize = 10;
@@ -513,6 +513,7 @@ impl Exts {
         loop {
             let dead = std::mem::take(&mut *self.dead_versions.borrow_mut());
             if dead.is_empty() { break; }
+            self.realizations.forget_versions(&dead.iter().copied().collect());
             for version in dead {
                 self.versions[version - 1] = self.empty_version.clone();
                 self.free_versions.push(version);
@@ -2850,12 +2851,10 @@ fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<State> {
         && let Some(s) = realize::version_state(rt, version, ext_idx(ext)) {
         return Ok(State::retain(s));
     }
-    if scope != 0 && (version & (1 << 63) != 0 || version == 0) {
-        return realize::with_scope(rt, scope, |rt| state(rt, ext, 0));
-    }
     let i = ext_idx(ext);
-    if scope != 0 && rt.host.exts.realizations.active() != scope {
-        return realize::with_scope(rt, scope, |rt| state(rt, ext, 0));
+    // A frozen version, or a version of another context without its own state of the extension: the context's.
+    if scope != 0 && (version & (1 << 63) != 0 || rt.host.exts.realizations.active() != scope) {
+        return realize::context_state(rt, scope, i, |rt| state(rt, ext, 0));
     }
     let s = match rt.host.exts.base.get(&i) {
         Some(s) => s.0,
@@ -3949,17 +3948,22 @@ lean_rt::prim! {
 /// Materialize handles in an extension version retained by a realization result.
 pub(crate) fn own_extension_version<C: Core>(rt: &mut Rt<H<C>>, objects: &mut super::handles::Objects, ext: O) -> R<()> {
     let version = exts_version(ext)?;
-    if version == 0 || version & (1 << 63) != 0 || !objects.versions.insert(version) { return Ok(()); }
+    if version == 0 || version & (1 << 63) != 0 || objects.owned_versions.contains_key(&version)
+        || !objects.versions.insert(version) { return Ok(()); }
     let mut states = rt.host.exts.versions[version - 1].clone();
     let result = (|| {
         for (index, state) in rt.host.exts.versions[version - 1].clone() {
-            let state = objects.copy(rt, unsafe { Ref::from_raw(state.0) })?;
+            // A state another owned version shares is lasting already.
+            if objects.owned_states.contains(&(state.0 as usize)) { continue; }
+            let state = objects.copy_published(rt, unsafe { Ref::from_raw(state.0) })?;
+            objects.owned_states.insert(state.borrow().raw() as usize);
             states.insert(index, State(state.into_raw()));
         }
         rt.host.exts.versions[version - 1] = states;
         Ok(())
     })();
     objects.versions.remove(&version);
+    if result.is_ok() { objects.owned_versions.insert(version, State::retain(ext)); }
     result
 }
 
@@ -4096,8 +4100,8 @@ fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level:
 }
 
 /// A read-only query of the environment `env` (borrowed) about `name` (borrowed) in extension `ext`: in a frozen
-/// realization context other than the running one, answered once (`Scopes::keep_query`) instead of forking the
-/// context's elaborator again; `object` says whether the answer is an owned Lean object.
+/// realization context other than the running one, answered once per extension version (`Scopes::keep_query`)
+/// instead of forking the context's elaborator again; `object` says whether the answer is an owned Lean object.
 fn kept_query<C: Core>(rt: &mut Rt<H<C>>, env: O, kind: u8, ext: O, name: O, extra: u64, object: bool, f: impl FnOnce(&mut Rt<H<C>>) -> R<u64>) -> R<u64> {
     if !engine_environment(env) { return f(rt); }
     let id = realize::scope(env);
@@ -4105,7 +4109,7 @@ fn kept_query<C: Core>(rt: &mut Rt<H<C>>, env: O, kind: u8, ext: O, name: O, ext
         return realize::with_environment(rt, env, f);
     }
     let n = native_name(&mut rt.host, name).0;
-    let key = (id, env_epoch(env), exporting(env), kind, ext as usize, n, extra);
+    let key = (id, env_epoch(env), exts_version(env_exts(env)?)?, exporting(env), kind, ext as usize, n, extra);
     if let Some(v) = rt.host.exts.realizations.query(key) {
         if object && !is_scalar(v as O) { inc(v as O); }
         return Ok(v);
@@ -4685,6 +4689,18 @@ lean_rt::prim! {
     }
 }
 
+/// Lean's `warnIfUsesSorry (decl)` of `addDecl (decl) (forceExpose)` in the caller's Core context and state (`a`,
+/// borrowed): the exception's result when it throws.
+fn warn_if_uses_sorry<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<Option<u64>> {
+    let f = super::fun(rt, "Lean.warnIfUsesSorry");
+    let r = rt.call_borrowing(f, &[a[0], a[2], a[3], bx(0) as u64])? as O;
+    if unsafe { tag(r) } != 0 {
+        return Ok(Some(r as u64));
+    }
+    dec(r);
+    Ok(None)
+}
+
 /// `addDecl`, its arguments `a` borrowed.
 fn add_decl_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     realize::with_core_environment(rt, a[3] as O, |rt| add_decl_active(rt, a))
@@ -4759,10 +4775,21 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let d = a[0] as O;
     match if is_scalar(d) { 4 } else { unsafe { tag(d) } } {
         0..=3 | 5 => {}
-        6 => return add_inductive_decl(rt, a),
+        6 => {
+            if let Some(error) = warn_if_uses_sorry(rt, a)? {
+                return Ok(error);
+            }
+            return add_inductive_decl(rt, a);
+        }
         _ => return super::boundary::meta_error(rt, "addDecl from Lean code: the quotient"),
     }
     let aux = decode_decls(rt, d)?;
+    // `warnIfUsesSorry` before the kernel checks the declaration; it logs nothing unless the declaration mentions
+    // `sorryAx`.
+    let elab = rt.host.elab();
+    if aux.iter().any(|x| elab.has_sorry(x.ty) || elab.has_sorry(x.value)) && let Some(error) = warn_if_uses_sorry(rt, a)? {
+        return Ok(error);
+    }
     // Attributes use the native declaration's equations, while realizations for an already visible
     // declaration run in the attribute's context and keep their original proofs and export metadata.
     let older = rt.host.realizing.last().copied().flatten();
@@ -4858,7 +4885,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             }
         } else {
             let kind = x.kind;
-            rt.host.elab().add_aux_decl(x, None, None);
+            rt.host.elab().push_aux_decl(x, None, None);
             rt.host.elab().fork_on_add(kind, true);
         }
         bindings.push((name, owns_installation));

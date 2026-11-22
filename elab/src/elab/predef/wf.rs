@@ -840,7 +840,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let Some((ty, prf)) = r? else { return Ok(false) };
-        self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm, exported: self.aux_export(name, super::super::decl::AuxKind::Thm), unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, None);
+        self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm, exported: self.aux_export(name, super::super::decl::AuxKind::Thm), unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, None)?;
         self.fork_on_add(super::super::decl::AuxKind::Thm, false);
         Ok(true)
     }
@@ -900,7 +900,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let Some((ty, prf)) = r? else { return Ok(false) };
-        self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm, exported: self.aux_export(name, super::super::decl::AuxKind::Thm), unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, None);
+        self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm, exported: self.aux_export(name, super::super::decl::AuxKind::Thm), unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, None)?;
         self.fork_on_add(super::super::decl::AuxKind::Thm, false);
         Ok(true)
     }

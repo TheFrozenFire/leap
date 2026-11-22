@@ -2449,6 +2449,14 @@ fn report_profile_of<C: Core>(m: &mut Meta<C>) {
             v.sort_unstable_by(|a, b| b.cmp(a));
             v.into_iter().take(k).map(|(n, f)| format!("  {:8.1}M {}", n as f64 / 1e6, m.rt.name_of(f))).collect::<Vec<_>>().join("\n")
         };
+        let top_calls = |t: &[u64], k: usize, keep: &dyn Fn(u32) -> bool| {
+            let mut v: Vec<_> = t.iter().enumerate().filter(|(f, n)| **n > 0 && keep(*f as u32)).map(|(f, &n)| (n, f as u32)).collect();
+            v.sort_unstable_by(|a, b| b.cmp(a));
+            v.into_iter().take(k).map(|(n, f)| {
+                let calls = p.host_calls.get(f as usize).copied().unwrap_or(0);
+                format!("  {:8.1}M {} ({calls} calls)", n as f64 / 1e6, m.rt.name_of(f))
+            }).collect::<Vec<_>>().join("\n")
+        };
         let rt = &m.rt;
         let kind = |f: u32| match rt.fns[f as usize].kind {
             _ if rt.fns[f as usize].host => 0,
@@ -2469,7 +2477,7 @@ fn report_profile_of<C: Core>(m: &mut Meta<C>) {
                 by[2] as f64 / 1e6,
                 top(&p.incl, 60, &|f| p.own.get(f as usize).copied().unwrap_or(0) >= 500_000),
                 top(&p.own, 40, &|f| kind(f) == 2),
-                top(&p.own, 15, &|f| kind(f) == 0),
+                top_calls(&p.own, 30, &|f| kind(f) == 0),
                 top(&p.own, 15, &|f| kind(f) == 1)
             );
         }
@@ -3552,7 +3560,6 @@ impl<C: Core> Elab<C> {
     pub(super) fn publish_lean_const(&mut self, c: crate::env::Const, export: crate::modules::Exported) -> R<()> {
         let name = c.name;
         self.note_added(name);
-        self.warn_if_uses_sorry(&c)?;
         // The kernel's `alreadyDeclared`: a constant of the name this module sees.
         if self.m.sees_name(name) {
             return err(format!("(kernel) constant has already been declared '{}'", self.m.st_ref().names.display(name)));

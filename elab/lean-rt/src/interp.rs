@@ -236,13 +236,15 @@ pub struct Profile {
     /// Totals indexed by the runtime's dense function IDs.
     pub incl: Vec<u64>,
     pub own: Vec<u64>,
+    /// Calls of each host function.
+    pub host_calls: Vec<u64>,
     seen: Vec<u64>,
     sample_id: u64,
 }
 
 impl Profile {
     pub fn new(every: u64, clock: fn() -> u64) -> Profile {
-        Profile { calls: 0, every, clock, last: clock(), incl: Vec::new(), own: Vec::new(), seen: Vec::new(), sample_id: 0 }
+        Profile { calls: 0, every, clock, last: clock(), incl: Vec::new(), own: Vec::new(), host_calls: Vec::new(), seen: Vec::new(), sample_id: 0 }
     }
     fn call(&mut self, frames: &[u32]) {
         self.calls += 1;
@@ -277,6 +279,13 @@ impl Profile {
         }
         // Keep the attribution work out of the next sample.
         self.last = (self.clock)();
+    }
+    /// Entry into host function `f` from `frames`: what ran before it is charged to the callers.
+    fn enter_host(&mut self, frames: &[u32], f: u32) {
+        self.sample(frames);
+        let f = f as usize;
+        if f >= self.host_calls.len() { self.host_calls.resize((f + 1).next_power_of_two(), 0); }
+        self.host_calls[f] += 1;
     }
     /// Restart the clock (after time spent outside the interpreter).
     pub fn reset(&mut self) {
@@ -1286,7 +1295,7 @@ impl<H: Host> Rt<H> {
                 if self.fns[f as usize].host
                     && let Some(p) = &mut self.profile
                 {
-                    p.sample(&self.frames);
+                    p.enter_host(&self.frames, f);
                 }
                 if matches!(self.entry[f as usize], Entry::Slow)
                     && let Some(h) = &self.fns[f as usize].head
