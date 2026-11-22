@@ -216,10 +216,24 @@ fn config_key(meta_ctx: O) -> u64 {
     unsafe { (ctor_scalar(ctor_get(meta_ctx, MCTX_CONFIG), 1, 0) as *const u64).read_unaligned() }
 }
 
-/// Set the engine up for a call from `MetaM` (Meta context, Meta state, Core context and Core state references, all
-/// borrowed): metavariable context, local context, the view of the constants of the caller's environment (the
-/// exported one when it `isExporting`), and every Meta setting of the caller's (`Core::enter_meta_config`).
+/// Set the engine up for a `MetaM` operation called from Lean code (Meta context, Meta state, Core context and Core
+/// state references, all borrowed): `enter_elaborator`'s setup, in the view of the constants of the caller's
+/// environment (the exported one when it `isExporting`, as Lean's `Environment.find?` reads it).
 pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O, cs_ref: O) -> R<EnteredMeta> {
+    let exported = super::env::exporting(unsafe { ctor_get(*cell_val(cs_ref), 0) });
+    enter_in_view(rt, meta_ctx, ms_ref, core_ctx, cs_ref, exported)
+}
+
+/// Set the engine up for a call of the native elaborator from Lean code (Meta context, Meta state, Core context and
+/// Core state references, all borrowed): metavariable context, local context, and every Meta setting of the caller's
+/// (`Core::enter_meta_config`), in the declaration's view of the constants. The elaborator takes the caller's public
+/// scope (`options::with_core_rt`) and decides from it where it reads the exported view, as it does for the
+/// module's own commands.
+pub(super) fn enter_elaborator<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O, cs_ref: O) -> R<EnteredMeta> {
+    enter_in_view(rt, meta_ctx, ms_ref, core_ctx, cs_ref, false)
+}
+
+fn enter_in_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O, cs_ref: O, exported: bool) -> R<EnteredMeta> {
     sync_context(rt, meta_ctx, ms_ref)?;
     let pending = super::postponed::read_state(rt, ms_ref)?;
     let mut zeta_set = rustc_hash::FxHashSet::default();
@@ -265,7 +279,6 @@ pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx
     let scope = super::messages::enter(rt, super::messages::Caller::Core(cs_ref));
     let outer_depth = rt.host.elab().m.replace_recursion_depth(core_recursion_depth(core_ctx));
     rt.host.fresh_marks.push((mark, cs_ref, scope, outer_depth));
-    let exported = super::env::exporting(unsafe { ctor_get(*cell_val(cs_ref), 0) });
     let engine = &mut rt.host.elab().m;
     let view = engine.enter_view(exported);
     let config = engine.enter_meta_config(key, zeta_set, univ_approx, in_tc, track, can_unfold);
@@ -1479,7 +1492,7 @@ pub(super) fn find_ext_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// `stx`): the elaborator's tactic, on the goals of `Tactic.State`.
 fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (ts_ref, meta_ctx, ms_ref) = (a[2] as O, a[5] as O, a[6] as O);
-    let old = enter(rt, meta_ctx, ms_ref, a[7] as O, a[8] as O)?;
+    let old = enter_elaborator(rt, meta_ctx, ms_ref, a[7] as O, a[8] as O)?;
     let stx = super::syntax::of_lean(&mut rt.host, a[0] as O);
     // `Tactic.State` has one field, so its reference holds the goal list itself.
     let mut goals = entered_try!(rt, ms_ref, old, super::goals_of(&mut rt.host, unsafe { *cell_val(ts_ref) }));
@@ -2031,7 +2044,7 @@ fn with_term_levels<C: Core, T>(rt: &mut Rt<H<C>>, state: O, f: impl FnOnce(&mut
 // contexts and references: the native term elaborator.
 fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (meta_ctx, ms_ref) = (a[6] as O, a[7] as O);
-    let old = enter(rt, meta_ctx, ms_ref, a[8] as O, a[9] as O)?;
+    let old = enter_elaborator(rt, meta_ctx, ms_ref, a[8] as O, a[9] as O)?;
     let stx = super::syntax::of_lean(&mut rt.host, a[0] as O);
     let expected = if is_scalar(a[1] as O) { None } else { Some(entered_try!(rt, ms_ref, old, to_expr(&mut rt.host, unsafe { arg(a, 1) }.field(0)))) };
     // `Term.Context.mayPostpone` (its first `Bool`) and `holesAsSyntheticOpaque` (its tenth): the caller's, as Lean's
@@ -2099,7 +2112,7 @@ fn term_callback_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64],
     call: impl FnOnce(&mut Rt<H<C>>, Option<Expr>) -> R<crate::meta::R<Expr>>,
 ) -> R<u64> {
     let (meta_ctx, ms_ref) = (a[4] as O, a[5] as O);
-    let old = enter(rt, meta_ctx, ms_ref, a[6] as O, a[7] as O)?;
+    let old = enter_elaborator(rt, meta_ctx, ms_ref, a[6] as O, a[7] as O)?;
     let expected = if is_scalar(a[1] as O) { None } else { Some(entered_try!(rt, ms_ref, old, to_expr(&mut rt.host, unsafe { arg(a, 1) }.field(0)))) };
     let may_postpone = unsafe { *ctor_scalar(a[2] as O, ctor_num_objs(a[2] as O), 0) != 0 };
     let aux0 = entered_try!(rt, ms_ref, old, enter_aux_decls(rt, meta_ctx));
@@ -2139,7 +2152,7 @@ fn synthesize_in<C: Core>(rt: &mut Rt<H<C>>, c: &[u64], postpone: crate::elab::P
     if unsafe { tag(out) } != 0 {
         return Ok(out as u64);
     }
-    let old = enter(rt, c[2] as O, c[3] as O, c[4] as O, c[5] as O)?;
+    let old = enter_elaborator(rt, c[2] as O, c[3] as O, c[4] as O, c[5] as O)?;
     let outer_ignore = enter_ignore_tc_failures(rt, c[0] as O);
     let r = super::register_pending(rt, unsafe { ctor_get(out, 0) });
     dec(out);
@@ -2323,7 +2336,7 @@ fn set_computed_fields_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if !(rt.host.command && rt.host.realizing.is_empty()) {
         return meta_error(rt, "setComputedFields from Lean code outside a command elaborator");
     }
-    let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
+    let old = enter_elaborator(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
     if let Err(e) = entered_try!(rt, a[2] as O, old, commit_command_aux(rt, a[3] as O, a[4] as O)) {
         leave(rt, a[2] as O, old, &[])?;
         return meta_error(rt, &format!("{e:?}"));
