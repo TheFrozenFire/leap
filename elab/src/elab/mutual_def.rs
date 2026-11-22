@@ -139,7 +139,7 @@ impl<C: Core> Elab<C> {
     /// others added as auxiliary declarations in the order `addPreDefinitions` adds them.
     pub(super) fn elab_mutual_defs(&mut self, views: &mut [MutualView], vars: &[Var]) -> R<Elaborated> {
         self.decl_short = Name::ANON;
-        self.aux_rec_decls.clear();
+        std::rc::Rc::make_mut(&mut self.aux_rec_decls).clear();
         self.section_fvars.clear();
         self.let_recs_to_lift.clear();
         self.target_height = None;
