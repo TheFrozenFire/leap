@@ -681,8 +681,8 @@ impl<C: Core> Elab<C> {
                     let inst = me.m.instantiate_mvars(t);
                     let reference = ty_stx.as_ref().unwrap_or(id);
                     me.register_level_error(t, reference, crate::meta::LevelErrorSite::Field(n));
-                    me.register_custom_error_if_mvar(inst, reference, |el| {
-                        el.message_with_const("Failed to infer type of field `", n, "`")
+                    me.register_custom_error_if_mvar(inst, reference, |_| {
+                        crate::md!["Failed to infer type of field `", crate::meta::msg_data::MsgData::ConstName(n), "`"]
                     });
                     // `synthesizeSyntheticMVarsNoPostponing`, default instances included, before the auto-bound
                     // implicits are added.
@@ -886,8 +886,8 @@ impl<C: Core> Elab<C> {
                         let value = value?;
                         me.solve_parent_mvars(value, &members.ancestors)?;
                         let inst = me.m.instantiate_mvars(value);
-                        me.register_custom_error_if_mvar(inst, stx, |el| {
-                            el.message_with_const("Failed to infer default value for field `", name, "`")
+                        me.register_custom_error_if_mvar(inst, stx, |_| {
+                            crate::md!["Failed to infer default value for field `", crate::meta::msg_data::MsgData::ConstName(name), "`"]
                         });
                         me.register_level_error(value, stx, crate::meta::LevelErrorSite::FieldDefault(name));
                         values.insert(name, FieldDefault { field: name, value, inherited: false });

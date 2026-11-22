@@ -80,15 +80,13 @@ impl<C: Core> Elab<C> {
             let ty = self.m.infer(ind)?;
             let ty = self.whnf_d(ty);
             let application = if matches!(self.m.st_ref().get(ty), E::Pi(..)) { " an application of" } else { "" };
-            let tag = self.m.n("lean.ctorResultingTypeMismatch._namedError");
             let msg = crate::md!["Unexpected resulting type for constructor `", crate::meta::msg_data::MsgData::Name(name), "`: Expected", application, crate::meta::msg_data::MsgData::Indent(ind), "\nbut found", crate::meta::msg_data::MsgData::Indent(result)];
-            return self.throw_msg(crate::meta::msg_data::MsgData::Tagged(tag, Box::new(msg)));
+            return self.throw_named("lean.ctorResultingTypeMismatch", msg);
         }
         if !self.m.is_type(result) {
             let ty = self.m.infer(result)?;
-            let tag = self.m.n("lean.ctorResultingTypeMismatch._namedError");
             let msg = crate::md!["Unexpected resulting type for constructor `", crate::meta::msg_data::MsgData::Name(name), "`: Expected a type, but found", crate::meta::msg_data::MsgData::Indent(result), "\nof type", crate::meta::msg_data::MsgData::Indent(ty)];
-            return self.throw_msg(crate::meta::msg_data::MsgData::Tagged(tag, Box::new(msg)));
+            return self.throw_named("lean.ctorResultingTypeMismatch", msg);
         }
         Ok(())
     }

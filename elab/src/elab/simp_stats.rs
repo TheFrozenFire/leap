@@ -209,6 +209,13 @@ impl<C: Core> Elab<C> {
         self.eqn_thm_owner.get(&n).copied()
     }
 
+    /// Lean's `traceSimpCall`: `Try this: ` and the `simp only` call `mkSimpOnly` makes, at the tactic's keyword.
+    pub(crate) fn trace_simp_call(&mut self, stx: &Syntax, used: &UsedSimps) -> R<()> {
+        let only = self.mk_simp_only(stx, used)?;
+        let msg = self.msg(crate::md!["Try this: ", crate::meta::msg_data::MsgData::Syntax(only)]);
+        self.log_at(&stx.arg(0), super::log::Severity::Information, msg)
+    }
+
     /// Lean's `mkSimpOnly`: `stx` (a `simp`, `simp_all` or `dsimp` call) as `… only [args]` with exactly the theorems
     /// `used` records. Declarations appear by the shortest names that refer to them (`unresolveNameGlobalAvoidingLocals`),
     /// with `↓` and `←` as used, except `eq_self` and `iff_self` used left to right and match equations; then builtin
