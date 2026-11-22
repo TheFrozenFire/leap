@@ -478,23 +478,23 @@ impl<C: Core> Elab<C> {
         ]);
         let seq = c.arg(4);
         let saved = self.m.lctx();
-        let r = (|| {
-            let xv = self.elab_binders(&[binder])?[0];
-            let eps = self.m.infer(xv)?;
-            let ue = self.dec_level_of(eps)?;
+        let r = self.elab_binders_then(&[binder], |me, xs| {
+            let xv = xs[0];
+            let eps = me.m.infer(xv)?;
+            let ue = me.dec_level_of(eps)?;
             let catcher = if typed {
-                let cls = self.mk_const_app("MonadExceptOf", &[ue, mi.u, mi.v], &[eps, mi.m]);
-                let inst = self.mk_inst_mvar(cls)?;
-                self.mk_const_app("tryCatchThe", &[ue, mi.u, mi.v], &[eps, mi.m, inst, fw.lifted_ty, body])
+                let cls = me.mk_const_app("MonadExceptOf", &[ue, mi.u, mi.v], &[eps, mi.m]);
+                let inst = me.mk_inst_mvar(cls)?;
+                me.mk_const_app("tryCatchThe", &[ue, mi.u, mi.v], &[eps, mi.m, inst, fw.lifted_ty, body])
             } else {
-                let cls = self.mk_const_app("MonadExcept", &[ue, mi.u, mi.v], &[eps, mi.m]);
-                let inst = self.mk_inst_mvar(cls)?;
-                self.mk_const_app("MonadExcept.tryCatch", &[ue, mi.u, mi.v], &[eps, mi.m, inst, fw.lifted_ty, body])
+                let cls = me.mk_const_app("MonadExcept", &[ue, mi.u, mi.v], &[eps, mi.m]);
+                let inst = me.mk_inst_mvar(cls)?;
+                me.mk_const_app("MonadExcept.tryCatch", &[ue, mi.u, mi.v], &[eps, mi.m, inst, fw.lifted_ty, body])
             };
-            let h = self.forwarder_lift(ctx, fw, |me, ctx, pc| me.elab_do_seq(ctx, &seq, pc, true))?;
-            let h = self.m.mk_lambda(&[xv], h)?;
-            Ok(self.m.st().app(catcher, h))
-        })();
+            let h = me.forwarder_lift(ctx, fw, |me, ctx, pc| me.elab_do_seq(ctx, &seq, pc, true))?;
+            let h = me.m.mk_lambda(&[xv], h)?;
+            Ok(me.m.st().app(catcher, h))
+        });
         self.m.set_lctx(saved);
         r
     }
