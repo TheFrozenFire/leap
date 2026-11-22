@@ -1499,7 +1499,13 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `compileDecl` of the definitions `names`, run once the command has added its constants.
     pub(in crate::elab) fn compile_later(&mut self, names: &[Name]) {
-        self.compile_queue.push((names.to_vec(), self.scope.noncomputable));
+        self.compile_queue.push((names.to_vec(), super::CompileErrors::Report));
+    }
+
+    /// `PreDefinition.compileDecl` reports failures in a noncomputable section only for meta declarations.
+    pub(super) fn compile_predefinition(&mut self, names: &[Name]) {
+        let errors = if self.scope.noncomputable { super::CompileErrors::MetaOnly } else { super::CompileErrors::Report };
+        self.compile_queue.push((names.to_vec(), errors));
     }
 
     /// The forks of the declaration name generator when a declaration of `kind` is added under `Elab.async`:
