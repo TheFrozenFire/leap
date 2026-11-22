@@ -528,9 +528,6 @@ impl<C: Core> Elab<C> {
                     let g2 = self.clear(g, h)?;
                     return Ok(Some((g2, fsub, 0)));
                 }
-                if let Some(g) = self.injection_offset(g, h, a, b)? {
-                    return Ok(Some((g, fsub, 1)));
-                }
                 let ac = self.constructor_app_of_lit(a);
                 let bc = self.constructor_app_of_lit(b);
                 if ac.is_some() && bc.is_some() {
@@ -552,45 +549,6 @@ impl<C: Core> Elab<C> {
                 self.throw_msg(msg)
             }
         }
-    }
-
-    /// `unifyEq?`'s `injectionOffset?`: `h : x + ka = y + kb` (each side an offset or a ground natural number, both
-    /// offsets positive) replaced through `Nat.Internal.elimOffset` by `x' = y'` with the common offset removed.
-    fn injection_offset(&mut self, g: u32, h: u32, a: Expr, b: Expr) -> R<Option<u32>> {
-        let elim = self.m.n("Nat.Internal.elimOffset");
-        if self.m.find(elim).is_none() { return Ok(None); }
-        let mut to_offset = |me: &mut Self, e: Expr| -> Option<(Expr, u64)> {
-            match me.m.eval_nat(e) {
-                Some(k) => Some((me.mk_nat_lit_expr(0), u64::try_from(k).ok()?)),
-                None => me.m.is_nat_offset(e),
-            }
-        };
-        let Some((xa, ka)) = to_offset(self, a) else { return Ok(None) };
-        let Some((xb, kb)) = to_offset(self, b) else { return Ok(None) };
-        if ka == 0 || kb == 0 { return Ok(None); }
-        let (x, y, k) = if ka < kb {
-            let d = self.mk_nat_lit_expr(kb - ka);
-            (xa, self.m.mk_nat_add(xb, d), ka)
-        } else if ka == kb {
-            (xa, xb, ka)
-        } else {
-            let d = self.mk_nat_lit_expr(ka - kb);
-            (self.m.mk_nat_add(xa, d), xb, kb)
-        };
-        let target = self.goal_type(g);
-        let u = self.m.get_level(target)?;
-        let eq = self.mk_eq(x, y)?;
-        // `mkArrow`: a fresh binder name.
-        let binder = self.m.n("x");
-        let binder = self.inaccessible(binder);
-        let new_target = self.m.st().pi(binder, BI::Default, eq, target);
-        let ng = self.new_goal_of(g, new_target);
-        let lit = self.mk_nat_lit_expr(k);
-        let he = self.m.st().fvar(h);
-        let v = self.mk_const_app("Nat.Internal.elimOffset", &[u], &[target, x, y, lit, he, ng]);
-        self.m.assign(g, v);
-        let ng = self.mvar_id(ng);
-        Ok(Some(self.try_clear(ng, h)))
     }
 
     /// `injection e (with xs)?` (Lean's `evalInjection`): `injectionCore` on `e` (a hypothesis, or
