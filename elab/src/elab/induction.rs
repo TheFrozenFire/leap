@@ -105,7 +105,7 @@ impl<C: Core> Elab<C> {
                     ti += 1;
                     let tt = self.m.infer(target)?;
                     if !self.m.is_def_eq(d, tt)? {
-                        return err(format!("induction: invalid target {}", self.show(target)));
+                        return self.throw_msg(crate::md!["Invalid target:", crate::meta::msg_data::MsgData::Indent(target), "\n", crate::meta::msg_data::MsgData::HasTypeButIsExpected(tt, d)]);
                     }
                     out.push(target);
                     target
@@ -160,7 +160,7 @@ impl<C: Core> Elab<C> {
                 let ok = self.m.is_def_eq(tt, d);
                 self.m.cfg_mut().assign_synthetic_opaque = old;
                 if !ok? {
-                    return err(format!("induction: type mismatch at target {}", self.show(target)));
+                    return self.throw_type_mismatch("", d, tt, target);
                 }
                 target
             } else {

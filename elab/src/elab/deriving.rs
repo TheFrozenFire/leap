@@ -474,7 +474,7 @@ impl<C: Core> Elab<C> {
         }
         let val = self.m.instantiate_mvars(val);
         if self.m.st_ref().ex.has_any_mvar(val) {
-            return err(format!("default value contains metavariables {}", self.show(val)));
+            return self.throw_msg(crate::md!["default value contains metavariables", crate::meta::msg_data::MsgData::InlineExprTrailing(val)]);
         }
         let mut binders = xs.to_vec();
         let mut used = Vec::new();

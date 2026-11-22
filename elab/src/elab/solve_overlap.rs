@@ -29,9 +29,8 @@ impl<C: Core> Elab<C> {
                         if self.contradiction_core(g)? {
                             return Ok(());
                         }
-                        let t = self.goal_type(g);
-                        let t = self.m.instantiate_mvars(t);
-                        return err(format!("failed to solve overlap assumption, unsolved subgoal {}", self.show(t)));
+                        self.goal_type(g);
+                        return self.throw_msg(crate::md!["failed to solve overlap assumption, unsolved subgoal", crate::meta::msg_data::MsgData::indent_d(crate::meta::msg_data::MsgData::Goal(g))]);
                     }
                     g = g2;
                 }
