@@ -845,7 +845,7 @@ impl<C: Core> Elab<C> {
         let Some(expected) = expected else {
             return Err(self.dotted_error(LeanThrow::DottedNoExpectedType(id), Vec::new()));
         };
-        self.push_info_leaf(super::info_tree::Info::DotCompletion { stx: ident.clone(), name: id, lctx: self.m.lctx(), expected });
+        self.push_info_leaf(super::info_tree::Info::DotCompletion { stx: ident.clone(), name: id, lctx: self.m.lctx(), expected: Some(expected) });
         let outer = self.m.lctx();
         let result = (|| {
             let mut target = expected;

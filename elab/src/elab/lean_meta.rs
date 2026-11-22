@@ -1392,7 +1392,7 @@ impl<C: Core> Meta<C> {
 
     /// Expand `stx` (a Lean `Syntax`, consumed) with the first macro of its kind that applies: `Ok(None)` when none
     /// does.
-    fn expand(&mut self, stx: O) -> Result<Option<O>, String> {
+    fn expand(&mut self, stx: O) -> Result<Option<O>, MacroError> {
         if is_scalar(stx) || unsafe { tag(stx) } != 1 {
             dec(stx);
             return Ok(None);
@@ -1519,12 +1519,12 @@ impl<C: Core> Meta<C> {
     }
 
     /// Expand `stx` (consumed) with the macro `f`: `Ok(None)` when it throws `unsupportedSyntax`.
-    fn expand_one(&mut self, f: u32, stx: O) -> Result<Option<O>, String> {
+    fn expand_one(&mut self, f: u32, stx: O) -> Result<Option<O>, MacroError> {
         inc(stx);
         let ctx = self.macro_context(stx);
         let st = self.macro_state();
         inc(stx);
-        let r = self.rt.call(f, &[stx as u64, ctx as u64, st as u64]).map_err(|Trap(t)| format!("meta layer: {t}"))? as O;
+        let r = self.rt.call(f, &[stx as u64, ctx as u64, st as u64]).map_err(|Trap(t)| MacroError { message: format!("meta layer: {t}"), at: None })? as O;
         dec(ctx);
         unsafe {
             let (v, s) = (ctor_get(r, 0), ctor_get(r, 1));
@@ -1538,7 +1538,12 @@ impl<C: Core> Meta<C> {
                 return Ok(Some(v));
             }
             // `Macro.Exception.unsupportedSyntax` is the scalar 1; `error ref msg` is constructor 0.
-            let out = if is_scalar(v) { Ok(None) } else { Err(str_ref(ctor_get(v, 1)).to_string()) };
+            let out = if is_scalar(v) {
+                Ok(None)
+            } else {
+                let at = syntax::of_lean(&mut self.rt.host, ctor_get(v, 0));
+                Err(MacroError { message: str_ref(ctor_get(v, 1)).to_string(), at: Some(at) })
+            };
             dec(r);
             dec(stx);
             out
@@ -2827,7 +2832,7 @@ impl<C: Core> Elab<C> {
                             Some(s?)
                         }
                         Ok(None) => None,
-                        Err(msg) => return err(msg),
+                        Err(e) => return Err(e.into_ex()),
                     }
                 }
             };
@@ -3708,7 +3713,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Expand term macros while preserving the original syntax for elaborators that inspect it.
-    pub(crate) fn expand_term_macros(&mut self, stx: &Stx) -> Result<Stx, String> {
+    pub(crate) fn expand_term_macros(&mut self, stx: &Stx) -> crate::meta::R<Stx> {
         let names = &mut self.m.st().names;
         let unexpanded = ["Lean.Parser.Term.byTactic", "Lean.Parser.Term.byTactic'", "Lean.Parser.Term.do",
             "Lean.Parser.Term.precheckedQuot", "Lean.Parser.Tactic.quotSeq"].map(|s| names.of(s));
@@ -3732,7 +3737,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `expandMacro?` on `stx`: the expansion by the latest macro of its kind that does not reject it as
     /// unsupported, `None` when no macro applies, the error a macro throws otherwise.
-    pub(crate) fn lean_meta_expand_macro(&mut self, stx: &Stx) -> Option<Result<Stx, String>> {
+    pub(crate) fn lean_meta_expand_macro(&mut self, stx: &Stx) -> Option<crate::meta::R<Stx>> {
         // The module's own macros are the latest of their kinds.
         if let Some(x) = self.module_macro_expand(stx) {
             return Some(Ok(x));
@@ -3743,7 +3748,7 @@ impl<C: Core> Elab<C> {
     /// `lean_meta_expand_macro` when the term's kind has a macro a dependency declares: the native elaborator takes
     /// the kinds only Lean's own macros expand, as it takes Lean's own elaborators (`imported`), those macros
     /// running as its fallback.
-    pub(crate) fn lean_meta_expand_dependency_macro(&mut self, stx: &Stx) -> Option<Result<Stx, String>> {
+    pub(crate) fn lean_meta_expand_dependency_macro(&mut self, stx: &Stx) -> Option<crate::meta::R<Stx>> {
         if let Some(x) = self.module_macro_expand(stx) {
             return Some(Ok(x));
         }
@@ -3769,7 +3774,7 @@ impl<C: Core> Elab<C> {
 
     /// `lean_meta_expand_macro` by the imported macros: Lean's own macros of a kind ported natively expand natively
     /// when no dependency declares one for it, taking the elaborator's scope as Lean's macro try does.
-    pub(crate) fn lean_meta_expand_imported_macro(&mut self, stx: &Stx) -> Option<Result<Stx, String>> {
+    pub(crate) fn lean_meta_expand_imported_macro(&mut self, stx: &Stx) -> Option<crate::meta::R<Stx>> {
         if let Some(r) = self.lean_meta_expand_core_macro(stx) {
             return r;
         }
@@ -3778,23 +3783,23 @@ impl<C: Core> Elab<C> {
 
     /// The native expansion by Lean's own macro of `stx`'s kind, when it is ported and no dependency declares a
     /// macro for the kind.
-    fn lean_meta_expand_core_macro(&mut self, stx: &Stx) -> Option<Option<Result<Stx, String>>> {
+    fn lean_meta_expand_core_macro(&mut self, stx: &Stx) -> Option<Option<crate::meta::R<Stx>>> {
         if !matches!(&*stx.0, crate::syntax::Node::Node(..)) || self.has_dependency_macro_of(stx) {
             return None;
         }
         Some(match self.core_macro(stx)? {
             Ok(Some(x)) => Some(Ok(x)),
             Ok(None) => None,
-            Err(crate::meta::Ex::Error(m)) => Some(Err(m.into_text())),
-            Err(_) => Some(Err("core macro".into())),
+            Err(e @ crate::meta::Ex::Error(_)) => Some(Err(e)),
+            Err(_) => Some(crate::meta::err("core macro")),
         })
     }
 
     /// The expansion by the imported macros run by the meta layer.
-    fn lean_meta_expand_interpreted_macro(&mut self, stx: &Stx) -> Option<Result<Stx, String>> {
+    fn lean_meta_expand_interpreted_macro(&mut self, stx: &Stx) -> Option<crate::meta::R<Stx>> {
         let meta = Meta::<C>::get()?;
         if let Some(e) = &meta.rt.host.exts.module_error {
-            return Some(Err(e.clone()));
+            return Some(crate::meta::err(e.clone()));
         }
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
@@ -3812,7 +3817,7 @@ impl<C: Core> Elab<C> {
                 Some(Ok(s))
             }
             Ok(None) => None,
-            Err(m) => Some(Err(m)),
+            Err(e) => Some(Err(e.into_ex())),
         };
         meta.rt.host.elab = saved;
         out
@@ -4097,10 +4102,32 @@ fn est_ok(v: O, s: O) -> u64 {
     }
 }
 
+/// A macro's failure: a trap of the meta layer, or the `Macro.Exception.error ref msg` it throws.
+pub(crate) struct MacroError {
+    message: String,
+    at: Option<Stx>,
+}
+
+impl MacroError {
+    /// A trap of the meta layer, not the macro's exception.
+    pub(crate) fn is_trap(&self) -> bool {
+        self.at.is_none()
+    }
+
+    /// The error thrown at the exception's reference.
+    pub(crate) fn into_ex(self) -> crate::meta::Ex {
+        let mut msg: crate::meta::ErrMsg = self.message.into();
+        if let Some(at) = &self.at {
+            msg.set_ref(at);
+        }
+        crate::meta::Ex::Error(msg)
+    }
+}
+
 fn m_expand_macro<C: Core>(_: &mut Rt<MetaHost<C>>, a: &[u64]) -> lean_rt::interp::R<u64> {
     let meta: &mut Meta<C> = Meta::<C>::get().unwrap();
     dec(a[1] as O);
-    let r = meta.expand(a[0] as O).map_err(Trap)?;
+    let r = meta.expand(a[0] as O).map_err(|e| Trap(e.message))?;
     let opt = match r {
         Some(e) => unsafe {
             let o = alloc_ctor(1, 1, 0);
@@ -4170,7 +4197,7 @@ fn m_resolve_global_name<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> lean_r
     Ok(est_ok(result, a[2] as O))
 }
 
-fn expand_go<C: Core>(e: &mut Elab<C>, unexpanded: &[crate::name::Name], s: &Stx) -> Result<Stx, String> {
+fn expand_go<C: Core>(e: &mut Elab<C>, unexpanded: &[crate::name::Name], s: &Stx) -> crate::meta::R<Stx> {
     use crate::syntax::{Node, Syntax};
     let Node::Node(k, args) = &*s.0 else { return Ok(s.clone()) };
     // A quotation elaborates its own antiquotations. Its quoted syntax retains command and term macros as data.

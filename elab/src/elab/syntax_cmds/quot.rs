@@ -362,7 +362,7 @@ impl<'a, H: Host> Q<'a, H> {
                 if self.h.st_ref().names.last_str(kn) == Some("quot") {
                     self.h.st_ref().names.prefix(kn)
                 } else {
-                    return Err(format!("unexpected quotation kind {k}"));
+                    return Err(format!("unexpected quotation kind {k}").into());
                 }
             }
         })
@@ -521,8 +521,10 @@ impl<'a, H: Host> Q<'a, H> {
         use super::native_macro::Tmpl as T;
         match stx {
             Stx::Ident(_, _, val, own) => {
-                let pre = self.preresolve(*val, own);
-                Ok(T::Ident(*val, pre))
+                // Without hygiene: no macro scope, and only the identifier's own preresolution.
+                let hygienic = self.h.hygiene();
+                let pre = if hygienic { self.preresolve(*val, own) } else { own.to_vec() };
+                Ok(T::Ident(*val, pre, hygienic))
             }
             Stx::Atom(_, v) => Ok(T::Atom(v.clone())),
             Stx::Missing => Err("missing syntax in a quotation".into()),
@@ -712,7 +714,7 @@ impl<'a, H: Host> Q<'a, H> {
                                     let none = self.cid("Option.none");
                                     self.mk_match(vec![d], vec![(vec![some], pushed), (vec![none], empty)])
                                 }
-                                other => return Err(format!("antiquotation suffix splice `{other}`")),
+                                other => return Err(format!("antiquotation suffix splice `{other}`").into()),
                             };
                             let built = match arr.take() {
                                 Some(x) => x,
@@ -986,7 +988,7 @@ impl<'a, H: Host> Q<'a, H> {
             }
             _ => match p {
                 Stx::Ident(_, _, n, _) => Ok(Pat::Var(*n)),
-                _ => Err(format!("match (syntax) : unexpected pattern kind {}", self.kind(p))),
+                _ => Err(format!("match (syntax) : unexpected pattern kind {}", self.kind(p)).into()),
             },
         }
     }
