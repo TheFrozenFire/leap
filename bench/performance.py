@@ -1,4 +1,4 @@
-"""Compare total module instructions and simultaneous build-process PSS."""
+"""Compare guard-closure instruction totals and peak simultaneous build-process PSS."""
 from dataclasses import dataclass
 import json
 import subprocess
@@ -15,13 +15,18 @@ LIMITS = {
 class Change:
     metric: str
     project: str
-    module: str
+    module: str | None
     before: int
     after: int
+    allowed: int = 0
 
     @property
     def item(self):
-        return f'{self.metric} {self.project} {self.module}'
+        return f'{self.metric} {self.scope}'
+
+    @property
+    def scope(self):
+        return f'{self.project} {self.module}' if self.module else self.project
 
     @property
     def increase(self):
@@ -29,7 +34,8 @@ class Change:
 
     def report(self):
         unit = 'instructions' if self.metric == 'instructions' else 'bytes peak PSS'
-        return f'{self.project} {self.module}: +{self.increase:,} {unit} ({self.before:,} → {self.after:,}, +{100 * self.increase / self.before:.2f}%)'
+        credit = f', {self.allowed:,} justified' if self.allowed else ''
+        return f'{self.scope}: {self.increase:+,} {unit} ({self.before:,} → {self.after:,}, {100 * self.increase / self.before:+.2f}%{credit})'
 
 
 def own(row):
@@ -61,9 +67,57 @@ def compare(before, after, projects):
                     yield Change(metric, project, module, old, new)
 
 
+def stock_allowance(change, costs):
+    bound, _ = costs.get(change.item, (0, ''))
+    return min(max(0, change.increase), bound)
+
+
+def peak(directory):
+    path = directory / 'memory.json'
+    value = json.loads(path.read_text()).get('peakPss') if path.is_file() else None
+    return value if type(value) is int and value > 0 else None
+
+
+def peak_allowance(directory, peak_pss, allowances):
+    """Discount named modules throughout the trace, including when another module sets the adjusted peak."""
+    path = directory / 'memory-samples.jsonl'
+    if not any(allowances.values()) or not path.is_file():
+        return 0
+    observed = adjusted = 0
+    for line in path.read_text().splitlines():
+        sample = json.loads(line)
+        pss = sample['pss']
+        if pss is not None:
+            observed = max(observed, pss)
+            adjusted = max(adjusted, pss - allowances.get(sample['module'], 0))
+    return peak_pss - adjusted if observed == peak_pss else 0
+
+
+def project_changes(before_dir, after_dir, projects, costs):
+    before, after = files(before_dir), files(after_dir)
+    for project in sorted(projects & before.keys() & after.keys()):
+        a, b = before[project], after[project]
+        if not a or a.keys() != b.keys() or not all(own(a[m]) and own(b[m]) for m in a):
+            continue
+        modules = list(compare(before, after, {project}))
+        instructions = [c for c in modules if c.metric == 'instructions']
+        if len(instructions) == len(a):
+            yield Change('instructions', project, None, sum(c.before for c in instructions),
+                         sum(c.after for c in instructions), sum(stock_allowance(c, costs) for c in instructions))
+
+        before_peak = peak(before_dir / 'files' / project)
+        directory = after_dir / 'files' / project
+        after_peak = peak(directory)
+        if before_peak is not None and after_peak is not None:
+            allowances = {c.module: stock_allowance(c, costs) for c in modules if c.metric == 'memory'}
+            yield Change('memory', project, None, before_peak, after_peak,
+                         peak_allowance(directory, after_peak, allowances))
+
+
 def regression(change):
     percent, floor = LIMITS[change.metric]
-    return change.increase > floor and 100 * change.increase > change.before * percent
+    increase = change.increase - change.allowed
+    return increase > floor and 100 * increase > change.before * percent
 
 
 def stock_costs(repo, base, head):

@@ -116,11 +116,13 @@ pub struct SimpStats {
 impl SimpCtx {
     /// `eraseTheorem o` on the run's theorems; whether `o` was not erased before.
     pub fn erase_origin(&mut self, o: &Origin) -> bool {
+        self.overlay_version += 1;
         self.erased.insert(o.id())
     }
 
     /// Undo an `erase_origin` that returned `true`.
     pub fn unerase_origin(&mut self, o: &Origin) {
+        self.overlay_version += 1;
         self.erased.remove(&o.id());
     }
 
@@ -172,7 +174,7 @@ impl<C: Core> Elab<C> {
         }
         let mask = args.iter().map(|(_, arg)| match arg {
             SimpArgResult::AddEntries(entries) => entries.iter().any(|e| match e {
-                SimpEntry::Thm { thm, .. } => {
+                SimpEntry::Thm(thm) => {
                     // `usedThmIdOfSimpTheorem`.
                     let o = match thm.origin {
                         Origin::Decl { name, post, inv: false } => Origin::Decl { name: self.is_eqn_thm(name).unwrap_or(name), post, inv: false },
