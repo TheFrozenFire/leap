@@ -129,8 +129,18 @@ pub trait Core: 'static {
     fn add_entry(&mut self, r: &crate::record::Record);
     /// `add_entry` of a record whose entry the meta layer's extension state already holds (Lean code made it).
     fn add_held_entry(&mut self, r: &crate::record::Record);
+    /// Take records in Lean environment layer `layer` from now on (`Meta::enter_record_layer`).
+    fn enter_record_layer(&mut self, layer: crate::record::RecordLayer) -> (crate::record::RecordLayer, bool);
+    /// Go back to the layer `enter_record_layer` left: whether the layer it entered took a record.
+    fn leave_record_layer(&mut self, outer: (crate::record::RecordLayer, bool)) -> bool;
+    /// Take out the records of the layers Lean code dropped with their environments (`Meta::drop_record_layers`).
+    fn drop_record_layers(&mut self, dropped: &dyn Fn(crate::record::RecordLayer) -> bool);
+    /// The records taken so far are the module's.
+    fn settle_record_layers(&mut self);
     /// Register a local simp record down to its delimiting section.
     fn add_local_simp_entry(&mut self, r: &crate::record::Record, depth: usize);
+    /// The local simp entries of the scopes from `depth` on end (`Info::leave_local_simp_scope`).
+    fn leave_local_simp_scope(&mut self, depth: usize);
     /// Simp set `n` as the current declaration sees it.
     fn simp_set(&self, n: Name) -> Option<crate::info::SimpSetView<'_>>;
     /// The simp attribute's `erase` of declaration `decl` from simp set `set` (`attribute [-simp]`, Lean's
@@ -656,21 +666,29 @@ impl Core for Meta {
     fn add_entry(&mut self, r: &crate::record::Record) {
         Meta::add_entry(self, r)
     }
+    fn enter_record_layer(&mut self, layer: crate::record::RecordLayer) -> (crate::record::RecordLayer, bool) {
+        Meta::enter_record_layer(self, layer)
+    }
+    fn leave_record_layer(&mut self, outer: (crate::record::RecordLayer, bool)) -> bool {
+        Meta::leave_record_layer(self, outer)
+    }
+    fn drop_record_layers(&mut self, dropped: &dyn Fn(crate::record::RecordLayer) -> bool) {
+        Meta::drop_record_layers(self, &dropped)
+    }
+    fn settle_record_layers(&mut self) {
+        Meta::settle_record_layers(self)
+    }
     fn add_local_simp_entry(&mut self, r: &crate::record::Record, depth: usize) {
-        let modules = self.modules.as_ref().expect("local simp outside a module");
-        let module = modules.current.expect("local simp outside a module");
-        self.environment_generation += 1;
-        self.info.apply_record(&mut self.st.names, r, module, Some(depth));
+        self.take(self.record_layer, crate::meta::layers::Take::LocalSimp(r.clone(), depth));
+    }
+    fn leave_local_simp_scope(&mut self, depth: usize) {
+        self.take(self.record_layer, crate::meta::layers::Take::LeaveSimpScope(depth));
     }
     fn simp_set(&self, n: Name) -> Option<crate::info::SimpSetView<'_>> {
         self.info.simp_set(n, self)
     }
     fn erase_simp(&mut self, set: Name, decl: Name, depth: usize) -> bool {
-        let Some(origins) = Core::simp_set(self, set).and_then(|s| s.erase_origins(decl)) else { return false };
-        let module = self.modules.as_ref().and_then(|modules| modules.current).unwrap_or(crate::info::ALWAYS);
-        self.environment_generation += 1;
-        self.info.erase_simp(set, depth, module, origins);
-        true
+        self.take(self.record_layer, crate::meta::layers::Take::EraseSimp { set, decl, depth })
     }
     fn add_held_entry(&mut self, r: &crate::record::Record) {
         Meta::add_held_entry(self, r)
@@ -694,8 +712,9 @@ impl Core for Meta {
         let scope = Core::instance_scope(self);
         let saved = EntriesSaved { entries: self.save_entries(), scope: scope.clone(), hints: self.hint_overlay.clone() };
         self.overlay_entries.push(Vec::new());
+        // The caller's records are its environment's, in force for the native run only.
         for r in records {
-            Meta::add_held_entry(self, r);
+            self.apply_entry(r);
         }
         let (mut act, mut local, erased) = scope;
         act.extend(active.iter().filter(|n| !saved.scope.0.contains(n)));
@@ -708,13 +727,14 @@ impl Core for Meta {
     }
     fn exit_entries(&mut self, saved: EntriesSaved) {
         let added = self.overlay_entries.pop().expect("exit_entries without enter_entries");
+        self.close_entry_journals(self.overlay_entries.len());
         self.restore_entries(saved.entries);
         self.restore_hint_overlay(saved.hints);
         let (active, local, erased) = saved.scope;
         Meta::set_scope(self, &active, &local, &erased);
         // The caller's entries go; what the native run added stays, also for an enclosing overlay.
-        for r in &added {
-            Meta::add_held_entry(self, r);
+        for (layer, r) in &added {
+            self.take_entry(*layer, r);
         }
         if let Some(outer) = self.overlay_entries.last_mut() {
             outer.extend(added);

@@ -691,7 +691,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
                 }
             }
             consts.extend(effects.consts);
-            entries.extend(effects.entries);
+            entries.extend(effects.entries.into_records());
             let handler: std::rc::Rc<str> = "".into();
             for (at, (c, scope)) in effects.commands.into_iter().enumerate() {
                 todo.insert(at, (c, handler.clone(), Some(scope)));
