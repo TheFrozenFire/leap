@@ -561,7 +561,7 @@ impl FVarDecl {
 /// The tracking and caches `exit_zeta_tracking` restores.
 pub struct ZetaTrackSaved {
     outer: Option<FxHashSet<u32>>,
-    caches: inst::Caches,
+    caches: Box<inst::Caches>,
     transient: FxHashMap<defeq::DefEqKey, bool>,
     memo: Box<[(u32, u32, u64, Transparency)]>,
     infer_memo: Box<[(u32, u32, u64)]>,
@@ -573,7 +573,7 @@ pub type CanUnfold = Rc<dyn Fn(Name) -> bool>;
 /// The predicate and caches `exit_can_unfold` restores.
 pub struct CanUnfoldSaved {
     p: Option<CanUnfold>,
-    caches: inst::Caches,
+    caches: Box<inst::Caches>,
     memo: Box<[(u32, u32, u64, Transparency)]>,
     infer_memo: Box<[(u32, u32, u64)]>,
 }
@@ -584,14 +584,14 @@ pub struct ZetaSaved {
     set: FxHashSet<u32>,
     keep: bool,
     /// The enclosing frame's caches, owned by this restore point until it exits.
-    held: (inst::Caches, Box<[(u32, u32, u64, Transparency)]>),
+    held: (Box<inst::Caches>, Box<[(u32, u32, u64, Transparency)]>),
     /// The transient defeq cache, set aside while a nonempty `zetaDeltaSet` runs on fresh caches.
     transient: Option<FxHashMap<defeq::DefEqKey, bool>>,
 }
 
 /// The caches of the other `eta_struct` setting, which `exit_eta_struct` brings back.
 pub struct EtaSaved {
-    caches: inst::Caches,
+    caches: Box<inst::Caches>,
     memo: Box<[(u32, u32, u64, Transparency)]>,
 }
 
@@ -1040,7 +1040,7 @@ pub struct TaskRegisters {
     smart_unfolding: bool,
     zeta_delta: bool,
     zeta_delta_set: FxHashSet<u32>,
-    zeta_stash: [Option<(inst::Caches, Box<[(u32, u32, u64, Transparency)]>)>; 2],
+    zeta_stash: [Option<(Box<inst::Caches>, Box<[(u32, u32, u64, Transparency)]>)>; 2],
     zeta_tracked: Option<FxHashSet<u32>>,
     whnf_let_mvar: bool,
     reduction_diagnostics: diagnostics::Reduction,
@@ -1062,7 +1062,7 @@ pub struct TaskRegisters {
 
 /// The caches valid under a task's settings that depend on them.
 pub struct TaskCaches {
-    caches: inst::Caches,
+    caches: Box<inst::Caches>,
     transient: FxHashMap<defeq::DefEqKey, bool>,
     whnf_memo: Box<[(u32, u32, u64, Transparency)]>,
     infer_memo: Box<[(u32, u32, u64)]>,
@@ -1097,13 +1097,44 @@ impl std::fmt::Debug for Postponed {
 
 pub struct SmartUnfoldingSaved {
     enabled: bool,
-    caches: inst::Caches,
+    caches: Box<inst::Caches>,
     memo: Box<[(u32, u32, u64, Transparency)]>,
+}
+
+/// The reduction state of one view of the constants (the declaration's, or the module's exported one,
+/// `with_exported_lookup`): the caches, the definitional equality and instance synthesis state.
+pub struct ViewState {
+    caches: Box<inst::Caches>,
+    whnf_memo: Box<[(u32, u32, u64, Transparency)]>,
+    infer_memo: Box<[(u32, u32, u64)]>,
+    dq: defeq::DefEqState,
+    zeta_stash: [Option<(Box<inst::Caches>, Box<[(u32, u32, u64, Transparency)]>)>; 2],
+    synth: Box<synth::State>,
+    xcache: xcache::XCache,
+    xcands: xcands::XCands,
+}
+
+/// What the view's reduction state depends on beyond its own caches' keys: the environment, its auxiliary
+/// declarations, reducibility and entries, the caches' resets (`Meta::view_epoch`), and the settings whose changes
+/// run on caches of their own.
+type ViewStamp = (u64, usize, u64, u64, u64, u64, [bool; 6]);
+
+/// The view `Meta::enter_view` left: its reduction state, flags and replay log.
+pub struct ViewSaved {
+    state: Box<ViewState>,
+    exported_lookup: bool,
+    exporting: bool,
+    qlog: Option<Box<crate::qlog::QLog>>,
 }
 
 pub struct Meta {
     /// Use the module's exported constant view for a scoped comparison.
     exported_lookup: bool,
+    /// The exported view's reduction state while the declaration's view is in force, with the stamp it was valid
+    /// at: a later switch to the exported view takes it up when the stamp still holds.
+    exported_view: Option<(ViewStamp, Box<ViewState>)>,
+    /// Counts the resets of the reduction caches that no other part of `ViewStamp` shows.
+    pub(crate) view_epoch: u64,
     pub st: Store,
     /// Empty stores used while a realization borrows the active term store, one per nesting depth.
     realization_stores: Vec<Store>,
@@ -1154,7 +1185,7 @@ pub struct Meta {
     pub zeta_delta: bool,
     pub zeta_delta_set: FxHashSet<u32>,
     /// The caches of each `zeta_delta` setting (with an empty `zeta_delta_set`) while the other one runs.
-    zeta_stash: [Option<(inst::Caches, Box<[(u32, u32, u64, Transparency)]>)>; 2],
+    zeta_stash: [Option<(Box<inst::Caches>, Box<[(u32, u32, u64, Transparency)]>)>; 2],
     /// Lean's `zetaDeltaFVarIds` under `trackZetaDelta`: the let variables `whnf` unfolded.
     zeta_tracked: Option<FxHashSet<u32>>,
     /// Whether the running `whnf` or `isDefEq` unfolded a let variable whose value has metavariables: its result
@@ -1192,9 +1223,9 @@ pub struct Meta {
     /// The auxiliary declarations the current declaration's elaboration added, in order, which `find` returns
     /// ahead of the hidden stock constants of the same names until `reset`.
     pub aux: aux::AuxDecls,
-    pub caches: inst::Caches,
+    pub caches: Box<inst::Caches>,
     pub hb: Heartbeats,
-    pub synth: synth::State,
+    pub synth: Box<synth::State>,
     pub(crate) trace_journal: trace::Journal,
     /// Namespaces whose scoped instances are active.
     pub active_ns: Vec<Name>,
@@ -1325,6 +1356,8 @@ impl Meta {
     fn with_known(st: Store, env: Env, info: Info, k: crate::known::Known) -> Meta {
         let mut m = Meta {
             exported_lookup: false,
+            exported_view: None,
+            view_epoch: 0,
             st,
             realization_stores: Vec::new(),
             membership_pool: Vec::new(),
@@ -1381,9 +1414,9 @@ impl Meta {
             hidden_added: Vec::new(),
             hidden_instances: Default::default(),
             aux: aux::AuxDecls::default(),
-            caches: inst::Caches::default(),
+            caches: Default::default(),
             hb: Heartbeats::default(),
-            synth: synth::State::default(),
+            synth: Default::default(),
             trace_journal: Default::default(),
             active_ns: Vec::new(),
             unification_hint_scope: Default::default(),
@@ -1481,11 +1514,13 @@ impl Meta {
         crate::shared::clear_map(&mut self.dq.transient);
         crate::shared::clear_map(&mut self.dq.fun_info);
         self.caches.clear();
+        self.view_epoch += 1;
+        self.exported_view = None;
         self.zeta_delta = true;
         self.zeta_delta_set.clear();
         self.zeta_stash = [None, None];
         self.zeta_tracked = None;
-        self.synth = synth::State::default();
+        *self.synth = synth::State::default();
         self.found = Default::default();
         for slot in &self.recent_finds { slot.set(Name::ANON); }
         self.fvbound.clear();
@@ -1508,7 +1543,7 @@ impl Meta {
         self.zeta_delta_set.clear();
         self.zeta_stash = [None, None];
         self.zeta_tracked = None;
-        self.synth = synth::State::default();
+        *self.synth = synth::State::default();
     }
 
     pub fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
@@ -2274,6 +2309,7 @@ impl Meta {
         // Lean's whnf caches no terms with free variables: a reduction that unfolded a let variable no longer
         // recorded is computed again, and records it again.
         if zeta_undone {
+            self.view_epoch += 1;
             self.caches.whnf.clear();
             self.caches.diagnostic_whnf.clear();
             self.caches.unfold.clear();
@@ -2632,7 +2668,7 @@ impl Meta {
     /// empty set are kept across switches (under structure eta), those of a nonempty set dropped on exit.
     pub fn enter_zeta_delta(&mut self, on: bool, set: FxHashSet<u32>) -> ZetaSaved {
         let keep = self.eta_struct;
-        let fresh = || (inst::Caches::default(), empty_whnf_memo());
+        let fresh = || (Box::default(), empty_whnf_memo());
         let target = match keep && set.is_empty() {
             true => self.zeta_stash[on as usize].take().unwrap_or_else(fresh),
             false => fresh(),
@@ -2668,7 +2704,7 @@ impl Meta {
         (r, self.exit_zeta_tracking(saved))
     }
     /// Fresh reduction caches (whnf, inference, defeq), returning the ones in force.
-    fn reset_reduction_caches(&mut self) -> (inst::Caches, Box<[(u32, u32, u64, Transparency)]>, Box<[(u32, u32, u64)]>) {
+    fn reset_reduction_caches(&mut self) -> (Box<inst::Caches>, Box<[(u32, u32, u64, Transparency)]>, Box<[(u32, u32, u64)]>) {
         let ticks = self.caches.ticks;
         let caches = std::mem::take(&mut self.caches);
         self.caches.ticks = ticks;
@@ -2679,39 +2715,73 @@ impl Meta {
 
     /// Run Meta operations with the exported constants and their exposed bodies.
     pub fn with_exported_lookup<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
-        if self.exported_lookup || !self.is_export_module() {
-            return run(self);
-        }
-        let (caches, memo, infer_memo) = self.reset_reduction_caches();
-        let dq = std::mem::take(&mut self.dq);
-        let zeta_stash = std::mem::take(&mut self.zeta_stash);
-        let synth = std::mem::take(&mut self.synth);
-        self.synth.pending_depth = synth.pending_depth;
-        let xcache = self.xcache.environment();
-        let xcache = std::mem::replace(&mut self.xcache, xcache);
-        let xcands = self.xcands.environment(self.info.instances.len());
-        let xcands = std::mem::replace(&mut self.xcands, xcands);
-        // A replay log describes queries in the ordinary declaration view.
-        let qlog = self.qlog.take();
-        let exporting = std::mem::replace(&mut self.exporting, true);
-        self.exported_lookup = true;
-
+        let saved = self.enter_view(true);
         let result = run(self);
-
-        self.exported_lookup = false;
-        self.exporting = exporting;
-        self.qlog = qlog;
-        self.xcands = xcands;
-        self.xcache = xcache;
-        self.synth = synth;
-        self.zeta_stash = zeta_stash;
-        self.dq = dq;
-        let ticks = self.caches.ticks;
-        self.caches = caches;
-        self.caches.ticks = ticks;
-        self.whnf_memo = memo;
-        self.infer_memo = infer_memo;
+        self.leave_view(saved);
         result
+    }
+
+    /// Look constants up in the module's exported view (`exported`, Lean's `isExporting` environment of a `module`
+    /// file) or in the declaration's until `leave_view`. Each view has its own reduction state: the exported view's
+    /// is kept across switches while what it depends on stays (`ViewStamp`), and one entered from the exported view
+    /// starts afresh.
+    pub fn enter_view(&mut self, exported: bool) -> Option<ViewSaved> {
+        if self.exported_lookup == exported || exported && !self.is_export_module() {
+            return None;
+        }
+        let state = match self.exported_view.take() {
+            Some((stamp, state)) if exported && stamp == self.view_stamp() => state,
+            _ => Box::new(self.fresh_view_state()),
+        };
+        let state = self.swap_view_state(state);
+        // A replay log describes queries in the ordinary declaration view.
+        let qlog = if exported { self.qlog.take() } else { None };
+        let saved = ViewSaved { state, exported_lookup: self.exported_lookup, exporting: self.exporting, qlog };
+        self.exported_lookup = exported;
+        self.exporting = exported;
+        Some(saved)
+    }
+
+    /// Go back to the view `enter_view` left.
+    pub fn leave_view(&mut self, saved: Option<ViewSaved>) {
+        let Some(saved) = saved else { return };
+        let left = self.swap_view_state(saved.state);
+        if self.exported_lookup {
+            self.exported_view = Some((self.view_stamp(), left));
+            self.qlog = saved.qlog;
+        }
+        self.exported_lookup = saved.exported_lookup;
+        self.exporting = saved.exporting;
+    }
+
+    fn view_stamp(&self) -> ViewStamp {
+        let settings = [self.eta_struct, self.smart_unfolding, self.can_unfold_custom.is_none(), self.zeta_delta,
+            self.zeta_delta_set.is_empty(), self.zeta_tracked.is_none()];
+        (self.view_epoch, self.env.revision(), self.environment_generation, self.aux.revision(), self.info.red.version(),
+            self.entries_version, settings)
+    }
+
+    fn fresh_view_state(&self) -> ViewState {
+        ViewState {
+            caches: Default::default(), whnf_memo: empty_whnf_memo(), infer_memo: empty_infer_memo(), dq: Default::default(),
+            zeta_stash: [None, None], synth: Default::default(), xcache: self.xcache.environment(),
+            xcands: self.xcands.environment(self.info.instances.len()),
+        }
+    }
+
+    /// Put `state` in force, the caches' tick count and the synthesis depth going on: the state it replaced.
+    fn swap_view_state(&mut self, mut state: Box<ViewState>) -> Box<ViewState> {
+        std::mem::swap(&mut state.caches, &mut self.caches);
+        std::mem::swap(&mut state.whnf_memo, &mut self.whnf_memo);
+        std::mem::swap(&mut state.infer_memo, &mut self.infer_memo);
+        std::mem::swap(&mut state.dq, &mut self.dq);
+        std::mem::swap(&mut state.zeta_stash, &mut self.zeta_stash);
+        std::mem::swap(&mut state.synth, &mut self.synth);
+        std::mem::swap(&mut state.xcache, &mut self.xcache);
+        std::mem::swap(&mut state.xcands, &mut self.xcands);
+        self.caches.ticks = state.caches.ticks;
+        self.synth.pending_depth = state.synth.pending_depth;
+        state
     }
     /// Record that `whnf` unfolded the let variable `x`, when tracked (`trackZetaDelta`), undone by `restore`.
     pub(crate) fn note_zeta(&mut self, x: u32) {

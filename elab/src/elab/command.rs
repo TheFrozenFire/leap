@@ -255,9 +255,9 @@ impl<C: Core> Elab<C> {
     /// Lean's `elabCommand`: one command, its effects added to those `take_effects` returns. A command a syntax
     /// command expands to is elaborated by calling this again.
     pub fn elab_command(&mut self, stx: &Stx) -> R<()> {
-        // A command elaborator starts outside the public scope and outside any declaration (`declName?` none);
-        // declarations enter them (`elabDeclaration`).
-        self.set_exporting(false);
+        // A command elaborator starts in its caller's scope (outside the public one for a command of the file) and
+        // outside any declaration (`declName?` none); declarations enter them (`elabDeclaration`).
+        self.set_exporting(self.command_exporting);
         self.decl_name = Name::ANON;
         // Each command lifts term elaboration into a fresh Meta.State, even when it declares no constants.
         self.m.reset_command_caches();

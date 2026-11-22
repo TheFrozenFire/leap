@@ -469,6 +469,9 @@ pub struct Elab<C: Core> {
     pub async_proof: bool,
     /// Inside an `example`, whose environment changes Lean discards (`withoutModifyingEnv`).
     pub in_example: bool,
+    /// Whether a command starts in the public scope: its caller's environment `isExporting` (a command Lean code
+    /// elaborates under `withExporting`); a command of the file starts outside it.
+    pub command_exporting: bool,
     /// Whether the declaration's module is a `module` file (Lean's `env.header.isModule`).
     pub module_file: bool,
     /// The matcher `mk_matcher` closed, added once its info is known.
@@ -670,6 +673,7 @@ impl<C: Core> Elab<C> {
             async_branch: false,
             async_proof: false,
             in_example: false,
+            command_exporting: false,
             module_file: false,
             pending_matcher: None,
             in_pattern: false,

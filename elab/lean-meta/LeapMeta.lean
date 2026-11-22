@@ -2410,6 +2410,13 @@ unsafe def instanceEntries (env : Environment) (n : Name) (keys : Array DiscrTre
   let e : InstanceEntry := { keys, val, priority, globalName? := some n, attrKind, synthOrder }
   return #[recordEntry instanceExtension.ext.name (scopedEntry scope e)]
 
+/-- Install a prepared instance entry in the current local scope, as `addInstance` adds a `local` instance. -/
+unsafe def addLocalInstanceEntry (env : Environment) (entries : Array RecordEntry) : IO (Environment × Nat) := do
+  let #[r] := entries | throw <| IO.userError "expected one instance entry"
+  let .global e := (unsafeCast r.entry : ScopedEnvExtension.Entry InstanceEntry)
+    | throw <| IO.userError "unexpected namespace on a local instance entry"
+  return (instanceExtension.addLocalEntry env { e with attrKind := .local }, instanceExtension.ext.toEnvExtension.idx)
+
 /-- `n`'s reducibility `status`: in the core extension for a global status of a declaration of the module, else in the
 scoped one. An instance header can set its status before its declaration is in the environment. -/
 unsafe def reducibilityEntries (env : Environment) (n : Name) (status : String) (scope : Name) :
