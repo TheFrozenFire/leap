@@ -1213,13 +1213,17 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Lean's `hasCoe`: `coerceSimple?` of a local of type `from` to `to`, under `withLocalDeclD`. What the coercion
+    /// problem assigned stays assigned, as in Lean (a level of `from` or `to` unified with the other's).
     fn has_coe(&mut self, from: Expr, to: Expr) -> bool {
+        let coe_t = self.m.n("CoeT");
+        if self.m.find(coe_t).is_none() {
+            return false;
+        }
         let saved = self.m.lctx();
-        let s = self.m.save();
         let xn = self.m.st().names.of("x");
         let x = self.m.push_local_raw(xn, from, None, crate::expr::BI::Default);
         let r = matches!(self.coerce_simple_pub(x, to), Ok(Some(_)));
-        self.m.restore(s);
         self.m.set_lctx(saved);
         r
     }
