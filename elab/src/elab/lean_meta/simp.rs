@@ -951,7 +951,7 @@ fn lean_discr_key<C: Core>(rt: &mut Rt<H<C>>, key: Key) -> O {
     match key {
         Key::Star => bx(0),
         Key::Other => bx(1),
-        Key::Arrow => bx(2),
+        Key::Arrow => bx(5),
         Key::Const(n, a) => mk(4, &[name(rt, n), bx(a as usize)]),
         Key::FVar(x, a) => mk(3, &[super::handles::fvar_name(&mut rt.host, x).into_raw(), bx(a as usize)]),
         Key::Proj(n, i, a) => mk(6, &[name(rt, n), bx(i as usize), bx(a as usize)]),
