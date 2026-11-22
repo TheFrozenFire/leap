@@ -48,9 +48,6 @@ pub(super) fn restore_checkpoint(exts: &mut Exts, saved: Option<&Checkpoint>) {
     view.swap(exts);
 }
 mod compiler;
-pub(super) use compiler::{demanded_names, flush as flush_compiler_producers, remember as remember_compiler_producer};
-
-pub(super) fn has_pending_compilation(root: O) -> bool { !compiler::pending(root).is_empty() }
 pub(super) mod lifetimes;
 mod maps;
 pub(super) use realize::{cell_context, owned as retain_value, retain_cell_value};
@@ -258,7 +255,6 @@ fn constants_data(o: O) -> usize {
 #[derive(Default)]
 pub struct Exts {
     compiler_entries: compiler::Entries,
-    demanded_compilations: FxHashSet<compiler::Demand>,
     persistent_registry: Option<PersistentRegistry>,
     pub base: ExtensionStates,
     realizations: realize::Scopes,
@@ -341,11 +337,6 @@ pub struct Exts {
     dependency_states: FxHashMap<(usize, usize), O>,
     /// Arbitrary import folds can depend on module indices and the importing environment.
     imported_states: FxHashMap<(u32, usize), State>,
-    /// Finished producers with groups still eligible for on-demand compilation.
-    producers: FxHashMap<Name, compiler::Producer>,
-    revised_producers: FxHashMap<Name, String>,
-    /// Persistent extensions whose import arrays changed after their producer's initial export.
-    revised_compiler_extensions: FxHashSet<usize>,
     /// The IR declarations the build's finished modules export, by name.
     build_ir: FxHashMap<String, State>,
     /// The current module's constants at an epoch as a `PersistentHashMap` (`SMap.map₂`), for the last epoch asked.
@@ -2991,7 +2982,6 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
 /// temporary constants belong to this view.
 pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: &[(String, bool)]) {
     rt.host.exts.diagnostic_env = None;
-    rt.host.exts.demanded_compilations.clear();
     module_indices(rt);
     let mut visible = FxHashMap::default();
     let mut missing = None;
@@ -3375,42 +3365,8 @@ impl IrDifference {
     }
 }
 
-/// The source declaration a generated IR name belongs to. A specialization is
-/// named after the callee, followed by the caller between `_at_` and `spec_N`.
-fn compilation_origin<C: Core>(rt: &mut Rt<H<C>>, mut name: Name, pending: &FxHashSet<Name>) -> Option<Name> {
-    while !name.is_anon() {
-        if pending.contains(&name) || rt.host.elab().m.env().get(name).is_some() {
-            return Some(name);
-        }
-        let names = &rt.host.elab().m.st_ref().names;
-        let prefix = names.prefix(name);
-        let specialization = names.last_str(name).and_then(|s| s.strip_prefix("spec_"))
-            .is_some_and(|s| s.parse::<usize>().is_ok());
-        if specialization {
-            let mut origin = None;
-            let mut at = prefix;
-            while !at.is_anon() {
-                if rt.host.elab().m.st_ref().names.last_str(at) == Some("_at_") {
-                    let caller = rt.host.elab().m.st().names.strip_prefix(at, prefix).expect("specialization caller suffix");
-                    if let Some(found) = compilation_origin(rt, caller, pending) {
-                        if origin.is_some_and(|old| old != found) { return None; }
-                        origin = Some(found);
-                    }
-                }
-                at = rt.host.elab().m.st_ref().names.prefix(at);
-            }
-            return origin;
-        }
-        name = prefix;
-    }
-    None
-}
-
 pub fn ir_difference<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<IrDifference, String> {
     let ours = rt.host.exts.module_ir_entries.get(module).ok_or_else(|| format!("no IR entries of {module}"))?.clone();
-    let pending: FxHashSet<Name> = compiler::pending_names(rt.host.exts.module_entries.get(module)
-        .and_then(|parts| parts[2].get(POSTPONED)).copied()).into_iter()
-        .map(|name| native_name(&mut rt.host, name.0)).collect();
     let stock_root = match rt.host.im.find_ir(module).map_err(|e| format!("{e}"))? {
         Some(ir) => ir.root,
         None => rt.host.im.find_olean(module).map_err(|e| format!("{e}"))?
@@ -3461,17 +3417,7 @@ pub fn ir_difference<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<IrDiffe
                     Some(_) => {}
                 }
             }
-            out.missing = b.iter().filter_map(|&decl| {
-                let n = name(decl);
-                if ours_names.contains(&n) { return None; }
-                if !pending.is_empty() {
-                    let id = native_name(&mut rt.host, unsafe { ctor_get(decl, 0) });
-                    if compilation_origin(rt, id, &pending).is_some_and(|owner| pending.contains(&owner)) {
-                        return None;
-                    }
-                }
-                Some(n)
-            }).collect();
+            out.missing = b.iter().map(|&decl| name(decl)).filter(|n| !ours_names.contains(n)).collect();
         } else if a.len() != b.len() || a.iter().zip(&b).any(|(&x, &y)| !cx.same(x, y)) {
             // PhaseExt exports sorted arrays of typed LCNF declarations or signatures. Their
             // bound variable IDs come from a file-wide generator private to the producer.
@@ -3587,9 +3533,6 @@ pub fn build_imports<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Vec<String>>
     Ok(builds.into_iter().map(|n| lean_rt::name::name_string(lean_name(&mut rt.host, n))).collect())
 }
 
-/// The extension of Lean's postponed compilations.
-const POSTPONED: &str = "Lean.Compiler.LCNF.postponedCompileDeclsExt";
-
 /// Take what build module `module` exports (the mapped result of `module_export`) for its importers.
 pub fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) {
     super::drop_records(module);
@@ -3612,8 +3555,6 @@ fn module_ir_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, name: &str) -> Op
 /// Take what stock's build of `module`, standing in for ours, exports: the entries of its `.olean` parts.
 pub fn add_stand_in_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<(), String> {
     forget_record_entries(rt);
-    let name = rt.host.elab().m.st().names.of(module);
-    rt.host.exts.producers.remove(&name);
     let parts = rt.host.im.find_olean(module).map_err(|e| format!("{e}"))?
         .ok_or_else(|| format!("stock's .olean of {module} is not on the search path"))?;
     let entries = parts.map(|r| Images::index_entries(unsafe { ctor_get(r.root, lean_rt::region::module_data::ENTRIES) }));
@@ -3797,7 +3738,6 @@ lean_rt::prim! {
         }
         let _meter = super::meters::enter(super::meters::Kind::Environment);
         let state = state_from_array(rt, ext.raw(), exts.raw())?;
-        let state = compiler::refresh_imported_entries(rt, ext.raw(), exts.raw(), state)?;
         Ok(unsafe { Obj::from_raw(state.into_object()) })
     }
 }
@@ -4096,34 +4036,26 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `evalConstCore (α) (env : @&) (opts : @&) (constName : @&)`: `Except String α`, the value of a nullary
     /// declaration or the closure of a function, from its IR.
-    pub(super) fn eval_const[C: Core](rt: H<C>, _alpha: Erased, env: Ref, opts: Ref, name: Ref) -> Obj {
-        owned(eval_const_at(rt, env.raw(), opts.raw(), name.raw()))
+    pub(super) fn eval_const[C: Core](rt: H<C>, _alpha: Erased, env: Ref, _opts: Ref, name: Ref) -> Obj {
+        owned(eval_const_at(rt, env.raw(), name.raw()))
     }
 }
 
-/// `evalConstCore` of `n` in `env`, using `opts` (all borrowed).
-pub(super) fn eval_const_at<C: Core>(rt: &mut Rt<H<C>>, env: O, opts: O, n: O) -> R<u64> {
-    let env = match compiler::demand_runtime(rt, env, opts, n)? {
-        Ok(env) => env,
-        Err(message) => return Ok(mk(0, &[message.into_object()], 0) as u64),
-    };
+/// `evalConstCore` of `n` in `env` (both borrowed).
+pub(super) fn eval_const_at<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<u64> {
     // The functions it runs take their IR from `env` when the runtime lacks it (`Host::resolve`).
-    rt.host.eval_envs.push(env.0);
-    let r = eval_const_in(rt, env.0, n);
+    rt.host.eval_envs.push(env);
+    let r = eval_const_in(rt, env, n);
     rt.host.eval_envs.pop();
     r
 }
 
 lean_rt::prim! {
     /// Run the environment's `main` with the shell arguments and return its process exit code.
-    pub(super) fn run_main[C: Core](rt: H<C>, env: Ref, opts: Ref, args: Ref, _w: Erased) -> u32 {
+    pub(super) fn run_main[C: Core](rt: H<C>, env: Ref, _opts: Ref, args: Ref, _w: Erased) -> u32 {
         let main = unsafe { Obj::from_raw(lean_rt::images::mk_name("main")) };
-        let env = match compiler::demand_runtime(rt, env.raw(), opts.raw(), main.borrow().raw())? {
-            Ok(env) => unsafe { Obj::from_raw(env.into_object()) },
-            Err(message) => return trap(unsafe { str_ref(message.0) }),
-        };
-        rt.host.eval_envs.push(env.borrow().raw());
-        let result = run_main_in(rt, env.borrow(), main.borrow(), args);
+        rt.host.eval_envs.push(env.raw());
+        let result = run_main_in(rt, env, main.borrow(), args);
         rt.host.eval_envs.pop();
         result
     }
