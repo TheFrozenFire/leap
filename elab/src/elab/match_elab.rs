@@ -340,8 +340,7 @@ impl<C: Core> Elab<C> {
         }
         let msg = crate::md!["Redundant alternative: Any expression matching", MsgData::indent_d(MsgData::Compose(pats)),
             "\nwill match one of the preceding alternatives"];
-        let msg = self.msg(msg);
-        let r = self.log_at(&lhs.reference, super::log::Severity::Error, msg);
+        let r = self.log_named_error_at(&lhs.reference, "lean.redundantMatchAlt", msg);
         self.m.set_lctx(saved);
         r
     }
