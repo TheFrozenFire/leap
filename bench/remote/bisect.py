@@ -140,10 +140,11 @@ def spec(group):
     ]
 
 
-def probe(commit, group):
-    """The items of group that fail at commit, and whether commit built."""
+def probe(commit, group, slot):
+    """The items of group that fail at commit, and whether commit built, from a probe in round position SLOT."""
     d = out / 'bisect' / commit[:12]
-    r = subprocess.run([str(here / 'probe.sh'), commit, str(d), *spec(group)], capture_output=True, text=True)
+    r = subprocess.run([str(here / 'probe.sh'), commit, str(d), *spec(group)], capture_output=True, text=True,
+                       env=dict(os.environ, PROBE_SLOT=str(slot)))
     performance = {i for i in group if i.split(' ', 1)[0] in PERFORMANCE_ITEMS}
     if r.returncode in (3, 4):
         if r.returncode == 4:
@@ -176,7 +177,7 @@ def run_round(jobs):
     todo = [c for c in merged if merged[c]]
     if todo:
         with ThreadPoolExecutor(max_workers=len(todo)) as ex:
-            for c, (f, built, unknown) in zip(todo, ex.map(lambda c: probe(c, merged[c]), todo)):
+            for c, (f, built, unknown) in zip(todo, ex.map(lambda k: probe(todo[k], merged[todo[k]], k), range(len(todo)))):
                 seen, _ = known.setdefault(c, ({}, built))
                 seen.update({i: None if i in unknown else i in f for i in merged[c]})
                 known[c] = (seen, known[c][1] and built)
