@@ -6,9 +6,6 @@ use lean_rt::interp::R as RuntimeResult;
 
 impl<C: Core> Elab<C> {
     pub(in crate::elab) fn stuck_match_message(&mut self, problem: &Problem) -> Result<String, String> {
-        let meta = Meta::<C>::get().ok_or("match problem rendering requires the Lean meta layer")?;
-        let rt = &mut meta.rt;
-        let caller = std::mem::replace(&mut rt.host.elab, self);
         let reference = self.get_ref().clone();
         let lctx = self.m.mdecl(problem.g).lctx;
         let mut roots = vec![self.m.st().mvar(problem.g)];
@@ -28,12 +25,14 @@ impl<C: Core> Elab<C> {
         for example in &problem.examples {
             example_roots(&mut roots, example);
         }
+        let mut meta = Meta::enter(self).ok_or("match problem rendering requires the Lean meta layer")?;
+        let rt = &mut meta.rt;
         let result = messages::run_frame(rt, &reference, lctx, &roots, |rt, spec| {
             let problem = lean_problem(rt, problem)?;
             let f = fun(rt, "Leap.stuckMatchMessage");
             rt.call_borrowing(f, &[spec as u64, problem.borrow().raw() as u64, bx(0) as u64])
         });
-        rt.host.elab = caller;
+        drop(meta);
         result.map(|value| unsafe { str_ref(value.0) }.to_owned()).map_err(|Trap(message)| message)
     }
 }
@@ -80,7 +79,7 @@ fn lean_problem<C: Core>(rt: &mut Rt<MetaHost<C>>, p: &Problem) -> RuntimeResult
 fn lean_alt<C: Core>(rt: &mut Rt<MetaHost<C>>, alt: &Alt) -> RuntimeResult<Obj> {
     let get_decl = fun(rt, "Lean.LocalContext.get!");
     let decls: RuntimeResult<Vec<_>> = alt.fvar_decls.iter().map(|&x| {
-        let ctx = rt.host.elab().m.fdecl(x).home;
+        let ctx = rt.elab().m.fdecl(x).home;
         let lctx = state::lean_lctx(rt, ctx)?;
         let id = handles::fvar_name(&mut rt.host, x);
         owned(rt.call_borrowing(get_decl, &[lctx as u64, id.borrow().raw() as u64]))

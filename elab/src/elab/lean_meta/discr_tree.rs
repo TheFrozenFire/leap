@@ -280,7 +280,7 @@ mod tests {
                     kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false });
                 terms.push(elab.m.st.cnst(name, &[]));
             }
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let reductions = [
                 (super::super::fun(rt, "Lean.Meta.DiscrTree.reduce"), reduce_nested_in::<Native> as fn(&mut Rt<H<Native>>, &[u64]) -> R<u64>),
@@ -459,7 +459,7 @@ mod tests {
                     for value in results { dec(value); }
                 }
             }
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 }

@@ -5,6 +5,7 @@
 //! goes back to an environment that does not see that epoch (`withoutModifyingEnv`, a restored state, a failed
 //! branch), the layer's records leave the module's records, the records log and the extension states built from it,
 //! and the engine's entries in force, as the layer's constants leave the environment.
+use crate::elab::lean_meta::lend::Lend as _;
 use super::{MetaHost, env};
 use crate::core::Core;
 use crate::record::RecordLayer;
@@ -23,7 +24,7 @@ pub(super) struct Entered {
 /// Take the records of native work Lean code entered in a layer of their own.
 pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>) -> Entered {
     let layer = env::new_record_layer(rt);
-    let e = rt.host.elab();
+    let e = rt.elab();
     let entries = e.effects.entries.enter_layer(layer);
     let engine = e.m.enter_record_layer(layer);
     Entered { layer, entries, engine }
@@ -31,7 +32,7 @@ pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>) -> Entered {
 
 /// Go back to the layers `enter` replaced: the layer entered, when it took a record.
 pub(super) fn leave<C: Core>(rt: &mut Rt<H<C>>, entered: Entered) -> Option<RecordLayer> {
-    let e = rt.host.elab();
+    let e = rt.elab();
     let entries = e.effects.entries.leave_layer(entered.entries);
     let engine = e.m.leave_record_layer(entered.engine);
     (entries || engine).then_some(entered.layer)
@@ -52,7 +53,7 @@ pub(super) fn drop_unseen<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> 
         return Ok(());
     }
     let dropped = |layer: RecordLayer| layers.contains(&layer);
-    let e = rt.host.elab();
+    let e = rt.elab();
     e.effects.entries.drop_layers(&dropped);
     e.m.drop_record_layers(&dropped);
     let module = e.m.st_ref().names.display(e.module).to_string();

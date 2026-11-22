@@ -137,7 +137,7 @@ lean_rt::prim! {
 fn aliases<C: Core>(rt: &mut Rt<H<C>>, name: O, skip_protected: bool) -> Obj {
     let key = super::native_name(&mut rt.host, name);
     let targets: Vec<crate::name::Name> = {
-        let info = rt.host.elab().m.info();
+        let info = rt.elab().m.info();
         match info.aliases.get(&key) {
             Some(es) => es
                 .iter()
@@ -198,7 +198,7 @@ mod tests {
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let initial_root = super::super::environment(rt, Name::ANON).unwrap();
             let initial = initial_root.0;
@@ -267,7 +267,7 @@ mod tests {
             }
             for branch in branches { dec(branch); }
             for name in names { dec(name); }
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 

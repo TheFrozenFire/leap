@@ -1,5 +1,6 @@
 //! Re-entry for the declarations Lean realizes on demand (reserved names and unfolding equations): the native
 //! elaborator holds the recursion metadata of the build's own modules, which Lean's extension states lack.
+use crate::elab::lean_meta::lend::Lend as _;
 use super::MetaHost;
 use super::syntax::{lean_name, native_name};
 use crate::core::Core;
@@ -12,11 +13,10 @@ use lean_rt::prims::sys::io_ok;
 impl<C: Core> crate::elab::Elab<C> {
     /// Pass a live module's equation query to the same registry Lean code uses.
     pub(in crate::elab) fn registered_eqns(&mut self, name: Name) -> Option<crate::meta::R<Option<Vec<Name>>>> {
-        let meta = super::Meta::<C>::get().filter(|_| super::file_build())?;
-        let rt = &mut meta.rt;
-        let outer = std::mem::replace(&mut rt.host.elab, self as *mut Self);
-        let query = super::fun(rt, "Leap.queryEqns");
         let reference = self.get_ref().clone();
+        let mut meta = super::Meta::enter(self).filter(|_| super::file_build())?;
+        let rt = &mut meta.rt;
+        let query = super::fun(rt, "Leap.queryEqns");
         let result = super::messages::run_frame(rt, &reference, crate::meta::Ctx(0), &[], |rt, spec| {
             let name = lean_name(&mut rt.host, name);
             rt.call_borrowing(query, &[spec as u64, name as u64, bx(0) as u64])
@@ -27,7 +27,7 @@ impl<C: Core> crate::elab::Elab<C> {
                 native_name(&mut rt.host, unsafe { array_get(names, i) })
             }).collect())
         }).map_err(|lean_rt::interp::Trap(t)| crate::meta::Ex::error(t));
-        rt.host.elab = outer;
+        drop(meta);
         Some(result)
     }
 }
@@ -35,7 +35,7 @@ impl<C: Core> crate::elab::Elab<C> {
 /// `f` in the caller's Core context and state, the constants it adds published to Lean's environment.
 pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f: impl FnOnce(&mut crate::elab::Elab<C>) -> crate::meta::R<T>) -> R<crate::meta::R<T>> {
     let (consts, aux) = {
-        let e = rt.host.elab();
+        let e = rt.elab();
         (e.effects.consts.len(), e.aux_decls.len())
     };
     let r = super::options::with_core(rt, ctx, state, |e| {
@@ -51,7 +51,7 @@ pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f:
         r
     })?;
     let added: Vec<Name> = {
-        let e = rt.host.elab();
+        let e = rt.elab();
         let mut added: Vec<Name> = e.effects.consts[consts..].iter().map(|c| c.name).collect();
         added.extend(e.aux_decls[aux..].iter().map(|c| c.name));
         added
@@ -64,13 +64,13 @@ pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f:
         };
         let (mut strict, mut backward) = (Vec::new(), Vec::new());
         // Move only these declarations' pending tags into the frame where they were realized.
-        for record in rt.host.elab().new_entries.iter().filter(|record| realized_tag(record)) {
+        for record in rt.elab().new_entries.iter().filter(|record| realized_tag(record)) {
             if let Record::Tag(tag, name) = *record {
                 if tag == Tag::Defeq { strict.push(name); } else { backward.push(name); }
             }
         }
         super::env::publish_equation_tags(rt, state, &strict, &backward)?;
-        rt.host.elab().new_entries.retain(|record| !realized_tag(record));
+        rt.elab().new_entries.retain(|record| !realized_tag(record));
     }
     Ok(r)
 }
@@ -97,10 +97,10 @@ fn execute_reserved_name_action_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64])
     let name = native_name(&mut rt.host, a[0] as O);
     let core_env = unsafe { ctor_get(*cell_val(a[2] as O), 0) };
     let native = {
-        let e = rt.host.elab();
+        let e = rt.elab();
         e.m.find(name).is_none() && e.reserved_name(name).is_some()
     };
-    let parent = rt.host.elab().m.st_ref().names.prefix(name);
+    let parent = rt.elab().m.st_ref().names.prefix(name);
     if !native || super::env::hidden(rt, core_env, parent) {
         return rt.fallback(a);
     }
@@ -121,7 +121,7 @@ fn unfold_query<C: Core>(
     let name = native_name(&mut rt.host, a[0] as O);
     let state = a[core_arg + 1] as O;
     let core_env = unsafe { ctor_get(*cell_val(state), 0) };
-    if rt.host.elab().m.find(name).is_none() || super::env::hidden(rt, core_env, name) {
+    if rt.elab().m.find(name).is_none() || super::env::hidden(rt, core_env, name) {
         return rt.fallback(a);
     }
     match realize(rt, a[core_arg] as O, state, |e| query(e, name))? {
@@ -163,8 +163,8 @@ fn generate_eqns_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
 // `isReservedName (env) (name)`: a name the native elaborator reserves, or one Lean's registered predicates reserve.
 fn is_reserved_name_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     let name = native_name(&mut rt.host, a[1] as O);
-    let parent = rt.host.elab().m.st_ref().names.prefix(name);
-    if rt.host.elab().reserved_name(name).is_some() && !super::env::hidden(rt, a[0] as O, parent) {
+    let parent = rt.elab().m.st_ref().names.prefix(name);
+    if rt.elab().reserved_name(name).is_some() && !super::env::hidden(rt, a[0] as O, parent) {
         return Ok(1);
     }
     rt.fallback(a)

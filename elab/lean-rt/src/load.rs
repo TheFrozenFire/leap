@@ -31,6 +31,7 @@ pub fn load<H: Host>(host: H, mut im: Images, setup: impl FnOnce(&mut Rt<H>)) ->
     crate::prims::register(&mut rt);
     setup(&mut rt);
     let cache = directory::Cache::new(&rt, &im);
+    rt.directory_key = cache.as_ref().map(|c| c.key);
     if let Some(cache) = &cache && cache.restore(&mut rt, &im)? {
         rt.fns.finish_imports();
         return Ok((rt, im));

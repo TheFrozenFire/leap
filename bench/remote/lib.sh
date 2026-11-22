@@ -8,7 +8,7 @@ mkdir -p "$R/lock" "$R/ssh" "$R/shared" "$R/affinity"
 
 # A lease ends with the VM due to stop after this many seconds without the next lease.
 IDLE_TTL=600
-# A validation VM stays up this long after its lease, so that the next validation (one per head of main) finds it warm.
+# A validation lane's home VM stays up this long after its lease, so that the next validation (one per head of main) finds it warm.
 WARM_TTL=5400
 # The longest a leased VM runs before Boat stops it, should its lease never end.
 LEASE_HOURS=12
@@ -360,11 +360,13 @@ vm_rsync() {
   return "$status"
 }
 
-# vm_release ID: the VM stops IDLE_TTL seconds from now (a validation VM WARM_TTL) unless another lease takes it first.
+# vm_release ID: the VM stops IDLE_TTL seconds from now (a validation lane's home VM WARM_TTL) unless another lease takes it first.
 vm_release() {
   ! is_host "$1" || return 0
   local ttl=$IDLE_TTL
-  if [ -f "$R/pool.tsv" ] && awk -v id="$1" '$1 == id && $2 == "validate" {f=1} END {exit !f}' "$R/pool.tsv"; then
+  # The validation lanes' home VMs (their lease keys validate-lane-I) stay warm for the next validation; another VM a
+  # rerun or a probe used is not reused warm.
+  if grep -qlx "$1" "$R"/affinity/validate-lane-[0-9] 2>/dev/null; then
     ttl=$WARM_TTL
   fi
   [ -z "${LEASE_HEARTBEAT:-}" ] || { kill "$LEASE_HEARTBEAT" 2>/dev/null || true; LEASE_HEARTBEAT=; }
@@ -507,7 +509,7 @@ SH
 # reap: every running VM of the pool, or of the quarantine for over an hour, that no lease holds gets the idle stop,
 # whatever ended its last lease without releasing it, unless it is still downloading its disk.
 reap() {
-  local id
+  local id role
   # A VM quarantined within the hour may still be downloading its disk for requalify to find.
   for id in $(awk '$1 !~ /^host-/ {print $1}' "$R/pool.tsv"; awk -v old="$(date -u -d '-60 min' +%FT%TZ)" '$3 < old {print $1}' "$R/quarantine.tsv" 2>/dev/null); do
     (
@@ -515,6 +517,15 @@ reap() {
       flock -n 9 || exit 0
       info=$(bo info "$id") || exit 0
       case $(jq -r .sandbox.state <<< "$info") in ready|idle|running) ;; *) exit 0 ;; esac
+      # A VM of the pool that runs at another size than its role's (it only changes size on resume) is stopped
+      # while no lease holds it, so that it does not wait at that size's rate and its next lease resumes it at the
+      # role's size.
+      role=$(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv")
+      if [ -n "$role" ] && [ "$(jq -r .sandbox.type <<< "$info")" != "$(role_type "$role")" ]; then
+        say "stopping $id: it runs as $(jq -r .sandbox.type <<< "$info"), its role $role as $(role_type "$role")"
+        bo stop "$id" > /dev/null
+        exit 0
+      fi
       # Only a lifetime longer than a release gives (a lease's that no release ended) is cut back, so that an idle
       # VM's stop is never pushed out again.
       left=$(( $(date -d "$(jq -r .sandbox.archiveAfter <<< "$info")" +%s) - $(date +%s) ))
