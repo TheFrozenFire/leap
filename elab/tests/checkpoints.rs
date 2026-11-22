@@ -28,19 +28,19 @@ fn instance_reducibility_is_visible_from_header_onward() {
 }
 
 #[test]
-fn deferred_compilation_publishes_in_the_producer_module() {
+fn declarations_compile_in_their_own_module() {
     let project = check_project(&[
         ("CompPoly.Bivariate.Bytes", include_str!("fixtures/compiler_producer.lean")),
         ("CompPoly", include_str!("fixtures/compiler_importer.lean")),
     ]);
     let producer = ir_names(&project, "CompPoly.Bivariate.Bytes");
     let importer = ir_names(&project, "CompPoly");
-    assert!(producer.iter().any(|name| name == "compilerFixtureProducer"), "{producer:?}");
-    assert!(producer.iter().any(|name| name == "compilerFixtureDirect"), "{producer:?}");
-    assert!(importer.iter().any(|name| name == "compilerFixtureLocal"), "{importer:?}");
-    assert!(importer.iter().any(|name| name == "compilerFixtureEvaluated"), "{importer:?}");
-    assert!(!producer.iter().any(|name| name.starts_with("compilerFixtureUnused")), "{producer:?}");
-    assert!(!importer.iter().any(|name| name.starts_with("compilerFixtureUnusedLean")), "{importer:?}");
+    for name in ["compilerFixtureProducer", "compilerFixtureDirect", "compilerFixtureUnused"] {
+        assert!(producer.iter().any(|n| n == name), "{name}: {producer:?}");
+    }
+    for name in ["compilerFixtureImporter", "compilerFixtureLocal", "compilerFixtureEvaluated", "compilerFixtureUnusedLean"] {
+        assert!(importer.iter().any(|n| n == name), "{name}: {importer:?}");
+    }
     assert!(!importer.iter().any(|name| name.starts_with("compilerFixtureProducer") || name.starts_with("compilerFixtureDirect")), "{importer:?}");
 }
 

@@ -211,6 +211,106 @@ private def throwUnassignedLevels (msg : MessageData) (e : Expr) : MetaM Unit :=
 
 def throwUnknownConstInTerm (name : Name) : MetaM Unit := throwUnknownConstant name
 
+/-- `findDeprecatedBinderName?`'s warning (`rename`), else `ElabAppArgs`'s error for the removed parameter
+`argName` of `declName`, about the named argument `ref`. -/
+def throwDeprecatedArg (ref : Syntax) (declName argName : Name) (rename : Bool) : MetaM Unit := do
+  let some entry := findDeprecatedArg? (← getEnv) declName argName
+    | throwError "parameter `{argName}` of `{.ofConstName declName}` is not deprecated"
+  let msg := formatDeprecatedArgMsg entry
+  if rename then
+    let span? := ref[1]
+    let hint ←
+      if span?.getHeadInfo matches .original .. then
+        MessageData.hint "Rename this argument:" #[{
+          suggestion := .string entry.newArg?.get!.toString
+          span?
+          toCodeActionTitle? := some fun s => s!"Rename argument `{entry.oldArg}` to `{s}`"
+        }]
+      else
+        pure .nil
+    throwError (.tagged ``deprecatedArgExt msg ++ hint)
+  else
+    let hint ←
+      if ref.getHeadInfo matches .original .. then
+        MessageData.hint "Delete this argument:" #[{
+          suggestion := .string ""
+          span? := ref
+          toCodeActionTitle? := some fun _ => s!"Delete deprecated argument `{entry.oldArg}`"
+        }]
+      else
+        pure .nil
+    throwError (msg ++ hint)
+
+/-- `throwInvalidNamedArg` for the named argument `ref` named `name` of `fn` (anonymous when no constant). -/
+def throwInvalidNamedArg (ref : Syntax) (name fn : Name) (validNames : Array Name) : MetaM Unit :=
+  Term.TermElabM.run' <| Term.throwInvalidNamedArg { ref, name, val := .stx .missing }
+    (if fn.isAnonymous then none else some fn) validNames
+
+/-- `elabNotation`'s quotation precheck of its right-hand side with antiquotations `qrhs`, as elaborating the
+`macro_rules` it makes runs it (`elabPrecheckedQuot`'s `runPrecheck`, in the command's term context), for a local
+notation with section variables allowed. Its error is logged. -/
+def precheckNotation (allowSectionVars : Bool) (qrhs : Syntax) : Command.CommandElabM Unit := do
+  let run := Command.runTermElabM fun _ => Term.Quotation.runPrecheck qrhs
+  try
+    if allowSectionVars then
+      Command.withScope (fun sc => { sc with opts := Term.Quotation.quotPrecheck.allowSectionVars.set sc.opts true }) run
+    else
+      run
+  catch ex => logException ex
+
+def precheckNotationCommand : Command.CommandElab := precheckNotation false
+
+def precheckLocalNotationCommand : Command.CommandElab := precheckNotation true
+
+/-- `addLValArg`'s `funMsg`: `f`'s head (eta-reduced), and when `coerced` the function `fPre` it was coerced from. -/
+private def lvalFunMsg (coerced : Bool) (f fPre : Expr) : MessageData :=
+  let msg (e : Expr) : MessageData :=
+    let e := e.getAppFn.eta
+    if let .const c .. := e then m!"`{.ofConstName c}`" else m!"`{e}`"
+  if coerced then m!"{msg f} (coerced from {msg fPre})" else msg f
+
+/-- `addLValArg`'s `throwUnusableParameter` for the parameter `userName : type` of `f`. -/
+def throwLValUnusableParameter (userName : Name) (allowNamed coerced : Bool) (f fPre type : Expr) : MetaM Unit := do
+  let fmsg := lvalFunMsg coerced f fPre
+  let note : MessageData := if !allowNamed && !userName.hasMacroScopes then
+    .note m!"Field notation cannot refer to parameter `{userName}` \
+      by name because that constant was coerced to a function"
+  else if allowNamed then
+    let param := if userName.hasMacroScopes then .nil else m!" `{userName}`"
+    .note m!"The parameter{param} cannot be referred to by name \
+       because that function has a preceding parameter of the same name"
+  else .nil
+  let hint := MessageData.hint' <|
+    m!"Consider rewriting this application without field notation (e.g., `C.f x` instead of `x.f`)" ++
+    if allowNamed then
+      m!" or changing the parameter names of the function to avoid this conflict"
+    else .nil
+  throwError m!"Invalid field notation: {fmsg} has a parameter with \
+    expected type{indentExpr type}\nbut it cannot be used" ++ note ++ hint
+
+/-- `addLValArg`'s failure: `f` has no usable parameter of type `baseName ...` for `e`. -/
+def throwLValNoParameter (baseName : Name) (coerced : Bool) (f fPre e : Expr) : MetaM Unit := do
+  let tyCtorMsg := MessageData.ofLazyM do
+    let some decl := (← getEnv).find? baseName | return .ofConstName baseName
+    if decl.type.isForall then
+      return m!"{.ofConstName baseName} ..."
+    else
+      return .ofConstName baseName
+  throwError m!"Invalid field notation: Function {lvalFunMsg coerced f fPre} does not have a usable \
+    parameter of type `{tyCtorMsg}` for which to substitute{inlineExprTrailing e}"
+    ++ .note m!"Such a parameter must be explicit, or implicit with a unique name, to be used by field notation"
+
+
+def throwAppUnknownIdentifier (ident hint : Name) : MetaM Unit :=
+  Term.TermElabM.run' (throwUnknownNameWithSuggestions ident (declHint := hint))
+
+def throwAppUnknownAutoImplicit (ident hint : Name) : MetaM Unit := do
+  let opts ← getOptions
+  let extra := match checkValidAutoBoundImplicitName ident (autoImplicit.get opts) (relaxedAutoImplicit.get opts) with
+    | .error message => message
+    | .ok _ => .nil
+  Term.TermElabM.run' (throwUnknownNameWithSuggestions ident (declHint := hint) (extraMsg := extra))
+
 def throwDottedAtomic (id : Name) : MetaM Unit :=
   throwError "Invalid dotted identifier notation: The name `{id}` must be atomic"
 
@@ -322,6 +422,7 @@ inductive NativeMsg where
   | captured (data : MessageData)
   | syntaxValue (stx : Syntax)
   | autoImplicitFailure (name : Name) (expected : String)
+  | inlineExprTrailing (e : Expr)
 
 private def mkAutoImplicitFailureHint (name : Name) (expected : String) : MetaM MessageData := do
   let message := m!"The identifier `{.ofName name}` is unknown, \
@@ -358,6 +459,7 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .captured data => pure data
   | .syntaxValue stx => pure (Lean.toMessageData stx)
   | .autoImplicitFailure id expected => mkAutoImplicitFailureHint id expected
+  | .inlineExprTrailing e => pure (Lean.inlineExprTrailing e)
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=
@@ -449,7 +551,7 @@ opaque runFixedTerm (id : Nat) : Term.FixedTermElab
 up as its own: the metavariable as an expression, and what its kind needs. -/
 inductive PendingOut where
   | typeClass (mvar : Expr) (ref : Syntax) (extra? : Option MessageData)
-  | coe (mvar : Expr) (expectedType e : Expr)
+  | coe (mvar : Expr) (expectedType e : Expr) (header? : Option String) (f? : Option Expr)
   | tactic (mvar : Expr) (code : Syntax) (kind : Term.TacticMVarKind) (context : Term.SavedContext) (delayOnMVars : Bool)
   | postponed (mvar : Expr) (stx : Syntax) (context : Term.SavedContext)
 
@@ -468,7 +570,7 @@ def pendingOuts (ts : Term.State) : Array PendingOut :=
   ts.pendingMVars.reverse.toArray.filterMap fun m => ts.syntheticMVars.get? m |>.map fun d =>
     match d.kind with
     | .typeClass extra? => .typeClass (.mvar m) d.stx extra?
-    | .coe _ expectedType e .. => .coe (.mvar m) expectedType e
+    | .coe header? expectedType e f? _ => .coe (.mvar m) expectedType e header? f?
     | .tactic code ctx kind delayOnMVars => .tactic (.mvar m) code kind ctx delayOnMVars
     | .postponed ctx => .postponed (.mvar m) d.stx ctx
 
@@ -1058,6 +1160,13 @@ def throwRflNoLemma (goal rel : Expr) : MetaM Unit :=
 def throwRflUnsolved (heq : Bool) (goal : Expr) (remaining : Array Expr) : MetaM Unit := do
   let msg := MessageData.tagged `Tactic.unsolvedGoals m!"unsolved goals\n{goalsToMessageData (remaining.toList.map (·.mvarId!))}"
   if heq then throwTacticEx `rfl goal.mvarId! msg else throwError msg
+
+/-- The `[deprecated_arg]` entries of `declName`: each deprecated parameter and its new parameter, `none` when it was
+removed. -/
+def deprecatedArgsOf (s : FrameSpec) (declName : Name) : IO (Out (Array (Name × Option Name))) :=
+  runFrame s do
+    let some m := deprecatedArgExt.getState (← getEnv) |>.find? declName | return #[]
+    return m.foldl (init := #[]) fun acc old e => acc.push (old, e.newArg?)
 
 def matchingReflLemmas (s : FrameSpec) (rel : Expr) : IO (Out (Array Name)) :=
   runFrame s do (Meta.Rfl.reflExt.getState (← getEnv)).getMatch rel
@@ -1878,31 +1987,13 @@ unsafe def sameLCNFEntries (env : Environment) (ext : Name)
     return true
   return (← compare.toIO { fileName := "", fileMap := default } { env }).1
 
-/-- The compilations `env`'s module postponed and has not resumed, each group once (not those of the modules it
-imports, which its importers take from those modules). -/
-def pendingCompilations (env : Environment) : Array Compiler.LCNF.PostponedCompileDecls := Id.run do
-  let ext := Compiler.LCNF.postponedCompileDeclsExt
-  let pending := ext.getState env
-  let mut seen : NameSet := {}
-  let mut groups := #[]
-  for group in ext.getEntries env do
-    if let some name := group.declNames[0]? then
-      if !seen.contains name && pending.find? name == some group then
-        seen := seen.insert name
-        groups := groups.push group
-  return groups.reverse
-
-/-- The entries extension `ext` exports at each olean level. A module exports its still-pending compilation groups
-so a demand from an importer can resume them in the producer's environment. -/
+/-- The entries extension `ext` exports at each olean level. -/
 unsafe def exportEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) :
     OLeanEntries (Array EnvExtensionEntry) :=
-  if ext.name == Compiler.LCNF.postponedCompileDeclsExt.name then
-    ⟨#[], #[], (pendingCompilations env).map unsafeCast⟩
-  else
-    let mode := match ext.toEnvExtension.asyncMode with
-      | .async _ => .sync
-      | m => m
-    ext.exportEntriesFn env (ext.getState (asyncMode := mode) env)
+  let mode := match ext.toEnvExtension.asyncMode with
+    | .async _ => .sync
+    | m => m
+  ext.exportEntriesFn env (ext.getState (asyncMode := mode) env)
 
 /-- The state of Lean's `exportedAxiomsExt` (`Lean.Util.CollectAxioms`, private there): each imported module's entries,
 sorted by `Name.quickLt`. -/
@@ -3112,61 +3203,6 @@ def parserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension
 /-- The `[init]` declarations the build's process has run. -/
 initialize ranInits : IO.Ref NameSet ← IO.mkRef {}
 
-/-- Compile the module's initializers for importers, or all of its remaining groups for complete IR output. -/
-def finishCompilationCommand (complete : Bool) (demanded : Array Name) : Command.CommandElab := fun _ => Command.liftCoreM do
-  let opts ← getOptions
-  if complete then
-    let opts := Compiler.compiler.inLeanIR.set (maxHeartbeats.set opts 0) true
-    withReader (fun ctx => { ctx with options := opts, maxHeartbeats := 0 }) do
-      for group in pendingCompilations (← getEnv) do
-        for name in group.declNames do
-          Compiler.LCNF.resumeCompilation name opts
-  else
-    for name in demanded do
-      Compiler.LCNF.resumeCompilation name opts
-    let inits := (regularInitAttr.ext.getState (← getEnv)).2.foldl (init := #[]) fun acc decl initDecl => acc.push (decl, initDecl)
-    for (decl, initDecl) in inits do
-      for n in [decl, initDecl] do
-        if (Compiler.LCNF.postponedCompileDeclsExt.getState (← getEnv)).contains n then
-          Compiler.LCNF.resumeCompilation n opts
-
-/-- Resume a finished module's pending group in its completed environment. -/
-def resumeProducerCompilation (env : Environment) (decl : Name) (opts : Options)
-    (ctx : Core.Context) :
-    EIO Exception (Option Environment × Option (MessageLog × PersistentArray TraceElem)) := do
-  let action : CoreM (Option Environment) := withoutExporting do
-    unless (Compiler.LCNF.postponedCompileDeclsExt.getState (← getEnv)).contains decl do
-      return none
-    Compiler.LCNF.resumeCompilation decl opts
-    return some (← getEnv)
-  let (env, state) ← action.run ctx { env }
-  let diagnostics := if state.messages.reportedPlusUnreported.isEmpty && state.traceState.traces.isEmpty then none
-    else some (state.messages, state.traceState.traces)
-  return (if state.messages.hasErrors then none else env, diagnostics)
-
-/-- Demand code from a runtime entry that only has a persistent environment and options. -/
-def resumeRuntimeCompilation (env : Environment) (decl : Name) (opts : Options) :
-    IO (Except String Environment) := do
-  let opts := maxHeartbeats.set opts 0
-  let (fileName, fileMap) ← fileRef.get
-  let ctx : Core.Context := { fileName, fileMap, options := opts }
-  let compile : CoreM Unit := Compiler.LCNF.resumeCompilation decl opts
-  match ← (compile.run ctx { env }).toBaseIO with
-  | .ok (_, state) =>
-    if state.messages.hasErrors then
-      let errors := state.messages.reportedPlusUnreported.toList.filter (·.severity matches .error)
-      return .error (String.intercalate "\n" (← errors.mapM (·.toString)))
-    return .ok state.env
-  | .error ex => return .error (← exceptionToString ex)
-
-def pendingCompilation (env : Environment) (decl : Name) : Option Compiler.LCNF.PostponedCompileDecls :=
-  (Compiler.LCNF.postponedCompileDeclsExt.getState env).find? decl
-
-def mergeProducerDiagnostics (diagnostics : MessageLog × PersistentArray TraceElem) : CoreM Unit :=
-  modify fun state => { state with
-    messages := state.messages ++ diagnostics.1
-    traceState.traces := state.traceState.traces ++ diagnostics.2 }
-
 /-- Lean's `runInitAttrForMod` for a module of the build that `env` imports as `mod` (at `modIdx`), in the build's one
 process: each `[init]` declaration at most once (`interpretedModInits`, per declaration since each module's importers
 reach it with their own phases), when the import's IR phases run it. -/
@@ -3267,6 +3303,9 @@ def fieldRedeclInfo (stx : Syntax) : Elab.Info := .ofFieldRedeclInfo { stx }
 
 def fieldCompletion (stx : Syntax) (name : Name) (lctx : LocalContext) (structName : Name) : Elab.Info :=
   .ofCompletionInfo (.fieldId stx (some name) lctx structName)
+
+def dotTermCompletion (stx : Syntax) (lctx : LocalContext) (expr : Expr) (expectedType? : Option Expr) : Elab.Info :=
+  .ofCompletionInfo (.dot { expr, stx, lctx, elaborator := .anonymous, expectedType? } expectedType?)
 
 def dotCompletion (stx : Syntax) (name : Name) (lctx : LocalContext) (expected : Expr) : Elab.Info :=
   .ofCompletionInfo (.dotId stx name lctx (some expected))

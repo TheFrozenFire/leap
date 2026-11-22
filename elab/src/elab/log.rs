@@ -124,6 +124,25 @@ impl<C: Core> Elab<C> {
         Err(Ex::Error(self.msg(data)))
     }
 
+    /// `throwNamedError name data`.
+    pub(crate) fn throw_named<T>(&mut self, name: &str, data: crate::meta::msg_data::MsgData) -> R<T> {
+        let data = data.tag_with_error_name(&mut self.m.st().names, name);
+        self.throw_msg(data)
+    }
+
+    /// `logNamedErrorAt reference name data`.
+    pub(crate) fn log_named_error_at(&mut self, reference: &Syntax, name: &str, data: crate::meta::msg_data::MsgData) -> R<()> {
+        let data = data.tag_with_error_name(&mut self.m.st().names, name);
+        let msg = self.msg(data);
+        self.log_at(reference, Severity::Error, msg)
+    }
+
+    /// The error of Lean's `throwUnknownConstant name` at the current reference (`lean.unknownIdentifier`).
+    pub(crate) fn unknown_constant(&mut self, name: crate::name::Name) -> MessageData {
+        let text = format!("Unknown constant `{}`", self.m.st_ref().names.display(name));
+        self.structured_message(text, crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::UnknownConstant(name), args: Vec::new() })
+    }
+
     /// Lean's `throwFailedToSynthesize`, including its diagnostics hint.
     pub(crate) fn throw_failed_to_synthesize<T>(&mut self, ty: crate::expr::Expr) -> R<T> {
         let message = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::FailedToSynthesize, args: vec![ty] };
@@ -140,7 +159,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub(crate) fn log_lint(&mut self, option: crate::name::Name, reference: &Syntax, msg: MessageData) -> R<()> {
-        let msg = if msg.structure().is_some() { msg } else { self.structured_message(msg.into_text(), crate::meta::Msg::Text) };
+        let msg = if msg.structure().is_some() || msg.deferred().is_some() { msg } else { self.structured_message(msg.into_text(), crate::meta::Msg::Text) };
         self.emit_message(reference, Severity::Warning, msg, Some(option))
     }
 

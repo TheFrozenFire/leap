@@ -121,6 +121,10 @@ impl<C: Core> Host for ElabHost<'_, C> {
     fn expand_macro(&mut self, stx: &Stx) -> Option<R<Stx>> {
         self.e.lean_meta_expand_macro(&stx.to_syntax()).map(|r| r.map(|x| Stx::of_syntax(&x)))
     }
+    fn precheck_notation(&mut self, qrhs: &Stx, local: bool) -> R<()> {
+        let decl = if local { "Leap.precheckLocalNotationCommand" } else { "Leap.precheckNotationCommand" };
+        self.e.lean_builtin_command(decl, "notation", false, qrhs).map_err(|e| format!("{e:?}"))
+    }
     fn alias(&self, n: Name) -> Option<AliasInfo> {
         self.view.aliases.get(&n).copied()
     }

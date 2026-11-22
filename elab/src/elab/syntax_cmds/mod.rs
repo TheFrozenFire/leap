@@ -75,6 +75,9 @@ pub trait Host {
     fn expand_macro(&mut self, stx: &Stx) -> Option<R<Stx>>;
     /// `getParserAliasInfo`, `None` for a name that is no alias.
     fn alias(&self, n: Name) -> Option<AliasInfo>;
+    /// The quotation precheck of a notation's right-hand side `qrhs` (section variables allowed for a `local`
+    /// notation), its error logged.
+    fn precheck_notation(&mut self, qrhs: &Stx, local: bool) -> R<()>;
 }
 
 /// What a command adds: constants in order, parser entries with how they are in force, and for the

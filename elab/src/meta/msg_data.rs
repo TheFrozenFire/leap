@@ -26,6 +26,8 @@ pub enum MsgData {
     Indent(Expr),
     /// `inlineExpr`.
     InlineExpr(Expr),
+    /// `inlineExprTrailing`.
+    InlineExprTrailing(Expr),
     /// `mkHasTypeButIsExpectedMsg actual expected`.
     HasTypeButIsExpected(Expr, Expr),
     /// `MessageData.note` of the parts composed.
@@ -99,10 +101,30 @@ impl MsgData {
         MsgData::Note(vec![m.into()])
     }
 
+    /// `MessageData.tagWithErrorName self name`: the message tagged with `kindOfErrorName name`
+    /// (`name ++ "_namedError"`), which Lean renders as `error(name)`.
+    pub fn tag_with_error_name(self, names: &mut crate::name::Names, name: &str) -> MsgData {
+        let name = names.of(name);
+        MsgData::Tagged(names.str(name, "_namedError"), Box::new(self))
+    }
+
+    /// `MessageData.composePreservingKind self other`: `self ++ other`, inside `self`'s tag.
+    pub fn compose_preserving_kind(self, other: MsgData) -> MsgData {
+        match self {
+            MsgData::Tagged(tag, m) => MsgData::Tagged(tag, Box::new(MsgData::Compose(vec![*m, other]))),
+            m => MsgData::Compose(vec![m, other]),
+        }
+    }
+
+    /// `mkTacticExMsg tactic goal msg`.
+    pub fn tactic_ex(tactic: &str, goal: u32, msg: MsgData) -> MsgData {
+        MsgData::Compose(vec![MsgData::Text(format!("Tactic `{tactic}` failed: ")), msg, MsgData::from("\n\n"), MsgData::Goal(goal)])
+    }
+
     /// The terms the message mentions (goals as their metavariables), which Lean's metavariable context must have.
     pub fn roots(&self, st: &mut crate::env::Store, out: &mut Vec<Expr>) {
         match self {
-            MsgData::Expr(e) | MsgData::InlineExpr(e) | MsgData::Indent(e) => out.push(*e),
+            MsgData::Expr(e) | MsgData::InlineExpr(e) | MsgData::InlineExprTrailing(e) | MsgData::Indent(e) => out.push(*e),
             MsgData::HasTypeButIsExpected(a, b) => out.extend([*a, *b]),
             MsgData::Goal(g) => out.push(st.mvar(*g)),
             MsgData::ExprArray(es) => out.extend(es),
@@ -123,6 +145,11 @@ impl MsgData {
                 out.push_str(" `");
                 out.push_str(&show(*e));
                 out.push_str("` ");
+            }
+            MsgData::InlineExprTrailing(e) => {
+                out.push_str(" `");
+                out.push_str(&show(*e));
+                out.push('`');
             }
             MsgData::Goal(g) => out.push_str(&format!("?{g}")),
             MsgData::ConstName(n) | MsgData::Name(n) => out.push_str(&names.display(*n)),

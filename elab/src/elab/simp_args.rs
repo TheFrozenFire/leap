@@ -107,6 +107,8 @@ impl<C: Core> Elab<C> {
                     ctx.overlay_version += 1;
                 }
                 &SimpArgResult::AddSimproc { name, post } => {
+                    // `Simprocs.addCore` takes it out of `erased`.
+                    ctx.erased_simprocs.remove(&name);
                     ctx.listed_simprocs.insert(name);
                     ctx.native_phases.insert((name, post));
                     lean_listed.push((name, post));
@@ -172,7 +174,8 @@ impl<C: Core> Elab<C> {
             if self.is_simproc_decl(name)? {
                 return Ok(SimpArgResult::EraseSimproc(name));
             }
-            return err(format!("Unknown constant `{}`", self.m.st_ref().names.display(name)));
+            // `throwUnknownConstantAt id name`.
+            return self.with_ref(&id, |me| Err(crate::meta::Ex::Error(me.unknown_constant(name))));
         }
         if k == self.m.n("Lean.Parser.Tactic.simpLemma") {
             let post = arg.arg(0).nargs() == 0 || arg.arg(0).arg(0).kind() == self.m.n("Lean.Parser.Tactic.simpPost");
