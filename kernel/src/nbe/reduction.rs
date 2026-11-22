@@ -49,7 +49,7 @@ struct ReductionCheckpoint {
     complete_envs: Table<()>,
     sparse_bytes: usize,
     nats: usize,
-    nat_ids: FxHashMap<BigUint, V>,
+    nat_ids: FxHashMap<Arc<BigUint>, V>,
     substs: usize,
     locals: usize,
     apps: Table<V>,
@@ -324,7 +324,7 @@ impl Engine<'_> {
                 .iter()
                 .all(|x| value(x.ty) && value(x.head) && x.value.is_none_or(expr))
         );
-        assert!(s.nat_ids.iter().all(|(n,&v)| value(v) && matches!(s.vals[v.0 as usize].val, Val::Nat(i) if s.nats[i as usize].as_ref() == n)));
+        assert!(s.nat_ids.iter().all(|(n,&v)| value(v) && matches!(s.vals[v.0 as usize].val, Val::Nat(i) if Arc::ptr_eq(&s.nats[i as usize], n))));
 
         // These tables keep additions made during WHNF. Their payloads belong to
         // the stable level/list and frozen syntax domains. Scopes, signatures
@@ -586,7 +586,7 @@ mod tests {
                 .zip(&en.s.nats)
                 .all(|(old, kept)| Arc::ptr_eq(old, kept))
         );
-        assert!(!en.s.nat_ids.contains_key(&123_u32.into()));
+        assert!(!en.s.nat_ids.contains_key(&BigUint::from(123_u32)));
         let replacement = en.nat(456_u32.into());
         assert_eq!(replacement.0 as usize, suffix);
         assert!(matches!(en.view().val(replacement), Val::Nat(i) if i as usize == payloads.len()));
