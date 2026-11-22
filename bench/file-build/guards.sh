@@ -33,7 +33,7 @@ else
   trap 'rm -rf "$stage"; shared_unpin' EXIT
   status=0
   env -u REMOTE_SHARED_WRITER -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS \
-    RUSTFLAGS=-Ctarget-cpu=x86-64-v3 REMOTE_BUILD=release "$top/bench/remote/remote-run" "$here/guard-run.sh" "$stage" "$base" "$clean" || status=$?
+    RUSTFLAGS=-Ctarget-cpu=x86-64-v3 REMOTE_BUILD=release "$top/bench/remote/remote-run" "$here/guard-run.sh" "$stage" "$base" "$clean" 8>&- || status=$?
   if [ "$status" = 0 ] && [ "$clean" = true ]; then printf '%s\n' "$key" > "$stage/key"; fi
   rm -rf "$out"
   mv "$stage" "$out"

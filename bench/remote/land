@@ -2,7 +2,8 @@
 # land: land this checkout's HEAD on origin/main. Merges origin/main into it, checks that the merged tree compiles
 # (`REMOTE_BUILD=check remote-run true`: cargo check of elab and lean-meta's lake build, on the checkout's own slot,
 # whose builds are warm), measures the project guards against that main head, and pushes HEAD to main. If main moves,
-# merges and measures again, and repeats the compile check when the new commits change source or build files.
+# merges again and repeats the compile check when the new commits change source or build files. The guard measures
+# the landing against its base; validation measures the combined effect of concurrent landings.
 # When the landing changes the module exports' format (export-format.py), re-exports them and rebuilds the four shared
 # snapshots (export-snapshots.sh); otherwise, when it changes the snapshot's data types, rebuilds the snapshots whole
 # from the published exports (snap-rebuild.sh); in both cases with the landed elaborator, before returning. Needs a clean checkout: the guard sees what the checkout has,
@@ -41,9 +42,8 @@ while ! git push -q origin HEAD:main 2> "$err"; do
   if git diff --name-only "$before" "$checked" | grep -qE "$sources"; then
     check
   else
-    echo "land: main moved without source changes; measuring against the new head" >&2
+    echo "land: main moved without source changes; pushing again" >&2
   fi
-  guard
 done
 echo "land: $(git rev-parse --short HEAD) is on main" >&2
 # A landing that changes the module exports' format (export-format.py) or the sources of the snapshot's types
