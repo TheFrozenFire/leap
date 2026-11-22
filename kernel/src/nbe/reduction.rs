@@ -448,8 +448,11 @@ impl Engine<'_> {
             self.admission.head = None;
         }
         self.first_trial_env = NONE;
+        // A local created during the reduction keeps its row: a derivation of the
+        // old result may have materialized it, so only local-free regions roll back.
         if let Ok(out) = &result
             && (out.0 as usize) < checkpoint.vals.len()
+            && self.s.locals.len() == checkpoint.locals
         {
             self.trial_evals.clear();
             checkpoint.restore(self, v, *out);
