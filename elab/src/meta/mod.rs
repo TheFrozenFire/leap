@@ -977,6 +977,12 @@ enum Undo {
 
 pub(crate) const IMV_MEMO_BITS: u32 = 14;
 
+/// The process's `LEAP_TRACE_TC`, `LEAP_TRACE_DEFEQ` and `LEAP_TC_STATS` switches.
+static TRACE_FLAGS: std::sync::LazyLock<(bool, bool, bool)> = std::sync::LazyLock::new(|| {
+    let on = |v: &str| std::env::var_os(v).is_some();
+    (on("LEAP_TRACE_TC"), on("LEAP_TRACE_DEFEQ"), on("LEAP_TC_STATS"))
+});
+
 fn empty_whnf_memo() -> Box<[(u32, u32, u64, Transparency)]> {
     // Epoch zero is invalid. Zero bytes also represent the valid Reducible discriminant; the other
     // fields are integers, so the entire empty table can use the allocator's zeroed allocation.
@@ -1438,9 +1444,9 @@ impl Meta {
             imv_done: unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() },
             whnf_memo: empty_whnf_memo(),
             infer_memo: empty_infer_memo(),
-            trace_tc: std::env::var_os("LEAP_TRACE_TC").is_some(),
-            trace_defeq: std::env::var_os("LEAP_TRACE_DEFEQ").is_some(),
-            trace_tc_stats: std::env::var_os("LEAP_TC_STATS").is_some(),
+            trace_tc: TRACE_FLAGS.0,
+            trace_defeq: TRACE_FLAGS.1,
+            trace_tc_stats: TRACE_FLAGS.2,
             defeq_depth: 0,
             recursion_depth: Default::default(),
             qlog: None,
