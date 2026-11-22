@@ -142,9 +142,13 @@ enum Binder {
 }
 
 impl<C: Core> Elab<C> {
-    /// Lean's `mkDeclName` short name after namespaced declaration expansion. A protected
-    /// declaration's recursive local includes the last namespace component.
-    pub(super) fn short_decl_name(&mut self, id: Name, namespaced: bool, protected: bool) -> R<Name> {
+    /// Lean's `mkDeclName` short name after namespaced declaration expansion, at the declaration's identifier
+    /// `decl_id` (`withRef declId`). A protected declaration's recursive local includes the last namespace component.
+    pub(super) fn short_decl_name(&mut self, decl_id: &Syntax, id: Name, namespaced: bool, protected: bool) -> R<Name> {
+        self.with_ref(decl_id, |me| me.short_decl_name_core(id, namespaced, protected))
+    }
+
+    fn short_decl_name_core(&mut self, id: Name, namespaced: bool, protected: bool) -> R<Name> {
         let (base, scopes) = self.split_macro_scopes(id);
         let root = self.m.k().root_prefix;
         let rooted = self.m.st_ref().names.root(base) == root;
@@ -1070,12 +1074,12 @@ impl<C: Core> Elab<C> {
                 }
                 self.m.set_unification_hint_scope(&self.scope.unification_hint_scope);
             }
-            self.decl_short = self.short_decl_name(id, namespaced, stx.arg(0).arg(3).has_atom("protected"))?;
+            self.decl_short = self.short_decl_name(&decl_id, id, namespaced, stx.arg(0).arg(3).has_atom("protected"))?;
         }
         // The corpus supplies the expanded target name for an anonymous instance.
         if self.decl_short.is_anon() {
             let user = self.private_to_user_name(self.decl_name);
-            self.decl_short = self.short_decl_name(user, true, false)?;
+            self.decl_short = self.short_decl_name(&decl_id, user, true, false)?;
         }
         self.level_names = self.scope.univs.clone();
 
