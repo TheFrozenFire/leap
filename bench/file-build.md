@@ -34,7 +34,7 @@ File builds load the Lake workspace once and use each module’s resolved build-
 | instructions | user instructions per stage (load, parse, elaborate, compile, check, write) of the built and compatible modules against stock `lean` building the same files, linters off on both sides, and the geometric mean of stock's over ours |
 | interpreted core tactics | Lean's own tactics that ran interpreted on the meta layer: the modules that ran one, the runs, their instructions and their share of elaboration |
 
-Wall time is not recorded. A module that fails is reported with the first command that failed and why; the failures of all modules, on stand-ins included, by command kind or reason are the ranking of what to build next.
+The board lists kernel-base setup instructions separately. VM-local cache misses rebuild the base, and the instruction totals for the file build and its modules exclude this setup. Wall time is not recorded. A module that fails is reported with the first command that failed and why; the failures of all modules, on stand-ins included, by command kind or reason are the ranking of what to build next.
 
 ## Running it
 
