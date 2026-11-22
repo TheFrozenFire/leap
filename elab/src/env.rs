@@ -1039,6 +1039,23 @@ mod structural_source_tests {
 
 
     #[test]
+    fn released_snapshot_pages_still_read_the_open_inode() {
+        let dir = std::env::temp_dir().join(format!("leap-release-nodes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("nodes.bin");
+        let nodes: Vec<_> = (0..4096).map(|i| Node::of(expr::E::Nat(i))).collect();
+        replace(&path, bytemuck::cast_slice(&nodes)).unwrap();
+        let image = snapshot_mapping(&path).unwrap();
+        let view: &[Node] = bytemuck::cast_slice(&image.0);
+        assert_eq!(view, nodes);
+        replace(&path, &[]).unwrap();
+        image.release_pages();
+        assert_eq!(view, nodes);
+        assert!(snapshot_mapping(&path).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn mapped_constants_decode_only_the_selected_record() {
         let c = |n, kind| Const { name: Name(n), lparams: vec![Name(10), Name(11)], ty: Expr(13), unsafe_: false, kind };
         let cs = [
