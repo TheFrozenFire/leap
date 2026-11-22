@@ -2870,6 +2870,7 @@ lean_rt::prim! {
 }
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over_specialized("Lean.MessageData.formatAux", super::messages::format_message::<C>);
     rt.over_typed("Leap.termStateRoot", term_state_root::<C>());
     rt.over_typed("Lean.Meta.Match.Extension.getMatcherInfo?", matcher_info::<C>());
     if super::file_build() { rt.over_typed("Lean.Environment.getProjectionFnInfo?", projection_info::<C>()); }
