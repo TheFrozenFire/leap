@@ -1,4 +1,5 @@
 //! Transfer native inference events into Lean's Meta.Diagnostics at the end of a Meta call or scope.
+use crate::elab::lean_meta::lend::Lend as _;
 use super::*;
 use crate::elab::app::IdentComponent;
 use crate::expr::Expr;
@@ -69,7 +70,7 @@ pub(super) fn collect<C: Core>(rt: &mut Rt<MetaHost<C>>, reduction: O) -> lean_r
             let message = Obj::from_raw(env::retain_value(rt, ctor_get(pair, 1))?);
             pending.push(PendingFailure::Lean(ty, message));
         }
-        let native = rt.host.elab().m.reduction_diagnostics();
+        let native = rt.elab().m.reduction_diagnostics();
         for (counts, incoming) in [
             (&mut native.unfolded, unfolded), (&mut native.axioms, axioms),
             (&mut native.heuristics, heuristics), (&mut native.instances, instances),
@@ -88,27 +89,27 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn check_term_deprecation(&mut self, reference: &Stx, e: Expr, component: Option<IdentComponent>, allow_suggestion: bool) -> R<()> {
         if !self.check_deprecated { return Ok(()); }
         let Some(name) = self.m.st_ref().head_const(e) else { return Ok(()); };
-        let Some(meta) = Meta::<C>::get() else { return Ok(()); };
+        let (module, lctx) = (self.module, self.m.lctx());
+        let reference = if reference.is_missing() { self.get_ref().clone() } else { reference.clone() };
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()); };
         let rt = &mut meta.rt;
-        let caller = std::mem::replace(&mut rt.host.elab, self);
         let result = (|| {
-            let env = env::environment(rt, self.module)?;
+            let env = env::environment(rt, module)?;
             let name = syntax::lean_name(&mut rt.host, name);
             let lookup = fun(rt, "Leap.isDeprecatedDecl");
             if rt.call_borrowing(lookup, &[env.0 as u64, name as u64])? == 0 { return Ok(()); }
-            let reference = if reference.is_missing() { self.get_ref() } else { reference };
             let none = || Obj::scalar(0);
             let component = component.map_or_else(none, |component| {
                 let fields = component.fields.map_or_else(none, |n| Obj::ctor(1, [Obj::scalar(n)], 0));
                 let pair = Obj::ctor(0, [Obj::scalar(component.index), fields], 0);
                 Obj::ctor(1, [pair], 0)
             });
-            messages::run_frame(rt, reference, self.m.lctx(), &[], |rt, spec| {
+            messages::run_frame(rt, &reference, lctx, &[], |rt, spec| {
                 let check = fun(rt, "Leap.checkTermDeprecation");
                 rt.call_borrowing(check, &[spec as u64, name as u64, component.borrow().raw() as u64, allow_suggestion as u64, bx(0) as u64])
             }).map(drop)
         })();
-        rt.host.elab = caller;
+        drop(meta);
         result.map_err(|Trap(msg)| crate::meta::Ex::error(msg))
     }
 
@@ -117,15 +118,14 @@ impl<C: Core> Elab<C> {
         let reduction = std::mem::take(self.m.reduction_diagnostics());
         let reference = self.get_ref().clone();
         let lctx = self.m.lctx();
-        let meta = Meta::<C>::get().ok_or_else(|| crate::meta::Ex::error("reduction diagnostics require the Lean meta layer"))?;
+        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("reduction diagnostics require the Lean meta layer"))?;
         let rt = &mut meta.rt;
-        let caller = std::mem::replace(&mut rt.host.elab, self);
         let result = messages::run_frame(rt, &reference, lctx, &[], |rt, spec| {
             let events = encode(rt, reduction)?;
             let f = fun(rt, "Leap.reportNativeDiagnostics");
             rt.call_borrowing(f, &[spec as u64, events.borrow().raw() as u64, bx(0) as u64])
         });
-        rt.host.elab = caller;
+        drop(meta);
         result.map(drop).map_err(|Trap(msg)| crate::meta::Ex::error(msg))
     }
 }

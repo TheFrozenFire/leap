@@ -485,15 +485,18 @@ unsafe extern "C" fn n_table<H: Host>(ctx: *mut NativeCtx, mi: u64) -> *mut u64 
 }
 
 impl<H: Host> Rt<H> {
-    /// Run native code through its adapter on `args`, as the interpreter calls a function.
+    /// Run native code through its adapter on `args`, as the interpreter calls a function. Native code reaches the
+    /// runtime through `ctx.rt`, which holds a pointer derived from this call's `&mut self` while it runs and the outer
+    /// native call's again once it returns: the callbacks of native code always use the innermost live reference.
     #[inline]
     pub(crate) fn call_native(&mut self, adapter: Adapter, args: &[u64]) -> Result<u64, Trap> {
         let me = self as *mut Rt<H> as *mut ();
         let st = self.native.as_mut().expect("native state");
         let ctx = &mut *st.ctx as *mut NativeCtx;
         unsafe {
-            (*ctx).rt = me;
+            let outer = std::mem::replace(&mut (*ctx).rt, me);
             let r = adapter(ctx, args.as_ptr());
+            (*ctx).rt = outer;
             if (*ctx).trapped != 0 {
                 (*ctx).trapped = 0;
                 let st = self.native.as_mut().expect("native state");

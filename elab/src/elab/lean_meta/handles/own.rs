@@ -295,7 +295,7 @@ impl Objects {
                             EXTERNAL if matches!(external_kind(o), K_EXPR | K_LEVEL) && external_data(o) & LOCAL != 0 => {
                                 let kind = external_kind(o);
                                 let slot = rt.host.hs.local_slots[external_data(o) & !LOCAL];
-                                let st = rt.host.elab().m.st();
+                                let st = rt.elab().m.st();
                                 let closed = if kind == K_EXPR {
                                     !st.ex.has_fvar(Expr(slot.id)) && !st.ex.has_any_mvar(Expr(slot.id))
                                 } else { !st.lv.has_mvar(Level(slot.id)) };
@@ -526,11 +526,11 @@ mod tests {
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let mut objects = Objects::default();
             unsafe {
-                let term = rt.host.elab().m.st().nat_lit(19);
+                let term = rt.elab().m.st().nat_lit(19);
                 let local = expr(&mut rt.host, term).into_raw();
                 let saved = copy(&mut objects, rt, local).unwrap();
                 let id = rt.host.hs.slot(external_data(saved)).id;
@@ -574,15 +574,15 @@ mod tests {
                 mark_persistent(first);
                 objects.end_declaration();
                 assert!(!objects.persistent.contains(first as usize));
-                let ty = rt.host.elab().m.st().prop();
-                let term = rt.host.elab().m.new_mvar(ty, crate::meta::MKind::Natural);
+                let ty = rt.elab().m.st().prop();
+                let term = rt.elab().m.new_mvar(ty, crate::meta::MKind::Natural);
                 // Replacing the ref's contents releases the original record. Projecting the application
                 // then allocates its metavariable handle in the same size class as that record.
                 let record = alloc_ctor(0, 7, 0);
                 ctor_set(record, 0, alloc_cell(REF, bx(0), bx(0)));
                 for i in 1..7 { ctor_set(record, i, bx(0)); }
-                let argument = rt.host.elab().m.st().persist(ty).unwrap();
-                let app = rt.host.elab().m.st().app(term, argument);
+                let argument = rt.elab().m.st().persist(ty).unwrap();
+                let app = rt.elab().m.st().app(term, argument);
                 let roots = alloc_ctor(0, 2, 0);
                 ctor_set(roots, 0, alloc_cell(REF, record, bx(0)));
                 ctor_set(roots, 1, expr(&mut rt.host, app).into_raw());
@@ -620,7 +620,7 @@ mod tests {
                 dec(second);
                 dec(graph);
             }
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 

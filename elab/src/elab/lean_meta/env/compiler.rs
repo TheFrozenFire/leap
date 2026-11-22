@@ -101,7 +101,7 @@ mod tests {
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
                 crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let env = environment(rt, Name::ANON).unwrap();
             let attribute = State(rt.call(rt.host.fns.never_extract_attr, &[]).unwrap() as O);
@@ -151,7 +151,7 @@ mod tests {
                     assert_eq!(actual != 0, tagged && inherits, "{text}");
                 }
             }
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 
@@ -164,7 +164,7 @@ mod tests {
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
                 crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let env_root = environment(rt, Name::ANON).unwrap();
             let env = env_root.0;
@@ -248,7 +248,7 @@ mod tests {
                 assert!(!is_scalar(present)); dec(present);
                 dec(branch); dec(local); dec(absent); dec(ext);
             }
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 }

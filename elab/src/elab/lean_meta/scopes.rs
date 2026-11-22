@@ -3,6 +3,7 @@
 //! Lean's list in a command's frame, and Lean's list replaces the native stack when a command Lean code runs starts and
 //! when a Lean command returns. The fields Lean's scopes do not hold (active namespaces, local instances and attribute
 //! entries, local macros) stay the native scope's of the same depth, or are the enclosing scope's for a new one.
+use crate::elab::lean_meta::lend::Lend as _;
 use super::{syntax, MetaHost};
 use crate::core::Core;
 use crate::elab::{Elab, OpenDecl, Scope, command::OuterScope};
@@ -62,7 +63,7 @@ pub(super) fn names_of<C: Core>(h: &mut H<C>, mut l: O) -> Vec<Name> {
 
 /// The header a scope was opened with as Lean has it: the component (`namespace A.B` opens `A`, then `B`).
 fn header_string<C: Core>(h: &mut H<C>, header: Name) -> String {
-    h.elab().m.st_ref().names.last_str(header).unwrap_or("").to_string()
+    h.elab_held().m.st_ref().names.last_str(header).unwrap_or("").to_string()
 }
 
 /// Lean's `Scope` of the native `scope`, opened with `header`.
@@ -86,7 +87,7 @@ fn to_lean<C: Core>(rt: &mut Rt<H<C>>, header: Name, scope: &Scope) -> R<O> {
 
 /// The header of the native current scope.
 fn current_header<C: Core>(rt: &mut Rt<H<C>>) -> Name {
-    rt.host.elab().scopes.last().map_or(Name::ANON, |o| o.header)
+    rt.elab().scopes.last().map_or(Name::ANON, |o| o.header)
 }
 
 /// The current native scope's header as Lean has it.
@@ -97,13 +98,13 @@ pub(super) fn current_header_string<C: Core>(rt: &mut Rt<H<C>>) -> String {
 
 /// The scopes around the native current one, innermost first: the tail of Lean's `scopes`. Made once per scope stack.
 pub(super) fn outer<C: Core>(rt: &mut Rt<H<C>>) -> R<O> {
-    let generation = rt.host.elab().scope_generation;
+    let generation = rt.elab().scope_generation;
     if let Some((g, l)) = rt.host.outer_scopes && g == generation {
         inc(l);
         return Ok(l);
     }
     let stack: Vec<(Name, Scope)> = {
-        let e = rt.host.elab();
+        let e = rt.elab();
         (0..e.scopes.len()).map(|d| (if d == 0 { Name::ANON } else { e.scopes[d - 1].header }, e.scopes[d].saved.clone())).collect()
     };
     let mut l = bx(0);
@@ -121,7 +122,7 @@ pub(super) fn outer<C: Core>(rt: &mut Rt<H<C>>) -> R<O> {
 /// Lean's `scopes` of the native stack, innermost first.
 pub(super) fn all<C: Core>(rt: &mut Rt<H<C>>) -> R<O> {
     let header = current_header(rt);
-    let scope = rt.host.elab().scope.clone();
+    let scope = rt.elab().scope.clone();
     let current = to_lean(rt, header, &scope)?;
     let rest = outer(rt)?;
     Ok(cons(current, rest))
@@ -167,7 +168,7 @@ pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: O) -> R<crate::meta::
     }
     lean.reverse();
     let old: Vec<Scope> = {
-        let e = rt.host.elab();
+        let e = rt.elab();
         e.scopes.iter().map(|o| o.saved.clone()).chain(std::iter::once(e.scope.clone())).collect()
     };
     let mut stack: Vec<(Name, Scope)> = Vec::new();
@@ -177,7 +178,7 @@ pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: O) -> R<crate::meta::
         let p = tuple(t.0, 13);
         let h = &mut rt.host;
         let header = unsafe { str_ref(p[0]) }.to_string();
-        let header = if header.is_empty() { Name::ANON } else { h.elab().m.st().names.str(Name::ANON, &header) };
+        let header = if header.is_empty() { Name::ANON } else { h.elab_held().m.st().names.str(Name::ANON, &header) };
         let mut scope = match old.get(d) {
             Some(s) => s.clone(),
             None => {
@@ -221,13 +222,13 @@ pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: O) -> R<crate::meta::
         scope.meta = unbx(p[11]) != 0;
         scope.expose = unbx(p[12]) != 0;
         let (decls, uids) = (scope.var_decls.clone(), scope.var_uids.clone());
-        scope.vars = match h.elab().vars_of_decls(&decls, &uids) {
+        scope.vars = match h.elab_held().vars_of_decls(&decls, &uids) {
             Ok(v) => v,
             Err(e) => return Ok(Err(e)),
         };
         stack.push((header, scope));
     }
-    let e = rt.host.elab();
+    let e = rt.elab();
     let mut stack = stack.into_iter();
     let (_, mut current) = stack.next().expect("a scope");
     let mut outer = Vec::new();

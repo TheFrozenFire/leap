@@ -289,7 +289,7 @@ mod tests {
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut e = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut e;
+            layer.rt.host.set_test_elab(&mut e);
             let rt = &mut layer.rt;
             let r = rt.call(rt.host.fns.pexts_ref, &[]).unwrap() as O;
             let registered = unsafe { *cell_val(r) };
@@ -352,7 +352,7 @@ mod tests {
             }
             assert_eq!(rt.host.exts.scoped_imports[&i].finalized.len(), 1);
             for (got, expected) in saved { assert!(super::super::import_tests::same(got.0, expected.0)); }
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 }

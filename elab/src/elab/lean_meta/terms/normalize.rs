@@ -166,7 +166,7 @@ mod tests {
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let functions = [("Lean.Meta.Sym.normalizeLevels", normalize::<Native> as lean_rt::interp::Prim<H<Native>>), ("Lean.Core.betaReduce", beta_reduce::<Native>)].map(|(name, native)| (rt.find(mk_name(name)).unwrap(), native));
             let node = |fields: &[O]| unsafe {
@@ -243,7 +243,7 @@ mod tests {
             }
             for e in pool { dec(e); }
             dec(max); dec(succ); dec(param); dec(name); dec(state);
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 }
