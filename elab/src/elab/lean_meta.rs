@@ -179,6 +179,9 @@ pub struct MetaHost<C: Core> {
     info_epoch: usize,
     /// The info tree conversion running, if any.
     info_conv: Option<Box<info::Conv>>,
+    /// The metavariable contexts info tree conversions made that frozen trees still hold, which they keep
+    /// (`info::frozen_mctx_in`).
+    frozen_mctxs: info::FrozenContexts,
     /// Macros and tactic elaborators by syntax kind, in import order, with the namespace scoped ones need.
     macros: FxHashMap<NameKey, Vec<Entry>>,
     /// The macro attribute's environment extension and the state used for negative lookups.
@@ -851,6 +854,7 @@ impl<C: Core> Meta<C> {
             info_fns: info::Fns::default(),
             info_epoch: 0,
             info_conv: None,
+            frozen_mctxs: Default::default(),
             macros: FxHashMap::default(),
             macro_extension: None,
             macro_state: None,

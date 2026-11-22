@@ -3306,6 +3306,9 @@ are the identity. -/
 @[noinline] opaque frozenMCtx (m : MetavarContext) : MetavarContext := m
 /-- `freezeLCtxCore`, once per local context of a conversion. -/
 @[noinline] opaque freezeLCtx (lctx : LocalContext) : LocalContext := lctx
+/-- A value whose type the freezing functions do not walk (a custom info's payload, a widget's properties, a delayed
+docstring), owned, with the engine terms it reaches materialized under their own names. -/
+@[noinline] opaque freezeObject {α : Type} (a : α) : α := a
 
 def freezeLCtxCore (lctx : LocalContext) : LocalContext :=
   lctx.foldl (init := {}) fun l d => match d with
@@ -3332,9 +3335,14 @@ def freezeInfo : Elab.Info → Elab.Info
   | .ofFVarAliasInfo i => .ofFVarAliasInfo { i with id := freezeFVarId i.id, baseId := freezeFVarId i.baseId }
   | .ofCustomInfo i => match i.value.get? Term.BodyInfo with
     | some b => Term.mkBodyInfo i.stx (b.value?.map freezeExpr)
-    | none => .ofCustomInfo i
-  | .ofDelabTermInfo i => .ofDelabTermInfo { i with toTermInfo := freezeTermInfo i.toTermInfo }
-  | i => i
+    | none => match i.value.get? InlayHint with
+      | some h => .ofCustomInfo { i with value := freezeObject (.mk { h with lctx := freezeLCtx h.lctx }) }
+      | none => .ofCustomInfo { i with value := freezeObject i.value }
+  | .ofUserWidgetInfo i => .ofUserWidgetInfo { i with props := freezeObject i.props }
+  | .ofDelabTermInfo i => .ofDelabTermInfo { i with
+      toTermInfo := freezeTermInfo i.toTermInfo, mkDocString? := freezeObject i.mkDocString? }
+  | i@(.ofCommandInfo _) | i@(.ofOptionInfo _) | i@(.ofErrorNameInfo _) | i@(.ofFieldRedeclInfo _)
+  | i@(.ofChoiceInfo _) | i@(.ofDocInfo _) | i@(.ofDocElabInfo _) => i
 
 def freezePartialContext : Elab.PartialContextInfo → Elab.PartialContextInfo
   | .commandCtx c => .commandCtx { c with mctx := frozenMCtx c.mctx }
