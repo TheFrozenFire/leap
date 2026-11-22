@@ -150,6 +150,15 @@ pub struct LocalAttrs {
     red: Vec<(Name, crate::info::Red)>,
 }
 
+/// Compiler diagnostics for a declaration group. The variants match `Leap.CompileErrors`.
+#[derive(Clone, Copy, Debug)]
+#[repr(u8)]
+enum CompileErrors {
+    Report,
+    Ignore,
+    MetaOnly,
+}
+
 impl Scope {
     pub(crate) fn sync<C: crate::core::Core>(&self, m: &mut C) {
         m.set_scope(&self.active, &self.local_instances, &self.erased_instances);
@@ -378,9 +387,8 @@ pub struct Elab<C: Core> {
     pub auto_bound_forbidden: Vec<Name>,
     /// The auxiliary declarations the current declaration's elaboration added, in order.
     pub aux_decls: Vec<decl::AuxDecl>,
-    /// The definitions Lean's elaboration compiles, a group per `compileDecl` with whether it is in a `noncomputable
-    /// section`, in order, until the command's constants are added.
-    pub compile_queue: Vec<(Vec<Name>, bool)>,
+    /// Declaration groups and their compiler diagnostic policies, in elaboration order.
+    compile_queue: Vec<(Vec<Name>, CompileErrors)>,
     /// The declaration's `afterCompilation` attributes, in source order.
     pub after_compile: Vec<(Name, crate::syntax::Syntax, AttrCtx)>,
     /// Declarations whose class reducibility is checked after compilation-time attributes.

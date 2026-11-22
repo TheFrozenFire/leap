@@ -87,7 +87,14 @@ impl<C: Core> Elab<C> {
             return self.elab_do_let_rec(ctx, stx, dec);
         }
         if k == kk.do_if {
-            return self.elab_do_if(ctx, stx, dec);
+            let expanded = matches!(stx.args(), [if_kw, cond, then_kw, _, else_ifs, otherwise]
+                if if_kw.atom_val() == Some("if") && then_kw.atom_val() == Some("then")
+                    && cond.kind() == kk.do_if_prop && else_ifs.nargs() == 0
+                    && matches!(otherwise.args(), [else_kw, _] if else_kw.atom_val() == Some("else")));
+            if expanded {
+                return self.elab_do_if(ctx, stx, dec);
+            }
+            return self.registered_do_elem(ctx, stx, dec, index + 1, true, catch_postpone);
         }
         if k == kk.do_unless {
             // `if cond then skip else body`.
@@ -602,9 +609,6 @@ impl<C: Core> Elab<C> {
 
     /// `elabDoIf`: `if cond then t else e` with both branches continued by the shared continuation.
     fn elab_do_if(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
-        if stx.arg(4).nargs() > 0 || stx.arg(5).nargs() == 0 || stx.arg(1).kind() != self.k.do_if_prop {
-            return err("`if` in a `do` block not expanded to `if c then t else e`");
-        }
         let (cond, then, els) = (stx.arg(1), stx.arg(3), stx.arg(5).arg(1));
         let ti = self.control_info_seq(&then)?;
         let ei = self.control_info_seq(&els)?;
