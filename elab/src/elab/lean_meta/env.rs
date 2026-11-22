@@ -2569,12 +2569,14 @@ fn pending_records<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> bool {
 }
 
 /// Cross the declaration-lifetime boundary when a state enters the module map.
-fn install_state<C: Core>(rt: &mut Rt<H<C>>, index: usize, input: State) -> R<O> {
+fn install_state<C: Core>(rt: &mut Rt<H<C>>, index: usize, input: State, path: &'static str) -> R<O> {
     if rt.host.exts.base.get(&index).is_some_and(|s| s.0 == input.0) {
         return Ok(input.0);
     }
     let prior = rt.host.exts.base.get(&index).cloned();
-    let state = realize::updated_state(rt, input.0, prior.as_ref().map_or(bx(0), |s| s.0))?.0;
+    let previous = prior.as_ref().map_or(bx(0), |s| s.0);
+    let state = super::meters::publication(index, path, || realize::updated_state(rt, input.0, previous),
+        |r| r.as_ref().is_ok_and(|(o, _)| *o == input.0))?.0;
     rt.host.exts.base.insert(index, State(state));
     Ok(state)
 }
@@ -2610,7 +2612,7 @@ fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
         s
     } else {
         inc(imported);
-        install_state(rt, i, State(mk(0, &[imported, st], 0)))?
+        install_state(rt, i, State(mk(0, &[imported, st], 0)), "catch_up")?
     };
     rt.host.exts.applied.insert(i, (p, n + recs.len()));
     Ok(out)
@@ -2690,7 +2692,8 @@ fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<State> {
             let (r, d) = crate::instr::excluding(|| build_state(rt, ext));
             rt.host.exts.excluded += d;
             // The cache holds a reference: Lean code sees the state shared, so it never updates it in place.
-            let state = r?.publish(rt, i)?;
+            let built = r?;
+            let state = super::meters::publication(i, "build", || built.publish(rt, i), |_| false)?;
             let s = state.0;
             rt.host.exts.base.insert(i, state);
             s
@@ -3100,7 +3103,7 @@ pub fn carry<C: Core>(rt: &mut Rt<H<C>>, env: O, idxs: &[usize]) -> R<()> {
     }
     for &i in idxs {
         let s = rt.host.exts.versions[v - 1][&i].0;
-        install_state(rt, i, State::retain(s))?;
+        install_state(rt, i, State::retain(s), "carry")?;
         rt.host.exts.carried.insert(i);
     }
     Ok(())
@@ -3143,7 +3146,7 @@ fn scope_catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
     let env1 = rt.call(rt.host.fns.scope_ops, &[env_root.argument(rt, rt.host.fns.scope_ops, 0), ext as u64, ops as u64])? as O;
     let v = exts_version(env_exts(env1)?)?;
     let s = rt.host.exts.versions[v - 1][&i].0;
-    let s = install_state(rt, i, State::retain(s))?;
+    let s = install_state(rt, i, State::retain(s), "scope")?;
     dec(env1);
     Ok(s)
 }
@@ -4317,6 +4320,16 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
     forget_states(rt);
     rt.host.exts.realizations.finish_initializers(module);
     r
+}
+
+/// The names of the registered persistent extensions by extension index.
+pub(super) fn extension_names<C: Core>(rt: &mut Rt<H<C>>) -> R<FxHashMap<usize, String>> {
+    let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
+    let exts = unsafe { *cell_val(r) };
+    Ok((0..unsafe { array_size(exts) }).map(|k| unsafe {
+        let p = array_get(exts, k);
+        (ext_idx(ctor_get(p, 0)), lean_rt::name::name_string(ctor_get(p, 1)))
+    }).collect())
 }
 
 /// How many persistent extensions are registered (`persistentEnvExtensionsRef`).
