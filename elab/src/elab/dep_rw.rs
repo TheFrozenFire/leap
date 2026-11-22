@@ -119,7 +119,7 @@ impl<C: Core> Elab<C> {
     /// `MVarId.depRewrite` on `e`: the new term, the proof of `e = eNew` and the new goals.
     fn dep_rewrite(&mut self, e: Expr, rule: &Syntax, symm: bool, cast_mode: CastMode) -> R<(Expr, Expr, Goals)> {
         let mark = self.m.num_mvars() as u32;
-        let heq_in = self.with_synthesize_partial(|el| el.elab_term(rule, None, true, true))?;
+        let heq_in = self.with_synthesize_light(|el| el.elab_term(rule, None, true, true))?;
         let ht = self.m.infer(heq_in)?;
         let ht = self.m.instantiate_mvars(ht);
         let n = self.expected_num_args(ht).0;
