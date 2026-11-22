@@ -81,7 +81,7 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: O) -> R<Rc<Additions>
     if let Some((_, a)) = cache.entries.iter().find(|(e, _)| e.0 == env) {
         return Ok(a.clone());
     }
-    let changed = super::env::changed_extensions(rt, env0.0, env)?;
+    let changed = super::env::changed_overlay_extensions(rt, env0.0, env)?;
     let names: Vec<O> = changed.iter().map(|&(_, n, _)| { inc(n); n }).collect();
     let names = lean_rt::prims::array::mk_array(&names);
     let f = rt.find_str("Leap.envOverlay").expect("Leap.envOverlay");

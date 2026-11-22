@@ -5,7 +5,7 @@ use crate::elab::Elab;
 use lean_rt::interp::{R, Rt};
 use lean_rt::obj::*;
 use lean_rt::typed::Erased;
-use std::cell::Cell;
+use std::{cell::Cell, rc::Rc};
 
 thread_local! {
     // Native elaboration re-enters the interpreter through its thread-local pointer. Keep this snapshot
@@ -48,7 +48,7 @@ impl SavedOptions {
 /// A command scope's native settings and the immutable Lean Options they project.
 #[derive(Clone, Default)]
 pub struct ScopeOptions {
-    entries: Vec<(String, String)>,
+    entries: Rc<Vec<(String, String)>>,
     /// The Lean options the scope's first entries project, with how many, and their place among the snapshots.
     snapshot: Option<(env::State, usize, u64)>,
 }
@@ -64,7 +64,7 @@ impl ScopeOptions {
         let seq = SNAPSHOTS.get() + 1;
         SNAPSHOTS.set(seq);
         let snapshot = Some((env::State::retain(options), entries.len(), seq));
-        Self { entries, snapshot }
+        Self { entries: Rc::new(entries), snapshot }
     }
 
     fn source(&self) -> &[(String, String)] {
@@ -77,11 +77,11 @@ impl ScopeOptions {
     }
 
     pub(in crate::elab) fn push(&mut self, setting: (String, String)) {
-        self.entries.push(setting);
+        Rc::make_mut(&mut self.entries).push(setting);
     }
 
     pub(in crate::elab) fn pop(&mut self) {
-        self.entries.pop();
+        Rc::make_mut(&mut self.entries).pop();
     }
 }
 
@@ -235,13 +235,17 @@ pub(super) fn imported<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
 /// The caller's owned options, including source scopes added since the enclosing native entry.
 pub(super) fn caller<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<u64> {
     let scope = rt.host.elab().scope.options.clone();
+    caller_scope(rt, &scope)
+}
+
+pub(super) fn caller_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptions) -> R<u64> {
     // The caller's options and the settings added since, unless a Lean command gave the scope its options since then
     // (the command ran in them).
     let Some((base, from, _)) = INHERITED.get().filter(|&(_, _, seq)| !scope.snapshot.as_ref().is_some_and(|s| s.2 > seq)) else {
-        return of_scope(rt, &scope).map(|o| o as u64);
+        return of_scope(rt, scope).map(|o| o as u64);
     };
     inc(base);
-    let entries: Vec<_> = rt.host.elab().scope.options.source().iter().skip(from).cloned().collect();
+    let entries: Vec<_> = scope.source().iter().skip(from).cloned().collect();
     extend(rt, base, &entries).map(|o| o as u64)
 }
 
@@ -251,7 +255,7 @@ pub(super) fn of_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptions) 
         inc(base.0);
         extend(rt, base.0, scope.source())
     } else {
-        memoized(rt, scope.entries.clone())
+        memoized(rt, scope.entries.as_ref().clone())
     }
 }
 

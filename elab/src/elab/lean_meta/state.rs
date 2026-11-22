@@ -600,17 +600,6 @@ fn same_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, x: u32, d: O) -> R<bool> {
 }
 
 
-/// A read-only projection of the current assignments that does not enter a Lean frame.
-pub(super) fn capture<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
-    if roots.iter().all(|&e| !rt.host.elab().m.st_ref().ex.has_any_mvar(e)) {
-        return empty_context(rt);
-    }
-    let suspended = rt.host.sync.suspend();
-    let result = initial(rt, roots);
-    rt.host.sync.resume(suspended);
-    result
-}
-
 /// Materialize an exception's captured native declarations without modifying the engine state.
 pub(super) fn captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: &crate::meta::projection::DiagnosticContext) -> R<O> {
     let mut m = unsafe { exclusive(empty_context(rt)?) };
@@ -627,7 +616,8 @@ pub(super) fn captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: &crate::m
         m = add_captured_decl(rt, m, *i, decl)?;
         if let Some(d) = delayed {
             m = add_delayed_value(rt, m, *i, d)?;
-        } else if let Some(v) = value {
+        }
+        if let Some(v) = value {
             let id = mvar_name(&mut rt.host, *i);
             let value = expr(&mut rt.host, *v);
             m = assign_field(m, mctx::EASSIGNMENT, id.borrow().raw(), value.into_raw());

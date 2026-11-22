@@ -20,8 +20,9 @@ A test passes as Lean's test runner has it (tests/elab/run_test.sh, tests/elab_f
 not checked with FILE.out.ignored), and the exit status is 0 (elab) or 1 (elab_fail). Lean runs as the runner runs it,
 in the test's directory with `--root=..`, so the file is module `DIR.NAME` (private names follow it). Ours is also
 scored ignoring end positions."""
-import json, os, re, shutil, subprocess, sys
-from concurrent.futures import ThreadPoolExecutor
+import errno, json, os, re, shutil, signal, subprocess, sys, tempfile
+from threading import Lock
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -274,19 +275,75 @@ def prepare():
     tmp.rename(PREP)
 
 
-def build(out, shard, shards, files):
-    """Shard SHARD of SHARDS of the stock-passing tests (of FILES, `DIR/NAME.lean`, when given; every SHARDS-th, from
-    SHARD) built by this checkout's leap-elab
-    on PREP, each test in a build of its own, into OUT/ours-SHARD.jsonl."""
-    out.mkdir(parents=True, exist_ok=True)
-    work = out / f'work-{shard}'
-    shutil.rmtree(work, ignore_errors=True)
-    src, phb, inputs = work / 'src', PREP / 'header-build', PREP / 'inputs'
-    targets = [q for q in (inputs / 'modules/modules.txt').read_text().split() if '.' in q and q.split('.')[0] in DIRS]
+def shard_targets(prep, shard, shards, files=()):
+    targets = [q for q in (prep / 'inputs/modules/modules.txt').read_text().split()
+               if '.' in q and q.split('.')[0] in DIRS]
     if files:
         plain = {f.removesuffix('.lean').replace('/', '.', 1) for f in files}
         targets = [q for q in targets if q.replace('«', '').replace('»', '') in plain]
-    targets = targets[shard::shards]
+    return targets[shard::shards]
+
+
+def prune_native_environments(cache):
+    """Trim linked environment libraries between batches on the daily shard's leased VM."""
+    for path in cache.glob('*.so.tmp*'):
+        path.unlink()
+    libraries = [(p.stat(), p) for p in cache.glob('*.so')]
+    used = sum(st.st_size for st, _ in libraries)
+    free = shutil.disk_usage(Path.home()).free
+    for st, path in sorted(libraries, key=lambda entry: entry[0].st_mtime_ns):
+        if used <= 8 << 30 and free >= 12 << 30:
+            break
+        path.unlink()
+        used -= st.st_size
+        free += st.st_blocks * 512
+    if shutil.disk_usage(Path.home()).free < 12 << 30:
+        raise OSError(errno.ENOSPC, 'No space left on device for the daily shard')
+
+
+def save_result(checkpoints, i, row):
+    # remote-run copies immutable numeric directories. The staging name stays outside its filter.
+    dest = checkpoints / str(i)
+    stage = checkpoints / 'pending'
+    stage.mkdir(exist_ok=True)
+    (stage / 'result.jsonl').write_text(json.dumps(row) + '\n')
+    stage.rename(dest)
+
+
+def checkpoint_rows(checkpoints, count):
+    return {i: json.loads(path.read_text()) for i in range(count)
+            if (path := checkpoints / str(i) / 'result.jsonl').is_file()}
+
+
+def build(out, shard, shards, files):
+    """Build a shard of stock-passing tests, each test in a build of its own."""
+    out.mkdir(parents=True, exist_ok=True)
+    targets = shard_targets(PREP, shard, shards, files)
+    checkpoint_env = os.environ.get('LEAP_BUILD_CHECKPOINTS')
+    checkpoints = Path(checkpoint_env) if checkpoint_env else None
+    results = checkpoint_rows(checkpoints, len(targets)) if checkpoints else {}
+    if results:
+        print(f'Resuming shard {shard} with {len(results)} of {len(targets)} tests checkpointed', flush=True)
+    # Daily jobs use a temporary directory so remote-run only transfers completed rows.
+    temp = tempfile.TemporaryDirectory(dir=checkpoints.parent) if checkpoints else None
+    work = Path(temp.name) if temp else out / f'work-{shard}'
+    if not temp:
+        shutil.rmtree(work, ignore_errors=True)
+    try:
+        build_shard(work, targets, checkpoints, results)
+    finally:
+        if temp:
+            temp.cleanup()
+    ours = [results[i] for i in range(len(targets))]
+    if not checkpoints:
+        (out / f'ours-{shard}.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in ours))
+        shutil.rmtree(work)
+    print(f'ours passes {sum(r["pass"] for r in ours)} of {len(ours)} ({sum(r["passIgnoringEndPos"] for r in ours)} ignoring end positions)', flush=True)
+
+
+def build_shard(work, targets, checkpoints, results):
+    src, phb, inputs = work / 'src', PREP / 'header-build', PREP / 'inputs'
+    src.mkdir(parents=True)
     for q in targets:
         d, n = q.split('.', 1)
         (src / d).mkdir(parents=True, exist_ok=True)
@@ -295,44 +352,80 @@ def build(out, shard, shards, files):
     (src / 'lakefile.toml').write_text(lakefile())
     env = dict(os.environ, LEAN_PATH=f'{phb}:{LIB}', PATH=f'{TOOLCHAIN / "bin"}:{os.environ["PATH"]}',
                LEAP_LEAN_PATH=f'{phb}:{LIB}:{ROOT / "elab/lean-meta/.lake/build/lib/lean"}')
-    # Each test in a build of its own, as Lean runs each file in a process of its own: tests that do not import each
-    # other declare the same names and leave state behind in a shared build. BUILDS of them at a time (a build runs
-    # on about one core and can take 2 GB: six fit a large VM's 16 GB), each given at most 15 minutes. Module names print with quoted components (`elab.«1058»`);
-    # rows are found by the plain name.
-    rows, messages = {}, {}
+
+    active = set()
+    lock = Lock()
+    stopping = False
+
+    def stop_builds(signum, _):
+        nonlocal stopping
+        with lock:
+            stopping = True
+            for pid in active:
+                try:
+                    os.killpg(pid, signum)
+                except ProcessLookupError:
+                    pass
+        raise SystemExit(128 + signum)
+
+    if checkpoints:
+        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            signal.signal(sig, stop_builds)
+
+    def run_build(args, log):
+        if not checkpoints:
+            try:
+                return subprocess.run(args, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=900).returncode
+            except subprocess.TimeoutExpired:
+                return None
+        with lock:
+            if stopping:
+                raise RuntimeError("shard stopped")
+            child = subprocess.Popen(args, env=env, stdout=log, stderr=subprocess.STDOUT, process_group=0)
+            active.add(child.pid)
+        try:
+            return child.wait(timeout=900)
+        except subprocess.TimeoutExpired:
+            return None
+        finally:
+            with lock:
+                # The native compiler may still have a linker child after a timeout or an OOM kill.
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                active.remove(child.pid)
+            child.wait()
+
+    def oom_kills():
+        return next(line.split()[1] for line in Path('/proc/vmstat').read_text().splitlines()
+                    if line.startswith('oom_kill '))
 
     def build_one(i):
-        """Build test i alone; its status row and messages are kept and its build directory goes (each holds a
-        dependency snapshot of ~30 MB)."""
         q, build = targets[i], work / f'build-{i}'
-        with open(f'{build}.log', 'w') as log:
-            try:
-                subprocess.run([str(ROOT / 'elab/target/release/leap-elab'), 'build', str(src), str(inputs / 'modules'), str(inputs / 'meta'),
-                                str(inputs / 'parse.jsonl'), str(inputs / 'kernel.ndjson'), str(build), q],
-                               env=env, stdout=log, stderr=subprocess.STDOUT, timeout=900)
-            except subprocess.TimeoutExpired:
-                pass
-        found = []
-        if (build / 'status.jsonl').exists():
-            for x in map(json.loads, (build / 'status.jsonl').read_text().splitlines()):
-                mf = build / f'{x["module"]}.messages'
-                found.append((x, mf.read_text().splitlines() if mf.exists() else []))
+        logfile = build.with_suffix('.log')
+        oom = oom_kills() if checkpoints else None
+        with logfile.open('w') as log:
+            status = run_build(
+                [str(ROOT / 'elab/target/release/leap-elab'), 'build', str(src), str(inputs / 'modules'),
+                 str(inputs / 'meta'), str(inputs / 'parse.jsonl'), str(inputs / 'kernel.ndjson'), str(build), q], log)
+        if checkpoints:
+            log = logfile.read_text(errors='replace')
+            if 'No space left on device' in log:
+                raise OSError(errno.ENOSPC, f'No space left on device while building {q}')
+            if status == -signal.SIGKILL or oom_kills() != oom:
+                raise RuntimeError(f'{q}: a process was killed while the test was building')
+        d, name = q.replace('«', '').replace('»', '').split('.', 1)
+        row, msgs = None, []
+        if (build / 'status.jsonl').is_file():
+            for candidate in map(json.loads, (build / 'status.jsonl').read_text().splitlines()):
+                if candidate['module'].replace('«', '').replace('»', '') == f'{d}.{name}':
+                    row = candidate
+                    mf = build / f'{row["module"]}.messages'
+                    msgs = mf.read_text().splitlines() if mf.is_file() else []
         shutil.rmtree(build, ignore_errors=True)
-        return found
-    with ThreadPoolExecutor(BUILDS) as ex:
-        for n, found in enumerate(ex.map(build_one, range(len(targets))), 1):
-            for x, msgs in found:
-                m = x['module'].replace('«', '').replace('»', '')
-                rows[m], messages[m] = x, msgs
-            if n % 250 == 0:
-                print(f'{n} of {len(targets)} tests built', flush=True)
-    ours = []
-    for q in targets:
-        d, name = q.split('.', 1)
-        name = name.replace('«', '').replace('»', '')
-        m = f'{d}.{name}'
-        row = rows.get(m)
-        msgs = messages.get(m, [])
+        if checkpoints:
+            logfile.unlink()
         output, error, guards = rendered(name, msgs)
         if row is None:
             status = 'not built'
@@ -344,14 +437,41 @@ def build(out, shard, shards, files):
         want = expected(TESTS / d / f'{name}.lean')
         ok = row is not None and exit_ == DIRS[d] and (want is None or output == want)
         ok_pos = row is not None and exit_ == DIRS[d] and (want is None or without_end_positions(output) == without_end_positions(want))
-        ours.append({'dir': d, 'name': name, 'status': status, 'stage': row and row.get('stage'), 'kind': row and row.get('kind'),
-                     'command': row and row.get('command'), 'line': row and row.get('line'), 'reason': row and row.get('reason'),
-                     'exit': exit_, 'pass': ok, 'passIgnoringEndPos': ok_pos, 'output': output[:4000],
-                     'instructions': row and (row.get('instructions') or {}).get('total')})
-    (out / f'ours-{shard}.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in ours))
-    # The exports and builds stay on the slot (ours.jsonl keeps each test's output).
-    shutil.rmtree(work, ignore_errors=True)
-    print(f'ours passes {sum(r["pass"] for r in ours)} of {len(ours)} ({sum(r["passIgnoringEndPos"] for r in ours)} ignoring end positions)', flush=True)
+        return {'dir': d, 'name': name, 'status': status, 'stage': row and row.get('stage'), 'kind': row and row.get('kind'),
+                'command': row and row.get('command'), 'line': row and row.get('line'), 'reason': row and row.get('reason'),
+                'exit': exit_, 'pass': ok, 'passIgnoringEndPos': ok_pos, 'output': output[:4000],
+                'instructions': row and (row.get('instructions') or {}).get('total')}
+
+    pending = [i for i in range(len(targets)) if i not in results]
+    # Three concurrent builds leave room for their native linkers and kernel checkers.
+    # Each batch ends before the next eviction, so active builds keep their libraries.
+    workers = 3 if checkpoints else BUILDS
+    batch = 2 * workers if checkpoints else max(1, len(pending))
+    cache = Path.home() / '.cache/leap/native/env'
+    with ThreadPoolExecutor(workers) as ex:
+        for start in range(0, len(pending), batch):
+            if checkpoints:
+                prune_native_environments(cache)
+            error = None
+            futures = {ex.submit(build_one, i): i for i in pending[start:start + batch]}
+            for future in as_completed(futures):
+                i = futures[future]
+                try:
+                    row = future.result()
+                except (OSError, RuntimeError) as exc:
+                    if not checkpoints:
+                        raise
+                    error = exc
+                    continue
+                if checkpoints:
+                    save_result(checkpoints, i, row)
+                results[i] = row
+                if len(results) % 250 == 0:
+                    print(f'{len(results)} of {len(targets)} tests built', flush=True)
+            if error:
+                raise error
+    if checkpoints:
+        prune_native_environments(cache)
 
 
 if __name__ == '__main__':
