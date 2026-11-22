@@ -2460,6 +2460,7 @@ def recordExtensions : IO (Array Name) := do
       namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, metaExtName,
       noncomputableExt.name, defeqAttr.ext.name, backwardDefeqAttr.ext.name, matchPatternAttr.ext.name, unificationHintExtension.ext.name,
       Elab.Term.elabAsElim.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, Meta.Match.Extension.extension.name,
+      sparseCasesOnInfoExtName,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
       defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, declRangeExt.name] ++
       (← grindExtensions).map (·.2.ext.name)
@@ -2507,6 +2508,7 @@ def matcherRecord (n : Name) (m : Meta.MatcherInfo) : String :=
 /-- The records of what `env` adds beyond `env₀` to the extensions named `changed`, each with the entries it holds of
 the extensions whose module states take the module's records (`decodedExtensions`). -/
 unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array (String × Array RecordEntry)) := do
+  if changed.isEmpty then return #[]
   let mut out := #[]
   for (attr, ext) in ← simpSets do
     unless changed.contains ext.ext.name do continue
@@ -2677,6 +2679,17 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
     for e in ← newModuleEntries env₀ env Meta.Match.Extension.extension.name do
       let m : Meta.Match.Extension.Entry := unsafeCast e
       out := out.push (matcherRecord m.name m.info, #[⟨Meta.Match.Extension.extension.name, e⟩])
+  if changed.contains sparseCasesOnInfoExtName then
+    let some ext := (← persistentEnvExtensionsRef.get).find? (·.name == sparseCasesOnInfoExtName)
+      | throw <| IO.userError s!"no extension {sparseCasesOnInfoExtName}"
+    let ext : PersistentEnvExtension (Name × SparseCasesOnInfo) (Name × SparseCasesOnInfo)
+        (NameMap SparseCasesOnInfo) := unsafeCast ext
+    let old := ext.getState env₀
+    for (n, info) in (ext.getState env).toList do
+      unless old.contains n do
+        let entries := #[recordEntry sparseCasesOnExtName n, recordEntry sparseCasesOnInfoExtName (n, info)]
+        out := out.push (record [("sparseCasesOn", nameToJson n), ("indName", nameToJson info.indName),
+          ("majorPos", info.majorPos), ("arity", info.arity), ("ctors", toJson (info.insterestingCtors.map nameToJson))], entries)
   for (ext, key) in [(Elab.Term.elabAsElim.ext, "elabAsElim"),
       (Elab.Term.elabWithoutExpectedTypeAttr.ext, "elabWithoutExpectedType")] do
     if changed.contains ext.name then
@@ -3447,20 +3460,23 @@ generator. -/
 namespace IRCanon
 open Lean.IR
 
-private def useVar (acc : Array VarId) (x : VarId) : Array VarId := if acc.contains x then acc else acc.push x
+/-- Each variable used so far, by index, with the position of its first use. -/
+private abbrev Uses := Std.HashMap Nat Nat
 
-private def useArg (acc : Array VarId) : Arg → Array VarId
+private def useVar (acc : Uses) (x : VarId) : Uses := acc.insertIfNew x.idx acc.size
+
+private def useArg (acc : Uses) : Arg → Uses
   | .var x => useVar acc x
   | .erased => acc
 
-private def usesExpr (acc : Array VarId) : IR.Expr → Array VarId
+private def usesExpr (acc : Uses) : IR.Expr → Uses
   | .ctor _ ys | .fap _ ys | .pap _ ys => ys.foldl useArg acc
   | .reuse x _ _ ys | .ap x ys => ys.foldl useArg (useVar acc x)
   | .reset _ x | .proj _ x | .uproj _ x | .sproj _ _ x | .box _ x | .unbox x | .isShared x => useVar acc x
   | .lit _ => acc
 
-/-- The variables `b` uses, in the order it first uses them, after `acc`'s. -/
-private partial def usesBody (acc : Array VarId) : FnBody → Array VarId
+/-- The variables `b` uses, positioned in the order it first uses them, after `acc`'s. -/
+private partial def usesBody (acc : Uses) : FnBody → Uses
   | .vdecl _ _ e b => usesBody (usesExpr acc e) b
   | .jdecl _ _ v b => usesBody (usesBody acc v) b
   | .set x _ y b => usesBody (useArg (useVar acc x) y) b
@@ -3475,9 +3491,9 @@ private partial def usesBody (acc : Array VarId) : FnBody → Array VarId
 /-- The positions of the parameters `xs` of a join point with body `v` that `v` uses, in the order it first uses
 them. A parameter it does not use (neither read nor released) cannot change what the code does. -/
 private def paramOrder (xs : Array Param) (v : FnBody) : Array Nat :=
-  let uses := usesBody #[] v
-  let used := (Array.range xs.size).filter fun i => uses.contains xs[i]!.x
-  used.qsort fun i j => (uses.findIdx? (· == xs[i]!.x)).getD 0 < (uses.findIdx? (· == xs[j]!.x)).getD 0
+  let uses := usesBody {} v
+  let used := (Array.range xs.size).filter fun i => uses.contains xs[i]!.x.idx
+  used.qsort fun i j => uses[xs[i]!.x.idx]! < uses[xs[j]!.x.idx]!
 
 /-- `b` with each join point's used parameters in `paramOrder` of its canonical body, the jumps to it passing those
 alike (`perms`: the orders of the join points in scope). -/
