@@ -124,10 +124,23 @@ impl<C: Core> Elab<C> {
         Err(Ex::Error(self.msg(data)))
     }
 
-    /// `throwNamedError name data`: `data` tagged with the kind of error name `name` (`kindOfErrorName`).
-    pub(crate) fn throw_named_msg<T>(&mut self, name: &str, data: crate::meta::msg_data::MsgData) -> R<T> {
-        let kind = self.m.n(&format!("{name}._namedError"));
-        self.throw_msg(crate::meta::msg_data::MsgData::Tagged(kind, Box::new(data)))
+    /// `throwNamedError name data`.
+    pub(crate) fn throw_named<T>(&mut self, name: &str, data: crate::meta::msg_data::MsgData) -> R<T> {
+        let data = data.tag_with_error_name(&mut self.m.st().names, name);
+        self.throw_msg(data)
+    }
+
+    /// `logNamedErrorAt reference name data`.
+    pub(crate) fn log_named_error_at(&mut self, reference: &Syntax, name: &str, data: crate::meta::msg_data::MsgData) -> R<()> {
+        let data = data.tag_with_error_name(&mut self.m.st().names, name);
+        let msg = self.msg(data);
+        self.log_at(reference, Severity::Error, msg)
+    }
+
+    /// The error of Lean's `throwUnknownConstant name` at the current reference (`lean.unknownIdentifier`).
+    pub(crate) fn unknown_constant(&mut self, name: crate::name::Name) -> MessageData {
+        let text = format!("Unknown constant `{}`", self.m.st_ref().names.display(name));
+        self.structured_message(text, crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::UnknownConstant(name), args: Vec::new() })
     }
 
     /// Lean's `throwFailedToSynthesize`, including its diagnostics hint.
