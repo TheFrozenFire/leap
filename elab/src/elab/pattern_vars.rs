@@ -238,7 +238,8 @@ impl<C: Core> Elab<C> {
         let mut ca = CtorArgs { named: Vec::new(), args: Default::default(), ellipsis: false };
         for a in stx.arg(1).args() {
             if a.kind() == self.k.named_argument {
-                let n = a.arg(1).ident_name().unwrap_or(Name::ANON);
+                // `expandArgs`: the name without macro scopes.
+                let n = a.arg(1).ident_name().map_or(Name::ANON, |n| self.m.st_ref().names.erase_macro_scopes(n));
                 ca.named.push((n, a.arg(3), a.clone()));
             } else if a.kind() == self.k.ellipsis {
                 ca.ellipsis = true;
@@ -248,9 +249,10 @@ impl<C: Core> Elab<C> {
         }
         if f.kind() == self.k.dot_ident {
             let mut out = Vec::new();
-            for (n, v, _) in std::mem::take(&mut ca.named) {
+            for (_, v, r) in std::mem::take(&mut ca.named) {
                 let v = self.collect_pattern(&v, vars)?;
-                out.push(Syntax::node(self.k.named_argument, vec![Syntax::atom("("), Syntax::ident(n), Syntax::atom(":="), v, Syntax::atom(")")]));
+                // `ref[1]` stays original for the named-argument hints.
+                out.push(Syntax::node(self.k.named_argument, vec![Syntax::atom("("), r.arg(1), Syntax::atom(":="), v, Syntax::atom(")")]));
             }
             for a in std::mem::take(&mut ca.args) {
                 out.push(self.collect_pattern(&a, vars)?);

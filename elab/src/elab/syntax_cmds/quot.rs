@@ -521,8 +521,10 @@ impl<'a, H: Host> Q<'a, H> {
         use super::native_macro::Tmpl as T;
         match stx {
             Stx::Ident(_, _, val, own) => {
-                let pre = self.preresolve(*val, own);
-                Ok(T::Ident(*val, pre))
+                // Without hygiene: no macro scope, and only the identifier's own preresolution.
+                let hygienic = self.h.hygiene();
+                let pre = if hygienic { self.preresolve(*val, own) } else { own.to_vec() };
+                Ok(T::Ident(*val, pre, hygienic))
             }
             Stx::Atom(_, v) => Ok(T::Atom(v.clone())),
             Stx::Missing => Err("missing syntax in a quotation".into()),

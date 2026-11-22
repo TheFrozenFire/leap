@@ -2369,7 +2369,20 @@ impl<C: Core> Elab<C> {
                 }
             }
         } else if k == self.k.end {
-            self.end_scopes(c.arg(1).arg(0).ident_name())?;
+            let id = c.arg(1).arg(0).ident_name();
+            // `elabEnd`: the scopes it closes, else the error its checks throw.
+            if !self.end_closes_scopes(id) {
+                self.lean_builtin_command("Leap.checkEndCommand", "end", false, &Stx::of_syntax(c))?;
+                return err("end: Lean's check accepts the scopes the native one rejects");
+            }
+            if self.info.enabled {
+                // `CompletionInfo.endSection`: the scope names, innermost first.
+                let names = &self.m.st_ref().names;
+                let scopes: Vec<String> = self.scopes.iter().rev().map(|s| names.display(s.header).to_string()).chain(std::iter::once(String::new())).collect();
+                let dangling = c.arg(1).arg(1).nargs() > 0;
+                self.push_info_leaf(super::info_tree::Info::EndSectionCompletion { stx: c.clone(), id, dangling, scopes });
+            }
+            self.end_scopes(id)?;
         } else if k == self.k.open {
             // Lean's `activateScoped` for the namespaces it opens.
             let before = self.scope.active.len();
@@ -2401,12 +2414,10 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(lctx);
             r?;
             let made: Vec<super::decl::AuxDecl> = self.aux_decls.drain(before..).collect();
+            // The tactic defaults' syntax definitions and the auxiliary theorems their tactics made (`mkAuxTheorem`).
             for a in made {
-                let kind = match a.kind {
-                    super::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value: a.value, hints, all: crate::env::Block::Alone, partial: false },
-                    _ => unreachable!("a tactic's syntax is a definition"),
-                };
-                let c = crate::env::Const { name: a.name, lparams: a.lparams, ty: a.ty, kind, unsafe_: false };
+                let kind = a.const_kind(a.value);
+                let c = crate::env::Const { name: a.name, lparams: a.lparams, ty: a.ty, kind, unsafe_: a.unsafe_ };
                 self.add_derived(c, a.exported, &[])?;
             }
             let mut vars = std::mem::take(&mut self.scope.vars);
@@ -2486,6 +2497,16 @@ impl<C: Core> Elab<C> {
     /// Lean's `isNamespace`: a namespace of the imports, or one this file registered.
     pub fn is_namespace(&self, n: Name) -> bool {
         self.m.info().namespaces.contains(&n) || self.file_namespaces.contains(&n)
+    }
+
+    /// Whether `end id` closes the innermost scopes, as `elabEnd`'s checks find: `end` an anonymous section, `end A.B`
+    /// the scopes named `A` and `B`.
+    fn end_closes_scopes(&mut self, id: Option<Name>) -> bool {
+        let headers: Vec<Name> = match id {
+            Some(id) => self.m.st().names.parts(id).into_iter().map(|p| self.m.st().names.mk(Name::ANON, p)).collect(),
+            None => vec![Name::ANON],
+        };
+        headers.len() <= self.scopes.len() && self.scopes.iter().rev().zip(headers.iter().rev()).all(|(s, h)| s.header == *h)
     }
 
     /// Lean's `elabEnd`: `end` closes an anonymous section, `end A.B` the scopes its components opened.
