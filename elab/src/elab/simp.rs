@@ -322,6 +322,9 @@ pub struct SimpCtx {
     congr_cache: FxHashMap<Expr, Option<std::rc::Rc<SimpCongrTheorem>>>,
     /// Each term's key in `cache`.
     alpha_keys: FxHashMap<Expr, Expr>,
+    /// The number of local declarations when the current run started (Lean's `Context.lctxInitIndices`, which
+    /// `SimpM.run` sets): without `contextual`, the default discharger uses none introduced since.
+    pub(super) lctx_init: usize,
     pub(super) steps: u32,
     /// The run's statistics (Lean's `Simp.State.usedTheorems` and `diag`), handed in and out by the entry points.
     pub stats: super::simp_stats::SimpStats,
@@ -378,6 +381,7 @@ impl SimpCtx {
             congr_cache: FxHashMap::default(),
             alpha_keys: FxHashMap::default(),
             steps: 0,
+            lctx_init: 0,
             stats: Default::default(),
         }
     }
@@ -499,6 +503,8 @@ impl<C: Core> Elab<C> {
     }
 
     pub(crate) fn simp_catching_runtime(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
+        // `SimpM.run`'s `setLctxInitIndices`.
+        ctx.lctx_init = self.m.ctx_fvars(self.m.lctx()).len();
         // `withCatchingRuntimeEx`: a failure reports the diagnostics; a runtime one is nested in a `simp` error.
         match self.simp(ctx, e) {
             Err(ex) if ctx.cfg.catch_runtime && !crate::stack::exceeded() => {
@@ -3186,7 +3192,7 @@ impl<C: Core> Elab<C> {
         // to `True` finds through `of_eq_true`.
         let e = self.cleanup_annotations(ty);
         if self.is_eqn_thm_hypothesis(e) {
-            if let Some(h) = self.local_of_type(e)? {
+            if let Some(h) = self.discharge_using_assumption(ctx, e)? {
                 return Ok(Some(h));
             }
             if let Some(h) = self.discharge_eqn_thm_hypothesis(e)? {
@@ -3201,6 +3207,25 @@ impl<C: Core> Elab<C> {
         if self.is_true(r.expr) {
             let h = self.get_proof(r)?;
             return Ok(Some(self.mk_of_eq_true(h)?));
+        }
+        Ok(None)
+    }
+
+    /// Lean's `dischargeUsingAssumption?`: the latest local declaration of type `ty`, not an implementation detail,
+    /// and without `contextual` none the run introduced (whose index is `lctxInitIndices` or later).
+    fn discharge_using_assumption(&mut self, ctx: &SimpCtx, ty: Expr) -> R<Option<Expr>> {
+        let xs = self.m.ctx_fvars(self.m.lctx());
+        for (i, &x) in xs.iter().enumerate().rev() {
+            let d = self.m.fdecl(x);
+            if d.is_implementation_detail() || (!ctx.cfg.contextual && i >= ctx.lctx_init) {
+                continue;
+            }
+            let xt = d.ty;
+            let s = self.m.save();
+            if self.m.is_def_eq(ty, xt)? {
+                return Ok(Some(self.m.st().fvar(x)));
+            }
+            self.m.restore(s);
         }
         Ok(None)
     }
