@@ -9,6 +9,7 @@ use lean_rt::region::Region;
 use rustc_hash::FxHashSet;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 pub(super) struct BuildImage {
     pub(super) module: String,
@@ -26,13 +27,87 @@ pub(super) struct Tier {
     pub(super) loaded: (usize, usize, u64),
 }
 
-/// Register an immutable output before its importers run. Until there is an output, nothing can tier up.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Library {
+    /// File name inside the native build cache.
+    file: String,
+    /// Descriptor identity for the selected declarations of this image.
+    hash: [u8; 32],
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Profile {
+    content: [u8; 32],
+    libraries: Vec<Library>,
+}
+
+fn profile_path(dir: &Path, module: &str) -> PathBuf {
+    static COMPILER: OnceLock<[u8; 32]> = OnceLock::new();
+    let mut key = blake3::Hasher::new();
+    key.update(b"project IR profile");
+    key.update(COMPILER.get_or_init(lean_native::compiler_id));
+    key.update(&[(native_mode() == NativeMode::Profile) as u8]);
+    key.update(module.as_bytes());
+    dir.join(format!("{}.tier", lean_rt::native::hex(&key.finalize().as_bytes()[..16])))
+}
+
+fn read_profile(path: &Path) -> Option<Profile> {
+    let bytes = std::fs::read(path).ok()?;
+    let (checksum, payload) = bytes.split_at_checked(32)?;
+    if checksum != blake3::hash(payload).as_bytes() { return None; }
+    bincode::deserialize(payload).ok()
+}
+
+fn record_profile(path: &Path, content: [u8; 32], lib: &Path, hash: [u8; 32]) -> std::io::Result<()> {
+    let file = lib.file_name().and_then(|f| f.to_str()).expect("a native cache file name");
+    let locks = path.with_file_name(".tier-locks");
+    std::fs::create_dir_all(&locks)?;
+    let lock = std::fs::OpenOptions::new().write(true).create(true).truncate(false)
+        .open(locks.join(path.file_name().expect("a profile file name")))?;
+    lock.lock()?;
+    let mut profile = read_profile(path).filter(|profile| profile.content == content)
+        .unwrap_or_else(|| Profile { content, libraries: Vec::new() });
+    if profile.libraries.iter().any(|entry| entry.file == file) { return Ok(()); }
+    profile.libraries.push(Library { file: file.into(), hash });
+    let payload = bincode::serialize(&profile).expect("encode hot IR profile");
+    crate::env::replace_parts(path, &[blake3::hash(&payload).as_bytes(), &payload])
+}
+
+/// Register an immutable output before its importers run. Previously observed hot code can be loaded from the cache.
 pub(super) fn remember<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &Path, region: Region) {
     if rt.host.native_lib.is_none() || rt.trace { return; }
     if rt.host.built_native.images.is_empty() { rt.track_added_ir(); }
-    rt.host.built_native.images.insert(region.begin, BuildImage {
-        module: module.into(), region, path: path.into(), hash: None,
-    });
+    let mut im = BuildImage { module: module.into(), region, path: path.into(), hash: None };
+    let dir = cache_dir().join("native").join("built");
+    if let Some(profile) = read_profile(&profile_path(&dir, module)) {
+        im.hash = crate::instr::uncharged(|| region.content_hash(path, &[]).ok().flatten());
+        if im.hash == Some(profile.content) {
+            for library in profile.libraries {
+                let Some(key) = library.file.strip_suffix(".so") else { continue };
+                if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_hexdigit()) { continue; }
+                let lib = dir.join(library.file);
+                if lean_native::used(&lib) {
+                    load(rt, &lib, module, region.begin, library.hash);
+                    if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
+                        eprintln!("[native] {module}: loaded cached hot project library before execution");
+                    }
+                }
+            }
+        }
+    }
+    rt.host.built_native.images.insert(region.begin, im);
+}
+
+fn load<C: Core>(rt: &mut Rt<MetaHost<C>>, lib: &Path, module: &str, begin: usize, hash: [u8; 32]) -> usize {
+    let start = crate::instr::raw();
+    let mut image = |n: O| (name_string(n) == module).then_some(lean_rt::native::Image { hash, begin });
+    let loaded = rt.load_native(lib, &mut image).unwrap_or_else(|e| panic!("native code for {module}: {e}"));
+    rt.host.built_native.libraries.insert(module.into());
+    let totals = &mut rt.host.built_native.loaded;
+    totals.0 += loaded.modules;
+    totals.1 += loaded.functions;
+    totals.2 += crate::instr::raw() - start;
+    loaded.functions
 }
 
 /// Promote hot declarations backed by immutable build outputs. An interpreted invocation finishes in its
@@ -81,16 +156,12 @@ pub(super) fn promote<C: Core>(rt: &mut Rt<MetaHost<C>>) {
             rt.host.built_native.compiled += 1;
             rt.host.built_native.compile_instructions += counter.count().unwrap_or(0);
         }
-        let start = crate::instr::raw();
-        let mut image = |n: O| (name_string(n) == module).then_some(lean_rt::native::Image { hash, begin });
-        let loaded = rt.load_native(&lib, &mut image).unwrap_or_else(|e| panic!("native code for {module}: {e}"));
-        rt.host.built_native.libraries.insert(module.clone());
-        let totals = &mut rt.host.built_native.loaded;
-        totals.0 += loaded.modules;
-        totals.1 += loaded.functions;
-        totals.2 += crate::instr::raw() - start;
+        let installed = load(rt, &lib, &module, begin, hash);
+        crate::instr::uncharged(|| {
+            let _ = record_profile(&profile_path(&dir, &module), content, &lib, hash);
+        });
         if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
-            eprintln!("[native] {module}: {} hot project functions, {} installed, {}", decls.len(), loaded.functions,
+            eprintln!("[native] {module}: {} hot project functions, {} installed, {}", decls.len(), installed,
                 if cold { "compiled" } else { "cached" });
         }
     }
