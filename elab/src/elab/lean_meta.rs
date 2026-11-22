@@ -173,6 +173,7 @@ pub struct MetaHost<C: Core> {
     native_names: FxHashMap<usize, crate::name::Name>,
     /// The current module's text (a persistent Lean string), which source information spans.
     source: O,
+    diagnostic_file: env::State,
     /// The LeapMeta functions building Lean's info trees, and the number of info tree conversions so far.
     info_fns: info::Fns,
     info_epoch: usize,
@@ -846,6 +847,7 @@ impl<C: Core> Meta<C> {
             names: FxHashMap::default(),
             native_names: FxHashMap::default(),
             source: { let s = mk_string(""); mark_persistent(s); s },
+            diagnostic_file: env::State(bx(0)),
             info_fns: info::Fns::default(),
             info_epoch: 0,
             info_conv: None,
@@ -1102,6 +1104,8 @@ impl<C: Core> Meta<C> {
             if file_build() { rt.meter = Some(lean_rt::interp::RunMeter::new(crate::instr::raw)); }
             rt.categories = Some(lean_rt::interp::CategoryProfile::new(crate::instr::raw));
         }
+        rt.host.diagnostic_file = messages::initial_file(&mut rt)
+            .unwrap_or_else(|t| panic!("meta layer: {}", t.0));
         rt.host.exts.finish_bootstrap();
         let m = Box::new(Meta { rt, methods });
         if std::env::var_os("LEAP_META_SEGV").is_some() {
@@ -1876,6 +1880,12 @@ pub(super) fn with_file_source<C: Core, T>(f: impl FnOnce(&str) -> T) -> T {
     f(text)
 }
 
+fn set_source_file<C: Core>(rt: &mut Rt<MetaHost<C>>, file: &str, source: O) -> R<()> {
+    let out = rt.call(rt.host.fns.set_file, &[mk_string(file) as u64, source as u64, bx(0) as u64])?;
+    rt.host.diagnostic_file = env::State(env::est_value(rt, out as O, "the source file")?);
+    Ok(())
+}
+
 /// The source backing the positioned syntax of a corpus diagnostic.
 pub fn diagnostic_file<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Result<(), String> {
     let Some(meta)=Meta::<C>::get() else {return Ok(())};
@@ -1885,8 +1895,7 @@ pub fn diagnostic_file<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Resu
     let source=mk_string(text);
     mark_persistent(source);
     rt.host.source=source;
-    let result=rt.call(rt.host.fns.set_file,&[mk_string(file) as u64,source as u64,bx(0) as u64])
-        .and_then(|out|env::est_value(rt,out as O,"diagnostic source").map(dec)).map_err(|Trap(t)|t);
+    let result = set_source_file(rt, file, source).map_err(|Trap(t)| t);
     meta.rt.host.elab=saved;
     result
 }
@@ -1908,8 +1917,7 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     mark_persistent(source);
     rt.host.source = source;
     let r = load_built_native(rt, e.module)
-        .and_then(|()| rt.call(rt.host.fns.set_file, &[mk_string(file) as u64, source as u64, bx(0) as u64]))
-        .and_then(|out| env::est_value(rt, out as O, "the module's file").map(dec))
+        .and_then(|()| set_source_file(rt, file, source))
         .and_then(|()| options::prepare_import(rt, settings))
         .and_then(|()| traces::begin_profile(rt))
         .and_then(|()| env::run_initializers(rt, e.module))

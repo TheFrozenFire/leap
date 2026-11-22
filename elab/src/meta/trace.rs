@@ -103,10 +103,8 @@ impl Meta {
     }
 
     fn trace_message(&mut self, data: MsgData) -> StructuredMessage {
-        let mut roots = Vec::new();
-        data.roots(&mut self.st, &mut roots);
         let context = DiagnosticReader::capture(self);
-        StructuredMessage::native(context, super::Msg::Data { data: Rc::new(data), roots })
+        StructuredMessage::native(context, super::Msg::Data { data: Rc::new(data) })
     }
 
     #[inline]

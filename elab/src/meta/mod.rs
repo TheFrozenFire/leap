@@ -166,17 +166,21 @@ pub enum Msg {
     /// metavariables instantiated).
     Throw { lean: LeanThrow, args: Vec<crate::expr::Expr> },
     /// `throwError data`, with the terms `data` mentions.
-    Data { data: std::rc::Rc<msg_data::MsgData>, roots: Vec<crate::expr::Expr> },
+    Data { data: std::rc::Rc<msg_data::MsgData> },
 }
 
 impl Msg {
-    pub(crate) fn roots(&self) -> &[Expr] {
+    pub(crate) fn roots(&self, st: &mut Store) -> std::borrow::Cow<'_, [Expr]> {
+        use std::borrow::Cow;
         match self {
-            Msg::Text | Msg::PatternCount { .. } => &[],
-            Msg::ForwardHint { ty, .. } => ty.as_slice(),
-            Msg::Throw { args, .. } | Msg::Instance { args, .. } => args,
-            Msg::ResolveLVal { args, .. } => args,
-            Msg::Data { roots, .. } => roots,
+            Msg::Text | Msg::PatternCount { .. } => Cow::Borrowed(&[]),
+            Msg::ForwardHint { ty, .. } => Cow::Borrowed(ty.as_slice()),
+            Msg::Throw { args, .. } | Msg::Instance { args, .. } | Msg::ResolveLVal { args, .. } => Cow::Borrowed(args),
+            Msg::Data { data } => {
+                let mut roots = Vec::new();
+                data.roots(st, &mut roots);
+                Cow::Owned(roots)
+            }
         }
     }
 }

@@ -13,7 +13,6 @@ pub(super) struct Functions {
     has_errors: u32,
     all: u32,
     parts: u32,
-    file: u32,
     force: u32,
     core_get: u32,
     core_set: u32,
@@ -29,7 +28,6 @@ impl Functions {
             has_errors: fun(rt, "Lean.MessageLog.hasErrors"),
             all: fun(rt, "Leap.allMessages"),
             parts: fun(rt, "Leap.messageParts"),
-            file: fun(rt, "Leap.diagnosticFile"),
             force: fun(rt, "Leap.forceDiagnostic"),
             core_get: fun(rt, "Leap.coreStateMessages"),
             core_set: fun(rt, "Leap.setCoreMessages"),
@@ -37,6 +35,11 @@ impl Functions {
             command_set: fun(rt, "Leap.setCommandMessages"),
         }
     }
+}
+
+pub(super) fn initial_file<C: Core>(rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
+    let get = fun(rt, "Leap.diagnosticFile");
+    Ok(env::State(rt.call(get, &[bx(0) as u64])? as O))
 }
 
 /// An exception owns its suspended computation and, once observed, the message it produced.
@@ -80,11 +83,11 @@ pub(super) enum NativeAction {
 }
 
 impl NativeAction {
-    fn roots(&self) -> &[Expr] {
+    fn roots(&self, st: &mut crate::env::Store) -> std::borrow::Cow<'_, [Expr]> {
         match self {
-            Self::Throw(_, msg) => msg.roots(),
-            Self::Rewrite { roots, .. } => roots,
-            _ => &[],
+            Self::Throw(_, msg) => msg.roots(st),
+            Self::Rewrite { roots, .. } => std::borrow::Cow::Borrowed(roots),
+            _ => std::borrow::Cow::Borrowed(&[]),
         }
     }
 
@@ -237,7 +240,7 @@ impl StructuredMessage {
         let recursive_locals = e.aux_rec_decls.clone();
         let inherited = options::SavedOptions::capture();
         let environment = env::capture_diagnostic_environment(rt, module)?;
-        let file = env::State(rt.call(rt.host.fns.messages.file, &[bx(0) as u64])? as O);
+        let file = rt.host.diagnostic_file.clone();
         let traces = env::State(trace_classes());
         if let NativeAction::Rewrite { cause, .. } = &action
             && let Some(cause) = cause.structure()
@@ -255,7 +258,9 @@ impl StructuredMessage {
             Diagnostic::Deferred(deferred) => deferred.clone(),
             _ => return Ok(()),
         };
-        let ctx = rt.host.elab().m.project_diagnostic(&deferred.context, deferred.action.roots());
+        let m = &mut rt.host.elab().m;
+        let roots = deferred.action.roots(m.st());
+        let ctx = m.project_diagnostic(&deferred.context, &roots);
         let recursive_locals = std::mem::replace(&mut rt.host.elab().aux_rec_decls, deferred.recursive_locals.clone());
         let context = (|| {
             Ok::<_, Trap>((
@@ -578,7 +583,8 @@ mod tests {
                 let data = actual.structure().expect("structured projection error");
                 let message = data.0.borrow();
                 let Diagnostic::Native(reader, msg) = &*message else { panic!("expected native diagnostic") };
-                let ctx = reader.project(&mut el.m, msg.roots());
+                let roots = msg.roots(el.m.st());
+                let ctx = reader.project(&mut el.m, &roots);
                 assert_eq!(ctx.local, el.m.lctx());
                 assert!(ctx.exprs.iter().any(|(i, _, val, _)| *i == id && val.is_none()));
             }

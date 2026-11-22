@@ -153,8 +153,10 @@ failed run's too). -/
 initialize fileRef : IO.Ref (String × FileMap) ← IO.mkRef ("<leap>", default)
 
 /-- The file Lean code runs in: `fileName`, whose text is `input`. -/
-def setFile (fileName input : String) : IO Unit :=
-  fileRef.set (fileName, FileMap.ofString input)
+def setFile (fileName input : String) : IO (String × FileMap) := do
+  let file := (fileName, FileMap.ofString input)
+  fileRef.set file
+  return file
 
 /-- The command log shared with the native elaborator, including reported diagnostics and logged kinds. -/
 @[extern "leap_current_messages"] opaque currentMessages : BaseIO MessageLog
