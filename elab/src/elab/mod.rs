@@ -116,6 +116,8 @@ pub struct Scope {
     pub local_instances: Vec<(Name, u32)>,
     /// `local` `@[ext]` theorems, in the order they were added.
     pub local_ext: Vec<crate::info::ExtEntry>,
+    /// The `@[ext]` theorems `attribute [-ext]` erased in this scope (`ExtTheorems.erased`).
+    pub erased_ext: Vec<Name>,
     pub erased_instances: Vec<Name>,
     /// The simprocs `attribute [-simp]` erased (the simproc attribute's `erase`).
     pub erased_simprocs: Vec<Name>,

@@ -55,6 +55,23 @@ impl<C: Core> Elab<C> {
         let rec = crate::record::Record::Ext { name: decl, priority: prio, keys: keys.iter().map(|&k| self.key_string(k)).collect::<R<_>>()?, scope };
         // `extExtension.add entry kind`: a local theorem is the scope's until it ends, in Lean's environment too;
         // the others are the module's record.
+        // `addEntry` takes the theorem out of the erased ones of the states it adds to: a local entry the scope's, a
+        // scoped one those of the scopes where its namespace is active, a global one every scope's.
+        let ns = self.scope.ns;
+        let unerase = |s: &mut super::Scope| s.erased_ext.retain(|&n| n != decl);
+        match kind {
+            AttrKind::Local => unerase(&mut self.scope),
+            AttrKind::Scoped => {
+                for s in self.scopes.iter_mut().map(|o| &mut o.saved).chain([&mut self.scope]) {
+                    if s.active.contains(&ns) { unerase(s); }
+                }
+            }
+            AttrKind::Global => {
+                for s in self.scopes.iter_mut().map(|o| &mut o.saved).chain([&mut self.scope]) {
+                    unerase(s);
+                }
+            }
+        }
         if kind == AttrKind::Local {
             self.scope.local_ext.push(crate::info::ExtEntry { name: decl, prio, keys, scope: None });
             self.lean_meta_local_entry(&rec, "Leap.addLocalExtEntry")?;
@@ -63,6 +80,26 @@ impl<C: Core> Elab<C> {
         }
         if iff {
             self.realize_ext_iff(decl)?;
+        }
+        Ok(())
+    }
+
+    /// The ext attribute's `erase` (`ExtTheorems.erase`): a theorem in force erased from the scope's state, here and in
+    /// Lean's environment.
+    pub(super) fn erase_ext(&mut self, decl: Name, ident: &Syntax) -> R<()> {
+        let active = &self.scope.active;
+        let in_force = !self.scope.erased_ext.contains(&decl)
+            && (self.m.info().ext_theorems.iter().any(|e| e.name == decl && e.scope.is_none_or(|ns| active.contains(&ns)))
+                || self.scope.local_ext.iter().any(|e| e.name == decl));
+        if !in_force {
+            return self.throw_msg(crate::md![
+                "Cannot erase `[ext]` attribute from `", crate::meta::msg_data::MsgData::ConstName(decl), "`: It does not have this attribute",
+            ]);
+        }
+        self.scope.erased_ext.push(decl);
+        if self.in_file {
+            let attr = self.m.n("ext");
+            self.lean_meta_erase_attribute(decl, attr, ident)?;
         }
         Ok(())
     }
