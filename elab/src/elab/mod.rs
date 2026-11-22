@@ -1192,6 +1192,9 @@ impl<C: Core> Elab<C> {
         self.synthesize_using_default()
     }
     fn synthesize_using_default(&mut self) -> R<bool> {
+        if !self.pending.iter().any(|id| matches!(self.synth.get(id), Some(SynthKind::TypeClass { .. }))) {
+            return Ok(false);
+        }
         let pending = self.pending.clone();
         for prio in self.default_prios() {
             for &id in &pending {
@@ -1267,20 +1270,39 @@ impl<C: Core> Elab<C> {
     pub fn with_synthesize<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.with_synthesize_as(Postpone::No, f)
     }
-    /// `withSynthesize (postpone := .yes)`: synthesize what can be, leave the rest pending.
+    /// `withSynthesize (postpone := .yes)`: synthesize terms and try default instances.
     pub fn with_synthesize_partial<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.with_synthesize_as(Postpone::Yes, f)
+    }
+    /// `withSynthesizeLight`: synthesize new terms without trying default instances.
+    pub(super) fn with_synthesize_light<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.with_synthesis_scope(|me| {
+            let value = f(me)?;
+            me.synthesize(Postpone::Yes)?;
+            Ok(value)
+        })
     }
     pub(super) fn with_synthesize_as<T>(&mut self, postpone: Postpone, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.with_synthesize_stuck_tc(postpone, false, f)
     }
     /// `withSynthesize` whose synthesis is `synthesizeSyntheticMVars (postpone) (ignoreStuckTC)`.
     pub(super) fn with_synthesize_stuck_tc<T>(&mut self, postpone: Postpone, ignore_stuck_tc: bool, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.with_synthesis_scope(|me| {
+            let value = f(me)?;
+            me.synthesize_stuck_tc(postpone, ignore_stuck_tc)?;
+            if postpone == Postpone::Yes {
+                me.synthesize_default_loop()?;
+            }
+            Ok(value)
+        })
+    }
+
+    fn with_synthesis_scope<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let saved = std::mem::take(&mut self.pending);
-        let r = f(self).and_then(|x| self.synthesize_stuck_tc(postpone, ignore_stuck_tc).map(|()| x));
+        let result = f(self);
         let new = std::mem::replace(&mut self.pending, saved);
         self.pending.extend(new);
-        r
+        result
     }
     /// `synthesizeSyntheticMVars (postpone)`.
     pub fn synthesize(&mut self, postpone: Postpone) -> R<()> {
@@ -1356,6 +1378,10 @@ impl<C: Core> Elab<C> {
     /// they make progress.
     pub fn synthesize_with_defaults(&mut self) -> R<()> {
         self.synthesize(Postpone::Yes)?;
+        self.synthesize_default_loop()
+    }
+
+    fn synthesize_default_loop(&mut self) -> R<()> {
         while self.synthesize_using_default()? {
             self.synthesize(Postpone::Yes)?;
         }
