@@ -321,6 +321,30 @@ impl<C: Core> Elab<C> {
         self.elab_term(&body, expected, true, true)
     }
 
+    /// `reportMatcherResultErrors` on the unused alternative `lhs`: its patterns, with its pattern variables in
+    /// scope (`withExistingLocalDecls`), at `reference` (`lean.redundantMatchAlt`).
+    fn log_redundant_alt(&mut self, reference: &Syntax, lhs: &AltLhs) -> R<()> {
+        use crate::meta::msg_data::MsgData;
+        let saved = self.m.lctx();
+        let mut c = saved;
+        for &x in &lhs.fvar_decls {
+            let name = self.m.fdecl(x).name;
+            c = self.m.ctx_push(c, x, name);
+        }
+        self.m.set_lctx(c);
+        let mut pats = Vec::new();
+        for (k, p) in lhs.patterns.iter().enumerate() {
+            if k > 0 { pats.push(MsgData::Text(", ".into())); }
+            pats.push(MsgData::Expr(self.pattern_expr(p)));
+        }
+        let msg = crate::md!["Redundant alternative: Any expression matching", MsgData::indent_d(MsgData::Compose(pats)),
+            "\nwill match one of the preceding alternatives"];
+        let msg = self.msg(msg);
+        let r = self.log_at(reference, super::log::Severity::Error, msg);
+        self.m.set_lctx(saved);
+        r
+    }
+
     /// Lean's `elabMatchAux`.
     fn elab_match_aux(&mut self, generalizing: Option<bool>, discr_stxs: &[Syntax], alts: Vec<AltView>, motive: &Syntax, expected: Expr) -> R<Expr> {
         let generalizing = if motive.nargs() > 0 {
@@ -332,6 +356,8 @@ impl<C: Core> Elab<C> {
             generalizing
         };
         let (discrs, match_type, is_dep) = self.elab_match_type_and_discrs(discr_stxs, motive, expected)?;
+        // Each alternative's patterns, where `reportMatcherResultErrors` reports it.
+        let alt_refs: Vec<Syntax> = alts.iter().map(|a| a.lhs.clone()).collect();
         let (discrs, match_type, alts, refined) = self.elab_match_alt_views(generalizing, discrs, match_type, alts)?;
         let is_dep = is_dep || refined;
         self.synthesize_using_defaults()?;
@@ -363,7 +389,10 @@ impl<C: Core> Elab<C> {
             return self.with_ref(&head, |el| el.throw_msg(msg.into()));
         }
         if !res.unused_alts.is_empty() && !self.m.opts().match_ignore_unused_alts {
-            return err("Redundant alternative: Any expression matching this pattern will match one of the preceding alternatives");
+            for (i, lhs) in lhss.iter().enumerate() {
+                if !res.unused_alts.contains(&i) { continue; }
+                self.log_redundant_alt(&alt_refs[i], lhs)?;
+            }
         }
         let saved = self.m.lctx();
         let mut t = match_type;
