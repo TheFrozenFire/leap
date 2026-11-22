@@ -75,8 +75,7 @@ impl<C: Core> Elab<C> {
         } else {
             None
         };
-        let ((ps, mut ty), autos) = self.with_auto_bound(|me| {
-            let ps = me.elab_binders(binders.args())?;
+        let ((ps, mut ty), autos) = self.with_auto_bound(|me| me.elab_binders_then(binders.args(), |me, ps| {
             let ctx = me.m.lctx();
             let (mut ty, indices) = me.with_auto_bound(|me| {
                 let ty = if let Some(t) = &type_stx {
@@ -92,7 +91,7 @@ impl<C: Core> Elab<C> {
             let ty = me.m.mk_forall(&indices, ty)?;
             me.m.set_lctx(ctx);
             Ok((ps, ty))
-        })?;
+        }))?;
         let params = self.add_auto_bound(autos, ps, std::slice::from_mut(&mut ty))?;
         let reference = type_stx.as_ref().unwrap_or(&view.d);
         let (nindices, _) = self.with_ref(reference, |me| match view.ctors {

@@ -86,8 +86,15 @@ impl Published {
 
     /// Release dead roots and then children whose last parent was such a root. Scan after the
     /// index doubles, so a long-lived environment is not rescanned on every declaration.
-    fn collect(&mut self, persistent: &mut super::persistent::Persistent) {
+    /// [`Self::collect`] once the index has doubled since the last one, which bounds the cost of sweeping within a
+    /// module by the index's growth.
+    fn collect_grown(&mut self, persistent: &mut super::persistent::Persistent) {
         if self.nodes.len() < self.live_after_sweep.saturating_mul(2).max(4096) { return; }
+        self.collect(persistent);
+    }
+
+    /// Release the indexed nodes only the index still owns, and then those they alone kept.
+    fn collect(&mut self, persistent: &mut super::persistent::Persistent) {
         self.nodes.retain(|s| {
             if unsafe { is_persistent(s.0) } { persistent.insert(s.0 as usize); false } else { true }
         });
@@ -170,8 +177,14 @@ impl Objects {
         self.owned_states.clear();
         self.owned_versions.clear();
         self.clear_memo();
-        self.published.collect(&mut self.persistent);
+        self.published.collect_grown(&mut self.persistent);
         crate::shared::clear_map(&mut self.stable);
+    }
+
+    /// After a module, whose extension states the next one no longer reads: release what only the index keeps.
+    pub(crate) fn end_module(&mut self) {
+        self.end_declaration();
+        self.published.collect(&mut self.persistent);
     }
 
     pub(crate) fn copy<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref) -> R<Obj> {

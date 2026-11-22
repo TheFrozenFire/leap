@@ -360,7 +360,7 @@ impl<C: Core> Elab<C> {
                     }
                     Syntax::node(s.kind(), args)
                 });
-                let term = me.expand_term_macros(&term).map_err(crate::meta::Ex::error)?;
+                let term = me.expand_term_macros(&term)?;
                 me.elab_ensuring(&term, Some(mg))
             });
         }
@@ -373,34 +373,33 @@ impl<C: Core> Elab<C> {
         let val_stx = d.arg(4);
         let nondep = cfg.nondep || kind == LetKind::Have;
         let lctx = self.m.lctx();
-        let tv = (|| {
-            let xs = self.elab_binders(&binders)?;
-            let ty = self.with_synthesize_as(super::super::Postpone::Partial, |me| me.elab_type(&ty_stx))?;
-            self.register_level_error(ty, &ty_stx, if nondep { crate::meta::LevelErrorSite::Have } else { crate::meta::LevelErrorSite::Let });
-            self.register_let_type_error(ty, &ty_stx, nondep);
-            let original = self.m.lctx();
+        let tv = self.elab_binders_then(&binders, |me, xs| {
+            let ty = me.with_synthesize_as(super::super::Postpone::Partial, |me| me.elab_type(&ty_stx))?;
+            me.register_level_error(ty, &ty_stx, if nondep { crate::meta::LevelErrorSite::Have } else { crate::meta::LevelErrorSite::Let });
+            me.register_let_type_error(ty, &ty_stx, nondep);
+            let original = me.m.lctx();
             let mut replacements = super::super::goal::FVarSubst::default();
             let mut clean_xs = Vec::with_capacity(xs.len());
-            self.m.set_lctx(lctx);
+            me.m.set_lctx(lctx);
             for &x in &xs {
-                let id = self.m.fvar_id(x);
-                let d = self.m.fdecl(id);
+                let id = me.m.fvar_id(x);
+                let d = me.m.fdecl(id);
                 let (domain, nondep) = (d.ty, d.nondep);
-                let domain = self.cleanup_annotations(domain);
-                let local = self.push_do_local_decl(original, id, domain, nondep, &mut replacements);
-                clean_xs.push(crate::meta::binding::Bound::FVar(self.m.fvar_id(local)));
+                let domain = me.cleanup_annotations(domain);
+                let local = me.push_do_local_decl(original, id, domain, nondep, &mut replacements);
+                clean_xs.push(crate::meta::binding::Bound::FVar(me.m.fvar_id(local)));
             }
-            let expected = self.fsub_apply(&replacements, ty);
-            let val = self.elab_ensuring(&val_stx, Some(expected))?;
+            let expected = me.fsub_apply(&replacements, ty);
+            let val = me.elab_ensuring(&val_stx, Some(expected))?;
             let opts = crate::meta::binding::BindingOpts {
                 lambda: true, used_only: false, used_let_only: false,
                 eta_reduce: false, generalize_nondep: true, mvar_bi: BI::Implicit,
             };
-            let val = self.m.mk_binding_vars(&clean_xs, val, opts, &[])?;
-            self.m.set_lctx(original);
-            let ty = self.m.mk_forall(&xs, ty)?;
+            let val = me.m.mk_binding_vars(&clean_xs, val, opts, &[])?;
+            me.m.set_lctx(original);
+            let ty = me.m.mk_forall(&xs, ty)?;
             Ok((ty, val))
-        })();
+        });
         self.m.set_lctx(lctx);
         let (ty, val) = tv?;
         let r = (|| {
@@ -659,7 +658,7 @@ impl<C: Core> Elab<C> {
         let unit = self.punit(ctx);
         if !info.breaks && !self.do_def_eq_guarded(dec.ty, unit) {
             let u = Syntax::node(self.k.unreachable, vec![Syntax::atom("unreachable!")]);
-            let u = self.expand_term_macros(&u).map_err(crate::meta::Ex::error)?;
+            let u = self.expand_term_macros(&u)?;
             let u = Syntax::node(self.k.do_expr, vec![u]);
             expanded = Syntax::node(self.k.do_nested, vec![Syntax::atom("do"), self.do_seq(vec![expanded, u])]);
         }

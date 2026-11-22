@@ -151,6 +151,6 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `throwTacticEx tactic g msg`: `Tactic `tactic` failed: msg` with the goal.
     pub(crate) fn throw_tactic_ex<T>(&mut self, tactic: &str, g: u32, msg: MsgData) -> R<T> {
-        self.throw_msg(crate::md![format!("Tactic `{tactic}` failed: "), msg, "\n\n", MsgData::Goal(g)])
+        self.throw_msg(MsgData::tactic_ex(tactic, g, msg))
     }
 }

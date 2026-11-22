@@ -371,9 +371,22 @@ impl<C: Core> Elab<C> {
 
     /// A quotation's `(e)`.
     pub(super) fn core_macro_paren(&mut self, sc: u64, e: Syntax) -> Syntax {
-        let info = Syntax::node(self.k.hygiene_info, vec![Syntax::ident(self.add_scope(Name::ANON, sc))]);
-        let lparen = Syntax::node(self.m.st().names.of("Lean.Parser.Term.hygienicLParen"), vec![Syntax::atom("("), info]);
+        let lparen = self.hygienic_lparen_in(sc);
         Syntax::node(self.k.paren, vec![lparen, e, Syntax::atom(")")])
+    }
+
+    /// A quotation's `hygienicLParen` in the macro scope `sc`: its `·`s are its own, not those of the syntax it is
+    /// put around.
+    pub(super) fn hygienic_lparen_in(&mut self, sc: u64) -> Syntax {
+        let info = Syntax::node(self.k.hygiene_info, vec![Syntax::ident(self.add_scope(Name::ANON, sc))]);
+        Syntax::node(self.m.st().names.of("Lean.Parser.Term.hygienicLParen"), vec![Syntax::atom("("), info])
+    }
+
+    /// A quotation's `hygienicLParen` in the current macro scope, the last one taken (an elaborator's own quotation,
+    /// in `elabTermAux`'s scope).
+    pub(super) fn hygienic_lparen(&mut self) -> Syntax {
+        let sc = crate::elab::hygiene::next_scope() - 1;
+        self.hygienic_lparen_in(sc)
     }
 
     /// Lean's `expandInterpolatedStr`: `(f c₁ ++ … ++ f cₙ : T)` for the chunks `cᵢ` of `interp`, its literal chunks

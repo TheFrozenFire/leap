@@ -244,6 +244,11 @@ pub struct AttrCtx {
     pub aux_name_base: Name,
     pub aux_name_idx: usize,
     pub aux_name_parents: Vec<usize>,
+    /// The namespace and the namespaces whose scoped entries were active where the attribute was applied: a
+    /// declaration `A.b` applies its attributes inside namespace `A` (`expandNamespacedDeclaration`), also those
+    /// that run after compilation, at the end of the command.
+    pub ns: Name,
+    pub active: Vec<Name>,
 }
 
 pub struct Elab<C: Core> {
@@ -288,7 +293,7 @@ pub struct Elab<C: Core> {
     /// The command's realizations, each with the constants and entries it added, in order: a realization outlives
     /// the backtracking that restores the environment around it (Lean's realization context), so its effects are the
     /// command's while the environment keeps its constants.
-    pub(in crate::elab) realized_effects: Vec<(Vec<crate::env::Const>, Vec<crate::record::Record>)>,
+    pub(in crate::elab) realized_effects: Vec<(Vec<crate::env::Const>, command::TaggedEntries)>,
     /// The parser state the current command was parsed in, for the syntax commands and quotations.
     /// The macro scope the command being elaborated runs under (`elabCommand`'s `withFreshMacroScope`), which its
     /// quotations take.
@@ -469,6 +474,9 @@ pub struct Elab<C: Core> {
     pub async_proof: bool,
     /// Inside an `example`, whose environment changes Lean discards (`withoutModifyingEnv`).
     pub in_example: bool,
+    /// Whether a command starts in the public scope: its caller's environment `isExporting` (a command Lean code
+    /// elaborates under `withExporting`); a command of the file starts outside it.
+    pub command_exporting: bool,
     /// Whether the declaration's module is a `module` file (Lean's `env.header.isModule`).
     pub module_file: bool,
     /// The matcher `mk_matcher` closed, added once its info is known.
@@ -483,6 +491,12 @@ pub struct Elab<C: Core> {
     /// Lean's `suppressElabErrors`: the command being elaborated has a parse error (it has `missing` syntax) and
     /// `showPartialSyntaxErrors` is unset; its elaboration errors are discarded.
     pub suppress_elab_errors: bool,
+    /// The body of the declaration being elaborated when it is a `by` block (Lean's `DefViewElabHeader.tacSnap?`):
+    /// its tactics run incrementally.
+    pub incremental_by: Option<Syntax>,
+    /// Lean's `Term.Context.tacSnap?` is set: the running tactic is reached from the declaration's body `by` block
+    /// through incremental tactics only.
+    pub tac_incremental: bool,
     /// Set by `elab_patterns` when a pattern's type mismatch can be repaired by matching on an index of its
     /// discriminant's type (Lean's `PatternElabException`): the pattern's position and the path to the index.
     pub(in crate::elab) pattern_refinement: Option<(usize, Vec<usize>)>,
@@ -670,6 +684,7 @@ impl<C: Core> Elab<C> {
             async_branch: false,
             async_proof: false,
             in_example: false,
+            command_exporting: false,
             module_file: false,
             pending_matcher: None,
             in_pattern: false,
@@ -677,6 +692,8 @@ impl<C: Core> Elab<C> {
             ignore_tc_failures: false,
             save_rec_app_syntax: true,
             suppress_elab_errors: false,
+            incremental_by: None,
+            tac_incremental: false,
             method_specs: Default::default(),
             pattern_refinement: None,
             simp_unify_failed: Default::default(),
@@ -1379,14 +1396,29 @@ impl<C: Core> Elab<C> {
             let stuck: Vec<_> = self.m.postponed_levels().iter().map(|p| (p.lhs, p.rhs)).collect();
             if !self.m.process_postponed(false) {
                 // Lean's `mkLevelStuckErrorMessage` for the constraints left.
-                let shown: Vec<String> = stuck.iter().map(|&(l, r)| {
-                    let (l, r) = (self.m.st().sort(l), self.m.st().sort(r));
-                    format!("{} =?= {}", self.show(l), self.show(r))
-                }).collect();
-                return err(format!("stuck at solving universe constraint\n  {}", shown.join("\n  ")));
+                return err(self.universe_constraint_message("stuck at solving universe constraint", &stuck));
             }
         }
         Ok(())
+    }
+
+    /// Lean's `universeConstraintsCheckpoint`: `f`, then the postponed universe constraints retried, those still
+    /// stuck staying postponed and one that fails the error (`mkLevelErrorMessage`).
+    pub(super) fn universe_constraints_checkpoint<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let r = f(self)?;
+        if let Some(failed) = self.m.retry_postponed_levels() {
+            return err(self.universe_constraint_message("failed to solve universe constraint", &[failed]));
+        }
+        Ok(r)
+    }
+
+    /// `header` and the level constraints `constraints`, one per line, as Lean's level error messages show them.
+    fn universe_constraint_message(&mut self, header: &str, constraints: &[(crate::level::Level, crate::level::Level)]) -> String {
+        let shown: Vec<String> = constraints.iter().map(|&(l, r)| {
+            let (l, r) = (self.m.st().sort(l), self.m.st().sort(r));
+            format!("{} =?= {}", self.show(l), self.show(r))
+        }).collect();
+        format!("{header}\n  {}", shown.join("\n  "))
     }
 
     /// `synthesizeSyntheticMVarsUsingDefault`: synthesize with postponement, then apply default instances while
@@ -1506,7 +1538,7 @@ impl<C: Core> Elab<C> {
         }
         match self.lean_meta_expand_dependency_macro(stx) {
             Some(Ok(x)) => Ok(Some(x)),
-            Some(Err(m)) => err(m),
+            Some(Err(e)) => Err(e),
             None if k == self.k.explicit => Ok(self.explicit_fun_macro(stx)),
             None if k == self.k.struct_inst => self.struct_inst_macro(stx),
             None if k == self.k.show_term => {

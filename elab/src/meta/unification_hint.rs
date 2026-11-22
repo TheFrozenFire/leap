@@ -121,6 +121,7 @@ impl Meta {
     }
 
     pub(crate) fn unification_hints_changed(&mut self) {
+        self.view_epoch += 1;
         self.caches.whnf.clear();
         self.caches.matcher.clear();
         self.caches.dt_key.clear();

@@ -332,12 +332,8 @@ impl<C: Core> Elab<C> {
             // `mkRedundantAlternativeMsg none pats`, its patterns `indentD`.
             let pats = MsgData::Nest(2, Box::new(MsgData::Compose(vec![MsgData::Line, MsgData::Compose(pats)])));
             let data = crate::md!["Redundant alternative: Any expression matching", pats, "\nwill match one of the preceding alternatives"];
-            let kind = self.m.n("lean.redundantMatchAlt._namedError");
             let r = lhs.reference.clone();
-            let logged = self.with_ref(&r, |me| {
-                let msg = me.msg(MsgData::Tagged(kind, Box::new(data)));
-                me.log_at(&r, super::log::Severity::Error, msg)
-            });
+            let logged = self.with_ref(&r, |me| me.log_named_error_at(&r, "lean.redundantMatchAlt", data));
             self.m.set_lctx(lctx);
             logged?;
         }
@@ -1491,13 +1487,25 @@ impl<C: Core> Elab<C> {
         self.goal_type(p.g);
         if let Some(&x) = p.vars.first() {
             for a in &p.alts {
-                if let Some(pat) = a.patterns.first() {
-                    let e = self.pattern_expr(pat);
-                    let (xt, et) = (self.m.infer(x)?, self.m.infer(e)?);
-                    if !self.m.is_def_eq(xt, et)? {
-                        return self.throw_msg(crate::md!["Type mismatch in pattern: Pattern", crate::meta::msg_data::MsgData::Indent(e), "\n", crate::meta::msg_data::MsgData::HasTypeButIsExpected(et, xt)]);
-                    }
+                let Some(pat) = a.patterns.first() else { continue };
+                // `withRef alt.ref`, `withExistingLocalDecls alt.fvarDecls`.
+                let saved = self.m.lctx();
+                let mut c = saved;
+                for &y in &a.fvar_decls {
+                    let name = self.m.fdecl(y).name;
+                    c = self.m.ctx_push(c, y, name);
                 }
+                self.m.set_lctx(c);
+                let r = self.with_ref(&a.reference, |me| {
+                    let e = me.pattern_expr(pat);
+                    let (xt, et) = (me.m.infer(x)?, me.m.infer(e)?);
+                    if !me.m.is_def_eq(xt, et)? {
+                        return me.throw_msg(crate::md!["Type mismatch in pattern: Pattern", crate::meta::msg_data::MsgData::Indent(e), "\n", crate::meta::msg_data::MsgData::HasTypeButIsExpected(et, xt)]);
+                    }
+                    Ok(())
+                });
+                self.m.set_lctx(saved);
+                r?;
             }
         }
         let message = self.stuck_match_message(p).unwrap_or_else(|_| {

@@ -480,7 +480,7 @@ pub(in crate::elab) fn has_errors<C: Core>(el: &Elab<C>) -> R<bool> {
 
 fn render<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> RuntimeResult<Rc<Message>> {
     let world = bx(0) as u64;
-    let parts = state::isolated(rt, |rt| rt.call_borrowing(rt.host.fns.messages.parts, &[message as u64, world]))?;
+    let parts = rt.call_borrowing(rt.host.fns.messages.parts, &[message as u64, world])?;
     let result = env::State(parts as O);
     // `(severity, line, column, end position?, error name?, text)`.
     let (severity, line, column, end, name, text) = unsafe {
@@ -584,6 +584,18 @@ mod sequence {
         let end = len(a).min(len(b));
         (shared..end).find(|&i| message(a, i) != message(b, i)).unwrap_or(end)
     }
+}
+
+/// Format a message using its saved Lean contexts. Assignments made by recovery in the
+/// current native context are outside the formatter's reader.
+pub(super) fn format_message<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) -> RuntimeResult<u64> {
+    if rt.host.elab.is_null() || rt.host.formatting_message {
+        return rt.fallback(args);
+    }
+    rt.host.formatting_message = true;
+    let result = state::isolated(rt, |rt| rt.fallback(args));
+    rt.host.formatting_message = false;
+    result
 }
 
 /// Make `log` (borrowed) the native log's Lean log. The messages it shares with the current Lean log, in order from

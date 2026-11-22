@@ -155,6 +155,8 @@ pub(super) struct View {
     applied: Shared<Retained<(O, usize)>>,
     found: super::Found,
     checked_env: Option<CheckedEnvironment>,
+    record_layers: Shared<Vec<(crate::record::RecordLayer, usize)>>,
+    layered_bases: Shared<FxHashMap<usize, (State, usize, usize)>>,
 }
 
 impl Clone for View {
@@ -168,6 +170,7 @@ impl Clone for View {
             record_module: self.record_module.clone(), visible: self.visible.clone(), module_error: self.module_error.clone(),
             project: self.project.clone(), carried: self.carried.clone(), entries_layer: self.entries_layer,
             applied: self.applied.clone(), found: self.found.clone(), checked_env: self.checked_env.clone(),
+            record_layers: self.record_layers.clone(), layered_bases: self.layered_bases.clone(),
         };
         for &s in out.consts.values() { inc(s); }
         out
@@ -191,7 +194,7 @@ impl View {
         fields!(base, envs, epoch, current_epoch, forwarded_prefix, forwarded_exts, forks, added_at, consts, dependency_layer, layers_ready,
             main_module, order, scoped_dependency_layer, scoped_entries_layer, scope_log, scope_seen, initial,
             replay_local, record_module, visible, module_error, project, carried,
-            entries_layer, applied, found, checked_env);
+            entries_layer, applied, found, checked_env, record_layers, layered_bases);
     }
     /// The current view, its derived lookups left out: they start empty in an isolated realization or a
     /// restored view, and the caller keeps its warmed caches.
@@ -205,6 +208,7 @@ impl View {
             record_module: exts.record_module.clone(), visible: exts.visible.clone(), module_error: exts.module_error.clone(),
             project: exts.project.clone(), carried: exts.carried.clone(), entries_layer: exts.entries_layer,
             applied: exts.applied.clone(), found: Default::default(), checked_env: None,
+            record_layers: exts.record_layers.clone(), layered_bases: exts.layered_bases.clone(),
         }
     }
     /// Whether the current view is this one, captured and not changed since.
@@ -222,6 +226,7 @@ impl View {
             && same(&self.visible, &exts.visible) && self.module_error == exts.module_error
             && Shared::ptr_eq(&self.project, &exts.project) && Shared::ptr_eq(&self.carried, &exts.carried)
             && self.entries_layer == exts.entries_layer && Shared::ptr_eq(&self.applied, &exts.applied)
+            && Shared::ptr_eq(&self.record_layers, &exts.record_layers) && Shared::ptr_eq(&self.layered_bases, &exts.layered_bases)
     }
 }
 
@@ -292,6 +297,7 @@ impl Scopes {
     pub(super) fn end_declaration(&mut self) { self.objects.end_declaration(); }
     pub(super) fn active(&self) -> usize { self.active }
     pub(super) fn finish_initializers(&mut self, module: Name) { self.imported.remove(&module.0); }
+    pub(super) fn end_module(&mut self) { self.objects.end_module(); }
     pub(super) fn forget_imported(&mut self) {
         self.objects.end_declaration();
         self.imported.clear();
@@ -432,6 +438,9 @@ pub(super) fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O>
     let mut view = View::capture(&mut rt.host.exts);
     view.forwarded_prefix = None;
     view.forwarded_exts = None;
+    // A realization's records are the realized declarations', whatever layer it runs in.
+    view.record_layers = Default::default();
+    view.layered_bases = Default::default();
     let version = exts_version(env_exts(env)?)?;
     if version > 0 && version & FROZEN == 0 {
         for (i, state) in rt.host.exts.versions[version - 1].clone() {
