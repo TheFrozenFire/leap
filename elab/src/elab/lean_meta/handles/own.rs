@@ -37,6 +37,7 @@ impl Published {
         let mut pending = vec![(root, previous, false)];
         let mut path = rustc_hash::FxHashSet::default();
         while let Some((o, prior, visited)) = pending.pop() {
+            super::super::meters::walked(1);
             if visited {
                 path.remove(&o);
                 if unsafe { is_persistent(o) } {
@@ -231,6 +232,7 @@ impl Objects {
         let result = (|| {
             while let Some((o, prior, ready)) = stack.pop() {
                 if is_scalar(o) || o.is_null() { continue; }
+                super::super::meters::walked(1);
                 let key = o as usize;
                 if !ready {
                     if let Some((value, _)) = values.get_mut(&o) {
