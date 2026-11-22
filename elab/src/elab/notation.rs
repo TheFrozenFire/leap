@@ -228,7 +228,7 @@ impl<C: Core> Elab<C> {
             cs.retain(|&c| self.exists(c));
             return match cs[..] {
                 [c] => Ok(self.name_to_expr(c)),
-                [] => err(format!("unknown constant {}", self.m.st().names.display(n))),
+                [] => self.with_ref(&id, |me| Err(Ex::Error(me.unknown_constant(n)))),
                 _ => err(format!("ambiguous identifier {}", self.m.st().names.display(n))),
             };
         }
@@ -489,7 +489,10 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.lean_meta_term(stx, expected) {
             return r;
         }
-        err(format!("unsupported syntax {}", self.m.st().names.display(k)))
+        // `elabUsingElabFns` with no elaborator of the kind.
+        use crate::meta::msg_data::MsgData;
+        self.throw_msg(crate::md!["elaboration function for `", MsgData::Name(k), "` has not been implemented",
+            MsgData::Nest(2, Box::new(crate::md![MsgData::Line, MsgData::Syntax(stx.clone())]))])
     }
 
     /// Lean's `elabDefaultOrNonempty`: `default` of the expected type (`Inhabited`), else `Classical.ofNonempty`
@@ -1163,10 +1166,15 @@ impl<C: Core> Elab<C> {
 
     fn resolve_op(&mut self, f: &Syntax) -> R<Expr> {
         let n = f.ident_name().ok_or(Ex::Error("operator name expected".into()))?;
-        let cands = self.resolve_name(n, f.pre(), &[])?;
+        // `resolveId? f`, else `throwUnknownConstantAt f f.getId`.
+        let cands = match self.resolve_name(n, f.pre(), &[]) {
+            Ok(cands) => cands,
+            Err(Ex::Error(_)) => Vec::new(),
+            Err(ex) => return Err(ex),
+        };
         match cands.into_iter().find(|(_, fs)| fs.is_empty()) {
             Some((e, _)) => Ok(e),
-            None => err("unknown operator"),
+            None => self.with_ref(f, |me| Err(Ex::Error(me.unknown_constant(n)))),
         }
     }
 
