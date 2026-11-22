@@ -354,6 +354,10 @@ impl BaseNodes {
     }
 }
 
+impl Default for BaseNodes {
+    fn default() -> Self { Self::from_static(&[]) }
+}
+
 impl std::ops::Deref for BaseNodes {
     type Target = [Node];
 
@@ -364,7 +368,8 @@ impl std::ops::Deref for BaseNodes {
     }
 }
 
-/// The environment's part of the store, as slices (from a mapped snapshot).
+/// The dependency terms and their lookup tables.
+#[derive(Default)]
 pub struct Base<'a> {
     pub nodes: BaseNodes,
     pub info: &'a [Info],

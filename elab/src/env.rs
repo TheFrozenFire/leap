@@ -118,7 +118,7 @@ impl Store {
     }
     /// A store with no names, levels or terms beyond the ones every store has.
     pub fn empty() -> Store {
-        let ex = crate::expr::Exprs::new(crate::expr::Base { nodes: crate::expr::BaseNodes::from_static(&[]), info: &[], properties: &[], table: &[] }, Vec::new(), Vec::new(), Vec::new());
+        let ex = crate::expr::Exprs::new(crate::expr::Base::default(), Vec::new(), Vec::new(), Vec::new());
         Store { names: crate::name::Names::new(), lv: crate::level::LevelStore::new(), ex, pool: Default::default(), fvar_alias: Default::default() }
     }
 }
