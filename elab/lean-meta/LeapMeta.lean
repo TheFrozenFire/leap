@@ -2462,6 +2462,7 @@ def recordExtensions : IO (Array Name) := do
       namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, metaExtName,
       noncomputableExt.name, defeqAttr.ext.name, backwardDefeqAttr.ext.name, matchPatternAttr.ext.name, unificationHintExtension.ext.name,
       Elab.Term.elabAsElim.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, Meta.Match.Extension.extension.name,
+      sparseCasesOnInfoExtName,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
       defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, declRangeExt.name] ++
       (← grindExtensions).map (·.2.ext.name)
@@ -2509,6 +2510,7 @@ def matcherRecord (n : Name) (m : Meta.MatcherInfo) : String :=
 /-- The records of what `env` adds beyond `env₀` to the extensions named `changed`, each with the entries it holds of
 the extensions whose module states take the module's records (`decodedExtensions`). -/
 unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array (String × Array RecordEntry)) := do
+  if changed.isEmpty then return #[]
   let mut out := #[]
   for (attr, ext) in ← simpSets do
     unless changed.contains ext.ext.name do continue
@@ -2679,6 +2681,17 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
     for e in ← newModuleEntries env₀ env Meta.Match.Extension.extension.name do
       let m : Meta.Match.Extension.Entry := unsafeCast e
       out := out.push (matcherRecord m.name m.info, #[⟨Meta.Match.Extension.extension.name, e⟩])
+  if changed.contains sparseCasesOnInfoExtName then
+    let some ext := (← persistentEnvExtensionsRef.get).find? (·.name == sparseCasesOnInfoExtName)
+      | throw <| IO.userError s!"no extension {sparseCasesOnInfoExtName}"
+    let ext : PersistentEnvExtension (Name × SparseCasesOnInfo) (Name × SparseCasesOnInfo)
+        (NameMap SparseCasesOnInfo) := unsafeCast ext
+    let old := ext.getState env₀
+    for (n, info) in (ext.getState env).toList do
+      unless old.contains n do
+        let entries := #[recordEntry sparseCasesOnExtName n, recordEntry sparseCasesOnInfoExtName (n, info)]
+        out := out.push (record [("sparseCasesOn", nameToJson n), ("indName", nameToJson info.indName),
+          ("majorPos", info.majorPos), ("arity", info.arity), ("ctors", toJson (info.insterestingCtors.map nameToJson))], entries)
   for (ext, key) in [(Elab.Term.elabAsElim.ext, "elabAsElim"),
       (Elab.Term.elabWithoutExpectedTypeAttr.ext, "elabWithoutExpectedType")] do
     if changed.contains ext.name then
