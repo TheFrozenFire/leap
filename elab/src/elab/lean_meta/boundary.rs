@@ -909,7 +909,9 @@ fn synth_instance_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // What Lean code brought into force in its environment (`classical`, `open … in`, its instances).
     let env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
     let r = traced_meta(rt, a[4] as O, |rt| {
-        super::overlay::with(rt, env, |rt| Ok(rt.host.elab().m.synth_instance(ty)))
+        super::overlay::with(rt, env, |rt| {
+            Ok(rt.host.elab().with_exporting(super::env::exporting(env), |elab| elab.m.synth_instance(ty)))
+        })
     });
     rt.host.elab().m.set_lctx(c);
     let r = entered_try!(rt, a[3] as O, old, r);

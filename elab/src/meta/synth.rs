@@ -16,7 +16,7 @@ pub struct Cached {
 
 #[derive(Default)]
 pub struct State {
-    pub cache: FxHashMap<(Vec<u32>, Expr, u32), Option<Cached>>,
+    pub cache: FxHashMap<(Vec<u32>, Expr, u32, bool), Option<Cached>>,
     pub pending_depth: u32,
     alpha_keys: super::termcache::ShapeKeys<true>,
     /// The global candidates of a class applied to unassigned metavariables only (every instance of the class, in
@@ -134,7 +134,7 @@ impl Meta {
         let ty = self.instantiate_mvars(ty);
         let (ty, key_ty, has_outs) = self.tc_preprocess(ty)?;
         let insts = self.ctx_insts(self.lctx);
-        let key = (insts, self.synth_alpha_key(key_ty), self.synth.pending_depth);
+        let key = (insts, self.synth_alpha_key(key_ty), self.synth.pending_depth, self.public_scope());
         if let Some(c) = self.synth.cache.get(&key).cloned() {
             return self.trace_cached(ty, c);
         }
@@ -1350,7 +1350,7 @@ mod tests {
         m.env.push(Const { name: instance, lparams: vec![], ty: first_type, kind: Kind::Axiom, unsafe_: false });
         let value = m.st.cnst(instance, &[]);
         let first_key = m.synth_alpha_key(first_type);
-        m.synth.cache.insert((vec![], first_key, 0), Some(Cached { expr: value, num_mvars: 0, lparams: vec![] }));
+        m.synth.cache.insert((vec![], first_key, 0, false), Some(Cached { expr: value, num_mvars: 0, lparams: vec![] }));
         assert_eq!(m.synth_instance(second_type).unwrap(), Some(value));
         assert_eq!(m.table_key(first_type), m.table_key(second_type));
         let different = m.st.lam(y, BI::Default, prop, prop);
