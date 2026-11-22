@@ -1,4 +1,4 @@
-"""Compare guard-closure instruction totals and peak simultaneous build-process PSS."""
+"""Compare guard-closure instructions and peak process-tree PSS for guards and full projects."""
 from dataclasses import dataclass
 import json
 import subprocess
@@ -9,6 +9,8 @@ LIMITS = {
     'instructions': (1, 1_000_000),
     'memory': (3, 16 * 1024 * 1024),
 }
+PROJECT_MEMORY = 'project-memory'
+PERFORMANCE_ITEMS = {*LIMITS, PROJECT_MEMORY}
 
 
 @dataclass(frozen=True)
@@ -114,8 +116,24 @@ def project_changes(before_dir, after_dir, projects, costs):
                          peak_allowance(directory, after_peak, allowances))
 
 
+def full_memory_changes(before_dir, after_dir, projects, costs):
+    """Compare complete builds of the same cohort, including projects with incompatible modules."""
+    before, after = files(before_dir), files(after_dir)
+    for project in sorted(projects & before.keys() & after.keys()):
+        a, b = before[project], after[project]
+        if not a or a.keys() != b.keys():
+            continue
+        old = peak(before_dir / 'files' / project)
+        directory = after_dir / 'files' / project
+        new = peak(directory)
+        if old is not None and new is not None:
+            allowances = {c.module: stock_allowance(c, costs)
+                          for c in compare(before, after, {project}) if c.metric == 'memory'}
+            yield Change(PROJECT_MEMORY, project, None, old, new, peak_allowance(directory, new, allowances))
+
+
 def regression(change):
-    percent, floor = LIMITS[change.metric]
+    percent, floor = LIMITS['memory' if change.metric == PROJECT_MEMORY else change.metric]
     increase = change.increase - change.allowed
     return increase > floor and 100 * increase > change.before * percent
 
@@ -157,3 +175,18 @@ def comparable_projects(before, after):
         return set()
     return {part.removeprefix('perf-') for part, cpu in a.items()
             if part.startswith('perf-') and cpu and not cpu.startswith(',') and b.get(part) == cpu}
+
+
+def full_projects(before, after):
+    """Complete full-project parts and whether they used the same CPU model and VM size."""
+    a, b = cpu_settings(before), cpu_settings(after)
+    if any(not a.get(field) or a[field] != b.get(field) for field in ('target', 'native')):
+        return {}
+    completed = []
+    for run in (before, after):
+        path = run / 'complete.txt'
+        completed.append(set(path.read_text().split()) if path.is_file() else set())
+    return {part.removeprefix('files-'): a[part] == b[part]
+            for part in sorted(completed[0] & completed[1])
+            if part.startswith('files-') and a.get(part) and b.get(part)
+            and not (a[part].startswith(',') or b[part].startswith(','))}
