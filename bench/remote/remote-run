@@ -72,11 +72,13 @@ if is_host "$id"; then
   if [ "$role" != kernel ]; then
     build=$(mktemp)
     tmps+=("$build")
-    # Each check slot reuses one target across worktrees. Cargo checks need metadata, not incremental codegen.
+    # A target per slot and checkout (KEY, the checkout's path): cargo leaves a path dependency's directory out of its
+    # identity and trusts source mtimes, so another checkout's build of lean-rt would pass for this one's. Cargo checks
+    # need metadata, not incremental codegen.
     host_run "$id" bash -c '
       cd "$1/elab" && CARGO_TARGET_DIR="$2" CARGO_INCREMENTAL=0 cargo check -q &&
         cd lean-meta && lake build -q
-    ' _ "$top" "$HOME/code/leap-scratch/check-target/$id" > "$build" 2>&1 ||
+    ' _ "$top" "$HOME/code/leap-scratch/check-target/$id/$key" > "$build" 2>&1 ||
       { cat "$build" >&2; exit 1; }
   fi
   ran=1

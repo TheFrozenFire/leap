@@ -643,8 +643,12 @@ impl<C: Core> Elab<C> {
                         FieldDefaultSyntax::Value(_) => {
                             let (_, overrides) = me.elab_param_info_updates(struct_params, raw_binders, maybe_param)?;
                             if !overrides.is_empty() {
-                                let params = overrides.iter().map(|&(i, _)| me.show(struct_params[i])).collect::<Vec<_>>().join(", ");
-                                return err(format!("Cannot override structure parameter binder kinds when overriding the default value: {params}"));
+                                let mut msg = vec![MsgData::from("Cannot override structure parameter binder kinds when overriding the default value: ")];
+                                for (k, &(i, _)) in overrides.iter().enumerate() {
+                                    if k > 0 { msg.push(MsgData::from(", ")); }
+                                    msg.push(MsgData::Expr(struct_params[i]));
+                                }
+                                return me.throw_msg(MsgData::Compose(msg));
                             }
                         }
                         FieldDefaultSyntax::Tactic(_) => {

@@ -168,7 +168,7 @@ impl<C: Core> Elab<C> {
     fn lambda_telescope1(&mut self, e: Expr) -> R<(Expr, Expr)> {
         let (xs, b) = self.lambda_bounded(e, 1);
         if xs.len() != 1 {
-            return err(format!("Internal error in `lambdaTelescope1`: Expected lambda, got `{}`", self.show(e)));
+            return self.throw_msg(crate::md!["Internal error in `lambdaTelescope1`: Expected lambda, got `", e, "`"]);
         }
         Ok((xs[0], b))
     }
@@ -181,7 +181,7 @@ impl<C: Core> Elab<C> {
         }
         let e2 = self.fold_and_collect_core(st, old, new, rc, e)?;
         if self.has_local(e2, old) {
-            return err(format!("Failed to eliminate {} from:{}", self.show(old), self.show(e2)));
+            return self.throw_msg(crate::md!["Failed to eliminate ", old, " from:", crate::meta::msg_data::MsgData::Indent(e2)]);
         }
         let t = self.m.infer(e2)?;
         let t = self.m.whnf(t);
@@ -266,7 +266,7 @@ impl<C: Core> Elab<C> {
                 let e2 = self.m.st().beta(v, &args);
                 return self.fold_and_collect(st, old, new, rc, e2);
             }
-            return err(format!("Internal error in `foldAndCollect`: Cannot reduce application of `{}` in:{}", self.show(f), self.show(e)));
+            return self.throw_msg(crate::md!["Internal error in `foldAndCollect`: Cannot reduce application of `", f, "` in:", crate::meta::msg_data::MsgData::Indent(e)]);
         }
         match self.m.st_ref().get(e) {
             E::App(g, a) => {
@@ -616,7 +616,7 @@ impl<C: Core> Elab<C> {
             let h = self.m.st().apps(h, &xs);
             let shown = format!("unfolding equation {} : {} applied to {}", self.m.st_ref().names.display(thm), { let t = self.m.find(thm).unwrap().ty; self.show(t) }, self.show(h));
             let t = at(&shown, self.m.infer(h))?;
-            let Some((_, _, rhs)) = self.match_eq(t) else { return err(format!("Not an equality: `{}`", self.show(h))) };
+            let Some((_, _, rhs)) = self.match_eq(t) else { return self.throw_msg(crate::md!["Not an equality: `", h, "`"]) };
             return Ok(Rewrite { expr: rhs, proof: Some(h) });
         }
         Ok(Rewrite { expr: e, proof: None })
@@ -694,7 +694,7 @@ impl<C: Core> Elab<C> {
                 let e2 = self.build_induction_body(st, to_erase, to_clear, gargs[1], old, new, rc, args[3])?;
                 return Ok(self.mk_const_app("And.intro", &[], &[gargs[0], gargs[1], e1, e2]));
             }
-            return err(format!("Goal is PProd, but expression is:{}", self.show(e)));
+            return self.throw_msg(crate::md!["Goal is PProd, but expression is:", crate::meta::msg_data::MsgData::Indent(e)]);
         }
         if ghead.as_deref() == Some("True") && gargs.is_empty() {
             return Ok(self.mk_const_app("True.intro", &[], &[]));
@@ -1379,7 +1379,7 @@ impl<C: Core> Elab<C> {
             let xs = &args[..perms.num_fixed];
             let packed = args[perms.num_fixed];
             let extra = &args[perms.num_fixed + 1..];
-            let Some((fidx, ys)) = self.args_unpack(ap, packed) else { return err(format!("Unexpected packedArg:{}", self.show(packed))) };
+            let Some((fidx, ys)) = self.args_unpack(ap, packed) else { return self.throw_msg(crate::md!["Unexpected packedArg:", crate::meta::msg_data::MsgData::Indent(packed)]) };
             let all = build_args(&perms.perms[fidx], xs, &ys);
             let g = self.m.st().cnst_l(decl_names[fidx], us);
             let r = self.m.st().apps(g, &all);

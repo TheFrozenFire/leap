@@ -2,7 +2,7 @@
 use super::{Elab, Postpone};
 use crate::core::Core;
 use crate::expr::Expr;
-use crate::meta::{R, err};
+use crate::meta::R;
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -94,7 +94,7 @@ impl<C: Core> Elab<C> {
         let ty = self.level_mvar_to_param(ty, false);
         let ty = self.m.instantiate_mvars(ty);
         if self.m.st().ex.has_any_mvar(ty) {
-            return err(format!("don't know how to synthesize placeholder in the axiom's type: {}", self.show(ty)));
+            return self.throw_msg(crate::md!["don't know how to synthesize placeholder in the axiom's type: ", ty]);
         }
         let lparams = self.sort_level_params(user_univs, &[ty]);
         Ok((lparams, ty))

@@ -90,7 +90,8 @@ impl<C: Core> Elab<C> {
             let ty = self.m.instantiate_mvars(ty);
             match self.m.synth_instance(ty)? {
                 Some(v) if self.m.is_def_eq(i, v)? => {}
-                _ => return err(format!("mkAppOptM: failed to synthesize {}", self.show(ty))),
+                None => return self.throw_failed_to_synthesize(ty),
+                Some(_) => return self.throw_msg(crate::md!["mkAppOptM: failed to synthesize ", ty]),
             }
         }
         let f = self.m.instantiate_mvars(f);
@@ -234,7 +235,7 @@ impl<C: Core> Elab<C> {
                     match self.m.synth_instance(cls)? {
                         Some(i) => i,
                         None => {
-                            let w = self.mk_inhabitant_for(&[], p.ty)?;
+                            let w = self.mk_inhabitant_for(|| crate::md!["failed to compile definition '", crate::meta::msg_data::MsgData::Name(p.name), "' using `partial_fixpoint`"], &[], p.ty)?;
                             let wx = self.m.st().apps(w, &xs);
                             let ne = self.app_opt_m("Nonempty.intro", &[None, Some(wx)])?;
                             let cw = self.app_opt_m("Classical.ofNonempty", &[None, Some(ne)])?;
@@ -317,10 +318,13 @@ impl<C: Core> Elab<C> {
                         self.set_exporting(exporting);
                         let h = h?;
                         let h = self.m.instantiate_mvars(h);
-                        if self.m.st_ref().ex.has_any_mvar(h) {
-                            return err(format!("Could not prove '{}' to be monotone in its recursive calls: unassigned metavariables", self.m.st_ref().names.display(p.name)));
+                        let mvars = self.m.get_mvars(h);
+                        if mvars.is_empty() {
+                            h
+                        } else {
+                            self.log_unassigned_using_error_infos(&mvars, None)?;
+                            self.mk_sorry(goal, true)?
                         }
-                        h
                     }
                     None => {
                         // `solveMono` on a synthetic opaque goal.
@@ -335,16 +339,23 @@ impl<C: Core> Elab<C> {
                 };
                 hmonos.push((goal, hmono));
             }
-            // `PProdN.genMk mkMonoPProd`.
+            // `PProdN.genMk mkMonoPProd` on the pairs of a goal and its proof.
             let (last, rest) = hmonos.split_last().expect("a function");
-            let mut hmono = last.1;
-            for &(_, h1) in rest.iter().rev() {
-                let t1 = self.m.infer(h1)?;
-                let t2 = self.m.infer(hmono)?;
-                let (_, a1) = self.m.st().app_args(t1);
-                let (_, a2) = self.m.st().app_args(t2);
+            let (mut t2, mut hmono) = *last;
+            let monotone = self.m.n("Lean.Order.monotone");
+            for &(t1, h1) in rest.iter().rev() {
+                let mut args_of = |me: &mut Self, t: Expr, h: Expr| -> R<Vec<Expr>> {
+                    let (f, args) = me.m.st().app_args(t);
+                    if me.m.st_ref().const_name(f) != Some(monotone) || args.len() != 5 {
+                        return me.throw_msg(crate::md!["mkMonoPProd: unexpected type of", crate::meta::msg_data::MsgData::indent_expr(h)]);
+                    }
+                    Ok(args.to_vec())
+                };
+                let a1 = args_of(self, t1, h1)?;
+                let a2 = args_of(self, t2, hmono)?;
                 let (inst, inst1, inst2) = (a1[1], a1[3], a2[3]);
                 hmono = self.app_opt_m("Lean.Order.PProd.monotone_mk", &[None, None, None, Some(inst1), Some(inst2), Some(inst), None, None, Some(h1), Some(hmono)])?;
+                t2 = self.m.infer(hmono)?;
             }
             let fix = if self.type_is_app_of(packed_inst, "Lean.Order.CCPO")? { "Lean.Order.fix" } else { "Lean.Order.lfp_monotone" };
             let packed_value = self.app_opt_m(fix, &[Some(packed_type), Some(packed_inst), None, Some(hmono)])?;
@@ -590,7 +601,7 @@ impl<C: Core> Elab<C> {
                 let h = self.rw_fix_under(b)?;
                 self.app_opt_m("congrArg", &[None, None, None, None, Some(fl), Some(h)])
             }
-            _ => err(format!("rwFixUnder: unexpected expression {}", self.show(lhs))),
+            _ => self.throw_msg(crate::md!["rwFixUnder: unexpected expression ", lhs]),
         }
     }
 }
