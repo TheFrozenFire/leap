@@ -16,6 +16,9 @@ use crate::syntax::Syntax;
 struct AltInfo {
     num_fields: usize,
     proves_motive: bool,
+    /// The constructor the alternative is for (`declName?`): the eliminator's namespace, when an inductive type,
+    /// followed by the alternative's name.
+    decl: Option<Name>,
 }
 
 /// Lean's `ElimInfo`.
@@ -47,6 +50,10 @@ impl<C: Core> Elab<C> {
     /// Lean's `getElimExprInfo`.
     fn tac_elim_info(&mut self, elim: Expr) -> R<ElimInfo> {
         let elim_ty = self.m.infer(elim)?;
+        // `getElimNameInfo`'s `getBaseName?`: the eliminator's namespace when it is an inductive type.
+        let head = self.m.st_ref().app_fn(elim);
+        let base = self.m.st_ref().const_name(head).map(|c| self.m.st_ref().names.prefix(c))
+            .filter(|&t| matches!(self.m.const_kind(t), Some(crate::env::Kind::Induct { .. })));
         let saved = self.m.lctx();
         let r = (|| {
             let (xs, body) = self.m.forall_telescope_reducing(elim_ty);
@@ -66,7 +73,7 @@ impl<C: Core> Elab<C> {
                     continue;
                 }
                 let d = self.m.fdecl(self.m.fvar_id(x));
-                let (bi, mut t) = (d.bi, d.ty);
+                let (bi, mut t, name) = (d.bi, d.ty, d.name);
                 if bi != BI::Default {
                     continue;
                 }
@@ -81,7 +88,8 @@ impl<C: Core> Elab<C> {
                     }
                 }
                 let proves_motive = self.m.st_ref().app_fn(t) == motive;
-                alts.push(AltInfo { num_fields: n, proves_motive });
+                let decl = base.map(|b| self.m.st().names.append(b, name)).filter(|&c| self.m.find(c).is_some());
+                alts.push(AltInfo { num_fields: n, proves_motive, decl });
             }
             Ok(ElimInfo { elim, elim_ty, motive_pos, targets_pos, alts })
         })();
@@ -712,16 +720,27 @@ impl<C: Core> Elab<C> {
         let tac_ref = self.get_ref().clone();
         if let Some(stx) = alts_stx {
             // Lean's `expandAlt?`: each LHS an alternative of its own, with the same RHS or a hole at that LHS.
-            let mut lhss: Vec<(Syntax, Syntax)> = Vec::new();
+            // With the alternative's `=>`, `mkAtomFrom lhs "=>"` when it has no right-hand side.
+            let mut lhss: Vec<(Syntax, Syntax, Syntax)> = Vec::new();
             for alt in stx.arg(2).args() {
                 let rhs = alt.arg(1).arg(1);
                 for lhs in alt.arg(0).args() {
-                    let rhs = if rhs.is_missing() { Syntax(self.hole().0, lhs.synth_info()) } else { rhs.clone() };
-                    lhss.push((lhs.clone(), rhs));
+                    let (arrow, rhs) = if rhs.is_missing() {
+                        (Syntax(Syntax::atom("=>").0, lhs.synth_info()), Syntax(self.hole().0, lhs.synth_info()))
+                    } else {
+                        (alt.arg(1).arg(0), rhs.clone())
+                    };
+                    lhss.push((lhs.clone(), rhs, arrow));
                 }
             }
-            self.check_alt_names(&pending, &lhss)?;
-            for (lhs, rhs) in &lhss {
+            // Each alternative as `expandAlt?` makes it: one left-hand side, with its arrow and right-hand side.
+            let alt_kind = stx.arg(2).args().first().map_or(Name::ANON, |a| a.kind());
+            let lhss_view: Vec<(Syntax, Syntax)> = lhss.iter().map(|(l, r, a)| {
+                let alt = Syntax::node(alt_kind, vec![Syntax::node(self.k.null, vec![l.clone()]), Syntax::node(self.k.null, vec![a.clone(), r.clone()])]);
+                (l.clone(), alt)
+            }).collect();
+            self.check_alt_names(&pending, &lhss_view)?;
+            for (lhs, rhs, arrow) in &lhss {
                 let head = lhs.arg(1);
                 let explicit = head.arg(0).nargs() > 0;
                 let id = head.arg(1);
@@ -742,7 +761,9 @@ impl<C: Core> Elab<C> {
                 };
                 for alt in chosen {
                     // `unusedAlt` of an unreachable alternative.
-                    let Some(g) = self.alt_goal(&alt, &vars, explicit, num_eqs, generalized, to_clear)? else {
+                    let (fields, g) = self.alt_goal(&alt, &vars, explicit, num_eqs, generalized, to_clear)?;
+                    let Some(g) = g else {
+                        self.alt_add_info(lhs, alt.info.decl, fields.0, &fields.1, explicit)?;
                         if id.is_ident() {
                             let msg = format!("Alternative `{}` is not needed", self.m.st_ref().names.display(alt.name));
                             self.throw_or_log_error_at(lhs, msg)?;
@@ -750,19 +771,30 @@ impl<C: Core> Elab<C> {
                         continue;
                     };
                     let Some(remaining) = self.run_alt_pre_tactic(g, &pre_tactic)? else { continue };
+                    let added = (alt.info.decl, fields);
+                    if remaining.is_empty() {
+                        self.alt_add_info(lhs, added.0, added.1.0, &added.1.1, explicit)?;
+                    }
                     if remaining.is_empty() && id.is_ident() {
                         let msg = format!("Alternative `{}` is not needed", self.m.st_ref().names.display(alt.name));
                         self.throw_or_log_error_at(lhs, msg)?;
                     }
-                    for g in remaining {
-                        self.eval_alt_rhs(g, rhs, &mut out)?;
-                    }
+                    // `withNarrowedArgTacticReuse` on the right-hand side; `withoutTacticIncrementality` if it runs
+                    // more than once.
+                    let incremental = self.tac_incremental;
+                    self.tac_incremental &= remaining.len() == 1 && head.kind() != self.k.hole;
+                    let info_stx = Syntax::node(self.k.null, vec![Syntax::node(self.k.null, vec![lhs.clone()]), arrow.clone()]);
+                    let r = self.with_reuse_context(rhs, |me| remaining.into_iter().try_for_each(|g| {
+                        me.eval_alt_rhs(g, rhs, arrow, &info_stx, tac_ref.kind(), &mut out, |me| me.alt_add_info(lhs, added.0, added.1.0, &added.1.1, explicit))
+                    }));
+                    self.tac_incremental = incremental;
+                    r?;
                 }
             }
         }
         // Unreachable branches are dropped. With alternatives, the pre-tactic must close each omitted branch.
         for alt in pending {
-            if let Some(g) = self.alt_goal(&alt, &[], false, num_eqs, generalized, to_clear)? {
+            if let (_, Some(g)) = self.alt_goal(&alt, &[], false, num_eqs, generalized, to_clear)? {
                 let Some(remaining) = self.run_alt_pre_tactic(g, &pre_tactic)? else { continue };
                 out.extend(remaining.iter().copied());
                 if !remaining.is_empty() && alts_stx.is_some() {
@@ -785,13 +817,13 @@ impl<C: Core> Elab<C> {
     fn check_alt_names(&mut self, alts: &[Alt], lhss: &[(Syntax, Syntax)]) -> R<()> {
         let mut seen: Vec<Name> = Vec::new();
         let mut invalid: Vec<(Syntax, Option<Name>)> = Vec::new();
-        for (i, (lhs, _)) in lhss.iter().enumerate() {
+        for (i, (lhs, alt)) in lhss.iter().enumerate() {
             // `getAltName`: a hole in place of `@? name` is the wildcard.
             let head = lhs.arg(1);
             let wildcard = head.kind() == self.k.hole;
             let id = head.arg(1);
             if wildcard && i != lhss.len() - 1 {
-                return self.with_ref(lhs, |_| err("Invalid occurrence of the wildcard alternative `| _ => ...`: It must be the last alternative"));
+                return self.with_ref(alt, |_| err("Invalid occurrence of the wildcard alternative `| _ => ...`: It must be the last alternative"));
             }
             if wildcard {
                 continue;
@@ -801,15 +833,15 @@ impl<C: Core> Elab<C> {
                     let n = self.m.st_ref().names.erase_macro_scopes(n);
                     if seen.contains(&n) {
                         let msg = format!("Duplicate alternative name `{}`", self.m.st_ref().names.display(n));
-                        self.throw_or_log_error_at(lhs, msg)?;
+                        self.throw_or_log_error_at(alt, msg)?;
                     } else {
                         seen.push(n);
                         if !alts.iter().any(|a| a.name == n) {
-                            invalid.push((lhs.clone(), Some(n)));
+                            invalid.push((alt.clone(), Some(n)));
                         }
                     }
                 }
-                None => invalid.push((lhs.clone(), None)),
+                None => invalid.push((alt.clone(), None)),
             }
         }
         if invalid.is_empty() {
@@ -818,12 +850,12 @@ impl<C: Core> Elab<C> {
         let unhandled: Vec<String> =
             alts.iter().filter(|a| !seen.contains(&a.name)).map(|a| format!("`{}`", self.m.st_ref().names.display(a.name))).collect();
         let msg = if unhandled.is_empty() { "There are no unhandled alternatives".to_string() } else { format!("Expected {}", or_list(&unhandled)) };
-        for (lhs, n) in invalid {
+        for (alt, n) in invalid {
             let text = match n {
                 None => format!("Missing alternative name: {msg}"),
                 Some(n) => format!("Invalid alternative name `{}`: {msg}", self.m.st_ref().names.display(n)),
             };
-            self.throw_or_log_error_at(&lhs, text)?;
+            self.throw_or_log_error_at(&alt, text)?;
         }
         Ok(())
     }
@@ -860,34 +892,84 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Elaborate an explicit alternative's RHS on one goal left by the pre-tactic.
-    fn eval_alt_rhs(&mut self, g: u32, rhs: &Syntax, out: &mut Goals) -> R<()> {
+    /// Lean's `evalAlt`: an explicit alternative's RHS on one goal left by the pre-tactic, under `withCaseRef arrow
+    /// rhs`, in the tactic info of the alternative's left-hand side and arrow (`info_stx`, of the tactic `kind`)
+    /// with the alternative's infos (`add_info`).
+    #[allow(clippy::too_many_arguments)]
+    fn eval_alt_rhs(&mut self, g: u32, rhs: &Syntax, arrow: &Syntax, info_stx: &Syntax, kind: Name, out: &mut Goals, add_info: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
         let mut gs = vec![g];
-        if rhs.kind() == self.k.hole || rhs.kind() == self.k.synthetic_hole {
-            // Lean's `evalAlt` elaborates these RHSs as terms, leaving the holes as goals.
-            let saved = std::mem::replace(&mut self.holes_as_synthetic_opaque, true);
-            let r = self.tac_refine(rhs, &mut gs);
-            self.holes_as_synthetic_opaque = saved;
-            r?;
-            for &new in &gs {
-                let d = self.m.mdecl(new);
-                if d.user_name.is_anon() {
-                    let tag = self.m.mdecl(g).user_name;
-                    self.m.set_mvar_user_name(new, tag);
+        let case_ref = Syntax::node(self.k.null, vec![arrow.clone(), rhs.clone()]);
+        self.with_ref(&case_ref, |me| {
+            if rhs.kind() == me.k.hole || rhs.kind() == me.k.synthetic_hole {
+                // Lean's `evalAlt` elaborates these RHSs as terms, leaving the holes as goals.
+                me.with_tactic_info(info_stx, kind, &mut gs, |me, gs| {
+                    add_info(me)?;
+                    let saved = std::mem::replace(&mut me.holes_as_synthetic_opaque, true);
+                    let r = me.tac_refine(rhs, gs);
+                    me.holes_as_synthetic_opaque = saved;
+                    r
+                })?;
+                for &new in &gs {
+                    let d = me.m.mdecl(new);
+                    if d.user_name.is_anon() {
+                        let tag = me.m.mdecl(g).user_name;
+                        me.m.set_mvar_user_name(new, tag);
+                    }
                 }
+                out.extend(gs);
+                return Ok(());
             }
-            out.extend(gs);
+            // `closeUsingOrAdmit (withInfo (evalTactic rhs))`.
+            me.close_using_or_admit(&mut gs, |me, gs| me.with_tactic_info(info_stx, kind, gs, |me, gs| {
+                add_info(me)?;
+                me.eval_tactic(rhs, gs)
+            }))
+        })
+    }
+
+    /// `evalAlts`' `addInfo`: the alternative's constructor at its name (`addConstInfo`), and its variables at the
+    /// fields `fields` of the goal `goal` they name (`saveAltVarsInfo`).
+    fn alt_add_info(&mut self, lhs: &Syntax, decl: Option<Name>, goal: u32, fields: &[u32], explicit: bool) -> R<()> {
+        if !self.info.enabled {
             return Ok(());
         }
-        // `closeUsingOrAdmit (evalTactic rhs)`.
-        self.close_using_or_admit(&mut gs, |me, gs| me.eval_tactic(rhs, gs))
+        if let Some(d) = decl {
+            // `getAltNameStx`.
+            let head = lhs.arg(1);
+            let name_stx = if head.kind() == self.k.hole { head } else { head.arg(1) };
+            let c = self.m.find(d).expect("an alternative's constructor");
+            let lparams = c.lparams.clone();
+            let us: Vec<_> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+            let e = self.m.st().cnst(d, &us);
+            self.add_term_info(&name_stx, e, None, None, super::info_tree::Elaborator::Anonymous, false);
+        }
+        let saved = self.m.lctx();
+        let r = self.with_save_info_context(|me| {
+            me.enter_goal(goal);
+            let vars = lhs.arg(2).args().to_vec();
+            let mut i = 0;
+            for &f in fields {
+                if explicit || me.m.fdecl(f).bi == BI::Default {
+                    if let Some(v) = vars.get(i) {
+                        let x = me.m.st().fvar(f);
+                        me.add_local_var_info(v, x);
+                        i += 1;
+                    }
+                }
+            }
+            Ok(())
+        });
+        self.m.set_lctx(saved);
+        r
     }
 
     /// An alternative's goal with its fields introduced, the equations unified, the generalized
     /// variables reintroduced and the targets cleared; `None` when unreachable.
-    fn alt_goal(&mut self, alt: &Alt, vars: &[Name], explicit: bool, num_eqs: usize, generalized: usize, to_clear: &[u32]) -> R<Option<u32>> {
-        let (_, g) = self.intro_n(alt.goal, alt.info.num_fields, vars, !explicit, false)?;
-        let Some((g, fsub)) = self.unify_eqs(num_eqs, g, FVarSubst::default(), None)? else { return Ok(None) };
+    /// First the goal the fields are introduced in, and the fields.
+    fn alt_goal(&mut self, alt: &Alt, vars: &[Name], explicit: bool, num_eqs: usize, generalized: usize, to_clear: &[u32]) -> R<((u32, Vec<u32>), Option<u32>)> {
+        let (fields, g) = self.intro_n(alt.goal, alt.info.num_fields, vars, !explicit, false)?;
+        let introduced = (g, fields);
+        let Some((g, fsub)) = self.unify_eqs(num_eqs, g, FVarSubst::default(), None)? else { return Ok((introduced, None)) };
         let mut g = g;
         if alt.info.proves_motive && generalized > 0 {
             g = self.intro_n(g, generalized, &[], false, true)?.1;
@@ -900,7 +982,7 @@ impl<C: Core> Elab<C> {
             };
             g = self.try_clear(g, x);
         }
-        Ok(Some(g))
+        Ok((introduced, Some(g)))
     }
 
     /// Lean's `elabElimTargets`: the targets of goal `g`, where a target that is not a variable, a
@@ -1182,7 +1264,7 @@ impl<C: Core> Elab<C> {
         self.m.assign(g, app.app);
         let mut out = Vec::new();
         for alt in app.alts {
-            let Some(g) = self.alt_goal(&alt, vars, false, ts.len(), 0, &news)? else { continue };
+            let (_, Some(g)) = self.alt_goal(&alt, vars, false, ts.len(), 0, &news)? else { continue };
             self.goal_type(g);
             let named = vars.get(field).and_then(|&n| self.resolve_local(n)).map(|(x, _)| self.m.fvar_id(x));
             out.push((g, named));

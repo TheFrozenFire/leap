@@ -596,7 +596,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
         }
         if Frontend::is_eoi(&cx.ps, &stx) {
             e.enter_top_level_command(&stx, &fe.file.src);
-            if let Err(x) = e.lean_meta_frontend_linters(&stx.to_syntax()) {
+            let eoi = stx.to_syntax();
+            e.elab_eoi(&eoi);
+            if let Err(x) = e.lean_meta_frontend_linters(&eoi) {
                 return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: None, kind: None, reason: message(e, x) });
             }
             let errors = e.command_logged_errors();
