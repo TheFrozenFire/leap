@@ -325,9 +325,7 @@ impl<C: Core> Elab<C> {
         if let Some(c) = self.structure_aux_info(flat) {
             return Ok(read(c));
         }
-        let text = format!("Unknown constant `{}`", self.m.st_ref().names.display(flat));
-        let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::UnknownConstant(flat), args: Vec::new() };
-        Err(Ex::Error(self.structured_message(text, msg)))
+        Err(Ex::Error(self.unknown_constant(flat)))
     }
 
     /// `instantiateValueLevelParams` for flat constructors and field defaults uses definition and theorem bodies.

@@ -278,7 +278,7 @@ impl<C: Core> Elab<C> {
         // One group for the realization, its nested realizations' effects among its own.
         if r.is_ok() && self.effects.consts.len() > consts {
             self.realized_effects.truncate(groups);
-            self.realized_effects.push((self.effects.consts[consts..].to_vec(), self.effects.entries[entries..].to_vec()));
+            self.realized_effects.push((self.effects.consts[consts..].to_vec(), self.effects.entries.since(entries)));
         }
         self.module_matchers.truncate(matchers);
         self.module_aux_lemmas.truncate(aux_lemmas);

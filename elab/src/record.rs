@@ -9,6 +9,13 @@ use serde_json::{json, Map, Value};
 /// Where a record's entry applies: everywhere, or in a namespace's scope (`scoped`).
 pub type Scope = Option<Name>;
 
+/// The environment layer a record was taken in: the module's (`MODULE_LAYER`), or a Lean environment that native work
+/// Lean code entered made (a callback's, a command Lean code elaborates natively). Such a layer is bound to the
+/// constants epoch the Lean environment takes when the native work returns, and its records go when Lean code drops
+/// that environment, as its constants do.
+pub type RecordLayer = u32;
+pub const MODULE_LAYER: RecordLayer = 0;
+
 /// The kinds whose record is a declaration's name alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tag {
