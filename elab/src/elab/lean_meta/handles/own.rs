@@ -30,15 +30,13 @@ impl Published {
         if !self.nodes.contains(&o) { self.nodes.insert(State::retain(o)); }
     }
 
-    /// Certify the graph below `root` and index every certified compound, so that a later state
-    /// sharing any of it stops there: each object is certified once, whatever states share it. A
-    /// compound with only one owner is reached by only one edge, so it needs no cycle-path entry. A
-    /// cycle reachable from the root has a node with an incoming edge from within and from outside it.
+    /// Certify the root and shared subtrees. A compound with only one owner is reached by only one
+    /// edge, so it needs no path entry and its parent keeps it alive. A cycle reachable from the
+    /// root has a node with an incoming edge from within and from outside the cycle.
     fn immutable<const DELTA: bool>(&mut self, root: O, previous: O, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
         let mut pending = vec![(root, previous, false)];
         let mut path = rustc_hash::FxHashSet::default();
         while let Some((o, prior, visited)) = pending.pop() {
-            super::super::meters::walked(1);
             if visited {
                 path.remove(&o);
                 if unsafe { is_persistent(o) } {
@@ -52,7 +50,7 @@ impl Published {
             if DELTA && o == prior { continue; }
             let rc = unsafe { (*o).rc };
             if rc == 0 && (images.contains(o as usize) || persistent.contains(o as usize)) { continue; }
-            if self.nodes.contains(&o) { continue; }
+            if rc > 1 && self.nodes.contains(&o) { continue; }
             // Only the certification walk reads these slices. The root owns every visited edge.
             let (fields, count) = unsafe {
                 match tag(o) {
@@ -66,8 +64,10 @@ impl Published {
                 }
             };
             if count == 0 { continue; }
-            if (o == root || rc != 1) && !path.insert(o) { return false; }
-            pending.push((o, bx(0), true));
+            if o == root || rc != 1 {
+                if !path.insert(o) { return false; }
+                pending.push((o, bx(0), true));
+            }
             let fields = unsafe { std::slice::from_raw_parts(fields, count) };
             for (index, &field) in fields.iter().enumerate().rev() {
                 if !is_scalar(field) && !field.is_null() {
@@ -231,7 +231,6 @@ impl Objects {
         let result = (|| {
             while let Some((o, prior, ready)) = stack.pop() {
                 if is_scalar(o) || o.is_null() { continue; }
-                super::super::meters::walked(1);
                 let key = o as usize;
                 if !ready {
                     if let Some((value, _)) = values.get_mut(&o) {
