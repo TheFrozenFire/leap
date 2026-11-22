@@ -6,7 +6,9 @@ through stock Lean and through leap-elab.
 under `perf stat`: exit, output, pass, instructions), and for the files stock passes, each file's import header built
 by stock (stock's reference for the module: stock writes no .olean for a file with errors, and only our messages and
 status are read) and stock's exports of Init, Std, Lean and those headers. They depend on the toolchain, the pinned
-tests and the exporter (PREP/key.json), not on the commit; run it under shared-write.
+tests and the exporter (PREP/key.json), not on the commit; run it under shared-write. `run.py exports` makes only the
+exports again, from the headers already in PREP (what `land` runs, under the same shared-write as the projects'
+re-export, when the export identity changes).
 
 `run.py build OUT K/N [DIR/NAME.lean...]` builds shard K of N of those files (of the files named, if any) with this
 checkout's leap-elab into OUT/ours-K.jsonl: each file a project module `DIR.NAME` of a checkout of links to the test
@@ -252,6 +254,17 @@ def prepare():
     (tmp / 'header-failed.txt').write_text(''.join(f'{d}/{name}.lean\n' for (d, name), ok in built.items() if not ok))
     (ph / 'LeanTestsAll.lean').write_text(''.join(f'import «{d}».«{n}»\n' for d, n in (m.split('.', 1) for m in modules)))
     run([LEAN, '-R', ph, '-o', phb / 'LeanTestsAll.olean', ph / 'LeanTestsAll.lean'], env)
+    make_exports(tmp)
+    shutil.rmtree(PREP, ignore_errors=True)
+    tmp.rename(PREP)
+
+
+def make_exports(base):
+    """BASE/inputs: stock's exports of Init, Std, Lean and the headers built in BASE/header-build (LeanTestsAll), as
+    leap-elab builds on them (module records, stock metadata, parser export, kernel export), and BASE/key.json, the
+    exporter trees they come from."""
+    ph, phb, inputs = base / 'header', base / 'header-build', base / 'inputs'
+    env = dict(os.environ, LEAN_PATH=f'{phb}:{LIB}', PATH=f'{TOOLCHAIN / "bin"}:{os.environ["PATH"]}')
     inputs.mkdir()
     exporter = ROOT / 'bench/term-elab/export/.lake/build/bin/leapexport'
     run([TOOLCHAIN / 'bin/lake', 'build', '-q'], env, cwd=ROOT / 'bench/term-elab/export')
@@ -267,12 +280,29 @@ def prepare():
             d, n = q.split('.', 1)
             plain = n.replace('«', '').replace('»', '')
             for f in (phb / d).glob(f'{plain}.*'):
-                (phb / d / (n + f.name[len(plain):])).symlink_to(f.name)
+                link = phb / d / (n + f.name[len(plain):])
+                if not link.is_symlink():
+                    link.symlink_to(f.name)
     tree = lambda p: subprocess.run(['git', '-C', str(ROOT), 'rev-parse', f'HEAD:{p}'], capture_output=True, text=True).stdout.strip()
-    (tmp / 'key.json').write_text(json.dumps({p: tree(p) for p in ('bench/term-elab/export', 'bench/term-elab/TermElab.lean',
-                                                                    'bench/file-build/ParseExport.lean', 'bench/lean-tests/run.py')}) + '\n')
-    shutil.rmtree(PREP, ignore_errors=True)
-    tmp.rename(PREP)
+    (base / 'key.json').unlink(missing_ok=True)
+    (base / 'key.json').write_text(json.dumps({p: tree(p) for p in ('bench/term-elab/export', 'bench/term-elab/TermElab.lean',
+                                                                     'bench/file-build/ParseExport.lean', 'bench/lean-tests/run.py')}) + '\n')
+
+
+def exports():
+    """PREP's exports made again with this checkout's exporters (make_exports), into a new directory renamed into
+    place, its stock results and headers kept."""
+    stage = PREP.with_name('exports.new')
+    shutil.rmtree(stage, ignore_errors=True)
+    stage.mkdir()
+    for d in ('header', 'header-build'):
+        (stage / d).symlink_to(PREP / d)
+    make_exports(stage)
+    shutil.rmtree(PREP / 'inputs')
+    (stage / 'inputs').rename(PREP / 'inputs')
+    (PREP / 'key.json').unlink(missing_ok=True)
+    (stage / 'key.json').rename(PREP / 'key.json')
+    shutil.rmtree(stage)
 
 
 def shard_targets(prep, shard, shards, files=()):
@@ -492,6 +522,8 @@ def build_shard(work, targets, checkpoints, results):
 if __name__ == '__main__':
     if sys.argv[1] == 'prepare':
         prepare()
+    elif sys.argv[1] == 'exports':
+        exports()
     else:
         k, n = map(int, sys.argv[3].split('/'))
         try:

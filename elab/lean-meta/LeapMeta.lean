@@ -1890,31 +1890,13 @@ unsafe def sameLCNFEntries (env : Environment) (ext : Name)
     return true
   return (← compare.toIO { fileName := "", fileMap := default } { env }).1
 
-/-- The compilations `env`'s module postponed and has not resumed, each group once (not those of the modules it
-imports, which its importers take from those modules). -/
-def pendingCompilations (env : Environment) : Array Compiler.LCNF.PostponedCompileDecls := Id.run do
-  let ext := Compiler.LCNF.postponedCompileDeclsExt
-  let pending := ext.getState env
-  let mut seen : NameSet := {}
-  let mut groups := #[]
-  for group in ext.getEntries env do
-    if let some name := group.declNames[0]? then
-      if !seen.contains name && pending.find? name == some group then
-        seen := seen.insert name
-        groups := groups.push group
-  return groups.reverse
-
-/-- The entries extension `ext` exports at each olean level. A module exports its still-pending compilation groups
-so a demand from an importer can resume them in the producer's environment. -/
+/-- The entries extension `ext` exports at each olean level. -/
 unsafe def exportEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) :
     OLeanEntries (Array EnvExtensionEntry) :=
-  if ext.name == Compiler.LCNF.postponedCompileDeclsExt.name then
-    ⟨#[], #[], (pendingCompilations env).map unsafeCast⟩
-  else
-    let mode := match ext.toEnvExtension.asyncMode with
-      | .async _ => .sync
-      | m => m
-    ext.exportEntriesFn env (ext.getState (asyncMode := mode) env)
+  let mode := match ext.toEnvExtension.asyncMode with
+    | .async _ => .sync
+    | m => m
+  ext.exportEntriesFn env (ext.getState (asyncMode := mode) env)
 
 /-- The state of Lean's `exportedAxiomsExt` (`Lean.Util.CollectAxioms`, private there): each imported module's entries,
 sorted by `Name.quickLt`. -/
@@ -3123,61 +3105,6 @@ def parserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension
 
 /-- The `[init]` declarations the build's process has run. -/
 initialize ranInits : IO.Ref NameSet ← IO.mkRef {}
-
-/-- Compile the module's initializers for importers, or all of its remaining groups for complete IR output. -/
-def finishCompilationCommand (complete : Bool) (demanded : Array Name) : Command.CommandElab := fun _ => Command.liftCoreM do
-  let opts ← getOptions
-  if complete then
-    let opts := Compiler.compiler.inLeanIR.set (maxHeartbeats.set opts 0) true
-    withReader (fun ctx => { ctx with options := opts, maxHeartbeats := 0 }) do
-      for group in pendingCompilations (← getEnv) do
-        for name in group.declNames do
-          Compiler.LCNF.resumeCompilation name opts
-  else
-    for name in demanded do
-      Compiler.LCNF.resumeCompilation name opts
-    let inits := (regularInitAttr.ext.getState (← getEnv)).2.foldl (init := #[]) fun acc decl initDecl => acc.push (decl, initDecl)
-    for (decl, initDecl) in inits do
-      for n in [decl, initDecl] do
-        if (Compiler.LCNF.postponedCompileDeclsExt.getState (← getEnv)).contains n then
-          Compiler.LCNF.resumeCompilation n opts
-
-/-- Resume a finished module's pending group in its completed environment. -/
-def resumeProducerCompilation (env : Environment) (decl : Name) (opts : Options)
-    (ctx : Core.Context) :
-    EIO Exception (Option Environment × Option (MessageLog × PersistentArray TraceElem)) := do
-  let action : CoreM (Option Environment) := withoutExporting do
-    unless (Compiler.LCNF.postponedCompileDeclsExt.getState (← getEnv)).contains decl do
-      return none
-    Compiler.LCNF.resumeCompilation decl opts
-    return some (← getEnv)
-  let (env, state) ← action.run ctx { env }
-  let diagnostics := if state.messages.reportedPlusUnreported.isEmpty && state.traceState.traces.isEmpty then none
-    else some (state.messages, state.traceState.traces)
-  return (if state.messages.hasErrors then none else env, diagnostics)
-
-/-- Demand code from a runtime entry that only has a persistent environment and options. -/
-def resumeRuntimeCompilation (env : Environment) (decl : Name) (opts : Options) :
-    IO (Except String Environment) := do
-  let opts := maxHeartbeats.set opts 0
-  let (fileName, fileMap) ← fileRef.get
-  let ctx : Core.Context := { fileName, fileMap, options := opts }
-  let compile : CoreM Unit := Compiler.LCNF.resumeCompilation decl opts
-  match ← (compile.run ctx { env }).toBaseIO with
-  | .ok (_, state) =>
-    if state.messages.hasErrors then
-      let errors := state.messages.reportedPlusUnreported.toList.filter (·.severity matches .error)
-      return .error (String.intercalate "\n" (← errors.mapM (·.toString)))
-    return .ok state.env
-  | .error ex => return .error (← exceptionToString ex)
-
-def pendingCompilation (env : Environment) (decl : Name) : Option Compiler.LCNF.PostponedCompileDecls :=
-  (Compiler.LCNF.postponedCompileDeclsExt.getState env).find? decl
-
-def mergeProducerDiagnostics (diagnostics : MessageLog × PersistentArray TraceElem) : CoreM Unit :=
-  modify fun state => { state with
-    messages := state.messages ++ diagnostics.1
-    traceState.traces := state.traceState.traces ++ diagnostics.2 }
 
 /-- Lean's `runInitAttrForMod` for a module of the build that `env` imports as `mod` (at `modIdx`), in the build's one
 process: each `[init]` declaration at most once (`interpretedModInits`, per declaration since each module's importers
