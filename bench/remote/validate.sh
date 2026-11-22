@@ -21,9 +21,11 @@ echo "$sha" > "$out/revision"
 # 0, results missing lines or modules, or out of memory) runs again on a VM of its own; one that is incomplete again is
 # listed in OUT/incomplete.txt, and its partial results never reach OUT.
 lanes=(
-  "term verification-comppoly verification-compstark verification-aeneas files-comppoly rc-check interp"
-  "files-aeneas files-compstark rc-check-interp"
+  "term verification-comppoly verification-compstark verification-aeneas files-comppoly perf-comppoly rc-check interp"
+  "files-aeneas files-compstark perf-aeneas perf-compstark rc-check-interp"
 )
+perf_tree=/home/agent/validate/performance
+perf_suite=$(cat "$repo/bench/file-build/guards.txt" "$repo/bench/validate-part.sh" | sha256sum | cut -d' ' -f1)
 start=$(date +%s)
 # The parts, and (complete.txt) those that completed: validate-board.sh leaves out the others.
 for l in "${lanes[@]}"; do for g in $l; do printf '%s\n' ${g//+/ }; done; done > "$out/parts.txt"
@@ -97,9 +99,13 @@ lane() {
     echo "target $(grep -o 'target-cpu=[a-z0-9-]*' "$repo/elab/build.sh" | head -1)" >> "$out/cpus.txt"
     # Lean code runs from native code (leap-elab's default), which shapes the instructions too.
     echo "native on" >> "$out/cpus.txt"
+    echo "performance-suite $perf_suite" >> "$out/cpus.txt"
     if vm_ssh_for 2400 "$id" ". /home/agent/.remote-env && cd $tree/elab && ./build.sh && cd lean-meta && lake build -q" > "$out/build.log" 2>&1; then
       vm_rsync "$id" -a "$id:$tree/elab/target/release/leap-elab" "$products/"
       vm_rsync "$id" -a "$id:$tree/elab/lean-meta/.lake" "$products/"
+      if vm_ssh_for 1200 "$id" ". /home/agent/.remote-env && cd $tree/elab && RUSTFLAGS=-Ctarget-cpu=x86-64-v3 cargo build --release -q --target-dir target/performance" > "$out/performance-build.log" 2>&1; then
+        vm_rsync "$id" -a "$id:$tree/elab/target/performance/release/leap-elab" "$products/leap-elab-perf"
+      fi
       touch "$products/built"
     else
       touch "$products/failed"
@@ -113,6 +119,10 @@ lane() {
     vm_rsync "$id" -a --delete "$products/.lake" "$id:$tree/elab/lean-meta/"
   fi
   [ -e "$products/built" ] || return 0
+  if [ -s "$products/leap-elab-perf" ]; then
+    vm_ssh "$id" "rm -rf $perf_tree && mkdir -p $perf_tree/elab/target/release && ln -s $tree/elab/lean-meta $perf_tree/elab/lean-meta"
+    vm_rsync "$id" -a "$products/leap-elab-perf" "$id:$perf_tree/elab/target/release/leap-elab"
+  fi
   for group in $parts; do
     for part in ${group//+/ }; do
       ! grep -qx "$part" "$out/complete.txt" 2>/dev/null || continue
@@ -128,6 +138,7 @@ lane() {
         echo "$part on $id ($cpu, $vtype): $(elapsed $t), exit $status, VM $state${why:+, incomplete: $why}" >> "$out/timing.txt"
         echo "$part $cpu, $vtype" >> "$out/cpus.txt"
         [ "$(vm_ssh "$id" "awk '\$1 == \"oom_kill\" {print \$2}' /proc/vmstat")" = "$oom" ] || why="ran out of memory${why:+, $why}"
+        [ "$part" = "${part#perf-}" ] || [ -s "$products/leap-elab-perf" ] || why="release build failed"
         [ -n "$why" ] || echo "$part" >> "$out/complete.txt"
         if [ -n "$why" ]; then
           # Its partial results never reach the board; on its first try it runs again on a VM of its own.
@@ -146,7 +157,7 @@ lane() {
   done
   # The parts' results that validate-board.sh reads and keeps, and their logs.
   vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
-    --include='/files/*/status.jsonl' --include='/files/*/memory-samples.jsonl' --include='/files/*/memory.json' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' \
+    --include='/performance/files/*/status.jsonl' --include='/files/*/status.jsonl' --include='/files/*/memory-samples.jsonl' --include='/files/*/memory.json' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' \
     --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*/memory*.json*' --include='/rc-check-interp/*.report' --include='/interp/*.report' --exclude='*' "$id:$out/" "$out/"
   vm_ssh "$id" "rm -rf $out"
   native_objects_put "$id" /home/agent/validate/.native-marker
@@ -161,8 +172,13 @@ lane() {
 # beside OUT), so that a dropped connection costs a reconnect, not the part; prints its exit status (124 when it has
 # not ended after 45 minutes, 255 when the VM cannot be reached for 10 minutes on end). Its log goes to part-PART.log.
 run_part() {
-  local id=$1 part=$2 f=$out/.part-$2 t down=0 status
-  vm_ssh "$id" "rm -f $f.*; setsid nohup bash -c 'echo \$\$ > $f.pgid; . /home/agent/.remote-env; grep -m1 \"model name\" /proc/cpuinfo; /usr/bin/time -f \"peak %M KB, %e s\" $partsh $tree $out $part; echo \$? > $f.status.tmp; mv $f.status.tmp $f.status' > $f.log 2>&1 < /dev/null &" || { echo 255; return; }
+  local id=$1 part=$2 f=$out/.part-$2 t down=0 status checkout=$tree targets=
+  if [[ $part = perf-* ]]; then
+    [ -s "$products/leap-elab-perf" ] || { echo 1; return; }
+    checkout=$perf_tree
+    targets=$(awk -v p="${part#perf-}" '$1 == p {print $2}' "$repo/bench/file-build/guards.txt" | paste -sd ' ' -)
+  fi
+  vm_ssh "$id" "rm -f $f.*; setsid nohup bash -c 'echo \$\$ > $f.pgid; . /home/agent/.remote-env; grep -m1 \"model name\" /proc/cpuinfo; /usr/bin/time -f \"peak %M KB, %e s\" $partsh $checkout $out $part $targets; echo \$? > $f.status.tmp; mv $f.status.tmp $f.status' > $f.log 2>&1 < /dev/null &" || { echo 255; return; }
   t=$(date +%s)
   while :; do
     sleep 15
@@ -185,6 +201,7 @@ part_results() {
     term) echo "$out/term" ;;
     verification-*) echo "$out/verification/term/${1#verification-} $out/verification/tac/${1#verification-}" ;;
     files-*) echo "$out/files/${1#files-}" ;;
+    perf-*) echo "$out/performance/files/${1#perf-}" ;;
     rc-check|rc-check-interp) echo "$out/$1" ;;
     interp) echo "$out/interp" ;;
   esac
@@ -206,6 +223,9 @@ part_incomplete() {
     files-*)
       local p=${part#files-}
       vm_ssh "$id" "n=\$(wc -l < $s/baseline-run/out/$p/files.txt); m=\$(wc -l < $out/files/$p/status.jsonl 2>/dev/null || echo 0); [ \"\$m\" = \"\$n\" ] || echo \"\$m of \$n modules\"; grep -q '^file build: ' $out/files/$p.log || echo 'no final summary'" ;;
+    perf-*)
+      local p=${part#perf-}
+      vm_ssh "$id" "test -s $out/performance/files/$p/status.jsonl || echo 'no measurements'" ;;
     rc-check|rc-check-interp) vm_ssh "$id" "for p in aeneas comppoly compstark; do [ -e $out/$part/\$p.report ] || grep -q '^file build: ' $out/$part/\$p.log 2>/dev/null || echo \"\$p: no final summary\"; done" ;;
     interp) vm_ssh "$id" "for x in native off; do [ -s $out/interp/\$x/verification/tac/aeneas/gate.jsonl ] || echo \"\$x: no verification results\"; grep -q '^file build: ' $out/interp/\$x/files.log 2>/dev/null || echo \"\$x: no final summary\"; done" ;;
   esac | tr '\n' ';' | sed 's/;$//; s/;/; /g'
@@ -216,6 +236,10 @@ for prev in "$(dirname "$out")"/*; do
   [ "$prev" != "$out" ] && [ "$(cat "$prev/revision" 2>/dev/null)" = "$sha" ] && [ ! -e "$prev/passes.txt" ] || continue
   for part in $(cat "$prev/complete.txt" 2>/dev/null); do
     ! grep -qx "$part" "$out/complete.txt" 2>/dev/null || continue
+    if [[ $part = perf-* ]]; then
+      grep -qx "performance-suite $perf_suite" "$prev/cpus.txt" || continue
+      grep -qx "shared data generation $SHARED_PINNED" "$prev/timing.txt" || continue
+    fi
     for r in $(part_results "$part"); do
       src=$prev${r#"$out"}
       [ -e "$src" ] && mkdir -p "$(dirname "$r")" && cp -a "$src" "$(dirname "$r")/"

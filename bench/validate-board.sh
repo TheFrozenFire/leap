@@ -60,6 +60,7 @@ def of_missing(item):
 sys.dont_write_bytecode = True
 sys.path.insert(0, f'{repo}/bench')
 from passes import passes
+from performance import comparable_projects, compare, cpu_settings, files, regression, stock_costs
 items, heads = passes(out)
 (out / 'passes.txt').write_text(''.join(f'{p}\n' for p in sorted(items)))
 # The previous run: of the other runs beside OUT, the one at the closest ancestor of OUT's revision (validations can
@@ -89,7 +90,14 @@ if runs:
     if missing:
         print(f'INCOMPLETE: parts {" ".join(missing)} did not complete; the comparison leaves their items out')
     (out / 'previous').write_text(f'{prev.name}\n')
-    (out / 'newly-failing.txt').write_text(''.join(f'{p}\n{report(p)}' for p in sorted(before - items)))
+    projects = {p for p in comparable_projects(prev, out) if f'perf-{p}' not in missing}
+    costs = stock_costs(repo, (prev / 'revision').read_text().strip(), rev)
+    performance = {c.item: c.report() for c in compare(files(prev / 'performance'), files(out / 'performance'), projects)
+                   if regression(c) and c.increase > costs.get(c.item, (0, ''))[0]}
+    failing = (before - items) | performance.keys()
+    (out / 'newly-failing.txt').write_text(''.join(
+        f'{p}\n    {performance[p]}\n' if p in performance else f'{p}\n{report(p)}' for p in sorted(failing)
+    ))
     print(f'against {prev.name} ({(prev / "revision").read_text().strip()[:12]}):')
     # A newly failing item can be the shared data's when the two runs read different generations of it
     # (OUT/generation-changed.txt; the bisection checks it at both revisions).
@@ -102,10 +110,7 @@ if runs:
         print(f'  {note}')
     # Instruction counts depend on the build's target, on whether Lean code ran from native code, and on each part's
     # processor (cpus.txt).
-    def cpus(p):
-        f = p / 'cpus.txt'
-        return dict(l.split(' ', 1) for l in f.read_text().splitlines() if ' ' in l) if f.exists() else {}
-    a, b = cpus(prev), cpus(out)
+    a, b = cpu_settings(prev), cpu_settings(out)
     if a.get('target') != b.get('target'):
         print(f'  new reference: built for {b.get("target", "an unknown target")}, the previous run for '
               f'{a.get("target", "an unknown target")}; instruction counts are NOT comparable with it')
@@ -117,8 +122,10 @@ if runs:
     differ = sorted(k for k in a.keys() & b.keys() if k not in ('target', 'native') and a[k] != b[k])
     if differ:
         print('  instruction counts are NOT comparable with it: ' + ', '.join(f'{k} ran on {b[k]} here, {a[k]} there' for k in differ))
-    for p in sorted(before - items):
+    for p in sorted(failing):
         print(f'  newly failing: {p}')
+        if p in performance:
+            print(f'    {performance[p]}')
     for p in sorted(items - before):
         print(f'  newly passing: {p}')
 for h in heads:
