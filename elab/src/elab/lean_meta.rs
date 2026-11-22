@@ -814,7 +814,7 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
         if instances {
             use crate::info::{InstanceScopeAction, InstanceScopeEvent};
             let changes = instances::scope_changes(rt, env0, env1).map_err(tr)?;
-            let e = rt.host.elab();
+            let e = rt.elab();
             let after = e.m.info().instance_record_count() + registered_instances;
             let depth = e.scopes.len();
             for (i, change) in changes {
