@@ -203,16 +203,27 @@ def search(chain, group):
             break
         done = [r for r in ranges if r[1] - r[0] <= 1]
         open_ = [r for r in ranges if r[1] - r[0] > 1]
-        points = [sorted({lo + (hi - lo) * j // (SPLIT + 1) for j in range(1, SPLIT + 1)} - {lo, hi}) for lo, hi, _ in open_]
+        # The points: SPLIT evenly spaced commits inside the range among those not known to fail to build (a commit
+        # that does not build, such as a work-in-progress commit of a landed branch, says nothing about the items).
+        points = []
+        for lo, hi, _ in open_:
+            inner = [i for i in range(lo + 1, hi) if chain[i] not in broken]
+            points.append(sorted({inner[len(inner) * j // (SPLIT + 1)] for j in range(1, SPLIT + 1)}) if inner else [])
+        for (lo, hi, g), ps in zip(open_, points):
+            if not ps:
+                unbuildable.append((chain[lo] if lo >= 0 else None, chain[hi], g))
         results = run_round([(chain[p], g) for (lo, hi, g), ps in zip(open_, points) for p in ps])
         ranges = done
         for (lo, hi, g), ps in zip(open_, points):
+            if not ps:
+                continue
             # Each item narrows to the part between the last probe it passes at and the first it fails at.
             rest, prev = set(g), lo
             for p in ps:
                 f, built, unknown = results[chain[p]]
                 if not built:
                     broken.add(chain[p])
+                    continue
                 if missing := rest & unknown:
                     unresolved.append((chain[prev] if prev >= 0 else None, chain[hi], sorted(missing)))
                     rest -= missing
@@ -277,7 +288,7 @@ def branch(c):
     return 'main'
 
 
-culprits, unreproduced, broken, via, own_merge, unresolved = {}, [], set(), {}, set(), []
+culprits, unreproduced, broken, via, own_merge, unresolved, unbuildable = {}, [], set(), {}, set(), [], []
 data, prev_broken = [], False
 if (newer := passing_again()):
     stopped = f'{newer} shows the items passing again'
@@ -335,6 +346,9 @@ if data:
 if prev_broken:
     why = 'its exporter writes another export format than the probed generation has' if prev in refused else 'it did not build in a focused run'
     lines.append(f'the previous run\'s revision {prev[:12]} was not probed ({why}): the culprits are not checked against it')
+for lo, hi, g in unbuildable:
+    lines.append(f'between {lo[:12] if lo else "the previous revision"} and {hi[:12]}, whose commits in between do not build:')
+    lines += [f'  {i}' for i in g]
 for lo, hi, g in unresolved:
     lines.append(f'unresolved between {lo[:12] if lo else "the previous revision"} and {hi[:12]}:')
     lines += [f'  {i}' for i in g]
