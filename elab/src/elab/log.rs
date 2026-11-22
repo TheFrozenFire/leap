@@ -26,6 +26,40 @@ pub(super) struct Message {
     pub lean: Option<LeanMessage>,
 }
 
+/// The module's message lines (`M.messages`), with the positions in them that the module's state refers to: where
+/// the kernel's refusals of the last batch go, and whether the last line is still open. Taking the lines ends both.
+#[derive(Default)]
+pub(super) struct ModuleMessages {
+    lines: Vec<String>,
+    /// The number of lines when the last batch of declarations went to the kernel: its refusals' messages go there,
+    /// after the messages of the command that added them.
+    kernel_mark: usize,
+    /// Whether the last line is one the module printed without ending it (`print_console`).
+    open: bool,
+}
+
+impl ModuleMessages {
+    /// Add `line`, continuing a line the module printed without ending it.
+    fn push(&mut self, line: String) {
+        match self.lines.last_mut() {
+            Some(last) if self.open => last.push_str(&line),
+            _ => self.lines.push(line),
+        }
+        self.open = false;
+    }
+
+    /// Insert `lines` at the kernel mark, which moves past them.
+    fn insert_at_kernel_mark(&mut self, lines: Vec<String>) {
+        let n = lines.len();
+        self.lines.splice(self.kernel_mark..self.kernel_mark, lines);
+        self.kernel_mark += n;
+    }
+
+    fn take(&mut self) -> Vec<String> {
+        std::mem::take(self).lines
+    }
+}
+
 /// Saving a branch shares the log. A later restore can revisit either branch.
 #[derive(Default, Clone)]
 pub(super) struct MessageLog {
@@ -129,7 +163,7 @@ impl<C: Core> Elab<C> {
         let errors = self.messages.errors_since(0);
         let messages = std::mem::take(&mut self.messages);
         for line in Self::module_lines(&messages) {
-            self.module_line(line);
+            self.module_messages.push(line);
         }
         errors
     }
@@ -162,9 +196,7 @@ impl<C: Core> Elab<C> {
             };
             let lines = Self::module_lines(&std::mem::replace(&mut self.messages, outer));
             logged?;
-            let n = lines.len();
-            self.module_messages.splice(self.kernel_mark..self.kernel_mark, lines);
-            self.kernel_mark += n;
+            self.module_messages.insert_at_kernel_mark(lines);
             let Some(i) = consts.iter().position(|c| c.name == name) else { continue };
             match r.fallback {
                 Fallback::AtType => {
@@ -192,7 +224,7 @@ impl<C: Core> Elab<C> {
 
     /// A batch of declarations went to the kernel: its refusals' messages follow the messages logged so far.
     pub(crate) fn mark_kernel_batch(&mut self) {
-        self.kernel_mark = self.module_messages.len();
+        self.module_messages.kernel_mark = self.module_messages.lines.len();
     }
 
     /// Where `addDecl` added the declaration `n`: the current reference.
@@ -210,18 +242,9 @@ impl<C: Core> Elab<C> {
         }
         let (body, open) = match text.strip_suffix('\n') { Some(body) => (body, false), None => (text, true) };
         for line in body.split('\n') {
-            self.module_line(line.to_string());
+            self.module_messages.push(line.to_string());
         }
-        self.console_open = open;
-    }
-
-    /// Add `line` to the module's message lines, continuing a line the module printed without ending it.
-    fn module_line(&mut self, line: String) {
-        match self.module_messages.last_mut() {
-            Some(last) if self.console_open => last.push_str(&line),
-            _ => self.module_messages.push(line),
-        }
-        self.console_open = false;
+        self.module_messages.open = open;
     }
 
     pub(crate) fn logged_errors_message(&mut self) -> String {
@@ -231,8 +254,7 @@ impl<C: Core> Elab<C> {
 
     pub(crate) fn take_module_messages(&mut self) -> Vec<String> {
         self.command_logged_errors();
-        self.console_open = false;
-        std::mem::take(&mut self.module_messages)
+        self.module_messages.take()
     }
 }
 
@@ -291,6 +313,19 @@ mod tests {
         el.print_console("c\n");
         el.print_console("d");
         assert_eq!(el.take_module_messages(), ["1:0: info: first", "a", "", "bc", "d1:0: warning: own"]);
+    }
+
+    #[test]
+    fn the_kernel_mark_ends_with_the_module_messages() {
+        let mut el = elab();
+        let r = Syntax::missing();
+        el.log_at(&r, Severity::Information, "first".into()).unwrap();
+        el.command_logged_errors();
+        el.mark_kernel_batch();
+        el.take_module_messages();
+        el.module_messages.insert_at_kernel_mark(vec!["refused".into()]);
+        el.log_at(&r, Severity::Warning, "own".into()).unwrap();
+        assert_eq!(el.take_module_messages(), ["refused", "1:0: warning: own"]);
     }
 
 }
