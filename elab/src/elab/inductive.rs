@@ -321,8 +321,7 @@ impl<C: Core> Elab<C> {
                 let lctx = self.m.lctx();
                 let exporting = self.exporting();
                 if self.m.st_ref().names.is_private(cname) { self.set_exporting(false); }
-                let result = self.with_deprecation_context(v.deprecated, |me| me.with_auto_bound(|me| {
-                    let xs = me.elab_binders(&cbinders)?;
+                let result = self.with_deprecation_context(v.deprecated, |me| me.with_auto_bound(|me| me.elab_binders_then(&cbinders, |me, xs| {
                     let t = match &cty_stx {
                         Some(t) => {
                             let t = me.elab_type(t)?;
@@ -348,7 +347,7 @@ impl<C: Core> Elab<C> {
                     }
                     me.synthesize(Postpone::No)?;
                     Ok((xs, t))
-                }));
+                })));
                 self.set_exporting(exporting);
                 let ((xs, t), cautos) = result?;
                 let mut t = t;
@@ -668,8 +667,7 @@ impl<C: Core> Elab<C> {
                 // Lean's `elabFieldType`: the field's binders around its type.
                 let flctx = me.m.lctx();
                 me.auto_bound_forbidden.push(n);
-                let elaborated = me.with_auto_bound(|me| {
-                    let ys = me.elab_binders(&binders)?;
+                let elaborated = me.with_auto_bound(|me| me.elab_binders_then(&binders, |me, ys| {
                     let t = match ty_stx {
                         Some(t) => {
                             let ty = me.elab_type(t)?;
@@ -688,7 +686,7 @@ impl<C: Core> Elab<C> {
                     // implicits are added.
                     me.synthesize(Postpone::No)?;
                     Ok((me.m.mk_forall(&ys, t)?, ys.len()))
-                });
+                }));
                 me.auto_bound_forbidden.pop();
                 let ((t, nys), autos) = elaborated?;
                 let mut t = t;

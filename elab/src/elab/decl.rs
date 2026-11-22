@@ -1259,8 +1259,8 @@ impl<C: Core> Elab<C> {
         // The header under `withDeclName`: a fresh name generator.
         let decl_name = self.decl_name;
         let header_ref = self.header_ref(decl);
-        let (((binder_ids, bfvars), ty), autos) = self.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| me.with_aux_name_base(decl_name, |me| me.with_auto_bound(|me| {
-            let (binder_ids, bfvars): (Vec<Syntax>, Vec<Expr>) = me.elab_binders_ex(&binders)?.into_iter().unzip();
+        let (((binder_ids, bfvars), ty), autos) = self.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| me.with_aux_name_base(decl_name, |me| me.with_auto_bound(|me| me.elab_binders_ex_then(&binders, |me, xs| {
+            let (binder_ids, bfvars): (Vec<Syntax>, Vec<Expr>) = xs.into_iter().unzip();
             let ty = match &ty_stx {
                 Some(t) => me.elab_type(t)?,
                 None => me.m.new_type_mvar(),
@@ -1268,7 +1268,7 @@ impl<C: Core> Elab<C> {
             me.register_def_type_error(ty, decl, ty_stx.as_ref(), kind);
             me.synthesize(Postpone::No)?;
             Ok(((binder_ids, bfvars), ty))
-        }))))?;
+        })))))?;
         let mut ty = ty;
         let mut bfvars = self.add_auto_bound(autos, bfvars, std::slice::from_mut(&mut ty))?;
         let mut ty = self.m.instantiate_mvars(ty);
