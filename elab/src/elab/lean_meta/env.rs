@@ -2435,12 +2435,29 @@ fn exts_version(exts: O) -> R<usize> {
 /// The persistent extensions (their names, as strings and Lean names) whose states environment `env` has
 /// changed from those of `env0` (both borrowed).
 pub fn changed_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<(String, O, usize)>> {
+    changed_extensions_with(rt, env0, env, realize::version_state)
+}
+
+/// The overlay compares the states a native callback reads, including the module's live roots.
+pub(super) fn changed_overlay_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<(String, O, usize)>> {
+    changed_extensions_with(rt, env0, env, |rt, version, index| {
+        if version == 0 {
+            rt.host.exts.base.get(&index).map(|state| state.0)
+        } else {
+            realize::version_state(rt, version, index)
+        }
+    })
+}
+
+fn changed_extensions_with<C: Core>(
+    rt: &mut Rt<H<C>>, env0: O, env: O, at: impl Fn(&Rt<H<C>>, usize, usize) -> Option<O>,
+) -> R<Vec<(String, O, usize)>> {
     let (v0, v) = (exts_version(env_exts(env0)?)?, exts_version(env_exts(env)?)?);
     if v == v0 || v == 0 || v & (1 << 63) != 0 {
         return Ok(Vec::new());
     }
-    let at = |rt: &Rt<H<C>>, v: usize, i: usize| realize::version_state(rt, v, i);
     let idxs: Vec<usize> = rt.host.exts.versions[v - 1].keys().copied().filter(|&i| at(rt, v, i) != at(rt, v0, i)).collect();
+    if idxs.is_empty() { return Ok(Vec::new()); }
     let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
     let pexts = unsafe { *cell_val(r) };
     let mut out = Vec::new();
