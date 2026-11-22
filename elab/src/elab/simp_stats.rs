@@ -172,7 +172,7 @@ impl<C: Core> Elab<C> {
         }
         let mask = args.iter().map(|(_, arg)| match arg {
             SimpArgResult::AddEntries(entries) => entries.iter().any(|e| match e {
-                SimpEntry::Thm { thm, .. } => {
+                SimpEntry::Thm(thm) => {
                     // `usedThmIdOfSimpTheorem`.
                     let o = match thm.origin {
                         Origin::Decl { name, post, inv: false } => Origin::Decl { name: self.is_eqn_thm(name).unwrap_or(name), post, inv: false },

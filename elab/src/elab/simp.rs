@@ -218,6 +218,7 @@ pub(crate) const DEFAULT_PRIO: u32 = 1000;
 #[derive(Clone)]
 pub struct LocalThm {
     pub proof: LocalProof,
+    pub post: bool,
     pub perm: bool,
     pub rfl: bool,
     /// What it came from (Lean's `SimpTheorem.origin`): its identity in the statistics and for erasure.
@@ -292,8 +293,7 @@ pub struct SimpCtx {
     /// The context of the `mainCore` call the run stands for, where its Lean simprocs and discharger run; none for a
     /// native simp tactic's run.
     pub lean_env: Option<super::lean_meta::LeanEnv>,
-    /// For a native simp tactic's run, its theorems as Lean's `SimpTheoremsArray`, made when Lean code it calls
-    /// back first needs them (`Simp.Context.simpTheorems`).
+    /// The base Lean simp theorem sets shared by a native tactic's callbacks.
     pub lean_thms: Option<super::lean_meta::LeanThms>,
     /// The simprocs of Lean code that calls `Simp.main` that leap-elab does not implement, run from IR after
     /// the native ones; `lean_simproc_pre`/`post` index them by their keys.
@@ -4005,7 +4005,7 @@ impl<C: Core> Elab<C> {
     /// The theorems of constant `c` added to `ctx` (`uneraseSimpEntry`, `addSimpEntry`).
     pub(crate) fn add_local_thm(&mut self, ctx: &mut SimpCtx, c: Name, inv: bool, pre: bool, prio: u32) -> R<()> {
         for thm in self.mk_simp_theorems_from_const(c, !pre, inv, prio)? {
-            self.apply_simp_entry(ctx, super::simp_args::SimpEntry::Thm { thm, post: !pre });
+            self.apply_simp_entry(ctx, super::simp_args::SimpEntry::Thm(thm));
         }
         Ok(())
     }
@@ -4043,7 +4043,7 @@ impl<C: Core> Elab<C> {
                 LocalProof::Const(n) => self.m.info().defeq.contains(&n),
                 _ => false,
             };
-            out.push(LocalThm { proof, perm: *perm, rfl, origin: origin.clone(), keys: keys.clone(), prio });
+            out.push(LocalThm { proof, post, perm: *perm, rfl, origin: origin.clone(), keys: keys.clone(), prio });
         }
         Ok(out)
     }
@@ -4223,21 +4223,21 @@ impl<C: Core> Elab<C> {
 
     /// The theorems of the term `h` over the universe parameters `ps` added to `ctx`.
     fn add_term_thm(&mut self, ctx: &mut SimpCtx, h: Expr, ps: Levels, inv: bool, pre: bool, origin: super::simp_stats::Origin, prio: u32) -> R<()> {
-        for thm in self.mk_simp_theorems_from_expr(ctx, origin, h, ps, inv, prio)? {
-            self.apply_simp_entry(ctx, super::simp_args::SimpEntry::Thm { thm, post: !pre });
+        for thm in self.mk_simp_theorems_from_expr(ctx, origin, h, ps, !pre, inv, prio)? {
+            self.apply_simp_entry(ctx, super::simp_args::SimpEntry::Thm(thm));
         }
         Ok(())
     }
 
     /// Lean's `mkSimpTheoremFromExpr origin ps h inv`: the theorems of the term `h` over the universe parameters `ps`,
     /// indexed under `ctx`'s index configuration.
-    pub(crate) fn mk_simp_theorems_from_expr(&mut self, ctx: &SimpCtx, origin: super::simp_stats::Origin, h: Expr, ps: Levels, inv: bool, prio: u32) -> R<Vec<LocalThm>> {
+    pub(crate) fn mk_simp_theorems_from_expr(&mut self, ctx: &SimpCtx, origin: super::simp_stats::Origin, h: Expr, ps: Levels, post: bool, inv: bool, prio: u32) -> R<Vec<LocalThm>> {
         let mut out = Vec::new();
         for (p, _) in self.preprocess(h, inv)? {
             let Some((keys, perm)) = self.thm_keys(p, ctx.cfg, ctx.index_zeta_set.clone())? else { continue };
             // `mkSimpTheoremFromExpr` indexes a proof term with `noIndexAtArgs`.
             let keys = no_index_at_args(&keys);
-            out.push(LocalThm { proof: LocalProof::Term(p, ps), perm, rfl: false, origin: origin.clone(), keys, prio });
+            out.push(LocalThm { proof: LocalProof::Term(p, ps), post, perm, rfl: false, origin: origin.clone(), keys, prio });
         }
         Ok(out)
     }
@@ -4302,7 +4302,7 @@ impl<C: Core> Elab<C> {
                 _ => &[],
             };
             entries.iter().filter_map(move |entry| match entry {
-                SimpEntry::Thm { thm, .. } => Some((reference, thm)),
+                SimpEntry::Thm(thm) => Some((reference, thm)),
                 SimpEntry::ToUnfold(_) => None,
             })
         });
