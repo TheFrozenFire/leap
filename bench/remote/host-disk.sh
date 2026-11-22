@@ -61,10 +61,13 @@ cands += [Path(r)/f for r, _, fs in os.walk(home/'.cache/leap') for f in fs if n
 # Kernel base files are rebuilt from their exports when a gate needs them.
 found = subprocess.run(['find', str(s), '-xdev', '(', '-path', str(s/'generations'), '-o', '-name', '.lake', '-o', '-name', '.git',
                         '-o', '-name', 'target', '-o', '-name', '*heldout*', '-o', '-path', str(s/'env-cache'), '-o', '-path', str(s/'build-cache'), ')', '-prune',
-                        '-o', '-name', '*.kernelbase*', '-type', 'f', '-print0'], capture_output=True).stdout.split(b'\0')
+                        '-o', '(', '-name', '*.kernelbase*', '-o', '-name', '*.gatesnap', ')', '-type', 'f', '-print0'], capture_output=True).stdout.split(b'\0')
 bases = {}
 for f in (Path(os.fsdecode(name)) for name in found if name):
-    bases.setdefault(str(f).split('.kernelbase')[0], []).append(f)
+    if f.suffix == '.gatesnap':
+        cands.append(f)
+    else:
+        bases.setdefault(str(f).split('.kernelbase')[0], []).append(f)
 for fs in bases.values():
     fs.sort(key=newest)
     cands.extend(fs[:-1])
@@ -87,7 +90,7 @@ def remove(p):
             return False
         if p.is_dir() and subprocess.run(['lsof', '+D', str(p)], capture_output=True).stdout.strip():
             return False
-        if '.kernelbase' in p.name and subprocess.run(['lsof', '--', str(p)], capture_output=True).stdout.strip():
+        if ('.kernelbase' in p.name or p.suffix == '.gatesnap') and subprocess.run(['lsof', '--', str(p)], capture_output=True).stdout.strip():
             return False
         if p.parent == Path('/tmp'):
             subprocess.run(['git', '-C', str(repo), 'worktree', 'remove', '--force', str(p)], capture_output=True)
