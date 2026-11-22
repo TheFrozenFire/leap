@@ -100,6 +100,12 @@ impl TermStates {
     pub fn clear(&mut self) {
         self.own.clear();
     }
+    /// The term states of a task that starts now in Lean code of the running one: the running one's, without the
+    /// roots of its native calls.
+    pub fn fork(&self) -> Self {
+        let own = self.own.iter().map(|(&k, slot)| (k, TermStateSlot { _reference: slot._reference.clone(), suspended: slot.suspended.clone() })).collect();
+        TermStates { roots: Vec::new(), own, current: self.current }
+    }
 }
 
 impl Drop for TermStates {
@@ -2955,6 +2961,7 @@ lean_rt::prim! {
 }
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over_specialized("Lean.MessageData.formatAux", super::messages::format_message::<C>);
     rt.over_typed("Leap.termStateRoot", term_state_root::<C>());
     rt.over_typed("Lean.Meta.Match.Extension.getMatcherInfo?", matcher_info::<C>());
     if super::file_build() { rt.over_typed("Lean.Environment.getProjectionFnInfo?", projection_info::<C>()); }

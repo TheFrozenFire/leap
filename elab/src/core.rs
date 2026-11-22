@@ -282,6 +282,7 @@ pub trait Core: 'static {
     /// Metavariables assigned since `s` was saved, a superset of those assigned now and not then, when they are at
     /// most `limit` trail entries (`Meta::assigned_since`).
     fn assigned_since(&self, s: &Self::Saved, limit: usize) -> Option<Vec<u32>>;
+    fn lassigned_since(&self, s: &Self::Saved, limit: usize) -> Option<Vec<u32>>;
     /// The assignment of `m`, if `m` exists and is assigned.
     fn assignment(&self, m: u32) -> Option<Expr>;
     fn is_assigned(&self, m: u32) -> bool;
@@ -318,6 +319,14 @@ pub trait Core: 'static {
     fn restore(&mut self, s: Self::Saved);
     fn snapshot(&self, base: &Self::Saved) -> Self::Snap;
     fn goto(&mut self, base: &Self::Saved, snap: &Self::Snap);
+    /// `Meta::origin`, `Meta::adopt_snapshot`.
+    fn origin(&self) -> Self::Saved;
+    fn adopt_snapshot(&mut self, base: &Self::Saved, snap: &Self::Snap);
+    /// `Meta::new_task_registers`, `Meta::swap_task_registers`.
+    fn new_task_registers(&self) -> crate::meta::TaskRegisters;
+    fn swap_task_registers(&mut self, r: &mut crate::meta::TaskRegisters);
+    /// `Meta::switch_task_caches`.
+    fn switch_task_caches(&mut self, out: &mut crate::meta::TaskRegisters);
     fn process_postponed(&mut self, may_postpone: bool) -> bool;
     /// `processPostponed (mayPostpone := true) (exceptionOnFailure := true)`: retry the postponed level constraints,
     /// those still stuck staying postponed; the constraint `lhs =?= rhs` that fails, if one does.
@@ -941,6 +950,9 @@ impl Core for Meta {
     fn assigned_since(&self, s: &Saved, limit: usize) -> Option<Vec<u32>> {
         Meta::assigned_since(self, s, limit)
     }
+    fn lassigned_since(&self, s: &Saved, limit: usize) -> Option<Vec<u32>> {
+        Meta::lassigned_since(self, s, limit)
+    }
     fn assignment(&self, m: u32) -> Option<Expr> {
         self.massign.get(m as usize).copied().flatten()
     }
@@ -1026,6 +1038,21 @@ impl Core for Meta {
     }
     fn goto(&mut self, base: &Saved, snap: &Snap) {
         Meta::goto(self, base, snap)
+    }
+    fn origin(&self) -> Saved {
+        Meta::origin(self)
+    }
+    fn adopt_snapshot(&mut self, base: &Saved, snap: &Snap) {
+        Meta::adopt_snapshot(self, base, snap)
+    }
+    fn new_task_registers(&self) -> crate::meta::TaskRegisters {
+        Meta::new_task_registers(self)
+    }
+    fn swap_task_registers(&mut self, r: &mut crate::meta::TaskRegisters) {
+        Meta::swap_task_registers(self, r)
+    }
+    fn switch_task_caches(&mut self, out: &mut crate::meta::TaskRegisters) {
+        Meta::switch_task_caches(self, out)
     }
     fn process_postponed(&mut self, may_postpone: bool) -> bool {
         // Outside instance synthesis level constraints cannot be stuck (`isDefEqStuckEx` is off).
