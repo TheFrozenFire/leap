@@ -308,6 +308,12 @@ pub trait Core: 'static {
     fn restore(&mut self, s: Self::Saved);
     fn snapshot(&self, base: &Self::Saved) -> Self::Snap;
     fn goto(&mut self, base: &Self::Saved, snap: &Self::Snap);
+    /// `Meta::origin`, `Meta::adopt_snapshot`.
+    fn origin(&self) -> Self::Saved;
+    fn adopt_snapshot(&mut self, base: &Self::Saved, snap: &Self::Snap);
+    /// `Meta::new_task_registers`, `Meta::swap_task_registers`.
+    fn new_task_registers(&self) -> crate::meta::TaskRegisters;
+    fn swap_task_registers(&mut self, r: &mut crate::meta::TaskRegisters);
     fn process_postponed(&mut self, may_postpone: bool) -> bool;
     /// The postponed level constraints, `lhs =?= rhs`.
     fn postponed_levels(&self) -> &[crate::meta::Postponed];
@@ -992,6 +998,18 @@ impl Core for Meta {
     }
     fn goto(&mut self, base: &Saved, snap: &Snap) {
         Meta::goto(self, base, snap)
+    }
+    fn origin(&self) -> Saved {
+        Meta::origin(self)
+    }
+    fn adopt_snapshot(&mut self, base: &Saved, snap: &Snap) {
+        Meta::adopt_snapshot(self, base, snap)
+    }
+    fn new_task_registers(&self) -> crate::meta::TaskRegisters {
+        Meta::new_task_registers(self)
+    }
+    fn swap_task_registers(&mut self, r: &mut crate::meta::TaskRegisters) {
+        Meta::swap_task_registers(self, r)
     }
     fn process_postponed(&mut self, may_postpone: bool) -> bool {
         // Outside instance synthesis level constraints cannot be stuck (`isDefEqStuckEx` is off).

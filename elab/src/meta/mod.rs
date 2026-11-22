@@ -987,6 +987,41 @@ pub struct DepthScope {
     allow_level_assign: bool,
 }
 
+/// The engine's settings of the running Lean task and the caches valid under them, which each task has of its own as
+/// a thread of its own has in stock (`Meta::swap_task_registers`). The metavariable assignments are the task's
+/// world, which a switch reaches with `snapshot` and `goto` from `Meta::origin`.
+pub struct TaskRegisters {
+    lctx: Ctx,
+    depth: u32,
+    allow_level_assign: bool,
+    transparency: Transparency,
+    eta_struct: bool,
+    smart_unfolding: bool,
+    zeta_delta: bool,
+    zeta_delta_set: FxHashSet<u32>,
+    zeta_stash: [Option<(inst::Caches, Box<[(u32, u32, u64, Transparency)]>)>; 2],
+    zeta_tracked: Option<FxHashSet<u32>>,
+    whnf_let_mvar: bool,
+    reduction_diagnostics: diagnostics::Reduction,
+    at_matcher: bool,
+    can_unfold_custom: Option<CanUnfold>,
+    lean_fresh: u64,
+    mvars_to_abstract: Vec<u32>,
+    cfg: defeq::Cfg,
+    opts: Opts,
+    caches: inst::Caches,
+    transient: FxHashMap<defeq::DefEqKey, bool>,
+    hb: Heartbeats,
+    whnf_memo: Box<[(u32, u32, u64, Transparency)]>,
+    infer_memo: Box<[(u32, u32, u64)]>,
+    defeq_depth: usize,
+    recursion_depth: crate::core::RecursionDepth,
+    qdepth: u32,
+    track: bool,
+    exporting: bool,
+    synth_pending_depth: u32,
+}
+
 #[derive(Clone)]
 pub struct Postponed {
     pub lhs: Level,
@@ -2196,6 +2231,74 @@ impl Meta {
             });
         }
         entries
+    }
+    /// The state of the declaration before any assignment, which every later state extends.
+    pub fn origin(&self) -> Saved {
+        Saved { trail: 0, user_names: Default::default(), postponed: Vec::new(), undo: 0 }
+    }
+    /// Take `snap`, just returned by `snapshot(base)`, as the snapshot last returned to: the current state is `base`
+    /// extended by it, so that the next `snapshot` is a delta on it and a `goto` to it or past it replays nothing it
+    /// holds.
+    pub fn adopt_snapshot(&mut self, base: &Saved, snap: &Snap) {
+        let d = snap.depth as usize;
+        let parent_on_path = match &snap.parent {
+            None => true,
+            Some(p) => self.snap_path.0 == base.trail && self.snap_path.1.get(d - 1).is_some_and(|(e, _)| Rc::ptr_eq(e, &p.entries)),
+        };
+        if !parent_on_path {
+            self.snap_path.1.clear();
+            self.snap_mark = None;
+            return;
+        }
+        if snap.parent.is_none() { self.snap_path = (base.trail, Vec::new()); }
+        self.snap_path.1.truncate(d);
+        self.snap_path.1.push((snap.entries.clone(), self.trail.len()));
+        self.snap_mark = Some((base.trail, self.trail.len(), Rc::new(snap.clone())));
+    }
+    /// The registers of a task that starts now: the settings of the running one, with caches of its own.
+    pub fn new_task_registers(&self) -> TaskRegisters {
+        TaskRegisters {
+            lctx: self.lctx,
+            depth: self.depth,
+            allow_level_assign: self.allow_level_assign,
+            transparency: self.transparency,
+            eta_struct: self.eta_struct,
+            smart_unfolding: self.smart_unfolding,
+            zeta_delta: self.zeta_delta,
+            zeta_delta_set: self.zeta_delta_set.clone(),
+            zeta_stash: [None, None],
+            zeta_tracked: self.zeta_tracked.clone(),
+            whnf_let_mvar: self.whnf_let_mvar,
+            reduction_diagnostics: Default::default(),
+            at_matcher: self.at_matcher,
+            can_unfold_custom: self.can_unfold_custom.clone(),
+            lean_fresh: self.lean_fresh,
+            mvars_to_abstract: Vec::new(),
+            cfg: self.cfg,
+            opts: self.opts,
+            caches: Default::default(),
+            transient: Default::default(),
+            hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, counted: self.st.ex.local_len() },
+            whnf_memo: empty_whnf_memo(),
+            infer_memo: empty_infer_memo(),
+            defeq_depth: self.defeq_depth,
+            recursion_depth: self.recursion_depth,
+            qdepth: self.qdepth,
+            track: self.track,
+            exporting: self.exporting,
+            synth_pending_depth: self.synth.pending_depth,
+        }
+    }
+    /// Exchange the running task's registers with `r`.
+    pub fn swap_task_registers(&mut self, r: &mut TaskRegisters) {
+        use std::mem::swap;
+        macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut self.$f, &mut r.$f);)* } }
+        fields!(lctx, depth, allow_level_assign, transparency, eta_struct, smart_unfolding, zeta_delta, zeta_delta_set,
+            zeta_stash, zeta_tracked, whnf_let_mvar, reduction_diagnostics, at_matcher, can_unfold_custom, lean_fresh,
+            mvars_to_abstract, cfg, opts, caches, hb, whnf_memo, infer_memo, defeq_depth, recursion_depth, qdepth, track,
+            exporting);
+        swap(&mut self.dq.transient, &mut r.transient);
+        swap(&mut self.synth.pending_depth, &mut r.synth_pending_depth);
     }
     /// The assignments made since `base`: a delta on the snapshot last
     /// returned to, when the state still extends it.

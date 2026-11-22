@@ -123,7 +123,7 @@ pub struct Sync<C: Core> {
 /// Lean assigns the index when it declares the metavariable, including declarations a caller
 /// cannot reach from its result. Native IDs grow in declaration order. Reserve their indices
 /// together at each handoff and keep the original indices of declarations arriving from Lean.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct DeclarationIndices {
     by_native_id: Vec<usize>,
     next: usize,
@@ -192,6 +192,23 @@ impl<C: Core> Sync<C> {
             insts_of: FxHashMap::default(),
             f,
         }
+    }
+    /// The synchronization of a task that starts now in Lean code of the running one: its versions (objects
+    /// retained), depth and declaration indices. Context conversions start anew.
+    pub(super) fn fork(&self) -> Self {
+        let mut s = Sync::new(self.f);
+        s.versions = self.versions.iter().map(|v| {
+            inc(v.obj);
+            Version { obj: v.obj, saved: v.saved.clone(), mvars: v.mvars, open: v.open.clone(), lmvars: v.lmvars.clone(),
+                lopen: v.lopen.clone(), llog: v.llog, depth: v.depth, skipped: v.skipped.clone(), renamed: v.renamed,
+                pending: v.pending.clone() }
+        }).collect();
+        s.until_collection = self.until_collection;
+        s.empty_ids = self.empty_ids.clone();
+        s.depth = self.depth;
+        s.expr_indices = self.expr_indices.clone();
+        s.level_indices = self.level_indices.clone();
+        s
     }
     pub(super) fn suspend(&mut self) -> FrameVersions<C::Saved> {
         self.scanned_revision = None;

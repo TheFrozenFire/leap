@@ -167,6 +167,18 @@ impl Handles {
             "fvarNames": self.fvar_name.len(), "mvarNames": self.mvar_name.len(), "levelNames": self.lmvar_name.len(),
             "literalValues": self.lits.len(), "levelLists": self.lists.len()})
     }
+    /// The name context of a task that starts now in Lean code of the running one: the running one's names, with
+    /// conversions of its own (`swap_context` exchanges it).
+    pub(super) fn fork_context(&self) -> Self {
+        Handles {
+            fvar_name: self.fvar_name.clone(), fvar_of: self.fvar_of.clone(), fvar_alts: self.fvar_alts.clone(),
+            fvar_decl: self.fvar_decl.clone(), mvar_name: self.mvar_name.clone(), mvar_of: self.mvar_of.clone(),
+            lmvar_name: self.lmvar_name.clone(), lmvar_of: self.lmvar_of.clone(), lmvar_log: self.lmvar_log.clone(),
+            renamed: self.renamed.clone(), retired: self.retired.clone(),
+            variable_names: VariableNames(self.variable_names.0.clone()),
+            ..Default::default()
+        }
+    }
     pub(crate) fn swap_context(&mut self, other: &mut Self) {
         self.applications = None;
         other.applications = None;
