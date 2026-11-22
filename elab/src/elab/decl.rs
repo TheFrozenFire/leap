@@ -731,7 +731,18 @@ impl<C: Core> Elab<C> {
 
     fn erase_attribute(&mut self, decl: Name, attr: Name, ident: &Syntax) -> R<()> {
         match self.m.st_ref().names.display(attr).as_str() {
-            "simp" => self.scope.erased_simp.push(decl),
+            "simp" => {
+                // The simp attribute's `erase`: a simproc's attribute erased, else the declaration from the set.
+                if self.is_simproc_decl(decl)? {
+                    self.scope.erased_simprocs.push(decl);
+                } else {
+                    let (simp, depth) = (self.m.n("simp"), self.scopes.len());
+                    if !self.m.erase_simp(simp, decl, depth) {
+                        let key = self.m.st_ref().names.display(decl);
+                        self.log_at(ident, super::log::Severity::Warning, format!("`{key}` does not have the `[simp]` attribute").into())?;
+                    }
+                }
+            }
             "instance" => self.scope.erased_instances.push(decl),
             _ if self.in_file => self.with_ref(ident, |me| me.lean_meta_erase_attribute(decl, attr, ident))?,
             _ => {}
@@ -1059,7 +1070,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn push_fun_local(&mut self, short: Name, full: Name, ty: Expr) -> u32 {
         let f = self.m.push_local_raw(short, ty, None, BI::Default);
         let id = self.m.fvar_id(f);
-        std::rc::Rc::make_mut(&mut self.aux_rec_decls).push((id, full));
+        self.register_aux_decl(id, full);
         id
     }
 

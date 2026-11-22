@@ -108,7 +108,8 @@ impl<T> Base<T> {
             Some(flat) => &mut flat.tail,
             None => &mut self.values,
         };
-        if values.is_empty() { std::mem::swap(values, tail); }
+        // Keep the larger allocation in the frozen base for subsequent batches.
+        if values.is_empty() && tail.capacity() >= values.capacity() { std::mem::swap(values, tail); }
         else { values.append(tail); }
     }
     pub fn can_rewind(&self, n: usize) -> bool {
@@ -565,6 +566,18 @@ mod tests {
             7
         }
     }
+    #[test]
+    fn first_append_preserves_reserved_base_capacity() {
+        let mut base = Base::new();
+        base.reserve(1024);
+        let capacity = base.capacity();
+        let mut tail = vec![1, 2, 3];
+        base.append(&mut tail);
+        assert!(tail.is_empty());
+        assert_eq!(base.contiguous(), &[1, 2, 3]);
+        assert_eq!(base.capacity(), capacity);
+    }
+
     #[test]
     fn probing_compares_full_keys_and_overlays_shadow_shared_entries() {
         let mut base = Base::new();

@@ -910,9 +910,7 @@ impl<C: Core> Meta<C> {
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
         };
-        let mut images = Images::imported(path.split(':').map(Into::into).collect(), &roots)
-            .unwrap_or_else(|e| panic!("loading imported Lean images: {e}"));
-        image_index::prepare(&mut images);
+        let images = image_index::imported(path.split(':').map(Into::into).collect(), &roots);
         let (mut rt, mut im) = lean_rt::load::load(host, images, |rt| {
             rt.over("leap.macro.expandMacro?", m_expand_macro::<C>, Own::Decl);
             rt.over("leap.macro.getCurrNamespace", m_curr_namespace::<C>, Own::Decl);
@@ -2294,6 +2292,14 @@ fn report_profile_of<C: Core>(m: &mut Meta<C>) {
     let [terms, environment, building, overlay] = meters::take();
     if m.rt.profile.is_some() {
         eprintln!("meta layer boundaries: term translation {:.3} M; environment/extension access {:.3} M; extension-state construction {:.3} M; calling-environment overlays {:.3} M instructions (exclusive)", terms as f64 / 1e6, environment as f64 / 1e6, building as f64 / 1e6, overlay as f64 / 1e6);
+        let publications = meters::take_publications();
+        if !publications.is_empty() {
+            let names = env::extension_names(&mut m.rt).unwrap_or_default();
+            for ((index, path), p) in publications {
+                let name = names.get(&index).map_or("?", String::as_str);
+                eprintln!("extension publication {name} ({index}) by {path}: {} calls, {:.3} M instructions, {} unchanged", p.calls, p.instructions as f64 / 1e6, p.certified);
+            }
+        }
     }
     if let Some(p) = m.rt.profile.take() {
         let top = |t: &[u64], k: usize, keep: &dyn Fn(u32) -> bool| {
