@@ -173,6 +173,8 @@ pub trait Core: 'static {
     fn leave_task_heartbeats(&mut self, saved: crate::meta::Heartbeats);
 
     // Local contexts.
+    fn diagnostic_reader(&mut self) -> crate::meta::projection::DiagnosticReader;
+    fn project_diagnostic(&mut self, reader: &crate::meta::projection::DiagnosticReader, roots: &[Expr]) -> crate::meta::projection::DiagnosticContext;
     fn lctx(&self) -> Ctx;
     fn set_lctx(&mut self, c: Ctx);
     fn fdecl(&self, x: u32) -> &FVarDecl;
@@ -755,6 +757,12 @@ impl Core for Meta {
         Meta::leave_task_heartbeats(self, saved)
     }
 
+    fn diagnostic_reader(&mut self) -> crate::meta::projection::DiagnosticReader {
+        crate::meta::projection::DiagnosticReader::capture(self)
+    }
+    fn project_diagnostic(&mut self, reader: &crate::meta::projection::DiagnosticReader, roots: &[Expr]) -> crate::meta::projection::DiagnosticContext {
+        reader.project(self, roots)
+    }
     fn lctx(&self) -> Ctx {
         self.lctx
     }
