@@ -107,6 +107,38 @@ pub(super) struct ElabBranch<S> {
 
 type AppResults<S> = Vec<(R<Expr>, Option<ElabBranch<S>>)>;
 
+/// The elaboration state of the running Lean task that its native calls keep while Lean code they called runs: its
+/// term state, the messages its calls logged and the settings its frames set. Each task has its own, as a thread of
+/// its own has in stock (`Elab::swap_task_term`).
+pub(crate) struct TaskTerm {
+    reference: Syntax,
+    messages: super::log::MessageLog,
+    pending: super::Pending,
+    level_errors: super::level_errors::LevelErrors,
+    synth: super::Synth,
+    synth_refs: super::SynthRefs,
+    level_names: Vec<Name>,
+    let_recs: Vec<Vec<super::let_rec::LetRecToLift>>,
+    next_param_idx: u32,
+    mvar_errors: super::mvar_errors::MVarErrors,
+    may_postpone: bool,
+    err_to_sorry: bool,
+    check_deprecated: bool,
+    tactic_recover: bool,
+    heed_elab_as_elim: bool,
+    depth: usize,
+    discarding_errors: u32,
+    term_reader: super::lean_meta::TermReader,
+    auto_bound: Option<Vec<Expr>>,
+    auto_bound_forbidden: Vec<Name>,
+    in_pattern: bool,
+    holes_as_synthetic_opaque: bool,
+    ignore_tc_failures: bool,
+    save_rec_app_syntax: bool,
+    suppress_elab_errors: bool,
+    pattern_refinement: Option<(usize, Vec<usize>)>,
+}
+
 /// What an elaboration added to the environment since a saved state: the state after it and the logs' entries since,
 /// with the realization marks and branch declarations as it left them.
 pub(super) struct EnvForward {
@@ -505,6 +537,49 @@ impl<C: Core> Elab<C> {
         err("overloaded, errors")
     }
 
+    /// The term state of a task that starts now: the running task's, without the messages its calls logged.
+    pub(crate) fn new_task_term(&self) -> TaskTerm {
+        TaskTerm {
+            reference: self.reference.clone(),
+            messages: Default::default(),
+            pending: self.pending.clone(),
+            level_errors: self.level_errors.clone(),
+            synth: self.synth.clone(),
+            synth_refs: self.synth_refs.clone(),
+            level_names: self.level_names.clone(),
+            let_recs: self.let_recs_to_lift.clone(),
+            next_param_idx: self.next_param_idx,
+            mvar_errors: self.mvar_errors.clone(),
+            may_postpone: self.may_postpone,
+            err_to_sorry: self.err_to_sorry,
+            check_deprecated: self.check_deprecated,
+            tactic_recover: self.tactic_recover,
+            heed_elab_as_elim: self.heed_elab_as_elim,
+            depth: self.depth,
+            discarding_errors: self.discarding_errors,
+            term_reader: self.term_reader.clone(),
+            auto_bound: self.auto_bound.clone(),
+            auto_bound_forbidden: self.auto_bound_forbidden.clone(),
+            in_pattern: self.in_pattern,
+            holes_as_synthetic_opaque: self.holes_as_synthetic_opaque,
+            ignore_tc_failures: self.ignore_tc_failures,
+            save_rec_app_syntax: self.save_rec_app_syntax,
+            suppress_elab_errors: self.suppress_elab_errors,
+            pattern_refinement: self.pattern_refinement.clone(),
+        }
+    }
+
+    /// Exchange the running task's term state with `t`.
+    pub(crate) fn swap_task_term(&mut self, t: &mut TaskTerm) {
+        use std::mem::swap;
+        macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut self.$f, &mut t.$f);)* } }
+        fields!(reference, messages, pending, level_errors, synth, synth_refs, level_names, next_param_idx, mvar_errors,
+            may_postpone, err_to_sorry, check_deprecated, tactic_recover, heed_elab_as_elim, depth, discarding_errors,
+            term_reader, auto_bound, auto_bound_forbidden, in_pattern, holes_as_synthetic_opaque, ignore_tc_failures,
+            save_rec_app_syntax, suppress_elab_errors, pattern_refinement);
+        swap(&mut self.let_recs_to_lift, &mut t.let_recs);
+    }
+
     pub(super) fn elab_branch(&self, base: &ElabSaved<C>) -> ElabBranch<C::Snap> {
         let env = std::rc::Rc::new(self.env_forward(&base.env));
         ElabBranch {
@@ -770,7 +845,7 @@ impl<C: Core> Elab<C> {
         let Some(expected) = expected else {
             return Err(self.dotted_error(LeanThrow::DottedNoExpectedType(id), Vec::new()));
         };
-        self.push_info_leaf(super::info_tree::Info::DotCompletion { stx: ident.clone(), name: id, lctx: self.m.lctx(), expected });
+        self.push_info_leaf(super::info_tree::Info::DotCompletion { stx: ident.clone(), name: id, lctx: self.m.lctx(), expected: Some(expected) });
         let outer = self.m.lctx();
         let result = (|| {
             let mut target = expected;
@@ -1963,7 +2038,7 @@ mod replay_tests {
                 kind: crate::env::Kind::Axiom, unsafe_: false }, Exported::AsIs);
         };
         let add = |el: &mut Elab<Meta>, name| {
-            el.add_aux_decl(AuxDecl { name, lparams: vec![], ty: prop, value: prop, kind: AuxKind::Axiom,
+            el.push_aux_decl(AuxDecl { name, lparams: vec![], ty: prop, value: prop, kind: AuxKind::Axiom,
                 exported: Exported::AsIs, unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, Some(Red::Reducible));
         };
         let stx = Syntax::missing();

@@ -255,9 +255,9 @@ impl<C: Core> Elab<C> {
     /// Lean's `elabCommand`: one command, its effects added to those `take_effects` returns. A command a syntax
     /// command expands to is elaborated by calling this again.
     pub fn elab_command(&mut self, stx: &Stx) -> R<()> {
-        // A command elaborator starts outside the public scope and outside any declaration (`declName?` none);
-        // declarations enter them (`elabDeclaration`).
-        self.set_exporting(false);
+        // A command elaborator starts in its caller's scope (outside the public one for a command of the file) and
+        // outside any declaration (`declName?` none); declarations enter them (`elabDeclaration`).
+        self.set_exporting(self.command_exporting);
         self.decl_name = Name::ANON;
         // Each command lifts term elaboration into a fresh Meta.State, even when it declares no constants.
         self.m.reset_command_caches();
@@ -325,7 +325,17 @@ impl<C: Core> Elab<C> {
             (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents) =
                 (ctx.decl_attrs, ctx.aux_name_base, idx, ctx.aux_name_parents.clone());
             let before = self.aux_decls.len();
+            let moved = ctx.ns != self.scope.ns || ctx.active != self.scope.active;
+            let outer = moved.then(|| {
+                let outer = (std::mem::replace(&mut self.scope.ns, ctx.ns), std::mem::replace(&mut self.scope.active, ctx.active.clone()));
+                self.scope.sync(&mut self.m);
+                outer
+            });
             let r = self.apply_attr(decl, &inst).and_then(|()| self.commit_aux_since(before));
+            if let Some((ns, active)) = outer {
+                (self.scope.ns, self.scope.active) = (ns, active);
+                self.scope.sync(&mut self.m);
+            }
             last = Some((ctx.aux_name_base, ctx.aux_name_parents, self.aux_name_idx));
             (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents) = saved;
             r?;
@@ -387,7 +397,7 @@ impl<C: Core> Elab<C> {
                         let expansion = Stx::of_syntax(&x);
                         return self.with_macro_expansion_info(&input, &x, |me| me.elab_command_core(&expansion));
                     }
-                    Some(Err(m)) => return err(m),
+                    Some(Err(e)) => return Err(e),
                     _ => {}
                 }
             }
@@ -719,7 +729,7 @@ impl<C: Core> Elab<C> {
             };
             self.with_ref(&reference, |me| {
                 me.note_added(c.name);
-                me.warn_if_uses_sorry(&c)
+                Ok(())
             })?;
             self.publish_decl(c, e)?;
         }
@@ -1044,6 +1054,9 @@ impl<C: Core> Elab<C> {
                 self.register_name_prefixes(rec)?;
             }
         }
+        // `elabInductiveViews` adds the block and its constructions at the first type's view.
+        let view_ref = views[0].d.clone();
+        self.warn_if_uses_sorry(&view_ref, &block.iter().collect::<Vec<_>>())?;
         if let Err(e) = self.m.declare_inductive(&block) {
             self.add_block_as_axiom(&block);
             return Err(Ex::Error(e.into()));
@@ -1095,14 +1108,17 @@ impl<C: Core> Elab<C> {
         } else {
             exported
         };
-        self.add_constructions(&types, constructions_export, exported)?;
-        if !coinductive && !class {
-            self.add_size_of_instances(name, constructions_export, exported)?;
-            self.add_ind_pred_below(name, constructions_export)?;
-            for &t in &types {
-                self.add_injective_theorems(t)?;
+        self.with_ref(&view_ref, |me| {
+            me.add_constructions(&types, constructions_export, exported)?;
+            if !coinductive && !class {
+                me.add_size_of_instances(name, constructions_export, exported)?;
+                me.add_ind_pred_below(name, constructions_export)?;
+                for &t in &types {
+                    me.add_injective_theorems(t)?;
+                }
             }
-        }
+            Ok(())
+        })?;
         let realization_names = block.iter().filter_map(|c| match &c.kind {
             crate::env::Kind::Induct { ctors, .. } => {
                 let ctors = if coinductive { &[] } else { ctors.as_slice() };
@@ -1131,7 +1147,7 @@ impl<C: Core> Elab<C> {
         }
         let mut projections = Vec::with_capacity(structures.len());
         for (name, state) in &mut structures {
-            projections.push(self.prefinalize_structure(*name, state, &structure_parameters)?);
+            projections.push(self.with_ref(&view_ref, |me| me.prefinalize_structure(*name, state, &structure_parameters))?);
         }
         // `elabInductiveViewsFinalize` and `elabInductiveViewsPostprocessing`: each type's attributes applied after
         // type checking, the deriving handlers, then the attributes applied after compilation.
@@ -1330,6 +1346,9 @@ impl<C: Core> Elab<C> {
     /// constructions give it: `reducible`, `protected`, `auxRecursor`, `elabAsElim`.
     pub(super) fn add_derived(&mut self, c: crate::env::Const, exported: crate::modules::Exported, tags: &[&str]) -> R<()> {
         let n = c.name;
+        // Its `addDecl`, at the current reference.
+        let reference = self.get_ref().clone();
+        self.warn_if_uses_sorry(&reference, &[&c])?;
         let exported = if let Some(export) = self.private_decl_export(n) {
             export
         } else if self.module_file && exported == crate::modules::Exported::AsIs && matches!(c.kind, crate::env::Kind::Thm { .. }) {
@@ -1343,6 +1362,14 @@ impl<C: Core> Elab<C> {
         self.effects.consts.push(added);
         self.tag_construction(n, tags);
         Ok(())
+    }
+
+    /// `withOptions (warn.sorry.set · false)`: `f` with `addDecl` not warning about `sorry`.
+    fn without_sorry_warning<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let warn = std::mem::replace(&mut self.m.opts_mut().warn_sorry, false);
+        let r = f(self);
+        self.m.opts_mut().warn_sorry = warn;
+        r
     }
 
     /// Export a structure-generated declaration from the environment in which Lean calls addDecl.
@@ -1501,7 +1528,7 @@ impl<C: Core> Elab<C> {
         let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.env().get(s).map(|c| c.kind.clone()) else {
             return err("not an inductive type");
         };
-        let projs = self.mk_projections(s, state)?;
+        let projs = self.without_sorry_warning(|me| me.mk_projections(s, state))?;
         let ctor = ctors[0];
         let mut ranges = Vec::new();
         for field in state.constructor_fields.iter().filter(|f| f.subobject.is_some()) {
@@ -1537,12 +1564,14 @@ impl<C: Core> Elab<C> {
         let super::inductive::ResolutionOrder { names: order, conflicts } =
             self.structure_resolution_order(s, &parent_names, self.m.opts().strict_resolution_order);
         self.with_exporting(!self.m.st_ref().names.is_private(ctor), |me| {
-            let c = me.mk_flat_ctor(s, state, parameters)?;
-            if let crate::env::Kind::Def { value, .. } = c.kind {
-                use super::lean_meta::traces::Part;
-                me.structure_trace(&[Part::Text("created flat constructor:"), Part::Indent(value)])?;
-            }
-            me.add_structure_derived(c, &[])?;
+            me.without_sorry_warning(|me| {
+                let c = me.mk_flat_ctor(s, state, parameters)?;
+                if let crate::env::Kind::Def { value, .. } = c.kind {
+                    use super::lean_meta::traces::Part;
+                    me.structure_trace(&[Part::Text("created flat constructor:"), Part::Indent(value)])?;
+                }
+                me.add_structure_derived(c, &[])
+            })?;
             me.fork_command_aux_names(1);
             // Lean's `addDefaults`: `S.x._default`, the default value as an abbreviation over the parameters and the
             // fields it uses.
@@ -1566,7 +1595,7 @@ impl<C: Core> Elab<C> {
         for p in &state.parents {
             let proj = self.m.st().names.append_scoped(s, p.field);
             if let Some(terms) = p.copied {
-                self.add_copied_parent_projection(s, proj, p.structure, terms, &projs, &order[1..], state.class)?;
+                self.without_sorry_warning(|me| me.add_copied_parent_projection(s, proj, p.structure, terms, &projs, &order[1..], state.class))?;
                 let range = self.declaration_range_entry(proj, &state.view.reference, &p.reference);
                 self.add_inductive_ranges(vec![range])?;
                 self.fork_command_aux_names(1);
@@ -1723,7 +1752,7 @@ impl<C: Core> Elab<C> {
             return err("maximum recursion depth has been reached");
         }
         if let Some(expanded) = self.lean_meta_expand_macro(stx) {
-            return self.expand_attr_macros(&expanded.map_err(Ex::error)?, depth + 1);
+            return self.expand_attr_macros(&expanded?, depth + 1);
         }
         let expanded = args.iter().map(|a| self.expand_attr_macros(a, depth + 1)).collect::<R<Vec<_>>>()?;
         if args.iter().zip(&expanded).all(|(a, b)| std::rc::Rc::ptr_eq(&a.0, &b.0)) {
@@ -1806,7 +1835,6 @@ impl<C: Core> Elab<C> {
             let name = a.name;
             let c = crate::env::Const { name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ };
             self.note_added(c.name);
-            self.warn_if_uses_sorry(&c)?;
             self.publish_decl(c, a.exported)?;
         }
         Ok(())
@@ -1870,10 +1898,21 @@ impl<C: Core> Elab<C> {
             "deprecated" => return if super::lean_meta::in_file_build() {
                 self.lean_attribute(decl, inst, &name)
             } else { Ok(()) },
-            "deprecated_arg" => return if super::lean_meta::in_file_build() {
+            "deprecated_arg" => {
+                if !super::lean_meta::in_file_build() {
+                    return Ok(());
+                }
+                // Lean's handler, its `deprecatedArgExt` entry the module's record.
+                let before = self.deprecated_args_of(decl)?;
                 self.forget_deprecated_args(decl);
-                self.lean_attribute(decl, inst, &name)
-            } else { Ok(()) },
+                self.lean_attribute(decl, inst, &name)?;
+                for (old_arg, new_arg) in self.deprecated_args_of(decl)? {
+                    if !before.contains(&(old_arg, new_arg)) {
+                        self.new_entries.push(crate::record::Record::DeprecatedArg { name: decl, old_arg, new_arg });
+                    }
+                }
+                return Ok(());
+            }
             "expose" | "no_expose" => {
                 return err(format!("Cannot add attribute `[{name}]`: This attribute can only be added when declaring a `def`"));
             }
@@ -2237,7 +2276,7 @@ impl<C: Core> Elab<C> {
         }
         for id in c.arg(3).args() {
             let x = id.ident_name().unwrap_or(Name::ANON);
-            let decl = self.resolve_name_using_namespaces(&nss, x)?;
+            let decl = self.resolve_name_using_namespaces(&nss, id)?;
             let alias = self.m.st().names.append(curr, x);
             let rec = crate::record::Record::Alias { name: alias, target: decl };
             self.new_entries.push(rec);
@@ -2245,8 +2284,10 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Lean's `resolveNameUsingNamespaces`: the constant `x` names in exactly one of `nss`, by `resolveId`.
-    pub(super) fn resolve_name_using_namespaces(&mut self, nss: &[Name], x: Name) -> R<Name> {
+    /// Lean's `resolveNameUsingNamespaces`: the constant the identifier `id` names in exactly one of `nss`, by
+    /// `resolveId`; its errors at the identifier.
+    pub(super) fn resolve_name_using_namespaces(&mut self, nss: &[Name], id: &Syntax) -> R<Name> {
+        let x = id.ident_name().unwrap_or(Name::ANON);
         let mut found = Vec::new();
         let mut errs = Vec::new();
         for &ns in nss {
@@ -2264,10 +2305,22 @@ impl<C: Core> Elab<C> {
             }
         }
         match (&found[..], &errs[..]) {
-            ([], [e]) => Err(Ex::Error(e.clone())),
-            ([], _) => err(format!("failed to open: {}", errs.iter().map(|e| e.text()).collect::<Vec<_>>().join("; "))),
+            ([], [e]) => self.with_ref(id, |_| Err(Ex::Error(e.clone()))),
+            ([], _) => self.with_ref(id, |_| err(format!("failed to open: {}", errs.iter().map(|e| e.text()).collect::<Vec<_>>().join("; ")))),
             ([n], _) => Ok(*n),
-            _ => err(format!("ambiguous identifier '{}'", self.m.st_ref().names.display(x))),
+            _ => {
+                use crate::meta::msg_data::MsgData;
+                let mut list = vec![MsgData::from("[")];
+                for (i, &n) in found.iter().enumerate() {
+                    if i > 0 {
+                        list.push(MsgData::from(", "));
+                    }
+                    list.push(MsgData::Expr(self.m.st().cnst(n, &[])));
+                }
+                list.push(MsgData::from("]"));
+                let msg = crate::md![format!("ambiguous identifier `{}`, possible interpretations: ", self.m.st_ref().names.display(x)), MsgData::Compose(list)];
+                self.with_ref(id, |me| me.throw_msg(msg))
+            }
         }
     }
 
@@ -2369,7 +2422,21 @@ impl<C: Core> Elab<C> {
                 }
             }
         } else if k == self.k.end {
-            self.end_scopes(c.arg(1).arg(0).ident_name())?;
+            let id = c.arg(1).arg(0).ident_name();
+            // `elabEnd`: the scopes it closes, else the error its checks throw, which the command frame logs as the
+            // command loop does; the scopes stay.
+            if !self.end_closes_scopes(id) {
+                self.lean_builtin_command("Leap.checkEndCommand", "end", false, &Stx::of_syntax(c))?;
+                return Ok(true);
+            }
+            if self.info.enabled {
+                // `CompletionInfo.endSection`: the scope names, innermost first.
+                let names = &self.m.st_ref().names;
+                let scopes: Vec<String> = self.scopes.iter().rev().map(|s| names.display(s.header).to_string()).chain(std::iter::once(String::new())).collect();
+                let dangling = c.arg(1).arg(1).nargs() > 0;
+                self.push_info_leaf(super::info_tree::Info::EndSectionCompletion { stx: c.clone(), id, dangling, scopes });
+            }
+            self.end_scopes(id)?;
         } else if k == self.k.open {
             // Lean's `activateScoped` for the namespaces it opens.
             let before = self.scope.active.len();
@@ -2401,12 +2468,10 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(lctx);
             r?;
             let made: Vec<super::decl::AuxDecl> = self.aux_decls.drain(before..).collect();
+            // The tactic defaults' syntax definitions and the auxiliary theorems their tactics made (`mkAuxTheorem`).
             for a in made {
-                let kind = match a.kind {
-                    super::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value: a.value, hints, all: crate::env::Block::Alone, partial: false },
-                    _ => unreachable!("a tactic's syntax is a definition"),
-                };
-                let c = crate::env::Const { name: a.name, lparams: a.lparams, ty: a.ty, kind, unsafe_: false };
+                let kind = a.const_kind(a.value);
+                let c = crate::env::Const { name: a.name, lparams: a.lparams, ty: a.ty, kind, unsafe_: a.unsafe_ };
                 self.add_derived(c, a.exported, &[])?;
             }
             let mut vars = std::mem::take(&mut self.scope.vars);
@@ -2486,6 +2551,16 @@ impl<C: Core> Elab<C> {
     /// Lean's `isNamespace`: a namespace of the imports, or one this file registered.
     pub fn is_namespace(&self, n: Name) -> bool {
         self.m.info().namespaces.contains(&n) || self.file_namespaces.contains(&n)
+    }
+
+    /// Whether `end id` closes the innermost scopes, as `elabEnd`'s checks find: `end` an anonymous section, `end A.B`
+    /// the scopes named `A` and `B`.
+    fn end_closes_scopes(&mut self, id: Option<Name>) -> bool {
+        let headers: Vec<Name> = match id {
+            Some(id) => self.m.st().names.parts(id).into_iter().map(|p| self.m.st().names.mk(Name::ANON, p)).collect(),
+            None => vec![Name::ANON],
+        };
+        headers.len() <= self.scopes.len() && self.scopes.iter().rev().zip(headers.iter().rev()).all(|(s, h)| s.header == *h)
     }
 
     /// Lean's `elabEnd`: `end` closes an anonymous section, `end A.B` the scopes its components opened.

@@ -1,7 +1,7 @@
 //! Variables introduced by `do` patterns and local declarations (Lean.Elab.Do.PatternVar).
 use super::super::{Elab, syntax_cmds::quot::antiquotation_ids};
 use crate::core::Core;
-use crate::meta::{Ex, R, err};
+use crate::meta::{R, err};
 use crate::syntax::{Info, Node, Syntax};
 
 impl<C: Core> Elab<C> {
@@ -14,7 +14,7 @@ impl<C: Core> Elab<C> {
         }
         vars.clear();
         for pattern in patterns {
-            let p = self.expand_term_macros(pattern).map_err(Ex::error)?;
+            let p = self.expand_term_macros(pattern)?;
             self.collect_pattern(&p, &mut vars)?;
         }
         Ok(vars)
@@ -91,6 +91,7 @@ impl<C: Core> Elab<C> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::meta::Ex;
     use crate::{env::{Env, Store}, meta::Meta, name::Name};
 
     fn elab() -> Elab<Meta> {

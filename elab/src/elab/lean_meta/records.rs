@@ -342,6 +342,17 @@ pub(super) fn local_simp<C: Core>(rt: &mut Rt<H<C>>, set: Name, record: &Record)
     super::env::carry(rt, env, &[index])
 }
 
+/// Apply a native instance record to Lean's local extension state as a `local` instance, without appending a module
+/// record.
+pub(super) fn local_instance<C: Core>(rt: &mut Rt<H<C>>, record: &Record) -> R<()> {
+    let module = rt.host.elab().module;
+    let env = super::env::environment(rt, module)?;
+    let (entries, _) = native(rt, env.0, record)?;
+    let out = super::env::State(call(rt, "Leap.addLocalInstanceEntry", Some(env.0), vec![A::O(entries)], true)?);
+    let (env, index) = unsafe { (ctor_get(out.0, 0), unbx(ctor_get(out.0, 1))) };
+    super::env::carry(rt, env, &[index])
+}
+
 /// `Leap.grindEntries` of attribute `set` for declaration `decl` of the kind numbered `kind`.
 #[allow(clippy::too_many_arguments)]
 fn grind<C: Core>(rt: &mut Rt<H<C>>, env: O, set: Name, kind: usize, decl: Name, eager: bool, proof: O, symbols: Vec<O>, levels: &[Name], scope: Option<Name>) -> R<O> {

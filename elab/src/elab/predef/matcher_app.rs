@@ -43,29 +43,29 @@ pub struct MatcherApp {
 impl<C: Core> Elab<C> {
     /// Lean's `matchMatcherApp?`, with `casesOn` applications as matchers when `also_cases_on`.
     pub fn match_matcher_app(&mut self, e: Expr, also_cases_on: bool) -> Option<MatcherApp> {
-        let (f, args) = self.m.st_ref().app_args(e);
-        if args.is_empty() {
+        let (f, arity) = self.m.st_ref().ex.app_head(e);
+        let arity = arity as usize;
+        if arity == 0 {
             return None;
         }
         let E::Const(name, us) = self.m.st_ref().get(f) else { return None };
-        let levels: Vec<Level> = self.m.st_ref().lv.list_get(us).to_vec();
         if let Some(mi) = self.m.info().matchers.get(&name) {
             let np = mi.num_params as usize;
             let nd = mi.num_discrs as usize;
-            let alt_num_params: Vec<usize> = mi.alt_num_params.iter().map(|&k| k as usize).collect();
-            let na = alt_num_params.len();
-            if args.len() < np + 1 + nd + na {
+            let na = mi.alt_num_params.len();
+            if arity < np + 1 + nd + na {
                 return None;
             }
+            let (_, args) = self.m.st_ref().app_args(e);
             return Some(MatcherApp {
                 num_params: np,
                 num_discrs: nd,
                 uelim_pos: mi.uelim_pos.map(|p| p as usize),
                 alt_infos: mi.alt_infos.clone(),
                 discr_eqs: mi.discr_hnames.iter().map(|h| h.is_some()).collect(),
-                alt_num_params,
+                alt_num_params: mi.alt_num_params.iter().map(|&k| k as usize).collect(),
                 matcher_name: name,
-                matcher_levels: levels,
+                matcher_levels: self.m.st_ref().lv.list_get(us).to_vec(),
                 params: args[..np].to_vec(),
                 motive: args[np],
                 discrs: args[np + 1..np + 1 + nd].to_vec(),
@@ -80,17 +80,19 @@ impl<C: Core> Elab<C> {
         let Some(c) = self.m.find(ind) else { return None };
         let Kind::Induct { nparams, nindices, ctors, .. } = &c.kind else { return None };
         let ind_lparams = c.lparams.len();
-        let (np, ni, ctors) = (*nparams as usize, *nindices as usize, ctors.clone());
-        if args.len() < np + 1 + ni + 1 + ctors.len() {
+        let (np, ni) = (*nparams as usize, *nindices as usize);
+        if arity < np + 1 + ni + 1 + ctors.len() {
             return None;
         }
         let mut alt_num_params = Vec::new();
-        for ctor in &ctors {
+        for ctor in ctors {
             let Some(Kind::Ctor { nfields, .. }) = self.m.find(*ctor).map(|c| &c.kind) else { return None };
             alt_num_params.push(*nfields as usize);
         }
         let nd = ni + 1;
         let na = ctors.len();
+        let (_, args) = self.m.st_ref().app_args(e);
+        let levels = self.m.st_ref().lv.list_get(us).to_vec();
         Some(MatcherApp {
             num_params: np,
             num_discrs: nd,

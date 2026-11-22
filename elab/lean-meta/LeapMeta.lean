@@ -169,7 +169,10 @@ def commandStateMessages (s : Command.State) : MessageLog := s.messages
 def setCoreMessages (s : Core.State) (messages : MessageLog) : Core.State := { s with messages }
 def setCommandMessages (s : Command.State) (messages : MessageLog) : Command.State := { s with messages }
 
-def allMessages (log : MessageLog) : Array Message := log.reportedPlusUnreported.toArray
+/-- The log with message `i` of `reportedPlusUnreported` replaced by `m`. -/
+def setMessage (log : MessageLog) (i : Nat) (m : Message) : MessageLog :=
+  if i < log.reported.size then { log with reported := log.reported.set i m }
+  else { log with unreported := log.unreported.set (i - log.reported.size) m }
 
 /-- Start runtime imports with the toolchain search path and the modules whose image initializers have run. -/
 def initRuntime (initializedModules : Array Name) : IO Unit := do
@@ -246,6 +249,28 @@ def throwInvalidNamedArg (ref : Syntax) (name fn : Name) (validNames : Array Nam
   Term.TermElabM.run' <| Term.throwInvalidNamedArg { ref, name, val := .stx .missing }
     (if fn.isAnonymous then none else some fn) validNames
 
+/-- `CollectPatternVars`'s `throwInvalidNamedArgs`: the named arguments `refs` (`(x := p)`), named `names`, of the
+pattern function `funId` whose parameters are named `paramNames`, `used` of them given. -/
+def throwInvalidPatternNamedArgs (funId : Syntax) (refs : Array Syntax) (names paramNames used : Array Name) :
+    MetaM Unit := do
+  let nameMsgs := (names.map fun n => m!"`{n}`").toList
+  let nameStr := if nameMsgs.length == 1 then "name" else "names"
+  let validNames := paramNames.filter (!·.hasMacroScopes)
+  let first := names[0]!
+  let replacementSpan := refs[0]![1]
+  let unused := validNames.filter (!used.contains ·)
+  let hint ← do
+    if replacementSpan.getHeadInfo matches .original .. then
+      let suggestions := unused.map fun validName =>
+        { suggestion := validName.toString
+          span? := replacementSpan
+          preInfo? := some s!"`{validName}`: "
+          toCodeActionTitle? := some fun s => s!"Change argument name `{first}` to `{s}`" : Hint.Suggestion }
+      MessageData.hint (forceList := true) m!"Replace `{first}` with one of the following parameter names:" suggestions
+    else
+      pure <| MessageData.hint' m!"Perhaps you meant one of the following parameter names: {MessageData.orList <| unused.map (m!"`{·}`") |>.toList}"
+  throwError m!"Invalid argument {nameStr} {MessageData.andList nameMsgs} for function `{funId}`" ++ hint
+
 /-- `elabNotation`'s quotation precheck of its right-hand side with antiquotations `qrhs`, as elaborating the
 `macro_rules` it makes runs it (`elabPrecheckedQuot`'s `runPrecheck`, in the command's term context), for a local
 notation with section variables allowed. Its error is logged. -/
@@ -261,6 +286,119 @@ def precheckNotation (allowSectionVars : Bool) (qrhs : Syntax) : Command.Command
 def precheckNotationCommand : Command.CommandElab := precheckNotation false
 
 def precheckLocalNotationCommand : Command.CommandElab := precheckNotation true
+
+/-- `BuiltinCommand`'s `nameOfScopes`. -/
+private def endNameOfScopes : (ss : List Command.Scope) → (n : Nat := ss.length) → Name
+  | _, 0 => .anonymous
+  | [], _ => .anonymous
+  | s :: ss, n + 1 =>
+    if s.header == "" then
+      .anonymous
+    else
+    .str (endNameOfScopes ss n) s.header
+
+/-- `BuiltinCommand`'s `findSuffixWithPrefix`. -/
+private def endFindSuffixWithPrefix (base : Name) (seg : Name) : Option Name :=
+  findSuffixMatch base seg true
+where
+  findSuffixMatch : (base : Name) → (seg : Name) → (allowOffset : Bool) → Option Name
+  | _, .anonymous, _ => some .anonymous
+  | .anonymous, _, _ => none
+  | .num p n, seg@(.num p' n'), allowOffset => do
+    if n == n' then
+      if let some nm := findSuffixMatch p p' (allowOffset := false) then
+        return .num nm n
+    if allowOffset then
+      return .num (← findSuffixMatch p seg allowOffset) n
+    else
+      none
+  | .str p s, seg@(.str p' s'), allowOffset => do
+    if s == s' then
+      if let some nm := findSuffixMatch p p' (allowOffset := false) then
+        return .str nm s
+    if allowOffset then
+      return .str (← findSuffixMatch p seg allowOffset) s
+    else
+      none
+  | .str p s, seg, allowOffset =>
+    if allowOffset then
+      return .str (← findSuffixMatch p seg allowOffset) s
+    else
+      none
+  | .num p n, seg, allowOffset =>
+    if allowOffset then
+      return .num (← findSuffixMatch p seg allowOffset) n
+    else
+      none
+
+/-- `BuiltinCommand`'s `mkSingleScopeReplacementHint?`. -/
+private def endSingleScopeReplacementHint? (scopes : List Command.Scope) : CoreM (Option MessageData) := do
+  if scopes.length == 2 then
+    let name := endNameOfScopes scopes
+    some <$> MessageData.hint m!"Use current scope name `{name}`:" #[(← `(end $(mkIdent name)))]
+      (codeActionPrefix? := "Replace scope name: ")
+  else
+    return none
+
+/-- `elabEnd`'s checks of the scopes `end` closes (its errors, and its completion info), the scopes left to the
+native elaborator to pop. -/
+def checkEndCommand : Command.CommandElab := fun stx => do
+  let `(end $[$header? $[.%$trailingDotTk?$_]?]?) := stx
+    | throwUnsupportedSyntax
+  let header? := header?.map (·.getId)
+  let danglingDot := trailingDotTk?.join.isSome
+  let endSize : Nat := match header? with
+    | none   => 1
+    | some n => n.getNumParts
+  let scopes ← Command.getScopes
+  let numScopes := scopes.length
+  if numScopes == 1 then
+    throwError m!"Invalid `end`: There is no current scope to end"
+      ++ .note m!"Scopes are introduced using `namespace` and `section`"
+  match header? with
+  | none        =>
+    addCompletionInfo <| .endSection stx none false <| scopes.map (·.header)
+    let innermost? : Option Name := match scopes with
+      | { header := "", .. } :: _ => none
+      | { header := h, .. } :: _ => some <| .mkSimple h
+      | _ => some .anonymous
+    if let some name := innermost? then
+      let hint ← Command.liftCoreM <| MessageData.hint m!"To end the current scope `{name}`, specify its name:"
+        #[← `(end $(mkIdent name))] (codeActionPrefix? := "Add scope name: ")
+      throwError "Missing name after `end`: Expected the current scope name `{name}`{hint}"
+  | some header =>
+    if endSize >= numScopes then
+      let hint ← Command.liftCoreM do
+        if let some hint ← endSingleScopeReplacementHint? scopes then
+          pure hint
+        else
+          let scopesName := endNameOfScopes scopes
+          pure <| MessageData.hint' m!"The name after `end` must be `{scopesName}` or some suffix thereof"
+      throwError m!"Invalid name after `end`: `{header}` contains too many components" ++ hint
+    else
+      addCompletionInfo <| .endSection stx header danglingDot <| scopes.map (·.header)
+      let scopesName := endNameOfScopes scopes endSize
+      if scopesName != header then
+        if scopesName == .anonymous then
+          let hintMsg := m!"Delete the name `{header}` to end the current unnamed scope; outer named scopes \
+            can then be closed using additional `end` command(s):"
+          let hint ← Command.liftCoreM <| MessageData.hint hintMsg #[← `(end)] (codeActionPrefix? := "Delete name: ")
+          throwError m!"Unexpected name `{header}` after `end`: The current section is unnamed" ++ hint
+        else
+          let correspondingScopes := endNameOfScopes scopes endSize
+          let allScopes := endNameOfScopes scopes
+          let help ← Command.liftCoreM do
+            if let some hint ← endSingleScopeReplacementHint? scopes then
+              pure hint
+            else if let some suffix := endFindSuffixWithPrefix allScopes header then
+              let hintMsg := m!"If you meant to end the outer scope(s) `{header}`, you must end all the \
+                intervening scopes `{suffix}`:"
+              MessageData.hint hintMsg #[← `(end $(mkIdent suffix))]
+                (codeActionPrefix? := "Add intervening scopes: ")
+            else if correspondingScopes != allScopes then
+              pure <| .note m!"The current scopes are `{allScopes}`"
+            else pure .nil
+          throwError m!"Invalid name after `end`: Expected `{correspondingScopes}`, but found `{header}`" ++ help
 
 /-- `addLValArg`'s `funMsg`: `f`'s head (eta-reduced), and when `coerced` the function `fPre` it was coerced from. -/
 private def lvalFunMsg (coerced : Bool) (f fPre : Expr) : MessageData :=
@@ -2410,6 +2548,13 @@ unsafe def instanceEntries (env : Environment) (n : Name) (keys : Array DiscrTre
   let e : InstanceEntry := { keys, val, priority, globalName? := some n, attrKind, synthOrder }
   return #[recordEntry instanceExtension.ext.name (scopedEntry scope e)]
 
+/-- Install a prepared instance entry in the current local scope, as `addInstance` adds a `local` instance. -/
+unsafe def addLocalInstanceEntry (env : Environment) (entries : Array RecordEntry) : IO (Environment × Nat) := do
+  let #[r] := entries | throw <| IO.userError "expected one instance entry"
+  let .global e := (unsafeCast r.entry : ScopedEnvExtension.Entry InstanceEntry)
+    | throw <| IO.userError "unexpected namespace on a local instance entry"
+  return (instanceExtension.addLocalEntry env { e with attrKind := .local }, instanceExtension.ext.toEnvExtension.idx)
+
 /-- `n`'s reducibility `status`: in the core extension for a global status of a declaration of the module, else in the
 scoped one. An instance header can set its status before its declaration is in the environment. -/
 unsafe def reducibilityEntries (env : Environment) (n : Name) (status : String) (scope : Name) :
@@ -3307,8 +3452,11 @@ def fieldCompletion (stx : Syntax) (name : Name) (lctx : LocalContext) (structNa
 def dotTermCompletion (stx : Syntax) (lctx : LocalContext) (expr : Expr) (expectedType? : Option Expr) : Elab.Info :=
   .ofCompletionInfo (.dot { expr, stx, lctx, elaborator := .anonymous, expectedType? } expectedType?)
 
-def dotCompletion (stx : Syntax) (name : Name) (lctx : LocalContext) (expected : Expr) : Elab.Info :=
-  .ofCompletionInfo (.dotId stx name lctx (some expected))
+def dotCompletion (stx : Syntax) (name : Name) (lctx : LocalContext) (expectedType? : Option Expr) : Elab.Info :=
+  .ofCompletionInfo (.dotId stx name lctx expectedType?)
+
+def endSectionCompletion (stx : Syntax) (id? : Option Name) (danglingDot : Bool) (scopeNames : Array String) : Elab.Info :=
+  .ofCompletionInfo (.endSection stx id? danglingDot scopeNames.toList)
 
 def errorNameCompletion (stx partialId : Syntax) : Elab.Info :=
   .ofCompletionInfo (.errorName stx partialId)

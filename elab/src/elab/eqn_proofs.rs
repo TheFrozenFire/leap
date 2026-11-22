@@ -27,6 +27,7 @@ impl<C: Core> Elab<C> {
     /// declarations is added with them), elsewhere visible for the rest of the declaration only. Its name's prefixes
     /// do not become namespaces: `realizeConst` keeps only the constants it adds.
     pub(in crate::elab) fn add_realized_const(&mut self, for_const: Name, c: Const) -> R<()> {
+        self.warn_if_realization_uses_sorry(&c)?;
         self.add_realized_const_with_reservation(for_const, c, false)
     }
 
@@ -51,7 +52,7 @@ impl<C: Core> Elab<C> {
             // `realizeConst` adds it in a context of its own: the declaration's name generator does not move.
             let idx = self.aux_name_idx;
             self.branch_decls.insert(name);
-            self.add_aux_decl(super::decl::AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, exported, unsafe_: c.unsafe_, partial: false, all: crate::env::Block::Alone }, None, None);
+            self.push_aux_decl(super::decl::AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, exported, unsafe_: c.unsafe_, partial: false, all: crate::env::Block::Alone }, None, None);
             self.aux_name_idx = idx;
             return Ok(());
         }
@@ -347,89 +348,8 @@ impl<C: Core> Elab<C> {
         Ok(name)
     }
 
-    /// `WF.mkUnfoldProof`'s single pass of `simp` with the `matcherPushArg` simproc: every matcher application whose
-    /// first extra argument is `fun y _ => f y` (`MatcherApp.addArg` made it) rewritten by the matcher's arg pusher to
-    /// the matcher with that argument in its alternatives, top down, the congruence theorems of the heads it continues
-    /// into realized as `simp` realizes them (`congrConsts`). `e` rewritten and the proof of `e = e'`, `None` when
-    /// nothing is rewritten; `let`s on the way are unfolded (`zeta`).
-    pub(in crate::elab) fn push_matcher_args(&mut self, e: Expr) -> R<Option<(Expr, Expr)>> {
-        let e = self.m.st().head_beta(e);
-        if let Some((r, h)) = self.push_matcher_arg_step(e)? {
-            return Ok(Some(match self.push_matcher_args(r)? {
-                Some((r2, h2)) => (r2, self.push_eq_trans(e, r, r2, h, h2)?),
-                None => (r, h),
-            }));
-        }
-        match self.m.st_ref().get(e) {
-            E::App(..) => {
-                let (f, args) = self.m.st_ref().app_args(e);
-                // `congrDefault`'s `mkCongrSimp?` on the head, as `simp` asks for it at an application it continues into.
-                self.realize_congr_simp(f)?;
-                let mut cur = f;
-                let mut cur_new = f;
-                let mut proof: Option<Expr> = None;
-                for &a in &args {
-                    let ft = self.m.infer(cur)?;
-                    let ft = self.m.whnf(ft);
-                    let E::Pi(_, bi, d, b) = self.m.st_ref().get(ft) else { return err("push_matcher_args: a function type expected") };
-                    let dependent = self.m.st_ref().has_loose_bvar(b, 0);
-                    // `congrArgs` does not visit an instance argument (`ParamInfo.isInstance`: an instance of a class
-                    // in a binder that is not explicit), `instances` being off.
-                    let instance = bi != BI::Default && self.m.is_class(d).is_some();
-                    let changed = if dependent || instance || self.m.is_proof(a) || self.is_type_like(a)? { None } else { self.push_matcher_args(a)? };
-                    let next = self.m.st().app(cur, a);
-                    proof = match (proof, changed) {
-                        (None, None) => None,
-                        (Some(p), None) => Some(self.congr_fun(cur, cur_new, p, a)?),
-                        (None, Some((a2, ha))) => Some(self.congr_arg(cur, a, a2, ha)?),
-                        (Some(p), Some((a2, ha))) => Some(self.congr(cur, cur_new, a, a2, p, ha)?),
-                    };
-                    cur_new = match changed {
-                        Some((a2, _)) => self.m.st().app(cur_new, a2),
-                        None => self.m.st().app(cur_new, a),
-                    };
-                    cur = next;
-                }
-                Ok(proof.map(|p| (cur_new, p)))
-            }
-            E::Lam(x, bi, d, b) => {
-                let s = self.m.lctx();
-                let r = (|| {
-                    let xv = self.m.push_local(x, d, None, bi, false);
-                    let body = self.m.st().instantiate1(b, xv);
-                    let Some((b2, hb)) = self.push_matcher_args(body)? else { return Ok(None) };
-                    let bt = self.m.infer(body)?;
-                    let u = self.m.get_level(d)?;
-                    let v = self.m.get_level(bt)?;
-                    let beta = self.m.mk_lambda(&[xv], bt)?;
-                    let g = self.m.mk_lambda(&[xv], b2)?;
-                    let hfun = self.m.mk_lambda(&[xv], hb)?;
-                    Ok(Some((g, self.mk_const_app("funext", &[u, v], &[d, beta, e, g, hfun]))))
-                })();
-                self.m.set_lctx(s);
-                r
-            }
-            E::Let(_, _, v, b, _) => {
-                let body = self.m.st().instantiate1(b, v);
-                self.push_matcher_args(body)
-            }
-            E::MData(_, x) => self.push_matcher_args(x),
-            _ => Ok(None),
-        }
-    }
-
-    /// Whether `e` is a type or a type family (whose type ends in a sort).
-    fn is_type_like(&mut self, e: Expr) -> R<bool> {
-        let t = self.m.infer(e)?;
-        let s = self.m.lctx();
-        let (_, body) = self.m.forall_telescope_reducing(t);
-        let body = self.m.whnf(body);
-        self.m.set_lctx(s);
-        Ok(matches!(self.m.st_ref().get(body), E::Sort(_)))
-    }
-
     /// `matcherPushArg` at `e`: the arg pusher's right side and the proof, with the matcher's further arguments.
-    fn push_matcher_arg_step(&mut self, e: Expr) -> R<Option<(Expr, Expr)>> {
+    pub(super) fn push_matcher_arg_step(&mut self, e: Expr) -> R<Option<(Expr, Expr)>> {
         let Some(ma) = self.match_matcher_app(e, true) else { return Ok(None) };
         let Some(&farg) = ma.remaining.first() else { return Ok(None) };
         // `fun (y : α) _ => f y`, `f` mentioning neither binder.
@@ -498,12 +418,6 @@ impl<C: Core> Elab<C> {
         Ok(Some((rhs, proof)))
     }
 
-    pub(in crate::elab) fn push_eq_trans(&mut self, a: Expr, b: Expr, c: Expr, h1: Expr, h2: Expr) -> R<Expr> {
-        let t = self.m.infer(a)?;
-        let u = self.m.get_level(t)?;
-        Ok(self.mk_const_app("Eq.trans", &[u], &[t, a, b, c, h1, h2]))
-    }
-
     /// `congrFun h a : f a = g a` for `h : f = g`.
     fn congr_fun(&mut self, f: Expr, g: Expr, h: Expr, a: Expr) -> R<Expr> {
         let ft = self.m.infer(f)?;
@@ -519,27 +433,7 @@ impl<C: Core> Elab<C> {
         Ok(self.mk_const_app("congrFun", &[u, v?], &[d, beta, f, g, h, a]))
     }
 
-    /// `congrArg f h : f a = f b` for `h : a = b`, `f` not dependent.
-    fn congr_arg(&mut self, f: Expr, a: Expr, b: Expr, h: Expr) -> R<Expr> {
-        let (d, cod) = self.arrow_parts(f)?;
-        let (u, v) = (self.m.get_level(d)?, self.m.get_level(cod)?);
-        Ok(self.mk_const_app("congrArg", &[u, v], &[d, cod, a, b, f, h]))
-    }
 
-    /// `congr h₁ h₂ : f a = g b` for `h₁ : f = g` and `h₂ : a = b`, `f` not dependent.
-    fn congr(&mut self, f: Expr, g: Expr, a: Expr, b: Expr, h1: Expr, h2: Expr) -> R<Expr> {
-        let (d, cod) = self.arrow_parts(f)?;
-        let (u, v) = (self.m.get_level(d)?, self.m.get_level(cod)?);
-        Ok(self.mk_const_app("congr", &[u, v], &[d, cod, f, g, a, b, h1, h2]))
-    }
-
-    /// The domain and codomain of the non-dependent function `f`.
-    fn arrow_parts(&mut self, f: Expr) -> R<(Expr, Expr)> {
-        let ft = self.m.infer(f)?;
-        let ft = self.m.whnf(ft);
-        let E::Pi(_, _, d, b) = self.m.st_ref().get(ft) else { return err("congruence: a function expected") };
-        Ok((d, self.m.st().lower_loose(b, 1, 1)))
-    }
 }
 
 impl<C: Core> Elab<C> {

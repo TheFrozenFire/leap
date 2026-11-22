@@ -1098,7 +1098,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
         };
         let c = rt.host.elab().m.lctx();
         let spec = env::State(super::frame::spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0), command: false })?);
-        let config = lean_config(&ctx.cfg);
+        let config = env::State(lean_config(&ctx.cfg));
         let user = match &ctx.user_config {
             Some(options) => options.0.clone(),
             None => env::State(rt.call(rt.host.fns.options_empty, &[])? as O),
@@ -1109,11 +1109,12 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
             ctor_set(c, 0, o);
             c
         };
-        let cached = ctx.lean_thms.as_ref().filter(|t| same_sets(t)).map_or(bx(0), |t| some(t.thms.0));
-        let full = current.as_ref().map_or(bx(0), |t| some(t.0));
+        let cached = env::State(ctx.lean_thms.as_ref().filter(|t| same_sets(t)).map_or(bx(0), |t| some(t.thms.0)));
+        let full = env::State(current.as_ref().map_or(bx(0), |t| some(t.0)));
         let initial_messages = super::messages::current(rt)?;
         let entry = rt.host.fns.simp_callback_env;
-        let args = [config as u64, user.argument(rt, entry, 1), full as u64, cached as u64, mk.argument(rt, entry, 4), spec.argument(rt, entry, 5), bx(0) as u64];
+        let args = [config.argument(rt, entry, 0), user.argument(rt, entry, 1), full.argument(rt, entry, 2), cached.argument(rt, entry, 3),
+            mk.argument(rt, entry, 4), spec.argument(rt, entry, 5), bx(0) as u64];
         let out = rt.call(entry, &args)? as O;
         drop(spec);
         // `EST.Out.ok (Except String (MethodsRef × Context × … × IO.Ref Core.State × SimpTheoremsArray × SimpTheoremsArray))`.
@@ -1131,7 +1132,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
             *o = x;
             t = unsafe { ctor_get(t, 1) };
         }
-        if is_scalar(full) {
+        if is_scalar(full.0) {
             let (thms, base) = unsafe { (ctor_get(t, 0), ctor_get(t, 1)) };
             ctx.lean_thms = Some(LeanThms {
                 sets: ctx.sets.clone(), base: ctx.base, thms: env::State::retain(base), version: ctx.overlay_version, full: env::State::retain(thms),

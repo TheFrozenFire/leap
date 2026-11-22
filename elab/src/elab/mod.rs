@@ -4,6 +4,7 @@ pub mod app;
 mod app_builder;
 pub mod cbv;
 pub mod axiom_example;
+mod uses_sorry;
 #[cfg(test)]
 mod synth_tests;
 
@@ -244,6 +245,11 @@ pub struct AttrCtx {
     pub aux_name_base: Name,
     pub aux_name_idx: usize,
     pub aux_name_parents: Vec<usize>,
+    /// The namespace and the namespaces whose scoped entries were active where the attribute was applied: a
+    /// declaration `A.b` applies its attributes inside namespace `A` (`expandNamespacedDeclaration`), also those
+    /// that run after compilation, at the end of the command.
+    pub ns: Name,
+    pub active: Vec<Name>,
 }
 
 pub struct Elab<C: Core> {
@@ -469,6 +475,9 @@ pub struct Elab<C: Core> {
     pub async_proof: bool,
     /// Inside an `example`, whose environment changes Lean discards (`withoutModifyingEnv`).
     pub in_example: bool,
+    /// Whether a command starts in the public scope: its caller's environment `isExporting` (a command Lean code
+    /// elaborates under `withExporting`); a command of the file starts outside it.
+    pub command_exporting: bool,
     /// Whether the declaration's module is a `module` file (Lean's `env.header.isModule`).
     pub module_file: bool,
     /// The matcher `mk_matcher` closed, added once its info is known.
@@ -483,6 +492,12 @@ pub struct Elab<C: Core> {
     /// Lean's `suppressElabErrors`: the command being elaborated has a parse error (it has `missing` syntax) and
     /// `showPartialSyntaxErrors` is unset; its elaboration errors are discarded.
     pub suppress_elab_errors: bool,
+    /// The body of the declaration being elaborated when it is a `by` block (Lean's `DefViewElabHeader.tacSnap?`):
+    /// its tactics run incrementally.
+    pub incremental_by: Option<Syntax>,
+    /// Lean's `Term.Context.tacSnap?` is set: the running tactic is reached from the declaration's body `by` block
+    /// through incremental tactics only.
+    pub tac_incremental: bool,
     /// Set by `elab_patterns` when a pattern's type mismatch can be repaired by matching on an index of its
     /// discriminant's type (Lean's `PatternElabException`): the pattern's position and the path to the index.
     pub(in crate::elab) pattern_refinement: Option<(usize, Vec<usize>)>,
@@ -670,6 +685,7 @@ impl<C: Core> Elab<C> {
             async_branch: false,
             async_proof: false,
             in_example: false,
+            command_exporting: false,
             module_file: false,
             pending_matcher: None,
             in_pattern: false,
@@ -677,6 +693,8 @@ impl<C: Core> Elab<C> {
             ignore_tc_failures: false,
             save_rec_app_syntax: true,
             suppress_elab_errors: false,
+            incremental_by: None,
+            tac_incremental: false,
             method_specs: Default::default(),
             pattern_refinement: None,
             simp_unify_failed: Default::default(),
@@ -1521,7 +1539,7 @@ impl<C: Core> Elab<C> {
         }
         match self.lean_meta_expand_dependency_macro(stx) {
             Some(Ok(x)) => Ok(Some(x)),
-            Some(Err(m)) => err(m),
+            Some(Err(e)) => Err(e),
             None if k == self.k.explicit => Ok(self.explicit_fun_macro(stx)),
             None if k == self.k.struct_inst => self.struct_inst_macro(stx),
             None if k == self.k.show_term => {

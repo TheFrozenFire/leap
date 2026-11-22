@@ -327,8 +327,7 @@ impl<C: Core> Elab<C> {
                 let s = self.m.save();
                 let lctx = self.m.lctx();
                 // A relation other than stock's means the source had `termination_by`, which the corpus line lacks.
-                let command = self.get_ref().clone();
-                let guessed = match self.wf_recursion(&preds, vec![None; preds.len()], target, &mut Default::default(), &command) {
+                let guessed = match self.wf_recursion(&preds, vec![None; preds.len()], target, &mut Default::default()) {
                     Ok(d) if self.dev_wf_relation_is_stocks(target, d.as_ref()) => Ok(d),
                     Ok(_) => Err("guessLex chose another relation than stock's".to_string()),
                     Err(e) => Err(format!("guessLex failed: {e:?}")),
@@ -340,7 +339,7 @@ impl<C: Core> Elab<C> {
                         self.m.restore(s);
                         self.m.set_lctx(lctx);
                         self.aux_decls.truncate(aux0);
-                        self.wf_recursion(&preds, ms.into_iter().map(Some).collect(), target, &mut Default::default(), &command)?
+                        self.wf_recursion(&preds, ms.into_iter().map(Some).collect(), target, &mut Default::default())?
                     }
                 };
                 let d = d.ok_or_else(|| crate::meta::Ex::Error("no target".into()))?;
@@ -757,7 +756,7 @@ impl<C: Core> Elab<C> {
             let mi = self.m.info().matchers.get(&c.name).cloned();
             let red = self.m.info().red.get(&c.name).copied();
             let name = c.name;
-            self.add_aux_decl(AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, exported: self.aux_export(name, kind), unsafe_: false, partial: false, all: crate::env::Block::Alone }, mi, red);
+            self.add_aux_decl(AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, exported: self.aux_export(name, kind), unsafe_: false, partial: false, all: crate::env::Block::Alone }, mi, red)?;
             self.fork_on_add(kind, true);
             self.compile_later(&[name]);
         }
