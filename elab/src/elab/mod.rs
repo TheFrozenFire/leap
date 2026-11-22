@@ -1630,10 +1630,14 @@ impl<C: Core> Elab<C> {
         self.m.st().mdata(kv, e)
     }
 
+    /// Lean's `blockImplicitLambda` checks syntax after stripping parentheses.
     fn blocks_implicit_lambda(&self, stx: &Syntax) -> bool {
         let k = stx.kind();
         let kk = &self.k;
-        if k == kk.explicit || k == kk.no_implicit_lambda || k == kk.type_ascription && false || k == kk.hole || k == kk.synthetic_hole {
+        if k == kk.paren {
+            return self.blocks_implicit_lambda(&stx.arg(1));
+        }
+        if k == kk.explicit || k == kk.no_implicit_lambda || k == kk.type_ascription || k == kk.hole || k == kk.synthetic_hole {
             return true;
         }
         // `isTacticBlock` and `isExplicitApp`.
@@ -1641,19 +1645,11 @@ impl<C: Core> Elab<C> {
             return true;
         }
         if k == kk.fun_ {
-            // `fun {x} => ...` with an implicit first binder.
             let b = stx.arg(1);
             if b.kind() == kk.basic_fun {
-                let bs = b.arg(0);
-                if let Some(first) = bs.args().first()
-                    && (first.kind() == kk.implicit_binder || first.kind() == kk.inst_binder || first.kind() == kk.strict_implicit_binder)
-                {
-                    return true;
-                }
+                return b.arg(0).args().iter().any(|binder|
+                    binder.kind() == kk.implicit_binder || binder.kind() == kk.inst_binder);
             }
-        }
-        if k == kk.paren || k == kk.hygienic_paren {
-            return self.blocks_implicit_lambda(&stx.arg(1));
         }
         false
     }
