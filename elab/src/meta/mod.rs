@@ -172,6 +172,9 @@ pub enum Msg {
     /// `throwInvalidNamedArg` for the named argument `reference` named `name` of the function `function` (anonymous
     /// when not a constant), whose parameters found so far are `valid`.
     InvalidNamedArg { reference: crate::syntax::Syntax, name: Name, function: Name, valid: Vec<Name> },
+    /// `CollectPatternVars`'s `throwInvalidNamedArgs`: the named arguments `refs`, named `names`, of the pattern
+    /// function `fun_id` with parameters `params`, `used` of them given.
+    PatternNamedArgs { fun_id: crate::syntax::Syntax, refs: Vec<crate::syntax::Syntax>, names: Vec<Name>, params: Vec<Name>, used: Vec<Name> },
     /// The exception Lean's function `lean` throws on the terms `args` (its explicit arguments, in order;
     /// metavariables instantiated).
     Throw { lean: LeanThrow, args: Vec<crate::expr::Expr> },
@@ -183,7 +186,7 @@ impl Msg {
     pub(crate) fn roots(&self, st: &mut Store) -> std::borrow::Cow<'_, [Expr]> {
         use std::borrow::Cow;
         match self {
-            Msg::Text | Msg::PatternCount { .. } | Msg::DeprecatedArg { .. } | Msg::InvalidNamedArg { .. } => Cow::Borrowed(&[]),
+            Msg::Text | Msg::PatternCount { .. } | Msg::DeprecatedArg { .. } | Msg::InvalidNamedArg { .. } | Msg::PatternNamedArgs { .. } => Cow::Borrowed(&[]),
             Msg::ForwardHint { ty, .. } => Cow::Borrowed(ty.as_slice()),
             Msg::Throw { args, .. } | Msg::Instance { args, .. } => Cow::Borrowed(args),
             Msg::ResolveLVal { args, .. } => Cow::Borrowed(args),

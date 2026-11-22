@@ -35,6 +35,7 @@ pub struct Fns {
     field_completion: u32,
     dot_completion: u32,
     dot_term_completion: u32,
+    end_section_completion: u32,
     error_name_completion: u32,
     error_name_info: u32,
     fvar_alias_info: u32,
@@ -73,6 +74,7 @@ impl Fns {
             field_completion: f("Leap.fieldCompletion"),
             dot_completion: f("Leap.dotCompletion"),
             dot_term_completion: f("Leap.dotTermCompletion"),
+            end_section_completion: f("Leap.endSectionCompletion"),
             error_name_completion: f("Leap.errorNameCompletion"),
             error_name_info: f("Leap.errorNameInfo"),
             fvar_alias_info: f("Leap.fvarAliasInfo"),
@@ -542,8 +544,18 @@ impl Conv {
                 let stx = self.syntax(rt, stx);
                 let name = syntax::lean_name(&mut rt.host, *name);
                 let lctx = self.lctx(rt, *lctx)?;
-                let expected = self.term(rt, *expected)?;
+                let expected = self.opt_term(rt, *expected)?;
                 call(rt, f.dot_completion, &[stx as u64, name as u64, lctx as u64, expected as u64])
+            }
+            Info::EndSectionCompletion { stx, id, dangling, scopes } => {
+                let stx = self.syntax(rt, stx);
+                let id = match id {
+                    Some(n) => env::some(syntax::lean_name(&mut rt.host, *n)),
+                    None => bx(0),
+                };
+                let scopes: Vec<O> = scopes.iter().map(|s| mk_string(s)).collect();
+                let scopes = lean_rt::prims::array::mk_array(&scopes);
+                call(rt, f.end_section_completion, &[stx as u64, id as u64, usize::from(*dangling) as u64, scopes as u64])
             }
             Info::ErrorNameCompletion { stx, partial } => {
                 let stx = self.syntax(rt, stx);
