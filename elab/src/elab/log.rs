@@ -92,6 +92,12 @@ impl<C: Core> Elab<C> {
         Err(Ex::Error(self.msg(data)))
     }
 
+    /// Lean's `throwFailedToSynthesize`, including its diagnostics hint.
+    pub(crate) fn throw_failed_to_synthesize<T>(&mut self, ty: crate::expr::Expr) -> R<T> {
+        let message = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::FailedToSynthesize, args: vec![ty] };
+        Err(Ex::Error(self.structured_message("failed to synthesize an instance".into(), message)))
+    }
+
     pub(crate) fn has_errors(&self) -> R<bool> {
         super::lean_meta::has_errors(self)
     }

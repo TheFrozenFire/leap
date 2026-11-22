@@ -35,6 +35,8 @@ known! {
     bool_false = "Bool.false",
     hadd = "HAdd.hAdd",
     of_nat = "OfNat.ofNat",
+    of_scientific = "OfScientific.ofScientific",
+    char_of_nat = "Char.ofNat",
     of_nat_class = "OfNat",
     inst_of_nat_nat = "instOfNatNat",
     dite = "dite",

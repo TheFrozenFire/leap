@@ -565,7 +565,8 @@ impl<C: Core> Elab<C> {
                 return Ok(());
             }
             self.restore_elab(&s);
-            return self.tac_omega(goals);
+            let config = self.omega_config(&stx.arg(1), goals)?;
+            return self.tac_omega(goals, config);
         }
         if k == kk.tactic_rcases {
             return self.tac_rcases(stx, goals);
@@ -2098,7 +2099,7 @@ impl<C: Core> Elab<C> {
         if self.backtracking(goals, simp_arith).is_ok() {
             return Ok(());
         }
-        self.backtracking(goals, |me, gs| me.tac_omega(gs))
+        self.backtracking(goals, |me, gs| me.tac_omega(gs, Default::default()))
     }
 
     /// `Init.Data.Range.Polymorphic.GetElemTactic`'s extension: range membership rewrites, `Vector.size`
@@ -2409,10 +2410,8 @@ impl<C: Core> Elab<C> {
     /// `prf : type of x = t_new`, then the goals `new`.
     pub(super) fn replace_hyp_eq(&mut self, g: u32, x: u32, t_new: Expr, prf: Expr, new: Goals, goals: &mut Goals) -> R<u32> {
         let t_new = self.m.instantiate_mvars(t_new);
-        let (xname, xty) = {
-            let d = self.m.fdecl(x);
-            (d.name, d.ty)
-        };
+        let xname = self.m.local_name(self.m.mdecl(g).lctx, x);
+        let xty = self.m.fdecl(x).ty;
         let u = self.m.get_level(xty)?;
         let mp = self.m.n("Eq.mp");
         let mp = self.m.st().cnst(mp, &[u]);
