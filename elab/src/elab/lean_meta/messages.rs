@@ -108,8 +108,13 @@ impl NativeAction {
 pub(in crate::elab) struct Captures(Vec<Weak<std::cell::RefCell<Diagnostic>>>);
 
 impl Captures {
-    fn record(&mut self, msg: &StructuredMessage) {
+    pub(super) fn has_live(&mut self) -> bool {
         while self.0.last().is_some_and(|m| m.strong_count() == 0) { self.0.pop(); }
+        !self.0.is_empty()
+    }
+
+    fn record(&mut self, msg: &StructuredMessage) {
+        self.has_live();
         self.0.push(Rc::downgrade(&msg.0));
     }
 }

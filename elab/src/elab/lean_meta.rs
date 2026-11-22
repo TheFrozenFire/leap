@@ -2900,6 +2900,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn freeze_diagnostics(&mut self) {
+        if !self.pending_diagnostics.has_live() { return; }
         let Some(meta) = Meta::<C>::get() else { return };
         let rt = &mut meta.rt;
         let caller = std::mem::replace(&mut rt.host.elab, self);
