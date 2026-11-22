@@ -174,7 +174,7 @@ impl Meta {
         let xk = if self.opts.trace_meta.any_enabled() || self.opts.trace_profiler {
             None
         } else {
-            self.xkey(key_ty, &key.0)
+            self.xkey(key_ty, &key.1)
         };
         if let Some(k) = &xk
             && let Some(c) = self.xcache_get(k)
