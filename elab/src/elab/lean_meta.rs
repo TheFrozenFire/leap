@@ -261,6 +261,7 @@ pub struct MetaHost<C: Core> {
     /// recursion depth, restored on exit.
     fresh_marks: Vec<(u64, O, messages::SavedScope, crate::core::RecursionDepth)>,
     message_scope: Option<messages::Caller>,
+    formatting_message: bool,
     /// How many commands Lean code has the native elaborator running (`elabCommand`): their runs' messages are their
     /// Lean callers', whose errors do not fail the native command.
     forward_depth: usize,
@@ -1084,6 +1085,7 @@ impl<C: Core> Meta<C> {
             unfold_failure: None,
             fresh_marks: Vec::new(),
             message_scope: None,
+            formatting_message: false,
             forward_depth: 0,
             forwarded_parser_entries: Vec::new(),
             file_setup: None,
