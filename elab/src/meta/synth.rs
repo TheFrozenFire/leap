@@ -16,8 +16,11 @@ pub struct Cached {
 
 #[derive(Default)]
 pub struct State {
-    /// Declaration-local answers keyed by the goal, context, options, and export visibility.
+    /// Declaration-local answers keyed by the goal, context, options, and export visibility, for the environment and
+    /// instance entries of `cache_version`: Lean's MetaM `modifyEnv` drops its `synthInstance` cache.
     pub cache: FxHashMap<(Vec<u32>, Expr, u32, u32), Option<Cached>>,
+    /// The `(environment_generation, entries_version)` the answers in `cache` were found under.
+    pub cache_version: (u64, u64),
     pub pending_depth: u32,
     alpha_keys: super::termcache::ShapeKeys<true>,
     /// The global candidates of a class applied to unassigned metavariables only (every instance of the class, in
@@ -140,6 +143,11 @@ impl Meta {
         let (ty, key_ty, has_outs) = self.tc_preprocess(ty)?;
         let insts = self.ctx_insts(self.lctx);
         let key = (insts, self.synth_alpha_key(key_ty), self.synth.pending_depth, self.synth_cache_flags());
+        let version = (self.environment_generation, self.entries_version);
+        if self.synth.cache_version != version {
+            self.synth.cache.clear();
+            self.synth.cache_version = version;
+        }
         if let Some(c) = self.synth.cache.get(&key).cloned() {
             return self.trace_cached(ty, c);
         }
