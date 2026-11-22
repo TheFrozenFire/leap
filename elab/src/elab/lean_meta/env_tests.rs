@@ -387,6 +387,29 @@ fn ordered_entries_release_each_project_field_when_the_last_reader_leaves() {
 }
 
 #[test]
+fn ordered_entries_share_only_closed_empty_fields_and_preserve_reader_updates() {
+    let literal = empty_array_literal();
+    let mut cache = None;
+    let left = OrderedEntries::in_view(&[literal; 3], Vec::new(), true, &mut cache);
+    let right = OrderedEntries::in_view(&[literal; 3], Vec::new(), true, &mut cache);
+    assert_eq!(left.array.0, right.array.0);
+    let reader = unsafe { Obj::from_raw(left.array.clone().into_object()) };
+    let changed = lean_rt::prims::array::set_core(reader, 1, Obj::scalar(3));
+    assert_eq!(unsafe { array_get(changed.borrow().raw(), 1) }, bx(3));
+    assert_eq!(unsafe { array_get(right.array.0, 1) }, literal);
+
+    let short = OrderedEntries::in_view(&[literal; 2], Vec::new(), true, &mut cache);
+    assert_eq!(unsafe { array_size(short.array.0) }, 2);
+    assert_eq!(unsafe { array_size(right.array.0) }, 3);
+    let local = State(lean_rt::prims::array::mk_array(&[]));
+    let mixed = OrderedEntries::in_view(&[literal, local.0], vec![local.0], false, &mut cache);
+    assert_ne!(short.array.0, mixed.array.0);
+    assert_eq!(unsafe { array_get(mixed.array.0, 1) }, local.0);
+    drop(mixed);
+    assert_eq!(unsafe { (*local.0).rc }, 1);
+}
+
+#[test]
 fn forwarding_an_installation_keeps_the_inner_snapshot_and_reuse_gets_a_new_binding() {
     let mut exts = Exts::default();
     let name = Name(42);
