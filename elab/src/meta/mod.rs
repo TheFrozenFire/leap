@@ -1413,7 +1413,8 @@ impl Meta {
         self.set_local_instances(local);
         self.local_insts = local.to_vec();
         self.erased_insts = erased.to_vec();
-        self.synth.clear_answers();
+        self.synth.clear_scope_caches();
+        self.synth.change_view((active, local, erased));
     }
 
     // Constants.
@@ -2270,7 +2271,7 @@ impl Meta {
             self.dq.transient.clear();
             self.xcache.clear_answers();
             self.xcands.clear();
-            self.synth.clear_answers();
+            self.synth.clear_scope_caches();
         }
     }
     pub fn add_postponed(&mut self, lhs: Level, rhs: Level) {

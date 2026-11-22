@@ -16,9 +16,13 @@ pub struct Cached {
 
 #[derive(Default)]
 pub struct State {
-    /// Declaration-local answers keyed by the goal, context, options, and export visibility, for one instance view
-    /// (`clear_answers`).
-    pub cache: FxHashMap<(Vec<u32>, Expr, u32, u32), Option<Cached>>,
+    /// Declaration-local answers keyed by the instance view, goal, context, options, and export visibility.
+    pub cache: FxHashMap<(u64, Vec<u32>, Expr, u32, u32), Option<Cached>>,
+    /// The instance view answers are found in: the module's, then each change of its instances, their reducibility or
+    /// the instance scope, chained (`change_view`). Going back to an earlier view (`restore_entries`) finds its
+    /// answers again, and an instance Lean code adds is a view of its own, as Lean's `modifyEnv` drops the
+    /// `synthInstance` cache.
+    pub view: u64,
     pub pending_depth: u32,
     alpha_keys: super::termcache::ShapeKeys<true>,
     /// The global candidates of a class applied to unassigned metavariables only (every instance of the class, in
@@ -34,11 +38,12 @@ impl State {
         self.star_insts.clear();
         self.goal_insts.clear();
     }
-    /// The instances, their reducibility or the unifier's hints changed: what was found before may not be found now,
-    /// as Lean's `modifyEnv` drops the `synthInstance` cache.
-    pub fn clear_answers(&mut self) {
-        self.cache.clear();
-        self.clear_scope_caches();
+    /// The instance view after `change` to the current one.
+    pub fn change_view(&mut self, change: impl std::hash::Hash) {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        (self.view, change).hash(&mut h);
+        self.view = h.finish();
     }
 }
 
@@ -146,7 +151,7 @@ impl Meta {
         let ty = self.instantiate_mvars(ty);
         let (ty, key_ty, has_outs) = self.tc_preprocess(ty)?;
         let insts = self.ctx_insts(self.lctx);
-        let key = (insts, self.synth_alpha_key(key_ty), self.synth.pending_depth, self.synth_cache_flags());
+        let key = (self.synth.view, insts, self.synth_alpha_key(key_ty), self.synth.pending_depth, self.synth_cache_flags());
         if let Some(c) = self.synth.cache.get(&key).cloned() {
             return self.trace_cached(ty, c);
         }
@@ -1364,7 +1369,7 @@ mod tests {
         m.env.push(Const { name: instance, lparams: vec![], ty: first_type, kind: Kind::Axiom, unsafe_: false });
         let value = m.st.cnst(instance, &[]);
         let first_key = m.synth_alpha_key(first_type);
-        m.synth.cache.insert((vec![], first_key, 0, m.synth_cache_flags()), Some(Cached { expr: value, num_mvars: 0, lparams: vec![] }));
+        m.synth.cache.insert((m.synth.view, vec![], first_key, 0, m.synth_cache_flags()), Some(Cached { expr: value, num_mvars: 0, lparams: vec![] }));
         assert_eq!(m.synth_instance(second_type).unwrap(), Some(value));
         assert_eq!(m.table_key(first_type), m.table_key(second_type));
         let different = m.st.lam(y, BI::Default, prop, prop);

@@ -263,13 +263,17 @@ impl Meta {
             self.prepare_instance_indexes();
             self.xcache.clear_answers();
             self.xcands.clear();
-            self.synth.clear_answers();
+            self.synth.clear_scope_caches();
+            if let crate::record::Record::Instance { name, class, priority, synth_order, scope, keys } = r {
+                self.synth.change_view((name, class, priority, synth_order, scope, keys));
+            }
         }
         // Instance answers and candidates kept across declarations were found under the reducibility settings in force.
-        if matches!(r, crate::record::Record::Reducibility { .. }) {
+        if let crate::record::Record::Reducibility { name, status, scope } = r {
             self.xcache.clear_answers();
             self.xcands.clear();
-            self.synth.clear_answers();
+            self.synth.clear_scope_caches();
+            self.synth.change_view((name, status, scope));
         }
         if matches!(r, crate::record::Record::UnificationHint { .. }) {
             self.unification_hints_changed();
@@ -339,7 +343,8 @@ impl Meta {
         self.prepare_instance_indexes();
         self.xcache.clear_answers();
         self.xcands.clear();
-        self.synth.clear_answers();
+        self.synth.view = 0;
+        self.synth.change_view(m);
     }
 }
 

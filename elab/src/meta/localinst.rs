@@ -183,7 +183,7 @@ mod tests {
         m.prepare_instance_indexes();
         m.xcache.clear_answers();
         m.xcands.clear();
-        m.synth.clear_answers();
+        m.synth.clear_scope_caches();
         // Synthesis while entered finds the instance, and caches its candidates.
         assert_eq!(m.get_instances(ty).unwrap().len(), 1);
         m.restore_entries(saved);
@@ -205,6 +205,7 @@ pub struct EntriesSnapshot {
     base: usize,
     by_name: im::HashMap<Name, Vec<u32>, rustc_hash::FxBuildHasher>,
     lparams: usize,
+    view: u64,
 }
 
 impl Meta {
@@ -218,6 +219,7 @@ impl Meta {
             base: self.local.base,
             by_name: self.local.by_name.clone(),
             lparams: self.instance_lparams_len(),
+            view: self.synth.view,
         }
     }
 
@@ -234,6 +236,7 @@ impl Meta {
         self.prepare_instance_indexes();
         self.xcache.clear_answers();
         self.xcands.clear();
-        self.synth.clear_answers();
+        self.synth.clear_scope_caches();
+        self.synth.view = saved.view;
     }
 }
