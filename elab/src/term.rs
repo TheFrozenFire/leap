@@ -1032,7 +1032,7 @@ mod tests {
     use num_bigint::BigUint;
 
     fn store() -> Store {
-        let base = Base { nodes: &[], info: &[], properties: &[], table: &[] };
+        let base = Base { nodes: crate::expr::BaseNodes::from_static(&[]), info: &[], properties: &[], table: &[] };
         let mut st = Store { names: Names::new(), lv: LevelStore::new(), ex: Exprs::new(base, Vec::new(), Vec::new(), Vec::new()), pool: MapPool::default(), fvar_alias: Default::default() };
         st.lv.checkpoint();
         st.ex.set_checkpoint();

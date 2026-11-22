@@ -118,7 +118,7 @@ impl Store {
     }
     /// A store with no names, levels or terms beyond the ones every store has.
     pub fn empty() -> Store {
-        let ex = crate::expr::Exprs::new(crate::expr::Base { nodes: &[], info: &[], properties: &[], table: &[] }, Vec::new(), Vec::new(), Vec::new());
+        let ex = crate::expr::Exprs::new(crate::expr::Base { nodes: crate::expr::BaseNodes::from_static(&[]), info: &[], properties: &[], table: &[] }, Vec::new(), Vec::new(), Vec::new());
         Store { names: crate::name::Names::new(), lv: crate::level::LevelStore::new(), ex, pool: Default::default(), fvar_alias: Default::default() }
     }
 }
@@ -790,39 +790,24 @@ fn replace_with<T>(path: &Path, write: impl FnOnce(&mut std::fs::File) -> std::i
 struct AlignedEmpty([u8; 64]);
 static ALIGNED_EMPTY: AlignedEmpty = AlignedEmpty([0; 64]);
 
-/// A read-only mapping of an inode which snapshot writers replace by rename.
-pub(crate) struct SnapshotMapping(memmap2::Mmap);
-
-impl SnapshotMapping {
-    pub(crate) fn release_pages(&self) {
-        // SAFETY: the file contents are immutable, including after a rename. Dropping its
-        // resident pages preserves the bytes visible through all references to this mapping.
-        unsafe { self.0.unchecked_advise(memmap2::UncheckedAdvice::DontNeed) }.expect("release snapshot pages");
-    }
-}
-
-fn snapshot_mapping(path: &Path) -> Option<&'static SnapshotMapping> {
+fn snapshot_mapping(path: &Path) -> Option<memmap2::Mmap> {
     let f = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     if f.metadata().unwrap_or_else(|e| panic!("{}: {e}", path.display())).len() == 0 {
         return None;
     }
     // SAFETY: snapshot files are only ever replaced (`replace`), never modified in place.
     let m = unsafe { memmap2::Mmap::map(&f) }.expect("mmap");
-    Some(Box::leak(Box::new(SnapshotMapping(m))))
+    Some(m)
 }
 
 pub(crate) fn map(path: &Path) -> &'static [u8] {
-    snapshot_mapping(path).map_or(&ALIGNED_EMPTY.0[..0], |map| &map.0[..])
+    snapshot_mapping(path).map_or(&ALIGNED_EMPTY.0[..0], |map| &Box::leak(Box::new(map))[..])
 }
 
 fn load_exprs(dir: &Path, prefix: Option<usize>, bignats: Vec<BigUint>, strs: Vec<Box<str>>, kvs: Vec<Box<[(Name, KVal)]>>) -> Exprs {
-    let image = snapshot_mapping(&dir.join("nodes.bin"));
-    let nodes: &[Node] = bytemuck::cast_slice(image.map_or(&ALIGNED_EMPTY.0[..0], |map| &map.0[..]));
-    let nodes = &nodes[..prefix.unwrap_or(nodes.len())];
+    let nodes = expr::BaseNodes::from_snapshot(snapshot_mapping(&dir.join("nodes.bin")), prefix);
     let (info, table, properties) = index::load(dir, nodes.len());
-    let mut ex = Exprs::new(Base { nodes, info, table, properties }, bignats, strs, kvs);
-    ex.base_node_image = image;
-    ex
+    Exprs::new(Base { nodes, info, table, properties }, bignats, strs, kvs)
 }
 
 /// Write the name table of the snapshot in `dir` with a new stamp, which it returns.
@@ -1045,12 +1030,11 @@ mod structural_source_tests {
         let path = dir.join("nodes.bin");
         let nodes: Vec<_> = (0..4096).map(|i| Node::of(expr::E::Nat(i))).collect();
         replace(&path, bytemuck::cast_slice(&nodes)).unwrap();
-        let image = snapshot_mapping(&path).unwrap();
-        let view: &[Node] = bytemuck::cast_slice(&image.0);
-        assert_eq!(view, nodes);
+        let mut view = expr::BaseNodes::from_snapshot(snapshot_mapping(&path), Some(3500));
+        assert_eq!(&*view, &nodes[..3500]);
         replace(&path, &[]).unwrap();
-        image.release_pages();
-        assert_eq!(view, nodes);
+        view.release_pages();
+        assert_eq!(&*view, &nodes[..3500]);
         assert!(snapshot_mapping(&path).is_none());
         std::fs::remove_dir_all(dir).unwrap();
     }
