@@ -13,14 +13,22 @@ thread_local! {
     static UNCHARGED: Cell<u64> = const { Cell::new(0) };
 }
 
-fn open(inherit: bool) -> i32 {
+#[derive(Clone, Copy)]
+enum Scope { Thread, Threads, ProcessTree }
+
+fn open(scope: Scope) -> i32 {
     // `struct perf_event_attr` (PERF_ATTR_SIZE_VER7): type, size, config,
     // and the flag bits `exclude_kernel`, `exclude_hv`, `inherit` and `inherit_thread`.
     let mut attr = [0u8; 128];
     attr[0..4].copy_from_slice(&0u32.to_ne_bytes()); // PERF_TYPE_HARDWARE
     attr[4..8].copy_from_slice(&128u32.to_ne_bytes());
     attr[8..16].copy_from_slice(&1u64.to_ne_bytes()); // PERF_COUNT_HW_INSTRUCTIONS
-    attr[40..48].copy_from_slice(&((1u64 << 5) | (1u64 << 6) | ((inherit as u64) << 1) | ((inherit as u64) << 35)).to_ne_bytes());
+    let inherit = match scope {
+        Scope::Thread => 0,
+        Scope::Threads => (1u64 << 1) | (1u64 << 35),
+        Scope::ProcessTree => 1u64 << 1,
+    };
+    attr[40..48].copy_from_slice(&((1u64 << 5) | (1u64 << 6) | inherit).to_ne_bytes());
     // SAFETY: perf_event_open reads `attr`, which outlives the call.
     unsafe { libc::syscall(libc::SYS_perf_event_open, attr.as_ptr(), 0, -1, -1, 8) as i32 } // PERF_FLAG_FD_CLOEXEC
 }
@@ -52,10 +60,26 @@ pub fn excluding<T>(f: impl FnOnce() -> T) -> (T, u64) {
 pub fn count_with_threads() -> u64 {
     read(FD_THREADS.with(|f| {
         if f.get() == -2 {
-            f.set(open(true));
+            f.set(open(Scope::Threads));
         }
         f.get()
     }))
+}
+
+/// An inherited instruction counter, including children that exec. Open it before starting any workers.
+/// Sampling after joining them includes work performed by all of their descendants.
+pub struct ProcessTree(i32);
+
+impl ProcessTree {
+    pub fn start() -> Self { Self(open(Scope::ProcessTree)) }
+
+    pub fn count(&self) -> Option<u64> { (self.0 >= 0).then(|| read(self.0)) }
+}
+
+impl Drop for ProcessTree {
+    fn drop(&mut self) {
+        if self.0 >= 0 { unsafe { libc::close(self.0); } }
+    }
 }
 
 /// Instructions reported by the build's checker process, which the thread counter does not inherit.
@@ -79,7 +103,7 @@ pub fn uncharged<T>(f: impl FnOnce() -> T) -> T {
 pub fn raw() -> u64 {
     read(FD.with(|f| {
         if f.get() == -2 {
-            f.set(open(false));
+            f.set(open(Scope::Thread));
         }
         f.get()
     }))
@@ -112,8 +136,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn process_tree_counts_a_child_after_exec() {
+        let tree = ProcessTree::start();
+        let Some(start) = tree.count() else { return };
+        let parent = raw();
+        let status = std::process::Command::new("/bin/sh")
+            .args(["-c", "i=0; while [ \"$i\" -lt 10000 ]; do i=$((i + 1)); done"])
+            .status().unwrap();
+        assert!(status.success());
+        assert!(tree.count().unwrap() - start > raw() - parent + 100_000);
+    }
+
+    #[test]
     fn counter_reads_match_libc_across_scheduling() {
-        let fd = open(false);
+        let fd = open(Scope::Thread);
         if fd < 0 { return; }
         for i in 0..1000 {
             let mut before = 0u64;

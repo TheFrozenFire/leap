@@ -27,6 +27,7 @@ impl<C: Core> Elab<C> {
     /// declarations is added with them), elsewhere visible for the rest of the declaration only. Its name's prefixes
     /// do not become namespaces: `realizeConst` keeps only the constants it adds.
     pub(in crate::elab) fn add_realized_const(&mut self, for_const: Name, c: Const) -> R<()> {
+        self.warn_if_realization_uses_sorry(&c)?;
         self.add_realized_const_with_reservation(for_const, c, false)
     }
 
@@ -51,7 +52,7 @@ impl<C: Core> Elab<C> {
             // `realizeConst` adds it in a context of its own: the declaration's name generator does not move.
             let idx = self.aux_name_idx;
             self.branch_decls.insert(name);
-            self.add_aux_decl(super::decl::AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, exported, unsafe_: c.unsafe_, partial: false, all: crate::env::Block::Alone }, None, None);
+            self.push_aux_decl(super::decl::AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, exported, unsafe_: c.unsafe_, partial: false, all: crate::env::Block::Alone }, None, None);
             self.aux_name_idx = idx;
             return Ok(());
         }

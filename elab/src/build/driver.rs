@@ -70,11 +70,13 @@ impl Stages {
 }
 
 pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>) {
+    let process_tree = crate::instr::ProcessTree::start();
     let startup = crate::instr::count_with_workers();
     let recovery = Recovery::start();
     std::fs::create_dir_all(out).expect("create OUT");
     let memory = super::memory::Tracker::start(out, recovery.replaying());
     // Bootstrap the kernel before retaining the elaborator's imported environment and parser state.
+    let kernel_tree_start = process_tree.count();
     let kernel_start = crate::instr::count_with_workers();
     let kernel_worker = if crate::tactic_dump::enabled() { None } else {
         let worker = crate::kernel::worker::BuildKernel::start(kernel);
@@ -83,6 +85,9 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     };
     let dependency_start = crate::instr::count_with_workers();
     let kernel_setup = if kernel_worker.is_some() {
+        if let Some((start, end)) = kernel_tree_start.zip(process_tree.count()) {
+            eprintln!("kernel setup process tree: {:.3} G instructions", end.saturating_sub(start) as f64 / 1e9);
+        }
         let instructions = dependency_start - kernel_start;
         eprintln!("kernel base loaded: {:.3} G instructions (setup)", instructions as f64 / 1e9);
         instructions
@@ -259,6 +264,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         if profiling { profile_module(m, true); }
         let memory_before = memory.begin_module(m);
         let meta_start = meta_instructions();
+        let process_start = process_tree.count();
+        let llvm_start = crate::elab::lean_meta::target_llvm_instructions::<crate::meta::Meta>();
         let module_start = crate::instr::count_with_workers();
         let mut stages = Stages::default();
         let start = cx.e.m.env.len();
@@ -350,7 +357,9 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         }
         line["onStandIns"] = json!(upstream);
         line["instructions"] = json!({"load": stages.load, "parse": stages.parse, "elaborate": stages.elaborate, "compile": stages.compile, "check": stages.check, "write": stages.write, "compare": stages.compare, "standIn": stages.stand_in, "standInCheck": stages.stand_in_check,
-            "total": crate::instr::count_with_workers() - module_start});
+            "total": crate::instr::count_with_workers() - module_start,
+            "processTree": process_start.zip(process_tree.count()).map(|(start, end)| end.saturating_sub(start)),
+            "targetLLVM": crate::elab::lean_meta::target_llvm_instructions::<crate::meta::Meta>() - llvm_start});
         // Lean's own tactics that ran interpreted in the module: `{kind: [runs, instructions]}`.
         line["coreTactics"] = crate::elab::lean_meta::core_tactics_json(&crate::elab::lean_meta::take_core_tactics::<crate::meta::Meta>());
         if profiling {
@@ -384,6 +393,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     status.flush().expect("write status");
     drop(status);
     crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
+    let target_llvm = crate::elab::lean_meta::target_llvm_instructions::<crate::meta::Meta>();
+    eprintln!("file build target LLVM: {:.3} G instructions", target_llvm as f64 / 1e9);
     // A compiled program's report: the unverified externs the build's interpreted code reached.
     let externs = crate::elab::lean_meta::unverified_externs_reached::<crate::meta::Meta>();
     eprintln!("unverified externs reached: {}", externs.as_array().map_or(0, |a| a.len()));

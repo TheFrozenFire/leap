@@ -41,7 +41,10 @@ impl<C: Core> Elab<C> {
         self.commit_aux_since(before)?;
         let unsafe_ = mods.arg(5).nargs() > 0;
         let export = self.aux_export(name, super::decl::AuxKind::Axiom);
-        self.m.add_const(crate::env::Const { name, lparams, ty, kind: crate::env::Kind::Axiom, unsafe_ }, export);
+        let axiom = crate::env::Const { name, lparams, ty, kind: crate::env::Kind::Axiom, unsafe_ };
+        // `elabAxiom`'s `addDecl`, at the command.
+        self.warn_if_uses_sorry(c, &[&axiom])?;
+        self.m.add_const(axiom, export);
         self.register_name_prefixes(name)?;
         let added = self.m.env().get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);

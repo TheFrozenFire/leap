@@ -2151,7 +2151,7 @@ impl<C: Core> Elab<C> {
         let value = self.m.st().persist(d.value).expect("the persistent segment is full");
         let compile = self.m.opts().bootstrap_gen_matcher_code;
         self.module_matchers.push(ModuleMatcher { name, key: Some((value, compile)) });
-        self.add_aux_decl(d, Some(mi), red);
+        self.add_aux_decl(d, Some(mi), red)?;
         self.fork_on_add(kind, true);
         if self.m.opts().bootstrap_gen_matcher_code {
             self.compile_later(&[name]);
