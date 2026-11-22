@@ -272,6 +272,7 @@ pub trait Core: 'static {
     /// Metavariables assigned since `s` was saved, a superset of those assigned now and not then, when they are at
     /// most `limit` trail entries (`Meta::assigned_since`).
     fn assigned_since(&self, s: &Self::Saved, limit: usize) -> Option<Vec<u32>>;
+    fn lassigned_since(&self, s: &Self::Saved, limit: usize) -> Option<Vec<u32>>;
     /// The assignment of `m`, if `m` exists and is assigned.
     fn assignment(&self, m: u32) -> Option<Expr>;
     fn is_assigned(&self, m: u32) -> bool;
@@ -914,6 +915,9 @@ impl Core for Meta {
     }
     fn assigned_since(&self, s: &Saved, limit: usize) -> Option<Vec<u32>> {
         Meta::assigned_since(self, s, limit)
+    }
+    fn lassigned_since(&self, s: &Saved, limit: usize) -> Option<Vec<u32>> {
+        Meta::lassigned_since(self, s, limit)
     }
     fn assignment(&self, m: u32) -> Option<Expr> {
         self.massign.get(m as usize).copied().flatten()

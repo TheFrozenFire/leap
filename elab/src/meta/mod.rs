@@ -2156,13 +2156,27 @@ impl Meta {
     /// saved, possibly repeated: among them every metavariable assigned now that was not when `s` was saved. `None`
     /// when those entries outnumber `limit`.
     pub fn assigned_since(&self, s: &Saved, limit: usize) -> Option<Vec<u32>> {
-        let first = self.undo_floors.partition_point(|&(e, _)| e <= s.undo);
-        let floor = self.undo_floors.get(first).map_or(s.trail, |&(_, t)| t.min(s.trail)).min(self.trail.len());
+        let floor = self.floor_since(s);
         if self.trail.len() - floor > limit { return None; }
         Some(self.trail[floor..].iter().filter_map(|u| match *u {
             Undo::Assign(m) | Undo::SetAssignment(m, _) | Undo::Reassign(m, _) | Undo::Delayed(m, _) => Some(m),
             _ => None,
         }).collect())
+    }
+    /// The universe metavariables the trail assigns past the lowest point it went down to since `s` was saved, as
+    /// `assigned_since`.
+    pub fn lassigned_since(&self, s: &Saved, limit: usize) -> Option<Vec<u32>> {
+        let floor = self.floor_since(s);
+        if self.trail.len() - floor > limit { return None; }
+        Some(self.trail[floor..].iter().filter_map(|u| match *u {
+            Undo::LAssign(m, _) | Undo::LReassign(m, _) => Some(m),
+            _ => None,
+        }).collect())
+    }
+    /// The lowest point the trail went down to since `s` was saved.
+    fn floor_since(&self, s: &Saved) -> usize {
+        let first = self.undo_floors.partition_point(|&(e, _)| e <= s.undo);
+        self.undo_floors.get(first).map_or(s.trail, |&(_, t)| t.min(s.trail)).min(self.trail.len())
     }
     pub fn restore(&mut self, s: Saved) {
         if self.snap_path.0 > s.trail {

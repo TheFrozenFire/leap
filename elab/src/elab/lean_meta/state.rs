@@ -807,10 +807,11 @@ fn add_expr_decl(m: O, id: O, user_name: O, lctx: O, insts: O, ty: O, kind: u8, 
     }
 }
 
-fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, v: (im::HashSet<u32>, im::HashSet<u32>, usize)) -> R<(O, im::HashSet<u32>, im::HashSet<u32>, usize)> {
+/// Declare the universe metavariables named since the version `v` describes and write the assignments of `check`, its
+/// open ones assigned since, and of those named.
+fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, v: (im::HashSet<u32>, im::HashSet<u32>, usize), mut check: Vec<u32>) -> R<(O, im::HashSet<u32>, im::HashSet<u32>, usize)> {
     let f = rt.host.sync.f;
     let (mut m, (mut lmvars, mut lopen, mut llog)) = (m, v);
-    let mut check: Vec<u32> = lopen.iter().copied().collect();
     // Assigned values may name further universe metavariables, which the log then lists.
     loop {
         while llog < rt.host.hs.lmvar_log.len() {
@@ -1357,10 +1358,20 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     };
     fresh.sort_unstable();
     fresh.dedup();
-    let mut levels_new = {
+    // The open universe metavariables assigned since the version, found as the open metavariables are.
+    let lfresh: Vec<u32> = if scanned { Vec::new() } else {
         let (v, el) = (&rt.host.sync.versions[top], unsafe { &*rt.host.elab });
-        rt.host.hs.lmvar_log.len() > v.llog || !scanned && v.lopen.iter().any(|&i| el.m.lassignment(i).is_some())
+        let assigned = |i: &u32| el.m.lassignment(*i).is_some();
+        match v.saved.as_ref().and_then(|s| el.m.lassigned_since(s, v.lopen.len())) {
+            Some(mut ids) => {
+                ids.sort_unstable();
+                ids.dedup();
+                ids.into_iter().filter(|i| v.lopen.contains(i)).filter(assigned).collect()
+            }
+            None => v.lopen.iter().copied().filter(assigned).collect(),
+        }
     };
+    let mut levels_new = rt.host.hs.lmvar_log.len() > rt.host.sync.versions[top].llog || !lfresh.is_empty();
     if fresh.is_empty() && !levels_new { rt.host.sync.scanned_revision = Some(revision); }
     if fresh.is_empty() && !levels_new && roots.iter().all(|&e| !rt.host.elab().m.st_ref().ex.has_any_mvar(e)) {
         return Ok(m);
@@ -1413,7 +1424,7 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
         let v = expr(&mut rt.host, v).into_raw();
         m = assign_field(m, mctx::EASSIGNMENT, name.borrow().raw(), v);
     }
-    let (m, lmvars, lopen, llog) = add_levels(rt, m, lv)?;
+    let (m, lmvars, lopen, llog) = add_levels(rt, m, lv, lfresh)?;
     let depth = rt.host.sync.versions[top].depth;
     let saved = rt.host.elab().m.save();
     inc(m);
