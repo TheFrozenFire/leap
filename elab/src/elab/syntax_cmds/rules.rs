@@ -15,6 +15,29 @@ struct RuleGroup {
     remaining_end: Option<u32>,
 }
 
+fn tail_end(stx: &Stx) -> Option<u32> {
+    match stx {
+        Stx::Missing => None,
+        Stx::Atom(info, _) | Stx::Ident(info, ..) => info.end(),
+        Stx::Node(info, _, args) => info.end().or_else(|| args.iter().rev().find_map(tail_end)),
+    }
+}
+
+/// A positioned reference spanning the given syntax, without converting its subtrees.
+fn span<'a>(parts: impl DoubleEndedIterator<Item = &'a Stx> + Clone) -> Syntax {
+    let pos = parts.clone().find_map(Stx::head_info).and_then(Info::pos);
+    let end = parts.rev().find_map(tail_end);
+    span_ref(pos, end)
+}
+
+fn span_ref(pos: Option<u32>, end: Option<u32>) -> Syntax {
+    let info = match (pos, end) {
+        (Some(pos), Some(end)) => Info::Synth { pos, end, canonical: false },
+        _ => Info::None,
+    };
+    Syntax::with_info(Node::Atom("".into()), info)
+}
+
 /// The kinds of a `macro_rules` or `elab_rules` command `cmd`'s alternatives `alts`, each with its alternatives:
 /// `(kind := k)` resolved, else `expandNoKindMacroRulesAux`'s grouping, the first alternative's kind first.
 fn kind_groups<H: Host>(h: &mut H, opt_kind: &Stx, alts: Vec<Stx>, cmd: &str) -> R<Vec<RuleGroup>> {
@@ -26,7 +49,7 @@ fn kind_groups<H: Host>(h: &mut H, opt_kind: &Stx, alts: Vec<Stx>, cmd: &str) ->
     let mut rest = alts;
     while !rest.is_empty() {
         // Each recursive expansion uses the alternatives that remain in its reference.
-        let remaining_end = rest.iter().rev().find_map(|alt| alt.to_syntax().tail_end());
+        let remaining_end = rest.iter().rev().find_map(tail_end);
         let mut k = alt_kind(h, &rest[0])?;
         if h.st_ref().names.last_str(k) == Some("antiquot") {
             k = h.st_ref().names.prefix(k);
@@ -105,8 +128,7 @@ pub fn aux_def_name<H: Host>(h: &mut H, suggestions: &[Name], private: bool) -> 
 
 /// `checkRuleKind`.
 fn check_rule_kind<H: Host>(h: &mut H, actual: Name, expected: Name) -> bool {
-    let anti = h.st().names.str(expected, "antiquot");
-    actual == expected || actual == anti
+    actual == expected || h.st_ref().names.last_str(actual) == Some("antiquot") && h.st_ref().names.prefix(actual) == expected
 }
 
 /// `resolveSyntaxKind`: `k` in the innermost enclosing namespace where it is a node kind.
@@ -126,8 +148,8 @@ fn resolve_syntax_kind<H: Host>(h: &mut H, k: Name) -> R<Name> {
 
 /// The kind of an alternative's first pattern's quotation (`inferMacroRulesAltKind`).
 fn alt_kind<H: Host>(h: &mut H, alt: &Stx) -> R<Name> {
-    let pats = super::quot::alt_pats(alt)?;
-    let [pat] = pats.as_slice() else { return Err("unsupported syntax".into()) };
+    let mut pats = super::quot::alt_pats_iter(alt)?;
+    let (Some(pat), None) = (pats.next(), pats.next()) else { return Err("unsupported syntax".into()) };
     let q = Q::new(&mut *h);
     if !q.is_quot(pat) {
         return Err("unsupported syntax".into());
@@ -146,8 +168,8 @@ fn quoted_kind<H: Host>(h: &mut H, content: &Stx) -> Name {
 }
 
 fn rule_patterns<H: Host>(q: &mut Q<'_, H>, alt: &Stx, expected: Name, cmd: &str) -> R<Vec<Pat>> {
-    let pats = super::quot::alt_pats(alt)?;
-    let (first, rest) = pats.split_first().ok_or("unsupported syntax")?;
+    let mut pats = super::quot::alt_pats_iter(alt)?;
+    let first = pats.next().ok_or("unsupported syntax")?;
     if !q.is_quot(first) {
         return Err("unsupported syntax".into());
     }
@@ -169,9 +191,8 @@ fn rule_patterns<H: Host>(q: &mut Q<'_, H>, alt: &Stx, expected: Name, cmd: &str
         };
         quoted = matching.clone();
     }
-    let mut compiled = Vec::with_capacity(pats.len());
-    compiled.push(Pat::Quot(quoted));
-    for pat in rest {
+    let mut compiled = vec![Pat::Quot(quoted)];
+    for pat in pats {
         compiled.push(q.pat_pub(pat)?);
     }
     Ok(compiled)
@@ -185,8 +206,8 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
     let alts: Vec<Stx> = arg(&arg(stx, 5), 0).args().to_vec();
     let opt_kind = arg(stx, 4);
     let explicit_kind = !is_none(h, &opt_kind);
-    let keyword = arg(stx, 3).to_syntax();
-    let null = h.st().names.of("null");
+    let keyword = arg(stx, 3);
+    let keyword_pos = keyword.head_info().and_then(Info::pos);
     let doc = arg(stx, 0);
     let attrs = arg(stx, 1);
     if explicit_kind
@@ -206,25 +227,20 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
         if let Some(quoted) = quoted {
             native(h, kind, k, name, &[(Pat::Var(*binder), quoted)], out);
         }
-        let range = Syntax::node(null, vec![doc.to_syntax(), attrs.to_syntax(), keyword.clone(), rhs.to_syntax()]);
-        let selection = Syntax::node(null, vec![keyword, kind_id.to_syntax()]);
+        let range = span([&doc, &attrs, &keyword, &rhs].into_iter());
+        let selection = span([&keyword, &kind_id].into_iter());
         out.ranges.push((name, range, selection));
         out.decorate(h, name, &doc, &attrs);
         return Ok(());
     }
     let groups = kind_groups(h, &opt_kind, alts, "macro_rules")?;
-    let mut keyword_end = keyword.tail_end();
+    let explicit_selection = explicit_kind.then(|| keyword.to_syntax());
+    let mut keyword_end = tail_end(&keyword);
     elab_rule_groups(h, groups, out, |h, RuleGroup { kind: k, alts, remaining_end }, out| {
-        let selection = if explicit_kind {
-            keyword.clone()
-        } else {
+        let selection = explicit_selection.clone().unwrap_or_else(|| {
             keyword_end = remaining_end.or(keyword_end);
-            let info = match (keyword.head_pos(), keyword_end) {
-                (Some(pos), Some(end)) => Info::Synth { pos, end, canonical: false },
-                _ => Info::None,
-            };
-            Syntax::with_info(Node::Atom("".into()), info)
-        };
+            span_ref(keyword_pos, keyword_end)
+        });
         let mut q = Q::new(&mut *h);
         let mut compiled = Vec::new();
         // The alternatives with one pattern and a syntax quotation on the right, for native expansion.
@@ -243,13 +259,10 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
             compiled.push(Alternative { patterns: pats, rhs, reference: Some(arg(alt, 0).to_syntax()) });
         }
         let name = rules(h, kind, k, compiled, &attrs, out)?;
-        let mut span = if explicit_kind {
-            vec![doc.to_syntax(), attrs.to_syntax(), keyword.clone()]
-        } else {
-            vec![keyword.clone()]
-        };
-        span.extend(alts.iter().map(Stx::to_syntax));
-        out.ranges.push((name, Syntax::node(null, span), selection));
+        let modifiers = explicit_kind.then_some([&doc, &attrs]);
+        let parts = modifiers.iter().flatten().copied();
+        let range = span(parts.chain(std::iter::once(&keyword)).chain(&alts));
+        out.ranges.push((name, range, selection));
         if let Some(alts) = pure {
             native(h, kind, k, name, &alts, out);
         }
