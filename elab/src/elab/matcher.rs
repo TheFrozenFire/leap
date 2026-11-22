@@ -110,7 +110,6 @@ pub(super) struct Closure {
     pub expr_args: Vec<Expr>,
 }
 
-const MAX_COUNTER_EXAMPLES: usize = 5;
 
 /// A source matcher's closed cache key, or the name of a sparse casesOn or a matcher in a replay prefix.
 #[derive(Clone, Copy)]
@@ -475,6 +474,11 @@ impl<C: Core> Elab<C> {
         matches!(self.m.const_kind(c), Some(Kind::Induct { .. })).then_some(c)
     }
 
+    /// The `match.maxCounterExamples` option: how many missing cases the match compiler explores and reports.
+    pub(super) fn max_counter_examples(&self) -> usize {
+        self.scope_option("match.maxCounterExamples").and_then(|v| v.parse().ok()).unwrap_or(5)
+    }
+
     fn is_constructor_transition(&mut self, p: &Problem, st: &MState) -> bool {
         let Some(&x) = p.vars.first() else { return false };
         self.goal_type(p.g);
@@ -482,7 +486,7 @@ impl<C: Core> Elab<C> {
             return false;
         }
         if p.alts.is_empty() {
-            return st.counter_examples.len() < MAX_COUNTER_EXAMPLES;
+            return st.counter_examples.len() < self.max_counter_examples();
         }
         self.has_ctor_pattern(p) && p.alts.iter().all(|a| matches!(a.patterns.first(), Some(Pattern::Ctor(..) | Pattern::Inaccessible(_))))
     }

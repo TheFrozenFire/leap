@@ -351,8 +351,16 @@ impl<C: Core> Elab<C> {
             is_splitter: None,
         })?;
         if !res.counter_examples.is_empty() {
-            let shown: Vec<String> = res.counter_examples.iter().take(5).cloned().collect();
-            return err(format!("Missing cases:\n{}", shown.join("\n")));
+            // `reportMatcherResultErrors`, at the head token of the `match` (`withHeadRefOnly`).
+            let max = self.max_counter_examples();
+            let shown: Vec<String> = res.counter_examples.iter().take(max).cloned().collect();
+            let mut msg = format!("Missing cases:\n{}", shown.join("\n"));
+            if res.counter_examples.len() > max {
+                msg.push_str(&format!("\n(further cases omitted, increase `set_option match.maxCounterExamples {max}` to see more)"));
+            }
+            let r = self.get_ref().clone();
+            let head = r.head().unwrap_or(r);
+            return self.with_ref(&head, |el| el.throw_msg(msg.into()));
         }
         if !res.unused_alts.is_empty() && !self.m.opts().match_ignore_unused_alts {
             return err("Redundant alternative: Any expression matching this pattern will match one of the preceding alternatives");
