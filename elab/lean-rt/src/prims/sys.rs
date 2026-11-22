@@ -46,7 +46,9 @@ pub(crate) fn cell<H: Host>(rt: &mut Rt<H>, tag: u8, value: O, function: O) -> O
 pub(crate) fn stored<H: Host>(rt: &mut Rt<H>, target: O, value: O) -> R<O> {
     // A cell reachable from a cached global constant outlives every native invocation.
     if unsafe { !is_persistent(target) && cell_context(target) == H::cell_context(rt) } { return Ok(value); }
-    let result = H::retain_value(rt, value);
+    let previous = unsafe { *cell_val(target) };
+    let previous = if previous.is_null() { bx(0) } else { previous };
+    let result = H::retain_cell_value(rt, value, previous);
     dec(value);
     unsafe { set_cell_context(target, ESCAPED_CONTEXT); }
     result
