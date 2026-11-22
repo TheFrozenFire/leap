@@ -79,12 +79,11 @@ impl<C: Core> Elab<C> {
         let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
         let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
         let ty_stx = sig.arg(1).arg(1);
-        let ((xs, ty), autos) = self.with_deprecation_attrs(attrs, |me| me.with_auto_bound(|me| {
-            let xs = me.elab_binders(&binders)?;
+        let ((xs, ty), autos) = self.with_deprecation_attrs(attrs, |me| me.with_auto_bound(|me| me.elab_binders_then(&binders, |me, xs| {
             let ty = me.elab_type(&ty_stx)?;
             me.synthesize(Postpone::No)?;
             Ok((xs, ty))
-        }))?;
+        })))?;
         let mut ty = ty;
         let xs = self.add_auto_bound(autos, xs, std::slice::from_mut(&mut ty))?;
         let ty = self.m.instantiate_mvars(ty);

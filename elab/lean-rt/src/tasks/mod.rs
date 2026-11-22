@@ -166,7 +166,7 @@ fn current<H: Host>(rt: &mut Rt<H>) -> usize {
 }
 
 /// Exchange the runtime's state with context `ctx`.
-fn swap_context<H: Host>(rt: &mut Rt<H>, ctx: &mut Context, stack_top: Option<usize>) {
+fn swap_context<H: Host>(rt: &mut Rt<H>, ctx: &mut Context) {
     std::mem::swap(&mut rt.stack, &mut ctx.stack);
     std::mem::swap(&mut rt.frames, &mut ctx.frames);
     let beats = crate::obj::heartbeats();
@@ -174,7 +174,6 @@ fn swap_context<H: Host>(rt: &mut Rt<H>, ctx: &mut Context, stack_top: Option<us
     ctx.beats = beats;
     let streams = rt.io.take_streams();
     rt.io.set_streams(std::mem::replace(&mut ctx.streams, streams));
-    H::switch_task(rt, &mut ctx.host, stack_top);
 }
 
 /// Suspend the running fiber and run fiber `next`; return when the running fiber runs again.
@@ -187,9 +186,11 @@ fn switch_to<H: Host>(rt: &mut Rt<H>, next: usize) {
     let mut next_ctx = std::mem::replace(&mut rt.tasks.sched.fibers[next].as_mut().unwrap().ctx, Context::new(crate::interp::Stack::none()));
     // `ctx` holds an empty state; exchanging it takes the running fiber's out of the runtime, and exchanging the next
     // fiber's puts it in.
-    swap_context(rt, &mut ctx, None);
+    swap_context(rt, &mut ctx);
+    let finished = rt.tasks.sched.finished == Some(cur);
+    H::switch_task(rt, &mut ctx.host, &mut next_ctx.host, finished, next_top);
     std::mem::swap(&mut ctx, &mut next_ctx);
-    swap_context(rt, &mut ctx, next_top);
+    swap_context(rt, &mut ctx);
     // `next_ctx` is the running fiber's state now; `ctx` is the empty one the next fiber's took the place of.
     rt.tasks.sched.fibers[cur].as_mut().unwrap().ctx = next_ctx;
     drop(ctx);

@@ -157,6 +157,9 @@ fn elab_notation<H: Host>(h: &mut H, c: &NotationCmd, out: &mut Out) -> R<()> {
     h.finish_syntax(out)?;
     let vars: Vec<Name> = c.items.iter().filter(|i| kind_is(h, i, "Lean.Parser.Command.identPrec")).filter_map(|i| ident(&arg(i, 0))).collect();
     let qrhs = antiquote(h, &vars, &c.rhs);
+    // The `macro_rules`' ``($qrhs)`` is prechecked when it elaborates (`elabPrecheckedQuot`).
+    let r = h.precheck_notation(&qrhs, matches!(kind, Kind::Local));
+    out.log(r);
     let pat_args = c.items.iter().map(|i| item_pattern(h, i)).collect::<R<Vec<_>>>()?;
     let pat = Stx::node(k, pat_args);
     // The `macro_rules` and the unexpander are commands of their own: an error of one is logged, and the
