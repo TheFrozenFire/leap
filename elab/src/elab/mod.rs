@@ -288,7 +288,7 @@ pub struct Elab<C: Core> {
     /// The command's realizations, each with the constants and entries it added, in order: a realization outlives
     /// the backtracking that restores the environment around it (Lean's realization context), so its effects are the
     /// command's while the environment keeps its constants.
-    pub(in crate::elab) realized_effects: Vec<(Vec<crate::env::Const>, Vec<crate::record::Record>)>,
+    pub(in crate::elab) realized_effects: Vec<(Vec<crate::env::Const>, command::TaggedEntries)>,
     /// The parser state the current command was parsed in, for the syntax commands and quotations.
     /// The macro scope the command being elaborated runs under (`elabCommand`'s `withFreshMacroScope`), which its
     /// quotations take.
