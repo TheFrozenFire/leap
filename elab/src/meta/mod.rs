@@ -165,6 +165,12 @@ pub enum Msg {
     ForwardHint { head: crate::syntax::Syntax, prefix: &'static str, ty: Option<crate::expr::Expr>, suffix: &'static str },
     PatternCount { expected: usize, patterns: Vec<crate::syntax::Syntax> },
     ResolveLVal { args: [Expr; 5], field_ref: crate::syntax::Syntax, full_ref: crate::syntax::Syntax },
+    /// `findDeprecatedBinderName?`'s warning (`rename`), or `ElabAppArgs`'s error for a removed parameter, about the
+    /// named argument `reference` of parameter `old` of `decl`.
+    DeprecatedArg { reference: crate::syntax::Syntax, decl: Name, old: Name, rename: bool },
+    /// `throwInvalidNamedArg` for the named argument `reference` named `name` of the function `function` (anonymous
+    /// when not a constant), whose parameters found so far are `valid`.
+    InvalidNamedArg { reference: crate::syntax::Syntax, name: Name, function: Name, valid: Vec<Name> },
     /// The exception Lean's function `lean` throws on the terms `args` (its explicit arguments, in order;
     /// metavariables instantiated).
     Throw { lean: LeanThrow, args: Vec<crate::expr::Expr> },
@@ -176,7 +182,7 @@ impl Msg {
     pub(crate) fn roots(&self, st: &mut Store) -> std::borrow::Cow<'_, [Expr]> {
         use std::borrow::Cow;
         match self {
-            Msg::Text | Msg::PatternCount { .. } => Cow::Borrowed(&[]),
+            Msg::Text | Msg::PatternCount { .. } | Msg::DeprecatedArg { .. } | Msg::InvalidNamedArg { .. } => Cow::Borrowed(&[]),
             Msg::ForwardHint { ty, .. } => Cow::Borrowed(ty.as_slice()),
             Msg::Throw { args, .. } | Msg::Instance { args, .. } => Cow::Borrowed(args),
             Msg::ResolveLVal { args, .. } => Cow::Borrowed(args),
@@ -260,6 +266,13 @@ pub enum LeanThrow {
     ParentTypeMismatch,
     InferredFieldType(Name),
     UnknownConstant(Name),
+    /// `addLValArg`'s `throwUnusableParameter`: the parameter's user name, whether named arguments were allowed,
+    /// whether the function was coerced (the arguments: the function, the function before coercion, the parameter's
+    /// type).
+    LValUnusableParameter { user_name: Name, allow_named: bool, coerced: bool },
+    /// `addLValArg`'s failure to find a parameter of type `base ...` (the arguments: the function, the function
+    /// before coercion, the value).
+    LValNoParameter { base: Name, coerced: bool },
     UnknownIdentifier { ident: Name, hint: Name, auto_bound: bool },
     DeclarationValueLevel(Name),
     InductiveTypeLevel(Name),
@@ -300,6 +313,8 @@ impl LeanThrow {
             Self::DeclarationValueLevel(n) | Self::InductiveTypeLevel(n) | Self::InductiveFieldLevel(n) | Self::InductiveCtorLevel(n) | Self::InferredFieldType(n) | Self::UnknownConstant(n) => smallvec::smallvec![n],
             Self::UnassignedLevels(LevelErrorSite::Binder(n) | LevelErrorSite::Field(n) | LevelErrorSite::FieldDefault(n)) => smallvec::smallvec![n],
             Self::ProjectedFieldType { field, parent } | Self::InheritedFieldType { field, parent } => smallvec::smallvec![field, parent],
+            Self::LValUnusableParameter { user_name, .. } => smallvec::smallvec![user_name],
+            Self::LValNoParameter { base, .. } => smallvec::smallvec![base],
             _ => smallvec::SmallVec::new(),
         }
     }
@@ -333,6 +348,8 @@ impl LeanThrow {
             LeanThrow::ParentTypeMismatch => "Leap.throwParentTypeMismatch",
             LeanThrow::InferredFieldType(_) => "Leap.throwInferredFieldType",
             LeanThrow::UnknownConstant(_) => "Leap.throwUnknownConstInTerm",
+            LeanThrow::LValUnusableParameter { .. } => "Leap.throwLValUnusableParameter",
+            LeanThrow::LValNoParameter { .. } => "Leap.throwLValNoParameter",
             LeanThrow::UnknownIdentifier { auto_bound: true, .. } => "Leap.throwAppUnknownAutoImplicit",
             LeanThrow::UnknownIdentifier { auto_bound: false, .. } => "Leap.throwAppUnknownIdentifier",
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
