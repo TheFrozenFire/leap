@@ -391,11 +391,18 @@ impl<C: Core> Elab<C> {
         self.publish_equation(for_const, name, lparams, ty, value)
     }
 
-    /// Publish the equation with the safety inferred by Lean's `mkThmOrUnsafeDef`.
-    fn publish_equation(&mut self, owner: Name, name: Name, lparams: Vec<Name>, ty: Expr, value: Expr) -> R<()> {
+    /// Lean's `mkThmOrUnsafeDef`: a theorem, or an unsafe opaque-hinted definition when its type or value mentions
+    /// an unsafe constant.
+    pub(in crate::elab) fn thm_or_unsafe_def(&mut self, name: Name, lparams: Vec<Name>, ty: Expr, value: Expr) -> Const {
         let unsafe_ = self.mentions_unsafe(ty) || self.mentions_unsafe(value);
         let kind = if unsafe_ { Kind::Def { value, hints: crate::env::Hints::Opaque, partial: false, all: Block::Alone } } else { Kind::Thm { value, all: Block::Alone } };
-        self.add_realized_const(owner, Const { name, lparams, ty, kind, unsafe_ })?;
+        Const { name, lparams, ty, kind, unsafe_ }
+    }
+
+    /// Publish the equation with the safety inferred by Lean's `mkThmOrUnsafeDef`.
+    fn publish_equation(&mut self, owner: Name, name: Name, lparams: Vec<Name>, ty: Expr, value: Expr) -> R<()> {
+        let c = self.thm_or_unsafe_def(name, lparams, ty, value);
+        self.add_realized_const(owner, c)?;
         self.infer_eqn_defeq_attr(owner, name, ty, value)
     }
 

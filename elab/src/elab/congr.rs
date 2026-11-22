@@ -6,6 +6,14 @@ use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::meta::{R, Transparency as T, err};
 use crate::syntax::Syntax;
+use crate::info::CongrArgKind;
+
+/// `mkHCongrWithArity`'s theorem: its statement, proof and argument kinds (`eq`, or `heq` where the types differ).
+pub(super) struct HCongr {
+    pub ty: Expr,
+    pub proof: Expr,
+    pub kinds: Vec<CongrArgKind>,
+}
 
 impl<C: Core> Elab<C> {
     /// `congr n?` (`MVarId.congrN`, unbounded depth without `n`).
@@ -193,8 +201,7 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         }
         let thm = self.mk_hcongr(f, xs.len())?;
-        let ty = self.m.infer(thm)?;
-        self.apply_congr_thm(g, ty, thm).map(Some)
+        self.apply_congr_thm(g, thm.ty, thm.proof).map(Some)
     }
 
     /// `HEq a b`.
@@ -206,7 +213,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkHCongrWithArity`: a proof of `∀ x₁ y₁ (e₁ : x₁ = y₁) …, HEq (f xs) (f ys)`, an
     /// equation `HEq x y` where the two types differ, by `Eq.ndrec` on each equation in turn.
-    pub(super) fn mk_hcongr(&mut self, f: Expr, n: usize) -> R<Expr> {
+    pub(super) fn mk_hcongr(&mut self, f: Expr, n: usize) -> R<HCongr> {
         let saved = self.m.lctx();
         let r = (|| {
             let ft = self.m.infer(f)?;
@@ -226,8 +233,10 @@ impl<C: Core> Elab<C> {
                 ys.push(y);
             }
             let mut hs = Vec::new();
+            let mut kinds = Vec::with_capacity(n);
             for i in 0..n {
                 let (xt, yt) = (self.m.infer(xs[i])?, self.m.infer(ys[i])?);
+                kinds.push(if xt == yt { CongrArgKind::Eq } else { CongrArgKind::HEq });
                 let eq = if xt == yt { self.mk_eq(xs[i], ys[i])? } else { self.mk_heq(xs[i], ys[i])? };
                 let en = self.m.n(&format!("e_{}", i + 1));
                 let e = self.m.push_local(en, eq, None, BI::Default, false);
@@ -237,7 +246,8 @@ impl<C: Core> Elab<C> {
             let rhs = self.m.st().apps(f, &ys);
             let heq = self.mk_heq(lhs, rhs)?;
             let ty = self.m.mk_forall(&hs, heq)?;
-            self.hcongr_proof(ty)
+            let proof = self.hcongr_proof(ty)?;
+            Ok(HCongr { ty, proof, kinds })
         })();
         self.m.set_lctx(saved);
         r

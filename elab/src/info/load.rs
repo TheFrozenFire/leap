@@ -385,7 +385,11 @@ impl Info {
                     Tag::Meta | Tag::Noncomputable | Tag::CtorElim | Tag::MatcherLike => {}
                 }
             }
-            Record::FunIndInfo { .. } | Record::CongrKinds { .. } | Record::Macro { .. }
+            Record::CongrKinds { name, kinds } => {
+                let kinds = kinds.iter().map(|k| CongrArgKind::parse(k).expect("congruence argument kind")).collect();
+                self.congr_kinds.insert(*name, kinds);
+            }
+            Record::FunIndInfo { .. } | Record::Macro { .. }
             | Record::TermElab { .. } | Record::DeprecatedArg { .. } | Record::GrindSymbolPrio { .. } | Record::GrindEmatch { .. }
             | Record::GrindExt { .. } | Record::GrindCases { .. } | Record::GrindInj { .. } | Record::GrindFunCC { .. }
             | Record::DeclRanges { .. } => {}
@@ -710,6 +714,7 @@ impl Clone for Info {
             projections: self.projections.clone(),
             matchers: self.matchers.clone(),
             sparse_cases_on: self.sparse_cases_on.clone(),
+            congr_kinds: self.congr_kinds.clone(),
             aux_recursors: self.aux_recursors.clone(),
             match_patterns: self.match_patterns.clone(),
             no_confusion: self.no_confusion.clone(),

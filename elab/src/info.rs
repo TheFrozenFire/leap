@@ -230,6 +230,34 @@ pub struct AltInfo {
     pub has_unit_thunk: bool,
 }
 
+/// Lean's `CongrArgKind`: how a congruence theorem treats an argument.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+pub enum CongrArgKind { Fixed, FixedNoParam, Eq, Cast, HEq, SubsingletonInst }
+
+impl CongrArgKind {
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "fixed" => Self::Fixed,
+            "fixedNoParam" => Self::FixedNoParam,
+            "eq" => Self::Eq,
+            "cast" => Self::Cast,
+            "heq" => Self::HEq,
+            "subsingletonInst" => Self::SubsingletonInst,
+            _ => return None,
+        })
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Fixed => "fixed",
+            Self::FixedNoParam => "fixedNoParam",
+            Self::Eq => "eq",
+            Self::Cast => "cast",
+            Self::HEq => "heq",
+            Self::SubsingletonInst => "subsingletonInst",
+        }
+    }
+}
+
 /// A sparse `casesOn` (`mkSparseCasesOn`): a `casesOn` of `ind` with arms for `ctors` only, in their order, and a
 /// catch-all.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -1018,6 +1046,8 @@ pub struct Info {
     pub projections: crate::shared::LayeredMap<Name, ProjInfo>,
     pub matchers: SharedMap<Name, MatcherInfo>,
     pub sparse_cases_on: crate::shared::LayeredMap<Name, SparseCasesOnInfo>,
+    /// The argument kinds of the realized congruence theorems `f.congr_simp` and `f.hcongr_N` (`congrKindsExt`).
+    pub congr_kinds: crate::shared::LayeredMap<Name, Box<[CongrArgKind]>>,
     pub aux_recursors: crate::shared::Shared<FxHashSet<Name>>,
     /// `@[match_pattern]` definitions, which match reduction may unfold at any transparency.
     pub match_patterns: crate::name::NameSet,
