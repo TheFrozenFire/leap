@@ -322,8 +322,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// `reportMatcherResultErrors` on the unused alternative `lhs`: its patterns, with its pattern variables in
-    /// scope (`withExistingLocalDecls`), at `reference` (`lean.redundantMatchAlt`).
-    fn log_redundant_alt(&mut self, reference: &Syntax, lhs: &AltLhs) -> R<()> {
+    /// scope (`withExistingLocalDecls`), at its patterns (`lean.redundantMatchAlt`).
+    fn log_redundant_alt(&mut self, lhs: &AltLhs) -> R<()> {
         use crate::meta::msg_data::MsgData;
         let saved = self.m.lctx();
         let mut c = saved;
@@ -340,7 +340,7 @@ impl<C: Core> Elab<C> {
         let msg = crate::md!["Redundant alternative: Any expression matching", MsgData::indent_d(MsgData::Compose(pats)),
             "\nwill match one of the preceding alternatives"];
         let msg = self.msg(msg);
-        let r = self.log_at(reference, super::log::Severity::Error, msg);
+        let r = self.log_at(&lhs.reference, super::log::Severity::Error, msg);
         self.m.set_lctx(saved);
         r
     }
@@ -356,8 +356,6 @@ impl<C: Core> Elab<C> {
             generalizing
         };
         let (discrs, match_type, is_dep) = self.elab_match_type_and_discrs(discr_stxs, motive, expected)?;
-        // Each alternative's patterns, where `reportMatcherResultErrors` reports it.
-        let alt_refs: Vec<Syntax> = alts.iter().map(|a| a.lhs.clone()).collect();
         let (discrs, match_type, alts, refined) = self.elab_match_alt_views(generalizing, discrs, match_type, alts)?;
         let is_dep = is_dep || refined;
         self.synthesize_using_defaults()?;
@@ -391,7 +389,7 @@ impl<C: Core> Elab<C> {
         if !res.unused_alts.is_empty() && !self.m.opts().match_ignore_unused_alts {
             for (i, lhs) in lhss.iter().enumerate() {
                 if !res.unused_alts.contains(&i) { continue; }
-                self.log_redundant_alt(&alt_refs[i], lhs)?;
+                self.log_redundant_alt(lhs)?;
             }
         }
         let saved = self.m.lctx();
@@ -464,7 +462,7 @@ impl<C: Core> Elab<C> {
                 }
                 pats.push(p);
             }
-            out.push(AltLhs { fvar_decls: l.fvar_decls, patterns: pats });
+            out.push(AltLhs { reference: l.reference, fvar_decls: l.fvar_decls, patterns: pats });
         }
         Ok(out)
     }
@@ -1101,7 +1099,7 @@ impl<C: Core> Elab<C> {
         } else {
             self.m.mk_lambda(&xs, rhs)?
         };
-        Ok((AltLhs { fvar_decls: decls, patterns: pats }, rhs))
+        Ok((AltLhs { reference: alt.lhs.clone(), fvar_decls: decls, patterns: pats }, rhs))
     }
 
     /// Lean's `withEqs`: `h : discr = pattern` for each discriminant named `h :`.

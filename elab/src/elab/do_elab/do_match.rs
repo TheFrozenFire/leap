@@ -396,7 +396,7 @@ impl<C: Core> Elab<C> {
             } else {
                 self.m.mk_lambda(&xs, rhs)?
             };
-            Ok((AltLhs { fvar_decls: decls, patterns: pats }, rhs))
+            Ok((AltLhs { reference: alt.lhs.clone(), fvar_decls: decls, patterns: pats }, rhs))
         })();
         self.m.set_lctx(saved);
         r
