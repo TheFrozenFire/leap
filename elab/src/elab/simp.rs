@@ -180,6 +180,8 @@ pub enum UnfoldPre {
     Conditionals { use_decide: bool },
     /// `split`'s `simpMatchCore`: an application of the matcher reduced, or else rewritten by its equation.
     Match { matcher: Name, eqn: Name, arity: usize },
+    /// `WF.mkUnfoldProof` moves an extra argument into the matcher's alternatives.
+    MatcherPushArg,
 }
 
 /// The proof of a local theorem: a constant (instantiated with fresh universe levels at each
@@ -725,6 +727,11 @@ impl<C: Core> Elab<C> {
                     return Ok(Step::Done(SRes::same(r)));
                 }
                 UnfoldPre::Conditionals { use_decide } => return self.split_conditional_pre(ctx, e, use_decide),
+                UnfoldPre::MatcherPushArg => {
+                    let head_beta = self.m.st().head_beta(e);
+                    let result = self.push_matcher_arg_step(head_beta)?;
+                    return Ok(Step::Continue(result.map(|(expr, proof)| SRes { expr, proof: Some(proof) })));
+                }
                 UnfoldPre::Matchers => {
                     let Some(app) = self.match_matcher_app(e, false) else { return Ok(Step::Continue(None)) };
                     if let crate::meta::whnf::Matcher::Reduced(r) = self.m.reduce_matcher(e) {
