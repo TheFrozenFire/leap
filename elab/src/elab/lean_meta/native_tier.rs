@@ -26,12 +26,13 @@ pub(super) struct Tier {
     pub(super) loaded: (usize, usize, u64),
 }
 
-impl Tier {
-    pub(super) fn remember(&mut self, module: &str, path: &Path, region: Region) {
-        self.images.insert(region.begin, BuildImage {
-            module: module.into(), region, path: path.into(), hash: None,
-        });
-    }
+/// Register an immutable output before its importers run. Until there is an output, nothing can tier up.
+pub(super) fn remember<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &Path, region: Region) {
+    if rt.host.native_lib.is_none() || rt.trace { return; }
+    if rt.host.built_native.images.is_empty() { rt.track_added_ir(); }
+    rt.host.built_native.images.insert(region.begin, BuildImage {
+        module: module.into(), region, path: path.into(), hash: None,
+    });
 }
 
 /// Promote hot declarations backed by immutable build outputs. An interpreted invocation finishes in its

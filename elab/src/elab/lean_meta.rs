@@ -1098,9 +1098,6 @@ impl<C: Core> Meta<C> {
         rt.host.diagnostic_file = messages::initial_file(&mut rt)
             .unwrap_or_else(|t| panic!("meta layer: {}", t.0));
         rt.host.exts.finish_bootstrap();
-        if file_build() && rt.host.native_lib.is_some() && !rt.trace {
-            rt.track_added_ir();
-        }
         let m = Box::new(Meta { rt, methods });
         if std::env::var_os("LEAP_META_SEGV").is_some() {
             m.rt.install_segv_backtrace();
@@ -1948,7 +1945,7 @@ pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path, co
         env::remember_compiler_producer(rt, path, region.root)
             .map_err(|Trap(t)| format!("meta layer: saving compiler producer: {t}"))?;
         env::add_module_entries(rt, &module, region.root);
-        if rt.host.native_lib.is_some() { rt.host.built_native.remember(&module, path, region); }
+        native_tier::remember(rt, &module, path, region);
         native_tier::promote(rt);
         Ok(())
     })();
@@ -1985,7 +1982,7 @@ pub(crate) fn restore_module_entries<C: Core>(e: &mut Elab<C>, module: &str, pat
     }
     let saved = std::mem::replace(&mut meta.rt.host.elab, e);
     env::add_module_entries(&mut meta.rt, module, region.root);
-    if meta.rt.host.native_lib.is_some() { meta.rt.host.built_native.remember(module, path, region); }
+    native_tier::remember(&mut meta.rt, module, path, region);
     meta.rt.host.elab = saved;
     Ok(true)
 }
