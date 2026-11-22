@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run the guard builds with one VM, one CPU model and isolated checkout and output directories.
 set -euo pipefail
+shopt -s inherit_errexit
 out=$1 base=$2 clean=$3
 tree=$PWD
 here=$tree/bench/file-build
