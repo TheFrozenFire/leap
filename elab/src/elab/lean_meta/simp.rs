@@ -842,11 +842,11 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     m.ctx.steps = nat_value(unsafe { ctor_get(a[2] as O, 4) })
         .and_then(|n| u32::try_from(n).ok()).unwrap_or(u32::MAX);
     // What the native simp adds for Lean code (`mkAuxLemma`) goes to the caller's environment.
-    let outer_core = rt.host.core_state.replace(a[7] as O);
+    let outer_core = rt.host.core_state.replace(Some(a[7] as O));
     // In the caller's options (`diagnostics` decides what the run counts).
     let r = rt.call_borrowing(rt.host.fns.core_options, &[a[6]])
         .and_then(|opts| super::options::with_native(rt, opts as O, |rt| native_simp(rt, &mut m, a[0] as O)));
-    rt.host.core_state = outer_core;
+    rt.host.core_state.set(outer_core);
     let t_simp = crate::instr::count();
     let rec = if matches!(&r, Ok(Ok(_))) { Some(recorded(rt, &m)) } else { None };
     drop(m);

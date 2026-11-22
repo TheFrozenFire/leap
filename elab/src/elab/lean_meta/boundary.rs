@@ -2762,9 +2762,9 @@ lean_rt::prim! {
 /// `f` with the Lean caller's `Core.State` reference `state` as the one the native elaborator runs in: what it adds
 /// for Lean code is in that caller's environment, as Lean's `addDecl` puts it in the environment of the code calling it.
 pub(super) fn for_core_state<C: Core, T>(rt: &mut Rt<H<C>>, state: O, f: impl FnOnce(&mut Rt<H<C>>) -> T) -> T {
-    let outer = rt.host.core_state.replace(state);
+    let outer = rt.host.core_state.replace(Some(state));
     let r = f(rt);
-    rt.host.core_state = outer;
+    rt.host.core_state.set(outer);
     r
 }
 
