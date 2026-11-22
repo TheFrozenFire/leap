@@ -661,6 +661,29 @@ fn empty_context<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
     }
 }
 
+/// Run an independent Lean MetaM without letting its context restores undo the suspended caller's work.
+pub(super) fn isolated<C: Core, T>(rt: &mut Rt<MetaHost<C>>, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> R<T>) -> R<T> {
+    let el = rt.host.elab();
+    let (saved, lctx, depth) = (el.m.save(), el.m.lctx(), el.m.mctx_depth());
+    let pending = el.pending.clone();
+    let mut names = super::handles::Handles::default();
+    rt.host.hs.swap_context(&mut names);
+    let fresh = Sync::new(rt.host.sync.f);
+    let outer = std::mem::replace(&mut rt.host.sync, fresh);
+    let result = initial(rt, &[]).and_then(|base| { dec(base); f(rt) });
+    rt.host.sync.end_declaration();
+    rt.host.sync = outer;
+    rt.host.hs.swap_context(&mut names);
+    names.end_declaration();
+    let el = rt.host.elab();
+    el.m.restore(saved);
+    while el.m.mctx_depth() < depth { el.m.enter_depth(); }
+    while el.m.mctx_depth() > depth { el.m.exit_depth(); }
+    el.m.set_lctx(lctx);
+    el.pending = pending;
+    result
+}
+
 /// The engine's metavariable state as a Lean `MetavarContext`, made the first version.
 pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
     // Each saved base has an identity of its own, even at depth zero with both counters zero.
@@ -1082,7 +1105,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         let mut moved: FxHashMap<Expr, Expr> = FxHashMap::default();
         for (k, d, old) in decls {
             let before = rt.host.hs.mvar_of.get(&NameKey(k)).copied();
-            let undeclared = before.is_some_and(|j| rt.host.elab().m.mdecl(j).lctx == crate::meta::UNDECLARED);
+            let undeclared = before.is_some_and(|j| !rt.host.elab().m.mdecl(j).declared());
             if let Some(j) = before
                 && !undeclared
                 && !redeclared(old, d, 6)
@@ -1341,7 +1364,7 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     let mut decls: Vec<u32> = reach.iter().copied()
         .filter(|&i| i as usize >= known || rt.host.sync.versions[top].skipped.contains(&i))
         .collect();
-    decls.retain(|&i| rt.host.elab().m.mdecl(i).lctx != crate::meta::UNDECLARED);
+    decls.retain(|&i| rt.host.elab().m.mdecl(i).declared());
     decls.sort_unstable();
     if decls.is_empty() && fresh.is_empty() && !levels_new {
         return Ok(m);
