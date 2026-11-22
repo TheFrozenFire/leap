@@ -35,8 +35,11 @@ for k in 0 1; do
     export REMOTE_DEPS_CHECKPOINT="$out/checkpoints-$k"
     for attempt in 1 2; do
       echo "Shard $k, attempt $attempt"
-      if bench/remote/remote-run python3 -B bench/lean-tests/run.py build "$out" "$k/2"; then
-        exit 0
+      status=0
+      bench/remote/remote-run python3 -B bench/lean-tests/run.py build "$out" "$k/2" || status=$?
+      [ "$status" != 0 ] || exit 0
+      if [ "$status" = 137 ]; then
+        export REMOTE_TYPE=xlarge
       fi
     done
     exit 1

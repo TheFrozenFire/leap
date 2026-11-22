@@ -1,6 +1,6 @@
 //! Function applications, identifiers and field notation (Lean's `Elab/App.lean`).
 use crate::core::Core;
-use super::{Elab, Postpone, SynthKind};
+use super::{CompileErrors, Elab, Postpone, SynthKind};
 use crate::expr::{E, Expr, BI};
 use crate::level::Level;
 use crate::meta::{Ex, LeanThrow, Msg, MKind, R, Transparency as T, err};
@@ -114,7 +114,7 @@ pub(super) struct EnvForward {
     aux_restore: Vec<super::decl::AuxRestore>,
     matchers: Vec<super::matcher::ModuleMatcher>,
     entries: Vec<crate::record::Record>,
-    compile_queue: Vec<(Vec<Name>, bool)>,
+    compile_queue: Vec<(Vec<Name>, CompileErrors)>,
     inline_marks: Vec<(Name, u8, bool)>,
     implemented_by: Vec<(Name, Name)>,
     effects: (Vec<crate::env::Const>, Vec<crate::record::Record>, Vec<super::command::ParserEffect>, Vec<(super::command::HandlerCommand, super::command::HandlerScope)>),
