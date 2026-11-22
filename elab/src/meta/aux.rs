@@ -2,12 +2,12 @@
 //! its earlier entry, as when a recursive definition replaces its provisional axiom.
 use crate::{env::{Const, Kind, Store}, modules::Exported, name::Name};
 use rustc_hash::FxHashMap;
-use std::cell::OnceCell;
+use std::{cell::OnceCell, rc::Rc};
 
 #[derive(Clone)]
 pub(super) struct Entry {
-    constant: Const,
-    exported: Exported,
+    pub(super) constant: Const,
+    pub(super) exported: Exported,
     axiom: OnceCell<Box<Const>>,
 }
 
@@ -29,7 +29,7 @@ impl Entry {
 #[derive(Clone, Default)]
 pub struct AuxDecls {
     inherited: Snapshot,
-    declarations: Vec<Entry>,
+    declarations: Rc<Vec<Entry>>,
     by_name: FxHashMap<Name, usize>,
     frozen: Snapshot,
     revision: u64,
@@ -53,7 +53,7 @@ impl AuxDecls {
     }
     pub(super) fn push_entry(&mut self, entry: Entry) {
         self.by_name.insert(entry.constant.name, self.declarations.len());
-        self.declarations.push(entry);
+        Rc::make_mut(&mut self.declarations).push(entry);
         self.revision += 1;
     }
     /// Restore the branch to its first `len` declarations. Snapshots handed to realizations retain their own prefix.
@@ -64,7 +64,7 @@ impl AuxDecls {
         self.revision += 1;
         let inherited = self.inherited.declarations.len();
         let keep = len.checked_sub(inherited).expect("cannot truncate inherited declarations");
-        let removed: Vec<Name> = self.declarations.drain(keep..).map(|c| c.constant.name).collect();
+        let removed: Vec<Name> = Rc::make_mut(&mut self.declarations).drain(keep..).map(|c| c.constant.name).collect();
         for n in removed {
             self.by_name.remove(&n);
             if let Some(i) = self.declarations.iter().rposition(|c| c.constant.name == n) {
@@ -89,7 +89,11 @@ impl AuxDecls {
         }
         self.inherited = Snapshot::default();
         self.frozen = Snapshot::default();
-        self.declarations.clear();
+        if let Some(declarations) = Rc::get_mut(&mut self.declarations) {
+            declarations.clear();
+        } else {
+            self.declarations = Rc::default();
+        }
         self.by_name.clear();
     }
     pub(super) fn revision(&self) -> u64 { self.revision }
@@ -104,6 +108,10 @@ impl AuxDecls {
     pub(super) fn entry(&self, name: Name) -> Option<&Entry> {
         self.by_name.get(&name).map(|&i| &self.declarations[i])
             .or_else(|| self.inherited.by_name.get(&name).map(|&i| &self.inherited.declarations[i]))
+    }
+
+    pub(super) fn diagnostic_view(&self) -> DiagnosticView {
+        DiagnosticView { inherited: self.inherited.clone(), declarations: self.declarations.clone() }
     }
 
     pub(super) fn snapshot(&mut self, store: &mut Store) -> Snapshot {
@@ -121,6 +129,17 @@ impl AuxDecls {
             self.frozen.declarations.push_back(Entry { constant, exported: c.exported, axiom: OnceCell::new() });
         }
         self.frozen.clone()
+    }
+}
+
+pub(super) struct DiagnosticView {
+    inherited: Snapshot,
+    declarations: Rc<Vec<Entry>>,
+}
+
+impl DiagnosticView {
+    pub(super) fn iter(&self) -> impl DoubleEndedIterator<Item = &Entry> {
+        self.inherited.declarations.iter().chain(self.declarations.iter())
     }
 }
 

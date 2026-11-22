@@ -103,7 +103,7 @@ pub enum OpenDecl {
 #[derive(Clone, Debug, Default)]
 pub struct Scope {
     pub ns: Name,
-    pub opens: Vec<OpenDecl>,
+    pub opens: std::rc::Rc<Vec<OpenDecl>>,
     pub univs: Vec<Name>,
     /// Unique section-variable names from Lean's `include` and `omit` commands.
     pub includes: Vec<Name>,
@@ -202,7 +202,7 @@ pub enum SynthKind {
 #[derive(Debug)]
 pub struct SavedTermContext {
     err_to_sorry: bool,
-    opens: Vec<OpenDecl>,
+    opens: std::rc::Rc<Vec<OpenDecl>>,
     scope_options: lean_meta::ScopeOptions,
     inherited_options: lean_meta::SavedOptions,
     reader: lean_meta::TermReader,
@@ -241,6 +241,7 @@ pub struct Elab<C: Core> {
     pub m: C,
     reference: Syntax,
     messages: log::MessageLog,
+    pending_diagnostics: lean_meta::Captures,
     traces: lean_meta::traces::Traces,
     module_messages: log::ModuleMessages,
     /// Where each declaration the module added was added (`addDecl`'s reference), for the kernel's later refusal.
@@ -261,7 +262,7 @@ pub struct Elab<C: Core> {
     /// The short name of the declaration being elaborated (Lean's `shortDeclName`), for recursive calls.
     pub decl_short: Name,
     /// Lean's `auxDeclToFullName`: the locals standing for definitions being defined, with their full names.
-    pub aux_rec_decls: Vec<(u32, Name)>,
+    pub aux_rec_decls: std::rc::Rc<Vec<(u32, Name)>>,
     /// Equation generation locally disables tactic hygiene for its binder names.
     suppress_tactic_hygiene: bool,
     /// The index of the command's declaration name generator (`auxDeclNGen` outside declarations, prefix
@@ -561,6 +562,7 @@ impl<C: Core> Elab<C> {
             m,
             reference: Syntax::missing(),
             messages: Default::default(),
+            pending_diagnostics: Default::default(),
             traces: Default::default(),
             module_messages: Default::default(),
             decl_refs: Default::default(),
@@ -574,7 +576,7 @@ impl<C: Core> Elab<C> {
             new_entries: Vec::new(),
             in_file: false,
             decl_short: Name::ANON,
-            aux_rec_decls: Vec::new(),
+            aux_rec_decls: Default::default(),
             suppress_tactic_hygiene: false,
             command_aux_name_idx: 1,
             effects: command::CommandEffects::default(),
@@ -712,11 +714,13 @@ impl<C: Core> Elab<C> {
         let large_scratch = self.in_file && self.m.st_ref().ex.local_len() >= 1 << 20;
         // The info trees recorded so far outlive the declaration's terms as Lean's.
         self.freeze_info_trees();
+        let forwarded = lean_meta::in_forwarded_command::<C>();
+        if !forwarded { self.freeze_diagnostics(); }
         for r in std::mem::take(&mut self.aux_restore).into_iter().rev() {
             self.undo_aux(r);
         }
         // A command Lean code has the engine elaborate keeps the engine's terms: the Lean code holds some.
-        if lean_meta::in_forwarded_command::<C>() {
+        if forwarded {
             self.m.reset_settings();
         } else {
             self.m.reset();
@@ -753,7 +757,7 @@ impl<C: Core> Elab<C> {
         self.auto_bound = None;
         self.auto_bound_forbidden.clear();
         self.aux_decls.clear();
-        self.aux_rec_decls.clear();
+        std::rc::Rc::make_mut(&mut self.aux_rec_decls).clear();
         self.simp_unify_failed.clear();
         self.simp_const_thms_decl.clear();
         self.omega_heads.clear();
@@ -1192,6 +1196,9 @@ impl<C: Core> Elab<C> {
         self.synthesize_using_default()
     }
     fn synthesize_using_default(&mut self) -> R<bool> {
+        if !self.pending.iter().any(|id| matches!(self.synth.get(id), Some(SynthKind::TypeClass { .. }))) {
+            return Ok(false);
+        }
         let pending = self.pending.clone();
         for prio in self.default_prios() {
             for &id in &pending {
@@ -1267,20 +1274,39 @@ impl<C: Core> Elab<C> {
     pub fn with_synthesize<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.with_synthesize_as(Postpone::No, f)
     }
-    /// `withSynthesize (postpone := .yes)`: synthesize what can be, leave the rest pending.
+    /// `withSynthesize (postpone := .yes)`: synthesize terms and try default instances.
     pub fn with_synthesize_partial<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.with_synthesize_as(Postpone::Yes, f)
+    }
+    /// `withSynthesizeLight`: synthesize new terms without trying default instances.
+    pub(super) fn with_synthesize_light<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.with_synthesis_scope(|me| {
+            let value = f(me)?;
+            me.synthesize(Postpone::Yes)?;
+            Ok(value)
+        })
     }
     pub(super) fn with_synthesize_as<T>(&mut self, postpone: Postpone, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.with_synthesize_stuck_tc(postpone, false, f)
     }
     /// `withSynthesize` whose synthesis is `synthesizeSyntheticMVars (postpone) (ignoreStuckTC)`.
     pub(super) fn with_synthesize_stuck_tc<T>(&mut self, postpone: Postpone, ignore_stuck_tc: bool, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.with_synthesis_scope(|me| {
+            let value = f(me)?;
+            me.synthesize_stuck_tc(postpone, ignore_stuck_tc)?;
+            if postpone == Postpone::Yes {
+                me.synthesize_default_loop()?;
+            }
+            Ok(value)
+        })
+    }
+
+    fn with_synthesis_scope<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let saved = std::mem::take(&mut self.pending);
-        let r = f(self).and_then(|x| self.synthesize_stuck_tc(postpone, ignore_stuck_tc).map(|()| x));
+        let result = f(self);
         let new = std::mem::replace(&mut self.pending, saved);
         self.pending.extend(new);
-        r
+        result
     }
     /// `synthesizeSyntheticMVars (postpone)`.
     pub fn synthesize(&mut self, postpone: Postpone) -> R<()> {
@@ -1356,6 +1382,10 @@ impl<C: Core> Elab<C> {
     /// they make progress.
     pub fn synthesize_with_defaults(&mut self) -> R<()> {
         self.synthesize(Postpone::Yes)?;
+        self.synthesize_default_loop()
+    }
+
+    fn synthesize_default_loop(&mut self) -> R<()> {
         while self.synthesize_using_default()? {
             self.synthesize(Postpone::Yes)?;
         }
@@ -1623,10 +1653,14 @@ impl<C: Core> Elab<C> {
         self.m.st().mdata(kv, e)
     }
 
+    /// Lean's `blockImplicitLambda` checks syntax after stripping parentheses.
     fn blocks_implicit_lambda(&self, stx: &Syntax) -> bool {
         let k = stx.kind();
         let kk = &self.k;
-        if k == kk.explicit || k == kk.no_implicit_lambda || k == kk.type_ascription && false || k == kk.hole || k == kk.synthetic_hole {
+        if k == kk.paren {
+            return self.blocks_implicit_lambda(&stx.arg(1));
+        }
+        if k == kk.explicit || k == kk.no_implicit_lambda || k == kk.type_ascription || k == kk.hole || k == kk.synthetic_hole {
             return true;
         }
         // `isTacticBlock` and `isExplicitApp`.
@@ -1634,19 +1668,11 @@ impl<C: Core> Elab<C> {
             return true;
         }
         if k == kk.fun_ {
-            // `fun {x} => ...` with an implicit first binder.
             let b = stx.arg(1);
             if b.kind() == kk.basic_fun {
-                let bs = b.arg(0);
-                if let Some(first) = bs.args().first()
-                    && (first.kind() == kk.implicit_binder || first.kind() == kk.inst_binder || first.kind() == kk.strict_implicit_binder)
-                {
-                    return true;
-                }
+                return b.arg(0).args().iter().any(|binder|
+                    binder.kind() == kk.implicit_binder || binder.kind() == kk.inst_binder);
             }
-        }
-        if k == kk.paren || k == kk.hygienic_paren {
-            return self.blocks_implicit_lambda(&stx.arg(1));
         }
         false
     }

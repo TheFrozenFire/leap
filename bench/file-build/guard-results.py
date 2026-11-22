@@ -5,7 +5,7 @@ import sys
 
 here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here.parent))
-from performance import compare, files, measurement, own, regression, stock_costs
+from performance import LIMITS, compare, files, own, project_changes, regression, stock_allowance, stock_costs
 
 out = Path(sys.argv[1])
 before, after = files(out / 'reference'), files(out)
@@ -16,6 +16,7 @@ for line in (here / 'guards.txt').read_text().splitlines():
         project, module = line.split()
         want.setdefault(project, set()).add(module)
 
+scores = {c.item: c for c in project_changes(out / 'reference', out, want.keys(), costs)}
 bad = 0
 for project, targets in want.items():
     rows = after.get(project, {})
@@ -32,26 +33,26 @@ for project, targets in want.items():
             reason = 'on stand-ins' if row['onStandIns'] else (row.get('reason') or row.get('firstDifference') or row['status'])
             print(f'  {module}: {row["status"]}, {str(reason)[:200]}')
             bad += 1
-        elif module in reference and own(reference[module]):
-            for metric in ('instructions', 'memory'):
-                if measurement(row, metric) is None or measurement(reference[module], metric) is None:
-                    print(f'  {module}: missing {metric} measurement')
-                    bad += 1
 
-changes = [c for c in compare(before, after, want.keys()) if regression(c)]
-for metric in ('instructions', 'memory'):
-    ranked = sorted((c for c in changes if c.metric == metric), key=lambda c: -c.increase)
-    failures = []
-    for change in ranked:
-        bound, reason = costs.get(change.item, (0, ''))
-        if change.increase <= bound:
-            print(f'  stock cost {change.report()}. {reason}')
+    for metric in LIMITS:
+        change = scores.get(f'{metric} {project}')
+        if change is None:
+            print(f'  {project}: missing comparable closure {metric}')
+            bad += 1
         else:
-            failures.append(change)
-    for change in failures[:10]:
-        print(f'  regression {change.report()}')
-    if len(failures) > 10:
-        print(f'  and {len(failures) - 10} more {metric} regressions')
-    bad += len(failures)
+            failed = regression(change)
+            print(f'  {"regression " if failed else ""}{change.report()}')
+            bad += failed
+
+    deltas = list(compare(before, after, {project}))
+    instructions = sorted((c for c in deltas if c.metric == 'instructions'), key=lambda c: c.increase)
+    increases = [c for c in reversed(instructions) if c.increase > 0][:3]
+    decreases = [c for c in instructions if c.increase < 0][:3]
+    for change in increases + decreases:
+        print(f'    {change.report()}')
+    for change in deltas:
+        if amount := stock_allowance(change, costs):
+            _, reason = costs[change.item]
+            print(f'    stock cost {change.report()} (up to {amount:,} justified). {reason}')
 print('guards: pass' if not bad else f'guards: FAIL ({bad} issues), logs in {out}')
 sys.exit(bool(bad))
