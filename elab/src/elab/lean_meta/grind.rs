@@ -404,6 +404,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 
 #[cfg(test)]
 mod tests {
+    use crate::elab::lean_meta::lend::Lend as _;
     use super::*;
     use super::super::env::State;
 
@@ -480,7 +481,7 @@ mod tests {
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let f = super::super::fun(rt, "_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArgs?");
             let dontcare = lean_rt::images::mk_name("[grind_dontcare]");
@@ -522,7 +523,7 @@ mod tests {
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let f = super::super::fun(rt, "Lean.Meta.Grind.getSimprocs._redArg");
             let env_root = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
@@ -578,8 +579,8 @@ mod tests {
                 }
                 let read = rt.host.grind_simprocs.last.as_ref().unwrap().constants.iter().find(|read| read.value.is_none()).expect("builtin simproc without a native declaration").name;
                 let name = super::super::syntax::native_name(&mut rt.host, read);
-                let ty = rt.host.elab().m.st.prop();
-                rt.host.elab().m.add_const(crate::env::Const { name, lparams: vec![], ty, kind: crate::env::Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
+                let ty = rt.elab().m.st.prop();
+                rt.elab().m.add_const(crate::env::Const { name, lparams: vec![], ty, kind: crate::env::Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
                 super::super::env::added_constants(rt, &[name], core_state);
                 let next = rt.call_borrowing(f, &args).unwrap() as O;
                 same(expected, next);
@@ -606,7 +607,7 @@ mod tests {
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let f = super::super::fun(rt, "Lean.Meta.Grind.registerParent._redArg");
             rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
@@ -641,7 +642,7 @@ mod tests {
                 for p in pool { dec(p); }
                 dec(actual); dec(expected);
             }
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 }

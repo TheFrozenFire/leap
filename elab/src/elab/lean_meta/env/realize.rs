@@ -248,7 +248,7 @@ pub(in crate::elab::lean_meta) fn retain_cell_value<C: Core>(rt: &mut Rt<H<C>>, 
     if rt.host.exts.realizations.invocation == BOOTSTRAP_CONTEXT {
         // Before the elaborator attaches, values cannot contain its local handles. Any cells
         // reachable from them will have a different context from later elaboration calls.
-        debug_assert!(rt.host.elab.is_null());
+        debug_assert!(!rt.host.has_elab());
         inc(value);
         return Ok(value);
     }
@@ -432,9 +432,9 @@ fn capture_version_state<C: Core>(rt: &mut Rt<H<C>>, base: &mut ExtensionStates,
 
 /// Capture the module's persistent roots with the extension changes visible on this branch.
 pub(super) fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O> {
-    let module = rt.host.elab().module;
-    let native = rt.host.elab().m.realization_environment(imported);
-    let module_file = rt.host.elab().module_file;
+    let module = rt.elab().module;
+    let native = rt.elab().m.realization_environment(imported);
+    let module_file = rt.elab().module_file;
     let mut view = View::capture(&mut rt.host.exts);
     view.forwarded_prefix = None;
     view.forwarded_exts = None;
@@ -467,7 +467,7 @@ pub(super) fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O>
     }
     let mut records = super::super::RECORDS.with(|r| r.borrow().clone());
     if imported {
-        let current = rt.host.elab().m.st_ref().names.display(module);
+        let current = rt.elab().m.st_ref().names.display(module);
         if let Some(&image) = rt.host.exts.module_indices.get(&current) {
             if let Some(visible) = &mut view.visible { visible.remove(&image); }
         }
@@ -490,7 +490,7 @@ pub(super) fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O>
     let id = rt.host.exts.realizations.free_contexts.pop()
         .unwrap_or(rt.host.exts.realizations.contexts.len() + 1);
     let epoch = env_epoch(env);
-    let realization_barriers = if imported { Vec::new() } else { rt.host.elab().realization_barriers.clone() };
+    let realization_barriers = if imported { Vec::new() } else { rt.elab().realization_barriers.clone() };
     let context = Rc::new(Context { module, module_file, native, records, view, realization_barriers,
         epoch, template: environment_template(env), built: Default::default(),
         _slot: ContextSlot { id, expired: rt.host.exts.realizations.expired.clone() } });
@@ -555,14 +555,14 @@ pub(super) fn with_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnc
 
 fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
     let ctx = rt.host.exts.realizations.context(id);
-    let core = rt.host.elab().m.fork_realization(&ctx.native);
+    let core = rt.elab().m.fork_realization(&ctx.native);
     // The fork shares the caller's term store and so its name table.
-    let kinds = rt.host.elab().k.clone();
+    let kinds = rt.elab().k.clone();
     let mut elab = crate::elab::Elab::with_kinds(core, kinds);
     elab.module = ctx.module;
     elab.module_file = ctx.module_file;
     elab.realization_barriers.clone_from(&ctx.realization_barriers);
-    let outer = std::mem::replace(&mut rt.host.elab, &mut elab);
+    let outer = rt.host.replace_elab(&mut elab);
     let mut view = ctx.view.clone();
     view.swap(&mut rt.host.exts);
     let records = super::super::RECORDS.with(|r| r.replace(ctx.records.clone()));
@@ -603,8 +603,8 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut 
     rt.host.exts.base.clear();
     for (_, (p, _)) in rt.host.exts.applied.drain() { dec(p); }
     view.swap(&mut rt.host.exts);
-    rt.host.elab = outer;
-    rt.host.elab().m.restore_realization(elab.m);
+    rt.host.restore_elab(outer);
+    rt.elab().m.restore_realization(elab.m);
     result
 }
 
@@ -770,9 +770,9 @@ fn isolated_in<C: Core>(rt: &mut Rt<H<C>>, action: O, env: O, opts: O) -> R<u64>
     // their caller's native name maps are still active.
     let action = owned(rt, action)?;
     let result = isolated_scope(rt, id, |rt| {
-        let hygiene = rt.host.elab().m.opts().hygiene;
-        *rt.host.elab().m.opts_mut() = native_options(rt, opts)?;
-        rt.host.elab().m.opts_mut().hygiene = hygiene;
+        let hygiene = rt.elab().m.opts().hygiene;
+        *rt.elab().m.opts_mut() = native_options(rt, opts)?;
+        rt.elab().m.opts_mut().hygiene = hygiene;
         inc(opts);
         super::super::options::with_inherited(rt, opts, |rt| {
             inc(action); inc(env); inc(opts);
@@ -889,7 +889,7 @@ mod tests {
             super::super::super::set_imports(&["RealizeTests".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(vec![]), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let graph = mk(0, &[mk_string("command-local conversion memo")], 0);
             let retained = owned(rt, graph).unwrap();
@@ -906,9 +906,9 @@ mod tests {
             assert_eq!(native_options(rt, opts).unwrap().max_synth_pending_depth, original.max_synth_pending_depth);
             assert_eq!(rt.profile.as_ref().unwrap().calls, calls);
             rt.profile = profile;
-            rt.host.elab().scope.options.push(("maxSynthPendingDepth".into(), "9".into()));
+            rt.elab().scope.options.push(("maxSynthPendingDepth".into(), "9".into()));
             let changed = super::super::super::options::caller(rt).unwrap() as O;
-            rt.host.elab().scope.options.pop();
+            rt.elab().scope.options.pop();
             assert_eq!(native_options(rt, changed).unwrap().max_synth_pending_depth, 9);
             assert_eq!(native_options(rt, opts).unwrap().max_synth_pending_depth, original.max_synth_pending_depth);
             dec(changed); dec(opts);
@@ -933,11 +933,11 @@ mod tests {
             let tasks = rt.find(lean_rt::images::mk_name("Leap.RealizeTests.tasks")).unwrap();
             let out = rt.call_borrowing(tasks, &[bx(0) as u64]).unwrap();
             dec(est_value(rt, out as O, "promise semantics").unwrap());
-            let n = rt.host.elab().m.n("realizationFixture");
-            let ty = rt.host.elab().m.st().prop();
-            let ty = rt.host.elab().m.st().persist(ty).unwrap();
-            rt.host.elab().m.env.push(crate::env::Const { name: n, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
-            let key = rt.host.elab().m.new_mvar(ty, crate::meta::MKind::Natural);
+            let n = rt.elab().m.n("realizationFixture");
+            let ty = rt.elab().m.st().prop();
+            let ty = rt.elab().m.st().persist(ty).unwrap();
+            rt.elab().m.env.push(crate::env::Const { name: n, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
+            let key = rt.elab().m.new_mvar(ty, crate::meta::MKind::Natural);
             let key = expr(&mut rt.host, key).into_raw();
             let bootstrap_child = super::super::super::fun(rt, "Leap.RealizeTests.bootstrapChild");
             let reference = State(rt.call(bootstrap_child, &[bx(0) as u64]).unwrap() as O);
@@ -971,8 +971,8 @@ mod tests {
             }
             let env_root = environment(rt, Name::ANON).unwrap();
             let env = env_root.0;
-            let auxiliary = rt.host.elab().m.n("isolatedAuxiliary");
-            rt.host.elab().m.aux.push(crate::env::Const { name: auxiliary, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
+            let auxiliary = rt.elab().m.n("isolatedAuxiliary");
+            rt.elab().m.aux.push(crate::env::Const { name: auxiliary, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
             let cached_index = usize::MAX >> 2;
             let cached = mk_string("captured extension state");
             rt.host.exts.base.insert(cached_index, State(cached));
@@ -1113,7 +1113,7 @@ mod tests {
             rt.host.hs.end_declaration();
             rt.host.sync.end_declaration();
             rt.host.exts.end_declaration();
-            rt.host.elab().m.reset();
+            rt.elab().m.reset();
             dec(super::super::super::state::initial(rt, &[]).unwrap());
             let (env, key, result, level) = unsafe {
                 let tail = ctor_get(retained, 1);
@@ -1128,7 +1128,7 @@ mod tests {
             rt.host.hs.end_declaration();
             rt.host.sync.end_declaration();
             rt.host.exts.end_declaration();
-            rt.host.elab().m.reset();
+            rt.elab().m.reset();
             dec(super::super::super::state::initial(rt, &[]).unwrap());
             let third = rt.find(lean_rt::images::mk_name("Leap.RealizeTests.third")).unwrap();
             let out = rt.call_borrowing(third, &[env as u64, name as u64, key as u64, bx(0) as u64]).unwrap() as O;
@@ -1142,7 +1142,7 @@ mod tests {
             std::fs::write(dir.join("modules.bin"), bytemuck::cast_slice(&records)).unwrap();
             std::fs::write(dir.join("dups.bin"), []).unwrap();
             std::fs::write(dir.join("visibility.jsonl"), "{\"module\":true}\n{\"module\":true}\n").unwrap();
-            let e = rt.host.elab();
+            let e = rt.elab();
             e.m.modules = Some(crate::modules::Modules::load(&dir, &mut e.m.st.names, &e.m.env));
             e.m.modules.as_mut().unwrap().reserve_constants(e.m.env.len());
             e.module = e.m.n("Source");
@@ -1162,7 +1162,7 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{e:?}: {}", rt.trap_frames()));
             dec(est_value(rt, out as O, "imported environment branches").unwrap());
             std::fs::remove_dir_all(dir).unwrap();
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 }

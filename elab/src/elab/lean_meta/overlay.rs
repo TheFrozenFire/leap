@@ -2,6 +2,7 @@
 //! (`evalTactic`, `elabTerm`, `synthInstance`, …): the entries Lean code added to the extensions, global, scoped or
 //! local, and the namespaces it activated (`Leap.envOverlay`, `instances::added_since`). The native elaborator's
 //! records and scope come back when the run returns, whatever it returns.
+use crate::elab::lean_meta::lend::Lend as _;
 use super::{env::State, MetaHost};
 use crate::core::{Core, EntriesSaved};
 use lean_rt::{interp::{R, Rt}, obj::*};
@@ -36,7 +37,7 @@ pub(super) struct Entered(Option<(EntriesSaved, usize)>);
 /// Bring what `env` (borrowed) has beyond the module environment into force for a native run.
 pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<Entered> {
     let _meter = super::meters::enter(super::meters::Kind::Overlay);
-    let module = rt.host.elab().module;
+    let module = rt.elab().module;
     let env0 = super::env::environment(rt, module)?;
     if env == env0.0 {
         return Ok(Entered(None));
@@ -45,7 +46,7 @@ pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<Entered> {
     if additions.records.is_empty() && additions.namespaces.is_empty() && additions.instances.is_empty() && additions.hints.is_none() {
         return Ok(Entered(None));
     }
-    let e = rt.host.elab();
+    let e = rt.elab();
     let aux = e.aux_restore.len();
     Ok(Entered(Some((e.m.enter_entries(&additions.records, &additions.namespaces, &additions.instances, additions.hints.as_ref()), aux))))
 }
@@ -56,7 +57,7 @@ pub(super) fn leave<C: Core>(rt: &mut Rt<H<C>>, entered: Entered) {
     if let Some((saved, aux)) = entered.0 {
         // The auxiliary declarations' registrations the native run made (a matcher's, sparse cases', reducibility)
         // stay with them.
-        let e = rt.host.elab();
+        let e = rt.elab();
         let made = e.aux_registrations(aux);
         e.m.exit_entries(saved);
         e.restore_aux_registrations(made);
@@ -109,7 +110,7 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: O) -> R<Rc<Additions>
 
 fn decode_records<C: Core>(rt: &mut Rt<H<C>>, records: O) -> R<Vec<crate::record::Record>> {
     (0..unsafe { array_size(records) }).map(|i| {
-        let names = &mut rt.host.elab().m.st().names;
+        let names = &mut rt.elab().m.st().names;
         crate::record::Record::from_json(names, &crate::json::J::parse(unsafe { str_ref(array_get(records, i)) }))
             .map_err(|e| lean_rt::interp::Trap(format!("Leap.envOverlay: {e}")))
     }).collect()

@@ -2,6 +2,7 @@
 //! mention free variables or metavariables Lean code made and the engine does not know yet. Nodes are rebuilt
 //! with Lean's constructors (`Lean.Expr.app._override`, ...), so their `data` is Lean's; subterms may be
 //! handles, read through the same views as the interpreter's `case` and `proj`.
+use crate::elab::lean_meta::lend::Lend as _;
 use super::{MetaHost, owned};
 use super::handles::{expr, expr_data, known_expr, sproj};
 use crate::core::Core;
@@ -609,7 +610,7 @@ pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: Ref) -> R<Obj> {
         }
         match known_expr(&mut rt.host, m)? {
             Some(x) => {
-                let r = rt.host.elab().m.instantiate_mvars(x);
+                let r = rt.elab().m.instantiate_mvars(x);
                 Ok(Some(expr(&mut rt.host, r)))
             }
             None => Ok(None),

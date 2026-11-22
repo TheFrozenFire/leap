@@ -7,6 +7,7 @@
 //!
 //! Lean parsers receive the token trie of the active parser scope. Native callbacks recover the scope from the
 //! enclosing parse and the cacheable fields from the context supplied by Lean.
+use super::lend::Lend;
 use super::env::State;
 use super::syntax::{lean_name, native_name};
 use super::{Meta, MetaHost};
@@ -84,12 +85,11 @@ pub fn fns<C: Core>(rt: &mut Rt<H<C>>) -> Fns {
 }
 
 /// The meta layer, working for `e`.
-fn meta<'a, C: Core>(e: &mut Elab<C>) -> Result<&'a mut Meta<C>, String> {
-    let m = Meta::<C>::get().ok_or("the meta layer is not available")?;
+fn meta<C: Core>(e: &mut Elab<C>) -> Result<super::lend::Entered<'_, C>, String> {
+    let m = Meta::enter(e).ok_or("the meta layer is not available")?;
     if let Some(e) = &m.rt.host.exts.module_error {
         return Err(e.clone());
     }
-    m.rt.host.elab = e as *mut Elab<C>;
     Ok(m)
 }
 fn msg(t: Trap) -> String {
@@ -110,7 +110,7 @@ fn call<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64]) -> R<O> {
 
 /// The `Parser` of declaration `decl` applied to `args` (consumed; a nullary declaration takes none).
 pub fn eval_parser<C: Core>(e: &mut Elab<C>, decl: Name, args: &[O]) -> Result<LeanParser, String> {
-    let m = meta(e)?;
+    let mut m = meta(e)?;
     let rt = &mut m.rt;
     let n = lean_name(&mut rt.host, decl);
     let f = rt.fun_id(n);
@@ -150,7 +150,7 @@ pub fn eval_parser<C: Core>(e: &mut Elab<C>, decl: Name, args: &[O]) -> Result<L
 
 /// The `Parser` whose function runs native parser `id` (owned).
 pub fn native_parser<C: Core>(e: &mut Elab<C>, id: u32) -> Result<O, String> {
-    let m = meta(e)?;
+    let mut m = meta(e)?;
     let f = m.rt.host.parsing_fns.native;
     m.rt.call(f, &[bx(id as usize) as u64]).map(|o| o as O).map_err(msg)
 }
@@ -158,7 +158,7 @@ pub fn native_parser<C: Core>(e: &mut Elab<C>, id: u32) -> Result<O, String> {
 /// Run parser `p`'s function on `input` (named `file`) in context `ctx` from state `st`, with `native` running the
 /// native parsers the Lean code calls.
 pub fn run_parser_fn<C: Core>(e: &mut Elab<C>, p: &LeanParser, input: &str, file: &str, ctx: &Ctx, st: &mut St, native: &mut dyn NativeParsers) -> Result<(), String> {
-    let m = meta(e)?;
+    let mut m = meta(e)?;
     let rt = &mut m.rt;
     // The callbacks run while `native` is borrowed here.
     let native: *mut (dyn NativeParsers + '_) = native;
@@ -180,11 +180,11 @@ fn run_go<C: Core>(rt: &mut Rt<H<C>>, p: O, input: &str, file: &str, ctx: &Ctx, 
     let inp = mk_string(input);
     let cc = cacheable(rt, ctx)?;
     let s = encode_state(rt, inp, st)?;
-    let module = rt.host.elab().module;
+    let module = rt.elab().module;
     let env_root = super::env::environment(rt, module)?;
     let env = env_root.into_object();
     let opts = super::options::caller(rt)?;
-    let ns = rt.host.elab().scope.ns;
+    let ns = rt.elab().scope.ns;
     let ns = lean_name(&mut rt.host, ns);
     inc(inp);
     let r = call(rt, fs.run, &[f as u64, inp as u64, mk_string(file) as u64, env as u64, opts, ns as u64, tokens.into_object() as u64, cc as u64, s as u64])?;
@@ -314,6 +314,8 @@ fn native_parser_fn_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let mut st = St::new(input.len(), 0);
     inc(a[2] as O);
     decode_state(rt, a[2] as O, &mut st)?;
+    // The native parser may run Lean parsers in turn, which enter the layer.
+    rt.lend();
     unsafe { (*native).run(id, &input, &file, &ctx, &mut st) };
     let inp = mk_string(&input);
     let r = encode_state(rt, inp, &st)?;

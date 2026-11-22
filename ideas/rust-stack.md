@@ -60,6 +60,8 @@ Reference counting is correct by construction. Rust code holds Lean objects only
 
 Every extern is in one table: symbol, Lean model, implementation, status. A compiled program reports the unverified externs it reaches, and a high-assurance mode rejects them. The goal is verified externs, written in a low-level layer of the stack's own pipeline, with refinement against the Lean model as the proof obligation.
 
+The runtime and the native elaborator call each other, and neither is reachable through a second mutable path while one is in use. Native code enters the runtime through an entry that borrows the elaborator for its lifetime and publishes it to the runtime's primitives; a primitive reaches the elaborator through its own runtime, which it lends to the native code it calls, so native code that enters again gets the runtime the primitive waits on. Entering a runtime that is in use and not lent fails instead of aliasing it.
+
 ### Trust
 
 leap-kernel is the only trusted component. It checks each declaration once, out of process and in the background while elaboration continues; any Lean Kernel Arena checker can check the same export. The elaborator, compiled tactics and the LLVM backend produce terms the kernel checks, so they are untrusted.

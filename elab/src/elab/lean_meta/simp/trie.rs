@@ -363,7 +363,7 @@ mod tests {
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut e = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut e;
+            layer.rt.host.set_test_elab(&mut e);
             let rt = &mut layer.rt;
             let f = rt.fns.iter().position(|f| lean_rt::name::name_string(f.name) == INSERT).expect("simp trie insertion") as u32;
             rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
@@ -486,7 +486,7 @@ mod tests {
                 dec(actual);
                 dec(expected);
             }
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 }

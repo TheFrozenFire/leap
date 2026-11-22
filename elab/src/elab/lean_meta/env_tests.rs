@@ -118,7 +118,7 @@ fn tag_attributes_match_lean_for_present_absent_and_local_names() {
         super::super::set_imports(&["Lean".into()]);
         let mut layer = super::super::Meta::<Native>::load().expect("meta image");
         let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
-        layer.rt.host.elab = &mut elab;
+        layer.rt.host.set_test_elab(&mut elab);
         let rt = &mut layer.rt;
         let env_root = environment(rt, Name::ANON).unwrap();
         let env = env_root.0;
@@ -160,7 +160,7 @@ fn tag_attributes_match_lean_for_present_absent_and_local_names() {
         }
         assert!(present > 0);
         dec(absent); dec(local);
-        rt.host.elab = std::ptr::null_mut();
+        rt.host.set_test_elab(std::ptr::null_mut());
     }).unwrap().join().unwrap();
 }
 
@@ -176,7 +176,7 @@ fn check_attribute_declarations() {
     let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
     let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
     elab.in_file = true;
-    layer.rt.host.elab = &mut elab;
+    layer.rt.host.set_test_elab(&mut elab);
     let rt = &mut layer.rt;
     let parent = elab.n("AttributeFixture.identity");
     let theorem = elab.n("AttributeFixture.identity.congr_simp");
@@ -226,7 +226,7 @@ fn check_attribute_declarations() {
     dec(state);
     dec(decl);
     rt.host.hs.end_declaration();
-    rt.host.elab = std::ptr::null_mut();
+    rt.host.set_test_elab(std::ptr::null_mut());
 }
 
 #[test]
@@ -308,7 +308,7 @@ fn parametric_attribute_queries_match_lean_for_both_export_orders() {
         super::super::set_imports(&["Lean".into()]);
         let mut layer = super::super::Meta::<Native>::load().expect("meta image");
         let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
-        layer.rt.host.elab = &mut elab;
+        layer.rt.host.set_test_elab(&mut elab);
         let rt = &mut layer.rt;
         let env_root = environment(rt, Name::ANON).unwrap();
         let env = env_root.0;
@@ -361,7 +361,7 @@ fn parametric_attribute_queries_match_lean_for_both_export_orders() {
         }
         assert!(present > 0);
         dec(local); dec(absent);
-        rt.host.elab = std::ptr::null_mut();
+        rt.host.set_test_elab(std::ptr::null_mut());
     }).unwrap().join().unwrap();
 }
 
