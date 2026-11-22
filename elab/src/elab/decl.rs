@@ -1544,10 +1544,12 @@ impl<C: Core> Elab<C> {
     /// implicitly, restore the state, add the name as an implicit local of a fresh type, and run `k`
     /// again. Returns `k`'s result with the locals bound, oldest first.
     pub(super) fn with_auto_bound<T>(&mut self, mut k: impl FnMut(&mut Self) -> R<T>) -> R<(T, Vec<Expr>)> {
-        if !self.m.opts().auto_implicit {
-            return Ok((k(self)?, Vec::new()));
-        }
         let outer = self.auto_bound.replace(Vec::new());
+        if !self.m.opts().auto_implicit {
+            let result = k(self);
+            self.auto_bound = outer;
+            return Ok((result?, Vec::new()));
+        }
         // Lean's `loop` recurses under `withIncRecDepth`: each pass one level deeper.
         let mut depth = 0;
         let r = loop {
@@ -1677,9 +1679,9 @@ impl<C: Core> Elab<C> {
         out
     }
 
-    /// Lean's `checkValidAutoBoundImplicitName` with `autoImplicit` on.
+    /// Lean's `checkValidAutoBoundImplicitName`.
     pub fn auto_bound_name_ok(&self, n: Name) -> bool {
-        if self.auto_bound_forbidden.contains(&n) {
+        if !self.m.opts().auto_implicit || self.auto_bound_forbidden.contains(&n) {
             return false;
         }
         let names = &self.m.st_ref().names;
