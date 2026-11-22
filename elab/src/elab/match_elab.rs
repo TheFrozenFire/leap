@@ -322,6 +322,7 @@ impl<C: Core> Elab<C> {
         self.elab_term(&body, expected, true, true)
     }
 
+
     /// Lean's `elabMatchAux`.
     fn elab_match_aux(&mut self, generalizing: Option<bool>, discr_stxs: &[Syntax], alts: Vec<AltView>, motive: &Syntax, expected: Expr) -> R<Expr> {
         let generalizing = if motive.nargs() > 0 {
@@ -351,13 +352,7 @@ impl<C: Core> Elab<C> {
             lhss: lhss.clone(),
             is_splitter: None,
         })?;
-        if !res.counter_examples.is_empty() {
-            let shown: Vec<String> = res.counter_examples.iter().take(5).cloned().collect();
-            return err(format!("Missing cases:\n{}", shown.join("\n")));
-        }
-        if !res.unused_alts.is_empty() && !self.m.opts().match_ignore_unused_alts {
-            return err("Redundant alternative: Any expression matching this pattern will match one of the preceding alternatives");
-        }
+        self.report_matcher_result_errors(&lhss, &res)?;
         let saved = self.m.lctx();
         let mut t = match_type;
         let mut xs = Vec::new();
@@ -429,7 +424,7 @@ impl<C: Core> Elab<C> {
                 }
                 pats.push(p);
             }
-            out.push(AltLhs { fvar_decls: l.fvar_decls, patterns: pats });
+            out.push(AltLhs { reference: l.reference, fvar_decls: l.fvar_decls, patterns: pats });
         }
         Ok(out)
     }
@@ -1066,7 +1061,7 @@ impl<C: Core> Elab<C> {
         } else {
             self.m.mk_lambda(&xs, rhs)?
         };
-        Ok((AltLhs { fvar_decls: decls, patterns: pats }, rhs))
+        Ok((AltLhs { reference: alt.lhs.clone(), fvar_decls: decls, patterns: pats }, rhs))
     }
 
     /// Lean's `withEqs`: `h : discr = pattern` for each discriminant named `h :`.

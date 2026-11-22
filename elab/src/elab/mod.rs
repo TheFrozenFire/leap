@@ -283,6 +283,10 @@ pub struct Elab<C: Core> {
     pub scope_generation: u64,
     /// The effects of the commands since `take_effects`.
     pub effects: command::CommandEffects,
+    /// The command's realizations, each with the constants and entries it added, in order: a realization outlives
+    /// the backtracking that restores the environment around it (Lean's realization context), so its effects are the
+    /// command's while the environment keeps its constants.
+    pub(in crate::elab) realized_effects: Vec<(Vec<crate::env::Const>, Vec<crate::record::Record>)>,
     /// The parser state the current command was parsed in, for the syntax commands and quotations.
     /// The macro scope the command being elaborated runs under (`elabCommand`'s `withFreshMacroScope`), which its
     /// quotations take.
@@ -405,9 +409,6 @@ pub struct Elab<C: Core> {
     pub after_compile_parsers: Vec<(crate::parse::state::Entry, crate::parse::module::Kind)>,
     /// The module's declarations marked `meta` (Lean's `markMeta`).
     pub marked_meta: rustc_hash::FxHashSet<Name>,
-    /// The build's modules whose code a module of the build runs at compile time (a `meta import` reaches them):
-    /// compiled as they are declared, the others' compilation postponed.
-    pub compiled_at_once: rustc_hash::FxHashSet<Name>,
     /// The entries their matcher, sparse-case and reducibility registrations replaced, restored at `reset`.
     aux_restore: Vec<decl::AuxRestore>,
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
@@ -588,6 +589,7 @@ impl<C: Core> Elab<C> {
             suppress_tactic_hygiene: false,
             command_aux_name_idx: 1,
             effects: command::CommandEffects::default(),
+            realized_effects: Vec::new(),
             command_scope: 0,
             parser_view: None,
             file_text: "".into(),
@@ -642,7 +644,6 @@ impl<C: Core> Elab<C> {
             implemented_by: Vec::new(),
             after_compile_parsers: Vec::new(),
             marked_meta: Default::default(),
-            compiled_at_once: Default::default(),
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
             eqn_thm_owner: Default::default(),
@@ -2092,7 +2093,7 @@ impl<C: Core> Elab<C> {
         }
         if let Some(n) = stx.ident_name() {
             if !self.level_names.contains(&n) {
-                if self.auto_bound.is_none() || !self.auto_bound_level_ok(n) {
+                if !self.m.opts().auto_implicit || self.auto_bound.is_none() || !self.auto_bound_level_ok(n) {
                     use crate::meta::msg_data::MsgData;
                     return self.throw_msg(crate::md!["unknown universe level `", MsgData::Name(n), "`"]);
                 }

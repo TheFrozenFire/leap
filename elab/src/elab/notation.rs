@@ -692,13 +692,24 @@ impl<C: Core> Elab<C> {
             None
         };
         self.synthesize(Postpone::Yes)?;
-        let mut heq = self.with_synthesize(|elab| elab.elab(&stx.arg(0), None))?;
-        let ht = self.m.infer(heq)?;
-        let ht = self.m.instantiate_mvars(ht);
-        let ht = if self.m.st_ref().head_const(ht) == Some(self.m.k().eq) { ht } else { self.m.whnf(ht) };
-        let (f, args) = self.m.st().app_args(ht);
+        let mut heq = self.without_err_to_sorry(|elab| {
+            elab.with_synthesize(|elab| elab.elab(&stx.arg(0), None))
+        })?;
+        let heq_type = self.m.infer(heq)?;
+        let heq_type = self.m.instantiate_mvars(heq_type);
+        let reduced = if self.m.st_ref().head_const(heq_type) == Some(self.m.k().eq) { heq_type } else { self.m.whnf(heq_type) };
+        let (f, args) = self.m.st().app_args(reduced);
         if self.m.st().const_name(f) != Some(self.m.k().eq) || args.len() != 3 {
-            return err("invalid `▸` notation, equality expected");
+            use crate::meta::msg_data::MsgData;
+            let mut parts = vec![
+                "invalid `▸` notation, argument".into(),
+                MsgData::indent_expr(heq),
+                "\nhas type".into(),
+                MsgData::indent_expr(heq_type),
+                "\nequality expected".into(),
+            ];
+            parts.extend(self.auto_implicit_failure_hint(heq, "an equality"));
+            return self.throw_msg(MsgData::Compose(parts));
         }
         let (alpha, mut lhs, mut rhs) = (args[0], args[1], args[2]);
         match expected {

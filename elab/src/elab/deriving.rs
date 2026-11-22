@@ -183,7 +183,8 @@ impl<C: Core> Elab<C> {
             let expose = self.scope.expose;
             if expose && self.has_private_deriving_ctor(t) {
                 if !self.m.st_ref().names.is_private(t) {
-                    return err(format!("cannot use `deriving ... @[expose]` with `{}` as it has one or more private constructors", self.m.st_ref().names.display(t)));
+                    use crate::meta::msg_data::MsgData;
+                    return self.throw_msg(crate::md!["cannot use `deriving ... @[expose]` with `", MsgData::ConstName(t), "` as it has one or more private constructors"]);
                 }
                 self.scope.expose = false;
             }
@@ -263,6 +264,12 @@ impl<C: Core> Elab<C> {
             body = self.ds_let_typed(x, binders, ty, val, body);
         }
         Ok(body)
+    }
+
+    /// A handler's `linear_construction_threshold` option (default 10): from how many constructors on it builds its
+    /// function with `mkCasesOnSameCtor`, linear in the constructors.
+    pub(super) fn linear_construction_threshold(&self, option: &str) -> usize {
+        self.scope_option(option).and_then(|v| v.parse().ok()).unwrap_or(10)
     }
 
     /// A block's auxiliary definitions as one command: a `mutual` block when there are several.
@@ -751,7 +758,11 @@ impl<C: Core> Elab<C> {
             let mut defs = Vec::new();
             for (ind, &aux) in ctx.types.clone().iter().zip(&ctx.aux.clone()) {
                 let h = self.header("BEq", 2, ind)?;
-                let body = if ind.ctors.len() >= 10 { self.beq_match_new(ind, &h, aux)? } else { self.beq_match_old(ind, &h, aux)? };
+                let body = if ind.ctors.len() >= self.linear_construction_threshold("deriving.beq.linear_construction_threshold") {
+                    self.beq_match_new(ind, &h, aux)?
+                } else {
+                    self.beq_match_old(ind, &h, aux)?
+                };
                 let body = if ctx.partial { self.local_instance_lets(&ctx, "BEq", &h.args, body)? } else { body };
                 defs.push(self.ds_def(false, ctx.partial, aux, h.binders, bool_.clone(), body, None));
             }
@@ -891,9 +902,6 @@ impl<C: Core> Elab<C> {
         };
         let mut defs = Vec::new();
         for ind in ctx.types.clone() {
-            if ind.nindices > 0 && ind.ctors.len() >= 10 {
-                return err("deriving DecidableEq for an indexed family with ten or more constructors not supported yet");
-            }
             let h = self.header("DecidableEq", 2, &ind)?;
             let rec = matches!(self.m.find(ind.name).map(|c| &c.kind), Some(crate::env::Kind::Induct { is_rec: true, .. }));
             let structural = rec.then(|| h.targets[0].clone());
@@ -902,7 +910,11 @@ impl<C: Core> Elab<C> {
             let eq = self.ds_paren(eq);
             let ty = self.ds_app(decidable, vec![eq]);
             // `deriving.decEq.linear_construction_threshold`.
-            let body = if ind.ctors.len() >= 10 { self.dec_eq_match_new(&ind, &h, &ctx)? } else { self.dec_eq_match_old(&ind, &h, &ctx)? };
+            let body = if ind.ctors.len() >= self.linear_construction_threshold("deriving.decEq.linear_construction_threshold") {
+                self.dec_eq_match_new(&ind, &h, &ctx)?
+            } else {
+                self.dec_eq_match_old(&ind, &h, &ctx)?
+            };
             let aux = ctx.aux_of(Some(ind.name)).expect("the type in its block");
             defs.push(self.ds_def(false, false, aux, h.binders, ty, body, structural));
         }

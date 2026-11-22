@@ -273,7 +273,13 @@ impl<C: Core> Elab<C> {
         // The realization's additions to the module-local caches (`matcherExt`, `sparseCasesOnCacheExt`,
         // `auxLemmasExt`: `asyncMode := .local`) stay in its environment branch.
         let (matchers, aux_lemmas) = (self.module_matchers.len(), self.module_aux_lemmas.len());
+        let (consts, entries, groups) = (self.effects.consts.len(), self.effects.entries.len(), self.realized_effects.len());
         let r = self.with_realization_quot_context(|me| me.with_aux_name_base(key, realize));
+        // One group for the realization, its nested realizations' effects among its own.
+        if r.is_ok() && self.effects.consts.len() > consts {
+            self.realized_effects.truncate(groups);
+            self.realized_effects.push((self.effects.consts[consts..].to_vec(), self.effects.entries[entries..].to_vec()));
+        }
         self.module_matchers.truncate(matchers);
         self.module_aux_lemmas.truncate(aux_lemmas);
         self.suppress_tactic_hygiene = suppressed;
@@ -645,17 +651,11 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn process_attribute(&mut self, c: &Syntax) -> R<()> {
-        // Lean's `realizeGlobalConstWithInfos`: an identifier's preresolved constants, else its resolution.
-        let mut targets: Vec<Vec<Name>> = Vec::new();
         let mut idents = Vec::new();
         for i in c.arg(4).args() {
-            let Some(n) = i.ident_name() else { continue };
-            idents.push(i.clone());
-            let pre: Vec<Name> = i.pre().iter().filter_map(|p| match p {
-                crate::syntax::Pre::Decl(d, fs) if fs.is_empty() => Some(*d),
-                _ => None,
-            }).collect();
-            targets.push(if pre.is_empty() { self.resolve_global(n).into_iter().map(|(d, _)| d).collect() } else { pre });
+            if i.ident_name().is_some() {
+                idents.push(i.clone());
+            }
         }
         let mut additions = Vec::new();
         let mut erasures = Vec::new();
@@ -675,23 +675,23 @@ impl<C: Core> Elab<C> {
         }
         let additions = self.elab_attr_instances(&additions)?;
         if self.in_file {
-            for (ident, decls) in idents.iter().zip(&targets) {
-                for &decl in decls {
-                    self.realize_reserved(decl)?;
-                    for attr in &additions {
-                        // Each handler runs in the environment its preceding handlers leave.
-                        let before = self.aux_decls.len();
-                        self.with_aux_name_base(decl, |me| me.apply_attr(decl, attr))?;
-                        self.commit_aux_since(before)?;
-                        self.publish_pending_entries();
-                    }
-                    for &attr in &erasures {
-                        self.erase_attribute(decl, attr, ident)?;
-                    }
+            for ident in &idents {
+                let decl = self.attribute_target(ident)?;
+                self.realize_reserved(decl)?;
+                for attr in &additions {
+                    // Each handler runs in the environment its preceding handlers leave.
+                    let before = self.aux_decls.len();
+                    self.with_aux_name_base(decl, |me| me.apply_attr(decl, attr))?;
+                    self.commit_aux_since(before)?;
+                    self.publish_pending_entries();
+                }
+                for &attr in &erasures {
+                    self.erase_attribute(decl, attr, ident)?;
                 }
             }
             return Ok(());
         }
+        let targets: Vec<Vec<Name>> = idents.iter().map(|ident| self.attribute_target(ident).map(|d| vec![d])).collect::<R<_>>()?;
         for a in &additions {
             let local = a.arg(0).has_atom("local") || a.arg(0).has_atom("scoped");
             let attr = a.arg(1);
@@ -727,6 +727,43 @@ impl<C: Core> Elab<C> {
             }
         }
         Ok(())
+    }
+
+    /// `elabAttr`'s declaration of the identifier `ident`: `realizeGlobalConstWithInfos` (its preresolved
+    /// constants, else the global constants it resolves to without field projections), else a builtin simproc of
+    /// that name (so that `attribute [-simp]` can disable one), else `throwUnknownConstantAt`; then
+    /// `ensureNonAmbiguous`.
+    fn attribute_target(&mut self, ident: &Syntax) -> R<Name> {
+        let n = ident.ident_name().expect("an identifier");
+        let pre: Vec<Name> = ident.pre().iter().filter_map(|p| match p {
+            crate::syntax::Pre::Decl(d, fs) if fs.is_empty() => Some(*d),
+            _ => None,
+        }).collect();
+        let decls = if pre.is_empty() {
+            self.resolve_global(n).into_iter().filter(|(_, fields)| fields.is_empty()).map(|(d, _)| d).collect()
+        } else {
+            pre
+        };
+        let decls = if !decls.is_empty() {
+            decls
+        } else {
+            let name = self.m.st().names.erase_macro_scopes(n);
+            if !self.is_simproc_decl(name)? {
+                let text = format!("Unknown constant `{}`", self.m.st_ref().names.display(name));
+                let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::UnknownConstant(name), args: Vec::new() };
+                return self.with_ref(ident, |me| Err(Ex::Error(me.structured_message(text, msg))));
+            }
+            vec![name]
+        };
+        match decls[..] {
+            [d] => Ok(d),
+            _ => {
+                let id = self.text(ident);
+                let names = &self.m.st_ref().names;
+                let cs: Vec<String> = decls.iter().map(|&d| names.display(d)).collect();
+                self.with_ref(ident, |_| err(format!("ambiguous identifier `{id}`, possible interpretations: [{}]", cs.join(", "))))
+            }
+        }
     }
 
     fn erase_attribute(&mut self, decl: Name, attr: Name, ident: &Syntax) -> R<()> {
@@ -1108,7 +1145,7 @@ impl<C: Core> Elab<C> {
                 let vars_stx = t.arg(2);
                 let vars: Vec<Syntax> = if vars_stx.nargs() > 0 { vars_stx.arg(0).args().to_vec() } else { Vec::new() };
                 if vars_stx.nargs() > 0 && vars.is_empty() {
-                    return err("no extra parameters bounds, please omit the `=>`");
+                    return self.with_ref(&t, |el| el.throw_msg("no extra parameters bounds, please omit the `=>`".into()));
                 }
                 h.by = Some(super::predef::TerminationBy { ref_: t.clone(), structural: t.arg(1).nargs() > 0, vars, body: t.arg(3) });
             } else if tk == self.k.termination_by_q {
@@ -1544,10 +1581,12 @@ impl<C: Core> Elab<C> {
     /// implicitly, restore the state, add the name as an implicit local of a fresh type, and run `k`
     /// again. Returns `k`'s result with the locals bound, oldest first.
     pub(super) fn with_auto_bound<T>(&mut self, mut k: impl FnMut(&mut Self) -> R<T>) -> R<(T, Vec<Expr>)> {
-        if !self.m.opts().auto_implicit {
-            return Ok((k(self)?, Vec::new()));
-        }
         let outer = self.auto_bound.replace(Vec::new());
+        if !self.m.opts().auto_implicit {
+            let result = k(self);
+            self.auto_bound = outer;
+            return Ok((result?, Vec::new()));
+        }
         // Lean's `loop` recurses under `withIncRecDepth`: each pass one level deeper.
         let mut depth = 0;
         let r = loop {
@@ -1677,9 +1716,9 @@ impl<C: Core> Elab<C> {
         out
     }
 
-    /// Lean's `checkValidAutoBoundImplicitName` with `autoImplicit` on.
+    /// Lean's `checkValidAutoBoundImplicitName`.
     pub fn auto_bound_name_ok(&self, n: Name) -> bool {
-        if self.auto_bound_forbidden.contains(&n) {
+        if !self.m.opts().auto_implicit || self.auto_bound_forbidden.contains(&n) {
             return false;
         }
         let names = &self.m.st_ref().names;
