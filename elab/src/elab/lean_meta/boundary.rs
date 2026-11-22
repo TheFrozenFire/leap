@@ -184,7 +184,8 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: O, core_r
     let f = rt.find_str("Leap.compileDeclarations").expect("compiler declarations entry point");
     let args = [inlines.0 as u64, impls.0 as u64, groups.0 as u64, postpone as u64,
         core_ctx as u64, core_ref as u64, bx(0) as u64];
-    let result = super::env::State(rt.call_borrowing(f, &args)? as O);
+    // The compiler opens its own MetaM while the command may still be elaborating a term.
+    let result = super::env::State(state::isolated(rt, |rt| rt.call_borrowing(f, &args))? as O);
     if unsafe { tag(result.0) } == 0 { return Ok(Ok(())); }
     let ex = unsafe { ctor_get(result.0, 0) };
     let thrown = super::frame::classify(rt, ex)?;
