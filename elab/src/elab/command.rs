@@ -1870,10 +1870,21 @@ impl<C: Core> Elab<C> {
             "deprecated" => return if super::lean_meta::in_file_build() {
                 self.lean_attribute(decl, inst, &name)
             } else { Ok(()) },
-            "deprecated_arg" => return if super::lean_meta::in_file_build() {
+            "deprecated_arg" => {
+                if !super::lean_meta::in_file_build() {
+                    return Ok(());
+                }
+                // Lean's handler, its `deprecatedArgExt` entry the module's record.
+                let before = self.deprecated_args_of(decl)?;
                 self.forget_deprecated_args(decl);
-                self.lean_attribute(decl, inst, &name)
-            } else { Ok(()) },
+                self.lean_attribute(decl, inst, &name)?;
+                for (old_arg, new_arg) in self.deprecated_args_of(decl)? {
+                    if !before.contains(&(old_arg, new_arg)) {
+                        self.new_entries.push(crate::record::Record::DeprecatedArg { name: decl, old_arg, new_arg });
+                    }
+                }
+                return Ok(());
+            }
             "expose" | "no_expose" => {
                 return err(format!("Cannot add attribute `[{name}]`: This attribute can only be added when declaring a `def`"));
             }
