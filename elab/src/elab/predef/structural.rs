@@ -981,7 +981,7 @@ impl<C: Core> Elab<C> {
             return err(format!("insufficient number of parameters at recursive application {}", self.show(e)));
         };
         let rec_arg = self.m.whnf_core(rec_arg);
-        let fail = |me: &mut Self| err(format!("failed to eliminate recursive application{}", me.show(e)));
+        let fail = |me: &mut Self| me.throw_msg(crate::md!["failed to eliminate recursive application", MsgData::indent_expr(e)]);
         let (h, rargs) = self.m.st_ref().app_args(rec_arg);
         let rargs = rargs.to_vec();
         let E::FVar(v) = self.m.st_ref().get(h) else { return fail(self) };
@@ -1135,7 +1135,7 @@ impl<C: Core> Elab<C> {
                 Ok(g) => g,
                 Err(_) => {
                     self.m.restore(s);
-                    return err(format!("failed to eliminate recursive application {}", self.show(e)));
+                    return self.throw_msg(crate::md!["failed to eliminate recursive application", MsgData::indent_expr(e)]);
                 }
             };
             let ys = pick_varying(&info.perm, &args);
