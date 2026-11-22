@@ -3328,11 +3328,6 @@ pub fn build_ir_decl<C: Core>(rt: &Rt<H<C>>, n: O) -> Option<O> {
     rt.host.exts.build_ir.get(&lean_rt::name::name_string(n)).map(|d| d.0)
 }
 
-/// The IR declarations build module `module` exports (`Lean.IR.declMapExt`'s entries), once its exports are mapped.
-pub fn module_ir_decls<C: Core>(rt: &Rt<H<C>>, module: &str) -> Option<O> {
-    rt.host.exts.module_ir_entries.get(module)?.get("Lean.IR.declMapExt").copied()
-}
-
 /// How build module `module`'s IR (its exported `.ir` entries, `exportIREntries`) differs from stock's `.ir` of the
 /// module: the IR declarations (`declMapExt`, by name) stock has that ours lacks, ours has that stock lacks, and those
 /// both have that differ, and the other extensions whose entries differ. Empty when they are the same Lean objects
@@ -3576,12 +3571,6 @@ impl Compare {
             }
         }
     }
-}
-
-/// The build's modules among those module `module`'s environment imports.
-pub fn build_imports<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Vec<String>> {
-    let builds: Vec<Name> = imported(rt, module)?.srcs.iter().filter_map(|(s, _)| match s { Src::Build(n) => Some(*n), Src::Image(_) => None }).collect();
-    Ok(builds.into_iter().map(|n| lean_rt::name::name_string(lean_name(&mut rt.host, n))).collect())
 }
 
 /// The extension of Lean's postponed compilations.

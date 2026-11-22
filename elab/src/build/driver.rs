@@ -272,6 +272,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let memory_before = memory.begin_module(m);
         let meta_start = meta_instructions();
         let process_start = process_tree.count();
+        let llvm_start = crate::elab::lean_meta::target_llvm_instructions::<crate::meta::Meta>();
         let module_start = crate::instr::count_with_workers();
         let mut stages = Stages::default();
         let start = cx.e.m.env.len();
@@ -365,7 +366,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         line["onStandIns"] = json!(upstream);
         line["instructions"] = json!({"load": stages.load, "parse": stages.parse, "elaborate": stages.elaborate, "compile": stages.compile, "check": stages.check, "write": stages.write, "compare": stages.compare, "standIn": stages.stand_in, "standInCheck": stages.stand_in_check,
             "total": crate::instr::count_with_workers() - module_start,
-            "processTree": process_start.zip(process_tree.count()).map(|(start, end)| end.saturating_sub(start))});
+            "processTree": process_start.zip(process_tree.count()).map(|(start, end)| end.saturating_sub(start)),
+            "targetLLVM": crate::elab::lean_meta::target_llvm_instructions::<crate::meta::Meta>() - llvm_start});
         // Lean's own tactics that ran interpreted in the module: `{kind: [runs, instructions]}`.
         line["coreTactics"] = crate::elab::lean_meta::core_tactics_json(&crate::elab::lean_meta::take_core_tactics::<crate::meta::Meta>());
         if profiling {
@@ -400,6 +402,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     drop(status);
     compare_revised_ir(&mut cx);
     crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
+    let target_llvm = crate::elab::lean_meta::target_llvm_instructions::<crate::meta::Meta>();
+    eprintln!("file build target LLVM: {:.3} G instructions", target_llvm as f64 / 1e9);
     // A compiled program's report: the unverified externs the build's interpreted code reached.
     let externs = crate::elab::lean_meta::unverified_externs_reached::<crate::meta::Meta>();
     eprintln!("unverified externs reached: {}", externs.as_array().map_or(0, |a| a.len()));
