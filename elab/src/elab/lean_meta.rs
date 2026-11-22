@@ -2850,7 +2850,10 @@ impl<C: Core> Elab<C> {
 
     /// Lean's throwError captures the diagnostic before speculative elaboration can restore its state.
     pub(crate) fn structured_message(&mut self, text: String, msg: crate::meta::Msg) -> crate::meta::ErrMsg {
-        self.capture_message(text.into(), |text| messages::NativeAction::Throw(text.clone(), msg))
+        self.capture_message(text.into(), |text| match msg {
+            crate::meta::Msg::Text => messages::NativeAction::Text(text.text().into()),
+            msg => messages::NativeAction::Throw(msg),
+        })
     }
 
     pub(super) fn app_ambiguity(&mut self, messages: &[crate::meta::ErrMsg]) -> crate::meta::ErrMsg {

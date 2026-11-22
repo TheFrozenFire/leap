@@ -72,7 +72,8 @@ struct Deferred {
 }
 
 pub(super) enum NativeAction {
-    Throw(crate::meta::ErrMsg, crate::meta::Msg),
+    Text(Box<str>),
+    Throw(crate::meta::Msg),
     Ambiguity(Vec<crate::meta::ErrMsg>),
     Rewrite {
         cause: crate::meta::ErrMsg,
@@ -85,7 +86,7 @@ pub(super) enum NativeAction {
 impl NativeAction {
     fn roots(&self, st: &mut crate::env::Store) -> std::borrow::Cow<'_, [Expr]> {
         match self {
-            Self::Throw(_, msg) => msg.roots(st),
+            Self::Throw(msg) => msg.roots(st),
             Self::Rewrite { roots, .. } => std::borrow::Cow::Borrowed(roots),
             _ => std::borrow::Cow::Borrowed(&[]),
         }
@@ -93,7 +94,8 @@ impl NativeAction {
 
     fn lower<C: Core>(&self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<Action> {
         Ok(match self {
-            Self::Throw(text, msg) => Action::Throw(boundary::throw_action(rt, text, msg)?),
+            Self::Text(text) => Action::Throw(boundary::throw_action(rt, text, &crate::meta::Msg::Text)?),
+            Self::Throw(msg) => Action::Throw(boundary::throw_action(rt, "", msg)?),
             Self::Ambiguity(messages) => Action::Ambiguity(messages.clone()),
             Self::Rewrite { cause, function, roots } => boundary::wrap_diagnostic(rt, cause, function, roots)?,
             Self::Hint(message, hint) => Action::Throw(boundary::hint_action(rt, message, hint)?),
@@ -201,7 +203,7 @@ impl StructuredMessage {
         let (context, action) = {
             let current = self.0.borrow();
             let Diagnostic::Native(ctx, msg) = &*current else { return Ok(()) };
-            (ctx.clone(), NativeAction::Throw("".into(), msg.clone()))
+            (ctx.clone(), NativeAction::Throw(msg.clone()))
         };
         let pending = Self::reader(rt, reference.clone(), context, action)?;
         *self.0.borrow_mut() = Diagnostic::Deferred(Rc::new(pending));
