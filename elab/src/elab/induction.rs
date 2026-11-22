@@ -983,7 +983,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `getElimNameInfo` without `using`: the custom eliminator for the head constants of the
     /// targets' types (`getCustomEliminator?`), else the default one of a single target.
-    fn elim_for(&mut self, targets: &[Expr], induction: bool) -> R<Expr> {
+    fn elim_for(&mut self, g: u32, targets: &[Expr], induction: bool) -> R<Expr> {
         let mut key = Vec::with_capacity(targets.len());
         for &t in targets {
             let ty = self.m.infer(t)?;
@@ -1005,7 +1005,7 @@ impl<C: Core> Elab<C> {
         if targets.len() != 1 {
             return err("induction: an eliminator must be given for several targets");
         }
-        self.default_elim(targets[0], induction)
+        self.default_elim(g, targets[0], induction)
     }
 
     /// Lean's `mkConstWithFreshMVarLevels`.
@@ -1016,14 +1016,27 @@ impl<C: Core> Elab<C> {
     }
 
     /// The default eliminator: `T.rec` for `induction`, `T.casesOn` for `cases`.
-    fn default_elim(&mut self, target: Expr, induction: bool) -> R<Expr> {
+    fn default_elim(&mut self, g: u32, target: Expr, induction: bool) -> R<Expr> {
         let t = self.m.infer(target)?;
         let t = self.m.whnf(t);
         let f = self.m.st_ref().app_fn(t);
-        let E::Const(ind, _) = self.m.st_ref().get(f) else { return err("induction: major premise type is not an inductive type") };
-        if !matches!(self.m.const_kind(ind), Some(crate::env::Kind::Induct { .. })) {
-            return err("induction: major premise type is not an inductive type");
-        }
+        let ind = match self.m.st_ref().get(f) {
+            E::Const(ind, _) if matches!(self.m.const_kind(ind), Some(crate::env::Kind::Induct { .. })) => ind,
+            // `getInductiveValFromMajor`.
+            _ => {
+                use crate::meta::msg_data::MsgData;
+                let tactic = if induction { "induction" } else { "cases" };
+                let mut hint = format!("\n\nExplanation: the `{tactic}` tactic is for constructor-based reasoning as well as for applying custom {tactic} principles with a 'using' clause or a registered '@[{tactic}_eliminator]' theorem. The above type neither is an inductive type nor has a registered theorem.");
+                if let E::Sort(l) = self.m.st_ref().get(t) {
+                    if self.m.st_ref().lv.is_zero(l) {
+                        hint.push_str("\n\nConsider using the 'by_cases' tactic, which does true/false reasoning for propositions.");
+                    } else if matches!(self.m.st_ref().lv.get(l), crate::level::LNode::Succ(_)) {
+                        hint.push_str("\n\nType universes are not inductive types, and type-constructor-based reasoning is not possible. This is a strong limitation. According to Lean's underlying theory, the only provable distinguishing feature of types is their cardinalities.");
+                    }
+                }
+                return self.throw_tactic_ex(tactic, g, crate::md!["major premise type is not an inductive type", MsgData::indent_expr(t), hint]);
+            }
+        };
         let name = self.m.st().names.str(ind, if induction { "rec" } else { "casesOn" });
         if self.m.find(name).is_none() {
             return err("induction: eliminator not found");
@@ -1038,7 +1051,7 @@ impl<C: Core> Elab<C> {
         let (targets, g) = self.elim_targets(g, &stx.arg(1))?;
         goals[0] = g;
         self.goal_type(g);
-        let elim = if stx.arg(2).nargs() > 0 { self.using_elim(&stx.arg(2))? } else { self.elim_for(&targets, true)? };
+        let elim = if stx.arg(2).nargs() > 0 { self.using_elim(&stx.arg(2))? } else { self.elim_for(g, &targets, true)? };
         let info = self.tac_elim_info(elim)?;
         let targets = self.add_implicit_targets(&info, &targets)?;
         let mut ids = Vec::new();
@@ -1079,7 +1092,7 @@ impl<C: Core> Elab<C> {
         let (targets, g) = self.elim_targets(g, &stx.arg(1))?;
         goals[0] = g;
         self.goal_type(g);
-        let elim = if stx.arg(2).nargs() > 0 { self.using_elim(&stx.arg(2))? } else { self.elim_for(&targets, false)? };
+        let elim = if stx.arg(2).nargs() > 0 { self.using_elim(&stx.arg(2))? } else { self.elim_for(g, &targets, false)? };
         let info = self.tac_elim_info(elim)?;
         let targets = self.add_implicit_targets(&info, &targets)?;
         let app = self.mk_elim_app(&info, &targets, self.m.mdecl(g).user_name)?;
@@ -1160,7 +1173,7 @@ impl<C: Core> Elab<C> {
         let et = Syntax::node(self.k.elim_target, vec![Syntax::node(self.k.null, vec![]), target]);
         let (targets, g) = self.elim_targets(g, &Syntax::node(self.k.null, vec![et]))?;
         self.goal_type(g);
-        let elim = self.elim_for(&targets, false)?;
+        let elim = self.elim_for(g, &targets, false)?;
         let info = self.tac_elim_info(elim)?;
         let targets = self.add_implicit_targets(&info, &targets)?;
         let app = self.mk_elim_app(&info, &targets, self.m.mdecl(g).user_name)?;
