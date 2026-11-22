@@ -536,6 +536,7 @@ mod tests {
         info.update_simp_set(set, None, core, add);
         let mut other = thm(keys.clone(), true, 15);
         other.proof = Name(6);
+        other.module = ALWAYS;
         info.update_simp_set(set, None, other, add);
         let mut again = thm(keys.clone(), true, 20);
         again.module = 7;
