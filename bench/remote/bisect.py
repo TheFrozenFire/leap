@@ -4,14 +4,15 @@
 OUT is a validate.sh output with newly-failing.txt and previous (validate-board.sh). The candidates are main's
 first-parent commits after the previous run's revision up to OUT's. Both endpoints are probed first, on the shared
 data the probes read: an item is bisected when it fails at OUT's revision and passes at the previous one; one that
-fails at both fails through the data (or another input that changed), not a commit. Each round runs probe.sh at the midpoint of every open range, all ranges in parallel on validation slots,
-with only the parts the range's items need (the term corpus, a project's verification corpus, a project's file build
-restricted to the item modules, a paired full-project build for peak PSS, the rc-check part), and splits the range's items by whether they pass there. A culprit
-that is a merge (a landing) is followed into the parent where its items fail, bisecting that parent's first-parent
-commits since the merge base, until the culprits are commits that are not merges, or a merge whose parents pass on
-their own. Writes OUT/culprits.txt (each culprit commit with the branch it landed from and its items, then the items
-that fail at the previous revision too, and those that passed at OUT's revision in a focused run, neither bisected) and prints one line per culprit. Probe
-outputs go to OUT/bisect/."""
+fails at both fails through the data (or another input that changed), not a commit. Each round runs probe.sh at SPLIT
+points of every open range, all at once on the workers' VMs, with only the parts the range's items need (the term
+corpus, a project's verification corpus, a project's file build restricted to the item modules, a paired
+full-project build for peak PSS, the rc-check part), and narrows each item to the part between the last point it
+passes at and the first it fails at. A culprit that is a merge (a landing) is followed into the parent where its items
+fail, bisecting that parent's first-parent commits since the merge base, until the culprits are commits that are not
+merges, or a merge whose parents pass on their own. Writes OUT/culprits.txt (each culprit commit with the branch it
+landed from and its items, then the items that fail at the previous revision too, and those that passed at OUT's
+revision in a focused run, neither bisected) and prints one line per culprit. Probe outputs go to OUT/bisect/."""
 import json, os, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -183,6 +184,11 @@ def run_round(jobs):
                 {i for i, bad in known[c][0].items() if bad is None}) for c in merged}
 
 
+# Probes per open range and round: SPLIT commits cut it into SPLIT + 1 parts, all probed at once, so a range of n
+# commits takes about log(n) / log(SPLIT + 1) rounds of one probe's time each.
+SPLIT = 3
+
+
 def search(chain, group):
     """The culprits in chain (first-parent commits; group passes before chain[0] and fails at chain[-1]): each commit
     whose items fail there and pass at its first parent, with those items."""
@@ -197,21 +203,25 @@ def search(chain, group):
             break
         done = [r for r in ranges if r[1] - r[0] <= 1]
         open_ = [r for r in ranges if r[1] - r[0] > 1]
-        results = run_round([(chain[(lo + hi) // 2], g) for lo, hi, g in open_])
+        points = [sorted({lo + (hi - lo) * j // (SPLIT + 1) for j in range(1, SPLIT + 1)} - {lo, hi}) for lo, hi, _ in open_]
+        results = run_round([(chain[p], g) for (lo, hi, g), ps in zip(open_, points) for p in ps])
         ranges = done
-        for lo, hi, g in open_:
-            mid = (lo + hi) // 2
-            f, built, unknown = results[chain[mid]]
-            if not built:
-                broken.add(chain[mid])
-            fail = sorted(set(g) & f)
-            ok = sorted(set(g) - f - unknown)
-            if missing := sorted(set(g) & unknown):
-                unresolved.append((chain[lo] if lo >= 0 else None, chain[hi], missing))
-            if fail:
-                ranges.append((lo, mid, fail))
-            if ok:
-                ranges.append((mid, hi, ok))
+        for (lo, hi, g), ps in zip(open_, points):
+            # Each item narrows to the part between the last probe it passes at and the first it fails at.
+            rest, prev = set(g), lo
+            for p in ps:
+                f, built, unknown = results[chain[p]]
+                if not built:
+                    broken.add(chain[p])
+                if missing := rest & unknown:
+                    unresolved.append((chain[prev] if prev >= 0 else None, chain[hi], sorted(missing)))
+                    rest -= missing
+                if fail := rest & f:
+                    ranges.append((prev, p, sorted(fail)))
+                    rest -= fail
+                prev = p
+            if rest:
+                ranges.append((prev, hi, sorted(rest)))
     found = {}
     for lo, hi, g in ranges:
         if hi - lo > 1:
