@@ -127,7 +127,7 @@ impl Meta {
         toks.clear();
         vars.clear();
         lvars.clear();
-        toks.push(self.cfg.bits());
+        toks.push(self.cfg.bits() | (!self.opts.reducible_class_field as u32) << 31);
         // Scoped environment entries can suppress duplicate local entries. Key the suffix actually
         // inserted in the tree, whose positions are the cached candidates' indices.
         toks.push((self.info.instances.len() - self.local.base) as u32);

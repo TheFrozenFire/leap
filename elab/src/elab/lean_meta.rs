@@ -307,7 +307,7 @@ impl<C: Core> Host for MetaHost<C> {
         rt.host.elab().print_console(&String::from_utf8_lossy(b));
         Ok(())
     }
-    fn retain_value(rt: &mut Rt<Self>, value: O) -> lean_rt::interp::R<O> { env::retain_cell_value(rt, value) }
+    fn retain_cell_value(rt: &mut Rt<Self>, value: O, previous: O) -> lean_rt::interp::R<O> { env::retain_cell_value(rt, value, previous) }
     fn ext_value(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<O> {
         handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw)
     }
@@ -2447,8 +2447,6 @@ impl<C: Core> Elab<C> {
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
         let [inlines, impls, arr] = compile_arguments(&mut meta.rt, groups, inlines, impls);
-        // A closure's arguments are boxed: the closure is of `compileCommand`'s `_boxed` variant, which unboxes `postpone`.
-        let postpone = !self.compiled_at_once.contains(&self.module);
         let f = if recovering {
             fun(&mut meta.rt, "Leap.compileRecoveryCommand._boxed")
         } else {
@@ -2456,11 +2454,10 @@ impl<C: Core> Elab<C> {
         };
         let arity = meta.rt.arity(f).expect("the compile command's arity");
         let cmd = unsafe {
-            let c = alloc_closure(f as usize, arity as u16, 4);
+            let c = alloc_closure(f as usize, arity as u16, 3);
             *closure_args(c) = inlines;
             *closure_args(c).add(1) = impls;
             *closure_args(c).add(2) = arr;
-            *closure_args(c).add(3) = bx(postpone as usize);
             c
         };
         let run = meta.rt.host.fns.run_command;

@@ -36,7 +36,12 @@ fn main() {
 
 fn command() {
     let args: Vec<String> = std::env::args().collect();
-    match args.get(1).map(String::as_str) {
+    let command = args.get(1).map(String::as_str);
+    if matches!(command, Some("build-worker" | "kernel-worker")) {
+        unsafe extern "C" { fn leap_configure_build_allocator(); }
+        unsafe { leap_configure_build_allocator(); }
+    }
+    match command {
         Some("kernel-worker") => kernel::worker::serve(std::path::Path::new(&args[2])),
         Some("native-env") => elab::lean_meta::native_env(&args[2..]),
         Some("tactic-dump") => {
