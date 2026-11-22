@@ -158,7 +158,7 @@ lane() {
   done
   # The parts' results that validate-board.sh reads and keeps, and their logs.
   vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
-    --include='/performance/files/*/status.jsonl' --include='/files/*/status.jsonl' --include='/files/*/memory-samples.jsonl' --include='/files/*/memory.json' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' \
+    --include='/performance/files/*/status.jsonl' --include='/performance/files/*/memory*.json*' --include='/files/*/status.jsonl' --include='/files/*/memory-samples.jsonl' --include='/files/*/memory.json' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' \
     --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*/memory*.json*' --include='/rc-check-interp/*.report' --include='/interp/*.report' --exclude='*' "$id:$out/" "$out/"
   vm_ssh "$id" "rm -rf $out"
   native_objects_put "$id" /home/agent/validate/.native-marker
@@ -226,7 +226,7 @@ part_incomplete() {
       vm_ssh "$id" "n=\$(wc -l < $s/baseline-run/out/$p/files.txt); m=\$(wc -l < $out/files/$p/status.jsonl 2>/dev/null || echo 0); [ \"\$m\" = \"\$n\" ] || echo \"\$m of \$n modules\"; grep -q '^file build: ' $out/files/$p.log || echo 'no final summary'" ;;
     perf-*)
       local p=${part#perf-}
-      vm_ssh "$id" "test -s $out/performance/files/$p/status.jsonl || echo 'no measurements'" ;;
+      vm_ssh "$id" "for artifact in status.jsonl memory.json memory-samples.jsonl; do test -s $out/performance/files/$p/\$artifact || echo \"missing \$artifact\"; done" ;;
     rc-check|rc-check-interp) vm_ssh "$id" "for p in aeneas comppoly compstark; do [ -e $out/$part/\$p.report ] || grep -q '^file build: ' $out/$part/\$p.log 2>/dev/null || echo \"\$p: no final summary\"; done" ;;
     interp) vm_ssh "$id" "for x in native off; do [ -s $out/interp/\$x/verification/tac/aeneas/gate.jsonl ] || echo \"\$x: no verification results\"; grep -q '^file build: ' $out/interp/\$x/files.log 2>/dev/null || echo \"\$x: no final summary\"; done" ;;
   esac | tr '\n' ';' | sed 's/;$//; s/;/; /g'
