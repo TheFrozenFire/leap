@@ -816,11 +816,11 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
                 } else {
                     continue;
                 };
-                scope.unification_hint_scope = std::rc::Rc::new(vec![crate::info::UnificationHintScope {
+                scope.unification_hint_scope = super::local_entries::LocalEntries::of_module(vec![crate::info::UnificationHintScope {
                     after, action: crate::info::UnificationHintAction::View(std::rc::Rc::new(view)),
                 }]);
             }
-            e.m.set_unification_hint_scope(&e.scope.unification_hint_scope);
+            e.m.set_unification_hint_scope(e.scope.unification_hint_scope.shared());
         }
         carried.extend(replayed.into_iter().map(|(_, idx)| idx));
         env::carry(rt, env1, &carried).map_err(tr)?;
@@ -1610,7 +1610,12 @@ impl<C: Core> Meta<C> {
         // drops what it restored away (`withoutModifyingEnv`).
         let drop = |rt: &mut Rt<MetaHost<C>>, env: O| -> Result<(), String> {
             env::end_forwarded(rt, forwarded0, env);
-            forget_unseen(rt, epoch0, env)
+            forget_unseen(rt, epoch0, env)?;
+            // The local entries the scope stack holds now are the engine's: those its Lean frames' environments
+            // brought in force for them are gone with the frames.
+            let e = rt.host.elab();
+            e.scope.sync(&mut e.m);
+            Ok(())
         };
         let r = match r {
             Ok(r) => r as O,

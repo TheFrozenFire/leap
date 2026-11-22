@@ -3393,7 +3393,7 @@ mod expression_tests {
             rt.fns[f as usize].host = false;
             for status in [crate::info::Red::Reducible, crate::info::Red::Semireducible, crate::info::Red::Irreducible,
                 crate::info::Red::ImplicitReducible, crate::info::Red::InstanceReducible] {
-                rt.host.elab().scope.local_red = vec![(n, status)];
+                rt.host.elab().scope.local_red = crate::elab::local_entries::LocalEntries::of_module(vec![(n, status)]);
                 for mode in 0..6 {
                     unsafe { *ctor_scalar(cfg, 0, 9) = mode; }
                     let args = [cfg as u64, info as u64, bx(0) as u64, state as u64, bx(0) as u64];
