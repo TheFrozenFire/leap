@@ -114,8 +114,8 @@ pub struct Scope {
     /// Local instances with their priorities, in the order they were added.
     pub local_instances: Vec<(Name, u32)>,
     pub erased_instances: Vec<Name>,
-    /// `attribute [-simp]` declarations.
-    pub erased_simp: Vec<Name>,
+    /// The simprocs `attribute [-simp]` erased (the simproc attribute's `erase`).
+    pub erased_simprocs: Vec<Name>,
     /// The innermost scope that delimits local simp entries.
     pub simp_depth: usize,
     pub local_red: Vec<(Name, crate::info::Red)>,
@@ -146,7 +146,7 @@ pub struct Scope {
 pub struct LocalAttrs {
     instances: Vec<(Name, u32)>,
     erased_instances: Vec<Name>,
-    erased_simp: Vec<Name>,
+    erased_simprocs: Vec<Name>,
     red: Vec<(Name, crate::info::Red)>,
 }
 
@@ -165,21 +165,21 @@ impl Scope {
     }
 
     fn local_attrs_len(&self) -> [usize; 4] {
-        [self.local_instances.len(), self.erased_instances.len(), self.erased_simp.len(), self.local_red.len()]
+        [self.local_instances.len(), self.erased_instances.len(), self.erased_simprocs.len(), self.local_red.len()]
     }
     /// The local attribute entries added since the lengths `local_attrs_len` gave.
     fn local_attrs_since(&self, [a, b, c, d]: [usize; 4]) -> LocalAttrs {
         LocalAttrs {
             instances: self.local_instances[a..].to_vec(),
             erased_instances: self.erased_instances[b..].to_vec(),
-            erased_simp: self.erased_simp[c..].to_vec(),
+            erased_simprocs: self.erased_simprocs[c..].to_vec(),
             red: self.local_red[d..].to_vec(),
         }
     }
     fn add_local_attrs(&mut self, l: LocalAttrs) {
         self.local_instances.extend(l.instances);
         self.erased_instances.extend(l.erased_instances);
-        self.erased_simp.extend(l.erased_simp);
+        self.erased_simprocs.extend(l.erased_simprocs);
         self.local_red.extend(l.red);
     }
 }

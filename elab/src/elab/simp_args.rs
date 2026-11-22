@@ -123,9 +123,9 @@ impl<C: Core> Elab<C> {
                     ctx.erased_simprocs.insert(n);
                 }
                 &SimpArgResult::Ext(n) => {
-                    if self.m.info().simp_set(n).is_some() {
+                    if self.m.simp_set(n).is_some() {
                         ctx.sets.push(n);
-                        self.add_set_unfolds(ctx, n);
+                        self.add_set_state(ctx, n);
                     }
                     lean_sets.push(n);
                 }
@@ -244,14 +244,14 @@ impl<C: Core> Elab<C> {
             }
         }
         // `resolveExt`.
-        if self.m.info().simp_set(plain).is_some() || self.lean_meta_simp_ext_registered(plain)? {
+        if self.m.simp_set(plain).is_some() || self.lean_meta_simp_ext_registered(plain)? {
             return Ok(ResolveSimpId::Ext(plain));
         }
         Ok(ResolveSimpId::None)
     }
 
     /// Lean's `Simp.isSimproc`: a simproc declaration, native or Lean's, builtin ones included.
-    fn is_simproc_decl(&mut self, c: Name) -> R<bool> {
+    pub(super) fn is_simproc_decl(&mut self, c: Name) -> R<bool> {
         let builtin = super::method_specs::BUILTIN_SIMPROC_DECLS.contains(&self.m.st_ref().names.display(c).as_str());
         Ok(self.is_simproc(c) || builtin || self.lean_meta_is_simproc(c)?)
     }
@@ -437,7 +437,7 @@ impl<C: Core> Elab<C> {
             return true;
         }
         match (o, ctx.base_set()) {
-            (&Origin::Decl { name, inv, .. }, Some(set)) => self.m.info().simp_set(set).is_some_and(|s| s.has_lemma(name, inv)),
+            (&Origin::Decl { name, inv, .. }, Some(set)) => self.m.simp_set(set).is_some_and(|s| s.has_lemma(name, inv)),
             _ => false,
         }
     }
@@ -450,7 +450,7 @@ impl<C: Core> Elab<C> {
         ctx.lemma_names.remove(&id);
         if let Origin::Decl { name, .. } = *o {
             ctx.unfold.remove(&name);
-            let eqns = ctx.base_set().and_then(|s| self.m.info().simp_set(s)?.unfold_thms(name).map(|(e, _)| e.to_vec()));
+            let eqns = ctx.base_set().and_then(|s| self.m.simp_set(s)?.unfold_thms(name).map(<[Name]>::to_vec));
             for eqn in eqns.unwrap_or_default() {
                 self.erase_core(ctx, &Origin::Decl { name: eqn, post: true, inv: false });
             }
@@ -462,7 +462,7 @@ impl<C: Core> Elab<C> {
     pub(crate) fn simp_theorems_erase(&mut self, ctx: &mut SimpCtx, o: &Origin, warn: Option<&Syntax>) -> R<()> {
         let known = self.is_lemma(ctx, o) || match *o {
             Origin::Decl { name, .. } => ctx.unfold.contains(&name)
-                || ctx.base_set().is_some_and(|s| self.m.info().simp_set(s).is_some_and(|s| s.unfold_thms(name).is_some())),
+                || ctx.base_set().is_some_and(|s| self.m.simp_set(s).is_some_and(|s| s.unfold_thms(name).is_some())),
             _ => false,
         };
         if known {

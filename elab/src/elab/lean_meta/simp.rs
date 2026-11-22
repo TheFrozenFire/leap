@@ -539,14 +539,14 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
         if let Some(j) = base {
             let n = native_name(&mut rt.host, simp_bases[j].0);
             // A set without theorems or declarations to unfold has no native index (the export has no entries).
-            if rt.host.elab().m.info().simp_set(n).is_some() {
+            if rt.host.elab().m.simp_set(n).is_some() {
                 // The first theorem set (`thmsArray[0]`) holds the context's erasures.
                 if i == 0 {
                     ctx.base = Some(n);
                 }
                 ctx.sets.push(n);
                 // Its declarations to unfold (`SimpTheorems.toUnfold`), as the native simp's own contexts take them.
-                rt.host.elab().add_set_unfolds(&mut ctx, n);
+                rt.host.elab().add_set_state(&mut ctx, n);
             } else if !unsafe { phm_empty(ctor_get(simp_bases[j].1.0, 2)) && phm_empty(ctor_get(simp_bases[j].1.0, 3)) } {
                 return Err(format!("simp set {} with no native index", rt.host.elab().m.st_ref().names.display(n)));
             }
