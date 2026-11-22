@@ -1475,7 +1475,7 @@ impl Meta {
     }
     /// Add a local declaration to the current context; returns the fvar.
     pub fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
-        self.push_local_kind(name, ty, val, bi, nondep, false)
+        self.push_local_kind(name, ty, val, bi, nondep, LocalKind::Default)
     }
     /// Add a declaration for the same Lean free variable to the current context.
     /// The two engine declarations have independent types, values and instance indexes.
@@ -1493,7 +1493,7 @@ impl Meta {
     pub fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         let names = &self.st.names;
         let detail = names.last_str(names.root(name)).is_some_and(|s| s.starts_with("__"));
-        self.push_local_kind(name, ty, val, bi, nondep, detail)
+        self.push_local_kind(name, ty, val, bi, nondep, if detail { LocalKind::ImplDetail } else { LocalKind::Default })
     }
     /// Add an implementation-detail local (`LocalDeclKind.implDetail`) to the current context.
     pub fn push_impl_detail(&mut self, name: Name, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr {
