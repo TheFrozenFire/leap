@@ -3560,7 +3560,6 @@ impl<C: Core> Elab<C> {
     pub(super) fn publish_lean_const(&mut self, c: crate::env::Const, export: crate::modules::Exported) -> R<()> {
         let name = c.name;
         self.note_added(name);
-        self.warn_if_uses_sorry(&c)?;
         // The kernel's `alreadyDeclared`: a constant of the name this module sees.
         if self.m.sees_name(name) {
             return err(format!("(kernel) constant has already been declared '{}'", self.m.st_ref().names.display(name)));

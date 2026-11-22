@@ -397,6 +397,12 @@ impl<C: Core> Elab<C> {
         if save { self.with_save_info_context(add) } else { add(self) }
     }
 
+    /// The reference of the pre-definition of the declaration node `d`: its view's `getDeclarationSelectionRef`, an
+    /// example's keyword (its view's syntax is the `example` command).
+    pub(crate) fn pre_def_ref(&self, d: &Syntax) -> Syntax {
+        if self.in_example { d.arg(0) } else { self.declaration_selection_ref(d) }
+    }
+
     /// `getDeclarationSelectionRef`: a declaration's name (`declId`, an instance's name when it has one), else its
     /// keyword.
     pub(crate) fn declaration_selection_ref(&self, d: &Syntax) -> Syntax {
