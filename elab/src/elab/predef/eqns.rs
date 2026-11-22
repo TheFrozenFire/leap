@@ -121,16 +121,16 @@ impl<C: Core> Elab<C> {
                 let info = me.m.find(pointwise).cloned().ok_or_else(|| crate::meta::Ex::error("missing unfolding equation"))?;
                 let (ty, value) = me.in_empty_lctx(|me| me.with_new_mctx_depth(|me| {
                     let (xs, eq) = me.m.forall_telescope(info.ty);
-                    let unexpected = || crate::meta::Ex::error(format!("Unexpected unfold theorem type {}", me.show(info.ty)));
+                    let unexpected = |me: &mut Self| me.throw_msg::<(Expr, Expr)>(crate::md!["Unexpected unfold theorem type ", info.ty]);
                     let st = me.m.st_ref();
                     let (eq_head, eq_args) = st.app_args(eq);
                     if !st.is_const_of(eq_head, me.m.k().eq) || eq_args.len() != 3 {
-                        return Err(unexpected());
+                        return unexpected(me);
                     }
                     let (f, args) = st.app_args(eq_args[1]);
                     let rhs = eq_args[2];
                     if st.const_name(f) != Some(c) || args.as_slice() != xs.as_slice() {
-                        return Err(unexpected());
+                        return unexpected(me);
                     }
                     let rhs = me.m.mk_lambda(&xs, rhs)?;
                     let ty = me.mk_eq(f, rhs)?;

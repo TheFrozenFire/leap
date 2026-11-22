@@ -645,7 +645,8 @@ fn whnf_easy_cases_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                     inc(e);
                     return ok(e);
                 }
-                let impl_detail = unsafe { *ctor_scalar(decl, 5, 1) } == 1;
+                // `LocalDecl.isImplementationDetail`: any kind but `default`.
+                let impl_detail = unsafe { *ctor_scalar(decl, 5, 1) } != 0;
                 let zeta_delta = config_key(meta_ctx) >> 15 & 1 == 1;
                 if !impl_detail && !zeta_delta && !in_zeta_delta_set(rt, meta_ctx, id)? {
                     inc(e);
@@ -1683,6 +1684,7 @@ fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::MsgData) ->
         },
         MsgData::Syntax(stx) => Obj::ctor(17, [unsafe { Obj::from_raw(super::syntax::to_lean(&mut rt.host, stx)) }], 0),
         MsgData::AutoImplicitFailure { name: id, expected } => Obj::ctor(18, [name(rt, *id), Obj::string(expected)], 0),
+        MsgData::InlineExprTrailing(e) => Obj::ctor(19, [expr(&mut rt.host, *e)], 0),
     })
 }
 

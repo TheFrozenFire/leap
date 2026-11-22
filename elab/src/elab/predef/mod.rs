@@ -490,7 +490,7 @@ impl<C: Core> Elab<C> {
         };
         let compiled = compile && p.kind != DeclKind::Theorem && p.modifiers.compute_kind != ComputeKind::Noncomputable;
         if compiled {
-            self.compile_later(&[p.name]);
+            self.compile_predefinition(&[p.name]);
         }
         if p.name == target {
             self.fork_on_add(kind, compiled);
@@ -560,7 +560,7 @@ impl<C: Core> Elab<C> {
                     let sorry = self.with_ref(&p.ref_, |me| me.mk_labeled_sorry(ty, true, true))?;
                     self.m.mk_lambda(&xs, sorry)
                 } else {
-                    self.mk_inhabitant_for(&xs, ty)
+                    self.mk_inhabitant_for(|| crate::md!["failed to compile 'partial' definition `", crate::meta::msg_data::MsgData::Name(p.name), "`"], &xs, ty)
                 }
             })();
             self.m.set_lctx(saved);

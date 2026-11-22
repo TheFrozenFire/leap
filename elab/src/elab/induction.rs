@@ -105,7 +105,7 @@ impl<C: Core> Elab<C> {
                     ti += 1;
                     let tt = self.m.infer(target)?;
                     if !self.m.is_def_eq(d, tt)? {
-                        return err(format!("induction: invalid target {}", self.show(target)));
+                        return self.throw_msg(crate::md!["Invalid target:", crate::meta::msg_data::MsgData::Indent(target), "\n", crate::meta::msg_data::MsgData::HasTypeButIsExpected(tt, d)]);
                     }
                     out.push(target);
                     target
@@ -160,7 +160,7 @@ impl<C: Core> Elab<C> {
                 let ok = self.m.is_def_eq(tt, d);
                 self.m.cfg_mut().assign_synthetic_opaque = old;
                 if !ok? {
-                    return err(format!("induction: type mismatch at target {}", self.show(target)));
+                    return self.throw_type_mismatch("", d, tt, target);
                 }
                 target
             } else {
@@ -442,10 +442,7 @@ impl<C: Core> Elab<C> {
         ctx.base = Some(simp);
         ctx.simprocs = false;
         ctx.user_congr = false;
-        self.add_set_unfolds(&mut ctx, simp);
-        for &n in &self.scope.erased_simp.clone() {
-            self.simp_theorems_erase(&mut ctx, &super::simp_stats::Origin::decl(n), None)?;
-        }
+        self.add_set_state(&mut ctx, simp);
         if self.simp_target(&mut ctx, self.mvar_id(hlt))?.is_some() {
             return Ok(false);
         }
@@ -505,7 +502,7 @@ impl<C: Core> Elab<C> {
                             }
                             me.restore_elab(&saved);
                         }
-                        err(format!("cases: dependent elimination failed, failed to solve equation {}", me.show(hty)))
+                        me.throw_msg(crate::md!["Dependent elimination failed: Failed to solve equation", crate::meta::msg_data::MsgData::Indent(hty)])
                     }
                 }
             }
@@ -538,7 +535,7 @@ impl<C: Core> Elab<C> {
                     let g = self.clear(g, h)?;
                     return Ok(Some((g, fsub, 1)));
                 }
-                err(format!("cases: dependent elimination failed, failed to solve equation {}", self.show(hty)))
+                self.throw_msg(crate::md!["Dependent elimination failed: Failed to solve equation", crate::meta::msg_data::MsgData::Indent(hty)])
             }
         }
     }

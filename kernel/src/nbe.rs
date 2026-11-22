@@ -344,7 +344,7 @@ pub struct Store {
     lists: Vec<Box<[Level]>>,
     list_ids: FxHashMap<Box<[Level]>, List>,
     nats: Vec<Arc<BigUint>>,
-    nat_ids: FxHashMap<BigUint, V>,
+    nat_ids: FxHashMap<Arc<BigUint>, V>,
     substs: Vec<Subst>,
     locals: Vec<LocalInfo>,
     /// Applications by function and argument; projections by `projections`.
@@ -808,7 +808,6 @@ pub struct Engine<'a> {
     /// Remaining conversion and reduction steps of the current argument
     /// probe.
     probe: Option<u32>,
-    exhausted: bool,
     /// Whether the current probe ran out of steps inside a reduction, which
     /// it then abandons with an error.
     aborted: bool,
@@ -985,7 +984,7 @@ impl<'v, 'a> View<'v, 'a> {
     /// The loose bound variables of `e`, as a bit set (or `ALL_VARIABLES`).
     #[inline]
     fn mask(self, e: Expr) -> u64 {
-        self.meta(e).mask
+        self.meta(e).mask()
     }
 
     #[inline(always)]
@@ -1002,11 +1001,6 @@ impl<'v, 'a> View<'v, 'a> {
             unreachable!("universe arguments of a non-constant")
         };
         SmallVec::from_slice(us)
-    }
-
-    #[inline]
-    fn loose(self, e: Expr) -> u64 {
-        self.meta(e).loose
     }
 
     /// Whether `e` mentions a local; only an engine with locals evaluates
@@ -1253,7 +1247,6 @@ impl<'a> Engine<'a> {
             first_trial_env: NONE,
             trial_evals: Vec::new(),
             probe: None,
-            exhausted: false,
             aborted: false,
         }
     }
@@ -1353,7 +1346,8 @@ impl<'a> Engine<'a> {
             return v;
         }
         let i = id(self.s.nats.len());
-        self.s.nats.push(Arc::new(n.clone()));
+        let n = Arc::new(n);
+        self.s.nats.push(Arc::clone(&n));
         let v = self.push(Val::Nat(i));
         self.s.nat_ids.insert(n, v);
         v
@@ -1492,14 +1486,13 @@ impl<'a> Engine<'a> {
     /// with the same universe substitution and values at those indices.
     #[inline]
     fn key_env(&mut self, env: EnvId, e: Expr) -> Result<EnvId> {
-        if self.view().loose(e) == 0 {
-            return Ok(self.view().root_of(env));
+        use crate::scope_backend::KeySupport;
+        let (support, mask) = self.view().meta(e).key_support();
+        match support {
+            KeySupport::Closed => Ok(self.view().root_of(env)),
+            KeySupport::Masked => self.masked_key(env, mask),
+            KeySupport::Sparse => self.sparse_key(env, e),
         }
-        let m = self.view().mask(e);
-        if m == ALL_VARIABLES {
-            return self.sparse_key(env, e);
-        }
-        self.masked_key(env, m)
     }
 
     /// Canonicalize an environment on an exact set of indices below 64.
@@ -1596,7 +1589,7 @@ impl<'a> Engine<'a> {
         }
         self.exact_vars(e);
         let vars = self.s.exact_vars.get(&e).expect("cached variable set");
-        if self.view().loose(e) <= 64 {
+        if self.view().meta(e).short_bound() <= 64 {
             let mut mask = 0;
             let mut i = 0;
             while i < vars.len() {
@@ -2010,7 +2003,7 @@ impl<'a> Engine<'a> {
         #[cfg(debug_assertions)]
         debug_assert!((e as usize) < self.frozen_len);
         if self.view().has_free(e) {
-            if self.view().loose(e) != 0 {
+            if self.view().meta(e).short_bound() != 0 {
                 return self.guarded(|en| en.eval_compound(env, e));
             }
             let root = self.view().root_of(env);
@@ -2575,9 +2568,8 @@ impl<'a> Engine<'a> {
         Ok(r)
     }
 
-    /// A probe's reductions count against its budget. One that runs out is
-    /// abandoned through an error, so that no reduction it cut short is
-    /// recorded.
+    /// Comparisons and head reductions share the enclosing argument probe's
+    /// budget. Exhaustion unwinds to that probe before a result is cached.
     fn charge_probe(&mut self) -> Result<()> {
         if let Some(left) = self.probe {
             if left == 0 {
@@ -3624,7 +3616,7 @@ impl<'a> Engine<'a> {
             }
             _ => {
                 let cacheable = !self.view().has_free(e);
-                if !cacheable && check && self.view().loose(e) == 0 {
+                if !cacheable && check && self.view().meta(e).short_bound() == 0 {
                     let root = self.view().root_of(env);
                     let key = pack(root.0, e);
                     if let Some(t) = self.local_infer.get(key) {
@@ -3643,7 +3635,10 @@ impl<'a> Engine<'a> {
                 // Unsafe checks use their own scope, even for these terms.
                 let scope = if !check {
                     0
-                } else if !self.unsafe_ && self.view().loose(e) == 0 && !self.view().polymorphic(e) {
+                } else if !self.unsafe_
+                    && self.view().meta(e).short_bound() == 0
+                    && !self.view().polymorphic(e)
+                {
                     ANY_SCOPE
                 } else {
                     self.scope
@@ -3802,17 +3797,12 @@ impl<'a> Engine<'a> {
 
     // ------------------------------------------------------------ conversion
 
-    /// Definitional equality of two types (or two terms of a common type),
-    /// outside any argument probe.
+    /// Definitional equality of two types (or two terms of a common type).
     fn conv_types(&mut self, x: V, y: V) -> Result<bool> {
         if x == y {
             return Ok(true);
         }
-        let saved = (self.probe.take(), self.exhausted);
-        self.exhausted = false;
-        let r = self.conv(x, y);
-        (self.probe, self.exhausted) = saved;
-        r
+        self.conv(x, y)
     }
 
     /// Conversion iterates over steps that replace the compared pair by an
@@ -3827,13 +3817,7 @@ impl<'a> Engine<'a> {
             if x == y || self.same_closure(x, y)? {
                 break true;
             }
-            if let Some(left) = self.probe {
-                if left == 0 {
-                    self.exhausted = true;
-                    break false;
-                }
-                self.probe = Some(left - 1);
-            }
+            self.charge_probe()?;
             let key = if x < y {
                 pack(x.0, y.0)
             } else {
@@ -3854,7 +3838,7 @@ impl<'a> Engine<'a> {
         for key in visited {
             if verdict {
                 self.s.equal[eager].insert(key, ());
-            } else if !self.exhausted {
+            } else {
                 self.s.unequal[eager].insert(key, ());
             }
         }
@@ -4093,7 +4077,7 @@ impl<'a> Engine<'a> {
         // from the first to the last: a pair that differs is usually found
         // among the smaller leading arguments.
         let ignorable = match self.view().val(x) {
-            Val::Neutral(Head::Const(n, _, _), _) => self.signature(n).ignorable(),
+            Val::Neutral(Head::Const(n, _, _), _) => self.signature(n)?.ignorable(),
             _ => 0,
         };
         let mut pairs = SmallVec::<[(u32, Elim, Elim); 8]>::new();
@@ -4136,7 +4120,7 @@ impl<'a> Engine<'a> {
             return Ok(false);
         }
         let ignorable = match self.view().val(x) {
-            Val::Neutral(Head::Const(n, _, _), _) => self.signature(n).ignorable(),
+            Val::Neutral(Head::Const(n, _, _), _) => self.signature(n)?.ignorable(),
             _ => 0,
         };
         // From the first argument to the last: a pair that differs is
@@ -4163,22 +4147,13 @@ impl<'a> Engine<'a> {
                 _ => return Ok(false),
             };
             self.probe = Some(PROBE_BUDGET);
-            self.exhausted = false;
             let r = self.conv(a, b);
             self.probe = None;
             if std::mem::take(&mut self.aborted) {
                 decided = false;
                 continue;
             }
-            let equal = r?;
-            // An equality found is proved; an inequality only if the probe
-            // did not run out on the way.
-            if !equal && std::mem::take(&mut self.exhausted) {
-                decided = false;
-                continue;
-            }
-            self.exhausted = false;
-            if !equal {
+            if !r? {
                 return Ok(false);
             }
         }
@@ -4304,8 +4279,8 @@ impl<'a> Engine<'a> {
     fn proof_irrelevant(&mut self, x: V, y: V) -> Result<Option<bool>> {
         if self.view().is_type_or_literal(x)
             || self.view().is_type_or_literal(y)
-            || self.static_proof(x) == Some(false)
-            || self.static_proof(y) == Some(false)
+            || self.static_proof(x)? == Some(false)
+            || self.static_proof(y)? == Some(false)
         {
             return Ok(None);
         }
@@ -4318,16 +4293,16 @@ impl<'a> Engine<'a> {
     }
 
     /// Whether a constant application is a proof, when its type decides it.
-    fn static_proof(&mut self, v: V) -> Option<bool> {
+    fn static_proof(&mut self, v: V) -> Result<Option<bool>> {
         let Val::Neutral(Head::Const(n, _, _), sp) = self.view().val(v) else {
-            return None;
+            return Ok(None);
         };
         let k = self.view().spine_len(sp);
         if k >= 64 || self.view().has_projections(sp) {
-            return None;
+            return Ok(None);
         }
-        let sig = self.signature(n);
-        (sig.known & (1 << k) != 0).then_some(sig.proofs & (1 << k) != 0)
+        let sig = self.signature(n)?;
+        Ok((sig.known & (1 << k) != 0).then_some(sig.proofs & (1 << k) != 0))
     }
 
     /// The signature of constant `n`, computed at its own universe
@@ -4335,19 +4310,21 @@ impl<'a> Engine<'a> {
     /// parameters is so at every instance. Universe levels do not depend on
     /// terms, so the sorts computed on fresh variables are the sorts at any
     /// arguments.
-    fn signature(&mut self, n: Name) -> Signature {
+    fn signature(&mut self, n: Name) -> Result<Signature> {
         if let Some(&sig) = self.s.signatures.get(&n) {
-            return sig;
+            return Ok(sig);
         }
-        let saved = (self.probe.take(), self.exhausted);
-        let sig = self.declared_signature(n).unwrap_or_default();
+        let sig = match self.declared_signature(n) {
+            Ok(sig) => sig,
+            Err(error) if self.aborted => return Err(error),
+            Err(_) => Signature::default(),
+        };
         let sig = Signature {
             absent: self.absent_arguments(n),
             ..sig
         };
-        (self.probe, self.exhausted) = saved;
         self.s.signatures.insert(n, sig);
-        sig
+        Ok(sig)
     }
 
     /// The signature computed from constant `n`'s type at its own universe
@@ -4791,6 +4768,27 @@ mod tests {
     }
 
     #[test]
+    fn nested_type_comparison_aborts_an_exhausted_argument_probe() {
+        let env = Environment::new();
+        let mut en = Engine::new(Terms::new(), None, None, &env, Store::default(), vec![], false, false);
+        let prop = en.sort(0);
+        let one = en.s.u.succ(0);
+        let type_ = en.sort(one);
+        let key = pack(prop.0.min(type_.0), prop.0.max(type_.0));
+
+        en.probe = Some(0);
+        assert!(en.conv_types(prop, type_).is_err());
+        assert!(en.aborted);
+        assert_eq!(en.probe, Some(0));
+        assert!(en.s.unequal[0].get(key).is_none());
+
+        en.probe = None;
+        en.aborted = false;
+        assert_eq!(en.conv_types(prop, type_).ok(), Some(false));
+        assert!(en.s.unequal[0].get(key).is_some());
+    }
+
+    #[test]
     fn lambda_body_congruence_does_not_read_conversion_cache() {
         let environment = Environment::new();
         let mut engine = Engine::new(
@@ -4987,7 +4985,7 @@ mod tests {
         for _ in 0..65 {
             closed = engine.t.node(Node::Let(sort, prop, closed));
         }
-        assert_eq!(engine.view().loose(closed), 0);
+        assert_eq!(engine.view().meta(closed).loose(), 0);
         assert!(engine.infer(true, ROOT, closed).is_ok());
         engine.locals.push((closed, None));
         let local = engine.local(0).ok().unwrap();

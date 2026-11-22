@@ -139,10 +139,10 @@ impl<C: Core> Elab<C> {
         for &cf in &cx.comp_field_vars {
             let ty = self.m.infer(cf)?;
             if self.uses_fvar(ty, cx.val) {
-                return self.throw_msg(crate::md!["computed field ", cf, "'s type must not depend on value", MsgData::indent_expr(ty)]);
+                return self.throw_msg(crate::md!["computed field ", cf, "'s type must not depend on value", crate::meta::msg_data::MsgData::Indent(ty)]);
             }
             if cx.indices.iter().any(|&i| self.uses_fvar(ty, i)) {
-                return self.throw_msg(crate::md!["computed field ", cf, "'s type must not depend on indices", MsgData::indent_expr(ty)]);
+                return self.throw_msg(crate::md!["computed field ", cf, "'s type must not depend on indices", crate::meta::msg_data::MsgData::Indent(ty)]);
             }
         }
         Ok(())

@@ -6,7 +6,7 @@ first-parent commits after the previous run's revision up to OUT's. Both endpoin
 data the probes read: an item is bisected when it fails at OUT's revision and passes at the previous one; one that
 fails at both fails through the data (or another input that changed), not a commit. Each round runs probe.sh at the midpoint of every open range, all ranges in parallel on validation slots,
 with only the parts the range's items need (the term corpus, a project's verification corpus, a project's file build
-restricted to the item modules, the rc-check part), and splits the range's items by whether they pass there. A culprit
+restricted to the item modules, a paired full-project build for peak PSS, the rc-check part), and splits the range's items by whether they pass there. A culprit
 that is a merge (a landing) is followed into the parent where its items fail, bisecting that parent's first-parent
 commits since the merge base, until the culprits are commits that are not merges, or a merge whose parents pass on
 their own. Writes OUT/culprits.txt (each culprit commit with the branch it landed from and its items, then the items
@@ -20,7 +20,8 @@ here = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(here.parent))
 from passes import passes
-from performance import LIMITS, comparable_projects, project_changes, regression, stock_costs
+from performance import (PERFORMANCE_ITEMS, PROJECT_MEMORY, comparable_projects, full_memory_changes,
+                         full_projects, project_changes, regression, stock_costs)
 
 out = Path(sys.argv[1]).resolve()
 repo = here.parent.parent
@@ -86,10 +87,12 @@ def passing_again():
         rev = r.read_text().strip()
         if rev != head and subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', head, rev]).returncode == 0:
             ok = set((d / 'passes.txt').read_text().splitlines())
-            if any(i.split(' ', 1)[0] in LIMITS for i in reps):
+            if any(i.split(' ', 1)[0] in PERFORMANCE_ITEMS for i in reps):
                 costs = stock_costs(repo, prev, rev)
                 ok.update(c.item for c in project_changes(prior_performance, d / 'performance',
                                                           comparable_projects(previous, d), costs) if not regression(c))
+                same_cpu = {p for p, matches in full_projects(previous, d).items() if matches}
+                ok.update(c.item for c in full_memory_changes(previous, d, same_cpu, costs) if not regression(c))
             if all(i in ok for i in reps):
                 return d.name
     return None
@@ -113,7 +116,7 @@ stopped = None
 
 def spec(group):
     """probe.sh's part arguments for the items."""
-    parts, modules, performance = set(), {}, set()
+    parts, modules, measurements, full = set(), {}, set(), set()
     for item in group:
         kind, rest = item.split(' ', 1)
         if kind == 'term':
@@ -122,21 +125,25 @@ def spec(group):
             parts.add(f'verification-{rest.split(" ", 1)[0]}')
         elif kind in ('rc-check', 'rc-check-interp', 'interp'):
             parts.add(kind)
-        elif kind in LIMITS:
-            performance.add(rest)
+        elif kind == PROJECT_MEMORY:
+            full.add(rest)
+            measurements.add(f'full-pss-{rest}')
+        elif kind in PERFORMANCE_ITEMS:
+            measurements.add(f'perf-{rest}')
         else:
             p, m = rest.split(' ', 1)
             modules.setdefault(p, set()).add(m)
-    parts.update(f'perf-{p}' for p in performance)
-    options = ['--performance-base', prev, ','.join(sorted(performance))] if performance else []
-    return options + sorted(parts) + [f'files-{p}:{",".join(sorted(ms))}' for p, ms in sorted(modules.items())]
+    options = ['--performance-base', prev, ','.join(sorted(measurements))] if measurements else []
+    return options + sorted(parts | measurements) + [
+        f'files-{p}:{",".join(sorted(ms))}' for p, ms in sorted(modules.items()) if p not in full
+    ]
 
 
 def probe(commit, group):
     """The items of group that fail at commit, and whether commit built."""
     d = out / 'bisect' / commit[:12]
     r = subprocess.run([str(here / 'probe.sh'), commit, str(d), *spec(group)], capture_output=True, text=True)
-    performance = {i for i in group if i.split(' ', 1)[0] in LIMITS}
+    performance = {i for i in group if i.split(' ', 1)[0] in PERFORMANCE_ITEMS}
     if r.returncode in (3, 4):
         if r.returncode == 4:
             refused.add(commit)
@@ -148,8 +155,10 @@ def probe(commit, group):
     changes = {}
     if performance:
         costs = stock_costs(repo, prev, commit)
-        changes = {c.item: c for c in project_changes(d / 'reference', d / 'performance',
-                                                       {i.split()[1] for i in performance}, costs)}
+        full = {i.split()[1] for i in performance if i.startswith(f'{PROJECT_MEMORY} ')}
+        guards = {i.split()[1] for i in performance if not i.startswith(f'{PROJECT_MEMORY} ')}
+        changes = {c.item: c for c in project_changes(d / 'reference' / 'performance', d / 'performance', guards, costs)}
+        changes.update((c.item, c) for c in full_memory_changes(d / 'reference', d, full, costs))
         bad.update(i for i in performance & changes.keys() if regression(changes[i]))
     return bad, True, performance - changes.keys()
 

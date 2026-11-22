@@ -910,9 +910,7 @@ impl<C: Core> Meta<C> {
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
         };
-        let mut images = Images::imported(path.split(':').map(Into::into).collect(), &roots)
-            .unwrap_or_else(|e| panic!("loading imported Lean images: {e}"));
-        image_index::prepare(&mut images);
+        let images = image_index::imported(path.split(':').map(Into::into).collect(), &roots);
         let (mut rt, mut im) = lean_rt::load::load(host, images, |rt| {
             rt.over("leap.macro.expandMacro?", m_expand_macro::<C>, Own::Decl);
             rt.over("leap.macro.getCurrNamespace", m_curr_namespace::<C>, Own::Decl);
@@ -2294,6 +2292,14 @@ fn report_profile_of<C: Core>(m: &mut Meta<C>) {
     let [terms, environment, building, overlay] = meters::take();
     if m.rt.profile.is_some() {
         eprintln!("meta layer boundaries: term translation {:.3} M; environment/extension access {:.3} M; extension-state construction {:.3} M; calling-environment overlays {:.3} M instructions (exclusive)", terms as f64 / 1e6, environment as f64 / 1e6, building as f64 / 1e6, overlay as f64 / 1e6);
+        let publications = meters::take_publications();
+        if !publications.is_empty() {
+            let names = env::extension_names(&mut m.rt).unwrap_or_default();
+            for ((index, path), p) in publications {
+                let name = names.get(&index).map_or("?", String::as_str);
+                eprintln!("extension publication {name} ({index}) by {path}: {} calls, {:.3} M instructions, {} unchanged", p.calls, p.instructions as f64 / 1e6, p.certified);
+            }
+        }
     }
     if let Some(p) = m.rt.profile.take() {
         let top = |t: &[u64], k: usize, keep: &dyn Fn(u32) -> bool| {
@@ -2358,16 +2364,16 @@ pub fn end_declaration<C: Core>() {
     }
 }
 
-fn compile_arguments<C: Core>(rt: &mut Rt<MetaHost<C>>, groups: &[(Vec<Name>, bool)],
+fn compile_arguments<C: Core>(rt: &mut Rt<MetaHost<C>>, groups: &[(Vec<Name>, super::CompileErrors)],
     inlines: &[(Name, u8, bool)], impls: &[(Name, Name)],
 ) -> [O; 3] {
-    let arr: Vec<O> = groups.iter().map(|(g, noncomputable)| {
+    let arr: Vec<O> = groups.iter().map(|(g, errors)| {
         let g: Vec<O> = g.iter().map(|&n| syntax::lean_name(&mut rt.host, n)).collect();
         let g = lean_rt::prims::array::mk_array(&g);
         unsafe {
             let pair = alloc_ctor(0, 2, 0);
             ctor_set(pair, 0, g);
-            ctor_set(pair, 1, bx(*noncomputable as usize));
+            ctor_set(pair, 1, bx(*errors as usize));
             pair
         }
     }).collect();
@@ -2409,7 +2415,7 @@ impl<C: Core> Elab<C> {
 
     /// Compile a published declaration group before elaborating its dependents.
     pub(super) fn compile_published(&mut self, names: &[Name]) -> R<()> {
-        self.compile_batch(&[(names.to_vec(), self.scope.noncomputable)], &[], &[], false)
+        self.compile_batch(&[(names.to_vec(), super::CompileErrors::Report)], &[], &[], false)
     }
 
     /// Compile the executable part of recursive recovery within its synchronous attempt.
@@ -2419,7 +2425,7 @@ impl<C: Core> Elab<C> {
         self.compile_batch(&groups, &[], &[], true)
     }
 
-    fn compile_batch(&mut self, groups: &[(Vec<Name>, bool)], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
+    fn compile_batch(&mut self, groups: &[(Vec<Name>, super::CompileErrors)], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
         let start = crate::instr::raw();
         let before = run_instructions::<C>();
         let r = self.lean_meta_compile_go(groups, inlines, impls, recovering);
@@ -2432,7 +2438,7 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    fn lean_meta_compile_go(&mut self, groups: &[(Vec<Name>, bool)], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
+    fn lean_meta_compile_go(&mut self, groups: &[(Vec<Name>, super::CompileErrors)], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
         if (groups.is_empty() && inlines.is_empty() && impls.is_empty()) || !file_build() {
             return Ok(());
         }
@@ -3451,6 +3457,26 @@ impl<C: Core> Elab<C> {
         });
         meta.rt.host.elab = saved;
         result.map(|b| b != 0).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
+    }
+
+    /// The enclosing declaration's noncomputable tag, including a Lean caller's environment.
+    pub(super) fn term_decl_noncomputable(&mut self) -> R<bool> {
+        let name = self.decl_name;
+        if name == crate::name::Name::ANON {
+            return Ok(false);
+        }
+        let tag = crate::record::Record::Tag(crate::record::Tag::Noncomputable, name);
+        if self.new_entries.contains(&tag) {
+            return Ok(true);
+        }
+        let Some(meta) = Meta::<C>::get() else { return Ok(self.effects.entries.contains(&tag)) };
+        let rt = &mut meta.rt;
+        let Some(state) = rt.host.core_state else { return Ok(self.effects.entries.contains(&tag)) };
+        let env = env::State::retain(unsafe { ctor_get(*cell_val(state), 0) });
+        let f = fun(rt, "Leap.isNoncomputableDecl");
+        let name = env::State(syntax::lean_name(&mut rt.host, name));
+        rt.call_borrowing(f, &[env.0 as u64, name.0 as u64])
+            .map(|b| b != 0).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
     }
 
     /// Options saved by the owner of a realization, read from the current environment.

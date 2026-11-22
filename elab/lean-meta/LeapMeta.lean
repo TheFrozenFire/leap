@@ -332,6 +332,7 @@ inductive NativeMsg where
   | captured (data : MessageData)
   | syntaxValue (stx : Syntax)
   | autoImplicitFailure (name : Name) (expected : String)
+  | inlineExprTrailing (e : Expr)
 
 private def mkAutoImplicitFailureHint (name : Name) (expected : String) : MetaM MessageData := do
   let message := m!"The identifier `{.ofName name}` is unknown, \
@@ -368,6 +369,7 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .captured data => pure data
   | .syntaxValue stx => pure (Lean.toMessageData stx)
   | .autoImplicitFailure id expected => mkAutoImplicitFailureHint id expected
+  | .inlineExprTrailing e => pure (Lean.inlineExprTrailing e)
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=
@@ -465,8 +467,13 @@ inductive PendingOut where
 
 /-- The lexical reader fields a native elaborator inherits when called by Lean. -/
 def termReaderFields (t : Term.Context) (c : Core.Context) :
-    Option Name × List OpenDecl × MacroStack × Array Term.FixedTermElabRef × Bool :=
-  (t.declName?, c.openDecls, t.macroStack, t.fixedTermElabs, t.saveRecAppSyntax)
+    Option Name × List OpenDecl × MacroStack × Array Term.FixedTermElabRef × UInt8 :=
+  let flags : UInt8 := (if t.saveRecAppSyntax then 1 else 0) + (if t.isNoncomputableSection then 2 else 0)
+  (t.declName?, c.openDecls, t.macroStack, t.fixedTermElabs, flags)
+
+/-- The noncomputable tag visible in the caller's environment. -/
+def isNoncomputableDecl (env : Environment) (declName : Name) : Bool :=
+  Lean.isNoncomputable env declName
 
 /-- The synthetic metavariables pending in `ts` (`Term.State.pendingMVars`), in registration order. -/
 def pendingOuts (ts : Term.State) : Array PendingOut :=
@@ -3049,11 +3056,15 @@ def defDerivingCommand (declName : Name) (classes : Array Syntax) : Command.Comm
           let decl := mkAppN (.const declName (info.levelParams.map mkLevelParam)) xs
           Term.processDefDeriving view decl
 
+inductive CompileErrors where
+  | report
+  | ignore
+  | metaOnly
+
 /-- The inline attributes `inlines` (kinds numbered as `InlineAttributeKind`; an attribute application runs the
 attribute's `add`, Lean's own marks `setInlineAttribute`) and the
-implementations `impls` (`setImplementedBy`), then Lean's `compileDecls` on each group of `groups` in turn.
-A group in a `noncomputable section` logs no error unless one of its definitions is `meta` (`PreDefinition.compileDecl`). -/
-def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × Bool)) : CoreM Unit := do
+implementations `impls` (`setImplementedBy`), then Lean's `compileDecls` on each group with its error policy. -/
+def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × CompileErrors)) : CoreM Unit := do
   for (n, k, attr) in inlines do
     let kind : Compiler.InlineAttributeKind := match k with
       | 0 => .inline | 1 => .noinline | 2 => .macroInline | 3 => .inlineIfReduce | _ => .alwaysInline
@@ -3065,16 +3076,22 @@ def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (
       setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
   for (n, i) in impls do
     Lean.setImplementedBy n i
-  for (names, noncomputableSection) in groups do
-    compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
+  for (names, errors) in groups do
+    let logErrors ← match errors with
+      | .report => pure true
+      | .ignore => pure false
+      | .metaOnly => do
+        let env ← getEnv
+        pure (names.any (isMarkedMeta env))
+    compileDecls names (logErrors := logErrors)
 
-def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × Bool)) : Command.CommandElab := fun _ =>
+def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × CompileErrors)) : Command.CommandElab := fun _ =>
   Command.liftCoreM <| compileDeclarations inlines impls groups
 
 /-- Synchronous compilation in a recursive recovery attempt. A compilation error
 returns the discarded command result to the caller so it can restore the attempt. -/
 def compileRecoveryCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
-    (groups : Array (Array Name × Bool)) : Command.CommandElab := fun _ =>
+    (groups : Array (Array Name × CompileErrors)) : Command.CommandElab := fun _ =>
   Command.liftCoreM do
     try compileDeclarations inlines impls groups
     catch _ => throwUnsupportedSyntax

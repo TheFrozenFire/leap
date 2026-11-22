@@ -103,7 +103,7 @@ impl<C: Core> Elab<C> {
                 // An auxiliary declaration, no local instance (`withAuxDecl`).
                 let x = self.m.push_local_raw(v.short, v.ty, None, BI::Default);
                 let id = self.m.fvar_id(x);
-                std::rc::Rc::make_mut(&mut self.aux_rec_decls).push((id, v.decl_name));
+                self.register_aux_decl(id, v.decl_name);
                 fvars.push(x);
             }
             // `elabLetRecDeclValues`: under `withDeclName`.

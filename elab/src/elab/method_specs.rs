@@ -107,7 +107,7 @@ impl<C: Core> Elab<C> {
                 let ok = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.is_def_eq(arg, rhs)).unwrap_or(false);
                 self.m.restore(s);
                 if !ok {
-                    return err(format!("internal error: equation `{}` does not hold definitionally", self.show(eq)));
+                    return self.throw_msg(crate::md!["internal error: equation `", eq, "` does not hold definitionally"]);
                 }
                 info.field_impls.push((field.name, impl_name));
                 info.thms.push((impl_name, c.lparams.clone(), thm));
