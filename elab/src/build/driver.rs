@@ -596,6 +596,12 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     if let Err(reason) = crate::elab::lean_meta::begin_module(e, &file.to_string_lossy(), &text, settings) {
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
     }
+    // Lean's commands and attributes compile their own declarations with this same module policy.
+    let postpone = "compiler.postponeCompile";
+    if !e.project_options.iter().any(|(key, _)| key == postpone) {
+        let defer = !e.compiled_at_once.contains(&name);
+        e.project_options.push((postpone.into(), defer.to_string()));
+    }
     crate::tactic_dump::options(e);
     for (key, value) in &e.project_options { e.m.project_opts.set(key, value); }
     e.m.opts = e.m.project_opts;
