@@ -315,7 +315,7 @@ impl<C: Core> Elab<C> {
             }
             let val = if d.arg(2).nargs() > 0 {
                 let ty = Syntax::node(self.k.null, vec![d.arg(2).arg(0).arg(1)]);
-                Syntax::node(self.k.type_ascription, vec![Syntax::atom("("), d.arg(4), Syntax::atom(":"), ty, Syntax::atom(")")])
+                Syntax::node(self.k.type_ascription, vec![self.hygienic_lparen(), d.arg(4), Syntax::atom(":"), ty, Syntax::atom(")")])
             } else {
                 d.arg(4)
             };
