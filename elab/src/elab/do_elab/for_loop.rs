@@ -107,7 +107,7 @@ impl<C: Core> Elab<C> {
                 bs.push(hv);
             }
             let ls = self.m.push_local(s, sigma, None, BI::Default, false);
-            self.m.set_impl_detail(self.m.fvar_id(ls));
+            self.m.set_local_kind(self.m.fvar_id(ls), crate::meta::LocalKind::ImplDetail);
             bs.push(ls);
             let inner = self.bind_mut_vars_from_tuple(ctx, &names, ls, |me| {
                 // A step of the loop: `ForInStep.yield` or `.done` of the state tuple.

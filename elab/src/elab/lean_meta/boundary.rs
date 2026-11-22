@@ -645,7 +645,8 @@ fn whnf_easy_cases_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                     inc(e);
                     return ok(e);
                 }
-                let impl_detail = unsafe { *ctor_scalar(decl, 5, 1) } == 1;
+                // `LocalDecl.isImplementationDetail`: any kind but `default`.
+                let impl_detail = unsafe { *ctor_scalar(decl, 5, 1) } != 0;
                 let zeta_delta = config_key(meta_ctx) >> 15 & 1 == 1;
                 if !impl_detail && !zeta_delta && !in_zeta_delta_set(rt, meta_ctx, id)? {
                     inc(e);

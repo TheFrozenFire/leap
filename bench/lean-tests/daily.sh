@@ -39,7 +39,7 @@ for k in 0 1; do
       bench/remote/remote-run python3 -B bench/lean-tests/run.py build "$out" "$k/2" || status=$?
       [ "$status" != 0 ] || exit 0
       if [ "$status" = 137 ]; then
-        export REMOTE_TYPE=xlarge
+        export REMOTE_TYPE=xlarge LEAP_TEST_OOM_RETRY=1
       fi
     done
     exit 1

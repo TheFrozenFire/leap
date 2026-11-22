@@ -886,7 +886,7 @@ mod dependency_tests {
         let ignored_ty = el.m.st.app(family, independent);
         let ignored = el.m.push_local_raw(Name::ANON, ignored_ty, None, BI::Default);
         let ignored_id = el.m.fvar_id(ignored);
-        el.m.set_impl_detail(ignored_id);
+        el.m.set_local_kind(ignored_id, crate::meta::LocalKind::ImplDetail);
         let target = el.m.st.app(family, from_target);
         let goal = el.m.new_mvar(target, MKind::SyntheticOpaque);
         let id = el.mvar_id(goal);

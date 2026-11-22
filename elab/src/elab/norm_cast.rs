@@ -68,7 +68,7 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// `NormCast.prove`: a hypothesis whose type is `ty`.
+    /// Lean's `findLocalDeclWithType?`: the last hypothesis, implementation details aside, whose type is `ty`.
     pub(super) fn local_of_type(&mut self, ty: Expr) -> R<Option<Expr>> {
         for x in self.local_hyps().into_iter().rev() {
             let xt = self.m.fdecl(x).ty;

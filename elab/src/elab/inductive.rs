@@ -279,7 +279,7 @@ impl<C: Core> Elab<C> {
             headers.push(h.ty);
             nindices_of.push(h.nindices);
             let ind = self.m.push_local(v.short, h.ty, None, BI::Default, false);
-            std::rc::Rc::make_mut(&mut self.aux_rec_decls).push((self.m.fvar_id(ind), v.name));
+            self.register_aux_decl(self.m.fvar_id(ind), v.name);
             inds.push(ind);
         }
         let ind_ids: Vec<u32> = inds.iter().map(|&x| self.m.fvar_id(x)).collect();
