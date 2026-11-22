@@ -195,13 +195,14 @@ impl<C: Core> Sync<C> {
     }
     /// The synchronization of a task that starts now in Lean code of the running one: its versions (objects
     /// retained), depth and declaration indices. Context conversions start anew, and the names the task declares
-    /// are its own to undo (`Handles::renamed`): its versions have seen none.
+    /// and the universe metavariables it names are its own (`Handles::renamed`, `Handles::lmvar_log`): its versions
+    /// have seen none.
     pub(super) fn fork(&self) -> Self {
         let mut s = Sync::new(self.f);
         s.versions = self.versions.iter().map(|v| {
             inc(v.obj);
             Version { obj: v.obj, saved: v.saved.clone(), mvars: v.mvars, open: v.open.clone(), lmvars: v.lmvars.clone(),
-                lopen: v.lopen.clone(), llog: v.llog, depth: v.depth, skipped: v.skipped.clone(), renamed: 0,
+                lopen: v.lopen.clone(), llog: 0, depth: v.depth, skipped: v.skipped.clone(), renamed: 0,
                 pending: v.pending.clone() }
         }).collect();
         s.until_collection = self.until_collection;
@@ -1091,6 +1092,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             };
             rt.host.hs.retain_variable_name(unsafe { Ref::from_raw(k) });
             rt.host.hs.lmvar_name.insert(j, k);
+            rt.host.hs.lmvar_logged.insert(j);
             rt.host.sync.level_indices.imported(j, index);
             if let Some(prev) = rt.host.hs.lmvar_of.insert(NameKey(k), j) {
                 rt.host.hs.renamed.push((k, Some(prev), true));

@@ -311,7 +311,8 @@ type TaskMark = (usize, usize, usize, usize, Vec<usize>, Option<crate::meta::Hea
 /// switch between tasks exchanges all of it (`Host::switch_task`), so that a task suspended in a native call, as a
 /// tactic sleeping in Lean code the native elaborator called, resumes to the state it left. The Lean names of the
 /// engine's variables are shared: tasks draw them from name generators of their own, and a task's results name the
-/// engine's variables its caller takes up.
+/// engine's variables its caller takes up. What a task undoes of them and which universe metavariables its contexts
+/// take up are its own.
 struct TaskContext<C: Core> {
     generation: u64,
     world: Option<C::Snap>,
@@ -324,6 +325,8 @@ struct TaskElaboration<C: Core> {
     term: crate::elab::app::TaskTerm,
     registers: crate::meta::TaskRegisters,
     renamed: Vec<(O, Option<u32>, bool)>,
+    lmvar_log: Vec<u32>,
+    lmvar_logged: rustc_hash::FxHashSet<u32>,
     sync: state::Sync<C>,
 }
 
@@ -332,7 +335,8 @@ impl<C: Core> TaskElaboration<C> {
     fn fork(rt: &Rt<MetaHost<C>>) -> Self {
         let h = &rt.host;
         let el = unsafe { &*h.elab };
-        TaskElaboration { term: el.new_task_term(), registers: el.m.new_task_registers(), renamed: Vec::new(), sync: h.sync.fork() }
+        TaskElaboration { term: el.new_task_term(), registers: el.m.new_task_registers(), renamed: Vec::new(),
+            lmvar_log: Vec::new(), lmvar_logged: Default::default(), sync: h.sync.fork() }
     }
 }
 
@@ -407,6 +411,8 @@ impl<C: Core> TaskContext<C> {
             forwarded_parser_entries);
         let e = &mut self.elaboration;
         swap(&mut h.hs.renamed, &mut e.renamed);
+        swap(&mut h.hs.lmvar_log, &mut e.lmvar_log);
+        swap(&mut h.hs.lmvar_logged, &mut e.lmvar_logged);
         swap(&mut h.sync, &mut e.sync);
         let el = h.elab();
         el.swap_task_term(&mut e.term);
