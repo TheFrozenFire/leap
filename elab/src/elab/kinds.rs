@@ -171,6 +171,7 @@ kinds! {
     do_if_prop = "Lean.Parser.Term.doIfProp",
     do_if_let = "Lean.Parser.Term.doIfLet",
     do_if_let_pure = "Lean.Parser.Term.doIfLetPure",
+    do_if_let_bind = "Lean.Parser.Term.doIfLetBind",
     do_unless = "Lean.Parser.Term.doUnless",
     do_for = "Lean.Parser.Term.doFor",
     do_for_decl = "Lean.Parser.Term.doForDecl",

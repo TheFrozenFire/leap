@@ -26,6 +26,8 @@ pub enum MsgData {
     Indent(Expr),
     /// `inlineExpr`.
     InlineExpr(Expr),
+    /// `inlineExprTrailing`.
+    InlineExprTrailing(Expr),
     /// `mkHasTypeButIsExpectedMsg actual expected`.
     HasTypeButIsExpected(Expr, Expr),
     /// `MessageData.note` of the parts composed.
@@ -102,7 +104,7 @@ impl MsgData {
     /// The terms the message mentions (goals as their metavariables), which Lean's metavariable context must have.
     pub fn roots(&self, st: &mut crate::env::Store, out: &mut Vec<Expr>) {
         match self {
-            MsgData::Expr(e) | MsgData::InlineExpr(e) | MsgData::Indent(e) => out.push(*e),
+            MsgData::Expr(e) | MsgData::InlineExpr(e) | MsgData::InlineExprTrailing(e) | MsgData::Indent(e) => out.push(*e),
             MsgData::HasTypeButIsExpected(a, b) => out.extend([*a, *b]),
             MsgData::Goal(g) => out.push(st.mvar(*g)),
             MsgData::ExprArray(es) => out.extend(es),
@@ -123,6 +125,11 @@ impl MsgData {
                 out.push_str(" `");
                 out.push_str(&show(*e));
                 out.push_str("` ");
+            }
+            MsgData::InlineExprTrailing(e) => {
+                out.push_str(" `");
+                out.push_str(&show(*e));
+                out.push('`');
             }
             MsgData::Goal(g) => out.push_str(&format!("?{g}")),
             MsgData::ConstName(n) | MsgData::Name(n) => out.push_str(&names.display(*n)),

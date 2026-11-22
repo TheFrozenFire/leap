@@ -1,6 +1,6 @@
 //! Function applications, identifiers and field notation (Lean's `Elab/App.lean`).
 use crate::core::Core;
-use super::{Elab, Postpone, SynthKind};
+use super::{CompileErrors, Elab, Postpone, SynthKind};
 use crate::expr::{E, Expr, BI};
 use crate::level::Level;
 use crate::meta::{Ex, LeanThrow, Msg, MKind, R, Transparency as T, err};
@@ -114,7 +114,7 @@ pub(super) struct EnvForward {
     aux_restore: Vec<super::decl::AuxRestore>,
     matchers: Vec<super::matcher::ModuleMatcher>,
     entries: Vec<crate::record::Record>,
-    compile_queue: Vec<(Vec<Name>, bool)>,
+    compile_queue: Vec<(Vec<Name>, CompileErrors)>,
     inline_marks: Vec<(Name, u8, bool)>,
     implemented_by: Vec<(Name, Name)>,
     effects: (Vec<crate::env::Const>, Vec<crate::record::Record>, Vec<super::command::ParserEffect>, Vec<(super::command::HandlerCommand, super::command::HandlerScope)>),
@@ -528,15 +528,16 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         self.restore_elab(base);
-        let recover = std::mem::replace(&mut self.err_to_sorry, false);
-        let r = f(self);
-        self.err_to_sorry = recover;
-        // `observing` does not catch postponement: an alternative that postpones postpones the whole application,
-        // the alternatives after it untried.
-        if matches!(r, Err(Ex::Postpone)) {
-            self.restore_elab(base);
-            return Err(Ex::Postpone);
-        }
+        // Lean's `observing` only saves ordinary errors. Internal exceptions are handled by
+        // the enclosing elaborator, which retries the whole application for auto-bound locals.
+        let r = match self.without_err_to_sorry(f) {
+            Err(Ex::Postpone) => {
+                self.restore_elab(base);
+                return Err(Ex::Postpone);
+            }
+            Err(ex) if !matches!(ex, Ex::Error(_)) => return Err(ex),
+            r => r,
+        };
         let snap = self.elab_branch(base);
         results.push((r, Some(snap)));
         self.restore_elab(base);

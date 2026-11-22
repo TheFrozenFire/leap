@@ -1331,7 +1331,7 @@ fn read_rec(t: u8, d: &mut Dec, m: &mut Meta, ids: &mut Ids) -> Option<Change> {
             let nondep = d.b() != 0;
             let home = Ctx(d.u32());
             let inst = d.b() != 0;
-            Some(Change::FVar(i, FVarDecl { name, ty, val, bi, nondep, home, inst, impl_detail: false }))
+            Some(Change::FVar(i, FVarDecl { name, ty, val, bi, nondep, home, inst, kind: Default::default() }))
         }
         T_CTX => {
             let i = d.u() as usize;
