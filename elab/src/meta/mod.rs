@@ -28,6 +28,7 @@ pub mod msg_data;
 mod ctx;
 mod termcache;
 mod visible;
+pub mod layers;
 pub(crate) use visible::alpha_eq;
 #[cfg(test)]
 mod assignment_tests;
@@ -1185,9 +1186,15 @@ pub struct Meta {
     /// The constants the current module added that the kernel has not declared yet (it checks them at the module's
     /// end, or before the module's next inductive block).
     pub kernel_pending: crate::shared::Shared<Vec<Name>>,
-    /// The records `add_entry` added since each open overlay (`Core::enter_entries`) began, innermost last: what the
-    /// native run itself added, which stays when the overlay's entries go.
-    pub overlay_entries: Vec<Vec<crate::record::Record>>,
+    /// The records `add_entry` added since each open overlay (`Core::enter_entries`) began, innermost last, each with
+    /// its layer: what the native run itself added, which stays when the overlay's entries go.
+    pub overlay_entries: Vec<Vec<(crate::record::RecordLayer, crate::record::Record)>>,
+    /// The environment layer of the records taken now, and whether the layer has taken one.
+    pub record_layer: crate::record::RecordLayer,
+    pub layer_used: bool,
+    /// The records taken in force since a Lean environment layer first took one at each overlay depth, to take
+    /// them out again when Lean code drops that layer (`layers`).
+    pub entry_journals: crate::shared::Shared<Vec<layers::EntryJournal>>,
     /// The modules the current declaration sees, all when none.
     pub visible: Option<crate::modules::ModuleSet>,
     /// Effective `import all` modules, in environment order, excluding the current module.
@@ -1350,6 +1357,9 @@ impl Meta {
             kernel: None,
             kernel_pending: Default::default(),
             overlay_entries: Vec::new(),
+            record_layer: crate::record::MODULE_LAYER,
+            layer_used: false,
+            entry_journals: Default::default(),
             visible: None,
             import_all_modules: Vec::new(),
             exporting: true,

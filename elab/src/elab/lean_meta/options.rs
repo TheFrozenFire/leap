@@ -335,6 +335,12 @@ pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, 
 }
 
 pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> R<T>) -> R<T> {
+    // What Lean code dropped with an environment the caller went back from leaves before the work, which takes its
+    // records in a layer of its own.
+    let env = unsafe { ctor_get(*cell_val(state), 0) };
+    if env::engine_environment(env) {
+        super::layers::drop_unseen(rt, 0, env).map_err(lean_rt::interp::Trap)?;
+    }
     let opts = rt.call_borrowing(rt.host.fns.core_options, &[ctx as u64])? as O;
     let outer = rt.host.core_state.replace(state);
     // The native elaborator names auxiliary declarations with the caller's generator, and gives it back advanced.
@@ -350,6 +356,7 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     let caller = super::messages::Caller::Core(state);
     let scope = (rt.host.message_scope != Some(caller)).then(|| super::messages::enter(rt, caller));
     let outer_frames = std::mem::take(&mut rt.host.exts.frames_epoch);
+    let layer = engine.then(|| super::layers::enter(rt));
     let depth = super::boundary::core_recursion_depth(ctx);
     let run = |rt: &mut Rt<MetaHost<C>>| with_native(rt, opts, |rt| {
         let elab = rt.host.elab();
@@ -363,6 +370,9 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     let result = super::overlay::with(rt, env, |rt| if in_command { env::with_caller_extensions(rt, state, run) } else { run(rt) });
     if engine {
         env::adopt_frames_epoch(rt, state);
+    }
+    if let Some(layer) = layer {
+        super::layers::leave_into(rt, layer, state);
     }
     rt.host.exts.frames_epoch = outer_frames;
     let messages = scope.map(|s| super::messages::leave(rt, s)).transpose();

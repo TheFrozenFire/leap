@@ -117,7 +117,7 @@ pub(super) struct EnvForward {
     compile_queue: Vec<(Vec<Name>, CompileErrors)>,
     inline_marks: Vec<(Name, u8, bool)>,
     implemented_by: Vec<(Name, Name)>,
-    effects: (Vec<crate::env::Const>, Vec<crate::record::Record>, Vec<super::command::ParserEffect>, Vec<(super::command::HandlerCommand, super::command::HandlerScope)>),
+    effects: (Vec<crate::env::Const>, super::command::TaggedEntries, Vec<super::command::ParserEffect>, Vec<(super::command::HandlerCommand, super::command::HandlerScope)>),
     realized: Vec<(Name, bool, bool)>,
     realized_now: Vec<(Name, bool, bool)>,
     branch_decls: Vec<Name>,
@@ -235,7 +235,7 @@ impl<C: Core> Elab<C> {
             implemented_by: self.implemented_by[base.implemented_by..].to_vec(),
             effects: (
                 self.effects.consts[base.effects.0..].to_vec(),
-                self.effects.entries[base.effects.1..].to_vec(),
+                self.effects.entries.since(base.effects.1),
                 self.effects.parser[base.effects.2..].to_vec(),
                 self.effects.commands[base.effects.3..].to_vec(),
             ),
@@ -257,7 +257,7 @@ impl<C: Core> Elab<C> {
         self.inline_marks.extend(f.inline_marks.iter().copied());
         self.implemented_by.extend(f.implemented_by.iter().copied());
         self.effects.consts.extend(f.effects.0.iter().cloned());
-        self.effects.entries.extend(f.effects.1.iter().cloned());
+        self.effects.entries.extend_tagged(&f.effects.1);
         self.effects.parser.extend(f.effects.2.iter().cloned());
         self.effects.commands.extend(f.effects.3.iter().cloned());
         self.realized_undo.extend(f.realized.iter().copied());

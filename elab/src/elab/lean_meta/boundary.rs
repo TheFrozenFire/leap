@@ -166,12 +166,20 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: O, core_r
     if let Err(x) = e.commit_aux_since(mark) {
         return Ok(Err(x));
     }
-    // Their records (`Match.Extension`, the sparse `casesOn` extensions, reducibility) in force at once.
-    for rec in e.new_entries.split_off(queued) {
+    // Their records (`Match.Extension`, the sparse `casesOn` extensions, reducibility) in force at once, in the layer
+    // of the constants' epoch.
+    let recs = e.new_entries.split_off(queued);
+    let layer = super::layers::enter(rt);
+    let e = rt.host.elab();
+    for rec in recs {
         e.m.add_entry(&rec);
         e.effects.entries.push(rec);
     }
-    super::env::added_constants(rt, &names, core_ref);
+    let layer = super::layers::leave(rt, layer);
+    let epoch = super::env::added_constants(rt, &names, core_ref).expect("an epoch for the auxiliary declarations");
+    if let Some(layer) = layer {
+        super::env::bind_record_layer_at(rt, layer, epoch);
+    }
     if !super::file_build() { return Ok(Ok(())); }
     // A Lean caller can compile code using these constants before the command ends.
     let e = rt.host.elab();
@@ -1838,6 +1846,8 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     super::info::freeze_command_trees(rt, s_ref)?;
     let trees0 = rt.host.elab().info.trees.len();
     rt.host.elab().info_readers += 1;
+    // The command's records are in a layer of its own, in the caller's environment once it returns.
+    let layer = super::layers::enter(rt);
     let r = super::env::with_forwarded_declarations(rt, consts0, |rt| {
         super::overlay::with(rt, unsafe { ctor_get(state.0, 0) }, |rt| {
             super::env::with_forwarded_extensions(rt, unsafe { ctor_get(state.0, 0) }, |rt| {
@@ -1855,6 +1865,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
         })
     });
     rt.host.elab().info_readers -= 1;
+    let layer = super::layers::leave(rt, layer);
     let (r, states) = r?;
     // The parser state changes as the command returns (`elabCommand`): what it registered is in force for the Lean
     // code's next commands and for the native elaborator's.
@@ -1877,7 +1888,10 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     // that goes back to an earlier environment drops it, as it drops what Lean code adds (`withoutModifyingEnv`, a
     // docstring's examples). Lean code's parser extension takes up the syntax it declared.
     let added: Vec<crate::name::Name> = rt.host.elab().effects.consts[consts0..].iter().map(|c| c.name).collect();
-    super::env::forwarded_effects(rt, before, &added, states, s_ref);
+    let epoch = super::env::forwarded_effects(rt, before, &added, states, s_ref);
+    if let Some(layer) = layer {
+        super::env::bind_record_layer_at(rt, layer, epoch);
+    }
     if !rt.host.forwarded_parser_entries.is_empty() {
         let entries = rt.host.forwarded_parser_entries.clone();
         for &e in &entries {
