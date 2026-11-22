@@ -984,7 +984,7 @@ impl<'v, 'a> View<'v, 'a> {
     /// The loose bound variables of `e`, as a bit set (or `ALL_VARIABLES`).
     #[inline]
     fn mask(self, e: Expr) -> u64 {
-        self.meta(e).mask
+        self.meta(e).mask()
     }
 
     #[inline(always)]
@@ -1001,11 +1001,6 @@ impl<'v, 'a> View<'v, 'a> {
             unreachable!("universe arguments of a non-constant")
         };
         SmallVec::from_slice(us)
-    }
-
-    #[inline]
-    fn loose(self, e: Expr) -> u64 {
-        self.meta(e).loose
     }
 
     /// Whether `e` mentions a local; only an engine with locals evaluates
@@ -1491,14 +1486,13 @@ impl<'a> Engine<'a> {
     /// with the same universe substitution and values at those indices.
     #[inline]
     fn key_env(&mut self, env: EnvId, e: Expr) -> Result<EnvId> {
-        if self.view().loose(e) == 0 {
-            return Ok(self.view().root_of(env));
+        use crate::scope_backend::KeySupport;
+        let (support, mask) = self.view().meta(e).key_support();
+        match support {
+            KeySupport::Closed => Ok(self.view().root_of(env)),
+            KeySupport::Masked => self.masked_key(env, mask),
+            KeySupport::Sparse => self.sparse_key(env, e),
         }
-        let m = self.view().mask(e);
-        if m == ALL_VARIABLES {
-            return self.sparse_key(env, e);
-        }
-        self.masked_key(env, m)
     }
 
     /// Canonicalize an environment on an exact set of indices below 64.
@@ -1595,7 +1589,7 @@ impl<'a> Engine<'a> {
         }
         self.exact_vars(e);
         let vars = self.s.exact_vars.get(&e).expect("cached variable set");
-        if self.view().loose(e) <= 64 {
+        if self.view().meta(e).short_bound() <= 64 {
             let mut mask = 0;
             let mut i = 0;
             while i < vars.len() {
@@ -2009,7 +2003,7 @@ impl<'a> Engine<'a> {
         #[cfg(debug_assertions)]
         debug_assert!((e as usize) < self.frozen_len);
         if self.view().has_free(e) {
-            if self.view().loose(e) != 0 {
+            if self.view().meta(e).short_bound() != 0 {
                 return self.guarded(|en| en.eval_compound(env, e));
             }
             let root = self.view().root_of(env);
@@ -3622,7 +3616,7 @@ impl<'a> Engine<'a> {
             }
             _ => {
                 let cacheable = !self.view().has_free(e);
-                if !cacheable && check && self.view().loose(e) == 0 {
+                if !cacheable && check && self.view().meta(e).short_bound() == 0 {
                     let root = self.view().root_of(env);
                     let key = pack(root.0, e);
                     if let Some(t) = self.local_infer.get(key) {
@@ -3641,7 +3635,10 @@ impl<'a> Engine<'a> {
                 // Unsafe checks use their own scope, even for these terms.
                 let scope = if !check {
                     0
-                } else if !self.unsafe_ && self.view().loose(e) == 0 && !self.view().polymorphic(e) {
+                } else if !self.unsafe_
+                    && self.view().meta(e).short_bound() == 0
+                    && !self.view().polymorphic(e)
+                {
                     ANY_SCOPE
                 } else {
                     self.scope
@@ -4988,7 +4985,7 @@ mod tests {
         for _ in 0..65 {
             closed = engine.t.node(Node::Let(sort, prop, closed));
         }
-        assert_eq!(engine.view().loose(closed), 0);
+        assert_eq!(engine.view().meta(closed).loose(), 0);
         assert!(engine.infer(true, ROOT, closed).is_ok());
         engine.locals.push((closed, None));
         let local = engine.local(0).ok().unwrap();
