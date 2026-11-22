@@ -2220,6 +2220,7 @@ impl<C: Core> Elab<C> {
 
     /// The effects of the commands since the last call.
     pub fn take_effects(&mut self) -> CommandEffects {
+        self.realized_effects.clear();
         let mut effects = std::mem::take(&mut self.effects);
         // `mkMapDeclarationExtension`'s export: the entries of the declarations the module's environment contains.
         if !self.branch_only_realized.is_empty() {

@@ -223,8 +223,10 @@ pub struct MetaHost<C: Core> {
     parsing: parser::Parsing,
     parsing_fns: parser::Fns,
     /// The `Core.State` reference of the Lean code running the native elaborator, whose macro scopes a Lean
-    /// tactic the native elaborator runs in turn continues.
-    core_state: Option<O>,
+    /// tactic the native elaborator runs in turn continues. A shared cell: the native elaborator reads it through the
+    /// meta layer's own handle (`Meta::get`) while a primitive's `&mut Rt` is live, which a store through that
+    /// reference does not reach.
+    core_state: std::rc::Rc<std::cell::Cell<Option<O>>>,
     /// What the latest environments of Lean code have beyond the module's (`overlay`).
     overlays: overlay::Cache,
     /// Realizations in progress (`realizeConst`): the older declaration being realized for, or None for
@@ -436,7 +438,7 @@ pub(in crate::elab) fn environment_checkpoint<C: Core>() -> EnvironmentCheckpoin
     let ptr = META.get();
     let runtime = if ptr.is_null() { None } else {
         let m = unsafe { &mut *(ptr as *mut Meta<C>) };
-        let core_env = m.rt.host.core_state.map(|cell| {
+        let core_env = m.rt.host.core_state.get().map(|cell| {
             let env = unsafe { ctor_get(*cell_val(cell), 0) };
             (cell, env::State::retain(env))
         });
@@ -457,7 +459,7 @@ pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoin
                 let m = unsafe { &*(ptr as *const Meta<C>) };
                 env::checkpoint_is_current(&m.rt.host.exts, view) && match core_env {
                     None => true,
-                    Some((cell, env)) => m.rt.host.core_state != Some(*cell)
+                    Some((cell, env)) => m.rt.host.core_state.get() != Some(*cell)
                         || unsafe { ctor_get(*cell_val(*cell), 0) } == env.0,
                 }
             }
@@ -469,7 +471,7 @@ pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoin
     let m = unsafe { &mut *(ptr as *mut Meta<C>) };
     env::restore_checkpoint(&mut m.rt.host.exts, saved.runtime.as_ref().map(|(view, _)| view));
     if let Some((_, Some((cell, env)))) = &saved.runtime
-        && m.rt.host.core_state == Some(*cell)
+        && m.rt.host.core_state.get() == Some(*cell)
     {
         unsafe {
             let old = *cell_val(*cell);
@@ -880,7 +882,7 @@ impl<C: Core> Meta<C> {
             simprocs_cache: Default::default(),
             grind_simprocs: grind::Simprocs::default(),
             sync_instr: 0,
-            core_state: None,
+            core_state: Default::default(),
             overlays: Default::default(),
             realizing: Vec::new(),
             command: false,
@@ -3338,7 +3340,7 @@ impl<C: Core> Elab<C> {
         if !rt.host.command || !rt.host.realizing.is_empty() {
             return;
         }
-        if let Some(state) = rt.host.core_state {
+        if let Some(state) = rt.host.core_state.get() {
             env::added_constants(rt, &[n], state);
         }
     }
@@ -3430,7 +3432,7 @@ impl<C: Core> Elab<C> {
         }
         let Some(meta) = Meta::<C>::get() else { return Ok(self.effects.entries.contains(&tag)) };
         let rt = &mut meta.rt;
-        let Some(state) = rt.host.core_state else { return Ok(self.effects.entries.contains(&tag)) };
+        let Some(state) = rt.host.core_state.get() else { return Ok(self.effects.entries.contains(&tag)) };
         let env = env::State::retain(unsafe { ctor_get(*cell_val(state), 0) });
         let f = fun(rt, "Leap.isNoncomputableDecl");
         let name = env::State(syntax::lean_name(&mut rt.host, name));
@@ -3849,7 +3851,7 @@ impl<C: Core> Elab<C> {
         // this one takes macro scopes from where the Lean code is.
         let outer = std::mem::take(&mut meta.rt.host.sync.versions);
         let outer_depth = std::mem::replace(&mut meta.rt.host.sync.depth, 0);
-        let core_state = meta.rt.host.core_state;
+        let core_state = meta.rt.host.core_state.get();
         if let Some(s) = core_state {
             frame::take_macro_scope(s);
         }

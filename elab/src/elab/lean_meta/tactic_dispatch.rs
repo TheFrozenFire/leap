@@ -50,7 +50,7 @@ impl<C: Core> Meta<C> {
 
     fn tactic_handler(&mut self, kind: &str, f: u32, core: bool, stx: &Stx, goals: &mut Goals) -> Result<Option<R<()>>, String> {
         let caller = self.rt.host.sync.suspend();
-        let core_state = self.rt.host.core_state;
+        let core_state = self.rt.host.core_state.get();
         if let Some(s) = core_state { frame::take_macro_scope(s); }
         let stx = syntax::to_lean(&mut self.rt.host, stx);
         let el = self.rt.host.elab();
