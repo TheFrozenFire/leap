@@ -148,7 +148,7 @@ impl<C: Core> Elab<C> {
         let (base, scopes) = self.split_macro_scopes(id);
         let root = self.m.k().root_prefix;
         let rooted = self.m.st_ref().names.root(base) == root;
-        if base == root { return err("invalid declaration name `_root_`"); }
+        if base == root { return err("invalid declaration name `_root_`, `_root_` is a prefix used to refer to the 'root' namespace"); }
         let part = self.m.st_ref().names.part(base);
         let short = if rooted || namespaced { self.m.st().names.mk(Name::ANON, part) } else { base };
         let short = if rooted { short } else { self.review(short, scopes) };
