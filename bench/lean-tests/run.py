@@ -6,7 +6,9 @@ through stock Lean and through leap-elab.
 under `perf stat`: exit, output, pass, instructions), and for the files stock passes, each file's import header built
 by stock (stock's reference for the module: stock writes no .olean for a file with errors, and only our messages and
 status are read) and stock's exports of Init, Std, Lean and those headers. They depend on the toolchain, the pinned
-tests and the exporter (PREP/key.json), not on the commit; run it under shared-write.
+tests and the exporter (PREP/key.json), not on the commit; run it under shared-write. `run.py exports` makes only the
+exports again, from the headers already in PREP (what `land` runs, under the same shared-write as the projects'
+re-export, when the export identity changes).
 
 `run.py build OUT K/N [DIR/NAME.lean...]` builds shard K of N of those files (of the files named, if any) with this
 checkout's leap-elab into OUT/ours-K.jsonl: each file a project module `DIR.NAME` of a checkout of links to the test
@@ -252,6 +254,17 @@ def prepare():
     (tmp / 'header-failed.txt').write_text(''.join(f'{d}/{name}.lean\n' for (d, name), ok in built.items() if not ok))
     (ph / 'LeanTestsAll.lean').write_text(''.join(f'import «{d}».«{n}»\n' for d, n in (m.split('.', 1) for m in modules)))
     run([LEAN, '-R', ph, '-o', phb / 'LeanTestsAll.olean', ph / 'LeanTestsAll.lean'], env)
+    make_exports(tmp)
+    shutil.rmtree(PREP, ignore_errors=True)
+    tmp.rename(PREP)
+
+
+def make_exports(base):
+    """BASE/inputs: stock's exports of Init, Std, Lean and the headers built in BASE/header-build (LeanTestsAll), as
+    leap-elab builds on them (module records, stock metadata, parser export, kernel export), and BASE/key.json, the
+    exporter trees they come from."""
+    ph, phb, inputs = base / 'header', base / 'header-build', base / 'inputs'
+    env = dict(os.environ, LEAN_PATH=f'{phb}:{LIB}', PATH=f'{TOOLCHAIN / "bin"}:{os.environ["PATH"]}')
     inputs.mkdir()
     exporter = ROOT / 'bench/term-elab/export/.lake/build/bin/leapexport'
     run([TOOLCHAIN / 'bin/lake', 'build', '-q'], env, cwd=ROOT / 'bench/term-elab/export')
@@ -267,12 +280,29 @@ def prepare():
             d, n = q.split('.', 1)
             plain = n.replace('«', '').replace('»', '')
             for f in (phb / d).glob(f'{plain}.*'):
-                (phb / d / (n + f.name[len(plain):])).symlink_to(f.name)
+                link = phb / d / (n + f.name[len(plain):])
+                if not link.is_symlink():
+                    link.symlink_to(f.name)
     tree = lambda p: subprocess.run(['git', '-C', str(ROOT), 'rev-parse', f'HEAD:{p}'], capture_output=True, text=True).stdout.strip()
-    (tmp / 'key.json').write_text(json.dumps({p: tree(p) for p in ('bench/term-elab/export', 'bench/term-elab/TermElab.lean',
-                                                                    'bench/file-build/ParseExport.lean', 'bench/lean-tests/run.py')}) + '\n')
-    shutil.rmtree(PREP, ignore_errors=True)
-    tmp.rename(PREP)
+    (base / 'key.json').unlink(missing_ok=True)
+    (base / 'key.json').write_text(json.dumps({p: tree(p) for p in ('bench/term-elab/export', 'bench/term-elab/TermElab.lean',
+                                                                     'bench/file-build/ParseExport.lean', 'bench/lean-tests/run.py')}) + '\n')
+
+
+def exports():
+    """PREP's exports made again with this checkout's exporters (make_exports), into a new directory renamed into
+    place, its stock results and headers kept."""
+    stage = PREP.with_name('exports.new')
+    shutil.rmtree(stage, ignore_errors=True)
+    stage.mkdir()
+    for d in ('header', 'header-build'):
+        (stage / d).symlink_to(PREP / d)
+    make_exports(stage)
+    shutil.rmtree(PREP / 'inputs')
+    (stage / 'inputs').rename(PREP / 'inputs')
+    (PREP / 'key.json').unlink(missing_ok=True)
+    (stage / 'key.json').rename(PREP / 'key.json')
+    shutil.rmtree(stage)
 
 
 def shard_targets(prep, shard, shards, files=()):
@@ -341,7 +371,15 @@ def build(out, shard, shards, files):
     print(f'ours passes {sum(r["pass"] for r in ours)} of {len(ours)} ({sum(r["passIgnoringEndPos"] for r in ours)} ignoring end positions)', flush=True)
 
 
+def memory_exhausted(target):
+    d, name = target.replace('«', '').replace('»', '').split('.', 1)
+    return {'dir': d, 'name': name, 'status': 'resource exhausted', 'stage': None, 'kind': None,
+            'command': None, 'line': None, 'reason': 'out of memory', 'exit': None, 'pass': False,
+            'passIgnoringEndPos': False, 'output': '', 'instructions': None}
+
+
 def build_shard(work, targets, checkpoints, results):
+    oom_retry = checkpoints is not None and os.environ.get('LEAP_TEST_OOM_RETRY') == '1'
     src, phb, inputs = work / 'src', PREP / 'header-build', PREP / 'inputs'
     src.mkdir(parents=True)
     for q in targets:
@@ -409,15 +447,17 @@ def build_shard(work, targets, checkpoints, results):
             status = run_build(
                 [str(ROOT / 'elab/target/release/leap-elab'), 'build', str(src), str(inputs / 'modules'),
                  str(inputs / 'meta'), str(inputs / 'parse.jsonl'), str(inputs / 'kernel.ndjson'), str(build), q], log)
+        exhausted = False
         if checkpoints:
             log = logfile.read_text(errors='replace')
             if 'No space left on device' in log:
                 raise OSError(errno.ENOSPC, f'No space left on device while building {q}')
-            if status == -signal.SIGKILL or oom_kills() != oom:
+            exhausted = status == -signal.SIGKILL or oom_kills() != oom
+            if exhausted and not oom_retry:
                 raise MemoryError(f'{q}: a process was killed while the test was building')
         d, name = q.replace('«', '').replace('»', '').split('.', 1)
         row, msgs = None, []
-        if (build / 'status.jsonl').is_file():
+        if not exhausted and (build / 'status.jsonl').is_file():
             for candidate in map(json.loads, (build / 'status.jsonl').read_text().splitlines()):
                 if candidate['module'].replace('«', '').replace('»', '') == f'{d}.{name}':
                     row = candidate
@@ -426,6 +466,9 @@ def build_shard(work, targets, checkpoints, results):
         shutil.rmtree(build, ignore_errors=True)
         if checkpoints:
             logfile.unlink()
+        if exhausted:
+            print(f'{q}: out of memory on the isolated retry', flush=True)
+            return memory_exhausted(q)
         output, error, guards = rendered(name, msgs)
         if row is None:
             status = 'not built'
@@ -445,7 +488,8 @@ def build_shard(work, targets, checkpoints, results):
     pending = [i for i in range(len(targets)) if i not in results]
     # Three concurrent builds leave room for their native linkers and kernel checkers.
     # Each batch ends before the next eviction, so active builds keep their libraries.
-    workers = 3 if checkpoints else BUILDS
+    # An OOM retry isolates tests so the VM's OOM counter identifies the affected test.
+    workers = (1 if oom_retry else 3) if checkpoints else BUILDS
     batch = 2 * workers if checkpoints else max(1, len(pending))
     cache = Path.home() / '.cache/leap/native/env'
     with ThreadPoolExecutor(workers) as ex:
@@ -478,6 +522,8 @@ def build_shard(work, targets, checkpoints, results):
 if __name__ == '__main__':
     if sys.argv[1] == 'prepare':
         prepare()
+    elif sys.argv[1] == 'exports':
+        exports()
     else:
         k, n = map(int, sys.argv[3].split('/'))
         try:

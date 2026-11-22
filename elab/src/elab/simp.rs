@@ -180,6 +180,8 @@ pub enum UnfoldPre {
     Conditionals { use_decide: bool },
     /// `split`'s `simpMatchCore`: an application of the matcher reduced, or else rewritten by its equation.
     Match { matcher: Name, eqn: Name, arity: usize },
+    /// `WF.mkUnfoldProof` moves an extra argument into the matcher's alternatives.
+    MatcherPushArg,
 }
 
 /// The proof of a local theorem: a constant (instantiated with fresh universe levels at each
@@ -725,6 +727,11 @@ impl<C: Core> Elab<C> {
                     return Ok(Step::Done(SRes::same(r)));
                 }
                 UnfoldPre::Conditionals { use_decide } => return self.split_conditional_pre(ctx, e, use_decide),
+                UnfoldPre::MatcherPushArg => {
+                    let head_beta = self.m.st().head_beta(e);
+                    let result = self.push_matcher_arg_step(head_beta)?;
+                    return Ok(Step::Continue(result.map(|(expr, proof)| SRes { expr, proof: Some(proof) })));
+                }
                 UnfoldPre::Matchers => {
                     let Some(app) = self.match_matcher_app(e, false) else { return Ok(Step::Continue(None)) };
                     if let crate::meta::whnf::Matcher::Reduced(r) = self.m.reduce_matcher(e) {
@@ -1005,7 +1012,7 @@ impl<C: Core> Elab<C> {
         ctx.seval = true;
         ctx.ground_trace = outer.ground_trace;
         ctx.simprocs = false;
-        self.add_set_unfolds(&mut ctx, set);
+        self.add_set_state(&mut ctx, set);
         self.lean_meta_simprocs(&mut ctx, true, &[set], &[])?;
         ctx.steps = outer.steps;
         ctx.stats.diag = std::mem::take(&mut outer.stats.diag);
@@ -2506,7 +2513,7 @@ impl<C: Core> Elab<C> {
         let sets = ctx.sets.clone();
         for gi in 0..sets.len().max(1) {
             let set = sets.get(gi).copied();
-            let (mapped, added, added_from) = set.and_then(|set| self.m.info().simp_set(set))
+            let (mapped, added, added_from) = set.and_then(|set| self.m.simp_set(set))
                 .map_or((None, None, 0), |s| (s.trie(post), s.added_trie(post).map(std::ptr::from_ref), s.added_from()));
             // The set is not modified while computing query keys.
             let added = added.map(|t| unsafe { &*t });
@@ -2519,15 +2526,16 @@ impl<C: Core> Elab<C> {
                     eprintln!("  local candidates {} for {}", count, self.show(e));
                 }
             }
-            let view = set.and_then(|set| self.m.info().simp_set(set));
-            // (the set of a global theorem; theorem index; extra arguments; priority)
+            let view = set.and_then(|set| self.m.simp_set(set));
+            // (the set of a global theorem; the index of the theorem record whose content the entry holds; extra
+            // arguments; priority)
             let mut cands: Vec<(Option<Name>, u32, u32, u32)> = Vec::new();
             for (matched, extra) in found {
                 match matched {
                     SimpMatch::Set(i) => {
-                        let t = view.expect("the set").thm(i);
-                        if self.m.visible_entry(t.module, t.origin) {
-                            cands.push((set, i, extra, t.prio));
+                        let s = view.expect("the set");
+                        if let Some(i) = s.matched(i) {
+                            cands.push((set, i, extra, s.thm(i).prio));
                         }
                     }
                     SimpMatch::Local(i) => {
@@ -2552,8 +2560,9 @@ impl<C: Core> Elab<C> {
                 let arity = if ctx.cfg.index { RewriteArity::Extra(args) } else { RewriteArity::Root(args) };
                 if let Some(set) = set {
                     let (origin, inv, proof, perm, rfl, scope, erased) = {
-                        let t = self.m.info().simp_set(set).expect("the set").thm(i);
-                        (t.origin, t.inv, t.proof, t.perm, t.rfl, t.scope, t.erased)
+                        let s = self.m.simp_set(set).expect("the set");
+                        let t = s.thm(i);
+                        (t.origin, t.inv, t.proof, t.perm, t.rfl, t.scope, s.erased(t.origin, t.inv))
                     };
                     let backward_only = rfl_only && !rfl;
                     let rfl = self.rfl_or_backward(rfl, LocalProof::Const(proof));
@@ -2645,7 +2654,7 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         let keys = match set {
-            Some(set) => self.m.info().simp_set(set).expect("the matched set").keys(id),
+            Some(set) => self.m.simp_set(set).expect("the matched set").keys(id),
             None => ctx.local[id as usize].keys.clone(),
         };
         if ctx.stats.diag.bad_keys.iter().any(|(o, k, _)| o.id() == origin.id() && *k == keys) {
@@ -2653,7 +2662,7 @@ impl<C: Core> Elab<C> {
         }
         let found = self.with_simp_reductions(ctx.cfg, true, |me| {
             if let Some(set) = set {
-                let s = me.m.info().simp_set(set).expect("the matched set");
+                let s = me.m.simp_set(set).expect("the matched set");
                 let (indexed, added, from) = (s.trie(post), s.added_trie(post).map(|t| t as *const Trie), s.added_from());
                 if id < from {
                     if let Some(t) = indexed {
@@ -2858,7 +2867,7 @@ impl<C: Core> Elab<C> {
             LocalProof::Const(c) => self.const_fresh_levels(c),
             LocalProof::ConstPre(c, i, inv) => {
                 let e = self.const_fresh_levels(c);
-                let ps = self.preprocess(e, inv)?;
+                let ps = self.preprocess(e, inv, true)?;
                 ps[i as usize].0
             }
             LocalProof::Eqn1(c) => self.simple_eq_thm(c)?,
@@ -2901,8 +2910,10 @@ impl<C: Core> Elab<C> {
     /// Lean's `preprocess` of a simp lemma: the proofs of equations a proof `h` stands for, under
     /// its binders: an equation itself (reversed when `inv`), `p ↔ q` as `p = q`, `a ≠ b` and `¬p`
     /// as equations with `False`, a conjunction as its two parts, any other proposition `p` as
-    /// `p = True`. Each proof is paired with the normalized statement used for the auxiliary lemma.
-    pub(super) fn preprocess(&mut self, h: Expr, inv: bool) -> R<Vec<(Expr, Expr)>> {
+    /// `p = True`. Each proof is paired with the normalized statement used for the auxiliary lemma. `←` is an error
+    /// on anything but an equation or `↔` (a conjunction's parts are each checked); a global theorem's (`global`, a
+    /// constant's) equations are checked by `checkBadRewrite`.
+    pub(super) fn preprocess(&mut self, h: Expr, inv: bool, global: bool) -> R<Vec<(Expr, Expr)>> {
         let saved = self.m.lctx();
         // At reducible transparency throughout (`withReducible` / `withSimpGlobalConfig`): `¬p` stays a negation,
         // under binders too.
@@ -2911,25 +2922,25 @@ impl<C: Core> Elab<C> {
         let r = (|| {
             let t = self.m.infer(h)?;
             let t = self.m.instantiate_mvars(t);
-            let (xs, body) = self.m.forall_telescope_reducing(t);
-            let hx = self.m.st().apps(h, &xs);
             let mut out = Vec::new();
-            self.preprocess_go(hx, body, inv, &mut out)?;
-            out.into_iter().map(|(p, t)| Ok((self.m.mk_lambda(&xs, p)?, self.m.mk_forall(&xs, t)?))).collect::<R<Vec<_>>>()
+            self.preprocess_go(h, t, inv, global, &mut out)?;
+            Ok(out)
         })();
         self.m.set_transparency(t);
         self.m.set_lctx(saved);
         r
     }
 
-    fn preprocess_go(&mut self, e: Expr, t: Expr, inv: bool, out: &mut Vec<(Expr, Expr)>) -> R<()> {
+    /// `preprocess.go`: the proofs and statements of `e : t`, under its binders.
+    fn preprocess_go(&mut self, e: Expr, t: Expr, inv: bool, global: bool, out: &mut Vec<(Expr, Expr)>) -> R<()> {
+        use crate::meta::msg_data::MsgData;
         let t = self.m.whnf_r(t);
         if matches!(self.m.st_ref().get(t), E::Pi(..)) {
             let saved = self.m.lctx();
             let (xs, body) = self.m.forall_telescope_reducing(t);
             let ex = self.m.st().apps(e, &xs);
             let mut inner = Vec::new();
-            let r = self.preprocess_go(ex, body, inv, &mut inner);
+            let r = self.preprocess_go(ex, body, inv, global, &mut inner);
             let r = r.and_then(|()| inner.into_iter().map(|(p, t)| Ok((self.m.mk_lambda(&xs, p)?, self.m.mk_forall(&xs, t)?))).collect::<R<Vec<_>>>());
             self.m.set_lctx(saved);
             out.extend(r?);
@@ -2937,31 +2948,48 @@ impl<C: Core> Elab<C> {
         }
         let (f, args) = self.m.st_ref().app_args(t);
         let name = self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c)).unwrap_or_default();
+        let false_ = self.m.n("False");
         let p = match (name.as_str(), args.len()) {
             ("Eq", 3) => {
-                if inv {
-                    self.mk_eq_symm(e)?
-                } else {
-                    e
+                if global {
+                    self.check_bad_rewrite(args[1], args[2])?;
                 }
+                if !inv {
+                    out.push((e, t));
+                    return Ok(());
+                }
+                self.mk_eq_symm(e)?
             }
             ("Iff", 2) => {
+                if global {
+                    self.check_bad_rewrite(args[0], args[1])?;
+                }
+                let ext = self.mk_const_app("propext", &[], &[args[0], args[1], e]);
+                if inv { self.mk_eq_symm(ext)? } else { ext }
+            }
+            ("Ne", 3) => {
                 if inv {
-                    let s = self.mk_const_app("Iff.symm", &[], &[args[0], args[1], e]);
-                    self.mk_const_app("propext", &[], &[args[1], args[0], s])
-                } else {
-                    self.mk_const_app("propext", &[], &[args[0], args[1], e])
+                    let eq = self.mk_eq(args[1], args[2])?;
+                    return self.throw_msg(crate::md![
+                        "Invalid `←` modifier: Cannot be applied to simp theorems of the form `a ≠ b`",
+                        MsgData::note(crate::md!["This simp theorem will rewrite", MsgData::InlineExpr(eq), "to `", MsgData::ConstName(false_), "`, which should not be applied in the reverse direction"]),
+                    ]);
+                }
+                match self.bool_not_eq(args[1], args[2], e) {
+                    Some(p) => p,
+                    None => {
+                        let eq = self.mk_eq(args[1], args[2])?;
+                        self.mk_const_app("eq_false", &[], &[eq, e])
+                    }
                 }
             }
-            _ if inv => return err("simp: invalid `←` modifier, the lemma is not an equation"),
-            ("Ne", 3) => match self.bool_not_eq(args[1], args[2], e) {
-                Some(p) => p,
-                None => {
-                    let eq = self.mk_eq(args[1], args[2])?;
-                    self.mk_const_app("eq_false", &[], &[eq, e])
-                }
-            },
             ("Not", 1) => {
+                if inv {
+                    return self.throw_msg(crate::md![
+                        "Invalid `←` modifier: Cannot be applied to simp theorems of the form `¬ P`",
+                        MsgData::note(crate::md!["This simp theorem will rewrite", MsgData::InlineExpr(args[0]), "to `", MsgData::ConstName(false_), "`, which should not be applied in the reverse direction"]),
+                    ]);
+                }
                 let (f, xs) = self.m.st_ref().app_args(args[0]);
                 let eq = self.m.st_ref().is_const_of(f, self.m.k().eq) && xs.len() == 3;
                 match eq.then(|| self.bool_not_eq(xs[1], xs[2], e)).flatten() {
@@ -2973,19 +3001,57 @@ impl<C: Core> Elab<C> {
                 let and = self.m.n("And");
                 let l = self.m.st().mk(E::Proj(and, 0, e));
                 let r = self.m.st().mk(E::Proj(and, 1, e));
-                self.preprocess_go(l, args[0], inv, out)?;
-                return self.preprocess_go(r, args[1], inv, out);
+                self.preprocess_go(l, args[0], inv, global, out)?;
+                return self.preprocess_go(r, args[1], inv, global, out);
             }
             _ => {
                 if !self.m.is_prop(t) {
                     return Ok(());
                 }
+                if inv {
+                    return self.throw_msg(crate::md![
+                        "Invalid `←` modifier: Cannot be applied to a rule that rewrites to `True`",
+                        MsgData::note(crate::md!["This simp theorem will rewrite", MsgData::InlineExpr(t), "to `True`, which should not be applied in the reverse direction"]),
+                    ]);
+                }
                 self.mk_const_app("eq_true", &[], &[t, e])
             }
         };
-        let ty = if name == "Eq" && !inv { t } else { self.m.infer(p)? };
+        let ty = self.m.infer(p)?;
         out.push((p, ty));
         Ok(())
+    }
+
+    /// Lean's `checkBadRewrite`: an equation whose left side reduces (`DiscrTree.reduceDT` at the root) to the
+    /// local variable that is its right side.
+    fn check_bad_rewrite(&mut self, lhs: Expr, rhs: Expr) -> R<()> {
+        // Under `withSimpGlobalConfig`, as the theorem's keys are computed.
+        let lhs = self.with_simp_reductions(SimpCfg::global_index(), true, |me| Ok(me.m.dt_reduce(lhs, true)))?;
+        if lhs == rhs && matches!(self.m.st_ref().get(lhs), E::FVar(_)) {
+            let eq = self.mk_eq(lhs, rhs)?;
+            return self.throw_msg(crate::md!["Invalid simp theorem: Equation is equivalent to", crate::meta::msg_data::MsgData::Indent(eq)]);
+        }
+        Ok(())
+    }
+
+    /// Lean's `shouldPreprocess`: whether the statement `ty` does not conclude in an equation (checking an equation
+    /// with `checkBadRewrite`).
+    pub(super) fn should_preprocess(&mut self, ty: Expr) -> R<bool> {
+        let saved = self.m.lctx();
+        let t = self.m.transparency();
+        self.m.set_transparency(T::Reducible);
+        let r = (|| {
+            let (_, body) = self.m.forall_telescope_reducing(ty);
+            let (f, args) = self.m.st_ref().app_args(body);
+            if self.m.st_ref().is_const_of(f, self.m.k().eq) && args.len() == 3 {
+                self.check_bad_rewrite(args[1], args[2])?;
+                return Ok(false);
+            }
+            Ok(true)
+        })();
+        self.m.set_transparency(t);
+        self.m.set_lctx(saved);
+        r
     }
 
     /// `¬(b = true)` as `b = false` (`Bool.of_not_eq_true`), and `¬(b = false)` as `b = true`.
@@ -3170,6 +3236,14 @@ impl<C: Core> Elab<C> {
     /// Lean's `dischargeEqnThmHypothesis?`: `∀ xs, eqs → False` proved by introducing its binders and solving each
     /// equation by `unifyEq?` until one closes the goal.
     fn discharge_eqn_thm_hypothesis(&mut self, e: Expr) -> R<Option<Expr>> {
+        // `withCanUnfoldAtMatcherPred`.
+        let at_matcher = self.m.set_at_matcher(true);
+        let r = self.discharge_eqn_thm_hypothesis_go(e);
+        self.m.set_at_matcher(at_matcher);
+        r
+    }
+
+    fn discharge_eqn_thm_hypothesis_go(&mut self, e: Expr) -> R<Option<Expr>> {
         let mv = self.m.new_mvar(e, crate::meta::MKind::SyntheticOpaque);
         let saved = self.m.save();
         let lctx = self.m.lctx();
@@ -3844,7 +3918,7 @@ impl<C: Core> Elab<C> {
         ctx.user_config = user_config;
         ctx.simprocs = !only && self.m.opts().simprocs;
         for set in ctx.sets.clone() {
-            self.add_set_unfolds(&mut ctx, set);
+            self.add_set_state(&mut ctx, set);
         }
         if only {
             for n in ["eq_self", "iff_self"] {
@@ -3852,11 +3926,8 @@ impl<C: Core> Elab<C> {
                 self.add_local_thm(&mut ctx, c, false, false, DEFAULT_PRIO)?;
             }
         } else {
-            // The scope's `attribute [-simp]` erasures of the default simp set and simprocs.
-            for &n in &self.scope.erased_simp.clone() {
-                self.simp_theorems_erase(&mut ctx, &super::simp_stats::Origin::decl(n), None)?;
-                ctx.erased_simprocs.insert(n);
-            }
+            // The scope's `attribute [-simp]` erasures of simprocs.
+            ctx.erased_simprocs.extend(self.scope.erased_simprocs.iter().copied());
         }
         if ctx.cfg.locals {
             self.add_simp_locals(&mut ctx, kind == SimpKind::DSimp);
@@ -3917,13 +3988,16 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// A simp set's declarations to unfold (Lean's `SimpTheorems.toUnfold`, `@[simp]` on a
-    /// definition), those of inactive scopes left out.
-    /// The declarations simp set `set` unfolds (its `toUnfold`), in `ctx` as well.
-    pub(crate) fn add_set_unfolds(&mut self, ctx: &mut SimpCtx, set: Name) {
-        let Some(s) = self.m.info().simp_set(set) else { return };
-        let ns: Vec<Name> = s.unfold().filter(|&(n, scope, m)| scope.is_none_or(|ns| self.scope.active.contains(&ns)) && self.m.visible_entry(m, n)).map(|(n, _, _)| n).collect();
-        ctx.unfold.extend(ns);
+    /// What simp set `set` brings to `ctx` besides its theorems: the declarations it unfolds (Lean's
+    /// `SimpTheorems.toUnfold`, `@[simp]` on a definition), those of inactive scopes left out, and when it is the
+    /// call's first theorem set, the module's erasures from it (`attribute [-simp]`, in its `erased`).
+    pub(crate) fn add_set_state(&mut self, ctx: &mut SimpCtx, set: Name) {
+        let Some(s) = self.m.simp_set(set) else { return };
+        let active = &self.scope.active;
+        ctx.unfold.extend(s.unfold().filter(|&(_, scope)| scope.is_none_or(|ns| active.contains(&ns))).map(|(n, _)| n));
+        if ctx.base == Some(set) {
+            ctx.erased.extend(s.erasures().map(|(n, inv)| super::simp_stats::OriginId::Decl(n, inv)));
+        }
     }
 
     pub(super) fn add_local_thm_pub(&mut self, ctx: &mut SimpCtx, c: Name) -> R<()> {
@@ -4062,22 +4136,11 @@ impl<C: Core> Elab<C> {
         let us: Vec<Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let val = self.m.st().cnst(c, &us);
         let mut out = Vec::new();
-        for (p, t) in self.preprocess(val, inv)? {
+        for (p, t) in self.preprocess(val, inv, true)? {
             let t = self.m.instantiate_mvars(t);
             out.push(self.mk_aux_lemma_kind(lparams.clone(), t, p, "_simp", true, true, inv && tagged)?);
         }
         Ok(out)
-    }
-
-    /// Whether the type of `h`, under its binders at reducible transparency, is an equation.
-    fn concludes_in_eq(&mut self, h: Expr) -> R<bool> {
-        let saved = self.m.lctx();
-        let t = self.m.infer(h)?;
-        let (_, body) = self.m.with_transparency(T::Reducible, |m| m.forall_telescope_reducing(t));
-        let (f, args) = self.m.st_ref().app_args(body);
-        let r = self.m.st_ref().is_const_of(f, self.m.k().eq) && args.len() == 3;
-        self.m.set_lctx(saved);
-        Ok(r)
     }
 
     /// The theorems `preprocess` makes of the constant `c`, with their keys and whether they are permutations.
@@ -4085,9 +4148,9 @@ impl<C: Core> Elab<C> {
         let s = self.m.save();
         self.m.enter_depth();
         let val = self.const_fresh_levels(c);
-        let ps = self.preprocess(val, inv);
+        let ps = self.preprocess(val, inv, true);
         // Lean's `shouldPreprocess`: a statement concluding in an equation is the constant itself.
-        let eq = self.concludes_in_eq(val);
+        let eq = self.m.infer(val).and_then(|t| self.should_preprocess(t)).map(|p| !p);
         self.m.exit_depth();
         self.m.restore(s);
         let ps = ps?;
@@ -4240,7 +4303,7 @@ impl<C: Core> Elab<C> {
     /// indexed under `ctx`'s index configuration.
     pub(crate) fn mk_simp_theorems_from_expr(&mut self, ctx: &SimpCtx, origin: super::simp_stats::Origin, h: Expr, ps: Levels, post: bool, inv: bool, prio: u32) -> R<Vec<LocalThm>> {
         let mut out = Vec::new();
-        for (p, _) in self.preprocess(h, inv)? {
+        for (p, _) in self.preprocess(h, inv, false)? {
             let Some((keys, perm)) = self.thm_keys(p, ctx.cfg, ctx.index_zeta_set.clone())? else { continue };
             // `mkSimpTheoremFromExpr` indexes a proof term with `noIndexAtArgs`.
             let keys = no_index_at_args(&keys);
@@ -4386,7 +4449,9 @@ impl<C: Core> Elab<C> {
         ctx.disch = Self::discharger(&stx.arg(2));
         let loc = stx.arg(5);
         let stats = self.with_simp_loop_check(&mut ctx, &args, |me, ctx| me.simp_location(ctx, &loc, goals))?;
-        if self.unused_simp_args_linter() {
+        if self.m.opts().simp_trace {
+            self.trace_simp_call(stx, &stats.used)?;
+        } else if self.unused_simp_args_linter() {
             self.warn_unused_simp_args(stx, &args, &stats.used);
         }
         self.report_simp_diag(&stats.diag)
@@ -4625,7 +4690,9 @@ impl<C: Core> Elab<C> {
             }
             Some(ng) => goals[0] = ng,
         }
-        if self.unused_simp_args_linter() {
+        if self.m.opts().simp_trace {
+            self.trace_simp_call(stx, &stats.used)?;
+        } else if self.unused_simp_args_linter() {
             self.warn_unused_simp_args(stx, &args, &stats.used);
         }
         self.report_simp_diag(&stats.diag)
@@ -4947,7 +5014,11 @@ impl<C: Core> Elab<C> {
             return err("Tactic `dsimp` does not support the `discharger` option");
         }
         let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), super::simp_args::SimpKind::DSimp, goals)?;
-        self.dsimp_at(&mut ctx, &stx.arg(5), goals)
+        self.dsimp_at(&mut ctx, &stx.arg(5), goals)?;
+        if self.m.opts().simp_trace {
+            self.trace_simp_call(stx, &ctx.stats.used)?;
+        }
+        Ok(())
     }
 }
 

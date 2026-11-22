@@ -50,7 +50,7 @@ impl<C: Core> Meta<C> {
 
     fn tactic_handler(&mut self, kind: &str, f: u32, core: bool, stx: &Stx, goals: &mut Goals) -> Result<Option<R<()>>, String> {
         let caller = self.rt.host.sync.suspend();
-        let core_state = self.rt.host.core_state;
+        let core_state = self.rt.host.core_state.get();
         if let Some(s) = core_state { frame::take_macro_scope(s); }
         let stx = syntax::to_lean(&mut self.rt.host, stx);
         let el = self.rt.host.elab();
@@ -194,6 +194,42 @@ impl<C: Core> Elab<C> {
         });
         rt.host.elab = outer;
         result.map_err(|Trap(t)| Ex::error(t))
+    }
+
+    /// Lean's `findDeprecatedArg? env decl arg`'s new parameter: `None` when `arg` is no deprecated parameter of
+    /// `decl`, `Some(None)` when it was removed. Each declaration's entries are read once per module (and again after
+    /// its `[deprecated_arg]` attribute); without the meta layer no parameter is deprecated.
+    pub(in crate::elab) fn deprecated_arg_of(&mut self, decl: Name, arg: Name) -> R<Option<Option<Name>>> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(None) };
+        if let Some(entries) = meta.rt.host.deprecated_args.get(&decl) {
+            return Ok(entries.iter().find(|(old, _)| *old == arg).map(|&(_, new)| new));
+        }
+        let rt = &mut meta.rt;
+        let outer = std::mem::replace(&mut rt.host.elab, self);
+        let result = messages::run_frame(rt, self.get_ref(), self.m.lctx(), &[], |rt, spec| {
+            let f = fun(rt, "Leap.deprecatedArgsOf");
+            let d = syntax::lean_name(&mut rt.host, decl);
+            rt.call_borrowing(f, &[spec as u64, d as u64, bx(0) as u64])
+        }).map(|out| unsafe {
+            (0..array_size(out.0)).map(|i| {
+                let pair = array_get(out.0, i);
+                let new = ctor_get(pair, 1);
+                let new = (!is_scalar(new)).then(|| syntax::native_name(&mut rt.host, ctor_get(new, 0)));
+                (syntax::native_name(&mut rt.host, ctor_get(pair, 0)), new)
+            }).collect::<Vec<_>>()
+        });
+        rt.host.elab = outer;
+        let entries = result.map_err(|Trap(t)| Ex::error(t))?;
+        let found = entries.iter().find(|(old, _)| *old == arg).map(|&(_, new)| new);
+        meta.rt.host.deprecated_args.insert(decl, entries);
+        Ok(found)
+    }
+
+    /// `decl`'s `[deprecated_arg]` entries change.
+    pub(in crate::elab) fn forget_deprecated_args(&mut self, decl: Name) {
+        if let Some(meta) = Meta::<C>::get() {
+            meta.rt.host.deprecated_args.remove(&decl);
+        }
     }
 
     pub(in crate::elab) fn lean_builtin_tactic(&mut self, decl: &str, goals: &mut Goals) -> R<()> {

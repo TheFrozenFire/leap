@@ -208,7 +208,8 @@ impl<C: Core> Elab<C> {
         }
         let cs = self.resolve_name(n, id.pre(), &[]).ok().filter(|cs| cs.len() == 1 && cs[0].1.is_empty());
         let Some(cs) = cs else {
-            return err(format!("Unknown constant `{}`", self.m.st_ref().names.display(n)));
+            // `throwUnknownConstantAt ident ident.getId`.
+            return self.with_ref(&id, |me| Err(Ex::Error(me.unknown_constant(n))));
         };
         let E::Const(c, us) = self.m.st_ref().get(cs[0].0) else { return err("resolveId? returned an unexpected expression") };
         let ci = self.m.find(c).expect("a resolved constant").clone();
@@ -323,7 +324,7 @@ impl<C: Core> Elab<C> {
         let name = self.m.n(if membership { "ForIn'.forIn'" } else { "ForIn.forIn" });
         let function = self.const_fresh(name);
         let named = [("m", monad), ("α", element_type), ("self", inst)].into_iter().map(|(name, expr)| {
-            NamedArg { name: self.m.n(name), val: Arg::Expr(expr), num_implicit: 0 }
+            NamedArg { reference: crate::syntax::Syntax::missing(), name: self.m.n(name), val: Arg::Expr(expr), num_implicit: 0 }
         }).collect();
         let args = vec![Arg::Expr(collection), Arg::Stx(stx.arg(2)), Arg::Stx(stx.arg(3))];
         self.elab_app_args(function, named, args, Some(expected), false, false, false)

@@ -123,7 +123,7 @@ pub struct Sync<C: Core> {
 /// Lean assigns the index when it declares the metavariable, including declarations a caller
 /// cannot reach from its result. Native IDs grow in declaration order. Reserve their indices
 /// together at each handoff and keep the original indices of declarations arriving from Lean.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct DeclarationIndices {
     by_native_id: Vec<usize>,
     next: usize,
@@ -192,6 +192,25 @@ impl<C: Core> Sync<C> {
             insts_of: FxHashMap::default(),
             f,
         }
+    }
+    /// The synchronization of a task that starts now in Lean code of the running one: its versions (objects
+    /// retained), depth and declaration indices. Context conversions start anew, and the names the task declares
+    /// and the universe metavariables it names are its own (`Handles::renamed`, `Handles::lmvar_log`): its versions
+    /// have seen none.
+    pub(super) fn fork(&self) -> Self {
+        let mut s = Sync::new(self.f);
+        s.versions = self.versions.iter().map(|v| {
+            inc(v.obj);
+            Version { obj: v.obj, saved: v.saved.clone(), mvars: v.mvars, open: v.open.clone(), lmvars: v.lmvars.clone(),
+                lopen: v.lopen.clone(), llog: 0, depth: v.depth, skipped: v.skipped.clone(), renamed: 0,
+                pending: v.pending.clone() }
+        }).collect();
+        s.until_collection = self.until_collection;
+        s.empty_ids = self.empty_ids.clone();
+        s.depth = self.depth;
+        s.expr_indices = self.expr_indices.clone();
+        s.level_indices = self.level_indices.clone();
+        s
     }
     pub(super) fn suspend(&mut self) -> FrameVersions<C::Saved> {
         self.scanned_revision = None;
@@ -334,12 +353,12 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
             }
             (None, None) => {
                 let id = super::env::borrowed_argument(rt, f.mk_local_decl, 1, id.borrow().raw());
-                call(rt, f.mk_local_decl, &[l as u64, id, un as u64, ty as u64, bi, d.impl_detail as u64])?
+                call(rt, f.mk_local_decl, &[l as u64, id, un as u64, ty as u64, bi, d.kind as u64])?
             },
             (Some(v), _) => {
                 let v = expr(&mut rt.host, v).into_raw();
                 let id = super::env::borrowed_argument(rt, f.mk_let_decl, 1, id.borrow().raw());
-                call(rt, f.mk_let_decl, &[l as u64, id, un as u64, ty as u64, v as u64, d.nondep as u64, d.impl_detail as u64])?
+                call(rt, f.mk_let_decl, &[l as u64, id, un as u64, ty as u64, v as u64, d.nondep as u64, d.kind as u64])?
             }
         };
         inc(l);
@@ -423,9 +442,15 @@ fn decl_bi(d: O) -> crate::expr::BI {
 
 /// Whether Lean's local declaration `d` (borrowed) is an implementation detail (`LocalDeclKind.implDetail`, after
 /// the binder info or `nondep` scalar).
-fn impl_detail(d: O) -> bool {
+/// The `LocalDeclKind` of Lean's local declaration `d` (borrowed).
+fn local_kind(d: O) -> crate::meta::LocalKind {
+    use crate::meta::LocalKind;
     let objs = if unsafe { tag(d) } == 0 { 4 } else { 5 };
-    unsafe { *ctor_scalar(d, objs, 1) == 1 }
+    match unsafe { *ctor_scalar(d, objs, 1) } {
+        0 => LocalKind::Default,
+        1 => LocalKind::ImplDetail,
+        _ => LocalKind::AuxDecl,
+    }
 }
 
 pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
@@ -531,9 +556,7 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
                 && rt.host.elab().m.fdecl(x).home == crate::meta::UNDECLARED
             {
                 rt.host.elab().m.declare_fvar(x, un, ty, val, bi, nondep);
-                if impl_detail(d) {
-                    rt.host.elab().m.set_impl_detail(x);
-                }
+                rt.host.elab().m.set_local_kind(x, local_kind(d));
                 rt.host.hs.set_fvar_decl(x, unsafe { Ref::from_raw(d) });
                 c = rt.host.elab().m.lctx();
                 continue;
@@ -541,9 +564,7 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
             // A local of a class type is a local instance, as Lean's `withLocalDecl` and `intro` make it.
             let fv = rt.host.elab().m.push_local(un, ty, val, bi, nondep);
             let x = rt.host.elab().m.fvar_id(fv);
-            if impl_detail(d) {
-                rt.host.elab().m.set_impl_detail(x);
-            }
+            rt.host.elab().m.set_local_kind(x, local_kind(d));
             rt.host.hs.retain_variable_name(unsafe { Ref::from_raw(id) });
             rt.host.hs.fvar_name.insert(x, id);
             // Lean replaced the declaration of a known ID (`replaceLocalDeclDefEq`): both stay, each in its contexts.
@@ -593,7 +614,7 @@ fn same_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, x: u32, d: O) -> R<bool> {
     let val = if unsafe { tag(d) } == 0 { None } else { Some(to_expr(&mut rt.host, unsafe { Ref::from_raw(d) }.field(4))?) };
     let m = &mut rt.host.elab().m;
     let native = m.fdecl(x).clone();
-    let same = native.impl_detail == impl_detail(d) && m.instantiate_mvars(native.ty) == m.instantiate_mvars(ty)
+    let same = native.kind == local_kind(d) && m.instantiate_mvars(native.ty) == m.instantiate_mvars(ty)
         && native.val.map(|v| m.instantiate_mvars(v)) == val.map(|v| m.instantiate_mvars(v));
     if same { rt.host.hs.set_fvar_decl(x, unsafe { Ref::from_raw(d) }); }
     Ok(same)
@@ -786,10 +807,11 @@ fn add_expr_decl(m: O, id: O, user_name: O, lctx: O, insts: O, ty: O, kind: u8, 
     }
 }
 
-fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, v: (im::HashSet<u32>, im::HashSet<u32>, usize)) -> R<(O, im::HashSet<u32>, im::HashSet<u32>, usize)> {
+/// Declare the universe metavariables named since the version `v` describes and write the assignments of `check`, its
+/// open ones assigned since, and of those named.
+fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, v: (im::HashSet<u32>, im::HashSet<u32>, usize), mut check: Vec<u32>) -> R<(O, im::HashSet<u32>, im::HashSet<u32>, usize)> {
     let f = rt.host.sync.f;
     let (mut m, (mut lmvars, mut lopen, mut llog)) = (m, v);
-    let mut check: Vec<u32> = lopen.iter().copied().collect();
     // Assigned values may name further universe metavariables, which the log then lists.
     loop {
         while llog < rt.host.hs.lmvar_log.len() {
@@ -1071,6 +1093,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             };
             rt.host.hs.retain_variable_name(unsafe { Ref::from_raw(k) });
             rt.host.hs.lmvar_name.insert(j, k);
+            rt.host.hs.lmvar_logged.insert(j);
             rt.host.sync.level_indices.imported(j, index);
             if let Some(prev) = rt.host.hs.lmvar_of.insert(NameKey(k), j) {
                 rt.host.hs.renamed.push((k, Some(prev), true));
@@ -1335,10 +1358,20 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     };
     fresh.sort_unstable();
     fresh.dedup();
-    let mut levels_new = {
+    // The open universe metavariables assigned since the version, found as the open metavariables are.
+    let lfresh: Vec<u32> = if scanned { Vec::new() } else {
         let (v, el) = (&rt.host.sync.versions[top], unsafe { &*rt.host.elab });
-        rt.host.hs.lmvar_log.len() > v.llog || !scanned && v.lopen.iter().any(|&i| el.m.lassignment(i).is_some())
+        let assigned = |i: &u32| el.m.lassignment(*i).is_some();
+        match v.saved.as_ref().and_then(|s| el.m.lassigned_since(s, v.lopen.len())) {
+            Some(mut ids) => {
+                ids.sort_unstable();
+                ids.dedup();
+                ids.into_iter().filter(|i| v.lopen.contains(i)).filter(assigned).collect()
+            }
+            None => v.lopen.iter().copied().filter(assigned).collect(),
+        }
     };
+    let mut levels_new = rt.host.hs.lmvar_log.len() > rt.host.sync.versions[top].llog || !lfresh.is_empty();
     if fresh.is_empty() && !levels_new { rt.host.sync.scanned_revision = Some(revision); }
     if fresh.is_empty() && !levels_new && roots.iter().all(|&e| !rt.host.elab().m.st_ref().ex.has_any_mvar(e)) {
         return Ok(m);
@@ -1391,7 +1424,7 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
         let v = expr(&mut rt.host, v).into_raw();
         m = assign_field(m, mctx::EASSIGNMENT, name.borrow().raw(), v);
     }
-    let (m, lmvars, lopen, llog) = add_levels(rt, m, lv)?;
+    let (m, lmvars, lopen, llog) = add_levels(rt, m, lv, lfresh)?;
     let depth = rt.host.sync.versions[top].depth;
     let saved = rt.host.elab().m.save();
     inc(m);

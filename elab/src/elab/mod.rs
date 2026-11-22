@@ -114,8 +114,8 @@ pub struct Scope {
     /// Local instances with their priorities, in the order they were added.
     pub local_instances: Vec<(Name, u32)>,
     pub erased_instances: Vec<Name>,
-    /// `attribute [-simp]` declarations.
-    pub erased_simp: Vec<Name>,
+    /// The simprocs `attribute [-simp]` erased (the simproc attribute's `erase`).
+    pub erased_simprocs: Vec<Name>,
     /// The innermost scope that delimits local simp entries.
     pub simp_depth: usize,
     pub local_red: Vec<(Name, crate::info::Red)>,
@@ -146,7 +146,7 @@ pub struct Scope {
 pub struct LocalAttrs {
     instances: Vec<(Name, u32)>,
     erased_instances: Vec<Name>,
-    erased_simp: Vec<Name>,
+    erased_simprocs: Vec<Name>,
     red: Vec<(Name, crate::info::Red)>,
 }
 
@@ -174,21 +174,21 @@ impl Scope {
     }
 
     fn local_attrs_len(&self) -> [usize; 4] {
-        [self.local_instances.len(), self.erased_instances.len(), self.erased_simp.len(), self.local_red.len()]
+        [self.local_instances.len(), self.erased_instances.len(), self.erased_simprocs.len(), self.local_red.len()]
     }
     /// The local attribute entries added since the lengths `local_attrs_len` gave.
     fn local_attrs_since(&self, [a, b, c, d]: [usize; 4]) -> LocalAttrs {
         LocalAttrs {
             instances: self.local_instances[a..].to_vec(),
             erased_instances: self.erased_instances[b..].to_vec(),
-            erased_simp: self.erased_simp[c..].to_vec(),
+            erased_simprocs: self.erased_simprocs[c..].to_vec(),
             red: self.local_red[d..].to_vec(),
         }
     }
     fn add_local_attrs(&mut self, l: LocalAttrs) {
         self.local_instances.extend(l.instances);
         self.erased_instances.extend(l.erased_instances);
-        self.erased_simp.extend(l.erased_simp);
+        self.erased_simprocs.extend(l.erased_simprocs);
         self.local_red.extend(l.red);
     }
 }
@@ -201,7 +201,9 @@ pub type SynthRefs = im::HashMap<u32, Syntax, std::hash::BuildHasherDefault<rust
 #[derive(Clone, Debug)]
 pub enum SynthKind {
     TypeClass { note: Option<crate::meta::InstanceNote> },
-    Coe { e: Expr, expected: Expr, calc: Option<calc::Endpoints> },
+    /// `.coe header? expectedType e f? mkErrorMsg?`: the error header (empty for none), the application whose argument
+    /// `e` is (for "Application type mismatch"), and `calc`'s message for its endpoints.
+    Coe { e: Expr, expected: Expr, header: String, f: Option<Expr>, calc: Option<calc::Endpoints> },
     Postponed { stx: Syntax, lctx: Ctx, context: std::rc::Rc<SavedTermContext> },
     /// A tactic's saved term reader and the conditions under which it is ready to run.
     Tactic { stx: Syntax, lctx: Ctx, context: std::rc::Rc<SavedTermContext>, kind: tactic::TacticKind, delay_on_mvars: bool },
@@ -283,6 +285,10 @@ pub struct Elab<C: Core> {
     pub scope_generation: u64,
     /// The effects of the commands since `take_effects`.
     pub effects: command::CommandEffects,
+    /// The command's realizations, each with the constants and entries it added, in order: a realization outlives
+    /// the backtracking that restores the environment around it (Lean's realization context), so its effects are the
+    /// command's while the environment keeps its constants.
+    pub(in crate::elab) realized_effects: Vec<(Vec<crate::env::Const>, command::TaggedEntries)>,
     /// The parser state the current command was parsed in, for the syntax commands and quotations.
     /// The macro scope the command being elaborated runs under (`elabCommand`'s `withFreshMacroScope`), which its
     /// quotations take.
@@ -405,9 +411,6 @@ pub struct Elab<C: Core> {
     pub after_compile_parsers: Vec<(crate::parse::state::Entry, crate::parse::module::Kind)>,
     /// The module's declarations marked `meta` (Lean's `markMeta`).
     pub marked_meta: rustc_hash::FxHashSet<Name>,
-    /// The build's modules whose code a module of the build runs at compile time (a `meta import` reaches them):
-    /// compiled as they are declared, the others' compilation postponed.
-    pub compiled_at_once: rustc_hash::FxHashSet<Name>,
     /// The entries their matcher, sparse-case and reducibility registrations replaced, restored at `reset`.
     aux_restore: Vec<decl::AuxRestore>,
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
@@ -466,6 +469,9 @@ pub struct Elab<C: Core> {
     pub async_proof: bool,
     /// Inside an `example`, whose environment changes Lean discards (`withoutModifyingEnv`).
     pub in_example: bool,
+    /// Whether a command starts in the public scope: its caller's environment `isExporting` (a command Lean code
+    /// elaborates under `withExporting`); a command of the file starts outside it.
+    pub command_exporting: bool,
     /// Whether the declaration's module is a `module` file (Lean's `env.header.isModule`).
     pub module_file: bool,
     /// The matcher `mk_matcher` closed, added once its info is known.
@@ -588,6 +594,7 @@ impl<C: Core> Elab<C> {
             suppress_tactic_hygiene: false,
             command_aux_name_idx: 1,
             effects: command::CommandEffects::default(),
+            realized_effects: Vec::new(),
             command_scope: 0,
             parser_view: None,
             file_text: "".into(),
@@ -642,7 +649,6 @@ impl<C: Core> Elab<C> {
             implemented_by: Vec::new(),
             after_compile_parsers: Vec::new(),
             marked_meta: Default::default(),
-            compiled_at_once: Default::default(),
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
             eqn_thm_owner: Default::default(),
@@ -667,6 +673,7 @@ impl<C: Core> Elab<C> {
             async_branch: false,
             async_proof: false,
             in_example: false,
+            command_exporting: false,
             module_file: false,
             pending_matcher: None,
             in_pattern: false,
@@ -1105,11 +1112,11 @@ impl<C: Core> Elab<C> {
                 let ty = self.m.instantiate_mvars(d.ty);
                 Err(self.inst_error(crate::meta::InstanceFailure::Stuck, vec![ty], note.as_ref()))
             }
-            Some(SynthKind::Coe { e, expected, calc }) => {
+            Some(SynthKind::Coe { e, expected, header, f, calc }) => {
                 if let Some(ends) = calc { return self.calc_failure(&ends, expected, e); }
                 let e = self.m.instantiate_mvars(e);
                 let et = self.m.infer(e)?;
-                self.throw_type_mismatch("", expected, et, e)
+                self.throw_type_mismatch_error(&header, expected, et, e, f)
             }
             Some(SynthKind::Tactic { delay_on_mvars: true, .. }) => {
                 let ty = self.m.instantiate_mvars(d.ty);
@@ -1376,14 +1383,29 @@ impl<C: Core> Elab<C> {
             let stuck: Vec<_> = self.m.postponed_levels().iter().map(|p| (p.lhs, p.rhs)).collect();
             if !self.m.process_postponed(false) {
                 // Lean's `mkLevelStuckErrorMessage` for the constraints left.
-                let shown: Vec<String> = stuck.iter().map(|&(l, r)| {
-                    let (l, r) = (self.m.st().sort(l), self.m.st().sort(r));
-                    format!("{} =?= {}", self.show(l), self.show(r))
-                }).collect();
-                return err(format!("stuck at solving universe constraint\n  {}", shown.join("\n  ")));
+                return err(self.universe_constraint_message("stuck at solving universe constraint", &stuck));
             }
         }
         Ok(())
+    }
+
+    /// Lean's `universeConstraintsCheckpoint`: `f`, then the postponed universe constraints retried, those still
+    /// stuck staying postponed and one that fails the error (`mkLevelErrorMessage`).
+    pub(super) fn universe_constraints_checkpoint<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let r = f(self)?;
+        if let Some(failed) = self.m.retry_postponed_levels() {
+            return err(self.universe_constraint_message("failed to solve universe constraint", &[failed]));
+        }
+        Ok(r)
+    }
+
+    /// `header` and the level constraints `constraints`, one per line, as Lean's level error messages show them.
+    fn universe_constraint_message(&mut self, header: &str, constraints: &[(crate::level::Level, crate::level::Level)]) -> String {
+        let shown: Vec<String> = constraints.iter().map(|&(l, r)| {
+            let (l, r) = (self.m.st().sort(l), self.m.st().sort(r));
+            format!("{} =?= {}", self.show(l), self.show(r))
+        }).collect();
+        format!("{header}\n  {}", shown.join("\n  "))
     }
 
     /// `synthesizeSyntheticMVarsUsingDefault`: synthesize with postponement, then apply default instances while
@@ -1772,26 +1794,33 @@ impl<C: Core> Elab<C> {
         Err(Ex::Error(self.structured_message("Type mismatch".into(), msg)))
     }
 
+    /// Lean's `throwTypeMismatchError header? expectedType eType e f?`: for an argument of the application `f`,
+    /// `throwAppTypeMismatch`.
+    fn throw_type_mismatch_error<T>(&mut self, header: &str, expected: Expr, et: Expr, e: Expr, f: Option<Expr>) -> R<T> {
+        let Some(f) = f else { return self.throw_type_mismatch(header, expected, et, e) };
+        let e = self.m.instantiate_mvars(e);
+        let args = vec![self.m.instantiate_mvars(f), e];
+        let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AppTypeMismatch, args };
+        Err(Ex::Error(self.structured_message("Application type mismatch".into(), msg)))
+    }
+
+    /// Lean's `mkCoe`: the coercion, else postponed while it cannot be decided; when there is none or it fails (any
+    /// exception but a runtime one), `throwTypeMismatchError`.
     fn mk_coe(&mut self, expected: Expr, e: Expr, f: Option<Expr>, header: &str) -> R<Expr> {
         match self.coerce_with_info(e, expected) {
             Ok(Some(c)) => Ok(c),
-            Ok(None) => {
-                let et = self.m.infer(e)?;
-                // `throwTypeMismatchError` with `f?`.
-                let Some(f) = f else { return self.throw_type_mismatch(header, expected, et, e) };
-                let e = self.m.instantiate_mvars(e);
-                let args = vec![self.m.instantiate_mvars(f), e];
-                let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AppTypeMismatch, args };
-                Err(Ex::Error(self.structured_message("Application type mismatch".into(), msg)))
-            }
             Err(Ex::Stuck) => {
-                // Delay the coercion until the types are known.
+                // `.undef`: delay the coercion until the types are known.
                 let mv = self.m.new_mvar(expected, MKind::SyntheticOpaque);
                 let id = self.mvar_id(mv);
-                self.register(id, SynthKind::Coe { e, expected, calc: None });
+                self.register(id, SynthKind::Coe { e, expected, header: header.to_string(), f, calc: None });
                 Ok(mv)
             }
-            Err(x) => Err(x),
+            Err(ex) if ex.is_runtime() || matches!(ex, Ex::Internal(_)) => Err(ex),
+            Ok(None) | Err(_) => {
+                let et = self.m.infer(e)?;
+                self.throw_type_mismatch_error(header, expected, et, e, f)
+            }
         }
     }
 
@@ -2048,20 +2077,28 @@ impl<C: Core> Elab<C> {
         let max = self.m.opts().max_universe_offset;
         match text.parse::<u64>() {
             Ok(v) if v <= max => Ok(v),
-            _ => err(format!("Universe level offset `{text}` exceeds maximum offset `{max}`\n\nNote: This code is probably misusing universe levels, since they are usually small natural numbers. If you are confident this is not the case, you can increase the limit using `set_option maxUniverseOffset <limit>`")),
+            _ => self.throw_msg(crate::md![
+                format!("Universe level offset `{text}` exceeds maximum offset `{max}`"),
+                crate::meta::msg_data::MsgData::Note(vec!["This code is probably misusing universe levels, since they are usually small natural numbers. If you are confident this is not the case, you can increase the limit using `set_option maxUniverseOffset <limit>`".into()]),
+            ]),
         }
     }
 
+    /// Lean's `elabLevel`, at the level's syntax (`withRef stx`).
     pub fn elab_level(&mut self, stx: &Syntax) -> R<Level> {
+        self.with_ref(stx, |me| me.elab_level_core(stx))
+    }
+
+    fn elab_level_core(&mut self, stx: &Syntax) -> R<Level> {
         let k = stx.kind();
         if k == self.k.level_num || k == self.k.num {
-            let v = self.with_ref(stx, |e| e.universe_offset(stx.arg(0).atom_val().unwrap_or("0")))?;
+            let v = self.universe_offset(stx.arg(0).atom_val().unwrap_or("0"))?;
             return Ok(self.m.st().lv.of_nat(v));
         }
         if k == self.k.level_add_lit {
             let l = self.elab_level(&stx.arg(0))?;
             let n = stx.arg(2);
-            let v = self.with_ref(stx, |e| e.universe_offset(n.arg(0).atom_val().or(n.atom_val()).unwrap_or("0")))?;
+            let v = self.universe_offset(n.arg(0).atom_val().or(n.atom_val()).unwrap_or("0"))?;
             return Ok(self.m.st().lv.add_offset(l, v));
         }
         let kk = &self.k;
@@ -2084,8 +2121,9 @@ impl<C: Core> Elab<C> {
         }
         if let Some(n) = stx.ident_name() {
             if !self.level_names.contains(&n) {
-                if self.auto_bound.is_none() || !self.auto_bound_level_ok(n) {
-                    return err(format!("unknown universe level {}", self.m.st().names.display(n)));
+                if !self.m.opts().auto_implicit || self.auto_bound.is_none() || !self.auto_bound_level_ok(n) {
+                    use crate::meta::msg_data::MsgData;
+                    return self.throw_msg(crate::md!["unknown universe level `", MsgData::Name(n), "`"]);
                 }
                 self.level_names.push(n);
             }
@@ -2094,7 +2132,7 @@ impl<C: Core> Elab<C> {
         if stx.kind() == self.k.level_ident {
             return self.elab_level(&stx.arg(0));
         }
-        err(format!("unsupported level syntax {}", self.m.st().names.display(k)))
+        self.throw_msg(crate::md!["unexpected universe level syntax kind"])
     }
 
     /// A fresh universe parameter `u_i`, the first unused (`mkFreshLevelParam`), the newest of `level_names`.

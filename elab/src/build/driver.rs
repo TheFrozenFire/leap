@@ -69,7 +69,7 @@ impl Stages {
     }
 }
 
-pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>, compile_targets: bool) {
+pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>) {
     let process_tree = crate::instr::ProcessTree::start();
     let startup = crate::instr::count_with_workers();
     let recovery = Recovery::start();
@@ -172,24 +172,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         }
     }
     startup_phase("parser import plan", &mut phase);
-    // The project's modules whose code another one runs at compile time: those a `meta import` reaches. An `import all`
-    // makes a module's code available at compile time too (`IRPhases.all`); the importer's `meta` code resumes what it
-    // uses of it when it is compiled. Lean core's modules (Init, Std, Lean) are compiled at once, as stock does: their
-    // IR is the meta layer's runtime.
-    let compiled_at_once: rustc_hash::FxHashSet<crate::name::Name> = {
-        let modules = m.modules.as_ref().expect("the build's modules");
-        let roots = (layout.deps..layout.names.len()).map(|k| k as u32);
-        let core = (layout.deps..layout.names.len())
-            .filter(|&k| matches!(layout.names[k].split('.').next(), Some("Init" | "Std" | "Lean")))
-            .map(|k| modules.name(k as u32));
-        modules.compile_time_imports(roots).into_iter()
-            .filter(|&name| modules.index(name).is_some_and(|i| i as usize >= layout.deps))
-            .chain(core)
-            .collect()
-    };
-    startup_phase("compile-time import plan", &mut phase);
     let mut e = crate::elab::Elab::new(m);
-    e.compiled_at_once = compiled_at_once;
     let parser_boot = parser_bootstrap.map(|dir| load_parser_bootstrap(dir, &mut e.m.st.names));
     let boot_key = parser_bootstrap.map(|dir| super::cache::dependencies(&[dir]));
     let first_parser_name = e.m.st.names.len();
@@ -305,8 +288,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             // Messages Lean code logged outside a module's commands are not the module's.
             drop(cx.e.take_module_messages());
             let settings = settings.remove(m);
-            let complete_ir = compile_targets && (only.is_empty() || only.iter().any(|target| target == m));
-            let s = module(&mut cx, project, m, layout.stock[k], settings.as_deref().map(|raw| raw.get()), complete_ir, &mut stages);
+            let s = module(&mut cx, project, m, layout.stock[k], settings.as_deref().map(|raw| raw.get()), &mut stages);
             cx.e.leave_local_simp_scope(0);
             // The module's messages (`M.messages`, `line:column: severity: text`), as Lean's build prints them.
             let msgs = cx.e.take_module_messages();
@@ -410,7 +392,6 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     }
     status.flush().expect("write status");
     drop(status);
-    compare_revised_ir(&mut cx);
     crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
     let target_llvm = crate::elab::lean_meta::target_llvm_instructions::<crate::meta::Meta>();
     eprintln!("file build target LLVM: {:.3} G instructions", target_llvm as f64 / 1e9);
@@ -428,35 +409,6 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let (reserved, live) = lean_rt::obj::small_object_memory();
         eprintln!("runtime small objects: {reserved} bytes reserved, {live} bytes live");
     }
-}
-
-/// Refresh the comparisons of modules whose IR grew after their original status row.
-fn compare_revised_ir(cx: &mut Cx) {
-    let revised = crate::elab::lean_meta::flush_compiler_producers(&mut cx.e).expect("write deferred compiler entries");
-    if revised.is_empty() { return; }
-    let path = cx.out.join("status.jsonl");
-    let original = std::fs::read_to_string(&path).expect("read status");
-    let mut status = String::with_capacity(original.len());
-    for text in original.lines() {
-        let mut row: serde_json::Value = serde_json::from_str(text).expect("a module status");
-        let module = row["module"].as_str().expect("the module name");
-        if revised.contains(module) {
-            let path = cx.out.join(format!("{module}.diff.json"));
-            let mut diff: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).expect("read module differences"))
-                .expect("module differences");
-            let (summary, ir) = compare_ir(&mut cx.e, module);
-            diff["ir"] = ir;
-            std::fs::write(path, format!("{diff}\n")).expect("write the module's differences");
-            row["irDifference"] = json!(summary);
-            status.push_str(&row.to_string());
-        } else {
-            status.push_str(text);
-        }
-        status.push('\n');
-    }
-    let temporary = path.with_extension("tmp");
-    std::fs::write(&temporary, status).expect("write revised status");
-    std::fs::rename(temporary, path).expect("publish revised status");
 }
 
 fn compare_ir(e: &mut crate::elab::Elab<crate::meta::Meta>, module: &str) -> (Option<String>, serde_json::Value) {
@@ -571,7 +523,7 @@ pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
 
 /// Build module `m` of the project: its header, then each command parsed with the parser state the commands
 /// before it left, elaborated, and its constants checked; then its output written and compared with stock's.
-fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&str>, complete_ir: bool, stages: &mut Stages) -> Status {
+fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&str>, stages: &mut Stages) -> Status {
     use crate::elab::command::ParserEffect;
     use crate::parse::module::Frontend;
     use crate::parse::parsers::Src;
@@ -617,12 +569,6 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     e.file_lines.clone_from(&fe.file.lines);
     if let Err(reason) = crate::elab::lean_meta::begin_module(e, &file.to_string_lossy(), &text, settings) {
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
-    }
-    // Lean's commands and attributes compile their own declarations with this same module policy.
-    let postpone = "compiler.postponeCompile";
-    if !e.project_options.iter().any(|(key, _)| key == postpone) {
-        let defer = !e.compiled_at_once.contains(&name);
-        e.project_options.push((postpone.into(), defer.to_string()));
     }
     crate::tactic_dump::options(e);
     for (key, value) in &e.project_options { e.m.project_opts.set(key, value); }
@@ -756,7 +702,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
                 }
             }
             consts.extend(effects.consts);
-            entries.extend(effects.entries);
+            entries.extend(effects.entries.into_records());
             let handler: std::rc::Rc<str> = "".into();
             for (at, (c, scope)) in effects.commands.into_iter().enumerate() {
                 todo.insert(at, (c, handler.clone(), Some(scope)));
@@ -799,20 +745,6 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     }
     if let Some(failed) = first_error {
         return failed;
-    }
-    let meta0 = meta_instructions();
-    let i0 = crate::instr::raw();
-    let compiled = e.lean_meta_finish_compilation(complete_ir);
-    crate::elab::lean_meta::take_compile_instructions(); // Included in the measured compilation interval.
-    stages.compile += crate::instr::raw() - i0;
-    let meta1 = meta_instructions();
-    for i in 0..2 { stages.compile_meta[i] += meta1[i].saturating_sub(meta0[i]); }
-    let errors = e.command_logged_errors();
-    if let Err(error) = compiled {
-        return Status::Failed { stage: "compile", command: None, line: None, kind: None, reason: message(e, error) };
-    }
-    if !errors.is_empty() {
-        return Status::Failed { stage: "compile", command: None, line: None, kind: None, reason: errors.join("\n") };
     }
     let entries = module_records(e, entries);
     let refs: Vec<&crate::env::Const> = consts.iter().collect();

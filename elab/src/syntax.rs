@@ -70,6 +70,17 @@ impl Syntax {
         }
     }
 
+    /// Lean's `Syntax.getHead?`: the leftmost positioned atom or identifier, or the leftmost node with source
+    /// information.
+    pub fn head(&self) -> Option<Syntax> {
+        match &*self.0 {
+            Node::Missing => None,
+            Node::Atom(_) | Node::Ident(..) => self.1.pos().map(|_| self.clone()),
+            Node::Node(_, children) if self.1 == Info::None => children.iter().find_map(Syntax::head),
+            Node::Node(..) => Some(self.clone()),
+        }
+    }
+
     /// Lean's `getTailInfo?`, including the trailing whitespace of an original token.
     pub fn tail_info(&self) -> Option<Info> {
         match &*self.0 {

@@ -28,20 +28,42 @@ fn instance_reducibility_is_visible_from_header_onward() {
 }
 
 #[test]
-fn deferred_compilation_publishes_in_the_producer_module() {
+fn declarations_compile_in_their_own_module() {
     let project = check_project(&[
         ("CompPoly.Bivariate.Bytes", include_str!("fixtures/compiler_producer.lean")),
         ("CompPoly", include_str!("fixtures/compiler_importer.lean")),
     ]);
     let producer = ir_names(&project, "CompPoly.Bivariate.Bytes");
     let importer = ir_names(&project, "CompPoly");
-    assert!(producer.iter().any(|name| name == "compilerFixtureProducer"), "{producer:?}");
-    assert!(producer.iter().any(|name| name == "compilerFixtureDirect"), "{producer:?}");
-    assert!(importer.iter().any(|name| name == "compilerFixtureLocal"), "{importer:?}");
-    assert!(importer.iter().any(|name| name == "compilerFixtureEvaluated"), "{importer:?}");
-    assert!(!producer.iter().any(|name| name.starts_with("compilerFixtureUnused")), "{producer:?}");
-    assert!(!importer.iter().any(|name| name.starts_with("compilerFixtureUnusedLean")), "{importer:?}");
+    for name in ["compilerFixtureProducer", "compilerFixtureDirect", "compilerFixtureUnused"] {
+        assert!(producer.iter().any(|n| n == name), "{name}: {producer:?}");
+    }
+    for name in ["compilerFixtureImporter", "compilerFixtureLocal", "compilerFixtureEvaluated", "compilerFixtureUnusedLean"] {
+        assert!(importer.iter().any(|n| n == name), "{name}: {importer:?}");
+    }
     assert!(!importer.iter().any(|name| name.starts_with("compilerFixtureProducer") || name.starts_with("compilerFixtureDirect")), "{importer:?}");
+}
+
+/// Two sibling modules declare the same constant, as Lean lets modules outside each other's import closures do (and
+/// as realized constructions often are). A worker that built one restores the other from a checkpoint: the restored
+/// module keeps its own copy, which its kernel view sees, rather than taking up its sibling's, which it does not import.
+#[test]
+fn restored_module_keeps_its_own_copy_of_a_sibling_constant() {
+    let project = fixture(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/checkpoint_duplicate_a.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/checkpoint_duplicate_b.lean")),
+        ("CompPoly", include_str!("fixtures/checkpoint_duplicate_importer.lean")),
+    ]);
+    let checkpoints = project.0.join("checkpoints");
+    std::fs::create_dir(&checkpoints).unwrap();
+    // Worker 1 owns LawfulBEq; worker 0 owns Bias and the root, and restores LawfulBEq after building Bias.
+    let first = project.0.join("out1");
+    let stderr = run_build(&project, &first, &[("LEAP_BUILD_STRIPE", "1/2".into()), ("LEAP_BUILD_CHECKPOINTS", checkpoints.clone())]);
+    assert_eq!(statuses(&first, &stderr), ["CompPoly.Data.Classes.LawfulBEq"]);
+    let second = project.0.join("out0");
+    let stderr = run_build(&project, &second, &[("LEAP_BUILD_STRIPE", "0/2".into()), ("LEAP_BUILD_CHECKPOINTS", checkpoints)]);
+    assert!(!stderr.contains("checkpoint restore"), "{stderr}");
+    assert_eq!(statuses(&second, &stderr), ["CompPoly.Data.Bytes.Bias", "CompPoly"], "LawfulBEq is restored, not elaborated");
 }
 
 fn ir_names(project: &Project, module: &str) -> Vec<String> {
@@ -94,14 +116,12 @@ fn import_index(edge: &str) -> &str {
     edge.trim_end_matches(['p', 'a', 'm'])
 }
 
-fn check_project(files: &[(&str, &str)]) -> Project {
-    let scratch = PathBuf::from(std::env::var_os("HOME").expect("home directory"))
-        .join("code/leap-scratch");
-    let dependencies = scratch.join("verif-elab/comppoly-env");
-    let lean_path = std::fs::read_to_string(dependencies.join("lean-path.txt"))
-        .expect("file-build test data; run cargo test through bench/remote/remote-run");
-    let meta = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("lean-meta/.lake/build/lib/lean");
+fn scratch() -> PathBuf {
+    PathBuf::from(std::env::var_os("HOME").expect("home directory")).join("code/leap-scratch")
+}
+
+/// A project of the fixture modules `files`, with the dependencies' export it builds on.
+fn fixture(files: &[(&str, &str)]) -> Project {
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let project = Project(std::env::temp_dir().join(format!("leap-checkpoints-{}-{nonce}", std::process::id())));
     std::fs::create_dir(&project.0).unwrap();
@@ -110,29 +130,52 @@ fn check_project(files: &[(&str, &str)]) -> Project {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, source).unwrap();
     }
-    let out = project.0.join("out");
-    let export = fixture_export(&project, dependencies.join("modules"), files);
-    let result = Command::new(env!("CARGO_BIN_EXE_leap-elab"))
-        .arg("build")
+    let export = fixture_export(&project, scratch().join("verif-elab/comppoly-env/modules"), files);
+    std::os::unix::fs::symlink(export, project.0.join("export")).unwrap();
+    project
+}
+
+/// Build `project` into `out` with the environment variables `vars`; its standard error.
+fn run_build(project: &Project, out: &std::path::Path, vars: &[(&str, PathBuf)]) -> String {
+    let scratch = scratch();
+    let dependencies = scratch.join("verif-elab/comppoly-env");
+    let lean_path = std::fs::read_to_string(dependencies.join("lean-path.txt"))
+        .expect("file-build test data; run cargo test through bench/remote/remote-run");
+    let meta = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("lean-meta/.lake/build/lib/lean");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_leap-elab"));
+    command.arg("build")
         .arg(&project.0)
-        .arg(export)
+        .arg(project.0.join("export"))
         .arg(dependencies.join("meta"))
         .arg(scratch.join("parse/stock/comppoly/export.jsonl"))
         .arg(scratch.join("kernel-deps/comppoly.ndjson"))
-        .arg(&out)
+        .arg(out)
         .arg("CompPoly")
-        .env("LEAP_LEAN_PATH", format!("{}:{}", lean_path.trim(), meta.display()))
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&result.stderr);
+        .env("LEAP_LEAN_PATH", format!("{}:{}", lean_path.trim(), meta.display()));
+    for (key, value) in vars { command.env(key, value); }
+    let result = command.output().unwrap();
+    let stderr = String::from_utf8_lossy(&result.stderr).into_owned();
     assert!(result.status.success(), "fixture build aborted: {stderr}");
+    stderr
+}
+
+/// The modules of `out`'s status rows, each built on own imports.
+fn statuses(out: &std::path::Path, stderr: &str) -> Vec<String> {
     let status = std::fs::read_to_string(out.join("status.jsonl")).unwrap();
-    let rows: Vec<serde_json::Value> = status.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
-    assert_eq!(rows.len(), files.len(), "{status}\n{stderr}");
-    for (row, &(name, _)) in rows.iter().zip(files) {
-        assert_eq!(row["module"], name, "{status}\n{stderr}");
+    status.lines().map(|line| {
+        let row: serde_json::Value = serde_json::from_str(line).unwrap();
         assert_eq!(row["status"], "built", "{status}\n{stderr}");
         assert_eq!(row["onStandIns"], false, "{status}\n{stderr}");
-    }
+        row["module"].as_str().unwrap().to_owned()
+    }).collect()
+}
+
+fn check_project(files: &[(&str, &str)]) -> Project {
+    let project = fixture(files);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, &[]);
+    let modules: Vec<&str> = files.iter().map(|&(name, _)| name).collect();
+    assert_eq!(statuses(&out, &stderr), modules, "{stderr}");
     project
 }
