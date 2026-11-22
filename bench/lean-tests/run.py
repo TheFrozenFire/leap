@@ -341,7 +341,15 @@ def build(out, shard, shards, files):
     print(f'ours passes {sum(r["pass"] for r in ours)} of {len(ours)} ({sum(r["passIgnoringEndPos"] for r in ours)} ignoring end positions)', flush=True)
 
 
+def memory_exhausted(target):
+    d, name = target.replace('«', '').replace('»', '').split('.', 1)
+    return {'dir': d, 'name': name, 'status': 'resource exhausted', 'stage': None, 'kind': None,
+            'command': None, 'line': None, 'reason': 'out of memory', 'exit': None, 'pass': False,
+            'passIgnoringEndPos': False, 'output': '', 'instructions': None}
+
+
 def build_shard(work, targets, checkpoints, results):
+    oom_retry = checkpoints is not None and os.environ.get('LEAP_TEST_OOM_RETRY') == '1'
     src, phb, inputs = work / 'src', PREP / 'header-build', PREP / 'inputs'
     src.mkdir(parents=True)
     for q in targets:
@@ -409,15 +417,17 @@ def build_shard(work, targets, checkpoints, results):
             status = run_build(
                 [str(ROOT / 'elab/target/release/leap-elab'), 'build', str(src), str(inputs / 'modules'),
                  str(inputs / 'meta'), str(inputs / 'parse.jsonl'), str(inputs / 'kernel.ndjson'), str(build), q], log)
+        exhausted = False
         if checkpoints:
             log = logfile.read_text(errors='replace')
             if 'No space left on device' in log:
                 raise OSError(errno.ENOSPC, f'No space left on device while building {q}')
-            if status == -signal.SIGKILL or oom_kills() != oom:
+            exhausted = status == -signal.SIGKILL or oom_kills() != oom
+            if exhausted and not oom_retry:
                 raise MemoryError(f'{q}: a process was killed while the test was building')
         d, name = q.replace('«', '').replace('»', '').split('.', 1)
         row, msgs = None, []
-        if (build / 'status.jsonl').is_file():
+        if not exhausted and (build / 'status.jsonl').is_file():
             for candidate in map(json.loads, (build / 'status.jsonl').read_text().splitlines()):
                 if candidate['module'].replace('«', '').replace('»', '') == f'{d}.{name}':
                     row = candidate
@@ -426,6 +436,9 @@ def build_shard(work, targets, checkpoints, results):
         shutil.rmtree(build, ignore_errors=True)
         if checkpoints:
             logfile.unlink()
+        if exhausted:
+            print(f'{q}: out of memory on the isolated retry', flush=True)
+            return memory_exhausted(q)
         output, error, guards = rendered(name, msgs)
         if row is None:
             status = 'not built'
@@ -445,7 +458,8 @@ def build_shard(work, targets, checkpoints, results):
     pending = [i for i in range(len(targets)) if i not in results]
     # Three concurrent builds leave room for their native linkers and kernel checkers.
     # Each batch ends before the next eviction, so active builds keep their libraries.
-    workers = 3 if checkpoints else BUILDS
+    # An OOM retry isolates tests so the VM's OOM counter identifies the affected test.
+    workers = (1 if oom_retry else 3) if checkpoints else BUILDS
     batch = 2 * workers if checkpoints else max(1, len(pending))
     cache = Path.home() / '.cache/leap/native/env'
     with ThreadPoolExecutor(workers) as ex:

@@ -876,7 +876,7 @@ impl<C: Core> Elab<C> {
                                 let mut vars = self.scope.vars.clone();
                                 self.add_variable(&mut vars, &b)?;
                                 let lctx = self.m.lctx();
-                                let r = self.with_command_aux_names(|me| me.elab_section_vars(&vars));
+                                let r = self.with_command_aux_names(|me| me.elab_section_vars(&vars, vars.len()));
                                 self.m.set_lctx(lctx);
                                 if let Err(e) = r {
                                     let x = self.m.st_ref().names.display(id.ident_name().unwrap_or(Name::ANON));
@@ -952,17 +952,26 @@ impl<C: Core> Elab<C> {
 
     /// `runTermElabM`'s section variables: their tactic defaults declared, then `elabBinders` of each (its name by
     /// `expandOptIdent`, then its type), under `withAutoBoundImplicit`; the locals and the auto-bound implicits.
-    pub(super) fn elab_section_vars(&mut self, vars: &[Var]) -> R<(Vec<Expr>, Vec<Expr>)> {
+    /// `runTermElabM`'s section variables `vars`: the messages elaborating `vars[..kept]` logs are dropped
+    /// (`Core.resetMessageLog`), the `variable` commands that declared them having logged them.
+    pub(super) fn elab_section_vars(&mut self, vars: &[Var], kept: usize) -> R<(Vec<Expr>, Vec<Expr>)> {
         let var_tys = self.section_var_types(vars)?;
+        let messages = self.messages.clone();
         self.with_auto_bound(|me| {
             let mut xs = Vec::new();
-            for (v, ty) in vars.iter().zip(&var_tys) {
+            for (i, (v, ty)) in vars.iter().zip(&var_tys).enumerate() {
+                if i == kept {
+                    me.messages = messages.clone();
+                }
                 let n = v.local_name(me);
                 let t = me.elab_type(ty)?;
                 me.synthesize(Postpone::Yes)?;
                 xs.push(me.m.push_local(n, t, None, v.bi, false));
             }
             me.synthesize(Postpone::No)?;
+            if kept == vars.len() {
+                me.messages = messages.clone();
+            }
             Ok(xs)
         })
     }
@@ -1070,7 +1079,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn push_fun_local(&mut self, short: Name, full: Name, ty: Expr) -> u32 {
         let f = self.m.push_local_raw(short, ty, None, BI::Default);
         let id = self.m.fvar_id(f);
-        std::rc::Rc::make_mut(&mut self.aux_rec_decls).push((id, full));
+        self.register_aux_decl(id, full);
         id
     }
 
@@ -1163,7 +1172,7 @@ impl<C: Core> Elab<C> {
     /// `withAutoBoundImplicit` pass for its section variables.
     pub(super) fn with_section_vars<T>(&mut self, vars: &[Var], f: impl FnOnce(&mut Self, Vec<Expr>) -> R<T>) -> R<T> {
         let auto_implicit = self.m.opts().auto_implicit;
-        let (var_fvars, var_autos) = self.elab_section_vars(vars)?;
+        let (var_fvars, var_autos) = self.elab_section_vars(vars, vars.len())?;
         let depth = if auto_implicit { var_autos.len() + 1 } else { 0 };
         self.with_section_depth(depth, |me| {
             let var_fvars = me.add_auto_bound(var_autos, var_fvars, &mut [])?;
