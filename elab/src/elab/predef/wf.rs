@@ -858,7 +858,7 @@ impl<C: Core> Elab<C> {
         self.m.set_transparency(Transparency::All);
         let result = (|| {
             if let Some(goal) = self.simp_target(&mut ctx, goal)? {
-                self.tac_eq_refl(&mut vec![goal])?;
+                self.mvar_refl(goal)?;
             }
             Ok(self.m.instantiate_mvars(root))
         })();
