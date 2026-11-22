@@ -1196,6 +1196,9 @@ impl<C: Core> Elab<C> {
         self.synthesize_using_default()
     }
     fn synthesize_using_default(&mut self) -> R<bool> {
+        if !self.pending.iter().any(|id| matches!(self.synth.get(id), Some(SynthKind::TypeClass { .. }))) {
+            return Ok(false);
+        }
         let pending = self.pending.clone();
         for prio in self.default_prios() {
             for &id in &pending {
@@ -1271,20 +1274,39 @@ impl<C: Core> Elab<C> {
     pub fn with_synthesize<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.with_synthesize_as(Postpone::No, f)
     }
-    /// `withSynthesize (postpone := .yes)`: synthesize what can be, leave the rest pending.
+    /// `withSynthesize (postpone := .yes)`: synthesize terms and try default instances.
     pub fn with_synthesize_partial<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.with_synthesize_as(Postpone::Yes, f)
+    }
+    /// `withSynthesizeLight`: synthesize new terms without trying default instances.
+    pub(super) fn with_synthesize_light<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.with_synthesis_scope(|me| {
+            let value = f(me)?;
+            me.synthesize(Postpone::Yes)?;
+            Ok(value)
+        })
     }
     pub(super) fn with_synthesize_as<T>(&mut self, postpone: Postpone, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.with_synthesize_stuck_tc(postpone, false, f)
     }
     /// `withSynthesize` whose synthesis is `synthesizeSyntheticMVars (postpone) (ignoreStuckTC)`.
     pub(super) fn with_synthesize_stuck_tc<T>(&mut self, postpone: Postpone, ignore_stuck_tc: bool, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.with_synthesis_scope(|me| {
+            let value = f(me)?;
+            me.synthesize_stuck_tc(postpone, ignore_stuck_tc)?;
+            if postpone == Postpone::Yes {
+                me.synthesize_default_loop()?;
+            }
+            Ok(value)
+        })
+    }
+
+    fn with_synthesis_scope<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let saved = std::mem::take(&mut self.pending);
-        let r = f(self).and_then(|x| self.synthesize_stuck_tc(postpone, ignore_stuck_tc).map(|()| x));
+        let result = f(self);
         let new = std::mem::replace(&mut self.pending, saved);
         self.pending.extend(new);
-        r
+        result
     }
     /// `synthesizeSyntheticMVars (postpone)`.
     pub fn synthesize(&mut self, postpone: Postpone) -> R<()> {
@@ -1360,6 +1382,10 @@ impl<C: Core> Elab<C> {
     /// they make progress.
     pub fn synthesize_with_defaults(&mut self) -> R<()> {
         self.synthesize(Postpone::Yes)?;
+        self.synthesize_default_loop()
+    }
+
+    fn synthesize_default_loop(&mut self) -> R<()> {
         while self.synthesize_using_default()? {
             self.synthesize(Postpone::Yes)?;
         }
@@ -1627,10 +1653,14 @@ impl<C: Core> Elab<C> {
         self.m.st().mdata(kv, e)
     }
 
+    /// Lean's `blockImplicitLambda` checks syntax after stripping parentheses.
     fn blocks_implicit_lambda(&self, stx: &Syntax) -> bool {
         let k = stx.kind();
         let kk = &self.k;
-        if k == kk.explicit || k == kk.no_implicit_lambda || k == kk.type_ascription && false || k == kk.hole || k == kk.synthetic_hole {
+        if k == kk.paren {
+            return self.blocks_implicit_lambda(&stx.arg(1));
+        }
+        if k == kk.explicit || k == kk.no_implicit_lambda || k == kk.type_ascription || k == kk.hole || k == kk.synthetic_hole {
             return true;
         }
         // `isTacticBlock` and `isExplicitApp`.
@@ -1638,19 +1668,11 @@ impl<C: Core> Elab<C> {
             return true;
         }
         if k == kk.fun_ {
-            // `fun {x} => ...` with an implicit first binder.
             let b = stx.arg(1);
             if b.kind() == kk.basic_fun {
-                let bs = b.arg(0);
-                if let Some(first) = bs.args().first()
-                    && (first.kind() == kk.implicit_binder || first.kind() == kk.inst_binder || first.kind() == kk.strict_implicit_binder)
-                {
-                    return true;
-                }
+                return b.arg(0).args().iter().any(|binder|
+                    binder.kind() == kk.implicit_binder || binder.kind() == kk.inst_binder);
             }
-        }
-        if k == kk.paren || k == kk.hygienic_paren {
-            return self.blocks_implicit_lambda(&stx.arg(1));
         }
         false
     }
