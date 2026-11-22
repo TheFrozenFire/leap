@@ -778,6 +778,8 @@ fn replace_with<T>(path: &Path, write: impl FnOnce(&mut std::fs::File) -> std::i
     let result = (|| {
         let mut f = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&tmp)?;
         let value = write(&mut f)?;
+        // A cache file whose rename survives a reboot must contain the complete payload.
+        f.sync_data()?;
         drop(f);
         std::fs::rename(&tmp, path)?;
         Ok(value)
