@@ -220,7 +220,16 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.lctx();
         let r = self.ext_iff_decl(&c);
         self.m.set_lctx(lctx);
-        let (ty, value) = r?;
+        let (ty, value) = match r {
+            Err(Ex::Error(e)) => {
+                use crate::meta::msg_data::MsgData;
+                return self.throw_msg(crate::md![
+                    "Failed to generate an `ext_iff` theorem from `", MsgData::ConstName(ext), "`: ", MsgData::Captured(e),
+                    MsgData::Hint("Try `@[ext (iff := false)]` to prevent generating an `ext_iff` theorem.".into()),
+                ]);
+            }
+            r => r?,
+        };
         self.add_handler_const(crate::env::Const { name, lparams: c.lparams.clone(), ty, kind: crate::env::Kind::Thm { value, all: crate::env::Block::Alone }, unsafe_: false })?;
         if !self.m.st_ref().names.prefix(name).is_anon() {
             self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::Protected, name));
@@ -230,28 +239,52 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// `mkExtIffType` and the proof of its statement.
     fn ext_iff_decl(&mut self, c: &crate::env::Const) -> R<(Expr, Expr)> {
+        use crate::meta::msg_data::MsgData;
         let (args, ty) = self.m.forall_telescope_reducing(c.ty);
         let eq = self.m.k().eq;
         let (f, eargs) = self.m.st_ref().app_args(ty);
+        let not_eq = |me: &mut Self| me.throw_msg(crate::md![
+            "Expected a theorem proving a proposition of the form `x = y`, but `", MsgData::ConstName(c.name), "` proves",
+            MsgData::indent_d(ty),
+        ]);
         if self.m.st_ref().const_name(f) != Some(eq) || eargs.len() != 3 {
-            return err("Expected a theorem proving a proposition of the form `x = y`");
+            return not_eq(self);
         }
         let (x, y) = (eargs[1], eargs[2]);
         let (Some(xi), Some(yi)) = (args.iter().position(|&a| a == x), args.iter().position(|&a| a == y)) else {
-            return err("Expected a theorem proving a proposition of the form `x = y`");
+            return not_eq(self);
         };
         if xi + 1 != yi {
-            return err("Expected `x` and `y` to be consecutive arguments");
+            return self.throw_msg(crate::md!["Expected `", x, "` and `", y, "` to be consecutive arguments"]);
         }
         let start = yi + 1;
         let hyps: Vec<Expr> = args[start..].to_vec();
         let mut hyp_tys = Vec::new();
         for &h in &hyps {
-            if !self.m.is_proof(h) {
-                return err("all arguments after `x` and `y` must be proofs");
-            }
             hyp_tys.push(self.m.infer(h)?);
+        }
+        // `collectFVars` of the hypotheses' types.
+        let hyp_ids: Vec<u32> = hyps.iter().map(|&h| self.m.fvar_id(h)).collect();
+        let mut used = rustc_hash::FxHashSet::default();
+        for &t in &hyp_tys {
+            for v in self.fvars_of(t) {
+                used.insert(v);
+            }
+        }
+        for (&h, &id) in hyps.iter().zip(&hyp_ids) {
+            if !self.m.is_proof(h) {
+                return self.throw_msg(crate::md![
+                    "Argument `", h, "` is not a proof, but all arguments after `", x, "` and `", y, "` must be proofs",
+                ]);
+            }
+            if used.contains(&id) {
+                return self.throw_msg(crate::md![
+                    "Argument `", h, "` is depended upon by a subsequent argument, which is not supported for arguments after `", x,
+                    "` and `", y, "`",
+                ]);
+            }
         }
         let and = self.m.n("And");
         let true_c = self.m.n("True");
@@ -366,12 +399,12 @@ impl<C: Core> Elab<C> {
         match st.get(e) {
             E::Pi(x, bi, t, b) => {
                 let b = self.implicit_but_inst(b, n - 1);
-                let bi = if bi == BI::Inst || bi == BI::Implicit { bi } else { BI::Implicit };
+                let bi = if matches!(bi, BI::Default | BI::StrictImplicit) { BI::Implicit } else { bi };
                 self.m.st().pi(x, bi, t, b)
             }
             E::Lam(x, bi, t, b) => {
                 let b = self.implicit_but_inst(b, n - 1);
-                let bi = if bi == BI::Inst || bi == BI::Implicit { bi } else { BI::Implicit };
+                let bi = if matches!(bi, BI::Default | BI::StrictImplicit) { BI::Implicit } else { bi };
                 self.m.st().lam(x, bi, t, b)
             }
             _ => e,
