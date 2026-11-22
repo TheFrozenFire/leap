@@ -457,6 +457,10 @@ def termReaderFields (t : Term.Context) (c : Core.Context) :
   let flags : UInt8 := (if t.saveRecAppSyntax then 1 else 0) + (if t.isNoncomputableSection then 2 else 0)
   (t.declName?, c.openDecls, t.macroStack, t.fixedTermElabs, flags)
 
+/-- The noncomputable tag visible in the caller's environment. -/
+def isNoncomputableDecl (env : Environment) (declName : Name) : Bool :=
+  Lean.isNoncomputable env declName
+
 /-- The synthetic metavariables pending in `ts` (`Term.State.pendingMVars`), in registration order. -/
 def pendingOuts (ts : Term.State) : Array PendingOut :=
   ts.pendingMVars.reverse.toArray.filterMap fun m => ts.syntheticMVars.get? m |>.map fun d =>

@@ -81,9 +81,9 @@ pub(super) fn with_caller<C: Core, T>(rt: &mut Rt<MetaHost<C>>, term: O, core: O
     let (name, opens, reader, flags) = unsafe {
         let pair = ctor_get(fields.0, 1);
         let rest = ctor_get(pair, 1);
-        let fixed_and_save = ctor_get(rest, 1);
+        let fixed_and_flags = ctor_get(rest, 1);
         (decl_name(&mut rt.host, ctor_get(fields.0, 0)), open_decls(&mut rt.host, ctor_get(pair, 0)),
-            TermReader::from_lean(ctor_get(rest, 0), ctor_get(fixed_and_save, 0)), unbx(ctor_get(fixed_and_save, 1)))
+            TermReader::from_lean(ctor_get(rest, 0), ctor_get(fixed_and_flags, 0)), unbx(ctor_get(fixed_and_flags, 1)))
     };
     let check = super::fun(rt, "Leap.termChecksDeprecation");
     let check = rt.call_borrowing(check, &[term as u64])? != 0;

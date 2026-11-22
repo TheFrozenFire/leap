@@ -3439,7 +3439,7 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         let Some(state) = rt.host.core_state else { return Ok(self.effects.entries.contains(&tag)) };
         let env = env::State::retain(unsafe { ctor_get(*cell_val(state), 0) });
-        let f = fun(rt, "Lean.isNoncomputable");
+        let f = fun(rt, "Leap.isNoncomputableDecl");
         let name = env::State(syntax::lean_name(&mut rt.host, name));
         rt.call_borrowing(f, &[env.0 as u64, name.0 as u64])
             .map(|b| b != 0).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
