@@ -68,7 +68,7 @@ impl<C: Core> Elab<C> {
                     if i > 0 {
                         params.push(MsgData::Text(if all.len() == 2 { " and ".into() } else if i + 1 == all.len() { ", and ".into() } else { ", ".into() }));
                     }
-                    params.extend([MsgData::Text("'".into()), MsgData::InlineExpr(x), MsgData::Text("'".into())]);
+                    params.extend([MsgData::Text("'".into()), MsgData::Expr(x), MsgData::Text("'".into())]);
                 }
                 if all.is_empty() { params.push(MsgData::Text("– none –".into())); }
                 let msg = crate::md!["The termination measure of a structurally recursive function must be one of the parameters ",
