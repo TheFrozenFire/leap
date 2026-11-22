@@ -1,5 +1,5 @@
 //! Structured trace events retain the local and metavariable context of their message.
-use super::{Meta, R, msg_data::MsgData, projection::DiagnosticContext};
+use super::{Meta, R, msg_data::MsgData, projection::DiagnosticReader};
 use crate::elab::lean_meta::StructuredMessage;
 use std::rc::Rc;
 
@@ -103,10 +103,8 @@ impl Meta {
     }
 
     fn trace_message(&mut self, data: MsgData) -> StructuredMessage {
-        let mut roots = Vec::new();
-        data.roots(&mut self.st, &mut roots);
-        let context = DiagnosticContext::capture(self, &roots);
-        StructuredMessage::native(context, super::Msg::Data { data: Rc::new(data), roots })
+        let context = DiagnosticReader::capture(self);
+        StructuredMessage::native(context, super::Msg::Data { data: Rc::new(data) })
     }
 
     #[inline]
