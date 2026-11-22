@@ -611,7 +611,7 @@ impl Trie {
 
 impl Meta {
     /// Lean's `DiscrTree.reduceDT`.
-    fn dt_reduce(&mut self, e: Expr, root: bool) -> Expr {
+    pub(crate) fn dt_reduce(&mut self, e: Expr, root: bool) -> Expr {
         let mut e = e;
         loop {
             let e1 = self.whnf_core(e);

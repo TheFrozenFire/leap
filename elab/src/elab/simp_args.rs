@@ -107,6 +107,8 @@ impl<C: Core> Elab<C> {
                     ctx.overlay_version += 1;
                 }
                 &SimpArgResult::AddSimproc { name, post } => {
+                    // `Simprocs.addCore` takes it out of `erased`.
+                    ctx.erased_simprocs.remove(&name);
                     ctx.listed_simprocs.insert(name);
                     ctx.native_phases.insert((name, post));
                     lean_listed.push((name, post));
