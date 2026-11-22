@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# deps-lane.sh OUT: build the dependency board for this checkout, resuming incomplete parts in OUT.
+# deps-lane.sh TREE OUT: build the dependency board for checkout TREE, resuming incomplete parts in OUT.
 set -euo pipefail
-tree=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
-source "$tree/bench/remote/lib.sh"
-mkdir -p "$1"
-out=$(cd "$1" && pwd)
+source "$(dirname "$(readlink -f "$0")")/lib.sh"
+tree=$(cd "$1" && pwd)
+mkdir -p "$2"
+out=$(cd "$2" && pwd)
+board=$REMOTE_DIR/../deps-board.py
 exec 8>"$out/.lock"
 flock -n 8
 shared_pin
@@ -31,7 +32,7 @@ part() {
   t=$(date +%s)
   for try in 1 2; do
     s=0
-    (cd "$tree" && env "$@" bench/remote/remote-run bench/remote/deps-part.sh "$out" "$p") >> "$out/$p.remote.log" 2>&1 || s=$?
+    (cd "$tree" && env "$@" "$REMOTE_DIR/remote-run" bench/remote/deps-part.sh "$out" "$p") >> "$out/$p.remote.log" 2>&1 || s=$?
     if jq -e '.complete' "$out/$p/summary.json" > /dev/null 2>&1 && [ "$s" != 255 ]; then
       touch "$out/$p.done"
       break
@@ -44,6 +45,10 @@ part mathlib REMOTE_TYPE=xlarge "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib
 part small &
 part mathlib-all REMOTE_TYPE=xlarge "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib-all" &
 part lean REMOTE_TYPE=xlarge &
+while [ -n "$(jobs -pr)" ]; do
+  python3 -B "$board" "$out" --progress >/dev/null
+  sleep 60
+done
 wait
 
 : > "$out/complete.txt"
@@ -53,7 +58,7 @@ for p in "${parts[@]}"; do
   fi
 done
 echo "total: $(( $(date +%s) - start )) s" >> "$out/timing.txt"
-python3 -B "$tree/bench/deps-board.py" "$out"
+python3 -B "$board" "$out"
 if [ "$(wc -l < "$out/complete.txt")" -ne "${#parts[@]}" ]; then
   exit 1
 fi

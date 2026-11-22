@@ -87,9 +87,11 @@ cache_key() {
   printf '%s\n' "$1" "$REMOTE_SHARED_GENERATION" "$cpu" "$suite" "$(rustc --version)" "$(nproc)" | sha256sum | cut -d' ' -f1
 }
 has_reference() {
-  local key=$1 project
+  local key=$1 project artifact
   for project in comppoly compstark aeneas; do
-    [ -s "$cache/$key/files/$project/status.jsonl" ] || return 1
+    for artifact in status.jsonl memory.json memory-samples.jsonl; do
+      [ -s "$cache/$key/files/$project/$artifact" ] || return 1
+    done
   done
 }
 keep_reference() {
@@ -99,7 +101,7 @@ keep_reference() {
   stage=$(mktemp -d "$cache/.incoming.XXXXXXXX")
   for project in comppoly compstark aeneas; do
     mkdir -p "$stage/files/$project"
-    cp "$files/$project/status.jsonl" "$stage/files/$project/"
+    cp "$files/$project/"{status.jsonl,memory.json,memory-samples.jsonl} "$stage/files/$project/"
   done
   mv "$stage" "$cache/$key"
 }
