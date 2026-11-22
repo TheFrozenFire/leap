@@ -220,10 +220,18 @@ impl<C: Core> Elab<C> {
             let mut xs = Vec::new();
             let mut ys = Vec::new();
             let (mut tx, mut ty) = (ft, ft);
+            // Two `forallBoundedTelescope`s with `cleanupAnnotations`: binders exposed by `whnf`, their domains
+            // without annotations.
             for _ in 0..n {
+                for t in [&mut tx, &mut ty] {
+                    if !matches!(self.m.st_ref().get(*t), E::Pi(..)) {
+                        *t = self.m.whnf(*t);
+                    }
+                }
                 let (E::Pi(xn, _, xd, xb), E::Pi(_, _, yd, yb)) = (self.m.st_ref().get(tx), self.m.st_ref().get(ty)) else {
                     return err("hcongr: not enough arguments");
                 };
+                let (xd, yd) = (self.cleanup_annotations(xd), self.cleanup_annotations(yd));
                 let x = self.m.push_local(xn, xd, None, BI::Default, false);
                 let yn = self.m.st().names.append_after(xn, "'");
                 let y = self.m.push_local(yn, yd, None, BI::Default, false);
