@@ -52,7 +52,7 @@ impl<C: Core> Elab<C> {
         let versions = rt.host.sync.suspend();
         let ctx = self.m.lctx();
         let transparency = self.m.transparency();
-        let core_state = rt.host.core_state;
+        let core_state = rt.host.core_state.get();
         if let Some(cell) = core_state { frame::take_macro_scope(cell); }
         let trap = |Trap(s)| Ex::error(s);
         let result = (|| {

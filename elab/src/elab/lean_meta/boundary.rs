@@ -1482,6 +1482,7 @@ fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let outer_recover = std::mem::replace(&mut rt.host.elab().tactic_recover, recover);
     let r = super::term_reader::with_caller(rt, a[3] as O, a[7] as O, |rt| with_error_recovery(rt, a[3] as O, |rt|
         super::options::with_core(rt, a[7] as O, a[8] as O, |e| e.eval_tactic(&stx, &mut goals)))).and_then(|r| r);
+    let r = r.and_then(|r| commit_command_aux(rt, a[7] as O, a[8] as O).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.host.elab().tactic_recover = outer_recover;
     let r = entered_try!(rt, ms_ref, old, r);
     if rt.trace_frames
@@ -1522,6 +1523,8 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
         Msg::Instance { kind, .. } => kind.function(),
         Msg::ForwardHint { .. } => "Leap.throwForwardHint",
         Msg::PatternCount { .. } => "Leap.throwMatchPatternCount",
+        Msg::DeprecatedArg { .. } => "Leap.throwDeprecatedArg",
+        Msg::InvalidNamedArg { .. } => "Leap.throwInvalidNamedArg",
         Msg::ResolveLVal { .. } => "Leap.throwResolveLVal",
         Msg::Throw { lean, .. } => lean.name(),
         Msg::Data { .. } => "Leap.throwData",
@@ -1549,6 +1552,21 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
             let pats = patterns.iter().map(|p| super::syntax::to_lean(&mut rt.host, p)).collect::<Vec<_>>();
             vec![State(bx(*expected)), State(lean_rt::prims::array::mk_array(&pats))]
         }
+        Msg::DeprecatedArg { reference, decl, old, rename } => vec![
+            State(super::syntax::to_lean(&mut rt.host, reference)),
+            State(super::syntax::lean_name(&mut rt.host, *decl)),
+            State(super::syntax::lean_name(&mut rt.host, *old)),
+            State(bx(usize::from(*rename))),
+        ],
+        Msg::InvalidNamedArg { reference, name, function, valid } => {
+            let valid: Vec<_> = valid.iter().map(|&n| super::syntax::lean_name(&mut rt.host, n)).collect();
+            vec![
+                State(super::syntax::to_lean(&mut rt.host, reference)),
+                State(super::syntax::lean_name(&mut rt.host, *name)),
+                State(super::syntax::lean_name(&mut rt.host, *function)),
+                State(lean_rt::prims::array::mk_array(&valid)),
+            ]
+        }
         Msg::ResolveLVal { args, field_ref, full_ref } => {
             let field_ref = State(super::syntax::to_lean(&mut rt.host, field_ref));
             let full_ref = State(super::syntax::to_lean(&mut rt.host, full_ref));
@@ -1574,6 +1592,11 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
                 fixed.push(State(bx(usize::from(*many))));
             } else if let crate::meta::LeanThrow::DefEqAttr { private } = lean {
                 fixed.push(State(bx(usize::from(*private))));
+            } else if let crate::meta::LeanThrow::LValUnusableParameter { allow_named, coerced, .. } = lean {
+                fixed.push(State(bx(usize::from(*allow_named))));
+                fixed.push(State(bx(usize::from(*coerced))));
+            } else if let crate::meta::LeanThrow::LValNoParameter { coerced, .. } = lean {
+                fixed.push(State(bx(usize::from(*coerced))));
             }
             if let crate::meta::LeanThrow::RewriteEquations(decl, hint) = lean {
                 fixed.push(State(super::syntax::lean_name(&mut rt.host, *decl)));
@@ -2105,6 +2128,7 @@ fn synthesize_in<C: Core>(rt: &mut Rt<H<C>>, c: &[u64], postpone: crate::elab::P
     let trees0 = rt.host.elab().info.trees.len();
     let r = r.and_then(|()| super::term_reader::with_caller(rt, c[0] as O, c[4] as O, |rt| with_error_recovery(rt, c[0] as O, |rt|
         super::options::with_core(rt, c[4] as O, c[5] as O, |e| e.synthesize_stuck_tc(postpone, ignore_stuck_tc))))).and_then(|r| r);
+    let r = r.and_then(|r| commit_command_aux(rt, c[4] as O, c[5] as O).map(|k| r.and_then(|x| k.map(|()| x))));
     rt.host.elab().ignore_tc_failures = outer_ignore;
     let r = entered_try!(rt, c[3] as O, old, r);
     leave(rt, c[3] as O, old, &[])?;
@@ -2297,7 +2321,7 @@ fn set_computed_fields_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
     let before = rt.host.elab().effects.consts.len();
-    let r = entered_try!(rt, a[2] as O, old, super::overlay::with(rt, env, |rt| Ok(rt.host.elab().lean_computed_fields(&blocks))));
+    let r = entered_try!(rt, a[2] as O, old, for_core_state(rt, a[4] as O, |rt| super::overlay::with(rt, env, |rt| Ok(rt.host.elab().lean_computed_fields(&blocks)))));
     let names: Vec<crate::name::Name> = rt.host.elab().effects.consts[before..].iter().map(|c| c.name).collect();
     super::env::added_constants(rt, &names, a[4] as O);
     if let Err(e) = engine_err(rt, r) {
@@ -2324,12 +2348,15 @@ fn mk_aux_theorem_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     };
     entered_try!(rt, a[6] as O, old, decl_ngen_from_core(&mut rt.host, a[8] as O));
     let env = unsafe { ctor_get(*cell_val(a[8] as O), 0) };
-    let e = rt.host.elab();
-    let exporting = e.replace_exporting(super::env::exporting(env));
-    let base = e.aux_name_base;
-    let before = e.aux_decls.len();
-    let r = e.mk_aux_theorem_kind(ty, value, a[2] & 1 != 0, &kind, base, a[4] & 1 != 0);
-    e.set_exporting(exporting);
+    let before = rt.host.elab().aux_decls.len();
+    let r = for_core_state(rt, a[8] as O, |rt| {
+        let e = rt.host.elab();
+        let exporting = e.replace_exporting(super::env::exporting(env));
+        let base = e.aux_name_base;
+        let r = e.mk_aux_theorem_kind(ty, value, a[2] & 1 != 0, &kind, base, a[4] & 1 != 0);
+        e.set_exporting(exporting);
+        r
+    });
     let names: Vec<crate::name::Name> = rt.host.elab().aux_decls[before..].iter().map(|d| d.name).collect();
     decl_ngen_to_core(&mut rt.host, a[8] as O);
     super::env::added_constants(rt, &names, a[8] as O);
@@ -2770,6 +2797,15 @@ lean_rt::prim! {
 
 /// Enter the engine only for a `Core.State` carrying its environment. A separately imported Lean environment
 /// uses Lean's own elaborators on the same runtime.
+/// `f` with the Lean caller's `Core.State` reference `state` as the one the native elaborator runs in: what it adds
+/// for Lean code is in that caller's environment, as Lean's `addDecl` puts it in the environment of the code calling it.
+pub(super) fn for_core_state<C: Core, T>(rt: &mut Rt<H<C>>, state: O, f: impl FnOnce(&mut Rt<H<C>>) -> T) -> T {
+    let outer = rt.host.core_state.replace(Some(state));
+    let r = f(rt);
+    rt.host.core_state.set(outer);
+    r
+}
+
 fn in_core_environment<C: Core>(rt: &mut Rt<H<C>>, csref: O, args: &[u64], native: impl FnOnce(&mut Rt<H<C>>, &[u64]) -> R<u64>) -> R<Obj> {
     let env = unsafe { ctor_get(*cell_val(csref), 0) };
     if super::env::engine_environment(env) {

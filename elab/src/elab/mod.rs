@@ -201,7 +201,9 @@ pub type SynthRefs = im::HashMap<u32, Syntax, std::hash::BuildHasherDefault<rust
 #[derive(Clone, Debug)]
 pub enum SynthKind {
     TypeClass { note: Option<crate::meta::InstanceNote> },
-    Coe { e: Expr, expected: Expr, calc: Option<calc::Endpoints> },
+    /// `.coe header? expectedType e f? mkErrorMsg?`: the error header (empty for none), the application whose argument
+    /// `e` is (for "Application type mismatch"), and `calc`'s message for its endpoints.
+    Coe { e: Expr, expected: Expr, header: String, f: Option<Expr>, calc: Option<calc::Endpoints> },
     Postponed { stx: Syntax, lctx: Ctx, context: std::rc::Rc<SavedTermContext> },
     /// A tactic's saved term reader and the conditions under which it is ready to run.
     Tactic { stx: Syntax, lctx: Ctx, context: std::rc::Rc<SavedTermContext>, kind: tactic::TacticKind, delay_on_mvars: bool },
@@ -283,6 +285,10 @@ pub struct Elab<C: Core> {
     pub scope_generation: u64,
     /// The effects of the commands since `take_effects`.
     pub effects: command::CommandEffects,
+    /// The command's realizations, each with the constants and entries it added, in order: a realization outlives
+    /// the backtracking that restores the environment around it (Lean's realization context), so its effects are the
+    /// command's while the environment keeps its constants.
+    pub(in crate::elab) realized_effects: Vec<(Vec<crate::env::Const>, Vec<crate::record::Record>)>,
     /// The parser state the current command was parsed in, for the syntax commands and quotations.
     /// The macro scope the command being elaborated runs under (`elabCommand`'s `withFreshMacroScope`), which its
     /// quotations take.
@@ -405,9 +411,6 @@ pub struct Elab<C: Core> {
     pub after_compile_parsers: Vec<(crate::parse::state::Entry, crate::parse::module::Kind)>,
     /// The module's declarations marked `meta` (Lean's `markMeta`).
     pub marked_meta: rustc_hash::FxHashSet<Name>,
-    /// The build's modules whose code a module of the build runs at compile time (a `meta import` reaches them):
-    /// compiled as they are declared, the others' compilation postponed.
-    pub compiled_at_once: rustc_hash::FxHashSet<Name>,
     /// The entries their matcher, sparse-case and reducibility registrations replaced, restored at `reset`.
     aux_restore: Vec<decl::AuxRestore>,
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
@@ -588,6 +591,7 @@ impl<C: Core> Elab<C> {
             suppress_tactic_hygiene: false,
             command_aux_name_idx: 1,
             effects: command::CommandEffects::default(),
+            realized_effects: Vec::new(),
             command_scope: 0,
             parser_view: None,
             file_text: "".into(),
@@ -642,7 +646,6 @@ impl<C: Core> Elab<C> {
             implemented_by: Vec::new(),
             after_compile_parsers: Vec::new(),
             marked_meta: Default::default(),
-            compiled_at_once: Default::default(),
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
             eqn_thm_owner: Default::default(),
@@ -1105,11 +1108,11 @@ impl<C: Core> Elab<C> {
                 let ty = self.m.instantiate_mvars(d.ty);
                 Err(self.inst_error(crate::meta::InstanceFailure::Stuck, vec![ty], note.as_ref()))
             }
-            Some(SynthKind::Coe { e, expected, calc }) => {
+            Some(SynthKind::Coe { e, expected, header, f, calc }) => {
                 if let Some(ends) = calc { return self.calc_failure(&ends, expected, e); }
                 let e = self.m.instantiate_mvars(e);
                 let et = self.m.infer(e)?;
-                self.throw_type_mismatch("", expected, et, e)
+                self.throw_type_mismatch_error(&header, expected, et, e, f)
             }
             Some(SynthKind::Tactic { delay_on_mvars: true, .. }) => {
                 let ty = self.m.instantiate_mvars(d.ty);
@@ -1772,26 +1775,33 @@ impl<C: Core> Elab<C> {
         Err(Ex::Error(self.structured_message("Type mismatch".into(), msg)))
     }
 
+    /// Lean's `throwTypeMismatchError header? expectedType eType e f?`: for an argument of the application `f`,
+    /// `throwAppTypeMismatch`.
+    fn throw_type_mismatch_error<T>(&mut self, header: &str, expected: Expr, et: Expr, e: Expr, f: Option<Expr>) -> R<T> {
+        let Some(f) = f else { return self.throw_type_mismatch(header, expected, et, e) };
+        let e = self.m.instantiate_mvars(e);
+        let args = vec![self.m.instantiate_mvars(f), e];
+        let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AppTypeMismatch, args };
+        Err(Ex::Error(self.structured_message("Application type mismatch".into(), msg)))
+    }
+
+    /// Lean's `mkCoe`: the coercion, else postponed while it cannot be decided; when there is none or it fails (any
+    /// exception but a runtime one), `throwTypeMismatchError`.
     fn mk_coe(&mut self, expected: Expr, e: Expr, f: Option<Expr>, header: &str) -> R<Expr> {
         match self.coerce_with_info(e, expected) {
             Ok(Some(c)) => Ok(c),
-            Ok(None) => {
-                let et = self.m.infer(e)?;
-                // `throwTypeMismatchError` with `f?`.
-                let Some(f) = f else { return self.throw_type_mismatch(header, expected, et, e) };
-                let e = self.m.instantiate_mvars(e);
-                let args = vec![self.m.instantiate_mvars(f), e];
-                let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AppTypeMismatch, args };
-                Err(Ex::Error(self.structured_message("Application type mismatch".into(), msg)))
-            }
             Err(Ex::Stuck) => {
-                // Delay the coercion until the types are known.
+                // `.undef`: delay the coercion until the types are known.
                 let mv = self.m.new_mvar(expected, MKind::SyntheticOpaque);
                 let id = self.mvar_id(mv);
-                self.register(id, SynthKind::Coe { e, expected, calc: None });
+                self.register(id, SynthKind::Coe { e, expected, header: header.to_string(), f, calc: None });
                 Ok(mv)
             }
-            Err(x) => Err(x),
+            Err(ex) if ex.is_runtime() || matches!(ex, Ex::Internal(_)) => Err(ex),
+            Ok(None) | Err(_) => {
+                let et = self.m.infer(e)?;
+                self.throw_type_mismatch_error(header, expected, et, e, f)
+            }
         }
     }
 

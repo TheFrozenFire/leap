@@ -558,7 +558,7 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut 
     super::super::messages::freeze(rt);
     rt.host.adds_native = adds_native;
     rt.host.realizing = realizing;
-    rt.host.core_state = core_state;
+    rt.host.core_state.set(core_state);
     rt.host.command = command;
     rt.host.grind_simprocs = grind;
     rt.host.reducibility = reducibility;
@@ -943,7 +943,7 @@ mod tests {
             {
                 let context = rt.host.exts.realizations.context(scope(frozen));
                 assert!(context.view.base.ptr_eq(&rt.host.exts.base));
-                install_state(rt, cached_index, State(mk_string("later state"))).unwrap();
+                install_state(rt, cached_index, State(mk_string("later state")), "test").unwrap();
                 assert!(!context.view.base.ptr_eq(&rt.host.exts.base));
                 assert_eq!(version_state(rt, version, cached_index), Some(cached));
             }

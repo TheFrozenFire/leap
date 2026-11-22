@@ -372,6 +372,8 @@ pub trait Core: 'static {
     fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
     fn whnf(&mut self, e: Expr) -> Expr;
     fn whnf_r(&mut self, e: Expr) -> Expr;
+    /// Lean's `DiscrTree.reduceDT e root`.
+    fn dt_reduce(&mut self, e: Expr, root: bool) -> Expr;
     fn whnf_core(&mut self, e: Expr) -> Expr;
     fn whnf_forall(&mut self, e: Expr) -> Expr;
     fn unfold_definition(&mut self, e: Expr) -> Option<Expr>;
@@ -435,6 +437,11 @@ pub trait Core: 'static {
     fn is_prop(&mut self, e: Expr) -> bool;
     /// Lean's `evalNat`.
     fn eval_nat(&mut self, e: Expr) -> Option<num_bigint::BigUint>;
+    /// Lean's `isOffset?`: `e` as `a + k`.
+    fn is_nat_offset(&mut self, e: Expr) -> Option<(Expr, u64)>;
+    /// Lean's `withCanUnfoldAtMatcherPred` on (`true`) or off: `canUnfoldAtMatcher` in place of the transparency's and
+    /// any custom predicate. Returns the previous setting.
+    fn set_at_matcher(&mut self, on: bool) -> bool;
     fn is_proof(&mut self, e: Expr) -> bool;
     /// Field `i` of a constructor application.
     fn project_core(&mut self, e: Expr, i: u32) -> Option<Expr>;
@@ -1187,6 +1194,9 @@ impl Core for Meta {
     fn whnf_r(&mut self, e: Expr) -> Expr {
         Meta::whnf_r(self, e)
     }
+    fn dt_reduce(&mut self, e: Expr, root: bool) -> Expr {
+        Meta::dt_reduce(self, e, root)
+    }
     fn whnf_core(&mut self, e: Expr) -> Expr {
         Meta::whnf_core(self, e)
     }
@@ -1302,6 +1312,12 @@ impl Core for Meta {
 
     fn eval_nat(&mut self, e: Expr) -> Option<num_bigint::BigUint> {
         Meta::eval_nat(self, e)
+    }
+    fn is_nat_offset(&mut self, e: Expr) -> Option<(Expr, u64)> {
+        Meta::is_nat_offset(self, e)
+    }
+    fn set_at_matcher(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.at_matcher, on)
     }
     fn is_prop(&mut self, e: Expr) -> bool {
         Meta::is_prop(self, e)
