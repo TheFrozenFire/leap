@@ -179,7 +179,7 @@ impl Meta {
         // Whether synthPending may nest further depends on the option as well as the depth.
         toks.push(self.opts.max_synth_pending_depth as u32);
         toks.push(self.cfg.bits());
-        toks.push(self.opts.respect_transparency as u32 | (self.opts.respect_transparency_types as u32) << 1);
+        toks.push(self.opts.synth_options_key() as u32);
         // Of the open namespaces only those with scoped instances change answers.
         let scoped = &self.xcache.scoped;
         let mut active: Vec<u32> = self.active_ns.iter().filter(|n| scoped.contains(n)).map(|n| n.0).collect();

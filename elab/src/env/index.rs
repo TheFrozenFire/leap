@@ -111,7 +111,7 @@ mod tests {
         assert_eq!(properties[1], 257);
         assert_eq!(properties[300], u16::MAX);
         let nodes = Vec::leak((0..infos.len()).map(|n| Node::of(E::Nat(n as u64))).collect());
-        let exprs = expr::Exprs::new(expr::Base { nodes, info, table: full, properties }, vec![], vec![], vec![]);
+        let exprs = expr::Exprs::new(expr::Base { nodes: expr::BaseNodes::from_static(nodes), info, table: full, properties }, vec![], vec![], vec![]);
         for (id, entry) in infos.iter().enumerate() {
             let e = expr::Expr(id as u32);
             assert_eq!((exprs.lbr(e), exprs.flags(e)), (entry.data >> 8, entry.data & 0xff));
