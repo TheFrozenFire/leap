@@ -243,15 +243,14 @@ impl<C: Core> Elab<C> {
             let locals = self.add_auto_bound(autos, locals, &mut [])?;
             let declared = &locals[locals.len() - vars.len()..];
             self.section_fvars.extend(vars.iter().map(|v| v.uid).zip(declared.iter().copied()));
-            let (name, _) = self.with_auto_bound(|me| {
-                let xs = me.elab_binders(binders)?;
+            let (name, _) = self.with_auto_bound(|me| me.elab_binders_then(binders, |me, xs| {
                 me.without_err_to_sorry(|me| {
                     let t = me.elab_type(ty)?;
                     let t = me.m.instantiate_mvars(t);
                     let t = me.m.mk_forall(&xs, t)?;
                     me.base_name_with_suffix("inst", t)
                 })
-            })?;
+            }))?;
             Ok(name)
         })();
         let name = match name {

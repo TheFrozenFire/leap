@@ -1377,14 +1377,29 @@ impl<C: Core> Elab<C> {
             let stuck: Vec<_> = self.m.postponed_levels().iter().map(|p| (p.lhs, p.rhs)).collect();
             if !self.m.process_postponed(false) {
                 // Lean's `mkLevelStuckErrorMessage` for the constraints left.
-                let shown: Vec<String> = stuck.iter().map(|&(l, r)| {
-                    let (l, r) = (self.m.st().sort(l), self.m.st().sort(r));
-                    format!("{} =?= {}", self.show(l), self.show(r))
-                }).collect();
-                return err(format!("stuck at solving universe constraint\n  {}", shown.join("\n  ")));
+                return err(self.universe_constraint_message("stuck at solving universe constraint", &stuck));
             }
         }
         Ok(())
+    }
+
+    /// Lean's `universeConstraintsCheckpoint`: `f`, then the postponed universe constraints retried, those still
+    /// stuck staying postponed and one that fails the error (`mkLevelErrorMessage`).
+    pub(super) fn universe_constraints_checkpoint<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let r = f(self)?;
+        if let Some(failed) = self.m.retry_postponed_levels() {
+            return err(self.universe_constraint_message("failed to solve universe constraint", &[failed]));
+        }
+        Ok(r)
+    }
+
+    /// `header` and the level constraints `constraints`, one per line, as Lean's level error messages show them.
+    fn universe_constraint_message(&mut self, header: &str, constraints: &[(crate::level::Level, crate::level::Level)]) -> String {
+        let shown: Vec<String> = constraints.iter().map(|&(l, r)| {
+            let (l, r) = (self.m.st().sort(l), self.m.st().sort(r));
+            format!("{} =?= {}", self.show(l), self.show(r))
+        }).collect();
+        format!("{header}\n  {}", shown.join("\n  "))
     }
 
     /// `synthesizeSyntheticMVarsUsingDefault`: synthesize with postponement, then apply default instances while

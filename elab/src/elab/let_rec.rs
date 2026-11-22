@@ -192,12 +192,11 @@ impl<C: Core> Elab<C> {
             let binders: Vec<Syntax> = decl.arg(1).args().to_vec();
             let ty_stx = if decl.arg(2).nargs() > 0 { decl.arg(2).arg(0).arg(1) } else { self.hole() };
             let saved = self.m.lctx();
-            let r = (|| {
-                let xs = self.elab_binders(&binders)?;
-                let t = self.elab_type(&ty_stx)?;
-                self.register_custom_error_if_mvar(t, &ty_stx, |_| "failed to infer 'let rec' declaration type".into());
-                Ok((self.m.mk_forall(&xs, t)?, xs.len()))
-            })();
+            let r = self.elab_binders_then(&binders, |me, xs| {
+                let t = me.elab_type(&ty_stx)?;
+                me.register_custom_error_if_mvar(t, &ty_stx, |_| "failed to infer 'let rec' declaration type".into());
+                Ok((me.m.mk_forall(&xs, t)?, xs.len()))
+            });
             self.m.set_lctx(saved);
             let (ty, nbinders) = r?;
             let mvar = self.m.new_mvar(ty, MKind::SyntheticOpaque);

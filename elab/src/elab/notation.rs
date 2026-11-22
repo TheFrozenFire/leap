@@ -91,6 +91,10 @@ impl<C: Core> Elab<C> {
             if k == kk.app {
                 return self.elab_app_stx(stx, expected);
             }
+            // Lean's `elabPipeProj`, under `universeConstraintsCheckpoint`.
+            if k == kk.pipe_proj {
+                return self.universe_constraints_checkpoint(|me| me.elab_atom(stx, expected));
+            }
             if k == kk.explicit && !stx.arg(1).is_ident() && stx.arg(1).kind() != kk.explicit_univ && stx.arg(1).kind() != kk.proj {
                 let term = stx.arg(1);
                 // Lean's `elabExplicit` strips the parentheses of `@(term)` before disabling implicit lambdas.
