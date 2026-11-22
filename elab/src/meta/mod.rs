@@ -61,6 +61,8 @@ pub struct ErrMsg(Box<ErrBody>);
 struct ErrBody {
     reference: Option<crate::syntax::Syntax>,
     text: String,
+    /// The error name of a plain message (`throwNamedError`'s, which tags it `kindOfErrorName`).
+    error_name: Option<crate::name::Name>,
     structure: Option<crate::elab::lean_meta::StructuredMessage>,
 }
 
@@ -407,6 +409,16 @@ impl ErrMsg {
     pub(crate) fn structure(&self) -> Option<&crate::elab::lean_meta::StructuredMessage> {
         self.0.structure.as_ref()
     }
+    /// A plain message with the error name `name`, at `reference`.
+    pub(crate) fn named(text: String, name: crate::name::Name, reference: &crate::syntax::Syntax) -> Self {
+        let mut msg = ErrMsg::from(text);
+        msg.0.error_name = Some(name);
+        msg.set_ref(reference);
+        msg
+    }
+    pub(crate) fn error_name(&self) -> Option<crate::name::Name> {
+        self.0.error_name
+    }
     pub fn into_text(self) -> String {
         self.0.text
     }
@@ -417,7 +429,7 @@ impl ErrMsg {
 
 impl From<String> for ErrMsg {
     fn from(text: String) -> ErrMsg {
-        ErrMsg(Box::new(ErrBody { reference: None, text, structure: None }))
+        ErrMsg(Box::new(ErrBody { reference: None, text, error_name: None, structure: None }))
     }
 }
 

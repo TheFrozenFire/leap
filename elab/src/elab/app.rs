@@ -820,10 +820,38 @@ impl<C: Core> Elab<C> {
     /// `elabAppFnId`'s `throwUnknownIdWithSuggestions n`, at the current reference.
     pub(super) fn throw_unknown_identifier<T>(&mut self, n: Name) -> R<T> {
         let auto_bound = (self.auto_bound.is_some() || self.auto_bound_disabled) && !self.auto_bound_forbidden.contains(&n);
-        let d = self.m.st().names.erase_macro_scopes(n);
-        let text = format!("Unknown identifier `{}`", self.m.st().names.display(d));
-        let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::UnknownIdentifier { name: n, auto_bound }, args: Vec::new() };
-        Err(Ex::Error(self.structured_message(text, msg)))
+        if self.unknown_id_has_hints(n)? {
+            let d = self.m.st().names.erase_macro_scopes(n);
+            let text = format!("Unknown identifier `{}`", self.m.st().names.display(d));
+            let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::UnknownIdentifier { name: n, auto_bound }, args: Vec::new() };
+            return Err(Ex::Error(self.structured_message(text, msg)));
+        }
+        // `throwUnknownNameWithSuggestions n` with nothing to suggest: `n` as `ppConstNameWithInfos` writes an
+        // unknown constant (sanitized), and in an auto-bound context why it was not bound.
+        let shown = {
+            let names = &mut self.m.st().names;
+            let sanitized = crate::pretty::sanitize::Sanitizer::new(true).sanitize_name(names, n);
+            let sanitized = if names.has_macro_scopes(n) { sanitized } else { n };
+            crate::pretty::names::to_string(names, sanitized)
+        };
+        let mut text = format!("Unknown identifier `{shown}`");
+        if auto_bound {
+            let names = &self.m.st_ref().names;
+            let atomic = names.prefix(n).is_anon() && names.last_str(n).is_some_and(|s| !s.is_empty());
+            let allowed = self.m.opts().auto_implicit;
+            let relaxed = self.m.opts().relaxed_auto_implicit;
+            if atomic && !(allowed && (relaxed || names.last_str(n).is_some_and(super::decl::auto_bound_suffix_ok))) {
+                let why = if !allowed {
+                    "because the `autoImplicit` option is set to `false`."
+                } else {
+                    "because it has multiple characters while the `relaxedAutoImplicit` option is set to `false`."
+                };
+                text.push_str(&format!("\n\nNote: It is not possible to treat `{shown}` as an implicitly bound variable here {why}"));
+            }
+        }
+        let name = self.m.n("lean.unknownIdentifier");
+        let reference = self.get_ref().clone();
+        Err(Ex::Error(crate::meta::ErrMsg::named(text, name, &reference)))
     }
 
     /// Lean's `elabExplicitUnivs`: the levels of `.{us,*}`, right to left (`foldrM`), as auto-bound universes are

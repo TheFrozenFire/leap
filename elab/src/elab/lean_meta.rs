@@ -179,9 +179,13 @@ pub struct MetaHost<C: Core> {
     info_epoch: usize,
     /// The info tree conversion running, if any.
     info_conv: Option<Box<info::Conv>>,
-    /// The metavariable contexts info tree conversions made that frozen trees still hold, which they keep
-    /// (`info::frozen_mctx_in`).
+    /// The metavariable contexts the current top-level command's info tree conversions made, which its frozen trees
+    /// keep (`info::frozen_mctx_in`).
     frozen_mctxs: info::FrozenContexts,
+    /// The `[deprecated_arg]` entries of the declarations whose applications named arguments so far in the module.
+    pub(in crate::elab) deprecated_args: FxHashMap<crate::name::Name, Vec<(crate::name::Name, Option<crate::name::Name>)>>,
+    /// Whether Lean's unknown identifier errors add hints, by name, exporting scope and environment size.
+    pub(in crate::elab) unknown_id_hints: FxHashMap<(crate::name::Name, bool, usize), bool>,
     /// Macros and tactic elaborators by syntax kind, in import order, with the namespace scoped ones need.
     macros: FxHashMap<NameKey, Vec<Entry>>,
     /// The macro attribute's environment extension and the state used for negative lookups.
@@ -855,6 +859,8 @@ impl<C: Core> Meta<C> {
             info_epoch: 0,
             info_conv: None,
             frozen_mctxs: Default::default(),
+            deprecated_args: FxHashMap::default(),
+            unknown_id_hints: FxHashMap::default(),
             macros: FxHashMap::default(),
             macro_extension: None,
             macro_state: None,
@@ -1915,6 +1921,9 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     let saved = meta.rt.host.elab;
     meta.rt.host.elab = e as *mut Elab<C>;
     let rt = &mut meta.rt;
+    rt.host.frozen_mctxs.clear();
+    rt.host.deprecated_args.clear();
+    rt.host.unknown_id_hints.clear();
     let source = mk_string(text);
     mark_persistent(source);
     rt.host.source = source;
@@ -2561,6 +2570,8 @@ impl<C: Core> Elab<C> {
             meta.run_lean_command(f, &[stx as u64, array as u64], stx)
         })();
         meta.rt.host.elab = saved;
+        // The command's trees end with its linters.
+        meta.rt.host.frozen_mctxs.clear();
         match result {
             Ok(Some(records)) => self.take_records(records),
             Ok(None) => err("unsupported frontend linter command"),
@@ -2956,7 +2967,8 @@ impl<C: Core> Elab<C> {
             let severity = if severity == Severity::Warning && self.scope_option("warningAsError").as_deref() == Some("true") {
                 Severity::Error
             } else { severity };
-            self.messages.push(Message { line, column, end: None, name: None, severity, text: msg.into_text(), lean: None });
+            let name = msg.error_name().map(|n| self.m.st_ref().names.display(n));
+            self.messages.push(Message { line, column, end: None, name, severity, text: msg.into_text(), lean: None });
             return Ok(());
         };
         let rt = &mut meta.rt;
@@ -2975,7 +2987,8 @@ impl<C: Core> Elab<C> {
                 let text = mk_string(&msg);
                 let f = rt.find_str("Leap.nativeTextMessage").expect("Leap.nativeTextMessage");
                 let stop = stop.map_or(bx(0), |p| env::some(bx(p as usize)));
-                let m = env::State(rt.call(f, &[bx(start as usize) as u64, stop as u64, sev, text as u64, opts, bx(0) as u64])? as O);
+                let name = msg.error_name().map_or(bx(0), |n| env::some(syntax::lean_name(&mut rt.host, n)));
+                let m = env::State(rt.call(f, &[bx(start as usize) as u64, stop as u64, sev, text as u64, name as u64, opts, bx(0) as u64])? as O);
                 messages::append(rt, m.0)?;
             }
             Ok(())

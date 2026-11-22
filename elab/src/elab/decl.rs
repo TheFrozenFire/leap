@@ -1944,7 +1944,7 @@ impl<C: Core> Elab<C> {
 }
 
 /// Lean's `isValidAutoBoundSuffix`: after the first character, digits, subscripts, `_` and `'` only.
-fn auto_bound_suffix_ok(s: &str) -> bool {
+pub(super) fn auto_bound_suffix_ok(s: &str) -> bool {
     s.chars().skip(1).all(|c| {
         c.is_ascii_digit() || ('₀'..='₉').contains(&c) || (('ₐ'..='ₜ').contains(&c) && c != 'ₔ') || ('ᵢ'..='ᵪ').contains(&c) || c == '_' || c == '\''
     })

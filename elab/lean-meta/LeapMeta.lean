@@ -190,12 +190,16 @@ def messageParts (m : Message) : BaseIO (Nat × Nat × Nat × Option (Nat × Nat
 private def messageSeverity (n : Nat) : MessageSeverity :=
   match n with | 0 => .information | 1 => .warning | _ => .error
 
-/-- A plain native message in the file and options of its caller. -/
-def nativeTextMessage (pos : Nat) (stop : Option Nat) (sev : Nat) (text : String) (opts : Options) : BaseIO Message := do
+/-- A plain native message in the file and options of its caller, with its error name if any. -/
+def nativeTextMessage (pos : Nat) (stop : Option Nat) (sev : Nat) (text : String) (errorName : Option Name)
+    (opts : Options) : BaseIO Message := do
   let (fileName, map) ← fileRef.get
   let sev := messageSeverity sev
   let severity := if sev == .warning && warningAsError.get opts then .error else sev
-  return { fileName, pos := map.toPosition ⟨pos⟩, endPos := stop.map (map.toPosition ⟨·⟩), severity, data := text }
+  let data : MessageData := match errorName with
+    | some n => .tagged (kindOfErrorName n) text
+    | none => text
+  return { fileName, pos := map.toPosition ⟨pos⟩, endPos := stop.map (map.toPosition ⟨·⟩), severity, data }
 
 def throwInductiveParamMismatch (e arg param : Expr) : MetaM Unit := do
   let (arg, param) ← Meta.addPPExplicitToExposeDiff arg param
@@ -1148,10 +1152,22 @@ def throwRflUnsolved (heq : Bool) (goal : Expr) (remaining : Array Expr) : MetaM
   let msg := MessageData.tagged `Tactic.unsolvedGoals m!"unsolved goals\n{goalsToMessageData (remaining.toList.map (·.mvarId!))}"
   if heq then throwTacticEx `rfl goal.mvarId! msg else throwError msg
 
-/-- The `[deprecated_arg]` entry of parameter `argName` of `declName`, if any: its new parameter, `none` when it was
+/-- The `[deprecated_arg]` entries of `declName`: each deprecated parameter and its new parameter, `none` when it was
 removed. -/
-def deprecatedArgOf (s : FrameSpec) (declName argName : Name) : IO (Out (Option (Option Name))) :=
-  runFrame s do return (findDeprecatedArg? (← getEnv) declName argName).map (·.newArg?)
+def deprecatedArgsOf (s : FrameSpec) (declName : Name) : IO (Out (Array (Name × Option Name))) :=
+  runFrame s do
+    let some m := deprecatedArgExt.getState (← getEnv) |>.find? declName | return #[]
+    return m.foldl (init := #[]) fun acc old e => acc.push (old, e.newArg?)
+
+/-- Whether `throwUnknownNameWithSuggestions n` says more than the identifier's name: the private declaration a
+public scope cannot see, or the `suggest_for` suggestions for it. -/
+def unknownIdHasHints (s : FrameSpec) (n : Name) : IO (Out Bool) :=
+  runFrame s do
+    let env ← getEnv
+    if env.isExporting then
+      if let [_] ← withoutExporting <| resolveGlobalName (enableLog := false) n then return true
+      if (env.setExporting false).contains n then return true
+    return !(← getSuggestions n).isEmpty
 
 def matchingReflLemmas (s : FrameSpec) (rel : Expr) : IO (Out (Array Name)) :=
   runFrame s do (Meta.Rfl.reflExt.getState (← getEnv)).getMatch rel

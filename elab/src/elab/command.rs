@@ -1793,6 +1793,7 @@ impl<C: Core> Elab<C> {
                 self.lean_attribute(decl, inst, &name)
             } else { Ok(()) },
             "deprecated_arg" => return if super::lean_meta::in_file_build() {
+                self.forget_deprecated_args(decl);
                 self.lean_attribute(decl, inst, &name)
             } else { Ok(()) },
             "expose" | "no_expose" => {

@@ -128,7 +128,8 @@ pub struct Conv {
     live: bool,
 }
 
-/// The metavariable contexts conversions made, each owned so that its address names it while a tree can hold it.
+/// The metavariable contexts the current top-level command's conversions made, each owned so that its address names it
+/// while the command's trees can hold it.
 #[derive(Default)]
 pub struct FrozenContexts {
     owned: rustc_hash::FxHashSet<usize>,
@@ -136,6 +137,14 @@ pub struct FrozenContexts {
 }
 
 impl FrozenContexts {
+    /// The command's trees are gone (its linters ran, or a module begins): later trees mention none of its contexts.
+    pub(super) fn clear(&mut self) {
+        for o in self.owned.drain() {
+            dec(o as O);
+        }
+        self.live_after_sweep = 0;
+    }
+
     fn insert(&mut self, m: O) {
         // A context only this set holds is in no tree any more (a persistent one, rc 0, lives on): release those once
         // the set doubles.
