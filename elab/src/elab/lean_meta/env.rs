@@ -48,9 +48,6 @@ pub(super) fn restore_checkpoint(exts: &mut Exts, saved: Option<&Checkpoint>) {
     view.swap(exts);
 }
 mod compiler;
-pub(super) use compiler::{demanded_names, flush as flush_compiler_producers, remember as remember_compiler_producer};
-
-pub(super) fn has_pending_compilation(root: O) -> bool { !compiler::pending(root).is_empty() }
 pub(super) mod lifetimes;
 mod maps;
 pub(super) use realize::{cell_context, owned as retain_value, retain_cell_value};
@@ -258,7 +255,6 @@ fn constants_data(o: O) -> usize {
 #[derive(Default)]
 pub struct Exts {
     compiler_entries: compiler::Entries,
-    demanded_compilations: FxHashSet<compiler::Demand>,
     persistent_registry: Option<PersistentRegistry>,
     pub base: ExtensionStates,
     realizations: realize::Scopes,
@@ -273,8 +269,10 @@ pub struct Exts {
     build_data: FxHashMap<(u32, bool), State>,
     /// The image of each auxiliary declaration of the compiler (images' IR `extraConstNames`).
     extra_owners: FxHashMap<NameKey, usize>,
-    /// The IR declarations of each build module (its exported `declMapExt` entries), by name.
-    build_ir_names: FxHashMap<String, rustc_hash::FxHashSet<NameKey>>,
+    /// The build modules whose IR (`declMapExt` entries) declares each name, in the order they were added.
+    build_ir_owners: FxHashMap<NameKey, Vec<ModuleId>>,
+    /// The position of each module in the current view's build modules (`project`), for the view it was made of.
+    project_rank: Option<(crate::shared::Shared<Vec<(ModuleId, bool)>>, FxHashMap<ModuleId, usize>)>,
     /// The current view's IR extension states (`irBaseExts`), by module and extension index.
     ir_states: FxHashMap<(u32, usize), State>,
     server_states: FxHashMap<(Name, usize, OLeanLevel), State>,
@@ -343,11 +341,6 @@ pub struct Exts {
     dependency_states: FxHashMap<(usize, usize), O>,
     /// Arbitrary import folds can depend on module indices and the importing environment.
     imported_states: FxHashMap<(u32, usize), State>,
-    /// Finished producers with groups still eligible for on-demand compilation.
-    producers: FxHashMap<Name, compiler::Producer>,
-    revised_producers: FxHashMap<Name, String>,
-    /// Persistent extensions whose import arrays changed after their producer's initial export.
-    revised_compiler_extensions: FxHashSet<usize>,
     /// The IR declarations the build's finished modules export, by name.
     build_ir: FxHashMap<String, State>,
     /// The current module's constants at an epoch as a `PersistentHashMap` (`SMap.map₂`), for the last epoch asked.
@@ -1375,6 +1368,12 @@ fn bind_constants<C: Core>(rt: &mut Rt<H<C>>, names: impl ExactSizeIterator<Item
         return;
     }
     let parent = unsafe { env_epoch(ctor_get(*cell_val(state_ref), 0)) };
+    let names: Vec<(Name, bool)> = names.collect();
+    // The environment has them already (the native elaborator put them there for the same Lean code).
+    let exts = &rt.host.exts;
+    if names.iter().all(|(n, _)| exts.added_at.get(&n.0).is_some_and(|b| exts.sees_epoch(parent, b.epoch))) {
+        return;
+    }
     let module = rt.host.elab().module;
     let epoch = rt.host.exts.enter_constants_epoch_with_ownership(module, parent, names);
     set_state_epoch(rt, state_ref, epoch);
@@ -2211,18 +2210,15 @@ pub fn is_build_constant<C: Core>(rt: &mut Rt<H<C>>, n: O) -> bool {
 
 /// The build module among the current module's imports whose IR declares `n` (a Lean name, borrowed).
 fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<String> {
-    for (m, _) in rt.host.exts.project.clone().iter().copied() {
-        let m = rt.host.exts.module_name(m);
-        if !rt.host.exts.build_ir_names.contains_key(m.as_ref()) {
-            let Some(decls) = module_ir_entries(rt, &m, "Lean.IR.declMapExt") else { continue };
-            let names = (0..unsafe { array_size(decls) }).map(|k| NameKey(unsafe { ctor_get(array_get(decls, k), 0) })).collect();
-            rt.host.exts.build_ir_names.insert(m.to_string(), names);
-        }
-        if rt.host.exts.build_ir_names[m.as_ref()].contains(&NameKey(n)) {
-            return Some(m.to_string());
-        }
+    let exts = &mut rt.host.exts;
+    let owners = exts.build_ir_owners.get(&NameKey(n))?;
+    if exts.project_rank.as_ref().is_none_or(|(view, _)| !crate::shared::Shared::ptr_eq(view, &exts.project)) {
+        let rank = exts.project.iter().enumerate().map(|(k, &(m, _))| (m, k)).rev().collect();
+        exts.project_rank = Some((exts.project.clone(), rank));
     }
-    None
+    let rank = &exts.project_rank.as_ref().expect("the view's module ranks").1;
+    let owner = *owners.iter().filter(|m| rank.contains_key(m)).min_by_key(|m| rank[m])?;
+    Some(exts.module_name(owner).to_string())
 }
 
 /// The image whose IR lists `n` (a Lean name, borrowed) among its `extraConstNames`, the first in the images' order.
@@ -3024,7 +3020,6 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
 /// temporary constants belong to this view.
 pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: &[(String, bool)]) {
     rt.host.exts.diagnostic_env = None;
-    rt.host.exts.demanded_compilations.clear();
     module_indices(rt);
     let mut visible = FxHashMap::default();
     let mut missing = None;
@@ -3408,42 +3403,8 @@ impl IrDifference {
     }
 }
 
-/// The source declaration a generated IR name belongs to. A specialization is
-/// named after the callee, followed by the caller between `_at_` and `spec_N`.
-fn compilation_origin<C: Core>(rt: &mut Rt<H<C>>, mut name: Name, pending: &FxHashSet<Name>) -> Option<Name> {
-    while !name.is_anon() {
-        if pending.contains(&name) || rt.host.elab().m.env().get(name).is_some() {
-            return Some(name);
-        }
-        let names = &rt.host.elab().m.st_ref().names;
-        let prefix = names.prefix(name);
-        let specialization = names.last_str(name).and_then(|s| s.strip_prefix("spec_"))
-            .is_some_and(|s| s.parse::<usize>().is_ok());
-        if specialization {
-            let mut origin = None;
-            let mut at = prefix;
-            while !at.is_anon() {
-                if rt.host.elab().m.st_ref().names.last_str(at) == Some("_at_") {
-                    let caller = rt.host.elab().m.st().names.strip_prefix(at, prefix).expect("specialization caller suffix");
-                    if let Some(found) = compilation_origin(rt, caller, pending) {
-                        if origin.is_some_and(|old| old != found) { return None; }
-                        origin = Some(found);
-                    }
-                }
-                at = rt.host.elab().m.st_ref().names.prefix(at);
-            }
-            return origin;
-        }
-        name = prefix;
-    }
-    None
-}
-
 pub fn ir_difference<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<IrDifference, String> {
     let ours = rt.host.exts.module_ir_entries.get(module).ok_or_else(|| format!("no IR entries of {module}"))?.clone();
-    let pending: FxHashSet<Name> = compiler::pending_names(rt.host.exts.module_entries.get(module)
-        .and_then(|parts| parts[2].get(POSTPONED)).copied()).into_iter()
-        .map(|name| native_name(&mut rt.host, name.0)).collect();
     let stock_root = match rt.host.im.find_ir(module).map_err(|e| format!("{e}"))? {
         Some(ir) => ir.root,
         None => rt.host.im.find_olean(module).map_err(|e| format!("{e}"))?
@@ -3494,17 +3455,7 @@ pub fn ir_difference<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<IrDiffe
                     Some(_) => {}
                 }
             }
-            out.missing = b.iter().filter_map(|&decl| {
-                let n = name(decl);
-                if ours_names.contains(&n) { return None; }
-                if !pending.is_empty() {
-                    let id = native_name(&mut rt.host, unsafe { ctor_get(decl, 0) });
-                    if compilation_origin(rt, id, &pending).is_some_and(|owner| pending.contains(&owner)) {
-                        return None;
-                    }
-                }
-                Some(n)
-            }).collect();
+            out.missing = b.iter().map(|&decl| name(decl)).filter(|n| !ours_names.contains(n)).collect();
         } else if a.len() != b.len() || a.iter().zip(&b).any(|(&x, &y)| !cx.same(x, y)) {
             // PhaseExt exports sorted arrays of typed LCNF declarations or signatures. Their
             // bound variable IDs come from a file-wide generator private to the producer.
@@ -3620,9 +3571,6 @@ pub fn build_imports<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Vec<String>>
     Ok(builds.into_iter().map(|n| lean_rt::name::name_string(lean_name(&mut rt.host, n))).collect())
 }
 
-/// The extension of Lean's postponed compilations.
-const POSTPONED: &str = "Lean.Compiler.LCNF.postponedCompileDeclsExt";
-
 /// Take what build module `module` exports (the mapped result of `module_export`) for its importers.
 pub fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) {
     super::drop_records(module);
@@ -3634,7 +3582,6 @@ fn index_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) {
     let parts = [0, 1, 2].map(|k| Images::index_entries(unsafe { ctor_get(root, k) }));
     rt.host.exts.module_entries.insert(module.to_string(), parts);
     add_module_ir(rt, module, Images::index_entries(unsafe { ctor_get(root, 3) }));
-    rt.host.exts.build_ir_names.remove(module);
 }
 
 /// The entries build module `module`'s `.ir` holds for extension `name` (borrowed), when it has any.
@@ -3645,8 +3592,6 @@ fn module_ir_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, name: &str) -> Op
 /// Take what stock's build of `module`, standing in for ours, exports: the entries of its `.olean` parts.
 pub fn add_stand_in_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<(), String> {
     forget_record_entries(rt);
-    let name = rt.host.elab().m.st().names.of(module);
-    rt.host.exts.producers.remove(&name);
     let parts = rt.host.im.find_olean(module).map_err(|e| format!("{e}"))?
         .ok_or_else(|| format!("stock's .olean of {module} is not on the search path"))?;
     let entries = parts.map(|r| Images::index_entries(unsafe { ctor_get(r.root, lean_rt::region::module_data::ENTRIES) }));
@@ -3664,10 +3609,20 @@ pub fn add_stand_in_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<
 /// for the interpreter of a module that has `module` only in its IR closure: one that reaches it through a private
 /// import of a `meta import`ed module, which Lean's import loads at the IR phase only.
 fn add_module_ir<C: Core>(rt: &mut Rt<H<C>>, module: &str, entries: FxHashMap<String, O>) {
+    let id = rt.host.exts.intern_module(module);
+    if let Some(&decls) = rt.host.exts.module_ir_entries.get(module).and_then(|old| old.get("Lean.IR.declMapExt")) {
+        for k in 0..unsafe { array_size(decls) } {
+            let name = NameKey(unsafe { ctor_get(array_get(decls, k), 0) });
+            let owners = rt.host.exts.build_ir_owners.get_mut(&name).expect("an indexed IR declaration");
+            owners.retain(|&m| m != id);
+            if owners.is_empty() { rt.host.exts.build_ir_owners.remove(&name); }
+        }
+    }
     if let Some(&decls) = entries.get("Lean.IR.declMapExt") {
         for k in 0..unsafe { array_size(decls) } {
             let d = unsafe { array_get(decls, k) };
             rt.host.exts.build_ir.entry(lean_rt::name::name_string(unsafe { ctor_get(d, 0) })).or_insert_with(|| State::retain(d));
+            rt.host.exts.build_ir_owners.entry(NameKey(unsafe { ctor_get(d, 0) })).or_default().push(id);
         }
     }
     rt.host.exts.module_ir_entries.insert(module.to_string(), entries);
@@ -3830,7 +3785,6 @@ lean_rt::prim! {
         }
         let _meter = super::meters::enter(super::meters::Kind::Environment);
         let state = state_from_array(rt, ext.raw(), exts.raw())?;
-        let state = compiler::refresh_imported_entries(rt, ext.raw(), exts.raw(), state)?;
         Ok(unsafe { Obj::from_raw(state.into_object()) })
     }
 }
@@ -4129,34 +4083,26 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `evalConstCore (α) (env : @&) (opts : @&) (constName : @&)`: `Except String α`, the value of a nullary
     /// declaration or the closure of a function, from its IR.
-    pub(super) fn eval_const[C: Core](rt: H<C>, _alpha: Erased, env: Ref, opts: Ref, name: Ref) -> Obj {
-        owned(eval_const_at(rt, env.raw(), opts.raw(), name.raw()))
+    pub(super) fn eval_const[C: Core](rt: H<C>, _alpha: Erased, env: Ref, _opts: Ref, name: Ref) -> Obj {
+        owned(eval_const_at(rt, env.raw(), name.raw()))
     }
 }
 
-/// `evalConstCore` of `n` in `env`, using `opts` (all borrowed).
-pub(super) fn eval_const_at<C: Core>(rt: &mut Rt<H<C>>, env: O, opts: O, n: O) -> R<u64> {
-    let env = match compiler::demand_runtime(rt, env, opts, n)? {
-        Ok(env) => env,
-        Err(message) => return Ok(mk(0, &[message.into_object()], 0) as u64),
-    };
+/// `evalConstCore` of `n` in `env` (both borrowed).
+pub(super) fn eval_const_at<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<u64> {
     // The functions it runs take their IR from `env` when the runtime lacks it (`Host::resolve`).
-    rt.host.eval_envs.push(env.0);
-    let r = eval_const_in(rt, env.0, n);
+    rt.host.eval_envs.push(env);
+    let r = eval_const_in(rt, env, n);
     rt.host.eval_envs.pop();
     r
 }
 
 lean_rt::prim! {
     /// Run the environment's `main` with the shell arguments and return its process exit code.
-    pub(super) fn run_main[C: Core](rt: H<C>, env: Ref, opts: Ref, args: Ref, _w: Erased) -> u32 {
+    pub(super) fn run_main[C: Core](rt: H<C>, env: Ref, _opts: Ref, args: Ref, _w: Erased) -> u32 {
         let main = unsafe { Obj::from_raw(lean_rt::images::mk_name("main")) };
-        let env = match compiler::demand_runtime(rt, env.raw(), opts.raw(), main.borrow().raw())? {
-            Ok(env) => unsafe { Obj::from_raw(env.into_object()) },
-            Err(message) => return trap(unsafe { str_ref(message.0) }),
-        };
-        rt.host.eval_envs.push(env.borrow().raw());
-        let result = run_main_in(rt, env.borrow(), main.borrow(), args);
+        rt.host.eval_envs.push(env.raw());
+        let result = run_main_in(rt, env, main.borrow(), args);
         rt.host.eval_envs.pop();
         result
     }

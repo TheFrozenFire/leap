@@ -1792,16 +1792,10 @@ impl<C: Core> Elab<C> {
             "deprecated" => return if super::lean_meta::in_file_build() {
                 self.lean_attribute(decl, inst, &name)
             } else { Ok(()) },
-            "deprecated_arg" => {
-                let attr = inst.arg(1);
-                let Some(old_arg) = attr.arg(1).ident_name() else {
-                    return err("deprecated_arg: old parameter name expected");
-                };
-                let new_arg = if attr.arg(2).nargs() > 0 { attr.arg(2).arg(0).ident_name() } else { None };
-                let rec = crate::record::Record::DeprecatedArg { name: decl, old_arg, new_arg };
-                self.new_entries.push(rec);
-                return Ok(());
-            }
+            "deprecated_arg" => return if super::lean_meta::in_file_build() {
+                self.forget_deprecated_args(decl);
+                self.lean_attribute(decl, inst, &name)
+            } else { Ok(()) },
             "expose" | "no_expose" => {
                 return err(format!("Cannot add attribute `[{name}]`: This attribute can only be added when declaring a `def`"));
             }
@@ -2226,6 +2220,7 @@ impl<C: Core> Elab<C> {
 
     /// The effects of the commands since the last call.
     pub fn take_effects(&mut self) -> CommandEffects {
+        self.realized_effects.clear();
         let mut effects = std::mem::take(&mut self.effects);
         // `mkMapDeclarationExtension`'s export: the entries of the declarations the module's environment contains.
         if !self.branch_only_realized.is_empty() {

@@ -26,6 +26,7 @@ kinds! {
     explicit_univ = "Lean.Parser.Term.explicitUniv",
     proj = "Lean.Parser.Term.proj",
     pipe_proj = "Lean.Parser.Term.pipeProj",
+    ident_proj = "Lean.Parser.Term.identProj",
     dot_ident = "Lean.Parser.Term.dotIdent",
     hole = "Lean.Parser.Term.hole",
     synthetic_hole = "Lean.Parser.Term.syntheticHole",

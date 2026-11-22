@@ -184,7 +184,8 @@ impl<C: Core> Elab<C> {
             let expose = self.scope.expose;
             if expose && self.has_private_deriving_ctor(t) {
                 if !self.m.st_ref().names.is_private(t) {
-                    return err(format!("cannot use `deriving ... @[expose]` with `{}` as it has one or more private constructors", self.m.st_ref().names.display(t)));
+                    use crate::meta::msg_data::MsgData;
+                    return self.throw_msg(crate::md!["cannot use `deriving ... @[expose]` with `", MsgData::ConstName(t), "` as it has one or more private constructors"]);
                 }
                 self.scope.expose = false;
             }
