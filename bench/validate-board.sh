@@ -38,7 +38,7 @@ for c, x, y in zip(open(corpus), open(boat), open(zen2)):
     sys.stdout.write(y if json.loads(c)['project'] in hosted else x)
 PY
 for p in comppoly compstark aeneas; do
-  if on_host "files-$p"; then ln -s "$s/baseline-run/out.zen2.old/$p" "$b/files/$p"; else ln -s "$s/baseline-run/out/$p" "$b/files/$p"; fi
+  if on_host "files-$p"; then ln -s "$s/baseline-run/out.zen2/$p" "$b/files/$p"; else ln -s "$s/baseline-run/out/$p" "$b/files/$p"; fi
 done
 { header; python3 "$repo/elab/score.py" "$out/term" "$b/term/corpus.jsonl"; } > "$out/term-board.txt" 2>&1 || true
 { header; cat "$out"/verification-*.log | grep -E '^(term|tac) [a-z]+: ' || true

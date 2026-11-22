@@ -70,8 +70,4 @@ for p in {d['project'] for d in lines}:
 open(f'{dir}/baseline.jsonl', 'w').writelines(next(per[d['project']]) for d in lines)
 EOF
 
-declare -A opts=([comppoly]= [compstark]= [aeneas]=-Dweak.linter.dupNamespace=false)
-for p in comppoly compstark aeneas; do
-  mkdir -p "$out/baseline-run/$p"
-  "$here/file-build/baseline.sh" "${checkout[$p]}" "$p" "$out/baseline-run" ${opts[$p]}
-done
+"$here/file-build/stock-baselines.sh" "$out/baseline-run"
