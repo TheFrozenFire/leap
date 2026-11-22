@@ -1792,16 +1792,9 @@ impl<C: Core> Elab<C> {
             "deprecated" => return if super::lean_meta::in_file_build() {
                 self.lean_attribute(decl, inst, &name)
             } else { Ok(()) },
-            "deprecated_arg" => {
-                let attr = inst.arg(1);
-                let Some(old_arg) = attr.arg(1).ident_name() else {
-                    return err("deprecated_arg: old parameter name expected");
-                };
-                let new_arg = if attr.arg(2).nargs() > 0 { attr.arg(2).arg(0).ident_name() } else { None };
-                let rec = crate::record::Record::DeprecatedArg { name: decl, old_arg, new_arg };
-                self.new_entries.push(rec);
-                return Ok(());
-            }
+            "deprecated_arg" => return if super::lean_meta::in_file_build() {
+                self.lean_attribute(decl, inst, &name)
+            } else { Ok(()) },
             "expose" | "no_expose" => {
                 return err(format!("Cannot add attribute `[{name}]`: This attribute can only be added when declaring a `def`"));
             }

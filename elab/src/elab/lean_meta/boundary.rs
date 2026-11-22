@@ -1516,6 +1516,8 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
         Msg::Instance { kind, .. } => kind.function(),
         Msg::ForwardHint { .. } => "Leap.throwForwardHint",
         Msg::PatternCount { .. } => "Leap.throwMatchPatternCount",
+        Msg::DeprecatedArg { .. } => "Leap.throwDeprecatedArg",
+        Msg::InvalidNamedArg { .. } => "Leap.throwInvalidNamedArg",
         Msg::ResolveLVal { .. } => "Leap.throwResolveLVal",
         Msg::Throw { lean, .. } => lean.name(),
         Msg::Data { .. } => "Leap.throwData",
@@ -1542,6 +1544,21 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
         Msg::PatternCount { expected, patterns } => {
             let pats = patterns.iter().map(|p| super::syntax::to_lean(&mut rt.host, p)).collect::<Vec<_>>();
             vec![State(bx(*expected)), State(lean_rt::prims::array::mk_array(&pats))]
+        }
+        Msg::DeprecatedArg { reference, decl, old, rename } => vec![
+            State(super::syntax::to_lean(&mut rt.host, reference)),
+            State(super::syntax::lean_name(&mut rt.host, *decl)),
+            State(super::syntax::lean_name(&mut rt.host, *old)),
+            State(bx(usize::from(*rename))),
+        ],
+        Msg::InvalidNamedArg { reference, name, function, valid } => {
+            let valid: Vec<_> = valid.iter().map(|&n| super::syntax::lean_name(&mut rt.host, n)).collect();
+            vec![
+                State(super::syntax::to_lean(&mut rt.host, reference)),
+                State(super::syntax::lean_name(&mut rt.host, *name)),
+                State(super::syntax::lean_name(&mut rt.host, *function)),
+                State(lean_rt::prims::array::mk_array(&valid)),
+            ]
         }
         Msg::ResolveLVal { args, field_ref, full_ref } => {
             let field_ref = State(super::syntax::to_lean(&mut rt.host, field_ref));

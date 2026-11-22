@@ -211,6 +211,46 @@ private def throwUnassignedLevels (msg : MessageData) (e : Expr) : MetaM Unit :=
 
 def throwUnknownConstInTerm (name : Name) : MetaM Unit := throwUnknownConstant name
 
+/-- The `[deprecated_arg]` entry of parameter `argName` of `declName`, if any: its new parameter, `none` when it was
+removed. -/
+def deprecatedArgOf (s : FrameSpec) (declName argName : Name) : IO (Out (Option (Option Name))) :=
+  runFrame s do return (findDeprecatedArg? (← getEnv) declName argName).map (·.newArg?)
+
+/-- `findDeprecatedBinderName?`'s warning (`rename`), else `ElabAppArgs`'s error for the removed parameter
+`argName` of `declName`, about the named argument `ref`. -/
+def throwDeprecatedArg (ref : Syntax) (declName argName : Name) (rename : Bool) : MetaM Unit := do
+  let some entry := findDeprecatedArg? (← getEnv) declName argName
+    | throwError "parameter `{argName}` of `{.ofConstName declName}` is not deprecated"
+  let msg := formatDeprecatedArgMsg entry
+  if rename then
+    let span? := ref[1]
+    let hint ←
+      if span?.getHeadInfo matches .original .. then
+        MessageData.hint "Rename this argument:" #[{
+          suggestion := .string entry.newArg?.get!.toString
+          span?
+          toCodeActionTitle? := some fun s => s!"Rename argument `{entry.oldArg}` to `{s}`"
+        }]
+      else
+        pure .nil
+    throwError (.tagged ``deprecatedArgExt msg ++ hint)
+  else
+    let hint ←
+      if ref.getHeadInfo matches .original .. then
+        MessageData.hint "Delete this argument:" #[{
+          suggestion := .string ""
+          span? := ref
+          toCodeActionTitle? := some fun _ => s!"Delete deprecated argument `{entry.oldArg}`"
+        }]
+      else
+        pure .nil
+    throwError (msg ++ hint)
+
+/-- `throwInvalidNamedArg` for the named argument `ref` named `name` of `fn` (anonymous when no constant). -/
+def throwInvalidNamedArg (ref : Syntax) (name fn : Name) (validNames : Array Name) : MetaM Unit :=
+  Term.TermElabM.run' <| Term.throwInvalidNamedArg { ref, name, val := .stx .missing }
+    (if fn.isAnonymous then none else some fn) validNames
+
 /-- `addLValArg`'s `funMsg`: `f`'s head (eta-reduced), and when `coerced` the function `fPre` it was coerced from. -/
 private def lvalFunMsg (coerced : Bool) (f fPre : Expr) : MessageData :=
   let msg (e : Expr) : MessageData :=

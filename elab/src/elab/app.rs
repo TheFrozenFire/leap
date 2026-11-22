@@ -16,6 +16,8 @@ pub enum Arg {
 
 #[derive(Clone, Debug)]
 pub struct NamedArg {
+    /// The `(name := val)` syntax (missing for an argument the elaborator makes).
+    pub reference: Syntax,
     pub name: Name,
     pub val: Arg,
     pub num_implicit: u32,
@@ -141,6 +143,8 @@ struct AppState {
     ellipsis: bool,
     num_implicit: u32,
     out_param_support: bool,
+    /// The parameter names met so far (`foundNamedArgs`), which an invalid argument name's hint offers.
+    found_named: Vec<Name>,
 }
 
 impl<C: Core> Elab<C> {
@@ -366,7 +370,7 @@ impl<C: Core> Elab<C> {
             if a.kind() == self.k.named_argument {
                 let n = a.arg(1).ident_name().unwrap_or(Name::ANON);
                 let n = self.m.st().names.erase_macro_scopes(n);
-                named.push(NamedArg { name: n, val: Arg::Stx(a.arg(3)), num_implicit: 0 });
+                named.push(NamedArg { reference: a.clone(), name: n, val: Arg::Stx(a.arg(3)), num_implicit: 0 });
             } else if a.kind() == self.k.ellipsis {
                 ellipsis = true;
             } else {
@@ -930,7 +934,7 @@ impl<C: Core> Elab<C> {
                         _ => 0,
                     };
                     let self_n = self.n("self");
-                    let na = NamedArg { name: self_n, val: Arg::Expr(f3), num_implicit: np };
+                    let na = NamedArg { reference: Syntax::missing(), name: self_n, val: Arg::Expr(f3), num_implicit: np };
                     if last {
                         if named.iter().any(|a| a.name == self_n) {
                             return err("Argument `self` was already set");
@@ -1252,7 +1256,7 @@ impl<C: Core> Elab<C> {
         let mut named = named;
         match by_name {
             None => args.insert(pos, Arg::Expr(e)),
-            Some(n) => named.push(NamedArg { name: n, val: Arg::Expr(e), num_implicit: 0 }),
+            Some(n) => named.push(NamedArg { reference: Syntax::missing(), name: n, val: Arg::Expr(e), num_implicit: 0 }),
         }
         Ok((args, named))
     }
@@ -1353,6 +1357,7 @@ impl<C: Core> Elab<C> {
             ellipsis,
             num_implicit,
             out_param_support: result_out_param_support && !explicit,
+            found_named: Vec::new(),
         };
         let saved = self.m.lctx();
         let r = self.app_main(&mut s);
@@ -1729,12 +1734,20 @@ impl<C: Core> Elab<C> {
                 if self.trace {
                     eprintln!("{:w$}app binder {} {:?} args {} named {}", "", self.m.st().names.display(x), bi, s.args.len(), s.named.len(), w = self.depth * 2);
                 }
-                if let Some(i) = s.named.iter().position(|n| n.name == x) {
+                let named = match s.named.iter().position(|n| n.name == x) {
+                    Some(i) => Some(i),
+                    None => self.find_deprecated_binder_name(s, x)?,
+                };
+                if let Some(i) = named {
+                    // `eraseNamedArg namedArg.name`: by the name it was given.
                     let val = s.named[i].val.clone();
                     self.propagate_expected(s, &val)?;
                     s.named.remove(i);
                     self.elab_and_add_arg(s, val)?;
                     continue;
+                }
+                if !self.m.st_ref().names.has_macro_scopes(x) {
+                    s.found_named.push(x);
                 }
                 let cont = match bi {
                     BI::Implicit => {
@@ -1792,9 +1805,8 @@ impl<C: Core> Elab<C> {
                             s.ftype = self.m.infer(f2)?;
                         }
                         None => {
-                            if !s.named.is_empty() {
-                                let n = s.named[0].name;
-                                return err(format!("invalid argument name '{}'", self.m.st().names.display(n)));
+                            if let Some(na) = s.named.first() {
+                                return self.throw_invalid_named_arg(s, na.clone());
                             }
                             return self.throw_application_function_expected(s);
                         }
@@ -1804,6 +1816,44 @@ impl<C: Core> Elab<C> {
                 return self.finalize(s);
             }
         }
+    }
+
+    /// `findDeprecatedBinderName?`: among the named arguments, the one whose name the `[deprecated_arg]` attribute of the
+    /// function (a constant) renamed to `x`, after its deprecation warning (`linter.deprecated.arg`).
+    fn find_deprecated_binder_name(&mut self, s: &AppState, x: Name) -> R<Option<usize>> {
+        if s.named.is_empty() || self.scope_option("linter.deprecated.arg").as_deref() == Some("false") {
+            return Ok(None);
+        }
+        let Some(decl) = self.m.st().head_const(s.f) else { return Ok(None) };
+        for (i, na) in s.named.iter().enumerate() {
+            if self.deprecated_arg_of(decl, na.name)? == Some(Some(x)) {
+                let reference = na.reference.clone();
+                let msg = crate::meta::Msg::DeprecatedArg { reference: reference.clone(), decl, old: na.name, rename: true };
+                let text = format!("parameter `{}` has been deprecated", self.m.st_ref().names.display(na.name));
+                let msg = self.with_ref(&reference, |me| Ok(me.structured_message(text, msg)))?;
+                self.log_at(&reference, super::log::Severity::Warning, msg)?;
+                return Ok(Some(i));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The function takes no more arguments, the named one `na` among them: its parameter removed by
+    /// `[deprecated_arg]` (`linter.deprecated.arg`), else Lean's `throwInvalidNamedArg`.
+    fn throw_invalid_named_arg<T>(&mut self, s: &AppState, na: NamedArg) -> R<T> {
+        let decl = self.m.st().head_const(s.f);
+        if let Some(decl) = decl
+            && self.scope_option("linter.deprecated.arg").as_deref() != Some("false")
+            && self.deprecated_arg_of(decl, na.name)? == Some(None)
+        {
+            let msg = crate::meta::Msg::DeprecatedArg { reference: na.reference.clone(), decl, old: na.name, rename: false };
+            let text = format!("parameter `{}` has been deprecated", self.m.st_ref().names.display(na.name));
+            return self.with_ref(&na.reference, |me| Err(Ex::Error(me.structured_message(text, msg))));
+        }
+        let function = decl.unwrap_or(Name::ANON);
+        let text = format!("Invalid argument name `{}`", self.m.st_ref().names.display(na.name));
+        let msg = crate::meta::Msg::InvalidNamedArg { reference: na.reference.clone(), name: na.name, function, valid: s.found_named.clone() };
+        self.with_ref(&na.reference, |me| Err(Ex::Error(me.structured_message(text, msg))))
     }
 
     /// The function type is still not a forall after synthesis and coercion.

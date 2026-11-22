@@ -196,6 +196,28 @@ impl<C: Core> Elab<C> {
         result.map_err(|Trap(t)| Ex::error(t))
     }
 
+    /// Lean's `findDeprecatedArg? env decl arg`'s new parameter: `None` when `arg` is no deprecated parameter of
+    /// `decl`, `Some(None)` when it was removed. Without the meta layer no parameter is deprecated.
+    pub(in crate::elab) fn deprecated_arg_of(&mut self, decl: Name, arg: Name) -> R<Option<Option<Name>>> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(None) };
+        let rt = &mut meta.rt;
+        let outer = std::mem::replace(&mut rt.host.elab, self);
+        let result = messages::run_frame(rt, self.get_ref(), self.m.lctx(), &[], |rt, spec| {
+            let f = fun(rt, "Leap.deprecatedArgOf");
+            let (d, a) = (syntax::lean_name(&mut rt.host, decl), syntax::lean_name(&mut rt.host, arg));
+            rt.call_borrowing(f, &[spec as u64, d as u64, a as u64, bx(0) as u64])
+        }).map(|out| unsafe {
+            if is_scalar(out.0) {
+                None
+            } else {
+                let new = ctor_get(out.0, 0);
+                Some((!is_scalar(new)).then(|| syntax::native_name(&mut rt.host, ctor_get(new, 0))))
+            }
+        });
+        rt.host.elab = outer;
+        result.map_err(|Trap(t)| Ex::error(t))
+    }
+
     pub(in crate::elab) fn lean_builtin_tactic(&mut self, decl: &str, goals: &mut Goals) -> R<()> {
         let Some(meta) = Meta::<C>::get() else { return err(format!("{decl} needs the meta layer")) };
         let Some(f) = meta.rt.find_str(decl) else { return err(format!("meta layer: no IR for {decl}")) };
