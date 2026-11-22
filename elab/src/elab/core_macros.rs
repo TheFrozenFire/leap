@@ -228,16 +228,35 @@ impl<C: Core> Elab<C> {
     /// Lean's `expandDoIf`: a `do` block's `if` with `else if`s, `if let`s or no `else` as nested `if c then t else e`s
     /// and `match`es.
     fn do_if_macro(&mut self, stx: &Syntax) -> Option<Syntax> {
-        let (else_ifs, els) = (stx.arg(4), stx.arg(5));
-        if stx.arg(1).kind() == self.k.do_if_prop && else_ifs.nargs() == 0 && els.nargs() > 0 {
+        let [keyword, condition, then_kw, then_seq, else_ifs, else_branch] = stx.args() else { return None };
+        if keyword.atom_val() != Some("if") || then_kw.atom_val() != Some("then") {
+            return None;
+        }
+        let otherwise = match else_branch.args() {
+            [] if !else_branch.is_missing() => None,
+            [else_kw, seq] if else_kw.atom_val() == Some("else") => Some(seq),
+            _ => return None,
+        };
+        if condition.kind() == self.k.do_if_prop && else_ifs.nargs() == 0 && otherwise.is_some() {
             return None;
         }
         let null = |me: &Self, v: Vec<Syntax>| Syntax::node(me.k.null, v);
         let seq = |me: &Self, e: Syntax| Syntax::node(me.k.do_seq_indent, vec![null(me, vec![Syntax::node(me.k.do_seq_item, vec![e, null(me, vec![])])])]);
-        let mut e = if els.nargs() > 0 { els.arg(1) } else { seq(self, Syntax::node(self.k.do_skip, vec![Syntax::atom("skip")])) };
+        let mut e = otherwise.cloned().unwrap_or_else(|| {
+            let skip = Syntax::with_info(Node::Atom("skip".into()), keyword.1);
+            seq(self, Syntax::node(self.k.do_skip, vec![skip]))
+        });
         let mut e_is_seq = true;
-        let mut branches: Vec<(Syntax, Syntax)> = else_ifs.args().iter().rev().map(|g| (g.arg(1), g.arg(3))).collect();
-        branches.push((stx.arg(1), stx.arg(3)));
+        let mut branches = Vec::with_capacity(else_ifs.nargs() + 1);
+        for group in else_ifs.args().iter().rev() {
+            let [keywords, cond, then_kw, body] = group.args() else { return None };
+            let [else_kw, if_kw] = keywords.args() else { return None };
+            if else_kw.atom_val() != Some("else") || if_kw.atom_val() != Some("if") || then_kw.atom_val() != Some("then") {
+                return None;
+            }
+            branches.push((cond.clone(), body.clone()));
+        }
+        branches.push((condition.clone(), then_seq.clone()));
         for (cond, t) in branches {
             if !e_is_seq {
                 e = seq(self, e);
@@ -246,8 +265,10 @@ impl<C: Core> Elab<C> {
                 let (pat, rhs) = (cond.arg(1), cond.arg(2));
                 let d = if rhs.kind() == self.k.do_if_let_pure {
                     rhs.arg(1)
-                } else {
+                } else if rhs.kind() == self.k.do_if_let_bind {
                     Syntax::node(self.k.nested_action, vec![rhs.arg(0), rhs.arg(1)])
+                } else {
+                    return None;
                 };
                 let alt = |me: &Self, p: Syntax, rhs: Syntax| {
                     Syntax::node(me.k.match_alt, vec![Syntax::atom("|"), null(me, vec![null(me, vec![p])]), Syntax::atom("=>"), rhs])
