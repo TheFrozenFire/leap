@@ -919,6 +919,19 @@ impl ImportState {
 }
 
 impl OrderedEntries {
+    fn in_view(fields: &[O], owned: Vec<O>, immutable: bool, empty: &mut Option<State>) -> Self {
+        if !fields.iter().all(|&field| field == empty_array_literal()) {
+            return Self::new(fields, owned, immutable);
+        }
+        debug_assert!(owned.is_empty() && immutable);
+        if let Some(table) = empty && unsafe { array_size(table.0) } == fields.len() {
+            return Self { array: table.clone(), owned, immutable };
+        }
+        let entries = Self::new(fields, owned, immutable);
+        *empty = Some(entries.array.clone());
+        entries
+    }
+
     fn new(fields: &[O], owned: Vec<O>, immutable: bool) -> Self {
         for &field in &owned {
             inc(field);
@@ -972,15 +985,7 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, sour
         };
         out.push(es.unwrap_or(empty));
     }
-    let entries = if out.iter().all(|&field| field == empty) {
-        let cached = &mut rt.host.exts.empty_import_entries;
-        if cached.as_ref().is_none_or(|table| unsafe { array_size(table.0) } != out.len()) {
-            *cached = Some(State(lean_rt::prims::array::mk_array(&out)));
-        }
-        OrderedEntries { array: cached.as_ref().unwrap().clone(), owned, immutable }
-    } else {
-        OrderedEntries::new(&out, owned, immutable)
-    };
+    let entries = OrderedEntries::in_view(&out, owned, immutable, &mut rt.host.exts.empty_import_entries);
     let returned = entries.array.clone().into_object();
     rt.host.exts.ordered_entries.insert(key, entries);
     Ok(returned)
