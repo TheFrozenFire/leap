@@ -2571,11 +2571,31 @@ fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: O, lctx: O, term: O) -> R<u6
     })
 }
 
-// `replayConsts (dest oldEnv newEnv) (skipExisting) (world) : BaseIO Environment`: Lean code adds no constants
-// here, so `newEnv` has none `oldEnv` lacks and the result is `dest` (a `BaseIO` result, so not an `EST.Out`).
+// `replayConsts (dest oldEnv newEnv) (skipExisting) (world) : BaseIO Environment` (a `BaseIO` result, so not an
+// `EST.Out`): `dest` at a new constants epoch that sees what `newEnv` sees and `oldEnv` does not, as Aesop's proof
+// extraction carries the constants a rule application added (a realization among them) to the final environment.
 lean_rt::prim! {
-    fn replay_consts[C: Core](rt: H<C>, dest: Obj, _old_env: Obj, _new_env: Obj, _skip_existing: u8, _w: Erased) -> Obj {
-        Ok(dest)
+    fn replay_consts[C: Core](rt: H<C>, dest: Obj, old_env: Obj, new_env: Obj, _skip_existing: u8, _w: Erased) -> Obj {
+        let (dest_raw, old, new) = (dest.borrow().raw(), old_env.borrow().raw(), new_env.borrow().raw());
+        let exts = &rt.host.exts;
+        let (dest_epoch, old_epoch, new_epoch) = (env_epoch(dest_raw), env_epoch(old), env_epoch(new));
+        // An environment sees what its ancestors see.
+        if exts.sees_epoch(old_epoch, new_epoch) || exts.sees_epoch(dest_epoch, new_epoch) {
+            return Ok(dest);
+        }
+        let (old, new) = (env_constants(old), env_constants(new));
+        let bindings = unsafe { &(*(external_data(new) as *const Constants)).bindings };
+        let mut names: Vec<(usize, Name)> = bindings.iter()
+            .filter(|&(&n, _)| !exts.hidden_at(new, Name(n)) && exts.hidden_at(old, Name(n)))
+            .map(|(&n, b)| (b.epoch, Name(n))).collect();
+        if names.is_empty() {
+            return Ok(dest);
+        }
+        names.sort_unstable();
+        let names: Vec<Name> = names.into_iter().map(|(_, n)| n).collect();
+        let module = rt.host.elab().module;
+        let epoch = rt.host.exts.enter_constants_epoch(module, dest_epoch, &names);
+        Ok(unsafe { Obj::from_raw(with_epoch(rt, dest_raw, epoch)) })
     }
 }
 
