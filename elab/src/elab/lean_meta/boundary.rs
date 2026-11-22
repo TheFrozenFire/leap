@@ -1476,6 +1476,7 @@ fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let outer_recover = std::mem::replace(&mut rt.host.elab().tactic_recover, recover);
     let r = super::term_reader::with_caller(rt, a[3] as O, a[7] as O, |rt| with_error_recovery(rt, a[3] as O, |rt|
         super::options::with_core(rt, a[7] as O, a[8] as O, |e| e.eval_tactic(&stx, &mut goals)))).and_then(|r| r);
+    let r = r.and_then(|r| commit_command_aux(rt, a[7] as O, a[8] as O).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.host.elab().tactic_recover = outer_recover;
     let r = entered_try!(rt, ms_ref, old, r);
     if rt.trace_frames
@@ -2089,6 +2090,7 @@ fn synthesize_in<C: Core>(rt: &mut Rt<H<C>>, c: &[u64], postpone: crate::elab::P
     let trees0 = rt.host.elab().info.trees.len();
     let r = r.and_then(|()| super::term_reader::with_caller(rt, c[0] as O, c[4] as O, |rt| with_error_recovery(rt, c[0] as O, |rt|
         super::options::with_core(rt, c[4] as O, c[5] as O, |e| e.synthesize_stuck_tc(postpone, ignore_stuck_tc))))).and_then(|r| r);
+    let r = r.and_then(|r| commit_command_aux(rt, c[4] as O, c[5] as O).map(|k| r.and_then(|x| k.map(|()| x))));
     rt.host.elab().ignore_tc_failures = outer_ignore;
     let r = entered_try!(rt, c[3] as O, old, r);
     leave(rt, c[3] as O, old, &[])?;
