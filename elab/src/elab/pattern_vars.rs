@@ -13,7 +13,8 @@ use crate::syntax::Syntax;
 
 /// An argument of a constructor application in a pattern.
 struct CtorArgs {
-    named: Vec<(Name, Syntax)>,
+    /// The named arguments: name, value and the `(x := p)` syntax.
+    named: Vec<(Name, Syntax, Syntax)>,
     args: std::collections::VecDeque<Syntax>,
     ellipsis: bool,
 }
@@ -132,7 +133,7 @@ impl<C: Core> Elab<C> {
             return self.collect_pattern(&t, vars);
         }
         if let Some(r) = self.lean_meta_expand_macro(stx) {
-            return self.collect_pattern(&r.map_err(crate::meta::Ex::error)?, vars);
+            return self.collect_pattern(&r?, vars);
         }
         err("Invalid pattern")
     }
@@ -238,7 +239,7 @@ impl<C: Core> Elab<C> {
         for a in stx.arg(1).args() {
             if a.kind() == self.k.named_argument {
                 let n = a.arg(1).ident_name().unwrap_or(Name::ANON);
-                ca.named.push((n, a.arg(3)));
+                ca.named.push((n, a.arg(3), a.clone()));
             } else if a.kind() == self.k.ellipsis {
                 ca.ellipsis = true;
             } else {
@@ -247,7 +248,7 @@ impl<C: Core> Elab<C> {
         }
         if f.kind() == self.k.dot_ident {
             let mut out = Vec::new();
-            for (n, v) in std::mem::take(&mut ca.named) {
+            for (n, v, _) in std::mem::take(&mut ca.named) {
                 let v = self.collect_pattern(&v, vars)?;
                 out.push(Syntax::node(self.k.named_argument, vec![Syntax::atom("("), Syntax::ident(n), Syntax::atom(":="), v, Syntax::atom(")")]));
             }
@@ -270,7 +271,7 @@ impl<C: Core> Elab<C> {
         } else if f.kind() == self.k.explicit {
             (f.arg(1), true)
         } else {
-            return err("Invalid pattern: Expected an identifier in function position");
+            return self.throw_msg(MsgData::Compose(vec![MsgData::Text("Invalid pattern: Expected an identifier in function position, but found".into()), MsgData::indent_d(MsgData::Syntax(f.clone()))]));
         };
         let Some(fname) = self.pattern_resolve_const(&fid, true)? else { return self.pattern_ctor_expected(&fid) };
         let Some(c) = self.m.find(fname) else { return self.pattern_ctor_expected(&fid) };
@@ -298,39 +299,75 @@ impl<C: Core> Elab<C> {
         }
         self.m.set_lctx(saved);
         let mut new_args = Vec::new();
+        let mut used: Vec<Name> = Vec::new();
         for (i, &(pn, bi)) in params.iter().enumerate() {
             let accessible = match ctor_params {
                 Some(np) => i >= np,
                 None => bi == BI::Default,
             };
-            let arg = if let Some(k) = ca.named.iter().position(|(n, _)| *n == pn) {
-                Some(ca.named.remove(k).1)
+            let arg = if let Some(k) = ca.named.iter().position(|(n, ..)| *n == pn) {
+                used.push(pn);
+                ca.named.remove(k).1
             } else if bi != BI::Default && !explicit {
-                Some(Syntax::node(self.k.hole, vec![Syntax::atom("_")]))
+                Syntax::node(self.k.hole, vec![Syntax::atom("_")])
             } else {
                 match ca.args.pop_front() {
-                    Some(a) => Some(a),
-                    None if ca.ellipsis => Some(Syntax::node(self.k.hole, vec![Syntax::atom("_")])),
+                    Some(a) => a,
+                    None if ca.ellipsis => Syntax::node(self.k.hole, vec![Syntax::atom("_")]),
                     None => {
-                        let n = if explicit { params.len() } else { params.iter().filter(|p| p.1 == BI::Default).count() };
-                        return err(format!("Invalid pattern: Not enough arguments to `{}`; expected {n} arguments", self.m.st_ref().names.display(fname)));
+                        // `throwWrongArgCount`'s `checkNamedArgs`: the named arguments of the parameters not reached.
+                        for &(n, _) in &params[i + 1..] {
+                            if let Some(k) = ca.named.iter().position(|(m, ..)| *m == n) {
+                                ca.named.remove(k);
+                                used.push(n);
+                            }
+                        }
+                        if !ca.named.is_empty() {
+                            return self.throw_invalid_pattern_named_args(&fid, &ca, &params, used);
+                        }
+                        return self.throw_wrong_pattern_arg_count(&fid, explicit, &params, false);
                     }
                 }
             };
-            let arg = arg.unwrap();
             new_args.push(if accessible { self.collect_pattern(&arg, vars)? } else { arg });
         }
+        // `finalize`.
         if !ca.args.is_empty() {
-            return err(format!("Invalid pattern: Too many arguments to `{}`", self.m.st_ref().names.display(fname)));
+            return self.throw_wrong_pattern_arg_count(&fid, explicit, &params, true);
         }
         if !ca.named.is_empty() {
-            return err(format!("Invalid argument names for function `{}`", self.m.st_ref().names.display(fname)));
+            return self.throw_invalid_pattern_named_args(&fid, &ca, &params, used);
         }
         let fexp = Syntax::node(self.k.explicit, vec![Syntax::atom("@"), fid]);
         if new_args.is_empty() {
             return Ok(fexp);
         }
         Ok(Syntax::node(self.k.app, vec![fexp, Syntax::node(self.k.null, new_args)]))
+    }
+
+    /// `throwWrongArgCount`.
+    fn throw_wrong_pattern_arg_count<T>(&mut self, fid: &Syntax, explicit: bool, params: &[(Name, BI)], too_many: bool) -> R<T> {
+        let expected = if explicit { params.len() } else { params.iter().filter(|p| p.1 == BI::Default).count() };
+        let (discrepancy, kind, word) = (if too_many { "Too many" } else { "Not enough" }, if explicit { "" } else { "explicit " }, if expected == 1 { "argument" } else { "arguments" });
+        let mut parts = vec![MsgData::Text(format!("Invalid pattern: {discrepancy} arguments to `")), MsgData::Syntax(fid.clone()), MsgData::Text(format!("`; expected {expected} {kind}{word}"))];
+        if !too_many {
+            parts.push(MsgData::Hint("To ignore all remaining arguments, use the ellipsis notation `..`".into()));
+        }
+        self.throw_msg(MsgData::Compose(parts))
+    }
+
+    /// `throwInvalidNamedArgs`.
+    fn throw_invalid_pattern_named_args<T>(&mut self, fid: &Syntax, ca: &CtorArgs, params: &[(Name, BI)], used: Vec<Name>) -> R<T> {
+        let names: Vec<Name> = ca.named.iter().map(|(n, ..)| *n).collect();
+        let text = format!("Invalid argument names for function `{}`", fid.text(&self.m.st_ref().names));
+        let msg = crate::meta::Msg::PatternNamedArgs {
+            fun_id: fid.clone(),
+            refs: ca.named.iter().map(|(.., r)| r.clone()).collect(),
+            names,
+            params: params.iter().map(|p| p.0).collect(),
+            used,
+        };
+        Err(Ex::Error(self.structured_message(text, msg)))
     }
 
     /// `{ x := p, .. }` in a pattern: the field values collected.

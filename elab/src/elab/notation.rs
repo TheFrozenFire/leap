@@ -479,7 +479,7 @@ impl<C: Core> Elab<C> {
         // elaborates), expanded with the fresh scope its try takes and its expansion elaborated.
         match self.lean_meta_expand_macro(stx) {
             Some(Ok(x)) => return self.elab_term(&x, expected, true, true),
-            Some(Err(m)) => return err(m),
+            Some(Err(e)) => return Err(e),
             None => {}
         }
         if let Some(r) = self.lean_meta_term(stx, expected) {
@@ -1213,7 +1213,7 @@ impl<C: Core> Elab<C> {
         // `toTree.go`: a macro's expansion is part of the tree.
         self.with_ref(s, |me| match me.lean_meta_expand_macro(s) {
             Some(Ok(x)) => Ok(Tree::Macro(s.clone(), Box::new(me.to_tree_go(&x)?))),
-            Some(Err(m)) => err(m),
+            Some(Err(e)) => Err(e),
             None => me.leaf(s),
         })
     }

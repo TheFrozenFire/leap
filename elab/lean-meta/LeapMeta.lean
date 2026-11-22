@@ -246,6 +246,28 @@ def throwInvalidNamedArg (ref : Syntax) (name fn : Name) (validNames : Array Nam
   Term.TermElabM.run' <| Term.throwInvalidNamedArg { ref, name, val := .stx .missing }
     (if fn.isAnonymous then none else some fn) validNames
 
+/-- `CollectPatternVars`'s `throwInvalidNamedArgs`: the named arguments `refs` (`(x := p)`), named `names`, of the
+pattern function `funId` whose parameters are named `paramNames`, `used` of them given. -/
+def throwInvalidPatternNamedArgs (funId : Syntax) (refs : Array Syntax) (names paramNames used : Array Name) :
+    MetaM Unit := do
+  let nameMsgs := (names.map fun n => m!"`{n}`").toList
+  let nameStr := if nameMsgs.length == 1 then "name" else "names"
+  let validNames := paramNames.filter (!·.hasMacroScopes)
+  let first := names[0]!
+  let replacementSpan := refs[0]![1]
+  let unused := validNames.filter (!used.contains ·)
+  let hint ← do
+    if replacementSpan.getHeadInfo matches .original .. then
+      let suggestions := unused.map fun validName =>
+        { suggestion := validName.toString
+          span? := replacementSpan
+          preInfo? := some s!"`{validName}`: "
+          toCodeActionTitle? := some fun s => s!"Change argument name `{first}` to `{s}`" : Hint.Suggestion }
+      MessageData.hint (forceList := true) m!"Replace `{first}` with one of the following parameter names:" suggestions
+    else
+      pure <| MessageData.hint' m!"Perhaps you meant one of the following parameter names: {MessageData.orList <| unused.map (m!"`{·}`") |>.toList}"
+  throwError m!"Invalid argument {nameStr} {MessageData.andList nameMsgs} for function `{funId}`" ++ hint
+
 /-- `elabNotation`'s quotation precheck of its right-hand side with antiquotations `qrhs`, as elaborating the
 `macro_rules` it makes runs it (`elabPrecheckedQuot`'s `runPrecheck`, in the command's term context), for a local
 notation with section variables allowed. Its error is logged. -/

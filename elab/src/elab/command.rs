@@ -387,7 +387,7 @@ impl<C: Core> Elab<C> {
                         let expansion = Stx::of_syntax(&x);
                         return self.with_macro_expansion_info(&input, &x, |me| me.elab_command_core(&expansion));
                     }
-                    Some(Err(m)) => return err(m),
+                    Some(Err(e)) => return Err(e),
                     _ => {}
                 }
             }
@@ -1723,7 +1723,7 @@ impl<C: Core> Elab<C> {
             return err("maximum recursion depth has been reached");
         }
         if let Some(expanded) = self.lean_meta_expand_macro(stx) {
-            return self.expand_attr_macros(&expanded.map_err(Ex::error)?, depth + 1);
+            return self.expand_attr_macros(&expanded?, depth + 1);
         }
         let expanded = args.iter().map(|a| self.expand_attr_macros(a, depth + 1)).collect::<R<Vec<_>>>()?;
         if args.iter().zip(&expanded).all(|(a, b)| std::rc::Rc::ptr_eq(&a.0, &b.0)) {

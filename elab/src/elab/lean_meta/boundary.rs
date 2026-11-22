@@ -1527,6 +1527,7 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
         Msg::PatternCount { .. } => "Leap.throwMatchPatternCount",
         Msg::DeprecatedArg { .. } => "Leap.throwDeprecatedArg",
         Msg::InvalidNamedArg { .. } => "Leap.throwInvalidNamedArg",
+        Msg::PatternNamedArgs { .. } => "Leap.throwInvalidPatternNamedArgs",
         Msg::ResolveLVal { .. } => "Leap.throwResolveLVal",
         Msg::Throw { lean, .. } => lean.name(),
         Msg::Data { .. } => "Leap.throwData",
@@ -1568,6 +1569,15 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
                 State(super::syntax::lean_name(&mut rt.host, *function)),
                 State(lean_rt::prims::array::mk_array(&valid)),
             ]
+        }
+        Msg::PatternNamedArgs { fun_id, refs, names, params, used } => {
+            let refs: Vec<_> = refs.iter().map(|r| super::syntax::to_lean(&mut rt.host, r)).collect();
+            let mut names_of = |ns: &[crate::name::Name]| {
+                let ns: Vec<_> = ns.iter().map(|&n| super::syntax::lean_name(&mut rt.host, n)).collect();
+                State(lean_rt::prims::array::mk_array(&ns))
+            };
+            let (names, params, used) = (names_of(names), names_of(params), names_of(used));
+            vec![State(super::syntax::to_lean(&mut rt.host, fun_id)), State(lean_rt::prims::array::mk_array(&refs)), names, params, used]
         }
         Msg::ResolveLVal { args, field_ref, full_ref } => {
             let field_ref = State(super::syntax::to_lean(&mut rt.host, field_ref));

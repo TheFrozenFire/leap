@@ -8,7 +8,7 @@ use super::{Elab, Postpone};
 use crate::core::Core;
 use crate::expr::{E, Expr};
 use crate::level::Level;
-use crate::meta::{Ex, R, err};
+use crate::meta::{R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -38,7 +38,7 @@ impl<C: Core> Elab<C> {
             let expansion = if member.kind() == self.k.declaration {
                 None
             } else {
-                self.with_ref(member, |el| el.lean_meta_expand_macro(member).transpose().map_err(Ex::error))?
+                self.with_ref(member, |el| el.lean_meta_expand_macro(member).transpose())?
             };
             if let Some(expansion) = expansion {
                 changed = true;

@@ -159,8 +159,8 @@ impl<C: Core> Elab<C> {
                             self.fresh_macro_scope();
                             s
                         })),
-                        Err(msg) if msg.starts_with("meta layer:") => return err(msg),
-                        Err(msg) => err(msg),
+                        Err(e) if e.is_trap() => return Err(e.into_ex()),
+                        Err(e) => Err(e.into_ex()),
                     }
                 }
             }

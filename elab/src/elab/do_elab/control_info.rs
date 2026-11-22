@@ -1,7 +1,7 @@
 //! Lean's `InferControlInfo`: which control effects a `do` element or block has, read off its syntax.
 use super::super::Elab;
 use crate::core::Core;
-use crate::meta::{Ex, R, err};
+use crate::meta::{R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 use rustc_hash::FxHashSet;
@@ -83,7 +83,7 @@ impl<C: Core> Elab<C> {
     /// `InferControlInfo.ofElem`.
     pub(super) fn control_info_elem(&mut self, stx: &Syntax) -> R<ControlInfo> {
         if let Some(r) = self.lean_meta_expand_macro(stx) {
-            let s = r.map_err(Ex::error)?;
+            let s = r?;
             return self.control_info_elem(&s);
         }
         let k = stx.kind();
