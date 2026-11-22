@@ -551,6 +551,7 @@ impl<'a, T> IntoIterator for &'a Pool<T> {
 
 pub struct Exprs {
     base_nodes: &'static [Node],
+    pub(crate) base_node_image: Option<&'static crate::env::SnapshotMapping>,
     base_info: &'static [Info],
     base_properties: &'static [u16],
     base_table: &'static [u32],
@@ -588,6 +589,7 @@ impl Exprs {
         let base_len = base.nodes.len() as u32;
         let mut e = Exprs {
             base_nodes: base.nodes,
+            base_node_image: None,
             base_info: base.info,
             base_properties: base.properties,
             base_table: base.table,
@@ -1020,7 +1022,8 @@ impl Exprs {
         Ok(())
     }
 
-    pub(crate) fn release_persisted_pages(&mut self) {
+    pub(crate) fn release_file_pages(&mut self) {
+        if let Some(image) = self.base_node_image { image.release_pages(); }
         let Some(page) = self.persistent_page_size else { return; };
         self.nodes.release_persisted(page);
         self.properties.release_persisted(page);
@@ -1211,7 +1214,7 @@ mod tests {
         let nodes: Vec<_> = (0..4096).map(|i| {
             st.ex.intern_persisted(&st.lv, Node::of(E::BVar(i))).unwrap()
         }).collect();
-        st.ex.release_persisted_pages();
+        st.ex.release_file_pages();
         for (i, e) in nodes.into_iter().enumerate() {
             let i = i as u32;
             assert_eq!(st.ex.get(e), E::BVar(i));
@@ -1220,7 +1223,7 @@ mod tests {
         }
         let node = Node::of(E::BVar(4096));
         let e = st.ex.intern_persisted(&st.lv, node).unwrap();
-        st.ex.release_persisted_pages();
+        st.ex.release_file_pages();
         assert_eq!(st.ex.lbr(e), 4097);
     }
 
