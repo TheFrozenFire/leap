@@ -558,7 +558,7 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut 
     super::super::messages::freeze(rt);
     rt.host.adds_native = adds_native;
     rt.host.realizing = realizing;
-    rt.host.core_state = core_state;
+    rt.host.core_state.set(core_state);
     rt.host.command = command;
     rt.host.grind_simprocs = grind;
     rt.host.reducibility = reducibility;

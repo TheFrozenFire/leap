@@ -285,6 +285,10 @@ pub struct Elab<C: Core> {
     pub scope_generation: u64,
     /// The effects of the commands since `take_effects`.
     pub effects: command::CommandEffects,
+    /// The command's realizations, each with the constants and entries it added, in order: a realization outlives
+    /// the backtracking that restores the environment around it (Lean's realization context), so its effects are the
+    /// command's while the environment keeps its constants.
+    pub(in crate::elab) realized_effects: Vec<(Vec<crate::env::Const>, Vec<crate::record::Record>)>,
     /// The parser state the current command was parsed in, for the syntax commands and quotations.
     /// The macro scope the command being elaborated runs under (`elabCommand`'s `withFreshMacroScope`), which its
     /// quotations take.
@@ -587,6 +591,7 @@ impl<C: Core> Elab<C> {
             suppress_tactic_hygiene: false,
             command_aux_name_idx: 1,
             effects: command::CommandEffects::default(),
+            realized_effects: Vec::new(),
             command_scope: 0,
             parser_view: None,
             file_text: "".into(),
