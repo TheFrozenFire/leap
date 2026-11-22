@@ -589,7 +589,11 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
         rt.host.exts.envs.insert(module.0, env.clone());
         return Ok(env);
     }
-    let consts = constants_object(&rt.host.exts, rt.host.exts.current_epoch, &rt.host.exts.added_at);
+    // A frame entered for the Lean code the native elaborator runs for shares that code's constants.
+    let consts = match rt.host.core_state.get().map(|state| env_constants(unsafe { ctor_get(*cell_val(state), 0) })) {
+        Some(own) if constants_data(own) == rt.host.exts.current_epoch => { inc(own); own }
+        _ => constants_object(&rt.host.exts, rt.host.exts.current_epoch, &rt.host.exts.added_at),
+    };
     let exts = rt.host.exts.forwarded_exts.as_ref().map_or_else(
         || rt.host.exts.version_object(0), |states| states.clone().into_object());
     let empty_phm = rt.call(rt.host.fns.phm_empty, &[bx(0) as u64, bx(0) as u64, bx(0) as u64, bx(0) as u64])? as O;
@@ -1397,8 +1401,10 @@ fn bind_constants<C: Core>(rt: &mut Rt<H<C>>, names: impl ExactSizeIterator<Item
     let module = rt.host.elab().module;
     let epoch = rt.host.exts.enter_constants_epoch_with_ownership(module, parent, names);
     set_state_epoch(rt, state_ref, epoch);
-    // Lean code goes on in the environment it extended, and so do the frames the native elaborator enters next.
-    select_constants_epoch(rt, unsafe { ctor_get(*cell_val(state_ref), 0) });
+    // The native elaborator goes on in the environment of the Core state it runs in, and so do the frames it enters.
+    if rt.host.core_state.get() == Some(state_ref) {
+        select_constants_epoch(rt, unsafe { ctor_get(*cell_val(state_ref), 0) });
+    }
     Some(epoch)
 }
 
@@ -1450,8 +1456,24 @@ pub(super) fn frame_ended<C: Core>(rt: &mut Rt<H<C>>, env: O) {
     // The Lean code the native elaborator runs the frame for shares its Core state: what the frame keeps is in that
     // state's environment from now on, which what the native elaborator adds next extends.
     if let Some(state) = rt.host.core_state.get() {
-        adopt_epoch(rt, state, seen);
+        adopt_constants(rt, state, env);
     }
+}
+
+/// The Core state reference `state_ref` with the constants of environment `env` (borrowed) when they extend its own:
+/// the state shares the environment's constants, as Lean's environments are values.
+fn adopt_constants<C: Core>(rt: &mut Rt<H<C>>, state_ref: O, env: O) {
+    let own = unsafe { ctor_get(*cell_val(state_ref), 0) };
+    let (epoch, seen) = (env_epoch(env), env_epoch(own));
+    if !(epoch > seen && rt.host.exts.sees_epoch(epoch, seen)) {
+        return;
+    }
+    if realize::scope(env) != realize::scope(own) {
+        return set_state_epoch(rt, state_ref, epoch);
+    }
+    let consts = env_constants(env);
+    inc(consts);
+    update_state_environment(state_ref, |own| with_env_constants(own, consts));
 }
 
 /// The Lean caller with the Core state reference `state_ref` sees the constants the Lean code of the frames the native
