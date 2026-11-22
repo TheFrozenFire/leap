@@ -130,7 +130,7 @@ impl Meta {
         self.zeta_stash = [None, None];
         self.dq.transient.clear();
         self.xcache.clear_answers();
-        self.synth.clear_answers();
+        self.synth.cache.clear();
     }
 
     pub(super) fn try_unification_hints(&mut self, t: Expr, s: Expr) -> R<bool> {

@@ -161,7 +161,7 @@ impl Meta {
         self.caches.clear();
         self.dq.transient.clear();
         self.dq.fun_info.clear();
-        self.synth.clear_answers();
+        self.synth.cache.clear();
         self.synth.clear_scope_caches();
         self.environment_generation += 1;
         true
