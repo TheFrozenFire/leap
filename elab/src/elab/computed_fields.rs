@@ -8,6 +8,7 @@ use crate::core::Core;
 use crate::env::{Const, Hints, Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
+use crate::meta::msg_data::MsgData;
 use crate::meta::{R, err};
 use crate::name::Name;
 
@@ -138,10 +139,10 @@ impl<C: Core> Elab<C> {
         for &cf in &cx.comp_field_vars {
             let ty = self.m.infer(cf)?;
             if self.uses_fvar(ty, cx.val) {
-                return err(format!("computed field {}'s type must not depend on value{}", self.show(cf), format!("\n  {}", self.show(ty))));
+                return self.throw_msg(crate::md!["computed field ", cf, "'s type must not depend on value", MsgData::indent_expr(ty)]);
             }
             if cx.indices.iter().any(|&i| self.uses_fvar(ty, i)) {
-                return err(format!("computed field {}'s type must not depend on indices{}", self.show(cf), format!("\n  {}", self.show(ty))));
+                return self.throw_msg(crate::md!["computed field ", cf, "'s type must not depend on indices", MsgData::indent_expr(ty)]);
             }
         }
         Ok(())
