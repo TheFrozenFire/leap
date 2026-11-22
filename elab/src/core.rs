@@ -131,6 +131,12 @@ pub trait Core: 'static {
     fn add_held_entry(&mut self, r: &crate::record::Record);
     /// Register a local simp record down to its delimiting section.
     fn add_local_simp_entry(&mut self, r: &crate::record::Record, depth: usize);
+    /// Simp set `n` as the current declaration sees it.
+    fn simp_set(&self, n: Name) -> Option<crate::info::SimpSetView<'_>>;
+    /// The simp attribute's `erase` of declaration `decl` from simp set `set` (`attribute [-simp]`, Lean's
+    /// `SimpTheorems.erase` then `modifyState`), in force until the scope at `depth` ends. Whether there was anything to
+    /// erase.
+    fn erase_simp(&mut self, set: Name, decl: Name, depth: usize) -> bool;
     /// The open namespaces, the local instances with their priorities in the order they were added, and the
     /// erased instances.
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]);
@@ -648,6 +654,16 @@ impl Core for Meta {
         let module = modules.current.expect("local simp outside a module");
         self.environment_generation += 1;
         self.info.apply_record(&mut self.st.names, r, module, Some(depth));
+    }
+    fn simp_set(&self, n: Name) -> Option<crate::info::SimpSetView<'_>> {
+        self.info.simp_set(n, self)
+    }
+    fn erase_simp(&mut self, set: Name, decl: Name, depth: usize) -> bool {
+        let Some(origins) = Core::simp_set(self, set).and_then(|s| s.erase_origins(decl)) else { return false };
+        let module = self.modules.as_ref().and_then(|modules| modules.current).unwrap_or(crate::info::ALWAYS);
+        self.environment_generation += 1;
+        self.info.erase_simp(set, depth, module, origins);
+        true
     }
     fn add_held_entry(&mut self, r: &crate::record::Record) {
         Meta::add_held_entry(self, r)

@@ -731,7 +731,18 @@ impl<C: Core> Elab<C> {
 
     fn erase_attribute(&mut self, decl: Name, attr: Name, ident: &Syntax) -> R<()> {
         match self.m.st_ref().names.display(attr).as_str() {
-            "simp" => self.scope.erased_simp.push(decl),
+            "simp" => {
+                // The simp attribute's `erase`: a simproc's attribute erased, else the declaration from the set.
+                if self.is_simproc_decl(decl)? {
+                    self.scope.erased_simprocs.push(decl);
+                } else {
+                    let (simp, depth) = (self.m.n("simp"), self.scopes.len());
+                    if !self.m.erase_simp(simp, decl, depth) {
+                        let key = self.m.st_ref().names.display(decl);
+                        self.log_at(ident, super::log::Severity::Warning, format!("`{key}` does not have the `[simp]` attribute").into())?;
+                    }
+                }
+            }
             "instance" => self.scope.erased_instances.push(decl),
             _ if self.in_file => self.with_ref(ident, |me| me.lean_meta_erase_attribute(decl, attr, ident))?,
             _ => {}
@@ -1499,7 +1510,13 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `compileDecl` of the definitions `names`, run once the command has added its constants.
     pub(in crate::elab) fn compile_later(&mut self, names: &[Name]) {
-        self.compile_queue.push((names.to_vec(), self.scope.noncomputable));
+        self.compile_queue.push((names.to_vec(), super::CompileErrors::Report));
+    }
+
+    /// `PreDefinition.compileDecl` reports failures in a noncomputable section only for meta declarations.
+    pub(super) fn compile_predefinition(&mut self, names: &[Name]) {
+        let errors = if self.scope.noncomputable { super::CompileErrors::MetaOnly } else { super::CompileErrors::Report };
+        self.compile_queue.push((names.to_vec(), errors));
     }
 
     /// The forks of the declaration name generator when a declaration of `kind` is added under `Elab.async`:

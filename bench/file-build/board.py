@@ -57,6 +57,14 @@ def reason(s):
 
 
 for p in projects:
+    build_log = f'{out}/{p}.log'
+    if os.path.exists(build_log):
+        with open(build_log) as log:
+            for line in log:
+                if line.startswith('kernel base loaded: '):
+                    instructions = float(line.removeprefix('kernel base loaded: ').split()[0]) * 1e9
+                    count(('setup', 'kernel base instructions (G)'), p, instructions)
+                    break
     logs = []
     elaborate, core = 0, 0
     statuses = list(map(json.loads, open(f'{out}/{p}/status.jsonl')))
@@ -112,7 +120,7 @@ for p in projects:
             count(('memory (GiB)', f'retained {metric} growth across modules'), p, growth)
 
 SECTIONS = ('modules', 'memory (GiB)', 'first blockers', 'failures by stage', 'on stand-ins', 'on stand-ins: failures of all modules by command kind or reason',
-            'instructions of the compatible modules (G)', 'speed', 'interpreted core tactics')
+            'setup', 'instructions of the compatible modules (G)', 'speed', 'interpreted core tactics')
 unplaced = [s for s in dict.fromkeys(s for s, _ in order) if s not in SECTIONS]
 if unplaced:
     sys.exit(f'board.py: sections with no place in SECTIONS: {unplaced}')
@@ -126,5 +134,6 @@ for section in sorted(dict.fromkeys(s for s, _ in order), key=SECTIONS.index):
         keys = keys[:25]
     for k in keys:
         r = rows[(section, k)]
-        fmt = (lambda v: '—' if v is None else f'{v / 2**30:.2f}') if section == 'memory (GiB)' else (lambda v: f'{v / 1e9:.2f}') if section.startswith('instructions') or k.endswith('(G)') else (lambda v: f'{v:.1f}x' if section == 'speed' else f'{v:.1f}' if k.endswith('(%)') else str(v))
-        print(f'| {k} | ' + ' | '.join(fmt(r.get(p) if section == 'memory (GiB)' else r[p]) for p in projects) + ' |')
+        fmt = (lambda v: f'{v / 2**30:.2f}') if section == 'memory (GiB)' else (lambda v: f'{v / 1e9:.2f}') if section.startswith('instructions') or k.endswith('(G)') else (lambda v: f'{v:.1f}x' if section == 'speed' else f'{v:.1f}' if k.endswith('(%)') else str(v))
+        values = (r.get(p) if section in ('memory (GiB)', 'setup') else r[p] for p in projects)
+        print(f'| {k} | ' + ' | '.join('—' if v is None else fmt(v) for v in values) + ' |')

@@ -1005,7 +1005,7 @@ impl<C: Core> Elab<C> {
         ctx.seval = true;
         ctx.ground_trace = outer.ground_trace;
         ctx.simprocs = false;
-        self.add_set_unfolds(&mut ctx, set);
+        self.add_set_state(&mut ctx, set);
         self.lean_meta_simprocs(&mut ctx, true, &[set], &[])?;
         ctx.steps = outer.steps;
         ctx.stats.diag = std::mem::take(&mut outer.stats.diag);
@@ -2506,7 +2506,7 @@ impl<C: Core> Elab<C> {
         let sets = ctx.sets.clone();
         for gi in 0..sets.len().max(1) {
             let set = sets.get(gi).copied();
-            let (mapped, added, added_from) = set.and_then(|set| self.m.info().simp_set(set))
+            let (mapped, added, added_from) = set.and_then(|set| self.m.simp_set(set))
                 .map_or((None, None, 0), |s| (s.trie(post), s.added_trie(post).map(std::ptr::from_ref), s.added_from()));
             // The set is not modified while computing query keys.
             let added = added.map(|t| unsafe { &*t });
@@ -2519,15 +2519,16 @@ impl<C: Core> Elab<C> {
                     eprintln!("  local candidates {} for {}", count, self.show(e));
                 }
             }
-            let view = set.and_then(|set| self.m.info().simp_set(set));
-            // (the set of a global theorem; theorem index; extra arguments; priority)
+            let view = set.and_then(|set| self.m.simp_set(set));
+            // (the set of a global theorem; the index of the theorem record whose content the entry holds; extra
+            // arguments; priority)
             let mut cands: Vec<(Option<Name>, u32, u32, u32)> = Vec::new();
             for (matched, extra) in found {
                 match matched {
                     SimpMatch::Set(i) => {
-                        let t = view.expect("the set").thm(i);
-                        if self.m.visible_entry(t.module, t.origin) {
-                            cands.push((set, i, extra, t.prio));
+                        let s = view.expect("the set");
+                        if let Some(i) = s.matched(i) {
+                            cands.push((set, i, extra, s.thm(i).prio));
                         }
                     }
                     SimpMatch::Local(i) => {
@@ -2552,8 +2553,9 @@ impl<C: Core> Elab<C> {
                 let arity = if ctx.cfg.index { RewriteArity::Extra(args) } else { RewriteArity::Root(args) };
                 if let Some(set) = set {
                     let (origin, inv, proof, perm, rfl, scope, erased) = {
-                        let t = self.m.info().simp_set(set).expect("the set").thm(i);
-                        (t.origin, t.inv, t.proof, t.perm, t.rfl, t.scope, t.erased)
+                        let s = self.m.simp_set(set).expect("the set");
+                        let t = s.thm(i);
+                        (t.origin, t.inv, t.proof, t.perm, t.rfl, t.scope, s.erased(t.origin, t.inv))
                     };
                     let backward_only = rfl_only && !rfl;
                     let rfl = self.rfl_or_backward(rfl, LocalProof::Const(proof));
@@ -2645,7 +2647,7 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         let keys = match set {
-            Some(set) => self.m.info().simp_set(set).expect("the matched set").keys(id),
+            Some(set) => self.m.simp_set(set).expect("the matched set").keys(id),
             None => ctx.local[id as usize].keys.clone(),
         };
         if ctx.stats.diag.bad_keys.iter().any(|(o, k, _)| o.id() == origin.id() && *k == keys) {
@@ -2653,7 +2655,7 @@ impl<C: Core> Elab<C> {
         }
         let found = self.with_simp_reductions(ctx.cfg, true, |me| {
             if let Some(set) = set {
-                let s = me.m.info().simp_set(set).expect("the matched set");
+                let s = me.m.simp_set(set).expect("the matched set");
                 let (indexed, added, from) = (s.trie(post), s.added_trie(post).map(|t| t as *const Trie), s.added_from());
                 if id < from {
                     if let Some(t) = indexed {
@@ -3844,7 +3846,7 @@ impl<C: Core> Elab<C> {
         ctx.user_config = user_config;
         ctx.simprocs = !only && self.m.opts().simprocs;
         for set in ctx.sets.clone() {
-            self.add_set_unfolds(&mut ctx, set);
+            self.add_set_state(&mut ctx, set);
         }
         if only {
             for n in ["eq_self", "iff_self"] {
@@ -3852,11 +3854,8 @@ impl<C: Core> Elab<C> {
                 self.add_local_thm(&mut ctx, c, false, false, DEFAULT_PRIO)?;
             }
         } else {
-            // The scope's `attribute [-simp]` erasures of the default simp set and simprocs.
-            for &n in &self.scope.erased_simp.clone() {
-                self.simp_theorems_erase(&mut ctx, &super::simp_stats::Origin::decl(n), None)?;
-                ctx.erased_simprocs.insert(n);
-            }
+            // The scope's `attribute [-simp]` erasures of simprocs.
+            ctx.erased_simprocs.extend(self.scope.erased_simprocs.iter().copied());
         }
         if ctx.cfg.locals {
             self.add_simp_locals(&mut ctx, kind == SimpKind::DSimp);
@@ -3917,13 +3916,16 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// A simp set's declarations to unfold (Lean's `SimpTheorems.toUnfold`, `@[simp]` on a
-    /// definition), those of inactive scopes left out.
-    /// The declarations simp set `set` unfolds (its `toUnfold`), in `ctx` as well.
-    pub(crate) fn add_set_unfolds(&mut self, ctx: &mut SimpCtx, set: Name) {
-        let Some(s) = self.m.info().simp_set(set) else { return };
-        let ns: Vec<Name> = s.unfold().filter(|&(n, scope, m)| scope.is_none_or(|ns| self.scope.active.contains(&ns)) && self.m.visible_entry(m, n)).map(|(n, _, _)| n).collect();
-        ctx.unfold.extend(ns);
+    /// What simp set `set` brings to `ctx` besides its theorems: the declarations it unfolds (Lean's
+    /// `SimpTheorems.toUnfold`, `@[simp]` on a definition), those of inactive scopes left out, and when it is the
+    /// call's first theorem set, the module's erasures from it (`attribute [-simp]`, in its `erased`).
+    pub(crate) fn add_set_state(&mut self, ctx: &mut SimpCtx, set: Name) {
+        let Some(s) = self.m.simp_set(set) else { return };
+        let active = &self.scope.active;
+        ctx.unfold.extend(s.unfold().filter(|&(_, scope)| scope.is_none_or(|ns| active.contains(&ns))).map(|(n, _)| n));
+        if ctx.base == Some(set) {
+            ctx.erased.extend(s.erasures().map(|(n, inv)| super::simp_stats::OriginId::Decl(n, inv)));
+        }
     }
 
     pub(super) fn add_local_thm_pub(&mut self, ctx: &mut SimpCtx, c: Name) -> R<()> {
