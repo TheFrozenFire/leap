@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 """bisect.py OUT: the commits that made the items of a validation's newly-failing.txt fail.
 
-OUT is a validate.sh output with newly-failing.txt and previous (validate-board.sh). The candidates are main's
-first-parent commits after the previous run's revision up to OUT's. Both endpoints are probed first, on the shared
-data the probes read: an item is bisected when it fails at OUT's revision and passes at the previous one; one that
-fails at both fails through the data (or another input that changed), not a commit. Each round runs probe.sh at SPLIT
-points of every open range, all at once on the workers' VMs, with only the parts the range's items need (the term
-corpus, a project's verification corpus, a project's file build restricted to the item modules, a paired
-full-project build for peak PSS, the rc-check part), and narrows each item to the part between the last point it
-passes at and the first it fails at. A culprit that is a merge (a landing) is followed into the parent where its items
-fail, bisecting that parent's first-parent commits since the merge base, until the culprits are commits that are not
-merges, or a merge whose parents pass on their own. Writes OUT/culprits.txt (each culprit commit with the branch it
-landed from and its items, then the items that fail at the previous revision too, and those that passed at OUT's
-revision in a focused run, neither bisected) and prints one line per culprit. Probe outputs go to OUT/bisect/."""
+OUT is a validate.sh output with newly-failing.txt and previous (validate-board.sh). The candidates are all commits
+after the previous run's revision up to OUT's, landing merges and the branch commits they bring in alike. Both
+endpoints are probed first, on the shared data the probes read: an item is bisected when it fails at OUT's revision
+and passes at the previous one; one that fails at both fails through the data (or another input that changed), not a
+commit. Each round runs probe.sh at SPLIT commits per group of items, chosen so that their ancestries split the group's
+candidates evenly, all at once on the workers' VMs, with only the parts the items need (the term corpus, a project's
+verification corpus, a project's file build restricted to the item modules, a paired full-project build for peak PSS,
+the rc-check part); a failure narrows an item's candidates to the probed commit's ancestry and a pass removes that
+ancestry, as git bisect does, until one commit is left: the first one the item fails at (a merge when only the two
+sides together fail). Writes OUT/culprits.txt (each culprit with the branch it landed from, the landing merge it came
+through and its items, then the items that fail at the previous revision too, and those that passed at OUT's revision
+in a focused run, neither bisected) and prints one line per culprit. When the time runs out, the landing merge that
+brought in all of an item's remaining candidates stands for them. Probe outputs go to OUT/bisect/."""
 import json, os, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -185,95 +186,69 @@ def run_round(jobs):
                 {i for i, bad in known[c][0].items() if bad is None}) for c in merged}
 
 
-# Probes per open range and round: SPLIT commits cut it into SPLIT + 1 parts, all probed at once, so a range of n
-# commits takes about log(n) / log(SPLIT + 1) rounds of one probe's time each.
+# Probes per round and group of items: SPLIT commits, all probed at once, chosen so that their ancestries split the
+# candidates evenly; n candidates take about log(n) / log(SPLIT + 1) rounds of one probe's time each.
 SPLIT = 3
 
 
-def search(chain, group):
-    """The culprits in chain (first-parent commits; group passes before chain[0] and fails at chain[-1]): each commit
-    whose items fail there and pass at its first parent, with those items."""
+def bisect(candidates, group):
+    """The culprits among candidates (the range's commits; every item of group fails at the last revision and passes
+    before the range): for each item the first commit it fails at, the one candidate whose own ancestry in the range
+    holds the failure, found as git bisect finds it, on the commit graph rather than a chain, so that landing merges and
+    the branches they bring in are bisected at once. A failure at a commit narrows an item's candidates to that commit's
+    ancestry, a pass removes it; a commit that does not build, or where the item's result is unknown, says nothing."""
     global stopped
-    ranges = [(-1, len(chain) - 1, sorted(group))]
-    while any(hi - lo > 1 for lo, hi, _ in ranges):
+    ancestry = {c: set(git('rev-list', c, f'^{prev}').split()) for c in candidates}
+    states = [(frozenset(candidates), sorted(group))]
+    found = {}
+    while states:
         if time.time() > deadline:
             stopped = 'its 90 minutes ran out'
         elif (newer := passing_again()):
             stopped = f'{newer} shows the items passing again'
         if stopped:
             break
-        done = [r for r in ranges if r[1] - r[0] <= 1]
-        open_ = [r for r in ranges if r[1] - r[0] > 1]
-        # The points: SPLIT evenly spaced commits inside the range among those not known to fail to build (a commit
-        # that does not build, such as a work-in-progress commit of a landed branch, says nothing about the items).
         points = []
-        for lo, hi, _ in open_:
-            inner = [i for i in range(lo + 1, hi) if chain[i] not in broken]
-            points.append(sorted({inner[len(inner) * j // (SPLIT + 1)] for j in range(1, SPLIT + 1)}) if inner else [])
-        for (lo, hi, g), ps in zip(open_, points):
+        for cands, g in states:
+            n = len(cands)
+            sizes = {c: len(ancestry[c] & cands) for c in cands if c not in broken}
+            sizes = {c: k for c, k in sizes.items() if 0 < k < n}
+            chosen = []
+            for j in range(1, SPLIT + 1):
+                rest = [c for c in sizes if c not in chosen]
+                if rest:
+                    chosen.append(min(rest, key=lambda c: (abs(sizes[c] - n * j / (SPLIT + 1)), c)))
+            points.append(chosen)
+        results = run_round([(c, g) for (_, g), ps in zip(states, points) for c in ps])
+        next_states = {}
+        for (cands, g), ps in zip(states, points):
             if not ps:
-                unbuildable.append((chain[lo] if lo >= 0 else None, chain[hi], g))
-        results = run_round([(chain[p], g) for (lo, hi, g), ps in zip(open_, points) for p in ps])
-        ranges = done
-        for (lo, hi, g), ps in zip(open_, points):
-            if not ps:
+                unbuildable.append((sorted(cands), g))
                 continue
-            # Each item narrows to the part between the last probe it passes at and the first it fails at.
-            rest, prev = set(g), lo
-            for p in ps:
-                f, built, unknown = results[chain[p]]
-                if not built:
-                    broken.add(chain[p])
-                    continue
-                if missing := rest & unknown:
-                    unresolved.append((chain[prev] if prev >= 0 else None, chain[hi], sorted(missing)))
-                    rest -= missing
-                if fail := rest & f:
-                    ranges.append((prev, p, sorted(fail)))
-                    rest -= fail
-                prev = p
-            if rest:
-                ranges.append((prev, hi, sorted(rest)))
-    found = {}
-    for lo, hi, g in ranges:
-        if hi - lo > 1:
-            unresolved.append((chain[lo] if lo >= 0 else None, chain[hi], g))
+            for item in g:
+                c_item = set(cands)
+                for p in ps:
+                    f, built, unknown = results[p]
+                    if not built:
+                        broken.add(p)
+                    elif item not in unknown:
+                        c_item = c_item & ancestry[p] if item in f else c_item - ancestry[p]
+                next_states.setdefault(frozenset(c_item), []).append(item)
+        states = []
+        for cands, g in next_states.items():
+            if len(cands) == 1:
+                found.setdefault(next(iter(cands)), []).extend(g)
+            elif cands:
+                states.append((cands, sorted(g)))
+    for cands, g in states:
+        # Unfinished: the landing on main that brought all the candidates in stands for them, when there is one.
+        landings = {next(m for m in commits if c in ancestry.get(m, ())) for c in cands}
+        if len(landings) == 1:
+            landing = landings.pop()
+            found.setdefault(landing, []).extend(g)
+            inside.add(landing)
         else:
-            found.setdefault(chain[hi], []).extend(g)
-    return found
-
-
-def resolve(c, group):
-    """A culprit that is a merge (main's history is landing merges: a landing's first parent is the lander's branch,
-    main's previous head its second) stands for the commits that brought the failure in: each parent where items fail
-    is bisected along its first-parent commits since the merge base, down to commits that are not merges; items that
-    fail at neither parent are the merge's own (the two sides only fail together)."""
-    parents = git('log', '-1', '--format=%P', c).split()
-    if len(parents) < 2:
-        return {c: group}
-    results = run_round([(p, group) for p in parents])
-    base = git('merge-base', *parents)
-    missing = set(group) & set().union(*(results[p][2] for p in parents))
-    if missing:
-        unresolved.append((base, c, sorted(missing)))
-    found, rest = {}, set(group) - missing
-    for p in parents:
-        f, built, _ = results[p]
-        if not built:
-            broken.add(p)
-        g = sorted((set(group) - missing) & f)
-        if not g:
-            continue
-        rest -= set(g)
-        chain = git('rev-list', '--first-parent', '--reverse', f'{base}..{p}').split()
-        for c2, g2 in (search(chain, g) if chain else {c: g}).items():
-            for c3, g3 in (resolve(c2, g2) if c2 != c else {c: g2}).items():
-                found.setdefault(c3, []).extend(g3)
-                if c3 != c:
-                    via.setdefault(c3, c)
-    if rest:
-        found.setdefault(c, []).extend(sorted(rest))
-        own_merge.add(c)
+            unresolved.append((sorted(cands), g))
     return found
 
 
@@ -289,7 +264,9 @@ def branch(c):
     return 'main'
 
 
-culprits, unreproduced, broken, via, own_merge, unresolved, unbuildable = {}, [], set(), {}, set(), [], []
+# unresolved, unbuildable: (candidate commits, items) left open; inside: landings that stand for the candidates
+# their unfinished bisection still had.
+culprits, unreproduced, broken, via, own_merge, unresolved, unbuildable, inside = {}, [], set(), {}, set(), [], [], set()
 data, prev_broken = [], False
 if (newer := passing_again()):
     stopped = f'{newer} shows the items passing again'
@@ -301,7 +278,7 @@ elif commits and reps:
     failing = ends[commits[-1]][0]
     missing = ends[commits[-1]][2] | ends[prev][2]
     if missing:
-        unresolved.append((prev, head, sorted(missing)))
+        unresolved.append((commits, sorted(missing)))
     unreproduced = sorted(set(reps) - failing - missing)
     failing -= missing
     prev_failing, prev_broken = ends[prev][0], not ends[prev][1]
@@ -309,12 +286,14 @@ elif commits and reps:
         data = sorted(failing & prev_failing)
         failing -= prev_failing
     if failing:
-        culprits = search(commits, failing) if len(commits) > 1 else {commits[0]: sorted(failing)}
-resolved = {}
-for c, g in culprits.items():
-    for c2, g2 in resolve(c, g).items():
-        resolved.setdefault(c2, []).extend(g2)
-culprits = resolved
+        culprits = bisect(git('rev-list', '--topo-order', f'{prev}..{head}').split(), failing)
+for c in culprits:
+    # A culprit off main's first-parent line came in through the landing merge that first holds it; a culprit that is
+    # a merge fails where both its parents pass.
+    if c not in commits:
+        via[c] = next(m for m in commits if subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', c, m]).returncode == 0)
+    if c not in inside and len(git('log', '-1', '--format=%P', c).split()) > 1:
+        own_merge.add(c)
 
 lines = []
 order = git('rev-list', '--reverse', '--topo-order', f'{prev}..{head}').split()
@@ -327,6 +306,8 @@ for c in sorted(culprits, key=lambda c: order.index(c) if c in order else -1):
         note += ' (does not build)'
     if c in via:
         note += f' (came in through merge {via[c][:12]})'
+    if c in inside:
+        note += ' (the bisection stopped inside this landing: the culprit is one of the commits it brought in)'
     if c in own_merge:
         parents = git('log', '-1', '--format=%P', c).split()
         note += f' (merge of {" and ".join(p[:12] for p in parents)}, which pass on their own)'
@@ -347,11 +328,15 @@ if data:
 if prev_broken:
     why = 'its exporter writes another export format than the probed generation has' if prev in refused else 'it did not build in a focused run'
     lines.append(f'the previous run\'s revision {prev[:12]} was not probed ({why}): the culprits are not checked against it')
-for lo, hi, g in unbuildable:
-    lines.append(f'between {lo[:12] if lo else "the previous revision"} and {hi[:12]}, whose commits in between do not build:')
+def listed(cands):
+    return ', '.join(c[:12] for c in cands[:6]) + (f' and {len(cands) - 6} more' if len(cands) > 6 else '')
+
+
+for cands, g in unbuildable:
+    lines.append(f'one of {listed(cands)}, which the bisection cannot tell apart (the others do not build):')
     lines += [f'  {i}' for i in g]
-for lo, hi, g in unresolved:
-    lines.append(f'unresolved between {lo[:12] if lo else "the previous revision"} and {hi[:12]}:')
+for cands, g in unresolved:
+    lines.append(f'unresolved among {listed(cands)}:')
     lines += [f'  {i}' for i in g]
 if stopped:
     lines.append(f'the bisection stopped early: {stopped}')
