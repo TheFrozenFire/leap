@@ -1392,6 +1392,8 @@ fn bind_constants<C: Core>(rt: &mut Rt<H<C>>, names: impl ExactSizeIterator<Item
     let module = rt.host.elab().module;
     let epoch = rt.host.exts.enter_constants_epoch_with_ownership(module, parent, names);
     set_state_epoch(rt, state_ref, epoch);
+    // Lean code goes on in the environment it extended, and so do the frames the native elaborator enters next.
+    select_constants_epoch(rt, unsafe { ctor_get(*cell_val(state_ref), 0) });
     Some(epoch)
 }
 
@@ -1440,13 +1442,22 @@ pub(super) fn frame_ended<C: Core>(rt: &mut Rt<H<C>>, env: O) {
     if seen > rt.host.exts.frames_epoch {
         rt.host.exts.frames_epoch = seen;
     }
+    // The Lean code the native elaborator runs the frame for shares its Core state: what the frame keeps is in that
+    // state's environment from now on, which what the native elaborator adds next extends.
+    if let Some(state) = rt.host.core_state.get() {
+        adopt_epoch(rt, state, seen);
+    }
 }
 
 /// The Lean caller with the Core state reference `state_ref` sees the constants the Lean code of the frames the native
 /// elaborator ran for it added, as the one `Core.State` they share in Lean (a `term_elab` adding a matcher, for
 /// instance).
 pub(super) fn adopt_frames_epoch<C: Core>(rt: &mut Rt<H<C>>, state_ref: O) {
-    let epoch = rt.host.exts.frames_epoch;
+    adopt_epoch(rt, state_ref, rt.host.exts.frames_epoch);
+}
+
+/// The Core state reference `state_ref` at constants epoch `epoch` when that extends its environment's.
+fn adopt_epoch<C: Core>(rt: &mut Rt<H<C>>, state_ref: O, epoch: usize) {
     let seen = unsafe { env_epoch(ctor_get(*cell_val(state_ref), 0)) };
     if epoch > seen && rt.host.exts.sees_epoch(epoch, seen) {
         set_state_epoch(rt, state_ref, epoch);
