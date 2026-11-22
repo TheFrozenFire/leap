@@ -61,7 +61,7 @@ build "$tree" > "$out/build.log" 2>&1 || exit 3
 reference=/home/agent/validate/probe-reference
 base_tree=/home/agent/validate/probe-base
 if [ -n "$performance_base" ] && [ "$performance_base" != "$sha" ]; then
-  key=$(cat "$repo/bench/file-build/guards.txt" "$repo/bench/validate-part.sh" | sha256sum | cut -d' ' -f1)
+  key=$(cat "$repo/bench/file-build/guards.txt" "$repo/bench/validate-part.sh" "$REMOTE_DIR/probe.sh" | sha256sum | cut -d' ' -f1)
   cpu=$(vm_ssh "$id" "grep -m1 '^model name' /proc/cpuinfo" | sha256sum | cut -d' ' -f1)
   cache=$reference/$performance_base-$SHARED_PINNED-$cpu-$key
   need=false
@@ -87,11 +87,12 @@ if [ ! -s "$cache/files/$project/status.jsonl" ]; then
   trap 'rm -r "$tmp"' EXIT
   "$partsh" "$tree" "$tmp" "perf-$project" ${targets//,/ }
   mkdir -p "$cache/files/$project"
+  cp "$tmp/performance/files/$project/"{memory.json,memory-samples.jsonl} "$cache/files/$project/"
   cp "$tmp/performance/files/$project/status.jsonl" "$cache/files/$project/status.tmp"
   mv "$cache/files/$project/status.tmp" "$cache/files/$project/status.jsonl"
 fi
 mkdir -p "$out/reference/files/$project"
-cp "$cache/files/$project/status.jsonl" "$out/reference/files/$project/"
+cp "$cache/files/$project/"{status.jsonl,memory.json,memory-samples.jsonl} "$out/reference/files/$project/"
 EOF
   done
 fi
@@ -125,9 +126,10 @@ EOF
 done
 if [ -n "$performance_base" ] && [ "$performance_base" = "$sha" ]; then
   for project in ${projects//,/ }; do
-    vm_ssh "$id" "mkdir -p $vout/reference/files/$project; cp $vout/performance/files/$project/status.jsonl $vout/reference/files/$project/" || true
+    vm_ssh "$id" "mkdir -p $vout/reference/files/$project; cp $vout/performance/files/$project/{status.jsonl,memory.json,memory-samples.jsonl} $vout/reference/files/$project/" || true
   done
 fi
 native_objects_put "$id" /home/agent/validate/.native-marker-probe
 vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
-  --include='/performance/files/*/status.jsonl' --include='/reference/files/*/status.jsonl' --include='/files/*/status.jsonl' --include='/files/*/memory.json' --include='/files/*/memory-samples.jsonl' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*/memory*.json*' --include='/rc-check-interp/*.report' --include='/interp/*.report' --exclude='*' "$id:$vout/" "$out/"
+  --include='/performance/files/*/status.jsonl' --include='/performance/files/*/memory*.json*' \
+  --include='/reference/files/*/status.jsonl' --include='/reference/files/*/memory*.json*' --include='/files/*/status.jsonl' --include='/files/*/memory.json' --include='/files/*/memory-samples.jsonl' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*/memory*.json*' --include='/rc-check-interp/*.report' --include='/interp/*.report' --exclude='*' "$id:$vout/" "$out/"

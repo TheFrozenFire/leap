@@ -66,7 +66,7 @@ pub(super) fn saved<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: O) -> R<Rc<SavedTerm
         inc(opts);
         let mut result = options::with_native(rt, opts, |rt| rt.host.elab().save_term_context())?;
         result.decl_name = decl_name(&mut rt.host, ctor_get(ctx, 0));
-        result.opens = open_decls(&mut rt.host, ctor_get(ctx, 2));
+        result.opens = Rc::new(open_decls(&mut rt.host, ctor_get(ctx, 2)));
         result.reader = TermReader::from_lean(ctor_get(ctx, 3), ctor_get(ctx, 5));
         result.level_names = frame::decode_levels(rt, ctor_get(ctx, 4));
         result.err_to_sorry = *ctor_scalar(ctx, ctor_num_objs(ctx), 0) != 0;
@@ -90,7 +90,7 @@ pub(super) fn with_caller<C: Core, T>(rt: &mut Rt<MetaHost<C>>, term: O, core: O
     let e = rt.host.elab();
     let check = std::mem::replace(&mut e.check_deprecated, check);
     let name = std::mem::replace(&mut e.decl_name, name);
-    let opens = std::mem::replace(&mut e.scope.opens, opens);
+    let opens = std::mem::replace(&mut e.scope.opens, Rc::new(opens));
     let reader = std::mem::replace(&mut e.term_reader, reader);
     let save_rec_app_syntax = std::mem::replace(&mut e.save_rec_app_syntax, flags & 1 != 0);
     let noncomputable = std::mem::replace(&mut e.scope.noncomputable, flags & 2 != 0);

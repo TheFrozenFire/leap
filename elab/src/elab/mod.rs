@@ -103,7 +103,7 @@ pub enum OpenDecl {
 #[derive(Clone, Debug, Default)]
 pub struct Scope {
     pub ns: Name,
-    pub opens: Vec<OpenDecl>,
+    pub opens: std::rc::Rc<Vec<OpenDecl>>,
     pub univs: Vec<Name>,
     /// Unique section-variable names from Lean's `include` and `omit` commands.
     pub includes: Vec<Name>,
@@ -211,7 +211,7 @@ pub enum SynthKind {
 #[derive(Debug)]
 pub struct SavedTermContext {
     err_to_sorry: bool,
-    opens: Vec<OpenDecl>,
+    opens: std::rc::Rc<Vec<OpenDecl>>,
     scope_options: lean_meta::ScopeOptions,
     inherited_options: lean_meta::SavedOptions,
     reader: lean_meta::TermReader,
@@ -250,6 +250,7 @@ pub struct Elab<C: Core> {
     pub m: C,
     reference: Syntax,
     messages: log::MessageLog,
+    pending_diagnostics: lean_meta::Captures,
     traces: lean_meta::traces::Traces,
     module_messages: log::ModuleMessages,
     /// Where each declaration the module added was added (`addDecl`'s reference), for the kernel's later refusal.
@@ -270,7 +271,7 @@ pub struct Elab<C: Core> {
     /// The short name of the declaration being elaborated (Lean's `shortDeclName`), for recursive calls.
     pub decl_short: Name,
     /// Lean's `auxDeclToFullName`: the locals standing for definitions being defined, with their full names.
-    pub aux_rec_decls: Vec<(u32, Name)>,
+    pub aux_rec_decls: std::rc::Rc<Vec<(u32, Name)>>,
     /// Equation generation locally disables tactic hygiene for its binder names.
     suppress_tactic_hygiene: bool,
     /// The index of the command's declaration name generator (`auxDeclNGen` outside declarations, prefix
@@ -569,6 +570,7 @@ impl<C: Core> Elab<C> {
             m,
             reference: Syntax::missing(),
             messages: Default::default(),
+            pending_diagnostics: Default::default(),
             traces: Default::default(),
             module_messages: Default::default(),
             decl_refs: Default::default(),
@@ -582,7 +584,7 @@ impl<C: Core> Elab<C> {
             new_entries: Vec::new(),
             in_file: false,
             decl_short: Name::ANON,
-            aux_rec_decls: Vec::new(),
+            aux_rec_decls: Default::default(),
             suppress_tactic_hygiene: false,
             command_aux_name_idx: 1,
             effects: command::CommandEffects::default(),
@@ -720,11 +722,13 @@ impl<C: Core> Elab<C> {
         let large_scratch = self.in_file && self.m.st_ref().ex.local_len() >= 1 << 20;
         // The info trees recorded so far outlive the declaration's terms as Lean's.
         self.freeze_info_trees();
+        let forwarded = lean_meta::in_forwarded_command::<C>();
+        if !forwarded { self.freeze_diagnostics(); }
         for r in std::mem::take(&mut self.aux_restore).into_iter().rev() {
             self.undo_aux(r);
         }
         // A command Lean code has the engine elaborate keeps the engine's terms: the Lean code holds some.
-        if lean_meta::in_forwarded_command::<C>() {
+        if forwarded {
             self.m.reset_settings();
         } else {
             self.m.reset();
@@ -761,7 +765,7 @@ impl<C: Core> Elab<C> {
         self.auto_bound = None;
         self.auto_bound_forbidden.clear();
         self.aux_decls.clear();
-        self.aux_rec_decls.clear();
+        std::rc::Rc::make_mut(&mut self.aux_rec_decls).clear();
         self.simp_unify_failed.clear();
         self.simp_const_thms_decl.clear();
         self.omega_heads.clear();
