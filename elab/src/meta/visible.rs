@@ -7,6 +7,12 @@ use crate::expr::Expr;
 use crate::modules::Exported;
 use crate::name::Name;
 
+impl crate::info::SeesEntry for Meta {
+    fn sees_entry(&self, module: u32, origin: Name) -> bool {
+        self.visible_entry(module, origin)
+    }
+}
+
 impl Meta {
     /// Whether the current declaration sees entries module `m` added.
     #[inline]
