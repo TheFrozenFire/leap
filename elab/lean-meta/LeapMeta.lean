@@ -2508,6 +2508,7 @@ def matcherRecord (n : Name) (m : Meta.MatcherInfo) : String :=
 /-- The records of what `env` adds beyond `env₀` to the extensions named `changed`, each with the entries it holds of
 the extensions whose module states take the module's records (`decodedExtensions`). -/
 unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array (String × Array RecordEntry)) := do
+  if changed.isEmpty then return #[]
   let mut out := #[]
   for (attr, ext) in ← simpSets do
     unless changed.contains ext.ext.name do continue
