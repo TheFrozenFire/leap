@@ -363,6 +363,8 @@ pub trait Core: 'static {
     fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
     fn whnf(&mut self, e: Expr) -> Expr;
     fn whnf_r(&mut self, e: Expr) -> Expr;
+    /// Lean's `DiscrTree.reduceDT e root`.
+    fn dt_reduce(&mut self, e: Expr, root: bool) -> Expr;
     fn whnf_core(&mut self, e: Expr) -> Expr;
     fn whnf_forall(&mut self, e: Expr) -> Expr;
     fn unfold_definition(&mut self, e: Expr) -> Option<Expr>;
@@ -1159,6 +1161,9 @@ impl Core for Meta {
     }
     fn whnf_r(&mut self, e: Expr) -> Expr {
         Meta::whnf_r(self, e)
+    }
+    fn dt_reduce(&mut self, e: Expr, root: bool) -> Expr {
+        Meta::dt_reduce(self, e, root)
     }
     fn whnf_core(&mut self, e: Expr) -> Expr {
         Meta::whnf_core(self, e)
