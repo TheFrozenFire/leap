@@ -414,6 +414,7 @@ inductive NativeMsg where
   | captured (data : MessageData)
   | syntaxValue (stx : Syntax)
   | autoImplicitFailure (name : Name) (expected : String)
+  | inlineExprTrailing (e : Expr)
 
 private def mkAutoImplicitFailureHint (name : Name) (expected : String) : MetaM MessageData := do
   let message := m!"The identifier `{.ofName name}` is unknown, \
@@ -450,6 +451,7 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .captured data => pure data
   | .syntaxValue stx => pure (Lean.toMessageData stx)
   | .autoImplicitFailure id expected => mkAutoImplicitFailureHint id expected
+  | .inlineExprTrailing e => pure (Lean.inlineExprTrailing e)
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=

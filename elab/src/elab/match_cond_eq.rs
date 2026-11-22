@@ -45,7 +45,7 @@ impl<C: Core> Elab<C> {
     fn conditional_equation_step(&mut self, g: u32, matcher: Name) -> R<Goals> {
         let target = self.goal_type(g);
         let Some((_, original_lhs, rhs)) = self.match_eq(target) else {
-            return err(format!("equality expected\n{}", self.show(target)));
+            return self.throw_tactic_ex("modifyTargetEqLHS", g, crate::md!["equality expected", crate::meta::msg_data::MsgData::Indent(target)]);
         };
         let lhs = self.m.whnf_core(original_lhs);
         let g = if lhs == original_lhs { g } else {

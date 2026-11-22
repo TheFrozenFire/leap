@@ -351,7 +351,7 @@ impl<C: Core> Elab<C> {
         for stx in stxs {
             mt = self.m.whnf(mt);
             let E::Pi(_, _, dom, body) = self.m.st_ref().get(mt) else {
-                return err(format!("unexpected match type {}", self.show(mt)));
+                return self.throw_msg(crate::md!["unexpected match type ", mt]);
             };
             let pattern = self.with_synthesize(|me| me.with_pattern_elab_config(|me| {
                 let term = me.elab_term(&stx, Some(dom), true, false)?;

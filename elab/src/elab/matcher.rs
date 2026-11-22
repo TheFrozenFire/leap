@@ -667,11 +667,11 @@ impl<C: Core> Elab<C> {
         }
         self.filter_trivial_cnstrs(&mut alt);
         if !alt.cnstrs.is_empty() {
-            let mut msg = "Dependent match elimination failed: Could not solve constraints".to_string();
+            let mut msg = vec![crate::meta::msg_data::MsgData::from("Dependent match elimination failed: Could not solve constraints")];
             for &(l, r) in &alt.cnstrs {
-                msg.push_str(&format!("\n  {} ≋ {}", self.show(l), self.show(r)));
+                msg.extend([crate::meta::msg_data::MsgData::from("\n  "), crate::meta::msg_data::MsgData::Expr(l), crate::meta::msg_data::MsgData::from(" ≋ "), crate::meta::msg_data::MsgData::Expr(r)]);
             }
-            return err(msg);
+            return self.throw_msg(crate::meta::msg_data::MsgData::Compose(msg));
         }
         let target = self.goal_type(g);
         let ety = self.m.infer(alt.rhs)?;
@@ -689,7 +689,7 @@ impl<C: Core> Elab<C> {
         }
         if !self.def_eq_guarded(target, ety) {
             let (a, b) = (self.m.instantiate_mvars(ety), self.m.instantiate_mvars(target));
-            return err(format!("Dependent elimination failed: Type mismatch when solving this alternative: it has type {} but is expected to have type {}", self.show(a), self.show(b)));
+            return self.throw_msg(crate::md!["Dependent elimination failed: Type mismatch when solving this alternative: it ", crate::meta::msg_data::MsgData::HasTypeButIsExpected(a, b)]);
         }
         let saved = self.m.lctx();
         for &h in &not_alts {
@@ -1471,7 +1471,7 @@ impl<C: Core> Elab<C> {
                     let e = self.pattern_expr(pat);
                     let (xt, et) = (self.m.infer(x)?, self.m.infer(e)?);
                     if !self.m.is_def_eq(xt, et)? {
-                        return err(format!("Type mismatch in pattern: Pattern {} has type {} but is expected to have type {}", self.show(e), self.show(et), self.show(xt)));
+                        return self.throw_msg(crate::md!["Type mismatch in pattern: Pattern", crate::meta::msg_data::MsgData::Indent(e), "\n", crate::meta::msg_data::MsgData::HasTypeButIsExpected(et, xt)]);
                     }
                 }
             }
@@ -1862,8 +1862,7 @@ impl<C: Core> Elab<C> {
             }
             return Ok(Pattern::Ctor(c, us, ps.to_vec(), fields));
         }
-        let shown = self.show(e);
-        err(format!("Unexpected pattern {shown}"))
+        self.throw_msg(crate::md!["Unexpected pattern", crate::meta::msg_data::MsgData::Indent(e)])
     }
 
     /// Lean's `Expr.listLit?`: the elements of `[a, b, …]` (`List.cons`/`List.nil` applications).
@@ -2077,8 +2076,7 @@ impl<C: Core> Elab<C> {
         };
         for e in [c.ty, c.value] {
             if self.m.st_ref().has_fvar(e) || self.m.st_ref().ex.has_any_mvar(e) {
-                let shown = self.show(e);
-                return err(format!("match: the matcher is not closed: {shown}"));
+                return self.throw_msg(crate::md!["match: the matcher is not closed: ", e]);
             }
         }
         let private = self.m.st_ref().names.is_private(name);
@@ -2346,7 +2344,7 @@ impl<C: Core> Elab<C> {
         let order = self.dependency_order(self.m.ctx_fvars(lctx));
         if let Some(&(x, _)) = cl.to_process.iter().find(|(x, _)| !order.contains(x)) {
             let xe = self.m.st().fvar(x);
-            return err(format!("match: the matcher mentions a variable outside its context: {}", self.show(xe)));
+            return self.throw_msg(crate::md!["match: the matcher mentions a variable outside its context: ", xe]);
         }
         let pos = |x: u32| order.iter().position(|&y| y == x).unwrap_or(0);
         // `pickNextToProcess?`: the element of largest context index.

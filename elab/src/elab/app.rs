@@ -533,15 +533,16 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         self.restore_elab(base);
-        let recover = std::mem::replace(&mut self.err_to_sorry, false);
-        let r = f(self);
-        self.err_to_sorry = recover;
-        // `observing` does not catch postponement: an alternative that postpones postpones the whole application,
-        // the alternatives after it untried.
-        if matches!(r, Err(Ex::Postpone)) {
-            self.restore_elab(base);
-            return Err(Ex::Postpone);
-        }
+        // Lean's `observing` only saves ordinary errors. Internal exceptions are handled by
+        // the enclosing elaborator, which retries the whole application for auto-bound locals.
+        let r = match self.without_err_to_sorry(f) {
+            Err(Ex::Postpone) => {
+                self.restore_elab(base);
+                return Err(Ex::Postpone);
+            }
+            Err(ex) if !matches!(ex, Ex::Error(_)) => return Err(ex),
+            r => r,
+        };
         let snap = self.elab_branch(base);
         results.push((r, Some(snap)));
         self.restore_elab(base);

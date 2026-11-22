@@ -119,9 +119,9 @@ impl<C: Core> Elab<C> {
             let (mut ys, result_ty) = self.m.forall_telescope_reducing(ty);
             let result_ty = self.m.whnf(result_ty);
             let (head, args) = self.m.st_ref().app_args(result_ty);
-            let [result] = args[..] else { return err(format!("Expected `Option`, got:\n  {}", self.show(result_ty))) };
+            let [result] = args[..] else { return self.throw_msg(crate::md!["Expected `Option`, got:", crate::meta::msg_data::MsgData::Indent(result_ty)]) };
             if self.m.st_ref().const_name(head) != Some(option) {
-                return err(format!("Expected `Option`, got:\n  {}", self.show(result_ty)));
+                return self.throw_msg(crate::md!["Expected `Option`, got:", crate::meta::msg_data::MsgData::Indent(result_ty)]);
             }
             let r = self.macro_scoped("r");
             ys.push(self.m.push_local(r, result, None, BI::Default, false));
@@ -244,11 +244,11 @@ impl<C: Core> Elab<C> {
         let body = self.strip_pprod_projs(body);
         let lfp = self.m.n("Lean.Order.lfp_monotone");
         let Some(fix) = self.whnf_until_head(body, lfp) else {
-            return err(format!("Unexpected function body {}, could not whnfUntil lfp_monotone", self.show(body)));
+            return self.throw_msg(crate::md!["Unexpected function body ", body, ", could not whnfUntil lfp_monotone"]);
         };
         let (_, fargs) = self.m.st_ref().app_args(fix);
         let [alpha, inst, f, hmono] = fargs[..] else {
-            return err(format!("Unexpected function body {}, not an application of lfp_monotone", self.show(body)));
+            return self.throw_msg(crate::md!["Unexpected function body ", body, ", not an application of lfp_monotone"]);
         };
         let finsts = self.folded_definitions(info, infos, &xs)?;
         let one = self.m.st().lv.succ(LevelStore::ZERO);
@@ -268,9 +268,9 @@ impl<C: Core> Elab<C> {
             let (args, b) = self.m.forall_telescope(et);
             let (h, rargs) = self.m.st_ref().app_args(b);
             let rel = self.m.n("Lean.Order.PartialOrder.rel");
-            let [a, pord, _, p] = rargs[..] else { return err(format!("Unexpected function type {}, not an application of PartialOrder.rel", self.show(b))) };
+            let [a, pord, _, p] = rargs[..] else { return self.throw_msg(crate::md!["Unexpected function type ", b, ", not an application of PartialOrder.rel"]) };
             if self.m.st_ref().const_name(h) != Some(rel) {
-                return err(format!("Unexpected function type {}, not an application of PartialOrder.rel", self.show(b)));
+                return self.throw_msg(crate::md!["Unexpected function type ", b, ", not an application of PartialOrder.rel"]);
             }
             let new_body = self.app_opt_m("Lean.Order.PartialOrder.rel", &[Some(a), Some(pord), Some(packed_conclusion), Some(p)])?;
             let unfolded = self.unfold_pred_rel_mutual(info, new_body, false)?;
@@ -342,11 +342,11 @@ impl<C: Core> Elab<C> {
         let body = self.strip_pprod_projs(body);
         let fix_name = self.m.n("Lean.Order.fix");
         let Some(fix) = self.whnf_until_head(body, fix_name) else {
-            return err(format!("Unexpected function body {}, could not whnfUntil fix", self.show(body)));
+            return self.throw_msg(crate::md!["Unexpected function body ", body, ", could not whnfUntil fix"]);
         };
         let (_, fargs) = self.m.st_ref().app_args(fix);
         let [alpha, inst, f, hmono] = fargs[..] else {
-            return err(format!("Unexpected function body {}, not an application of fix", self.show(body)));
+            return self.throw_msg(crate::md!["Unexpected function body ", body, ", not an application of fix"]);
         };
         let insts = self.ccpo_prod_projs(n, inst)?;
         let mut types = Vec::with_capacity(n);
@@ -469,7 +469,7 @@ impl<C: Core> Elab<C> {
             let last = insts.pop().expect("an instance");
             let (h, args) = self.m.st_ref().app_args(last);
             if self.m.st_ref().const_name(h) != Some(pp) || args.len() != 4 {
-                return err(format!("isOptionFixpoint: unexpected CCPO instance {}", self.show(last)));
+                return self.throw_msg(crate::md!["isOptionFixpoint: unexpected CCPO instance ", last]);
             }
             insts.push(args[2]);
             insts.push(args[3]);
@@ -484,7 +484,7 @@ impl<C: Core> Elab<C> {
             return Ok(e);
         };
         let (_, args) = self.m.st_ref().app_args(inst);
-        let [a, b, ia, ib] = args[..] else { return err(format!("mkAdmProj: unexpected instance {}", self.show(inst))) };
+        let [a, b, ia, ib] = args[..] else { return self.throw_msg(crate::md!["mkAdmProj: unexpected instance ", inst]) };
         if i == 0 {
             self.app_opt_m("Lean.Order.admissible_pprod_fst", &[Some(a), Some(b), Some(ia), Some(ib), None, Some(e)])
         } else {
@@ -498,9 +498,9 @@ impl<C: Core> Elab<C> {
     fn unfold_pred_rel_mutual(&mut self, info: &EqnInfo, body: Expr, reduce: bool) -> R<Vec<Expr>> {
         let (h, args) = self.m.st_ref().app_args(body);
         let rel = self.m.n("Lean.Order.PartialOrder.rel");
-        let [alpha, _, lhs, rhs] = args[..] else { return err(format!("{} is not an application of partial order", self.show(body))) };
+        let [alpha, _, lhs, rhs] = args[..] else { return self.throw_msg(crate::md![body, " is not an application of partial order"]) };
         if self.m.st_ref().const_name(h) != Some(rel) {
-            return err(format!("{} is not an application of partial order", self.show(body)));
+            return self.throw_msg(crate::md![body, " is not an application of partial order"]);
         }
         let n = info.decl_names.len();
         let pred_types = self.pprod_unpack(alpha, n);
