@@ -278,6 +278,17 @@ impl<C: Core> Elab<C> {
         if k == kk.anonymous_ctor {
             return self.elab_anonymous_ctor(stx, expected);
         }
+        if k == kk.named_pattern {
+            // `elabNamedPatternErr`.
+            return self.throw_msg(crate::md!["`<identifier>@<term>` is a named pattern and can only be used in pattern matching contexts", MsgData::indent_d(MsgData::Syntax(stx.clone()))]);
+        }
+        if k == kk.cdot {
+            // `elabBadCDot`: a `.` may be an attempt to complete an identifier from the expected type.
+            if stx.arg(0).atom_val() == Some(".") {
+                self.push_info_leaf(super::info_tree::Info::DotCompletion { stx: stx.clone(), name: Name::ANON, lctx: self.m.lctx(), expected });
+            }
+            return err("invalid occurrence of `·` notation, it must be surrounded by parentheses (e.g. `(· + 1)`)");
+        }
         if k == kk.fun_ {
             return self.elab_fun(stx, expected);
         }
@@ -483,7 +494,7 @@ impl<C: Core> Elab<C> {
         // elaborates), expanded with the fresh scope its try takes and its expansion elaborated.
         match self.lean_meta_expand_macro(stx) {
             Some(Ok(x)) => return self.elab_term(&x, expected, true, true),
-            Some(Err(m)) => return err(m),
+            Some(Err(e)) => return Err(e),
             None => {}
         }
         if let Some(r) = self.lean_meta_term(stx, expected) {
@@ -1217,7 +1228,7 @@ impl<C: Core> Elab<C> {
         // `toTree.go`: a macro's expansion is part of the tree.
         self.with_ref(s, |me| match me.lean_meta_expand_macro(s) {
             Some(Ok(x)) => Ok(Tree::Macro(s.clone(), Box::new(me.to_tree_go(&x)?))),
-            Some(Err(m)) => err(m),
+            Some(Err(e)) => Err(e),
             None => me.leaf(s),
         })
     }

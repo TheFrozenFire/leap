@@ -217,7 +217,7 @@ impl<C: Core> Elab<C> {
                 let els = e.set_arg(3, rhs);
                 let alts = Syntax::node(alts.kind(), vec![me.null(new_alts), els]);
                 let term = Syntax::node(me.k.match_expr, vec![Syntax::atom("match_expr"), discr.clone(), Syntax::atom("with"), alts]);
-                let term = me.expand_term_macros(&term).map_err(crate::meta::Ex::error)?;
+                let term = me.expand_term_macros(&term)?;
                 let mg = me.monad_app(ctx, ctx.block_ty)?;
                 me.elab(&term, Some(mg))
             })
@@ -246,7 +246,7 @@ impl<C: Core> Elab<C> {
             let mut alts = alts.to_vec();
             for alt in &mut alts {
                 for p in &mut alt.patterns {
-                    *p = self.expand_term_macros(p).map_err(Ex::error)?;
+                    *p = self.expand_term_macros(p)?;
                 }
             }
             let mg = self.monad_app(ctx, ctx.block_ty)?;
