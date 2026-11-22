@@ -18,6 +18,8 @@ fn input(hash: &mut blake3::Hasher, path: &Path) {
 }
 
 fn main() {
+    let mimalloc = std::env::var_os("DEP_MIMALLOC_INCLUDE_DIR").expect("mimalloc headers");
+    cc::Build::new().include(mimalloc).file("src/build/allocator.c").compile("leap_build_allocator");
     let mut hash = blake3::Hasher::new();
     for path in ["build.rs", "Cargo.toml", "Cargo.lock", "src", "lean-meta/LeapMeta.lean",
         "lean-rt/build.rs", "lean-rt/Cargo.toml", "lean-rt/Cargo.lock", "lean-rt/src",

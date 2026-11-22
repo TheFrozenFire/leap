@@ -691,8 +691,8 @@ impl Meta {
         q.rec.b(T_QUERY);
         q.rec.b(kind);
         q.rec.b(tr_u8(self.transparency));
-        q.rec.u(self.cfg.bits() as u64);
-        q.rec.b((self.opts.respect_transparency as u8) | ((self.opts.respect_transparency_types as u8) << 1));
+        q.rec.u(self.cfg.bits() as u64 | (!self.opts.canon_instances as u64) << 32);
+        q.rec.b(self.opts.defeq_options_key());
         q.rec.u(self.depth as u64);
         q.rec.b(self.allow_level_assign as u8);
         q.rec.u(self.lctx.0 as u64);
@@ -1484,8 +1484,8 @@ fn run_query(c: &mut Meta, q: &Query, logged: Res, changes: Vec<Change>, lens: &
     let m = &mut *c;
     m.transparency = q.transparency;
     m.cfg = crate::meta::defeq::Cfg::of_bits(q.cfg as u32);
-    m.opts.respect_transparency = q.opts & 1 != 0;
-    m.opts.respect_transparency_types = q.opts & 2 != 0;
+    m.opts.set_defeq_options_key(q.opts);
+    m.opts.canon_instances = q.cfg & (1 << 32) == 0;
     m.depth = q.depth;
     m.allow_level_assign = q.allow_level_assign;
     m.lctx = q.lctx;
