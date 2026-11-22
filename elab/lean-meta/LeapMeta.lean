@@ -3286,23 +3286,11 @@ are the identity. -/
 /-- A value whose type the freezing functions do not walk (a custom info's payload, a widget's properties, a delayed
 docstring), owned, with the engine terms it reaches materialized under their own names. -/
 @[noinline] opaque freezeObject {α : Type} (a : α) : α := a
-@[noinline] opaque freezeLevel (u : Level) : Level := u
 
 def freezeLCtxCore (lctx : LocalContext) : LocalContext :=
   lctx.foldl (init := {}) fun l d => match d with
     | .cdecl _ x n ty bi k => l.mkLocalDecl (freezeFVarId x) n (freezeExpr ty) bi k
     | .ldecl _ x n ty v nonDep k => l.mkLetDecl (freezeFVarId x) n (freezeExpr ty) (freezeExpr v) nonDep k
-
-/-- A metavariable context Lean code made from a frozen one, with what it added frozen too: its declarations,
-assignments and delayed assignments. -/
-def freezeMCtxCore (m : MetavarContext) : MetavarContext :=
-  { m with
-    decls := m.decls.foldl (init := {}) fun ds k d => ds.insert k { d with
-      lctx := freezeLCtx d.lctx, type := freezeExpr d.type,
-      localInstances := d.localInstances.map fun i => { i with fvar := freezeExpr i.fvar } }
-    lAssignment := m.lAssignment.foldl (init := {}) fun a k u => a.insert k (freezeLevel u)
-    eAssignment := m.eAssignment.foldl (init := {}) fun a k e => a.insert k (freezeExpr e)
-    dAssignment := m.dAssignment.foldl (init := {}) fun a k d => a.insert k { d with fvars := d.fvars.map freezeExpr } }
 
 def freezeTermInfo (i : Elab.TermInfo) : Elab.TermInfo :=
   { i with lctx := freezeLCtx i.lctx, expectedType? := i.expectedType?.map freezeExpr, expr := freezeExpr i.expr }
