@@ -585,6 +585,14 @@ pub struct MVarDecl {
     pub instance_typed: bool,
 }
 
+impl MVarDecl {
+    /// Whether the engine has the declaration: an undeclared metavariable (`UNDECLARED`) is Lean's own, declared in
+    /// Lean's metavariable context, and its context is no context of the engine's.
+    pub fn declared(&self) -> bool {
+        self.lctx != UNDECLARED
+    }
+}
+
 /// The Lean options of the declaration being elaborated that change elaboration, with Lean's defaults.
 #[derive(Clone, Copy, Debug)]
 pub struct Opts {
@@ -1978,8 +1986,8 @@ impl Meta {
     pub fn redeclare_mvar(&mut self, m: u32, ty: Expr, lctx: Ctx, kind: MKind, depth: u32, user_name: Name) {
         let d = MVarDecl { ty, lctx, kind, depth, user_name, ..self.mvars[m as usize].clone() };
         let old = std::mem::replace(&mut self.mvars[m as usize], d);
-        if old.user_name != user_name || old.lctx == UNDECLARED {
-            if old.lctx != UNDECLARED && !old.user_name.is_anon() {
+        if old.user_name != user_name || !old.declared() {
+            if old.declared() && !old.user_name.is_anon() {
                 self.user_names.remove(&old.user_name);
             }
             if lctx != UNDECLARED && !user_name.is_anon() {

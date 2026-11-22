@@ -243,14 +243,9 @@ pub struct Elab<C: Core> {
     messages: log::MessageLog,
     pending_diagnostics: lean_meta::Captures,
     traces: lean_meta::traces::Traces,
-    module_messages: Vec<String>,
+    module_messages: log::ModuleMessages,
     /// Where each declaration the module added was added (`addDecl`'s reference), for the kernel's later refusal.
     decl_refs: rustc_hash::FxHashMap<Name, Syntax>,
-    /// The length of `module_messages` when the last batch of declarations went to the kernel: its refusals'
-    /// messages go there, after the messages of the command that added them.
-    kernel_mark: usize,
-    /// Whether the last of `module_messages` is a line the module printed without ending it (`print_console`).
-    console_open: bool,
     pub k: Kinds,
     pub scope: Scope,
     /// Command-line options used to import the environment.
@@ -569,10 +564,8 @@ impl<C: Core> Elab<C> {
             messages: Default::default(),
             pending_diagnostics: Default::default(),
             traces: Default::default(),
-            module_messages: Vec::new(),
+            module_messages: Default::default(),
             decl_refs: Default::default(),
-            kernel_mark: 0,
-            console_open: false,
             k,
             scope: Scope::default(),
             project_options: Vec::new(),

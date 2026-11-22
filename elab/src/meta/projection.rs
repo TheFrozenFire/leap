@@ -35,7 +35,7 @@ fn reachable_at<C: Core>(
                 // An undeclared metavariable is Lean's own, declared in Lean's context.
                 if !include(j) { continue; }
                 let decl = bindings.and_then(|b| b.decls.get(&j)).unwrap_or_else(|| m.mdecl(j));
-                if decl.lctx != crate::meta::UNDECLARED && out.insert(j) {
+                if decl.declared() && out.insert(j) {
                     let (ty, mut c) = (decl.ty, decl.lctx);
                     stack.push(ty);
                     while ctxs.insert(c.0) {
