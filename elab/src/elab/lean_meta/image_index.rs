@@ -73,6 +73,16 @@ fn decode(raw: &[u8], key: blake3::Hash, regions: &[[Region; 3]]) -> Option<Imag
     Some(indices)
 }
 
+/// The three module-system parts must be fresh mappings seen only by the read-only index scan.
+/// A displaced part can force pointer fixups even in later parts at their preferred addresses.
+unsafe fn release_scan_pages(parts: &[Region; 3]) {
+    if parts.iter().all(|r| r.begin == r.base) {
+        for r in parts {
+            unsafe { libc::madvise(r.begin as *mut libc::c_void, r.size, libc::MADV_DONTNEED); }
+        }
+    }
+}
+
 /// Index the images' extension arrays from the cache in `dir` (this machine's cache, `startup/` by the images' key) or
 /// build the index there, and name the runtime's function directory cache next to it.
 fn populate(images: &mut Images, dir: &Path) -> Result<(), lean_rt::region::Error> {
@@ -100,14 +110,10 @@ fn populate(images: &mut Images, dir: &Path) -> Result<(), lean_rt::region::Erro
             }
         }
     }
-    // These .olean mappings were opened here and have only been read by the directory
-    // scan. A displaced part may force pointer fixups in every later part, even when the
-    // later mapping is at its preferred address. Keep all such groups resident.
+    // Only the module system has separate .olean parts opened by this scan.
     for (module, parts) in images.modules.iter().zip(&regions) {
-        if module.ir_sig.is_some() && parts.iter().all(|r| r.begin == r.base) {
-            for region in parts {
-                unsafe { libc::madvise(region.begin as *mut libc::c_void, region.size, libc::MADV_DONTNEED); }
-            }
+        if module.ir_sig.is_some() {
+            unsafe { release_scan_pages(parts); }
         }
     }
     let payload = bincode::serialize(&directory).expect("serialize imported entry index");
@@ -126,6 +132,27 @@ pub(super) fn imported(search: Vec<PathBuf>, roots: &[O]) -> Images {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scan_preserves_pointer_fixups_in_parts_at_their_preferred_address() {
+        // Model three separate parts. The second and third contain relocated pointers
+        // into the first, which could not be mapped at its preferred address.
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
+        let ptr = unsafe { libc::mmap(std::ptr::null_mut(), 3 * page, libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS, -1, 0) };
+        assert_ne!(ptr, libc::MAP_FAILED);
+        let mut parts = std::array::from_fn(|i| {
+            let begin = ptr as usize + i * page;
+            Region { base: begin, begin, root: std::ptr::null_mut(), size: page, fingerprint: [0; 32] }
+        });
+        parts[0].base = 0;
+        unsafe {
+            for part in &parts[1..] { *(part.begin as *mut usize) = parts[0].begin; }
+            release_scan_pages(&parts);
+            for part in &parts[1..] { assert_eq!(*(part.begin as *const usize), parts[0].begin); }
+            assert_eq!(libc::munmap(ptr, 3 * page), 0);
+        }
+    }
 
     #[test]
     fn index_relocates_arrays_from_earlier_parts_and_rejects_changed_inputs() {
