@@ -845,7 +845,7 @@ impl<C: Core> Elab<C> {
         let Some(expected) = expected else {
             return Err(self.dotted_error(LeanThrow::DottedNoExpectedType(id), Vec::new()));
         };
-        self.push_info_leaf(super::info_tree::Info::DotCompletion { stx: ident.clone(), name: id, lctx: self.m.lctx(), expected });
+        self.push_info_leaf(super::info_tree::Info::DotCompletion { stx: ident.clone(), name: id, lctx: self.m.lctx(), expected: Some(expected) });
         let outer = self.m.lctx();
         let result = (|| {
             let mut target = expected;
@@ -2038,7 +2038,7 @@ mod replay_tests {
                 kind: crate::env::Kind::Axiom, unsafe_: false }, Exported::AsIs);
         };
         let add = |el: &mut Elab<Meta>, name| {
-            el.add_aux_decl(AuxDecl { name, lparams: vec![], ty: prop, value: prop, kind: AuxKind::Axiom,
+            el.push_aux_decl(AuxDecl { name, lparams: vec![], ty: prop, value: prop, kind: AuxKind::Axiom,
                 exported: Exported::AsIs, unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, Some(Red::Reducible));
         };
         let stx = Syntax::missing();

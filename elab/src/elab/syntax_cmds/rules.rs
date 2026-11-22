@@ -57,7 +57,7 @@ fn kind_groups<H: Host>(h: &mut H, opt_kind: &Stx, alts: Vec<Stx>, cmd: &str) ->
         if h.st_ref().names.display(k) == "choice" {
             return Err(format!(
                 "invalid {cmd} alternative, multiple interpretations for pattern (solution: specify node kind using `{cmd} (kind := ...) ...`)"
-            ));
+            ).into());
         }
         let (mut of_k, mut others) = (Vec::new(), Vec::new());
         for a in rest {
@@ -140,7 +140,7 @@ fn resolve_syntax_kind<H: Host>(h: &mut H, k: Name) -> R<Name> {
             return Ok(n);
         }
         if ns.is_anon() {
-            return Err(format!("invalid syntax node kind `{}`", h.st_ref().names.display(k)));
+            return Err(format!("invalid syntax node kind `{}`", h.st_ref().names.display(k)).into());
         }
         ns = h.st_ref().names.prefix(ns);
     }
@@ -179,7 +179,7 @@ fn rule_patterns<H: Host>(q: &mut Q<'_, H>, alt: &Stx, expected: Name, cmd: &str
         let choice = q.h.st().names.of("choice");
         if actual != choice {
             let actual = q.h.st_ref().names.display(actual);
-            return Err(format!("invalid {cmd} alternative, unexpected syntax node kind `{actual}`"));
+            return Err(format!("invalid {cmd} alternative, unexpected syntax node kind `{actual}`").into());
         }
         let matching = quoted.args().iter().find(|alt| {
             let actual = quoted_kind(q.h, alt);
@@ -187,7 +187,7 @@ fn rule_patterns<H: Host>(q: &mut Q<'_, H>, alt: &Stx, expected: Name, cmd: &str
         });
         let Some(matching) = matching else {
             let expected = q.h.st_ref().names.display(expected);
-            return Err(format!("invalid {cmd} alternative, expected syntax node kind `{expected}`"));
+            return Err(format!("invalid {cmd} alternative, expected syntax node kind `{expected}`").into());
         };
         quoted = matching.clone();
     }
@@ -318,7 +318,7 @@ pub fn native<H: Host>(h: &mut H, kind: Kind, k: Name, decl: Name, alts: &[(Pat,
             let p = q.native_pattern(p)?;
             let t = q.native_template(t)?;
             if !super::native_macro::closed(&p, &t) {
-                return Err("native macro: a quotation variable the pattern does not bind".to_string());
+                return Err(super::Error::from("native macro: a quotation variable the pattern does not bind"));
             }
             native.push((p, t));
         }
@@ -366,10 +366,10 @@ pub fn elab_aux<H: Host>(h: &mut H, kind: Kind, attr_kind: &Stx, k: Name, cat: O
         "command" => ("command_elab", "Lean.Elab.Command.CommandElab"),
         "tactic" | "conv" => ("tactic", "Lean.Elab.Tactic.Tactic"),
         "doElem" => return Err("elab_rules : doElem: not ported yet".into()),
-        c => return Err(format!("unsupported syntax category `{c}`")),
+        c => return Err(format!("unsupported syntax category `{c}`").into()),
     };
     if expty.is_some() && cat != "term" {
-        return Err(format!("syntax category `{cat}` does not support expected type specification"));
+        return Err(format!("syntax category `{cat}` does not support expected type specification").into());
     }
     let mut q = Q::new(&mut *h);
     let stx = q.fresh_pub("stx");

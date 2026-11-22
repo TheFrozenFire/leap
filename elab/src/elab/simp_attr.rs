@@ -150,7 +150,7 @@ impl<C: Core> Elab<C> {
     /// Keep the declaration name generator for an attribute that runs after compilation.
     pub(super) fn defer_attribute(&mut self, decl: Name, inst: &Syntax) {
         let ctx = super::AttrCtx { decl_attrs: self.decl_attrs, aux_name_base: self.aux_name_base, aux_name_idx: self.aux_name_idx,
-            aux_name_parents: self.aux_name_parents.clone() };
+            aux_name_parents: self.aux_name_parents.clone(), ns: self.scope.ns, active: self.scope.active.clone() };
         self.after_compile.push((decl, inst.clone(), ctx));
     }
 

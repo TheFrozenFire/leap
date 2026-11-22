@@ -50,7 +50,7 @@ fn hygienic(names: &mut crate::name::Names, base: &str, module: Name, k: u64) ->
 
 impl Host for Checker<'_> {
     fn log_error(&mut self, reference: &crate::syntax::Syntax, message: String) -> R<()> {
-        self.e.log_at(reference, crate::elab::log::Severity::Error, message.into()).map_err(|e| format!("{e:?}"))
+        self.e.log_at(reference, crate::elab::log::Severity::Error, message.into()).map_err(|e| format!("{e:?}").into())
     }
     fn st(&mut self) -> &mut crate::env::Store {
         &mut self.e.m.st
@@ -124,11 +124,11 @@ impl Host for Checker<'_> {
         self.e.regular_hints(value)
     }
     fn expand_macro(&mut self, stx: &Stx) -> Option<R<Stx>> {
-        self.e.lean_meta_expand_macro(&stx.to_syntax()).map(|r| r.map(|x| Stx::of_syntax(&x)))
+        self.e.lean_meta_expand_macro(&stx.to_syntax()).map(|r| r.map(|x| Stx::of_syntax(&x)).map_err(super::Error::from))
     }
     fn precheck_notation(&mut self, qrhs: &Stx, local: bool) -> R<()> {
         let decl = if local { "Leap.precheckLocalNotationCommand" } else { "Leap.precheckNotationCommand" };
-        self.e.lean_builtin_command(decl, "notation", false, qrhs).map_err(|e| format!("{e:?}"))
+        self.e.lean_builtin_command(decl, "notation", false, qrhs).map_err(|e| format!("{e:?}").into())
     }
     fn alias(&self, n: Name) -> Option<AliasInfo> {
         self.aliases.get(&n).copied()
@@ -214,7 +214,7 @@ fn same(e: &Elab<crate::meta::Meta>, ours: &Const) -> Result<(), String> {
                 let (la, lb) = (lits(&e.m.st, *a), lits(&e.m.st, *b));
                 let i = la.iter().zip(&lb).position(|(p, q)| p != q).unwrap_or(la.len().min(lb.len()));
                 let around = |l: &[String]| l[i.saturating_sub(6)..(i + 4).min(l.len())].join(" ");
-                return Err(format!("value: ours {} for stock {}; literals ours [{}] for stock [{}]", show(y), show(x), around(&lb), around(&la)));
+                return Err(format!("value: ours {} for stock {}; literals ours [{}] for stock [{}]", show(y), show(x), around(&lb), around(&la)).into());
             }
             if ha != hb {
                 // The constant that sets our height.
@@ -240,7 +240,7 @@ fn same(e: &Elab<crate::meta::Meta>, ours: &Const) -> Result<(), String> {
                         _ => {}
                     }
                 }
-                return Err(format!("hints {hb:?} for {ha:?} (height {} of {})", top.0, e.m.st.names.display(top.1)));
+                return Err(format!("hints {hb:?} for {ha:?} (height {} of {})", top.0, e.m.st.names.display(top.1)).into());
             }
             Ok(())
         }

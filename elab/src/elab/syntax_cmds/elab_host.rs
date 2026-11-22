@@ -49,7 +49,7 @@ fn hygienic(names: &mut crate::name::Names, base: &str, module: Name, k: u64) ->
 
 impl<C: Core> Host for ElabHost<'_, C> {
     fn log_error(&mut self, reference: &Syntax, message: String) -> R<()> {
-        self.e.log_at(reference, crate::elab::log::Severity::Error, message.into()).map_err(|e| format!("{e:?}"))
+        self.e.log_at(reference, crate::elab::log::Severity::Error, message.into()).map_err(|e| format!("{e:?}").into())
     }
     fn st(&mut self) -> &mut crate::env::Store {
         self.e.m.st()
@@ -67,7 +67,7 @@ impl<C: Core> Host for ElabHost<'_, C> {
             }
         }
         self.e.apply_out(std::mem::take(out)).and_then(|()| self.e.finish_command()).map_err(|e| match e {
-            crate::meta::Ex::Error(m) => m.to_string(),
+            crate::meta::Ex::Error(m) => m.to_string().into(),
             _ => "syntax command elaboration postponed or out of fuel".into(),
         })
     }
@@ -119,11 +119,11 @@ impl<C: Core> Host for ElabHost<'_, C> {
         self.e.regular_hints(value)
     }
     fn expand_macro(&mut self, stx: &Stx) -> Option<R<Stx>> {
-        self.e.lean_meta_expand_macro(&stx.to_syntax()).map(|r| r.map(|x| Stx::of_syntax(&x)))
+        self.e.lean_meta_expand_macro(&stx.to_syntax()).map(|r| r.map(|x| Stx::of_syntax(&x)).map_err(super::Error::from))
     }
     fn precheck_notation(&mut self, qrhs: &Stx, local: bool) -> R<()> {
         let decl = if local { "Leap.precheckLocalNotationCommand" } else { "Leap.precheckNotationCommand" };
-        self.e.lean_builtin_command(decl, "notation", false, qrhs).map_err(|e| format!("{e:?}"))
+        self.e.lean_builtin_command(decl, "notation", false, qrhs).map_err(|e| format!("{e:?}").into())
     }
     fn alias(&self, n: Name) -> Option<AliasInfo> {
         self.view.aliases.get(&n).copied()
@@ -159,14 +159,14 @@ impl<C: Core> Elab<C> {
         })();
         let mut x = match r {
             Ok(x) => self.m.instantiate_mvars(x),
-            Err(crate::meta::Ex::Error(m)) => return Err(format!("elaboration: {m}")),
+            Err(crate::meta::Ex::Error(m)) => return Err(format!("elaboration: {m}").into()),
             Err(_) => return Err("elaboration: postponed or out of fuel".into()),
         };
         let (mut lparams, mut ty, mut aux_before, mut custom_hints) = (Vec::new(), ty, None, None);
         let mut groups = Vec::new();
         if !self.let_recs_to_lift.is_empty() {
             let main = crate::elab::let_rec::MainDef {
-                ref_: crate::syntax::Syntax::missing(),
+                ref_: self.get_ref().clone(),
                 declaration: crate::syntax::Syntax::missing(),
                 name: decl,
                 kind: crate::elab::decl::DeclKind::Def,
@@ -256,15 +256,21 @@ impl<C: Core> Elab<C> {
 
     /// `stx` as the elaborator's tree, its quotations and syntax matches expanded.
     pub fn command_syntax(&mut self, stx: &Stx) -> crate::meta::R<crate::syntax::Syntax> {
-        let mut h = self.host()?;
-        super::quot::to_syntax(&mut h, stx).map_err(crate::meta::Ex::error)
+        let r = {
+            let mut h = self.host()?;
+            super::quot::to_syntax(&mut h, stx)
+        };
+        r.or_else(|e| self.syntax_error(e))
     }
 
     /// `match_syntax.expand` on a term `match` with quotation patterns, made by the `do` elaborator: its patterns as
     /// written, its right-hand sides as they are.
     pub(crate) fn expand_syntax_match(&mut self, m: &crate::syntax::Syntax) -> crate::meta::R<crate::syntax::Syntax> {
-        let mut h = self.host()?;
-        super::quot::Q::new(&mut h).match_syntax_of(m).map_err(crate::meta::Ex::error)
+        let r = {
+            let mut h = self.host()?;
+            super::quot::Q::new(&mut h).match_syntax_of(m)
+        };
+        r.or_else(|e| self.syntax_error(e))
     }
 
     /// A syntax-extending command, its effects added to the command's; `None` when `stx` is none of them.
@@ -330,9 +336,17 @@ impl<C: Core> Elab<C> {
         };
         let out = match super::command(&mut h, stx)? {
             Ok(out) => out,
-            Err(e) => return Some(crate::meta::err(e)),
+            Err(e) => return Some(self.syntax_error(e)),
         };
         Some(self.apply_out(out))
+    }
+
+    /// A syntax command's error, at its syntax.
+    pub(crate) fn syntax_error<T>(&mut self, e: super::Error) -> crate::meta::R<T> {
+        match &e.at {
+            Some(at) => self.with_ref(at, |_| crate::meta::err(e.message)),
+            None => crate::meta::err(e.message),
+        }
     }
 
     /// The attribute instance `$kind $attr $arg`.
@@ -449,9 +463,10 @@ impl<C: Core> Elab<C> {
                 }
             })?;
         }
-        // What the command made stays, as after the errors Lean logs.
-        if !out.errors.is_empty() {
-            return crate::meta::err(out.errors.join("; "));
+        // What the command made stays, after the errors Lean logs, each at its syntax.
+        for e in out.errors {
+            let at = e.at.unwrap_or_else(|| self.get_ref().clone());
+            self.log_at(&at, crate::elab::log::Severity::Error, e.message.into())?;
         }
         Ok(())
     }

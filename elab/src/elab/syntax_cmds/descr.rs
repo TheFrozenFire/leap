@@ -1,6 +1,6 @@
 //! `Lean.Elab.Term.toParserDescr`: the `ParserDescr` term of a `syntax` command's parser, elaborated as stock
 //! elaborates the term it builds, and the stack size and the trailing parser's left precedence.
-use super::{Host, Mk, R, arg, ident, nat_lit, str_lit};
+use super::{Error, Host, Mk, R, arg, ident, nat_lit, str_lit};
 use crate::expr::Expr;
 use crate::name::Name;
 use crate::parse::engine::Behavior;
@@ -43,7 +43,7 @@ pub fn eval_num<H: Host>(h: &mut H, stx: &Stx, what: &str) -> R<u32> {
         }
         match h.expand_macro(&stx) {
             Some(r) => stx = r?,
-            None => return Err(format!("unexpected {what}")),
+            None => return Err(format!("unexpected {what}").into()),
         }
     }
     Err("maximum recursion depth has been reached".into())
@@ -83,7 +83,12 @@ impl<H: Host> Descr<'_, H> {
         Mk(self.h)
     }
 
+    /// `process` under `withRef stx`.
     fn process(&mut self, stx: &Stx, ctx: Ctx) -> R<(Expr, u32)> {
+        self.process_core(stx, ctx).map_err(|e| e.or_at(stx))
+    }
+
+    fn process_core(&mut self, stx: &Stx, ctx: Ctx) -> R<(Expr, u32)> {
         let kind = self.kind(stx);
         match kind.as_str() {
             "null" => self.seq(stx, ctx),
@@ -118,7 +123,7 @@ impl<H: Host> Descr<'_, H> {
             }
             _ => match self.h.expand_macro(stx) {
                 Some(new) => self.process(&new?, ctx),
-                None => Err(format!("unexpected syntax kind of category `syntax`: {kind}")),
+                None => Err(format!("unexpected syntax kind of category `syntax`: {kind}").into()),
             },
         }
     }
@@ -126,7 +131,7 @@ impl<H: Host> Descr<'_, H> {
     fn valid_atom(&self, stx: &Stx) -> R<String> {
         let atom = str_lit(self.h, stx).ok_or("unsupported syntax")?;
         if !is_valid_atom(&atom) {
-            return Err("invalid atom".into());
+            return Err(Error::at(stx, "invalid atom"));
         }
         Ok(atom)
     }
@@ -147,7 +152,7 @@ impl<H: Host> Descr<'_, H> {
         let args = stx.args().to_vec();
         if self.check_left_rec(&arg(stx, 0), ctx)? {
             if args.len() == 1 {
-                return Err("invalid atomic left recursive syntax".into());
+                return Err(Error::at(stx, "invalid atomic left recursive syntax"));
             }
             let ds = args[1..].iter().map(|a| self.process(a, ctx.nested())).collect::<R<Vec<_>>>()?;
             self.mk_seq(ds)
@@ -168,14 +173,14 @@ impl<H: Host> Descr<'_, H> {
         }
         let prec = opt_prec(self.h, &arg(stx, 1))?;
         if !ctx.left_rec {
-            return Err(format!("invalid occurrence of `{}`, parser algorithm does not allow this form of left recursion", self.h.st_ref().names.display(cat)));
+            return Err(Error::at(&arg(stx, 3), format!("invalid occurrence of `{}`, parser algorithm does not allow this form of left recursion", self.h.st_ref().names.display(cat))));
         }
         self.lhs_prec = Some(prec.unwrap_or(0));
         Ok(true)
     }
 
     fn ensure_no_prec(&self, stx: &Stx) -> R<()> {
-        if super::is_none(self.h, &arg(stx, 1)) { Ok(()) } else { Err("unexpected precedence".into()) }
+        if super::is_none(self.h, &arg(stx, 1)) { Ok(()) } else { Err(Error::at(&arg(stx, 1), "unexpected precedence")) }
     }
 
     /// `ensureUnaryOutput`.
@@ -219,11 +224,16 @@ impl<H: Host> Descr<'_, H> {
         };
         let arity = self.h.alias(name).map(|i| i.arity);
         let display = self.h.st_ref().names.display(name);
+        // `ensureConstantParserAlias`, `ensureUnaryParserAlias`, `ensureBinaryParserAlias`.
         if arity != Some(es.len()) {
-            return Err(match arity {
-                None => format!("parser `{display}` was not found"),
-                Some(_) => format!("parser `{display}` takes another number of arguments"),
-            });
+            return Err(match (arity, es.len()) {
+                (None, _) => format!("parser `{display}` was not found"),
+                (Some(1), 0) => format!("parser `{display}` is not a constant, it takes one argument"),
+                (Some(_), 0) => format!("parser `{display}` is not a constant, it takes two arguments"),
+                (Some(_), 1) => format!("parser `{display}` does not take one argument"),
+                (Some(_), _) => format!("parser `{display}` does not take two arguments"),
+            }
+            .into());
         }
         let n = self.mk().name(name);
         let f = ["Lean.ParserDescr.const", "Lean.ParserDescr.unary", "Lean.ParserDescr.binary"][es.len()];
@@ -255,7 +265,7 @@ impl<H: Host> Descr<'_, H> {
             }
             Res::Category => {
                 if ctx.first && id == ctx.cat {
-                    return Err("invalid atomic left recursive syntax".into());
+                    return Err(Error::at(stx, "invalid atomic left recursive syntax"));
                 }
                 let prec = opt_prec(self.h, &arg(stx, 1))?.unwrap_or(0);
                 let (c, p) = (self.mk().name(id), self.mk().nat(prec as u64));
@@ -288,12 +298,12 @@ impl<H: Host> Descr<'_, H> {
         match found.len() {
             1 => return Ok(found.pop().unwrap()),
             0 => {}
-            _ => return Err(format!("ambiguous parser {}", self.h.st_ref().names.display(id))),
+            _ => return Err(format!("ambiguous parser {}", self.h.st_ref().names.display(id)).into()),
         }
         if self.h.alias(erased).is_some() {
             return Ok(Res::Alias);
         }
-        Err(format!("unknown parser declaration/category/alias `{}`", self.h.st_ref().names.display(erased)))
+        Err(format!("unknown parser declaration/category/alias `{}`", self.h.st_ref().names.display(erased)).into())
     }
 
     /// Lean's `isParser`: the declaration `c` as a parser (`Parser`, `TrailingParser`) or a parser description
