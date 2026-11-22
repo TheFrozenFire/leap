@@ -75,8 +75,18 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     std::fs::create_dir_all(out).expect("create OUT");
     let memory = super::memory::Tracker::start(out, recovery.replaying());
     // Bootstrap the kernel before retaining the elaborator's imported environment and parser state.
-    let kernel_worker = if crate::tactic_dump::enabled() { None } else { Some(start_kernel(kernel)) };
+    let kernel_start = crate::instr::count_with_workers();
+    let kernel_worker = if crate::tactic_dump::enabled() { None } else {
+        let worker = crate::kernel::worker::BuildKernel::start(kernel);
+        if let Err(e) = &worker { eprintln!("kernel check: {e}"); }
+        Some(worker)
+    };
     let dependency_start = crate::instr::count_with_workers();
+    let kernel_setup = if kernel_worker.is_some() {
+        let instructions = dependency_start - kernel_start;
+        eprintln!("kernel base loaded: {:.3} G instructions (setup)", instructions as f64 / 1e9);
+        instructions
+    } else { 0 };
     let mut phase = crate::instr::raw();
     let mut layout = Layout::new(export, project);
     if crate::tactic_dump::enabled() { layout.stock_imports(&only[0]); }
@@ -401,7 +411,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     drop(cx);
     drop(memory);
     eprintln!("build state released: {:.3} G instructions", (crate::instr::count_with_workers() - teardown) as f64 / 1e9);
-    eprintln!("file build: {:.3} G instructions", (crate::instr::count_with_workers() - startup) as f64 / 1e9);
+    let build_instructions = crate::instr::count_with_workers() - startup - kernel_setup;
+    eprintln!("file build: {:.3} G instructions", build_instructions as f64 / 1e9);
     if profiling {
         let (reserved, live) = lean_rt::obj::small_object_memory();
         eprintln!("runtime small objects: {reserved} bytes reserved, {live} bytes live");
@@ -1034,22 +1045,6 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     crate::elab::lean_meta::stand_in_entries(&mut cx.e, m)?;
     cx.export.add(m.to_string(), parse);
     Ok(())
-}
-
-/// Start the checking process on the trusted base of the dependencies' export. The frontend attaches it to its
-/// `Meta` after setup, for inductive blocks and background checks; a load error makes modules with constants fail.
-fn start_kernel(kernel: &Path) -> Result<crate::kernel::worker::BuildKernel, String> {
-    let i0 = crate::instr::count_with_workers();
-    match crate::kernel::worker::BuildKernel::start(kernel) {
-        Ok(k) => {
-            eprintln!("kernel base loaded: {:.2} G instructions", (crate::instr::count_with_workers() - i0) as f64 / 1e9);
-            Ok(k)
-        }
-        Err(e) => {
-            eprintln!("kernel check: {e}");
-            Err(e)
-        }
-    }
 }
 
 /// The parser state changes `effects` of a command applied to the frontend `fe`: what importers see (the global and

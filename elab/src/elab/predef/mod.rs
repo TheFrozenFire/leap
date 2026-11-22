@@ -490,7 +490,7 @@ impl<C: Core> Elab<C> {
         };
         let compiled = compile && p.kind != DeclKind::Theorem && p.modifiers.compute_kind != ComputeKind::Noncomputable;
         if compiled {
-            self.compile_later(&[p.name]);
+            self.compile_predefinition(&[p.name]);
         }
         if p.name == target {
             self.fork_on_add(kind, compiled);

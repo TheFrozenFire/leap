@@ -414,7 +414,7 @@ def build_shard(work, targets, checkpoints, results):
             if 'No space left on device' in log:
                 raise OSError(errno.ENOSPC, f'No space left on device while building {q}')
             if status == -signal.SIGKILL or oom_kills() != oom:
-                raise RuntimeError(f'{q}: a process was killed while the test was building')
+                raise MemoryError(f'{q}: a process was killed while the test was building')
         d, name = q.replace('«', '').replace('»', '').split('.', 1)
         row, msgs = None, []
         if (build / 'status.jsonl').is_file():
@@ -458,10 +458,11 @@ def build_shard(work, targets, checkpoints, results):
                 i = futures[future]
                 try:
                     row = future.result()
-                except (OSError, RuntimeError) as exc:
+                except (OSError, MemoryError) as exc:
                     if not checkpoints:
                         raise
-                    error = exc
+                    if not isinstance(error, OSError):
+                        error = exc
                     continue
                 if checkpoints:
                     save_result(checkpoints, i, row)
@@ -479,4 +480,8 @@ if __name__ == '__main__':
         prepare()
     else:
         k, n = map(int, sys.argv[3].split('/'))
-        build(Path(sys.argv[2]).resolve(), k, n, sys.argv[4:])
+        try:
+            build(Path(sys.argv[2]).resolve(), k, n, sys.argv[4:])
+        except MemoryError as e:
+            print(e, file=sys.stderr)
+            sys.exit(128 + signal.SIGKILL)
