@@ -45,7 +45,7 @@ pub fn lean_name<C: Core>(h: &mut MetaHost<C>, n: Name) -> O {
     if let Some(&o) = h.names.get(&n.0) {
         return o;
     }
-    let names = &h.elab().m.st_ref().names;
+    let names = &h.elab_held().m.st_ref().names;
     let (pre, part) = (names.prefix(n), names.part(n));
     let part = match part {
         Part::Str(s) => Ok(names.sym_str(s).to_string()),
@@ -73,7 +73,7 @@ pub fn native_name<C: Core>(h: &mut MetaHost<C>, o: O) -> Name {
     let n = unsafe {
         let pre = native_name(h, ctor_get(o, 0));
         let c = ctor_get(o, 1);
-        let names = &mut h.elab().m.st().names;
+        let names = &mut h.elab_held().m.st().names;
         if tag(o) == 1 { names.str(pre, str_ref(c)) } else { names.num(pre, unbx(c) as u64) }
     };
     if persistent {
@@ -146,7 +146,7 @@ pub fn to_lean<C: Core>(h: &mut MetaHost<C>, s: &Stx) -> O {
             let raw = match s.1 {
                 Info::Orig { pos, end, .. } => super::parser::substring(h.source, pos, end),
                 _ => {
-                    let text = h.elab().m.st_ref().names.display(*n);
+                    let text = h.elab_held().m.st_ref().names.display(*n);
                     mk(0, &[mk_string(&text), bx(0), bx(text.len())])
                 }
             };

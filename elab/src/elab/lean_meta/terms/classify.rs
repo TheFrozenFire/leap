@@ -551,7 +551,7 @@ mod tests {
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let environment_root = super::super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
             let environment = environment_root.0;
@@ -593,7 +593,7 @@ mod tests {
             }
             for e in pool { dec(e); }
             dec(info);
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 
@@ -666,7 +666,7 @@ mod tests {
             let succ_type = elab.m.st.pi(crate::name::Name::ANON, crate::expr::BI::Default, nat_type, nat_type);
             elab.m.add_const(crate::env::Const { name: succ, lparams: vec![], ty: succ_type, unsafe_: false,
                 kind: crate::env::Kind::Ctor { induct: nat, cidx: 1, nparams: 0, nfields: 1 } }, crate::modules::Exported::AsIs);
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let natives: &[(&str, Prim<H<Native>>, usize)] = &[
                 ("Lean.Meta.isPropQuick", quick::<Native, false>, 6),
@@ -973,7 +973,7 @@ mod tests {
             for e in pool { dec(e); }
             for u in levels { dec(u); }
             dec(name); dec(big); dec(meta_state); dec(meta_ctx); dec(core_ctx); dec(core_state);
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 }

@@ -3,6 +3,7 @@
 //! and local contexts are materialized as Lean objects, so that the trees outlive the declaration; a tree Lean code
 //! recorded is made so too (`Leap.freezeInfoTree`, whose primitives this module implements). The engine's free
 //! variables and metavariables get names of the conversion's own, distinct from every other conversion's.
+use crate::elab::lean_meta::lend::Lend as _;
 use super::{MetaHost, env, handles, parser, syntax};
 use crate::core::Core;
 use crate::elab::info_tree::{Context, Elaborator, Info, InfoAssignment, LeanTree, Tree};
@@ -219,7 +220,7 @@ impl Conv {
         if self.live {
             return handles::fvar_name(&mut rt.host, i).into_raw();
         }
-        Self::var(self.fvar_prefix, rt.host.elab().m.st_ref().fvar_root(i))
+        Self::var(self.fvar_prefix, rt.elab().m.st_ref().fvar_root(i))
     }
 
     /// The conversion's name for metavariable `m`, which its context declares.
@@ -245,7 +246,7 @@ impl Conv {
             inc(o);
             return Ok(o);
         }
-        let n = rt.host.elab().m.st_ref().lv.get(l);
+        let n = rt.elab().m.st_ref().lv.get(l);
         let ctor = rt.host.hs.level_ctor;
         let o = match n {
             LNode::Zero => bx(0),
@@ -274,7 +275,7 @@ impl Conv {
     }
 
     fn levels<C: Core>(&mut self, rt: &mut Rt<H<C>>, us: crate::level::Levels) -> R<O> {
-        let us = rt.host.elab().m.st_ref().lv.list_get(us).to_vec();
+        let us = rt.elab().m.st_ref().lv.list_get(us).to_vec();
         let mut l = bx(0);
         for u in us.into_iter().rev() {
             let u = self.level(rt, u)?;
@@ -299,7 +300,7 @@ impl Conv {
             if self.exprs.contains_key(&x.0) {
                 continue;
             }
-            let n = rt.host.elab().m.st_ref().get(x);
+            let n = rt.elab().m.st_ref().get(x);
             if !ready {
                 stack.push((x, true));
                 match n {
@@ -370,7 +371,7 @@ impl Conv {
         if self.live {
             return self.expr(rt, e);
         }
-        let e = rt.host.elab().m.instantiate_mvars(e);
+        let e = rt.elab().m.instantiate_mvars(e);
         self.expr(rt, e)
     }
 
@@ -391,7 +392,7 @@ impl Conv {
         let mut suffix = Vec::new();
         let mut prefix = c;
         while !self.lctxs.contains_key(&prefix.0) {
-            let Some((prev, x)) = rt.host.elab().m.ctx_tail(prefix) else { break };
+            let Some((prev, x)) = rt.elab().m.ctx_tail(prefix) else { break };
             suffix.push((prefix, x));
             prefix = prev;
         }
@@ -404,7 +405,7 @@ impl Conv {
             None => call(rt, f.lctx_empty, &[])?,
         };
         for (ctx, x) in suffix.into_iter().rev() {
-            let d = rt.host.elab().m.fdecl(x).clone();
+            let d = rt.elab().m.fdecl(x).clone();
             let id = self.fvar(rt, x);
             let un = syntax::lean_name(&mut rt.host, d.name);
             let ty = self.term(rt, d.ty)?;
@@ -608,7 +609,7 @@ impl Conv {
         match c {
             Context::Command => {
                 let opts = super::options::caller(rt)?;
-                let ns = rt.host.elab().scope.ns;
+                let ns = rt.elab().scope.ns;
                 let ns = syntax::lean_name(&mut rt.host, ns);
                 let opens = super::open_decls(&mut rt.host);
                 inc(self.env);
@@ -655,17 +656,17 @@ impl Conv {
             return Ok(o);
         }
         let mut v = Vec::new();
-        for x in rt.host.elab().m.ctx_insts(c) {
-            let d = rt.host.elab().m.fdecl(x).clone();
+        for x in rt.elab().m.ctx_insts(c) {
+            let d = rt.elab().m.fdecl(x).clone();
             if !d.inst {
                 continue;
             }
-            let saved = rt.host.elab().m.lctx();
-            rt.host.elab().m.set_lctx(c);
-            let cls = rt.host.elab().m.is_class(d.ty);
-            rt.host.elab().m.set_lctx(saved);
+            let saved = rt.elab().m.lctx();
+            rt.elab().m.set_lctx(c);
+            let cls = rt.elab().m.is_class(d.ty);
+            rt.elab().m.set_lctx(saved);
             let Some(cls) = cls else { continue };
-            let fv = rt.host.elab().m.st().fvar(x);
+            let fv = rt.elab().m.st().fvar(x);
             let fv = self.expr(rt, fv)?;
             unsafe {
                 let li = alloc_ctor(0, 2, 0);
@@ -694,7 +695,7 @@ impl Conv {
         while i < self.mvars.len() {
             let x = self.mvars[i];
             i += 1;
-            let d = rt.host.elab().m.mdecl(x).clone();
+            let d = rt.elab().m.mdecl(x).clone();
             // Lean's own metavariables keep Lean's declarations, as the meta layer's synchronization leaves them.
             if !d.declared() {
                 continue;
@@ -711,8 +712,8 @@ impl Conv {
             decls.push((x, [un as u64, lctx as u64, insts as u64, ty as u64, kind, bx(d.num_scope_args as usize) as u64]));
             // Its assignment, instantiated (`mctxAfter.eAssignment`, where the unused variables linter finds the uses
             // in a tactic's proof); the metavariables it mentions are declared too.
-            if let Some(v) = rt.host.elab().m.assignment(x) {
-                let v = rt.host.elab().m.instantiate_mvars(v);
+            if let Some(v) = rt.elab().m.assignment(x) {
+                let v = rt.elab().m.instantiate_mvars(v);
                 let v = self.term(rt, v)?;
                 assigns.push((x, v));
             }
@@ -721,17 +722,17 @@ impl Conv {
         let declared: rustc_hash::FxHashSet<u32> = decls.iter().map(|(x, _)| *x).collect();
         let mut deps: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
         for &(x, _) in &decls {
-            let d = rt.host.elab().m.mdecl(x).clone();
+            let d = rt.elab().m.mdecl(x).clone();
             let mut terms = vec![d.ty];
-            for y in rt.host.elab().m.ctx_fvars(d.lctx) {
-                let fd = rt.host.elab().m.fdecl(y).clone();
+            for y in rt.elab().m.ctx_fvars(d.lctx) {
+                let fd = rt.elab().m.fdecl(y).clone();
                 terms.push(fd.ty);
                 terms.extend(fd.val);
             }
             let mut ds = Vec::new();
             for t in terms {
-                let t = rt.host.elab().m.instantiate_mvars(t);
-                ds.extend(rt.host.elab().m.collect_mvars(t).into_iter().filter(|y| *y != x && declared.contains(y)));
+                let t = rt.elab().m.instantiate_mvars(t);
+                ds.extend(rt.elab().m.collect_mvars(t).into_iter().filter(|y| *y != x && declared.contains(y)));
             }
             deps.insert(x, ds);
         }
@@ -802,7 +803,7 @@ impl Conv {
         let r = unsafe {
             if tag(o) == EXTERNAL {
                 let (_, l) = handles::handle_id(&mut rt.host, Ref::from_raw(o))?;
-                let l = rt.host.elab().m.instantiate_level(Level(l));
+                let l = rt.elab().m.instantiate_level(Level(l));
                 self.level(rt, l)?
             } else {
                 let ctor = rt.host.hs.level_ctor;
@@ -818,8 +819,8 @@ impl Conv {
                     }
                     5 if rt.host.hs.lmvar_of.contains_key(&NameKey(ctor_get(o, 0))) => {
                         let m = rt.host.hs.lmvar_of[&NameKey(ctor_get(o, 0))];
-                        let l = rt.host.elab().m.st().lv.mvar(m);
-                        let l = rt.host.elab().m.instantiate_level(l);
+                        let l = rt.elab().m.st().lv.mvar(m);
+                        let l = rt.elab().m.instantiate_level(l);
                         self.level(rt, l)?
                     }
                     _ => {
@@ -857,7 +858,7 @@ impl Conv {
                     }
                     tags::MVAR => match rt.host.hs.mvar_of.get(&NameKey(f(0))) {
                         Some(&m) => {
-                            let e = rt.host.elab().m.st().mvar(m);
+                            let e = rt.elab().m.st().mvar(m);
                             self.term(rt, e)?
                         }
                         None => {
@@ -974,7 +975,7 @@ fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment,
     rt.host.info_epoch += 1;
     let epoch = rt.host.info_epoch;
     let prefix = |s: &str| lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), s), epoch);
-    let module = rt.host.elab().module;
+    let module = rt.elab().module;
     let env = env::environment(rt, module)?.into_object();
     let outer = rt.host.info_conv.replace(Box::new(Conv {
         fvar_prefix: prefix("_leap_info_fvar"),
