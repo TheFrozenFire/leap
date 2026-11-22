@@ -21,12 +21,22 @@ impl<C: Core> Elab<C> {
     /// binds, `extra_params` how many of them come after the colon.
     pub(super) fn elab_termination_measure(&mut self, fn_name: Name, ty: Expr, arity: usize, extra_params: usize, hint: &TerminationBy) -> R<TerminationMeasure> {
         if hint.vars.len() > extra_params {
-            return err(format!(
-                "{} bound in `termination_by`, but the body of {} only binds {}",
-                hint.vars.len(),
-                self.m.st_ref().names.display(fn_name),
-                extra_params
-            ));
+            let parameters = |n: usize| if n == 1 { "one parameter".to_string() } else { format!("{n} parameters") };
+            use crate::meta::msg_data::MsgData;
+            let mut msg = crate::md![format!("{} bound in `termination_by`, but the body of ", parameters(hint.vars.len())),
+                MsgData::Name(fn_name), format!(" only binds {}.", parameters(extra_params))];
+            // `Name.isSuffixOf`.
+            let is_suffix = |names: &crate::name::Names, mut a: Name, mut b: Name| loop {
+                if a == Name::ANON { return true; }
+                if b == Name::ANON || names.part(a) != names.part(b) { return false; }
+                (a, b) = (names.prefix(a), names.prefix(b));
+            };
+            if let Some(id) = hint.vars[0].ident_name()
+                && is_suffix(&self.m.st_ref().names, id, fn_name)
+            {
+                msg = crate::md![msg, " (Since Lean v4.6.0, the `termination_by` clause no longer expects the function name here.)"];
+            }
+            return self.with_ref(&hint.ref_, |el| el.throw_msg(msg));
         }
         let saved = self.m.lctx();
         // Without `errToSorry`.
