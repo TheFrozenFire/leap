@@ -1327,6 +1327,11 @@ impl Exts {
     }
 }
 
+/// Whether Lean code's environments have constant `n` of the module: an environment holds it when it sees its binding.
+pub(super) fn bound<C: Core>(rt: &Rt<H<C>>, n: Name) -> bool {
+    rt.host.exts.added_at.contains_key(&n.0)
+}
+
 /// Whether environment `env` does not see constant `n`: Lean code added it after `env` was made.
 pub(super) fn hidden<C: Core>(rt: &mut Rt<H<C>>, env: O, n: Name) -> bool {
     rt.host.exts.hidden_at(env_constants(env), n)

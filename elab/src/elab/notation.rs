@@ -91,6 +91,10 @@ impl<C: Core> Elab<C> {
             if k == kk.app {
                 return self.elab_app_stx(stx, expected);
             }
+            // Lean's `elabPipeProj`, under `universeConstraintsCheckpoint`.
+            if k == kk.pipe_proj {
+                return self.universe_constraints_checkpoint(|me| me.elab_atom(stx, expected));
+            }
             if k == kk.explicit && !stx.arg(1).is_ident() && stx.arg(1).kind() != kk.explicit_univ && stx.arg(1).kind() != kk.proj {
                 let term = stx.arg(1);
                 // Lean's `elabExplicit` strips the parentheses of `@(term)` before disabling implicit lambdas.
@@ -224,7 +228,7 @@ impl<C: Core> Elab<C> {
             cs.retain(|&c| self.exists(c));
             return match cs[..] {
                 [c] => Ok(self.name_to_expr(c)),
-                [] => err(format!("unknown constant {}", self.m.st().names.display(n))),
+                [] => self.with_ref(&id, |me| Err(Ex::Error(me.unknown_constant(n)))),
                 _ => err(format!("ambiguous identifier {}", self.m.st().names.display(n))),
             };
         }
@@ -485,7 +489,10 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.lean_meta_term(stx, expected) {
             return r;
         }
-        err(format!("unsupported syntax {}", self.m.st().names.display(k)))
+        // `elabUsingElabFns` with no elaborator of the kind.
+        use crate::meta::msg_data::MsgData;
+        self.throw_msg(crate::md!["elaboration function for `", MsgData::Name(k), "` has not been implemented",
+            MsgData::Nest(2, Box::new(crate::md![MsgData::Line, MsgData::Syntax(stx.clone())]))])
     }
 
     /// Lean's `elabDefaultOrNonempty`: `default` of the expected type (`Inhabited`), else `Classical.ofNonempty`
@@ -1159,10 +1166,15 @@ impl<C: Core> Elab<C> {
 
     fn resolve_op(&mut self, f: &Syntax) -> R<Expr> {
         let n = f.ident_name().ok_or(Ex::Error("operator name expected".into()))?;
-        let cands = self.resolve_name(n, f.pre(), &[])?;
+        // `resolveId? f`, else `throwUnknownConstantAt f f.getId`.
+        let cands = match self.resolve_name(n, f.pre(), &[]) {
+            Ok(cands) => cands,
+            Err(Ex::Error(_)) => Vec::new(),
+            Err(ex) => return Err(ex),
+        };
         match cands.into_iter().find(|(_, fs)| fs.is_empty()) {
             Some((e, _)) => Ok(e),
-            None => err("unknown operator"),
+            None => self.with_ref(f, |me| Err(Ex::Error(me.unknown_constant(n)))),
         }
     }
 
@@ -1224,25 +1236,19 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `hasCoe`: `coerceSimple?` of a local of type `from` to `to`, under `withLocalDeclD`. What the coercion
-    /// problem assigned stays assigned, as in Lean (a level of `from` or `to` unified with the other's).
-    fn has_coe(&mut self, from: Expr, to: Expr) -> bool {
-        let coe_t = self.m.n("CoeT");
-        if self.m.find(coe_t).is_none() {
-            return false;
-        }
+    /// Lean's `hasCoe`: `coerceSimple?` of a local of type `from` to `to`, under `withLocalDeclD`, an undecided
+    /// problem being none. What the coercion problem assigned stays assigned, as in Lean (a level of `from` or `to`
+    /// unified with the other's); a coercion whose result type does not unify is an error.
+    fn has_coe(&mut self, from: Expr, to: Expr) -> R<bool> {
         let saved = self.m.lctx();
         let xn = self.m.st().names.of("x");
         let x = self.m.push_local_raw(xn, from, None, crate::expr::BI::Default);
-        let r = matches!(self.coerce_simple_pub(x, to), Ok(Some(_)));
+        let r = self.coerce_simple(x, to);
         self.m.set_lctx(saved);
-        r
-    }
-    pub fn coerce_simple_pub(&mut self, e: Expr, to: Expr) -> R<Option<Expr>> {
-        // `coerceSimple?`, treating an undecided problem as no coercion.
-        match self.coerce(e, to) {
-            Err(Ex::Stuck) => Ok(None),
-            r => r,
+        match r {
+            Ok(r) => Ok(r.is_some()),
+            Err(Ex::Stuck) => Ok(false),
+            Err(e) => Err(e),
         }
     }
 
@@ -1288,8 +1294,8 @@ impl<C: Core> Elab<C> {
                         self.m.cfg_mut().stuck_ex = old;
                         self.m.restore(s);
                         if !eq {
-                            if self.has_coe(ty, max) {
-                            } else if self.has_coe(max, ty) {
+                            if self.has_coe(ty, max)? {
+                            } else if self.has_coe(max, ty)? {
                                 a.max = Some(ty);
                             } else {
                                 a.uncomparable = true;
