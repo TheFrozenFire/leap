@@ -4,7 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from performance import Change, comparable_projects, compare, project_changes, regression, stock_costs
+from performance import (Change, comparable_projects, compare, full_memory_changes, full_projects,
+                         project_changes, regression, stock_costs)
 
 
 def measurements(total, peak):
@@ -69,6 +70,38 @@ class PerformanceTest(unittest.TestCase):
             self.assertEqual(comparable_projects(before, after), {'comppoly'})
             (after / 'cpus.txt').write_text(common.replace('native on', 'native off'))
             self.assertEqual(comparable_projects(before, after), set())
+
+    def test_full_peak_includes_incompatible_modules_and_requires_the_same_cohort(self):
+        mib = 1 << 20
+        with tempfile.TemporaryDirectory() as tmp:
+            before, after = Path(tmp) / 'before', Path(tmp) / 'after'
+            incompatible = dict(measurements(100_000_000, 100*mib), compatible=False)
+            rows = {'M': measurements(250_000_000, 200*mib), 'N': incompatible}
+            result(before, rows, [('M', 200*mib), ('N', 230*mib)])
+            result(after, rows, [('M', 200*mib), ('N', 280*mib)])
+            [change] = full_memory_changes(before, after, {'comppoly'}, {})
+            self.assertEqual(change.item, 'project-memory comppoly')
+            self.assertTrue(regression(change))
+            self.assertEqual(change.increase, 50*mib)
+            self.assertEqual(list(project_changes(before, after, {'comppoly'}, {})), [])
+            result(after, {'M': rows['M']}, [('M', 280*mib)])
+            self.assertEqual(list(full_memory_changes(before, after, {'comppoly'}, {})), [])
+
+    def test_full_peak_cross_cpu_requires_confirmation_and_both_parts_must_complete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            before, after = Path(tmp) / 'before', Path(tmp) / 'after'
+            before.mkdir()
+            after.mkdir()
+            settings = 'target x86-64-v3\nnative on\nfiles-comppoly CPU A, large\nfiles-aeneas CPU A, large\n'
+            (before / 'cpus.txt').write_text(settings)
+            (before / 'complete.txt').write_text('files-comppoly\nfiles-aeneas\n')
+            (after / 'cpus.txt').write_text(settings.replace('CPU A', 'CPU B'))
+            (after / 'complete.txt').write_text('files-comppoly\n')
+            self.assertEqual(full_projects(before, after), {'comppoly': False})
+            (after / 'cpus.txt').write_text(settings)
+            self.assertEqual(full_projects(before, after), {'comppoly': True})
+            (after / 'cpus.txt').write_text(settings.replace('native on', 'native off'))
+            self.assertEqual(full_projects(before, after), {})
 
     def test_stock_costs_are_scoped_to_landing_module_and_metric(self):
         with tempfile.TemporaryDirectory() as repo:

@@ -14,14 +14,20 @@ mkdir -p "$2"
 out=$(cd "$2" && pwd)
 shift 2
 performance_base=
-projects=
+measurements=
+result_dir() {
+  case $1 in
+    perf-*) echo "performance/files/${1#perf-}" ;;
+    full-pss-*) echo "files/${1#full-pss-}" ;;
+  esac
+}
 if [ "${1:-}" = --performance-base ]; then
   performance_base=$(git -C "$repo" rev-parse --verify "$2^{commit}")
-  projects=$3
-  for project in ${projects//,/ }; do
-    case $project in comppoly|compstark|aeneas) ;; *) exit 2 ;; esac
-    rm -rf "$out/performance/files/$project" "$out/reference/files/$project"
+  measurements=$3
+  for part in ${measurements//,/ }; do
+    case $part in perf-comppoly|perf-compstark|perf-aeneas|full-pss-comppoly|full-pss-compstark|full-pss-aeneas) ;; *) exit 2 ;; esac
   done
+  rm -rf "$out/reference" "$out/performance"
   shift 3
 fi
 shared_pin
@@ -57,7 +63,7 @@ EOF
 }
 build "$tree" > "$out/build.log" 2>&1 || exit 3
 
-# Match validation's warm guard closure on both revisions on this VM.
+# Measure the reference's requested guard closures and full projects on this VM.
 reference=/home/agent/validate/probe-reference
 base_tree=/home/agent/validate/probe-base
 if [ -n "$performance_base" ] && [ "$performance_base" != "$sha" ]; then
@@ -65,8 +71,8 @@ if [ -n "$performance_base" ] && [ "$performance_base" != "$sha" ]; then
   cpu=$(vm_ssh "$id" "grep -m1 '^model name' /proc/cpuinfo" | sha256sum | cut -d' ' -f1)
   cache=$reference/$performance_base-$SHARED_PINNED-$cpu-$key
   need=false
-  for project in ${projects//,/ }; do
-    if ! vm_ssh "$id" "test -s $cache/files/$project/status.jsonl"; then need=true; fi
+  for part in ${measurements//,/ }; do
+    if ! vm_ssh "$id" "test -s $cache/$(result_dir "$part")/status.jsonl"; then need=true; fi
   done
   ready=true
   if "$need"; then
@@ -75,29 +81,36 @@ if [ -n "$performance_base" ] && [ "$performance_base" != "$sha" ]; then
       ready=false
     fi
   fi
-  for project in ${projects//,/ }; do
-    if ! "$ready" && ! vm_ssh "$id" "test -s $cache/files/$project/status.jsonl"; then continue; fi
-    targets=$(awk -v p="$project" '$1 == p {print $2}' "$repo/bench/file-build/guards.txt" | paste -sd , -)
-    run_on 2700 "$base_tree" "$cache" "$vout" "$partsh" "$project" "$targets" <<'EOF' > "$out/reference-$project.log" 2>&1 || true
+  for part in ${measurements//,/ }; do
+    dest=$(result_dir "$part")
+    if ! "$ready" && ! vm_ssh "$id" "test -s $cache/$dest/status.jsonl"; then continue; fi
+    targets=,
+    if [[ $part = perf-* ]]; then
+      targets=$(awk -v p="${part#perf-}" '$1 == p {print $2}' "$repo/bench/file-build/guards.txt" | paste -sd , -)
+    fi
+    run_on 2700 "$base_tree" "$cache" "$vout" "$partsh" "$part" "$dest" "$targets" <<'EOF' > "$out/reference-$part.log" 2>&1 || true
 set -euo pipefail
 [ ! -e /home/agent/.remote-env ] || . /home/agent/.remote-env
-tree=$1 cache=$2 out=$3 partsh=$4 project=$5 targets=$6
-if [ ! -s "$cache/files/$project/status.jsonl" ]; then
+tree=$1 cache=$2 out=$3 partsh=$4 part=$5 dest=$6 targets=$7
+if [ ! -s "$cache/$dest/status.jsonl" ]; then
   tmp=$(mktemp -d /tmp/probe-reference.XXXXXXXX)
   trap 'rm -r "$tmp"' EXIT
-  "$partsh" "$tree" "$tmp" "perf-$project" ${targets//,/ }
-  mkdir -p "$cache/files/$project"
-  cp "$tmp/performance/files/$project/"{memory.json,memory-samples.jsonl} "$cache/files/$project/"
-  cp "$tmp/performance/files/$project/status.jsonl" "$cache/files/$project/status.tmp"
-  mv "$cache/files/$project/status.tmp" "$cache/files/$project/status.jsonl"
+  "$partsh" "$tree" "$tmp" "$part" ${targets//,/ }
+  mkdir -p "$cache/$dest"
+  cp "$tmp/$dest/"{memory.json,memory-samples.jsonl} "$cache/$dest/"
+  cp "$tmp/$dest/status.jsonl" "$cache/$dest/status.tmp"
+  mv "$cache/$dest/status.tmp" "$cache/$dest/status.jsonl"
 fi
-mkdir -p "$out/reference/files/$project"
-cp "$cache/files/$project/"{status.jsonl,memory.json,memory-samples.jsonl} "$out/reference/files/$project/"
+mkdir -p "$out/reference/$dest"
+cp "$cache/$dest/"{status.jsonl,memory.json,memory-samples.jsonl} "$out/reference/$dest/"
 EOF
   done
 fi
 for spec in "$@"; do
   part=${spec%%:*}
+  case $part in
+    full-pss-*) rm -rf "$out/files/${part#full-pss-}" ;;
+  esac
   modules=
   [ "$part" = "$spec" ] || modules=${spec#*:}
   if [[ $part = perf-* ]]; then
@@ -109,7 +122,10 @@ set -uo pipefail
 [ ! -e /home/agent/.remote-env ] || . /home/agent/.remote-env
 tree=$1 out=$2 part=$3 modules=$4 partsh=$5 snaps=$6
 if ! "$partsh" "$tree" "$out" "$part" ${modules//,/ }; then
-  if [[ $part = perf-* ]]; then rm -rf "$out/performance/files/${part#perf-}"; fi
+  case $part in
+    perf-*) rm -rf "$out/performance/files/${part#perf-}" ;;
+    full-pss-*) rm -rf "$out/files/${part#full-pss-}" ;;
+  esac
 fi
 if [ "$part" = term ] && grep -q 'rebuild it with build-meta' "$out/term.log"; then
   snap=$snaps/$(md5sum < "$tree/elab/target/release/leap-elab" | cut -c1-16)
@@ -125,11 +141,13 @@ fi
 EOF
 done
 if [ -n "$performance_base" ] && [ "$performance_base" = "$sha" ]; then
-  for project in ${projects//,/ }; do
-    vm_ssh "$id" "mkdir -p $vout/reference/files/$project; cp $vout/performance/files/$project/{status.jsonl,memory.json,memory-samples.jsonl} $vout/reference/files/$project/" || true
+  for part in ${measurements//,/ }; do
+    dest=$(result_dir "$part")
+    vm_ssh "$id" "mkdir -p $vout/reference/$dest; cp $vout/$dest/{status.jsonl,memory.json,memory-samples.jsonl} $vout/reference/$dest/" || true
   done
 fi
 native_objects_put "$id" /home/agent/validate/.native-marker-probe
 vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
   --include='/performance/files/*/status.jsonl' --include='/performance/files/*/memory*.json*' \
+  --include='/reference/performance/files/*/status.jsonl' --include='/reference/performance/files/*/memory*.json*' \
   --include='/reference/files/*/status.jsonl' --include='/reference/files/*/memory*.json*' --include='/files/*/status.jsonl' --include='/files/*/memory.json' --include='/files/*/memory-samples.jsonl' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*/memory*.json*' --include='/rc-check-interp/*.report' --include='/interp/*.report' --exclude='*' "$id:$vout/" "$out/"
