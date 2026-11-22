@@ -411,6 +411,7 @@ impl<C: Core> TaskContext<C> {
         let el = h.elab();
         el.swap_task_term(&mut e.term);
         el.m.swap_task_registers(&mut e.registers);
+        el.m.switch_task_caches(&mut e.registers);
     }
 }
 

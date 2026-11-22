@@ -987,9 +987,10 @@ pub struct DepthScope {
     allow_level_assign: bool,
 }
 
-/// The engine's settings of the running Lean task and the caches valid under them, which each task has of its own as
-/// a thread of its own has in stock (`Meta::swap_task_registers`). The metavariable assignments are the task's
-/// world, which a switch reaches with `snapshot` and `goto` from `Meta::origin`.
+/// The engine's settings of the running Lean task, which each task has of its own as a thread of its own has in stock
+/// (`Meta::swap_task_registers`), and the caches it holds while another task runs under other settings
+/// (`Meta::switch_task_caches`). The metavariable assignments are the task's world, which a switch reaches with
+/// `snapshot` and `goto` from `Meta::origin`.
 pub struct TaskRegisters {
     lctx: Ctx,
     depth: u32,
@@ -1009,17 +1010,30 @@ pub struct TaskRegisters {
     mvars_to_abstract: Vec<u32>,
     cfg: defeq::Cfg,
     opts: Opts,
-    caches: inst::Caches,
-    transient: FxHashMap<defeq::DefEqKey, bool>,
     hb: Heartbeats,
-    whnf_memo: Box<[(u32, u32, u64, Transparency)]>,
-    infer_memo: Box<[(u32, u32, u64)]>,
     defeq_depth: usize,
     recursion_depth: crate::core::RecursionDepth,
     qdepth: u32,
     track: bool,
     exporting: bool,
     synth_pending_depth: u32,
+    caches: Option<TaskCaches>,
+}
+
+/// The caches valid under a task's settings that depend on them.
+pub struct TaskCaches {
+    caches: inst::Caches,
+    transient: FxHashMap<defeq::DefEqKey, bool>,
+    whnf_memo: Box<[(u32, u32, u64, Transparency)]>,
+    infer_memo: Box<[(u32, u32, u64)]>,
+}
+
+impl TaskRegisters {
+    /// `Meta::cache_settings` of these registers.
+    fn cache_settings(&self) -> Option<(bool, bool, bool)> {
+        (self.zeta_tracked.is_none() && self.can_unfold_custom.is_none() && self.zeta_delta_set.is_empty())
+            .then_some((self.eta_struct, self.zeta_delta, self.smart_unfolding))
+    }
 }
 
 #[derive(Clone)]
@@ -2243,8 +2257,8 @@ impl Meta {
         if snap.parent.is_none() { self.snap_path = (base.trail, Vec::new()); }
         self.snap_path.1.push((Rc::new(snap.clone()), self.trail.len()));
     }
-    /// The registers of a task that starts now: the settings of the running one, with caches of its own and outside
-    /// the native scopes running (zeta tracking, a custom unfolding predicate on the running caller's objects).
+    /// The registers of a task that starts now: the settings of the running one, whose caches it shares, outside the
+    /// native scopes running (zeta tracking, a custom unfolding predicate on the running caller's objects).
     pub fn new_task_registers(&self) -> TaskRegisters {
         TaskRegisters {
             lctx: self.lctx,
@@ -2265,17 +2279,14 @@ impl Meta {
             mvars_to_abstract: Vec::new(),
             cfg: self.cfg,
             opts: self.opts,
-            caches: Default::default(),
-            transient: Default::default(),
             hb: Heartbeats { core_init: self.hb.core_init, synth_init: self.hb.synth_init, timeout: None, counted: self.st.ex.local_len() },
-            whnf_memo: empty_whnf_memo(),
-            infer_memo: empty_infer_memo(),
             defeq_depth: self.defeq_depth,
             recursion_depth: self.recursion_depth,
             qdepth: self.qdepth,
             track: self.track,
             exporting: self.exporting,
             synth_pending_depth: self.synth.pending_depth,
+            caches: None,
         }
     }
     /// Exchange the running task's registers with `r`.
@@ -2284,10 +2295,29 @@ impl Meta {
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut self.$f, &mut r.$f);)* } }
         fields!(lctx, depth, allow_level_assign, transparency, eta_struct, smart_unfolding, zeta_delta, zeta_delta_set,
             zeta_stash, zeta_tracked, whnf_let_mvar, reduction_diagnostics, at_matcher, can_unfold_custom, lean_fresh,
-            mvars_to_abstract, cfg, opts, caches, hb, whnf_memo, infer_memo, defeq_depth, recursion_depth, qdepth, track,
-            exporting);
-        swap(&mut self.dq.transient, &mut r.transient);
+            mvars_to_abstract, cfg, opts, hb, defeq_depth, recursion_depth, qdepth, track, exporting);
         swap(&mut self.synth.pending_depth, &mut r.synth_pending_depth);
+    }
+    /// The settings under which the caches that depend on settings serve every task with the same ones: `None` when
+    /// a native scope's caches are its own (zeta tracking, a custom unfolding predicate, a `zetaDeltaSet`).
+    fn cache_settings(&self) -> Option<(bool, bool, bool)> {
+        (self.zeta_tracked.is_none() && self.can_unfold_custom.is_none() && self.zeta_delta_set.is_empty())
+            .then_some((self.eta_struct, self.zeta_delta, self.smart_unfolding))
+    }
+    /// After `swap_task_registers` installed the next task's registers and gave `out` the running one's: the
+    /// installed caches stay when both run under the same settings and the next holds none of its own; otherwise
+    /// `out` takes them, and the next task's own (or new ones) are installed.
+    pub fn switch_task_caches(&mut self, out: &mut TaskRegisters) {
+        let own = out.caches.take();
+        if own.is_none() && self.cache_settings().is_some() && self.cache_settings() == out.cache_settings() { return; }
+        let next = own.unwrap_or_else(|| TaskCaches { caches: Default::default(), transient: Default::default(),
+            whnf_memo: empty_whnf_memo(), infer_memo: empty_infer_memo() });
+        out.caches = Some(TaskCaches {
+            caches: std::mem::replace(&mut self.caches, next.caches),
+            transient: std::mem::replace(&mut self.dq.transient, next.transient),
+            whnf_memo: std::mem::replace(&mut self.whnf_memo, next.whnf_memo),
+            infer_memo: std::mem::replace(&mut self.infer_memo, next.infer_memo),
+        });
     }
     /// The assignments made since `base`: a delta on the deepest level of the snapshot path the state still
     /// extends.

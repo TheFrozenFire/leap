@@ -314,6 +314,8 @@ pub trait Core: 'static {
     /// `Meta::new_task_registers`, `Meta::swap_task_registers`.
     fn new_task_registers(&self) -> crate::meta::TaskRegisters;
     fn swap_task_registers(&mut self, r: &mut crate::meta::TaskRegisters);
+    /// `Meta::switch_task_caches`.
+    fn switch_task_caches(&mut self, out: &mut crate::meta::TaskRegisters);
     fn process_postponed(&mut self, may_postpone: bool) -> bool;
     /// The postponed level constraints, `lhs =?= rhs`.
     fn postponed_levels(&self) -> &[crate::meta::Postponed];
@@ -1010,6 +1012,9 @@ impl Core for Meta {
     }
     fn swap_task_registers(&mut self, r: &mut crate::meta::TaskRegisters) {
         Meta::swap_task_registers(self, r)
+    }
+    fn switch_task_caches(&mut self, out: &mut crate::meta::TaskRegisters) {
+        Meta::switch_task_caches(self, out)
     }
     fn process_postponed(&mut self, may_postpone: bool) -> bool {
         // Outside instance synthesis level constraints cannot be stuck (`isDefEqStuckEx` is off).
