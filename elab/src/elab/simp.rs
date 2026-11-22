@@ -504,7 +504,7 @@ impl<C: Core> Elab<C> {
 
     pub(crate) fn simp_catching_runtime(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
         // `SimpM.run`'s `setLctxInitIndices`.
-        ctx.lctx_init = self.m.ctx_fvars(self.m.lctx()).len();
+        ctx.lctx_init = self.m.ctx_len(self.m.lctx()) as usize;
         // `withCatchingRuntimeEx`: a failure reports the diagnostics; a runtime one is nested in a `simp` error.
         match self.simp(ctx, e) {
             Err(ex) if ctx.cfg.catch_runtime && !crate::stack::exceeded() => {
