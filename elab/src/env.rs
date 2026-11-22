@@ -118,7 +118,7 @@ impl Store {
     }
     /// A store with no names, levels or terms beyond the ones every store has.
     pub fn empty() -> Store {
-        let ex = crate::expr::Exprs::new(crate::expr::Base { nodes: &[], info: &[], properties: &[], table: &[] }, Vec::new(), Vec::new(), Vec::new());
+        let ex = crate::expr::Exprs::new(crate::expr::Base::default(), Vec::new(), Vec::new(), Vec::new());
         Store { names: crate::name::Names::new(), lv: crate::level::LevelStore::new(), ex, pool: Default::default(), fvar_alias: Default::default() }
     }
 }
@@ -624,9 +624,7 @@ pub fn load_prefix(dir: &Path, bounds: &[u32; 8]) -> (Store, Vec<Const>) {
     bignats.truncate(nbig);
     lit_strs.truncate(nstr);
     assert!(lv.len() == levels && lv.list_len() == lists && bignats.len() == nbig && lit_strs.len() == nstr, "a prefix beyond the snapshot");
-    let node_s: &'static [Node] = &bytemuck::cast_slice(map(&dir.join("nodes.bin")))[..nodes];
-    let (info, table, properties) = index::load(dir, nodes);
-    let mut ex = Exprs::new(Base { nodes: node_s, info, table, properties }, bignats, lit_strs, kvs);
+    let mut ex = load_exprs(dir, Some(nodes), bignats, lit_strs, kvs);
     ex.base_limits = [names as u32, levels as u32, lists as u32, nbig as u32, nstr as u32];
     let mut r = R(const_records(dir), 0);
     let consts = (0..nconsts).map(|_| read_const::<true>(&mut r)).collect();
@@ -792,15 +790,24 @@ fn replace_with<T>(path: &Path, write: impl FnOnce(&mut std::fs::File) -> std::i
 struct AlignedEmpty([u8; 64]);
 static ALIGNED_EMPTY: AlignedEmpty = AlignedEmpty([0; 64]);
 
-pub(crate) fn map(path: &Path) -> &'static [u8] {
+fn snapshot_mapping(path: &Path) -> Option<memmap2::Mmap> {
     let f = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     if f.metadata().unwrap_or_else(|e| panic!("{}: {e}", path.display())).len() == 0 {
-        return &ALIGNED_EMPTY.0[..0];
+        return None;
     }
     // SAFETY: snapshot files are only ever replaced (`replace`), never modified in place.
     let m = unsafe { memmap2::Mmap::map(&f) }.expect("mmap");
-    let m: &'static memmap2::Mmap = Box::leak(Box::new(m));
-    &m[..]
+    Some(m)
+}
+
+pub(crate) fn map(path: &Path) -> &'static [u8] {
+    snapshot_mapping(path).map_or(&ALIGNED_EMPTY.0[..0], |map| &Box::leak(Box::new(map))[..])
+}
+
+fn load_exprs(dir: &Path, prefix: Option<usize>, bignats: Vec<BigUint>, strs: Vec<Box<str>>, kvs: Vec<Box<[(Name, KVal)]>>) -> Exprs {
+    let nodes = expr::BaseNodes::from_snapshot(snapshot_mapping(&dir.join("nodes.bin")), prefix);
+    let (info, table, properties) = index::load(dir, nodes.len());
+    Exprs::new(Base { nodes, info, table, properties }, bignats, strs, kvs)
 }
 
 /// Write the name table of the snapshot in `dir` with a new stamp, which it returns.
@@ -858,9 +865,7 @@ pub fn load(dir: &Path) -> (Store, Env, u64) {
     let lit_strs = (0..ns).map(|_| std::str::from_utf8(r.bytes()).unwrap().into()).collect();
     let kvs = read_kvs(&mut r);
     assert!(r.done());
-    let nodes: &'static [Node] = bytemuck::cast_slice(map(&dir.join("nodes.bin")));
-    let (info, table, properties) = index::load(dir, nodes.len());
-    let mut ex = Exprs::new(Base { nodes, info, table, properties }, bignats, lit_strs, kvs);
+    let mut ex = load_exprs(dir, None, bignats, lit_strs, kvs);
     // What the environment's terms can mention, so that interning probes the environment's table only for nodes
     // that may be there.
     ex.base_limits = [env_names, lv.len() as u32, lv.list_len() as u32, ex.bignats.len() as u32, ex.strs.len() as u32];
@@ -1017,6 +1022,22 @@ pub fn strip_unexported_mdata(st: &mut Store, e: Expr) -> Expr {
 mod structural_source_tests {
     use super::*;
 
+
+    #[test]
+    fn released_snapshot_pages_still_read_the_open_inode() {
+        let dir = std::env::temp_dir().join(format!("leap-release-nodes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("nodes.bin");
+        let nodes: Vec<_> = (0..4096).map(|i| Node::of(expr::E::Nat(i))).collect();
+        replace(&path, bytemuck::cast_slice(&nodes)).unwrap();
+        let mut view = expr::BaseNodes::from_snapshot(snapshot_mapping(&path), Some(3500));
+        assert_eq!(&*view, &nodes[..3500]);
+        replace(&path, &[]).unwrap();
+        view.release_pages();
+        assert_eq!(&*view, &nodes[..3500]);
+        assert!(snapshot_mapping(&path).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn mapped_constants_decode_only_the_selected_record() {

@@ -17,15 +17,15 @@ pub struct Cached {
 #[derive(Default)]
 pub struct State {
     /// One answer cache for each value of `Meta::public_scope`.
-    pub cache: [FxHashMap<(Vec<u32>, Expr, u32), Option<Cached>>; 2],
+    pub cache: [FxHashMap<(Vec<u32>, Expr, u32, u16), Option<Cached>>; 2],
     pub pending_depth: u32,
     alpha_keys: super::termcache::ShapeKeys<true>,
     /// The global candidates of a class applied to unassigned metavariables only (every instance of the class, in
     /// trying order), by class and number of arguments; valid for one instance scope.
-    pub(crate) star_insts: FxHashMap<(Name, usize), Rc<(Vec<Cand>, bool)>>,
+    pub(crate) star_insts: FxHashMap<((Name, usize), bool), Rc<(Vec<Cand>, bool)>>,
     /// The global candidates of an instantiated goal; instance search treats metavariables as
     /// wildcards, so retrieval depends only on the goal. Valid for one instance scope.
-    goal_insts: FxHashMap<Expr, Rc<(Vec<Cand>, bool)>>,
+    goal_insts: FxHashMap<(Expr, bool), Rc<(Vec<Cand>, bool)>>,
 }
 
 impl State {
@@ -141,7 +141,7 @@ impl Meta {
         let ty = self.instantiate_mvars(ty);
         let (ty, key_ty, has_outs) = self.tc_preprocess(ty)?;
         let insts = self.ctx_insts(self.lctx);
-        let key = (insts, self.synth_alpha_key(key_ty), self.synth.pending_depth);
+        let key = (insts, self.synth_alpha_key(key_ty), self.synth.pending_depth, self.opts.synth_options_key());
         let scope = usize::from(self.public_scope());
         if let Some(c) = self.synth.cache[scope].get(&key).cloned() {
             return self.trace_cached(ty, c);
@@ -798,7 +798,8 @@ impl Meta {
             let Some(class) = self.is_class(body) else {
                 return Err(Ex::Error("type class instance expected".into()));
             };
-            let cands = match self.star_key(body) {
+            let reducible_class_field = self.opts.reducible_class_field;
+            let cands = match self.star_key(body).map(|key| (key, reducible_class_field)) {
                 Some(k) => match self.synth.star_insts.get(&k) {
                     Some(c) => c.clone(),
                     None => {
@@ -809,11 +810,12 @@ impl Meta {
                 },
                 None => {
                     debug_assert!(self.cfg.stuck_ex);
-                    let key = self.instantiate_mvars(body);
+                    let body = self.instantiate_mvars(body);
+                    let key = (body, reducible_class_field);
                     match self.synth.goal_insts.get(&key) {
                         Some(c) => c.clone(),
                         None => {
-                            let c = Rc::new(self.global_candidates(key)?);
+                            let c = Rc::new(self.global_candidates(body)?);
                             self.synth.goal_insts.insert(key, c.clone());
                             c
                         }
@@ -941,7 +943,7 @@ impl Meta {
             return Ok(());
         }
         let key = s.gstack[top].key;
-        if !s.gstack[top].type_has_mvars
+        if self.opts.canon_instances && !s.gstack[top].type_has_mvars
             && let Some(e) = s.table.get(&key)
             && e.answers.iter().any(|a| a.res.num_mvars == 0)
         {
@@ -1358,7 +1360,7 @@ mod tests {
         m.env.push(Const { name: instance, lparams: vec![], ty: first_type, kind: Kind::Axiom, unsafe_: false });
         let value = m.st.cnst(instance, &[]);
         let first_key = m.synth_alpha_key(first_type);
-        m.synth.cache[0].insert((vec![], first_key, 0), Some(Cached { expr: value, num_mvars: 0, lparams: vec![] }));
+        m.synth.cache[0].insert((vec![], first_key, 0, m.opts.synth_options_key()), Some(Cached { expr: value, num_mvars: 0, lparams: vec![] }));
         assert_eq!(m.synth_instance(second_type).unwrap(), Some(value));
         assert_eq!(m.table_key(first_type), m.table_key(second_type));
         let different = m.st.lam(y, BI::Default, prop, prop);
