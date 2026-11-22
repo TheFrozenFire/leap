@@ -2036,20 +2036,28 @@ impl<C: Core> Elab<C> {
         let max = self.m.opts().max_universe_offset;
         match text.parse::<u64>() {
             Ok(v) if v <= max => Ok(v),
-            _ => err(format!("Universe level offset `{text}` exceeds maximum offset `{max}`\n\nNote: This code is probably misusing universe levels, since they are usually small natural numbers. If you are confident this is not the case, you can increase the limit using `set_option maxUniverseOffset <limit>`")),
+            _ => self.throw_msg(crate::md![
+                format!("Universe level offset `{text}` exceeds maximum offset `{max}`"),
+                crate::meta::msg_data::MsgData::Note(vec!["This code is probably misusing universe levels, since they are usually small natural numbers. If you are confident this is not the case, you can increase the limit using `set_option maxUniverseOffset <limit>`".into()]),
+            ]),
         }
     }
 
+    /// Lean's `elabLevel`, at the level's syntax (`withRef stx`).
     pub fn elab_level(&mut self, stx: &Syntax) -> R<Level> {
+        self.with_ref(stx, |me| me.elab_level_core(stx))
+    }
+
+    fn elab_level_core(&mut self, stx: &Syntax) -> R<Level> {
         let k = stx.kind();
         if k == self.k.level_num || k == self.k.num {
-            let v = self.with_ref(stx, |e| e.universe_offset(stx.arg(0).atom_val().unwrap_or("0")))?;
+            let v = self.universe_offset(stx.arg(0).atom_val().unwrap_or("0"))?;
             return Ok(self.m.st().lv.of_nat(v));
         }
         if k == self.k.level_add_lit {
             let l = self.elab_level(&stx.arg(0))?;
             let n = stx.arg(2);
-            let v = self.with_ref(stx, |e| e.universe_offset(n.arg(0).atom_val().or(n.atom_val()).unwrap_or("0")))?;
+            let v = self.universe_offset(n.arg(0).atom_val().or(n.atom_val()).unwrap_or("0"))?;
             return Ok(self.m.st().lv.add_offset(l, v));
         }
         let kk = &self.k;
@@ -2073,7 +2081,8 @@ impl<C: Core> Elab<C> {
         if let Some(n) = stx.ident_name() {
             if !self.level_names.contains(&n) {
                 if self.auto_bound.is_none() || !self.auto_bound_level_ok(n) {
-                    return err(format!("unknown universe level {}", self.m.st().names.display(n)));
+                    use crate::meta::msg_data::MsgData;
+                    return self.throw_msg(crate::md!["unknown universe level `", MsgData::Name(n), "`"]);
                 }
                 self.level_names.push(n);
             }
@@ -2082,7 +2091,7 @@ impl<C: Core> Elab<C> {
         if stx.kind() == self.k.level_ident {
             return self.elab_level(&stx.arg(0));
         }
-        err(format!("unsupported level syntax {}", self.m.st().names.display(k)))
+        self.throw_msg(crate::md!["unexpected universe level syntax kind"])
     }
 
     /// A fresh universe parameter `u_i`, the first unused (`mkFreshLevelParam`), the newest of `level_names`.
