@@ -912,9 +912,7 @@ impl<C: Core> Meta<C> {
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
         };
-        let mut images = Images::imported(path.split(':').map(Into::into).collect(), &roots)
-            .unwrap_or_else(|e| panic!("loading imported Lean images: {e}"));
-        image_index::prepare(&mut images);
+        let images = image_index::imported(path.split(':').map(Into::into).collect(), &roots);
         let (mut rt, mut im) = lean_rt::load::load(host, images, |rt| {
             rt.over("leap.macro.expandMacro?", m_expand_macro::<C>, Own::Decl);
             rt.over("leap.macro.getCurrNamespace", m_curr_namespace::<C>, Own::Decl);
