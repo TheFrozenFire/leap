@@ -599,7 +599,7 @@ impl<C: Core> Elab<C> {
                 let resolved = self.resolve_namespace_id(id)?;
                 self.lint_open_namespace(id, &resolved)?;
                 for ns in resolved {
-                    self.scope.opens.push(OpenDecl::Simple(ns, Vec::new()));
+                    std::rc::Rc::make_mut(&mut self.scope.opens).push(OpenDecl::Simple(ns, Vec::new()));
                     self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
                 }
             }
@@ -618,7 +618,7 @@ impl<C: Core> Elab<C> {
             for id in o.arg(2).args() {
                 if let Some(x) = id.ident_name() {
                     let full = self.resolve_name_using_namespaces(&nss, x)?;
-                    self.scope.opens.push(OpenDecl::Explicit(x, full));
+                    std::rc::Rc::make_mut(&mut self.scope.opens).push(OpenDecl::Explicit(x, full));
                 }
             }
         } else if k == self.k.open_hiding {
@@ -626,7 +626,7 @@ impl<C: Core> Elab<C> {
             let ns = self.resolve_namespace_id(&id)?[0];
             self.lint_open_namespace(&id, &[ns])?;
             let hidden: Vec<Name> = o.arg(2).args().iter().filter_map(|i| i.ident_name()).collect();
-            self.scope.opens.push(OpenDecl::Simple(ns, hidden));
+            std::rc::Rc::make_mut(&mut self.scope.opens).push(OpenDecl::Simple(ns, hidden));
             self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
         } else if k == self.k.open_renaming {
             let id = o.arg(0);
@@ -637,7 +637,7 @@ impl<C: Core> Elab<C> {
                     let from = item.arg(0).ident_name().unwrap_or(Name::ANON);
                     let to = item.arg(2).ident_name().unwrap_or(Name::ANON);
                     let full = self.m.st().names.append(ns, from);
-                    self.scope.opens.push(OpenDecl::Explicit(to, full));
+                    std::rc::Rc::make_mut(&mut self.scope.opens).push(OpenDecl::Explicit(to, full));
                 }
             }
         }
@@ -970,7 +970,7 @@ impl<C: Core> Elab<C> {
     /// Elaborate a declaration of the corpus.
     pub fn elab_declaration(&mut self, stx: &Syntax, vars: &[Var]) -> R<Elaborated> {
         self.decl_short = Name::ANON;
-        self.aux_rec_decls.clear();
+        std::rc::Rc::make_mut(&mut self.aux_rec_decls).clear();
         self.section_fvars.clear();
         self.let_recs_to_lift.clear();
         self.target_height = None;

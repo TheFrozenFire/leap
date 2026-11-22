@@ -113,22 +113,22 @@ impl<C: Core> Elab<C> {
     fn resolve_open_decls(&mut self, id: Name, mut acc: Vec<Name>) -> Vec<Name> {
         // Lean's `openDecls`, most recent first.
         let opens = self.scope.opens.clone();
-        for o in opens.into_iter().rev() {
+        for o in opens.iter().rev() {
             match o {
                 OpenDecl::Simple(ns, exs) => {
                     if exs.contains(&id) {
                         continue;
                     }
-                    let mut r = self.resolve_qualified(ns, id);
+                    let mut r = self.resolve_qualified(*ns, id);
                     r.append(&mut acc);
                     acc = r;
                 }
                 OpenDecl::Explicit(opened, resolved) => {
-                    if opened == id {
-                        acc.insert(0, resolved);
-                    } else if self.m.st().names.is_prefix_of(opened, id) {
-                        let rest = self.m.st().names.strip_prefix(opened, id).unwrap();
-                        let cand = self.m.st().names.append(resolved, rest);
+                    if *opened == id {
+                        acc.insert(0, *resolved);
+                    } else if self.m.st().names.is_prefix_of(*opened, id) {
+                        let rest = self.m.st().names.strip_prefix(*opened, id).unwrap();
+                        let cand = self.m.st().names.append(*resolved, rest);
                         if self.exists(cand) {
                             acc.insert(0, cand);
                         }
@@ -328,7 +328,7 @@ impl<C: Core> Elab<C> {
     /// `auxDeclToFullName`).
     pub(super) fn register_aux_decl(&mut self, x: u32, full: Name) {
         self.m.set_local_kind(x, crate::meta::LocalKind::AuxDecl);
-        self.aux_rec_decls.push((x, full));
+        std::rc::Rc::make_mut(&mut self.aux_rec_decls).push((x, full));
     }
 
     pub(super) fn aux_rec_name(&self, x: u32) -> Option<Name> {
@@ -534,11 +534,11 @@ impl<C: Core> Elab<C> {
         }
         // Lean's `resolveNamespaceUsingOpenDecls`: the simple `open`s without exceptions, most recent first.
         let opens = self.scope.opens.clone();
-        for o in opens.into_iter().rev() {
+        for o in opens.iter().rev() {
             if let OpenDecl::Simple(ns, exs) = o
                 && exs.is_empty()
             {
-                let c = self.m.st().names.append(ns, x);
+                let c = self.m.st().names.append(*ns, x);
                 if self.is_namespace(c) {
                     out.push(c);
                 }

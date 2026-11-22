@@ -6,6 +6,7 @@ pub mod binding;
 pub mod realize;
 pub mod defeq;
 pub(crate) mod diagnostics;
+mod diagnostic_state;
 pub mod discr;
 pub mod fvbound;
 pub mod infer;
@@ -165,17 +166,22 @@ pub enum Msg {
     /// metavariables instantiated).
     Throw { lean: LeanThrow, args: Vec<crate::expr::Expr> },
     /// `throwError data`, with the terms `data` mentions.
-    Data { data: std::rc::Rc<msg_data::MsgData>, roots: Vec<crate::expr::Expr> },
+    Data { data: std::rc::Rc<msg_data::MsgData> },
 }
 
 impl Msg {
-    pub(crate) fn roots(&self) -> std::borrow::Cow<'_, [Expr]> {
+    pub(crate) fn roots(&self, st: &mut Store) -> std::borrow::Cow<'_, [Expr]> {
+        use std::borrow::Cow;
         match self {
-            Msg::Text | Msg::PatternCount { .. } => std::borrow::Cow::Borrowed(&[]),
-            Msg::ForwardHint { ty, .. } => std::borrow::Cow::Borrowed(ty.as_slice()),
-            Msg::Throw { args, .. } | Msg::Instance { args, .. } => std::borrow::Cow::Borrowed(args),
-            Msg::ResolveLVal { args, .. } => std::borrow::Cow::Borrowed(args),
-            Msg::Data { roots, .. } => std::borrow::Cow::Borrowed(roots),
+            Msg::Text | Msg::PatternCount { .. } => Cow::Borrowed(&[]),
+            Msg::ForwardHint { ty, .. } => Cow::Borrowed(ty.as_slice()),
+            Msg::Throw { args, .. } | Msg::Instance { args, .. } => Cow::Borrowed(args),
+            Msg::ResolveLVal { args, .. } => Cow::Borrowed(args),
+            Msg::Data { data } => {
+                let mut roots = Vec::new();
+                data.roots(st, &mut roots);
+                Cow::Owned(roots)
+            }
         }
     }
 }
@@ -915,7 +921,7 @@ enum Undo {
     Assign(u32),
     SetAssignment(u32, Expr),
     LAssign(u32, Option<Level>),
-    Delayed(u32),
+    Delayed(u32, Option<Box<Delayed>>),
     Kind(u32, MKind),
     UserName(u32, Name),
     Reassign(u32, Expr),
@@ -1044,6 +1050,7 @@ pub struct Meta {
     pub lmvars: Vec<LMVarDecl>,
     pub lassign: Vec<Option<Level>>,
     trail: Vec<Undo>,
+    diagnostic_versions: diagnostic_state::Versions,
     pub postponed: Vec<Postponed>,
     pub depth: u32,
     pub allow_level_assign: bool,
@@ -1254,6 +1261,7 @@ impl Meta {
             lmvars: Vec::new(),
             lassign: Vec::new(),
             trail: Vec::new(),
+            diagnostic_versions: Default::default(),
             postponed: Vec::new(),
             depth: 0,
             allow_level_assign: false,
@@ -1364,6 +1372,7 @@ impl Meta {
         crate::shared::clear_vec(&mut self.lmvars);
         crate::shared::clear_vec(&mut self.lassign);
         crate::shared::clear_vec(&mut self.trail);
+        self.diagnostic_versions = Default::default();
         self.snap_mark = None;
         self.snap_path.1.clear();
         self.assign_epoch += 1;
@@ -1999,8 +2008,8 @@ impl Meta {
             self.undo_epoch += 1;
         }
         self.assign_epoch += 1;
-        self.dassign.insert(m, Delayed { fvars, pending });
-        self.trail.push(Undo::Delayed(m));
+        let old = self.dassign.insert(m, Delayed { fvars, pending });
+        self.trail.push(Undo::Delayed(m, old.map(Box::new)));
         self.mark_m(m);
     }
     pub fn set_kind(&mut self, m: u32, k: MKind) {
@@ -2084,7 +2093,7 @@ impl Meta {
         let floor = self.undo_floors.get(first).map_or(s.trail, |&(_, t)| t.min(s.trail)).min(self.trail.len());
         if self.trail.len() - floor > limit { return None; }
         Some(self.trail[floor..].iter().filter_map(|u| match *u {
-            Undo::Assign(m) | Undo::SetAssignment(m, _) | Undo::Reassign(m, _) | Undo::Delayed(m) => Some(m),
+            Undo::Assign(m) | Undo::SetAssignment(m, _) | Undo::Reassign(m, _) | Undo::Delayed(m, _) => Some(m),
             _ => None,
         }).collect())
     }
@@ -2107,8 +2116,11 @@ impl Meta {
             self.undo_floors.push((self.undo_epoch, s.trail));
         }
         let mut zeta_undone = false;
+        let mut diagnostic_rollback = self.diagnostic_versions.rollback(s.trail);
         while self.trail.len() > s.trail {
-            match self.trail.pop().unwrap() {
+            let undo = self.trail.pop().unwrap();
+            if let Some(rollback) = &mut diagnostic_rollback { rollback.record(self, &undo); }
+            match undo {
                 // Lean's `SavedState.restore` restores `zetaDeltaFVarIds`.
                 Undo::Zeta(x) => {
                     if let Some(t) = &mut self.zeta_tracked { t.remove(&x); }
@@ -2122,8 +2134,8 @@ impl Meta {
                     self.lassign[m as usize] = old;
                     self.mark_l(m);
                 }
-                Undo::Delayed(m) => {
-                    self.dassign.remove(&m);
+                Undo::Delayed(m, old) => {
+                    if let Some(old) = old { self.dassign.insert(m, *old); } else { self.dassign.remove(&m); }
                     self.mark_m(m);
                 }
                 Undo::UserName(m, name) => {
@@ -2152,6 +2164,9 @@ impl Meta {
                 }
             }
         }
+        if let Some(rollback) = diagnostic_rollback {
+            rollback.finish(&mut self.diagnostic_versions, self.trail.len());
+        }
         self.postponed = s.postponed;
         // Lean's whnf caches no terms with free variables: a reduction that unfolded a let variable no longer
         // recorded is computed again, and records it again.
@@ -2171,7 +2186,7 @@ impl Meta {
                 Undo::Assign(m) => SnapEntry::Assign(m, self.massign[m as usize].unwrap()),
                 Undo::SetAssignment(m, _) => SnapEntry::SetAssignment(m, self.massign[m as usize].unwrap()),
                 Undo::LAssign(m, _) | Undo::LReassign(m, _) => SnapEntry::LAssign(m, self.lassign[m as usize]),
-                Undo::Delayed(m) => SnapEntry::Delayed(m, self.dassign[&m].clone()),
+                Undo::Delayed(m, _) => SnapEntry::Delayed(m, self.dassign[&m].clone()),
                 Undo::UserName(m, _) => SnapEntry::UserName(m, self.mvars[m as usize].user_name),
                 Undo::Kind(m, _) => SnapEntry::Kind(m, self.mvars[m as usize].kind),
                 Undo::Reassign(m, _) => SnapEntry::Reassign(m, self.massign[m as usize].unwrap()),

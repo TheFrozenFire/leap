@@ -212,7 +212,7 @@ impl<C: Core> Elab<C> {
     /// (`checkHeaders`), each header's own parameters checked against them; the indices every constructor of the
     /// block keeps fixed become parameters, the resulting universe is inferred from all the constructors.
     pub(super) fn elab_inductives(&mut self, views: &[IndView], vars: &[Var], unsafe_: bool) -> R<InductiveBlock> {
-        self.aux_rec_decls.clear();
+        std::rc::Rc::make_mut(&mut self.aux_rec_decls).clear();
         self.section_fvars.clear();
         // The universe names: the scope's, those the section variables auto-bind, then the declaration's own
         // (`expandDeclId` inside `runTermElabM`), the same for every type.
