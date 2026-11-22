@@ -85,11 +85,7 @@ impl Stripe {
         }
         super::driver::enter_module(cx, module);
         let path = dir.join("module.entries");
-        if !crate::elab::lean_meta::restore_module_entries(&mut cx.e, module, &path).expect("read module entries") {
-            // Postponed compilation uses the producer's live environment. Reconstruct it by
-            // elaborating this import in this worker, keeping its recorded result.
-            return false;
-        }
+        crate::elab::lean_meta::restore_module_entries(&mut cx.e, module, &path).expect("read module entries");
         let meta = &mut cx.e.m;
         let ms = meta.modules.as_ref().expect("the build's modules");
         let index = ms.current.expect("the module entered");

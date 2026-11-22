@@ -594,9 +594,17 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
         let mut unfold = Vec::new();
         let mut removed = false;
         unsafe { phm_diff(b.map(|b| ctor_get(b, 3)), ctor_get(t, 3), &|x, y| name_eq(x, y), &mut unfold, &mut removed) };
+        // `addLetDeclToUnfold` puts a `let` variable's name among the declarations (`isLetDeclToUnfold`).
         for (n, _, _) in unfold {
-            let n = native_name(&mut rt.host, n);
-            ctx.unfold.insert(n);
+            match rt.host.hs.fvar_of.get(&NameKey(n)) {
+                Some(&id) => {
+                    ctx.unfold_fvars.insert(id);
+                }
+                None => {
+                    let n = native_name(&mut rt.host, n);
+                    ctx.unfold.insert(n);
+                }
+            }
         }
     }
     // `zetaDeltaSet`: `let` variables to unfold.
