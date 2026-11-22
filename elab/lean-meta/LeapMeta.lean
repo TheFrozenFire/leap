@@ -3114,7 +3114,7 @@ def compileRecoveryCommand (inlines : Array (Name × Nat × Bool)) (impls : Arra
     catch _ => throwUnsupportedSyntax
 
 /-- Lean's parser extension takes up the entries a command of the native elaborator registered (`scope`: 0 global, 1
-scoped to `ns`, 2 local), as `addSyntaxNodeKind`, `addToken`, `addParserCategory` and the parser attributes add them;
+scoped to `ns`, 2 local), as `addSyntaxNodeKind`, `addToken`, `registerParserCategory` and the parser attributes add them;
 a parser is made of its declaration (`mkParserOfConstant`), its tokens and node kinds taken up before it as
 `ParserAttribute.add` adds them (`collectTokens`, of the parser's scope; `collectKinds`, global). -/
 def parserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension.OLeanEntry)) : Command.CommandElab := fun _ => do
@@ -3127,7 +3127,8 @@ def parserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension
     match e with
     | .token tk => add scope ns (.token tk)
     | .kind k => add scope ns (.kind k)
-    | .category c d b => add scope ns (.category c d b)
+    | .category c d b =>
+      setEnv (← Parser.registerParserCategory (← getEnv) (c.appendAfter "_parser") c b d)
     | .parser cat d prio =>
       let categories := (Parser.parserExtension.getState (← getEnv)).categories
       let (leading, p) ← ((Parser.mkParserOfConstant categories d).run { env := ← getEnv, opts := ← getOptions } : IO _)
