@@ -81,16 +81,24 @@ impl<C: Core> Elab<C> {
         let tgt = self.goal_type(g);
         let tgt = self.m.whnf(tgt);
         let Some((alpha, _, _)) = self.match_eq(tgt) else { return err("ext: the target is not an equation") };
-        // `getExtTheorems`: the matches of the type, stably sorted by priority, reversed.
+        // `getExtTheorems`: the matches of the type among the theorems in force (global ones, scoped ones of the
+        // active namespaces, then the scope's local ones, as `extExtension`'s state adds them), stably sorted by
+        // priority, reversed.
+        let active = &self.scope.active;
+        let theorems: Vec<(crate::name::Name, u32, &[crate::meta::discr::Key])> = self.m.info().ext_theorems.iter()
+            .filter(|e| e.scope.is_none_or(|ns| active.contains(&ns)))
+            .chain(self.scope.local_ext.iter())
+            .map(|e| (e.name, e.prio, e.keys.as_slice())).collect();
         let mut trie = crate::meta::discr::Trie::new();
-        for (i, e) in self.m.info().ext_theorems.iter().enumerate() {
-            trie.insert(&e.keys, i as u32);
+        for (i, &(_, _, keys)) in theorems.iter().enumerate() {
+            trie.insert(keys, i as u32);
         }
+        let theorems: Vec<(crate::name::Name, u32)> = theorems.into_iter().map(|(n, p, _)| (n, p)).collect();
         let mut cands: Vec<u32> = self.m.dt_get_match_with_extra(&trie, alpha)?.into_iter().filter(|&(_, extra)| extra == 0).map(|(i, _)| i).collect();
-        cands.sort_by_key(|&i| self.m.info().ext_theorems[i as usize].prio);
+        cands.sort_by_key(|&i| theorems[i as usize].1);
         cands.reverse();
         for i in cands {
-            let name = self.m.info().ext_theorems[i as usize].name;
+            let name = theorems[i as usize].0;
             let s = self.save_elab();
             // The theorem's conclusion must unify with the target as it is (`withNewMCtxDepth`).
             let fits = {

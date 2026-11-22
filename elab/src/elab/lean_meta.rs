@@ -3504,15 +3504,15 @@ impl<C: Core> Elab<C> {
         result.or_else(|Trap(t)| err(format!("local simp entry: {t}")))
     }
 
-    /// A `local` instance (`record`) mirrored in the local scope of `instanceExtension` in the current module's Lean
-    /// environment.
-    pub(super) fn lean_meta_local_instance(&mut self, record: &crate::record::Record) -> R<()> {
+    /// A `local` entry (`record`) mirrored in its extension's local scope in the current module's Lean environment by
+    /// `add_local` (`Leap.addLocalInstanceEntry`, `Leap.addLocalExtEntry`).
+    pub(super) fn lean_meta_local_entry(&mut self, record: &crate::record::Record, add_local: &str) -> R<()> {
         let Some(meta) = Meta::<C>::get() else { return Ok(()) };
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
-        let result = records::local_instance(&mut meta.rt, record);
+        let result = records::local_entry(&mut meta.rt, record, add_local);
         meta.rt.host.elab = saved;
-        result.or_else(|Trap(t)| err(format!("local instance entry: {t}")))
+        result.or_else(|Trap(t)| err(format!("local entry: {t}")))
     }
 
     /// A scope change mirrored on the scoped extensions of the current module's Lean environment.

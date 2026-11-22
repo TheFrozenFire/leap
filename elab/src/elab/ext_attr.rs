@@ -15,9 +15,6 @@ impl<C: Core> Elab<C> {
     pub(super) fn ext_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
         self.m.set_hidden(&[]);
         let kind = AttrKind::of(&inst.arg(0));
-        if kind == AttrKind::Local {
-            return err("local ext attribute not supported yet");
-        }
         let attr = inst.arg(1);
         let iff = attr.arg(1).nargs() == 0;
         let flat = attr.arg(2).nargs() == 0;
@@ -49,15 +46,21 @@ impl<C: Core> Elab<C> {
             if self.m.st_ref().const_name(f) != Some(eq) || args.len() != 3 || !is_mvar(self, args[1]) || !is_mvar(self, args[2]) {
                 return err("`[ext]` attribute only applies to structures and to theorems proving `x = y` where `x` and `y` are variables");
             }
-            let keys = self.m.with_transparency(Transparency::Reducible, |m| m.dt_path(args[0]))?;
-            keys.iter().map(|&k| self.key_string(k)).collect::<R<Vec<_>>>()
+            self.m.with_transparency(Transparency::Reducible, |m| m.dt_path(args[0]))
         })();
         self.m.exit_depth();
         self.m.restore(s);
         let keys = r?;
         let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
-        let rec = crate::record::Record::Ext { name: decl, priority: prio, keys, scope };
-        self.new_entries.push(rec);
+        let rec = crate::record::Record::Ext { name: decl, priority: prio, keys: keys.iter().map(|&k| self.key_string(k)).collect::<R<_>>()?, scope };
+        // `extExtension.add entry kind`: a local theorem is the scope's until it ends, in Lean's environment too;
+        // the others are the module's record.
+        if kind == AttrKind::Local {
+            self.scope.local_ext.push(crate::info::ExtEntry { name: decl, prio, keys, scope: None });
+            self.lean_meta_local_entry(&rec, "Leap.addLocalExtEntry")?;
+        } else {
+            self.new_entries.push(rec);
+        }
         if iff {
             self.realize_ext_iff(decl)?;
         }

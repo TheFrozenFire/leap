@@ -326,10 +326,8 @@ impl Info {
                 }
             }
             Record::Ext { name, priority, keys: ks, scope } => {
-                if scope.is_none() {
-                    let keys = keys(names, &mut self.big_lits, ks);
-                    self.added.push((module, Added::Ext(ExtEntry { name: *name, prio: *priority, keys })));
-                }
+                let keys = keys(names, &mut self.big_lits, ks);
+                self.added.push((module, Added::Ext(ExtEntry { name: *name, prio: *priority, keys, scope: *scope })));
             }
             Record::Congr { name, fun, hyps, priority, scope } => {
                 if scope.is_none() {

@@ -114,6 +114,8 @@ pub struct Scope {
     pub unification_hint_scope: crate::info::UnificationHintScopes,
     /// Local instances with their priorities, in the order they were added.
     pub local_instances: Vec<(Name, u32)>,
+    /// `local` `@[ext]` theorems, in the order they were added.
+    pub local_ext: Vec<crate::info::ExtEntry>,
     pub erased_instances: Vec<Name>,
     /// The simprocs `attribute [-simp]` erased (the simproc attribute's `erase`).
     pub erased_simprocs: Vec<Name>,
@@ -149,6 +151,7 @@ pub struct LocalAttrs {
     erased_instances: Vec<Name>,
     erased_simprocs: Vec<Name>,
     red: Vec<(Name, crate::info::Red)>,
+    ext: Vec<crate::info::ExtEntry>,
 }
 
 /// Compiler diagnostics for a declaration group. The variants match `Leap.CompileErrors`.
@@ -174,16 +177,17 @@ impl Scope {
         self.active.push(ns);
     }
 
-    fn local_attrs_len(&self) -> [usize; 4] {
-        [self.local_instances.len(), self.erased_instances.len(), self.erased_simprocs.len(), self.local_red.len()]
+    fn local_attrs_len(&self) -> [usize; 5] {
+        [self.local_instances.len(), self.erased_instances.len(), self.erased_simprocs.len(), self.local_red.len(), self.local_ext.len()]
     }
     /// The local attribute entries added since the lengths `local_attrs_len` gave.
-    fn local_attrs_since(&self, [a, b, c, d]: [usize; 4]) -> LocalAttrs {
+    fn local_attrs_since(&self, [a, b, c, d, e]: [usize; 5]) -> LocalAttrs {
         LocalAttrs {
             instances: self.local_instances[a..].to_vec(),
             erased_instances: self.erased_instances[b..].to_vec(),
             erased_simprocs: self.erased_simprocs[c..].to_vec(),
             red: self.local_red[d..].to_vec(),
+            ext: self.local_ext[e..].to_vec(),
         }
     }
     fn add_local_attrs(&mut self, l: LocalAttrs) {
@@ -191,6 +195,7 @@ impl Scope {
         self.erased_instances.extend(l.erased_instances);
         self.erased_simprocs.extend(l.erased_simprocs);
         self.local_red.extend(l.red);
+        self.local_ext.extend(l.ext);
     }
 }
 

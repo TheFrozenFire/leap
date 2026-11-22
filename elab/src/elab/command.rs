@@ -560,8 +560,9 @@ impl<C: Core> Elab<C> {
         let scope = self.scope.clone();
         scope.sync(&mut self.m);
         // Outside the header and body (`withDeclName`), on the command's name generator. A declaration named `A.b` is
-        // elaborated, given its attributes and derived inside namespace `A` (`expandNamespacedDeclaration`), whose end
-        // drops what its local attributes added to the scope.
+        // elaborated, given its attributes and derived inside namespace `A` (`expandNamespacedDeclaration`), whose
+        // scopes `end_local_scope` keeps from delimiting local entries: what its local attributes add stays.
+        let locals = scope.local_attrs_len();
         self.with_command_aux_names(|me| {
             let mut scope = Some(scope);
             // `runTermElabM`'s `withSaveInfoContext`.
@@ -574,7 +575,9 @@ impl<C: Core> Elab<C> {
             });
             let r = r.and_then(|()| me.def_deriving(c, name));
             if let Some(scope) = scope {
+                let added = me.scope.local_attrs_since(locals);
                 me.scope = scope;
+                me.scope.add_local_attrs(added);
                 me.scope.sync(&mut me.m);
             }
             r

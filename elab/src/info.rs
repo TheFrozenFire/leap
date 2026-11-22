@@ -1082,12 +1082,14 @@ pub struct CongrThm {
     pub prio: u32,
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
-/// An `@[ext]` theorem with its priority and the discrimination tree keys of the type it is about.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+/// An `@[ext]` theorem with its priority and the discrimination tree keys of the type it is about, and for a
+/// `scoped` one the namespace whose scope it is active in.
 pub struct ExtEntry {
     pub name: Name,
     pub prio: u32,
     pub keys: Vec<crate::meta::discr::Key>,
+    pub scope: Option<Name>,
 }
 
 pub fn name(names: &mut Names, v: &Value) -> Name {
