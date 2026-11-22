@@ -27,13 +27,9 @@ def newest(p):
 cands = [p for d in ('env-cache', 'build-cache') if (s/d).is_dir() for p in (s/d).iterdir() if p.is_dir()]
 cands += [p for p in (s/'guards').glob('*') if p.is_dir()]
 cands += [p for p in Path('/tmp').glob('lane.*')] + [p for p in Path('/tmp').glob('bisect.*')]
-# The check slots own their persistent targets. Worktree-local Cargo check outputs use either slot.
+# Worktree-local Cargo outputs, debug and the check slots' (`target/check`), use either slot.
 slots = tuple(lease_dir/p for p in ('host-1', 'host-2'))
 locks = {}
-for slot in slots:
-    target = s/'check-target'/slot.name
-    if target.is_dir() and not target.is_symlink():
-        locks[target] = (slot,)
 worktrees = subprocess.check_output(['git', '-C', str(repo), 'worktree', 'list', '--porcelain', '-z'])
 for item in worktrees.split(b'\0'):
     if item.startswith(b'worktree '):
@@ -42,6 +38,9 @@ for item in worktrees.split(b'\0'):
         debug = target/'debug'
         if 'heldout' not in str(worktree) and not target.is_symlink() and not debug.is_symlink() and (debug/'.cargo-lock').is_file():
             locks[debug] = slots
+        check = target/'check'
+        if 'heldout' not in str(worktree) and not target.is_symlink() and check.is_dir() and not check.is_symlink():
+            locks[check] = slots
 # A superseded daily run keeps its board and logs. The pending run keeps its checkpoints across service restarts.
 pending_file = s/'remote/deps-pending'
 def pending_run():
