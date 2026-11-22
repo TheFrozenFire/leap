@@ -177,7 +177,16 @@ impl<C: Core> Elab<C> {
                 "seval" => "sevalprocAttr".to_string(),
                 _ => format!("{set_s}_proc"),
             };
-            return self.lean_attribute(decl, inst, &proc_attr);
+            self.lean_attribute(decl, inst, &proc_attr)?;
+            // `Simprocs.addCore` takes the simproc out of `erased`: in the current scope's state for a local entry,
+            // in every state of the scope stack otherwise.
+            self.scope.erased_simprocs.retain(|&n| n != decl);
+            if AttrKind::of(&inst.arg(0)) != AttrKind::Local {
+                for outer in &mut self.scopes {
+                    outer.saved.erased_simprocs.retain(|&n| n != decl);
+                }
+            }
+            return Ok(());
         }
         let attr = inst.arg(1);
         let kind = AttrKind::of(&inst.arg(0));
