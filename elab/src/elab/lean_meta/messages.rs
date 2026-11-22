@@ -66,7 +66,6 @@ struct Deferred {
     exporting: bool,
     reference: crate::syntax::Syntax,
     file: env::State,
-    traces: env::State,
     context: Rc<crate::meta::projection::DiagnosticReader>,
     action: NativeAction,
 }
@@ -248,14 +247,13 @@ impl StructuredMessage {
         let inherited = options::SavedOptions::capture();
         let environment = env::capture_diagnostic_environment(rt, module)?;
         let file = rt.host.diagnostic_file.clone();
-        let traces = env::State(trace_classes());
         if let NativeAction::Rewrite { cause, .. } = &action
             && let Some(cause) = cause.structure()
         {
             cause.bind(rt, &reference)?;
         }
         Ok(Deferred {
-            module, options, opens, recursive_locals, namespace, exporting, inherited, environment, file, traces,
+            module, options, opens, recursive_locals, namespace, exporting, inherited, environment, file,
             reference, context, action,
         })
     }
@@ -287,7 +285,7 @@ impl StructuredMessage {
             file: deferred.file.clone(),
             environment,
             options: env::State(options as O),
-            traces: deferred.traces.clone(),
+            traces: env::State(trace_classes()),
             namespace,
             opens,
             reference,
