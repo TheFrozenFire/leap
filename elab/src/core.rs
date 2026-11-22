@@ -171,7 +171,7 @@ pub trait Core: 'static {
     fn set_lctx(&mut self, c: Ctx);
     fn fdecl(&self, x: u32) -> &FVarDecl;
     /// Mark free variable `x` as an implementation detail (Lean's `LocalDeclKind.implDetail`).
-    fn set_impl_detail(&mut self, x: u32);
+    fn set_local_kind(&mut self, x: u32, kind: crate::meta::LocalKind);
     /// Replace the type and value of `x`'s declaration (Lean's `LocalContext.modifyLocalDecl`); returns the old ones.
     fn set_local_type_value(&mut self, x: u32, ty: Expr, val: Option<Expr>) -> (Expr, Option<Expr>);
     /// The fresh names Lean's implementation of the engine's work so far would have drawn (`Meta::lean_fresh`).
@@ -745,8 +745,8 @@ impl Core for Meta {
     fn set_lctx(&mut self, c: Ctx) {
         self.lctx = c;
     }
-    fn set_impl_detail(&mut self, x: u32) {
-        Meta::set_impl_detail(self, x)
+    fn set_local_kind(&mut self, x: u32, kind: crate::meta::LocalKind) {
+        Meta::set_local_kind(self, x, kind)
     }
     fn set_local_type_value(&mut self, x: u32, ty: Expr, val: Option<Expr>) -> (Expr, Option<Expr>) {
         Meta::set_local_type_value(self, x, ty, val)

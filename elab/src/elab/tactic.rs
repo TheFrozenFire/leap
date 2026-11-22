@@ -2469,7 +2469,7 @@ mod apply_tests {
         let aux_name = el.m.n("example.helper");
         let local = el.m.push_local_raw(a, missing, None, BI::Default);
         let original = el.m.fvar_id(local);
-        el.aux_rec_decls.push((original, aux_name));
+        el.register_aux_decl(original, aux_name);
         let value = el.m.new_mvar(missing, MKind::Natural);
         let h = el.m.push_local(Name::ANON, missing, Some(value), BI::Implicit, true);
         let original_ctx = el.m.lctx();

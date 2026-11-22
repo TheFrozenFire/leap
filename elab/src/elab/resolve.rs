@@ -324,6 +324,13 @@ impl<C: Core> Elab<C> {
     }
 
     /// Full name attached to an auxiliary declaration's Lean FVarId, shared by its context versions.
+    /// Lean's `withAuxDecl`: `x` is the local of the declaration `full` (`LocalDeclKind.auxDecl`, its full name in
+    /// `auxDeclToFullName`).
+    pub(super) fn register_aux_decl(&mut self, x: u32, full: Name) {
+        self.m.set_local_kind(x, crate::meta::LocalKind::AuxDecl);
+        self.aux_rec_decls.push((x, full));
+    }
+
     pub(super) fn aux_rec_name(&self, x: u32) -> Option<Name> {
         let st = self.m.st_ref();
         let root = st.fvar_root(x);

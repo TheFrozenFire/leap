@@ -1057,7 +1057,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn push_fun_local(&mut self, short: Name, full: Name, ty: Expr) -> u32 {
         let f = self.m.push_local_raw(short, ty, None, BI::Default);
         let id = self.m.fvar_id(f);
-        self.aux_rec_decls.push((id, full));
+        self.register_aux_decl(id, full);
         id
     }
 
