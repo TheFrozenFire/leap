@@ -43,7 +43,6 @@ struct DiagnosticState {
     depth: u32,
     eager: bool,
     probe: Option<u32>,
-    exhausted: bool,
     aborted: bool,
 }
 
@@ -77,7 +76,6 @@ impl Engine<'_> {
             depth: self.depth,
             eager: self.eager,
             probe: self.probe,
-            exhausted: self.exhausted,
             aborted: self.aborted,
         }
     }
@@ -87,7 +85,6 @@ impl Engine<'_> {
         self.depth = state.depth;
         self.eager = state.eager;
         self.probe = state.probe;
-        self.exhausted = state.exhausted;
         self.aborted = state.aborted;
     }
 
