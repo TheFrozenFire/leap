@@ -211,6 +211,80 @@ private def throwUnassignedLevels (msg : MessageData) (e : Expr) : MetaM Unit :=
 
 def throwUnknownConstInTerm (name : Name) : MetaM Unit := throwUnknownConstant name
 
+/-- `findDeprecatedBinderName?`'s warning (`rename`), else `ElabAppArgs`'s error for the removed parameter
+`argName` of `declName`, about the named argument `ref`. -/
+def throwDeprecatedArg (ref : Syntax) (declName argName : Name) (rename : Bool) : MetaM Unit := do
+  let some entry := findDeprecatedArg? (← getEnv) declName argName
+    | throwError "parameter `{argName}` of `{.ofConstName declName}` is not deprecated"
+  let msg := formatDeprecatedArgMsg entry
+  if rename then
+    let span? := ref[1]
+    let hint ←
+      if span?.getHeadInfo matches .original .. then
+        MessageData.hint "Rename this argument:" #[{
+          suggestion := .string entry.newArg?.get!.toString
+          span?
+          toCodeActionTitle? := some fun s => s!"Rename argument `{entry.oldArg}` to `{s}`"
+        }]
+      else
+        pure .nil
+    throwError (.tagged ``deprecatedArgExt msg ++ hint)
+  else
+    let hint ←
+      if ref.getHeadInfo matches .original .. then
+        MessageData.hint "Delete this argument:" #[{
+          suggestion := .string ""
+          span? := ref
+          toCodeActionTitle? := some fun _ => s!"Delete deprecated argument `{entry.oldArg}`"
+        }]
+      else
+        pure .nil
+    throwError (msg ++ hint)
+
+/-- `throwInvalidNamedArg` for the named argument `ref` named `name` of `fn` (anonymous when no constant). -/
+def throwInvalidNamedArg (ref : Syntax) (name fn : Name) (validNames : Array Name) : MetaM Unit :=
+  Term.TermElabM.run' <| Term.throwInvalidNamedArg { ref, name, val := .stx .missing }
+    (if fn.isAnonymous then none else some fn) validNames
+
+/-- `addLValArg`'s `funMsg`: `f`'s head (eta-reduced), and when `coerced` the function `fPre` it was coerced from. -/
+private def lvalFunMsg (coerced : Bool) (f fPre : Expr) : MessageData :=
+  let msg (e : Expr) : MessageData :=
+    let e := e.getAppFn.eta
+    if let .const c .. := e then m!"`{.ofConstName c}`" else m!"`{e}`"
+  if coerced then m!"{msg f} (coerced from {msg fPre})" else msg f
+
+/-- `addLValArg`'s `throwUnusableParameter` for the parameter `userName : type` of `f`. -/
+def throwLValUnusableParameter (userName : Name) (allowNamed coerced : Bool) (f fPre type : Expr) : MetaM Unit := do
+  let fmsg := lvalFunMsg coerced f fPre
+  let note : MessageData := if !allowNamed && !userName.hasMacroScopes then
+    .note m!"Field notation cannot refer to parameter `{userName}` \
+      by name because that constant was coerced to a function"
+  else if allowNamed then
+    let param := if userName.hasMacroScopes then .nil else m!" `{userName}`"
+    .note m!"The parameter{param} cannot be referred to by name \
+       because that function has a preceding parameter of the same name"
+  else .nil
+  let hint := MessageData.hint' <|
+    m!"Consider rewriting this application without field notation (e.g., `C.f x` instead of `x.f`)" ++
+    if allowNamed then
+      m!" or changing the parameter names of the function to avoid this conflict"
+    else .nil
+  throwError m!"Invalid field notation: {fmsg} has a parameter with \
+    expected type{indentExpr type}\nbut it cannot be used" ++ note ++ hint
+
+/-- `addLValArg`'s failure: `f` has no usable parameter of type `baseName ...` for `e`. -/
+def throwLValNoParameter (baseName : Name) (coerced : Bool) (f fPre e : Expr) : MetaM Unit := do
+  let tyCtorMsg := MessageData.ofLazyM do
+    let some decl := (← getEnv).find? baseName | return .ofConstName baseName
+    if decl.type.isForall then
+      return m!"{.ofConstName baseName} ..."
+    else
+      return .ofConstName baseName
+  throwError m!"Invalid field notation: Function {lvalFunMsg coerced f fPre} does not have a usable \
+    parameter of type `{tyCtorMsg}` for which to substitute{inlineExprTrailing e}"
+    ++ .note m!"Such a parameter must be explicit, or implicit with a unique name, to be used by field notation"
+
+
 def throwAppUnknownIdentifier (ident hint : Name) : MetaM Unit :=
   Term.TermElabM.run' (throwUnknownNameWithSuggestions ident (declHint := hint))
 
@@ -1070,6 +1144,13 @@ def throwRflNoLemma (goal rel : Expr) : MetaM Unit :=
 def throwRflUnsolved (heq : Bool) (goal : Expr) (remaining : Array Expr) : MetaM Unit := do
   let msg := MessageData.tagged `Tactic.unsolvedGoals m!"unsolved goals\n{goalsToMessageData (remaining.toList.map (·.mvarId!))}"
   if heq then throwTacticEx `rfl goal.mvarId! msg else throwError msg
+
+/-- The `[deprecated_arg]` entries of `declName`: each deprecated parameter and its new parameter, `none` when it was
+removed. -/
+def deprecatedArgsOf (s : FrameSpec) (declName : Name) : IO (Out (Array (Name × Option Name))) :=
+  runFrame s do
+    let some m := deprecatedArgExt.getState (← getEnv) |>.find? declName | return #[]
+    return m.foldl (init := #[]) fun acc old e => acc.push (old, e.newArg?)
 
 def matchingReflLemmas (s : FrameSpec) (rel : Expr) : IO (Out (Array Name)) :=
   runFrame s do (Meta.Rfl.reflExt.getState (← getEnv)).getMatch rel
@@ -3206,6 +3287,9 @@ def fieldRedeclInfo (stx : Syntax) : Elab.Info := .ofFieldRedeclInfo { stx }
 
 def fieldCompletion (stx : Syntax) (name : Name) (lctx : LocalContext) (structName : Name) : Elab.Info :=
   .ofCompletionInfo (.fieldId stx (some name) lctx structName)
+
+def dotTermCompletion (stx : Syntax) (lctx : LocalContext) (expr : Expr) (expectedType? : Option Expr) : Elab.Info :=
+  .ofCompletionInfo (.dot { expr, stx, lctx, elaborator := .anonymous, expectedType? } expectedType?)
 
 def dotCompletion (stx : Syntax) (name : Name) (lctx : LocalContext) (expected : Expr) : Elab.Info :=
   .ofCompletionInfo (.dotId stx name lctx (some expected))

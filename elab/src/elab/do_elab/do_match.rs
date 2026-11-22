@@ -274,16 +274,10 @@ impl<C: Core> Elab<C> {
             name,
             match_type: mt,
             discr_infos: discrs.iter().map(|d| DiscrInfo { h_name: d.h }).collect(),
-            lhss,
+            lhss: lhss.clone(),
             is_splitter: None,
         })?;
-        if !res.counter_examples.is_empty() {
-            let shown: Vec<String> = res.counter_examples.iter().take(5).cloned().collect();
-            return err(format!("Missing cases:\n{}", shown.join("\n")));
-        }
-        if !res.unused_alts.is_empty() && !self.m.opts().match_ignore_unused_alts {
-            return err("Redundant alternative: Any expression matching this pattern will match one of the preceding alternatives");
-        }
+        self.report_matcher_result_errors(&lhss, &res)?;
         let saved = self.m.lctx();
         let mut t = mt;
         let mut xs = Vec::new();

@@ -94,7 +94,7 @@ pub(super) struct MkMatcherInput {
 pub(super) struct MatcherResult {
     /// The matcher applied to the variables it closes over.
     pub matcher: Expr,
-    pub counter_examples: Vec<String>,
+    pub counter_examples: Vec<Vec<Example>>,
     pub unused_alts: Vec<usize>,
 }
 
@@ -260,24 +260,88 @@ impl<C: Core> Elab<C> {
             e => e.clone(),
         }
     }
-    fn example_show(&mut self, ex: &Example) -> String {
+    /// `Example.toMessageData` of the example with its variables as `_` (`varsToUnderscore`).
+    fn example_msg(&mut self, ex: &Example) -> crate::meta::msg_data::MsgData {
+        use crate::meta::msg_data::MsgData;
         match ex {
             Example::Var(_) | Example::Underscore => "_".into(),
-            Example::Ctor(n, es) if es.is_empty() => self.m.st_ref().names.display(*n),
+            Example::Ctor(n, es) if es.is_empty() => MsgData::Expr(self.m.st().cnst(*n, &[])),
             Example::Ctor(n, es) => {
-                let mut s = format!("({}", self.m.st_ref().names.display(*n));
+                let mut parts = vec![MsgData::from("("), MsgData::ConstName(*n)];
                 for e in es {
-                    s.push(' ');
-                    s.push_str(&self.example_show(e));
+                    parts.push(" ".into());
+                    parts.push(self.example_msg(e));
                 }
-                s + ")"
+                parts.push(")".into());
+                MsgData::Compose(parts)
             }
             Example::ArrayLit(es) => {
-                let es: Vec<String> = es.iter().map(|e| self.example_show(e)).collect();
-                format!("#[{}]", es.join(", "))
+                let mut parts = vec![MsgData::from("#[")];
+                for (i, e) in es.iter().enumerate() {
+                    if i > 0 { parts.push(", ".into()); }
+                    parts.push(self.example_msg(e));
+                }
+                parts.push("]".into());
+                MsgData::Compose(parts)
             }
-            Example::Val(e) => self.show(*e),
+            Example::Val(e) => MsgData::Expr(*e),
         }
+    }
+
+    /// Lean's `reportMatcherResultErrors`: the missing cases, else each redundant alternative, logged.
+    pub(super) fn report_matcher_result_errors(&mut self, lhss: &[AltLhs], res: &MatcherResult) -> R<()> {
+        use crate::meta::msg_data::MsgData;
+        if !res.counter_examples.is_empty() {
+            let max = self.max_counter_examples();
+            let mut parts = vec![MsgData::from("Missing cases:\n")];
+            for (i, cex) in res.counter_examples.iter().take(max).enumerate() {
+                if i > 0 { parts.push(MsgData::Line); }
+                for (j, e) in cex.iter().enumerate() {
+                    if j > 0 { parts.push(", ".into()); }
+                    parts.push(self.example_msg(e));
+                }
+            }
+            if res.counter_examples.len() > max {
+                parts.push(format!("\n(further cases omitted, increase `set_option match.maxCounterExamples {max}` to see more)").into());
+            }
+            // `withHeadRefOnly`.
+            let head = self.get_ref().head().unwrap_or_else(|| self.get_ref().clone());
+            return self.with_ref(&head, |me| {
+                let msg = me.msg(MsgData::Compose(parts));
+                me.log_at(&head, super::log::Severity::Error, msg)
+            });
+        }
+        if self.m.opts().match_ignore_unused_alts {
+            return Ok(());
+        }
+        for &i in &res.unused_alts {
+            let lhs = &lhss[i];
+            // `withExistingLocalDecls`.
+            let lctx = self.m.lctx();
+            let mut c = lctx;
+            for &x in &lhs.fvar_decls {
+                let name = self.m.fdecl(x).name;
+                c = self.m.ctx_push(c, x, name);
+            }
+            self.m.set_lctx(c);
+            let mut pats = Vec::new();
+            for (j, p) in lhs.patterns.iter().enumerate() {
+                if j > 0 { pats.push(", ".into()); }
+                pats.push(MsgData::Expr(self.pattern_expr(p)));
+            }
+            // `mkRedundantAlternativeMsg none pats`, its patterns `indentD`.
+            let pats = MsgData::Nest(2, Box::new(MsgData::Compose(vec![MsgData::Line, MsgData::Compose(pats)])));
+            let data = crate::md!["Redundant alternative: Any expression matching", pats, "\nwill match one of the preceding alternatives"];
+            let kind = self.m.n("lean.redundantMatchAlt._namedError");
+            let r = lhs.reference.clone();
+            let logged = self.with_ref(&r, |me| {
+                let msg = me.msg(MsgData::Tagged(kind, Box::new(data)));
+                me.log_at(&r, super::log::Severity::Error, msg)
+            });
+            self.m.set_lctx(lctx);
+            logged?;
+        }
+        Ok(())
     }
 
     // Values.
@@ -735,8 +799,13 @@ impl<C: Core> Elab<C> {
         use crate::meta::msg_data::MsgData;
         let crate::meta::Ex::Error(e) = e else { return Err(e) };
         let examples = if p.examples.iter().any(|e| !matches!(e, Example::Underscore)) {
-            let shown: Vec<String> = p.examples.clone().iter().map(|e| self.example_show(e)).collect();
-            crate::md![" after processing", MsgData::indent_d(MsgData::Text(shown.join(", ")))]
+            // `examplesToMessageData`.
+            let mut shown = Vec::new();
+            for (i, e) in p.examples.clone().iter().enumerate() {
+                if i > 0 { shown.push(MsgData::from(", ")); }
+                shown.push(self.example_msg(e));
+            }
+            crate::md![" after processing", MsgData::indent_d(MsgData::Compose(shown))]
         } else {
             MsgData::Text(String::new())
         };
@@ -1964,7 +2033,7 @@ impl<C: Core> Elab<C> {
             let _ = mname;
             self.register_matcher(mi)?;
         }
-        let counter_examples = st.counter_examples.iter().map(|ex| ex.iter().map(|e| self.example_show(e)).collect::<Vec<_>>().join(", ")).collect();
+        let counter_examples = st.counter_examples;
         let unused_alts = (0..input.lhss.len()).filter(|i| !st.used.contains(i)).collect();
         Ok(MatcherResult { matcher, counter_examples, unused_alts })
     }

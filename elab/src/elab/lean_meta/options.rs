@@ -342,7 +342,7 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
         super::layers::drop_unseen(rt, 0, env).map_err(lean_rt::interp::Trap)?;
     }
     let opts = rt.call_borrowing(rt.host.fns.core_options, &[ctx as u64])? as O;
-    let outer = rt.host.core_state.replace(state);
+    let outer = rt.host.core_state.replace(Some(state));
     // The native elaborator names auxiliary declarations with the caller's generator, and gives it back advanced.
     super::boundary::decl_ngen_from_core(&mut rt.host, state)?;
     super::frame::take_macro_scope(state);
@@ -379,7 +379,7 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     rt.host.elab().set_exporting(exporting);
     super::boundary::decl_ngen_to_core(&mut rt.host, state);
     super::frame::give_macro_scope(state);
-    rt.host.core_state = outer;
+    rt.host.core_state.set(outer);
     messages?;
     result?
 }
