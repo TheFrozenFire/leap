@@ -170,16 +170,17 @@ own (`Value.widening`, `Value.beq`, `Value.getCtorArgs`, `Value.proj`).
 -/
 
 /-- The value of a `let`, with everything that depends only on the environment and the block
-resolved. Every variant except `lit`, `erased` and `proj` first handles its arguments as
-`handleFunArg` does. -/
+resolved. Every variant except `value` and `proj` first handles its arguments as
+`handleFunArg` does: `funArgs` are the arguments that are local functions, in order, since
+`handleFunArg` does nothing for the others. -/
 inductive LetV where
   | value (v : Value)
   | proj (idx : Nat) (struct : Nat)
-  | const (args : Array Nat) (v : Value)
-  | funVal (args : Array Nat) (fnIdx : Nat)
-  | ctor (name : Name) (args : Array Nat) (fields : Array Nat)
+  | const (funArgs : Array Nat) (v : Value)
+  | funVal (funArgs : Array Nat) (fnIdx : Nat)
+  | ctor (name : Name) (funArgs : Array Nat) (fields : Array Nat)
   /-- A call of variable `f`. -/
-  | fvar (args : Array Nat) (f : Nat)
+  | fvar (args : Array Nat) (funArgs : Array Nat) (f : Nat)
 
 structure LetI where
   x : Nat
@@ -191,7 +192,7 @@ inductive Node where
   | lets (decls : Array LetI) (k : Node)
   /-- A `jp` or `fun`: its value as written in the code, then the continuation. -/
   | fdecl (value : Node) (k : Node)
-  | jmp (fn : Nat) (args : Array Nat)
+  | jmp (fn : Nat) (args : Array Nat) (funArgs : Array Nat)
   | cases (discr : Nat) (alts : Array Branch)
   | ret (x : Nat)
   | unreach
@@ -222,6 +223,8 @@ private structure CState where
   vars : Std.HashMap FVarId Nat := {}
   names : Array FVarId := #[default]
   varFun : Array Nat := #[0]
+  /-- Per variable, whether the local context has a local function for it. -/
+  isFun : Array Bool := #[false]
   funs : Array Fn := #[]
   /-- Local functions by variable, plus one; 0 while the function's body is being compiled. -/
   funOf : Std.HashMap FVarId Nat := {}
@@ -240,6 +243,10 @@ private partial def resetParams (code : Code .pure) (acc : Array FVarId) : Array
   | .cases cs => cs.alts.foldl (fun acc alt => resetParams alt.getCode acc) acc
   | .return .. | .unreach .. | .jmp .. => acc
 
+private def funArgs (ids : Array Nat) : CompM (Array Nat) := do
+  let isFun := (← get).isFun
+  return ids.filter (isFun[·]!)
+
 mutual
 
 /-- The number of `x`, resolving its local function on first sight. -/
@@ -247,8 +254,11 @@ private partial def var (x : FVarId) : CompM Nat := do
   if let some i := (← get).vars[x]? then
     return i
   let i := (← get).names.size
-  modify fun s => { s with vars := s.vars.insert x i, names := s.names.push x, varFun := s.varFun.push 0 }
-  if let some fn ← funOf x then
+  modify fun s => { s with
+    vars := s.vars.insert x i, names := s.names.push x, varFun := s.varFun.push 0, isFun := s.isFun.push false }
+  if (← findFunDecl? (pu := .pure) x).isSome then
+    modify fun s => { s with isFun := s.isFun.set! i true }
+    let some fn ← funOf x | unreachable!
     modify fun s => { s with varFun := s.varFun.set! i (fn + 1) }
   return i
 
@@ -277,27 +287,30 @@ private partial def letValue (value : LetValue .pure) : CompM LetV := do
   | .lit v => return .value (.ofLCNFLit v)
   | .erased => return .value .top
   | .proj _ idx struct => return .proj idx (← var struct)
-  | .fvar f as => return .fvar (← args as) (← var f)
+  | .fvar f as =>
+    let ids ← args as
+    return .fvar ids (← funArgs ids) (← var f)
   | .const declName _ as =>
     let env ← getEnv
     let ids ← args as
+    let fs ← funArgs ids
     match (← getDecl? declName) with
     | some ⟨_, decl⟩ =>
       if decl.getArity == as.size then
         match getFunctionSummary? env declName with
-        | some v => return .const ids v
+        | some v => return .const fs v
         | none =>
           match (← read).findIdx? (·.name == declName) with
-          | some idx => return .funVal ids idx
-          | none => return .const ids .top
+          | some idx => return .funVal fs idx
+          | none => return .const fs .top
       else
-        return .const ids .top
+        return .const fs .top
     | none =>
-      let some (.ctorInfo info) := env.find? declName | return .const ids .top
+      let some (.ctorInfo info) := env.find? declName | return .const fs .top
       if info.numFields == as.size - info.numParams then
-        return .ctor declName ids (ids.extract info.numParams ids.size)
+        return .ctor declName fs (ids.extract info.numParams ids.size)
       else
-        return .const ids .top
+        return .const fs .top
 
 private partial def code (c : Code .pure) : CompM Node := do
   let mut c := c
@@ -322,7 +335,8 @@ private partial def code (c : Code .pure) : CompM Node := do
       pure (.fdecl value (← code k))
     | .jmp fn as => do
       let some n ← funOf fn | do let _ ← getFunDecl (pu := .pure) fn; unreachable!
-      pure (.jmp n (← args as))
+      let ids ← args as
+      pure (.jmp n ids (← funArgs ids))
     | .cases cs => do
       let discr ← var cs.discr
       let alts ← cs.alts.mapM fun
@@ -357,6 +371,13 @@ private abbrev IM := StateM St
   | .bot, .bot => .bot
   | a, b => .widening env a b
 
+/-- `Value.beq`. -/
+@[inline] private def same (a b : Value) : Bool :=
+  match a, b with
+  | .top, .top | .bot, .bot => true
+  | .top, .bot | .bot, .top => false
+  | a, b => a == b
+
 @[inline] private def find (x : Nat) : IM Value :=
   return (← get).vals[x]!
 
@@ -372,8 +393,10 @@ private def updateParams (env : Environment) (params args : Array Nat) : IM Bool
   let mut ret := false
   for param in params, arg in args do
     let paramVal ← find param
+    -- `top` widens to `top`.
+    if paramVal matches .top then continue
     let newVal := widen env paramVal (← find arg)
-    if newVal != paramVal then
+    if !same newVal paramVal then
       store param newVal
       ret := true
   if params.size != args.size then
@@ -386,7 +409,7 @@ private def updateParams (env : Environment) (params args : Array Nat) : IM Bool
 private def updateParamsTop (params : Array Nat) : IM Bool := do
   let mut ret := false
   for param in params do
-    if (← find param) != .top then
+    unless (← find param) matches .top do
       store param .top
       ret := true
   return ret
@@ -396,15 +419,15 @@ private partial def run (env : Environment) (p : Prog) (cur : Nat) : Node → IM
     for decl in decls do
       let v ← letValue decl.v
       update env decl.x v
-      if let .fvar as f := decl.v then
+      if let .fvar as _ f := decl.v then
         let fn := p.varFun[f]!
         if fn != 0 then call (fn - 1) as
     run env p cur k
   | .fdecl value k => do
     run env p cur value
     run env p cur k
-  | .jmp fn as => do
-    handleArgs as
+  | .jmp fn as fs => do
+    handleArgs fs
     call fn as
   | .cases discr alts => do
     let discrVal ← find discr
@@ -426,12 +449,12 @@ where
   letValue : LetV → IM Value
     | .value v => pure v
     | .proj idx struct => return (← find struct).proj env idx
-    | .const as v => do handleArgs as; pure v
-    | .funVal as idx => do handleArgs as; return (← get).funVals[idx]!
-    | .ctor name as fields => do
-      handleArgs as
+    | .const fs v => do handleArgs fs; pure v
+    | .funVal fs idx => do handleArgs fs; return (← get).funVals[idx]!
+    | .ctor name fs fields => do
+      handleArgs fs
       return .ctor name (← fields.mapM find)
-    | .fvar as _ => do handleArgs as; pure .top
+    | .fvar _ fs _ => do handleArgs fs; pure .top
   handleArgs (as : Array Nat) : IM Unit :=
     as.forM handleVar
   handleVar (x : Nat) : IM Unit := do
