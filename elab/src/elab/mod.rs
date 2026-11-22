@@ -4,6 +4,7 @@ pub mod app;
 mod app_builder;
 pub mod cbv;
 pub mod axiom_example;
+mod uses_sorry;
 #[cfg(test)]
 mod synth_tests;
 
