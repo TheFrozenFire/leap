@@ -155,7 +155,7 @@ pub fn elab_syntax<H: Host>(h: &mut H, c: &SyntaxCmd, out: &mut Out) -> R<Name> 
     let kind = c.kind;
     let cat = h.st_ref().names.erase_macro_scopes(c.cat);
     if !h.parser_scope().cats.contains_key(&cat) {
-        return Err(format!("unknown category `{}`", h.st_ref().names.display(cat)));
+        return Err(format!("unknown category `{}`", h.st_ref().names.display(cat)).into());
     }
     let ps = c.ps.clone();
     let prec_default = if is_atom_like(h, &ps) { MAX_PREC } else { LEAD_PREC };
