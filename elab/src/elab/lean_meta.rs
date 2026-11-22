@@ -1880,7 +1880,7 @@ pub(super) fn with_file_source<C: Core, T>(f: impl FnOnce(&str) -> T) -> T {
     f(text)
 }
 
-fn set_source_file<C: Core>(rt: &mut Rt<MetaHost<C>>, file: &str, source: O) -> R<()> {
+fn set_source_file<C: Core>(rt: &mut Rt<MetaHost<C>>, file: &str, source: O) -> lean_rt::interp::R<()> {
     let out = rt.call(rt.host.fns.set_file, &[mk_string(file) as u64, source as u64, bx(0) as u64])?;
     rt.host.diagnostic_file = env::State(env::est_value(rt, out as O, "the source file")?);
     Ok(())

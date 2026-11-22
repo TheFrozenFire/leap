@@ -175,7 +175,8 @@ impl Msg {
         match self {
             Msg::Text | Msg::PatternCount { .. } => Cow::Borrowed(&[]),
             Msg::ForwardHint { ty, .. } => Cow::Borrowed(ty.as_slice()),
-            Msg::Throw { args, .. } | Msg::Instance { args, .. } | Msg::ResolveLVal { args, .. } => Cow::Borrowed(args),
+            Msg::Throw { args, .. } | Msg::Instance { args, .. } => Cow::Borrowed(args),
+            Msg::ResolveLVal { args, .. } => Cow::Borrowed(args),
             Msg::Data { data } => {
                 let mut roots = Vec::new();
                 data.roots(st, &mut roots);
