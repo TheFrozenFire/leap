@@ -898,9 +898,11 @@ impl<H: Host> Rt<H> {
             && !self.trace && self.profile.is_none()
         {
             self.frames.push(f);
-            let metered = self.meter_switch(if self.fns[f as usize].host { 2 } else { 1 });
-            let result = pf(self, args);
-            self.meter_switch(metered);
+            let result = if self.meter.is_none() {
+                pf(self, args)
+            } else {
+                self.call_metered_native_primitive(f, pf, args)
+            };
             while owned != 0 {
                 dec(args[owned.trailing_zeros() as usize] as O);
                 owned &= owned - 1;
@@ -910,6 +912,16 @@ impl<H: Host> Rt<H> {
             return Ok(r);
         }
         self.call(f, args)
+    }
+
+    #[cfg(not(feature = "rc-check"))]
+    #[cold]
+    #[inline(never)]
+    fn call_metered_native_primitive(&mut self, f: u32, primitive: Prim<H>, args: &[u64]) -> R<u64> {
+        let metered = self.meter_switch(if self.fns[f as usize].host { 2 } else { 1 });
+        let result = primitive(self, args);
+        self.meter_switch(metered);
+        result
     }
 
     /// Whether `f`'s value is computed and cached (a constant).
