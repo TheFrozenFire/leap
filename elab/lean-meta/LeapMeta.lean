@@ -1501,43 +1501,51 @@ def addedInstances (env₀ env : Environment) : Array (Name × Nat) :=
       if !top₀.state.instanceNames.contains n then acc.push (n, e.priority) else acc
   | _, _ => #[]
 
-/-- A native simp tactic's theorems as Lean code it calls back reads them (`Simp.Context.simpTheorems`): its simp
-sets' own theorems (`sets`), on the first its declarations to unfold and its erased declarations in their direction
-(`erasedDecls`, with `erasedInv`). The theorems it adds stay the native run's. -/
-def callbackSimpTheorems (sets unfold erasedDecls : Array Name) (erasedInv : Array Bool) :
-    MetaM SimpTheoremsArray := do
-  let mut arr : SimpTheoremsArray := #[]
-  for n in sets do
-    if let some ext ← getSimpExtension? n then
-      arr := arr.push (← ext.getTheorems)
-  let mut t := arr[0]?.getD {}
+/-- Overlay the native run's additions and erasures on its first theorem set. Return the original sets
+for reuse by subsequent callbacks, which may run under different local hypotheses. -/
+def callbackSimpTheorems (sets : Array Name) (hasBase : Bool) (thms : Array SimpTheorem)
+    (unfold : Array Name) (erased : Array Meta.Origin) (cached : Option SimpTheoremsArray) :
+    MetaM (SimpTheoremsArray × SimpTheoremsArray) := do
+  let base ← match cached with
+    | some base => pure base
+    | none => do
+      let mut base : SimpTheoremsArray := if hasBase then #[] else #[{}]
+      for n in sets do
+        if let some ext ← getSimpExtension? n then
+          base := base.push (← ext.getTheorems)
+      pure base
+  let mut t := base[0]?.getD {}
+  for thm in thms do
+    t := (t.unerase thm.origin).addSimpTheorem thm
   for n in unfold do
     t := t.addDeclToUnfoldCore n
-  for i in [0:erasedDecls.size] do
-    t := t.eraseCore (.decl erasedDecls[i]! (inv := erasedInv[i]!))
-  return if arr.isEmpty then #[t] else arr.set! 0 t
+  for origin in erased do
+    t := t.eraseCore origin
+  let arr := if base.isEmpty then #[t] else base.set! 0 t
+  return (arr, base)
 
 /-- What a simproc a native simp run calls back runs in (`SimpM` and below): the native run's methods, a
-`Simp.Context` with `config`, the run's theorems (`cached`, else `mkThms`) and the simp congruence theorems, a fresh
+`Simp.Context` with `config`, the run's theorems and simp congruence theorems, a fresh
 `Simp.State`, and the frame's Meta and Core contexts and states (`s`), the Meta context as `SimpM.run` sets it
-(`withSimpContext`: reducible, `config`'s `etaStruct`); and the run's theorems, for the next callback. -/
-def simpCallbackEnv (config : Simp.Config) (userConfig : Options) (cached : Option SimpTheoremsArray) (mkThms : MetaM SimpTheoremsArray)
-    (s : FrameSpec) :
+(`withSimpContext`: reducible, `config`'s `etaStruct`); and the run's theorems and its unmodified theorem sets, for the next
+callbacks: `full` and `cached` when the run's overlay has not changed since, `cached` alone when only the overlay has. -/
+def simpCallbackEnv (config : Simp.Config) (userConfig : Options) (full : Option SimpTheoremsArray) (cached : Option SimpTheoremsArray)
+    (mkThms : Option SimpTheoremsArray → MetaM (SimpTheoremsArray × SimpTheoremsArray)) (s : FrameSpec) :
     IO (Except String (Simp.MethodsRef × Simp.Context × IO.Ref Simp.State × Meta.Context × IO.Ref Meta.State ×
-      Core.Context × IO.Ref Core.State × SimpTheoremsArray)) := do
+      Core.Context × IO.Ref Core.State × SimpTheoremsArray × SimpTheoremsArray)) := do
   let coreCtx ← s.coreContext
   let coreRef ← IO.mkRef (← s.coreState)
   let metaRef ← IO.mkRef s.metaState
-  let mk : MetaM (Simp.Context × Meta.Context × SimpTheoremsArray) := do
-    let thms ← match cached with
-      | some t => pure t
-      | none => mkThms
+  let mk : MetaM (Simp.Context × Meta.Context × SimpTheoremsArray × SimpTheoremsArray) := do
+    let (thms, base) ← match full, cached with
+      | some thms, some base => pure (thms, base)
+      | _, _ => mkThms cached
     let sctx ← (← Simp.mkContext config thms (← getSimpCongrTheorems) userConfig).setLctxInitIndices
     withConfig (fun c => { c with etaStruct := config.etaStruct }) <| withReducible do
-      return (sctx, ← read, thms)
+      return (sctx, ← read, thms, base)
   match ← ((mk s.metaContext metaRef) coreCtx coreRef).toBaseIO with
-  | .ok (sctx, metaCtx, thms) =>
-    return .ok (nativeMethods.toMethodsRef, sctx, ← IO.mkRef {}, metaCtx, metaRef, coreCtx, coreRef, thms)
+  | .ok (sctx, metaCtx, thms, base) =>
+    return .ok (nativeMethods.toMethodsRef, sctx, ← IO.mkRef {}, metaCtx, metaRef, coreCtx, coreRef, thms, base)
   | .error e => return .error (← e.toMessageData.toString)
 
 /-- The exception `throwError msg` raises. -/
