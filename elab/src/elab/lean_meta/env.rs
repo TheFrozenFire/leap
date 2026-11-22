@@ -278,6 +278,8 @@ pub struct Exts {
     server_images: FxHashMap<usize, FxHashMap<String, O>>,
     /// Each extension's immutable imported-entry table, in the importing module's header order.
     ordered_entries: FxHashMap<(u32, usize, EntrySource), OrderedEntries>,
+    /// The header-sized table shared by extensions with no entries in any import.
+    empty_import_entries: Option<State>,
     versions: Vec<im::HashMap<usize, State>>,
     /// Slots whose last environment reference has been released.
     free_versions: Vec<usize>,
@@ -939,6 +941,19 @@ impl ImportState {
 }
 
 impl OrderedEntries {
+    fn in_view(fields: &[O], owned: Vec<O>, immutable: bool, empty: &mut Option<State>) -> Self {
+        if !fields.iter().all(|&field| field == empty_array_literal()) {
+            return Self::new(fields, owned, immutable);
+        }
+        debug_assert!(owned.is_empty() && immutable);
+        if let Some(table) = empty && unsafe { array_size(table.0) } == fields.len() {
+            return Self { array: table.clone(), owned, immutable };
+        }
+        let entries = Self::new(fields, owned, immutable);
+        *empty = Some(entries.array.clone());
+        entries
+    }
+
     fn new(fields: &[O], owned: Vec<O>, immutable: bool) -> Self {
         for &field in &owned {
             inc(field);
@@ -975,6 +990,7 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, sour
     let mut out = Vec::with_capacity(srcs.len());
     let mut owned = Vec::new();
     let mut immutable = true;
+    let empty = empty_array_literal();
     for (src, has_data) in srcs {
         let es = match src {
             Src::Image(i) if has_data.is_some() => per_image(rt, i as usize)?,
@@ -982,16 +998,16 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, sour
             Src::Build(n) => {
                 let t = rt.host.elab().m.st_ref().names.display(n);
                 let entry = build.get(&t).copied();
-                if let Some(field) = entry && !is_scalar(field) {
+                if let Some(field) = entry && field != empty && !is_scalar(field) {
                     if !unsafe { is_persistent(field) } { owned.push(field); }
                     immutable &= rt.host.hs.immutable_image_contains(&rt.host.im, field);
                 }
                 entry
             }
         };
-        out.push(es.unwrap_or_else(empty_array_literal));
+        out.push(es.unwrap_or(empty));
     }
-    let entries = OrderedEntries::new(&out, owned, immutable);
+    let entries = OrderedEntries::in_view(&out, owned, immutable, &mut rt.host.exts.empty_import_entries);
     let returned = entries.array.clone().into_object();
     rt.host.exts.ordered_entries.insert(key, entries);
     Ok(returned)
@@ -1523,6 +1539,23 @@ pub(super) fn with_forwarded_extensions<C: Core, T>(
     let states = std::mem::replace(&mut rt.host.exts.forwarded_exts, outer).expect("forwarded extension states");
     rt.host.exts.envs.clear();
     result.map(|value| (value, states))
+}
+
+/// Run the native elaborator for Lean code inside a Lean command, the caller's Core state reference `state_ref`: the
+/// Lean code it runs works in the caller's extension states, and the states it leaves are the caller's environment's
+/// (Lean code shares one environment with the code it calls). The command's environment decides what the module
+/// takes up (`run_lean_command`), so what Lean code adds to an environment the command discards
+/// (`withoutModifyingEnv`, as `#eval` does) is not the module's.
+pub(super) fn with_caller_extensions<C: Core, T>(
+    rt: &mut Rt<H<C>>, state_ref: O, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>,
+) -> R<T> {
+    let env = unsafe { ctor_get(*cell_val(state_ref), 0) };
+    let (value, states) = with_forwarded_extensions(rt, env, f)?;
+    let env = unsafe { ctor_get(*cell_val(state_ref), 0) };
+    if env_exts(env)? != states.0 {
+        update_state_environment(state_ref, |env| with_env_kernel(env, |kernel| replace_field(kernel, 3, states.into_object())));
+    }
+    Ok(value)
 }
 
 /// A command Lean code elaborated natively: its constants epoch and the module's extension states before it.

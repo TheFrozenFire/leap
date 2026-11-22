@@ -659,11 +659,12 @@ impl<C: Core> Elab<C> {
     ) -> R<()> {
         let n = id.ident_name().unwrap();
         let cands = match self.resolve_name_cands(n, id.pre(), us) {
-            Ok(c) if c.is_empty() && self.auto_bound.is_some() && self.auto_bound_name_ok(n) => return Err(Ex::AutoBound(n)),
             Ok(c) if c.is_empty() => {
-                let d = self.m.st().names.erase_macro_scopes(n);
-                let msg = format!("Unknown identifier `{}`", self.m.st().names.display(d));
-                results.push((err(msg), None));
+                let result = self.with_ref(id, |me| me.throw_unknown_app_identifier(n));
+                if let Err(ex @ Ex::AutoBound(_)) = result {
+                    return Err(ex);
+                }
+                results.push((result, None));
                 return Ok(());
             }
             Ok(c) => c,
@@ -1732,6 +1733,27 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    fn throw_unknown_app_identifier(&mut self, ident: Name) -> R<Expr> {
+        let hidden = if self.module_file && self.exporting() {
+            self.with_exporting(false, |me| Ok(me.resolve_global(ident)))?
+        } else {
+            Vec::new()
+        };
+        let hidden_hint = match hidden.as_slice() {
+            [(name, _)] => Some(*name),
+            _ => None,
+        };
+        let auto_bound = hidden_hint.is_none() && self.auto_bound.is_some() && !self.auto_bound_forbidden.contains(&ident);
+        if auto_bound && self.auto_bound_name_ok(ident) {
+            return Err(Ex::AutoBound(ident));
+        }
+        let names = &self.m.st_ref().names;
+        let text = format!("Unknown identifier `{}`", names.display(names.erase_macro_scopes(ident)));
+        let hint = hidden_hint.unwrap_or(ident);
+        let message = Msg::Throw { lean: LeanThrow::UnknownIdentifier { ident, hint, auto_bound }, args: Vec::new() };
+        Err(Ex::Error(self.structured_message(text, message)))
+    }
+
     /// The function type is still not a forall after synthesis and coercion.
     fn throw_application_function_expected(&mut self, state: &AppState) -> R<Expr> {
         use crate::meta::msg_data::MsgData;
@@ -1754,12 +1776,16 @@ impl<C: Core> Elab<C> {
                 MsgData::indent_d(arg),
             ]));
         }
-        if let E::FVar(id) = self.m.st_ref().get(state.f)
-            && self.auto_bound.as_ref().is_some_and(|vars| vars.contains(&state.f))
-        {
-            parts.push(MsgData::AutoImplicitFailure { name: self.m.local_name(self.m.lctx(), id), expected: "a function" });
-        }
+        parts.extend(self.auto_implicit_failure_hint(state.f, "a function"));
         self.throw_msg(MsgData::Compose(parts))
+    }
+
+    pub(super) fn auto_implicit_failure_hint(&self, e: Expr, expected: &'static str) -> Option<crate::meta::msg_data::MsgData> {
+        let E::FVar(id) = self.m.st_ref().get(e) else { return None };
+        self.auto_bound.as_ref()?.contains(&e).then(|| crate::meta::msg_data::MsgData::AutoImplicitFailure {
+            name: self.m.local_name(self.m.lctx(), id),
+            expected,
+        })
     }
 }
 

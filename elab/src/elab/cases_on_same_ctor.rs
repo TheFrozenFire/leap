@@ -289,7 +289,7 @@ impl<C: Core> Elab<C> {
                 let alt_ty = self.instantiate_forall(alt_types[i], &zs)?;
                 let alt = self.m.new_mvar(alt_ty, MKind::SyntheticOpaque);
                 let goal = self.mvar_id(alt);
-                let Some((goal, _)) = self.unify_eqs(new_refls.len(), goal, Default::default())? else {
+                let Some((goal, _)) = self.unify_eqs(new_refls.len(), goal, Default::default(), None)? else {
                     return err("unifyEqns? unexpectedly closed goal");
                 };
                 let mut hyp = alts[i];
