@@ -36,8 +36,10 @@ impl Published {
     fn immutable<const DELTA: bool>(&mut self, root: O, previous: O, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
         let mut pending = vec![(root, previous, false)];
         let mut path = rustc_hash::FxHashSet::default();
+        let mut walked = 0u64;
+        let certified = (|| {
         while let Some((o, prior, visited)) = pending.pop() {
-            super::super::meters::walked(1);
+            walked += 1;
             if visited {
                 path.remove(&o);
                 if unsafe { is_persistent(o) } {
@@ -78,6 +80,9 @@ impl Published {
             }
         }
         true
+        })();
+        super::super::meters::walked(walked);
+        certified
     }
 
     /// Release dead roots and then children whose last parent was such a root. Scan after the
@@ -229,10 +234,11 @@ impl Objects {
             // Immutable image and persistent subgraphs need no temporary ownership or value-table entry.
             if is_scalar(o) || o.is_null() { (o, true) } else { values.get(&o).copied().unwrap_or((o, true)) }
         };
+        let mut walked = 0u64;
         let result = (|| {
             while let Some((o, prior, ready)) = stack.pop() {
                 if is_scalar(o) || o.is_null() { continue; }
-                super::super::meters::walked(1);
+                walked += 1;
                 let key = o as usize;
                 if !ready {
                     if let Some((value, _)) = values.get_mut(&o) {
@@ -406,6 +412,7 @@ impl Objects {
             inc(output);
             Ok((output, immutable))
         })();
+        super::super::meters::walked(walked);
         for (_, (object, _)) in values { if !object.is_null() { dec(object); } }
         result
     }
