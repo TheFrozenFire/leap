@@ -3172,6 +3172,14 @@ impl<C: Core> Elab<C> {
     /// Lean's `dischargeEqnThmHypothesis?`: `∀ xs, eqs → False` proved by introducing its binders and solving each
     /// equation by `unifyEq?` until one closes the goal.
     fn discharge_eqn_thm_hypothesis(&mut self, e: Expr) -> R<Option<Expr>> {
+        // `withCanUnfoldAtMatcherPred`.
+        let at_matcher = self.m.set_at_matcher(true);
+        let r = self.discharge_eqn_thm_hypothesis_go(e);
+        self.m.set_at_matcher(at_matcher);
+        r
+    }
+
+    fn discharge_eqn_thm_hypothesis_go(&mut self, e: Expr) -> R<Option<Expr>> {
         let mv = self.m.new_mvar(e, crate::meta::MKind::SyntheticOpaque);
         let saved = self.m.save();
         let lctx = self.m.lctx();
