@@ -218,6 +218,14 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// `elabCommand` of the end of input (`elabEoi`, which does nothing): its command info node.
+    pub(crate) fn elab_eoi(&mut self, stx: &Syntax) {
+        if self.info.enabled {
+            let info = Info::Command { elaborator: Elaborator::CommandKind(stx.kind()), stx: stx.clone() };
+            self.info.trees.push(Tree::Context(Context::Command, Box::new(Tree::Node(info, Vec::new()))));
+        }
+    }
+
     /// A command's deriving handlers and finalizers complete the same command info tree.
     pub(crate) fn complete_command_info(&mut self, start: usize, stx: &Syntax) {
         if self.info.trees.len() <= start + 1 {

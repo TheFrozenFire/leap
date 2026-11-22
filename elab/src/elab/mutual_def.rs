@@ -42,16 +42,26 @@ impl<C: Core> Elab<C> {
             };
             if let Some(expansion) = expansion {
                 changed = true;
-                if expansion.kind() == self.k.null {
-                    elements.extend_from_slice(expansion.args());
-                } else {
-                    elements.push(expansion);
-                }
+                let expanded = if expansion.kind() == self.k.null { expansion.args().to_vec() } else { vec![expansion] };
+                elements.extend(expanded.iter().map(|e| self.with_decl_id_node(e)));
             } else {
                 elements.push(member.clone());
             }
         }
         Ok(changed.then(|| block.set_arg(1, Syntax::node(self.k.null, elements))))
+    }
+
+    /// A declaration whose `declId` is a bare identifier (as a quotation `$id` puts it, which `expandDeclId` accepts)
+    /// with the identifier in a `declId` node.
+    fn with_decl_id_node(&mut self, c: &Syntax) -> Syntax {
+        let d = c.arg(1);
+        let kinds = [self.k.definition, self.k.theorem, self.k.abbrev, self.k.opaque, self.k.inductive, self.k.class_inductive, self.k.coinductive, self.k.structure];
+        if c.kind() != self.k.declaration || !kinds.contains(&d.kind()) || !d.arg(1).is_ident() {
+            return c.clone();
+        }
+        let decl_id = self.m.st().names.of("Lean.Parser.Command.declId");
+        let id = Syntax::node(decl_id, vec![d.arg(1), Syntax::node(self.k.null, vec![])]);
+        c.set_arg(1, d.set_arg(1, id))
     }
 
     /// Lean's `expandMutualNamespace`: move a common declaration-name prefix to an enclosing
