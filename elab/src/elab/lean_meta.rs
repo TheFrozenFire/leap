@@ -334,7 +334,7 @@ struct TaskElaboration<C: Core> {
 }
 
 impl<C: Core> TaskElaboration<C> {
-    /// A task's that starts now in Lean code of the running one.
+    /// The elaboration state of a task that starts now in Lean code of the running one.
     fn fork(rt: &Rt<MetaHost<C>>) -> Self {
         let h = &rt.host;
         let el = unsafe { &*h.elab };
@@ -409,9 +409,10 @@ impl<C: Core> TaskContext<C> {
         let h = &mut rt.host;
         let c = &mut self.calls;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut h.$f, &mut c.$f);)* } }
-        fields!(tasks, core_depth, simp_runs, parsing, core_state, info_conv, realizing, command, command_aux,
-            adds_native, eval_envs, eval_envs_held, term_states, unfold_failure, fresh_marks, message_scope, forward_depth,
-            forwarded_parser_entries);
+        fields!(tasks, core_depth, simp_runs, parsing, info_conv, realizing, command, command_aux, adds_native, eval_envs,
+            eval_envs_held, term_states, unfold_failure, fresh_marks, message_scope, forward_depth, forwarded_parser_entries);
+        // Native code holds the cell; the task's Lean caller is its value.
+        c.core_state = h.core_state.replace(c.core_state);
         let e = &mut self.elaboration;
         swap(&mut h.hs.renamed, &mut e.renamed);
         swap(&mut h.hs.lmvar_log, &mut e.lmvar_log);
@@ -444,7 +445,7 @@ impl<C: Core> Host for MetaHost<C> {
     fn ext_value(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<O> {
         handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw)
     }
-    /// Each task keeps its own marks of the state it began with, and the stack limit counts from its own stack.
+    /// Each task keeps its own context (`TaskContext`), and the stack limit counts from its own stack.
     fn switch_task(rt: &mut Rt<Self>, out: &mut lean_rt::tasks::HostState, into: &mut lean_rt::tasks::HostState, finished: bool, stack_top: Option<usize>) {
         crate::stack::switch(stack_top);
         let theirs = into.0.take().map(|b| b.downcast::<TaskContext<C>>().expect("the meta layer's task context"));
