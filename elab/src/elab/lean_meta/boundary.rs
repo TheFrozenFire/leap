@@ -179,10 +179,9 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: O, core_r
     let inlines: Vec<_> = e.inline_marks.extract_if(.., |(n, _, _)| names.contains(n)).collect();
     let impls: Vec<_> = e.implemented_by.extract_if(.., |(n, _)| names.contains(n)).collect();
     if groups.is_empty() && inlines.is_empty() && impls.is_empty() { return Ok(Ok(())); }
-    let postpone = !e.compiled_at_once.contains(&e.module);
     let [inlines, impls, groups] = super::compile_arguments(rt, &groups, &inlines, &impls).map(super::env::State);
     let f = rt.find_str("Leap.compileDeclarations").expect("compiler declarations entry point");
-    let args = [inlines.0 as u64, impls.0 as u64, groups.0 as u64, postpone as u64,
+    let args = [inlines.0 as u64, impls.0 as u64, groups.0 as u64,
         core_ctx as u64, core_ref as u64, bx(0) as u64];
     // The compiler opens its own MetaM while the command may still be elaborating a term.
     let result = super::env::State(state::isolated(rt, |rt| rt.call_borrowing(f, &args))? as O);
@@ -909,7 +908,9 @@ fn synth_instance_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // What Lean code brought into force in its environment (`classical`, `open … in`, its instances).
     let env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
     let r = traced_meta(rt, a[4] as O, |rt| {
-        super::overlay::with(rt, env, |rt| Ok(rt.host.elab().m.synth_instance(ty)))
+        super::overlay::with(rt, env, |rt| {
+            Ok(rt.host.elab().with_exporting(super::env::exporting(env), |elab| elab.m.synth_instance(ty)))
+        })
     });
     rt.host.elab().m.set_lctx(c);
     let r = entered_try!(rt, a[3] as O, old, r);

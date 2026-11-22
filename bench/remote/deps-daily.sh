@@ -43,5 +43,5 @@ printf '%s\n' "$SHARED_PINNED" > "$out/generation"
 printf '%s\n' "$out" > "$pending.tmp"
 mv "$pending.tmp" "$pending"
 
-"$tree/bench/remote/deps-lane.sh" "$out"
+"$repo/bench/remote/deps-lane.sh" "$tree" "$out"
 unlink "$pending"

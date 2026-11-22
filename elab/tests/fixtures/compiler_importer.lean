@@ -26,3 +26,17 @@ run_cmd do
 /-- info: 15 -/
 #guard_msgs in
 #eval compilerFixtureEvaluated 8
+
+run_cmd Lean.Elab.Command.liftCoreM do
+  let decl := Lean.Declaration.defnDecl {
+    name := `compilerFixtureUnusedLean
+    levelParams := []
+    type := Lean.mkConst ``Nat
+    value := Lean.mkNatLit 42
+    hints := .abbrev
+    safety := .safe
+  }
+  Lean.addDecl decl
+  Lean.compileDecl decl
+
+#check compilerFixtureUnusedLean
