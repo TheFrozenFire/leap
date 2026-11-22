@@ -1,4 +1,3 @@
-use crate::elab::lean_meta::lend::Lend as _;
 use super::*;
 use crate::elab::Elab;
 use crate::env::{Env, Store};
@@ -7,7 +6,7 @@ use crate::info::Info;
 fn declaration(m: O) -> O {
     let mut entries = Vec::new();
     let mut removed = false;
-    unsafe { super::super::phm::phm_diff(None, ctor_get(m, mctx::DECLS), &|x, y| lean_rt::name::name_eq(x, y), &mut entries, &mut removed) };
+    unsafe { super::super::phm::phm_diff(None, ctor_get(m, mctx::DECLS), &|x, y| lean_rt::name::name_eq(Ref::from_raw(x), Ref::from_raw(y)), &mut entries, &mut removed) };
     assert_eq!(entries.len(), 1);
     entries[0].1
 }
@@ -381,7 +380,7 @@ fn read_only_writeback_follows_term_delayed_and_level_assignments_and_restores()
                 let value = ctor_get(value, 0);
                 match kind {
                     0 => assert_eq!(to_expr(&mut rt.host, unsafe { Ref::from_raw(value) }).unwrap(), prop),
-                    1 => assert!(lean_rt::name::name_eq(ctor_get(value, 1), mvar_name(&mut rt.host, ids[2]).borrow().raw())),
+                    1 => assert!(lean_rt::name::name_eq(Ref::from_raw(ctor_get(value, 1)), mvar_name(&mut rt.host, ids[2]).borrow())),
                     _ => assert_eq!(super::super::handles::to_level(&mut rt.host, unsafe { Ref::from_raw(value) }).unwrap(), crate::level::Level(0)),
                 }
             }
