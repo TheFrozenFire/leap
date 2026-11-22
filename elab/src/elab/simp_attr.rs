@@ -259,10 +259,10 @@ impl<C: Core> Elab<C> {
         let c = self.m.find(decl).cloned().ok_or_else(|| Ex::Error("unknown constant".into()))?;
         let us: Vec<_> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let val = self.m.st().cnst(decl, &us);
-        let preprocess = inv || !self.concludes_with_eq(c.ty);
+        let preprocess = inv || self.should_preprocess(c.ty)?;
         let proofs = if preprocess {
             let mut out = Vec::new();
-            for (p, t) in self.preprocess(val, inv)? {
+            for (p, t) in self.preprocess(val, inv, true)? {
                 let t = self.m.instantiate_mvars(t);
                 let defeq = inv && self.m.info().defeq.contains(&decl);
                 out.push(self.mk_simp_aux_lemma(decl, c.lparams.clone(), t, p, defeq)?);
@@ -281,16 +281,6 @@ impl<C: Core> Elab<C> {
             self.add_simp_record(set, rec, kind)?;
         }
         Ok(())
-    }
-
-    /// `shouldPreprocess`'s negation: whether `ty`'s conclusion after its binders is an equation.
-    fn concludes_with_eq(&mut self, ty: Expr) -> bool {
-        let lctx = self.m.lctx();
-        let (_, body) = self.m.with_transparency(Transparency::Reducible, |m| m.forall_telescope_reducing(ty));
-        let eq = self.m.k().eq;
-        let r = self.m.st_ref().is_app_of(body, eq, 3);
-        self.m.set_lctx(lctx);
-        r
     }
 
     /// `mkAuxLemma (kind := _simp) (inferRfl := true) (forceExpose := true)`: the module's auxiliary lemma of the
