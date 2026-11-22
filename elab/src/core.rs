@@ -426,6 +426,8 @@ pub trait Core: 'static {
     fn is_prop(&mut self, e: Expr) -> bool;
     /// Lean's `evalNat`.
     fn eval_nat(&mut self, e: Expr) -> Option<num_bigint::BigUint>;
+    /// Lean's `isOffset?`: `e` as `a + k`.
+    fn is_nat_offset(&mut self, e: Expr) -> Option<(Expr, u64)>;
     fn is_proof(&mut self, e: Expr) -> bool;
     /// Field `i` of a constructor application.
     fn project_core(&mut self, e: Expr, i: u32) -> Option<Expr>;
@@ -1275,6 +1277,9 @@ impl Core for Meta {
 
     fn eval_nat(&mut self, e: Expr) -> Option<num_bigint::BigUint> {
         Meta::eval_nat(self, e)
+    }
+    fn is_nat_offset(&mut self, e: Expr) -> Option<(Expr, u64)> {
+        Meta::is_nat_offset(self, e)
     }
     fn is_prop(&mut self, e: Expr) -> bool {
         Meta::is_prop(self, e)
