@@ -71,7 +71,7 @@ impl<C: Core> Elab<C> {
             } else {
                 self.intro_n(g, (ai.num_fields + ai.num_overlaps) as usize, &[], false, false)?.1
             };
-            if let Some((g, fsub)) = self.unify_eqs(num_discr_eqs + num_eqs, g, FVarSubst::default())? {
+            if let Some((g, fsub)) = self.unify_eqs(num_discr_eqs + num_eqs, g, FVarSubst::default(), None)? {
                 out.push(self.subst_discr_eqs(g, fsub, &discr_eqs)?);
             }
         }

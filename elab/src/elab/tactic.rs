@@ -2021,7 +2021,12 @@ impl<C: Core> Elab<C> {
         if goals.is_empty() || self.backtracking(goals, |me, gs| me.tac_assumption(gs)).is_ok() {
             return Ok(());
         }
-        self.backtracking(goals, |me, gs| me.get_elem_extensible(gs)).or_else(|_| err("failed to prove index is valid"))
+        self.backtracking(goals, |me, gs| me.get_elem_extensible(gs)).or_else(|_| {
+            self.throw_msg(crate::md![
+                "failed to prove index is valid, possible solutions:\n  - Use `have`-expressions to prove the index is valid\n  - Use `a[i]!` notation instead, runtime check is performed, and 'Panic' error message is produced if index is not valid\n  - Use `a[i]?` notation instead, result is an `Option` type\n  - Use `a[i]'h` notation instead, where `h` is a proof that index is valid\n",
+                MsgData::goals(goals),
+            ])
+        })
     }
 
     /// `get_elem_tactic_extensible`: the polymorphic range extension when imported, then the Fin rule,

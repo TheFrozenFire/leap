@@ -211,6 +211,16 @@ private def throwUnassignedLevels (msg : MessageData) (e : Expr) : MetaM Unit :=
 
 def throwUnknownConstInTerm (name : Name) : MetaM Unit := throwUnknownConstant name
 
+def throwAppUnknownIdentifier (ident hint : Name) : MetaM Unit :=
+  Term.TermElabM.run' (throwUnknownNameWithSuggestions ident (declHint := hint))
+
+def throwAppUnknownAutoImplicit (ident hint : Name) : MetaM Unit := do
+  let opts ← getOptions
+  let extra := match checkValidAutoBoundImplicitName ident (autoImplicit.get opts) (relaxedAutoImplicit.get opts) with
+    | .error message => message
+    | .ok _ => .nil
+  Term.TermElabM.run' (throwUnknownNameWithSuggestions ident (declHint := hint) (extraMsg := extra))
+
 def throwDottedAtomic (id : Name) : MetaM Unit :=
   throwError "Invalid dotted identifier notation: The name `{id}` must be atomic"
 
@@ -322,6 +332,7 @@ inductive NativeMsg where
   | captured (data : MessageData)
   | syntaxValue (stx : Syntax)
   | autoImplicitFailure (name : Name) (expected : String)
+  | inlineExprTrailing (e : Expr)
 
 private def mkAutoImplicitFailureHint (name : Name) (expected : String) : MetaM MessageData := do
   let message := m!"The identifier `{.ofName name}` is unknown, \
@@ -358,6 +369,7 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .captured data => pure data
   | .syntaxValue stx => pure (Lean.toMessageData stx)
   | .autoImplicitFailure id expected => mkAutoImplicitFailureHint id expected
+  | .inlineExprTrailing e => pure (Lean.inlineExprTrailing e)
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=

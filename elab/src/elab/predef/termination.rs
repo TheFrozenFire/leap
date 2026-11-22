@@ -21,12 +21,22 @@ impl<C: Core> Elab<C> {
     /// binds, `extra_params` how many of them come after the colon.
     pub(super) fn elab_termination_measure(&mut self, fn_name: Name, ty: Expr, arity: usize, extra_params: usize, hint: &TerminationBy) -> R<TerminationMeasure> {
         if hint.vars.len() > extra_params {
-            return err(format!(
-                "{} bound in `termination_by`, but the body of {} only binds {}",
-                hint.vars.len(),
-                self.m.st_ref().names.display(fn_name),
-                extra_params
-            ));
+            let parameters = |n: usize| if n == 1 { "one parameter".to_string() } else { format!("{n} parameters") };
+            use crate::meta::msg_data::MsgData;
+            let mut msg = crate::md![format!("{} bound in `termination_by`, but the body of ", parameters(hint.vars.len())),
+                MsgData::Name(fn_name), format!(" only binds {}.", parameters(extra_params))];
+            // `Name.isSuffixOf`.
+            let is_suffix = |names: &crate::name::Names, mut a: Name, mut b: Name| loop {
+                if a == Name::ANON { return true; }
+                if b == Name::ANON || names.part(a) != names.part(b) { return false; }
+                (a, b) = (names.prefix(a), names.prefix(b));
+            };
+            if let Some(id) = hint.vars[0].ident_name()
+                && is_suffix(&self.m.st_ref().names, id, fn_name)
+            {
+                msg = crate::md![msg, " (Since Lean v4.6.0, the `termination_by` clause no longer expects the function name here.)"];
+            }
+            return self.with_ref(&hint.ref_, |el| el.throw_msg(msg));
         }
         let saved = self.m.lctx();
         // Without `errToSorry`.
@@ -51,7 +61,19 @@ impl<C: Core> Elab<C> {
             let mut all = ys.clone();
             all.extend(xs.iter().copied());
             if hint.structural && !all.contains(&body) {
-                return err("The termination measure of a structurally recursive function must be one of the parameters");
+                use crate::meta::msg_data::MsgData;
+                // `MessageData.andList` of the parameters, each quoted.
+                let mut params = Vec::new();
+                for (i, &x) in all.iter().enumerate() {
+                    if i > 0 {
+                        params.push(MsgData::Text(if all.len() == 2 { " and ".into() } else if i + 1 == all.len() { ", and ".into() } else { ", ".into() }));
+                    }
+                    params.extend([MsgData::Text("'".into()), MsgData::Expr(x), MsgData::Text("'".into())]);
+                }
+                if all.is_empty() { params.push(MsgData::Text("– none –".into())); }
+                let msg = crate::md!["The termination measure of a structurally recursive function must be one of the parameters ",
+                    MsgData::Compose(params), ", but", MsgData::indent_expr(body), "\nisn't one of these."];
+                return self.with_ref(&hint.ref_, |el| el.throw_msg(msg));
             }
             let (zs, _) = self.forall_bounded(t, extra_params - hint.vars.len());
             all.extend(zs);

@@ -105,7 +105,7 @@ impl<C: Core> Elab<C> {
                     ti += 1;
                     let tt = self.m.infer(target)?;
                     if !self.m.is_def_eq(d, tt)? {
-                        return err(format!("induction: invalid target {}", self.show(target)));
+                        return self.throw_msg(crate::md!["Invalid target:", crate::meta::msg_data::MsgData::Indent(target), "\n", crate::meta::msg_data::MsgData::HasTypeButIsExpected(tt, d)]);
                     }
                     out.push(target);
                     target
@@ -160,7 +160,7 @@ impl<C: Core> Elab<C> {
                 let ok = self.m.is_def_eq(tt, d);
                 self.m.cfg_mut().assign_synthetic_opaque = old;
                 if !ok? {
-                    return err(format!("induction: type mismatch at target {}", self.show(target)));
+                    return self.throw_type_mismatch("", d, tt, target);
                 }
                 target
             } else {
@@ -383,11 +383,12 @@ impl<C: Core> Elab<C> {
         Ok(self.mvar_id(ng))
     }
 
-    /// Lean's `Cases.unifyEqs?`: introduce and solve `n` equations; `None` when the goal is closed.
-    pub(super) fn unify_eqs(&mut self, mut n: usize, mut g: u32, mut fsub: FVarSubst) -> R<Option<(u32, FVarSubst)>> {
+    /// Lean's `Cases.unifyEqs?`: introduce and solve `n` equations, in the case of constructor `case`; `None` when the
+    /// goal is closed.
+    pub(super) fn unify_eqs(&mut self, mut n: usize, mut g: u32, mut fsub: FVarSubst, case: Option<Name>) -> R<Option<(u32, FVarSubst)>> {
         while n > 0 {
             let (h, g2) = self.intro_n(g, 1, &[], false, false)?;
-            match self.unify_eq(g2, h[0], fsub, true)? {
+            match self.unify_eq(g2, h[0], fsub, true, case)? {
                 None => return Ok(None),
                 Some((g3, s, k)) => {
                     g = g3;
@@ -411,7 +412,7 @@ impl<C: Core> Elab<C> {
 
     /// `unifyEq?` of the equation `h` in goal `g` with no substitution: the new goal, `None` when the goal is closed.
     pub(super) fn unify_eq_pub(&mut self, g: u32, h: u32) -> R<Option<u32>> {
-        Ok(self.unify_eq(g, h, Default::default(), false)?.map(|(g, _, _)| g))
+        Ok(self.unify_eq(g, h, Default::default(), false, None)?.map(|(g, _, _)| g))
     }
 
     /// Lean's `MVarId.acyclic`: if a variable equals a constructor term containing it,
@@ -462,7 +463,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `unifyEq?`: the new goal, substitution and number of new equations, or `None` when
     /// the goal is closed.
-    fn unify_eq(&mut self, g: u32, h: u32, fsub: FVarSubst, try_acyclic: bool) -> R<Option<(u32, FVarSubst, usize)>> {
+    fn unify_eq(&mut self, g: u32, h: u32, fsub: FVarSubst, try_acyclic: bool, case: Option<Name>) -> R<Option<(u32, FVarSubst, usize)>> {
         self.goal_type(g);
         let hname = self.m.local_name(self.m.lctx(), h);
         let hty = self.m.fdecl(h).ty;
@@ -481,7 +482,10 @@ impl<C: Core> Elab<C> {
             let g = self.clear(g, h)?;
             return Ok(Some((g, fsub, 1)));
         }
-        let Some((_, a, b)) = self.match_eq(hty) else { return err("cases: equality expected") };
+        use crate::meta::msg_data::MsgData;
+        let Some((_, a, b)) = self.match_eq(hty) else {
+            return self.throw_msg(crate::md!["Expected an equality, but found", MsgData::indent_expr(hty)]);
+        };
         let a = self.m.instantiate_mvars(a);
         let b = self.m.instantiate_mvars(b);
         let subst = |me: &mut Self, symm: bool, fsub: FVarSubst| -> R<Option<(u32, FVarSubst, usize)>> {
@@ -502,7 +506,7 @@ impl<C: Core> Elab<C> {
                             }
                             me.restore_elab(&saved);
                         }
-                        err(format!("cases: dependent elimination failed, failed to solve equation {}", me.show(hty)))
+                        me.throw_msg(crate::md!["Dependent elimination failed: Failed to solve equation", MsgData::indent_expr(hty)])
                     }
                 }
             }
@@ -535,7 +539,11 @@ impl<C: Core> Elab<C> {
                     let g = self.clear(g, h)?;
                     return Ok(Some((g, fsub, 1)));
                 }
-                err(format!("cases: dependent elimination failed, failed to solve equation {}", self.show(hty)))
+                let mut msg = crate::md!["Dependent elimination failed: Failed to solve equation", MsgData::indent_expr(hty)];
+                if let Some(case) = case {
+                    msg = crate::md![msg, "\nat case `", MsgData::ConstName(case), "`"];
+                }
+                self.throw_msg(msg)
             }
         }
     }
@@ -837,7 +845,7 @@ impl<C: Core> Elab<C> {
     /// variables reintroduced and the targets cleared; `None` when unreachable.
     fn alt_goal(&mut self, alt: &Alt, vars: &[Name], explicit: bool, num_eqs: usize, generalized: usize, to_clear: &[u32]) -> R<Option<u32>> {
         let (_, g) = self.intro_n(alt.goal, alt.info.num_fields, vars, !explicit, false)?;
-        let Some((g, fsub)) = self.unify_eqs(num_eqs, g, FVarSubst::default())? else { return Ok(None) };
+        let Some((g, fsub)) = self.unify_eqs(num_eqs, g, FVarSubst::default(), None)? else { return Ok(None) };
         let mut g = g;
         if alt.info.proves_motive && generalized > 0 {
             g = self.intro_n(g, generalized, &[], false, true)?.1;
@@ -930,7 +938,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `getElimNameInfo` without `using`: the custom eliminator for the head constants of the
     /// targets' types (`getCustomEliminator?`), else the default one of a single target.
-    fn elim_for(&mut self, targets: &[Expr], induction: bool) -> R<Expr> {
+    fn elim_for(&mut self, g: u32, targets: &[Expr], induction: bool) -> R<Expr> {
         let mut key = Vec::with_capacity(targets.len());
         for &t in targets {
             let ty = self.m.infer(t)?;
@@ -952,7 +960,7 @@ impl<C: Core> Elab<C> {
         if targets.len() != 1 {
             return err("induction: an eliminator must be given for several targets");
         }
-        self.default_elim(targets[0], induction)
+        self.default_elim(g, targets[0], induction)
     }
 
     /// Lean's `mkConstWithFreshMVarLevels`.
@@ -963,14 +971,27 @@ impl<C: Core> Elab<C> {
     }
 
     /// The default eliminator: `T.rec` for `induction`, `T.casesOn` for `cases`.
-    fn default_elim(&mut self, target: Expr, induction: bool) -> R<Expr> {
+    fn default_elim(&mut self, g: u32, target: Expr, induction: bool) -> R<Expr> {
         let t = self.m.infer(target)?;
         let t = self.m.whnf(t);
         let f = self.m.st_ref().app_fn(t);
-        let E::Const(ind, _) = self.m.st_ref().get(f) else { return err("induction: major premise type is not an inductive type") };
-        if !matches!(self.m.const_kind(ind), Some(crate::env::Kind::Induct { .. })) {
-            return err("induction: major premise type is not an inductive type");
-        }
+        let ind = match self.m.st_ref().get(f) {
+            E::Const(ind, _) if matches!(self.m.const_kind(ind), Some(crate::env::Kind::Induct { .. })) => ind,
+            // `getInductiveValFromMajor`.
+            _ => {
+                use crate::meta::msg_data::MsgData;
+                let tactic = if induction { "induction" } else { "cases" };
+                let mut hint = format!("\n\nExplanation: the `{tactic}` tactic is for constructor-based reasoning as well as for applying custom {tactic} principles with a 'using' clause or a registered '@[{tactic}_eliminator]' theorem. The above type neither is an inductive type nor has a registered theorem.");
+                if let E::Sort(l) = self.m.st_ref().get(t) {
+                    if self.m.st_ref().lv.is_zero(l) {
+                        hint.push_str("\n\nConsider using the 'by_cases' tactic, which does true/false reasoning for propositions.");
+                    } else if matches!(self.m.st_ref().lv.get(l), crate::level::LNode::Succ(_)) {
+                        hint.push_str("\n\nType universes are not inductive types, and type-constructor-based reasoning is not possible. This is a strong limitation. According to Lean's underlying theory, the only provable distinguishing feature of types is their cardinalities.");
+                    }
+                }
+                return self.throw_tactic_ex(tactic, g, crate::md!["major premise type is not an inductive type", MsgData::indent_expr(t), hint]);
+            }
+        };
         let name = self.m.st().names.str(ind, if induction { "rec" } else { "casesOn" });
         if self.m.find(name).is_none() {
             return err("induction: eliminator not found");
@@ -985,7 +1006,7 @@ impl<C: Core> Elab<C> {
         let (targets, g) = self.elim_targets(g, &stx.arg(1))?;
         goals[0] = g;
         self.goal_type(g);
-        let elim = if stx.arg(2).nargs() > 0 { self.using_elim(&stx.arg(2))? } else { self.elim_for(&targets, true)? };
+        let elim = if stx.arg(2).nargs() > 0 { self.using_elim(&stx.arg(2))? } else { self.elim_for(g, &targets, true)? };
         let info = self.tac_elim_info(elim)?;
         let targets = self.add_implicit_targets(&info, &targets)?;
         let mut ids = Vec::new();
@@ -1026,7 +1047,7 @@ impl<C: Core> Elab<C> {
         let (targets, g) = self.elim_targets(g, &stx.arg(1))?;
         goals[0] = g;
         self.goal_type(g);
-        let elim = if stx.arg(2).nargs() > 0 { self.using_elim(&stx.arg(2))? } else { self.elim_for(&targets, false)? };
+        let elim = if stx.arg(2).nargs() > 0 { self.using_elim(&stx.arg(2))? } else { self.elim_for(g, &targets, false)? };
         let info = self.tac_elim_info(elim)?;
         let targets = self.add_implicit_targets(&info, &targets)?;
         let app = self.mk_elim_app(&info, &targets, self.m.mdecl(g).user_name)?;
@@ -1107,7 +1128,7 @@ impl<C: Core> Elab<C> {
         let et = Syntax::node(self.k.elim_target, vec![Syntax::node(self.k.null, vec![]), target]);
         let (targets, g) = self.elim_targets(g, &Syntax::node(self.k.null, vec![et]))?;
         self.goal_type(g);
-        let elim = self.elim_for(&targets, false)?;
+        let elim = self.elim_for(g, &targets, false)?;
         let info = self.tac_elim_info(elim)?;
         let targets = self.add_implicit_targets(&info, &targets)?;
         let app = self.mk_elim_app(&info, &targets, self.m.mdecl(g).user_name)?;
