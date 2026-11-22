@@ -714,12 +714,13 @@ impl<C: Core> Elab<C> {
         let large_scratch = self.in_file && self.m.st_ref().ex.local_len() >= 1 << 20;
         // The info trees recorded so far outlive the declaration's terms as Lean's.
         self.freeze_info_trees();
-        self.freeze_diagnostics();
+        let forwarded = lean_meta::in_forwarded_command::<C>();
+        if !forwarded { self.freeze_diagnostics(); }
         for r in std::mem::take(&mut self.aux_restore).into_iter().rev() {
             self.undo_aux(r);
         }
         // A command Lean code has the engine elaborate keeps the engine's terms: the Lean code holds some.
-        if lean_meta::in_forwarded_command::<C>() {
+        if forwarded {
             self.m.reset_settings();
         } else {
             self.m.reset();
