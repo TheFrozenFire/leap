@@ -22,6 +22,7 @@ mod handles;
 mod info;
 mod instances;
 mod kernel_exception;
+mod layers;
 pub(in crate::elab) use kernel_exception::log_refusal as log_kernel_refusal;
 mod meters;
 mod match_message;
@@ -303,6 +304,12 @@ impl<C: Core> MetaHost<C> {
     }
 }
 
+/// Keep the elements of `v` from `at` on that `keep` accepts.
+fn retain_from<T>(v: &mut Vec<T>, at: usize, keep: impl Fn(&T) -> bool) {
+    let tail: Vec<T> = v.drain(at..).filter(|x| keep(x)).collect();
+    v.extend(tail);
+}
+
 /// What a task began with ([`Host::task_begin`]): the lengths of the auxiliary declarations, lemmas and matchers, the
 /// name generator's index and parents, and the heartbeats it replaced.
 type TaskMark = (usize, usize, usize, usize, Vec<usize>, Option<crate::meta::Heartbeats>);
@@ -480,9 +487,12 @@ impl<C: Core> Host for MetaHost<C> {
             out.0 = Some(next);
         }
     }
-    /// A task runs on its own copy of Lean's state (`Core.wrapAsync`): the auxiliary declarations it adds and the
-    /// lemmas and matchers it caches are the copy's, which the task's caller does not get, and it names them from a child of the
-    /// declaration name generator (`DeclNameGenerator.mkChild`), the parent moving past one index.
+    /// A task runs on its own copy of Lean's state (`Core.wrapAsync`) and names what it adds from a child of the
+    /// declaration name generator (`DeclNameGenerator.mkChild`), the parent moving past one index. What it adds for
+    /// Lean code is in the environment of the task's final state, which its caller may take up (`par` restores the
+    /// first successful task's state): it stays, and leaves with that environment when the caller keeps another
+    /// (`forget_unseen`). The auxiliary declarations, lemmas and matchers only the native elaborator holds are the
+    /// task's copy's.
     fn task_begin(rt: &mut Rt<Self>, isolated: bool) {
         let e = rt.host.elab();
         let hb = isolated.then(|| e.m.enter_task_heartbeats());
@@ -493,11 +503,18 @@ impl<C: Core> Host for MetaHost<C> {
     }
     fn task_end(rt: &mut Rt<Self>) {
         let (decls, lemmas, matchers, idx, parents, hb) = rt.host.tasks.pop().expect("a task began");
+        let made: Vec<crate::name::Name> = {
+            let e = rt.host.elab();
+            let decls = e.aux_decls[decls..].iter().map(|d| d.name);
+            let lemmas = e.module_aux_lemmas[lemmas..].iter().map(|l| l.name);
+            decls.chain(lemmas).chain(e.module_matchers[matchers..].iter().map(|m| m.name)).collect()
+        };
+        let lean: rustc_hash::FxHashSet<crate::name::Name> = made.into_iter().filter(|&n| env::bound(rt, n)).collect();
         let e = rt.host.elab();
         if let Some(hb) = hb { e.m.leave_task_heartbeats(hb); }
-        e.aux_decls.truncate(decls);
-        e.module_aux_lemmas.truncate(lemmas);
-        e.module_matchers.truncate(matchers);
+        retain_from(&mut e.aux_decls, decls, |d| lean.contains(&d.name));
+        retain_from(&mut e.module_aux_lemmas, lemmas, |l| lean.contains(&l.name));
+        retain_from(&mut e.module_matchers, matchers, |m| lean.contains(&m.name));
         e.aux_name_idx = idx + 1;
         e.aux_name_parents = parents;
     }
@@ -576,6 +593,8 @@ struct RecordKey { count: usize, revision: usize }
 pub(crate) struct Logged {
     pub id: u64,
     pub record: crate::record::Record,
+    /// The environment layer the record was taken in.
+    layer: crate::record::RecordLayer,
     lean_entries: std::cell::OnceCell<env::State>,
 }
 #[derive(Clone, Default)]
@@ -680,25 +699,39 @@ struct LeanRecord {
 /// Log a record the native elaborator made for module `module` of a file build (or stock's, for a module that
 /// failed): the entries it holds of extensions (`records::native`) enter the module's states (`env::catch_up`) and
 /// its export.
-pub fn log_record(module: impl FnOnce() -> String, r: &crate::record::Record) {
+pub fn log_record(module: impl FnOnce() -> String, r: &crate::record::Record, layer: crate::record::RecordLayer) {
     if file_build() {
-        push_record(module(), r);
+        push_record(module(), r, layer);
     }
 }
 
-/// Log record `rec` of `module`.
-fn push_record(module: String, rec: &crate::record::Record) -> std::rc::Rc<Logged> {
+/// Log record `rec` of `module`, taken in `layer`.
+fn push_record(module: String, rec: &crate::record::Record, layer: crate::record::RecordLayer) -> std::rc::Rc<Logged> {
     RECORDS.with(|r| {
         let mut records = r.borrow_mut();
         let log = records.entry(module).or_default();
         let revision = RECORD_REVISION.get() + 1;
         RECORD_REVISION.set(revision);
         let entry = std::rc::Rc::new(Logged {
-            id: revision as u64, record: rec.clone(), lean_entries: Default::default(),
+            id: revision as u64, record: rec.clone(), layer, lean_entries: Default::default(),
         });
         log.entries.push_back(entry.clone());
         log.key = RecordKey { count: log.entries.len(), revision };
         entry
+    })
+}
+
+/// Forget the records of module `module` taken in the layers `dropped`: those removed.
+fn drop_logged(module: &str, dropped: &impl Fn(crate::record::RecordLayer) -> bool) -> Vec<std::rc::Rc<Logged>> {
+    RECORDS.with(|r| {
+        let mut records = r.borrow_mut();
+        let Some(log) = records.get_mut(module).filter(|log| log.entries.iter().any(|l| dropped(l.layer))) else { return Vec::new() };
+        let kept: im::Vector<_> = log.entries.iter().filter(|l| !dropped(l.layer)).cloned().collect();
+        let removed: Vec<_> = log.entries.iter().filter(|l| dropped(l.layer)).cloned().collect();
+        let revision = RECORD_REVISION.get() + 1;
+        RECORD_REVISION.set(revision);
+        *log = RecordLog { key: RecordKey { count: kept.len(), revision }, entries: kept };
+        removed
     })
 }
 
@@ -1972,10 +2005,10 @@ fn interpreted_report<C: Core>(rt: &Rt<MetaHost<C>>) {
     }
 }
 
-/// Forget the constants Lean code added after constants epoch `epoch0` that environment `env` (borrowed) does not see:
-/// Lean code went back to an environment before them (`withoutModifyingEnv`, as `#eval` does with its `_eval`), so
-/// they leave the module with their auxiliary declarations and records (an `_eval`'s matcher's `Match.Extension`
-/// entry), as with the environment that had them.
+/// Forget the constants and records Lean code added after constants epoch `epoch0` that environment `env` (borrowed)
+/// does not see: Lean code went back to an environment before them (`withoutModifyingEnv`, as `#eval` does with its
+/// `_eval`), so they leave the module with their auxiliary declarations, and the records go with their layers
+/// (`layers`), as with the environment that had them.
 pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
     let dropped = env::dropped_constants(rt, epoch0, env).map_err(|Trap(t)| t)?;
     rt.host.elab().m.forget_consts(&dropped)?;
@@ -1986,10 +2019,15 @@ pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, en
         e.module_aux_lemmas.retain(|a| a.name != n);
         e.module_matchers.retain(|a| a.name != n);
         e.unregister_name_prefixes(n);
-        let names = &e.m.st_ref().names;
-        e.effects.entries.retain(|r| !r.mentions(names, n));
     }
-    Ok(())
+    layers::drop_unseen(rt, epoch0, env)
+}
+
+/// The records of the layers Lean code entered native work in so far are the module's (`Elab::take_effects`).
+pub(crate) fn settle_record_layers<C: Core>() {
+    if let Some(meta) = Meta::<C>::get() {
+        env::settle_record_layers(&mut meta.rt);
+    }
 }
 
 /// The end of a run: write the interpreter's code prepared in it to the prepared-code store (`cache_dir`), and with
@@ -2916,7 +2954,7 @@ impl<C: Core> Elab<C> {
     /// payload on the returned journal entry. Other entries are already in the carried Lean state.
     pub(in crate::elab::lean_meta) fn take_lean_record(&mut self, r: crate::record::Record, entries: &frame::Owned) -> Option<std::rc::Rc<Logged>> {
         let logged = (file_build() && unsafe { array_size(entries.0) } > 0)
-            .then(|| push_record(self.m.st_ref().names.display(self.module).to_string(), &r));
+            .then(|| push_record(self.m.st_ref().names.display(self.module).to_string(), &r, self.effects.entries.layer));
         self.m.add_held_entry(&r);
         // An `example` discards its environment, the entries its Lean code's realizations made with it.
         if !self.in_example {

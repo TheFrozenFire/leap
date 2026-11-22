@@ -332,12 +332,8 @@ impl<C: Core> Elab<C> {
             // `mkRedundantAlternativeMsg none pats`, its patterns `indentD`.
             let pats = MsgData::Nest(2, Box::new(MsgData::Compose(vec![MsgData::Line, MsgData::Compose(pats)])));
             let data = crate::md!["Redundant alternative: Any expression matching", pats, "\nwill match one of the preceding alternatives"];
-            let kind = self.m.n("lean.redundantMatchAlt._namedError");
             let r = lhs.reference.clone();
-            let logged = self.with_ref(&r, |me| {
-                let msg = me.msg(MsgData::Tagged(kind, Box::new(data)));
-                me.log_at(&r, super::log::Severity::Error, msg)
-            });
+            let logged = self.with_ref(&r, |me| me.log_named_error_at(&r, "lean.redundantMatchAlt", data));
             self.m.set_lctx(lctx);
             logged?;
         }
