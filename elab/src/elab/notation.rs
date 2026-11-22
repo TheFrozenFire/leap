@@ -485,7 +485,10 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.lean_meta_term(stx, expected) {
             return r;
         }
-        err(format!("unsupported syntax {}", self.m.st().names.display(k)))
+        // `elabUsingElabFns` with no elaborator of the kind.
+        use crate::meta::msg_data::MsgData;
+        self.throw_msg(crate::md!["elaboration function for `", MsgData::Name(k), "` has not been implemented",
+            MsgData::Nest(2, Box::new(crate::md![MsgData::Line, MsgData::Syntax(stx.clone())]))])
     }
 
     /// Lean's `elabDefaultOrNonempty`: `default` of the expected type (`Inhabited`), else `Classical.ofNonempty`
