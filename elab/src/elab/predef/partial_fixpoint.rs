@@ -90,7 +90,8 @@ impl<C: Core> Elab<C> {
             let ty = self.m.instantiate_mvars(ty);
             match self.m.synth_instance(ty)? {
                 Some(v) if self.m.is_def_eq(i, v)? => {}
-                _ => return err(format!("mkAppOptM: failed to synthesize {}", self.show(ty))),
+                None => return self.throw_failed_to_synthesize(ty),
+                Some(_) => return self.throw_msg(crate::md!["mkAppOptM: failed to synthesize ", ty]),
             }
         }
         let f = self.m.instantiate_mvars(f);
@@ -234,7 +235,7 @@ impl<C: Core> Elab<C> {
                     match self.m.synth_instance(cls)? {
                         Some(i) => i,
                         None => {
-                            let w = self.mk_inhabitant_for(&[], p.ty)?;
+                            let w = self.mk_inhabitant_for(|| crate::md!["failed to compile definition '", crate::meta::msg_data::MsgData::Name(p.name), "' using `partial_fixpoint`"], &[], p.ty)?;
                             let wx = self.m.st().apps(w, &xs);
                             let ne = self.app_opt_m("Nonempty.intro", &[None, Some(wx)])?;
                             let cw = self.app_opt_m("Classical.ofNonempty", &[None, Some(ne)])?;
@@ -590,7 +591,7 @@ impl<C: Core> Elab<C> {
                 let h = self.rw_fix_under(b)?;
                 self.app_opt_m("congrArg", &[None, None, None, None, Some(fl), Some(h)])
             }
-            _ => err(format!("rwFixUnder: unexpected expression {}", self.show(lhs))),
+            _ => self.throw_msg(crate::md!["rwFixUnder: unexpected expression ", lhs]),
         }
     }
 }

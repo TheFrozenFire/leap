@@ -753,11 +753,13 @@ impl<C: Core> Elab<C> {
                     }
                 }
                 if !(allow_failure || has_exact || has_wildcard || synthesized) {
-                    return err(format!(
-                        "Field `{}` of type {} is missing both `EvalTerm` and `EvalExpr` instances.",
-                        key.join("."),
-                        self.show(field_ty)
-                    ));
+                    let (et, ee) = (self.m.n("Lean.Elab.ConfigEval.EvalTerm"), self.m.n("Lean.Elab.ConfigEval.EvalExpr"));
+                    return self.throw_msg(crate::md![
+                        format!("Field `{}` of type", key.join(".")),
+                        crate::meta::msg_data::MsgData::InlineExpr(field_ty),
+                        "is missing both `", crate::meta::msg_data::MsgData::ConstName(et), "` and `", crate::meta::msg_data::MsgData::ConstName(ee), "` instances.",
+                        crate::meta::msg_data::MsgData::note("The scoped `ensure_eval_term_instance` and `ensure_eval_expr_instance` commands in `Lean.Elab.ConfigEval` were not able to derive instances."),
+                    ]);
                 }
             }
             Ok(trie)
