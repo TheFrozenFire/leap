@@ -31,6 +31,7 @@ pub(crate) use traces::finish_profile;
 pub(super) use options::SavedOptions;
 
 pub(crate) use messages::StructuredMessage;
+pub(super) use messages::Captures;
 pub(super) use messages::{LeanMessage, LeanMessageLog, has_errors};
 mod options;
 mod term_reader;
@@ -172,6 +173,7 @@ pub struct MetaHost<C: Core> {
     native_names: FxHashMap<usize, crate::name::Name>,
     /// The current module's text (a persistent Lean string), which source information spans.
     source: O,
+    diagnostic_file: env::State,
     /// The LeapMeta functions building Lean's info trees, and the number of info tree conversions so far.
     info_fns: info::Fns,
     info_epoch: usize,
@@ -848,6 +850,7 @@ impl<C: Core> Meta<C> {
             names: FxHashMap::default(),
             native_names: FxHashMap::default(),
             source: { let s = mk_string(""); mark_persistent(s); s },
+            diagnostic_file: env::State(bx(0)),
             info_fns: info::Fns::default(),
             info_epoch: 0,
             info_conv: None,
@@ -1103,6 +1106,8 @@ impl<C: Core> Meta<C> {
             if file_build() { rt.meter = Some(lean_rt::interp::RunMeter::new(crate::instr::raw)); }
             rt.categories = Some(lean_rt::interp::CategoryProfile::new(crate::instr::raw));
         }
+        rt.host.diagnostic_file = messages::initial_file(&mut rt)
+            .unwrap_or_else(|t| panic!("meta layer: {}", t.0));
         rt.host.exts.finish_bootstrap();
         let m = Box::new(Meta { rt, methods });
         if std::env::var_os("LEAP_META_SEGV").is_some() {
@@ -1877,6 +1882,12 @@ pub(super) fn with_file_source<C: Core, T>(f: impl FnOnce(&str) -> T) -> T {
     f(text)
 }
 
+fn set_source_file<C: Core>(rt: &mut Rt<MetaHost<C>>, file: &str, source: O) -> lean_rt::interp::R<()> {
+    let out = rt.call(rt.host.fns.set_file, &[mk_string(file) as u64, source as u64, bx(0) as u64])?;
+    rt.host.diagnostic_file = env::State(env::est_value(rt, out as O, "the source file")?);
+    Ok(())
+}
+
 /// The source backing the positioned syntax of a corpus diagnostic.
 pub fn diagnostic_file<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Result<(), String> {
     let Some(meta)=Meta::<C>::get() else {return Ok(())};
@@ -1886,8 +1897,7 @@ pub fn diagnostic_file<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Resu
     let source=mk_string(text);
     mark_persistent(source);
     rt.host.source=source;
-    let result=rt.call(rt.host.fns.set_file,&[mk_string(file) as u64,source as u64,bx(0) as u64])
-        .and_then(|out|env::est_value(rt,out as O,"diagnostic source").map(dec)).map_err(|Trap(t)|t);
+    let result = set_source_file(rt, file, source).map_err(|Trap(t)| t);
     meta.rt.host.elab=saved;
     result
 }
@@ -1909,8 +1919,7 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     mark_persistent(source);
     rt.host.source = source;
     let r = load_built_native(rt, e.module)
-        .and_then(|()| rt.call(rt.host.fns.set_file, &[mk_string(file) as u64, source as u64, bx(0) as u64]))
-        .and_then(|out| env::est_value(rt, out as O, "the module's file").map(dec))
+        .and_then(|()| set_source_file(rt, file, source))
         .and_then(|()| options::prepare_import(rt, settings))
         .and_then(|()| traces::begin_profile(rt))
         .and_then(|()| env::run_initializers(rt, e.module))
@@ -2840,23 +2849,22 @@ impl<C: Core> Elab<C> {
 
     /// Lean's throwError captures the diagnostic before speculative elaboration can restore its state.
     pub(crate) fn structured_message(&mut self, text: String, msg: crate::meta::Msg) -> crate::meta::ErrMsg {
-        self.capture_message(text.into(), &msg.roots(), |rt, text| {
-            boundary::throw_action(rt, text, &msg).map(messages::Action::Throw)
+        self.capture_message(text.into(), |text| match msg {
+            crate::meta::Msg::Text => messages::NativeAction::Text(text.text().into()),
+            msg => messages::NativeAction::Throw(msg),
         })
     }
 
     pub(super) fn app_ambiguity(&mut self, messages: &[crate::meta::ErrMsg]) -> crate::meta::ErrMsg {
         let text = format!("Ambiguous term with {} possible interpretations", messages.len());
-        self.capture_message(text.into(), &[], |rt, _| boundary::ambiguity_action(rt, messages).map(messages::Action::Throw))
+        self.capture_message(text.into(), |_| messages::NativeAction::Ambiguity(messages.to_vec()))
     }
 
     pub(crate) fn with_message_hint(
         &mut self, msg: crate::meta::ErrMsg, reference: Stx, text: String, suggestions: Vec<crate::meta::HintSuggestion>,
     ) -> crate::meta::ErrMsg {
         let hint = crate::meta::DiagnosticHint { reference, text, suggestions };
-        let msg = self.capture_message(msg, &[], |rt, msg| {
-            boundary::hint_action(rt, msg, &hint).map(messages::Action::Throw)
-        });
+        let msg = self.capture_message(msg, |msg| messages::NativeAction::Hint(msg.clone(), hint));
         // Lean records a hint's code action at the operation that attaches it, even when a caller catches the error.
         if let Some(data) = msg.structure() {
             let rt = &mut Meta::<C>::get().expect("runtime of a captured diagnostic").rt;
@@ -2871,24 +2879,35 @@ impl<C: Core> Elab<C> {
     pub(super) fn with_rewrite_diagnostic(&mut self, msg: crate::meta::ErrMsg, function: &'static str,
         roots: &[crate::expr::Expr],
     ) -> crate::meta::ErrMsg {
-        self.capture_message(msg, roots, |rt, msg| boundary::wrap_diagnostic(rt, msg, function, roots))
+        self.capture_message(msg, |cause| messages::NativeAction::Rewrite {
+            cause: cause.clone(), function, roots: roots.to_vec(),
+        })
     }
 
     fn capture_message(
-        &mut self, mut msg: crate::meta::ErrMsg, roots: &[crate::expr::Expr],
-        action: impl FnOnce(&mut Rt<MetaHost<C>>, &crate::meta::ErrMsg) -> lean_rt::interp::R<messages::Action>,
+        &mut self, mut msg: crate::meta::ErrMsg,
+        action: impl FnOnce(&crate::meta::ErrMsg) -> messages::NativeAction,
     ) -> crate::meta::ErrMsg {
         let Some(meta) = Meta::<C>::get() else { return msg };
         let rt = &mut meta.rt;
         let caller = std::mem::replace(&mut rt.host.elab, self);
         let reference = self.get_ref().clone();
         msg.set_ref(&reference);
-        let data = action(rt, &msg).and_then(|k| StructuredMessage::capture(rt, &reference, roots, k));
+        let data = StructuredMessage::capture(rt, reference, action(&msg));
         rt.host.elab = caller;
         match data {
             Ok(data) => msg.with_structure(data),
             Err(Trap(error)) => format!("could not construct diagnostic ({msg}): {error}").into(),
         }
+    }
+
+    pub(super) fn freeze_diagnostics(&mut self) {
+        if !self.pending_diagnostics.has_live() { return; }
+        let Some(meta) = Meta::<C>::get() else { return };
+        let rt = &mut meta.rt;
+        let caller = std::mem::replace(&mut rt.host.elab, self);
+        messages::freeze(rt);
+        rt.host.elab = caller;
     }
 
     /// Log a previously constructed message at its reporting location.
