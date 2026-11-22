@@ -178,9 +178,11 @@ pub struct MetaHost<C: Core> {
     info_epoch: usize,
     /// The info tree conversion running, if any.
     info_conv: Option<Box<info::Conv>>,
-    /// The metavariable contexts info tree conversions made that frozen trees still hold, which they keep
-    /// (`info::frozen_mctx_in`).
+    /// The metavariable contexts the current top-level command's info tree conversions made, which its frozen trees
+    /// keep (`info::frozen_mctx_in`).
     frozen_mctxs: info::FrozenContexts,
+    /// The `[deprecated_arg]` entries of the declarations whose applications named arguments so far in the module.
+    pub(in crate::elab) deprecated_args: FxHashMap<crate::name::Name, Vec<(crate::name::Name, Option<crate::name::Name>)>>,
     /// Macros and tactic elaborators by syntax kind, in import order, with the namespace scoped ones need.
     macros: FxHashMap<NameKey, Vec<Entry>>,
     /// The macro attribute's environment extension and the state used for negative lookups.
@@ -854,6 +856,7 @@ impl<C: Core> Meta<C> {
             info_epoch: 0,
             info_conv: None,
             frozen_mctxs: Default::default(),
+            deprecated_args: FxHashMap::default(),
             macros: FxHashMap::default(),
             macro_extension: None,
             macro_state: None,
@@ -1914,6 +1917,8 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     let saved = meta.rt.host.elab;
     meta.rt.host.elab = e as *mut Elab<C>;
     let rt = &mut meta.rt;
+    rt.host.frozen_mctxs.clear();
+    rt.host.deprecated_args.clear();
     let source = mk_string(text);
     mark_persistent(source);
     rt.host.source = source;
@@ -2546,6 +2551,8 @@ impl<C: Core> Elab<C> {
             meta.run_lean_command(f, &[stx as u64, array as u64], stx)
         })();
         meta.rt.host.elab = saved;
+        // The command's trees end with its linters.
+        meta.rt.host.frozen_mctxs.clear();
         match result {
             Ok(Some(records)) => self.take_records(records),
             Ok(None) => err("unsupported frontend linter command"),
