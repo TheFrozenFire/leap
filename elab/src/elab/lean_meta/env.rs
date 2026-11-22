@@ -2676,12 +2676,11 @@ impl<C: Core> crate::elab::Elab<C> {
     /// Enter the auxiliary lemma `name` the native elaborator made into the `auxLemmasExt` of the environment Lean
     /// code sees (the caller's in a Lean callback), so that Lean's `mkAuxLemma` finds it as it finds its own.
     pub(in crate::elab) fn share_aux_lemma(&mut self, name: Name, lparams: &[Name], ty: crate::expr::Expr, private: bool, defeq: bool) {
-        if super::META.get().is_null() { return; }
-        let Some(meta) = super::Meta::<C>::get() else { return };
+        if !super::Meta::<C>::loaded() { return; }
+        let Some(mut meta) = super::Meta::enter(self) else { return };
         let rt = &mut meta.rt;
-        let saved = std::mem::replace(&mut rt.host.elab, self);
         let result = (|| -> R<()> {
-            let module = rt.host.elab().module;
+            let module = rt.elab().module;
             let env = match rt.host.core_state.get() {
                 Some(cell) => State::retain(unsafe { ctor_get(*cell_val(cell), 0) }),
                 None => environment(rt, module)?,
@@ -2700,7 +2699,7 @@ impl<C: Core> crate::elab::Elab<C> {
             let env1 = State(rt.call_borrowing(f, &[env.0 as u64, n as u64, ps.0 as u64, ty.0 as u64, private as u64, defeq as u64])? as O);
             carry(rt, env1.0, &[idx])
         })();
-        rt.host.elab = saved;
+        drop(meta);
         result.unwrap_or_else(|e| panic!("meta layer: auxLemmasExt entry: {e:?}"))
     }
 
