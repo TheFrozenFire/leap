@@ -243,15 +243,14 @@ impl<C: Core> Elab<C> {
             let locals = self.add_auto_bound(autos, locals, &mut [])?;
             let declared = &locals[locals.len() - vars.len()..];
             self.section_fvars.extend(vars.iter().map(|v| v.uid).zip(declared.iter().copied()));
-            let (name, _) = self.with_auto_bound(|me| {
-                let xs = me.elab_binders(binders)?;
+            let (name, _) = self.with_auto_bound(|me| me.elab_binders_then(binders, |me, xs| {
                 me.without_err_to_sorry(|me| {
                     let t = me.elab_type(ty)?;
                     let t = me.m.instantiate_mvars(t);
                     let t = me.m.mk_forall(&xs, t)?;
                     me.base_name_with_suffix("inst", t)
                 })
-            })?;
+            }))?;
             Ok(name)
         })();
         let name = match name {
@@ -531,7 +530,7 @@ impl<C: Core> Elab<C> {
         let prio = if attr.arg(1).nargs() > 0 { self.priority(&attr.arg(1).arg(0))? } else { 1000 };
         AttrKind::of(&inst.arg(0)).require_global("default_instance")?;
         let name = self.m.st_ref().names.display(decl);
-        let Some(ty) = self.m.find(decl).map(|c| c.ty) else { return err(format!("Unknown constant `{name}`")); };
+        let Some(ty) = self.m.find(decl).map(|c| c.ty) else { return Err(crate::meta::Ex::Error(self.unknown_constant(decl))); };
         let saved = self.m.lctx();
         let (_, target) = self.m.forall_telescope_reducing(ty);
         let class = self.m.st_ref().head_const(target);
@@ -565,7 +564,7 @@ impl<C: Core> Elab<C> {
 
     /// The record of `decl` as a global instance of priority `prio`.
     pub(super) fn instance_record(&mut self, decl: Name, prio: u32) -> R<crate::record::Record> {
-        let Some(ty) = self.m.find(decl).map(|c| c.ty) else { return err(format!("Unknown constant `{}`", self.m.st_ref().names.display(decl))); };
+        let Some(ty) = self.m.find(decl).map(|c| c.ty) else { return Err(crate::meta::Ex::Error(self.unknown_constant(decl))); };
         if !self.has_sorry(ty) {
             self.check_instance_type(decl, ty)?;
         }

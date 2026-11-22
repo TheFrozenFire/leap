@@ -302,6 +302,12 @@ impl<C: Core> MetaHost<C> {
     }
 }
 
+/// Keep the elements of `v` from `at` on that `keep` accepts.
+fn retain_from<T>(v: &mut Vec<T>, at: usize, keep: impl Fn(&T) -> bool) {
+    let tail: Vec<T> = v.drain(at..).filter(|x| keep(x)).collect();
+    v.extend(tail);
+}
+
 /// What a task began with ([`Host::task_begin`]): the lengths of the auxiliary declarations, lemmas and matchers, the
 /// name generator's index and parents, and the heartbeats it replaced.
 type TaskMark = (usize, usize, usize, usize, Vec<usize>, Option<crate::meta::Heartbeats>);
@@ -326,9 +332,12 @@ impl<C: Core> Host for MetaHost<C> {
         state.0 = Some(Box::new(std::mem::replace(&mut rt.host.tasks, theirs)));
         crate::stack::switch(stack_top);
     }
-    /// A task runs on its own copy of Lean's state (`Core.wrapAsync`): the auxiliary declarations it adds and the
-    /// lemmas and matchers it caches are the copy's, which the task's caller does not get, and it names them from a child of the
-    /// declaration name generator (`DeclNameGenerator.mkChild`), the parent moving past one index.
+    /// A task runs on its own copy of Lean's state (`Core.wrapAsync`) and names what it adds from a child of the
+    /// declaration name generator (`DeclNameGenerator.mkChild`), the parent moving past one index. What it adds for
+    /// Lean code is in the environment of the task's final state, which its caller may take up (`par` restores the
+    /// first successful task's state): it stays, and leaves with that environment when the caller keeps another
+    /// (`forget_unseen`). The auxiliary declarations, lemmas and matchers only the native elaborator holds are the
+    /// task's copy's.
     fn task_begin(rt: &mut Rt<Self>, isolated: bool) {
         let e = rt.host.elab();
         let hb = isolated.then(|| e.m.enter_task_heartbeats());
@@ -339,11 +348,18 @@ impl<C: Core> Host for MetaHost<C> {
     }
     fn task_end(rt: &mut Rt<Self>) {
         let (decls, lemmas, matchers, idx, parents, hb) = rt.host.tasks.pop().expect("a task began");
+        let made: Vec<crate::name::Name> = {
+            let e = rt.host.elab();
+            let decls = e.aux_decls[decls..].iter().map(|d| d.name);
+            let lemmas = e.module_aux_lemmas[lemmas..].iter().map(|l| l.name);
+            decls.chain(lemmas).chain(e.module_matchers[matchers..].iter().map(|m| m.name)).collect()
+        };
+        let lean: rustc_hash::FxHashSet<crate::name::Name> = made.into_iter().filter(|&n| env::bound(rt, n)).collect();
         let e = rt.host.elab();
         if let Some(hb) = hb { e.m.leave_task_heartbeats(hb); }
-        e.aux_decls.truncate(decls);
-        e.module_aux_lemmas.truncate(lemmas);
-        e.module_matchers.truncate(matchers);
+        retain_from(&mut e.aux_decls, decls, |d| lean.contains(&d.name));
+        retain_from(&mut e.module_aux_lemmas, lemmas, |l| lean.contains(&l.name));
+        retain_from(&mut e.module_matchers, matchers, |m| lean.contains(&m.name));
         e.aux_name_idx = idx + 1;
         e.aux_name_parents = parents;
     }

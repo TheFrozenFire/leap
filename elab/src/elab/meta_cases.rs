@@ -347,7 +347,9 @@ impl<C: Core> Elab<C> {
             }
         }
         if !found_target && !self.m.st_ref().lv.is_zero(tl) {
-            return err("induction: recursor can only eliminate into Prop");
+            use crate::meta::msg_data::MsgData;
+            let msg = crate::md!["recursor `", MsgData::Name(ri.name), "` can only eliminate into `Prop`"];
+            return self.throw_named("lean.propRecLargeElim", MsgData::tactic_ex("induction", g, msg));
         }
         let mut recursor = self.m.st().cnst(ri.name, &levels);
         for &p in &ri.params_pos {

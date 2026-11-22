@@ -2259,13 +2259,13 @@ impl<C: Core> Elab<C> {
             let cs: Vec<Name> = self.resolve_global_logged(self.scope.ns, d)?.into_iter().filter(|(_, fs)| fs.is_empty()).map(|(n, _)| n).collect();
             match cs[..] {
                 [n] => found.push(n),
-                [] => errs.push(format!("unknown constant '{}'", self.m.st_ref().names.display(d))),
-                _ => errs.push(format!("ambiguous identifier '{}'", self.m.st_ref().names.display(d))),
+                [] => errs.push(self.unknown_constant(d)),
+                _ => errs.push(format!("ambiguous identifier '{}'", self.m.st_ref().names.display(d)).into()),
             }
         }
         match (&found[..], &errs[..]) {
-            ([], [e]) => err(e.clone()),
-            ([], _) => err(format!("failed to open: {}", errs.join("; "))),
+            ([], [e]) => Err(Ex::Error(e.clone())),
+            ([], _) => err(format!("failed to open: {}", errs.iter().map(|e| e.text()).collect::<Vec<_>>().join("; "))),
             ([n], _) => Ok(*n),
             _ => err(format!("ambiguous identifier '{}'", self.m.st_ref().names.display(x))),
         }

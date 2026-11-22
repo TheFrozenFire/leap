@@ -370,11 +370,14 @@ impl<C: Core> Elab<C> {
 
     // Entry points.
 
+    /// Lean's `elabApp`, under `universeConstraintsCheckpoint`.
     pub fn elab_app_stx(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        let f = stx.arg(0);
-        let (named, args, ellipsis) = self.expand_app_args(stx.arg(1).args());
-        let value = self.elab_app_aux(&f, named, args, ellipsis, expected)?;
-        Ok(self.annotate_rec_app(stx, value))
+        self.universe_constraints_checkpoint(|me| {
+            let f = stx.arg(0);
+            let (named, args, ellipsis) = me.expand_app_args(stx.arg(1).args());
+            let value = me.elab_app_aux(&f, named, args, ellipsis, expected)?;
+            Ok(me.annotate_rec_app(stx, value))
+        })
     }
 
     /// Lean's `expandArgs`: named arguments, positional arguments, and the ellipsis flag.
@@ -902,7 +905,7 @@ impl<C: Core> Elab<C> {
             let rt = self.m.infer(r)?;
             if !self.m.is_prop(rt) {
                 use crate::meta::msg_data::MsgData;
-                return self.throw_named_msg("lean.projNonPropFromProp", crate::md!["Invalid projection: Cannot project a value of non-propositional type", MsgData::Indent(rt),
+                return self.throw_named("lean.projNonPropFromProp", crate::md!["Invalid projection: Cannot project a value of non-propositional type", MsgData::Indent(rt),
                     "\nfrom the expression", MsgData::Indent(e), "\nwhich has propositional type", MsgData::Indent(et)]);
             }
         }

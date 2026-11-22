@@ -246,6 +246,22 @@ def throwInvalidNamedArg (ref : Syntax) (name fn : Name) (validNames : Array Nam
   Term.TermElabM.run' <| Term.throwInvalidNamedArg { ref, name, val := .stx .missing }
     (if fn.isAnonymous then none else some fn) validNames
 
+/-- `elabNotation`'s quotation precheck of its right-hand side with antiquotations `qrhs`, as elaborating the
+`macro_rules` it makes runs it (`elabPrecheckedQuot`'s `runPrecheck`, in the command's term context), for a local
+notation with section variables allowed. Its error is logged. -/
+def precheckNotation (allowSectionVars : Bool) (qrhs : Syntax) : Command.CommandElabM Unit := do
+  let run := Command.runTermElabM fun _ => Term.Quotation.runPrecheck qrhs
+  try
+    if allowSectionVars then
+      Command.withScope (fun sc => { sc with opts := Term.Quotation.quotPrecheck.allowSectionVars.set sc.opts true }) run
+    else
+      run
+  catch ex => logException ex
+
+def precheckNotationCommand : Command.CommandElab := precheckNotation false
+
+def precheckLocalNotationCommand : Command.CommandElab := precheckNotation true
+
 /-- `addLValArg`'s `funMsg`: `f`'s head (eta-reduced), and when `coerced` the function `fPre` it was coerced from. -/
 private def lvalFunMsg (coerced : Bool) (f fPre : Expr) : MessageData :=
   let msg (e : Expr) : MessageData :=

@@ -120,10 +120,11 @@ impl<C: Core> Elab<C> {
 
     /// `realizeGlobalConstNoOverload`.
     pub(super) fn resolve_global_const(&mut self, id: Name) -> R<Name> {
-        let rs = self.resolve_global_logged(self.scope.ns, id)?;
-        match rs.as_slice() {
-            [(n, fs)] if fs.is_empty() => Ok(*n),
-            [] => err(format!("unknown constant '{}'", self.m.st_ref().names.display(id))),
+        // `filterFieldList`: the candidates without fields, an unknown constant when there are none.
+        let cs: Vec<Name> = self.resolve_global_logged(self.scope.ns, id)?.into_iter().filter(|(_, fs)| fs.is_empty()).map(|(n, _)| n).collect();
+        match cs[..] {
+            [n] => Ok(n),
+            [] => Err(Ex::Error(self.unknown_constant(id))),
             _ => err(format!("ambiguous identifier '{}'", self.m.st_ref().names.display(id))),
         }
     }
