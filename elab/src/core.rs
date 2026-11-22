@@ -368,6 +368,9 @@ pub trait Core: 'static {
     fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
     /// Run in the module's exported constant view.
     fn with_exported_lookup<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T;
+    /// Look constants up in the exported view or the declaration's until `leave_view` (`Meta::enter_view`).
+    fn enter_view(&mut self, exported: bool) -> Option<crate::meta::ViewSaved>;
+    fn leave_view(&mut self, saved: Option<crate::meta::ViewSaved>);
     fn is_def_eq_exported(&mut self, t: Expr, s: Expr) -> R<bool>;
     fn is_level_def_eq(&mut self, lhs: crate::level::Level, rhs: crate::level::Level) -> R<bool>;
     fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
@@ -747,6 +750,7 @@ impl Core for Meta {
         &mut self.opts
     }
     fn reset_command_caches(&mut self) {
+        self.view_epoch += 1;
         self.synth.cache.clear();
         self.caches.diagnostic_whnf.clear();
     }
@@ -1174,6 +1178,12 @@ impl Core for Meta {
     }
     fn with_exported_lookup<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
         Meta::with_exported_lookup(self, run)
+    }
+    fn enter_view(&mut self, exported: bool) -> Option<crate::meta::ViewSaved> {
+        Meta::enter_view(self, exported)
+    }
+    fn leave_view(&mut self, saved: Option<crate::meta::ViewSaved>) {
+        Meta::leave_view(self, saved)
     }
     fn is_def_eq_exported(&mut self, t: Expr, s: Expr) -> R<bool> {
         self.with_exported_lookup(|m| m.is_def_eq(t, s))

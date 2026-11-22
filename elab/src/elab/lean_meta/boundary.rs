@@ -217,8 +217,8 @@ fn config_key(meta_ctx: O) -> u64 {
 }
 
 /// Set the engine up for a call from `MetaM` (Meta context, Meta state, Core context and Core state references, all
-/// borrowed): metavariable context, local context, and every Meta setting of the caller's
-/// (`Core::enter_meta_config`).
+/// borrowed): metavariable context, local context, the view of the constants of the caller's environment (the
+/// exported one when it `isExporting`), and every Meta setting of the caller's (`Core::enter_meta_config`).
 pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O, cs_ref: O) -> R<EnteredMeta> {
     sync_context(rt, meta_ctx, ms_ref)?;
     let pending = super::postponed::read_state(rt, ms_ref)?;
@@ -265,7 +265,9 @@ pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx
     let scope = super::messages::enter(rt, super::messages::Caller::Core(cs_ref));
     let outer_depth = rt.host.elab().m.replace_recursion_depth(core_recursion_depth(core_ctx));
     rt.host.fresh_marks.push((mark, cs_ref, scope, outer_depth));
+    let exported = super::env::exporting(unsafe { ctor_get(*cell_val(cs_ref), 0) });
     let engine = &mut rt.host.elab().m;
+    let view = engine.enter_view(exported);
     let config = engine.enter_meta_config(key, zeta_set, univ_approx, in_tc, track, can_unfold);
     let pending = engine.replace_postponed_levels(pending);
     // Core.Context has three object fields followed by the flags `diag` and `suppressElabErrors`.
@@ -274,7 +276,7 @@ pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx
     let reduction = diagnostics.then(|| std::mem::take(engine.reduction_diagnostics()));
     let smart_unfolding = engine.enter_smart_unfolding(super::options::smart_unfolding(core_ctx));
     Ok(EnteredMeta { config: Some(config), pending, core_ctx, meta_ctx, reduction,
-        outer_diagnostics, smart_unfolding })
+        outer_diagnostics, smart_unfolding, view })
 }
 
 /// The recursion reader of a Lean call, including changes made directly to `Core.Context`.
@@ -350,6 +352,7 @@ pub(super) struct EnteredMeta {
     reduction: Option<crate::meta::diagnostics::Reduction>,
     outer_diagnostics: bool,
     smart_unfolding: Option<Box<crate::meta::SmartUnfoldingSaved>>,
+    view: Option<crate::meta::ViewSaved>,
 }
 
 /// Enter a `MetaM` operation that does not use the caller's Meta configuration.
@@ -358,7 +361,7 @@ fn enter_independent<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ct
     let pending = super::postponed::read_state(rt, ms_ref)?;
     let pending = rt.host.elab().m.replace_postponed_levels(pending);
     Ok(EnteredMeta { config: None, pending, core_ctx, meta_ctx, reduction: None,
-        outer_diagnostics: rt.host.elab().m.opts().diagnostics, smart_unfolding: None })
+        outer_diagnostics: rt.host.elab().m.opts().diagnostics, smart_unfolding: None, view: None })
 }
 
 /// After the call: write what the engine added that Lean reaches from `roots` (the call's results) into
@@ -433,6 +436,7 @@ fn exit_meta<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, publish: b
     engine.opts_mut().diagnostics = old.outer_diagnostics;
     let reduction = old.reduction.map(|outer| std::mem::replace(engine.reduction_diagnostics(), outer));
     let tracked = engine.exit_meta_config(config);
+    engine.leave_view(old.view);
     // The names Lean's implementation would have drawn during the call.
     let (mark, cs_ref, scope, outer_depth) = rt.host.fresh_marks.pop().expect("an engine call's entry mark");
     rt.host.elab().m.replace_recursion_depth(outer_depth);
@@ -1876,7 +1880,13 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
             super::env::with_forwarded_extensions(rt, unsafe { ctor_get(state.0, 0) }, |rt| {
                 super::options::with_native_from(rt, outer_options, opts, |rt| {
                     let el = rt.host.elab();
-                    if let Err(ex) = el.elab_nested_command(stx) {
+                    // In the caller's environment's scope, public when it `isExporting` (`withExporting`).
+                    let exporting = el.exporting();
+                    let outer = std::mem::replace(&mut el.command_exporting, super::env::exporting(unsafe { ctor_get(state.0, 0) }));
+                    let r = el.elab_nested_command(stx);
+                    el.command_exporting = outer;
+                    el.set_exporting(exporting);
+                    if let Err(ex) = r {
                         if let crate::meta::Ex::Error(_) = ex && let Some(report) = el.m.take_kernel_report() {
                             return Ok(Some(report));
                         }
