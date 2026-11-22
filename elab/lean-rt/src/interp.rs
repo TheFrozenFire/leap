@@ -408,8 +408,9 @@ impl<H: Host> std::ops::IndexMut<usize> for Functions<H> {
 pub trait Host: Sized {
     /// Native context in which newly allocated mutable cells may retain external handles.
     fn cell_context(_: &mut Rt<Self>) -> usize { 0 }
-    /// An owned value that can outlive the current native context, from a borrowed value.
-    fn retain_value(_: &mut Rt<Self>, value: O) -> R<O> { inc(value); Ok(value) }
+    /// An owned value that can outlive the current native context, from a borrowed value about to replace `previous`
+    /// (borrowed, a scalar when the cell is empty), the cell's value it retained before.
+    fn retain_cell_value(_: &mut Rt<Self>, value: O, _previous: O) -> R<O> { inc(value); Ok(value) }
     fn ext_tag(rt: &mut Rt<Self>, o: O) -> R<usize>;
     /// Field `i` of an external object, as a value the object keeps alive.
     fn ext_proj(rt: &mut Rt<Self>, o: O, i: usize) -> R<O>;
@@ -897,9 +898,11 @@ impl<H: Host> Rt<H> {
             && !self.trace && self.profile.is_none()
         {
             self.frames.push(f);
-            let metered = self.meter_switch(if self.fns[f as usize].host { 2 } else { 1 });
-            let result = pf(self, args);
-            self.meter_switch(metered);
+            let result = if self.meter.is_none() {
+                pf(self, args)
+            } else {
+                self.call_metered_native_primitive(f, pf, args)
+            };
             while owned != 0 {
                 dec(args[owned.trailing_zeros() as usize] as O);
                 owned &= owned - 1;
@@ -909,6 +912,16 @@ impl<H: Host> Rt<H> {
             return Ok(r);
         }
         self.call(f, args)
+    }
+
+    #[cfg(not(feature = "rc-check"))]
+    #[cold]
+    #[inline(never)]
+    fn call_metered_native_primitive(&mut self, f: u32, primitive: Prim<H>, args: &[u64]) -> R<u64> {
+        let metered = self.meter_switch(if self.fns[f as usize].host { 2 } else { 1 });
+        let result = primitive(self, args);
+        self.meter_switch(metered);
+        result
     }
 
     /// Whether `f`'s value is computed and cached (a constant).
@@ -2528,7 +2541,7 @@ mod tests {
             fn ext_proj(_: &mut Rt<Self>, _: O, _: usize) -> R<O> { unreachable!() }
             fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
             fn cell_context(_: &mut Rt<Self>) -> usize { 7 }
-            fn retain_value(rt: &mut Rt<Self>, value: O) -> R<O> {
+            fn retain_cell_value(rt: &mut Rt<Self>, value: O, _previous: O) -> R<O> {
                 rt.host.calls += 1;
                 if rt.host.fail { return trap("retaining escaped value"); }
                 inc(value); Ok(value)
