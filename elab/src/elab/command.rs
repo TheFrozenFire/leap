@@ -2320,7 +2320,7 @@ impl<C: Core> Elab<C> {
             self.level_names = self.scope.univs.clone();
             let lctx = self.m.lctx();
             let before = self.aux_decls.len();
-            let r = self.with_command_aux_names(|me| me.elab_section_vars(&vars));
+            let r = self.with_command_aux_names(|me| me.elab_section_vars(&vars, first_new));
             self.m.set_lctx(lctx);
             r?;
             let made: Vec<super::decl::AuxDecl> = self.aux_decls.drain(before..).collect();
