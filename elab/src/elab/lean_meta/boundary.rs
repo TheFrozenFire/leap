@@ -480,13 +480,13 @@ fn enter_aux_decls<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O) -> R<usize> {
         let alt = rt.host.hs.fvar_alts.get(&key).and_then(|xs| xs.iter().copied().find(|x| here.contains(x)));
         let Some(x) = alt.or_else(|| rt.host.hs.fvar_of.get(&key).copied()) else {
             dec(ds);
-            rt.host.elab().aux_rec_decls.truncate(before);
+            std::rc::Rc::make_mut(&mut rt.host.elab().aux_rec_decls).truncate(before);
             return trap("an auxiliary declaration the engine does not know");
         };
         let n = super::syntax::native_name(&mut rt.host, n);
         let e = rt.host.elab();
         if e.aux_rec_name(x).is_none() {
-            e.aux_rec_decls.push((x, n));
+            std::rc::Rc::make_mut(&mut e.aux_rec_decls).push((x, n));
         }
     }
     dec(ds);
@@ -645,7 +645,8 @@ fn whnf_easy_cases_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                     inc(e);
                     return ok(e);
                 }
-                let impl_detail = unsafe { *ctor_scalar(decl, 5, 1) } == 1;
+                // `LocalDecl.isImplementationDetail`: any kind but `default`.
+                let impl_detail = unsafe { *ctor_scalar(decl, 5, 1) } != 0;
                 let zeta_delta = config_key(meta_ctx) >> 15 & 1 == 1;
                 if !impl_detail && !zeta_delta && !in_zeta_delta_set(rt, meta_ctx, id)? {
                     inc(e);
@@ -908,7 +909,9 @@ fn synth_instance_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // What Lean code brought into force in its environment (`classical`, `open … in`, its instances).
     let env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
     let r = traced_meta(rt, a[4] as O, |rt| {
-        super::overlay::with(rt, env, |rt| Ok(rt.host.elab().m.synth_instance(ty)))
+        super::overlay::with(rt, env, |rt| {
+            Ok(rt.host.elab().with_exporting(super::env::exporting(env), |elab| elab.m.synth_instance(ty)))
+        })
     });
     rt.host.elab().m.set_lctx(c);
     let r = entered_try!(rt, a[3] as O, old, r);
@@ -1982,7 +1985,7 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let aux0 = entered_try!(rt, ms_ref, old, enter_aux_decls(rt, meta_ctx));
     let auto = enter_auto_bound(rt, a[4] as O);
     if auto.is_err() {
-        rt.host.elab().aux_rec_decls.truncate(aux0);
+        std::rc::Rc::make_mut(&mut rt.host.elab().aux_rec_decls).truncate(aux0);
     }
     let outer_auto = entered_try!(rt, ms_ref, old, auto);
     let outer = std::mem::replace(&mut rt.host.elab().may_postpone, may_postpone);
@@ -1993,7 +1996,7 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let r = super::term_reader::with_caller(rt, a[4] as O, a[8] as O, |rt|
         with_error_recovery(rt, a[4] as O, |rt| with_term_levels(rt, a[5] as O, |rt|
             super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0))))).and_then(|r| r);
-    rt.host.elab().aux_rec_decls.truncate(aux0);
+    std::rc::Rc::make_mut(&mut rt.host.elab().aux_rec_decls).truncate(aux0);
     let r = r.and_then(|r| commit_command_aux(rt, a[8] as O, a[9] as O).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.host.elab().may_postpone = outer;
     rt.host.elab().holes_as_synthetic_opaque = outer_holes;
@@ -2044,14 +2047,14 @@ fn term_callback_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64],
     let aux0 = entered_try!(rt, ms_ref, old, enter_aux_decls(rt, meta_ctx));
     let auto = enter_auto_bound(rt, a[2] as O);
     if auto.is_err() {
-        rt.host.elab().aux_rec_decls.truncate(aux0);
+        std::rc::Rc::make_mut(&mut rt.host.elab().aux_rec_decls).truncate(aux0);
     }
     let outer_auto = entered_try!(rt, ms_ref, old, auto);
     let outer = std::mem::replace(&mut rt.host.elab().may_postpone, may_postpone);
     let trees0 = rt.host.elab().info.trees.len();
     let r = super::term_reader::with_caller(rt, a[2] as O, a[6] as O, |rt| with_error_recovery(rt, a[2] as O, |rt| with_term_levels(rt, a[3] as O, |rt|
         super::options::with_core_rt(rt, a[6] as O, a[7] as O, |rt| call(rt, expected))))).and_then(|r| r);
-    rt.host.elab().aux_rec_decls.truncate(aux0);
+    std::rc::Rc::make_mut(&mut rt.host.elab().aux_rec_decls).truncate(aux0);
     let r = r.and_then(|r| commit_command_aux(rt, a[6] as O, a[7] as O).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.host.elab().may_postpone = outer;
     rt.host.elab().auto_bound = outer_auto;

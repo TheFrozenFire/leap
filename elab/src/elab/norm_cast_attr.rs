@@ -5,7 +5,7 @@ use super::Elab;
 use super::instances::AttrKind;
 use crate::core::Core;
 use crate::expr::{E, Expr};
-use crate::meta::{Ex, R};
+use crate::meta::{Ex, R, err};
 use crate::meta::msg_data::MsgData;
 use crate::name::Name;
 use crate::syntax::Syntax;
@@ -24,19 +24,28 @@ impl<C: Core> Elab<C> {
         self.m.set_hidden(&[]);
         let kind = AttrKind::of(&inst.arg(0));
         let attr = inst.arg(1);
-        let prio = if attr.arg(2).nargs() > 0 { self.priority(&attr.arg(2).arg(0))? } else { 1000 };
-        let label = if attr.arg(1).nargs() > 0 {
-            match self.text(&attr.arg(1)).trim() {
-                "elim" => Label::Elim,
-                "move" => Label::Move,
-                _ => Label::Squash,
-            }
+        let prio = match self.syntax_nat_lit(&attr.arg(2).arg(0)) {
+            Some(n) => u32::try_from(n).map_err(|_| Ex::error("invalid priority"))?,
+            None => super::simp::DEFAULT_PRIO,
+        };
+        let label_stx = attr.arg(1).arg(0);
+        let label = if label_stx.kind() == self.k.str && label_stx.nargs() == 1 {
+            label_stx.arg(0).atom_val().and_then(super::syntax_cmds::decode_str)
         } else {
-            let ty = self.m.find(decl).map(|c| c.ty).ok_or_else(|| Ex::Error("unknown constant".into()))?;
-            let lctx = self.m.lctx();
-            let r = self.classify_type(ty);
-            self.m.set_lctx(lctx);
-            r?
+            None
+        };
+        let label = match label.as_deref() {
+            Some("elim") => Label::Elim,
+            Some("move") => Label::Move,
+            Some("squash") => Label::Squash,
+            Some(_) => return err("invalid `norm_cast` label"),
+            None => {
+                let ty = self.m.find(decl).map(|c| c.ty).ok_or_else(|| Ex::error("unknown constant"))?;
+                let lctx = self.m.lctx();
+                let result = self.classify_type(ty);
+                self.m.set_lctx(lctx);
+                result?
+            }
         };
         let set = |me: &mut Self, s: &str| me.m.n(s);
         match label {

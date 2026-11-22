@@ -2,11 +2,18 @@
 use crate::core::Core;
 use crate::expr::{E, Expr};
 use crate::level::{LNode, Level};
-use super::{Ctx, Delayed, MVarDecl};
+use super::{Ctx, Delayed, MVarDecl, Meta, diagnostic_state::{Bindings, Version}};
 use rustc_hash::FxHashSet;
 
 pub(crate) fn reachable<C: Core>(
     m: &mut C, roots: Vec<Expr>, fresh: &[u32], include: impl Fn(u32) -> bool,
+) -> (FxHashSet<u32>, FxHashSet<u32>) {
+    reachable_at(m, roots, fresh, include, None)
+}
+
+fn reachable_at<C: Core>(
+    m: &mut C, roots: Vec<Expr>, fresh: &[u32], include: impl Fn(u32) -> bool,
+    bindings: Option<&Bindings>,
 ) -> (FxHashSet<u32>, FxHashSet<u32>) {
     let mut stack = roots;
     let mut out = FxHashSet::default();
@@ -26,8 +33,10 @@ pub(crate) fn reachable<C: Core>(
         match m.st_ref().get(e) {
             E::MVar(j) => {
                 // An undeclared metavariable is Lean's own, declared in Lean's context.
-                if include(j) && m.mdecl(j).declared() && out.insert(j) {
-                    let (ty, mut c) = (m.mdecl(j).ty, m.mdecl(j).lctx);
+                if !include(j) { continue; }
+                let decl = bindings.and_then(|b| b.decls.get(&j)).unwrap_or_else(|| m.mdecl(j));
+                if decl.declared() && out.insert(j) {
+                    let (ty, mut c) = (decl.ty, decl.lctx);
                     stack.push(ty);
                     while ctxs.insert(c.0) {
                         let Some((prev, x)) = m.ctx_tail(c) else { break; };
@@ -36,10 +45,10 @@ pub(crate) fn reachable<C: Core>(
                         stack.extend(d.val);
                         c = prev;
                     }
-                    if let Some(v) = m.assignment(j) {
+                    if let Some(v) = bindings.and_then(|b| b.assignments.get(&j)).copied().unwrap_or_else(|| m.assignment(j)) {
                         stack.push(v);
                     }
-                    if let Some(p) = m.delayed(j).map(|d| d.pending) {
+                    if let Some(p) = bindings.and_then(|b| b.delayed.get(&j)).map_or_else(|| m.delayed(j), Option::as_ref).map(|d| d.pending) {
                         let pe = m.st().mvar(p);
                         stack.push(pe);
                     }
@@ -61,7 +70,7 @@ pub(crate) fn reachable<C: Core>(
         match m.st_ref().lv.get(l) {
             LNode::MVar(i) => {
                 universe.insert(i);
-                levels.extend(m.lassignment(i));
+                levels.extend(bindings.and_then(|b| b.level_assignments.get(&i)).copied().unwrap_or_else(|| m.lassignment(i)));
             }
             LNode::Succ(l) => levels.push(l),
             LNode::Max(a, b) | LNode::IMax(a, b) => levels.extend([a, b]),
@@ -69,6 +78,70 @@ pub(crate) fn reachable<C: Core>(
         }
     }
     (out, universe)
+}
+
+/// The parts of a native reader that a diagnostic names. The local telescope and term
+/// handles are shared within a declaration. The context version holds both sides of any
+/// rollback that crosses it.
+pub struct DiagnosticReader {
+    local: Ctx,
+    depth: u32,
+    config: u64,
+    version: Version,
+    auxiliary: super::aux::DiagnosticView,
+    matchers: im::HashMap<crate::name::Name, crate::info::MatcherInfo, rustc_hash::FxBuildHasher>,
+    exporting: bool,
+    module: bool,
+}
+
+impl DiagnosticReader {
+    pub(crate) fn capture(m: &mut Meta) -> Self {
+        Self {
+            local: m.lctx,
+            depth: m.depth,
+            config: Core::meta_config_key(m),
+            version: m.diagnostic_versions.capture(m.trail.len()),
+            auxiliary: m.aux.diagnostic_view(),
+            matchers: m.info.matchers.clone(),
+            exporting: m.exported_lookup,
+            module: m.is_export_module(),
+        }
+    }
+
+    pub(crate) fn project(&self, m: &mut Meta, roots: &[Expr]) -> DiagnosticContext {
+        let bindings = self.version.bindings(m);
+        let mut roots = roots.to_vec();
+        for x in m.ctx_fvars(self.local) {
+            let decl = m.fdecl(x);
+            roots.push(decl.ty);
+            roots.extend(decl.val);
+        }
+        let (exprs, levels) = reachable_at(m, roots, &[], |_| true, Some(&bindings));
+        let mut exprs = exprs.into_iter().map(|i| {
+            let decl = bindings.decls.get(&i).unwrap_or_else(|| m.mdecl(i)).clone();
+            let value = bindings.assignments.get(&i).copied().unwrap_or_else(|| m.assignment(i));
+            let delayed = bindings.delayed.get(&i).map_or_else(|| Core::delayed(m, i), Option::as_ref).cloned();
+            (i, decl, value, delayed)
+        }).collect::<Vec<_>>();
+        let mut levels = levels.into_iter().map(|i| {
+            let depth = bindings.level_depths.get(&i).copied().unwrap_or_else(|| m.lmvar_depth(i));
+            let value = bindings.level_assignments.get(&i).copied().unwrap_or_else(|| m.lassignment(i));
+            (i, depth, value)
+        }).collect::<Vec<_>>();
+        exprs.sort_unstable_by_key(|d| d.0);
+        levels.sort_unstable_by_key(|d| d.0);
+        let mut seen = FxHashSet::default();
+        let auxiliary = self.auxiliary.iter().rev().filter(|entry| seen.insert(entry.constant.name)).filter_map(|entry| {
+            let constant = entry.get(self.exporting)?.clone();
+            let export = match (self.module, entry.exported, constant.value()) {
+                (false, _, _) => crate::modules::Exported::AsIs,
+                (true, crate::modules::Exported::Axiom, None) => crate::modules::Exported::AsIs,
+                (_, export, _) => export,
+            };
+            Some(DiagnosticAuxiliary { matcher: self.matchers.get(&constant.name).cloned(), constant, export })
+        }).collect();
+        DiagnosticContext { local: self.local, depth: self.depth, config: self.config, exprs, levels, auxiliary }
+    }
 }
 
 pub(crate) struct DiagnosticAuxiliary {
@@ -79,54 +152,14 @@ pub(crate) struct DiagnosticAuxiliary {
 
 /// A pure Meta exception leaves the inference telescope before the elaborator can capture
 /// its Lean reader. Keep the exception's local context and the bindings it could observe.
-pub(crate) struct DiagnosticContext {
+pub struct DiagnosticContext {
     pub local: Ctx,
     pub depth: u32,
     pub config: u64,
     pub exprs: Vec<(u32, MVarDecl, Option<Expr>, Option<Delayed>)>,
     pub levels: Vec<(u32, u32, Option<Level>)>,
-    pub auxiliary: Vec<DiagnosticAuxiliary>,
+    pub(crate) auxiliary: Vec<DiagnosticAuxiliary>,
 }
-
-impl DiagnosticContext {
-    pub(crate) fn capture<C: Core>(m: &mut C, roots: &[Expr]) -> Self {
-        let local = m.lctx();
-        let mut roots = roots.to_vec();
-        for x in m.ctx_fvars(local) {
-            let decl = m.fdecl(x);
-            roots.push(decl.ty);
-            roots.extend(decl.val);
-        }
-        let (exprs, levels) = reachable(m, roots, &[], |_| true);
-        let mut exprs = exprs.into_iter().map(|i| {
-            (i, m.mdecl(i).clone(), m.assignment(i), m.delayed(i).cloned())
-        }).collect::<Vec<_>>();
-        let mut levels = levels.into_iter().map(|i| (i, m.lmvar_depth(i), m.lassignment(i))).collect::<Vec<_>>();
-        exprs.sort_unstable_by_key(|d| d.0);
-        levels.sort_unstable_by_key(|d| d.0);
-        Self { local, depth: m.mctx_depth(), config: m.meta_config_key(), exprs, levels, auxiliary: Self::auxiliary_constants(m) }
-    }
-    pub(crate) fn auxiliary_constants<C: Core>(m: &C) -> Vec<DiagnosticAuxiliary> {
-        use crate::modules::Exported;
-        let mut seen = rustc_hash::FxHashSet::default();
-        m.aux_constants().rev().filter(|c| seen.insert(c.name)).filter_map(|c| {
-            let c = m.find(c.name)?;
-            let public = if !m.contains_public(c.name) {
-                Exported::Absent
-            } else if c.value().is_none() || m.has_exposed_body(c.name) {
-                Exported::AsIs
-            } else {
-                Exported::Axiom
-            };
-            Some(DiagnosticAuxiliary {
-                constant: c.clone(),
-                export: public,
-                matcher: m.info().matchers.get(&c.name).cloned(),
-            })
-        }).collect()
-    }
-}
-
 
 impl super::Meta {
     /// The message composed of `parts`, captured at the exception for the elaborator to render.
@@ -134,10 +167,8 @@ impl super::Meta {
         let data = super::msg_data::MsgData::Compose(parts);
         let mut text = String::new();
         data.render(&mut |e| crate::pp::pp(&*self, e, 8), &self.st.names, &mut text);
-        let mut roots = Vec::new();
-        data.roots(&mut self.st, &mut roots);
-        let msg = super::Msg::Data { data: std::rc::Rc::new(data), roots };
-        let ctx = DiagnosticContext::capture(self, &msg.roots());
+        let msg = super::Msg::Data { data: std::rc::Rc::new(data) };
+        let ctx = DiagnosticReader::capture(self);
         let data = crate::elab::lean_meta::StructuredMessage::native(ctx, msg);
         super::ErrMsg::from(text).with_structure(data)
     }

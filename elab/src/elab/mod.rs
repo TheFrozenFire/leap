@@ -103,7 +103,7 @@ pub enum OpenDecl {
 #[derive(Clone, Debug, Default)]
 pub struct Scope {
     pub ns: Name,
-    pub opens: Vec<OpenDecl>,
+    pub opens: std::rc::Rc<Vec<OpenDecl>>,
     pub univs: Vec<Name>,
     /// Unique section-variable names from Lean's `include` and `omit` commands.
     pub includes: Vec<Name>,
@@ -114,8 +114,8 @@ pub struct Scope {
     /// Local instances with their priorities, in the order they were added.
     pub local_instances: Vec<(Name, u32)>,
     pub erased_instances: Vec<Name>,
-    /// `attribute [-simp]` declarations.
-    pub erased_simp: Vec<Name>,
+    /// The simprocs `attribute [-simp]` erased (the simproc attribute's `erase`).
+    pub erased_simprocs: Vec<Name>,
     /// The innermost scope that delimits local simp entries.
     pub simp_depth: usize,
     pub local_red: Vec<(Name, crate::info::Red)>,
@@ -146,8 +146,17 @@ pub struct Scope {
 pub struct LocalAttrs {
     instances: Vec<(Name, u32)>,
     erased_instances: Vec<Name>,
-    erased_simp: Vec<Name>,
+    erased_simprocs: Vec<Name>,
     red: Vec<(Name, crate::info::Red)>,
+}
+
+/// Compiler diagnostics for a declaration group. The variants match `Leap.CompileErrors`.
+#[derive(Clone, Copy, Debug)]
+#[repr(u8)]
+enum CompileErrors {
+    Report,
+    Ignore,
+    MetaOnly,
 }
 
 impl Scope {
@@ -165,21 +174,21 @@ impl Scope {
     }
 
     fn local_attrs_len(&self) -> [usize; 4] {
-        [self.local_instances.len(), self.erased_instances.len(), self.erased_simp.len(), self.local_red.len()]
+        [self.local_instances.len(), self.erased_instances.len(), self.erased_simprocs.len(), self.local_red.len()]
     }
     /// The local attribute entries added since the lengths `local_attrs_len` gave.
     fn local_attrs_since(&self, [a, b, c, d]: [usize; 4]) -> LocalAttrs {
         LocalAttrs {
             instances: self.local_instances[a..].to_vec(),
             erased_instances: self.erased_instances[b..].to_vec(),
-            erased_simp: self.erased_simp[c..].to_vec(),
+            erased_simprocs: self.erased_simprocs[c..].to_vec(),
             red: self.local_red[d..].to_vec(),
         }
     }
     fn add_local_attrs(&mut self, l: LocalAttrs) {
         self.local_instances.extend(l.instances);
         self.erased_instances.extend(l.erased_instances);
-        self.erased_simp.extend(l.erased_simp);
+        self.erased_simprocs.extend(l.erased_simprocs);
         self.local_red.extend(l.red);
     }
 }
@@ -202,7 +211,7 @@ pub enum SynthKind {
 #[derive(Debug)]
 pub struct SavedTermContext {
     err_to_sorry: bool,
-    opens: Vec<OpenDecl>,
+    opens: std::rc::Rc<Vec<OpenDecl>>,
     scope_options: lean_meta::ScopeOptions,
     inherited_options: lean_meta::SavedOptions,
     reader: lean_meta::TermReader,
@@ -241,6 +250,7 @@ pub struct Elab<C: Core> {
     pub m: C,
     reference: Syntax,
     messages: log::MessageLog,
+    pending_diagnostics: lean_meta::Captures,
     traces: lean_meta::traces::Traces,
     module_messages: log::ModuleMessages,
     /// Where each declaration the module added was added (`addDecl`'s reference), for the kernel's later refusal.
@@ -261,7 +271,7 @@ pub struct Elab<C: Core> {
     /// The short name of the declaration being elaborated (Lean's `shortDeclName`), for recursive calls.
     pub decl_short: Name,
     /// Lean's `auxDeclToFullName`: the locals standing for definitions being defined, with their full names.
-    pub aux_rec_decls: Vec<(u32, Name)>,
+    pub aux_rec_decls: std::rc::Rc<Vec<(u32, Name)>>,
     /// Equation generation locally disables tactic hygiene for its binder names.
     suppress_tactic_hygiene: bool,
     /// The index of the command's declaration name generator (`auxDeclNGen` outside declarations, prefix
@@ -377,9 +387,8 @@ pub struct Elab<C: Core> {
     pub auto_bound_forbidden: Vec<Name>,
     /// The auxiliary declarations the current declaration's elaboration added, in order.
     pub aux_decls: Vec<decl::AuxDecl>,
-    /// The definitions Lean's elaboration compiles, a group per `compileDecl` with whether it is in a `noncomputable
-    /// section`, in order, until the command's constants are added.
-    pub compile_queue: Vec<(Vec<Name>, bool)>,
+    /// Declaration groups and their compiler diagnostic policies, in elaboration order.
+    compile_queue: Vec<(Vec<Name>, CompileErrors)>,
     /// The declaration's `afterCompilation` attributes, in source order.
     pub after_compile: Vec<(Name, crate::syntax::Syntax, AttrCtx)>,
     /// Declarations whose class reducibility is checked after compilation-time attributes.
@@ -561,6 +570,7 @@ impl<C: Core> Elab<C> {
             m,
             reference: Syntax::missing(),
             messages: Default::default(),
+            pending_diagnostics: Default::default(),
             traces: Default::default(),
             module_messages: Default::default(),
             decl_refs: Default::default(),
@@ -574,7 +584,7 @@ impl<C: Core> Elab<C> {
             new_entries: Vec::new(),
             in_file: false,
             decl_short: Name::ANON,
-            aux_rec_decls: Vec::new(),
+            aux_rec_decls: Default::default(),
             suppress_tactic_hygiene: false,
             command_aux_name_idx: 1,
             effects: command::CommandEffects::default(),
@@ -712,11 +722,13 @@ impl<C: Core> Elab<C> {
         let large_scratch = self.in_file && self.m.st_ref().ex.local_len() >= 1 << 20;
         // The info trees recorded so far outlive the declaration's terms as Lean's.
         self.freeze_info_trees();
+        let forwarded = lean_meta::in_forwarded_command::<C>();
+        if !forwarded { self.freeze_diagnostics(); }
         for r in std::mem::take(&mut self.aux_restore).into_iter().rev() {
             self.undo_aux(r);
         }
         // A command Lean code has the engine elaborate keeps the engine's terms: the Lean code holds some.
-        if lean_meta::in_forwarded_command::<C>() {
+        if forwarded {
             self.m.reset_settings();
         } else {
             self.m.reset();
@@ -753,7 +765,7 @@ impl<C: Core> Elab<C> {
         self.auto_bound = None;
         self.auto_bound_forbidden.clear();
         self.aux_decls.clear();
-        self.aux_rec_decls.clear();
+        std::rc::Rc::make_mut(&mut self.aux_rec_decls).clear();
         self.simp_unify_failed.clear();
         self.simp_const_thms_decl.clear();
         self.omega_heads.clear();
@@ -1192,6 +1204,9 @@ impl<C: Core> Elab<C> {
         self.synthesize_using_default()
     }
     fn synthesize_using_default(&mut self) -> R<bool> {
+        if !self.pending.iter().any(|id| matches!(self.synth.get(id), Some(SynthKind::TypeClass { .. }))) {
+            return Ok(false);
+        }
         let pending = self.pending.clone();
         for prio in self.default_prios() {
             for &id in &pending {
@@ -1267,20 +1282,39 @@ impl<C: Core> Elab<C> {
     pub fn with_synthesize<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.with_synthesize_as(Postpone::No, f)
     }
-    /// `withSynthesize (postpone := .yes)`: synthesize what can be, leave the rest pending.
+    /// `withSynthesize (postpone := .yes)`: synthesize terms and try default instances.
     pub fn with_synthesize_partial<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.with_synthesize_as(Postpone::Yes, f)
+    }
+    /// `withSynthesizeLight`: synthesize new terms without trying default instances.
+    pub(super) fn with_synthesize_light<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.with_synthesis_scope(|me| {
+            let value = f(me)?;
+            me.synthesize(Postpone::Yes)?;
+            Ok(value)
+        })
     }
     pub(super) fn with_synthesize_as<T>(&mut self, postpone: Postpone, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.with_synthesize_stuck_tc(postpone, false, f)
     }
     /// `withSynthesize` whose synthesis is `synthesizeSyntheticMVars (postpone) (ignoreStuckTC)`.
     pub(super) fn with_synthesize_stuck_tc<T>(&mut self, postpone: Postpone, ignore_stuck_tc: bool, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.with_synthesis_scope(|me| {
+            let value = f(me)?;
+            me.synthesize_stuck_tc(postpone, ignore_stuck_tc)?;
+            if postpone == Postpone::Yes {
+                me.synthesize_default_loop()?;
+            }
+            Ok(value)
+        })
+    }
+
+    fn with_synthesis_scope<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let saved = std::mem::take(&mut self.pending);
-        let r = f(self).and_then(|x| self.synthesize_stuck_tc(postpone, ignore_stuck_tc).map(|()| x));
+        let result = f(self);
         let new = std::mem::replace(&mut self.pending, saved);
         self.pending.extend(new);
-        r
+        result
     }
     /// `synthesizeSyntheticMVars (postpone)`.
     pub fn synthesize(&mut self, postpone: Postpone) -> R<()> {
@@ -1356,6 +1390,10 @@ impl<C: Core> Elab<C> {
     /// they make progress.
     pub fn synthesize_with_defaults(&mut self) -> R<()> {
         self.synthesize(Postpone::Yes)?;
+        self.synthesize_default_loop()
+    }
+
+    fn synthesize_default_loop(&mut self) -> R<()> {
         while self.synthesize_using_default()? {
             self.synthesize(Postpone::Yes)?;
         }
@@ -1623,10 +1661,14 @@ impl<C: Core> Elab<C> {
         self.m.st().mdata(kv, e)
     }
 
+    /// Lean's `blockImplicitLambda` checks syntax after stripping parentheses.
     fn blocks_implicit_lambda(&self, stx: &Syntax) -> bool {
         let k = stx.kind();
         let kk = &self.k;
-        if k == kk.explicit || k == kk.no_implicit_lambda || k == kk.type_ascription && false || k == kk.hole || k == kk.synthetic_hole {
+        if k == kk.paren {
+            return self.blocks_implicit_lambda(&stx.arg(1));
+        }
+        if k == kk.explicit || k == kk.no_implicit_lambda || k == kk.type_ascription || k == kk.hole || k == kk.synthetic_hole {
             return true;
         }
         // `isTacticBlock` and `isExplicitApp`.
@@ -1634,19 +1676,11 @@ impl<C: Core> Elab<C> {
             return true;
         }
         if k == kk.fun_ {
-            // `fun {x} => ...` with an implicit first binder.
             let b = stx.arg(1);
             if b.kind() == kk.basic_fun {
-                let bs = b.arg(0);
-                if let Some(first) = bs.args().first()
-                    && (first.kind() == kk.implicit_binder || first.kind() == kk.inst_binder || first.kind() == kk.strict_implicit_binder)
-                {
-                    return true;
-                }
+                return b.arg(0).args().iter().any(|binder|
+                    binder.kind() == kk.implicit_binder || binder.kind() == kk.inst_binder);
             }
-        }
-        if k == kk.paren || k == kk.hygienic_paren {
-            return self.blocks_implicit_lambda(&stx.arg(1));
         }
         false
     }
@@ -2014,20 +2048,28 @@ impl<C: Core> Elab<C> {
         let max = self.m.opts().max_universe_offset;
         match text.parse::<u64>() {
             Ok(v) if v <= max => Ok(v),
-            _ => err(format!("Universe level offset `{text}` exceeds maximum offset `{max}`\n\nNote: This code is probably misusing universe levels, since they are usually small natural numbers. If you are confident this is not the case, you can increase the limit using `set_option maxUniverseOffset <limit>`")),
+            _ => self.throw_msg(crate::md![
+                format!("Universe level offset `{text}` exceeds maximum offset `{max}`"),
+                crate::meta::msg_data::MsgData::Note(vec!["This code is probably misusing universe levels, since they are usually small natural numbers. If you are confident this is not the case, you can increase the limit using `set_option maxUniverseOffset <limit>`".into()]),
+            ]),
         }
     }
 
+    /// Lean's `elabLevel`, at the level's syntax (`withRef stx`).
     pub fn elab_level(&mut self, stx: &Syntax) -> R<Level> {
+        self.with_ref(stx, |me| me.elab_level_core(stx))
+    }
+
+    fn elab_level_core(&mut self, stx: &Syntax) -> R<Level> {
         let k = stx.kind();
         if k == self.k.level_num || k == self.k.num {
-            let v = self.with_ref(stx, |e| e.universe_offset(stx.arg(0).atom_val().unwrap_or("0")))?;
+            let v = self.universe_offset(stx.arg(0).atom_val().unwrap_or("0"))?;
             return Ok(self.m.st().lv.of_nat(v));
         }
         if k == self.k.level_add_lit {
             let l = self.elab_level(&stx.arg(0))?;
             let n = stx.arg(2);
-            let v = self.with_ref(stx, |e| e.universe_offset(n.arg(0).atom_val().or(n.atom_val()).unwrap_or("0")))?;
+            let v = self.universe_offset(n.arg(0).atom_val().or(n.atom_val()).unwrap_or("0"))?;
             return Ok(self.m.st().lv.add_offset(l, v));
         }
         let kk = &self.k;
@@ -2051,7 +2093,8 @@ impl<C: Core> Elab<C> {
         if let Some(n) = stx.ident_name() {
             if !self.level_names.contains(&n) {
                 if self.auto_bound.is_none() || !self.auto_bound_level_ok(n) {
-                    return err(format!("unknown universe level {}", self.m.st().names.display(n)));
+                    use crate::meta::msg_data::MsgData;
+                    return self.throw_msg(crate::md!["unknown universe level `", MsgData::Name(n), "`"]);
                 }
                 self.level_names.push(n);
             }
@@ -2060,7 +2103,7 @@ impl<C: Core> Elab<C> {
         if stx.kind() == self.k.level_ident {
             return self.elab_level(&stx.arg(0));
         }
-        err(format!("unsupported level syntax {}", self.m.st().names.display(k)))
+        self.throw_msg(crate::md!["unexpected universe level syntax kind"])
     }
 
     /// A fresh universe parameter `u_i`, the first unused (`mkFreshLevelParam`), the newest of `level_names`.

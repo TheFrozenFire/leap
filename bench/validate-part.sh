@@ -7,6 +7,7 @@
 #                   OUT/verification/{term,tac}/P, verification-P.log;
 #   files-P         the file build of project P (bench/file-build/board.sh's build): OUT/files/P, files/P.log; with
 #                   MODULEs, of those modules and the project modules they import.
+#   full-pss-P      build all of P after a focused warm-up, for a paired peak-PSS probe.
 #   perf-P          repeat the given guard closure for project P after warming its native build cache:
 #                   OUT/performance/files/P and its log. Uses the same release build as the landing guard.
 #   rc-check        the elaborator built with lean-rt's `rc-check` feature (elab/target/rc), file-building for each
@@ -68,6 +69,26 @@ case $part in
     p=${part#files-}
     mkdir -p "$out/files"
     file_build "$bin" "$p" "$out/files/$p" "$@"
+    ;;
+  full-pss-*)
+    p=${part#full-pss-}
+    mkdir -p "$out/files"
+    dest=$out/files/$p
+    warm=$(mktemp -d)
+    trap 'rm -rf "$warm"' EXIT
+    module=$(awk -v p="$p" '$1 == p {print $2; exit}' "$tree/bench/file-build/guards.txt")
+    [ -n "$module" ]
+    file_build "$bin" "$p" "$warm/$p" "$module"
+    if ! grep -q '^file build: ' "$warm/$p.log" || grep -q '^build failed: ' "$warm/$p.log"; then
+      cp "$warm/$p.log" "$dest.log"
+      exit 1
+    fi
+    rm -rf "$warm/$p"
+    file_build "$bin" "$p" "$dest"
+    grep -q '^file build: ' "$dest.log"
+    ! grep -q '^build failed: ' "$dest.log"
+    [ "$(wc -l < "$dest/status.jsonl")" = "$(wc -l < "$s/baseline-run/out/$p/files.txt")" ]
+    [ -s "$dest/memory.json" ] && [ -s "$dest/memory-samples.jsonl" ]
     ;;
   perf-*)
     p=${part#perf-}

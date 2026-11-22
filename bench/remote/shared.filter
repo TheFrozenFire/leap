@@ -43,6 +43,7 @@
 + /parse/stock/***
 + /baseline-run/
 + /baseline-run/out/***
++ /baseline-run/out.zen2/***
 + /snap/
 + /snap/mathlib/***
 + /snap/comppoly/***

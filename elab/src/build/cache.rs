@@ -1,5 +1,6 @@
 //! Build artifacts are keyed by the compiler build and immutable input-file identities.
-use std::fs::File;
+use std::fs::{self, File};
+use std::io;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -54,10 +55,69 @@ impl Lease {
         Self { path: root.join(key), file, project: Some(project) }
     }
 
+    /// The project lock serializes writers. An exclusive entry lease also drains readers
+    /// before an incomplete snapshot is replaced.
+    pub(super) fn prepare_snapshot(&self, build: impl FnOnce(&Path)) -> io::Result<()> {
+        let key = self.path.file_name().unwrap().to_str().unwrap();
+        if SnapshotFiles::complete(&self.path, key)? { return Ok(()); }
+        lock(&self.file, libc::LOCK_EX)?;
+        if self.path.try_exists()? { fs::remove_dir_all(&self.path)?; }
+        let staging = self.path.with_extension("tmp");
+        if staging.try_exists()? { fs::remove_dir_all(&staging)?; }
+        fs::create_dir(&staging)?;
+        build(&staging);
+        SnapshotFiles::seal(&staging, key)?;
+        fs::rename(&staging, &self.path)?;
+        File::open(self.path.parent().unwrap())?.sync_all()?;
+        lock(&self.file, libc::LOCK_SH)
+    }
+
     pub fn published(&mut self) {
         self.file.set_modified(SystemTime::now()).expect("touch cache lease");
         // The project lock covers publication; subsequent runs can share the snapshot while this lease lives.
         self.project.take();
+    }
+}
+
+/// Lengths of the immutable payload files. Later parser and visibility caches share
+/// this directory and are independent of the snapshot transaction.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SnapshotFiles {
+    key: String,
+    files: std::collections::BTreeMap<String, u64>,
+}
+
+impl SnapshotFiles {
+    fn seal(dir: &Path, key: &str) -> io::Result<()> {
+        let mut files = std::collections::BTreeMap::new();
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let file = File::open(entry.path())?;
+            file.sync_all()?;
+            files.insert(entry.file_name().into_string().expect("snapshot file name"), file.metadata()?.len());
+        }
+        let manifest = Self { key: key.to_owned(), files };
+        let marker = File::create_new(dir.join("snapshot.json"))?;
+        serde_json::to_writer(&marker, &manifest)?;
+        marker.sync_all()?;
+        File::open(dir)?.sync_all()
+    }
+
+    fn complete(dir: &Path, key: &str) -> io::Result<bool> {
+        let bytes = match fs::read(dir.join("snapshot.json")) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            result => result?,
+        };
+        let Ok(manifest) = serde_json::from_slice::<Self>(&bytes) else { return Ok(false); };
+        if manifest.key != key || manifest.files.is_empty() { return Ok(false); }
+        for (name, len) in manifest.files {
+            let metadata = match fs::symlink_metadata(dir.join(name)) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+                result => result?,
+            };
+            if !metadata.is_file() || metadata.len() != len { return Ok(false); }
+        }
+        Ok(true)
     }
 }
 
@@ -272,6 +332,66 @@ mod tests {
     }
     impl Drop for Project {
         fn drop(&mut self) { std::fs::remove_dir_all(&self.0).unwrap(); }
+    }
+
+    #[test]
+    fn snapshot_repairs_incomplete_payloads_before_readers_use_them() {
+        let project = Project::new();
+        let key = "dependency";
+        let acquire = || Lease::in_project(&project.0, key);
+        let build = |dir: &Path| {
+            fs::write(dir.join("env.bin"), b"environment").unwrap();
+            fs::write(dir.join("dups.bin"), []).unwrap();
+        };
+        let prepare = || acquire().prepare_snapshot(build).unwrap();
+        let snapshot = project.0.join(key);
+        fs::create_dir(&snapshot).unwrap();
+        fs::write(snapshot.join("env.bin"), []).unwrap();
+        prepare();
+        fs::write(snapshot.join("parser.bin"), b"derived").unwrap();
+        acquire().prepare_snapshot(|_| panic!("complete snapshot rebuilt")).unwrap();
+        for (file, replacement) in [
+            ("env.bin", Some(&b""[..])),
+            ("env.bin", Some(&b"environ"[..])),
+            ("dups.bin", None),
+            ("snapshot.json", Some(&b"{"[..])),
+            ("snapshot.json", None),
+        ] {
+            match replacement {
+                Some(bytes) => fs::write(snapshot.join(file), bytes).unwrap(),
+                None => fs::remove_file(snapshot.join(file)).unwrap(),
+            }
+            prepare();
+            assert_eq!(fs::read(snapshot.join("env.bin")).unwrap(), b"environment");
+            assert!(SnapshotFiles::complete(&snapshot, key).unwrap());
+        }
+    }
+
+    #[test]
+    fn snapshot_repair_waits_for_readers_and_shares_the_rebuilt_entry() {
+        use std::sync::mpsc;
+        let project = Project::new();
+        let reader = project.acquire("dependency");
+        let root = &project.0;
+        std::thread::scope(|threads| {
+            let (started, ready) = mpsc::channel();
+            let (writing, wrote) = mpsc::channel();
+            threads.spawn(move || {
+                let mut writer = Lease::in_project(root, "dependency");
+                started.send(()).unwrap();
+                writer.prepare_snapshot(|dir| {
+                    fs::write(dir.join("env.bin"), b"environment").unwrap();
+                    writing.send(()).unwrap();
+                }).unwrap();
+                writer.published();
+                let next = Lease::in_project(root, "dependency");
+                next.prepare_snapshot(|_| panic!("second reader rebuilt")).unwrap();
+            });
+            ready.recv().unwrap();
+            assert!(wrote.recv_timeout(Duration::from_millis(50)).is_err());
+            drop(reader);
+            wrote.recv().unwrap();
+        });
     }
 
     #[test]

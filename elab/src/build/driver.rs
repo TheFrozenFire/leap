@@ -75,8 +75,18 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     std::fs::create_dir_all(out).expect("create OUT");
     let memory = super::memory::Tracker::start(out, recovery.replaying());
     // Bootstrap the kernel before retaining the elaborator's imported environment and parser state.
-    let kernel_worker = if crate::tactic_dump::enabled() { None } else { Some(start_kernel(kernel)) };
+    let kernel_start = crate::instr::count_with_workers();
+    let kernel_worker = if crate::tactic_dump::enabled() { None } else {
+        let worker = crate::kernel::worker::BuildKernel::start(kernel);
+        if let Err(e) = &worker { eprintln!("kernel check: {e}"); }
+        Some(worker)
+    };
     let dependency_start = crate::instr::count_with_workers();
+    let kernel_setup = if kernel_worker.is_some() {
+        let instructions = dependency_start - kernel_start;
+        eprintln!("kernel base loaded: {:.3} G instructions (setup)", instructions as f64 / 1e9);
+        instructions
+    } else { 0 };
     let mut phase = crate::instr::raw();
     let mut layout = Layout::new(export, project);
     if crate::tactic_dump::enabled() { layout.stock_imports(&only[0]); }
@@ -401,7 +411,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     drop(cx);
     drop(memory);
     eprintln!("build state released: {:.3} G instructions", (crate::instr::count_with_workers() - teardown) as f64 / 1e9);
-    eprintln!("file build: {:.3} G instructions", (crate::instr::count_with_workers() - startup) as f64 / 1e9);
+    let build_instructions = crate::instr::count_with_workers() - startup - kernel_setup;
+    eprintln!("file build: {:.3} G instructions", build_instructions as f64 / 1e9);
     if profiling {
         let (reserved, live) = lean_rt::obj::small_object_memory();
         eprintln!("runtime small objects: {reserved} bytes reserved, {live} bytes live");
@@ -464,36 +475,25 @@ fn profile_command(module: &str, line: usize, entering: bool) {
     eprintln!("command profile: {}.{:09} {} {module}:{line}", clock.tv_sec, clock.tv_nsec, if entering { "begin" } else { "end" });
 }
 
-/// The snapshot of the dependencies in `snap`, built from their export, or kept as it is when it was built by this
-/// program from the same inputs (`inputs.key`): it is the dependencies' prebuilt state, as their `.olean` files are
-/// stock's.
+/// Hold the published dependency snapshot for the duration of the build.
 pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path, source: &Path) -> super::cache::Lease {
     let mut phase = crate::instr::raw();
     let key = super::cache::dependencies(&[export, meta]);
     startup_phase("cache input identities", &mut phase);
     let mut lease = super::cache::Lease::acquire(source, &key);
     startup_phase("cache retention", &mut phase);
-    let saved = &lease.path;
-    if !saved.exists() {
-        let temp = saved.with_file_name(format!("{key}.{}.tmp", std::process::id()));
-        std::fs::create_dir(&temp).expect("create dependency snapshot transaction");
-        let (mut st, env, modules, table, dups) = crate::ingest::build(export, &temp);
+    lease.prepare_snapshot(|temp| {
+        let (mut st, env, modules, table, dups) = crate::ingest::build(export, temp);
         startup_phase("cache export ingest", &mut phase);
         let env_names = st.names.len() as u32;
         let info = crate::info::Info::load(&mut st.names, meta);
         startup_phase("cache metadata ingest", &mut phase);
-        let stamp = crate::env::save(&temp, &st, &env, env_names, export, &modules, &table, &dups).expect("save the dependencies' snapshot");
-        info.save(&temp, stamp).expect("save the dependencies' elaboration data");
+        let stamp = crate::env::save(temp, &st, &env, env_names, export, &modules, &table, &dups).expect("save the dependencies' snapshot");
+        info.save(temp, stamp).expect("save the dependencies' elaboration data");
         startup_phase("cache snapshot write", &mut phase);
         assert_eq!(super::cache::dependencies(&[export, meta]), key, "dependency inputs changed while snapshotting");
-        crate::env::replace(&temp.join("inputs.key"), key.as_bytes()).expect("write inputs.key");
-        match std::fs::rename(&temp, &saved) {
-            Ok(()) => {},
-            Err(_) if saved.join("inputs.key").is_file() => { std::fs::remove_dir_all(&temp).expect("remove duplicate snapshot"); },
-            Err(e) => panic!("publish dependency snapshot: {e}"),
-        }
-    }
-    let target = std::fs::canonicalize(saved).expect("dependency cache path");
+    }).expect("prepare dependency snapshot");
+    let target = std::fs::canonicalize(&lease.path).expect("dependency cache path");
     if snap.is_symlink() && std::fs::read_link(snap).is_ok_and(|p| p == target) {
         lease.published();
         return lease;
@@ -1045,22 +1045,6 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     crate::elab::lean_meta::stand_in_entries(&mut cx.e, m)?;
     cx.export.add(m.to_string(), parse);
     Ok(())
-}
-
-/// Start the checking process on the trusted base of the dependencies' export. The frontend attaches it to its
-/// `Meta` after setup, for inductive blocks and background checks; a load error makes modules with constants fail.
-fn start_kernel(kernel: &Path) -> Result<crate::kernel::worker::BuildKernel, String> {
-    let i0 = crate::instr::count_with_workers();
-    match crate::kernel::worker::BuildKernel::start(kernel) {
-        Ok(k) => {
-            eprintln!("kernel base loaded: {:.2} G instructions", (crate::instr::count_with_workers() - i0) as f64 / 1e9);
-            Ok(k)
-        }
-        Err(e) => {
-            eprintln!("kernel check: {e}");
-            Err(e)
-        }
-    }
 }
 
 /// The parser state changes `effects` of a command applied to the frontend `fe`: what importers see (the global and

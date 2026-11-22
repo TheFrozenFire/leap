@@ -517,6 +517,7 @@ impl Exts {
     pub fn forget_terms(&mut self) {
         if let Some(env) = &mut self.diagnostic_env {
             env.input = None;
+            env.extensions = None;
         }
         self.checked_env = None;
         for (_, o) in self.consts.drain() { dec(o); }
@@ -621,32 +622,62 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     Ok(env)
 }
 
+#[derive(Clone)]
+pub(super) struct DiagnosticEnvironmentInput {
+    env: State,
+    base: Option<ExtensionStates>,
+}
+
 struct DiagnosticEnvironment {
     // Only a live input environment can serve as the identity key.
     input: Option<State>,
     owned: State,
+    extensions: Option<(ExtensionStates, State)>,
 }
 
-/// A diagnostic owns the environment that produced it. The environment is a persistent value,
-/// and writes to its escaped cells retain their contents. Further messages can share its owned
-/// representation while the environment has the same identity.
-pub(super) fn diagnostic_environment<C: Core>(
-    rt: &mut Rt<H<C>>, module: Name, auxiliary: &[crate::meta::projection::DiagnosticAuxiliary],
+pub(super) fn capture_diagnostic_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<DiagnosticEnvironmentInput> {
+    let env = environment(rt, module)?;
+    let base = (exts_version(env_exts(env.0)?)? == 0 && !rt.host.exts.base.is_empty())
+        .then(|| rt.host.exts.base.clone());
+    Ok(DiagnosticEnvironmentInput { env, base })
+}
+
+/// Own the saved environment and its declaration-local terms. A live extension view
+/// receives an explicit version so later queries see the roots from the throw.
+pub(super) fn own_diagnostic_environment<C: Core>(
+    rt: &mut Rt<H<C>>, current: DiagnosticEnvironmentInput, module: Name,
+    auxiliary: &[crate::meta::projection::DiagnosticAuxiliary],
 ) -> R<State> {
-    let current = environment(rt, module)?;
-    let owned = if let Some(base) = &rt.host.exts.diagnostic_env
-        && base.input.as_ref() == Some(&current)
+    let base = if let Some(base) = &rt.host.exts.diagnostic_env
+        && base.input.as_ref() == Some(&current.env)
     {
         base.owned.clone()
     } else {
         let previous = rt.host.exts.diagnostic_env.as_ref().map(|base| base.owned.clone());
         let value = match previous {
-            Some(previous) => realize::updated_state(rt, current.0, previous.0)?.0,
-            None => retain_value(rt, current.0)?,
+            Some(previous) => realize::updated_state(rt, current.env.0, previous.0)?.0,
+            None => retain_value(rt, current.env.0)?,
         };
         let owned = State(value);
-        rt.host.exts.diagnostic_env = Some(DiagnosticEnvironment { input: Some(current), owned: owned.clone() });
+        rt.host.exts.diagnostic_env = Some(DiagnosticEnvironment { input: Some(current.env), owned: owned.clone(), extensions: None });
         owned
+    };
+    let owned = match current.base {
+        None => base,
+        Some(states) => {
+            let cached = rt.host.exts.diagnostic_env.as_ref().and_then(|saved| saved.extensions.as_ref());
+            if let Some((previous, environment)) = cached && states.ptr_eq(previous) {
+                environment.clone()
+            } else {
+                // Replacing the extension version changes only the wrapper. Start
+                // from the owned base so unchanged fields witness the delta.
+                let extensions = rt.host.exts.push_version(states.clone(), 0);
+                let environment = State(with_env_kernel(base.0, |kernel| replace_field(kernel, 3, extensions)));
+                let environment = State(realize::updated_state(rt, environment.0, base.0)?.0);
+                rt.host.exts.diagnostic_env.as_mut().expect("owned diagnostic base").extensions = Some((states, environment.clone()));
+                environment
+            }
+        }
     };
     if auxiliary.is_empty() {
         Ok(owned)
@@ -2404,12 +2435,29 @@ fn exts_version(exts: O) -> R<usize> {
 /// The persistent extensions (their names, as strings and Lean names) whose states environment `env` has
 /// changed from those of `env0` (both borrowed).
 pub fn changed_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<(String, O, usize)>> {
+    changed_extensions_with(rt, env0, env, realize::version_state)
+}
+
+/// The overlay compares the states a native callback reads, including the module's live roots.
+pub(super) fn changed_overlay_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<(String, O, usize)>> {
+    changed_extensions_with(rt, env0, env, |rt, version, index| {
+        if version == 0 {
+            rt.host.exts.base.get(&index).map(|state| state.0)
+        } else {
+            realize::version_state(rt, version, index)
+        }
+    })
+}
+
+fn changed_extensions_with<C: Core>(
+    rt: &mut Rt<H<C>>, env0: O, env: O, at: impl Fn(&Rt<H<C>>, usize, usize) -> Option<O>,
+) -> R<Vec<(String, O, usize)>> {
     let (v0, v) = (exts_version(env_exts(env0)?)?, exts_version(env_exts(env)?)?);
     if v == v0 || v == 0 || v & (1 << 63) != 0 {
         return Ok(Vec::new());
     }
-    let at = |rt: &Rt<H<C>>, v: usize, i: usize| realize::version_state(rt, v, i);
     let idxs: Vec<usize> = rt.host.exts.versions[v - 1].keys().copied().filter(|&i| at(rt, v, i) != at(rt, v0, i)).collect();
+    if idxs.is_empty() { return Ok(Vec::new()); }
     let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
     let pexts = unsafe { *cell_val(r) };
     let mut out = Vec::new();
@@ -2505,12 +2553,14 @@ fn pending_records<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> bool {
 }
 
 /// Cross the declaration-lifetime boundary when a state enters the module map.
-fn install_state<C: Core>(rt: &mut Rt<H<C>>, index: usize, input: State) -> R<O> {
+fn install_state<C: Core>(rt: &mut Rt<H<C>>, index: usize, input: State, path: &'static str) -> R<O> {
     if rt.host.exts.base.get(&index).is_some_and(|s| s.0 == input.0) {
         return Ok(input.0);
     }
     let prior = rt.host.exts.base.get(&index).cloned();
-    let state = realize::updated_state(rt, input.0, prior.as_ref().map_or(bx(0), |s| s.0))?.0;
+    let previous = prior.as_ref().map_or(bx(0), |s| s.0);
+    let state = super::meters::publication(index, path, || realize::updated_state(rt, input.0, previous),
+        |r| r.as_ref().is_ok_and(|(o, _)| *o == input.0))?.0;
     rt.host.exts.base.insert(index, State(state));
     Ok(state)
 }
@@ -2546,7 +2596,7 @@ fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
         s
     } else {
         inc(imported);
-        install_state(rt, i, State(mk(0, &[imported, st], 0)))?
+        install_state(rt, i, State(mk(0, &[imported, st], 0)), "catch_up")?
     };
     rt.host.exts.applied.insert(i, (p, n + recs.len()));
     Ok(out)
@@ -2626,7 +2676,8 @@ fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<State> {
             let (r, d) = crate::instr::excluding(|| build_state(rt, ext));
             rt.host.exts.excluded += d;
             // The cache holds a reference: Lean code sees the state shared, so it never updates it in place.
-            let state = r?.publish(rt, i)?;
+            let built = r?;
+            let state = super::meters::publication(i, "build", || built.publish(rt, i), |_| false)?;
             let s = state.0;
             rt.host.exts.base.insert(i, state);
             s
@@ -3036,7 +3087,7 @@ pub fn carry<C: Core>(rt: &mut Rt<H<C>>, env: O, idxs: &[usize]) -> R<()> {
     }
     for &i in idxs {
         let s = rt.host.exts.versions[v - 1][&i].0;
-        install_state(rt, i, State::retain(s))?;
+        install_state(rt, i, State::retain(s), "carry")?;
         rt.host.exts.carried.insert(i);
     }
     Ok(())
@@ -3079,7 +3130,7 @@ fn scope_catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
     let env1 = rt.call(rt.host.fns.scope_ops, &[env_root.argument(rt, rt.host.fns.scope_ops, 0), ext as u64, ops as u64])? as O;
     let v = exts_version(env_exts(env1)?)?;
     let s = rt.host.exts.versions[v - 1][&i].0;
-    let s = install_state(rt, i, State::retain(s))?;
+    let s = install_state(rt, i, State::retain(s), "scope")?;
     dec(env1);
     Ok(s)
 }
@@ -4253,6 +4304,16 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
     forget_states(rt);
     rt.host.exts.realizations.finish_initializers(module);
     r
+}
+
+/// The names of the registered persistent extensions by extension index.
+pub(super) fn extension_names<C: Core>(rt: &mut Rt<H<C>>) -> R<FxHashMap<usize, String>> {
+    let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
+    let exts = unsafe { *cell_val(r) };
+    Ok((0..unsafe { array_size(exts) }).map(|k| unsafe {
+        let p = array_get(exts, k);
+        (ext_idx(ctor_get(p, 0)), lean_rt::name::name_string(ctor_get(p, 1)))
+    }).collect())
 }
 
 /// How many persistent extensions are registered (`persistentEnvExtensionsRef`).

@@ -1,6 +1,6 @@
 //! Lean's `Meta/Match/MatchEqs`: the conditional equations `M.eq_i` of a matcher `M` and its splitter, realized
 //! on demand with Lean's statements.
-use super::super::Elab;
+use super::super::{CompileErrors, Elab};
 use crate::core::Core;
 use crate::env::{Const, Block, Kind};
 use crate::expr::{BI, E, Expr};
@@ -300,7 +300,7 @@ impl<C: Core> Elab<C> {
         self.add_realized_const(m, Const { name: splitter, lparams: c.lparams.clone(), ty: c.ty, kind: Kind::Def { value, hints: crate::env::Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false })?;
         // `setInlineAttribute`, and `compileDecl (logErrors := false)`.
         self.set_inline(splitter, 0);
-        self.compile_queue.push((vec![splitter], true));
+        self.compile_queue.push((vec![splitter], CompileErrors::Ignore));
         Ok(MatchEqns { eqn_names, splitter, splitter_info, splitter_type: c.ty })
     }
 
