@@ -328,6 +328,22 @@ impl<C: Core> Elab<C> {
         }
         // Lean code's constant lookups may have read the auxiliary declarations the restore dropped.
         super::lean_meta::restore_environment::<C>(&s.lean_environment, native_restored || self.m.aux_len() != aux);
+        self.restore_realized_effects();
+    }
+
+    /// The effects of the command's realizations whose constants the restored environment keeps, back in order where
+    /// the restore dropped them.
+    fn restore_realized_effects(&mut self) {
+        if self.realized_effects.is_empty() { return; }
+        let mut present: rustc_hash::FxHashSet<crate::name::Name> = self.effects.consts.iter().map(|c| c.name).collect();
+        for (consts, entries) in &self.realized_effects {
+            if consts.iter().any(|c| present.contains(&c.name)) || !consts.iter().all(|c| self.m.env().get(c.name).is_some()) {
+                continue;
+            }
+            present.extend(consts.iter().map(|c| c.name));
+            self.effects.consts.extend(consts.iter().cloned());
+            self.effects.entries.extend(entries.iter().cloned());
+        }
     }
 
     /// Lean's `withoutModifyingEnv'`: `f`, then the environment as it was before, and the definitions and theorems
