@@ -61,7 +61,14 @@ fn command() {
             let code = build::memory::measure_command(std::path::Path::new(out), &args[3..]).expect("measure command memory");
             std::process::exit(code);
         }
-        Some("build") => std::process::exit(build::recovery::supervise(&args[2..])),
+        Some("build") => {
+            let counter = instr::ProcessTree::start();
+            let status = build::recovery::supervise(&args[2..]);
+            if let Some(total) = counter.count() {
+                eprintln!("file build process tree: {:.3} G instructions", total as f64 / 1e9);
+            }
+            std::process::exit(status);
+        }
         Some("build-worker") => {
             lean_rt::obj::prepare_file_build_allocator();
             // build PROJECT EXPORT META PARSE KERNEL OUT [--parser-bootstrap EXPORT] [--compile-targets] [MODULE…]: build every module of
