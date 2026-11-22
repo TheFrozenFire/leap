@@ -26,7 +26,7 @@ pub(crate) fn reachable<C: Core>(
         match m.st_ref().get(e) {
             E::MVar(j) => {
                 // An undeclared metavariable is Lean's own, declared in Lean's context.
-                if include(j) && m.mdecl(j).lctx != crate::meta::UNDECLARED && out.insert(j) {
+                if include(j) && m.mdecl(j).declared() && out.insert(j) {
                     let (ty, mut c) = (m.mdecl(j).ty, m.mdecl(j).lctx);
                     stack.push(ty);
                     while ctxs.insert(c.0) {

@@ -19,7 +19,15 @@ unsafe def main (args : List String) : IO Unit := do
   let some lean := lean? | throw <| IO.userError "Lean installation not found"
   let lakeEnv ← (Lake.Env.compute (.ofLean install) lean elan?).toIO IO.userError
   let wsDir ← IO.currentDir
-  let (ws?, log) ← (Lake.loadWorkspace { lakeEnv, wsDir }).run?
+  -- Lake can create the manifest during load. Lock the workspace directory so
+  -- concurrent resolvers cannot read that manifest while another writes it.
+  let (ws?, log) ← do
+    let dir ← IO.FS.Handle.mk wsDir .read
+    dir.lock
+    try
+      (Lake.loadWorkspace { lakeEnv, wsDir }).run?
+    finally
+      dir.unlock
   let some ws := ws? | throw <| IO.userError s!"could not load Lake workspace {wsDir}: {log}"
   let mut rows := #[]
   for name in ← IO.FS.lines targets do
