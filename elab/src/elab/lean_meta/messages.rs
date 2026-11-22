@@ -11,7 +11,7 @@ pub(super) struct Functions {
     empty: u32,
     add: u32,
     has_errors: u32,
-    all: u32,
+    set: u32,
     parts: u32,
     force: u32,
     core_get: u32,
@@ -26,7 +26,7 @@ impl Functions {
             empty: fun(rt, "Lean.MessageLog.empty"),
             add: fun(rt, "Lean.MessageLog.add"),
             has_errors: fun(rt, "Lean.MessageLog.hasErrors"),
-            all: fun(rt, "Leap.allMessages"),
+            set: fun(rt, "Leap.setMessage"),
             parts: fun(rt, "Leap.messageParts"),
             force: fun(rt, "Leap.forceDiagnostic"),
             core_get: fun(rt, "Leap.coreStateMessages"),
@@ -119,7 +119,7 @@ impl Captures {
 }
 
 pub(super) fn freeze<C: Core>(rt: &mut Rt<MetaHost<C>>) {
-    let captures = std::mem::take(&mut rt.host.elab().pending_diagnostics);
+    let captures = std::mem::take(&mut rt.elab().pending_diagnostics);
     for msg in captures.0.into_iter().filter_map(|m| m.upgrade()).map(StructuredMessage) {
         if let Err(Trap(error)) = msg.materialize(rt) {
             *msg.0.borrow_mut() = Diagnostic::Invalid(error);
@@ -211,7 +211,7 @@ impl StructuredMessage {
         };
         let pending = Self::reader(rt, reference.clone(), context, action)?;
         *self.0.borrow_mut() = Diagnostic::Deferred(Rc::new(pending));
-        rt.host.elab().pending_diagnostics.record(self);
+        rt.elab().pending_diagnostics.record(self);
         Ok(())
     }
 
@@ -227,10 +227,10 @@ impl StructuredMessage {
     pub(super) fn capture<C: Core>(
         rt: &mut Rt<MetaHost<C>>, reference: crate::syntax::Syntax, action: NativeAction,
     ) -> RuntimeResult<Self> {
-        let context = Rc::new(rt.host.elab().m.diagnostic_reader());
+        let context = Rc::new(rt.elab().m.diagnostic_reader());
         let deferred = Self::reader(rt, reference, context, action)?;
         let message = Self(Rc::new(std::cell::RefCell::new(Diagnostic::Deferred(Rc::new(deferred)))));
-        rt.host.elab().pending_diagnostics.record(&message);
+        rt.elab().pending_diagnostics.record(&message);
         Ok(message)
     }
 
@@ -238,7 +238,7 @@ impl StructuredMessage {
         rt: &mut Rt<MetaHost<C>>, reference: crate::syntax::Syntax,
         context: Rc<crate::meta::projection::DiagnosticReader>, action: NativeAction,
     ) -> RuntimeResult<Deferred> {
-        let e = rt.host.elab();
+        let e = rt.elab();
         let module = e.module;
         let (namespace, exporting) = (e.scope.ns, e.exporting());
         let options = e.scope.options.clone();
@@ -263,10 +263,10 @@ impl StructuredMessage {
             Diagnostic::Deferred(deferred) => deferred.clone(),
             _ => return Ok(()),
         };
-        let m = &mut rt.host.elab().m;
+        let m = &mut rt.elab().m;
         let roots = deferred.action.roots(m.st());
         let ctx = m.project_diagnostic(&deferred.context, &roots);
-        let recursive_locals = std::mem::replace(&mut rt.host.elab().aux_rec_decls, deferred.recursive_locals.clone());
+        let recursive_locals = std::mem::replace(&mut rt.elab().aux_rec_decls, deferred.recursive_locals.clone());
         let context = (|| {
             Ok::<_, Trap>((
                 env::State(state::captured_context(rt, &ctx)?),
@@ -274,7 +274,7 @@ impl StructuredMessage {
                 state::lean_lctx(rt, ctx.local)?,
             ))
         })();
-        rt.host.elab().aux_rec_decls = recursive_locals;
+        rt.elab().aux_rec_decls = recursive_locals;
         let (mctx, insts, lctx) = context?;
         let options = deferred.inherited.with(|| options::caller_scope(rt, &deferred.options))?;
         let environment = env::own_diagnostic_environment(rt, deferred.environment.clone(), deferred.module, &ctx.auxiliary)?;
@@ -302,7 +302,7 @@ impl StructuredMessage {
 
     pub(super) fn data<C: Core>(&self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
         if self.needs_reader() {
-            let reference = rt.host.elab().get_ref().clone();
+            let reference = rt.elab().get_ref().clone();
             self.bind(rt, &reference)?;
         }
         self.materialize(rt)?;
@@ -316,7 +316,7 @@ impl StructuredMessage {
         let action = pending.action.prepare(rt)?;
         let out = state::isolated(rt, |rt| pending.force(rt, &action))?;
         let (data, trees) = unsafe { (env::State::retain(ctor_get(out.0, 0)), info::lean_trees(ctor_get(out.0, 1))) };
-        rt.host.elab().push_lean_info_trees(trees);
+        rt.elab().push_lean_info_trees(trees);
         *self.0.borrow_mut() = Diagnostic::Ready(data.clone());
         Ok(data)
     }
@@ -358,18 +358,18 @@ pub(super) struct SavedScope {
 }
 
 pub(super) fn enter<C: Core>(rt: &mut Rt<MetaHost<C>>, caller: Caller) -> SavedScope {
-    SavedScope { caller: rt.host.message_scope.replace(caller), messages: std::mem::take(&mut rt.host.elab().messages) }
+    SavedScope { caller: rt.host.message_scope.replace(caller), messages: std::mem::take(&mut rt.elab().messages) }
 }
 
 pub(super) fn leave<C: Core>(rt: &mut Rt<MetaHost<C>>, saved: SavedScope) -> RuntimeResult<()> {
     let caller = std::mem::replace(&mut rt.host.message_scope, saved.caller).expect("suspended Lean caller");
-    let messages = std::mem::replace(&mut rt.host.elab().messages, saved.messages);
+    let messages = std::mem::replace(&mut rt.elab().messages, saved.messages);
     if let Some(log) = messages.lean { caller.set(rt, log)?; }
     Ok(())
 }
 
 pub(super) fn current<C: Core>(rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
-    if let Some(log) = &rt.host.elab().messages.lean { return Ok(log.0.clone()); }
+    if let Some(log) = &rt.elab().messages.lean { return Ok(log.0.clone()); }
     if let Some(caller) = rt.host.message_scope { return caller.get(rt); }
     Ok(env::State(rt.call(rt.host.fns.messages.empty, &[])? as O))
 }
@@ -378,7 +378,7 @@ pub(super) fn current<C: Core>(rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::S
 pub(super) fn resume_core<C: Core>(rt: &mut Rt<MetaHost<C>>, cell: O) -> RuntimeResult<env::State> {
     let caller = Caller::Core(cell);
     let initial = current(rt)?;
-    if rt.host.message_scope != Some(caller) || rt.host.elab().messages.lean.is_some() {
+    if rt.host.message_scope != Some(caller) || rt.elab().messages.lean.is_some() {
         caller.set(rt, LeanMessageLog(initial.clone()))?;
     }
     Ok(initial)
@@ -418,13 +418,13 @@ impl<C: Core> Elab<C> {
     /// Start the empty log of a speculative computation, including inside a Lean callback.
     pub(in crate::elab) fn isolate_messages(&mut self) -> R<()> {
         let mut log = MessageLog::default();
-        let ptr = META.get();
-        if !ptr.is_null() {
-            let rt = unsafe { &mut (*(ptr as *mut Meta<C>)).rt };
-            if std::ptr::eq(rt.host.elab, self) && rt.host.message_scope.is_some() {
-                let empty = rt.call(rt.host.fns.messages.empty, &[]).map_err(|Trap(t)| crate::meta::Ex::error(t))?;
-                log.lean = Some(LeanMessageLog(env::State(empty as O)));
-            }
+        let me = self as *const Elab<C>;
+        if Meta::<C>::loaded() && let Some(mut meta) = Meta::enter(self)
+            && meta.entered_from(me) && meta.rt.host.message_scope.is_some()
+        {
+            let rt = &mut meta.rt;
+            let empty = rt.call(rt.host.fns.messages.empty, &[]).map_err(|Trap(t)| crate::meta::Ex::error(t))?;
+            log.lean = Some(LeanMessageLog(env::State(empty as O)));
         }
         self.messages = log;
         Ok(())
@@ -436,9 +436,8 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         if let Some(log) = &branch.lean {
-            let meta = Meta::<C>::get().expect("a Lean message log belongs to a live runtime");
+            let mut meta = Meta::enter(self).expect("a Lean message log belongs to a live runtime");
             let rt = &mut meta.rt;
-            let caller = std::mem::replace(&mut rt.host.elab, self);
             let appended = (|| {
                 let original = current(rt)?;
                 let filter = fun(rt, "Lean.MessageLog.getWarningMessages");
@@ -447,7 +446,7 @@ impl<C: Core> Elab<C> {
                 let merged = env::State(rt.call_borrowing(append, &[original.0 as u64, warnings.0 as u64])? as O);
                 install(rt, merged.0)
             })();
-            rt.host.elab = caller;
+            drop(meta);
             appended.map_err(|Trap(t)| crate::meta::Ex::error(t))
         } else {
             for m in branch.iter().filter(|m| m.severity == Severity::Warning) {
@@ -465,15 +464,15 @@ lean_rt::prim! {
     }
 }
 
-pub(in crate::elab) fn has_errors<C: Core>(el: &Elab<C>) -> R<bool> {
+pub(in crate::elab) fn has_errors<C: Core>(el: &mut Elab<C>) -> R<bool> {
     if el.messages.lean.is_some() { return Ok(el.messages.has_errors()); }
-    let ptr = META.get();
-    if !ptr.is_null() {
-        let rt = unsafe { &mut (*(ptr as *mut Meta<C>)).rt };
-        if std::ptr::eq(rt.host.elab, el) && let Some(caller) = rt.host.message_scope {
-            let result = caller.get(rt).and_then(|log| rt.call_borrowing(rt.host.fns.messages.has_errors, &[log.0 as u64]));
-            return result.map(|b| b != 0).map_err(|Trap(text)| crate::meta::Ex::error(text));
-        }
+    let me = el as *const Elab<C>;
+    if Meta::<C>::loaded() && let Some(mut meta) = Meta::enter(el)
+        && meta.entered_from(me) && let Some(caller) = meta.rt.host.message_scope
+    {
+        let rt = &mut meta.rt;
+        let result = caller.get(rt).and_then(|log| rt.call_borrowing(rt.host.fns.messages.has_errors, &[log.0 as u64]));
+        return result.map(|b| b != 0).map_err(|Trap(text)| crate::meta::Ex::error(text));
     }
     Ok(el.messages.has_errors())
 }
@@ -501,10 +500,95 @@ fn render<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> RuntimeResult<Rc<Mes
     Ok(Rc::new(Message { severity, line, column, end, name, text, lean: Some(LeanMessage(env::State::retain(message))) }))
 }
 
+/// Lean's `MessageLog` as the native log mirrors it: `reported ++ unreported`, two `PersistentArray`s.
+mod sequence {
+    use lean_rt::obj::*;
+
+    const BRANCH_BITS: usize = 5;
+
+    fn size(pa: O) -> usize { lean_rt::prims::num::nat_u64(unsafe { ctor_get(pa, 2) }) as usize }
+    fn tail_offset(pa: O) -> usize { lean_rt::prims::num::nat_u64(unsafe { ctor_get(pa, 3) }) as usize }
+    fn shift(pa: O) -> usize { unsafe { *(ctor_scalar(pa, 4, 0) as *const usize) } }
+    fn children(node: O) -> O { unsafe { ctor_get(node, 0) } }
+
+    /// Element `i` of a `PersistentArray` (borrowed).
+    fn get(pa: O, i: usize) -> O {
+        unsafe {
+            let offset = tail_offset(pa);
+            if i >= offset { return array_get(ctor_get(pa, 1), i - offset); }
+            let (mut node, mut shift) = (ctor_get(pa, 0), shift(pa));
+            while tag(node) == 0 {
+                node = array_get(children(node), (i >> shift) & ((1 << BRANCH_BITS) - 1));
+                shift -= BRANCH_BITS;
+            }
+            array_get(children(node), i & ((1 << BRANCH_BITS) - 1))
+        }
+    }
+
+    /// How many leading elements, of the first `limit`, the trees `a` and `b` (borrowed, both at `shift`) share.
+    /// Physically equal subtrees are not visited.
+    fn tree_prefix(a: O, b: O, shift: usize, limit: usize) -> usize {
+        if a == b || limit == 0 { return limit; }
+        unsafe {
+            let (xs, ys) = (children(a), children(b));
+            if tag(a) != 0 {
+                return (0..limit).take_while(|&i| array_get(xs, i) == array_get(ys, i)).count();
+            }
+            let span = 1 << shift;
+            let mut shared = 0;
+            for i in 0..array_size(xs).min(array_size(ys)) {
+                let want = (limit - shared).min(span);
+                if want == 0 { break; }
+                let got = tree_prefix(array_get(xs, i), array_get(ys, i), shift - BRANCH_BITS, want);
+                shared += got;
+                if got < want { break; }
+            }
+            shared
+        }
+    }
+
+    /// How many leading elements the `PersistentArray`s `a` and `b` (borrowed) share: subtrees they share physically
+    /// are skipped, so an array grown from another by pushes compares in logarithmic time.
+    fn array_prefix(a: O, b: O) -> usize {
+        if a == b { return size(a); }
+        let limit = tail_offset(a).min(tail_offset(b));
+        let (mut ra, mut sa, mut rb, mut sb) = unsafe { (ctor_get(a, 0), shift(a), ctor_get(b, 0), shift(b)) };
+        // The deeper tree's leftmost subtree at the other's height holds the same leading elements.
+        while sa > sb { ra = unsafe { array_get(children(ra), 0) }; sa -= BRANCH_BITS; }
+        while sb > sa { rb = unsafe { array_get(children(rb), 0) }; sb -= BRANCH_BITS; }
+        let mut shared = if limit == 0 { 0 } else { tree_prefix(ra, rb, sa, limit) };
+        if shared < limit { return shared; }
+        let end = size(a).min(size(b));
+        while shared < end && get(a, shared) == get(b, shared) { shared += 1; }
+        shared
+    }
+
+    /// The length of a `MessageLog` (borrowed).
+    pub(super) fn len(log: O) -> usize { unsafe { size(ctor_get(log, 0)) + size(ctor_get(log, 1)) } }
+
+    /// Message `i` of a `MessageLog` (borrowed).
+    pub(super) fn message(log: O, i: usize) -> O {
+        let reported = unsafe { ctor_get(log, 0) };
+        let n = size(reported);
+        if i < n { get(reported, i) } else { get(unsafe { ctor_get(log, 1) }, i - n) }
+    }
+
+    /// How many leading messages the logs `a` and `b` (borrowed) share.
+    pub(super) fn prefix(a: O, b: O) -> usize {
+        let (ra, rb) = unsafe { (ctor_get(a, 0), ctor_get(b, 0)) };
+        if ra == rb { return size(ra) + array_prefix(unsafe { ctor_get(a, 1) }, unsafe { ctor_get(b, 1) }); }
+        let shared = array_prefix(ra, rb);
+        if shared < size(ra) && shared < size(rb) { return shared; }
+        // One log's reported messages continue in the other's unreported ones (`markAllReported`, say).
+        let end = len(a).min(len(b));
+        (shared..end).find(|&i| message(a, i) != message(b, i)).unwrap_or(end)
+    }
+}
+
 /// Format a message using its saved Lean contexts. Assignments made by recovery in the
 /// current native context are outside the formatter's reader.
 pub(super) fn format_message<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) -> RuntimeResult<u64> {
-    if rt.host.elab.is_null() || rt.host.formatting_message {
+    if !rt.host.has_elab() || rt.host.formatting_message {
         return rt.fallback(args);
     }
     rt.host.formatting_message = true;
@@ -513,23 +597,26 @@ pub(super) fn format_message<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) ->
     result
 }
 
+/// Make `log` (borrowed) the native log's Lean log. The messages it shares with the current Lean log, in order from
+/// the start, keep their native entries; each later one is retained and rendered.
 fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, log: O) -> RuntimeResult<()> {
-    // Lazy printers can close over declaration-local handles, including through a saved metavariable context.
-    let log = env::State(env::retain_value(rt, log)?);
-    let objs = env::State(rt.call_borrowing(rt.host.fns.messages.all, &[log.0 as u64])? as O);
-    let known: FxHashMap<_, _> = rt.host.elab().messages.iter().filter_map(|m| {
-        m.lean.as_ref().map(|l| (l.0.0, m.clone()))
-    }).collect();
-    let mut updated = MessageLog::default();
-    for &m in boundary::objs(objs.0).iter() {
-        let item = match known.get(&m) {
-            Some(existing) => existing.clone(),
-            None => render(rt, m)?,
-        };
-        updated.push_shared(item);
+    let mut updated = rt.elab().messages.clone();
+    let shared = updated.lean.as_ref().map_or(0, |previous| sequence::prefix(previous.0.0, log)).min(updated.len());
+    updated.truncate(shared);
+    // A log's messages are its only parts that can hold declaration-local handles: lazy printers can close over them,
+    // including through a saved metavariable context.
+    let mut log = env::State::retain(log);
+    for i in shared..sequence::len(log.0) {
+        let message = sequence::message(log.0, i);
+        let kept = env::State(env::publish_value(rt, message)?);
+        if kept.0 != message {
+            let index = env::State(lean_rt::prims::num::mk_nat_u64(i as u64));
+            log = env::State(rt.call_borrowing(rt.host.fns.messages.set, &[log.0 as u64, index.0 as u64, kept.0 as u64])? as O);
+        }
+        updated.push_shared(render(rt, kept.0)?);
     }
     updated.lean = Some(LeanMessageLog(log));
-    rt.host.elab().messages = updated;
+    rt.elab().messages = updated;
     Ok(())
 }
 
@@ -559,11 +646,11 @@ pub(super) fn append<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> RuntimeRe
     let old = current(rt)?;
     let new = env::State(rt.call_borrowing(rt.host.fns.messages.add, &[message as u64, old.0 as u64])? as O);
     // On a callback's first write its caller can already have messages of its own.
-    if rt.host.message_scope.is_some() && rt.host.elab().messages.lean.is_none() {
+    if rt.host.message_scope.is_some() && rt.elab().messages.lean.is_none() {
         return install(rt, new.0);
     }
     let item = render(rt, message)?;
-    let log = &mut rt.host.elab().messages;
+    let log = &mut rt.elab().messages;
     log.push_shared(item);
     log.lean = Some(LeanMessageLog(new));
     Ok(())
@@ -693,8 +780,8 @@ mod tests {
             el.scope.options.push(("warningAsError".into(), "true".into()));
             el.with_ref(&r, |el| el.log_at(&Syntax::missing(), Severity::Warning, "warning".into())).unwrap();
 
-            let rt = &mut Meta::<Native>::get().unwrap().rt;
-            let previous = std::mem::replace(&mut rt.host.elab, &mut el);
+            let mut meta = Meta::enter(&mut el).unwrap();
+            let rt = &mut meta.rt;
             let spec = env::State(frame::spec(rt, frame::FrameIn {
                 lctx: crate::meta::Ctx(0), roots: &[], ref_stx: bx(0), command: false,
             }).unwrap());
@@ -705,32 +792,32 @@ mod tests {
             let before = current(rt).unwrap();
             let saved = enter(rt, caller);
             assert_eq!(current(rt).unwrap().0, before.0);
-            assert!(el.has_errors().unwrap());
+            assert!(rt.elab().has_errors().unwrap());
             let unreported = fun(rt, "Lean.MessageLog.toArray");
             let rows = env::State(rt.call_borrowing(unreported, &[before.0 as u64]).unwrap() as O);
             assert_eq!(unsafe { array_size(rows.0) }, 1);
 
-            let checkpoint = el.save_elab();
+            let checkpoint = rt.elab().save_elab();
             let mark = fun(rt, "Lean.MessageLog.markAllReported");
             let reported = env::State(rt.call_borrowing(mark, &[before.0 as u64]).unwrap() as O);
             install(rt, reported.0).unwrap();
-            assert!(el.has_errors().unwrap());
+            assert!(rt.elab().has_errors().unwrap());
             let now = current(rt).unwrap();
             let rows = env::State(rt.call_borrowing(unreported, &[now.0 as u64]).unwrap() as O);
             assert_eq!(unsafe { array_size(rows.0) }, 0);
             let empty = env::State(rt.call(rt.host.fns.messages.empty, &[]).unwrap() as O);
             install(rt, empty.0).unwrap();
-            assert!(!el.has_errors().unwrap());
-            el.restore_elab(&checkpoint);
+            assert!(!rt.elab().has_errors().unwrap());
+            rt.elab().restore_elab(&checkpoint);
             assert_eq!(current(rt).unwrap().0, before.0);
-            el.log_exception(&err).unwrap();
+            rt.elab().log_exception(&err).unwrap();
             let after = current(rt).unwrap();
             leave(rt, saved).unwrap();
             assert_eq!(caller.get(rt).unwrap().0, after.0);
             assert_eq!(current(rt).unwrap().0, before.0);
 
             install(rt, after.0).unwrap();
-            rt.host.elab = previous;
+            drop(meta);
             assert_eq!(el.command_logged_errors(), ["warning", "term failed"]);
             assert_eq!(el.take_module_messages(), ["2:2-2:3: error: warning", "2:2-2:3: error: term failed"]);
         }).unwrap().join().unwrap();

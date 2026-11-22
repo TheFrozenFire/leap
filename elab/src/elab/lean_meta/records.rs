@@ -2,6 +2,7 @@
 //! typed constructors from the records' fields, for the meta layer's states of the extensions whose module states take
 //! the current module's records (`env::catch_up`) and for what the module exports. Lean code's records come with their
 //! entries (`newRecords`).
+use crate::elab::lean_meta::lend::Lend as _;
 use super::{env::est_value, MetaHost};
 use crate::core::Core;
 use lean_rt::{interp::{R, Rt, Trap}, obj::*};
@@ -303,7 +304,7 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, r: &Record) -> R<(O, bo
         Record::StructuralRec { name, .. } => {
             // Interpreted declarations supply their entry with the record. Native declarations register the
             // complete predefinition in the persistent store before publishing this record.
-            let Some(info) = rt.host.elab().m.env().structural.get(name).cloned() else {
+            let Some(info) = rt.elab().m.env().structural.get(name).cloned() else {
                 return Ok((lean_rt::prims::array::mk_array(&[]), false));
             };
             let array = lean_rt::prims::array::mk_array;
@@ -333,7 +334,7 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, r: &Record) -> R<(O, bo
 
 /// Apply a native simp entry to Lean's local extension state without appending a module record.
 pub(super) fn local_simp<C: Core>(rt: &mut Rt<H<C>>, set: Name, record: &Record) -> R<()> {
-    let module = rt.host.elab().module;
+    let module = rt.elab().module;
     let env = super::env::environment(rt, module)?;
     let (entries, _) = native(rt, env.0, record)?;
     let args = vec![nm(rt, set), A::O(entries)];
@@ -345,7 +346,7 @@ pub(super) fn local_simp<C: Core>(rt: &mut Rt<H<C>>, set: Name, record: &Record)
 /// Apply a native instance record to Lean's local extension state as a `local` instance, without appending a module
 /// record.
 pub(super) fn local_instance<C: Core>(rt: &mut Rt<H<C>>, record: &Record) -> R<()> {
-    let module = rt.host.elab().module;
+    let module = rt.elab().module;
     let env = super::env::environment(rt, module)?;
     let (entries, _) = native(rt, env.0, record)?;
     let out = super::env::State(call(rt, "Leap.addLocalInstanceEntry", Some(env.0), vec![A::O(entries)], true)?);
@@ -401,7 +402,7 @@ mod tests {
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let env_root = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
             let env = env_root.0;
@@ -433,7 +434,7 @@ mod tests {
                 (json!({"defaultInstance": ["RecordTest", "i"], "class": ["RecordTest", "C"], "priority": 100}), 1),
                 (json!({"alias": ["RecordTest", "a"], "target": ["Nat", "add"]}), 1),
             ];
-            let record = |rt: &mut Rt<H<Native>>, v: &Value| Record::from_json(&mut rt.host.elab().m.st().names, &crate::json::J::parse(&v.to_string())).unwrap();
+            let record = |rt: &mut Rt<H<Native>>, v: &Value| Record::from_json(&mut rt.elab().m.st().names, &crate::json::J::parse(&v.to_string())).unwrap();
             for (v, count) in cases {
                 let r = record(rt, &v);
                 let (es, made) = native(rt, env, &r).unwrap();
@@ -464,7 +465,7 @@ mod tests {
                 assert_eq!(unsafe { str_ref(s) }, k);
                 dec(s);
             }
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 }
