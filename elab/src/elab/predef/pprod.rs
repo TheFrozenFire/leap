@@ -54,7 +54,7 @@ impl<C: Core> Elab<C> {
         let (f, args) = self.m.st_ref().app_args(t);
         match self.m.st_ref().const_name(f) {
             Some(c) if (c == pprod || c == and) && args.len() == 2 => Ok(c),
-            _ => err(format!("PProdN: cannot project out of {}", self.show(t))),
+            _ => self.throw_msg(crate::md!["PProdN: cannot project out of ", t]),
         }
     }
 
