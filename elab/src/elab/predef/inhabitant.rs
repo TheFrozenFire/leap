@@ -3,11 +3,12 @@
 use super::super::Elab;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
-use crate::meta::{R, err};
+use crate::meta::R;
+use crate::meta::msg_data::MsgData;
 
 impl<C: Core> Elab<C> {
-    /// Lean's `mkInhabitantFor`: an inhabitant of `∀ xs, ty`.
-    pub(super) fn mk_inhabitant_for(&mut self, xs: &[Expr], ty: Expr) -> R<Expr> {
+    /// Lean's `mkInhabitantFor`: an inhabitant of `∀ xs, ty`; `failed` begins the error when there is none.
+    pub(super) fn mk_inhabitant_for(&mut self, failed: impl FnOnce() -> MsgData, xs: &[Expr], ty: Expr) -> R<Expr> {
         let saved = self.m.lctx();
         let r = (|| {
             let insts = self.with_inhabited_instances(xs)?;
@@ -17,7 +18,20 @@ impl<C: Core> Elab<C> {
             if let Some(v) = self.mk_inhabitant_for_aux(xs.to_vec(), insts, ty, true)? {
                 return Ok(v);
             }
-            err(format!("failed to compile 'partial' definition, could not prove that the type {} is nonempty", self.show(ty)))
+            let ty = self.m.mk_forall(xs, ty)?;
+            let (inhabited, nonempty) = (self.m.n("Inhabited"), self.m.n("Nonempty"));
+            self.throw_msg(crate::md![
+                failed(),
+                ", could not prove that the type",
+                MsgData::Indent(ty),
+                "\nis nonempty.\n\nThis process uses multiple strategies:\n- It looks for a parameter that matches the return type.\n- It tries synthesizing '",
+                MsgData::ConstName(inhabited),
+                "' and '",
+                MsgData::ConstName(nonempty),
+                "' instances for the return type, while making every parameter into a local '",
+                MsgData::ConstName(inhabited),
+                "' instance.\n- It tries unfolding the return type.\n\nIf the return type is defined using the 'structure' or 'inductive' command, you can try adding a 'deriving Nonempty' clause to it.",
+            ])
         })();
         self.m.set_lctx(saved);
         r
