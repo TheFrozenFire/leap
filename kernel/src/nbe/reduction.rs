@@ -448,8 +448,11 @@ impl Engine<'_> {
             self.admission.head = None;
         }
         self.first_trial_env = NONE;
+        // A local created during the reduction keeps its row: a derivation of the
+        // old result may have materialized it, so only local-free regions roll back.
         if let Ok(out) = &result
             && (out.0 as usize) < checkpoint.vals.len()
+            && self.s.locals.len() == checkpoint.locals
         {
             self.trial_evals.clear();
             checkpoint.restore(self, v, *out);
@@ -654,5 +657,83 @@ mod tests {
             Val::Neutral(Head::Const(n,l,_), sp) if n==f && l==list && en.view().args(sp).as_slice()==[output]));
         assert_eq!(en.whnf(input).ok(), Some(output));
         en.assert_reduction_roots(syntax);
+    }
+
+    #[test]
+    fn old_whnf_result_commits_a_local_materialized_in_an_ignored_let_rhs() {
+        let mut environment = Environment::new();
+        let mut t = Terms::new();
+        let one = t.succ(0);
+        let ty = t.node(Node::Sort(one));
+        let prop = t.node(Node::Sort(0));
+        let unary = t.node(Node::Pi(ty, ty));
+        let arg = t.node(Node::Bound(0));
+
+        // f := fun g => let _ := g Prop; Prop
+        let ignored = t.app(arg, prop);
+        let body = t.node(Node::Let(ty, ignored, prop));
+        let f_value = t.node(Node::Lam(unary, body));
+        let f = environment.name("f");
+        environment
+            .insert(Decl {
+                name: f,
+                params: vec![],
+                ty: t.node(Node::Pi(unary, ty)),
+                kind: Kind::Definition {
+                    value: f_value,
+                    hints: Hints::Abbrev,
+                },
+                unsafe_: false,
+                partial: false,
+                identity: None,
+            })
+            .unwrap();
+
+        // g applies the frame local x repeatedly. Evaluating the closure leaves
+        // x unmaterialized until f forces g Prop inside its reduction.
+        let x = t.node(Node::Free(0));
+        let step = t.app(x, arg);
+        let mut body = arg;
+        const APPLICATIONS: usize = 16 * 1024;
+        for _ in 0..APPLICATIONS {
+            body = t.node(Node::Let(ty, step, body));
+        }
+        let g = t.node(Node::Lam(ty, body));
+        let f = t.constant(f, &[]);
+        let application = t.app(f, g);
+        t.freeze();
+        let mut en = Engine::new(
+            t,
+            None,
+            None,
+            &environment,
+            Store::default(),
+            vec![],
+            false,
+            false,
+        );
+        let index = en.push_local(unary, None);
+        assert_eq!(index, 0);
+        let key = (en.s.context, index, unary, None);
+        let local_ty = en.eval(ROOT, unary).ok().unwrap();
+        let expected = en.sort(0);
+        let input = en.eval(ROOT, application).ok().unwrap();
+        let prefix = en.s.vals.len();
+        assert!(en.s.locals.is_empty() && !en.s.local_ids.contains_key(&key));
+
+        en.in_whnf = true;
+        assert_eq!(en.scoped_whnf(input).ok(), Some(expected));
+        en.in_whnf = false;
+
+        assert_eq!(en.s.locals.len(), 1);
+        let row = &en.s.locals[0];
+        assert_eq!((row.index, row.ty, row.value), (index, local_ty, None));
+        assert_eq!(en.s.local_ids.get(&key), Some(&row.head));
+        assert!(matches!(
+            en.view().val(row.head),
+            Val::Neutral(Head::Local(0), 0)
+        ));
+        assert!(row.head.0 as usize >= prefix);
+        assert!(en.s.vals.len() - prefix >= APPLICATIONS);
     }
 }
