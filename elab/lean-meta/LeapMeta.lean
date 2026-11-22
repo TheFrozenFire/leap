@@ -211,11 +211,6 @@ private def throwUnassignedLevels (msg : MessageData) (e : Expr) : MetaM Unit :=
 
 def throwUnknownConstInTerm (name : Name) : MetaM Unit := throwUnknownConstant name
 
-/-- The `[deprecated_arg]` entry of parameter `argName` of `declName`, if any: its new parameter, `none` when it was
-removed. -/
-def deprecatedArgOf (s : FrameSpec) (declName argName : Name) : IO (Out (Option (Option Name))) :=
-  runFrame s do return (findDeprecatedArg? (← getEnv) declName argName).map (·.newArg?)
-
 /-- `findDeprecatedBinderName?`'s warning (`rename`), else `ElabAppArgs`'s error for the removed parameter
 `argName` of `declName`, about the named argument `ref`. -/
 def throwDeprecatedArg (ref : Syntax) (declName argName : Name) (rename : Bool) : MetaM Unit := do
@@ -1152,6 +1147,11 @@ def throwRflNoLemma (goal rel : Expr) : MetaM Unit :=
 def throwRflUnsolved (heq : Bool) (goal : Expr) (remaining : Array Expr) : MetaM Unit := do
   let msg := MessageData.tagged `Tactic.unsolvedGoals m!"unsolved goals\n{goalsToMessageData (remaining.toList.map (·.mvarId!))}"
   if heq then throwTacticEx `rfl goal.mvarId! msg else throwError msg
+
+/-- The `[deprecated_arg]` entry of parameter `argName` of `declName`, if any: its new parameter, `none` when it was
+removed. -/
+def deprecatedArgOf (s : FrameSpec) (declName argName : Name) : IO (Out (Option (Option Name))) :=
+  runFrame s do return (findDeprecatedArg? (← getEnv) declName argName).map (·.newArg?)
 
 def matchingReflLemmas (s : FrameSpec) (rel : Expr) : IO (Out (Array Name)) :=
   runFrame s do (Meta.Rfl.reflExt.getState (← getEnv)).getMatch rel
