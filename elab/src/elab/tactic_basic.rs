@@ -76,7 +76,8 @@ impl<C: Core> Elab<C> {
             let t = self.elab_term(&stx.arg(1), None, true, true)?;
             self.synthesize(super::Postpone::Yes)?;
             for &x in fvars.iter().rev() {
-                if self.aux_rec_name(x).is_some() {
+                // `findLocalDeclWithType?`.
+                if self.m.fdecl(x).is_implementation_detail() {
                     continue;
                 }
                 let xt = self.m.fdecl(x).ty;
@@ -119,7 +120,7 @@ impl<C: Core> Elab<C> {
             let bi = self.m.local_bi(ctx, local);
             let mut new_name = name;
             ctx = prev;
-            if !self.m.fdecl(local).impl_detail {
+            if !self.m.fdecl(local).is_implementation_detail() {
                 let (_, scope) = self.split_macro_scopes(name);
                 let shadowed = !seen.insert(name);
                 if scope != caller_scope || shadowed {
@@ -1139,25 +1140,20 @@ impl<C: Core> Elab<C> {
             self.m.assign(g, v);
             return Ok(true);
         }
-        let xs = self.m.ctx_fvars(self.m.lctx());
+        // Implementation details (a recursive declaration's own local among them) take no part.
+        let xs: Vec<u32> = self.m.ctx_fvars(self.m.lctx()).into_iter().filter(|&x| !self.m.fdecl(x).is_implementation_detail()).collect();
         for &x in &xs {
             let t = self.m.fdecl(x).ty;
             let t = self.m.instantiate_mvars(t);
             let h = self.m.st().fvar(x);
             // `(h : ¬p) (h' : p)`.
-            if let Some(p) = self.match_not(t) {
-                for &y in xs.iter().rev() {
-                    let yt = self.m.fdecl(y).ty;
-                    let s = self.m.save();
-                    if self.m.is_def_eq(p, yt)? {
-                        let hy = self.m.st().fvar(y);
-                        let f = self.m.st().app(h, hy);
-                        let v = self.mk_const_app("False.elim", &[u], &[target, f]);
-                        self.m.assign(g, v);
-                        return Ok(true);
-                    }
-                    self.m.restore(s);
-                }
+            if let Some(p) = self.match_not(t)
+                && let Some(hy) = self.local_of_type(p)?
+            {
+                let f = self.m.st().app(h, hy);
+                let v = self.mk_const_app("False.elim", &[u], &[target, f]);
+                self.m.assign(g, v);
+                return Ok(true);
             }
             // `(h : Nat.hasNotBit mask i)` with that bit set.
             if let Some(prf) = self.refutable_has_not_bit(t)? {

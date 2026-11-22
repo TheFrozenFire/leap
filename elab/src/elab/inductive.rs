@@ -212,7 +212,7 @@ impl<C: Core> Elab<C> {
     /// (`checkHeaders`), each header's own parameters checked against them; the indices every constructor of the
     /// block keeps fixed become parameters, the resulting universe is inferred from all the constructors.
     pub(super) fn elab_inductives(&mut self, views: &[IndView], vars: &[Var], unsafe_: bool) -> R<InductiveBlock> {
-        self.aux_rec_decls.clear();
+        std::rc::Rc::make_mut(&mut self.aux_rec_decls).clear();
         self.section_fvars.clear();
         // The universe names: the scope's, those the section variables auto-bind, then the declaration's own
         // (`expandDeclId` inside `runTermElabM`), the same for every type.
@@ -279,7 +279,7 @@ impl<C: Core> Elab<C> {
             headers.push(h.ty);
             nindices_of.push(h.nindices);
             let ind = self.m.push_local(v.short, h.ty, None, BI::Default, false);
-            self.aux_rec_decls.push((self.m.fvar_id(ind), v.name));
+            self.register_aux_decl(self.m.fvar_id(ind), v.name);
             inds.push(ind);
         }
         let ind_ids: Vec<u32> = inds.iter().map(|&x| self.m.fvar_id(x)).collect();
@@ -643,8 +643,12 @@ impl<C: Core> Elab<C> {
                         FieldDefaultSyntax::Value(_) => {
                             let (_, overrides) = me.elab_param_info_updates(struct_params, raw_binders, maybe_param)?;
                             if !overrides.is_empty() {
-                                let params = overrides.iter().map(|&(i, _)| me.show(struct_params[i])).collect::<Vec<_>>().join(", ");
-                                return err(format!("Cannot override structure parameter binder kinds when overriding the default value: {params}"));
+                                let mut msg = vec![MsgData::from("Cannot override structure parameter binder kinds when overriding the default value: ")];
+                                for (k, &(i, _)) in overrides.iter().enumerate() {
+                                    if k > 0 { msg.push(MsgData::from(", ")); }
+                                    msg.push(MsgData::Expr(struct_params[i]));
+                                }
+                                return me.throw_msg(MsgData::Compose(msg));
                             }
                         }
                         FieldDefaultSyntax::Tactic(_) => {

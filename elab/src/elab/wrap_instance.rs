@@ -2,7 +2,7 @@
 //! type by `inferInstanceAs` and the default `deriving` handler, so that reducing it below default transparency does
 //! not unfold the source type.
 use super::decl::{AuxDecl, AuxKind};
-use super::{err, Elab, R};
+use super::{err, CompileErrors, Elab, R};
 use crate::core::Core;
 use crate::env::Kind;
 use crate::expr::{Expr, E};
@@ -270,15 +270,19 @@ impl<C: Core> Elab<C> {
     /// a definition of regular hints, applied to what it closes over; exported unless `expose` is false
     /// (`withoutExporting`).
     fn mk_aux_definition(&mut self, name: Name, ty: Expr, value: Expr, red: Red, expose: bool) -> R<Expr> {
+        let errors = if self.scope.noncomputable || self.term_decl_noncomputable()? {
+            CompileErrors::Ignore
+        } else {
+            CompileErrors::Report
+        };
         let c = self.mk_value_type_closure(ty, value, false)?;
         let kind = AuxKind::Def(self.regular_hints(c.value));
         let exporting = self.exporting();
         self.set_exporting(self.exporting() && expose);
         let exported = self.aux_export(name, kind);
         self.add_aux_decl(AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind, exported, unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, Some(red));
-        // `wrapInstance` compiles it after (`compileDecls`).
         self.fork_on_add(kind, true);
-        self.compile_later(&[name]);
+        self.compile_queue.push((vec![name], errors));
         self.set_exporting(exporting);
         let f = self.m.st().cnst(name, &c.level_args);
         Ok(self.m.st().apps(f, &c.expr_args))

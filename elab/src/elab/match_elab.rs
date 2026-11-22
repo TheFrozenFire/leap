@@ -8,6 +8,7 @@ use crate::core::Core;
 use crate::env::Kind;
 use crate::expr::{BI, E, Expr};
 use crate::meta::{R, err};
+use crate::meta::msg_data::MsgData;
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -321,6 +322,7 @@ impl<C: Core> Elab<C> {
         self.elab_term(&body, expected, true, true)
     }
 
+
     /// Lean's `elabMatchAux`.
     fn elab_match_aux(&mut self, generalizing: Option<bool>, discr_stxs: &[Syntax], alts: Vec<AltView>, motive: &Syntax, expected: Expr) -> R<Expr> {
         let generalizing = if motive.nargs() > 0 {
@@ -350,13 +352,7 @@ impl<C: Core> Elab<C> {
             lhss: lhss.clone(),
             is_splitter: None,
         })?;
-        if !res.counter_examples.is_empty() {
-            let shown: Vec<String> = res.counter_examples.iter().take(5).cloned().collect();
-            return err(format!("Missing cases:\n{}", shown.join("\n")));
-        }
-        if !res.unused_alts.is_empty() && !self.m.opts().match_ignore_unused_alts {
-            return err("Redundant alternative: Any expression matching this pattern will match one of the preceding alternatives");
-        }
+        self.report_matcher_result_errors(&lhss, &res)?;
         let saved = self.m.lctx();
         let mut t = match_type;
         let mut xs = Vec::new();
@@ -413,7 +409,8 @@ impl<C: Core> Elab<C> {
                     self.run_pending_tactics_at(t)?;
                     let t = self.m.instantiate_mvars(t);
                     if self.m.st_ref().has_mvar(t) {
-                        return err(format!("Invalid match expression: The type of pattern variable contains metavariables: {}", self.show(t)));
+                        let xe = self.m.st().fvar(x);
+                        return self.throw_msg(crate::md!["Invalid match expression: The type of pattern variable '", xe, "' contains metavariables:", MsgData::Indent(t)]);
                     }
                 }
             }
@@ -423,11 +420,11 @@ impl<C: Core> Elab<C> {
                 let e = self.pattern_expr(&p);
                 if self.m.st_ref().has_mvar(e) {
                     self.try_postpone()?;
-                    return err(format!("Invalid match expression: This pattern contains metavariables: {}", self.show(e)));
+                    return self.throw_msg(crate::md!["Invalid match expression: This pattern contains metavariables:", MsgData::Indent(e)]);
                 }
                 pats.push(p);
             }
-            out.push(AltLhs { fvar_decls: l.fvar_decls, patterns: pats });
+            out.push(AltLhs { reference: l.reference, fvar_decls: l.fvar_decls, patterns: pats });
         }
         Ok(out)
     }
@@ -1051,7 +1048,7 @@ impl<C: Core> Elab<C> {
         // All approximations, so that the auxiliary type is defeq to the original one (`fullApproxDefEq`).
         if !self.m.full_approx_def_eq(mt2, mt)? {
             let (a, b) = (self.m.instantiate_mvars(mt2), self.m.instantiate_mvars(mt));
-            return err(format!("Type mismatch: Alternative has type {} but is expected to have type {}", self.show(a), self.show(b)));
+            return self.throw_msg(crate::md!["Type mismatch: Alternative ", MsgData::HasTypeButIsExpected(a, b)]);
         }
         let mut xs: Vec<Expr> = decls.iter().map(|&x| self.m.st().fvar(x)).collect();
         xs.extend(eqs);
@@ -1064,7 +1061,7 @@ impl<C: Core> Elab<C> {
         } else {
             self.m.mk_lambda(&xs, rhs)?
         };
-        Ok((AltLhs { fvar_decls: decls, patterns: pats }, rhs))
+        Ok((AltLhs { reference: alt.lhs.clone(), fvar_decls: decls, patterns: pats }, rhs))
     }
 
     /// Lean's `withEqs`: `h : discr = pattern` for each discriminant named `h :`.
@@ -1163,7 +1160,16 @@ impl<C: Core> Elab<C> {
         for &x in explicit {
             let xe = self.m.st().fvar(x);
             if !vars.contains(&xe) {
-                return err(format!("Invalid pattern(s): `{}` is an explicit pattern variable, but it only occurs in positions that are inaccessible to pattern matching", self.show(xe)));
+                let mut shown = Vec::with_capacity(2 * ps2.len());
+                for (i, &p) in ps2.iter().enumerate() {
+                    if i > 0 { shown.push(MsgData::from("\n\n")); }
+                    shown.push(MsgData::Expr(p));
+                }
+                return self.throw_msg(crate::md![
+                    "Invalid pattern(s): `", xe,
+                    "` is an explicit pattern variable, but it only occurs in positions that are inaccessible to pattern matching:",
+                    MsgData::indent_d(MsgData::Compose(shown)),
+                ]);
             }
         }
         // `pack`/`unpack`: each pattern variable redeclared, in order, with the earlier ones substituted.
@@ -1509,7 +1515,7 @@ impl<C: Core> Elab<C> {
             if matches!(self.m.st_ref().get(e), E::MVar(_)) {
                 return Ok(self.dep_process_var(st, e, user_name));
             }
-            return err(format!("Invalid pattern {}", self.show(e)));
+            return self.throw_msg(crate::md!["Invalid pattern", MsgData::Indent(e)]);
         }
         let e2 = self.whnf_preserving_pattern_refs(e);
         if e2 != e {
@@ -1527,7 +1533,7 @@ impl<C: Core> Elab<C> {
         };
         let args = self.m.st_ref().app_args(e).1.to_vec();
         if args.len() != (nparams + nfields) as usize {
-            return err(format!("Invalid pattern {}", self.show(e)));
+            return self.throw_msg(crate::md!["Invalid pattern", MsgData::Indent(e)]);
         }
         let mut new_args = Vec::new();
         for (i, &a) in args.iter().enumerate() {
@@ -1600,7 +1606,7 @@ impl<C: Core> Elab<C> {
             if matches!(self.m.st_ref().get(bare), E::MVar(_)) {
                 return Ok(self.dep_process_var(st, bare, user_name));
             }
-            return err(format!("Invalid pattern {}", self.show(e)));
+            return self.throw_msg(crate::md!["Invalid pattern", MsgData::Indent(e)]);
         }
         let e2 = self.m.instantiate_mvars(e);
         let e2 = self.erase_inaccessible(e2);
@@ -1680,8 +1686,8 @@ impl<C: Core> Elab<C> {
         }
         let (h, args) = self.m.st_ref().app_args(e);
         let args = args.to_vec();
-        let E::Const(c, us) = self.m.st_ref().get(h) else { return err(format!("Invalid pattern {}", self.show(e))) };
-        let Some(Kind::Ctor { nparams, .. }) = self.m.const_kind(c).cloned() else { return err(format!("Invalid pattern {}", self.show(e))) };
+        let E::Const(c, us) = self.m.st_ref().get(h) else { return self.throw_msg(crate::md!["Invalid pattern ", e]) };
+        let Some(Kind::Ctor { nparams, .. }) = self.m.const_kind(c).cloned() else { return self.throw_msg(crate::md!["Invalid pattern ", e]) };
         let us = self.m.st_ref().lv.list_get(us).to_vec();
         let params = args[..nparams as usize].iter().map(|&p| self.m.instantiate_mvars(p)).collect();
         let mut fields = Vec::new();

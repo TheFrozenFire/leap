@@ -66,7 +66,7 @@ pub(super) fn saved<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: O) -> R<Rc<SavedTerm
         inc(opts);
         let mut result = options::with_native(rt, opts, |rt| rt.host.elab().save_term_context())?;
         result.decl_name = decl_name(&mut rt.host, ctor_get(ctx, 0));
-        result.opens = open_decls(&mut rt.host, ctor_get(ctx, 2));
+        result.opens = Rc::new(open_decls(&mut rt.host, ctor_get(ctx, 2)));
         result.reader = TermReader::from_lean(ctor_get(ctx, 3), ctor_get(ctx, 5));
         result.level_names = frame::decode_levels(rt, ctor_get(ctx, 4));
         result.err_to_sorry = *ctor_scalar(ctx, ctor_num_objs(ctx), 0) != 0;
@@ -78,24 +78,26 @@ pub(super) fn saved<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: O) -> R<Rc<SavedTerm
 pub(super) fn with_caller<C: Core, T>(rt: &mut Rt<MetaHost<C>>, term: O, core: O, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> T) -> R<T> {
     let fields = super::fun(rt, "Leap.termReaderFields");
     let fields = State(rt.call_borrowing(fields, &[term as u64, core as u64])? as O);
-    let (name, opens, reader, save_rec_app_syntax) = unsafe {
+    let (name, opens, reader, flags) = unsafe {
         let pair = ctor_get(fields.0, 1);
         let rest = ctor_get(pair, 1);
-        let fixed_and_save = ctor_get(rest, 1);
+        let fixed_and_flags = ctor_get(rest, 1);
         (decl_name(&mut rt.host, ctor_get(fields.0, 0)), open_decls(&mut rt.host, ctor_get(pair, 0)),
-            TermReader::from_lean(ctor_get(rest, 0), ctor_get(fixed_and_save, 0)), unbx(ctor_get(fixed_and_save, 1)) != 0)
+            TermReader::from_lean(ctor_get(rest, 0), ctor_get(fixed_and_flags, 0)), unbx(ctor_get(fixed_and_flags, 1)))
     };
     let check = super::fun(rt, "Leap.termChecksDeprecation");
     let check = rt.call_borrowing(check, &[term as u64])? != 0;
     let e = rt.host.elab();
     let check = std::mem::replace(&mut e.check_deprecated, check);
     let name = std::mem::replace(&mut e.decl_name, name);
-    let opens = std::mem::replace(&mut e.scope.opens, opens);
+    let opens = std::mem::replace(&mut e.scope.opens, Rc::new(opens));
     let reader = std::mem::replace(&mut e.term_reader, reader);
-    let save_rec_app_syntax = std::mem::replace(&mut e.save_rec_app_syntax, save_rec_app_syntax);
+    let save_rec_app_syntax = std::mem::replace(&mut e.save_rec_app_syntax, flags & 1 != 0);
+    let noncomputable = std::mem::replace(&mut e.scope.noncomputable, flags & 2 != 0);
     let result = f(rt);
     let e = rt.host.elab();
     e.save_rec_app_syntax = save_rec_app_syntax;
+    e.scope.noncomputable = noncomputable;
     e.term_reader = reader;
     e.scope.opens = opens;
     e.decl_name = name;

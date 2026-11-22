@@ -423,8 +423,8 @@ impl<C: Core> Elab<C> {
                 if i == r {
                     if off < 0 {
                         let upper = self.m.st().lv.add_offset(u, off.unsigned_abs());
-                        return err(format!("Failed to infer universe level for resulting type due to the constructor argument `{}`: Level inequality `{} ≤ {}` is inconsistent.",
-                            self.show(field), self.inductive_level_text(upper), self.inductive_level_text(u)));
+                        let inconsistent = format!("`: Level inequality `{} ≤ {}` is inconsistent.", self.inductive_level_text(upper), self.inductive_level_text(u));
+                        return self.throw_msg(crate::md!["Failed to infer universe level for resulting type due to the constructor argument `", field, inconsistent]);
                     }
                 } else if type_lmvars.contains(&i) {
                     push_min(acc, u, off);

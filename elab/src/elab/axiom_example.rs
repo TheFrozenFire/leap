@@ -2,7 +2,7 @@
 use super::{Elab, Postpone};
 use crate::core::Core;
 use crate::expr::Expr;
-use crate::meta::{R, err};
+use crate::meta::R;
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -94,7 +94,7 @@ impl<C: Core> Elab<C> {
         let ty = self.level_mvar_to_param(ty, false);
         let ty = self.m.instantiate_mvars(ty);
         if self.m.st().ex.has_any_mvar(ty) {
-            return err(format!("don't know how to synthesize placeholder in the axiom's type: {}", self.show(ty)));
+            return self.throw_msg(crate::md!["don't know how to synthesize placeholder in the axiom's type: ", ty]);
         }
         let lparams = self.sort_level_params(user_univs, &[ty]);
         Ok((lparams, ty))
@@ -141,6 +141,7 @@ impl<C: Core> Elab<C> {
         let mut inner = self.m.fork_realization(&env);
         inner.replace_recursion_depth(self.m.recursion_depth());
         let parent = std::mem::replace(&mut self.m, inner);
+        let diagnostics = std::mem::take(&mut self.pending_diagnostics);
         // Outside the header and body, on the command's name generator, whose forks outlast the environment.
         let outer = std::mem::replace(&mut self.in_example, true);
         // Added, given its attributes and compiled in the branch, as Lean adds an example in the environment it
@@ -151,6 +152,8 @@ impl<C: Core> Elab<C> {
         });
         let r = r.and_then(|()| self.lean_meta_compile());
         self.freeze_info_trees();
+        self.freeze_diagnostics();
+        self.pending_diagnostics = diagnostics;
         let inner = std::mem::replace(&mut self.m, parent);
         self.m.restore_realization(inner);
         super::lean_meta::restore_environment::<C>(&lean_environment, true);

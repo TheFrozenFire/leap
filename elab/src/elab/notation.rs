@@ -692,13 +692,24 @@ impl<C: Core> Elab<C> {
             None
         };
         self.synthesize(Postpone::Yes)?;
-        let mut heq = self.with_synthesize(|elab| elab.elab(&stx.arg(0), None))?;
-        let ht = self.m.infer(heq)?;
-        let ht = self.m.instantiate_mvars(ht);
-        let ht = if self.m.st_ref().head_const(ht) == Some(self.m.k().eq) { ht } else { self.m.whnf(ht) };
-        let (f, args) = self.m.st().app_args(ht);
+        let mut heq = self.without_err_to_sorry(|elab| {
+            elab.with_synthesize(|elab| elab.elab(&stx.arg(0), None))
+        })?;
+        let heq_type = self.m.infer(heq)?;
+        let heq_type = self.m.instantiate_mvars(heq_type);
+        let reduced = if self.m.st_ref().head_const(heq_type) == Some(self.m.k().eq) { heq_type } else { self.m.whnf(heq_type) };
+        let (f, args) = self.m.st().app_args(reduced);
         if self.m.st().const_name(f) != Some(self.m.k().eq) || args.len() != 3 {
-            return err("invalid `▸` notation, equality expected");
+            use crate::meta::msg_data::MsgData;
+            let mut parts = vec![
+                "invalid `▸` notation, argument".into(),
+                MsgData::indent_expr(heq),
+                "\nhas type".into(),
+                MsgData::indent_expr(heq_type),
+                "\nequality expected".into(),
+            ];
+            parts.extend(self.auto_implicit_failure_hint(heq, "an equality"));
+            return self.throw_msg(MsgData::Compose(parts));
         }
         let (alpha, mut lhs, mut rhs) = (args[0], args[1], args[2]);
         match expected {
@@ -1047,11 +1058,7 @@ impl<C: Core> Elab<C> {
         }
         // Lean's withSynthesize (postpone := .yes) tries default instances within the
         // ascribed type before the term receives it as its expected type.
-        let t = self.with_synthesize_partial(|elab| {
-            let t = elab.elab_type(&ty.arg(0))?;
-            elab.synthesize_with_defaults()?;
-            Ok(t)
-        })?;
+        let t = self.with_synthesize_partial(|elab| elab.elab_type(&ty.arg(0)))?;
         let v = self.elab_ensuring(&e, Some(t))?;
         Ok(v)
     }
@@ -1217,13 +1224,17 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Lean's `hasCoe`: `coerceSimple?` of a local of type `from` to `to`, under `withLocalDeclD`. What the coercion
+    /// problem assigned stays assigned, as in Lean (a level of `from` or `to` unified with the other's).
     fn has_coe(&mut self, from: Expr, to: Expr) -> bool {
+        let coe_t = self.m.n("CoeT");
+        if self.m.find(coe_t).is_none() {
+            return false;
+        }
         let saved = self.m.lctx();
-        let s = self.m.save();
         let xn = self.m.st().names.of("x");
         let x = self.m.push_local_raw(xn, from, None, crate::expr::BI::Default);
         let r = matches!(self.coerce_simple_pub(x, to), Ok(Some(_)));
-        self.m.restore(s);
         self.m.set_lctx(saved);
         r
     }
@@ -1438,7 +1449,7 @@ impl<C: Core> Elab<C> {
 
     fn elab_binrel(&mut self, stx: &Syntax, expected: Option<Expr>, no_prop: bool) -> R<Expr> {
         let f = self.resolve_op(&stx.arg(1))?;
-        self.with_synthesize_partial(|me| {
+        self.with_synthesize_light(|me| {
             let lhs = me.to_tree(&stx.arg(2))?;
             let rhs = me.to_tree(&stx.arg(3))?;
             let tree = Tree::BinOp(stx.clone(), OpKind::Regular, f, Box::new(lhs), Box::new(rhs));

@@ -113,17 +113,21 @@ impl<C: Core> Elab<C> {
 
     /// A user-visible message: Lean's `MessageData` `data` in the current local context, which Lean renders.
     pub(crate) fn msg(&mut self, data: crate::meta::msg_data::MsgData) -> MessageData {
-        let mut roots = Vec::new();
-        data.roots(self.m.st(), &mut roots);
         let m = &self.m;
         let mut text = String::new();
         data.render(&mut |e| crate::pp::pp(m, e, 8), &m.st_ref().names, &mut text);
-        self.structured_message(text, crate::meta::Msg::Data { data: Rc::new(data), roots })
+        self.structured_message(text, crate::meta::Msg::Data { data: Rc::new(data) })
     }
 
     /// `throwError data`.
     pub(crate) fn throw_msg<T>(&mut self, data: crate::meta::msg_data::MsgData) -> R<T> {
         Err(Ex::Error(self.msg(data)))
+    }
+
+    /// `throwNamedError name data`: `data` tagged with the kind of error name `name` (`kindOfErrorName`).
+    pub(crate) fn throw_named_msg<T>(&mut self, name: &str, data: crate::meta::msg_data::MsgData) -> R<T> {
+        let kind = self.m.n(&format!("{name}._namedError"));
+        self.throw_msg(crate::meta::msg_data::MsgData::Tagged(kind, Box::new(data)))
     }
 
     /// Lean's `throwFailedToSynthesize`, including its diagnostics hint.
@@ -142,7 +146,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub(crate) fn log_lint(&mut self, option: crate::name::Name, reference: &Syntax, msg: MessageData) -> R<()> {
-        let msg = if msg.structure().is_some() { msg } else { self.structured_message(msg.into_text(), crate::meta::Msg::Text) };
+        let msg = if msg.structure().is_some() || msg.deferred().is_some() { msg } else { self.structured_message(msg.into_text(), crate::meta::Msg::Text) };
         self.emit_message(reference, Severity::Warning, msg, Some(option))
     }
 

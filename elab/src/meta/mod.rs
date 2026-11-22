@@ -6,6 +6,7 @@ pub mod binding;
 pub mod realize;
 pub mod defeq;
 pub(crate) mod diagnostics;
+mod diagnostic_state;
 pub mod discr;
 pub mod fvbound;
 pub mod infer;
@@ -61,6 +62,9 @@ struct ErrBody {
     reference: Option<crate::syntax::Syntax>,
     text: String,
     structure: Option<crate::elab::lean_meta::StructuredMessage>,
+    /// A Lean throw that reads no local or metavariable context, made into the structure only when the message is
+    /// observed (logged, or raised into Lean code), so errors the elaborator catches and discards cost no Lean call.
+    deferred: Option<Msg>,
 }
 
 #[derive(Clone)]
@@ -161,21 +165,32 @@ pub enum Msg {
     ForwardHint { head: crate::syntax::Syntax, prefix: &'static str, ty: Option<crate::expr::Expr>, suffix: &'static str },
     PatternCount { expected: usize, patterns: Vec<crate::syntax::Syntax> },
     ResolveLVal { args: [Expr; 5], field_ref: crate::syntax::Syntax, full_ref: crate::syntax::Syntax },
+    /// `findDeprecatedBinderName?`'s warning (`rename`), or `ElabAppArgs`'s error for a removed parameter, about the
+    /// named argument `reference` of parameter `old` of `decl`.
+    DeprecatedArg { reference: crate::syntax::Syntax, decl: Name, old: Name, rename: bool },
+    /// `throwInvalidNamedArg` for the named argument `reference` named `name` of the function `function` (anonymous
+    /// when not a constant), whose parameters found so far are `valid`.
+    InvalidNamedArg { reference: crate::syntax::Syntax, name: Name, function: Name, valid: Vec<Name> },
     /// The exception Lean's function `lean` throws on the terms `args` (its explicit arguments, in order;
     /// metavariables instantiated).
     Throw { lean: LeanThrow, args: Vec<crate::expr::Expr> },
     /// `throwError data`, with the terms `data` mentions.
-    Data { data: std::rc::Rc<msg_data::MsgData>, roots: Vec<crate::expr::Expr> },
+    Data { data: std::rc::Rc<msg_data::MsgData> },
 }
 
 impl Msg {
-    pub(crate) fn roots(&self) -> std::borrow::Cow<'_, [Expr]> {
+    pub(crate) fn roots(&self, st: &mut Store) -> std::borrow::Cow<'_, [Expr]> {
+        use std::borrow::Cow;
         match self {
-            Msg::Text | Msg::PatternCount { .. } => std::borrow::Cow::Borrowed(&[]),
-            Msg::ForwardHint { ty, .. } => std::borrow::Cow::Borrowed(ty.as_slice()),
-            Msg::Throw { args, .. } | Msg::Instance { args, .. } => std::borrow::Cow::Borrowed(args),
-            Msg::ResolveLVal { args, .. } => std::borrow::Cow::Borrowed(args),
-            Msg::Data { roots, .. } => std::borrow::Cow::Borrowed(roots),
+            Msg::Text | Msg::PatternCount { .. } | Msg::DeprecatedArg { .. } | Msg::InvalidNamedArg { .. } => Cow::Borrowed(&[]),
+            Msg::ForwardHint { ty, .. } => Cow::Borrowed(ty.as_slice()),
+            Msg::Throw { args, .. } | Msg::Instance { args, .. } => Cow::Borrowed(args),
+            Msg::ResolveLVal { args, .. } => Cow::Borrowed(args),
+            Msg::Data { data } => {
+                let mut roots = Vec::new();
+                data.roots(st, &mut roots);
+                Cow::Owned(roots)
+            }
         }
     }
 }
@@ -251,6 +266,14 @@ pub enum LeanThrow {
     ParentTypeMismatch,
     InferredFieldType(Name),
     UnknownConstant(Name),
+    /// `addLValArg`'s `throwUnusableParameter`: the parameter's user name, whether named arguments were allowed,
+    /// whether the function was coerced (the arguments: the function, the function before coercion, the parameter's
+    /// type).
+    LValUnusableParameter { user_name: Name, allow_named: bool, coerced: bool },
+    /// `addLValArg`'s failure to find a parameter of type `base ...` (the arguments: the function, the function
+    /// before coercion, the value).
+    LValNoParameter { base: Name, coerced: bool },
+    UnknownIdentifier { ident: Name, hint: Name, auto_bound: bool },
     DeclarationValueLevel(Name),
     InductiveTypeLevel(Name),
     InductiveFieldLevel(Name),
@@ -286,9 +309,12 @@ impl LeanThrow {
             Self::TypeMismatch(n) => smallvec::smallvec![n],
             Self::DottedAtomic(n) | Self::DottedNoExpectedType(n) | Self::DottedInvalidType(n) | Self::DottedPrivate(n) => smallvec::smallvec![n],
             Self::DottedUnknown { ident, full } => smallvec::smallvec![ident, full],
+            Self::UnknownIdentifier { ident, hint, .. } => smallvec::smallvec![ident, hint],
             Self::DeclarationValueLevel(n) | Self::InductiveTypeLevel(n) | Self::InductiveFieldLevel(n) | Self::InductiveCtorLevel(n) | Self::InferredFieldType(n) | Self::UnknownConstant(n) => smallvec::smallvec![n],
             Self::UnassignedLevels(LevelErrorSite::Binder(n) | LevelErrorSite::Field(n) | LevelErrorSite::FieldDefault(n)) => smallvec::smallvec![n],
             Self::ProjectedFieldType { field, parent } | Self::InheritedFieldType { field, parent } => smallvec::smallvec![field, parent],
+            Self::LValUnusableParameter { user_name, .. } => smallvec::smallvec![user_name],
+            Self::LValNoParameter { base, .. } => smallvec::smallvec![base],
             _ => smallvec::SmallVec::new(),
         }
     }
@@ -322,6 +348,10 @@ impl LeanThrow {
             LeanThrow::ParentTypeMismatch => "Leap.throwParentTypeMismatch",
             LeanThrow::InferredFieldType(_) => "Leap.throwInferredFieldType",
             LeanThrow::UnknownConstant(_) => "Leap.throwUnknownConstInTerm",
+            LeanThrow::LValUnusableParameter { .. } => "Leap.throwLValUnusableParameter",
+            LeanThrow::LValNoParameter { .. } => "Leap.throwLValNoParameter",
+            LeanThrow::UnknownIdentifier { auto_bound: true, .. } => "Leap.throwAppUnknownAutoImplicit",
+            LeanThrow::UnknownIdentifier { auto_bound: false, .. } => "Leap.throwAppUnknownIdentifier",
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
             LeanThrow::TypeMismatch(_) => "Leap.throwTypeMismatch",
             LeanThrow::DecideFailed => "Leap.throwDecideFailed",
@@ -366,6 +396,14 @@ impl LeanThrow {
     }
 }
 
+impl LeanThrow {
+    /// Whether Lean's function reads nothing of the local and metavariable contexts (only its arguments, the
+    /// environment, options, namespace, open declarations and reference), so its message can be made later.
+    pub(crate) fn context_free(&self) -> bool {
+        matches!(self, LeanThrow::UnknownIdentifier { .. } | LeanThrow::UnknownConstant(_))
+    }
+}
+
 impl ErrMsg {
     pub(crate) fn reference(&self) -> Option<&crate::syntax::Syntax> { self.0.reference.as_ref() }
     pub(crate) fn set_ref(&mut self, reference: &crate::syntax::Syntax) {
@@ -380,6 +418,13 @@ impl ErrMsg {
     pub(crate) fn structure(&self) -> Option<&crate::elab::lean_meta::StructuredMessage> {
         self.0.structure.as_ref()
     }
+    /// The message `text` whose structure is the context-free throw `msg`, made when observed.
+    pub(crate) fn deferred_throw(text: String, msg: Msg) -> Self {
+        ErrMsg(Box::new(ErrBody { reference: None, text, structure: None, deferred: Some(msg) }))
+    }
+    pub(crate) fn deferred(&self) -> Option<&Msg> {
+        self.0.deferred.as_ref()
+    }
     pub fn into_text(self) -> String {
         self.0.text
     }
@@ -390,7 +435,7 @@ impl ErrMsg {
 
 impl From<String> for ErrMsg {
     fn from(text: String) -> ErrMsg {
-        ErrMsg(Box::new(ErrBody { reference: None, text, structure: None }))
+        ErrMsg(Box::new(ErrBody { reference: None, text, structure: None, deferred: None }))
     }
 }
 
@@ -487,11 +532,25 @@ pub struct FVarDecl {
     pub home: Ctx,
     /// Whether its type is a class (a local instance).
     pub inst: bool,
-    /// Lean's `LocalDeclKind.implDetail`: a let variable `whnf` unfolds whatever `zetaDelta` says.
-    pub impl_detail: bool,
+    pub kind: LocalKind,
+}
+
+/// Lean's `LocalDeclKind`, in its constructor order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum LocalKind {
+    #[default]
+    Default,
+    /// A temporary variable of a macro or tactic: a let variable `whnf` unfolds whatever `zetaDelta` says.
+    ImplDetail,
+    /// A recursive declaration's own local (`withAuxDecl`).
+    AuxDecl,
 }
 
 impl FVarDecl {
+    /// Lean's `LocalDecl.isImplementationDetail`: hidden from tactics, instance search and goal display.
+    pub fn is_implementation_detail(&self) -> bool { self.kind != LocalKind::Default }
+
     /// Lean's `LocalDecl.value?`: a nondependent `have` hides its value.
     pub fn visible_value(&self) -> Option<Expr> {
         if self.nondep { None } else { self.val }
@@ -901,7 +960,7 @@ enum Undo {
     Assign(u32),
     SetAssignment(u32, Expr),
     LAssign(u32, Option<Level>),
-    Delayed(u32),
+    Delayed(u32, Option<Box<Delayed>>),
     Kind(u32, MKind),
     UserName(u32, Name),
     Reassign(u32, Expr),
@@ -1030,6 +1089,7 @@ pub struct Meta {
     pub lmvars: Vec<LMVarDecl>,
     pub lassign: Vec<Option<Level>>,
     trail: Vec<Undo>,
+    diagnostic_versions: diagnostic_state::Versions,
     pub postponed: Vec<Postponed>,
     pub depth: u32,
     pub allow_level_assign: bool,
@@ -1225,7 +1285,7 @@ impl Meta {
                 nondep: false,
                 home: Ctx(0),
                 inst: false,
-                impl_detail: false,
+                kind: LocalKind::Default,
             }],
             ctx_nodes: vec![CtxNode { fvar: 0, name: Name::ANON, prev: Ctx(0), len: 0, last_inst: Ctx(0), run: Ctx(0), jump: Ctx(0) }],
             ctx_membership: Default::default(),
@@ -1240,6 +1300,7 @@ impl Meta {
             lmvars: Vec::new(),
             lassign: Vec::new(),
             trail: Vec::new(),
+            diagnostic_versions: Default::default(),
             postponed: Vec::new(),
             depth: 0,
             allow_level_assign: false,
@@ -1350,6 +1411,7 @@ impl Meta {
         crate::shared::clear_vec(&mut self.lmvars);
         crate::shared::clear_vec(&mut self.lassign);
         crate::shared::clear_vec(&mut self.trail);
+        self.diagnostic_versions = Default::default();
         self.snap_mark = None;
         self.snap_path.1.clear();
         self.assign_epoch += 1;
@@ -1501,7 +1563,7 @@ impl Meta {
     }
     /// Add a local declaration to the current context; returns the fvar.
     pub fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
-        self.push_local_kind(name, ty, val, bi, nondep, false)
+        self.push_local_kind(name, ty, val, bi, nondep, LocalKind::Default)
     }
     /// Add a declaration for the same Lean free variable to the current context.
     /// The two engine declarations have independent types, values and instance indexes.
@@ -1509,7 +1571,7 @@ impl Meta {
         let name = self.local_name(original, x);
         let bi = self.local_bi(original, x);
         let d = self.fdecl(x);
-        let alias = self.push_local_kind(name, ty, val, bi, nondep, d.impl_detail);
+        let alias = self.push_local_kind(name, ty, val, bi, nondep, d.kind);
         let root = self.st.fvar_root(x);
         let id = self.fvar_id(alias);
         self.st.fvar_alias.insert(id, root);
@@ -1519,16 +1581,16 @@ impl Meta {
     pub fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         let names = &self.st.names;
         let detail = names.last_str(names.root(name)).is_some_and(|s| s.starts_with("__"));
-        self.push_local_kind(name, ty, val, bi, nondep, detail)
+        self.push_local_kind(name, ty, val, bi, nondep, if detail { LocalKind::ImplDetail } else { LocalKind::Default })
     }
     /// Add an implementation-detail local (`LocalDeclKind.implDetail`) to the current context.
     pub fn push_impl_detail(&mut self, name: Name, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr {
-        self.push_local_kind(name, ty, val, BI::Default, nondep, true)
+        self.push_local_kind(name, ty, val, BI::Default, nondep, LocalKind::ImplDetail)
     }
-    fn push_local_kind(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, impl_detail: bool) -> Expr {
-        let inst = !impl_detail && self.is_class(ty).is_some();
+    fn push_local_kind(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) -> Expr {
+        let inst = kind == LocalKind::Default && self.is_class(ty).is_some();
         let id = self.fvars.len() as u32;
-        self.fvars.push(FVarDecl { name, ty, val, bi, nondep, home: Ctx(0), inst, impl_detail });
+        self.fvars.push(FVarDecl { name, ty, val, bi, nondep, home: Ctx(0), inst, kind });
         let c = self.push_node(self.lctx, id);
         self.fvars[id as usize].home = c;
         self.lctx = c;
@@ -1538,14 +1600,14 @@ impl Meta {
     pub fn undeclared_fvar(&mut self, name: Name) -> Expr {
         let id = self.fvars.len() as u32;
         let e = self.st.fvar(id);
-        self.fvars.push(FVarDecl { name, ty: e, val: None, bi: BI::Default, nondep: false, home: UNDECLARED, inst: false, impl_detail: false });
+        self.fvars.push(FVarDecl { name, ty: e, val: None, bi: BI::Default, nondep: false, home: UNDECLARED, inst: false, kind: LocalKind::Default });
         e
     }
     /// Give the undeclared free variable `x` its declaration, added to the current context.
     pub fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) {
         debug_assert_eq!(self.fvars[x as usize].home, UNDECLARED);
         let inst = self.is_class(ty).is_some();
-        self.fvars[x as usize] = FVarDecl { name, ty, val, bi, nondep, home: UNDECLARED, inst, impl_detail: false };
+        self.fvars[x as usize] = FVarDecl { name, ty, val, bi, nondep, home: UNDECLARED, inst, kind: LocalKind::Default };
         let c = self.push_node(self.lctx, x);
         self.fvars[x as usize].home = c;
         self.lctx = c;
@@ -1572,9 +1634,9 @@ impl Meta {
         let d = &mut self.fvars[x as usize];
         (std::mem::replace(&mut d.ty, ty), std::mem::replace(&mut d.val, val))
     }
-    /// Mark free variable `x` as an implementation detail (Lean's `LocalDeclKind.implDetail`).
-    pub fn set_impl_detail(&mut self, x: u32) {
-        self.fvars[x as usize].impl_detail = true;
+    /// Set the kind of free variable `x` (Lean's `LocalDeclKind`).
+    pub fn set_local_kind(&mut self, x: u32, kind: LocalKind) {
+        self.fvars[x as usize].kind = kind;
     }
     pub fn fdecl(&self, x: u32) -> &FVarDecl {
         &self.fvars[x as usize]
@@ -1972,8 +2034,8 @@ impl Meta {
             self.undo_epoch += 1;
         }
         self.assign_epoch += 1;
-        self.dassign.insert(m, Delayed { fvars, pending });
-        self.trail.push(Undo::Delayed(m));
+        let old = self.dassign.insert(m, Delayed { fvars, pending });
+        self.trail.push(Undo::Delayed(m, old.map(Box::new)));
         self.mark_m(m);
     }
     pub fn set_kind(&mut self, m: u32, k: MKind) {
@@ -2057,7 +2119,7 @@ impl Meta {
         let floor = self.undo_floors.get(first).map_or(s.trail, |&(_, t)| t.min(s.trail)).min(self.trail.len());
         if self.trail.len() - floor > limit { return None; }
         Some(self.trail[floor..].iter().filter_map(|u| match *u {
-            Undo::Assign(m) | Undo::SetAssignment(m, _) | Undo::Reassign(m, _) | Undo::Delayed(m) => Some(m),
+            Undo::Assign(m) | Undo::SetAssignment(m, _) | Undo::Reassign(m, _) | Undo::Delayed(m, _) => Some(m),
             _ => None,
         }).collect())
     }
@@ -2080,8 +2142,11 @@ impl Meta {
             self.undo_floors.push((self.undo_epoch, s.trail));
         }
         let mut zeta_undone = false;
+        let mut diagnostic_rollback = self.diagnostic_versions.rollback(s.trail);
         while self.trail.len() > s.trail {
-            match self.trail.pop().unwrap() {
+            let undo = self.trail.pop().unwrap();
+            if let Some(rollback) = &mut diagnostic_rollback { rollback.record(self, &undo); }
+            match undo {
                 // Lean's `SavedState.restore` restores `zetaDeltaFVarIds`.
                 Undo::Zeta(x) => {
                     if let Some(t) = &mut self.zeta_tracked { t.remove(&x); }
@@ -2095,8 +2160,8 @@ impl Meta {
                     self.lassign[m as usize] = old;
                     self.mark_l(m);
                 }
-                Undo::Delayed(m) => {
-                    self.dassign.remove(&m);
+                Undo::Delayed(m, old) => {
+                    if let Some(old) = old { self.dassign.insert(m, *old); } else { self.dassign.remove(&m); }
                     self.mark_m(m);
                 }
                 Undo::UserName(m, name) => {
@@ -2125,6 +2190,9 @@ impl Meta {
                 }
             }
         }
+        if let Some(rollback) = diagnostic_rollback {
+            rollback.finish(&mut self.diagnostic_versions, self.trail.len());
+        }
         self.postponed = s.postponed;
         // Lean's whnf caches no terms with free variables: a reduction that unfolded a let variable no longer
         // recorded is computed again, and records it again.
@@ -2144,7 +2212,7 @@ impl Meta {
                 Undo::Assign(m) => SnapEntry::Assign(m, self.massign[m as usize].unwrap()),
                 Undo::SetAssignment(m, _) => SnapEntry::SetAssignment(m, self.massign[m as usize].unwrap()),
                 Undo::LAssign(m, _) | Undo::LReassign(m, _) => SnapEntry::LAssign(m, self.lassign[m as usize]),
-                Undo::Delayed(m) => SnapEntry::Delayed(m, self.dassign[&m].clone()),
+                Undo::Delayed(m, _) => SnapEntry::Delayed(m, self.dassign[&m].clone()),
                 Undo::UserName(m, _) => SnapEntry::UserName(m, self.mvars[m as usize].user_name),
                 Undo::Kind(m, _) => SnapEntry::Kind(m, self.mvars[m as usize].kind),
                 Undo::Reassign(m, _) => SnapEntry::Reassign(m, self.massign[m as usize].unwrap()),

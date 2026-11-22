@@ -5,7 +5,7 @@ use crate::elab::Elab;
 use lean_rt::interp::{R, Rt};
 use lean_rt::obj::*;
 use lean_rt::typed::Erased;
-use std::cell::Cell;
+use std::{cell::Cell, rc::Rc};
 
 thread_local! {
     // Native elaboration re-enters the interpreter through its thread-local pointer. Keep this snapshot
@@ -48,7 +48,7 @@ impl SavedOptions {
 /// A command scope's native settings and the immutable Lean Options they project.
 #[derive(Clone, Default)]
 pub struct ScopeOptions {
-    entries: Vec<(String, String)>,
+    entries: Rc<Vec<(String, String)>>,
     /// The Lean options the scope's first entries project, with how many, and their place among the snapshots.
     snapshot: Option<(env::State, usize, u64)>,
 }
@@ -64,7 +64,7 @@ impl ScopeOptions {
         let seq = SNAPSHOTS.get() + 1;
         SNAPSHOTS.set(seq);
         let snapshot = Some((env::State::retain(options), entries.len(), seq));
-        Self { entries, snapshot }
+        Self { entries: Rc::new(entries), snapshot }
     }
 
     fn source(&self) -> &[(String, String)] {
@@ -77,11 +77,11 @@ impl ScopeOptions {
     }
 
     pub(in crate::elab) fn push(&mut self, setting: (String, String)) {
-        self.entries.push(setting);
+        Rc::make_mut(&mut self.entries).push(setting);
     }
 
     pub(in crate::elab) fn pop(&mut self) {
-        self.entries.pop();
+        Rc::make_mut(&mut self.entries).pop();
     }
 }
 
@@ -235,13 +235,17 @@ pub(super) fn imported<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
 /// The caller's owned options, including source scopes added since the enclosing native entry.
 pub(super) fn caller<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<u64> {
     let scope = rt.host.elab().scope.options.clone();
+    caller_scope(rt, &scope)
+}
+
+pub(super) fn caller_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptions) -> R<u64> {
     // The caller's options and the settings added since, unless a Lean command gave the scope its options since then
     // (the command ran in them).
     let Some((base, from, _)) = INHERITED.get().filter(|&(_, _, seq)| !scope.snapshot.as_ref().is_some_and(|s| s.2 > seq)) else {
-        return of_scope(rt, &scope).map(|o| o as u64);
+        return of_scope(rt, scope).map(|o| o as u64);
     };
     inc(base);
-    let entries: Vec<_> = rt.host.elab().scope.options.source().iter().skip(from).cloned().collect();
+    let entries: Vec<_> = scope.source().iter().skip(from).cloned().collect();
     extend(rt, base, &entries).map(|o| o as u64)
 }
 
@@ -251,7 +255,7 @@ pub(super) fn of_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptions) 
         inc(base.0);
         extend(rt, base.0, scope.source())
     } else {
-        memoized(rt, scope.entries.clone())
+        memoized(rt, scope.entries.as_ref().clone())
     }
 }
 
@@ -332,7 +336,7 @@ pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, 
 
 pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> R<T>) -> R<T> {
     let opts = rt.call_borrowing(rt.host.fns.core_options, &[ctx as u64])? as O;
-    let outer = rt.host.core_state.replace(state);
+    let outer = rt.host.core_state.replace(Some(state));
     // The native elaborator names auxiliary declarations with the caller's generator, and gives it back advanced.
     super::boundary::decl_ngen_from_core(&mut rt.host, state)?;
     super::frame::take_macro_scope(state);
@@ -347,13 +351,16 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     let scope = (rt.host.message_scope != Some(caller)).then(|| super::messages::enter(rt, caller));
     let outer_frames = std::mem::take(&mut rt.host.exts.frames_epoch);
     let depth = super::boundary::core_recursion_depth(ctx);
-    let result = super::overlay::with(rt, env, |rt| with_native(rt, opts, |rt| {
+    let run = |rt: &mut Rt<MetaHost<C>>| with_native(rt, opts, |rt| {
         let elab = rt.host.elab();
         let outer_depth = elab.m.replace_recursion_depth(depth);
         let result = f(rt);
         rt.host.elab().m.replace_recursion_depth(outer_depth);
         result
-    }));
+    });
+    // Inside a Lean command, the Lean code the native elaborator runs changes the caller's environment.
+    let in_command = engine && rt.host.command && super::file_build();
+    let result = super::overlay::with(rt, env, |rt| if in_command { env::with_caller_extensions(rt, state, run) } else { run(rt) });
     if engine {
         env::adopt_frames_epoch(rt, state);
     }
@@ -362,7 +369,7 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     rt.host.elab().set_exporting(exporting);
     super::boundary::decl_ngen_to_core(&mut rt.host, state);
     super::frame::give_macro_scope(state);
-    rt.host.core_state = outer;
+    rt.host.core_state.set(outer);
     messages?;
     result?
 }

@@ -16,21 +16,37 @@ pub struct Cached {
 
 #[derive(Default)]
 pub struct State {
-    pub cache: FxHashMap<(Vec<u32>, Expr, u32, u16), Option<Cached>>,
+    /// Declaration-local answers keyed by the goal, context, options, and export visibility.
+    pub cache: FxHashMap<(Vec<u32>, Expr, u32, u32), Option<Cached>>,
     pub pending_depth: u32,
     alpha_keys: super::termcache::ShapeKeys<true>,
+    /// The candidate caches of one instance scope, one per environment view (index: `Meta::exporting`), so
+    /// switching the view and back keeps both.
+    scopes: [ScopeCaches; 2],
+}
+
+#[derive(Default)]
+struct ScopeCaches {
     /// The global candidates of a class applied to unassigned metavariables only (every instance of the class, in
-    /// trying order), by class and number of arguments; valid for one instance scope.
-    pub(crate) star_insts: FxHashMap<((Name, usize), bool), Rc<(Vec<Cand>, bool)>>,
+    /// trying order), by class and number of arguments.
+    star_insts: FxHashMap<((Name, usize), bool), Rc<(Vec<Cand>, bool)>>,
     /// The global candidates of an instantiated goal; instance search treats metavariables as
-    /// wildcards, so retrieval depends only on the goal. Valid for one instance scope.
+    /// wildcards, so retrieval depends only on the goal.
     goal_insts: FxHashMap<(Expr, bool), Rc<(Vec<Cand>, bool)>>,
 }
 
 impl State {
+    /// A new instance scope: both views' candidate caches cleared.
     pub fn clear_scope_caches(&mut self) {
-        self.star_insts.clear();
-        self.goal_insts.clear();
+        for scope in &mut self.scopes {
+            scope.star_insts.clear();
+            scope.goal_insts.clear();
+        }
+    }
+
+    /// The caches of the environment view `exporting`.
+    fn scope(&mut self, exporting: bool) -> &mut ScopeCaches {
+        &mut self.scopes[exporting as usize]
     }
 }
 
@@ -130,11 +146,15 @@ impl Meta {
         r
     }
 
+    pub(crate) fn synth_cache_flags(&self) -> u32 {
+        u32::from(self.opts.synth_options_key()) << 1 | u32::from(self.public_scope())
+    }
+
     fn synth_core(&mut self, ty: Expr) -> R<Option<Expr>> {
         let ty = self.instantiate_mvars(ty);
         let (ty, key_ty, has_outs) = self.tc_preprocess(ty)?;
         let insts = self.ctx_insts(self.lctx);
-        let key = (insts, self.synth_alpha_key(key_ty), self.synth.pending_depth, self.opts.synth_options_key());
+        let key = (insts, self.synth_alpha_key(key_ty), self.synth.pending_depth, self.synth_cache_flags());
         if let Some(c) = self.synth.cache.get(&key).cloned() {
             return self.trace_cached(ty, c);
         }
@@ -792,11 +812,11 @@ impl Meta {
             };
             let reducible_class_field = self.opts.reducible_class_field;
             let cands = match self.star_key(body).map(|key| (key, reducible_class_field)) {
-                Some(k) => match self.synth.star_insts.get(&k) {
+                Some(k) => match self.synth.scope(self.exporting).star_insts.get(&k) {
                     Some(c) => c.clone(),
                     None => {
                         let c = Rc::new(self.global_candidates(body)?);
-                        self.synth.star_insts.insert(k, c.clone());
+                        self.synth.scope(self.exporting).star_insts.insert(k, c.clone());
                         c
                     }
                 },
@@ -804,11 +824,11 @@ impl Meta {
                     debug_assert!(self.cfg.stuck_ex);
                     let body = self.instantiate_mvars(body);
                     let key = (body, reducible_class_field);
-                    match self.synth.goal_insts.get(&key) {
+                    match self.synth.scope(self.exporting).goal_insts.get(&key) {
                         Some(c) => c.clone(),
                         None => {
                             let c = Rc::new(self.global_candidates(body)?);
-                            self.synth.goal_insts.insert(key, c.clone());
+                            self.synth.scope(self.exporting).goal_insts.insert(key, c.clone());
                             c
                         }
                     }
@@ -1352,7 +1372,7 @@ mod tests {
         m.env.push(Const { name: instance, lparams: vec![], ty: first_type, kind: Kind::Axiom, unsafe_: false });
         let value = m.st.cnst(instance, &[]);
         let first_key = m.synth_alpha_key(first_type);
-        m.synth.cache.insert((vec![], first_key, 0, m.opts.synth_options_key()), Some(Cached { expr: value, num_mvars: 0, lparams: vec![] }));
+        m.synth.cache.insert((vec![], first_key, 0, m.synth_cache_flags()), Some(Cached { expr: value, num_mvars: 0, lparams: vec![] }));
         assert_eq!(m.synth_instance(second_type).unwrap(), Some(value));
         assert_eq!(m.table_key(first_type), m.table_key(second_type));
         let different = m.st.lam(y, BI::Default, prop, prop);

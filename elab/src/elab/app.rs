@@ -1,6 +1,6 @@
 //! Function applications, identifiers and field notation (Lean's `Elab/App.lean`).
 use crate::core::Core;
-use super::{Elab, Postpone, SynthKind};
+use super::{CompileErrors, Elab, Postpone, SynthKind};
 use crate::expr::{E, Expr, BI};
 use crate::level::Level;
 use crate::meta::{Ex, LeanThrow, Msg, MKind, R, Transparency as T, err};
@@ -16,6 +16,8 @@ pub enum Arg {
 
 #[derive(Clone, Debug)]
 pub struct NamedArg {
+    /// The `(name := val)` syntax (missing for an argument the elaborator makes).
+    pub reference: Syntax,
     pub name: Name,
     pub val: Arg,
     pub num_implicit: u32,
@@ -23,7 +25,8 @@ pub struct NamedArg {
 
 #[derive(Clone, Debug)]
 pub(super) enum LVal {
-    Idx(u32, Syntax),
+    /// A field index, its explicit universe levels.
+    Idx(u32, Vec<Level>, Syntax),
     /// A field, its explicit universe levels, and for an identifier's first field the identifier's fields from it
     /// (`suffix?`).
     Field(Name, Vec<Level>, Option<Name>, Syntax, Option<IdentComponent>),
@@ -114,7 +117,7 @@ pub(super) struct EnvForward {
     aux_restore: Vec<super::decl::AuxRestore>,
     matchers: Vec<super::matcher::ModuleMatcher>,
     entries: Vec<crate::record::Record>,
-    compile_queue: Vec<(Vec<Name>, bool)>,
+    compile_queue: Vec<(Vec<Name>, CompileErrors)>,
     inline_marks: Vec<(Name, u8, bool)>,
     implemented_by: Vec<(Name, Name)>,
     effects: (Vec<crate::env::Const>, Vec<crate::record::Record>, Vec<super::command::ParserEffect>, Vec<(super::command::HandlerCommand, super::command::HandlerScope)>),
@@ -140,6 +143,8 @@ struct AppState {
     ellipsis: bool,
     num_implicit: u32,
     out_param_support: bool,
+    /// The parameter names met so far (`foundNamedArgs`), which an invalid argument name's hint offers.
+    found_named: Vec<Name>,
 }
 
 impl<C: Core> Elab<C> {
@@ -323,6 +328,22 @@ impl<C: Core> Elab<C> {
         }
         // Lean code's constant lookups may have read the auxiliary declarations the restore dropped.
         super::lean_meta::restore_environment::<C>(&s.lean_environment, native_restored || self.m.aux_len() != aux);
+        self.restore_realized_effects();
+    }
+
+    /// The effects of the command's realizations whose constants the restored environment keeps, back in order where
+    /// the restore dropped them.
+    fn restore_realized_effects(&mut self) {
+        if self.realized_effects.is_empty() { return; }
+        let mut present: rustc_hash::FxHashSet<crate::name::Name> = self.effects.consts.iter().map(|c| c.name).collect();
+        for (consts, entries) in &self.realized_effects {
+            if consts.iter().any(|c| present.contains(&c.name)) || !consts.iter().all(|c| self.m.env().get(c.name).is_some()) {
+                continue;
+            }
+            present.extend(consts.iter().map(|c| c.name));
+            self.effects.consts.extend(consts.iter().cloned());
+            self.effects.entries.extend(entries.iter().cloned());
+        }
     }
 
     /// Lean's `withoutModifyingEnv'`: `f`, then the environment as it was before, and the definitions and theorems
@@ -365,7 +386,7 @@ impl<C: Core> Elab<C> {
             if a.kind() == self.k.named_argument {
                 let n = a.arg(1).ident_name().unwrap_or(Name::ANON);
                 let n = self.m.st().names.erase_macro_scopes(n);
-                named.push(NamedArg { name: n, val: Arg::Stx(a.arg(3)), num_implicit: 0 });
+                named.push(NamedArg { reference: a.clone(), name: n, val: Arg::Stx(a.arg(3)), num_implicit: 0 });
             } else if a.kind() == self.k.ellipsis {
                 ellipsis = true;
             } else {
@@ -528,15 +549,16 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         self.restore_elab(base);
-        let recover = std::mem::replace(&mut self.err_to_sorry, false);
-        let r = f(self);
-        self.err_to_sorry = recover;
-        // `observing` does not catch postponement: an alternative that postpones postpones the whole application,
-        // the alternatives after it untried.
-        if matches!(r, Err(Ex::Postpone)) {
-            self.restore_elab(base);
-            return Err(Ex::Postpone);
-        }
+        // Lean's `observing` only saves ordinary errors. Internal exceptions are handled by
+        // the enclosing elaborator, which retries the whole application for auto-bound locals.
+        let r = match self.without_err_to_sorry(f) {
+            Err(Ex::Postpone) => {
+                self.restore_elab(base);
+                return Err(Ex::Postpone);
+            }
+            Err(ex) if !matches!(ex, Ex::Error(_)) => return Err(ex),
+            r => r,
+        };
         let snap = self.elab_branch(base);
         results.push((r, Some(snap)));
         self.restore_elab(base);
@@ -571,44 +593,24 @@ impl<C: Core> Elab<C> {
         // arguments, it is no `elabAppFn` projection form but a term elaborated first.
         let pipe_as_term = k == self.k.pipe_proj && f.arg(4).nargs() > 0 && !(lvals.is_empty() && named.is_empty() && args.is_empty());
         if (k == self.k.proj || k == self.k.pipe_proj) && !pipe_as_term {
-            let e = f.arg(0);
-            let field = f.arg(2);
-            let mut lv = Vec::new();
-            if field.kind() == self.k.field_idx {
-                let i: u32 = field.arg(0).atom_val().unwrap_or("1").parse().unwrap_or(1);
-                lv.push(LVal::Idx(i, field));
-            } else if let Some(n) = field.ident_name() {
-                let n = self.m.st().names.erase_macro_scopes(n);
-                for (index, p) in self.m.st().names.parts(n).into_iter().enumerate() {
-                    let c = self.m.st().names.mk(Name::ANON, p);
-                    lv.push(LVal::Field(c, Vec::new(), None, field.clone(), Some(IdentComponent { index, fields: None })));
-                }
-            }
-            let mut all = lv;
-            all.extend(lvals);
+            // `e |>.f.{us}? args`: the projection's universes, and the arguments following it.
+            let us = if k == self.k.pipe_proj && f.arg(3).nargs() > 0 { self.elab_explicit_univs(&f.arg(3).arg(1))? } else { Vec::new() };
+            let all = self.proj_lvals(&f.arg(2), us, lvals)?;
             if k == self.k.pipe_proj {
-                // `e |>.f.{us}? args`: the arguments follow the projection.
-                if f.arg(3).nargs() > 0 {
-                    return err("explicit universes in `|>.` are not supported");
-                }
                 let (mut named2, mut args2, ellipsis2) = self.expand_app_args(f.arg(4).args());
                 named2.extend_from_slice(named);
                 args2.extend_from_slice(args);
-                return self.elab_app_fn(&e, all, &named2, &args2, expected, explicit, ellipsis || ellipsis2, overloaded, base, results);
+                return self.elab_app_fn(&f.arg(0), all, &named2, &args2, expected, explicit, ellipsis || ellipsis2, overloaded, base, results);
             }
-            return self.elab_app_fn(&e, all, named, args, expected, explicit, ellipsis, overloaded, base, results);
+            return self.elab_app_fn(&f.arg(0), all, named, args, expected, explicit, ellipsis, overloaded, base, results);
         }
         if k == self.k.explicit_univ {
             let id = f.arg(0);
-            // Right to left, as Lean's `elabExplicitUnivs` (`foldrM`): auto-bound universes are bound in that order.
-            let mut us = Vec::new();
-            for l in f.arg(2).args().iter().rev() {
-                if l.atom_val().is_some() {
-                    continue;
-                }
-                us.push(self.elab_level(l)?);
+            let us = self.elab_explicit_univs(&f.arg(2))?;
+            if id.kind() == self.k.proj {
+                let all = self.proj_lvals(&id.arg(2), us, lvals)?;
+                return self.elab_app_fn(&id.arg(0), all, named, args, expected, explicit, ellipsis, overloaded, base, results);
             }
-            us.reverse();
             if id.kind() == self.k.dot_ident {
                 return self.elab_dotted_app(f, &id.arg(1), &us, lvals, named, args, expected, explicit, ellipsis, overloaded, base, results);
             }
@@ -658,11 +660,12 @@ impl<C: Core> Elab<C> {
     ) -> R<()> {
         let n = id.ident_name().unwrap();
         let cands = match self.resolve_name_cands(n, id.pre(), us) {
-            Ok(c) if c.is_empty() && self.auto_bound.is_some() && self.auto_bound_name_ok(n) => return Err(Ex::AutoBound(n)),
             Ok(c) if c.is_empty() => {
-                let d = self.m.st().names.erase_macro_scopes(n);
-                let msg = format!("Unknown identifier `{}`", self.m.st().names.display(d));
-                results.push((err(msg), None));
+                let result = self.with_ref(id, |me| me.throw_unknown_app_identifier(n));
+                if let Err(ex @ Ex::AutoBound(_)) = result {
+                    return Err(ex);
+                }
+                results.push((result, None));
                 return Ok(());
             }
             Ok(c) => c,
@@ -674,13 +677,16 @@ impl<C: Core> Elab<C> {
         let overloaded = overloaded || cands.len() > 1;
         // `elabAppFnResolutions`: `errToSorry` only for a single resolution.
         self.with_err_to_sorry(cands.len() == 1, |me| {
-            for (fe, fields) in cands {
-                // `elabAppFnId`'s `toLVals`: the first field knows the fields from it, for an unknown constant's error.
+            for (fe, fields, proj_levels) in cands {
+                // `elabAppFnResolutions`'s fields: the first knows the fields from it, for an unknown constant's error;
+                // the last takes the projection's universe levels.
                 let mut lv: Vec<LVal> = Vec::new();
+                let last = fields.len().saturating_sub(1);
                 for (i, &f) in fields.iter().enumerate() {
                     let suffix = (i == 0).then(|| fields.iter().fold(Name::ANON, |n, &g| me.m.st().names.append(n, g)));
                     let component = IdentComponent { index: i + 1, fields: Some(fields.len()) };
-                    lv.push(LVal::Field(f, Vec::new(), suffix, id.clone(), Some(component)));
+                    let levels = if i == last { proj_levels.clone() } else { Vec::new() };
+                    lv.push(LVal::Field(f, levels, suffix, id.clone(), Some(component)));
                 }
                 lv.extend(lvals.iter().cloned());
                 let (named2, args2) = (named.to_vec(), args.to_vec());
@@ -829,6 +835,65 @@ impl<C: Core> Elab<C> {
         self.elab_app_lvals(f, lvals, Vec::new(), Vec::new(), None, false, false)
     }
 
+    /// Lean's `elabExplicitUnivs`: the levels of `.{us,*}`, right to left (`foldrM`), as auto-bound universes are
+    /// bound in that order.
+    fn elab_explicit_univs(&mut self, levels: &Syntax) -> R<Vec<Level>> {
+        let mut us = Vec::new();
+        for l in levels.args().iter().rev() {
+            if l.atom_val().is_some() {
+                continue;
+            }
+            us.push(self.elab_level(l)?);
+        }
+        us.reverse();
+        Ok(us)
+    }
+
+    /// `elabAppFn`'s `elabFieldIdx` and `elabFieldName`: the projections of `field` (a field index, or an identifier
+    /// whose components are fields, the last one taking the universes `us`), before `lvals`.
+    fn proj_lvals(&mut self, field: &Syntax, us: Vec<Level>, lvals: Vec<LVal>) -> R<Vec<LVal>> {
+        let mut lv = Vec::new();
+        if field.kind() == self.k.field_idx {
+            let Some(i) = field.arg(0).atom_val().and_then(|s| s.parse::<u32>().ok()) else {
+                return err("Internal error: Unexpected field index syntax");
+            };
+            lv.push(LVal::Idx(i, us, field.clone()));
+        } else if let Some(n) = field.ident_name() {
+            let n = self.m.st().names.erase_macro_scopes(n);
+            let parts = self.m.st().names.parts(n);
+            let last = parts.len().saturating_sub(1);
+            let mut us = Some(us);
+            for (index, p) in parts.into_iter().enumerate() {
+                let c = self.m.st().names.mk(Name::ANON, p);
+                let levels = if index == last { us.take().unwrap_or_default() } else { Vec::new() };
+                lv.push(LVal::Field(c, levels, None, field.clone(), Some(IdentComponent { index, fields: None })));
+            }
+        }
+        lv.extend(lvals);
+        Ok(lv)
+    }
+
+    /// `addProjTermInfo`: the projection's field `stx`, as an `identProj` node, elaborated to `e`.
+    fn add_proj_term_info(&mut self, stx: &Syntax, e: Expr) {
+        let node = Syntax::node(self.k.ident_proj, vec![stx.clone()]);
+        self.add_term_info(&node, e, None, None, super::info_tree::Elaborator::Anonymous, false);
+    }
+
+    /// `mkProjAndCheck`: no data projected out of a proof.
+    fn mk_proj_and_check(&mut self, s: Name, idx: u32, e: Expr) -> R<Expr> {
+        let r = self.m.st().mk(E::Proj(s, idx, e));
+        let et = self.m.infer(e)?;
+        if self.m.is_prop(et) {
+            let rt = self.m.infer(r)?;
+            if !self.m.is_prop(rt) {
+                use crate::meta::msg_data::MsgData;
+                return self.throw_named_msg("lean.projNonPropFromProp", crate::md!["Invalid projection: Cannot project a value of non-propositional type", MsgData::Indent(rt),
+                    "\nfrom the expression", MsgData::Indent(e), "\nwhich has propositional type", MsgData::Indent(et)]);
+            }
+        }
+        Ok(r)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn elab_app_lvals(
         &mut self,
@@ -843,16 +908,21 @@ impl<C: Core> Elab<C> {
         let n = lvals.len();
         for (i, lval) in lvals.into_iter().enumerate() {
             let last = i + 1 == n;
+            if let LVal::Field(_, _, _, reference, _) = &lval {
+                let lctx = self.m.lctx();
+                self.push_info_leaf(super::info_tree::Info::DotTermCompletion { stx: reference.clone(), lctx, expr: f, expected });
+            }
             let has_args = !named.is_empty() || !args.is_empty();
             let (f2, res) = self.resolve_lval(f, &lval, has_args)?;
             let (reference, component) = match &lval {
-                LVal::Idx(_, reference) => (reference, None),
+                LVal::Idx(_, _, reference) => (reference, None),
                 LVal::Field(_, _, _, reference, component) => (reference, *component),
             };
             f = f2;
             match res {
                 LRes::ProjIdx(s, idx) => {
-                    f = self.m.st().mk(E::Proj(s, idx, f));
+                    f = self.mk_proj_and_check(s, idx, f)?;
+                    self.add_term_info(reference, f, None, None, super::info_tree::Elaborator::Anonymous, false);
                     if last {
                         return self.elab_app_args(f, named, args, expected, explicit, ellipsis, true);
                     }
@@ -866,15 +936,19 @@ impl<C: Core> Elab<C> {
                         let prefix = format!("Field `{}` from structure `", self.m.st_ref().names.display(field));
                         return Err(Ex::Error(self.message_with_const(prefix, s, "` is private")));
                     }
-                    let pf = self.mk_const(fi.proj_fn, &levels)?;
+                    let pf = self.with_ref(reference, |me| me.mk_const(fi.proj_fn, &levels))?;
                     self.check_term_deprecation(reference, pf, component, false)?;
+                    self.add_proj_term_info(reference, pf);
                     let np = match self.m.const_kind(base_s) {
                         Some(crate::env::Kind::Induct { nparams, .. }) => *nparams,
                         _ => 0,
                     };
                     let self_n = self.n("self");
-                    let na = NamedArg { name: self_n, val: Arg::Expr(f3), num_implicit: np };
+                    let na = NamedArg { reference: Syntax::missing(), name: self_n, val: Arg::Expr(f3), num_implicit: np };
                     if last {
+                        if named.iter().any(|a| a.name == self_n) {
+                            return err("Argument `self` was already set");
+                        }
                         let mut named2 = named.clone();
                         named2.push(na);
                         return self.elab_app_args(pf, named2, args, expected, explicit, ellipsis, true);
@@ -883,8 +957,9 @@ impl<C: Core> Elab<C> {
                 }
                 LRes::Const(base_s, s, c, levels) => {
                     let f3 = if base_s != s { self.mk_base_projections(base_s, s, f)? } else { f };
-                    let pf = self.mk_const(c, &levels)?;
+                    let pf = self.with_ref(reference, |me| me.mk_const(c, &levels))?;
                     self.check_term_deprecation(reference, pf, component, false)?;
+                    self.add_proj_term_info(reference, pf);
                     if last {
                         let (args2, named2) = self.add_lval_arg(base_s, f3, args.clone(), named.clone(), pf, explicit)?;
                         return self.elab_app_args(pf, named2, args2, expected, explicit, ellipsis, true);
@@ -893,6 +968,7 @@ impl<C: Core> Elab<C> {
                     f = self.elab_app_args(pf, named2, args2, None, false, false, true)?;
                 }
                 LRes::LocalRec(base, fv) => {
+                    self.add_proj_term_info(reference, fv);
                     if last {
                         let (args2, named2) = self.add_lval_arg(base, f, args.clone(), named.clone(), fv, explicit)?;
                         return self.elab_app_args(fv, named2, args2, expected, explicit, ellipsis, true);
@@ -975,7 +1051,7 @@ impl<C: Core> Elab<C> {
     fn throw_resolve_lval_error<U>(&mut self, text: String, e: Expr, et: Expr, lval: &LVal) -> R<U> {
         let mut reference = self.get_ref().clone();
         let (field, levels, suffix, field_ref, full_ref) = match lval {
-            LVal::Idx(i, stx) => (self.m.st().nat_lit(*i as u64), &[][..], Name::ANON, stx.clone(), Syntax::missing()),
+            LVal::Idx(i, levels, stx) => (self.m.st().nat_lit(*i as u64), levels.as_slice(), Name::ANON, stx.clone(), Syntax::missing()),
             LVal::Field(f, levels, suffix, stx, component) => {
                 let mut field_ref = Syntax::ident(*f);
                 field_ref.1 = stx.1;
@@ -1011,7 +1087,7 @@ impl<C: Core> Elab<C> {
     fn resolve_lval_aux(&mut self, e: Expr, et: Expr, lval: &LVal) -> R<LRes> {
         let head = self.m.st().app_fn(et);
         match (self.m.st().get(head), lval) {
-            (E::Const(s, _), LVal::Idx(i, _)) => {
+            (E::Const(s, _), LVal::Idx(i, levels, _)) => {
                 let i = *i;
                 if i == 0 {
                     return err("invalid projection: index must be greater than 0");
@@ -1022,7 +1098,10 @@ impl<C: Core> Elab<C> {
                 }
                 if let Some(si) = self.m.info().structures.get(&s) {
                     let fname = si.field_names[(i - 1) as usize];
-                    return Ok(LRes::ProjFn(s, s, fname, Vec::new()));
+                    return Ok(LRes::ProjFn(s, s, fname, levels.clone()));
+                }
+                if !levels.is_empty() {
+                    return err("invalid projection: explicit universe levels on a non-structure");
                 }
                 Ok(LRes::ProjIdx(s, i - 1))
             }
@@ -1038,10 +1117,12 @@ impl<C: Core> Elab<C> {
                 for x in self.m.ctx_fvars(self.m.lctx()) {
                     let Some(decl) = self.aux_rec_name(x) else { continue };
                     if self.private_to_user(decl) == full {
+                        let fv = self.m.st().fvar(x);
                         if !levels.is_empty() {
-                            return err("invalid use of explicit universe parameters for a local");
+                            use crate::meta::msg_data::MsgData;
+                            return self.throw_msg(crate::md!["invalid use of explicit universe parameters, `", MsgData::Expr(fv), "` is a local variable"]);
                         }
-                        return Ok(LRes::LocalRec(s, self.m.st().fvar(x)));
+                        return Ok(LRes::LocalRec(s, fv));
                     }
                 }
                 if let Some((b, full)) = self.find_method(s, *fname)? {
@@ -1174,25 +1255,32 @@ impl<C: Core> Elab<C> {
 
     fn add_lval_arg(&mut self, base: Name, e: Expr, args: Vec<Arg>, named: Vec<NamedArg>, f: Expr, explicit: bool) -> R<(Vec<Arg>, Vec<NamedArg>)> {
         let s = self.save_elab();
-        let r = self.add_lval_arg_go(base, e, &args, &named, f, explicit);
+        let r = (|| {
+            let ft = self.m.infer(f)?;
+            let names: Vec<Name> = named.iter().map(|n| n.name).collect();
+            self.add_lval_arg_go(base, e, &args, None, f, ft, 0, names.clone(), names, true, explicit)
+        })();
         self.restore_elab(&s);
         let (pos, by_name) = r?;
         let mut args = args;
         let mut named = named;
         match by_name {
             None => args.insert(pos, Arg::Expr(e)),
-            Some(n) => named.push(NamedArg { name: n, val: Arg::Expr(e), num_implicit: 0 }),
+            Some(n) => named.push(NamedArg { reference: Syntax::missing(), name: n, val: Arg::Expr(e), num_implicit: 0 }),
         }
         Ok((args, named))
     }
-    fn add_lval_arg_go(&mut self, base: Name, _e: Expr, args: &[Arg], named: &[NamedArg], f: Expr, explicit: bool) -> R<(usize, Option<Name>)> {
-        let mut ft = self.m.infer(f)?;
-        let mut fcur = f;
-        let mut arg_idx = 0usize;
-        let mut remaining: Vec<Name> = named.iter().map(|n| n.name).collect();
-        let mut unusable: Vec<Name> = remaining.clone();
-        let mut allow_named = true;
-        for _ in 0..8 {
+    /// `addLValArg`'s `go`: where `e` goes among the arguments of `f` (of type `ft`, `pre` the function before a
+    /// coercion to a function), positionally at an index, else by name.
+    #[allow(clippy::too_many_arguments)]
+    fn add_lval_arg_go(&mut self, base: Name, e: Expr, args: &[Arg], pre: Option<Expr>, f: Expr, ft: Expr, mut arg_idx: usize,
+        mut remaining: Vec<Name>, mut unusable: Vec<Name>, allow_named: bool, explicit: bool,
+    ) -> R<(usize, Option<Name>)> {
+        self.m.inc_rec_depth()?;
+        let r = (|| {
+            // `forallMetaTelescope`.
+            let mut ft = ft;
+            let mut fcur = f;
             loop {
                 let E::Pi(x, bi, d, b) = self.m.st().get(ft) else { break };
                 let mv = self.m.new_mvar(d, MKind::Natural);
@@ -1204,7 +1292,9 @@ impl<C: Core> Elab<C> {
                             return Ok((arg_idx, None));
                         }
                         if !allow_named || unusable.contains(&x) {
-                            return err("invalid field notation: unusable parameter");
+                            let lean = crate::meta::LeanThrow::LValUnusableParameter { user_name: x, allow_named, coerced: pre.is_some() };
+                            let msg = crate::meta::Msg::Throw { lean, args: vec![f, pre.unwrap_or(f), d] };
+                            return Err(Ex::Error(self.structured_message("Invalid field notation: unusable parameter".into(), msg)));
                         }
                         return Ok((0, Some(x)));
                     }
@@ -1216,24 +1306,23 @@ impl<C: Core> Elab<C> {
                 fcur = self.m.st().app(fcur, mv);
                 ft = self.m.st().instantiate1(b, mv);
             }
-            if !(allow_named || arg_idx <= args.len()) {
-                break;
-            }
-            let w = self.m.whnf(ft);
-            if matches!(self.m.st().get(w), E::Pi(..)) {
-                ft = w;
-                continue;
-            }
-            match self.coerce_to_function(fcur)? {
-                Some(f2) => {
-                    fcur = f2;
-                    ft = self.m.infer(f2)?;
-                    allow_named = false;
+            if allow_named || arg_idx <= args.len() {
+                let w = self.m.whnf(ft);
+                if matches!(self.m.st().get(w), E::Pi(..)) {
+                    return self.add_lval_arg_go(base, e, args, pre, fcur, w, arg_idx, remaining, unusable, allow_named, explicit);
                 }
-                None => break,
+                if let Some(f2) = self.coerce_to_function(fcur)? {
+                    let ft2 = self.m.infer(f2)?;
+                    return self.add_lval_arg_go(base, e, args, Some(pre.unwrap_or(f)), f2, ft2, arg_idx, remaining, unusable, false, explicit);
+                }
             }
-        }
-        err(format!("invalid field notation: function does not have a usable parameter of type {}", self.m.st().names.display(base)))
+            let lean = crate::meta::LeanThrow::LValNoParameter { base, coerced: pre.is_some() };
+            let msg = crate::meta::Msg::Throw { lean, args: vec![f, pre.unwrap_or(f), e] };
+            let text = format!("Invalid field notation: Function does not have a usable parameter of type `{}`", self.m.st().names.display(base));
+            Err(Ex::Error(self.structured_message(text, msg)))
+        })();
+        self.m.dec_rec_depth();
+        r
     }
 
     // Arguments (Lean's `ElabAppArgs`).
@@ -1278,6 +1367,7 @@ impl<C: Core> Elab<C> {
             ellipsis,
             num_implicit,
             out_param_support: result_out_param_support && !explicit,
+            found_named: Vec::new(),
         };
         let saved = self.m.lctx();
         let r = self.app_main(&mut s);
@@ -1654,12 +1744,20 @@ impl<C: Core> Elab<C> {
                 if self.trace {
                     eprintln!("{:w$}app binder {} {:?} args {} named {}", "", self.m.st().names.display(x), bi, s.args.len(), s.named.len(), w = self.depth * 2);
                 }
-                if let Some(i) = s.named.iter().position(|n| n.name == x) {
+                let named = match s.named.iter().position(|n| n.name == x) {
+                    Some(i) => Some(i),
+                    None => self.find_deprecated_binder_name(s, x)?,
+                };
+                if let Some(i) = named {
+                    // `eraseNamedArg namedArg.name`: by the name it was given.
                     let val = s.named[i].val.clone();
                     self.propagate_expected(s, &val)?;
                     s.named.remove(i);
                     self.elab_and_add_arg(s, val)?;
                     continue;
+                }
+                if !self.m.st_ref().names.has_macro_scopes(x) {
+                    s.found_named.push(x);
                 }
                 let cont = match bi {
                     BI::Implicit => {
@@ -1717,9 +1815,8 @@ impl<C: Core> Elab<C> {
                             s.ftype = self.m.infer(f2)?;
                         }
                         None => {
-                            if !s.named.is_empty() {
-                                let n = s.named[0].name;
-                                return err(format!("invalid argument name '{}'", self.m.st().names.display(n)));
+                            if let Some(na) = s.named.first() {
+                                return self.throw_invalid_named_arg(s, na.clone());
                             }
                             return self.throw_application_function_expected(s);
                         }
@@ -1729,6 +1826,65 @@ impl<C: Core> Elab<C> {
                 return self.finalize(s);
             }
         }
+    }
+
+    /// `findDeprecatedBinderName?`: among the named arguments, the one whose name the `[deprecated_arg]` attribute of the
+    /// function (a constant) renamed to `x`, after its deprecation warning (`linter.deprecated.arg`).
+    fn find_deprecated_binder_name(&mut self, s: &AppState, x: Name) -> R<Option<usize>> {
+        if s.named.is_empty() || self.scope_option("linter.deprecated.arg").as_deref() == Some("false") {
+            return Ok(None);
+        }
+        let Some(decl) = self.m.st().head_const(s.f) else { return Ok(None) };
+        for (i, na) in s.named.iter().enumerate() {
+            if self.deprecated_arg_of(decl, na.name)? == Some(Some(x)) {
+                let reference = na.reference.clone();
+                let msg = crate::meta::Msg::DeprecatedArg { reference: reference.clone(), decl, old: na.name, rename: true };
+                let text = format!("parameter `{}` has been deprecated", self.m.st_ref().names.display(na.name));
+                let msg = self.with_ref(&reference, |me| Ok(me.structured_message(text, msg)))?;
+                self.log_at(&reference, super::log::Severity::Warning, msg)?;
+                return Ok(Some(i));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The function takes no more arguments, the named one `na` among them: its parameter removed by
+    /// `[deprecated_arg]` (`linter.deprecated.arg`), else Lean's `throwInvalidNamedArg`.
+    fn throw_invalid_named_arg<T>(&mut self, s: &AppState, na: NamedArg) -> R<T> {
+        let decl = self.m.st().head_const(s.f);
+        if let Some(decl) = decl
+            && self.scope_option("linter.deprecated.arg").as_deref() != Some("false")
+            && self.deprecated_arg_of(decl, na.name)? == Some(None)
+        {
+            let msg = crate::meta::Msg::DeprecatedArg { reference: na.reference.clone(), decl, old: na.name, rename: false };
+            let text = format!("parameter `{}` has been deprecated", self.m.st_ref().names.display(na.name));
+            return self.with_ref(&na.reference, |me| Err(Ex::Error(me.structured_message(text, msg))));
+        }
+        let function = decl.unwrap_or(Name::ANON);
+        let text = format!("Invalid argument name `{}`", self.m.st_ref().names.display(na.name));
+        let msg = crate::meta::Msg::InvalidNamedArg { reference: na.reference.clone(), name: na.name, function, valid: s.found_named.clone() };
+        self.with_ref(&na.reference, |me| Err(Ex::Error(me.structured_message(text, msg))))
+    }
+
+    fn throw_unknown_app_identifier(&mut self, ident: Name) -> R<Expr> {
+        let hidden = if self.module_file && self.exporting() {
+            self.with_exporting(false, |me| Ok(me.resolve_global(ident)))?
+        } else {
+            Vec::new()
+        };
+        let hidden_hint = match hidden.as_slice() {
+            [(name, _)] => Some(*name),
+            _ => None,
+        };
+        let auto_bound = hidden_hint.is_none() && self.auto_bound.is_some() && !self.auto_bound_forbidden.contains(&ident);
+        if auto_bound && self.auto_bound_name_ok(ident) {
+            return Err(Ex::AutoBound(ident));
+        }
+        let names = &self.m.st_ref().names;
+        let text = format!("Unknown identifier `{}`", names.display(names.erase_macro_scopes(ident)));
+        let hint = hidden_hint.unwrap_or(ident);
+        let message = Msg::Throw { lean: LeanThrow::UnknownIdentifier { ident, hint, auto_bound }, args: Vec::new() };
+        Err(Ex::Error(self.structured_message(text, message)))
     }
 
     /// The function type is still not a forall after synthesis and coercion.
@@ -1753,12 +1909,16 @@ impl<C: Core> Elab<C> {
                 MsgData::indent_d(arg),
             ]));
         }
-        if let E::FVar(id) = self.m.st_ref().get(state.f)
-            && self.auto_bound.as_ref().is_some_and(|vars| vars.contains(&state.f))
-        {
-            parts.push(MsgData::AutoImplicitFailure { name: self.m.local_name(self.m.lctx(), id), expected: "a function" });
-        }
+        parts.extend(self.auto_implicit_failure_hint(state.f, "a function"));
         self.throw_msg(MsgData::Compose(parts))
+    }
+
+    pub(super) fn auto_implicit_failure_hint(&self, e: Expr, expected: &'static str) -> Option<crate::meta::msg_data::MsgData> {
+        let E::FVar(id) = self.m.st_ref().get(e) else { return None };
+        self.auto_bound.as_ref()?.contains(&e).then(|| crate::meta::msg_data::MsgData::AutoImplicitFailure {
+            name: self.m.local_name(self.m.lctx(), id),
+            expected,
+        })
     }
 }
 

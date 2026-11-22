@@ -323,7 +323,7 @@ impl<C: Core> Elab<C> {
         let name = self.m.n(if membership { "ForIn'.forIn'" } else { "ForIn.forIn" });
         let function = self.const_fresh(name);
         let named = [("m", monad), ("α", element_type), ("self", inst)].into_iter().map(|(name, expr)| {
-            NamedArg { name: self.m.n(name), val: Arg::Expr(expr), num_implicit: 0 }
+            NamedArg { reference: crate::syntax::Syntax::missing(), name: self.m.n(name), val: Arg::Expr(expr), num_implicit: 0 }
         }).collect();
         let args = vec![Arg::Expr(collection), Arg::Stx(stx.arg(2)), Arg::Stx(stx.arg(3))];
         self.elab_app_args(function, named, args, Some(expected), false, false, false)

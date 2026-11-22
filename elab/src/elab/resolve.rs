@@ -113,22 +113,22 @@ impl<C: Core> Elab<C> {
     fn resolve_open_decls(&mut self, id: Name, mut acc: Vec<Name>) -> Vec<Name> {
         // Lean's `openDecls`, most recent first.
         let opens = self.scope.opens.clone();
-        for o in opens.into_iter().rev() {
+        for o in opens.iter().rev() {
             match o {
                 OpenDecl::Simple(ns, exs) => {
                     if exs.contains(&id) {
                         continue;
                     }
-                    let mut r = self.resolve_qualified(ns, id);
+                    let mut r = self.resolve_qualified(*ns, id);
                     r.append(&mut acc);
                     acc = r;
                 }
                 OpenDecl::Explicit(opened, resolved) => {
-                    if opened == id {
-                        acc.insert(0, resolved);
-                    } else if self.m.st().names.is_prefix_of(opened, id) {
-                        let rest = self.m.st().names.strip_prefix(opened, id).unwrap();
-                        let cand = self.m.st().names.append(resolved, rest);
+                    if *opened == id {
+                        acc.insert(0, *resolved);
+                    } else if self.m.st().names.is_prefix_of(*opened, id) {
+                        let rest = self.m.st().names.strip_prefix(*opened, id).unwrap();
+                        let cand = self.m.st().names.append(*resolved, rest);
                         if self.exists(cand) {
                             acc.insert(0, cand);
                         }
@@ -324,6 +324,13 @@ impl<C: Core> Elab<C> {
     }
 
     /// Full name attached to an auxiliary declaration's Lean FVarId, shared by its context versions.
+    /// Lean's `withAuxDecl`: `x` is the local of the declaration `full` (`LocalDeclKind.auxDecl`, its full name in
+    /// `auxDeclToFullName`).
+    pub(super) fn register_aux_decl(&mut self, x: u32, full: Name) {
+        self.m.set_local_kind(x, crate::meta::LocalKind::AuxDecl);
+        std::rc::Rc::make_mut(&mut self.aux_rec_decls).push((x, full));
+    }
+
     pub(super) fn aux_rec_name(&self, x: u32) -> Option<Name> {
         let st = self.m.st_ref();
         let root = st.fvar_root(x);
@@ -421,16 +428,26 @@ impl<C: Core> Elab<C> {
             let d = self.m.st().names.erase_macro_scopes(n);
             return err(format!("Unknown identifier `{}`", self.m.st().names.display(d)));
         }
-        Ok(cands)
+        Ok(cands.into_iter().map(|(e, fs, _)| (e, fs)).collect())
     }
 
-    /// The candidates of `resolve_name`, none for an unknown identifier.
-    pub fn resolve_name_cands(&mut self, n: Name, pre: &[Pre], explicit: &[Level]) -> R<Vec<(Expr, Vec<Name>)>> {
-        if let Some(r) = self.resolve_local(n) {
-            if !explicit.is_empty() {
-                return err("explicit universe levels for a local variable");
+    /// The candidates of `resolve_name`, none for an unknown identifier: each head, its trailing fields, and the
+    /// explicit universe levels of the last field (Lean's `resolveName`: the levels apply to the last projection,
+    /// not the head, when there are fields).
+    pub fn resolve_name_cands(&mut self, n: Name, pre: &[Pre], explicit: &[Level]) -> R<Vec<(Expr, Vec<Name>, Vec<Level>)>> {
+        // `processLocal`.
+        let process_local = |me: &mut Self, e: Expr, fs: Vec<Name>| -> R<Vec<(Expr, Vec<Name>, Vec<Level>)>> {
+            if !fs.is_empty() {
+                return Ok(vec![(e, fs, explicit.to_vec())]);
             }
-            return Ok(vec![r]);
+            if !explicit.is_empty() {
+                use crate::meta::msg_data::MsgData;
+                return me.throw_msg(crate::md!["invalid use of explicit universe parameters, `", MsgData::Expr(e), "` is a local variable"]);
+            }
+            Ok(vec![(e, fs, Vec::new())])
+        };
+        if let Some((e, fs)) = self.resolve_local(n) {
+            return process_local(self, e, fs);
         }
         let pres: Vec<(Name, Vec<Name>)> = pre
             .iter()
@@ -441,7 +458,7 @@ impl<C: Core> Elab<C> {
             .collect();
         // A section variable a quotation captured (its unique name preresolved), ahead of global declarations.
         if let Some((x, fs)) = pres.iter().find_map(|(d, fs)| self.section_fvars.iter().find(|(u, _)| u == d).map(|&(_, x)| (x, fs.clone()))) {
-            return Ok(vec![(x, fs)]);
+            return process_local(self, x, fs);
         }
         let cands = if pres.is_empty() {
             self.realize_global_name(n)?
@@ -454,7 +471,9 @@ impl<C: Core> Elab<C> {
         };
         let mut out = Vec::new();
         for (c, fs) in cands {
-            out.push((self.mk_const(c, explicit)?, fs));
+            // `mkConsts`: the levels apply to the last projection, not the constant.
+            let (const_levels, proj_levels) = if fs.is_empty() { (explicit, Vec::new()) } else { (&[][..], explicit.to_vec()) };
+            out.push((self.mk_const(c, const_levels)?, fs, proj_levels));
         }
         // Lean's `mkConsts` creates each candidate in resolution order and prepends it to the result.
         out.reverse();
@@ -527,11 +546,11 @@ impl<C: Core> Elab<C> {
         }
         // Lean's `resolveNamespaceUsingOpenDecls`: the simple `open`s without exceptions, most recent first.
         let opens = self.scope.opens.clone();
-        for o in opens.into_iter().rev() {
+        for o in opens.iter().rev() {
             if let OpenDecl::Simple(ns, exs) = o
                 && exs.is_empty()
             {
-                let c = self.m.st().names.append(ns, x);
+                let c = self.m.st().names.append(*ns, x);
                 if self.is_namespace(c) {
                     out.push(c);
                 }

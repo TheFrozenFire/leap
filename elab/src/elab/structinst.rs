@@ -389,7 +389,7 @@ impl<C: Core> Elab<C> {
             self.map_struct_expr(d, &mut |me, e| {
                 if !me.m.st_ref().has_fvar(e) { return Ok(StructVisit::Done(e)); }
                 if me.m.is_prop(e) {
-                    let value = me.unfold_struct_lets(e, |me, id| me.m.fdecl(id).impl_detail)?;
+                    let value = me.unfold_struct_lets(e, |me, id| me.m.fdecl(id).is_implementation_detail())?;
                     return Ok(StructVisit::Done(value));
                 }
                 Ok(StructVisit::Continue)
@@ -628,7 +628,7 @@ impl<C: Core> Elab<C> {
             // `withExistingLocalDecls` adds the implementation-detail parent without a local instance.
             let x = self.m.push_local_raw(n, pt, Some(v), BI::Default);
             let id = self.m.fvar_id(x);
-            self.m.set_impl_detail(id);
+            self.m.set_local_kind(id, crate::meta::LocalKind::ImplDetail);
             bound.push(id);
             x
         };

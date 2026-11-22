@@ -9,6 +9,7 @@ use crate::expr::{BI, E, Expr};
 use crate::level::{LNode, Level};
 use crate::meta::{MKind, R, err};
 use crate::name::Name;
+use crate::syntax::Syntax;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Lean's `Match.Pattern`.
@@ -27,6 +28,8 @@ pub(super) enum Pattern {
 /// variable's type from its declaration in any context.
 #[derive(Clone)]
 pub(super) struct AltLhs {
+    /// The alternative's patterns, where errors about it are reported (missing for a constructed matcher).
+    pub reference: Syntax,
     pub fvar_decls: Vec<u32>,
     pub patterns: Vec<Pattern>,
 }
@@ -34,6 +37,7 @@ pub(super) struct AltLhs {
 /// Lean's `Match.Alt`.
 #[derive(Clone)]
 pub(super) struct Alt {
+    pub(super) reference: Syntax,
     pub(super) idx: usize,
     pub(super) rhs: Expr,
     pub(super) fvar_decls: Vec<u32>,
@@ -90,7 +94,7 @@ pub(super) struct MkMatcherInput {
 pub(super) struct MatcherResult {
     /// The matcher applied to the variables it closes over.
     pub matcher: Expr,
-    pub counter_examples: Vec<String>,
+    pub counter_examples: Vec<Vec<Example>>,
     pub unused_alts: Vec<usize>,
 }
 
@@ -110,7 +114,6 @@ pub(super) struct Closure {
     pub expr_args: Vec<Expr>,
 }
 
-const MAX_COUNTER_EXAMPLES: usize = 5;
 
 /// A source matcher's closed cache key, or the name of a sparse casesOn or a matcher in a replay prefix.
 #[derive(Clone, Copy)]
@@ -225,7 +228,7 @@ impl<C: Core> Elab<C> {
         let patterns = alt.patterns.iter().map(|p| self.pattern_subst(p, s, &r)).collect();
         let rhs = self.subst_renamed(alt.rhs, s, &r);
         let cnstrs = alt.cnstrs.iter().map(|&(a, b)| (self.subst_renamed(a, s, &r), self.subst_renamed(b, s, &r))).collect();
-        Alt { idx: alt.idx, rhs, fvar_decls: decls, patterns, cnstrs, not_alt_idxs: alt.not_alt_idxs.clone() }
+        Alt { reference: alt.reference.clone(), idx: alt.idx, rhs, fvar_decls: decls, patterns, cnstrs, not_alt_idxs: alt.not_alt_idxs.clone() }
     }
 
     /// `Alt.replaceFVarId x v`: the pattern variable `x` replaced by `v` and dropped.
@@ -257,24 +260,88 @@ impl<C: Core> Elab<C> {
             e => e.clone(),
         }
     }
-    fn example_show(&mut self, ex: &Example) -> String {
+    /// `Example.toMessageData` of the example with its variables as `_` (`varsToUnderscore`).
+    fn example_msg(&mut self, ex: &Example) -> crate::meta::msg_data::MsgData {
+        use crate::meta::msg_data::MsgData;
         match ex {
             Example::Var(_) | Example::Underscore => "_".into(),
-            Example::Ctor(n, es) if es.is_empty() => self.m.st_ref().names.display(*n),
+            Example::Ctor(n, es) if es.is_empty() => MsgData::Expr(self.m.st().cnst(*n, &[])),
             Example::Ctor(n, es) => {
-                let mut s = format!("({}", self.m.st_ref().names.display(*n));
+                let mut parts = vec![MsgData::from("("), MsgData::ConstName(*n)];
                 for e in es {
-                    s.push(' ');
-                    s.push_str(&self.example_show(e));
+                    parts.push(" ".into());
+                    parts.push(self.example_msg(e));
                 }
-                s + ")"
+                parts.push(")".into());
+                MsgData::Compose(parts)
             }
             Example::ArrayLit(es) => {
-                let es: Vec<String> = es.iter().map(|e| self.example_show(e)).collect();
-                format!("#[{}]", es.join(", "))
+                let mut parts = vec![MsgData::from("#[")];
+                for (i, e) in es.iter().enumerate() {
+                    if i > 0 { parts.push(", ".into()); }
+                    parts.push(self.example_msg(e));
+                }
+                parts.push("]".into());
+                MsgData::Compose(parts)
             }
-            Example::Val(e) => self.show(*e),
+            Example::Val(e) => MsgData::Expr(*e),
         }
+    }
+
+    /// Lean's `reportMatcherResultErrors`: the missing cases, else each redundant alternative, logged.
+    pub(super) fn report_matcher_result_errors(&mut self, lhss: &[AltLhs], res: &MatcherResult) -> R<()> {
+        use crate::meta::msg_data::MsgData;
+        if !res.counter_examples.is_empty() {
+            let max = self.max_counter_examples();
+            let mut parts = vec![MsgData::from("Missing cases:\n")];
+            for (i, cex) in res.counter_examples.iter().take(max).enumerate() {
+                if i > 0 { parts.push(MsgData::Line); }
+                for (j, e) in cex.iter().enumerate() {
+                    if j > 0 { parts.push(", ".into()); }
+                    parts.push(self.example_msg(e));
+                }
+            }
+            if res.counter_examples.len() > max {
+                parts.push(format!("\n(further cases omitted, increase `set_option match.maxCounterExamples {max}` to see more)").into());
+            }
+            // `withHeadRefOnly`.
+            let head = self.get_ref().head().unwrap_or_else(|| self.get_ref().clone());
+            return self.with_ref(&head, |me| {
+                let msg = me.msg(MsgData::Compose(parts));
+                me.log_at(&head, super::log::Severity::Error, msg)
+            });
+        }
+        if self.m.opts().match_ignore_unused_alts {
+            return Ok(());
+        }
+        for &i in &res.unused_alts {
+            let lhs = &lhss[i];
+            // `withExistingLocalDecls`.
+            let lctx = self.m.lctx();
+            let mut c = lctx;
+            for &x in &lhs.fvar_decls {
+                let name = self.m.fdecl(x).name;
+                c = self.m.ctx_push(c, x, name);
+            }
+            self.m.set_lctx(c);
+            let mut pats = Vec::new();
+            for (j, p) in lhs.patterns.iter().enumerate() {
+                if j > 0 { pats.push(", ".into()); }
+                pats.push(MsgData::Expr(self.pattern_expr(p)));
+            }
+            // `mkRedundantAlternativeMsg none pats`, its patterns `indentD`.
+            let pats = MsgData::Nest(2, Box::new(MsgData::Compose(vec![MsgData::Line, MsgData::Compose(pats)])));
+            let data = crate::md!["Redundant alternative: Any expression matching", pats, "\nwill match one of the preceding alternatives"];
+            let kind = self.m.n("lean.redundantMatchAlt._namedError");
+            let r = lhs.reference.clone();
+            let logged = self.with_ref(&r, |me| {
+                let msg = me.msg(MsgData::Tagged(kind, Box::new(data)));
+                me.log_at(&r, super::log::Severity::Error, msg)
+            });
+            self.m.set_lctx(lctx);
+            logged?;
+        }
+        Ok(())
     }
 
     // Values.
@@ -475,6 +542,11 @@ impl<C: Core> Elab<C> {
         matches!(self.m.const_kind(c), Some(Kind::Induct { .. })).then_some(c)
     }
 
+    /// The `match.maxCounterExamples` option: how many missing cases the match compiler explores and reports.
+    pub(super) fn max_counter_examples(&self) -> usize {
+        self.scope_option("match.maxCounterExamples").and_then(|v| v.parse().ok()).unwrap_or(5)
+    }
+
     fn is_constructor_transition(&mut self, p: &Problem, st: &MState) -> bool {
         let Some(&x) = p.vars.first() else { return false };
         self.goal_type(p.g);
@@ -482,7 +554,7 @@ impl<C: Core> Elab<C> {
             return false;
         }
         if p.alts.is_empty() {
-            return st.counter_examples.len() < MAX_COUNTER_EXAMPLES;
+            return st.counter_examples.len() < self.max_counter_examples();
         }
         self.has_ctor_pattern(p) && p.alts.iter().all(|a| matches!(a.patterns.first(), Some(Pattern::Ctor(..) | Pattern::Inaccessible(_))))
     }
@@ -595,11 +667,11 @@ impl<C: Core> Elab<C> {
         }
         self.filter_trivial_cnstrs(&mut alt);
         if !alt.cnstrs.is_empty() {
-            let mut msg = "Dependent match elimination failed: Could not solve constraints".to_string();
+            let mut msg = vec![crate::meta::msg_data::MsgData::from("Dependent match elimination failed: Could not solve constraints")];
             for &(l, r) in &alt.cnstrs {
-                msg.push_str(&format!("\n  {} ≋ {}", self.show(l), self.show(r)));
+                msg.extend([crate::meta::msg_data::MsgData::from("\n  "), crate::meta::msg_data::MsgData::Expr(l), crate::meta::msg_data::MsgData::from(" ≋ "), crate::meta::msg_data::MsgData::Expr(r)]);
             }
-            return err(msg);
+            return self.throw_msg(crate::meta::msg_data::MsgData::Compose(msg));
         }
         let target = self.goal_type(g);
         let ety = self.m.infer(alt.rhs)?;
@@ -616,8 +688,9 @@ impl<C: Core> Elab<C> {
             not_alts.push(h);
         }
         if !self.def_eq_guarded(target, ety) {
-            let (a, b) = (self.m.instantiate_mvars(ety), self.m.instantiate_mvars(target));
-            return err(format!("Dependent elimination failed: Type mismatch when solving this alternative: it has type {} but is expected to have type {}", self.show(a), self.show(b)));
+            let msg = crate::md!["Dependent elimination failed: Type mismatch when solving this alternative: it ",
+                crate::meta::msg_data::MsgData::HasTypeButIsExpected(ety, target)];
+            return self.with_ref(&alt.reference, |el| el.throw_msg(msg));
         }
         let saved = self.m.lctx();
         for &h in &not_alts {
@@ -720,6 +793,29 @@ impl<C: Core> Elab<C> {
         out
     }
 
+    /// Lean's `throwCasesException`: the error of `cases` with the examples processed so far and what the dependent
+    /// pattern matcher can solve.
+    fn throw_cases_exception<T>(&mut self, p: &Problem, e: crate::meta::Ex) -> R<T> {
+        use crate::meta::msg_data::MsgData;
+        let crate::meta::Ex::Error(e) = e else { return Err(e) };
+        let examples = if p.examples.iter().any(|e| !matches!(e, Example::Underscore)) {
+            // `examplesToMessageData`.
+            let mut shown = Vec::new();
+            for (i, e) in p.examples.clone().iter().enumerate() {
+                if i > 0 { shown.push(MsgData::from(", ")); }
+                shown.push(self.example_msg(e));
+            }
+            crate::md![" after processing", MsgData::indent_d(MsgData::Compose(shown))]
+        } else {
+            MsgData::Text(String::new())
+        };
+        self.throw_msg(crate::md![MsgData::Captured(e), examples, "\n",
+            "the dependent pattern matcher can solve the following kinds of equations\n",
+            "- <var> = <term> and <term> = <var>\n",
+            "- <term> = <term> where the terms are definitionally equal\n",
+            "- <constructor> = <constructor>, examples: List.cons x xs = List.cons y ys, and List.cons x xs = List.nil"])
+    }
+
     /// Lean's `processConstructor`.
     fn match_process_constructor(&mut self, p: &Problem) -> R<Vec<Problem>> {
         let x = p.vars[0];
@@ -747,7 +843,7 @@ impl<C: Core> Elab<C> {
                 if p.alts.is_empty() {
                     None
                 } else {
-                    return Err(e);
+                    return self.throw_cases_exception(p, e);
                 }
             }
         };
@@ -1399,7 +1495,7 @@ impl<C: Core> Elab<C> {
                     let e = self.pattern_expr(pat);
                     let (xt, et) = (self.m.infer(x)?, self.m.infer(e)?);
                     if !self.m.is_def_eq(xt, et)? {
-                        return err(format!("Type mismatch in pattern: Pattern {} has type {} but is expected to have type {}", self.show(e), self.show(et), self.show(xt)));
+                        return self.throw_msg(crate::md!["Type mismatch in pattern: Pattern", crate::meta::msg_data::MsgData::Indent(e), "\n", crate::meta::msg_data::MsgData::HasTypeButIsExpected(et, xt)]);
                     }
                 }
             }
@@ -1546,7 +1642,7 @@ impl<C: Core> Elab<C> {
             };
             minors.push(minor);
             alt_infos.push(AltInfo { num_fields: xs.len(), num_overlaps: not_alt_hs.len(), has_unit_thunk: !has_params });
-            alts.push(Alt { idx, rhs, fvar_decls: lhs.fvar_decls.clone(), patterns: lhs.patterns.clone(), cnstrs: Vec::new(), not_alt_idxs });
+            alts.push(Alt { reference: lhs.reference.clone(), idx, rhs, fvar_decls: lhs.fvar_decls.clone(), patterns: lhs.patterns.clone(), cnstrs: Vec::new(), not_alt_idxs });
         }
         Ok((alts, minors, alt_infos))
     }
@@ -1730,7 +1826,7 @@ impl<C: Core> Elab<C> {
                     patterns.push(self.to_pattern(arg)?);
                 }
                 self.m.set_lctx(saved2);
-                lhss.push(AltLhs { fvar_decls, patterns });
+                lhss.push(AltLhs { reference: Syntax::missing(), fvar_decls, patterns });
                 t = self.m.st().instantiate1(b, a);
             }
             Ok(MkMatcherInput {
@@ -1790,8 +1886,7 @@ impl<C: Core> Elab<C> {
             }
             return Ok(Pattern::Ctor(c, us, ps.to_vec(), fields));
         }
-        let shown = self.show(e);
-        err(format!("Unexpected pattern {shown}"))
+        self.throw_msg(crate::md!["Unexpected pattern", crate::meta::msg_data::MsgData::Indent(e)])
     }
 
     /// Lean's `Expr.listLit?`: the elements of `[a, b, …]` (`List.cons`/`List.nil` applications).
@@ -1938,7 +2033,7 @@ impl<C: Core> Elab<C> {
             let _ = mname;
             self.register_matcher(mi)?;
         }
-        let counter_examples = st.counter_examples.iter().map(|ex| ex.iter().map(|e| self.example_show(e)).collect::<Vec<_>>().join(", ")).collect();
+        let counter_examples = st.counter_examples;
         let unused_alts = (0..input.lhss.len()).filter(|i| !st.used.contains(i)).collect();
         Ok(MatcherResult { matcher, counter_examples, unused_alts })
     }
@@ -2004,8 +2099,7 @@ impl<C: Core> Elab<C> {
         };
         for e in [c.ty, c.value] {
             if self.m.st_ref().has_fvar(e) || self.m.st_ref().ex.has_any_mvar(e) {
-                let shown = self.show(e);
-                return err(format!("match: the matcher is not closed: {shown}"));
+                return self.throw_msg(crate::md!["match: the matcher is not closed: ", e]);
             }
         }
         let private = self.m.st_ref().names.is_private(name);
@@ -2273,7 +2367,7 @@ impl<C: Core> Elab<C> {
         let order = self.dependency_order(self.m.ctx_fvars(lctx));
         if let Some(&(x, _)) = cl.to_process.iter().find(|(x, _)| !order.contains(x)) {
             let xe = self.m.st().fvar(x);
-            return err(format!("match: the matcher mentions a variable outside its context: {}", self.show(xe)));
+            return self.throw_msg(crate::md!["match: the matcher mentions a variable outside its context: ", xe]);
         }
         let pos = |x: u32| order.iter().position(|&y| y == x).unwrap_or(0);
         // `pickNextToProcess?`: the element of largest context index.

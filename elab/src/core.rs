@@ -131,6 +131,12 @@ pub trait Core: 'static {
     fn add_held_entry(&mut self, r: &crate::record::Record);
     /// Register a local simp record down to its delimiting section.
     fn add_local_simp_entry(&mut self, r: &crate::record::Record, depth: usize);
+    /// Simp set `n` as the current declaration sees it.
+    fn simp_set(&self, n: Name) -> Option<crate::info::SimpSetView<'_>>;
+    /// The simp attribute's `erase` of declaration `decl` from simp set `set` (`attribute [-simp]`, Lean's
+    /// `SimpTheorems.erase` then `modifyState`), in force until the scope at `depth` ends. Whether there was anything to
+    /// erase.
+    fn erase_simp(&mut self, set: Name, decl: Name, depth: usize) -> bool;
     /// The open namespaces, the local instances with their priorities in the order they were added, and the
     /// erased instances.
     fn set_instance_scope(&mut self, scope: &crate::info::InstanceScope);
@@ -164,11 +170,13 @@ pub trait Core: 'static {
     fn leave_task_heartbeats(&mut self, saved: crate::meta::Heartbeats);
 
     // Local contexts.
+    fn diagnostic_reader(&mut self) -> crate::meta::projection::DiagnosticReader;
+    fn project_diagnostic(&mut self, reader: &crate::meta::projection::DiagnosticReader, roots: &[Expr]) -> crate::meta::projection::DiagnosticContext;
     fn lctx(&self) -> Ctx;
     fn set_lctx(&mut self, c: Ctx);
     fn fdecl(&self, x: u32) -> &FVarDecl;
     /// Mark free variable `x` as an implementation detail (Lean's `LocalDeclKind.implDetail`).
-    fn set_impl_detail(&mut self, x: u32);
+    fn set_local_kind(&mut self, x: u32, kind: crate::meta::LocalKind);
     /// Replace the type and value of `x`'s declaration (Lean's `LocalContext.modifyLocalDecl`); returns the old ones.
     fn set_local_type_value(&mut self, x: u32, ty: Expr, val: Option<Expr>) -> (Expr, Option<Expr>);
     /// The fresh names Lean's implementation of the engine's work so far would have drawn (`Meta::lean_fresh`).
@@ -352,6 +360,8 @@ pub trait Core: 'static {
     fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
     fn whnf(&mut self, e: Expr) -> Expr;
     fn whnf_r(&mut self, e: Expr) -> Expr;
+    /// Lean's `DiscrTree.reduceDT e root`.
+    fn dt_reduce(&mut self, e: Expr, root: bool) -> Expr;
     fn whnf_core(&mut self, e: Expr) -> Expr;
     fn whnf_forall(&mut self, e: Expr) -> Expr;
     fn unfold_definition(&mut self, e: Expr) -> Option<Expr>;
@@ -415,6 +425,11 @@ pub trait Core: 'static {
     fn is_prop(&mut self, e: Expr) -> bool;
     /// Lean's `evalNat`.
     fn eval_nat(&mut self, e: Expr) -> Option<num_bigint::BigUint>;
+    /// Lean's `isOffset?`: `e` as `a + k`.
+    fn is_nat_offset(&mut self, e: Expr) -> Option<(Expr, u64)>;
+    /// Lean's `withCanUnfoldAtMatcherPred` on (`true`) or off: `canUnfoldAtMatcher` in place of the transparency's and
+    /// any custom predicate. Returns the previous setting.
+    fn set_at_matcher(&mut self, on: bool) -> bool;
     fn is_proof(&mut self, e: Expr) -> bool;
     /// Field `i` of a constructor application.
     fn project_core(&mut self, e: Expr, i: u32) -> Option<Expr>;
@@ -643,6 +658,16 @@ impl Core for Meta {
         self.environment_generation += 1;
         self.info.apply_record(&mut self.st.names, r, module, Some(depth));
     }
+    fn simp_set(&self, n: Name) -> Option<crate::info::SimpSetView<'_>> {
+        self.info.simp_set(n, self)
+    }
+    fn erase_simp(&mut self, set: Name, decl: Name, depth: usize) -> bool {
+        let Some(origins) = Core::simp_set(self, set).and_then(|s| s.erase_origins(decl)) else { return false };
+        let module = self.modules.as_ref().and_then(|modules| modules.current).unwrap_or(crate::info::ALWAYS);
+        self.environment_generation += 1;
+        self.info.erase_simp(set, depth, module, origins);
+        true
+    }
     fn add_held_entry(&mut self, r: &crate::record::Record) {
         Meta::add_held_entry(self, r)
     }
@@ -728,14 +753,20 @@ impl Core for Meta {
         Meta::leave_task_heartbeats(self, saved)
     }
 
+    fn diagnostic_reader(&mut self) -> crate::meta::projection::DiagnosticReader {
+        crate::meta::projection::DiagnosticReader::capture(self)
+    }
+    fn project_diagnostic(&mut self, reader: &crate::meta::projection::DiagnosticReader, roots: &[Expr]) -> crate::meta::projection::DiagnosticContext {
+        reader.project(self, roots)
+    }
     fn lctx(&self) -> Ctx {
         self.lctx
     }
     fn set_lctx(&mut self, c: Ctx) {
         self.lctx = c;
     }
-    fn set_impl_detail(&mut self, x: u32) {
-        Meta::set_impl_detail(self, x)
+    fn set_local_kind(&mut self, x: u32, kind: crate::meta::LocalKind) {
+        Meta::set_local_kind(self, x, kind)
     }
     fn set_local_type_value(&mut self, x: u32, ty: Expr, val: Option<Expr>) -> (Expr, Option<Expr>) {
         Meta::set_local_type_value(self, x, ty, val)
@@ -1125,6 +1156,9 @@ impl Core for Meta {
     fn whnf_r(&mut self, e: Expr) -> Expr {
         Meta::whnf_r(self, e)
     }
+    fn dt_reduce(&mut self, e: Expr, root: bool) -> Expr {
+        Meta::dt_reduce(self, e, root)
+    }
     fn whnf_core(&mut self, e: Expr) -> Expr {
         Meta::whnf_core(self, e)
     }
@@ -1241,6 +1275,12 @@ impl Core for Meta {
     fn eval_nat(&mut self, e: Expr) -> Option<num_bigint::BigUint> {
         Meta::eval_nat(self, e)
     }
+    fn is_nat_offset(&mut self, e: Expr) -> Option<(Expr, u64)> {
+        Meta::is_nat_offset(self, e)
+    }
+    fn set_at_matcher(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.at_matcher, on)
+    }
     fn is_prop(&mut self, e: Expr) -> bool {
         Meta::is_prop(self, e)
     }
@@ -1275,10 +1315,6 @@ impl Core for Meta {
         self.exporting
     }
     fn set_exporting(&mut self, exporting: bool) {
-        // The scope's candidate lists hold what the exporting view shows.
-        if self.exporting != exporting {
-            self.synth.clear_scope_caches();
-        }
         self.exporting = exporting;
     }
     fn visible_entry(&self, m: u32, n: Name) -> bool {
