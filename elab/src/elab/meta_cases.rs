@@ -997,14 +997,11 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkHasNotBit`: `Nat.hasNotBit mask e` with the bits `ns` of `mask` set.
     fn mk_has_not_bit(&mut self, e: Expr, ns: &[usize]) -> R<Expr> {
-        let mut mask: u64 = 0;
+        let mut mask = num_bigint::BigUint::default();
         for &k in ns {
-            if k >= 64 {
-                return err("mkSparseCasesOn: constructor index beyond 63");
-            }
-            mask |= 1 << k;
+            mask.set_bit(k as u64, true);
         }
-        let m = self.m.st().nat_lit(mask);
+        let m = self.m.mk_nat_big(mask);
         Ok(self.mk_const_app("Nat.hasNotBit", &[], &[m, e]))
     }
 
