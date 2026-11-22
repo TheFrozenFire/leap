@@ -5,7 +5,7 @@ use lean_rt::obj::O;
 use lean_rt::region::Region;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 /// An array may belong to an earlier part of the same compaction.
@@ -100,6 +100,16 @@ fn populate(images: &mut Images, dir: &Path) -> Result<(), lean_rt::region::Erro
             }
         }
     }
+    // These .olean mappings were opened here and have only been read by the directory
+    // scan. A displaced part may force pointer fixups in every later part, even when the
+    // later mapping is at its preferred address. Keep all such groups resident.
+    for (module, parts) in images.modules.iter().zip(&regions) {
+        if module.ir_sig.is_some() && parts.iter().all(|r| r.begin == r.base) {
+            for region in parts {
+                unsafe { libc::madvise(region.begin as *mut libc::c_void, region.size, libc::MADV_DONTNEED); }
+            }
+        }
+    }
     let payload = bincode::serialize(&directory).expect("serialize imported entry index");
     crate::env::replace_parts(path, &[key.as_bytes(), blake3::hash(&payload).as_bytes(), &payload])?;
     Ok(())
@@ -107,8 +117,10 @@ fn populate(images: &mut Images, dir: &Path) -> Result<(), lean_rt::region::Erro
 
 /// Index the images' extension arrays and set up the runtime's function directory cache, both kept by the images'
 /// content in this machine's cache (`startup/`), so that every process loading the same images reads them.
-pub(super) fn prepare(images: &mut Images) {
-    populate(images, &super::cache_dir().join("startup")).expect("index imported Lean extension entries");
+pub(super) fn imported(search: Vec<PathBuf>, roots: &[O]) -> Images {
+    let mut images = Images::imported(search, roots).unwrap_or_else(|e| panic!("loading imported Lean images: {e}"));
+    populate(&mut images, &super::cache_dir().join("startup")).expect("index imported Lean extension entries");
+    images
 }
 
 #[cfg(test)]
