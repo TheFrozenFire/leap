@@ -16,7 +16,8 @@ pub struct Cached {
 
 #[derive(Default)]
 pub struct State {
-    pub cache: FxHashMap<(Vec<u32>, Expr, u32, bool), Option<Cached>>,
+    /// One answer cache for each value of `Meta::public_scope`.
+    pub cache: [FxHashMap<(Vec<u32>, Expr, u32), Option<Cached>>; 2],
     pub pending_depth: u32,
     alpha_keys: super::termcache::ShapeKeys<true>,
     /// The global candidates of a class applied to unassigned metavariables only (every instance of the class, in
@@ -28,6 +29,12 @@ pub struct State {
 }
 
 impl State {
+    pub fn clear_answers(&mut self) {
+        for scope in &mut self.cache {
+            scope.clear();
+        }
+    }
+
     pub fn clear_scope_caches(&mut self) {
         self.star_insts.clear();
         self.goal_insts.clear();
@@ -134,8 +141,9 @@ impl Meta {
         let ty = self.instantiate_mvars(ty);
         let (ty, key_ty, has_outs) = self.tc_preprocess(ty)?;
         let insts = self.ctx_insts(self.lctx);
-        let key = (insts, self.synth_alpha_key(key_ty), self.synth.pending_depth, self.public_scope());
-        if let Some(c) = self.synth.cache.get(&key).cloned() {
+        let key = (insts, self.synth_alpha_key(key_ty), self.synth.pending_depth);
+        let scope = usize::from(self.public_scope());
+        if let Some(c) = self.synth.cache[scope].get(&key).cloned() {
             return self.trace_cached(ty, c);
         }
         // Lean's declaration-local cache alone determines whether the search appears in a trace.
@@ -147,7 +155,7 @@ impl Meta {
         if let Some(k) = &xk
             && let Some(c) = self.xcache_get(k)
         {
-            self.synth.cache.insert(key, c.clone());
+            self.synth.cache[scope].insert(key, c.clone());
             return self.trace_cached(ty, c);
         }
         self.trace_leaf(Class::Cache, |_| crate::md!["new: ", ty]);
@@ -185,7 +193,7 @@ impl Meta {
             {
                 self.xcache_put(k, &v);
             }
-            self.synth.cache.insert(key, v);
+            self.synth.cache[scope].insert(key, v);
         }
         self.trace_leaf(Class::Synth, |_| crate::md!["result ", trace_result(result)]);
         Ok(result)
@@ -1350,7 +1358,7 @@ mod tests {
         m.env.push(Const { name: instance, lparams: vec![], ty: first_type, kind: Kind::Axiom, unsafe_: false });
         let value = m.st.cnst(instance, &[]);
         let first_key = m.synth_alpha_key(first_type);
-        m.synth.cache.insert((vec![], first_key, 0, false), Some(Cached { expr: value, num_mvars: 0, lparams: vec![] }));
+        m.synth.cache[0].insert((vec![], first_key, 0), Some(Cached { expr: value, num_mvars: 0, lparams: vec![] }));
         assert_eq!(m.synth_instance(second_type).unwrap(), Some(value));
         assert_eq!(m.table_key(first_type), m.table_key(second_type));
         let different = m.st.lam(y, BI::Default, prop, prop);
