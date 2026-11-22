@@ -225,7 +225,7 @@ impl<C: Core> Elab<C> {
                     return err("hcongr: not enough arguments");
                 };
                 let x = self.m.push_local(xn, xd, None, BI::Default, false);
-                let yn = self.m.st().names.str(xn, "'");
+                let yn = self.m.st().names.append_after(xn, "'");
                 let y = self.m.push_local(yn, yd, None, BI::Default, false);
                 tx = self.m.st().instantiate1(xb, x);
                 ty = self.m.st().instantiate1(yb, y);
