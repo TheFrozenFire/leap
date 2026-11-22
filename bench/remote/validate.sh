@@ -10,6 +10,10 @@ source "$(dirname "$(readlink -f "$0")")/lib.sh"
 repo=$(cd "$REMOTE_DIR/../.." && pwd)
 sha=$(git -C "$repo" rev-parse --verify "$1^{commit}")
 [ ! -e "$2" ] || { echo "validate.sh: $2 exists" >&2; exit 1; }
+# Pin before creating a run. Incompatible inputs do not consume a validation attempt.
+shared_pin
+trap shared_unpin EXIT
+shared_validation_check "$sha"
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
 echo "$sha" > "$out/revision"
@@ -29,13 +33,10 @@ perf_suite=$(cat "$repo/bench/file-build/guards.txt" "$repo/bench/validate-part.
 start=$(date +%s)
 # The parts, and (complete.txt) those that completed: validate-board.sh leaves out the others.
 for l in "${lanes[@]}"; do for g in $l; do printf '%s\n' ${g//+/ }; done; done > "$out/parts.txt"
-# One validation reads one generation of the shared data, which it pins: every lane and rerun syncs that one.
-shared_pin
+# Every lane and rerun reads the same pinned generation.
 echo "shared data generation $SHARED_PINNED" >> "$out/timing.txt"
 products=$(mktemp -d)
 trap 'rm -rf "$products"; shared_unpin' EXIT
-# A revision whose exporter writes another format than the generation has is not compared with that data.
-shared_format_check "$sha" 2>> "$out/timing.txt" || { say "$(tail -1 "$out/timing.txt")"; exit 1; }
 elapsed() { echo "$(( $(date +%s) - $1 )) s"; }
 
 # up ID: prepare the leased VM: SHA checked out at $tree, the shared data synced and OUT cleared. Fails at the first
@@ -157,7 +158,7 @@ lane() {
   done
   # The parts' results that validate-board.sh reads and keeps, and their logs.
   vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
-    --include='/performance/files/*/status.jsonl' --include='/files/*/status.jsonl' --include='/files/*/memory-samples.jsonl' --include='/files/*/memory.json' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' \
+    --include='/performance/files/*/status.jsonl' --include='/performance/files/*/memory*.json*' --include='/files/*/status.jsonl' --include='/files/*/memory-samples.jsonl' --include='/files/*/memory.json' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' \
     --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*/memory*.json*' --include='/rc-check-interp/*.report' --include='/interp/*.report' --exclude='*' "$id:$out/" "$out/"
   vm_ssh "$id" "rm -rf $out"
   native_objects_put "$id" /home/agent/validate/.native-marker
@@ -225,7 +226,7 @@ part_incomplete() {
       vm_ssh "$id" "n=\$(wc -l < $s/baseline-run/out/$p/files.txt); m=\$(wc -l < $out/files/$p/status.jsonl 2>/dev/null || echo 0); [ \"\$m\" = \"\$n\" ] || echo \"\$m of \$n modules\"; grep -q '^file build: ' $out/files/$p.log || echo 'no final summary'" ;;
     perf-*)
       local p=${part#perf-}
-      vm_ssh "$id" "test -s $out/performance/files/$p/status.jsonl || echo 'no measurements'" ;;
+      vm_ssh "$id" "for artifact in status.jsonl memory.json memory-samples.jsonl; do test -s $out/performance/files/$p/\$artifact || echo \"missing \$artifact\"; done" ;;
     rc-check|rc-check-interp) vm_ssh "$id" "for p in aeneas comppoly compstark; do [ -e $out/$part/\$p.report ] || grep -q '^file build: ' $out/$part/\$p.log 2>/dev/null || echo \"\$p: no final summary\"; done" ;;
     interp) vm_ssh "$id" "for x in native off; do [ -s $out/interp/\$x/verification/tac/aeneas/gate.jsonl ] || echo \"\$x: no verification results\"; grep -q '^file build: ' $out/interp/\$x/files.log 2>/dev/null || echo \"\$x: no final summary\"; done" ;;
   esac | tr '\n' ';' | sed 's/;$//; s/;/; /g'

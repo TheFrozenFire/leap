@@ -21,9 +21,11 @@ clean=false
 key="$head $base $SHARED_PINNED"
 cached() {
   [ "$(cat "$out/key" 2>/dev/null)" = "$key" ] || return 1
-  local project
+  local project artifact
   for project in comppoly compstark aeneas; do
-    [ -s "$out/files/$project/status.jsonl" ] && [ -s "$out/reference/files/$project/status.jsonl" ] || return 1
+    for artifact in status.jsonl memory.json memory-samples.jsonl; do
+      [ -s "$out/files/$project/$artifact" ] && [ -s "$out/reference/files/$project/$artifact" ] || return 1
+    done
   done
 }
 if [ "$clean" = true ] && cached; then

@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""deps-board.py OUT: the board of a dependency validation (remote/deps-lane.sh's OUT).
+"""deps-board.py OUT [--progress]: the board of a dependency validation (remote/deps-lane.sh's OUT).
 
 For each part that ran (OUT/complete.txt; a part whose remote-run failed twice did not), its summary.json (complete:
 the build recorded exactly the expected modules) and, per package, the modules expected (owners.json), recorded, built
 and compatible with stock on own imports (built, compatible and not on stand-ins). Writes OUT/board.txt, OUT/passes.txt
 (`PART PACKAGE MODULE`, one compatible module on own imports each) and, against the run of the closest earlier
 revision beside OUT that has passes.txt (OUT/previous), OUT/newly-failing.txt: its passes among the modules both runs recorded
-that this run lacks. Prints the board."""
-import json, subprocess, sys
+that this run lacks. The progress board reports completed parts and durably copied module checkpoints while a
+build runs. Prints the board."""
+import json, re, subprocess, sys
+from tempfile import NamedTemporaryFile
 from pathlib import Path
 
 out = Path(sys.argv[1]).resolve()
 repo = Path(__file__).resolve().parent.parent
+progress = sys.argv[2:] == ['--progress']
 
 
 def lines(p):
@@ -19,14 +22,35 @@ def lines(p):
 
 
 def ran(run):
-    return set(lines(run / 'complete.txt'))
+    return set(lines(run / 'complete.txt')) | {p.stem for p in run.glob('*.done')}
+
+
+def incomplete(part):
+    log = out / f'{part}.remote.log'
+    directory = out / 'checkpoints' / part
+    if directory.is_dir() and log.is_file():
+        with log.open(errors='replace') as trace:
+            total = next((match[1] for line in trace
+                          if (match := re.match(r'Building ([0-9]+) modules with ', line))), None)
+        if total is not None:
+            count = sum(d.name.isdecimal() and (d / 'status.json').is_file() for d in directory.iterdir())
+            return f'{part}: {count}/{total} modules checkpointed (incomplete)'
+    return f'{part}: pending (see {part}.remote.log)'
+
+
+def write_board():
+    with NamedTemporaryFile(mode='w', dir=out, delete=False) as staged:
+        staged.write(''.join(f'{line}\n' for line in board))
+    Path(staged.name).replace(out / 'board.txt')
+    print('\n'.join(board))
 
 
 board, items, recorded = [], set(), set()
+completed = ran(out)
 for part in lines(out / 'parts.txt'):
     d = out / part
-    if part not in ran(out):
-        board.append(f'{part}: did not run (see {part}.remote.log)')
+    if part not in completed:
+        board.append(incomplete(part))
         continue
     summary = json.loads((d / 'summary.json').read_text()) if (d / 'summary.json').exists() else None
     if summary is None:
@@ -43,6 +67,10 @@ for part in lines(out / 'parts.txt'):
         items |= {f'{part} {package} {r["module"]}' for r in good}
         expected = sum(1 for p in owners.values() if p == package)
         board.append(f'  {package}: {len(good)}/{expected} compatible, {len(built)} built on own imports, {len(rows)} recorded')
+if progress:
+    write_board()
+    sys.exit()
+
 (out / 'passes.txt').write_text(''.join(f'{i}\n' for i in sorted(items)))
 
 rev = (out / 'revision').read_text().strip()
@@ -74,5 +102,4 @@ if runs:
     board.append(f'against {prev.name} ({(prev / "revision").read_text().strip()[:12]}), parts {" ".join(sorted(both))}: '
                  f'{len(before - now)} newly failing, {len(now - before)} newly passing')
     board += [f'  newly failing: {i}' for i in sorted(before - now)[:50]]
-(out / 'board.txt').write_text(''.join(f'{l}\n' for l in board))
-print('\n'.join(board))
+write_board()
