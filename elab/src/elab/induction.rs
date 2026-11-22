@@ -383,11 +383,12 @@ impl<C: Core> Elab<C> {
         Ok(self.mvar_id(ng))
     }
 
-    /// Lean's `Cases.unifyEqs?`: introduce and solve `n` equations; `None` when the goal is closed.
-    pub(super) fn unify_eqs(&mut self, mut n: usize, mut g: u32, mut fsub: FVarSubst) -> R<Option<(u32, FVarSubst)>> {
+    /// Lean's `Cases.unifyEqs?`: introduce and solve `n` equations, in the case of constructor `case`; `None` when the
+    /// goal is closed.
+    pub(super) fn unify_eqs(&mut self, mut n: usize, mut g: u32, mut fsub: FVarSubst, case: Option<Name>) -> R<Option<(u32, FVarSubst)>> {
         while n > 0 {
             let (h, g2) = self.intro_n(g, 1, &[], false, false)?;
-            match self.unify_eq(g2, h[0], fsub, true)? {
+            match self.unify_eq(g2, h[0], fsub, true, case)? {
                 None => return Ok(None),
                 Some((g3, s, k)) => {
                     g = g3;
@@ -411,7 +412,7 @@ impl<C: Core> Elab<C> {
 
     /// `unifyEq?` of the equation `h` in goal `g` with no substitution: the new goal, `None` when the goal is closed.
     pub(super) fn unify_eq_pub(&mut self, g: u32, h: u32) -> R<Option<u32>> {
-        Ok(self.unify_eq(g, h, Default::default(), false)?.map(|(g, _, _)| g))
+        Ok(self.unify_eq(g, h, Default::default(), false, None)?.map(|(g, _, _)| g))
     }
 
     /// Lean's `MVarId.acyclic`: if a variable equals a constructor term containing it,
@@ -465,7 +466,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `unifyEq?`: the new goal, substitution and number of new equations, or `None` when
     /// the goal is closed.
-    fn unify_eq(&mut self, g: u32, h: u32, fsub: FVarSubst, try_acyclic: bool) -> R<Option<(u32, FVarSubst, usize)>> {
+    fn unify_eq(&mut self, g: u32, h: u32, fsub: FVarSubst, try_acyclic: bool, case: Option<Name>) -> R<Option<(u32, FVarSubst, usize)>> {
         self.goal_type(g);
         let hname = self.m.local_name(self.m.lctx(), h);
         let hty = self.m.fdecl(h).ty;
@@ -484,7 +485,10 @@ impl<C: Core> Elab<C> {
             let g = self.clear(g, h)?;
             return Ok(Some((g, fsub, 1)));
         }
-        let Some((_, a, b)) = self.match_eq(hty) else { return err("cases: equality expected") };
+        use crate::meta::msg_data::MsgData;
+        let Some((_, a, b)) = self.match_eq(hty) else {
+            return self.throw_msg(crate::md!["Expected an equality, but found", MsgData::indent_expr(hty)]);
+        };
         let a = self.m.instantiate_mvars(a);
         let b = self.m.instantiate_mvars(b);
         let subst = |me: &mut Self, symm: bool, fsub: FVarSubst| -> R<Option<(u32, FVarSubst, usize)>> {
@@ -505,7 +509,7 @@ impl<C: Core> Elab<C> {
                             }
                             me.restore_elab(&saved);
                         }
-                        err(format!("cases: dependent elimination failed, failed to solve equation {}", me.show(hty)))
+                        me.throw_msg(crate::md!["Dependent elimination failed: Failed to solve equation", MsgData::indent_expr(hty)])
                     }
                 }
             }
@@ -524,6 +528,9 @@ impl<C: Core> Elab<C> {
                     let g2 = self.clear(g, h)?;
                     return Ok(Some((g2, fsub, 0)));
                 }
+                if let Some(g) = self.injection_offset(g, h, a, b)? {
+                    return Ok(Some((g, fsub, 1)));
+                }
                 let ac = self.constructor_app_of_lit(a);
                 let bc = self.constructor_app_of_lit(b);
                 if ac.is_some() && bc.is_some() {
@@ -538,9 +545,52 @@ impl<C: Core> Elab<C> {
                     let g = self.clear(g, h)?;
                     return Ok(Some((g, fsub, 1)));
                 }
-                err(format!("cases: dependent elimination failed, failed to solve equation {}", self.show(hty)))
+                let mut msg = crate::md!["Dependent elimination failed: Failed to solve equation", MsgData::indent_expr(hty)];
+                if let Some(case) = case {
+                    msg = crate::md![msg, "\nat case `", MsgData::ConstName(case), "`"];
+                }
+                self.throw_msg(msg)
             }
         }
+    }
+
+    /// `unifyEq?`'s `injectionOffset?`: `h : x + ka = y + kb` (each side an offset or a ground natural number, both
+    /// offsets positive) replaced through `Nat.Internal.elimOffset` by `x' = y'` with the common offset removed.
+    fn injection_offset(&mut self, g: u32, h: u32, a: Expr, b: Expr) -> R<Option<u32>> {
+        let elim = self.m.n("Nat.Internal.elimOffset");
+        if self.m.find(elim).is_none() { return Ok(None); }
+        let mut to_offset = |me: &mut Self, e: Expr| -> Option<(Expr, u64)> {
+            match me.m.eval_nat(e) {
+                Some(k) => Some((me.mk_nat_lit_expr(0), u64::try_from(k).ok()?)),
+                None => me.m.is_nat_offset(e),
+            }
+        };
+        let Some((xa, ka)) = to_offset(self, a) else { return Ok(None) };
+        let Some((xb, kb)) = to_offset(self, b) else { return Ok(None) };
+        if ka == 0 || kb == 0 { return Ok(None); }
+        let (x, y, k) = if ka < kb {
+            let d = self.mk_nat_lit_expr(kb - ka);
+            (xa, self.m.mk_nat_add(xb, d), ka)
+        } else if ka == kb {
+            (xa, xb, ka)
+        } else {
+            let d = self.mk_nat_lit_expr(ka - kb);
+            (self.m.mk_nat_add(xa, d), xb, kb)
+        };
+        let target = self.goal_type(g);
+        let u = self.m.get_level(target)?;
+        let eq = self.mk_eq(x, y)?;
+        // `mkArrow`: a fresh binder name.
+        let binder = self.m.n("x");
+        let binder = self.inaccessible(binder);
+        let new_target = self.m.st().pi(binder, BI::Default, eq, target);
+        let ng = self.new_goal_of(g, new_target);
+        let lit = self.mk_nat_lit_expr(k);
+        let he = self.m.st().fvar(h);
+        let v = self.mk_const_app("Nat.Internal.elimOffset", &[u], &[target, x, y, lit, he, ng]);
+        self.m.assign(g, v);
+        let ng = self.mvar_id(ng);
+        Ok(Some(self.try_clear(ng, h)))
     }
 
     /// `injection e (with xs)?` (Lean's `evalInjection`): `injectionCore` on `e` (a hypothesis, or
@@ -840,7 +890,7 @@ impl<C: Core> Elab<C> {
     /// variables reintroduced and the targets cleared; `None` when unreachable.
     fn alt_goal(&mut self, alt: &Alt, vars: &[Name], explicit: bool, num_eqs: usize, generalized: usize, to_clear: &[u32]) -> R<Option<u32>> {
         let (_, g) = self.intro_n(alt.goal, alt.info.num_fields, vars, !explicit, false)?;
-        let Some((g, fsub)) = self.unify_eqs(num_eqs, g, FVarSubst::default())? else { return Ok(None) };
+        let Some((g, fsub)) = self.unify_eqs(num_eqs, g, FVarSubst::default(), None)? else { return Ok(None) };
         let mut g = g;
         if alt.info.proves_motive && generalized > 0 {
             g = self.intro_n(g, generalized, &[], false, true)?.1;

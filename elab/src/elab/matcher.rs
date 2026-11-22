@@ -720,6 +720,24 @@ impl<C: Core> Elab<C> {
         out
     }
 
+    /// Lean's `throwCasesException`: the error of `cases` with the examples processed so far and what the dependent
+    /// pattern matcher can solve.
+    fn throw_cases_exception<T>(&mut self, p: &Problem, e: crate::meta::Ex) -> R<T> {
+        use crate::meta::msg_data::MsgData;
+        let crate::meta::Ex::Error(e) = e else { return Err(e) };
+        let examples = if p.examples.iter().any(|e| !matches!(e, Example::Underscore)) {
+            let shown: Vec<String> = p.examples.clone().iter().map(|e| self.example_show(e)).collect();
+            crate::md![" after processing", MsgData::indent_d(MsgData::Text(shown.join(", ")))]
+        } else {
+            MsgData::Text(String::new())
+        };
+        self.throw_msg(crate::md![MsgData::Captured(e), examples, "\n",
+            "the dependent pattern matcher can solve the following kinds of equations\n",
+            "- <var> = <term> and <term> = <var>\n",
+            "- <term> = <term> where the terms are definitionally equal\n",
+            "- <constructor> = <constructor>, examples: List.cons x xs = List.cons y ys, and List.cons x xs = List.nil"])
+    }
+
     /// Lean's `processConstructor`.
     fn match_process_constructor(&mut self, p: &Problem) -> R<Vec<Problem>> {
         let x = p.vars[0];
@@ -747,7 +765,7 @@ impl<C: Core> Elab<C> {
                 if p.alts.is_empty() {
                     None
                 } else {
-                    return Err(e);
+                    return self.throw_cases_exception(p, e);
                 }
             }
         };
