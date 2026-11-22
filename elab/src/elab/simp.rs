@@ -4442,7 +4442,9 @@ impl<C: Core> Elab<C> {
         ctx.disch = Self::discharger(&stx.arg(2));
         let loc = stx.arg(5);
         let stats = self.with_simp_loop_check(&mut ctx, &args, |me, ctx| me.simp_location(ctx, &loc, goals))?;
-        if self.unused_simp_args_linter() {
+        if self.m.opts().simp_trace {
+            self.trace_simp_call(stx, &stats.used)?;
+        } else if self.unused_simp_args_linter() {
             self.warn_unused_simp_args(stx, &args, &stats.used);
         }
         self.report_simp_diag(&stats.diag)
@@ -4681,7 +4683,9 @@ impl<C: Core> Elab<C> {
             }
             Some(ng) => goals[0] = ng,
         }
-        if self.unused_simp_args_linter() {
+        if self.m.opts().simp_trace {
+            self.trace_simp_call(stx, &stats.used)?;
+        } else if self.unused_simp_args_linter() {
             self.warn_unused_simp_args(stx, &args, &stats.used);
         }
         self.report_simp_diag(&stats.diag)
@@ -5003,7 +5007,11 @@ impl<C: Core> Elab<C> {
             return err("Tactic `dsimp` does not support the `discharger` option");
         }
         let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), super::simp_args::SimpKind::DSimp, goals)?;
-        self.dsimp_at(&mut ctx, &stx.arg(5), goals)
+        self.dsimp_at(&mut ctx, &stx.arg(5), goals)?;
+        if self.m.opts().simp_trace {
+            self.trace_simp_call(stx, &ctx.stats.used)?;
+        }
+        Ok(())
     }
 }
 
