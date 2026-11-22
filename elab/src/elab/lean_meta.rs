@@ -307,17 +307,37 @@ type TaskMark = (usize, usize, usize, usize, Vec<usize>, Option<crate::meta::Hea
 /// What a Lean task's elaboration has of its own while another task runs, as a thread of its own has in stock: the
 /// world of metavariable assignments it is in (relative to `Core::origin`, `None` for a task that has not run, which
 /// continues the world of the task that starts it), the elaborator's term state and the engine's registers, the
-/// Lean names of the engine's variables and the synchronized contexts, and the host's state of the native calls
-/// running in it. A switch between tasks exchanges all of it (`Host::switch_task`), so that a task suspended in a
-/// native call, as a tactic sleeping in Lean code the native elaborator called, resumes to the state it left.
+/// synchronized contexts with the names they declared, and the host's state of the native calls running in it. A
+/// switch between tasks exchanges all of it (`Host::switch_task`), so that a task suspended in a native call, as a
+/// tactic sleeping in Lean code the native elaborator called, resumes to the state it left. The Lean names of the
+/// engine's variables are shared: tasks draw them from name generators of their own, and a task's results name the
+/// engine's variables its caller takes up.
 struct TaskContext<C: Core> {
     generation: u64,
     world: Option<C::Snap>,
+    elaboration: TaskElaboration<C>,
+    calls: TaskCalls,
+}
+
+/// The part of a task's context that a declaration's terms make up, which ends with the declaration.
+struct TaskElaboration<C: Core> {
     term: crate::elab::app::TaskTerm,
     registers: crate::meta::TaskRegisters,
-    names: handles::Handles,
+    renamed: Vec<(O, Option<u32>, bool)>,
     sync: state::Sync<C>,
-    calls: TaskCalls,
+}
+
+impl<C: Core> TaskElaboration<C> {
+    /// A task's that starts now in Lean code of the running one.
+    fn fork(rt: &Rt<MetaHost<C>>) -> Self {
+        let h = &rt.host;
+        let el = unsafe { &*h.elab };
+        TaskElaboration { term: el.new_task_term(), registers: el.m.new_task_registers(), renamed: Vec::new(), sync: h.sync.fork() }
+    }
+}
+
+impl<C: Core> Drop for TaskElaboration<C> {
+    fn drop(&mut self) { self.sync.end_declaration(); }
 }
 
 /// The host's state of the native calls running in a task (`MetaHost`'s fields of the same names).
@@ -343,8 +363,8 @@ struct TaskCalls {
 }
 
 impl<C: Core> TaskContext<C> {
-    /// The context of a task that starts now, in Lean code of the running task: its settings, names, synchronized
-    /// contexts and the command it runs in, with none of the running task's native calls.
+    /// The context of a task that starts now, in Lean code of the running task: its settings, synchronized contexts
+    /// and the command it runs in, with none of the running task's native calls.
     fn fork(rt: &mut Rt<MetaHost<C>>) -> Self {
         let h = &rt.host;
         let el = unsafe { &*h.elab };
@@ -352,10 +372,7 @@ impl<C: Core> TaskContext<C> {
         TaskContext {
             generation: el.reset_generation,
             world: None,
-            term: el.new_task_term(),
-            registers: el.m.new_task_registers(),
-            names: h.hs.fork_context(),
-            sync: h.sync.fork(),
+            elaboration: TaskElaboration::fork(rt),
             calls: TaskCalls {
                 tasks: Vec::new(),
                 core_depth: h.core_depth,
@@ -388,19 +405,18 @@ impl<C: Core> TaskContext<C> {
         fields!(tasks, core_depth, simp_runs, parsing, core_state, info_conv, realizing, command, command_aux,
             adds_native, eval_envs, eval_envs_held, term_states, unfold_failure, fresh_marks, message_scope, forward_depth,
             forwarded_parser_entries);
-        h.hs.swap_context(&mut self.names);
-        swap(&mut h.sync, &mut self.sync);
+        let e = &mut self.elaboration;
+        swap(&mut h.hs.renamed, &mut e.renamed);
+        swap(&mut h.sync, &mut e.sync);
         let el = h.elab();
-        el.swap_task_term(&mut self.term);
-        el.m.swap_task_registers(&mut self.registers);
+        el.swap_task_term(&mut e.term);
+        el.m.swap_task_registers(&mut e.registers);
     }
 }
 
-impl<C: Core> Drop for TaskContext<C> {
+impl Drop for TaskCalls {
     fn drop(&mut self) {
-        self.names.end_declaration();
-        self.sync.end_declaration();
-        for o in self.calls.forwarded_parser_entries.drain(..) { dec(o); }
+        for o in self.forwarded_parser_entries.drain(..) { dec(o); }
     }
 }
 
@@ -425,10 +441,15 @@ impl<C: Core> Host for MetaHost<C> {
         // Outside elaboration (the runtime's initializers) a task has no elaboration state.
         if rt.host.elab.is_null() { return; }
         let generation = rt.host.elab().reset_generation;
-        // A task of an earlier declaration resumes in none of its world: its terms are gone.
         let mut next = match theirs {
             Some(c) if c.generation == generation => c,
-            _ => Box::new(TaskContext::fork(rt)),
+            // A task of an earlier declaration resumes with its native calls in none of its world: its terms are gone.
+            Some(mut c) => {
+                c.world = None;
+                c.elaboration = TaskElaboration::fork(rt);
+                c
+            }
+            None => Box::new(TaskContext::fork(rt)),
         };
         let target = next.world.take();
         let m = &mut rt.host.elab().m;

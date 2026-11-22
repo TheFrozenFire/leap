@@ -194,13 +194,14 @@ impl<C: Core> Sync<C> {
         }
     }
     /// The synchronization of a task that starts now in Lean code of the running one: its versions (objects
-    /// retained), depth and declaration indices. Context conversions start anew.
+    /// retained), depth and declaration indices. Context conversions start anew, and the names the task declares
+    /// are its own to undo (`Handles::renamed`): its versions have seen none.
     pub(super) fn fork(&self) -> Self {
         let mut s = Sync::new(self.f);
         s.versions = self.versions.iter().map(|v| {
             inc(v.obj);
             Version { obj: v.obj, saved: v.saved.clone(), mvars: v.mvars, open: v.open.clone(), lmvars: v.lmvars.clone(),
-                lopen: v.lopen.clone(), llog: v.llog, depth: v.depth, skipped: v.skipped.clone(), renamed: v.renamed,
+                lopen: v.lopen.clone(), llog: v.llog, depth: v.depth, skipped: v.skipped.clone(), renamed: 0,
                 pending: v.pending.clone() }
         }).collect();
         s.until_collection = self.until_collection;
