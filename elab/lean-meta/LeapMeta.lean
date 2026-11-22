@@ -211,6 +211,16 @@ private def throwUnassignedLevels (msg : MessageData) (e : Expr) : MetaM Unit :=
 
 def throwUnknownConstInTerm (name : Name) : MetaM Unit := throwUnknownConstant name
 
+def throwAppUnknownIdentifier (ident hint : Name) : MetaM Unit :=
+  Term.TermElabM.run' (throwUnknownNameWithSuggestions ident (declHint := hint))
+
+def throwAppUnknownAutoImplicit (ident hint : Name) : MetaM Unit := do
+  let opts ← getOptions
+  let extra := match checkValidAutoBoundImplicitName ident (autoImplicit.get opts) (relaxedAutoImplicit.get opts) with
+    | .error message => message
+    | .ok _ => .nil
+  Term.TermElabM.run' (throwUnknownNameWithSuggestions ident (declHint := hint) (extraMsg := extra))
+
 def throwDottedAtomic (id : Name) : MetaM Unit :=
   throwError "Invalid dotted identifier notation: The name `{id}` must be atomic"
 

@@ -9,6 +9,7 @@ use crate::expr::{BI, E, Expr};
 use crate::level::{LNode, Level};
 use crate::meta::{MKind, R, err};
 use crate::name::Name;
+use crate::syntax::Syntax;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Lean's `Match.Pattern`.
@@ -27,6 +28,8 @@ pub(super) enum Pattern {
 /// variable's type from its declaration in any context.
 #[derive(Clone)]
 pub(super) struct AltLhs {
+    /// The alternative's patterns, where errors about it are reported (missing for a constructed matcher).
+    pub reference: Syntax,
     pub fvar_decls: Vec<u32>,
     pub patterns: Vec<Pattern>,
 }
@@ -34,6 +37,7 @@ pub(super) struct AltLhs {
 /// Lean's `Match.Alt`.
 #[derive(Clone)]
 pub(super) struct Alt {
+    pub(super) reference: Syntax,
     pub(super) idx: usize,
     pub(super) rhs: Expr,
     pub(super) fvar_decls: Vec<u32>,
@@ -110,7 +114,6 @@ pub(super) struct Closure {
     pub expr_args: Vec<Expr>,
 }
 
-const MAX_COUNTER_EXAMPLES: usize = 5;
 
 /// A source matcher's closed cache key, or the name of a sparse casesOn or a matcher in a replay prefix.
 #[derive(Clone, Copy)]
@@ -225,7 +228,7 @@ impl<C: Core> Elab<C> {
         let patterns = alt.patterns.iter().map(|p| self.pattern_subst(p, s, &r)).collect();
         let rhs = self.subst_renamed(alt.rhs, s, &r);
         let cnstrs = alt.cnstrs.iter().map(|&(a, b)| (self.subst_renamed(a, s, &r), self.subst_renamed(b, s, &r))).collect();
-        Alt { idx: alt.idx, rhs, fvar_decls: decls, patterns, cnstrs, not_alt_idxs: alt.not_alt_idxs.clone() }
+        Alt { reference: alt.reference.clone(), idx: alt.idx, rhs, fvar_decls: decls, patterns, cnstrs, not_alt_idxs: alt.not_alt_idxs.clone() }
     }
 
     /// `Alt.replaceFVarId x v`: the pattern variable `x` replaced by `v` and dropped.
@@ -475,6 +478,11 @@ impl<C: Core> Elab<C> {
         matches!(self.m.const_kind(c), Some(Kind::Induct { .. })).then_some(c)
     }
 
+    /// The `match.maxCounterExamples` option: how many missing cases the match compiler explores and reports.
+    pub(super) fn max_counter_examples(&self) -> usize {
+        self.scope_option("match.maxCounterExamples").and_then(|v| v.parse().ok()).unwrap_or(5)
+    }
+
     fn is_constructor_transition(&mut self, p: &Problem, st: &MState) -> bool {
         let Some(&x) = p.vars.first() else { return false };
         self.goal_type(p.g);
@@ -482,7 +490,7 @@ impl<C: Core> Elab<C> {
             return false;
         }
         if p.alts.is_empty() {
-            return st.counter_examples.len() < MAX_COUNTER_EXAMPLES;
+            return st.counter_examples.len() < self.max_counter_examples();
         }
         self.has_ctor_pattern(p) && p.alts.iter().all(|a| matches!(a.patterns.first(), Some(Pattern::Ctor(..) | Pattern::Inaccessible(_))))
     }
@@ -616,8 +624,9 @@ impl<C: Core> Elab<C> {
             not_alts.push(h);
         }
         if !self.def_eq_guarded(target, ety) {
-            let (a, b) = (self.m.instantiate_mvars(ety), self.m.instantiate_mvars(target));
-            return self.throw_msg(crate::md!["Dependent elimination failed: Type mismatch when solving this alternative: it ", crate::meta::msg_data::MsgData::HasTypeButIsExpected(a, b)]);
+            let msg = crate::md!["Dependent elimination failed: Type mismatch when solving this alternative: it ",
+                crate::meta::msg_data::MsgData::HasTypeButIsExpected(ety, target)];
+            return self.with_ref(&alt.reference, |el| el.throw_msg(msg));
         }
         let saved = self.m.lctx();
         for &h in &not_alts {
@@ -720,6 +729,24 @@ impl<C: Core> Elab<C> {
         out
     }
 
+    /// Lean's `throwCasesException`: the error of `cases` with the examples processed so far and what the dependent
+    /// pattern matcher can solve.
+    fn throw_cases_exception<T>(&mut self, p: &Problem, e: crate::meta::Ex) -> R<T> {
+        use crate::meta::msg_data::MsgData;
+        let crate::meta::Ex::Error(e) = e else { return Err(e) };
+        let examples = if p.examples.iter().any(|e| !matches!(e, Example::Underscore)) {
+            let shown: Vec<String> = p.examples.clone().iter().map(|e| self.example_show(e)).collect();
+            crate::md![" after processing", MsgData::indent_d(MsgData::Text(shown.join(", ")))]
+        } else {
+            MsgData::Text(String::new())
+        };
+        self.throw_msg(crate::md![MsgData::Captured(e), examples, "\n",
+            "the dependent pattern matcher can solve the following kinds of equations\n",
+            "- <var> = <term> and <term> = <var>\n",
+            "- <term> = <term> where the terms are definitionally equal\n",
+            "- <constructor> = <constructor>, examples: List.cons x xs = List.cons y ys, and List.cons x xs = List.nil"])
+    }
+
     /// Lean's `processConstructor`.
     fn match_process_constructor(&mut self, p: &Problem) -> R<Vec<Problem>> {
         let x = p.vars[0];
@@ -747,7 +774,7 @@ impl<C: Core> Elab<C> {
                 if p.alts.is_empty() {
                     None
                 } else {
-                    return Err(e);
+                    return self.throw_cases_exception(p, e);
                 }
             }
         };
@@ -1546,7 +1573,7 @@ impl<C: Core> Elab<C> {
             };
             minors.push(minor);
             alt_infos.push(AltInfo { num_fields: xs.len(), num_overlaps: not_alt_hs.len(), has_unit_thunk: !has_params });
-            alts.push(Alt { idx, rhs, fvar_decls: lhs.fvar_decls.clone(), patterns: lhs.patterns.clone(), cnstrs: Vec::new(), not_alt_idxs });
+            alts.push(Alt { reference: lhs.reference.clone(), idx, rhs, fvar_decls: lhs.fvar_decls.clone(), patterns: lhs.patterns.clone(), cnstrs: Vec::new(), not_alt_idxs });
         }
         Ok((alts, minors, alt_infos))
     }
@@ -1730,7 +1757,7 @@ impl<C: Core> Elab<C> {
                     patterns.push(self.to_pattern(arg)?);
                 }
                 self.m.set_lctx(saved2);
-                lhss.push(AltLhs { fvar_decls, patterns });
+                lhss.push(AltLhs { reference: Syntax::missing(), fvar_decls, patterns });
                 t = self.m.st().instantiate1(b, a);
             }
             Ok(MkMatcherInput {
