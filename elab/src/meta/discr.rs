@@ -707,7 +707,8 @@ impl Meta {
         if self.opts.diagnostics || self.st.ex.has_any_mvar(e) {
             return self.dt_key_args_mode_go(e, root, is_match);
         }
-        let mk = (e, root as u32 | (is_match as u32) << 1 | (self.transparency as u32) << 2 | self.cfg.bits() << 8);
+        let mk = (e, root as u32 | (is_match as u32) << 1 | (self.transparency as u32) << 2
+            | (!self.opts.reducible_class_field as u32) << 7 | self.cfg.bits() << 8);
         if let Some(r) = self.caches.dt_key.get(&mk) {
             return Ok(r.clone());
         }

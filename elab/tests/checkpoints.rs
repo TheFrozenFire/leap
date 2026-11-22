@@ -40,6 +40,7 @@ fn deferred_compilation_publishes_in_the_producer_module() {
     assert!(importer.iter().any(|name| name == "compilerFixtureLocal"), "{importer:?}");
     assert!(importer.iter().any(|name| name == "compilerFixtureEvaluated"), "{importer:?}");
     assert!(!producer.iter().any(|name| name.starts_with("compilerFixtureUnused")), "{producer:?}");
+    assert!(!importer.iter().any(|name| name.starts_with("compilerFixtureUnusedLean")), "{importer:?}");
     assert!(!importer.iter().any(|name| name.starts_with("compilerFixtureProducer") || name.starts_with("compilerFixtureDirect")), "{importer:?}");
 }
 

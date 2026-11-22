@@ -328,9 +328,6 @@ impl<'a, H: Host> Q<'a, H> {
         if self.kind(&stx) == "Lean.Parser.Term.dynamicQuot" { arg(&stx, 3) } else { arg(&stx, 1) }
     }
 
-    pub fn kind_pub(&self, stx: &Stx) -> String {
-        self.kind(stx)
-    }
     pub fn quot_content_pub(&self, stx: &Stx) -> Stx {
         self.quot_content(stx)
     }
@@ -1016,12 +1013,17 @@ pub fn alt_groups(alt: &Stx) -> Vec<Vec<Stx>> {
 }
 
 /// The patterns of an alternative with one pattern group.
-pub fn alt_pats(alt: &Stx) -> R<Vec<Stx>> {
-    let mut gs = alt_groups(alt);
-    if gs.len() != 1 {
+pub(super) fn alt_pats_iter(alt: &Stx) -> R<impl Iterator<Item = &Stx>> {
+    let groups = alt.args().get(1).map_or(&[][..], Stx::args);
+    let mut groups = groups.iter().filter(|g| !matches!(g, Stx::Atom(..)));
+    let (Some(group), None) = (groups.next(), groups.next()) else {
         return Err("match alternative with several pattern groups".into());
-    }
-    Ok(gs.pop().unwrap())
+    };
+    Ok(group.args().iter().filter(|p| !matches!(p, Stx::Atom(..))))
+}
+
+pub fn alt_pats(alt: &Stx) -> R<Vec<Stx>> {
+    Ok(alt_pats_iter(alt)?.cloned().collect())
 }
 
 /// `String.quote`.

@@ -330,7 +330,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let kernel0 = crate::instr::background();
         let i0 = crate::instr::raw();
         cx.e.reset();
-        cx.e.m.st.ex.release_persisted_pages();
+        cx.e.m.st.ex.release_file_pages();
         // Module exports own their live allocations; return the completed command's free pages.
         unsafe extern "C" { fn mi_collect(force: bool); }
         unsafe { mi_collect(true); }
@@ -606,6 +606,12 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     e.file_lines.clone_from(&fe.file.lines);
     if let Err(reason) = crate::elab::lean_meta::begin_module(e, &file.to_string_lossy(), &text, settings) {
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
+    }
+    // Lean's commands and attributes compile their own declarations with this same module policy.
+    let postpone = "compiler.postponeCompile";
+    if !e.project_options.iter().any(|(key, _)| key == postpone) {
+        let defer = !e.compiled_at_once.contains(&name);
+        e.project_options.push((postpone.into(), defer.to_string()));
     }
     crate::tactic_dump::options(e);
     for (key, value) in &e.project_options { e.m.project_opts.set(key, value); }
