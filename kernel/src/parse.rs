@@ -168,12 +168,12 @@ enum Constant {
 }
 
 pub struct Input {
-    pub t: Terms,
-    pub env: Environment,
+    pub(crate) t: Terms,
+    pub(crate) env: Environment,
     names: IndexMap,
     levels: IndexMap,
     exprs: IndexMap,
-    pub count: usize,
+    pub(crate) count: usize,
     threads: NonZeroUsize,
     jobs: Vec<Job>,
     pending: Vec<std::thread::JoinHandle<Outcome>>,
@@ -255,6 +255,62 @@ impl Input {
             views: views::ModuleViews::default(),
         }
     }
+    #[inline]
+    pub fn get_decl(&self, name: Name) -> Result<&Decl> {
+        self.env.get(name)
+    }
+    #[inline]
+    pub fn name_key(&self, name: Name) -> &NameKey {
+        self.env.name_key(name)
+    }
+    #[inline]
+    pub fn name_text(&self, name: Name) -> &str {
+        &self.env.names[name as usize]
+    }
+    #[inline]
+    pub fn name_count(&self) -> usize {
+        self.env.names.len()
+    }
+    #[inline]
+    pub fn get_level(&self, level: Level) -> Univ {
+        self.t.u.levels[level as usize]
+    }
+    #[inline]
+    pub fn get_node(&self, expr: Expr) -> &Node {
+        &self.t.nodes[expr as usize]
+    }
+    /// The number of interned expressions and universe levels.
+    #[inline]
+    pub fn term_counts(&self) -> (usize, usize) {
+        self.t.checkpoint()
+    }
+    /// The number of declaration groups submitted.
+    #[inline]
+    pub fn count(&self) -> usize {
+        self.count
+    }
+    #[inline]
+    pub fn str_name(&mut self, prefix: Name, part: &str) -> Name {
+        self.env.str_name(prefix, part)
+    }
+    #[inline]
+    pub fn num_name(&mut self, prefix: Name, part: BigUint) -> Name {
+        self.env.num_name(prefix, part)
+    }
+    #[inline]
+    pub fn level(&mut self, level: Univ) -> Level {
+        if let Univ::Param(name) = level {
+            assert!((name as usize) < self.name_count(), "unknown name handle");
+        }
+        self.t.level(level)
+    }
+    #[inline]
+    pub fn node(&mut self, node: Node) -> Expr {
+        if let Node::Const(name, _) | Node::Proj(name, _, _) = node {
+            assert!((name as usize) < self.name_count(), "unknown name handle");
+        }
+        self.t.node(node)
+    }
     pub fn name(&self, v: Value<'_>) -> Result<Name> {
         self.names
             .get(&index(v)?)
@@ -298,7 +354,7 @@ impl Input {
     /// Read and check an export. `size` is its length in bytes, if known: the
     /// term tables are allocated for it at once, as growing them by copying
     /// would briefly hold them twice.
-    pub fn read(&mut self, input: impl Read + Send, size: Option<u64>) -> Result<()> {
+    pub(crate) fn read(&mut self, input: impl Read + Send, size: Option<u64>) -> Result<()> {
         self.transaction_ready()?;
         let result = self.read_inner(input, size);
         self.transaction_result(result)
@@ -380,7 +436,7 @@ impl Input {
             self.commit(record)
         }
     }
-    pub fn commit(&mut self, record: Record<'_>) -> Result<()> {
+    pub(crate) fn commit(&mut self, record: Record<'_>) -> Result<()> {
         self.transaction_ready()?;
         let result = self.commit_inner(record);
         self.transaction_result(result)
@@ -395,7 +451,7 @@ impl Input {
     }
     /// Commit a name, universe or expression record. Any other record is
     /// handed back uncommitted.
-    pub fn commit_term<'a>(&mut self, record: Record<'a>) -> Result<Option<Value<'a>>> {
+    pub(crate) fn commit_term<'a>(&mut self, record: Record<'a>) -> Result<Option<Value<'a>>> {
         match record {
             Record::Name(id, prefix, part) => self.name_record(id, prefix, part)?,
             Record::Level(id, level) => self.level_record(id, level)?,
@@ -622,7 +678,7 @@ impl Input {
     }
     /// Add a declaration record (anything but a name, universe or
     /// expression record).
-    pub fn record(&mut self, v: Value<'_>) -> Result<()> {
+    pub(crate) fn record(&mut self, v: Value<'_>) -> Result<()> {
         if !v.is_object() {
             return Err("export record must be an object".into());
         }
@@ -943,7 +999,7 @@ impl Input {
                     let arity = match scope.iter().find(|(n, _)| n == name) {
                         Some(&(_, arity)) => arity,
                         None => {
-                            let declaration = self.env.get(*name)?;
+                            let declaration = self.get_dependency(*name)?;
                             if rejects_unsafe && declaration.unsafe_ {
                                 return Err(format!(
                                     "invalid declaration, it uses unsafe declaration '{}'",
@@ -976,7 +1032,7 @@ impl Input {
                     if self.env.names.try_get(*name as usize).is_none() {
                         return Err("unknown name handle".into());
                     }
-                    self.env.get(*name)?;
+                    self.get_dependency(*name)?;
                     todo.push(*argument);
                 }
                 Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
@@ -1056,14 +1112,14 @@ impl Input {
             c.literal(b",")?;
         }
     }
-    /// Check that every constant `e` mentions is declared.
+    /// Check that every constant `e` mentions is declared in the current view.
     pub(crate) fn check_dependencies(&mut self, e: Expr) -> Result<()> {
         let nodes = self.t.nodes.len();
         if self.dependencies.len() < nodes {
             self.dependencies.resize(nodes, false);
         }
         // An expression is marked when it is first reached: a missing
-        // constant rejects the whole export.
+        // constant rejects the export or the enclosing module transaction.
         if self.mark_dependency(e) {
             return Ok(());
         }
@@ -1088,10 +1144,10 @@ impl Input {
                 }
                 Node::Proj(n, _, a) => {
                     visit(a);
-                    self.env.get(n)?;
+                    self.get_dependency(n)?;
                 }
                 Node::Const(n, _) => {
-                    self.env.get(n)?;
+                    self.get_dependency(n)?;
                 }
                 Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
                 Node::Str(_) => self.string_literal_support()?,
@@ -1105,6 +1161,11 @@ impl Input {
         if !old && self.transaction.is_some() { self.dependency_undo.push(e as usize); }
         old
     }
+    /// Forget memoized dependency walks after the set of visible names changes.
+    fn clear_dependencies(&mut self) {
+        self.dependencies.clear();
+        self.string_package = false;
+    }
     fn literal_dependencies(&self, names: &[&str]) -> Result<()> {
         for name in names {
             let n = self
@@ -1112,7 +1173,7 @@ impl Input {
                 .name_map
                 .get(*name)
                 .ok_or_else(|| format!("missing literal support: {name}"))?;
-            self.env.get(*n)?;
+            self.get_dependency(*n)?;
         }
         Ok(())
     }

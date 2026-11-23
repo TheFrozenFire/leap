@@ -20,6 +20,7 @@ pub(super) struct TierImage {
     pub(super) module: String,
     pub(super) begin: usize,
     pub(super) size: usize,
+    content: [u8; 32],
     source: Source,
     /// The declarations (offsets in the image) of the libraries loaded for it: native code before they run.
     native: BTreeSet<u64>,
@@ -28,27 +29,23 @@ pub(super) struct TierImage {
 }
 
 enum Source {
-    /// A dependency's IR image, of this content (`lean_rt::native::image_hash`).
-    Dependency([u8; 32]),
-    /// A module the build made: its region's file, hashed when needed.
-    Output { region: Region, path: PathBuf, hash: Option<[u8; 32]> },
+    Dependency,
+    Output,
 }
 
-impl TierImage {
-    fn content(&mut self) -> Option<[u8; 32]> {
-        match &mut self.source {
-            Source::Dependency(hash) => Some(*hash),
-            Source::Output { region, path, hash } => {
-                if hash.is_none() { *hash = crate::instr::uncharged(|| region.content_hash(path, &[]).ok().flatten()); }
-                *hash
-            }
-        }
-    }
+/// A library of an image's declarations being compiled on another thread.
+struct InFlight {
+    begin: usize,
+    content: [u8; 32],
+    decls: Vec<O>,
+    hash: [u8; 32],
+    job: std::thread::JoinHandle<Result<PathBuf, String>>,
 }
 
 #[derive(Default)]
 pub(super) struct Tier {
     pub(super) images: BTreeMap<usize, TierImage>,
+    in_flight: Vec<InFlight>,
     pub(super) libraries: FxHashSet<String>,
     pub(super) compiled: usize,
     pub(super) compile_instructions: u64,
@@ -105,14 +102,14 @@ fn update_profile(path: &Path, content: [u8; 32], change: impl FnOnce(&mut Profi
 }
 
 /// Register an immutable output before its importers run. Its code compiled before is loaded from the cache.
-pub(super) fn remember<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &Path, region: Region) {
+pub(super) fn remember<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, region: Region, content: [u8; 32]) {
     let (begin, size) = (region.begin, region.size);
-    register(rt, TierImage { module: module.into(), begin, size, source: Source::Output { region, path: path.into(), hash: None }, native: BTreeSet::new(), libraries: 0 });
+    register(rt, TierImage { module: module.into(), begin, size, content, source: Source::Output, native: BTreeSet::new(), libraries: 0 });
 }
 
 /// Register a dependency's IR image, of content `hash`, which the environment's library does not compile.
 pub(super) fn remember_dependency<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, begin: usize, size: usize, hash: [u8; 32]) {
-    register(rt, TierImage { module: module.into(), begin, size, source: Source::Dependency(hash), native: BTreeSet::new(), libraries: 0 });
+    register(rt, TierImage { module: module.into(), begin, size, content: hash, source: Source::Dependency, native: BTreeSet::new(), libraries: 0 });
 }
 
 fn register<C: Core>(rt: &mut Rt<MetaHost<C>>, mut im: TierImage) {
@@ -120,7 +117,7 @@ fn register<C: Core>(rt: &mut Rt<MetaHost<C>>, mut im: TierImage) {
     if rt.host.built_native.images.is_empty() { rt.track_ir(); }
     let dir = cache_dir().join("native").join("built");
     if let Some(profile) = read_profile(&profile_path(&dir, &im.module))
-        && im.content() == Some(profile.content)
+        && im.content == profile.content
     {
         for library in profile.libraries {
             let Some(key) = library.file.strip_suffix(".so") else { continue };
@@ -159,7 +156,7 @@ fn by_image<C: Core>(rt: &Rt<MetaHost<C>>, decls: impl IntoIterator<Item = O>) -
         let address = decl as usize;
         if let Some((&begin, im)) = rt.host.built_native.images.range(..=address).next_back()
             && address - begin < im.size
-            && (matches!(im.source, Source::Dependency(_)) || env::build_ir_decl(rt, unsafe { ctor_get(decl, 0) }) == Some(decl))
+            && (matches!(im.source, Source::Dependency) || env::build_ir_decl(rt, unsafe { ctor_get(decl, 0) }) == Some(decl))
         {
             groups.entry(begin).or_default().push(decl);
         }
@@ -167,14 +164,13 @@ fn by_image<C: Core>(rt: &Rt<MetaHost<C>>, decls: impl IntoIterator<Item = O>) -
     groups
 }
 
-/// The library of declarations `decls` (sorted) of the image at `begin`, from the cache or compiled now: its file and
-/// its descriptor identity.
-fn library<C: Core>(rt: &mut Rt<MetaHost<C>>, begin: usize, content: [u8; 32], decls: &[O]) -> (PathBuf, [u8; 32]) {
+/// The library of declarations `decls` (sorted) of the image at `begin`: from the cache, or its LLVM IR written for
+/// [`lean_native::ModuleLibrary::finish`] to compile on any thread; with its descriptor identity.
+fn start_library<C: Core>(rt: &mut Rt<MetaHost<C>>, begin: usize, content: [u8; 32], decls: &[O]) -> (lean_native::ModuleLibrary, [u8; 32]) {
     let im = &rt.host.built_native.images[&begin];
     let (size, module) = (im.size, im.module.clone());
     let dir = cache_dir().join("native").join("built");
-    let counter = crate::instr::ProcessTree::start();
-    let (lib, hash, cold) = crate::instr::uncharged(|| {
+    crate::instr::uncharged(|| {
         // The selected declaration offsets distinguish libraries over the same image.
         let mut key = blake3::Hasher::new();
         key.update(b"tier library");
@@ -187,15 +183,27 @@ fn library<C: Core>(rt: &mut Rt<MetaHost<C>>, begin: usize, content: [u8; 32], d
         let result = lean_native::module_library(&dir, name, &hash, (begin, size), decls, indirect,
             native_mode() == NativeMode::Profile);
         dec(name);
-        let lib = result.unwrap_or_else(|e| panic!("native code for {module}: {e}"));
-        let cold = matches!(lib, lean_native::ModuleLibrary::Pending { .. });
-        (lib.finish().unwrap_or_else(|e| panic!("native code for {module}: {e}")), hash, cold)
+        (result.unwrap_or_else(|e| panic!("native code for {module}: {e}")), hash)
+    })
+}
+
+/// Use the library `lib` of declarations `decls` of the image at `begin` from now on, and keep it for later runs.
+fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, begin: usize, content: [u8; 32], decls: &[O], lib: &Path, hash: [u8; 32]) {
+    let im = rt.host.built_native.images.get_mut(&begin).expect("a registered image");
+    let module = im.module.clone();
+    im.native.extend(decls.iter().map(|&d| (d as usize - begin) as u64));
+    im.libraries += 1;
+    let installed = load(rt, lib, &module, begin, hash);
+    let dir = cache_dir().join("native").join("built");
+    let entry = library_entry(lib, hash, begin, decls);
+    crate::instr::uncharged(|| {
+        let _ = update_profile(&profile_path(&dir, &module), content, |p| {
+            if !p.libraries.iter().any(|l| l.file == entry.file) { p.libraries.push(entry); }
+        });
     });
-    if cold {
-        rt.host.built_native.compiled += 1;
-        rt.host.built_native.compile_instructions += counter.count().unwrap_or(0);
+    if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
+        eprintln!("[native] {module}: {} hot functions, {} installed", decls.len(), installed);
     }
-    (lib, hash)
 }
 
 fn library_entry(lib: &Path, hash: [u8; 32], begin: usize, decls: &[O]) -> Library {
@@ -203,58 +211,81 @@ fn library_entry(lib: &Path, hash: [u8; 32], begin: usize, decls: &[O]) -> Libra
     Library { file, hash, decls: decls.iter().map(|&d| (d as usize - begin) as u64).collect() }
 }
 
-/// Compile the declarations that ran often since the last call, and use their native code from now on. An
-/// interpreted invocation finishes in its original tier.
+/// Compile the declarations that ran often since the last call, on other threads, and use the native code of those
+/// compiled since the last call from now on. An interpreted invocation finishes in its original tier.
 pub(super) fn promote<C: Core>(rt: &mut Rt<MetaHost<C>>) {
+    let (done, running): (Vec<_>, Vec<_>) = std::mem::take(&mut rt.host.built_native.in_flight).into_iter().partition(|f| f.job.is_finished());
+    rt.host.built_native.in_flight = running;
+    for f in done {
+        let lib = f.job.join().expect("a native compile thread").unwrap_or_else(|e| panic!("native code: {e}"));
+        rt.host.built_native.compiled += 1;
+        install(rt, f.begin, f.content, &f.decls, &lib, f.hash);
+    }
     let hot = rt.take_hot_ir();
     for (begin, mut decls) in by_image(rt, hot) {
-        let Some(content) = rt.host.built_native.images.get_mut(&begin).expect("a registered image").content() else { continue };
+        let content = rt.host.built_native.images[&begin].content;
         decls.sort_unstable_by_key(|&decl| decl as usize);
         decls.dedup();
-        let (lib, hash) = library(rt, begin, content, &decls);
-        let im = rt.host.built_native.images.get_mut(&begin).unwrap();
-        let module = im.module.clone();
-        im.native.extend(decls.iter().map(|&d| (d as usize - begin) as u64));
-        im.libraries += 1;
-        let installed = load(rt, &lib, &module, begin, hash);
-        let dir = cache_dir().join("native").join("built");
-        let entry = library_entry(&lib, hash, begin, &decls);
-        crate::instr::uncharged(|| {
-            let _ = update_profile(&profile_path(&dir, &module), content, |p| {
-                if !p.libraries.iter().any(|l| l.file == entry.file) { p.libraries.push(entry); }
-            });
-        });
-        if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
-            eprintln!("[native] {module}: {} hot functions, {} installed", decls.len(), installed);
+        match start_library(rt, begin, content, &decls) {
+            (lean_native::ModuleLibrary::Cached(lib), hash) => install(rt, begin, content, &decls, &lib, hash),
+            (pending, hash) => {
+                let job = std::thread::spawn(move || pending.finish());
+                rt.host.built_native.in_flight.push(InFlight { begin, content, decls, hash, job });
+            }
         }
     }
 }
 
 /// At the end of a run: give each dependency whose functions ran from their IR one library of those and of the ones
-/// compiled before, for later runs, in place of the module's libraries so far.
+/// compiled before, for later runs, in place of the module's libraries so far. The libraries compile in parallel.
 pub(super) fn consolidate<C: Core>(rt: &mut Rt<MetaHost<C>>) {
+    // Libraries still compiling for this run: what they hold ran from IR, so the module's one library has it.
+    for f in std::mem::take(&mut rt.host.built_native.in_flight) {
+        let _ = f.job.join();
+    }
     let ran: Vec<O> = rt.ran_from_ir().into_iter().map(|(_, decl, _)| decl as O).filter(|&d| !d.is_null()).collect();
     let mut ran = by_image(rt, ran);
     let begins: Vec<usize> = rt.host.built_native.images.keys().copied().collect();
+    let mut jobs = Vec::new();
     for begin in begins {
         let decls = ran.remove(&begin).unwrap_or_default();
         let im = rt.host.built_native.images.get_mut(&begin).expect("a registered image");
         // A module the build makes is made anew by the next build: only its code that runs often is compiled.
-        if matches!(im.source, Source::Output { .. }) || decls.is_empty() && im.libraries <= 1 { continue; }
-        let Some(content) = im.content() else { continue };
+        if matches!(im.source, Source::Output) || decls.is_empty() && im.libraries <= 1 { continue; }
+        let content = im.content;
         let module = im.module.clone();
         let mut all: BTreeSet<u64> = im.native.clone();
         all.extend(decls.iter().map(|&d| (d as usize - begin) as u64));
         if all.len() == im.native.len() && im.libraries <= 1 { continue; }
         let all: Vec<O> = all.into_iter().map(|off| (begin + off as usize) as O).collect();
-        let (lib, hash) = library(rt, begin, content, &all);
-        let dir = cache_dir().join("native").join("built");
-        let entry = library_entry(&lib, hash, begin, &all);
+        let (library, hash) = start_library(rt, begin, content, &all);
+        let decls: Vec<u64> = all.iter().map(|&d| (d as usize - begin) as u64).collect();
+        jobs.push((module, content, hash, decls, library));
+    }
+    let counter = crate::instr::ProcessTree::start();
+    let compiled = jobs.iter().filter(|j| matches!(j.4, lean_native::ModuleLibrary::Pending { .. })).count();
+    let queue = std::sync::Mutex::new(jobs);
+    let finished = std::sync::Mutex::new(Vec::new());
+    let workers = std::thread::available_parallelism().map_or(4, |n| n.get());
+    crate::instr::uncharged(|| std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let Some((module, content, hash, decls, library)) = queue.lock().unwrap().pop() else { break };
+                let lib = library.finish().unwrap_or_else(|e| panic!("native code for {module}: {e}"));
+                let file = lib.file_name().and_then(|f| f.to_str()).expect("a native cache file name").to_string();
+                finished.lock().unwrap().push((module, content, Library { file, hash, decls }));
+            });
+        }
+    }));
+    rt.host.built_native.compiled += compiled;
+    rt.host.built_native.compile_instructions += counter.count().unwrap_or(0);
+    let dir = cache_dir().join("native").join("built");
+    for (module, content, entry) in finished.into_inner().unwrap() {
+        if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
+            eprintln!("[native] {module}: one library of {} functions for later runs", entry.decls.len());
+        }
         crate::instr::uncharged(|| {
             let _ = update_profile(&profile_path(&dir, &module), content, |p| p.libraries = vec![entry]);
         });
-        if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
-            eprintln!("[native] {module}: one library of {} functions for later runs", all.len());
-        }
     }
 }

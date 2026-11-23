@@ -352,11 +352,17 @@ impl<C: Core> Elab<C> {
             return err("unsupported let declaration");
         }
         let id_stx = d.arg(0);
-        // `let _ := …` gets a fresh inaccessible identifier. A missing name denotes `this`.
+        // `let _ := …` gets a fresh inaccessible identifier. A missing name denotes `this` with the hygiene of the
+        // declaration (`HygieneInfo.mkIdent`).
         let ident = id_stx.arg(0);
         let id = match ident.ident_name() {
             Some(n) => n,
             None if ident.kind() == self.k.hole => self.macro_scoped("x"),
+            None if ident.kind() == self.k.hygiene_info && let Some(n) = ident.arg(0).ident_name() => {
+                let (_, scopes) = self.split_macro_scopes(n);
+                let this = self.m.n("this");
+                self.review(this, scopes)
+            }
             None => self.m.n("this"),
         };
         let binders: Vec<Syntax> = d.arg(1).args().to_vec();

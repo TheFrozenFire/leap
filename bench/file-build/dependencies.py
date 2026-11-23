@@ -99,9 +99,9 @@ def parallel_build(cmd, env, build, names, owners):
         if not entry.name.isdecimal():
             continue
         status = entry / 'status.json'
-        if not status.is_file() or (json.loads(status.read_text())['status'] == 'built'
-                                   and any(not (entry / file).is_file() for file in
-                                           ('module.bin', 'module.jsonl', 'module.entries', 'output.json'))):
+        row = json.loads(status.read_text()) if status.is_file() else None
+        if row is None or (row['status'] == 'built' or row.get('standIn') is True) and not (
+                checkpoints / 'artifacts' / f"{row.get('artifact')}.leap").is_file():
             shutil.rmtree(entry)
     modules = [name for name in names if name in owners]
     first = len(names) - len(modules)
@@ -299,7 +299,7 @@ def main():
                 (destination / 'status.jsonl').write_text('\n'.join(lines) + '\n')
                 for line in lines:
                     module = json.loads(line)['module']
-                    for suffix in ('.bin', '.jsonl', '.entries', '.diff.json', '.messages'):
+                    for suffix in ('.bin', '.jsonl', '.diff.json', '.messages'):
                         artifact = build / (module + suffix)
                         link = destination / artifact.name
                         if artifact.is_file() and not link.exists():

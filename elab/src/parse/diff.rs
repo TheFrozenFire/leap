@@ -4,9 +4,11 @@
 use super::engine::Behavior;
 use super::eval::NsScope;
 use super::module::Frontend;
-use super::parsers::{Parsers, Src, add_parser, remove_parser};
+use super::parsers::{Parsers, Plain, Src, TopScope, add_parser, remove_parser};
 use super::state::{Entry, Export, behavior_of, name_in};
 use super::stx::{Info, Stx};
+use crate::env::Env;
+use crate::expr::Exprs;
 use crate::name::{Name, Names, Part};
 use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
@@ -134,12 +136,6 @@ impl NsScope for NsTrack<'_> {
     fn is_namespace(&self, n: Name) -> bool {
         self.namespaces.contains(&n)
     }
-    /// The file's `namespace`, `section` and `open` commands only: no aliases, `protected` names or private names.
-    fn resolve_global(&self, names: &mut Names, env: &crate::env::Env, id: Name, opened: &[Name]) -> Vec<(Name, Vec<Name>)> {
-        let opens = Rc::new(self.opened.iter().chain(opened).map(|&ns| crate::elab::OpenDecl::Simple(ns, Vec::new())).collect());
-        let mut g = crate::elab::resolve::EnvNames { names, env, info: None, private_modules: Vec::new(), opens };
-        crate::elab::resolve::resolve_global_name(&mut g, self.cur, id)
-    }
 }
 
 impl<'a> NsTrack<'a> {
@@ -229,13 +225,13 @@ pub(crate) fn apply_stock_state(ps: &mut Parsers, src: &mut Src, scope: &mut sup
         scope.tokens.remove(t.as_str().unwrap());
     }
     for c in s["cats"].as_array().into_iter().flatten() {
-        let cat = name_in(src.names, &c["cat"]);
+        let cat = name_in(src.names_mut(), &c["cat"]);
         if c.get("gone").is_some() {
             scope.cats.remove(&cat);
             continue;
         }
         if !scope.cats.contains_key(&cat) {
-            let entry = Entry::Category { cat, decl: name_in(src.names, &c["decl"]), behavior: behavior_of(&c["behavior"]) };
+            let entry = Entry::Category { cat, decl: name_in(src.names_mut(), &c["decl"]), behavior: behavior_of(&c["behavior"]) };
             let cats = scope.cats.keys().copied().collect();
             match ps.read(src, &cats, &entry) {
                 Ok(x) => scope.apply(&x),
@@ -243,11 +239,11 @@ pub(crate) fn apply_stock_state(ps: &mut Parsers, src: &mut Src, scope: &mut sup
             }
         }
         for d in c["del"].as_array().into_iter().flatten() {
-            let decl = name_in(src.names, d);
+            let decl = name_in(src.names_mut(), d);
             remove_parser(scope, cat, decl);
         }
         for a in c["add"].as_array().into_iter().flatten() {
-            let decl = name_in(src.names, &a[0]);
+            let decl = name_in(src.names_mut(), &a[0]);
             // A syntax command's parser declaration is its node kind.
             if !scope.kinds.contains(&decl) {
                 scope.kinds.insert(decl);
@@ -270,7 +266,7 @@ pub(crate) fn apply_stock_state(ps: &mut Parsers, src: &mut Src, scope: &mut sup
 /// changes stock's commands make are applied after each command (measurement scaffolding only).
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
-pub fn diff_file(ps: &mut Parsers, srcenv: &mut Src, namespaces: &crate::name::NameSet, export: &Export, src: &str, stock: &str, scaffold: bool, name: &str, st: &mut Stats, mut fmt: Option<&mut crate::pretty::check::FormatCheck>) {
+pub fn diff_file(ps: &mut Parsers, names: &mut Names, ex: &Exprs, env: &Env, namespaces: &crate::name::NameSet, export: &Export, src: &str, stock: &str, scaffold: bool, name: &str, st: &mut Stats, mut fmt: Option<&mut crate::pretty::check::FormatCheck>) {
     let mut ns = NsTrack::new(namespaces);
     let mut fe = None;
     let mut ok = true;
@@ -288,27 +284,31 @@ pub fn diff_file(ps: &mut Parsers, srcenv: &mut Src, namespaces: &crate::name::N
             &v["stx"]
         };
         let i0 = crate::instr::count();
-        let got = match &mut fe {
-            None => {
-                let (f, h) = Frontend::new(ps, srcenv, src, &ns);
-                fe = Some(f);
-                h
+        let got = {
+            let mut tables = Plain { names: &mut *names, ex, env, ns: &ns };
+            let mut srcenv = Src::new(&mut tables, None);
+            match &mut fe {
+                None => {
+                    let (f, h) = Frontend::new(ps, &mut srcenv, src);
+                    fe = Some(f);
+                    h
+                }
+                Some(f) => f.next_command(ps, &mut srcenv),
             }
-            Some(f) => f.next_command(ps, srcenv, &ns),
         };
         st.ours_instr += crate::instr::count() - i0;
         let fe = fe.as_mut().unwrap();
         if idx == 0 {
             let i0 = crate::instr::count();
-            fe.start(ps, srcenv, export);
+            fe.start(ps, &mut Src::new(&mut Plain { names: &mut *names, ex, env, ns: &ns }, None), export);
             st.scope_instr += crate::instr::count() - i0;
         }
-        ns.update(srcenv.names, &got);
+        ns.update(names, &got);
         if let Some(fc) = fmt.as_deref_mut() {
             let tokens = fe.scope().tokens.clone();
-            fc.at_command(idx as u64, ps, srcenv, &tokens, name);
+            fc.at_command(idx as u64, ps, &mut Src::new(&mut Plain { names: &mut *names, ex, env, ns: &ns }, None), &tokens, name);
         }
-        let got = stx_json(srcenv.names, &got);
+        let got = stx_json(names, &got);
         st.commands += 1;
         if got == *want {
             st.commands_ok += 1;
@@ -329,12 +329,12 @@ pub fn diff_file(ps: &mut Parsers, srcenv: &mut Src, namespaces: &crate::name::N
             }
         }
         if scaffold && let Some(s) = v.get("state") {
-            apply_stock_state(ps, srcenv, Rc::make_mut(fe.scopes.last_mut().unwrap()), s);
+            apply_stock_state(ps, &mut Src::new(&mut Plain { names: &mut *names, ex, env, ns: &ns }, None), Rc::make_mut(fe.scopes.last_mut().unwrap()), s);
         }
     }
     if let Some(fe) = &mut fe {
         for (n, k) in std::mem::take(&mut fe.file.unsupported) {
-            *st.unsupported.entry(srcenv.names.display(n)).or_default() += k;
+            *st.unsupported.entry(names.display(n)).or_default() += k;
         }
     }
     st.files += 1;
@@ -421,11 +421,10 @@ pub fn main(args: &[String]) {
         let (mut store, env, stamp) = crate::env::load(std::path::Path::new(snap));
         let namespaces = crate::info::Info::read(std::path::Path::new(snap), stamp).namespaces;
         let export = Export::load(&export_path, &mut store.names);
-        let mut srcenv = Src { names: &mut store.names, ex: &store.ex, env: &env, boot: None };
         let i0 = crate::instr::count();
-        let mut ps = Parsers::new(&mut srcenv, &export);
+        let mut ps = Parsers::new(&mut Src::new(&mut Plain { names: &mut store.names, ex: &store.ex, env: &env, ns: &TopScope }, None), &export);
         let build = crate::instr::count() - i0;
-        let mism = check_builtin(&ps, srcenv.names, &export);
+        let mism = check_builtin(&ps, &mut store.names, &export);
         println!("== {p}: builtin state rebuilt in {:.1} M instructions, {} table mismatches", build as f64 / 1e6, mism.len());
         for m in mism.iter().take(20) {
             println!("   {m}");
@@ -456,7 +455,7 @@ pub fn main(args: &[String]) {
             if pp_dumps.is_some() && fmt.is_none() {
                 continue;
             }
-            diff_file(&mut ps, &mut srcenv, &namespaces, &export, &src, &stock, scaffold, rel, &mut st, fmt.as_mut());
+            diff_file(&mut ps, &mut store.names, &store.ex, &env, &namespaces, &export, &src, &stock, scaffold, rel, &mut st, fmt.as_mut());
             if let Some(f) = fmt {
                 fmt_total.add(f);
             }
@@ -470,7 +469,7 @@ pub fn main(args: &[String]) {
         let mut fs: FxHashMap<String, usize> = FxHashMap::default();
         for (n, e) in &ps.failures {
             if std::env::var("LEAP_PARSE_DIFF_FAILURES").is_ok() {
-                println!("   failure {}: {e}", srcenv.names.display(*n));
+                println!("   failure {}: {e}", store.names.display(*n));
             }
             let e = e.split(": ").last().unwrap_or(e);
             *fs.entry(e.to_string()).or_default() += 1;
