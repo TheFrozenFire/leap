@@ -56,9 +56,17 @@ pub(super) fn write_block(
         let decl = input.env.get(name)?;
         let display = input.committed_display_name(name);
         directory.row(encoder.name(display)?);
-        let parent = match input.env.name_key(name) {
-            NameKey::Str(parent, _) | NameKey::Num(parent, _) => earlier.get(parent).copied(),
-            NameKey::Root => None,
+        let parent = if matches!(decl.kind, Kind::Recursor { .. }) {
+            let NameKey::Str(parent, _) = input.env.name_key(name) else {
+                return Err("kernel artifact recursor has no generated name parent".into());
+            };
+            Some(
+                *earlier
+                    .get(parent)
+                    .ok_or("kernel artifact recursor parent is outside its block")?,
+            )
+        } else {
+            None
         };
         directory.flag(parent.is_some());
         if let Some(parent) = parent {
@@ -239,6 +247,7 @@ pub(super) struct Directory {
     pub(super) arities: Vec<usize>,
     pub(super) addresses: Vec<(Digest, u32)>,
     display: Vec<Name>,
+    generated: Vec<bool>,
 }
 
 pub(super) fn read_directory(
@@ -255,6 +264,7 @@ pub(super) fn read_directory(
         arities: Vec::new(),
         addresses: Vec::new(),
         display: Vec::new(),
+        generated: Vec::new(),
     };
     let mut reserved = FxHashSet::default();
     let mut block = 0;
@@ -301,7 +311,8 @@ impl Directory {
                 return Err("invalid kernel artifact display name".into());
             }
             index32(input.env.names.len())?;
-            let name = if reader.flag()? {
+            let generated = reader.flag()?;
+            let name = if generated {
                 let parent = reader.u32()? as usize;
                 if parent >= index {
                     return Err("kernel artifact name parent must precede its child".into());
@@ -311,9 +322,6 @@ impl Directory {
                 match input.env.name_key(display).clone() {
                     NameKey::Str(prefix, suffix) if prefix == display_parent => {
                         input.env.str_name(actual_parent, &suffix)
-                    }
-                    NameKey::Num(prefix, suffix) if prefix == display_parent => {
-                        input.env.num_name(actual_parent, suffix)
                     }
                     _ => {
                         return Err(
@@ -329,6 +337,7 @@ impl Directory {
             }
             rows.declarations.push(name);
             self.display.push(display);
+            self.generated.push(generated);
             self.blocks.push(block);
             self.arities.push(reader.u32()? as usize);
             self.addresses.push((address, index32(index)?));
@@ -429,6 +438,9 @@ impl BlockReader<'_> {
         }
         let ty_ref = reader.row()?;
         let tag = reader.byte()?;
+        if self.directory.generated[index] != (tag == 5) {
+            return Err("kernel artifact name parent does not match its declaration kind".into());
+        }
         let ty = self.term(
             input,
             ty_ref,

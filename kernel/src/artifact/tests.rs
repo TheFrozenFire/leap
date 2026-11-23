@@ -67,8 +67,10 @@ fn foundation(input: &mut Input, module: &Module<'_>) -> Section {
     axiom(input, "Witness.rec_1", prop);
     let one = input.t.succ(0);
     let sort = input.t.node(Node::Sort(one));
-    let name = input.env.name("Witness");
-    let constructor = input.env.str_name(name, "intro");
+    let display = input.env.name("Witness");
+    let name = input.declaration_name(display);
+    let constructor = input.env.str_name(display, "intro");
+    let constructor = input.declaration_name(constructor);
     let value_type = input.t.constant(name, &[]);
     input
         .declare(Declaration::Inductive(InductiveBlock {
@@ -222,6 +224,41 @@ fn committed_sections_replay_over_relocated_imports() {
     import(&mut rebuilt, &module(18, "Foundation", &[], &[]), &first);
     let actual = dependent(&mut rebuilt, &module(19, "Consumer", &deps, &[18, 18]));
     assert_eq!(actual.bytes, second.bytes);
+}
+
+#[test]
+fn generated_names_relocate_independently_of_submitted_names() {
+    let mut original = input();
+    let module = module(1, "Foundation", &[], &[]);
+    let section = foundation(&mut original, &module);
+
+    let with_unrelated = || {
+        let mut input = input();
+        let checkpoint = input.checkpoint().unwrap();
+        input.enter_module(90, "Unrelated", &[]).unwrap();
+        let prop = input.t.node(Node::Sort(0));
+        axiom(&mut input, "Witness", prop);
+        input.commit_checkpoint(&checkpoint).unwrap();
+        input
+    };
+    let rebuilt = foundation(&mut with_unrelated(), &module);
+    assert_eq!(rebuilt.bytes, section.bytes);
+
+    let mut replayed = with_unrelated();
+    import(&mut replayed, &module, &section);
+    let checkpoint = replayed.checkpoint().unwrap();
+    replayed.enter_module(2, "Consumer", &[1]).unwrap();
+    let display = replayed.env.name("Witness");
+    let former = replayed.visible_constant(display);
+    let constructor = replayed.env.name("Witness.intro");
+    let recursor = replayed.env.name("Witness.rec");
+    let recursor = replayed.visible_constant(recursor);
+    assert_ne!(former, display);
+    assert_eq!(recursor, replayed.env.str_name(former, "rec"));
+    assert!(
+        matches!(replayed.env.get(constructor).unwrap().kind, Kind::Constructor { induct, .. } if induct == former)
+    );
+    replayed.rollback(checkpoint).unwrap();
 }
 
 #[test]
