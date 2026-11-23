@@ -593,8 +593,9 @@ impl Input {
             let Ok(Decl { kind: Kind::Inductive { nested, .. }, .. }) = self.env.get(first) else {
                 unreachable!("the accepted package installed its first inductive")
             };
+            let nested = *nested;
             let mut k = 0;
-            while k < *nested {
+            while k < nested {
                 k += 1;
                 let mut suffix = String::from("rec_");
                 crate::env::push_decimal(&mut suffix, k as u64);
