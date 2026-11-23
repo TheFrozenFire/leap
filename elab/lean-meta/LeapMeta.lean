@@ -2554,6 +2554,13 @@ unsafe def extEntries (decl : Name) (keys : Array DiscrTree.Key) (priority : Nat
   let thm : Ext.ExtTheorem := { declName := decl, keys, priority }
   return #[recordEntry Ext.extExtension.ext.name (scopedEntry scope thm)]
 
+/-- Install a prepared ext theorem entry in the current local scope, as `extExtension.add` adds a `local` one. -/
+unsafe def addLocalExtEntry (env : Environment) (entries : Array RecordEntry) : IO (Environment × Nat) := do
+  let #[r] := entries | throw <| IO.userError "expected one ext entry"
+  let .global e := (unsafeCast r.entry : ScopedEnvExtension.Entry Ext.ExtTheorem)
+    | throw <| IO.userError "unexpected namespace on a local ext entry"
+  return (Ext.extExtension.addLocalEntry env e, Ext.extExtension.ext.toEnvExtension.idx)
+
 /-- Declaration `n`'s equation theorems `thms` (Mathlib's `@[eqns]`). -/
 unsafe def eqnsEntries (n : Name) (thms : Array Name) : IO (Array RecordEntry) :=
   return #[recordEntry `eqnsAttribute (n, thms)]

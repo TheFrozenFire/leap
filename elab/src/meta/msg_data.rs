@@ -96,6 +96,30 @@ impl MsgData {
         MsgData::Indent(e)
     }
 
+    /// `MessageData.andList xs`.
+    pub fn and_list(mut xs: Vec<MsgData>) -> MsgData {
+        match xs.len() {
+            0 => MsgData::from("– none –"),
+            1 => xs.pop().unwrap(),
+            2 => {
+                let b = xs.pop().unwrap();
+                let a = xs.pop().unwrap();
+                MsgData::Compose(vec![a, MsgData::from(" and "), b])
+            }
+            _ => {
+                let last = xs.pop().unwrap();
+                let mut parts = Vec::with_capacity(2 * xs.len() + 1);
+                for (i, x) in xs.into_iter().enumerate() {
+                    if i > 0 { parts.push(MsgData::from(", ")); }
+                    parts.push(x);
+                }
+                parts.push(MsgData::from(", and "));
+                parts.push(last);
+                MsgData::Compose(parts)
+            }
+        }
+    }
+
     /// `MessageData.note m`.
     pub fn note(m: impl Into<MsgData>) -> MsgData {
         MsgData::Note(vec![m.into()])

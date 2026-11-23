@@ -785,6 +785,7 @@ impl<C: Core> Elab<C> {
                 }
             }
             "instance" => self.scope_instance_event(crate::info::InstanceScopeAction::Erase(decl)),
+            "ext" => self.with_ref(ident, |me| me.erase_ext(decl, ident))?,
             _ if self.in_file => self.with_ref(ident, |me| me.lean_meta_erase_attribute(decl, attr, ident))?,
             _ => {}
         }

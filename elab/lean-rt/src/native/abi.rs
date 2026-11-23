@@ -12,7 +12,7 @@ pub const PRIM_BIT: u64 = 1 << 63;
 pub const CHECKED: bool = cfg!(feature = "rc-check");
 
 /// The version of the descriptor layout and of the native calling convention; a library of another is refused.
-pub const VERSION: u64 = 9;
+pub const VERSION: u64 = 10;
 
 /// The symbol of a library's index of module descriptors.
 pub const INDEX_SYMBOL: &str = "leap_native_index";
@@ -82,6 +82,9 @@ pub struct NativeCtx {
     /// reference count increment and before it reads or writes an object.
     pub inc: unsafe extern "C" fn(Ref<'_>, u32),
     pub live: unsafe extern "C" fn(Ref<'_>),
+    /// `name_eq(a, b)`: `Name.beq` of two names of the same cached hash, which the code of the form compares inline
+    /// otherwise.
+    pub name_eq: unsafe extern "C" fn(Ref<'_>, Ref<'_>) -> u64,
 }
 
 /// A function's native code: the entry native code calls (`tailcc`, the context then the arguments as words) and the
