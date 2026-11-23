@@ -168,12 +168,12 @@ enum Constant {
 }
 
 pub struct Input {
-    pub t: Terms,
-    pub env: Environment,
+    pub(crate) t: Terms,
+    pub(crate) env: Environment,
     names: IndexMap,
     levels: IndexMap,
     exprs: IndexMap,
-    pub count: usize,
+    pub(crate) count: usize,
     threads: NonZeroUsize,
     jobs: Vec<Job>,
     pending: Vec<std::thread::JoinHandle<Outcome>>,
@@ -255,6 +255,62 @@ impl Input {
             views: views::ModuleViews::default(),
         }
     }
+    #[inline]
+    pub fn get_decl(&self, name: Name) -> Result<&Decl> {
+        self.env.get(name)
+    }
+    #[inline]
+    pub fn name_key(&self, name: Name) -> &NameKey {
+        self.env.name_key(name)
+    }
+    #[inline]
+    pub fn name_text(&self, name: Name) -> &str {
+        &self.env.names[name as usize]
+    }
+    #[inline]
+    pub fn name_count(&self) -> usize {
+        self.env.names.len()
+    }
+    #[inline]
+    pub fn get_level(&self, level: Level) -> Univ {
+        self.t.u.levels[level as usize]
+    }
+    #[inline]
+    pub fn get_node(&self, expr: Expr) -> &Node {
+        &self.t.nodes[expr as usize]
+    }
+    /// The number of interned expressions and universe levels.
+    #[inline]
+    pub fn term_counts(&self) -> (usize, usize) {
+        self.t.checkpoint()
+    }
+    /// The number of declaration groups submitted.
+    #[inline]
+    pub fn count(&self) -> usize {
+        self.count
+    }
+    #[inline]
+    pub fn str_name(&mut self, prefix: Name, part: &str) -> Name {
+        self.env.str_name(prefix, part)
+    }
+    #[inline]
+    pub fn num_name(&mut self, prefix: Name, part: BigUint) -> Name {
+        self.env.num_name(prefix, part)
+    }
+    #[inline]
+    pub fn level(&mut self, level: Univ) -> Level {
+        if let Univ::Param(name) = level {
+            assert!((name as usize) < self.name_count(), "unknown name handle");
+        }
+        self.t.level(level)
+    }
+    #[inline]
+    pub fn node(&mut self, node: Node) -> Expr {
+        if let Node::Const(name, _) | Node::Proj(name, _, _) = node {
+            assert!((name as usize) < self.name_count(), "unknown name handle");
+        }
+        self.t.node(node)
+    }
     pub fn name(&self, v: Value<'_>) -> Result<Name> {
         self.names
             .get(&index(v)?)
@@ -298,7 +354,7 @@ impl Input {
     /// Read and check an export. `size` is its length in bytes, if known: the
     /// term tables are allocated for it at once, as growing them by copying
     /// would briefly hold them twice.
-    pub fn read(&mut self, input: impl Read + Send, size: Option<u64>) -> Result<()> {
+    pub(crate) fn read(&mut self, input: impl Read + Send, size: Option<u64>) -> Result<()> {
         self.transaction_ready()?;
         let result = self.read_inner(input, size);
         self.transaction_result(result)
@@ -380,7 +436,7 @@ impl Input {
             self.commit(record)
         }
     }
-    pub fn commit(&mut self, record: Record<'_>) -> Result<()> {
+    pub(crate) fn commit(&mut self, record: Record<'_>) -> Result<()> {
         self.transaction_ready()?;
         let result = self.commit_inner(record);
         self.transaction_result(result)
@@ -395,7 +451,7 @@ impl Input {
     }
     /// Commit a name, universe or expression record. Any other record is
     /// handed back uncommitted.
-    pub fn commit_term<'a>(&mut self, record: Record<'a>) -> Result<Option<Value<'a>>> {
+    pub(crate) fn commit_term<'a>(&mut self, record: Record<'a>) -> Result<Option<Value<'a>>> {
         match record {
             Record::Name(id, prefix, part) => self.name_record(id, prefix, part)?,
             Record::Level(id, level) => self.level_record(id, level)?,
@@ -622,7 +678,7 @@ impl Input {
     }
     /// Add a declaration record (anything but a name, universe or
     /// expression record).
-    pub fn record(&mut self, v: Value<'_>) -> Result<()> {
+    pub(crate) fn record(&mut self, v: Value<'_>) -> Result<()> {
         if !v.is_object() {
             return Err("export record must be an object".into());
         }
@@ -798,7 +854,8 @@ impl Input {
         }
         let uninterpreted = d.unsafe_ || d.partial;
         if uninterpreted {
-            self.check_uninterpreted_expr(d.ty, &d.params, &[]).map_err(|error| self.declaration_scope_error(error, d.name, d.ty))?;
+            let rejects_unsafe = !d.unsafe_;
+            self.check_uninterpreted_expr(d.ty, &d.params, &[], rejects_unsafe).map_err(|error| self.declaration_scope_error(error, d.name, d.ty))?;
             if let Some(value) = value {
                 let recursive = [(d.name, d.params.len())];
                 let scope: &[(Name, usize)] = if matches!(d.kind, Kind::Definition { .. }) {
@@ -806,7 +863,7 @@ impl Input {
                 } else {
                     &[]
                 };
-                self.check_uninterpreted_expr(value, &d.params, scope).map_err(|error| self.declaration_scope_error(error, d.name, value))?;
+                self.check_uninterpreted_expr(value, &d.params, scope, rejects_unsafe).map_err(|error| self.declaration_scope_error(error, d.name, value))?;
             }
         } else {
             self.check_dependencies(d.ty)?;
@@ -861,8 +918,8 @@ impl Input {
             }
             self.check_closed(d.name, d.ty)?;
             self.check_closed(d.name, *value)?;
-            self.check_uninterpreted_expr(d.ty, &d.params, &[]).map_err(|error| self.declaration_scope_error(error, d.name, d.ty))?;
-            self.check_uninterpreted_expr(*value, &d.params, &scope).map_err(|error| self.declaration_scope_error(error, d.name, *value))?;
+            self.check_uninterpreted_expr(d.ty, &d.params, &[], !d.unsafe_).map_err(|error| self.declaration_scope_error(error, d.name, d.ty))?;
+            self.check_uninterpreted_expr(*value, &d.params, &scope, !d.unsafe_).map_err(|error| self.declaration_scope_error(error, d.name, *value))?;
             crate::builtins::validate(&mut self.t, &self.env, d)?;
         }
         for (d, _) in decls {
@@ -878,7 +935,7 @@ impl Input {
         if !self.t.meta[root as usize].polymorphic || crate::inductive::params_within(&self.t, root, params) {
             return Ok(());
         }
-        match self.check_uninterpreted_expr(root, params, &[]) {
+        match self.check_uninterpreted_expr(root, params, &[], false) {
             Err(error) => Err(self.declaration_scope_error(error, name, root)),
             Ok(()) => unreachable!("params_within rejects only disallowed universes"),
         }
@@ -906,12 +963,15 @@ impl Input {
     /// Validate closed syntax, universe arguments and declared dependencies
     /// without inferring types or evaluating terms. The names in `scope`, a
     /// recursive definition's own name or its mutual block's, are in scope only
-    /// in bodies, each at its declared universe arity.
+    /// in bodies, each at its declared universe arity. With `rejects_unsafe`,
+    /// the root belongs to a partial declaration, which, as in Lean, must not
+    /// use an unsafe declaration.
     fn check_uninterpreted_expr(
         &mut self,
         root: Expr,
         params: &[Name],
         scope: &[(Name, usize)],
+        rejects_unsafe: bool,
     ) -> Result<()> {
         let meta = self.t.meta[root as usize];
         if meta.short_bound() != 0 {
@@ -938,7 +998,17 @@ impl Input {
                     }
                     let arity = match scope.iter().find(|(n, _)| n == name) {
                         Some(&(_, arity)) => arity,
-                        None => self.env.get(*name)?.params.len(),
+                        None => {
+                            let declaration = self.env.get(*name)?;
+                            if rejects_unsafe && declaration.unsafe_ {
+                                return Err(format!(
+                                    "invalid declaration, it uses unsafe declaration '{}'",
+                                    self.env.names[*name as usize]
+                                )
+                                .into());
+                            }
+                            declaration.params.len()
+                        }
                     };
                     if arity != levels.len() {
                         return Err(crate::error::universe_arity(&self.env, *name, arity, levels.len()));

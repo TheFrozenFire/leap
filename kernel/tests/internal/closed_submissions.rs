@@ -1,6 +1,6 @@
 //! Submitted declarations must be closed: a free local in any submitted root
 //! expression is rejected at declaration entry, as Lean's `add_decl` does.
-use leap_kernel::{
+use crate::{
     declaration::{
         Constructor, Declaration, Inductive, InductiveBlock, MutualDefinition, QuotientKind, Safety,
         Signature,

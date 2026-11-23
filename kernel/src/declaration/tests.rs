@@ -842,7 +842,7 @@ fn nested_inductives_retain_auxiliary_recursors() {
         let rec = input.env.str_name(tree, suffix);
         assert!(matches!(
             input.env.get(rec).unwrap().kind,
-            Kind::Recursor { .. }
+            Kind::Recursor { k: false, .. }
         ));
     }
 }
@@ -1443,4 +1443,30 @@ fn quotient_primitives_require_the_primitive_quot_type() {
     let mut input = input();
     let error = input.read(source.as_bytes(), None).unwrap_err();
     assert!(format!("{error:?}").contains("primitive Quot type"), "{error:?}");
+}
+
+#[test]
+fn partial_declarations_reject_unsafe_constants() {
+    let base = r#"{"in":3,"str":{"pre":0,"str":"U"}}
+{"in":4,"str":{"pre":0,"str":"P"}}
+{"ie":10,"const":{"name":3,"us":[]}}
+{"ie":11,"const":{"name":4,"us":[]}}
+{"axiom":{"name":3,"levelParams":[],"type":0,"isUnsafe":true}}
+{"def":{"name":4,"levelParams":[],"type":0,"value":0,"hints":"opaque","safety":"partial","all":[4]}}
+"#;
+    let run = |safety: &str, value: u32| {
+        let mut i = input();
+        i.read(format!("{PREFIX}{base}").as_bytes(), None).unwrap();
+        let mut doc = Document::default();
+        let json = format!(
+            r#"{{"def":{{"name":1,"levelParams":[],"type":0,"value":{value},"hints":"opaque","safety":"{safety}","all":[1]}}}}"#
+        );
+        let result = i.record(doc.parse(&json).unwrap());
+        verdict(&mut i, result)
+    };
+    let (code, message) = run("partial", 10);
+    assert_ne!(code, 0);
+    assert!(message.contains("invalid declaration, it uses unsafe declaration 'U'"), "{message}");
+    assert_eq!(run("unsafe", 10).0, 0, "an unsafe declaration may use an unsafe one");
+    assert_eq!(run("partial", 11).0, 0, "a partial declaration may use a partial one");
 }

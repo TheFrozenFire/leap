@@ -394,6 +394,7 @@ kinds! {
     tactic_funext = "tacticFunext___",
     tactic_split = "Lean.Parser.Tactic.split",
     tactic_get_elem = "tacticGet_elem_tactic",
+    tactic_get_elem_extensible = "tacticGet_elem_tactic_extensible",
     tactic_decide = "Lean.Parser.Tactic.decide",
     tactic_calc = "Lean.calcTactic",
     tactic_if = "Lean.Parser.Tactic.tacIfThenElse",
