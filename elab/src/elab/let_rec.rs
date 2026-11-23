@@ -437,9 +437,6 @@ impl<C: Core> Elab<C> {
                 });
             }
             p.lparams = lparams.clone();
-            if self.m.st_ref().has_fvar(p.ty) || self.m.st_ref().has_fvar(p.value) {
-                return err(format!("elaborated term of {} mentions free variables", self.m.st_ref().names.display(p.name)));
-            }
         }
         self.add_pre_definitions(preds)
     }
