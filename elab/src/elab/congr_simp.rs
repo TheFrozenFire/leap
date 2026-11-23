@@ -260,7 +260,7 @@ impl<C: Core> Elab<C> {
     fn arrow_at(&mut self, f: Expr, args: &[Expr]) -> R<bool> {
         let app = self.m.st().apps(f, args);
         let t = self.m.infer(app)?;
-        let t = self.m.whnf_d(t);
+        let t = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(t));
         Ok(matches!(self.m.st_ref().get(t), E::Pi(_, _, _, b) if self.m.st_ref().ex.lbr(b) == 0))
     }
 
