@@ -176,6 +176,8 @@ pub struct MetaHost<C: Core> {
     /// Native names as Lean objects (persistent), and the native names of persistent Lean names by address.
     names: FxHashMap<u32, O>,
     native_names: FxHashMap<usize, crate::name::Name>,
+    /// The native names of the latest Lean names converted, by Lean's cached hash (`syntax::native_name`).
+    name_memo: Box<[(u64, crate::name::Name)]>,
     /// The current module's text (a persistent Lean string), which source information spans.
     source: O,
     diagnostic_file: env::State,
@@ -1029,6 +1031,7 @@ impl<C: Core> Meta<C> {
             console_to_process: false,
             names: FxHashMap::default(),
             native_names: FxHashMap::default(),
+            name_memo: vec![(0, crate::name::Name::ANON); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
             source: { let s = mk_string(""); mark_persistent(s); s },
             diagnostic_file: env::State(bx(0)),
             info_fns: info::Fns::default(),

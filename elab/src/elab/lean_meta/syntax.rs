@@ -60,15 +60,24 @@ pub fn lean_name<C: Core>(h: &mut MetaHost<C>, n: Name) -> O {
     o
 }
 
-/// The native name of a Lean name.
+/// The size of `MetaHost::name_memo`, a direct-mapped table: 4096 entries.
+pub(super) const NAME_MEMO_BITS: u32 = 12;
+
+/// The native name of a Lean name. A persistent object is never freed, so its address names it for the run; any other
+/// is found by its cached hash in `name_memo` when the entry there has its components.
 pub fn native_name<C: Core>(h: &mut MetaHost<C>, o: O) -> Name {
     if is_scalar(o) {
         return Name::ANON;
     }
-    // A persistent object is never freed, so its address names it for the run.
     let persistent = unsafe { (*o).rc == 0 };
     if persistent && let Some(&n) = h.native_names.get(&(o as usize)) {
         return n;
+    }
+    let hash = lean_rt::name::name_hash(unsafe { Ref::from_raw(o) });
+    let slot = hash as usize & ((1 << NAME_MEMO_BITS) - 1);
+    let (memo_hash, memo) = h.name_memo[slot];
+    if memo_hash == hash && !memo.is_anon() && same_name(&h.elab_held().m.st_ref().names, memo, o) {
+        return memo;
     }
     let n = unsafe {
         let pre = native_name(h, ctor_get(o, 0));
@@ -78,8 +87,32 @@ pub fn native_name<C: Core>(h: &mut MetaHost<C>, o: O) -> Name {
     };
     if persistent {
         h.native_names.insert(o as usize, n);
+    } else {
+        h.name_memo[slot] = (hash, n);
     }
     n
+}
+
+/// Whether native name `n` has the components of the Lean name `o` (borrowed), as `native_name` makes them.
+fn same_name(names: &crate::name::Names, mut n: Name, mut o: O) -> bool {
+    loop {
+        if is_scalar(o) || n.is_anon() {
+            return is_scalar(o) && n.is_anon();
+        }
+        let same = unsafe {
+            let c = ctor_get(o, 1);
+            match (tag(o), names.part(n)) {
+                (1, Part::Str(s)) => names.sym_str(s).as_bytes() == str_bytes(c),
+                (2, Part::Num(k)) => is_scalar(c) && unbx(c) as u64 == k,
+                _ => false,
+            }
+        };
+        if !same {
+            return false;
+        }
+        o = unsafe { ctor_get(o, 0) };
+        n = names.prefix(n);
+    }
 }
 
 pub(super) fn mk(tag: u8, fields: &[O]) -> O {
