@@ -981,6 +981,64 @@ mod tests {
         NativeModule { index, name: format!("Module{index}"), imports: Vec::new(), direct: Vec::new() }
     }
 
+    /// A dependency installed from stock's declarations, a module checked over it, and both installed again by a fresh
+    /// kernel from their sections alone.
+    #[test]
+    fn sections_install_what_their_modules_committed() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let a = Const { name: st.names.of("A"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let a_ref = st.cnst(a.name, &[]);
+        let b = Const { name: st.names.of("b"), lparams: vec![], ty: prop, kind: Kind::Def { value: a_ref, hints: Hints::Regular(1), all: Block::Alone, partial: false }, unsafe_: false };
+        let fragment = super::super::fragment::module_fragment(&st, &[&a]);
+        let mut first = Vec::new();
+        for request in [register(0), register(1), Request::BootstrapModule(native(0), fragment)] {
+            send(&mut first, &request).unwrap();
+        }
+        let new_kernel = || Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let section = |result: Result<Vec<u8>, String>| { let mut bytes = result.unwrap(); let rest = bytes.split_off(32); (<[u8; 32]>::try_from(bytes).unwrap(), rest) };
+        // The dependency's section first: module 1 names its hash.
+        let mut kernel = new_kernel();
+        let mut output = Vec::new();
+        send(&mut first, &Request::Quit).unwrap();
+        requests(&mut kernel, &mut first.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
+        let mut output = output.as_slice();
+        for _ in 0..2 { receive::<Response>(&mut output).unwrap().result.unwrap(); }
+        let dependency = section(receive::<Response>(&mut output).unwrap().result);
+        let module1 = NativeModule { index: 1, name: "Module1".into(), imports: vec![(0, dependency.0)], direct: vec![0] };
+        let mut second = Vec::new();
+        for request in [Request::BeginModule(module1.clone()), Request::Check(Writer::transport(&st, &[&b])), Request::CommitModule(Provenance::Source), Request::Quit] {
+            send(&mut second, &request).unwrap();
+        }
+        let mut output = Vec::new();
+        requests(&mut kernel, &mut second.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
+        let mut output = output.as_slice();
+        for _ in 0..2 { receive::<Response>(&mut output).unwrap().result.unwrap(); }
+        let built = section(receive::<Response>(&mut output).unwrap().result);
+        // A fresh kernel installs both from their sections, written where an artifact would hold them.
+        let dir = std::env::temp_dir().join(format!("leap-sections-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = |name: &str, (hash, bytes): &([u8; 32], Vec<u8>)| {
+            let path = dir.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            SectionAt { path, offset: 0, len: bytes.len() as u64, hash: *hash }
+        };
+        let mut third = Vec::new();
+        for request in [register(0), register(1), Request::ImportSection(native(0), at("0", &dependency)), Request::ImportSection(module1, at("1", &built)),
+            Request::Declared(name(&st, a.name)), Request::Declared(name(&st, b.name)), Request::Quit] {
+            send(&mut third, &request).unwrap();
+        }
+        let mut kernel = new_kernel();
+        let mut output = Vec::new();
+        requests(&mut kernel, &mut third.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
+        let mut output = output.as_slice();
+        for _ in 0..4 { receive::<Response>(&mut output).unwrap().result.unwrap(); }
+        for expected in [vec![1], vec![1]] {
+            assert_eq!(receive::<Response>(&mut output).unwrap().result.unwrap(), expected);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn module_rollback_discards_checked_commands_before_a_standin() {
         let mut st = Store::empty();
