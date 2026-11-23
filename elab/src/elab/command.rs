@@ -756,6 +756,13 @@ impl<C: Core> Elab<C> {
         if el.aux_before >= aux.len() {
             consts.push(main);
         }
+        // A theorem elaborated on a branch of its own has there what the module published since its proof began and
+        // the auxiliary declarations made on the branch, with itself.
+        if let Some(start) = self.proof_branch_starts.remove(&name) && self.branch_decls.contains(&name) {
+            let published = self.effects.consts.get(start..).unwrap_or_default().iter().map(|c| c.name);
+            let made = consts.iter().map(|(c, _)| c.name).filter(|&n| n == name || self.branch_decls.contains(&n));
+            self.proof_branches.insert(name, published.chain(made).collect());
+        }
         self.commit_aux_info();
         // `addDecl` under `withRef preDef.ref`: each declaration's identifier.
         // An example's is its keyword (`mkDefViewOfExample`'s identifier).

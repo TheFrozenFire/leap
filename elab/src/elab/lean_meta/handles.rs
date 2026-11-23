@@ -794,6 +794,10 @@ fn proj_uncached<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, i: usize, k: usize, 
     if k == super::env::K_CONSTS && i == 1 {
         return super::env::module_constant_map(rt, o.raw());
     }
+    // A collection of `Environment.asyncConstsMap`, materialized.
+    if k == super::env::K_ASYNC_CONSTS {
+        return super::env::async_consts_field(rt, o.raw(), i);
+    }
     if k != K_EXPR && k != K_LEVEL {
         return trap(format!("projection of an external object of kind {k}"));
     }
