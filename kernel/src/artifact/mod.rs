@@ -21,6 +21,8 @@ pub struct Module<'a> {
     pub name: &'a str,
     pub toolchain: Digest,
     pub imports: &'a [Import<'a>],
+    /// Caller module indices in source import order, repeats included.
+    pub direct_imports: &'a [u32],
 }
 
 /// The bytes and content hash of a committed kernel section.
@@ -47,6 +49,7 @@ pub(super) struct Installed {
 struct ResolvedImports {
     modules: Vec<Arc<Installed>>,
     direct: Vec<u32>,
+    direct_slots: Vec<u32>,
     by_name: FxHashMap<Arc<str>, u32>,
 }
 
@@ -55,11 +58,6 @@ impl ResolvedImports {
         let mut modules = Vec::new();
         let mut slots = FxHashMap::default();
         let mut by_name = FxHashMap::default();
-        let mut direct_count = 0;
-        for entry in module.imports {
-            direct_count += usize::from(entry.direct.is_some());
-        }
-        let mut direct_positions = vec![None; direct_count];
         let mut required = vec![false; module.imports.len()];
         for (slot, entry) in module.imports.iter().enumerate() {
             if slots.insert(entry.module, slot).is_some() || entry.module == module.index {
@@ -77,15 +75,14 @@ impl ResolvedImports {
             }
             by_name.insert(artifact.name.clone(), index32(slot)?);
             modules.push(artifact.clone());
-            if let Some(position) = entry.direct {
-                let cell = direct_positions
-                    .get_mut(position as usize)
-                    .ok_or("kernel artifact direct import position out of range")?;
-                if cell.replace(entry.module).is_some() {
-                    return Err("kernel artifact repeats a direct import position".into());
-                }
-                required[slot] = true;
-            }
+        }
+        let mut direct_slots = Vec::with_capacity(module.direct_imports.len());
+        for direct in module.direct_imports {
+            let &slot = slots
+                .get(direct)
+                .ok_or("kernel artifact manifest omits a direct import")?;
+            required[slot] = true;
+            direct_slots.push(index32(slot)?);
         }
         for slot in (0..modules.len()).rev() {
             if !required[slot] {
@@ -101,13 +98,10 @@ impl ResolvedImports {
                 required[imported] = true;
             }
         }
-        let mut direct = Vec::with_capacity(direct_count);
-        for position in direct_positions {
-            direct.push(position.ok_or("kernel artifact direct import position is missing")?);
-        }
         Ok(Self {
             modules,
-            direct,
+            direct: module.direct_imports.to_vec(),
+            direct_slots,
             by_name,
         })
     }
@@ -250,8 +244,13 @@ impl Input {
         }
         let imports = ResolvedImports::new(self, module)?;
         let mut reader = Reader::new(bytes);
-        let provenance =
-            manifest::read(&mut reader, module.name, &module.toolchain, module.imports)?;
+        let provenance = manifest::read(
+            &mut reader,
+            module.name,
+            &module.toolchain,
+            module.imports,
+            &imports.direct_slots,
+        )?;
         let checkpoint = self.open_module_artifact(module, &imports)?;
         let result = replay(self, reader, &imports);
         let (rows, addresses) = match result {
@@ -331,6 +330,7 @@ fn encode(
         &module.toolchain,
         provenance,
         module.imports,
+        &imports.direct_slots,
     )?;
     encoder.write_tables(&mut writer)?;
     writer.bytes.extend_from_slice(&directory.bytes);

@@ -12,11 +12,17 @@ fn input() -> Input {
     Input::new(NonZeroUsize::MIN)
 }
 
-fn module<'a>(index: u32, name: &'a str, imports: &'a [Import<'a>]) -> Module<'a> {
+fn module<'a>(
+    index: u32,
+    name: &'a str,
+    imports: &'a [Import<'a>],
+    direct_imports: &'a [u32],
+) -> Module<'a> {
     Module {
         index,
         name,
         imports,
+        direct_imports,
         toolchain: TOOLCHAIN,
     }
 }
@@ -133,15 +139,14 @@ fn dependent(input: &mut Input, module: &Module<'_>) -> Section {
 #[test]
 fn committed_sections_replay_over_relocated_imports() {
     let mut producer = input();
-    let orig_foundation = module(1, "Foundation", &[]);
+    let orig_foundation = module(1, "Foundation", &[], &[]);
     let first = foundation(&mut producer, &orig_foundation);
     let deps = [Import {
         module: 1,
         name: "Foundation",
         hash: first.hash,
-        direct: Some(0),
     }];
-    let original = module(2, "Consumer", &deps);
+    let original = module(2, "Consumer", &deps, &[1, 1]);
     let second = dependent(&mut producer, &original);
 
     let mut consumer = input();
@@ -153,14 +158,17 @@ fn committed_sections_replay_over_relocated_imports() {
     axiom(&mut consumer, "Claim.proof", other_claim_type);
     consumer.commit_checkpoint(&unrelated).unwrap();
 
-    import(&mut consumer, &module(18, "Foundation", &[]), &first);
+    import(&mut consumer, &module(18, "Foundation", &[], &[]), &first);
     let deps = [Import {
         module: 18,
         name: "Foundation",
         hash: first.hash,
-        direct: Some(0),
     }];
-    import(&mut consumer, &module(19, "Consumer", &deps), &second);
+    import(
+        &mut consumer,
+        &module(19, "Consumer", &deps, &[18, 18]),
+        &second,
+    );
 
     let alias = consumer.env.name("Alias");
     let declaration = consumer.env.get(alias).unwrap();
@@ -210,15 +218,15 @@ fn committed_sections_replay_over_relocated_imports() {
     let other_claim_type = rebuilt.t.constant(other_claim, &[]);
     axiom(&mut rebuilt, "Claim.proof", other_claim_type);
     rebuilt.commit_checkpoint(&unrelated).unwrap();
-    import(&mut rebuilt, &module(18, "Foundation", &[]), &first);
-    let actual = dependent(&mut rebuilt, &module(19, "Consumer", &deps));
+    import(&mut rebuilt, &module(18, "Foundation", &[], &[]), &first);
+    let actual = dependent(&mut rebuilt, &module(19, "Consumer", &deps, &[18, 18]));
     assert_eq!(actual.bytes, second.bytes);
 }
 
 #[test]
 fn rejects_truncation_wrong_manifest_and_trailing_data_atomically() {
     let mut producer = input();
-    let module = module(1, "Foundation", &[]);
+    let module = module(1, "Foundation", &[], &[]);
     let section = foundation(&mut producer, &module);
 
     let mut reader = input();
@@ -264,15 +272,14 @@ fn rejects_truncation_wrong_manifest_and_trailing_data_atomically() {
 #[test]
 fn rejects_a_manifest_that_changes_the_import_identity() {
     let mut producer = input();
-    let base = module(1, "Foundation", &[]);
+    let base = module(1, "Foundation", &[], &[]);
     let first = foundation(&mut producer, &base);
     let imports = [Import {
         module: 1,
         name: "Foundation",
         hash: first.hash,
-        direct: Some(0),
     }];
-    let source = module(2, "Consumer", &imports);
+    let source = module(2, "Consumer", &imports, &[1, 1]);
     let section = dependent(&mut producer, &source);
 
     let mut reader = input();
@@ -280,11 +287,7 @@ fn rejects_a_manifest_that_changes_the_import_identity() {
     reader
         .name_native_module(source.index, source.name)
         .unwrap();
-    let broken = [Import {
-        direct: None,
-        ..imports[0]
-    }];
-    let wrong = module(2, "Consumer", &broken);
+    let wrong = module(2, "Consumer", &imports, &[1]);
     assert!(
         reader
             .import_module_artifact(&wrong, &section.bytes, section.hash)
@@ -294,7 +297,7 @@ fn rejects_a_manifest_that_changes_the_import_identity() {
         hash: [12; 32],
         ..imports[0]
     }];
-    let wrong = module(2, "Consumer", &broken);
+    let wrong = module(2, "Consumer", &broken, &[1, 1]);
     assert!(
         reader
             .import_module_artifact(&wrong, &section.bytes, section.hash)
@@ -307,13 +310,14 @@ fn rejects_a_manifest_that_changes_the_import_identity() {
 
 #[test]
 fn shared_universe_dag_does_not_require_recursive_validation() {
-    let module = module(1, "UniverseDag", &[]);
+    let module = module(1, "UniverseDag", &[], &[]);
     let mut writer = Writer::default();
     manifest::write(
         &mut writer,
         module.name,
         &module.toolchain,
         Provenance::Source,
+        &[],
         &[],
     )
     .unwrap();
@@ -345,7 +349,7 @@ fn shared_universe_dag_does_not_require_recursive_validation() {
 
 #[test]
 fn replay_keeps_same_block_references_and_provenance() {
-    let module = module(9, "Recursive", &[]);
+    let module = module(9, "Recursive", &[], &[]);
     let mut producer = input();
     let checkpoint = begin(&mut producer, &module);
     let ty = producer.t.node(Node::Sort(0));
@@ -404,7 +408,7 @@ fn native_entry_rejects_an_unowned_base_declaration() {
     let ty = input.t.node(Node::Sort(0));
     axiom(&mut input, "Unowned", ty);
     input.flush().unwrap();
-    let module = module(1, "Native", &[]);
+    let module = module(1, "Native", &[], &[]);
     input.name_native_module(module.index, module.name).unwrap();
     let Err(error) = input.begin_module_artifact(&module) else {
         panic!("accepted unowned base")
@@ -415,7 +419,7 @@ fn native_entry_rejects_an_unowned_base_declaration() {
 
 #[test]
 fn an_encoding_failure_discards_the_committed_module() {
-    let module = module(1, "Publisher", &[]);
+    let module = module(1, "Publisher", &[], &[]);
     let mut input = input();
     let checkpoint = begin(&mut input, &module);
     let prop = input.t.node(Node::Sort(0));

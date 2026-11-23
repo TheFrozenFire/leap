@@ -9,8 +9,6 @@ pub struct Import<'a> {
     pub module: u32,
     pub name: &'a str,
     pub hash: Digest,
-    /// The position of a direct import in the module's import list.
-    pub direct: Option<u32>,
 }
 
 /// How the accepted submissions were obtained.
@@ -27,6 +25,7 @@ pub(super) fn write(
     toolchain: &Digest,
     provenance: Provenance,
     imports: &[Import<'_>],
+    direct_slots: &[u32],
 ) -> Result<()> {
     writer.bytes.extend_from_slice(MAGIC);
     writer.u32(VERSION);
@@ -41,13 +40,10 @@ pub(super) fn write(
     for import in imports {
         writer.blob(import.name.as_bytes())?;
         writer.bytes.extend_from_slice(&import.hash);
-        match import.direct {
-            None => writer.flag(false),
-            Some(i) => {
-                writer.flag(true);
-                writer.u32(i);
-            }
-        }
+    }
+    writer.count(direct_slots.len())?;
+    for &slot in direct_slots {
+        writer.u32(slot);
     }
     Ok(())
 }
@@ -57,6 +53,7 @@ pub(super) fn read(
     name: &str,
     toolchain: &Digest,
     imports: &[Import<'_>],
+    direct_slots: &[u32],
 ) -> Result<Provenance> {
     if reader.bytes(MAGIC.len())? != MAGIC || reader.u32()? != VERSION {
         return Err("unrecognized kernel artifact version".into());
@@ -73,19 +70,22 @@ pub(super) fn read(
     if reader.text()? != name {
         return Err("kernel artifact module name mismatch".into());
     }
-    if reader.count(37)? != imports.len() {
+    if reader.count(36)? != imports.len() {
         return Err("kernel artifact manifest length mismatch".into());
     }
     for import in imports {
         let name = reader.text()?;
         let hash = reader.bytes(32)?;
-        let direct = if reader.flag()? {
-            Some(reader.u32()?)
-        } else {
-            None
-        };
-        if name != import.name || hash != import.hash || direct != import.direct {
+        if name != import.name || hash != import.hash {
             return Err("kernel artifact import manifest mismatch".into());
+        }
+    }
+    if reader.count(4)? != direct_slots.len() {
+        return Err("kernel artifact direct import count mismatch".into());
+    }
+    for &slot in direct_slots {
+        if reader.u32()? != slot {
+            return Err("kernel artifact direct import order mismatch".into());
         }
     }
     Ok(provenance)
