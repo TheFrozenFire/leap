@@ -213,10 +213,6 @@ pub(super) fn apply_module<C: Core>(rt: &mut Rt<MetaHost<C>>, environment: &env:
         let pair = array_get(entries.0, i);
         (str_ref(ctor_get(pair, 0)).to_owned(), str_ref(ctor_get(pair, 1)).to_owned())
     }).collect() };
-    // `runFrontend`'s `Elab.async.setIfNotSet opts true`.
-    if !e.project_options.iter().any(|(k, _)| k == "Elab.async") {
-        e.project_options.push(("Elab.async".into(), "true".into()));
-    }
     Ok(())
 }
 
