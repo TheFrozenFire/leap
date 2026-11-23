@@ -538,7 +538,11 @@ fn valid_universes(
     let mut levels = Vec::new();
     match kind {
         Kind::Definition { value, .. } => terms.push(*value),
-        Kind::Recursor { rules, .. } => terms.extend(rules.iter().map(|rule| rule.rhs)),
+        Kind::Recursor { rules, .. } => {
+            for rule in rules {
+                terms.push(rule.rhs);
+            }
+        }
         Kind::Inductive { result, index, .. } => levels.extend_from_slice(&[*result, *index]),
         _ => {}
     }
@@ -561,7 +565,10 @@ fn valid_universes(
             _ => {}
         }
     }
-    let allowed: FxHashSet<_> = params.iter().copied().collect();
+    let mut allowed = FxHashSet::default();
+    for &param in params {
+        allowed.insert(param);
+    }
     visited.clear();
     while let Some(level) = levels.pop() {
         if !visited.insert(level) {
@@ -633,7 +640,9 @@ fn validate_inductive_links(input: &Input, declarations: &[Decl]) -> Result<()> 
         local.insert(declaration.name, &declaration.kind);
         if let Kind::Inductive { ctors, .. } = &declaration.kind {
             former_count += 1;
-            listed_constructors.extend(ctors.iter().copied());
+            for &ctor in ctors {
+                listed_constructors.insert(ctor);
+            }
         }
     }
     for declaration in declarations {

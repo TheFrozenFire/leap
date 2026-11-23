@@ -55,14 +55,11 @@ impl ResolvedImports {
         let mut modules = Vec::new();
         let mut slots = FxHashMap::default();
         let mut by_name = FxHashMap::default();
-        let mut direct = vec![
-            None;
-            module
-                .imports
-                .iter()
-                .filter(|entry| entry.direct.is_some())
-                .count()
-        ];
+        let mut direct_count = 0;
+        for entry in module.imports {
+            direct_count += usize::from(entry.direct.is_some());
+        }
+        let mut direct_positions = vec![None; direct_count];
         let mut required = vec![false; module.imports.len()];
         for (slot, entry) in module.imports.iter().enumerate() {
             if slots.insert(entry.module, slot).is_some() || entry.module == module.index {
@@ -81,7 +78,7 @@ impl ResolvedImports {
             by_name.insert(artifact.name.clone(), index32(slot)?);
             modules.push(artifact.clone());
             if let Some(position) = entry.direct {
-                let cell = direct
+                let cell = direct_positions
                     .get_mut(position as usize)
                     .ok_or("kernel artifact direct import position out of range")?;
                 if cell.replace(entry.module).is_some() {
@@ -104,10 +101,10 @@ impl ResolvedImports {
                 required[imported] = true;
             }
         }
-        let direct = direct
-            .into_iter()
-            .collect::<Option<Vec<_>>>()
-            .ok_or("kernel artifact direct import position is missing")?;
+        let mut direct = Vec::with_capacity(direct_count);
+        for position in direct_positions {
+            direct.push(position.ok_or("kernel artifact direct import position is missing")?);
+        }
         Ok(Self {
             modules,
             direct,
@@ -390,11 +387,10 @@ fn replay(
     mut reader: Reader<'_>,
     imports: &ResolvedImports,
 ) -> Result<(Rows, Vec<Address>)> {
-    let imported = imports
-        .modules
-        .iter()
-        .map(|module| &module.rows)
-        .collect::<Vec<_>>();
+    let mut imported = Vec::with_capacity(imports.modules.len());
+    for module in &imports.modules {
+        imported.push(&module.rows);
+    }
     let mut rows = Rows::default();
     arena::read_tables(input, &mut reader, &imported, &mut rows)?;
     let directory = decls::read_directory(input, &mut reader, &imported, &mut rows)?;
