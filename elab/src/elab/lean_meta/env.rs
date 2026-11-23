@@ -1460,6 +1460,20 @@ pub(super) fn publish_equation_tags<C: Core>(rt: &mut Rt<H<C>>, state: O, strict
     Ok(())
 }
 
+/// The argument kinds of the congruence theorem `name` the native elaborator realized for Lean code, in `congrKindsExt`
+/// of the Core state `state`'s environment.
+pub(super) fn publish_congr_kinds<C: Core>(rt: &mut Rt<H<C>>, state: O, name: Name, kinds: &[crate::info::CongrArgKind]) -> R<()> {
+    let n = State(lean_name(&mut rt.host, name));
+    let strings: Vec<O> = kinds.iter().map(|k| mk_string(k.as_str())).collect();
+    let strings = State(lean_rt::prims::array::mk_array(&strings));
+    let env = unsafe { ctor_get(*cell_val(state), 0) };
+    let f = super::fun(rt, "Leap.publishCongrKinds");
+    let out = rt.call_borrowing(f, &[env as u64, n.0 as u64, strings.0 as u64, bx(0) as u64])? as O;
+    let env = est_value(rt, out, "Leap.publishCongrKinds")?;
+    update_state_environment(state, |_| env);
+    Ok(())
+}
+
 fn update_state_environment(state_ref: O, update: impl FnOnce(O) -> O) {
     unsafe {
         let st = *cell_val(state_ref);
