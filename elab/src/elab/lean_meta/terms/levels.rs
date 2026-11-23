@@ -24,7 +24,7 @@ impl<const CACHE: bool> Subst<'_, CACHE> {
         match t {
             4 => {
                 let n = field(rt, u, 0)?;
-                Ok(self.params.iter().find(|(p, _)| unsafe { name_eq(p.raw(), n.raw()) })
+                Ok(self.params.iter().find(|(p, _)| name_eq(*p, n))
                     .map_or_else(|| u.to_owned(), |&(_, v)| v.to_owned()))
             }
             1 => {

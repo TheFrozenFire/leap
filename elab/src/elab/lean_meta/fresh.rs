@@ -142,7 +142,7 @@ mod tests {
                                     };
                                     let expected = rt.call_borrowing(f, &args(expected_ref)).unwrap() as O;
                                     let actual = native(rt, &args(actual_ref)).unwrap() as O;
-                                    assert!(unsafe { lean_rt::name::name_eq(ctor_get(actual, 0), ctor_get(expected, 0)) }, "{base}");
+                                    assert!(unsafe { lean_rt::name::name_eq(Ref::from_raw(ctor_get(actual, 0)), Ref::from_raw(ctor_get(expected, 0))) }, "{base}");
                                     let (mut es, mut actual_state) = unsafe { (*cell_val(expected_ref), *cell_val(actual_ref)) };
                                     if core { es = unsafe { ctor_get(es, 2) }; actual_state = unsafe { ctor_get(actual_state, 2) }; }
                                     assert_eq!(lean_rt::prims::num::big(unsafe { ctor_get(es, 1) }), lean_rt::prims::num::big(unsafe { ctor_get(actual_state, 1) }));

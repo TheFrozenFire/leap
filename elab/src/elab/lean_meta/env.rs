@@ -514,7 +514,6 @@ impl Exts {
         loop {
             let dead = std::mem::take(&mut *self.dead_versions.borrow_mut());
             if dead.is_empty() { break; }
-            self.realizations.forget_versions(&dead.iter().copied().collect());
             for version in dead {
                 self.versions[version - 1] = self.empty_version.clone();
                 self.free_versions.push(version);
@@ -4104,7 +4103,7 @@ fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level:
     if matches!(keys, DeclarationKeys::OrderedPairs) {
         for j in 0..n {
             let entry = unsafe { array_get(entries, j) };
-            if unsafe { lean_rt::name::name_eq(ctor_get(entry, 0), name) } {
+            if unsafe { lean_rt::name::name_eq(Ref::from_raw(ctor_get(entry, 0)), Ref::from_raw(name)) } {
                 return Ok(Some(Some(Constant::retain(entry))));
             }
         }
@@ -4116,7 +4115,7 @@ fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level:
         let mid = lo + (hi - lo) / 2;
         let entry = unsafe { array_get(entries, mid) };
         let key = if matches!(keys, DeclarationKeys::Names) { entry } else { unsafe { ctor_get(entry, 0) } };
-        match unsafe { lean_rt::name::name_quick_cmp(key, name) } {
+        match unsafe { lean_rt::name::name_quick_cmp(Ref::from_raw(key), Ref::from_raw(name)) } {
             std::cmp::Ordering::Less => {
                 if mid == hi { return Ok(Some(None)); }
                 lo = mid + 1;
@@ -4131,16 +4130,20 @@ fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level:
 }
 
 /// A read-only query of the environment `env` (borrowed) about `name` (borrowed) in extension `ext`: in a frozen
-/// realization context other than the running one, answered once per extension version (`Scopes::keep_query`)
-/// instead of forking the context's elaborator again; `object` says whether the answer is an owned Lean object.
-fn kept_query<C: Core>(rt: &mut Rt<H<C>>, env: O, kind: u8, ext: O, name: O, extra: u64, object: bool, f: impl FnOnce(&mut Rt<H<C>>) -> R<u64>) -> R<u64> {
+/// realization context other than the running one, answered once (`Scopes::keep_query`) instead of forking the
+/// context's elaborator again, when the extension states it reads are the context's frozen ones: a version made
+/// on top of them changes in place while its object is exclusive. `checked` is the checked environment's version
+/// the query also reads (0 for none); `object` says whether the answer is an owned Lean object.
+fn kept_query<C: Core>(rt: &mut Rt<H<C>>, env: O, kind: u8, ext: O, name: O, extra: u64, checked: usize, object: bool, f: impl FnOnce(&mut Rt<H<C>>) -> R<u64>) -> R<u64> {
     if !engine_environment(env) { return f(rt); }
     let id = realize::scope(env);
-    if id == 0 || rt.host.exts.realizations.active() == id {
+    let version = exts_version(env_exts(env)?)?;
+    let frozen = |v: usize| v & (1 << 63) != 0;
+    if id == 0 || rt.host.exts.realizations.active() == id || !frozen(version) || checked != 0 && !frozen(checked) {
         return realize::with_environment(rt, env, f);
     }
     let n = native_name(&mut rt.host, name).0;
-    let key = (id, env_epoch(env), exts_version(env_exts(env)?)?, exporting(env), kind, ext as usize, n, extra);
+    let key = (id, env_epoch(env), version, checked, exporting(env), kind, ext as usize, n, extra);
     if let Some(v) = rt.host.exts.realizations.query(key) {
         if object && !is_scalar(v as O) { inc(v as O); }
         return Ok(v);
@@ -4155,7 +4158,7 @@ lean_rt::prim! {
     fn map_declaration_find[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Obj, name: Obj, async_mode: Ref, level: u8) -> Obj {
         let a = [inst.borrow().raw() as u64, ext.raw() as u64, env.borrow().raw() as u64, name.borrow().raw() as u64,
             async_mode.raw() as u64, level as u64];
-        owned(kept_query(rt, a[2] as O, 0, a[1] as O, a[3] as O, a[5], true, |rt| map_declaration_find_active(rt, &a)))
+        owned(kept_query(rt, a[2] as O, 0, a[1] as O, a[3] as O, a[5], 0, true, |rt| map_declaration_find_active(rt, &a)))
     }
 }
 
@@ -4175,7 +4178,7 @@ lean_rt::prim! {
     /// `MapDeclarationExtension.contains._redArg (inst) (ext : @&) (env) (declName)`.
     fn map_declaration_contains[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Obj, name: Obj) -> u8 {
         let a = [inst.borrow().raw() as u64, ext.raw() as u64, env.borrow().raw() as u64, name.borrow().raw() as u64];
-        Ok(kept_query(rt, a[2] as O, 1, a[1] as O, a[3] as O, 0, false, |rt| map_declaration_contains_active(rt, &a))? as u8)
+        Ok(kept_query(rt, a[2] as O, 1, a[1] as O, a[3] as O, 0, 0, false, |rt| map_declaration_contains_active(rt, &a))? as u8)
     }
 }
 
@@ -4190,7 +4193,7 @@ lean_rt::prim! {
     /// `TagDeclarationExtension.isTagged (ext : @&) (env) (declName) (asyncMode : @&)`.
     fn tag_declaration_contains[C: Core](rt: H<C>, ext: Ref, env: Obj, name: Obj, async_mode: Ref) -> u8 {
         let a = [ext.raw() as u64, env.borrow().raw() as u64, name.borrow().raw() as u64, async_mode.raw() as u64];
-        Ok(kept_query(rt, a[1] as O, 2, a[0] as O, a[2] as O, 0, false, |rt| tag_declaration_contains_active(rt, &a))? as u8)
+        Ok(kept_query(rt, a[1] as O, 2, a[0] as O, a[2] as O, 0, 0, false, |rt| tag_declaration_contains_active(rt, &a))? as u8)
     }
 }
 
@@ -4208,7 +4211,7 @@ lean_rt::prim! {
     fn attribute_has_tag[C: Core](rt: H<C>, attr: Ref, env: Obj, name: Obj) -> u8 {
         let _meter = super::meters::enter(super::meters::Kind::Environment);
         let a = [attr.raw() as u64, env.borrow().raw() as u64, name.borrow().raw() as u64];
-        Ok(kept_query(rt, a[1] as O, 3, a[0] as O, a[2] as O, 0, false, |rt| {
+        Ok(kept_query(rt, a[1] as O, 3, a[0] as O, a[2] as O, 0, 0, false, |rt| {
             let ext = unsafe { ctor_get(a[0] as O, 1) };
             match declaration_entry(rt, ext, a[1] as O, a[2] as O, 0, DeclarationKeys::Names)? {
                 Some(found) => Ok(found.is_some() as u64),
@@ -4222,7 +4225,7 @@ lean_rt::prim! {
 fn parametric_attribute_get<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let args = &a[a.len() - 4..];
     let (ext, preserve_order, env, name) = (args[0] as O, args[1] != 0, args[2] as O, args[3] as O);
-    kept_query(rt, env, 4, ext, name, preserve_order as u64, true, |rt| {
+    kept_query(rt, env, 4, ext, name, preserve_order as u64, 0, true, |rt| {
         let keys = if preserve_order { DeclarationKeys::OrderedPairs } else { DeclarationKeys::SortedPairs };
         match declaration_entry(rt, ext, env, name, 0, keys)? {
             Some(Some(entry)) => {
@@ -5464,7 +5467,7 @@ mod import_tests {
                             assert_eq!(array_size(expected), array_size(actual));
                             for j in 0..array_size(expected) {
                                 let (a, b) = (array_get(expected, j), array_get(actual, j));
-                                assert!(lean_rt::name::name_eq(ctor_get(a, 0), ctor_get(b, 0)));
+                                assert!(lean_rt::name::name_eq(Ref::from_raw(ctor_get(a, 0)), Ref::from_raw(ctor_get(b, 0))));
                                 assert_eq!(ctor_get(a, 1), ctor_get(b, 1));
                             }
                             assert_eq!(rt.host.exts.registries[&f].input, *cell_val(reference));

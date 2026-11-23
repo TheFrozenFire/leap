@@ -325,7 +325,7 @@ impl<C: Core> Elab<C> {
             (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents) =
                 (ctx.decl_attrs, ctx.aux_name_base, idx, ctx.aux_name_parents.clone());
             let before = self.aux_decls.len();
-            let moved = ctx.ns != self.scope.ns || ctx.active != self.scope.active;
+            let moved = ctx.ns != self.scope.ns || *ctx.active != *self.scope.active;
             let outer = moved.then(|| {
                 let outer = (std::mem::replace(&mut self.scope.ns, ctx.ns), std::mem::replace(&mut self.scope.active, ctx.active.clone()));
                 self.scope.sync(&mut self.m);
@@ -356,7 +356,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn elab_command_core(&mut self, stx: &Stx) -> R<()> {
-        self.m.set_unification_hint_scope(&self.scope.unification_hint_scope);
+        self.m.set_unification_hint_scope(self.scope.unification_hint_scope.shared());
         // `elabCommand` runs every command, a macro's expansion and each command of a sequence too, under
         // `withFreshMacroScope`: the command's quotations take that scope.
         let k = self.fresh_macro_scope();
@@ -417,6 +417,10 @@ impl<C: Core> Elab<C> {
             self.end_scopes(None)?;
             self.scope.add_local_attrs(r?);
             return Ok(());
+        }
+        // Command elaborators a dependency or the module declares for a kind the native elaborator takes come first.
+        if let Some(r) = self.lean_meta_user_command(stx) {
+            return r;
         }
         if let Some(r) = self.syntax_command(stx) {
             return r;
@@ -862,6 +866,37 @@ impl<C: Core> Elab<C> {
         self.lean_builtin_command("Leap.markdownDocCommand", "addMarkdownDocString", false, &Stx::of_syntax(&args))
     }
 
+    /// `elabVisibility`'s `linter.redundantVisibility` (off by default) for the declaration modifiers `mods`, as
+    /// `elabModifiers` elaborates them in the scope's exporting mode (`Scope.isPublic`): a written `private` outside a
+    /// `public section` of a module, a written `public` inside one or outside modules.
+    fn lint_visibility(&mut self, mods: &Syntax) -> R<()> {
+        let vis = mods.arg(2);
+        if vis.nargs() == 0 {
+            return Ok(());
+        }
+        let v = vis.arg(0);
+        if !matches!(v.head_info(), Some(crate::syntax::Info::Orig { .. })) {
+            return Ok(());
+        }
+        let enabled = self.scope_option("linter.redundantVisibility").or_else(|| self.scope_option("linter.all")).as_deref() == Some("true");
+        if !enabled {
+            return Ok(());
+        }
+        let text = if v.has_atom("private") {
+            if !(self.module_file && !self.scope.public) {
+                return Ok(());
+            }
+            "`private` has no effect in a `module` file outside `public section`; declarations are already `private` by default".to_string()
+        } else {
+            if !(self.scope.public || !self.module_file) {
+                return Ok(());
+            }
+            format!("`public` is the default visibility{}; the modifier has no effect", if self.module_file { " inside a `public section`" } else { "" })
+        };
+        let option = self.m.n("linter.redundantVisibility");
+        self.log_lint(option, &v, text.into())
+    }
+
     /// Lean's `mkDeclName` for the declaration command `c` of a file: its identifier in the current namespace, or
     /// at the root under `_root_`, private under `private`; an error when the name is taken.
     /// Lean's `Visibility.isInferredPublic`'s negation for a declaration's modifiers: `private`, or in a `module`
@@ -878,6 +913,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn file_decl_name(&mut self, c: &Syntax) -> R<Name> {
+        self.lint_visibility(&c.arg(0))?;
         let private = self.decl_private(&c.arg(0));
         let d = c.arg(1);
         let decl_id = if d.kind() == self.k.instance { d.arg(3).arg(0) } else { d.arg(1) };
@@ -984,7 +1020,7 @@ impl<C: Core> Elab<C> {
             for p in self.m.st().names.parts(prefixes[0]) {
                 self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
                 let ns = self.scope.ns;
-                self.scope.open_namespace(ns, self.m.info());
+                self.scope.open_namespace(ns, self.m.info(), self.m.local_entry_layer());
                 // `namespace A` registers it (`addNamespace`).
                 self.register_namespace(ns)?;
             }
@@ -999,7 +1035,7 @@ impl<C: Core> Elab<C> {
                 super::inductive::Ctors::Structure { view: structures[i].as_ref().expect("structure view"), class: d.arg(0).has_atom("class") }
             };
             let id = d.arg(1).arg(0).ident_name().ok_or_else(|| Ex::Error("inductive name expected".into()))?;
-            let short = self.short_decl_name(id, namespaced, cmds[i].arg(0).arg(3).has_atom("protected"))?;
+            let short = self.short_decl_name(&d.arg(1), id, namespaced, cmds[i].arg(0).arg(3).has_atom("protected"))?;
             Ok(super::inductive::IndView { d: d.clone(), ctors, name: names[i], user_name: users[i], short, unsafe_: cmds[i].arg(0).arg(5).nargs() != 0,
                 deprecated: attrs[i].iter().any(|a| self.attr_named(a, "deprecated")) })
         }).collect::<R<_>>()?;
@@ -1990,7 +2026,7 @@ impl<C: Core> Elab<C> {
             _ => return self.other_attr(decl, inst, &name),
         };
         if local {
-            self.scope.local_red.push((decl, red));
+            self.scope.local_red.push((decl, red), self.m.local_entry_layer());
         } else {
             // In force at once (`setReducibilityStatus`), for the attributes after it.
             let rec = crate::record::Record::Reducibility { name: decl, status: status.into(), scope: None };
@@ -2517,6 +2553,24 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// The scopes Lean code left (`outer`, `current`), its environment's scoped entries already pushed and popped
+    /// with them (`pushScope`, `popScopes`, `activateScoped`): the native elaborator's local simp theorems and the
+    /// parser's scopes follow the scopes it closed and opened.
+    pub(crate) fn follow_lean_scopes(&mut self, outer: &[OuterScope], current: &Scope) {
+        let (old, new) = (self.scopes.len(), outer.len());
+        for depth in (new + 1..=old).rev() {
+            self.leave_local_simp_scope(depth);
+            self.effects.parser.push(ParserEffect::PopScope);
+        }
+        for d in old..new {
+            self.effects.parser.push(ParserEffect::PushScope);
+            let ns = outer.get(d + 1).map_or(current.ns, |o| o.saved.ns);
+            if ns != outer[d].saved.ns {
+                self.effects.parser.push(ParserEffect::Activate(ns));
+            }
+        }
+    }
+
     /// Lean's `registerNamespace`: `ns` a namespace for the rest of the file, and for importers unless it is the
     /// anonymous one (which a top-level `section` registers, and which the module's records never carry) or an
     /// exported import declares it.
@@ -2529,7 +2583,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `activateScoped`: the scoped entries of `ns` active, for the elaborator and the parser.
     pub(super) fn activate_scoped(&mut self, ns: Name) {
-        self.scope.open_namespace(ns, self.m.info());
+        self.scope.open_namespace(ns, self.m.info(), self.m.local_entry_layer());
         self.scope_effect(ParserEffect::Activate(ns));
     }
 

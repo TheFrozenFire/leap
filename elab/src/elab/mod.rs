@@ -55,6 +55,7 @@ pub mod kinds;
 pub mod lean_meta;
 pub(crate) mod log;
 pub mod let_rec;
+pub mod local_entries;
 mod level_errors;
 pub mod mutual_def;
 mod mvar_errors;
@@ -92,6 +93,8 @@ use crate::meta::{Ctx, Ex, MKind, R, Transparency as T, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 use kinds::Kinds;
+use local_entries::LocalEntries;
+use crate::record::RecordLayer;
 use rustc_hash::FxHashSet;
 
 #[derive(Clone, Debug)]
@@ -110,16 +113,17 @@ pub struct Scope {
     pub includes: Vec<Name>,
     pub omits: Vec<Name>,
     /// Namespaces whose scoped entries are active.
-    pub active: Vec<Name>,
-    pub unification_hint_scope: crate::info::UnificationHintScopes,
-    pub(crate) instance_scope: crate::info::InstanceScope,
-    /// The simprocs `attribute [-simp]` erased (the simproc attribute's `erase`).
-    pub erased_simprocs: Vec<Name>,
+    pub active: LocalEntries<Name>,
+    pub unification_hint_scope: LocalEntries<crate::info::UnificationHintScope>,
+    pub(crate) instance_scope: LocalEntries<crate::info::InstanceScopeEvent>,
+    /// The simproc attribute's `erase` (`attribute [-simp]`, `true`) and its `addCore` (`false`) of each simproc, in
+    /// order: the erased simprocs are those whose last change erased them (`Scope::erased_simprocs`).
+    pub simproc_erasures: LocalEntries<(Name, bool)>,
     /// The innermost scope that delimits local simp entries.
     pub simp_depth: usize,
-    pub local_red: Vec<(Name, crate::info::Red)>,
+    pub local_red: LocalEntries<(Name, crate::info::Red)>,
     /// The module's `local` native macros (`syntax_cmds::native_macro`), by declaration order.
-    pub local_macros: Vec<(u64, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
+    pub local_macros: LocalEntries<(u64, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
     /// Default body exposure from an enclosing `@[expose] section`.
     pub expose: bool,
     /// An enclosing `meta section` (Lean's `Scope.isMeta`).
@@ -143,9 +147,9 @@ pub struct Scope {
 /// The local attribute entries of a scope (Lean's local entries of scoped environment extensions).
 #[derive(Default)]
 pub struct LocalAttrs {
-    instances: Vec<crate::info::InstanceScopeEvent>,
-    erased_simprocs: Vec<Name>,
-    red: Vec<(Name, crate::info::Red)>,
+    instances: LocalEntries<crate::info::InstanceScopeEvent>,
+    simproc_erasures: LocalEntries<(Name, bool)>,
+    red: LocalEntries<(Name, crate::info::Red)>,
 }
 
 /// Compiler diagnostics for a declaration group. The variants match `Leap.CompileErrors`.
@@ -159,43 +163,65 @@ enum CompileErrors {
 
 impl Scope {
     pub(crate) fn sync<C: crate::core::Core>(&self, m: &mut C) {
-        m.set_instance_scope(&self.instance_scope);
-        m.set_unification_hint_scope(&self.unification_hint_scope);
+        m.set_instance_scope(self.instance_scope.shared());
+        m.set_unification_hint_scope(self.unification_hint_scope.shared());
     }
 
-    fn open_namespace(&mut self, ns: Name, info: &crate::info::Info) {
-        std::rc::Rc::make_mut(&mut self.unification_hint_scope).push(crate::info::UnificationHintScope {
-            after: info.unification_hints.entries.len(),
-            action: crate::info::UnificationHintAction::Open(ns),
-        });
-        self.instance_event(info, crate::info::InstanceScopeAction::Open(ns));
-        self.active.push(ns);
+    /// Activate namespace `ns`, in environment layer `layer`.
+    fn open_namespace(&mut self, ns: Name, info: &crate::info::Info, layer: RecordLayer) {
+        let action = crate::info::UnificationHintAction::Open(ns);
+        self.unification_hint_scope.push(crate::info::UnificationHintScope { after: info.unification_hints.entries.len(), action }, layer);
+        self.instance_event(info, crate::info::InstanceScopeAction::Open(ns), layer);
+        self.active.push(ns, layer);
     }
 
-    fn instance_event(&mut self, info: &crate::info::Info, action: crate::info::InstanceScopeAction) {
-        std::rc::Rc::make_mut(&mut self.instance_scope).push(crate::info::InstanceScopeEvent {
-            after: info.instance_record_count(),
-            action,
-        });
+    /// An operation on the active instances, after the instances registered so far, in environment layer `layer`.
+    fn instance_event(&mut self, info: &crate::info::Info, action: crate::info::InstanceScopeAction, layer: RecordLayer) {
+        self.instance_scope.push(crate::info::InstanceScopeEvent { after: info.instance_record_count(), action }, layer);
+    }
+
+    /// The simprocs erased in this scope.
+    pub fn erased_simprocs(&self) -> impl Iterator<Item = Name> + '_ {
+        let changes = &self.simproc_erasures;
+        changes.iter().enumerate().filter(|&(i, &(n, erased))| erased && !changes[i + 1..].iter().any(|c| c.0 == n)).map(|(_, c)| c.0)
     }
 
     fn local_attrs_len(&self) -> [usize; 3] {
-        [self.instance_scope.len(), self.erased_simprocs.len(), self.local_red.len()]
+        [self.instance_scope.len(), self.simproc_erasures.len(), self.local_red.len()]
     }
     /// The local attribute entries added since the lengths `local_attrs_len` gave.
     fn local_attrs_since(&self, [a, b, c]: [usize; 3]) -> LocalAttrs {
         LocalAttrs {
-            instances: self.instance_scope[a..].iter()
-                .filter(|event| matches!(event.action, crate::info::InstanceScopeAction::Local(..) | crate::info::InstanceScopeAction::Erase(_)))
-                .cloned().collect(),
-            erased_simprocs: self.erased_simprocs[b..].to_vec(),
-            red: self.local_red[c..].to_vec(),
+            instances: self.instance_scope.since(a)
+                .filtered(|event| matches!(event.action, crate::info::InstanceScopeAction::Local(..) | crate::info::InstanceScopeAction::Erase(_))),
+            simproc_erasures: self.simproc_erasures.since(b),
+            red: self.local_red.since(c),
         }
     }
     fn add_local_attrs(&mut self, l: LocalAttrs) {
-        std::rc::Rc::make_mut(&mut self.instance_scope).extend(l.instances);
-        self.erased_simprocs.extend(l.erased_simprocs);
-        self.local_red.extend(l.red);
+        self.instance_scope.append(&l.instances);
+        self.simproc_erasures.append(&l.simproc_erasures);
+        self.local_red.append(&l.red);
+    }
+
+    /// The local entries of `other`, a scope at the same depth.
+    pub(crate) fn take_local_entries(&mut self, other: &Scope) {
+        self.active.clone_from(&other.active);
+        self.unification_hint_scope.clone_from(&other.unification_hint_scope);
+        self.instance_scope.clone_from(&other.instance_scope);
+        self.simproc_erasures.clone_from(&other.simproc_erasures);
+        self.local_red.clone_from(&other.local_red);
+        self.local_macros.clone_from(&other.local_macros);
+    }
+
+    /// Take out the local entries of the environment layers `dropped` says Lean code dropped.
+    fn drop_layers(&mut self, dropped: &dyn Fn(RecordLayer) -> bool) {
+        self.active.drop_layers(dropped);
+        self.unification_hint_scope.drop_layers(dropped);
+        self.instance_scope.drop_layers(dropped);
+        self.simproc_erasures.drop_layers(dropped);
+        self.local_red.drop_layers(dropped);
+        self.local_macros.drop_layers(dropped);
     }
 }
 
@@ -254,7 +280,7 @@ pub struct AttrCtx {
     /// declaration `A.b` applies its attributes inside namespace `A` (`expandNamespacedDeclaration`), also those
     /// that run after compilation, at the end of the command.
     pub ns: Name,
-    pub active: Vec<Name>,
+    pub active: LocalEntries<Name>,
 }
 
 pub struct Elab<C: Core> {
@@ -2142,7 +2168,8 @@ impl<C: Core> Elab<C> {
             if !self.level_names.contains(&n) {
                 if !self.m.opts().auto_implicit || self.auto_bound.is_none() || !self.auto_bound_level_ok(n) {
                     use crate::meta::msg_data::MsgData;
-                    return self.throw_msg(crate::md!["unknown universe level `", MsgData::Name(n), "`"]);
+                    // `mkIdent paramName`: the name as an identifier, its macro scopes sanitized.
+                    return self.throw_msg(crate::md!["unknown universe level `", MsgData::Syntax(Syntax::ident(n)), "`"]);
                 }
                 self.level_names.push(n);
             }

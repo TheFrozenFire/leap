@@ -1,0 +1,116 @@
+//! A scope's local entries (Lean's local entries of scoped environment extensions, its activated namespaces), each in
+//! the environment layer it was taken in (`crate::record::RecordLayer`). Lean keeps them in the environment, so Lean code
+//! that goes back to an environment without them drops them; the native scope drops the entries of the layers Lean code
+//! dropped (`Elab::drop_scope_layers`).
+use crate::record::{MODULE_LAYER, RecordLayer};
+use std::rc::Rc;
+
+#[derive(Clone, Debug)]
+pub struct LocalEntries<T> {
+    items: Rc<Vec<T>>,
+    /// The layer of each item, empty while every item is the module's.
+    layers: Rc<Vec<RecordLayer>>,
+}
+
+impl<T> Default for LocalEntries<T> {
+    fn default() -> Self {
+        LocalEntries { items: Rc::new(Vec::new()), layers: Rc::new(Vec::new()) }
+    }
+}
+
+impl<T> std::ops::Deref for LocalEntries<T> {
+    type Target = [T];
+    fn deref(&self) -> &[T] {
+        &self.items
+    }
+}
+
+impl<T: Clone> LocalEntries<T> {
+    /// The module's entries `items`.
+    pub fn of_module(items: Vec<T>) -> Self {
+        LocalEntries { items: Rc::new(items), layers: Rc::new(Vec::new()) }
+    }
+
+    /// The entries as one shared vector.
+    pub fn shared(&self) -> &Rc<Vec<T>> {
+        &self.items
+    }
+
+    pub fn push(&mut self, x: T, layer: RecordLayer) {
+        if layer != MODULE_LAYER || !self.layers.is_empty() {
+            if self.layers.is_empty() {
+                self.layers = Rc::new(vec![MODULE_LAYER; self.items.len()]);
+            }
+            Rc::make_mut(&mut self.layers).push(layer);
+        }
+        Rc::make_mut(&mut self.items).push(x);
+    }
+
+    /// The entries from the `n`th on.
+    pub fn since(&self, n: usize) -> Self {
+        let layers = if self.layers.is_empty() { Vec::new() } else { self.layers[n..].to_vec() };
+        LocalEntries { items: Rc::new(self.items[n..].to_vec()), layers: Rc::new(layers) }
+    }
+
+    /// Add the entries of `other` after these.
+    pub fn append(&mut self, other: &Self) {
+        for (i, x) in other.items.iter().enumerate() {
+            self.push(x.clone(), other.layers.get(i).copied().unwrap_or(MODULE_LAYER));
+        }
+    }
+
+    /// The entries `keep` accepts, each in its layer.
+    pub fn filtered(&self, keep: impl Fn(&T) -> bool) -> Self {
+        let mut out = Self::default();
+        for (i, x) in self.items.iter().enumerate() {
+            if keep(x) {
+                out.push(x.clone(), self.layers.get(i).copied().unwrap_or(MODULE_LAYER));
+            }
+        }
+        out
+    }
+
+    /// Take out the entries of the layers `dropped` says Lean code dropped.
+    pub fn drop_layers(&mut self, dropped: &dyn Fn(RecordLayer) -> bool) {
+        if !self.layers.iter().any(|&l| dropped(l)) {
+            return;
+        }
+        let (items, layers): (Vec<T>, Vec<RecordLayer>) =
+            self.items.iter().cloned().zip(self.layers.iter().copied()).filter(|&(_, l)| !dropped(l)).unzip();
+        let layers = if layers.iter().all(|&l| l == MODULE_LAYER) { Vec::new() } else { layers };
+        *self = LocalEntries { items: Rc::new(items), layers: Rc::new(layers) };
+    }
+}
+
+impl<C: crate::core::Core> super::Elab<C> {
+    /// Take the local entries of the environment layers `dropped` says Lean code dropped out of the scope stack, as
+    /// they leave the scoped extension states of the environments that had them. The engine takes the scope up at
+    /// its next `Scope::sync`.
+    pub(crate) fn drop_scope_layers(&mut self, dropped: &dyn Fn(RecordLayer) -> bool) {
+        self.scope.drop_layers(dropped);
+        for outer in &mut self.scopes {
+            outer.saved.drop_layers(dropped);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entries_leave_with_their_layers() {
+        let mut e = LocalEntries::default();
+        e.push(1, 3);
+        e.push(2, MODULE_LAYER);
+        e.push(3, 4);
+        assert_eq!(&*e.since(1), &[2, 3]);
+        e.drop_layers(&|l| l == 3);
+        assert_eq!(&*e, &[2, 3]);
+        e.drop_layers(&|l| l == 4);
+        assert_eq!(&*e, &[2]);
+        e.push(5, MODULE_LAYER);
+        e.drop_layers(&|_| true);
+        assert_eq!(&*e, &[2, 5]);
+    }
+}

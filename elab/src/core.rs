@@ -137,6 +137,8 @@ pub trait Core: 'static {
     fn drop_record_layers(&mut self, dropped: &dyn Fn(crate::record::RecordLayer) -> bool);
     /// The records taken so far are the module's.
     fn settle_record_layers(&mut self);
+    /// The layer a native scope's local entry is taken in from now on (`Meta::local_entry_layer`).
+    fn local_entry_layer(&mut self) -> crate::record::RecordLayer;
     /// Register a local simp record down to its delimiting section.
     fn add_local_simp_entry(&mut self, r: &crate::record::Record, depth: usize);
     /// The local simp entries of the scopes from `depth` on end (`Info::leave_local_simp_scope`).
@@ -688,6 +690,9 @@ impl Core for Meta {
     }
     fn settle_record_layers(&mut self) {
         Meta::settle_record_layers(self)
+    }
+    fn local_entry_layer(&mut self) -> crate::record::RecordLayer {
+        Meta::local_entry_layer(self)
     }
     fn add_local_simp_entry(&mut self, r: &crate::record::Record, depth: usize) {
         self.take(self.record_layer, crate::meta::layers::Take::LocalSimp(r.clone(), depth));
