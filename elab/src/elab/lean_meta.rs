@@ -1641,6 +1641,11 @@ impl<C: Core> Meta<C> {
                     drop(rt, env0)?;
                     return Err(error);
                 }
+                // A command of the file's: the scopes it leaves are the parser's. Commands Lean code runs leave
+                // theirs to their caller.
+                if rt.host.forward_depth == 0 {
+                    rt.elab().follow_lean_scopes();
+                }
             }
             // The info trees the command recorded, the native elaborator's where it ran the code.
             let trees = info::lean_trees(trees);
