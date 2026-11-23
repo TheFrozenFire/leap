@@ -515,7 +515,8 @@ impl<C: Core> Elab<C> {
             if i.is_ident() { i.ident_name() } else { i.arg(0).ident_name() }
         };
         // `expandDeclNamespace?`: the namespace of a `_root_` name is checked by `ensureValidNamespace`.
-        if let Some(n) = id(&d) && let Some(rest) = self.m.st().names.strip_prefix(self.m.k().root_prefix, n) {
+        let root = self.m.k().root_prefix;
+        if let Some(n) = id(&d) && let Some(rest) = self.m.st().names.strip_prefix(root, n) {
             self.ensure_valid_namespace(rest)?;
         }
         let names = &self.m.st_ref().names;
