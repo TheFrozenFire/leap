@@ -82,6 +82,7 @@ suite=$(
   sha256sum < "$here/guards.txt"
   sha256sum < "$here/guard-run.sh"
   sha256sum < "$tree/bench/validate-part.sh"
+  sha256sum < "$tree/bench/cgroup-anon-peak.py"
 )
 cache_key() {
   printf '%s\n' "$1" "$REMOTE_SHARED_GENERATION" "$cpu" "$suite" "$(rustc --version)" "$(nproc)" | sha256sum | cut -d' ' -f1
