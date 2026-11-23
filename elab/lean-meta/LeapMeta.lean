@@ -3462,6 +3462,8 @@ def compileDeclsInPlace (decls : Array Name) (logErrors : Bool) : CoreM Unit := 
   if !Elab.async.get (← getOptions) then
     let _ ← traceBlock "compiler env" (← getEnv).checked
     return (← compileDecls.doCompile decls logErrors)
+  -- The task runs once the environment's `checked` is (`BaseIO.mapTask checkAct env.checked`).
+  let _ ← IO.wait (← getEnv).checked
   let (childNGen, parentNGen) := (← getNGen).mkChild
   let (childDeclNGen, parentDeclNGen) := (← getDeclNGen).mkChild
   let outer ← get
