@@ -57,8 +57,8 @@ impl<C: Core> Elab<C> {
         // the others are the module's record.
         // `addEntry` takes the theorem out of the erased ones of the states it adds to: a local entry the scope's, a
         // scoped one those of the scopes where its namespace is active, a global one every scope's.
-        let ns = self.scope.ns;
-        let unerase = |s: &mut super::Scope| s.erased_ext.retain(|&n| n != decl);
+        let (ns, layer) = (self.scope.ns, self.m.local_entry_layer());
+        let unerase = |s: &mut super::Scope| if s.ext_erased(decl) { s.ext_erasures.push((decl, false), layer) };
         match kind {
             AttrKind::Local => unerase(&mut self.scope),
             AttrKind::Scoped => {
@@ -73,7 +73,7 @@ impl<C: Core> Elab<C> {
             }
         }
         if kind == AttrKind::Local {
-            self.scope.local_ext.push(crate::info::ExtEntry { name: decl, prio, keys, scope: None });
+            self.scope.local_ext.push(crate::info::ExtEntry { name: decl, prio, keys, scope: None }, layer);
             self.lean_meta_local_entry(&rec, "Leap.addLocalExtEntry")?;
         } else {
             self.new_entries.push(rec);
@@ -88,7 +88,7 @@ impl<C: Core> Elab<C> {
     /// Lean's environment.
     pub(super) fn erase_ext(&mut self, decl: Name, ident: &Syntax) -> R<()> {
         let active = &self.scope.active;
-        let in_force = !self.scope.erased_ext.contains(&decl)
+        let in_force = !self.scope.ext_erased(decl)
             && (self.m.info().ext_theorems.iter().any(|e| e.name == decl && e.scope.is_none_or(|ns| active.contains(&ns)))
                 || self.scope.local_ext.iter().any(|e| e.name == decl));
         if !in_force {
@@ -96,7 +96,8 @@ impl<C: Core> Elab<C> {
                 "Cannot erase `[ext]` attribute from `", crate::meta::msg_data::MsgData::ConstName(decl), "`: It does not have this attribute",
             ]);
         }
-        self.scope.erased_ext.push(decl);
+        let layer = self.m.local_entry_layer();
+        self.scope.ext_erasures.push((decl, true), layer);
         if self.in_file {
             let attr = self.m.n("ext");
             self.lean_meta_erase_attribute(decl, attr, ident)?;

@@ -107,11 +107,11 @@ impl<C: Core> Elab<C> {
         // `getExtTheorems`: the matches of the type among the theorems in force (global ones, scoped ones of the
         // active namespaces, then the scope's local ones, as `extExtension`'s state adds them), stably sorted by
         // priority, reversed, without the erased ones.
-        let (active, erased) = (&self.scope.active, &self.scope.erased_ext);
+        let scope = &self.scope;
         let theorems: Vec<(crate::name::Name, u32, &[crate::meta::discr::Key])> = self.m.info().ext_theorems.iter()
-            .filter(|e| e.scope.is_none_or(|ns| active.contains(&ns)))
-            .chain(self.scope.local_ext.iter())
-            .filter(|e| !erased.contains(&e.name))
+            .filter(|e| e.scope.is_none_or(|ns| scope.active.contains(&ns)))
+            .chain(scope.local_ext.iter())
+            .filter(|e| !scope.ext_erased(e.name))
             .map(|e| (e.name, e.prio, e.keys.as_slice())).collect();
         let mut trie = crate::meta::discr::Trie::new();
         for (i, &(_, _, keys)) in theorems.iter().enumerate() {

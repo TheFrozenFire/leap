@@ -606,7 +606,7 @@ impl<C: Core> Elab<C> {
                 self.lint_open_namespace(id, &resolved)?;
                 for ns in resolved {
                     std::rc::Rc::make_mut(&mut self.scope.opens).push(OpenDecl::Simple(ns, Vec::new()));
-                    self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
+                    self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len(), self.m.local_entry_layer());
                 }
             }
         } else if k == self.k.open_scoped {
@@ -614,7 +614,7 @@ impl<C: Core> Elab<C> {
                 let resolved = self.resolve_namespace_id(id)?;
                 self.lint_open_namespace(id, &resolved)?;
                 for ns in resolved {
-                    self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
+                    self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len(), self.m.local_entry_layer());
                 }
             }
         } else if k == self.k.open_only {
@@ -633,7 +633,7 @@ impl<C: Core> Elab<C> {
             self.lint_open_namespace(&id, &[ns])?;
             let hidden: Vec<Name> = o.arg(2).args().iter().filter_map(|i| i.ident_name()).collect();
             std::rc::Rc::make_mut(&mut self.scope.opens).push(OpenDecl::Simple(ns, hidden));
-            self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
+            self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len(), self.m.local_entry_layer());
         } else if k == self.k.open_renaming {
             let id = o.arg(0);
             let ns = self.resolve_namespace_id(&id)?[0];
@@ -701,7 +701,7 @@ impl<C: Core> Elab<C> {
                     if local {
                         let prio = if attr.arg(1).nargs() > 0 { self.priority(&attr.arg(1).arg(0))? } else { 1000 };
                         for &n in targets.iter().flatten() {
-                            self.scope.local_instances.push((n, prio));
+                            self.scope.local_instances.push((n, prio), self.m.local_entry_layer());
                         }
                     }
                     continue;
@@ -715,7 +715,7 @@ impl<C: Core> Elab<C> {
             };
             if local {
                 for &n in targets.iter().flatten() {
-                    self.scope.local_red.push((n, red));
+                    self.scope.local_red.push((n, red), self.m.local_entry_layer());
                 }
             }
         }
@@ -771,7 +771,7 @@ impl<C: Core> Elab<C> {
             "simp" => {
                 // The simp attribute's `erase`: a simproc's attribute erased, else the declaration from the set.
                 if self.is_simproc_decl(decl)? {
-                    self.scope.erased_simprocs.push(decl);
+                    self.scope.simproc_erasures.push((decl, true), self.m.local_entry_layer());
                 } else {
                     let (simp, depth) = (self.m.n("simp"), self.scopes.len());
                     if !self.m.erase_simp(simp, decl, depth) {
@@ -780,7 +780,7 @@ impl<C: Core> Elab<C> {
                     }
                 }
             }
-            "instance" => self.scope.erased_instances.push(decl),
+            "instance" => self.scope.erased_instances.push(decl, self.m.local_entry_layer()),
             "ext" => self.with_ref(ident, |me| me.erase_ext(decl, ident))?,
             _ if self.in_file => self.with_ref(ident, |me| me.lean_meta_erase_attribute(decl, attr, ident))?,
             _ => {}
@@ -1017,7 +1017,7 @@ impl<C: Core> Elab<C> {
     /// Activate scoped instances and local attributes for the declaration.
     pub(super) fn apply_scope_attrs(&mut self) -> Vec<(Name, Red)> {
         let mut undo = Vec::new();
-        for &(n, r) in &self.scope.local_red.clone() {
+        for &(n, r) in self.scope.local_red.clone().iter() {
             let old = self.m.info().red(n);
             undo.push((n, old));
             self.m.info_mut().red.insert(n, r);
@@ -1065,11 +1065,11 @@ impl<C: Core> Elab<C> {
                 for p in self.m.st().names.parts(pre) {
                     self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
                     let ns = self.scope.ns;
-                    self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
+                    self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len(), self.m.local_entry_layer());
                     // `namespace A` registers it (`addNamespace`).
                     self.register_namespace(ns)?;
                 }
-                self.m.set_unification_hint_scope(&self.scope.unification_hint_scope);
+                self.m.set_unification_hint_scope(self.scope.unification_hint_scope.shared());
             }
             self.decl_short = self.short_decl_name(id, namespaced, stx.arg(0).arg(3).has_atom("protected"))?;
         }
