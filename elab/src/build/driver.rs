@@ -1023,7 +1023,7 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     for l in stock_records.lines().filter(|l| !l.is_empty()) {
         let translated;
         let l = if records.is_empty() { l } else {
-            translated = records.apply(serde_json::from_str(l).expect("stock record")).to_string();
+            translated = records.apply(crate::json::J::parse(l).to_value()).to_string();
             &translated
         };
         let r = crate::record::Record::from_json(&mut meta.st.names, &crate::json::J::parse(l)).unwrap_or_else(|e| panic!("stock's record: {e}"));
