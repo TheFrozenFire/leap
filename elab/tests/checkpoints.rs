@@ -166,7 +166,12 @@ fn lanes_build_each_module_once() {
     let sequential = project.0.join("sequential");
     let stderr = run_build(&project, &sequential, "CompPoly", &[]);
     assert_eq!(statuses(&sequential, &stderr).len(), 3);
-    assert_eq!(artifacts(&sequential), artifacts(&out));
+    let hashes = artifacts(&out);
+    assert_eq!(artifacts(&sequential), hashes);
+    for (module, hash) in hashes {
+        let path = PathBuf::from("artifacts").join(format!("{hash}.leap"));
+        assert_eq!(std::fs::read(sequential.join(&path)).unwrap(), std::fs::read(out.join(path)).unwrap(), "{module}");
+    }
 }
 
 /// Each built module's artifact hash, from the status rows of the build in `out`.

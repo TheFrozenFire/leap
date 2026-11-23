@@ -40,10 +40,9 @@ impl<C: Core> Elab<C> {
         let names = &self.m.st_ref().names;
         let env = self.m.env();
         let name = |n| crate::record::name_json(names, n);
-        let mut cliques: Vec<&std::rc::Rc<RecEqnInfo>> = self.rec_eqn_infos.iter()
-            .filter(|(n, _)| env.index_of(**n).is_some_and(|i| i >= first)).map(|(_, info)| info).collect();
-        cliques.sort_by_key(|info| std::rc::Rc::as_ptr(info));
-        cliques.dedup_by_key(|info| std::rc::Rc::as_ptr(info));
+        let mut seen = rustc_hash::FxHashSet::default();
+        let cliques = env.since(first).filter_map(|c| self.rec_eqn_infos.get(&c.name))
+            .filter(|info| seen.insert(std::rc::Rc::as_ptr(info)));
         let perms_json = |p: &FixedParamPerms| json!({"numFixed": p.num_fixed, "perms": p.perms, "revDeps": p.rev_deps});
         cliques.into_iter().map(|info| match &**info {
             RecEqnInfo::Structural { decl_names, rec_arg_pos, perms } => json!({

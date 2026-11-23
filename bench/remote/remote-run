@@ -201,7 +201,7 @@ fi
 if [ -n "${REMOTE_DEPS_CHECKPOINT:-}" ]; then
   mkdir -p "$REMOTE_DEPS_CHECKPOINT"
   vm_ssh "$id" "mkdir -p $J/checkpoints"
-  vm_rsync "$id" -az --include='/[0-9]*/***' --exclude='*' "$REMOTE_DEPS_CHECKPOINT/" "$id:$J/checkpoints/"
+  vm_rsync "$id" -az --include='/[0-9]*/***' --include='/artifacts/' --include='/artifacts/*.leap' --exclude='*' "$REMOTE_DEPS_CHECKPOINT/" "$id:$J/checkpoints/"
 fi
 vm_ssh "$id" "cat > $J/wrap.sh" <<'EOF'
 J=/home/agent/.remote-jobs/current
