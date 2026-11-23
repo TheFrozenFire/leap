@@ -3547,6 +3547,9 @@ def dotTermCompletion (stx : Syntax) (lctx : LocalContext) (expr : Expr) (expect
 def dotCompletion (stx : Syntax) (name : Name) (lctx : LocalContext) (expectedType? : Option Expr) : Elab.Info :=
   .ofCompletionInfo (.dotId stx name lctx expectedType?)
 
+def idCompletion (stx : Syntax) (id : Name) (lctx : LocalContext) (expectedType? : Option Expr) : Elab.Info :=
+  .ofCompletionInfo (.id stx id (danglingDot := false) lctx expectedType?)
+
 def endSectionCompletion (stx : Syntax) (id? : Option Name) (danglingDot : Bool) (scopeNames : Array String) : Elab.Info :=
   .ofCompletionInfo (.endSection stx id? danglingDot scopeNames.toList)
 
@@ -3740,7 +3743,10 @@ def elaboratorOf (env : Environment) (cat : Nat) (kind : Name) : Name :=
   let first {γ} (a : KeyedDeclsAttribute γ) : Name :=
     (a.getEntries env kind).head?.map (·.declName) |>.getD .anonymous
   match cat with
-  | 0 => first Term.termElabAttribute
+  -- A term of a kind without term elaborators is elaborated as its macro expands it (`mkTermInfo decl`).
+  | 0 => match first Term.termElabAttribute with
+    | .anonymous => first macroAttribute
+    | n => n
   | 1 => first Command.commandElabAttribute
   | _ => first Tactic.tacticElabAttribute
 
