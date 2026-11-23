@@ -558,6 +558,7 @@ fn install_dependencies(cx: &mut Cx, deps: usize, export: &Path, meta: &Path, so
         for i in 0..cx.e.m.env.imported_len() {
             let mut holders: Vec<usize> = std::iter::once(ms.of_const(i)).chain(ms.adopters(i)).map(|m| m as usize).collect();
             holders.sort_unstable();
+            holders.dedup();
             let mut copies: Vec<usize> = Vec::new();
             for m in holders {
                 if copies.is_empty() || {
