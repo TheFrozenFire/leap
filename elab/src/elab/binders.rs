@@ -4,7 +4,7 @@ use super::Elab;
 use crate::expr::{E, Expr, BI};
 use crate::meta::{R, err};
 use crate::name::Name;
-use crate::syntax::Syntax;
+use crate::syntax::{Node, Syntax};
 
 /// One bound variable: its name, binder info and type syntax.
 #[derive(Clone)]
@@ -301,6 +301,14 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// Lean's `expandLetEqnsDecl`: `let f bs : T | alts` (`d`, a `letEqnsDecl`) as the `letIdDecl`
+    /// `let f bs : T := fun alts`, the alternatives a `match` on explicit binders.
+    pub(super) fn expand_let_eqns_decl(&mut self, d: &Syntax) -> Syntax {
+        let val = self.expand_match_alts_into_match(d, &d.arg(3), true);
+        let assign = Syntax::with_info(Node::Atom(":=".into()), d.synth_info());
+        Syntax::node(self.k.let_id_decl, vec![d.arg(0), d.arg(1), d.arg(2), assign, val])
+    }
+
     /// Lean's `elabLetDeclCore`: `let`/`have` (nondependent when `have`), the value elaborated after the body when
     /// `postpone_value` (`let_delayed`). The declaration follows the `letConfig` when there is one.
     pub fn elab_let(&mut self, stx: &Syntax, expected: Option<Expr>, nondep: bool, postpone_value: bool) -> R<Expr> {
@@ -331,6 +339,14 @@ impl<C: Core> Elab<C> {
             };
             let m = self.mk_match_one(val, pat, body);
             return self.elab(&m, expected);
+        }
+        if d.kind() == self.k.let_eqns_decl {
+            let id_decl = self.expand_let_eqns_decl(&d);
+            let decl = Syntax::node(decl.kind(), vec![id_decl]);
+            let mut args = stx.args().to_vec();
+            args[decl_idx] = decl;
+            let expanded = Syntax::node(stx.kind(), args);
+            return self.with_macro_expansion_info(stx, &expanded, |me| me.elab_let(&expanded, expected, nondep, postpone_value));
         }
         if d.kind() != self.k.let_id_decl {
             return err("unsupported let declaration");
