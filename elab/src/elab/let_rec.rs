@@ -385,6 +385,9 @@ impl<C: Core> Elab<C> {
                 });
             }
             p.lparams = lparams.clone();
+            if self.m.st_ref().ex.has_any_mvar(p.ty) || self.m.st_ref().ex.has_mvar(p.value) {
+                p.value = self.ensure_no_unassigned_mvars_at_predef(p.ty, p.value)?;
+            }
             if self.m.st_ref().ex.has_mvar(p.value) {
                 return err(format!("don't know how to synthesize placeholder in value of {}", self.m.st_ref().names.display(p.name)));
             }

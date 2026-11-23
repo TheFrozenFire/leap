@@ -1418,9 +1418,11 @@ impl<C: Core> Elab<C> {
         let fval = self.m.mk_binding(true, &used_ordered, value, false)?;
         let fty = self.level_mvar_to_param(fty, false);
         let fty = self.m.instantiate_mvars(fty);
-        let fval = self.m.instantiate_mvars(fval);
+        let mut fval = self.m.instantiate_mvars(fval);
         if self.m.st().ex.has_any_mvar(fty) || self.m.st().ex.has_mvar(fval) {
-            self.log_predef_mvar_errors(fty, fval)?;
+            fval = self.ensure_no_unassigned_mvars_at_predef(fty, fval)?;
+        }
+        if self.m.st().ex.has_any_mvar(fty) || self.m.st().ex.has_mvar(fval) {
             let (which, expr) = if self.m.st().ex.has_any_mvar(fty) { ("type", fty) } else { ("value", fval) };
             return self.throw_msg(crate::md![format!("don't know how to synthesize placeholder in {which}: "), expr]);
         }
