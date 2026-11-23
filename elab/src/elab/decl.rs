@@ -298,7 +298,7 @@ impl<C: Core> Elab<C> {
                 .chain(self.aux_decls.get(aux..).unwrap_or_default().iter().map(|d| d.name)).collect();
             self.realized_by.insert(key, made);
         }
-        if let Some(made) = self.realized_by.get(&key) {
+        if !fresh && let Some(made) = self.realized_by.get(&key) {
             self.replayed.extend(made.iter().copied());
         }
         // One group for the realization, its nested realizations' effects among its own.
