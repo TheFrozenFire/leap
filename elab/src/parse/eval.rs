@@ -1285,7 +1285,7 @@ impl Interp for Rt<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::env::{Const, Hints, Store};
+    use crate::env::{Const, Env, Hints, Store};
 
     #[test]
     fn command_predicates_read_the_current_environment() {
