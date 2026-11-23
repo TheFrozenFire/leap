@@ -341,6 +341,43 @@ fn an_identical_redeclaration_requires_a_visible_original() {
 }
 
 #[test]
+fn native_declaration_identities_survive_relocation_and_rollback() {
+    fn named_module(b: &mut Base, id: u32) -> (Name, Name) {
+        b.input.name_native_module(id, "Proofs").unwrap();
+        let display = b.input.env.name("claim");
+        let mut names = (0, 0);
+        module(&mut b.input, id, &[], |input| {
+            let name = input.declaration_name(display);
+            theorem(input, name, b.p, b.hp)?;
+            names.0 = name;
+
+            let nested = input.checkpoint()?;
+            axiom(input, "discarded", b.p);
+            input.rollback(nested)?;
+            axiom(input, "retained", b.p);
+            names.1 = input.env.name("retained");
+            Ok(())
+        }).unwrap();
+        names
+    }
+
+    let mut first = base();
+    let a = named_module(&mut first, 7);
+    let mut second = base();
+    module(&mut second.input, 14, &[], |input| {
+        axiom(input, "claim", second.p);
+        Ok(())
+    }).unwrap();
+    let b = named_module(&mut second, 22);
+    assert_ne!(a.0, b.0);
+    for (row, lhs, rhs) in [(0, a.0, b.0), (1, a.1, b.1)] {
+        let expected = Some(DeclarationIdentity { module: ModuleIdentity::Native("Proofs"), row });
+        assert_eq!(first.input.declaration_identity(lhs), expected);
+        assert_eq!(second.input.declaration_identity(rhs), expected);
+    }
+}
+
+#[test]
 fn only_declaration_name_makes_copy_names() {
     let mut b = base();
     let copy = b.input.env.name("x._leap_copy");

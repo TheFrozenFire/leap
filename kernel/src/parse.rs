@@ -167,6 +167,20 @@ enum Constant {
     Theorem,
 }
 
+/// The module namespace of a declaration identity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ModuleIdentity<'a> {
+    Native(&'a str),
+    Local(u32),
+}
+
+/// A declaration's position in its original module, independent of replay handles.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DeclarationIdentity<'a> {
+    pub module: ModuleIdentity<'a>,
+    pub row: u32,
+}
+
 pub struct Input {
     pub t: Terms,
     pub env: Environment,
