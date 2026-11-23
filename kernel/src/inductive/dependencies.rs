@@ -9,12 +9,16 @@ struct DependencyWalk<'a> {
     names: Vec<Name>,
 }
 
+fn append_known_name(names: &mut Vec<Name>, slot: Option<Name>) {
+    if let Some(name) = slot {
+        names.push(name);
+    }
+}
+
 fn append_known_names(names: &mut Vec<Name>, slots: &[Option<Name>]) {
     let mut i = 0;
     while i < slots.len() {
-        if let Some(name) = slots[i] {
-            names.push(name);
-        }
+        append_known_name(names, slots[i]);
         i += 1;
     }
 }
@@ -24,6 +28,13 @@ fn resolve(needed: &mut FxHashSet<Name>, missing: usize, name: Name) -> usize {
         missing - 1
     } else {
         missing
+    }
+}
+
+fn resolve_known_name(needed: &mut FxHashSet<Name>, missing: usize, slot: Option<Name>) -> usize {
+    match slot {
+        Some(name) => resolve(needed, missing, name),
+        None => missing,
     }
 }
 
@@ -51,7 +62,7 @@ impl DependencyWalk<'_> {
                 }
                 Node::Str(s) => {
                     append_known_names(&mut self.names, &self.string_names);
-                    if s.len() != 0 {
+                    if s.as_str().len() != 0 {
                         append_known_names(&mut self.names, &self.character_names);
                     }
                 }
@@ -131,9 +142,7 @@ pub(super) fn check(input: &Input, inds: &[Ind], ctors: &[Ctor], recursors: &[De
     }
     i = 0;
     while i < native_names.len() {
-        if let Some(name) = native_names[i] {
-            missing = resolve(&mut needed, missing, name);
-        }
+        missing = resolve_known_name(&mut needed, missing, native_names[i]);
         i += 1;
     }
     i = 0;
