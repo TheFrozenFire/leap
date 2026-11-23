@@ -524,7 +524,6 @@ pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
 /// Build module `m` of the project: its header, then each command parsed with the parser state the commands
 /// before it left, elaborated, and its constants checked; then its output written and compared with stock's.
 fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&str>, stages: &mut Stages) -> Status {
-    use crate::elab::command::ParserEffect;
     use crate::parse::module::Frontend;
     use crate::parse::parsers::Src;
     let i0 = crate::instr::raw();
@@ -640,20 +639,11 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
             let kernel0 = crate::instr::background();
             let i0 = crate::instr::raw();
             e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text.clone() });
-            // The parser state while the command runs: the frontend, parser tables and importers' entries, which
-            // outlive the command (the hook is dropped after it) and which the driver leaves alone meanwhile.
-            {
-                let (fe_p, ps_p, pe_p) = (&mut fe as *mut Frontend, &mut cx.ps as *mut crate::parse::parsers::Parsers, &mut parser_entries as *mut Vec<_>);
-                let boot_p = boot.map(|(ex, env)| (ex as *const crate::expr::Exprs, env as *const crate::env::Env));
-                let (aliases, text) = (aliases.clone(), text.clone());
-                e.parser_frontend = Some(Box::new(move |e: &mut crate::elab::Elab<crate::meta::Meta>, effects: Vec<crate::elab::command::ParserEffect>| unsafe {
-                    let boot = boot_p.map(|(ex, env)| (&*ex, &*env));
-                    let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
-                    apply_parser_effects(&mut *fe_p, &mut *ps_p, &mut src, &mut *pe_p, effects)?;
-                    e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: (*fe_p).scope().clone(), aliases: aliases.clone(), src: text.clone() });
-                    Ok(())
-                }));
-            }
+            e.parser_frontend = Some(Box::new(CommandParser {
+                fe: &mut fe, ps: &mut cx.ps, entries: &mut parser_entries,
+                boot: boot.map(|(ex, env)| (ex as *const crate::expr::Exprs, env as *const crate::env::Env)),
+                aliases: aliases.clone(), text: text.clone(), journal: None,
+            }));
             // A deriving handler's command runs in the namespace and visibility that generated it.
             e.info_readers += 1;
             let r = e.run_handler_command(cmd, hscope);
@@ -991,13 +981,74 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     Ok(())
 }
 
+/// The parser state of a file build while a command runs (`Elab::parser_frontend`): the frontend, the parser tables
+/// and the importers' entries, which outlive the command (the hook is dropped after it) and which the driver leaves
+/// alone meanwhile. It keeps the effects it applied in the command, after the state they started from, so that those
+/// of the environment layers Lean code drops leave it: the state goes back to that start and takes the others again.
+struct CommandParser {
+    fe: *mut crate::parse::module::Frontend,
+    ps: *mut crate::parse::parsers::Parsers,
+    entries: *mut Vec<(Option<Name>, crate::parse::state::Entry)>,
+    boot: Option<(*const crate::expr::Exprs, *const crate::env::Env)>,
+    aliases: std::rc::Rc<FxHashMap<Name, crate::parse::parsers::AliasInfo>>,
+    text: std::rc::Rc<str>,
+    journal: Option<ParserJournal>,
+}
+
+/// The parser state before the first effect a command applied at once, and the effects applied since.
+struct ParserJournal {
+    start: crate::parse::module::Saved,
+    entries: usize,
+    applied: Vec<crate::elab::command::ParserEffect>,
+}
+
+impl CommandParser {
+    fn run(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, effects: Vec<crate::elab::command::ParserEffect>) -> Result<(), String> {
+        // The frontend, the tables and the entries outlive the command, and the driver leaves them alone meanwhile.
+        let (fe, ps, entries) = unsafe { (&mut *self.fe, &mut *self.ps, &mut *self.entries) };
+        let boot = self.boot.map(|(ex, env)| unsafe { (&*ex, &*env) });
+        let mut src = crate::parse::parsers::Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
+        apply_parser_effects(fe, ps, &mut src, entries, effects)?;
+        e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: self.aliases.clone(), src: self.text.clone() });
+        Ok(())
+    }
+}
+
+impl crate::elab::ParserFrontend<crate::meta::Meta> for CommandParser {
+    fn apply(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, effects: Vec<crate::elab::command::ParserEffect>) -> Result<(), String> {
+        let (fe, entries) = unsafe { (&*self.fe, &*self.entries) };
+        let journal = self.journal.get_or_insert_with(|| ParserJournal { start: fe.save(), entries: entries.len(), applied: Vec::new() });
+        journal.applied.extend(effects.iter().cloned());
+        self.run(e, effects)
+    }
+
+    fn drop_layers(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, dropped: &dyn Fn(crate::record::RecordLayer) -> bool) -> Result<(), String> {
+        let Some(journal) = &mut self.journal else { return Ok(()) };
+        if !journal.applied.iter().any(|p| p.layer().is_some_and(dropped)) {
+            return Ok(());
+        }
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut journal.applied).into_iter().partition(|p| p.layer().is_some_and(dropped));
+        let (fe, ps, entries) = unsafe { (&mut *self.fe, &mut *self.ps, &mut *self.entries) };
+        // A dropped parser's declaration is gone with its layer: a later one of the name is read anew.
+        for p in &gone {
+            if let crate::elab::command::ParserEffect::Register(crate::parse::state::Entry::Parser { decl, .. }, ..) = p {
+                ps.forget_decl(*decl);
+            }
+        }
+        fe.restore(&journal.start);
+        entries.truncate(journal.entries);
+        journal.applied = kept.clone();
+        self.run(e, kept)
+    }
+}
+
 /// The parser state changes `effects` of a command applied to the frontend `fe`: what importers see (the global and
 /// scoped entries) added to `parser_entries`.
 fn apply_parser_effects(fe: &mut crate::parse::module::Frontend, ps: &mut crate::parse::parsers::Parsers, src: &mut crate::parse::parsers::Src, parser_entries: &mut Vec<(Option<crate::name::Name>, crate::parse::state::Entry)>, effects: Vec<crate::elab::command::ParserEffect>) -> Result<(), String> {
     use crate::elab::command::ParserEffect;
     for p in effects {
         match p {
-            ParserEffect::Register(entry, scope) => {
+            ParserEffect::Register(entry, scope, _) => {
                 for (entry, scope) in fe.register(ps, src, &entry, scope)? {
                     match scope {
                         crate::parse::module::Kind::Global => parser_entries.push((None, entry)),
@@ -1009,7 +1060,7 @@ fn apply_parser_effects(fe: &mut crate::parse::module::Frontend, ps: &mut crate:
             ParserEffect::PushScope => fe.push_scope(),
             ParserEffect::PopScope => fe.pop_scope(),
             ParserEffect::EndLocalScope(d) => fe.end_local_scope(d),
-            ParserEffect::Activate(ns) => fe.activate(ns),
+            ParserEffect::Activate(ns, _) => fe.activate(ns),
         }
     }
     Ok(())

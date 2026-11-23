@@ -34,25 +34,33 @@ impl<C: Core> Elab<C> {
         Syntax::node(self.k.hole, vec![Syntax::atom("_")])
     }
 
+    /// Lean's `mkHole ref`: a hole whose atom has `reference`'s position (`mkAtomFrom`).
+    pub(super) fn hole_from(&self, reference: &Syntax) -> Syntax {
+        Syntax::node(self.k.hole, vec![Syntax::with_info(crate::syntax::Node::Atom("_".into()), reference.synth_info())])
+    }
+
     /// The binder views of a bracketed binder or a bare identifier/hole.
     pub fn binder_views(&mut self, b: &Syntax) -> R<Vec<BinderView>> {
         let k = b.kind();
         if b.is_ident() || k == self.k.hole {
             let id = self.binder_ident_name(b);
-            return Ok(vec![BinderView { stx: b.clone(), id, bi: BI::Default, ty: self.hole(), tactic: None }]);
+            return Ok(vec![BinderView { stx: b.clone(), id, bi: BI::Default, ty: self.hole_from(b), tactic: None }]);
         }
         if k == self.k.type_ascription
             && let Some(ids) = self.fun_binder_ids(&b.arg(1))
         {
             // `fun (x y : T) => …`, parsed as an ascription: a binder for each identifier (Lean's `expandFunBinders`).
-            let ty = if b.arg(3).nargs() > 0 { b.arg(3).arg(0) } else { self.hole() };
-            return Ok(ids.iter().map(|i| BinderView { stx: i.clone(), id: self.binder_ident_name(i), bi: BI::Default, ty: ty.clone(), tactic: None }).collect());
+            let ty = (b.arg(3).nargs() > 0).then(|| b.arg(3).arg(0));
+            return Ok(ids.iter().map(|i| {
+                let ty = ty.clone().unwrap_or_else(|| self.hole_from(i));
+                BinderView { stx: i.clone(), id: self.binder_ident_name(i), bi: BI::Default, ty, tactic: None }
+            }).collect());
         }
         if k == self.k.paren
             && let Some(ids) = self.fun_binder_ids(&b.arg(1))
         {
             // `fun (x y) => …`, not a pattern (`expand_fun_binders` decided): binders of unknown types.
-            return Ok(ids.iter().map(|i| BinderView { stx: i.clone(), id: self.binder_ident_name(i), bi: BI::Default, ty: self.hole(), tactic: None }).collect());
+            return Ok(ids.iter().map(|i| BinderView { stx: i.clone(), id: self.binder_ident_name(i), bi: BI::Default, ty: self.hole_from(i), tactic: None }).collect());
         }
         let (bi, ids, ty) = if k == self.k.explicit_binder {
             (BI::Default, b.arg(1), b.arg(2))
@@ -77,7 +85,9 @@ impl<C: Core> Elab<C> {
             return err(format!("unsupported binder {}", self.m.st().names.display(k)));
         };
         // `ty` is `null(":" T)` or empty.
-        let ty = if ty.nargs() >= 2 { ty.arg(1) } else { self.hole() };
+        // `expandBinderType id type`: a missing type is a hole at each identifier.
+        let ty = (ty.nargs() >= 2).then(|| ty.arg(1));
+        let ty_of = |me: &Self, i: &Syntax| ty.clone().unwrap_or_else(|| me.hole_from(i));
         if k == self.k.explicit_binder {
             let dflt = b.arg(3);
             if dflt.nargs() > 0 {
@@ -87,7 +97,7 @@ impl<C: Core> Elab<C> {
                     let mut out = Vec::new();
                     for i in ids.args() {
                         let id = self.binder_ident_name(i);
-                        out.push(BinderView { stx: i.clone(), id, bi, ty: ty.clone(), tactic: Some(d.arg(2)) });
+                        out.push(BinderView { stx: i.clone(), id, bi, ty: ty_of(self, i), tactic: Some(d.arg(2)) });
                     }
                     return Ok(out);
                 }
@@ -95,14 +105,14 @@ impl<C: Core> Elab<C> {
                     // `(x : T := v)`: an `optParam`.
                     let v = d.arg(1);
                     let opt = self.m.st().names.of("optParam");
-                    let ty2 = Syntax::node(
-                        self.k.app,
-                        vec![Syntax::ident(opt), Syntax::node(self.k.null, vec![ty.clone(), v])],
-                    );
                     let mut out = Vec::new();
                     for i in ids.args() {
                         let id = self.binder_ident_name(i);
-                        out.push(BinderView { stx: i.clone(), id, bi, ty: ty2.clone(), tactic: None });
+                        let ty2 = Syntax::node(
+                            self.k.app,
+                            vec![Syntax::ident(opt), Syntax::node(self.k.null, vec![ty_of(self, i), v.clone()])],
+                        );
+                        out.push(BinderView { stx: i.clone(), id, bi, ty: ty2, tactic: None });
                     }
                     return Ok(out);
                 }
@@ -111,7 +121,7 @@ impl<C: Core> Elab<C> {
         let mut out = Vec::new();
         for i in ids.args() {
             let id = self.binder_ident_name(i);
-            out.push(BinderView { stx: i.clone(), id, bi, ty: ty.clone(), tactic: None });
+            out.push(BinderView { stx: i.clone(), id, bi, ty: ty_of(self, i), tactic: None });
         }
         Ok(out)
     }
@@ -334,7 +344,8 @@ impl<C: Core> Elab<C> {
             None => self.m.n("this"),
         };
         let binders: Vec<Syntax> = d.arg(1).args().to_vec();
-        let ty_stx = if d.arg(2).nargs() > 0 { d.arg(2).arg(0).arg(1) } else { self.hole() };
+        // `expandOptType id optType`.
+        let ty_stx = if d.arg(2).nargs() > 0 { d.arg(2).arg(0).arg(1) } else { self.hole_from(&id_stx) };
         let val_stx = d.arg(4);
         let saved = self.m.lctx();
         let (ty, val) = {

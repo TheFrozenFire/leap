@@ -85,6 +85,10 @@ enum Form {
     PtrAddr,
     NameEq,
     StrEq,
+    /// `String.Pos.Raw.next` and `get` (and their variants taking a proof) at an ASCII byte, and `atEnd`.
+    StrNext,
+    StrGet,
+    StrAtEnd,
     RefGet,
     RefTake,
     Push,
@@ -107,7 +111,7 @@ impl Form {
         }
         Some(match self {
             Form::Bi(Bi::ArraySize | Bi::ArrayUSize | Bi::Get { .. }) | Form::PtrAddr | Form::NameEq | Form::StrEq
-            | Form::RefGet | Form::RefTake | Form::GetD { .. } => "B",
+            | Form::StrNext | Form::StrGet | Form::StrAtEnd | Form::RefGet | Form::RefTake | Form::GetD { .. } => "B",
             Form::Push => "-oo",
             Form::Set { .. } => "-o-o",
             _ => return None,
@@ -124,6 +128,11 @@ fn inline_form(name: &str, nargs: usize) -> Option<Form> {
     }
     match name {
         "String.decEq" if nargs == 2 => return Some(Form::StrEq),
+        "String.Pos.Raw.next" | "String.Internal.next" if nargs == 2 => return Some(Form::StrNext),
+        "String.Pos.Raw.next'" | "String.Pos.next" if nargs == 3 => return Some(Form::StrNext),
+        "String.Pos.Raw.get" | "String.Internal.get" if nargs == 2 => return Some(Form::StrGet),
+        "String.Pos.Raw.get'" if nargs == 3 => return Some(Form::StrGet),
+        "String.Pos.Raw.atEnd" | "String.Internal.atEnd" if nargs == 2 => return Some(Form::StrAtEnd),
         "UInt8.ofNat" | "UInt16.ofNat" | "UInt32.ofNat" | "UInt64.ofNat" | "USize.ofNat" if nargs == 1 => {
             let bits = match name { "UInt8.ofNat" => 8, "UInt16.ofNat" => 16, "UInt32.ofNat" => 32, _ => 64 };
             return Some(Form::OfNat(bits));
@@ -753,6 +762,91 @@ impl Fun<'_> {
     fn inline_obj(&mut self, form: Form, k: u32, vs: &[String]) -> String {
         match form {
             Form::PtrAddr => return vs[1].clone(),
+            Form::StrAtEnd => {
+                // `lean_string_utf8_at_end`: a position past the bytes; one that is not a small number is.
+                let (s, p) = (&vs[0], &vs[1]);
+                let small = self.is_scalar(p);
+                let i = self.unbx(p);
+                let n = self.load("i64", s, 8);
+                let len = self.t();
+                self.line(&format!("{len} = sub i64 {n}, 1"));
+                let past = self.t();
+                self.line(&format!("{past} = icmp uge i64 {i}, {len}"));
+                let r = self.t();
+                self.line(&format!("{r} = select i1 {small}, i1 {past}, i1 true"));
+                let v = self.t();
+                self.line(&format!("{v} = zext i1 {r} to i64"));
+                return v;
+            }
+            Form::StrNext | Form::StrGet => {
+                // `lean_string_utf8_next` and `lean_string_utf8_get` at a small position of an ASCII byte; elsewhere
+                // the runtime.
+                let (s, p) = (&vs[0], &vs[1]);
+                let (inside, byte, slow, done) = (self.l(), self.l(), self.l(), self.l());
+                let small = self.is_scalar(p);
+                self.line(&format!("br i1 {small}, label %{inside}, label %{slow}"));
+                self.begin(&inside);
+                let i = self.unbx(p);
+                let n = self.load("i64", s, 8);
+                let len = self.t();
+                self.line(&format!("{len} = sub i64 {n}, 1"));
+                let within = self.t();
+                self.line(&format!("{within} = icmp ult i64 {i}, {len}"));
+                self.line(&format!("br i1 {within}, label %{byte}, label %{slow}"));
+                self.begin(&byte);
+                let bytes = self.at(s, 32);
+                let q = self.t();
+                self.line(&format!("{q} = getelementptr i8, ptr {bytes}, i64 {i}"));
+                let c8 = self.t();
+                self.line(&format!("{c8} = load i8, ptr {q}"));
+                let c = self.t();
+                self.line(&format!("{c} = zext i8 {c8} to i64"));
+                let ascii = self.t();
+                self.line(&format!("{ascii} = icmp ult i64 {c}, 128"));
+                let v = if form == Form::StrNext {
+                    let j = self.t();
+                    self.line(&format!("{j} = add i64 {i}, 1"));
+                    self.bx(&j)
+                } else {
+                    c.clone()
+                };
+                self.line(&format!("br i1 {ascii}, label %{done}, label %{slow}"));
+                self.begin(&slow);
+                let r = self.call_slot(k, vs, false);
+                let slow_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                return self.phi((&v, &byte), (&r, &slow_end));
+            }
+            Form::StrEq => {
+                // `lean_string_eq`: the same object, else strings of the same size and bytes.
+                let (a, b) = (&vs[0], &vs[1]);
+                let (sizes, bytes, done) = (self.l(), self.l(), self.l());
+                let entry = self.cur();
+                let same = self.t();
+                self.line(&format!("{same} = icmp eq i64 {a}, {b}"));
+                self.line(&format!("br i1 {same}, label %{done}, label %{sizes}"));
+                self.begin(&sizes);
+                let na = self.load("i64", a, 8);
+                let nb = self.load("i64", b, 8);
+                let equal = self.t();
+                self.line(&format!("{equal} = icmp eq i64 {na}, {nb}"));
+                self.line(&format!("br i1 {equal}, label %{bytes}, label %{done}"));
+                self.begin(&bytes);
+                let pa = self.at(a, 32);
+                let pb = self.at(b, 32);
+                let c = self.t();
+                self.line(&format!("{c} = call i32 @memcmp(ptr {pa}, ptr {pb}, i64 {na})"));
+                let z = self.t();
+                self.line(&format!("{z} = icmp eq i32 {c}, 0"));
+                let r = self.t();
+                self.line(&format!("{r} = zext i1 {z} to i64"));
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                let v = self.t();
+                self.line(&format!("{v} = phi i64 [ 1, %{entry} ], [ 0, %{sizes} ], [ {r}, %{bytes} ]"));
+                return v;
+            }
             Form::NameEq => {
                 // `lean_name_eq`: the same object, else two names of the same cached hash compared by the runtime.
                 let (a, b) = (&vs[0], &vs[1]);
@@ -816,11 +910,6 @@ impl Fun<'_> {
         let (fast, slow, done) = (self.l(), self.l(), self.l());
         // The condition of the common case, then its value there.
         let cond = match form {
-            Form::StrEq => {
-                let c = self.t();
-                self.line(&format!("{c} = icmp eq i64 {}, {}", vs[0], vs[1]));
-                c
-            }
             Form::OfNat(_) => self.is_scalar(&vs[0]),
             Form::GetD { .. } => {
                 let s = self.is_scalar(&vs[3]);
@@ -869,7 +958,6 @@ impl Fun<'_> {
         self.line(&format!("br i1 {cond}, label %{fast}, label %{slow}"));
         self.begin(&fast);
         let v = match form {
-            Form::StrEq => "1".to_string(),
             Form::OfNat(bits) => {
                 let x = self.unbx(&vs[0]);
                 if bits == 64 { x } else {
@@ -1394,6 +1482,7 @@ const PRELUDE: &str = r#"target triple = "x86_64-unknown-linux-gnu"
 
 declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)
+declare i32 @memcmp(ptr, ptr, i64)
 
 !0 = !{!"branch_weights", i32 1, i32 4000}
 !1 = !{!"branch_weights", i32 1, i32 4}

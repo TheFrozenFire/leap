@@ -758,6 +758,7 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
         // the module's records (`env::catch_up`), whose entries come back that way. Those with records give the
         // native elaborator theirs first (`newRecords`, which reads the entries `env0` had).
         let hints = taken.iter().any(|(n, _, _)| n == overlay::UNIFICATION_HINT_EXTENSION);
+        let instances = taken.iter().any(|(n, _, _)| n == instances::EXTENSION);
         let mut replayed = Vec::new();
         let mut carried = if file_build() {
             let mut idxs: Vec<usize> = rest.iter().map(|c| c.2).collect();
@@ -785,12 +786,14 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
         // A local attribute changes the scoped state without producing a persistent entry. No
         // record will replay that change. Keep the state until the corresponding scope pops.
         let mut registered_hints = 0;
+        let mut registered_instances = 0;
         for i in 0..array_size(arr) {
             let entries = ctor_get(array_get(arr, i), 1);
             for j in 0..array_size(entries) {
                 let ext = name_string(ctor_get(array_get(entries, j), 0));
                 replayed.retain(|(name, _)| *name != ext);
                 registered_hints += usize::from(ext == overlay::UNIFICATION_HINT_EXTENSION);
+                registered_instances += usize::from(ext == instances::EXTENSION);
             }
         }
         if hints {
@@ -809,6 +812,24 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
                 }]);
             }
             e.m.set_unification_hint_scope(e.scope.unification_hint_scope.shared());
+        }
+        if instances {
+            use crate::info::{InstanceScopeAction, InstanceScopeEvent};
+            let changes = instances::scope_changes(rt, env0, env1).map_err(tr)?;
+            let e = rt.elab();
+            let after = e.m.info().instance_record_count() + registered_instances;
+            let depth = e.scopes.len();
+            for (i, change) in changes {
+                let scope = if i == depth { &mut e.scope } else if let Some(outer) = e.scopes.get_mut(i) {
+                    &mut outer.saved
+                } else {
+                    continue;
+                };
+                // Taken up with the command's environment, as the unification hint views are: the module's.
+                scope.instance_scope.push(InstanceScopeEvent {
+                    after, action: InstanceScopeAction::View(std::rc::Rc::new(change)),
+                }, crate::record::MODULE_LAYER);
+            }
         }
         carried.extend(replayed.into_iter().map(|(_, idx)| idx));
         env::carry(rt, env1, &carried).map_err(tr)?;
@@ -1544,7 +1565,7 @@ impl<C: Core> Meta<C> {
         let module_n = rt.elab().module;
         let env0_root = env::environment(rt, module_n).map_err(tr)?;
         let env0 = env0_root.0;
-        let epoch0 = rt.host.exts.epoch;
+        let epoch0 = rt.host.exts.epoch();
         let forwarded0 = env::forwarded_mark(rt);
         // A command starts in an empty local context. If it does not run a native declaration that
         // resets the arena, restore the caller's context and metavariable baseline afterward.
@@ -1620,6 +1641,11 @@ impl<C: Core> Meta<C> {
                     drop(rt, env0)?;
                     return Err(error);
                 }
+                // A command of the file's: the scopes it leaves are the parser's. Commands Lean code runs leave
+                // theirs to their caller.
+                if rt.host.forward_depth == 0 {
+                    rt.elab().follow_lean_scopes();
+                }
             }
             // The info trees the command recorded, the native elaborator's where it ran the code.
             let trees = info::lean_trees(trees);
@@ -1657,7 +1683,7 @@ impl<C: Core> Meta<C> {
             }
         }
         inc(stx);
-        let epoch0 = rt.host.exts.epoch;
+        let epoch0 = rt.host.exts.epoch();
         let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: stx, command: false }).map_err(tr)?;
         let expected = match expected {
             None => bx(0),
@@ -1724,7 +1750,7 @@ impl<C: Core> Meta<C> {
             None => rt.elab().m.lctx(),
         };
         inc(stx);
-        let epoch0 = rt.host.exts.epoch;
+        let epoch0 = rt.host.exts.epoch();
         let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: stx, command: false }).map_err(tr)?;
         let gl = lean_goals(&mut rt.host, goals);
         let tac = closure(rt, f).map_err(tr)?;
