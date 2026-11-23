@@ -191,7 +191,7 @@ impl<C: Core> Elab<C> {
                 let name = me.user_ctor_name(owner, &syntax.arg(1), &mods);
                 me.check_projection_name(name)?;
                 if protected {
-                    me.new_entries.push(crate::record::Record::Tag(crate::record::Tag::Protected, name));
+                    me.pend_entry(crate::record::Record::Tag(crate::record::Tag::Protected, name));
                 }
                 Ok(name)
             })?

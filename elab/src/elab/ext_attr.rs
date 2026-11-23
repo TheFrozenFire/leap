@@ -76,7 +76,7 @@ impl<C: Core> Elab<C> {
             self.scope.local_ext.push(crate::info::ExtEntry { name: decl, prio, keys, scope: None }, layer);
             self.lean_meta_local_entry(&rec, "Leap.addLocalExtEntry")?;
         } else {
-            self.new_entries.push(rec);
+            self.pend_entry(rec);
         }
         if iff {
             self.realize_ext_iff(decl)?;
@@ -233,7 +233,7 @@ impl<C: Core> Elab<C> {
         };
         self.add_handler_const(crate::env::Const { name, lparams: c.lparams.clone(), ty, kind: crate::env::Kind::Thm { value, all: crate::env::Block::Alone }, unsafe_: false })?;
         if !self.m.st_ref().names.prefix(name).is_anon() {
-            self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::Protected, name));
+            self.pend_entry(crate::record::Record::Tag(crate::record::Tag::Protected, name));
         }
         let reference = self.get_ref().clone();
         self.add_declaration_ranges(name, &reference, &Syntax::missing());
