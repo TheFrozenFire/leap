@@ -148,7 +148,6 @@ impl Stripe {
         cx.renamed.insert(index, output.renames.iter().map(|(stock, ours)| {
             (crate::info::name(&mut meta.st.names, stock), crate::info::name(&mut meta.st.names, ours))
         }).collect());
-        eprintln!("lane {}: {k} {module} restored at {:.3}", self.index, now());
         let [n, ingest, kernel, rest] = self.restores.get();
         self.restores.set([n + 1, ingest + (t1 - t0), kernel + (t2 - t1), rest + (crate::instr::count_with_workers() - t2)]);
         true
@@ -157,7 +156,7 @@ impl Stripe {
     pub(super) fn report_restores(&self) {
         let [n, ingest, kernel, rest] = self.restores.get();
         let [ingest, kernel, rest] = [ingest, kernel, rest].map(|x| x as f64 / 1e9);
-        eprintln!("checkpoint restores: {n} modules, ingest {ingest:.3} G, kernel {kernel:.3} G, metadata {rest:.3} G instructions");
+        eprintln!("restored {n} modules: ingest {ingest:.3} G, kernel {kernel:.3} G, metadata {rest:.3} G instructions");
     }
 
     pub(super) fn publish(&self, cx: &Cx, k: usize, module: &str, row: &Value, first: usize) {
@@ -187,7 +186,6 @@ impl Stripe {
         }
         fs::write(staging.join("status.json"), format!("{row}\n")).expect("write checkpoint status");
         fs::rename(staging, self.dir.join(k.to_string())).expect("publish module checkpoint");
-        eprintln!("lane {}: {k} {module} published at {:.3}", self.index, now());
     }
 }
 
@@ -287,10 +285,7 @@ impl Lane {
     /// The next module to restore or build, waiting for other lanes' checkpoints; none once every module is published.
     pub(super) fn next(&mut self, stripe: &Stripe) -> Option<usize> {
         loop {
-            if let Some(k) = self.queue.pop_front() {
-                eprintln!("lane {}: {k} begins at {:.3}", stripe.index, now());
-                return Some(k);
-            }
+            if let Some(k) = self.queue.pop_front() { return Some(k); }
             self.watch.drain();
             let mut best: Option<usize> = None;
             let mut unfinished = false;
@@ -323,5 +318,3 @@ impl Lane {
 fn read(dir: &Path, file: &str) -> Vec<u8> {
     fs::read(dir.join(file)).unwrap_or_else(|err| panic!("{}/{file}: {err}", dir.display()))
 }
-
-fn now() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("clock").as_secs_f64() }
