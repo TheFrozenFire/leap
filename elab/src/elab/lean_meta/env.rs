@@ -50,6 +50,7 @@ pub(super) fn restore_checkpoint(exts: &mut Exts, saved: Option<&Checkpoint>) {
     view.swap(exts);
 }
 mod compiler;
+mod epochs;
 pub(super) mod lifetimes;
 mod maps;
 pub(super) use realize::{cell_context, owned as retain_value, published as publish_value, retain_cell_value};
@@ -223,6 +224,65 @@ impl Binding {
     }
 }
 
+/// The current module's bindings, and the order Lean code made them in, so that finding the bindings an environment
+/// does not see costs what was bound since an environment last saw all of them.
+#[derive(Clone, Default)]
+struct BoundConstants {
+    map: Bindings,
+    /// Each binding made, with the newest constants epoch at the time: nondecreasing, as bindings at an epoch are made
+    /// once it exists.
+    log: im::Vector<(usize, u32)>,
+    /// An epoch whose environments see every binding of the map made before the log's length here.
+    seen_by: (usize, usize),
+}
+
+impl std::ops::Deref for BoundConstants {
+    type Target = Bindings;
+    fn deref(&self) -> &Bindings { &self.map }
+}
+
+impl BoundConstants {
+    fn insert(&mut self, n: u32, binding: Binding, newest: usize) {
+        self.log.push_back((newest, n));
+        self.map.insert(n, binding);
+    }
+
+    fn remove(&mut self, n: u32) -> Option<Binding> {
+        self.map.remove(&n)
+    }
+
+    /// The bindings after epoch `epoch0` that environments at `seen` do not see, and whether every other binding is
+    /// one they see.
+    fn unseen(&self, epochs: &epochs::EpochTree, epoch0: usize, seen: usize) -> (Vec<u32>, bool) {
+        // Bindings after `epoch0` were made after the log's entries at `epoch0` and before.
+        let after = self.log.binary_search_by(|&(e, _)| if e <= epoch0 { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater })
+            .unwrap_or_else(|i| i);
+        let (by, made) = self.seen_by;
+        let known = if epochs.sees(seen, by) { made } else { 0 };
+        let mut from = after.max(known);
+        if self.log.len() - from >= self.map.len() {
+            from = 0;
+        }
+        // Bindings made between `known` and `from` are not checked: they are from `epoch0` or before.
+        let mut all_seen = from == 0 || from == known;
+        let mut unseen = Vec::new();
+        let mut check = |n: u32, binding: &Binding| {
+            if epochs.sees(seen, binding.epoch) { return; }
+            if binding.epoch > epoch0 { unseen.push(n); } else { all_seen = false; }
+        };
+        if from == 0 {
+            for (&n, binding) in self.map.iter() { check(n, binding); }
+        } else {
+            let mut checked = rustc_hash::FxHashSet::default();
+            for &(_, n) in self.log.skip(from).iter() {
+                if !checked.insert(n) { continue; }
+                if let Some(binding) = self.map.get(&n) { check(n, binding); }
+            }
+        }
+        (unseen, all_seen)
+    }
+}
+
 struct Constants {
     bindings: Bindings,
     epoch_scope: usize,
@@ -298,20 +358,23 @@ pub struct Exts {
     /// them each scoped extension's state has had applied: a state takes them when it is read.
     scope_log: Shared<Vec<ScopeOp>>,
     scope_seen: Shared<FxHashMap<usize, usize>>,
-    /// The constants epoch: how many times Lean code has added constants. An environment object carries the epoch it
-    /// was made at, and does not see the constants Lean code added later (Lean's environments are values).
-    pub epoch: usize,
+    /// Each extension's state with the scope changes it lacked, as the last deferred diagnostic that pinned the
+    /// extension took it (`caught_up_pins`), with what it was made from. A native backtracking point restores the
+    /// module's states (`restore_checkpoint`), dropping the scope changes they took; the next diagnostic it pins from
+    /// the same states takes the state from here.
+    pinned_catch_ups: FxHashMap<usize, PinnedCatchUp>,
+    /// The constants epochs and their ancestry: an epoch for each time Lean code added constants. An environment
+    /// object carries the epoch it was made at, and sees the constants added at that epoch and its ancestors (Lean's
+    /// environments are values).
+    epochs: epochs::EpochTree,
     /// The epoch of the environment in force in the native elaborator.
     current_epoch: usize,
     /// Published native declarations already visible to frames of the current forwarded command.
     forwarded_prefix: Option<usize>,
     /// The explicit extension states of the current forwarded command's Lean environment.
     forwarded_exts: Option<State>,
-    /// A constants epoch normally extends its immediate predecessor. A fork records the
-    /// earlier environment that the caller restored before adding the next declaration.
-    forks: im::OrdMap<usize, usize>,
     /// The epoch at which Lean code, or a command it elaborated natively, added each constant.
-    added_at: Bindings,
+    added_at: BoundConstants,
     /// The highest constants epoch the environments of the Lean frames that finished during the running native call
     /// ended at (`Out.env`): what Lean code the native elaborator ran for its Lean caller added and kept. Each
     /// native callback and each Lean command counts afresh.
@@ -526,6 +589,7 @@ impl Exts {
             env.input = None;
             env.extensions = None;
         }
+        self.pinned_catch_ups.clear();
         self.checked_env = None;
         for (_, o) in self.consts.drain() { dec(o); }
         loop {
@@ -663,6 +727,18 @@ pub(super) fn capture_diagnostic_environment<C: Core>(rt: &mut Rt<H<C>>, module:
     Ok(DiagnosticEnvironmentInput { env, base })
 }
 
+/// A module state with the scope changes it lacked (`Exts::pinned_catch_ups`), and what it was made from: the module
+/// state, the module's records it had taken and those of the module then, how much of the scope log it had applied
+/// and the log (kept, so that its contents stay those it had).
+struct PinnedCatchUp {
+    from: State,
+    applied: Option<usize>,
+    records: super::RecordKey,
+    seen: usize,
+    scope_log: Shared<Vec<ScopeOp>>,
+    caught_up: State,
+}
+
 /// The states `pinned` with the scope changes each had not had applied when it was pinned, as Lean's environment has
 /// them at once: a scoped extension of the pinned environment reads as the scopes were. A diagnostic materializes in
 /// the declaration it was thrown in, before the module's scopes change again; the module's states take them too.
@@ -670,10 +746,25 @@ fn caught_up_pins<C: Core>(rt: &mut Rt<H<C>>, pinned: &PinnedStates) -> R<Extens
     let behind: Vec<usize> = pinned.states.keys().copied()
         .filter(|i| pinned.scope_seen.get(i).copied().unwrap_or(0) < pinned.scope_log).collect();
     let mut states = pinned.states.clone();
+    let module = { let e = rt.elab(); e.m.st_ref().names.display(e.module).to_string() };
+    let records = record_key(&module);
     for i in behind {
-        let Some(s) = rt.host.exts.base.get(&i).map(|s| s.0) else { continue };
-        let s = scope_catch_up(rt, i, s)?;
-        states.insert(i, State::retain(s));
+        let Some(from) = rt.host.exts.base.get(&i).cloned() else { continue };
+        let exts = &rt.host.exts;
+        let applied = exts.applied.get(&i).map(|&(_, n)| n);
+        let seen = exts.scope_seen.get(&i).copied().unwrap_or(0);
+        let made = exts.pinned_catch_ups.get(&i).filter(|c| c.from.0 == from.0 && c.applied == applied && c.records == records
+            && c.seen == seen && Shared::ptr_eq(&c.scope_log, &exts.scope_log));
+        let caught_up = match made {
+            Some(c) => c.caught_up.clone(),
+            None => {
+                let caught_up = State::retain(scope_catch_up(rt, i, from.0)?);
+                let scope_log = rt.host.exts.scope_log.clone();
+                rt.host.exts.pinned_catch_ups.insert(i, PinnedCatchUp { from, applied, records, seen, scope_log, caught_up: caught_up.clone() });
+                caught_up
+            }
+        };
+        states.insert(i, caught_up);
     }
     Ok(states)
 }
@@ -1306,13 +1397,14 @@ fn env_epoch(env: O) -> usize {
 }
 
 impl Exts {
-    fn sees_epoch(&self, mut seen: usize, added: usize) -> bool {
-        while added < seen {
-            let Some((&fork, &parent)) = self.forks.get_prev(&seen) else { return true };
-            if added >= fork { return true; }
-            seen = parent;
-        }
-        added == seen
+    /// The newest constants epoch.
+    pub fn epoch(&self) -> usize {
+        self.epochs.last()
+    }
+
+    /// Whether an environment at constants epoch `seen` sees what was added at epoch `added`.
+    fn sees_epoch(&self, seen: usize, added: usize) -> bool {
+        self.epochs.sees(seen, added)
     }
 
     fn hidden_at(&self, consts: O, n: Name) -> bool {
@@ -1326,33 +1418,48 @@ impl Exts {
     }
 
     fn enter_constants_epoch_with_ownership(&mut self, module: Name, parent: usize, names: impl IntoIterator<Item = (Name, bool)>) -> usize {
-        self.epoch += 1;
-        if parent != self.epoch - 1 { self.forks.insert(self.epoch, parent); }
+        let epoch = self.epochs.enter(parent);
         for (n, owns_installation) in names {
             // A forwarded command can publish a declaration already installed by a nested
             // frame. Both branches refer to that installation until it is retracted.
             let binding = match self.added_at.get(&n.0) {
-                Some(b) if b.epoch == self.epoch || self.sees_epoch(parent, b.epoch) => continue,
-                Some(b) => b.on_branch(self.epoch),
-                None => Binding { owns_installation, ..Binding::new(module, self.epoch) },
+                Some(b) if b.epoch == epoch || self.sees_epoch(parent, b.epoch) => continue,
+                Some(b) => b.on_branch(epoch),
+                None => Binding { owns_installation, ..Binding::new(module, epoch) },
             };
-            self.added_at.insert(n.0, binding);
+            self.added_at.insert(n.0, binding, epoch);
         }
-        self.current_epoch = self.epoch;
+        self.current_epoch = epoch;
         self.envs.clear();
-        self.epoch
+        epoch
+    }
+
+    /// Discard the bindings after epoch `epoch0` that environments at `seen`, with constants `restored`, do not see:
+    /// the installations that leave with them, by name.
+    fn retract_unseen(&mut self, epoch0: usize, seen: usize, restored: &Constants, keep: &dyn Fn(u32) -> bool) -> Vec<(u32, Binding)> {
+        let (changed, all_seen) = self.added_at.unseen(&self.epochs, epoch0, seen);
+        if !changed.is_empty() {
+            self.envs.clear();
+        }
+        let retracted = changed.iter().filter(|&&n| !keep(n))
+            .filter_map(|&n| self.retract_binding(n, epoch0, restored).map(|b| (n, b))).collect();
+        // A retracted binding gives way to the earlier one the environment has, or to one from `epoch0` or before.
+        if all_seen && changed.iter().all(|n| self.added_at.get(n).is_none_or(|b| self.sees_epoch(seen, b.epoch))) {
+            self.added_at.seen_by = (seen, self.added_at.log.len());
+        }
+        retracted
     }
 
     /// Discard the binding introduced in this frame. Return the installation only when no
     /// earlier binding keeps it and the constants epoch machinery owns it.
     fn retract_binding(&mut self, n: u32, epoch0: usize, restored: &Constants) -> Option<Binding> {
-        let binding = self.added_at.remove(&n).expect("a changed binding");
+        let binding = self.added_at.remove(n).expect("a changed binding");
         let seen = realize::epoch(restored.epoch_scope);
         let kept = restored.bindings.get(&n).filter(|kept| {
             std::rc::Rc::ptr_eq(&kept.retired, &binding.retired) && self.sees_epoch(seen, kept.epoch)
         }).or_else(|| binding.before(epoch0));
         if let Some(kept) = kept {
-            self.added_at.insert(n, kept.clone());
+            self.added_at.insert(n, kept.clone(), self.epoch());
             return None;
         }
         binding.owns_installation.then_some(binding)
@@ -1540,21 +1647,16 @@ pub(super) fn select_constants_epoch<C: Core>(rt: &mut Rt<H<C>>, env: O) -> usiz
 /// as `#eval` does with its `_eval`). They leave the meta layer's caches.
 pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R<Vec<Name>> {
     let seen = select_constants_epoch(rt, env);
-    if rt.host.exts.epoch == epoch0 {
+    if rt.host.exts.epoch() == epoch0 {
         return Ok(Vec::new());
     }
     let restored = unsafe { &*(external_data(env_constants(env)) as *const Constants) };
-    let changed: Vec<u32> = rt.host.exts.added_at.iter()
-        .filter(|(_, binding)| binding.epoch > epoch0 && !rt.host.exts.sees_epoch(seen, binding.epoch))
-        .map(|(&n, _)| n).collect();
     // A realization stays the module's: Lean memoizes it for every branch, which replays it on demand.
-    let changed: Vec<u32> = { let e = rt.elab(); changed.into_iter().filter(|&n| !e.realized_consts.contains(&Name(n))).collect() };
-    if !changed.is_empty() {
-        rt.host.exts.envs.clear();
-    }
+    let realized = std::mem::take(&mut rt.elab().realized_consts);
+    let retracted = rt.host.exts.retract_unseen(epoch0, seen, restored, &|n| realized.contains(&Name(n)));
+    rt.elab().realized_consts = realized;
     let mut dropped = Vec::new();
-    for n in changed {
-        let Some(binding) = rt.host.exts.retract_binding(n, epoch0, restored) else { continue };
+    for (n, binding) in retracted {
         dropped.push(n);
         if std::rc::Rc::strong_count(&binding.retired) > 1 && binding.retired.get().is_none() {
             let private = constant_info(&mut rt.host, Name(n)).map(State::retain);
@@ -1569,7 +1671,7 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R
         }
     }
     if !dropped.is_empty() && rt.trace_frames {
-        let epoch = rt.host.exts.epoch;
+        let epoch = rt.host.exts.epoch();
         let names = &rt.elab().m.st_ref().names;
         eprintln!("[env] dropped (epochs {epoch0}..{epoch} seen {seen}): {:?}", dropped.iter().map(|&n| names.display(Name(n))).collect::<Vec<_>>());
     }
@@ -2454,7 +2556,12 @@ fn ir_entries<C: Core>(rt: &mut Rt<H<C>>, module: usize, name: &str) -> Option<O
 }
 
 fn record_count(module: &str) -> usize {
-    super::RECORDS.with(|records| records.borrow().get(module).map_or(0, |log| log.key.count))
+    record_key(module).count
+}
+
+/// The identity of the records log of module `module`: its length and the revision that made it.
+fn record_key(module: &str) -> super::RecordKey {
+    super::RECORDS.with(|records| records.borrow().get(module).map_or_else(Default::default, |log| log.key))
 }
 
 fn ensure_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
@@ -3321,6 +3428,7 @@ pub(super) fn forget_import_option_states<C: Core>(rt: &mut Rt<H<C>>) {
 fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.found.clear();
     rt.host.exts.carried.clear();
+    rt.host.exts.pinned_catch_ups.clear();
     rt.host.exts.scope_log.clear();
     rt.host.exts.scope_seen.clear();
     rt.host.exts.base.clear();
@@ -4941,7 +5049,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let state = a[3] as O;
         let env = unsafe { ctor_get(*cell_val(state), 0) };
         // A command can restore its Lean environment and retry before the enclosing frame returns.
-        if env_epoch(env) != rt.host.exts.epoch {
+        if env_epoch(env) != rt.host.exts.epoch() {
             super::forget_unseen(rt, 0, env).map_err(lean_rt::interp::Trap)?;
         }
         // The auxiliary declarations the native elaborator made for the command's Lean code so far are in Lean's

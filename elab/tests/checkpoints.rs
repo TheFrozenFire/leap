@@ -27,6 +27,12 @@ fn instance_reducibility_is_visible_from_header_onward() {
     check_project(&[("CompPoly", include_str!("fixtures/instance_header_reducibility.lean"))]);
 }
 
+/// Lean code that restores earlier environments thousands of times sees the declarations it kept and none it dropped.
+#[test]
+fn backtracking_lean_code_sees_what_it_kept() {
+    check_project(&[("CompPoly", include_str!("fixtures/epoch_backtracking.lean"))]);
+}
+
 #[test]
 fn declarations_compile_in_their_own_module() {
     let project = check_project(&[

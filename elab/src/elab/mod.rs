@@ -154,8 +154,9 @@ pub struct Scope {
 pub trait ParserFrontend<C: crate::core::Core> {
     /// Apply `effects` to the parser state at once.
     fn apply(&mut self, e: &mut Elab<C>, effects: Vec<command::ParserEffect>) -> Result<(), String>;
-    /// Take the entries and activations of the environment layers `dropped` says Lean code dropped out of the parser
-    /// state, as they leave the parser extension's state of the environments that had them.
+    /// Take the changes of the environment layers `dropped` says Lean code dropped (entries, activations, scopes pushed
+    /// and popped) out of the parser state, as they leave the parser extension's state of the environments that had
+    /// them.
     fn drop_layers(&mut self, e: &mut Elab<C>, dropped: &dyn Fn(RecordLayer) -> bool) -> Result<(), String>;
 }
 
@@ -350,12 +351,15 @@ pub struct Elab<C: Core> {
     pub scopes: Vec<command::OuterScope>,
     /// Changes whenever `scopes` does (a scope pushed or popped, Lean's scopes taken up).
     pub scope_generation: u64,
+    /// The scopes open in the parser view: `scopes`' depth, except while Lean code elaborates commands on scopes of
+    /// its own (`liftCommandElabM`'s), which the file's parser does not see.
+    pub parser_scopes: usize,
     /// The effects of the commands since `take_effects`.
     pub effects: command::CommandEffects,
-    /// The command's realizations, each with the constants and entries it added, in order: a realization outlives
-    /// the backtracking that restores the environment around it (Lean's realization context), so its effects are the
-    /// command's while the environment keeps its constants.
-    pub(in crate::elab) realized_effects: Vec<(Vec<crate::env::Const>, command::TaggedEntries)>,
+    /// The realizations a restore of the environment took back and no request realized again since: the restored
+    /// environment lacks them, so the next request realizes them again (Lean's realization context hands back their
+    /// constants and the environment takes them anew).
+    pub(in crate::elab) dropped_realized: rustc_hash::FxHashSet<Name>,
     /// The parser state the current command was parsed in, for the syntax commands and quotations.
     /// The macro scope the command being elaborated runs under (`elabCommand`'s `withFreshMacroScope`), which its
     /// quotations take.
@@ -665,6 +669,7 @@ impl<C: Core> Elab<C> {
             project_options: Vec::new(),
             scopes: Vec::new(),
             scope_generation: 0,
+            parser_scopes: 0,
             file_namespaces: rustc_hash::FxHashSet::default(),
             new_namespaces: Vec::new(),
             new_entries: Vec::new(),
@@ -674,7 +679,7 @@ impl<C: Core> Elab<C> {
             suppress_tactic_hygiene: false,
             command_aux_name_idx: 1,
             effects: command::CommandEffects::default(),
-            realized_effects: Vec::new(),
+            dropped_realized: Default::default(),
             command_scope: 0,
             parser_view: None,
             file_text: "".into(),
