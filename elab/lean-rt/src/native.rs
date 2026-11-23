@@ -674,11 +674,13 @@ impl<H: Host> Rt<H> {
         }
     }
 
-    /// The functions that ran from their IR in this run (the interpreter prepared their code), by name, with the address
-    /// of their declaration and whether they have native code now (installed after they ran).
+    /// The functions that ran from their IR in this run (the interpreter prepared their code, or ran their body inline in
+    /// another's), by name, with the address of their declaration and whether they have native code now (installed after
+    /// they ran).
     pub fn ran_from_ir(&self) -> Vec<(String, usize, bool)> {
-        self.fns.iter().filter(|f| f.code.is_some() && matches!(f.kind, Kind::Ir) && !f.host)
-            .map(|f| (crate::name::name_string(f.name), f.head.as_ref().map_or(0, |h| h.source() as usize), f.native.is_some())).collect()
+        self.fns.iter().enumerate()
+            .filter(|&(g, f)| (f.code.is_some() || self.inlined_ir.contains(&(g as u32))) && matches!(f.kind, Kind::Ir) && !f.host)
+            .map(|(_, f)| (crate::name::name_string(f.name), f.head.as_ref().map_or(0, |h| h.source() as usize), f.native.is_some())).collect()
     }
 
     /// The functions installed when their declaration was added, after their library loaded.

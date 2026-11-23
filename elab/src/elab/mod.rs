@@ -320,6 +320,10 @@ pub struct Elab<C: Core> {
     pub m: C,
     reference: Syntax,
     messages: log::MessageLog,
+    /// The message logs of the command's snapshot tasks (`Core.logSnapshotTask`), in the order it started them.
+    task_logs: Vec<log::MessageLog>,
+    /// The `elab_command`s running, which report the task logs started inside them.
+    commands_running: usize,
     pending_diagnostics: lean_meta::Captures,
     traces: lean_meta::traces::Traces,
     module_messages: log::ModuleMessages,
@@ -677,6 +681,8 @@ impl<C: Core> Elab<C> {
             m,
             reference: Syntax::missing(),
             messages: Default::default(),
+            task_logs: Vec::new(),
+            commands_running: 0,
             pending_diagnostics: Default::default(),
             traces: Default::default(),
             module_messages: Default::default(),

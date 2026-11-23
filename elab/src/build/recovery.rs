@@ -65,6 +65,11 @@ fn remove_if_present(path: &Path) -> std::io::Result<()> {
 pub(crate) fn supervise(args: &[String]) -> i32 {
     let out = Path::new(args.get(5).expect("build PROJECT EXPORT META PARSE KERNEL OUT [MODULE…]"));
     fs::create_dir_all(out).expect("create OUT");
+    if std::env::var_os("LEAP_BUILD_STRIPE").is_none()
+        && let Some(lanes) = std::env::var("LEAP_BUILD_LANES").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&n| n > 1)
+    {
+        return lanes::run(args, out, lanes);
+    }
     let work = out.join(format!(".recovery-{}", std::process::id()));
     fs::create_dir(&work).expect("create build recovery directory");
     let work = WorkDir(work.canonicalize().expect("build recovery directory"));
@@ -173,7 +178,7 @@ fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
 }
 
 pub(super) fn remove_outputs(out: &Path, module: &str) -> std::io::Result<()> {
-    for suffix in ["bin", "checkpoint.bin", "jsonl", "entries", "diff.json"] {
+    for suffix in ["bin", "jsonl", "diff.json"] {
         remove_if_present(&out.join(format!("{module}.{suffix}")))?;
     }
     Ok(())
@@ -218,5 +223,85 @@ impl Recovery {
         if let Some(dir) = &self.dir {
             remove_if_present(&dir.join("active.json")).expect("clear build position");
         }
+    }
+}
+
+/// A build split over lanes: each a supervisor of its own, building the modules it claims and restoring the others
+/// from the lanes' shared checkpoints (`checkpoint::Lane`). OUT gets the modules' outputs and their status rows in
+/// build order.
+mod lanes {
+    use std::{fs, path::Path, process::Command};
+
+    pub(super) fn run(args: &[String], out: &Path, lanes: usize) -> i32 {
+        let root = out.join("lanes");
+        if root.exists() { fs::remove_dir_all(&root).expect("discard earlier lanes"); }
+        let checkpoints = root.join("checkpoints");
+        fs::create_dir_all(&checkpoints).expect("create lane checkpoints");
+        fs::create_dir_all(out.join("artifacts")).expect("create the build's artifact store");
+        std::os::unix::fs::symlink("../../artifacts", checkpoints.join("artifacts")).expect("link the lanes' artifact store");
+        let exe = std::env::current_exe().expect("this executable");
+        let mut children = Vec::new();
+        for i in 0..lanes {
+            let mut lane_args = args.to_vec();
+            lane_args[5] = root.join(i.to_string()).to_string_lossy().into_owned();
+            let child = Command::new(&exe).arg("build").args(&lane_args)
+                .env("LEAP_BUILD_STRIPE", format!("{i}/{lanes}")).env("LEAP_BUILD_CHECKPOINTS", &checkpoints)
+                .spawn().expect("start a build lane");
+            children.push(child);
+        }
+        let mut code = 0;
+        for mut c in children {
+            let status = c.wait().expect("wait for a build lane");
+            if !status.success() { code = status.code().unwrap_or(1); }
+        }
+        // Status rows in build order, from the checkpoints every lane published.
+        let mut rows: Vec<(usize, String)> = fs::read_dir(&checkpoints).expect("lane checkpoints").filter_map(|e| {
+            let e = e.ok()?;
+            let k: usize = e.file_name().to_str()?.parse().ok()?;
+            Some((k, fs::read_to_string(e.path().join("status.json")).ok()?))
+        }).collect();
+        rows.sort_by_key(|r| r.0);
+        fs::write(out.join("status.jsonl"), rows.into_iter().map(|r| r.1).collect::<String>()).expect("write status.jsonl");
+        // Each module's outputs, from the lane that built it.
+        for i in 0..lanes {
+            let Ok(dir) = fs::read_dir(root.join(i.to_string())) else { continue };
+            for e in dir.flatten() {
+                let name = e.file_name();
+                if !e.path().is_file() || !name.to_string_lossy().contains('.') || name == "status.jsonl" || name == "trace.jsonl" { continue; }
+                let target = out.join(&name);
+                if !target.exists() { let _ = fs::hard_link(e.path(), &target); }
+            }
+        }
+        merge_traces(&root, out, lanes);
+        code
+    }
+
+    /// The lanes' `trace.jsonl` as one: the largest lane startup, charged per core; each module's units from the lane
+    /// that built it; and each restored module's cost, the median over the lanes that restored it.
+    fn merge_traces(root: &Path, out: &Path, lanes: usize) {
+        use serde_json::Value;
+        let mut startup: Option<Value> = None;
+        let mut units = Vec::new();
+        let mut restores: std::collections::BTreeMap<String, Vec<u64>> = Default::default();
+        for i in 0..lanes {
+            let Ok(text) = fs::read_to_string(root.join(i.to_string()).join("trace.jsonl")) else { continue };
+            for line in text.lines() {
+                let unit: Value = serde_json::from_str(line).expect("lane trace unit");
+                match unit["stage"].as_str() {
+                    Some("startup") => if startup.as_ref().is_none_or(|s| s["instructions"].as_u64() < unit["instructions"].as_u64()) { startup = Some(unit) },
+                    Some("restore") => restores.entry(unit["module"].as_str().expect("restored module").to_owned()).or_default()
+                        .push(unit["instructions"].as_u64().expect("restore instructions")),
+                    _ => units.push(unit),
+                }
+            }
+        }
+        let mut text = String::new();
+        for unit in startup.into_iter().chain(units) { text += &format!("{unit}\n"); }
+        for (module, mut costs) in restores {
+            costs.sort_unstable();
+            let unit = serde_json::json!({"unit": format!("{module}/restore"), "module": module, "stage": "restore", "instructions": costs[costs.len() / 2]});
+            text += &format!("{unit}\n");
+        }
+        fs::write(out.join("trace.jsonl"), text).expect("write trace.jsonl");
     }
 }

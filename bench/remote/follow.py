@@ -26,7 +26,7 @@ next_copy = 0
 def copy_checkpoints():
     return subprocess.Popen([
         'rsync', '-az', '--delay-updates', '--ignore-existing', '--timeout=120',
-        '--include=/[0-9]*/***', '--exclude=*',
+        '--include=/[0-9]*/***', '--include=/artifacts/', '--include=/artifacts/*.leap', '--exclude=*',
         '-e', f'ssh -F {shlex.quote(config)}', f'{vm}:{jobdir}/checkpoints/', checkpoint + '/',
     ], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
 

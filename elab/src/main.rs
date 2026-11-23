@@ -1,3 +1,4 @@
+use leap_elab::artifact;
 mod build;
 mod shared;
 mod elab;

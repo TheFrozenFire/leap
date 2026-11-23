@@ -418,9 +418,8 @@ impl<C: Core> Elab<C> {
     /// Start the empty log of a speculative computation, including inside a Lean callback.
     pub(in crate::elab) fn isolate_messages(&mut self) -> R<()> {
         let mut log = MessageLog::default();
-        let me = self as *const Elab<C>;
         if Meta::<C>::loaded() && let Some(mut meta) = Meta::enter(self)
-            && meta.entered_from(me) && meta.rt.host.message_scope.is_some()
+            && meta.reentered() && meta.rt.host.message_scope.is_some()
         {
             let rt = &mut meta.rt;
             let empty = rt.call(rt.host.fns.messages.empty, &[]).map_err(|Trap(t)| crate::meta::Ex::error(t))?;
@@ -428,6 +427,30 @@ impl<C: Core> Elab<C> {
         }
         self.messages = log;
         Ok(())
+    }
+
+    /// Append the messages of an isolated log to the restored caller's log.
+    pub(in crate::elab) fn append_messages(&mut self, branch: MessageLog) -> R<()> {
+        if branch.len() == 0 {
+            return Ok(());
+        }
+        if let Some(log) = &branch.lean {
+            let mut meta = Meta::enter(self).expect("a Lean message log belongs to a live runtime");
+            let rt = &mut meta.rt;
+            let appended = (|| {
+                let original = current(rt)?;
+                let append = fun(rt, "Lean.MessageLog.append");
+                let merged = env::State(rt.call_borrowing(append, &[original.0 as u64, log.0.0 as u64])? as O);
+                install(rt, merged.0)
+            })();
+            drop(meta);
+            appended.map_err(|Trap(t)| crate::meta::Ex::error(t))
+        } else {
+            for m in branch.iter() {
+                self.messages.push_shared(m.clone());
+            }
+            Ok(())
+        }
     }
 
     /// Append the unreported warnings from an isolated log to the restored caller's log.
@@ -466,9 +489,8 @@ lean_rt::prim! {
 
 pub(in crate::elab) fn has_errors<C: Core>(el: &mut Elab<C>) -> R<bool> {
     if el.messages.lean.is_some() { return Ok(el.messages.has_errors()); }
-    let me = el as *const Elab<C>;
     if Meta::<C>::loaded() && let Some(mut meta) = Meta::enter(el)
-        && meta.entered_from(me) && let Some(caller) = meta.rt.host.message_scope
+        && meta.reentered() && let Some(caller) = meta.rt.host.message_scope
     {
         let rt = &mut meta.rt;
         let result = caller.get(rt).and_then(|log| rt.call_borrowing(rt.host.fns.messages.has_errors, &[log.0 as u64]));
