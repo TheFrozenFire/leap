@@ -238,8 +238,10 @@ pub struct MetaHost<C: Core> {
     /// Instructions synchronizing the engine and Lean's metavariable contexts in the declaration.
     sync_instr: u64,
     /// The parsing calls in progress and `LeapMeta`'s parser helpers.
-    parsing: parser::Parsing,
+    parsing: parser::Parsing<C>,
     parsing_fns: parser::Fns,
+    /// The parsers written in Lean the native parser runs, by handle (persistent).
+    lean_parsers: Vec<O>,
     /// The `Core.State` reference of the Lean code running the native elaborator, whose macro scopes a Lean
     /// tactic the native elaborator runs in turn continues. A shared cell: the native elaborator reads it through the
     /// meta layer's own handle (`Meta::get`) while a primitive's `&mut Rt` is live, which a store through that
@@ -319,6 +321,13 @@ fn retain_from<T>(v: &mut Vec<T>, at: usize, keep: impl Fn(&T) -> bool) {
 /// name generator's index and parents, and the heartbeats it replaced.
 type TaskMark = (usize, usize, usize, usize, Vec<usize>, Option<crate::meta::Heartbeats>);
 
+/// What a suspended Lean task keeps for its next switch: what it holds of the layer and the elaborator, and its
+/// context.
+struct FiberContext<C: Core> {
+    hold: lend::Hold<C>,
+    task: Option<Box<TaskContext<C>>>,
+}
+
 /// What a Lean task's elaboration has of its own while another task runs, as a thread of its own has in stock: the
 /// world of metavariable assignments it is in (relative to `Core::origin`, `None` for a task that has not run, which
 /// continues the world of the task that starts it), the elaborator's term state and the engine's registers, the
@@ -332,7 +341,7 @@ struct TaskContext<C: Core> {
     generation: u64,
     world: Option<C::Snap>,
     elaboration: TaskElaboration<C>,
-    calls: TaskCalls,
+    calls: TaskCalls<C>,
 }
 
 /// The part of a task's context that a declaration's terms make up, which ends with the declaration.
@@ -360,11 +369,11 @@ impl<C: Core> Drop for TaskElaboration<C> {
 }
 
 /// The host's state of the native calls running in a task (`MetaHost`'s fields of the same names).
-struct TaskCalls {
+struct TaskCalls<C: Core> {
     tasks: Vec<TaskMark>,
     core_depth: u32,
     simp_runs: Vec<simp::ActiveRun>,
-    parsing: parser::Parsing,
+    parsing: parser::Parsing<C>,
     core_state: Option<O>,
     info_conv: Option<Box<info::Conv>>,
     realizing: Vec<Option<crate::name::Name>>,
@@ -415,54 +424,11 @@ impl<C: Core> TaskContext<C> {
         }
     }
 
-    /// Exchange the running task's context with this one, except the world.
-    fn exchange(&mut self, rt: &mut Rt<MetaHost<C>>) {
-        use std::mem::swap;
-        let h = &mut rt.host;
-        let c = &mut self.calls;
-        macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut h.$f, &mut c.$f);)* } }
-        fields!(tasks, core_depth, simp_runs, parsing, info_conv, realizing, command, command_aux, adds_native, eval_envs,
-            eval_envs_held, term_states, unfold_failure, fresh_marks, message_scope, forward_depth, forwarded_parser_entries);
-        // Native code holds the cell; the task's Lean caller is its value.
-        c.core_state = h.core_state.replace(c.core_state);
-        let e = &mut self.elaboration;
-        swap(&mut h.hs.renamed, &mut e.renamed);
-        swap(&mut h.hs.lmvar_log, &mut e.lmvar_log);
-        swap(&mut h.hs.lmvar_logged, &mut e.lmvar_logged);
-        swap(&mut h.sync, &mut e.sync);
-        let el = h.elab_held();
-        el.swap_task_term(&mut e.term);
-        el.m.swap_task_registers(&mut e.registers);
-        el.m.switch_task_caches(&mut e.registers);
-    }
-}
-
-impl Drop for TaskCalls {
-    fn drop(&mut self) {
-        for o in self.forwarded_parser_entries.drain(..) { dec(o); }
-    }
-}
-
-impl<C: Core> Host for MetaHost<C> {
-    fn cell_context(rt: &mut Rt<Self>) -> usize { env::cell_context(rt) }
-    /// Printed output goes into the message lines of the module elaborating.
-    fn console(rt: &mut Rt<Self>, fd: i32, b: &[u8]) -> std::io::Result<()> {
-        if rt.host.console_to_process || !rt.host.has_elab() {
-            return lean_rt::prims::io::write_process(rt, fd, b);
-        }
-        rt.elab().print_console(&String::from_utf8_lossy(b));
-        Ok(())
-    }
-    fn retain_cell_value(rt: &mut Rt<Self>, value: O, previous: O) -> lean_rt::interp::R<O> { env::retain_cell_value(rt, value, previous) }
-    fn ext_value(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<O> {
-        handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw)
-    }
-    /// Each task keeps its own context (`TaskContext`), and the stack limit counts from its own stack.
-    fn switch_task(rt: &mut Rt<Self>, out: &mut lean_rt::tasks::HostState, into: &mut lean_rt::tasks::HostState, finished: bool, stack_top: Option<usize>) {
-        crate::stack::switch(stack_top);
-        let theirs = into.0.take().map(|b| b.downcast::<TaskContext<C>>().expect("the meta layer's task context"));
-        // Outside elaboration (the runtime's initializers) a task has no elaboration state.
-        if !rt.host.has_elab() { return; }
+    /// Switch from the running task to the one whose context is `theirs` (none for a task that has not run): the
+    /// running one's context, unless it `finished`. Outside elaboration (the runtime's initializers) a task has no
+    /// elaboration state.
+    fn switch(rt: &mut Rt<MetaHost<C>>, theirs: Option<Box<Self>>, finished: bool) -> Option<Box<Self>> {
+        if !rt.host.has_elab() { return None; }
         let generation = rt.elab().reset_generation;
         let mut next = match theirs {
             Some(c) if c.generation == generation => c,
@@ -486,10 +452,68 @@ impl<C: Core> Host for MetaHost<C> {
         if let Some(world) = target {
             rt.elab().m.goto(&origin, &world);
         }
-        if !finished {
+        (!finished).then(|| {
             next.world = mine;
             next.generation = generation;
-            out.0 = Some(next);
+            next
+        })
+    }
+
+    /// Exchange the running task's context with this one, except the world.
+    fn exchange(&mut self, rt: &mut Rt<MetaHost<C>>) {
+        use std::mem::swap;
+        let h = &mut rt.host;
+        let c = &mut self.calls;
+        macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut h.$f, &mut c.$f);)* } }
+        fields!(tasks, core_depth, simp_runs, parsing, info_conv, realizing, command, command_aux, adds_native, eval_envs,
+            eval_envs_held, term_states, unfold_failure, fresh_marks, message_scope, forward_depth, forwarded_parser_entries);
+        // Native code holds the cell; the task's Lean caller is its value.
+        c.core_state = h.core_state.replace(c.core_state);
+        let e = &mut self.elaboration;
+        swap(&mut h.hs.renamed, &mut e.renamed);
+        swap(&mut h.hs.lmvar_log, &mut e.lmvar_log);
+        swap(&mut h.hs.lmvar_logged, &mut e.lmvar_logged);
+        swap(&mut h.sync, &mut e.sync);
+        let el = h.elab_held();
+        el.swap_task_term(&mut e.term);
+        el.m.swap_task_registers(&mut e.registers);
+        el.m.switch_task_caches(&mut e.registers);
+    }
+}
+
+impl<C: Core> Drop for TaskCalls<C> {
+    fn drop(&mut self) {
+        for o in self.forwarded_parser_entries.drain(..) { dec(o); }
+    }
+}
+
+impl<C: Core> Host for MetaHost<C> {
+    fn cell_context(rt: &mut Rt<Self>) -> usize { env::cell_context(rt) }
+    /// Printed output goes into the message lines of the module elaborating.
+    fn console(rt: &mut Rt<Self>, fd: i32, b: &[u8]) -> std::io::Result<()> {
+        if rt.host.console_to_process || !rt.host.has_elab() {
+            return lean_rt::prims::io::write_process(rt, fd, b);
+        }
+        rt.elab().print_console(&String::from_utf8_lossy(b));
+        Ok(())
+    }
+    fn retain_cell_value(rt: &mut Rt<Self>, value: O, previous: O) -> lean_rt::interp::R<O> { env::retain_cell_value(rt, value, previous) }
+    fn ext_value(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<O> {
+        handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw)
+    }
+    /// Each task keeps what it holds of the layer and the elaborator (`lend::Hold`) and its own context
+    /// (`TaskContext`), and the stack limit counts from its own stack.
+    fn switch_task(rt: &mut Rt<Self>, out: &mut lean_rt::tasks::HostState, into: &mut lean_rt::tasks::HostState, finished: bool, stack_top: Option<usize>) {
+        crate::stack::switch(stack_top);
+        let theirs = into.0.take().map(|b| *b.downcast::<FiberContext<C>>().expect("the meta layer's fiber context"));
+        let (mut hold, task) = match theirs {
+            Some(FiberContext { hold, task }) => (hold, task),
+            None => (lend::Hold::running(&rt.host), None),
+        };
+        let task = TaskContext::switch(rt, task, finished);
+        hold.exchange(&mut rt.host);
+        if !finished {
+            out.0 = Some(Box::new(FiberContext { hold, task }));
         }
     }
     /// A task runs on its own copy of Lean's state (`Core.wrapAsync`) and names what it adds from a child of the
@@ -1143,6 +1167,7 @@ impl<C: Core> Meta<C> {
             macro_methods: [0; 5],
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
+            lean_parsers: Vec::new(),
         };
         let images = image_index::imported(path.split(':').map(Into::into).collect(), &roots);
         let (mut rt, mut im) = lean_rt::load::load(host, images, |rt| {

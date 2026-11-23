@@ -43,6 +43,11 @@ pub trait Core: 'static {
     fn realization_environment(&mut self, imported: bool) -> crate::meta::realize::Environment;
     fn fork_realization(&mut self, env: &crate::meta::realize::Environment) -> Self;
     fn restore_realization(&mut self, inner: Self);
+    /// The engine itself.
+    fn engine(&mut self) -> &mut Meta;
+    /// An engine of `of`'s names and known constants holding nothing else, to hold another engine's data while that
+    /// one lends it (`std::mem::swap` with [`Core::engine`]).
+    fn vacant(of: &Meta) -> Self;
     /// A persistent environment checkpoint, independent of metavariable assignments.
     fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint;
     /// Declarations and overlay records appended since a checkpoint, to resume the suspended branch.
@@ -531,6 +536,8 @@ impl Core for Meta {
     fn realization_environment(&mut self, imported: bool) -> crate::meta::realize::Environment { Meta::realization_environment(self, imported) }
     fn fork_realization(&mut self, env: &crate::meta::realize::Environment) -> Self { Meta::fork_realization(self, env) }
     fn restore_realization(&mut self, inner: Self) { Meta::restore_realization(self, inner) }
+    fn engine(&mut self) -> &mut Meta { self }
+    fn vacant(of: &Meta) -> Self { Meta::vacant(of) }
     fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint { Meta::environment_checkpoint(self) }
     fn branch_entries(&self, base: &crate::meta::realize::Checkpoint) -> crate::meta::realize::BranchEntries { Meta::branch_entries(self, base) }
     fn resume_branch_entries(&mut self, entries: &crate::meta::realize::BranchEntries) { Meta::resume_branch_entries(self, entries); }
