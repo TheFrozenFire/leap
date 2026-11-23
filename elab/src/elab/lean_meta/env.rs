@@ -311,10 +311,18 @@ struct FindEntry {
     public: bool,
     generation: u64,
     value: O,
+    /// The objects Lean's lookups made of `value` (`Form`), null until made.
+    forms: [O; 3],
 }
 
+/// The objects Lean's lookups give of a constant: `find?`'s `some info`, `findConstVal?`'s `some val` and
+/// `findAsync?`'s `some async`. Lean objects are values, so one made for a memo entry serves its later lookups.
+#[derive(Clone, Copy)]
+enum Form { Info, Val, Async }
+
 const FIND_MEMO_BITS: u32 = 12;
-const NO_FIND: FindEntry = FindEntry { name: std::ptr::null_mut(), consts: std::ptr::null_mut(), public: false, generation: 0, value: std::ptr::null_mut() };
+const NO_FIND: FindEntry = FindEntry { name: std::ptr::null_mut(), consts: std::ptr::null_mut(), public: false, generation: 0,
+    value: std::ptr::null_mut(), forms: [std::ptr::null_mut(); 3] };
 
 impl Default for FindMemo {
     fn default() -> Self {
@@ -339,22 +347,27 @@ impl FindMemo {
         self.generation
     }
 
-    fn get(&self, name: O, consts: O, public: bool, generation: u64) -> Option<O> {
-        let e = &self.slots[Self::slot(name, consts)];
-        (e.name == name && e.consts == consts && e.public == public && e.generation == generation).then_some(e.value)
+    /// The slot of the entry of `name`, `consts` and `public` made under `generation`.
+    fn get(&self, name: O, consts: O, public: bool, generation: u64) -> Option<usize> {
+        let i = Self::slot(name, consts);
+        let e = &self.slots[i];
+        (e.name == name && e.consts == consts && e.public == public && e.generation == generation).then_some(i)
     }
 
-    fn insert(&mut self, name: O, consts: O, public: bool, generation: u64, value: O) {
+    /// Enter `value`: the slot of its entry.
+    fn insert(&mut self, name: O, consts: O, public: bool, generation: u64, value: O) -> usize {
         for o in [name, consts, value] { inc(o); }
         let i = Self::slot(name, consts);
-        let old = std::mem::replace(&mut self.slots[i], FindEntry { name, consts, public, generation, value });
+        let old = std::mem::replace(&mut self.slots[i], FindEntry { name, consts, public, generation, value, forms: NO_FIND.forms });
         if old.name.is_null() { self.filled.push(i as u32); }
         Self::release(old);
+        i
     }
 
     fn release(e: FindEntry) {
         if !e.name.is_null() {
             for o in [e.name, e.consts, e.value] { dec(o); }
+            for o in e.forms { if !o.is_null() { dec(o); } }
         }
     }
 
@@ -2038,6 +2051,11 @@ fn memo_generation<C: Core>(h: &mut H<C>) -> u64 {
 
 /// A retained constant, after this environment's visibility and hidden-target checks.
 pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<Option<Constant>> {
+    Ok(lookup_entry(rt, env, name)?.0)
+}
+
+/// `lookup_constant`, with the slot of the `FindMemo` entry that holds the constant now, if one does.
+fn lookup_entry<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<(Option<Constant>, Option<usize>)> {
     check_env(env)?;
     if !engine_environment(env) {
         let args = [env as u64, name as u64, 0];
@@ -2048,7 +2066,7 @@ pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<
         };
         let f = super::fun(rt, function);
         let found = owned(rt.call_borrowing(f, &args[..arity]))?;
-        return Ok((!found.borrow().is_scalar()).then(|| Constant::retain(found.borrow().field(0).raw())));
+        return Ok(((!found.borrow().is_scalar()).then(|| Constant::retain(found.borrow().field(0).raw())), None));
     }
     let id = realize::scope(env);
     let consts = env_constants(env);
@@ -2058,9 +2076,10 @@ pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<
         let generation = memo_generation(&mut rt.host);
         (generation, rt.host.exts.find_memo.get(name, consts, public, generation))
     });
-    if let Some((_, Some(value))) = memo {
+    if let Some((_, Some(i))) = memo {
+        let value = rt.host.exts.find_memo.slots[i].value;
         rt.host.grind_simprocs.read_constant(name, Some(value));
-        return Ok(Some(Constant::retain(value)));
+        return Ok((Some(Constant::retain(value)), Some(i)));
     }
     let n = native_name(&mut rt.host, name);
     // A frozen context other than the running one answers from its kept lookups, without forking its elaborator.
@@ -2082,16 +2101,44 @@ pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<
             value
         }
     };
+    let mut slot = None;
     if let (Some((generation, None)), Some(c)) = (memo, &value) {
         let bindings = unsafe { &(*(external_data(consts) as *const Constants)).bindings };
         if !bindings.contains_key(&n.0) && !rt.host.exts.added_at.contains_key(&n.0) && rt.host.elab_ref().m.finds_imported(n)
             && memo_generation(&mut rt.host) == generation
         {
-            rt.host.exts.find_memo.insert(name, consts, public, generation, c.0);
+            slot = Some(rt.host.exts.find_memo.insert(name, consts, public, generation, c.0));
         }
     }
     rt.host.grind_simprocs.read_constant(name, value.as_ref().map(|c| c.0));
-    Ok(value)
+    Ok((value, slot))
+}
+
+/// The object `form` of the constant `name` of `env` (both borrowed), or `none`: the one kept with the constant's
+/// `FindMemo` entry, made first when missing.
+fn find_form<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O, form: Form) -> R<O> {
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
+    let (Some(constant), slot) = lookup_entry(rt, env, name)? else { return Ok(bx(0)) };
+    if let Some(i) = slot {
+        let o = rt.host.exts.find_memo.slots[i].forms[form as usize];
+        if !o.is_null() {
+            inc(o);
+            return Ok(o);
+        }
+    }
+    let o = match form {
+        Form::Info => some(constant.into_object()),
+        Form::Val => {
+            inc(constant_val(constant.0));
+            some(constant_val(constant.0))
+        }
+        Form::Async => some(async_constant_info(&constant)),
+    };
+    if let Some(i) = slot {
+        inc(o);
+        rt.host.exts.find_memo.slots[i].forms[form as usize] = o;
+    }
+    Ok(o)
 }
 
 /// `SMap.map₂` of the constants map at `epoch` (borrowed): the current module's constants that Lean code at that
@@ -2286,11 +2333,7 @@ fn public_constant<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
 
 /// The constant `name` of `env` (both borrowed), an `Option ConstantInfo`.
 fn find_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<O> {
-    let _meter = super::meters::enter(super::meters::Kind::Environment);
-    Ok(match lookup_constant(rt, env, name)? {
-        Some(c) => some(c.into_object()),
-        None => bx(0),
-    })
+    find_form(rt, env, name, Form::Info)
 }
 lean_rt::prim! {
     /// `Environment.find? (env) (n) (skipRealize)`.
@@ -2316,14 +2359,7 @@ fn constant_val(ci: O) -> O {
 }
 /// `findConstVal? (env) (n)` (both borrowed): an `Option ConstantVal`.
 pub(super) fn find_const_val_in<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<O> {
-    let _meter = super::meters::enter(super::meters::Kind::Environment);
-    Ok(match lookup_constant(rt, env, name)? {
-        Some(c) => {
-            inc(constant_val(c.0));
-            some(constant_val(c.0))
-        }
-        None => bx(0),
-    })
+    find_form(rt, env, name, Form::Val)
 }
 lean_rt::prim! {
     fn find_const_val[C: Core](rt: H<C>, env: Obj, name: Obj, skip_realize: u8) -> Obj {
@@ -2349,12 +2385,11 @@ lean_rt::prim! {
         if !engine_environment(env.borrow().raw()) {
             return owned(rt.fallback(&[env.borrow().raw() as u64, name.borrow().raw() as u64, skip_realize as u64]));
         }
-        owned(find_async_in(rt, env.borrow().raw(), name.borrow().raw()))
+        Ok(unsafe { Obj::from_raw(find_form(rt, env.borrow().raw(), name.borrow().raw(), Form::Async)?) })
     }
 }
-fn find_async_in<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
-    let _meter = super::meters::enter(super::meters::Kind::Environment);
-    let Some(constant) = lookup_constant(rt, env, name)? else { return Ok(bx(0) as u64) };
+/// The `AsyncConstantInfo` of `constant`, with finished tasks.
+fn async_constant_info(constant: &Constant) -> O {
     let c = constant.0;
     let kind = info_kind(c);
     let name = unsafe { ctor_get(constant_val(c), 0) };
@@ -2364,7 +2399,7 @@ fn find_async_in<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
     let (sig, ci) = unsafe { (alloc_cell(TASK, constant_val(c), bx(0)), alloc_cell(TASK, c, bx(0))) };
     let o = mk(0, &[name, sig, ci], 1);
     unsafe { *ctor_scalar(o, 3, 0) = kind as u8 };
-    Ok(some(o) as u64)
+    o
 }
 
 /// Lean's `ConstantKind` of a `ConstantInfo` constructor.
@@ -5528,7 +5563,11 @@ mod import_tests {
         let g = stamp(&mut memo, &m, &bindings);
         memo.insert(name, consts, false, g, value);
         assert_eq!(stamp(&mut memo, &m, &bindings), g);
-        assert_eq!(memo.get(name, consts, false, g), Some(value));
+        let i = memo.get(name, consts, false, g).expect("the entry");
+        assert_eq!(memo.slots[i].value, value);
+        // A form made for the entry goes with it.
+        inc(value);
+        memo.slots[i].forms[Form::Info as usize] = some(value);
         assert_eq!(memo.get(name, consts, true, g), None);
         // Other bindings, and back to the entry's: the entry stays stale.
         let mut bound = bindings.clone();
