@@ -570,8 +570,9 @@ pub struct ZetaTrackSaved {
     infer_memo: Box<[(u32, u32, u64)]>,
 }
 
-/// A custom unfolding predicate on definitions (`Meta::can_unfold_custom`).
-pub type CanUnfold = Rc<dyn Fn(Name) -> bool>;
+/// A custom unfolding predicate on definitions (`Meta::can_unfold_custom`), which the engine lends itself to for the
+/// call.
+pub type CanUnfold = Rc<dyn Fn(&mut Meta, Name) -> bool>;
 
 /// The predicate and caches `exit_can_unfold` restores.
 pub struct CanUnfoldSaved {

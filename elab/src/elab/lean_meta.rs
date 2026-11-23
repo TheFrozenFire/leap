@@ -321,6 +321,13 @@ fn retain_from<T>(v: &mut Vec<T>, at: usize, keep: impl Fn(&T) -> bool) {
 /// name generator's index and parents, and the heartbeats it replaced.
 type TaskMark = (usize, usize, usize, usize, Vec<usize>, Option<crate::meta::Heartbeats>);
 
+/// What a suspended Lean task keeps for its next switch: what it holds of the layer and the elaborator, and its
+/// context.
+struct FiberContext<C: Core> {
+    hold: lend::Hold<C>,
+    task: Option<Box<TaskContext<C>>>,
+}
+
 /// What a Lean task's elaboration has of its own while another task runs, as a thread of its own has in stock: the
 /// world of metavariable assignments it is in (relative to `Core::origin`, `None` for a task that has not run, which
 /// continues the world of the task that starts it), the elaborator's term state and the engine's registers, the
@@ -417,6 +424,41 @@ impl<C: Core> TaskContext<C> {
         }
     }
 
+    /// Switch from the running task to the one whose context is `theirs` (none for a task that has not run): the
+    /// running one's context, unless it `finished`. Outside elaboration (the runtime's initializers) a task has no
+    /// elaboration state.
+    fn switch(rt: &mut Rt<MetaHost<C>>, theirs: Option<Box<Self>>, finished: bool) -> Option<Box<Self>> {
+        if !rt.host.has_elab() { return None; }
+        let generation = rt.elab().reset_generation;
+        let mut next = match theirs {
+            Some(c) if c.generation == generation => c,
+            // A task of an earlier declaration resumes with its native calls in none of its world: its terms are gone.
+            Some(mut c) => {
+                c.world = None;
+                c.elaboration = TaskElaboration::fork(rt);
+                c
+            }
+            None => Box::new(TaskContext::fork(rt)),
+        };
+        let target = next.world.take();
+        let m = &mut rt.elab().m;
+        let origin = m.origin();
+        let mine = (!finished).then(|| {
+            let snap = m.snapshot(&origin);
+            m.adopt_snapshot(&origin, &snap);
+            snap
+        });
+        next.exchange(rt);
+        if let Some(world) = target {
+            rt.elab().m.goto(&origin, &world);
+        }
+        (!finished).then(|| {
+            next.world = mine;
+            next.generation = generation;
+            next
+        })
+    }
+
     /// Exchange the running task's context with this one, except the world.
     fn exchange(&mut self, rt: &mut Rt<MetaHost<C>>) {
         use std::mem::swap;
@@ -459,39 +501,19 @@ impl<C: Core> Host for MetaHost<C> {
     fn ext_value(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<O> {
         handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw)
     }
-    /// Each task keeps its own context (`TaskContext`), and the stack limit counts from its own stack.
+    /// Each task keeps what it holds of the layer and the elaborator (`lend::Hold`) and its own context
+    /// (`TaskContext`), and the stack limit counts from its own stack.
     fn switch_task(rt: &mut Rt<Self>, out: &mut lean_rt::tasks::HostState, into: &mut lean_rt::tasks::HostState, finished: bool, stack_top: Option<usize>) {
         crate::stack::switch(stack_top);
-        let theirs = into.0.take().map(|b| b.downcast::<TaskContext<C>>().expect("the meta layer's task context"));
-        // Outside elaboration (the runtime's initializers) a task has no elaboration state.
-        if !rt.host.has_elab() { return; }
-        let generation = rt.elab().reset_generation;
-        let mut next = match theirs {
-            Some(c) if c.generation == generation => c,
-            // A task of an earlier declaration resumes with its native calls in none of its world: its terms are gone.
-            Some(mut c) => {
-                c.world = None;
-                c.elaboration = TaskElaboration::fork(rt);
-                c
-            }
-            None => Box::new(TaskContext::fork(rt)),
+        let theirs = into.0.take().map(|b| *b.downcast::<FiberContext<C>>().expect("the meta layer's fiber context"));
+        let (mut hold, task) = match theirs {
+            Some(FiberContext { hold, task }) => (hold, task),
+            None => (lend::Hold::running(&rt.host), None),
         };
-        let target = next.world.take();
-        let m = &mut rt.elab().m;
-        let origin = m.origin();
-        let mine = (!finished).then(|| {
-            let snap = m.snapshot(&origin);
-            m.adopt_snapshot(&origin, &snap);
-            snap
-        });
-        next.exchange(rt);
-        if let Some(world) = target {
-            rt.elab().m.goto(&origin, &world);
-        }
+        let task = TaskContext::switch(rt, task, finished);
+        hold.exchange(&mut rt.host);
         if !finished {
-            next.world = mine;
-            next.generation = generation;
-            out.0 = Some(next);
+            out.0 = Some(Box::new(FiberContext { hold, task }));
         }
     }
     /// A task runs on its own copy of Lean's state (`Core.wrapAsync`) and names what it adds from a child of the

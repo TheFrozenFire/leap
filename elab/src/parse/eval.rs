@@ -6,8 +6,8 @@
 use super::engine::{Antiquot, Arg, Ctx, First, Graph, Interp, Kinds, P, PInfo, Pid, St};
 use super::parsers::Src;
 use super::stx::{Info, Stx};
-use crate::env::{Env, Kind};
-use crate::expr::{E, Expr, Exprs};
+use crate::env::Kind;
+use crate::expr::{E, Expr};
 use crate::name::{Name, Names, Part};
 use rustc_hash::FxHashMap;
 use std::cell::{OnceCell, RefCell};
