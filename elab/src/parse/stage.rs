@@ -12,13 +12,12 @@
 //! (the first difference comes after the parser state became incomplete: by which command of which module).
 use super::diff::{first_diff, parse_json, stx_json};
 use super::module::Frontend;
-use super::parsers::{Parsers, Src};
+use super::parsers::{Parsers, Plain, Src, TopScope};
 use super::state::{Export, Module};
 use crate::build::layout::{Layout, source};
 use crate::elab::Elab;
 use crate::elab::command::ParserEffect;
 use crate::elab::syntax_cmds::elab_host::ParserView;
-use crate::elab::syntax_cmds::lean_parsers::ElabLeanParsers;
 use crate::meta::Meta;
 use crate::parse::module::Kind;
 use serde_json::json;
@@ -50,12 +49,10 @@ pub fn main(args: &[String]) {
     }
     let mut ps = {
         let st = &mut m.st;
-        let mut src = Src { names: &mut st.names, ex: &st.ex, env: &m.env, boot: None };
-        Parsers::new(&mut src, &pexport)
+        let mut tables = Plain { names: &mut st.names, ex: &st.ex, env: &m.env, ns: &TopScope };
+        Parsers::new(&mut Src::new(&mut tables, None), &pexport)
     };
-    // The elaborator stays in place while the parsers refer to it.
-    let mut e = Box::new(Elab::new(m));
-    ps.g.lean = Some(Rc::new(ElabLeanParsers::new(&mut e)));
+    let mut e = Elab::new(m);
     let mut lines = std::io::BufWriter::new(std::fs::File::create(out.join("parse-stage.jsonl")).expect("parse-stage.jsonl"));
     // The modules whose parser state became incomplete, with why.
     let mut incomplete: Vec<Option<String>> = vec![None; layout.names.len()];
@@ -157,16 +154,15 @@ fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &P
         let header = fe.is_none();
         let want = if header { &v["header"] } else { &v["stx"] };
         let got = {
-            let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
-            let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot: None };
+            let mut src = Src::new(&mut *e, None);
             match &mut fe {
                 None => {
-                    let (mut f, h) = Frontend::new(ps, &mut src, &text, &ns);
+                    let (mut f, h) = Frontend::new(ps, &mut src, &text);
                     f.start(ps, &mut src, export);
                     fe = Some(f);
                     h
                 }
-                Some(f) => f.next_command(ps, &mut src, &ns),
+                Some(f) => f.next_command(ps, &mut src),
             }
         };
         let f = fe.as_mut().unwrap();
@@ -192,7 +188,7 @@ fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &P
         }
         let before = f.scope().clone();
         if let Some(fc) = fmt.as_deref_mut() {
-            let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot: None };
+            let mut src = Src::new(&mut *e, None);
             fc.at_command(idx as u64, ps, &mut src, &before.tokens, m);
         }
         e.set_parser_view(ParserView { scope: f.scope().clone(), aliases: Rc::new(ps.alias_info.clone()), src: f.file.src.clone() });
@@ -215,7 +211,7 @@ fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &P
             eprintln!("{m} command {idx} {kind}: {res}; effects {fx:?}");
         }
         for p in effects.parser {
-            let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot: None };
+            let mut src = Src::new(&mut *e, None);
             match p {
                 ParserEffect::Register(entry, scope, _) => {
                     match f.register(ps, &mut src, &entry, scope) {

@@ -39,6 +39,13 @@ fn file_setting_elab_async_builds() {
     check_project(&[("CompPoly", include_str!("fixtures/elab_async_option.lean"))]);
 }
 
+/// Proofs and definitions that run within about 15% of the heartbeats stock spends on them, the first of the module
+/// to read the simp, grind and instance extensions among them.
+#[test]
+fn heartbeats_stay_within_stock_limits() {
+    check_project(&[("CompPoly", include_str!("fixtures/near_heartbeat_limit.lean"))]);
+}
+
 #[test]
 fn declarations_compile_in_their_own_module() {
     let project = check_project(&[
@@ -95,12 +102,12 @@ fn restored_module_keeps_its_own_copy_of_a_sibling_constant() {
     ]);
     let checkpoints = project.0.join("checkpoints");
     std::fs::create_dir(&checkpoints).unwrap();
-    // Worker 1 owns LawfulBEq; worker 0 owns Bias and the root, and restores LawfulBEq after building Bias.
+    // Lane 1 builds LawfulBEq alone; lane 0 then builds Bias and the root, restoring LawfulBEq.
     let first = project.0.join("out1");
-    let stderr = run_build(&project, &first, &[("LEAP_BUILD_STRIPE", "1/2".into()), ("LEAP_BUILD_CHECKPOINTS", checkpoints.clone())]);
+    let stderr = run_build(&project, &first, "CompPoly.Data.Classes.LawfulBEq", &[("LEAP_BUILD_STRIPE", "1/2".into()), ("LEAP_BUILD_CHECKPOINTS", checkpoints.clone())]);
     assert_eq!(statuses(&first, &stderr), ["CompPoly.Data.Classes.LawfulBEq"]);
     let second = project.0.join("out0");
-    let stderr = run_build(&project, &second, &[("LEAP_BUILD_STRIPE", "0/2".into()), ("LEAP_BUILD_CHECKPOINTS", checkpoints)]);
+    let stderr = run_build(&project, &second, "CompPoly", &[("LEAP_BUILD_STRIPE", "0/2".into()), ("LEAP_BUILD_CHECKPOINTS", checkpoints)]);
     assert!(!stderr.contains("checkpoint restore"), "{stderr}");
     assert_eq!(statuses(&second, &stderr), ["CompPoly.Data.Bytes.Bias", "CompPoly"], "LawfulBEq is restored, not elaborated");
     let units = trace(&second);
@@ -112,6 +119,78 @@ fn restored_module_keeps_its_own_copy_of_a_sibling_constant() {
     assert!(units.iter().filter(|u| u["stage"] != "restore").all(|u| u["resource"].is_null()), "{units:?}");
 }
 
+#[test]
+fn functional_induction_of_imported_recursion() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/fun_induction_producer.lean")),
+        ("CompPoly", include_str!("fixtures/fun_induction_importer.lean")),
+    ]);
+}
+
+/// A module restored from another lane's checkpoint keeps its recursive functions' equation information: an importer
+/// derives their functional induction principles as in a build that elaborated them.
+#[test]
+fn restored_module_keeps_functional_induction() {
+    let project = fixture(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/fun_induction_producer.lean")),
+        ("CompPoly", include_str!("fixtures/fun_induction_importer.lean")),
+    ]);
+    let checkpoints = project.0.join("checkpoints");
+    std::fs::create_dir(&checkpoints).unwrap();
+    let first = project.0.join("out1");
+    let stderr = run_build(&project, &first, "CompPoly.Bivariate.Bytes", &[("LEAP_BUILD_STRIPE", "1/2".into()), ("LEAP_BUILD_CHECKPOINTS", checkpoints.clone())]);
+    assert_eq!(statuses(&first, &stderr), ["CompPoly.Bivariate.Bytes"]);
+    let second = project.0.join("out0");
+    let stderr = run_build(&project, &second, "CompPoly", &[("LEAP_BUILD_STRIPE", "0/2".into()), ("LEAP_BUILD_CHECKPOINTS", checkpoints)]);
+    assert_eq!(statuses(&second, &stderr), ["CompPoly"], "Bytes is restored, not elaborated");
+}
+
+/// Lanes build the modules between them: one status row and one set of trace units per module, and a startup unit
+/// charged per core.
+#[test]
+fn lanes_build_each_module_once() {
+    let project = fixture(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/checkpoint_duplicate_a.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/checkpoint_duplicate_b.lean")),
+        ("CompPoly", include_str!("fixtures/checkpoint_duplicate_importer.lean")),
+    ]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "2".into())]);
+    let mut built = statuses(&out, &stderr);
+    built.sort();
+    assert_eq!(built, ["CompPoly", "CompPoly.Data.Bytes.Bias", "CompPoly.Data.Classes.LawfulBEq"]);
+    let units = trace(&out);
+    assert_eq!(units[0]["unit"], "startup");
+    assert_eq!(units[0]["perCore"], true);
+    for module in ["CompPoly.Data.Bytes.Bias", "CompPoly.Data.Classes.LawfulBEq", "CompPoly"] {
+        for stage in ["elaborate", "check", "compile", "write"] {
+            let name = format!("{module}/{stage}");
+            assert_eq!(units.iter().filter(|u| u["unit"] == name.as_str()).count(), 1, "{name}: {units:?}");
+        }
+    }
+    assert!(out.join("CompPoly.bin").is_file());
+    // Lanes import each other's modules from their artifacts. A sequential build elaborates every module in one
+    // process, and each module's artifact is byte-identical either way.
+    let sequential = project.0.join("sequential");
+    let stderr = run_build(&project, &sequential, "CompPoly", &[]);
+    assert_eq!(statuses(&sequential, &stderr).len(), 3);
+    let hashes = artifacts(&out);
+    assert_eq!(artifacts(&sequential), hashes);
+    for (module, hash) in hashes {
+        let path = PathBuf::from("artifacts").join(format!("{hash}.leap"));
+        assert_eq!(std::fs::read(sequential.join(&path)).unwrap(), std::fs::read(out.join(path)).unwrap(), "{module}");
+    }
+}
+
+/// Each built module's artifact hash, from the status rows of the build in `out`.
+fn artifacts(out: &std::path::Path) -> std::collections::BTreeMap<String, String> {
+    std::fs::read_to_string(out.join("status.jsonl")).unwrap().lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|row| row["status"] == "built")
+        .map(|row| (row["module"].as_str().unwrap().to_owned(), row["artifact"].as_str().unwrap().to_owned()))
+        .collect()
+}
+
 fn trace(out: &std::path::Path) -> Vec<serde_json::Value> {
     std::fs::read_to_string(out.join("trace.jsonl")).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect()
 }
@@ -119,8 +198,13 @@ fn trace(out: &std::path::Path) -> Vec<serde_json::Value> {
 fn ir_names(project: &Project, module: &str) -> Vec<String> {
     use lean_rt::obj::{array_get, array_size, ctor_get};
 
-    let path = project.0.join("out").join(format!("{module}.entries"));
-    let region = lean_rt::region::read(&path, &[]).unwrap();
+    let out = project.0.join("out");
+    let row = std::fs::read_to_string(out.join("status.jsonl")).unwrap().lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()).find(|row| row["module"] == module).unwrap();
+    let hash = leap_elab::artifact::of_hex(row["artifact"].as_str().unwrap()).unwrap();
+    let artifact = leap_elab::artifact::Artifact::open(&out.join("artifacts"), &hash).unwrap();
+    let (offset, len, digest) = artifact.place(leap_elab::artifact::Section::Entries).unwrap();
+    let region = lean_rt::region::map_section(&artifact.path, &artifact.file, offset, len, &digest).unwrap();
     let ir = unsafe { ctor_get(region.root, 3) };
     lean_rt::images::Images::index_entries(ir).get("Lean.IR.declMapExt")
         .map_or_else(Vec::new, |&decls| unsafe {
@@ -186,7 +270,7 @@ fn fixture(files: &[(&str, &str)]) -> Project {
 }
 
 /// Build `project` into `out` with the environment variables `vars`; its standard error.
-fn run_build(project: &Project, out: &std::path::Path, vars: &[(&str, PathBuf)]) -> String {
+fn run_build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&str, PathBuf)]) -> String {
     let scratch = scratch();
     let dependencies = scratch.join("verif-elab/comppoly-env");
     let lean_path = std::fs::read_to_string(dependencies.join("lean-path.txt"))
@@ -201,7 +285,7 @@ fn run_build(project: &Project, out: &std::path::Path, vars: &[(&str, PathBuf)])
         .arg(scratch.join("parse/stock/comppoly/export.jsonl"))
         .arg(scratch.join("kernel-deps/comppoly.ndjson"))
         .arg(out)
-        .arg("CompPoly")
+        .arg(target)
         .env("LEAP_LEAN_PATH", format!("{}:{}", lean_path.trim(), meta.display()));
     for (key, value) in vars { command.env(key, value); }
     let result = command.output().unwrap();
@@ -224,7 +308,7 @@ fn statuses(out: &std::path::Path, stderr: &str) -> Vec<String> {
 fn check_project(files: &[(&str, &str)]) -> Project {
     let project = fixture(files);
     let out = project.0.join("out");
-    let stderr = run_build(&project, &out, &[]);
+    let stderr = run_build(&project, &out, "CompPoly", &[]);
     let modules: Vec<&str> = files.iter().map(|&(name, _)| name).collect();
     assert_eq!(statuses(&out, &stderr), modules, "{stderr}");
     project

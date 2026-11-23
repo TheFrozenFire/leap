@@ -101,13 +101,13 @@ impl<C: Core> Elab<C> {
 
     pub(in crate::elab) fn tag_defeq(&mut self, decl: Name) {
         self.m.info_mut().defeq.insert(decl);
-        self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::Defeq, decl));
+        self.pend_entry(crate::record::Record::Tag(crate::record::Tag::Defeq, decl));
     }
 
     /// `backwardDefeqAttr.setTag`.
     pub(in crate::elab) fn tag_backward_defeq(&mut self, decl: Name) {
         self.m.info_mut().backward_defeq.insert(decl);
-        self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::BackwardDefeq, decl));
+        self.pend_entry(crate::record::Record::Tag(crate::record::Tag::BackwardDefeq, decl));
     }
 
     fn const_type(&self, n: Name) -> R<Expr> {
@@ -257,7 +257,7 @@ impl<C: Core> Elab<C> {
             self.lean_meta_local_simp(set, &rec)?;
             self.m.add_local_simp_entry(&rec, self.scope.simp_depth);
         } else {
-            self.new_entries.push(rec);
+            self.pend_entry(rec);
         }
         Ok(())
     }
