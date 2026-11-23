@@ -60,18 +60,28 @@ pub fn lean_name<C: Core>(h: &mut MetaHost<C>, n: Name) -> O {
     o
 }
 
-/// The size of `MetaHost::name_memo`, a direct-mapped table: 4096 entries.
+/// The size of `MetaHost`'s name memos, direct-mapped tables: 4096 entries each.
 pub(super) const NAME_MEMO_BITS: u32 = 12;
 
-/// The native name of a Lean name. A persistent object is never freed, so its address names it for the run; any other
-/// is found by its cached hash in `name_memo` when the entry there has its components.
+/// The native name of a Lean name. A persistent object is never freed, so its address names it for the run (in
+/// `persistent_name_memo`, else `native_names`); any other is found by its cached hash in `name_memo` when the entry
+/// there has its components.
 pub fn native_name<C: Core>(h: &mut MetaHost<C>, o: O) -> Name {
     if is_scalar(o) {
         return Name::ANON;
     }
     let persistent = unsafe { (*o).rc == 0 };
-    if persistent && let Some(&n) = h.native_names.get(&(o as usize)) {
-        return n;
+    let address = o as usize;
+    let persistent_slot = address.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (usize::BITS - NAME_MEMO_BITS);
+    if persistent {
+        let (memo_address, memo) = h.persistent_name_memo[persistent_slot];
+        if memo_address == address {
+            return memo;
+        }
+        if let Some(&n) = h.native_names.get(&address) {
+            h.persistent_name_memo[persistent_slot] = (address, n);
+            return n;
+        }
     }
     let hash = lean_rt::name::name_hash(unsafe { Ref::from_raw(o) });
     let slot = hash as usize & ((1 << NAME_MEMO_BITS) - 1);
@@ -86,7 +96,8 @@ pub fn native_name<C: Core>(h: &mut MetaHost<C>, o: O) -> Name {
         if tag(o) == 1 { names.str(pre, str_ref(c)) } else { names.num(pre, unbx(c) as u64) }
     };
     if persistent {
-        h.native_names.insert(o as usize, n);
+        h.native_names.insert(address, n);
+        h.persistent_name_memo[persistent_slot] = (address, n);
     } else {
         h.name_memo[slot] = (hash, n);
     }
