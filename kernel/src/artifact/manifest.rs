@@ -4,7 +4,7 @@ use crate::check::Result;
 pub type Digest = [u8; 32];
 
 /// An exact import in the section's topologically ordered closure.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy)]
 pub struct Import<'a> {
     pub module: u32,
     pub name: &'a str,
@@ -12,7 +12,8 @@ pub struct Import<'a> {
 }
 
 /// How the accepted submissions were obtained.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Eq, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Provenance {
     Source,
     StandIn,

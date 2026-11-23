@@ -4,7 +4,7 @@ pub(super) const MAGIC: &[u8] = b"leap-kernel-section";
 pub(super) const VERSION: u32 = 1;
 pub(super) const SELF_SLOT: u32 = u32::MAX;
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy)]
 pub(super) struct Row {
     pub(super) slot: u32,
     pub(super) index: u32,

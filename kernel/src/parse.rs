@@ -168,14 +168,16 @@ enum Constant {
 }
 
 /// The module namespace of a declaration identity.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Eq, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum ModuleIdentity<'a> {
     Native(&'a str),
     Local(u32),
 }
 
 /// A declaration's position in its original module, independent of replay handles.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Eq, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct DeclarationIdentity<'a> {
     pub module: ModuleIdentity<'a>,
     pub row: u32,
