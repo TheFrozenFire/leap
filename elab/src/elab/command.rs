@@ -196,11 +196,12 @@ impl<C: Core> Elab<C> {
         let result = match cmd {
             HandlerCommand::Elaborate(stx) => self.elab_command(&stx),
             HandlerCommand::FinishInductive { docs, attributes, binders } => {
-                self.finish_inductive(&docs, &attributes, &binders).and_then(|()| self.finish_command())
+                let reference = self.get_ref().clone();
+                self.with_handler_traces(&reference, |me| me.finish_inductive(&docs, &attributes, &binders))
             }
             HandlerCommand::Derive { class, targets, reference } => {
-                let outer = std::mem::replace(&mut self.deriving_ref, reference);
-                let r = self.derive_targets(class, targets).and_then(|()| self.finish_command());
+                let outer = std::mem::replace(&mut self.deriving_ref, reference.clone());
+                let r = self.with_handler_traces(&reference, |me| me.derive_targets(class, targets));
                 self.deriving_ref = outer;
                 r
             }
@@ -211,6 +212,19 @@ impl<C: Core> Elab<C> {
             self.set_exporting(exporting);
         }
         result
+    }
+
+    /// The rest of the command that queued a handler (Lean runs it within that command): `f`, then the command's
+    /// end, the traces it captured logged as the command's.
+    fn with_handler_traces(&mut self, reference: &Syntax, f: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
+        let outer = std::mem::take(&mut self.traces);
+        let r = f(self).and_then(|()| {
+            self.retain_meta_traces()?;
+            self.finish_command()
+        });
+        let traces = std::mem::replace(&mut self.traces, outer);
+        self.flush_traces(reference, traces)?;
+        r
     }
 
     /// Lean's nested `elabCommand` returns after its deriving handlers. The next sibling or the
