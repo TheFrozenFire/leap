@@ -333,7 +333,7 @@ impl<C: Core> Elab<C> {
             let pats = MsgData::Nest(2, Box::new(MsgData::Compose(vec![MsgData::Line, MsgData::Compose(pats)])));
             let data = crate::md!["Redundant alternative: Any expression matching", pats, "\nwill match one of the preceding alternatives"];
             let r = lhs.reference.clone();
-            let logged = self.with_ref(&r, |me| me.log_named_error_at(&r, "lean.redundantMatchAlt", data));
+            let logged = self.with_ref(&r, |me| me.with_in_pattern(|me| me.log_named_error_at(&r, "lean.redundantMatchAlt", data)));
             self.m.set_lctx(lctx);
             logged?;
         }

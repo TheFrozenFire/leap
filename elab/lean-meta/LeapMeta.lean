@@ -87,11 +87,18 @@ def moduleOptions (env : Environment) (setup : LakeSetup) : IO (Array (String ×
     entries := entries.push (key.toString, literal)
   return entries
 
-/-- Source option literals applied to the caller's option snapshot, in scope order. -/
+/-- Source option literals applied to the caller's option snapshot, in scope order. Lean's internal options
+(`withInPattern`'s `_inPattern`), which have no declaration, are Boolean. -/
 def scopeOptions (base : Options) (entries : Array (String × String)) : IO Options := do
   let mut opts := base
   for (key, literal) in entries do
     let name := key.toName
+    if name.isInternal then
+      match literal with
+      | "true" => opts := opts.insert name (.ofBool true)
+      | "false" => opts := opts.insert name (.ofBool false)
+      | _ => throw <| IO.userError s!"internal option `{name}` expects a Boolean literal, got {literal}"
+      continue
     let decl ← getOptionDecl name
     let value ← match decl.defValue with
       | .ofBool _ =>
@@ -3223,6 +3230,7 @@ inductive StructureTracePart where
   | values (fs : Array (Name × Expr))
   | defaultVal (e : Expr) (deps : Array Name)
   | exception (ex : Exception)
+  | stxs (ss : Array Syntax)
 
 private def StructureTracePart.message : StructureTracePart → TermElabM MessageData
   | .text s => return m!"{s}"
@@ -3231,6 +3239,7 @@ private def StructureTracePart.message : StructureTracePart → TermElabM Messag
   | .names ns => return m!"{ns.toList}"
   | .indent e => return indentExpr e
   | .stx s => return m!"{s}"
+  | .stxs ss => return m!"{ss}"
   | .binder bi => return m!"{repr bi}"
   | .defaults ds => return m!"{repr ds}"
   | .expr e => return m!"{e}"
@@ -3545,6 +3554,9 @@ def dotTermCompletion (stx : Syntax) (lctx : LocalContext) (expr : Expr) (expect
 def dotCompletion (stx : Syntax) (name : Name) (lctx : LocalContext) (expectedType? : Option Expr) : Elab.Info :=
   .ofCompletionInfo (.dotId stx name lctx expectedType?)
 
+def idCompletion (stx : Syntax) (id : Name) (lctx : LocalContext) (expectedType? : Option Expr) : Elab.Info :=
+  .ofCompletionInfo (.id stx id (danglingDot := false) lctx expectedType?)
+
 def endSectionCompletion (stx : Syntax) (id? : Option Name) (danglingDot : Bool) (scopeNames : Array String) : Elab.Info :=
   .ofCompletionInfo (.endSection stx id? danglingDot scopeNames.toList)
 
@@ -3738,7 +3750,10 @@ def elaboratorOf (env : Environment) (cat : Nat) (kind : Name) : Name :=
   let first {γ} (a : KeyedDeclsAttribute γ) : Name :=
     (a.getEntries env kind).head?.map (·.declName) |>.getD .anonymous
   match cat with
-  | 0 => first Term.termElabAttribute
+  -- A term of a kind without term elaborators is elaborated as its macro expands it (`mkTermInfo decl`).
+  | 0 => match first Term.termElabAttribute with
+    | .anonymous => first macroAttribute
+    | n => n
   | 1 => first Command.commandElabAttribute
   | _ => first Tactic.tacticElabAttribute
 

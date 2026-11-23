@@ -303,7 +303,8 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.lean_meta_tactic(stx, goals) {
             return r;
         }
-        err(format!("conv tactic not supported: {}", self.m.st_ref().names.display(k)))
+        let msg = format!("Tactic `{}` has not been implemented", self.m.st_ref().names.display(k));
+        self.with_ref(stx, |_| err(msg))
     }
 
     /// Lean's `extCore`: enter a function, forall, or let body.

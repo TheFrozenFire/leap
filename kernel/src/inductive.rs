@@ -754,8 +754,18 @@ fn check_recursor_names(
 /// Validate the block's declarations against the builtins they define.
 fn validate_all(input: &mut Input, used: FxHashSet<Name>) -> Result<()> {
     for name in used {
-        let declaration = input.env.get(name)?;
-        crate::builtins::validate(&mut input.t, &input.env, declaration)?;
+        let declaration = input.env.decls.get(&name)
+            .ok_or_else(|| format!("unknown constant {}", input.env.names[name as usize]))?
+            .clone();
+        // Resolve syntax in the restored package, after nested auxiliaries
+        // have been rolled back and supplied recursors have been installed.
+        input.check_dependencies(declaration.ty)?;
+        if let Kind::Recursor { rules, .. } = &declaration.kind {
+            for rule in rules {
+                input.check_dependencies(rule.rhs)?;
+            }
+        }
+        crate::builtins::validate(&mut input.t, &input.env, &declaration)?;
     }
     Ok(())
 }

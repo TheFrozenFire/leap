@@ -282,7 +282,7 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::State, r: O,
         super::env::frame_ended(rt, ctor_get(out, OUT_ENV));
         // What the frame added and dropped with its environment (`withoutModifyingEnv`, as `nativeEqTrue` does with
         // its auxiliary definition) leaves now, before a later kernel request makes it part of the module.
-        if rt.host.exts.epoch != epoch0 {
+        if rt.host.exts.epoch() != epoch0 {
             super::forget_unseen(rt, epoch0, ctor_get(out, OUT_ENV)).map_err(lean_rt::interp::Trap)?;
         }
         if super::file_build() && rt.host.realizing.is_empty() {
