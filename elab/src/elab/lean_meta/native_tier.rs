@@ -1,4 +1,6 @@
-//! Native promotion of the interpreted functions reached in project build outputs.
+//! Native promotion of the interpreted functions that run often: those of the modules the build makes and of the
+//! dependencies, whose code the environment's library leaves to the interpreter as stock does (stock's own toolchain
+//! code is compiled ahead, a project's dependencies are interpreted).
 use super::{MetaHost, NativeMode, cache_dir, env, native_mode};
 use crate::core::Core;
 use lean_rt::images::mk_name;
@@ -11,16 +13,36 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-pub(super) struct BuildImage {
+/// An image whose interpreted functions are promoted when they run often.
+pub(super) struct TierImage {
     pub(super) module: String,
-    pub(super) region: Region,
-    path: PathBuf,
-    hash: Option<[u8; 32]>,
+    pub(super) begin: usize,
+    pub(super) size: usize,
+    source: Source,
+}
+
+enum Source {
+    /// A dependency's IR image, of this content (`lean_rt::native::image_hash`).
+    Dependency([u8; 32]),
+    /// A module the build made: its region's file, hashed when needed.
+    Output { region: Region, path: PathBuf, hash: Option<[u8; 32]> },
+}
+
+impl TierImage {
+    fn content(&mut self) -> Option<[u8; 32]> {
+        match &mut self.source {
+            Source::Dependency(hash) => Some(*hash),
+            Source::Output { region, path, hash } => {
+                if hash.is_none() { *hash = crate::instr::uncharged(|| region.content_hash(path, &[]).ok().flatten()); }
+                *hash
+            }
+        }
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Tier {
-    pub(super) images: BTreeMap<usize, BuildImage>,
+    pub(super) images: BTreeMap<usize, TierImage>,
     pub(super) libraries: FxHashSet<String>,
     pub(super) compiled: usize,
     pub(super) compile_instructions: u64,
@@ -75,27 +97,35 @@ fn record_profile(path: &Path, content: [u8; 32], lib: &Path, hash: [u8; 32]) ->
 
 /// Register an immutable output before its importers run. Previously observed hot code can be loaded from the cache.
 pub(super) fn remember<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &Path, region: Region) {
+    let (begin, size) = (region.begin, region.size);
+    register(rt, TierImage { module: module.into(), begin, size, source: Source::Output { region, path: path.into(), hash: None } });
+}
+
+/// Register a dependency's IR image, of content `hash`, which the environment's library does not compile.
+pub(super) fn remember_dependency<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, begin: usize, size: usize, hash: [u8; 32]) {
+    register(rt, TierImage { module: module.into(), begin, size, source: Source::Dependency(hash) });
+}
+
+fn register<C: Core>(rt: &mut Rt<MetaHost<C>>, mut im: TierImage) {
     if rt.host.native_lib.is_none() || rt.trace { return; }
-    if rt.host.built_native.images.is_empty() { rt.track_added_ir(); }
-    let mut im = BuildImage { module: module.into(), region, path: path.into(), hash: None };
+    if rt.host.built_native.images.is_empty() { rt.track_ir(); }
     let dir = cache_dir().join("native").join("built");
-    if let Some(profile) = read_profile(&profile_path(&dir, module)) {
-        im.hash = crate::instr::uncharged(|| region.content_hash(path, &[]).ok().flatten());
-        if im.hash == Some(profile.content) {
-            for library in profile.libraries {
-                let Some(key) = library.file.strip_suffix(".so") else { continue };
-                if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_hexdigit()) { continue; }
-                let lib = dir.join(library.file);
-                if lean_native::used(&lib) {
-                    load(rt, &lib, module, region.begin, library.hash);
-                    if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
-                        eprintln!("[native] {module}: loaded cached hot project library before execution");
-                    }
+    if let Some(profile) = read_profile(&profile_path(&dir, &im.module))
+        && im.content() == Some(profile.content)
+    {
+        for library in profile.libraries {
+            let Some(key) = library.file.strip_suffix(".so") else { continue };
+            if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_hexdigit()) { continue; }
+            let lib = dir.join(library.file);
+            if lean_native::used(&lib) {
+                load(rt, &lib, &im.module, im.begin, library.hash);
+                if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
+                    eprintln!("[native] {}: loaded cached hot library before execution", im.module);
                 }
             }
         }
     }
-    rt.host.built_native.images.insert(region.begin, im);
+    rt.host.built_native.images.insert(im.begin, im);
 }
 
 fn load<C: Core>(rt: &mut Rt<MetaHost<C>>, lib: &Path, module: &str, begin: usize, hash: [u8; 32]) -> usize {
@@ -110,26 +140,23 @@ fn load<C: Core>(rt: &mut Rt<MetaHost<C>>, lib: &Path, module: &str, begin: usiz
     loaded.functions
 }
 
-/// Promote hot declarations backed by immutable build outputs. An interpreted invocation finishes in its
-/// original tier. Native entries are used by subsequent calls.
+/// Promote hot declarations of the registered images: a dependency's, and a build output's that are still the
+/// module's IR. An interpreted invocation finishes in its original tier. Native entries are used by subsequent calls.
 pub(super) fn promote<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     let mut groups = BTreeMap::<usize, Vec<O>>::new();
     for decl in rt.take_hot_ir() {
         let address = decl as usize;
         if let Some((&begin, im)) = rt.host.built_native.images.range(..=address).next_back()
-            && address - begin < im.region.size
-            && env::build_ir_decl(rt, unsafe { ctor_get(decl, 0) }) == Some(decl)
+            && address - begin < im.size
+            && (matches!(im.source, Source::Dependency(_)) || env::build_ir_decl(rt, unsafe { ctor_get(decl, 0) }) == Some(decl))
         {
             groups.entry(begin).or_default().push(decl);
         }
     }
     for (begin, mut decls) in groups {
         let im = rt.host.built_native.images.get_mut(&begin).expect("the compiled image");
-        if im.hash.is_none() {
-            im.hash = crate::instr::uncharged(|| im.region.content_hash(&im.path, &[]).ok().flatten());
-        }
-        let Some(content) = im.hash else { continue };
-        let size = im.region.size;
+        let Some(content) = im.content() else { continue };
+        let size = im.size;
         let module = im.module.clone();
         decls.sort_unstable_by_key(|&decl| decl as usize);
         decls.dedup();
@@ -161,7 +188,7 @@ pub(super) fn promote<C: Core>(rt: &mut Rt<MetaHost<C>>) {
             let _ = record_profile(&profile_path(&dir, &module), content, &lib, hash);
         });
         if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
-            eprintln!("[native] {module}: {} hot project functions, {} installed, {}", decls.len(), installed,
+            eprintln!("[native] {module}: {} hot functions, {} installed, {}", decls.len(), installed,
                 if cold { "compiled" } else { "cached" });
         }
     }
