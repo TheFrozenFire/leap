@@ -291,7 +291,16 @@ impl<C: Core> Elab<C> {
         // `auxLemmasExt`: `asyncMode := .local`) stay in its environment branch.
         let (matchers, aux_lemmas) = (self.module_matchers.len(), self.module_aux_lemmas.len());
         let (consts, entries, groups) = (self.effects.consts.len(), self.effects.entries.len(), self.realized_effects.len());
+        let aux = self.aux_decls.len();
         let r = self.with_realization_quot_context(|me| me.with_aux_name_base(key, realize));
+        if fresh && r.is_ok() {
+            let made: std::rc::Rc<[Name]> = self.effects.consts.get(consts..).unwrap_or_default().iter().map(|c| c.name)
+                .chain(self.aux_decls.get(aux..).unwrap_or_default().iter().map(|d| d.name)).collect();
+            self.realized_by.insert(key, made);
+        }
+        if let Some(made) = self.realized_by.get(&key) {
+            self.replayed.extend(made.iter().copied());
+        }
         // One group for the realization, its nested realizations' effects among its own.
         if r.is_ok() && self.effects.consts.len() > consts {
             self.realized_effects.truncate(groups);

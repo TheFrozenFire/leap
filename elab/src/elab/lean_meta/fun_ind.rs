@@ -39,6 +39,7 @@ fn get_fun_induct_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
         let principle = e.m.st().names.str(name, suffix);
         let consts = e.effects.consts.len();
         let aux = e.aux_decls.len();
+        let replayed = e.replayed.len();
         let saved_ctx = e.m.lctx();
         let saved_transparency = e.m.transparency();
         e.m.set_lctx(Ctx(0));
@@ -50,6 +51,7 @@ fn get_fun_induct_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
         e.m.set_transparency(saved_transparency);
         let mut added: Vec<_> = e.effects.consts[consts..].iter().map(|c| c.name).collect();
         added.extend(e.aux_decls[aux..].iter().map(|c| c.name));
+        added.extend(e.replayed.drain(replayed.min(e.replayed.len())..));
         (principle, added, result.is_ok() && e.m.find(principle).is_some())
     });
     env::added_constants(rt, &added, a[4] as O);

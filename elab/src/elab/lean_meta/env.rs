@@ -5046,6 +5046,10 @@ lean_rt::prim! {
 fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u64> {
     let n = native_name(&mut rt.host, a[1] as O);
     if !rt.elab().realizes(n) {
+        // The memoized realization, replayed into the caller's environment.
+        if let Some(made) = rt.elab().realized_by.get(&n).cloned() {
+            added_constants(rt, &made, a[6] as O);
+        }
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
     let for_const = native_name(&mut rt.host, a[0] as O);
@@ -5071,8 +5075,15 @@ fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u6
     for &state_or_context in &args[1..4] {
         inc(state_or_context);
     }
+    let (consts, aux) = (rt.elab().effects.consts.len(), rt.elab().aux_decls.len());
     let r = rt.apply(realize.into_raw(), &args);
     rt.host.realizing.pop();
+    if matches!(r, Ok(o) if unsafe { tag(o as O) } == 0) {
+        let e = rt.elab();
+        let made: std::rc::Rc<[Name]> = e.effects.consts.get(consts..).unwrap_or_default().iter().map(|c| c.name)
+            .chain(e.aux_decls.get(aux..).unwrap_or_default().iter().map(|d| d.name)).collect();
+        e.realized_by.insert(n, made);
+    }
     super::boundary::set_core_decl_ngen(a[6] as O, caller_gen);
     advance_decl_ngen(a[6] as O)?;
     rt.elab().note_realized(n);
