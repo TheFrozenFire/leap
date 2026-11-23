@@ -630,6 +630,21 @@ fn local_decl(context: O, id: O) -> R<Option<O>> {
     super::phm::id_value(unsafe { ctor_get(context, 0) }, id)
 }
 
+/// `withSynthesizeImp k postpone` and `withSynthesizeLightImp k` (any variant; the term state reference is the sixth
+/// argument from the end): Lean's body, whose `pendingMVars := []` and `pendingMVars ++ pendingMVarsSaved` scope the
+/// engine's pending list too, so that its synthesis sees only what `k` registered.
+fn with_synthesis_scope<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let tsref = a[a.len() - 6] as O;
+    with_term_state(rt, tsref, |rt| {
+        let saved = std::mem::take(&mut rt.elab().pending);
+        let r = rt.fallback(a);
+        let e = rt.elab();
+        let new = std::mem::replace(&mut e.pending, saved);
+        e.pending.extend(new);
+        r
+    })
+}
+
 fn fvar_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let context = unsafe { ctor_get(a[1] as O, MCTX_LCTX) };
     if let Some(decl) = local_decl(context, a[0] as O)? {
@@ -720,7 +735,7 @@ fn in_zeta_delta_set<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, id: O) -> R<bool> 
     }
     inc(meta_ctx);
     let ids = rt.call(rt.host.fns.zeta_delta_fvars, &[meta_ctx as u64])? as O;
-    let found = objs(ids).iter().any(|&x| unsafe { lean_rt::name::name_eq(x, id) });
+    let found = objs(ids).iter().any(|&x| unsafe { lean_rt::name::name_eq(Ref::from_raw(x), Ref::from_raw(id)) });
     dec(ids);
     Ok(found)
 }
@@ -1774,7 +1789,14 @@ pub(super) fn meta_action<C: Core>(rt: &mut Rt<H<C>>, name: &str, fixed: &mut Ve
 pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64> {
     match e {
         crate::meta::Ex::Error(msg) => {
-            let Some(data) = observed_structure(rt, &msg)? else { return meta_error(rt, &msg) };
+            let Some(data) = observed_structure(rt, &msg)? else {
+                // A plain error at the reference it has.
+                let Some(reference) = msg.reference().cloned() else { return meta_error(rt, &msg) };
+                let reference = super::syntax::to_lean(&mut rt.host, &reference);
+                let m = mk_string(&msg);
+                let ex = rt.call(rt.host.fns.mk_error_at, &[reference as u64, m as u64])? as O;
+                return Ok(super::syntax::mk(1, &[ex]) as u64);
+            };
             let reference = msg.reference().cloned().unwrap_or_else(|| rt.elab().get_ref().clone());
             data.bind(rt, &reference)?;
             let reference = super::syntax::to_lean(&mut rt.host, &reference);
@@ -1962,7 +1984,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
             inc(e);
         }
         let arr = lean_rt::prims::array::mk_array(&entries);
-        let f = rt.host.fns.parser_entries_command;
+        let f = rt.host.fns.forwarded_parser_entries_command;
         let out = rt.call_borrowing(f, &[arr as u64, a[0], a[1], a[2], bx(0) as u64]);
         dec(arr);
         let out = out? as O;
@@ -2981,6 +3003,11 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     // Its body serves each arity it is called at.
     rt.over("Lean.FVarId.getType", fvar_type, Own::Borrow);
     rt.over("Lean.FVarId.getType._redArg", fvar_type, Own::Borrow);
+    for imp in ["withSynthesizeImp", "withSynthesizeLightImp"] {
+        for variant in ["", "._redArg"] {
+            rt.over(&format!("_private.Lean.Elab.SyntheticMVars.0.Lean.Elab.Term.{imp}{variant}"), with_synthesis_scope, Own::Borrow);
+        }
+    }
     terms::register(rt);
     let ps: &[(&str, Typed<H<C>>)] = &[
         ("Lean.Meta.whnfD", whnf_fixed::<C, 1>()),

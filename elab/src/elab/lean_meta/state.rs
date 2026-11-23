@@ -730,16 +730,16 @@ fn reachable<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr], fresh: &[u32]) -
 struct IdKeys;
 impl super::phm::Keys for IdKeys {
     type Error = std::convert::Infallible;
-    fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok(lean_rt::name::mix_hash(0, unsafe { lean_rt::name::name_hash(key) })) }
-    fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(unsafe { lean_rt::name::name_eq(a, b) }) }
+    fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok(lean_rt::name::mix_hash(0, unsafe { lean_rt::name::name_hash(Ref::from_raw(key)) })) }
+    fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(unsafe { lean_rt::name::name_eq(Ref::from_raw(a), Ref::from_raw(b)) }) }
 }
 
 /// `Name` keys (`userNames`).
 struct NameKeys;
 impl super::phm::Keys for NameKeys {
     type Error = std::convert::Infallible;
-    fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok(unsafe { lean_rt::name::name_hash(key) }) }
-    fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(unsafe { lean_rt::name::name_eq(a, b) }) }
+    fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok(unsafe { lean_rt::name::name_hash(Ref::from_raw(key)) }) }
+    fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(unsafe { lean_rt::name::name_eq(Ref::from_raw(a), Ref::from_raw(b)) }) }
 }
 
 /// `m` (owned), unshared.
@@ -905,7 +905,7 @@ fn add_captured_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32, d: &crate:
 /// The entries of map `new` that map `old` lacks or maps to another value (keys are names, with `old`'s value);
 /// `removed` when `old` has keys `new` lacks.
 unsafe fn phm_added(old: O, new: O, out: &mut Vec<(O, O, Option<O>)>, removed: &mut bool) {
-    unsafe { super::phm::phm_diff(Some(old), new, &|x, y| lean_rt::name::name_eq(x, y), out, removed) };
+    unsafe { super::phm::phm_diff(Some(old), new, &|x, y| lean_rt::name::name_eq(Ref::from_raw(x), Ref::from_raw(y)), out, removed) };
 }
 
 /// Whether declaration `new`, of a name the engine knows, declares a metavariable anew rather than updating the
@@ -1470,7 +1470,7 @@ mod prefix_tests {
                 let decls = local_decls(l);
                 assert_eq!(decls.len(), xs.len());
                 for (&d, &x) in decls.iter().zip(&xs) {
-                    assert!(unsafe { lean_rt::name::name_eq(ctor_get(d, 1), fvar_name(&mut rt.host, x).borrow().raw()) });
+                    assert!(unsafe { lean_rt::name::name_eq(Ref::from_raw(ctor_get(d, 1)), fvar_name(&mut rt.host, x).borrow()) });
                 }
                 assert_eq!(to_ctx(rt, l).unwrap(), c);
                 assert_eq!(rt.host.sync.converted.len(), xs.len());
@@ -1483,7 +1483,7 @@ mod prefix_tests {
             let l = lean_lctx(rt, c).unwrap();
             let ds = local_decls(l);
             assert_eq!(ds.len(), 63);
-            assert!(!ds.iter().any(|&d| unsafe { lean_rt::name::name_eq(ctor_get(d, 1), fvar_name(&mut rt.host, xs[20]).borrow().raw()) }));
+            assert!(!ds.iter().any(|&d| unsafe { lean_rt::name::name_eq(Ref::from_raw(ctor_get(d, 1)), fvar_name(&mut rt.host, xs[20]).borrow()) }));
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
