@@ -2218,11 +2218,26 @@ pub fn export_module_entries<C: Core>(e: &mut Elab<C>, consts: &[crate::name::Na
     assert!(file_build(), "module entries outside a file build");
     let rt = &mut meta.rt;
     let root = env::State(env::module_export(rt, is_module, consts).map_err(|Trap(t)| format!("meta layer: exporting entries: {t}"))?);
+    compact_entries(rt, &module, root.0).map(Some)
+}
+
+/// What stock's build of `module` exports to the persistent extensions without records (`env::stand_in_export`),
+/// as the region of a stand-in's artifact.
+pub fn export_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result<Option<lean_rt::region::Compacted>, String> {
+    let Some(mut meta) = Meta::enter(e) else { return Ok(None); };
+    assert!(file_build(), "module entries outside a file build");
+    let rt = &mut meta.rt;
+    let root = env::State(env::stand_in_export(rt, module)?);
+    compact_entries(rt, module, root.0).map(Some)
+}
+
+/// The objects reachable from `root` as a compacted region at `module`'s preferred address.
+fn compact_entries<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, root: O) -> Result<lean_rt::region::Compacted, String> {
     let hash = blake3::hash(module.as_bytes());
     // Keep preferred mappings below the 47-bit user-address ceiling, away from low executable mappings.
     let base = (1usize << 32) + (((u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("8 bytes")) % (1 << 30)) << 16) as usize);
-    lean_rt::region::compact(root.0, base, &mut |o| handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw).map_err(|Trap(t)| t))
-        .map(Some).map_err(|e| format!("meta layer: compacting the module's entries: {e}"))
+    lean_rt::region::compact(root, base, &mut |o| handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw).map_err(|Trap(t)| t))
+        .map_err(|e| format!("meta layer: compacting the module's entries: {e}"))
 }
 
 /// Map the entries region of `artifact`, the artifact of `module`.
@@ -2349,13 +2364,12 @@ pub fn native_env(args: &[String]) {
     lean_native::build_env(&images, args[2] == "profile", indirect, &cache_dir().join("native"), std::path::Path::new(&args[0])).unwrap_or_else(|e| panic!("{e}"));
 }
 
-/// Take what stock's `.olean` of `module` exports to the persistent extensions without records, for a stand-in.
-pub fn stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result<(), String> {
-    let Some(mut meta) = Meta::enter(e) else { return Ok(()) };
-    if !file_build() {
-        return Ok(());
-    }
-    env::add_stand_in_entries(&mut meta.rt, module)
+/// Install the entries of a stand-in this process just installed, from its artifact.
+pub(crate) fn install_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact) -> Result<(), String> {
+    let mut meta = Meta::enter(e).ok_or("a file build without the meta layer")?;
+    let region = map_entries(module, artifact)?;
+    env::add_stand_in_entries(&mut meta.rt, module, region.root);
+    Ok(())
 }
 
 /// A file build's imports for the meta layer (the dependencies' modules its project imports; `run` reads them from
