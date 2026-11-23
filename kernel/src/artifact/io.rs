@@ -5,6 +5,9 @@ use crate::check::Result;
 use crate::parse::{Index, IndexMap};
 use std::io::Read;
 
+mod bootstrap;
+pub(crate) use self::bootstrap::{decode_bootstrap_registry, encode_bootstrap_registry};
+
 struct Blake3;
 
 impl SectionHasher for Blake3 {

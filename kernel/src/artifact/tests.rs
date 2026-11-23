@@ -665,3 +665,229 @@ fn enclosing_rollback_discards_artifact_rows() {
         .unwrap();
     assert_eq!(producer.env.decls.len(), 1);
 }
+
+#[test]
+fn rolled_back_native_module_reenters_as_a_stand_in() {
+    let mut lane = input();
+    let module = module(7, "Retry", &[], &[]);
+    let checkpoint = begin(&mut lane, &module);
+    let prop = lane.t.node(Node::Sort(0));
+    let abandoned = axiom(&mut lane, "Abandoned", prop);
+    assert!(lane.current_module_is(module.index));
+    assert!(lane.declaration_identity(abandoned).is_some());
+
+    lane.rollback_module_artifact(checkpoint).unwrap();
+    assert!(!lane.in_module());
+    assert_eq!(lane.env.decls.len(), 0);
+    assert!(lane.declaration_identity(abandoned).is_none());
+    assert!(!lane.views.artifacts.contains_key(&module.index));
+    assert!(lane.views.direct_imports.is_empty());
+    assert!(lane.views.installed_blocks.is_empty());
+    assert_eq!(lane.native_module_name(module.index), Some(module.name));
+
+    let retry = lane.begin_module_artifact(&module).unwrap();
+    let prop = lane.t.node(Node::Sort(0));
+    let replacement = axiom(&mut lane, "Replacement", prop);
+    assert_eq!(lane.declaration_identity(replacement).unwrap().row, 0);
+    let section = lane
+        .commit_module_artifact(retry, &module, Provenance::StandIn)
+        .unwrap();
+    assert_eq!(
+        lane.views.artifacts[&module.index].provenance,
+        Provenance::StandIn
+    );
+    assert_eq!(lane.views.artifacts[&module.index].hash, section.hash);
+}
+
+struct BootstrapImageFile(std::path::PathBuf);
+
+impl BootstrapImageFile {
+    fn new() -> Self {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        Self(std::env::temp_dir().join(format!(
+            "leap-bootstrap-test-{}-{}.image",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
+        )))
+    }
+
+    fn backing(&self, edit: impl FnOnce(&mut [u8])) -> crate::snapshot::Backing {
+        struct Aligned(Vec<u64>);
+        impl AsRef<[u8]> for Aligned {
+            fn as_ref(&self) -> &[u8] {
+                bytemuck::cast_slice(&self.0)
+            }
+        }
+
+        let mut bytes = std::fs::read(&self.0).unwrap();
+        edit(&mut bytes);
+        let words = bytes
+            .chunks_exact(8)
+            .map(|chunk| u64::from_le_bytes(chunk.try_into().unwrap()))
+            .collect();
+        Arc::new(Aligned(words))
+    }
+}
+
+impl Drop for BootstrapImageFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+#[test]
+fn mapped_bootstrap_restores_import_bindings_and_aliases() {
+    use crate::snapshot::{load_bootstrap_mapped, write_bootstrap};
+    let first = module(4, "First", &[], &[]);
+    let sibling = module(2, "Sibling", &[], &[]);
+    let stock = |module: &Module<'_>| {
+        let mut producer = input();
+        producer
+            .name_native_module(module.index, module.name)
+            .unwrap();
+        producer
+            .bootstrap_module_artifact(module, BOOTSTRAP_FOUNDATION.as_bytes())
+            .unwrap()
+    };
+    let a = stock(&first);
+    let b = stock(&sibling);
+    let stock_imports = [Import {
+        module: first.index,
+        hash: a.hash,
+    }];
+    let stock_direct = [first.index, first.index];
+    let dependent = module(6, "Dependent", &stock_imports, &stock_direct);
+    let mut producer = input();
+    producer
+        .name_native_module(first.index, first.name)
+        .unwrap();
+    producer
+        .name_native_module(dependent.index, dependent.name)
+        .unwrap();
+    producer
+        .import_module_artifact(&first, &a.bytes, a.hash)
+        .unwrap();
+    let c = producer
+        .bootstrap_module_artifact(&dependent, BOOTSTRAP_DEPENDENT.as_bytes())
+        .unwrap();
+    let sections = [
+        (first.index, a.hash),
+        (sibling.index, b.hash),
+        (dependent.index, c.hash),
+    ];
+    let mut replay = input();
+    for (module, section) in [(&first, &a), (&sibling, &b), (&dependent, &c)] {
+        replay
+            .name_native_module(module.index, module.name)
+            .unwrap();
+        assert_eq!(
+            replay
+                .import_module_artifact(module, &section.bytes, section.hash)
+                .unwrap(),
+            Provenance::StockBootstrap,
+        );
+    }
+    let file = BootstrapImageFile::new();
+    write_bootstrap(&replay, &file.0, &sections, TOOLCHAIN).unwrap();
+    let mut mapped = load_bootstrap_mapped(
+        file.backing(|_| {}),
+        &sections,
+        TOOLCHAIN,
+        NonZeroUsize::MIN,
+    )
+    .unwrap();
+    assert_eq!(
+        mapped.views.artifacts[&dependent.index].direct,
+        [first.index, first.index]
+    );
+    let theorem = mapped.env.name("Claim.theorem");
+    let identity = mapped.declaration_identity(theorem).unwrap();
+    assert!(matches!(
+        identity.module,
+        ModuleIdentity::Native("Dependent")
+    ));
+    assert_eq!(identity.row, 0);
+    let mut reversed = sections;
+    reversed.reverse();
+    assert!(
+        load_bootstrap_mapped(
+            file.backing(|_| {}),
+            &reversed,
+            TOOLCHAIN,
+            NonZeroUsize::MIN,
+        )
+        .is_err()
+    );
+    assert!(
+        load_bootstrap_mapped(file.backing(|_| {}), &sections, [0; 32], NonZeroUsize::MIN,)
+            .is_err()
+    );
+    for provenance in [0, 1] {
+        let backing = file.backing(|bytes| {
+            let magic = b"leap-stock-bootstrap";
+            let start = bytes
+                .windows(magic.len())
+                .position(|window| window == magic)
+                .unwrap();
+            bytes[start + magic.len() + 32 + 4 + 4 + 32] = provenance;
+        });
+        assert!(load_bootstrap_mapped(backing, &sections, TOOLCHAIN, NonZeroUsize::MIN).is_err());
+    }
+
+    let imports = [Import {
+        module: sibling.index,
+        hash: b.hash,
+    }];
+    let direct = [sibling.index, sibling.index];
+    let consumer = module(8, "Consumer", &imports, &direct);
+    let replayed = begin(&mut replay, &consumer);
+    let loaded = begin(&mut mapped, &consumer);
+    for lane in [&mut replay, &mut mapped] {
+        let claim = lane.env.name("Claim");
+        let visible = lane.visible_constant(claim);
+        assert_ne!(visible, claim);
+        assert_eq!(lane.committed_display_name(visible), claim);
+        let identity = lane.declaration_identity(visible).unwrap();
+        assert!(matches!(identity.module, ModuleIdentity::Native("Sibling")));
+        assert_eq!(identity.row, 0);
+        let ty = lane.t.constant(visible, &[]);
+        axiom(lane, "UsesSibling", ty);
+    }
+    let section = replay
+        .commit_module_artifact(replayed, &consumer, Provenance::Source)
+        .unwrap();
+    let mapped_section = mapped
+        .commit_module_artifact(loaded, &consumer, Provenance::Source)
+        .unwrap();
+    assert_eq!(section.bytes, mapped_section.bytes);
+    assert_eq!(section.hash, mapped_section.hash);
+    let mut importer = load_bootstrap_mapped(
+        file.backing(|_| {}),
+        &sections,
+        TOOLCHAIN,
+        NonZeroUsize::MIN,
+    )
+    .unwrap();
+    import(&mut importer, &consumer, &section);
+    assert_eq!(importer.count, replay.count);
+}
+
+#[test]
+fn bootstrap_image_writer_refuses_source_and_stand_in_sections() {
+    use crate::snapshot::write_bootstrap;
+    for provenance in [Provenance::Source, Provenance::StandIn] {
+        let mut lane = input();
+        let module = module(1, "Ordinary", &[], &[]);
+        let checkpoint = begin(&mut lane, &module);
+        let prop = lane.t.node(Node::Sort(0));
+        axiom(&mut lane, "Claim", prop);
+        let section = lane
+            .commit_module_artifact(checkpoint, &module, provenance)
+            .unwrap();
+        let file = BootstrapImageFile::new();
+        let error = write_bootstrap(&lane, &file.0, &[(1, section.hash)], TOOLCHAIN).unwrap_err();
+        assert!(error.to_string().contains("requires StockBootstrap"));
+        assert!(!file.0.exists());
+    }
+}

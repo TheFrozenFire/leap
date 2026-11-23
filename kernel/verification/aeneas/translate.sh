@@ -60,6 +60,7 @@ fi
 cd "$kernel"
 "${CHARON:?}" cargo --preset=aeneas --no-code-duplication --monomorphize-mut=except-types \
   --exclude=leap_kernel::parse::artifact::io \
+  --exclude=leap_kernel::parse::views::bootstrap \
   "${opaque[@]/#/--opaque=}" --include=core::result::_::and_then --dest-file "$llbc"
 # Aeneas translates the function bodies sequentially: in parallel the translation takes several
 # times longer.
