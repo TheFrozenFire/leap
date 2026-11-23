@@ -227,10 +227,14 @@ impl<C: Core> Elab<C> {
                 let kinds = Self::congr_kinds(&full);
                 let auto = !kinds.iter().all(|k| matches!(k, Kind::Fixed | Kind::Eq)) && kinds.len() == args.len();
                 for (i, &a) in args.iter().enumerate() {
+                    // `tryAutoCongrTheorem?` simplifies its `eq` arguments; `congrArgs` an argument without forward
+                    // dependencies, or one whose function's type is an arrow at it, and no instance (`instances`
+                    // is off).
                     let visit = match infos.get(i) {
-                        Some(p) if auto => kinds[i] == Kind::Eq && !p.inst,
-                        Some(p) => !p.inst && !p.fwd,
-                        None => true,
+                        Some(_) if auto => kinds[i] == Kind::Eq,
+                        Some(p) if p.inst => false,
+                        Some(p) if !p.fwd => true,
+                        _ => self.arrow_at(f, &args[..i])?,
                     };
                     if visit {
                         self.realize_simp_congrs_go(a, only, seen)?;
@@ -250,6 +254,14 @@ impl<C: Core> Elab<C> {
             E::MData(_, x) | E::Proj(_, _, x) => self.realize_simp_congrs_go(x, only, seen),
             _ => Ok(()),
         }
+    }
+
+    /// `congrArgs`' `(← whnfD (← inferType r.expr)).isArrow` for `r.expr` the application of `f` to `args`.
+    fn arrow_at(&mut self, f: Expr, args: &[Expr]) -> R<bool> {
+        let app = self.m.st().apps(f, args);
+        let t = self.m.infer(app)?;
+        let t = self.m.whnf_d(t);
+        Ok(matches!(self.m.st_ref().get(t), E::Pi(_, _, _, b) if self.m.st_ref().ex.lbr(b) == 0))
     }
 
     /// `mkCongrSimpCore?`'s `mk?`: the theorem's statement and proof.
