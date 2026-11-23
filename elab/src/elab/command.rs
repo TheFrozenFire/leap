@@ -744,6 +744,9 @@ impl<C: Core> Elab<C> {
     /// The declaration `name` that `elab_declaration` gave `el` added, with its auxiliary constants, then its
     /// attributes applied.
     pub(super) fn file_declaration_add(&mut self, commands: &[Syntax], names: &[Name], el: R<super::decl::Elaborated>) -> R<()> {
+        // The declaration enters the environment with its hints: its height is the environment's from here on, as
+        // `getMaxHeight` reads it, under the exporting rules of whatever computes a height next.
+        self.target_height = None;
         let mods = commands[0].arg(0);
         let name = names[0];
         let el = el?;
