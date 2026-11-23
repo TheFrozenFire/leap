@@ -22,7 +22,7 @@ here = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(here.parent))
 from passes import passes
-from performance import (PERFORMANCE_ITEMS, PROJECT_MEMORY, comparable_projects, full_memory_changes,
+from performance import (PERFORMANCE_ITEMS, PROJECT_METRIC, comparable_projects, full_changes,
                          full_projects, project_changes, regression, stock_costs)
 
 out = Path(sys.argv[1]).resolve()
@@ -94,7 +94,7 @@ def passing_again():
                 ok.update(c.item for c in project_changes(prior_performance, d / 'performance',
                                                           comparable_projects(previous, d), costs) if not regression(c))
                 same_cpu = {p for p, matches in full_projects(previous, d).items() if matches}
-                ok.update(c.item for c in full_memory_changes(previous, d, same_cpu, costs) if not regression(c))
+                ok.update(c.item for c in full_changes(previous, d, same_cpu, costs) if not regression(c))
             if all(i in ok for i in reps):
                 return d.name
     return None
@@ -127,7 +127,7 @@ def spec(group):
             parts.add(f'verification-{rest.split(" ", 1)[0]}')
         elif kind in ('rc-check', 'rc-check-interp', 'interp'):
             parts.add(kind)
-        elif kind == PROJECT_MEMORY:
+        elif kind in PROJECT_METRIC:
             full.add(rest)
             measurements.add(f'full-pss-{rest}')
         elif kind in PERFORMANCE_ITEMS:
@@ -158,10 +158,10 @@ def probe(commit, group, slot):
     changes = {}
     if performance:
         costs = stock_costs(repo, prev, commit)
-        full = {i.split()[1] for i in performance if i.startswith(f'{PROJECT_MEMORY} ')}
-        guards = {i.split()[1] for i in performance if not i.startswith(f'{PROJECT_MEMORY} ')}
+        full = {i.split()[1] for i in performance if i.split()[0] in PROJECT_METRIC}
+        guards = {i.split()[1] for i in performance if i.split()[0] not in PROJECT_METRIC}
         changes = {c.item: c for c in project_changes(d / 'reference' / 'performance', d / 'performance', guards, costs)}
-        changes.update((c.item, c) for c in full_memory_changes(d / 'reference', d, full, costs))
+        changes.update((c.item, c) for c in full_changes(d / 'reference', d, full, costs))
         bad.update(i for i in performance & changes.keys() if regression(changes[i]))
     return bad, True, performance - changes.keys()
 

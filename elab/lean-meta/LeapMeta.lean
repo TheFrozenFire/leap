@@ -939,6 +939,9 @@ structure Out (α : Type) where
   infoTrees : Array Elab.InfoTree
   postponed : Array Meta.PostponedEntry
   diagnostics? : Option NativeDiagnostics := none
+  /-- The traces the run added, which stay traces until the native caller's command logs them (`addTraceAsMessages`):
+  a state the caller restores keeps them, as `Core.SavedState.restore` keeps the trace state. -/
+  traces : Array TraceElem := #[]
 
 private structure FrontendProfile where
   startTime : Float
@@ -987,9 +990,8 @@ def finishFrontendProfile (name : String) (finalOpts : Options) : IO Unit := do
   else
     Firefox.Profile.serve json
 
-/-- Run `x` in the frame `s`: every exception it throws caught with the states it leaves, its traces messages as
-Lean's command makes them (`addTraceAsMessages`), its message log returned to the caller, its declaration name
-generator the native elaborator's again. -/
+/-- Run `x` in the frame `s`: every exception it throws caught with the states it leaves, its traces and message log
+returned to the caller, its declaration name generator the native elaborator's again. -/
 def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
   let coreCtx ← s.coreContext
   let x : TermElabM (Except Exception α) := do
@@ -999,7 +1001,6 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
         let nc := { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
         pure (.error (.error ref (MessageData.withNamingContext nc (← addMessageContext msg))))
       | ex => pure (.error ex)
-    addTraceAsMessages
     return r
   let st ← s.coreState
   let initial := st.messages
@@ -1024,7 +1025,7 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
       result, env := cs.env, mctx := ms.mctx, nextMacroScope := cs.nextMacroScope, levelNames := ts.levelNames,
       pending := pendingOuts ts,
       infoTrees := cs.infoState.trees.toArray.map (·.substitute cs.infoState.assignment),
-      postponed := ms.postponed.toArray, diagnostics? }
+      postponed := ms.postponed.toArray, diagnostics?, traces := cs.traceState.traces.toArray }
   | .error e =>
     return {
       result := .error (.error .missing (toString e)), env := s.env, mctx := s.mctx,
@@ -3167,6 +3168,11 @@ def equationOptions (env : Environment) (decl : Name) : Array (String × String)
 def queryEqns (s : FrameSpec) (decl : Name) : IO (Out (Option (Array Name))) :=
   runFrame s do Meta.getEqnsFor? decl
 
+/-- `congrKindsExt.insert` of a congruence theorem the native elaborator realized for Lean code, as the reserved-name
+action's `modifyEnv` does. -/
+def publishCongrKinds (env : Environment) (n : Name) (kinds : Array String) : IO Environment := do
+  return congrKindsExt.insert env n (← IO.ofExcept (kinds.mapM congrKindOfString))
+
 /-- Install the equation attributes inferred by a native realization in its Lean caller's environment. -/
 def publishEquationTags (env : Environment) (strict backward : Array Name) : Environment :=
   let env := strict.foldl (fun env n => defeqAttr.ext.addEntry (asyncDecl := n) env n) env
@@ -3338,6 +3344,7 @@ def appendNativeMetaTraces (state : Core.State) (entries : Array TraceElem) : Co
 def flushNativeTraces (s : FrameSpec) (entries : Array TraceElem) : IO (Out Unit) :=
   runFrame s <| withOptions (fun _ => s.opts) do
     modifyTraces (fun traces => entries.foldl (·.push ·) traces)
+    addTraceAsMessages
 
 /-- Trace the descriptive name computed for an anonymous or explicitly named instance. -/
 def traceInstanceName : Command.CommandElab := fun stx => withRef stx[0] do
