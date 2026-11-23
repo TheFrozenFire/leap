@@ -106,7 +106,7 @@ ready_paths() {
 # Boat reports broken (state `error`, health `degraded`), one that does not come up within the bounds below, and one
 # whose disk is not seeded; returns 2 while Boat has no machine to resume it on.
 vm_up() {
-  local id=$1 role=$2 type info state health cur r
+  local id=$1 role=$2 type info state health cur r resized=
   type=$(role_type "$role")
   for _ in $(seq 100); do
     info=$(bo info "$id") || return 1
@@ -114,12 +114,22 @@ vm_up() {
     health=$(jq -r .sandbox.health <<< "$info")
     case $state/$health in
       error/*|*/degraded) say "$id is broken: state $state, health $health: $(jq -r '.sandbox.error // .sandbox.healthReason // ""' <<< "$info")"; return 1 ;;
-      ready/*|idle/*|running/*) break ;;
+      ready/*|idle/*|running/*)
+        # A VM changes size only on resume: one leased while it runs at another size than its role's (kept busy, it
+        # never stops) is stopped, and resumed below at the role's size.
+        cur=$(jq -r .sandbox.type <<< "$info")
+        # (Once: a resume that could not change its size, its data too big for the role's disk, leaves it as it is.)
+        [ "$cur" = "$type" ] || [ -n "$resized" ] && break
+        say "$id runs as $cur, its role $role as $type: stopping it to resume it at that size"
+        bo stop "$id" > /dev/null || return 1
+        sleep 10
+        continue ;;
       stopped/*|archived/*)
         budget_check || return 1
         cur=$(jq -r .sandbox.type <<< "$info")
         r=
         if [ "$cur" != "$type" ]; then
+          resized=1
           # A VM changes size on resume, when its data fits the new size's disk.
           r=$(boat resume "$id" --type "$type" --ttl "$((LEASE_HOURS * 3600))" --json 2>&1) ||
             { say "$id stays $cur: resuming it as $type failed: $(jq -r '.error // empty' <<< "$r" 2>/dev/null | cut -c1-160)"
