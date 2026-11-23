@@ -367,16 +367,28 @@ fn local(index: u32) -> Row {
 }
 
 fn write_nat(writer: &mut Writer, n: &BigUint) -> Result<()> {
-    let bytes = n.to_bytes_le();
-    writer.blob(if bytes == [0] { &[] } else { &bytes })
+    let words = n.to_u32_digits();
+    writer.count(words.len())?;
+    let mut i = 0;
+    while i < words.len() {
+        writer.u32(words[i]);
+        i += 1;
+    }
+    Ok(())
 }
 
 fn read_nat(reader: &mut Reader<'_>) -> Result<BigUint> {
-    let bytes = reader.blob()?;
-    if bytes.last() == Some(&0) {
+    let count = reader.count(4)?;
+    let mut words = Vec::new();
+    let mut i = 0;
+    while i < count {
+        words.push(reader.u32()?);
+        i += 1;
+    }
+    if count != 0 && words[count - 1] == 0 {
         return Err("noncanonical natural literal in kernel artifact".into());
     }
-    Ok(BigUint::from_bytes_le(bytes))
+    Ok(BigUint::new(words))
 }
 
 pub(super) fn resolve(row: Row, local: &Rows, imported: &[&Rows], table: Table) -> Result<u32> {

@@ -17,7 +17,6 @@ use crate::env::{Decl, Environment, Identity, Kind, NameKey};
 use crate::expr_ast::Node;
 use crate::storage::Map;
 use crate::term::{Expr, Name, Terms};
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// The name component of copies.
@@ -223,7 +222,7 @@ impl ModuleViews {
         let closure = &self.closures[current];
         let mut indegree = vec![0; current + 1];
         let mut dependents = vec![Vec::new(); current + 1];
-        let mut ready = BTreeSet::new();
+        let mut ready = Vec::new();
         let mut module = 0;
         while module <= current {
             if closure[module / 64] & (1 << (module % 64)) != 0 {
@@ -231,35 +230,87 @@ impl ModuleViews {
                 add_dependents(&mut dependents, parents, module);
                 indegree[module] = parents.len();
                 if indegree[module] == 0 {
-                    ready.insert((self.names[module].as_ref(), module));
+                    self.push_ready(&mut ready, module);
                 }
             }
             module += 1;
         }
         let mut ranks = vec![0; current + 1];
         let mut rank = 1;
-        while let Some((_, module)) = ready.pop_first() {
+        while let Some(module) = self.pop_ready(&mut ready) {
             ranks[module] = rank;
             rank += 1;
             self.release_dependents(&dependents[module], &mut indegree, &mut ready);
         }
         ranks
     }
-    fn release_dependents<'a>(
-        &'a self,
+    fn release_dependents(
+        &self,
         dependents: &[usize],
         indegree: &mut [usize],
-        ready: &mut BTreeSet<(&'a str, usize)>,
+        ready: &mut Vec<usize>,
     ) {
         let mut i = 0;
         while i < dependents.len() {
             let next = dependents[i];
             indegree[next] -= 1;
             if indegree[next] == 0 {
-                ready.insert((self.names[next].as_ref(), next));
+                self.push_ready(ready, next);
             }
             i += 1;
         }
+    }
+    fn name_precedes(&self, left: usize, right: usize) -> bool {
+        let left = self.names[left].as_bytes();
+        let right = self.names[right].as_bytes();
+        let mut i = 0;
+        while i < left.len() && i < right.len() {
+            if left[i] != right[i] {
+                return left[i] < right[i];
+            }
+            i += 1;
+        }
+        left.len() < right.len()
+    }
+    /// Keep the ready modules in a min-heap ordered by logical name.
+    fn push_ready(&self, ready: &mut Vec<usize>, module: usize) {
+        let mut i = ready.len();
+        ready.push(module);
+        while i != 0 {
+            let parent = (i - 1) / 2;
+            let prior = ready[parent];
+            if !self.name_precedes(module, prior) {
+                break;
+            }
+            ready[i] = prior;
+            i = parent;
+        }
+        ready[i] = module;
+    }
+    fn pop_ready(&self, ready: &mut Vec<usize>) -> Option<usize> {
+        if ready.is_empty() {
+            return None;
+        }
+        let first = ready[0];
+        let last = ready.pop().expect("the ready heap is nonempty");
+        if ready.is_empty() {
+            return Some(first);
+        }
+        let mut i = 0;
+        while i < ready.len() / 2 {
+            let mut child = 2 * i + 1;
+            let right = child + 1;
+            if right < ready.len() && self.name_precedes(ready[right], ready[child]) {
+                child = right;
+            }
+            if !self.name_precedes(ready[child], last) {
+                break;
+            }
+            ready[i] = ready[child];
+            i = child;
+        }
+        ready[i] = last;
+        Some(first)
     }
     /// Record `n`, just installed, as the current module's, and as a copy of its display name `display`.
     fn register(&mut self, n: Name, display: Name, env: &Environment) {
