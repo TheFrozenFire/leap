@@ -251,11 +251,11 @@ impl<C: Core> Elab<C> {
         self.lean_code_aux(d.name);
         if let Some(mi) = matcher {
             let prev = self.m.info_mut().matchers.insert(d.name, mi);
-            self.aux_restore.push(AuxRestore::Matcher(d.name, prev));
+            self.note_aux_registration(AuxRestore::Matcher(d.name, prev));
         }
         if let Some(r) = red {
             let prev = self.m.info_mut().red.insert(d.name, r);
-            self.aux_restore.push(AuxRestore::Red(d.name, prev));
+            self.note_aux_registration(AuxRestore::Red(d.name, prev));
         }
         self.aux_decls.push(d);
     }
@@ -1628,7 +1628,7 @@ impl<C: Core> Elab<C> {
             ComputeKind::Noncomputable => {
                 let tag = crate::record::Record::Tag(crate::record::Tag::Noncomputable, name);
                 if !self.new_entries.contains(&tag) {
-                    self.new_entries.push(tag);
+                    self.pend_entry(tag);
                 }
             }
         }

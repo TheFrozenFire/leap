@@ -74,7 +74,7 @@ A module built on the stack is compatible with stock's build of it when names us
 
 ### Artifacts, build and editing
 
-The stack writes its own artifact format, content-addressed and memory-mapped, and no `.olean` files; it reads stock's `.olean` files to import dependencies stock built. The build system (declaration-level, parallel, incremental) and the language server (per-command snapshots, info trees) are part of the stack.
+The stack writes its own artifact format, content-addressed and memory-mapped, and no `.olean` files ([module artifacts](module-artifacts.md)); a dependency stock built enters as an artifact made from stock's export of it. The build system (declaration-level, parallel, incremental) and the language server (per-command snapshots, info trees) are part of the stack.
 
 ### Mathlib
 
