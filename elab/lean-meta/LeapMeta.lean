@@ -3182,6 +3182,11 @@ def equationOptions (env : Environment) (decl : Name) : Array (String × String)
 def queryEqns (s : FrameSpec) (decl : Name) : IO (Out (Option (Array Name))) :=
   runFrame s do Meta.getEqnsFor? decl
 
+/-- `congrKindsExt.insert` of a congruence theorem the native elaborator realized for Lean code, as the reserved-name
+action's `modifyEnv` does. -/
+def publishCongrKinds (env : Environment) (n : Name) (kinds : Array String) : IO Environment := do
+  return congrKindsExt.insert env n (← IO.ofExcept (kinds.mapM congrKindOfString))
+
 /-- Install the equation attributes inferred by a native realization in its Lean caller's environment. -/
 def publishEquationTags (env : Environment) (strict backward : Array Name) : Environment :=
   let env := strict.foldl (fun env n => defeqAttr.ext.addEntry (asyncDecl := n) env n) env

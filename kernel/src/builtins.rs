@@ -57,7 +57,7 @@ pub fn validate(t: &mut Terms, env: &Environment, d: &Decl) -> Result<()> {
     let name = env.names[d.name as usize].as_ref();
     let quotient = matches!(name, "Quot" | "Quot.mk" | "Quot.lift" | "Quot.ind");
     let shape = reserved_shape(name);
-    if !quotient && shape.is_none() {
+    if !quotient && matches!(shape, None) {
         return Ok(());
     }
     if d.unsafe_ || d.partial {

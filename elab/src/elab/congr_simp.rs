@@ -46,7 +46,16 @@ impl<C: Core> Elab<C> {
         if self.m.find(name).is_none() {
             return Ok(None);
         }
-        let recorded = self.m.info().congr_kinds.get(&name).expect("a realized `congr_simp` has its argument kinds");
+        // `congrKindsExt`'s entry. Stock's module data carries the entries of its exported view only, so an imported
+        // theorem can come without one: its kinds are then those its realization starts from, the function's at its
+        // own universes.
+        let recorded: Box<[CongrArgKind]> = match self.m.info().congr_kinds.get(&name) {
+            Some(recorded) => recorded.clone(),
+            None => {
+                let Some((head, _)) = self.congr_simp_generic_head(c) else { return Ok(None) };
+                Self::congr_kinds(&self.param_deps(head, usize::MAX)).iter().map(|k| k.arg_kind()).collect()
+            }
+        };
         if !recorded.iter().copied().eq(kinds.iter().map(|k| k.arg_kind())) {
             return Ok(None);
         }
