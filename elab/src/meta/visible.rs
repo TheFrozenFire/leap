@@ -169,12 +169,13 @@ impl Meta {
             modules.push_const(m, i, &c, export);
         }
     }
-    /// Take up `c`, a constant the current module realizes, as the environment's constant of its name when another
+    /// Take up `c`, a constant the current module realizes, as the environment's constant of its name when a visible
     /// module added an identical one (Lean merges such realizations on import), exported as `export`: whether it
     /// did. Identical as Lean's `subsumesInfo` has it: the same universe parameters and kind, types alpha-equivalent,
     /// and the same value but for a theorem's.
     pub fn adopt_const(&mut self, c: &Const, export: Exported) -> bool {
         let Some((i, k)) = self.env.get_indexed(c.name) else { return false };
+        if !self.sees_const(i) { return false; }
         let k = k.clone();
         let st = &mut self.st;
         let mut persist = |e: Expr| st.persist(e).expect("the persistent segment is full");
@@ -201,6 +202,7 @@ impl Meta {
     /// values but a theorem's, alpha-equivalent). False when no stand-in made it or they differ.
     pub fn adopt_stand_in_realization(&mut self, c: &Const, export: Exported) -> bool {
         let Some((i, k)) = self.env.get_indexed(c.name) else { return false };
+        if !self.sees_const(i) { return false; }
         let k = k.clone();
         let Some(modules) = &self.modules else { return false };
         if !modules.is_stand_in(modules.of_const(i)) || c.lparams != k.lparams || c.unsafe_ != k.unsafe_ {

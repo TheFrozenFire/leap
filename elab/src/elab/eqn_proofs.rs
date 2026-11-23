@@ -59,17 +59,16 @@ impl<C: Core> Elab<C> {
         self.publish_realized_const(c, exported)
     }
 
-    /// Publish a realization once its dependencies are in the environment, adopting an equivalent
-    /// realization from another module if this name already has a slot.
+    /// Publish a realization once its dependencies are in the environment, adopting a visible equivalent
+    /// realization where available.
     pub(super) fn publish_realized_const(&mut self, c: Const, exported: Exported) -> R<()> {
         let name = c.name;
         // Our own modules' realizations are identical; a stock stand-in's is taken when ours equals it up to
         // binder names (a measurement on stand-ins).
-        if self.m.env().get(name).is_some() && !self.m.adopt_const(&c, exported) && !self.m.adopt_stand_in_realization(&c, exported) {
-            return err(format!("{} differs from the one another module realized", self.m.st_ref().names.display(name)));
-        }
-        if self.m.env().get(name).is_none() {
+        if !self.m.sees_name(name) {
             self.m.add_const(c, exported);
+        } else if !self.m.adopt_const(&c, exported) && !self.m.adopt_stand_in_realization(&c, exported) {
+            return err(format!("{} differs from the one another module realized", self.m.st_ref().names.display(name)));
         }
         let added = self.m.env().get(name).cloned().expect("a realized constant");
         self.effects.consts.push(added);
