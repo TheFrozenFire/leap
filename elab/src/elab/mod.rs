@@ -115,14 +115,12 @@ pub struct Scope {
     /// Namespaces whose scoped entries are active.
     pub active: LocalEntries<Name>,
     pub unification_hint_scope: LocalEntries<crate::info::UnificationHintScope>,
-    /// Local instances with their priorities, in the order they were added.
-    pub local_instances: LocalEntries<(Name, u32)>,
+    pub(crate) instance_scope: LocalEntries<crate::info::InstanceScopeEvent>,
     /// `local` `@[ext]` theorems, in the order they were added.
     pub local_ext: LocalEntries<crate::info::ExtEntry>,
     /// `attribute [-ext]` (`true`) and the `ext` attribute's `addEntry` (`false`) of each theorem, in order: the erased
     /// theorems (`ExtTheorems.erased`) are those whose last change erased them (`Scope::ext_erased`).
     pub ext_erasures: LocalEntries<(Name, bool)>,
-    pub erased_instances: LocalEntries<Name>,
     /// The simproc attribute's `erase` (`attribute [-simp]`, `true`) and its `addCore` (`false`) of each simproc, in
     /// order: the erased simprocs are those whose last change erased them (`Scope::erased_simprocs`).
     pub simproc_erasures: LocalEntries<(Name, bool)>,
@@ -154,8 +152,7 @@ pub struct Scope {
 /// The local attribute entries of a scope (Lean's local entries of scoped environment extensions).
 #[derive(Default)]
 pub struct LocalAttrs {
-    instances: LocalEntries<(Name, u32)>,
-    erased_instances: LocalEntries<Name>,
+    instances: LocalEntries<crate::info::InstanceScopeEvent>,
     simproc_erasures: LocalEntries<(Name, bool)>,
     red: LocalEntries<(Name, crate::info::Red)>,
     ext: LocalEntries<crate::info::ExtEntry>,
@@ -173,15 +170,21 @@ enum CompileErrors {
 
 impl Scope {
     pub(crate) fn sync<C: crate::core::Core>(&self, m: &mut C) {
-        m.set_scope(&self.active, &self.local_instances, &self.erased_instances);
+        m.set_instance_scope(self.instance_scope.shared());
         m.set_unification_hint_scope(self.unification_hint_scope.shared());
     }
 
     /// Activate namespace `ns`, in environment layer `layer`.
-    fn open_namespace(&mut self, ns: Name, after: usize, layer: RecordLayer) {
+    fn open_namespace(&mut self, ns: Name, info: &crate::info::Info, layer: RecordLayer) {
         let action = crate::info::UnificationHintAction::Open(ns);
-        self.unification_hint_scope.push(crate::info::UnificationHintScope { after, action }, layer);
+        self.unification_hint_scope.push(crate::info::UnificationHintScope { after: info.unification_hints.entries.len(), action }, layer);
+        self.instance_event(info, crate::info::InstanceScopeAction::Open(ns), layer);
         self.active.push(ns, layer);
+    }
+
+    /// An operation on the active instances, after the instances registered so far, in environment layer `layer`.
+    fn instance_event(&mut self, info: &crate::info::Info, action: crate::info::InstanceScopeAction, layer: RecordLayer) {
+        self.instance_scope.push(crate::info::InstanceScopeEvent { after: info.instance_record_count(), action }, layer);
     }
 
     /// The simprocs erased in this scope.
@@ -195,23 +198,22 @@ impl Scope {
         self.ext_erasures.iter().rev().find(|c| c.0 == n).is_some_and(|c| c.1)
     }
 
-    fn local_attrs_len(&self) -> [usize; 6] {
-        [self.local_instances.len(), self.erased_instances.len(), self.simproc_erasures.len(), self.local_red.len(), self.local_ext.len(), self.ext_erasures.len()]
+    fn local_attrs_len(&self) -> [usize; 5] {
+        [self.instance_scope.len(), self.simproc_erasures.len(), self.local_red.len(), self.local_ext.len(), self.ext_erasures.len()]
     }
     /// The local attribute entries added since the lengths `local_attrs_len` gave.
-    fn local_attrs_since(&self, [a, b, c, d, e, f]: [usize; 6]) -> LocalAttrs {
+    fn local_attrs_since(&self, [a, b, c, d, e]: [usize; 5]) -> LocalAttrs {
         LocalAttrs {
-            instances: self.local_instances.since(a),
-            erased_instances: self.erased_instances.since(b),
-            simproc_erasures: self.simproc_erasures.since(c),
-            red: self.local_red.since(d),
-            ext: self.local_ext.since(e),
-            ext_erasures: self.ext_erasures.since(f),
+            instances: self.instance_scope.since(a)
+                .filtered(|event| matches!(event.action, crate::info::InstanceScopeAction::Local(..) | crate::info::InstanceScopeAction::Erase(_))),
+            simproc_erasures: self.simproc_erasures.since(b),
+            red: self.local_red.since(c),
+            ext: self.local_ext.since(d),
+            ext_erasures: self.ext_erasures.since(e),
         }
     }
     fn add_local_attrs(&mut self, l: LocalAttrs) {
-        self.local_instances.append(&l.instances);
-        self.erased_instances.append(&l.erased_instances);
+        self.instance_scope.append(&l.instances);
         self.simproc_erasures.append(&l.simproc_erasures);
         self.local_red.append(&l.red);
         self.local_ext.append(&l.ext);
@@ -222,8 +224,7 @@ impl Scope {
     pub(crate) fn take_local_entries(&mut self, other: &Scope) {
         self.active.clone_from(&other.active);
         self.unification_hint_scope.clone_from(&other.unification_hint_scope);
-        self.local_instances.clone_from(&other.local_instances);
-        self.erased_instances.clone_from(&other.erased_instances);
+        self.instance_scope.clone_from(&other.instance_scope);
         self.simproc_erasures.clone_from(&other.simproc_erasures);
         self.local_red.clone_from(&other.local_red);
         self.local_ext.clone_from(&other.local_ext);
@@ -235,8 +236,7 @@ impl Scope {
     fn drop_layers(&mut self, dropped: &dyn Fn(RecordLayer) -> bool) {
         self.active.drop_layers(dropped);
         self.unification_hint_scope.drop_layers(dropped);
-        self.local_instances.drop_layers(dropped);
-        self.erased_instances.drop_layers(dropped);
+        self.instance_scope.drop_layers(dropped);
         self.simproc_erasures.drop_layers(dropped);
         self.local_red.drop_layers(dropped);
         self.local_ext.drop_layers(dropped);
@@ -1521,7 +1521,7 @@ impl<C: Core> Elab<C> {
         let u = self.m.new_lmvar();
         let s = self.m.st().sort(u);
         let e = self.elab_term(stx, Some(s), true, true)?;
-        self.ensure_type(e)
+        self.with_ref(stx, |me| me.ensure_type(e))
     }
     /// Lean's `ensureType`: `e` itself if it is a type or its type unifies with a sort, else coerced to a sort; a
     /// term with a synthetic `sorry` aborts (its error is logged).

@@ -75,7 +75,7 @@ impl Meta {
     /// The indexes of the environment's instances that sharing across declarations consults; built with the
     /// environment, as they depend only on it.
     pub fn prepare_instance_indexes(&mut self) {
-        let registered = self.info.instances.len() - self.local.entries.len();
+        let registered = self.info.instances.len() - self.local.local_count;
         for i in self.local.base..registered {
             let i = &self.info.instances[i];
             let mut n = i.name;
@@ -86,7 +86,6 @@ impl Meta {
             if let Some(ns) = i.scope && !self.xcache.scoped.contains(&ns) { self.xcache.scoped.insert(ns); }
         }
         self.prepare_instance_lparams();
-        self.info.prepare_instance_priorities();
         self.prepare_local_instances(registered);
     }
 
