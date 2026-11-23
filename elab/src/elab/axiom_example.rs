@@ -23,6 +23,12 @@ impl<C: Core> Elab<C> {
         self.set_exporting(!private);
         self.add_builtin_declaration_ranges(name, c);
         let decl_id = d.arg(1);
+        // `Term.expandDeclId`'s short name, in the namespace `expandNamespacedDeclaration` enters.
+        let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
+        let base = self.m.st().names.erase_macro_scopes(id);
+        let namespaced = !self.m.st().names.prefix(base).is_anon() && self.m.st().names.root(base) != self.m.k().root_prefix;
+        let short = self.short_decl_name(&decl_id, id, namespaced, mods.arg(3).has_atom("protected"))?;
+        self.check_not_section_var(c, short)?;
         let mut user_univs = self.scope.univs.clone();
         if decl_id.arg(1).nargs() > 0 {
             user_univs.extend(decl_id.arg(1).arg(1).args().iter().filter_map(|u| u.ident_name()));
@@ -98,7 +104,8 @@ impl<C: Core> Elab<C> {
         if self.m.st().ex.has_any_mvar(ty) {
             return self.throw_msg(crate::md!["don't know how to synthesize placeholder in the axiom's type: ", ty]);
         }
-        let lparams = self.sort_level_params(user_univs, &[ty]);
+        let scope_univs = self.scope.univs.clone();
+        let lparams = self.sort_level_params(&scope_univs, user_univs, &[ty])?;
         Ok((lparams, ty))
     }
 

@@ -950,8 +950,6 @@ impl<C: Core> Elab<C> {
         self.log_lint(option, &v, text.into())
     }
 
-    /// Lean's `mkDeclName` for the declaration command `c` of a file: its identifier in the current namespace, or
-    /// at the root under `_root_`, private under `private`; an error when the name is taken.
     /// Lean's `Visibility.isInferredPublic`'s negation for a declaration's modifiers: `private`, or in a `module`
     /// file neither `public` nor in a `public section`.
     pub(super) fn decl_private(&self, mods: &Syntax) -> bool {
@@ -965,6 +963,8 @@ impl<C: Core> Elab<C> {
         self.module_file && !self.scope.public
     }
 
+    /// Lean's `mkDeclName` for the declaration command `c` of a file: its identifier in the current namespace, or
+    /// at the root under `_root_`, private under `private`; an error when it shadows a structure field or is taken.
     pub(super) fn file_decl_name(&mut self, c: &Syntax) -> R<Name> {
         self.lint_visibility(&c.arg(0))?;
         let private = self.decl_private(&c.arg(0));
@@ -977,10 +977,35 @@ impl<C: Core> Elab<C> {
             Some(n) => n,
             None => self.m.st().names.append(self.scope.ns, id),
         };
+        self.with_ref(&decl_id, |me| me.check_if_shadowing_structure_field(name))?;
         let name = if private { self.mk_private_name(name) } else { name };
         // `applyVisibility`.
         self.with_ref(&decl_id, |me| me.check_not_already_declared(name))?;
         Ok(name)
+    }
+
+    /// Lean's `checkIfShadowingStructureField`: `declName` is not `S.f` for a field `f` of structure `S`, its
+    /// parents' fields and subobject fields included (`getStructureFieldsFlattened`).
+    pub(super) fn check_if_shadowing_structure_field(&mut self, decl_name: Name) -> R<()> {
+        let names = &self.m.st_ref().names;
+        if names.last_str(decl_name).is_none() {
+            return Ok(());
+        }
+        let (pre, field) = (names.prefix(decl_name), names.part(decl_name));
+        if !self.m.info().structures.contains_key(&pre) {
+            return Ok(());
+        }
+        let field = self.m.st().names.mk(Name::ANON, field);
+        if !self.has_flattened_field(pre, field) {
+            return Ok(());
+        }
+        let names = &self.m.st_ref().names;
+        err(format!("invalid declaration name `{}`, structure `{}` has field `{}`", names.display(decl_name), names.display(pre), names.display(field)))
+    }
+
+    fn has_flattened_field(&self, s: Name, field: Name) -> bool {
+        let Some(info) = self.m.info().structures.get(&s) else { return false };
+        info.field_names.contains(&field) || info.fields.iter().any(|f| f.subobject.is_some_and(|p| self.has_flattened_field(p, field)))
     }
 
     /// Lean's `elabInductives` for one `inductive` or `structure` command of a file.
