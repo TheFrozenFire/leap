@@ -183,12 +183,12 @@ pub struct DeclarationIdentity<'a> {
 }
 
 pub struct Input {
-    pub t: Terms,
-    pub env: Environment,
+    pub(crate) t: Terms,
+    pub(crate) env: Environment,
     names: IndexMap,
     levels: IndexMap,
     exprs: IndexMap,
-    pub count: usize,
+    pub(crate) count: usize,
     threads: NonZeroUsize,
     jobs: Vec<Job>,
     pending: Vec<std::thread::JoinHandle<Outcome>>,
@@ -273,6 +273,62 @@ impl Input {
             artifacts: FxHashMap::default(),
         }
     }
+    #[inline]
+    pub fn get_decl(&self, name: Name) -> Result<&Decl> {
+        self.env.get(name)
+    }
+    #[inline]
+    pub fn name_key(&self, name: Name) -> &NameKey {
+        self.env.name_key(name)
+    }
+    #[inline]
+    pub fn name_text(&self, name: Name) -> &str {
+        &self.env.names[name as usize]
+    }
+    #[inline]
+    pub fn name_count(&self) -> usize {
+        self.env.names.len()
+    }
+    #[inline]
+    pub fn get_level(&self, level: Level) -> Univ {
+        self.t.u.levels[level as usize]
+    }
+    #[inline]
+    pub fn get_node(&self, expr: Expr) -> &Node {
+        &self.t.nodes[expr as usize]
+    }
+    /// The number of interned expressions and universe levels.
+    #[inline]
+    pub fn term_counts(&self) -> (usize, usize) {
+        self.t.checkpoint()
+    }
+    /// The number of declaration groups submitted.
+    #[inline]
+    pub fn count(&self) -> usize {
+        self.count
+    }
+    #[inline]
+    pub fn str_name(&mut self, prefix: Name, part: &str) -> Name {
+        self.env.str_name(prefix, part)
+    }
+    #[inline]
+    pub fn num_name(&mut self, prefix: Name, part: BigUint) -> Name {
+        self.env.num_name(prefix, part)
+    }
+    #[inline]
+    pub fn level(&mut self, level: Univ) -> Level {
+        if let Univ::Param(name) = level {
+            assert!((name as usize) < self.name_count(), "unknown name handle");
+        }
+        self.t.level(level)
+    }
+    #[inline]
+    pub fn node(&mut self, node: Node) -> Expr {
+        if let Node::Const(name, _) | Node::Proj(name, _, _) = node {
+            assert!((name as usize) < self.name_count(), "unknown name handle");
+        }
+        self.t.node(node)
+    }
     pub fn name(&self, v: Value<'_>) -> Result<Name> {
         self.names
             .get(&index(v)?)
@@ -316,7 +372,7 @@ impl Input {
     /// Read and check an export. `size` is its length in bytes, if known: the
     /// term tables are allocated for it at once, as growing them by copying
     /// would briefly hold them twice.
-    pub fn read(&mut self, input: impl Read + Send, size: Option<u64>) -> Result<()> {
+    pub(crate) fn read(&mut self, input: impl Read + Send, size: Option<u64>) -> Result<()> {
         self.transaction_ready()?;
         let result = self.read_inner(input, size);
         self.transaction_result(result)
@@ -398,7 +454,7 @@ impl Input {
             self.commit(record)
         }
     }
-    pub fn commit(&mut self, record: Record<'_>) -> Result<()> {
+    pub(crate) fn commit(&mut self, record: Record<'_>) -> Result<()> {
         self.transaction_ready()?;
         let result = self.commit_inner(record);
         self.transaction_result(result)
@@ -413,7 +469,7 @@ impl Input {
     }
     /// Commit a name, universe or expression record. Any other record is
     /// handed back uncommitted.
-    pub fn commit_term<'a>(&mut self, record: Record<'a>) -> Result<Option<Value<'a>>> {
+    pub(crate) fn commit_term<'a>(&mut self, record: Record<'a>) -> Result<Option<Value<'a>>> {
         match record {
             Record::Name(id, prefix, part) => self.name_record(id, prefix, part)?,
             Record::Level(id, level) => self.level_record(id, level)?,
@@ -640,7 +696,7 @@ impl Input {
     }
     /// Add a declaration record (anything but a name, universe or
     /// expression record).
-    pub fn record(&mut self, v: Value<'_>) -> Result<()> {
+    pub(crate) fn record(&mut self, v: Value<'_>) -> Result<()> {
         if !v.is_object() {
             return Err("export record must be an object".into());
         }
