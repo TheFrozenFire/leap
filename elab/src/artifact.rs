@@ -373,7 +373,9 @@ mod tests {
 
     fn header() -> Header {
         Header { module: "A.B".into(), origin: Origin::Built, base: [7; 32],
-            direct: vec![DirectImport { module: "A".into(), public: false, all: true, meta: true }],
+            // One module imported twice, as `public import A` and `import all A`: both occurrences stay, in order.
+            direct: vec![DirectImport { module: "A".into(), public: true, all: false, meta: false },
+                DirectImport { module: "A".into(), public: false, all: true, meta: true }],
             manifest: vec![Import { module: "A".into(), hash: [1; 32], stand_in: false },
                 Import { module: "Z.Y".into(), hash: [2; 32], stand_in: true }] }
     }
@@ -415,6 +417,20 @@ mod tests {
         let mut other = bytes.clone();
         other[8] = 9;
         assert!(Artifact::read_header(&other).is_err());
+    }
+
+    #[test]
+    fn a_section_whose_bytes_do_not_match_its_digest_is_refused() {
+        let dir = std::env::temp_dir().join(format!("leap-artifact-corrupt-{}", std::process::id()));
+        let sections: [(Section, &[u8]); 1] = [(Section::Entries, b"entries")];
+        let hash = store(&dir, &header(), &sections).unwrap();
+        let path = path(&dir, &hash);
+        let mut bytes = std::fs::read(&path).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        std::fs::write(&path, bytes).unwrap();
+        let artifact = Artifact::open(&dir, &hash).unwrap();
+        assert!(artifact.place(Section::Entries).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
