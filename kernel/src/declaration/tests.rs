@@ -1470,3 +1470,62 @@ fn partial_declarations_reject_unsafe_constants() {
     assert_eq!(run("unsafe", 10).0, 0, "an unsafe declaration may use an unsafe one");
     assert_eq!(run("partial", 11).0, 0, "a partial declaration may use a partial one");
 }
+
+#[test]
+fn value_fingerprints_follow_declaration_identities() {
+    // `λ (x : Sort u), C x`, `C` declared in native module `M`, in two inputs that interned names and levels in
+    // different orders.
+    let build = |first: bool| {
+        let mut i = input();
+        if first {
+            i.env.name("Unrelated.first");
+            i.t.succ(0);
+        }
+        i.name_native_module(0, "M").unwrap();
+        let _module = i.checkpoint().unwrap();
+        i.enter_module(0, "M", &[]).unwrap();
+        let prop = i.t.node(Node::Sort(0));
+        let c = i.env.name("C");
+        let one = i.t.succ(0);
+        let sort1 = i.t.node(Node::Sort(one));
+        let pi = i.t.node(Node::Pi(sort1, prop));
+        i.declare(Declaration::Axiom { signature: Signature { name: c, params: vec![], ty: pi }, unsafe_: false }).unwrap();
+        let u = i.env.name("u");
+        let level = i.t.level(Univ::Param(u));
+        let sort = i.t.node(Node::Sort(level));
+        let constant = i.t.constant(c, &[]);
+        let x = i.t.node(Node::Bound(0));
+        let body = i.t.app(constant, x);
+        let value = i.t.node(Node::Lam(sort, body));
+        let unknown = i.env.name("D");
+        let missing = i.t.constant(unknown, &[]);
+        (fingerprint_of(&i, value).unwrap(), fingerprint_of(&i, missing).is_err(), fingerprint_of(&i, constant).unwrap())
+    };
+    let (a, missing, constant) = build(true);
+    assert!(missing, "a name without a declaration has no identity");
+    assert_eq!(a, build(false).0);
+    assert_ne!(a, constant);
+}
+
+#[test]
+fn typed_theorems_redeclare_by_value_fingerprint() {
+    let mut i = input();
+    let prop = i.t.node(Node::Sort(0));
+    let (b0, b1) = (i.t.node(Node::Bound(0)), i.t.node(Node::Bound(1)));
+    let implication = i.t.node(Node::Pi(b0, b1));
+    let ty = i.t.node(Node::Pi(prop, implication));
+    let id = i.t.node(Node::Lam(b0, b0));
+    let value = i.t.node(Node::Lam(prop, id));
+    let applied = i.t.app(id, b0);
+    let inner = i.t.node(Node::Lam(b0, applied));
+    let other = i.t.node(Node::Lam(prop, inner));
+    let name = i.env.name("T");
+    let theorem = |value| Declaration::Theorem { signature: Signature { name, params: vec![], ty }, value };
+    i.declare(theorem(value)).unwrap();
+    i.flush().unwrap();
+    let count = i.count;
+    i.declare(theorem(value)).unwrap();
+    assert_eq!(i.count, count, "an identical proof is a no-op");
+    let error = i.declare(theorem(other)).unwrap_err();
+    assert!(error.to_string().contains("conflicting duplicate"), "{error}");
+}

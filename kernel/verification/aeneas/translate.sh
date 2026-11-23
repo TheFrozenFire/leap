@@ -23,6 +23,8 @@ mkdir -p "$(dirname "$llbc")"
 # - storage::packed: decoder function pointers and OnceLock page initialization.
 #   Pages<T> denotes a fixed sequence; get(i) returns its ith value unchanged by
 #   cache initialization (lean/Kernel/TypesExternal.lean and FunsExternal.lean).
+# The artifact I/O binding supplies BLAKE3 to the codec's hash interface.
+# The codec takes the digest function as an argument in the extracted model.
 # - Input checkpoint coordination: worker joins and transaction-token identity.
 #   A checkpoint records an accepted prefix; rollback restores that prefix. Checkpoints also journal the
 #   module views (Input.views), which no checking function reads.
@@ -57,6 +59,7 @@ fi
 # Rust bodies provide the bind and backward-borrow definitions.
 cd "$kernel"
 "${CHARON:?}" cargo --preset=aeneas --no-code-duplication --monomorphize-mut=except-types \
+  --exclude=leap_kernel::parse::artifact::io \
   "${opaque[@]/#/--opaque=}" --include=core::result::_::and_then --dest-file "$llbc"
 # Aeneas translates the function bodies sequentially: in parallel the translation takes several
 # times longer.

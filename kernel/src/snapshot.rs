@@ -358,6 +358,9 @@ fn decode_decl_entry(image: &Image, i: usize) -> (u32, Arc<Decl>) {
     let identity = match identity[0] {
         0 => None,
         1 | 2 => Some(Arc::new(Identity::Body { value: identity[1], theorem: identity[0] == 2 })),
+        5 => Some(Arc::new(Identity::Theorem {
+            fingerprint: identity[1..5].iter().fold(0u128, |f, &w| f << 32 | w as u128),
+        })),
         3 => Some(Arc::new(Identity::Inductive {
             params: identity[1] as usize, indices: identity[2] as usize,
             nested: identity[3] as usize, recursive: identity[4] != 0, reflexive: identity[5] != 0,
@@ -569,6 +572,9 @@ fn encode(input: &Input) -> Image {
         match d.identity.as_deref() {
             None => payload.push(0),
             Some(Identity::Body { value, theorem }) => payload.extend_from_slice(&[if *theorem { 2 } else { 1 }, *value]),
+            Some(Identity::Theorem { fingerprint }) => payload.extend_from_slice(&[
+                5, (fingerprint >> 96) as u32, (fingerprint >> 64) as u32, (fingerprint >> 32) as u32, *fingerprint as u32,
+            ]),
             Some(Identity::Inductive { params, indices, ctors, all, nested, recursive, reflexive, unsafe_ }) => {
                 let (cs, ncs) = pool.words(ctors);
                 let (all, nall) = pool.words(all);
