@@ -9,7 +9,7 @@ impl Input {
     /// check. Safe inductive types and quotients use
     /// their validators. Unsafe inductive packages retain their exported
     /// signatures as unsafe axioms, with no structural reduction rules.
-    pub fn read_trusted(&mut self, input: impl Read + Send, size: Option<u64>) -> Result<()> {
+    pub(crate) fn read_trusted(&mut self, input: impl Read + Send, size: Option<u64>) -> Result<()> {
         self.transaction_ready()?;
         let result = self.read_trusted_inner(input, size);
         self.transaction_result(result)

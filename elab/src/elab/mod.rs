@@ -154,8 +154,9 @@ pub struct Scope {
 pub trait ParserFrontend<C: crate::core::Core> {
     /// Apply `effects` to the parser state at once.
     fn apply(&mut self, e: &mut Elab<C>, effects: Vec<command::ParserEffect>) -> Result<(), String>;
-    /// Take the entries and activations of the environment layers `dropped` says Lean code dropped out of the parser
-    /// state, as they leave the parser extension's state of the environments that had them.
+    /// Take the changes of the environment layers `dropped` says Lean code dropped (entries, activations, scopes pushed
+    /// and popped) out of the parser state, as they leave the parser extension's state of the environments that had
+    /// them.
     fn drop_layers(&mut self, e: &mut Elab<C>, dropped: &dyn Fn(RecordLayer) -> bool) -> Result<(), String>;
 }
 
@@ -355,10 +356,10 @@ pub struct Elab<C: Core> {
     pub parser_scopes: usize,
     /// The effects of the commands since `take_effects`.
     pub effects: command::CommandEffects,
-    /// The command's realizations, each with the constants and entries it added, in order: a realization outlives
-    /// the backtracking that restores the environment around it (Lean's realization context), so its effects are the
-    /// command's while the environment keeps its constants.
-    pub(in crate::elab) realized_effects: Vec<(Vec<crate::env::Const>, command::TaggedEntries)>,
+    /// The realizations a restore of the environment took back and no request realized again since: the restored
+    /// environment lacks them, so the next request realizes them again (Lean's realization context hands back their
+    /// constants and the environment takes them anew).
+    pub(in crate::elab) dropped_realized: rustc_hash::FxHashSet<Name>,
     /// The parser state the current command was parsed in, for the syntax commands and quotations.
     /// The macro scope the command being elaborated runs under (`elabCommand`'s `withFreshMacroScope`), which its
     /// quotations take.
@@ -391,6 +392,9 @@ pub struct Elab<C: Core> {
     /// Universe names usable in the declaration, in order.
     /// Universe names of the declaration, oldest first (Lean keeps them newest first).
     pub level_names: Vec<Name>,
+    /// Lean's `scopeLevelNames` of the declaration: its universe names before its own `.{…}`, the scope's and those
+    /// its section variables bound.
+    pub scope_level_names: Vec<Name>,
     /// Parameters made from level metavariables of the final declaration.
     pub extra_level_names: Vec<Name>,
     pub next_param_idx: u32,
@@ -534,6 +538,20 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) branch_realized: rustc_hash::FxHashSet<Name>,
     /// Realization marks changed since the declaration began, for restoring failed branches.
     pub(in crate::elab) realized_undo: Vec<(Name, bool, bool)>,
+    /// The constants each realization key made: `realizeConst`'s memoized result.
+    pub(in crate::elab) realized_by: rustc_hash::FxHashMap<Name, std::rc::Rc<[Name]>>,
+    /// Where the module's published constants stood when the proof of each theorem being elaborated on a branch of its
+    /// own (`elabAsync`) began.
+    pub(in crate::elab) proof_branch_starts: rustc_hash::FxHashMap<Name, usize>,
+    /// The constants each theorem elaborated on a branch of its own added there, in the order the module has them,
+    /// itself among them: the theorem's nested constants in Lean's `Environment.asyncConstsMap`.
+    pub proof_branches: rustc_hash::FxHashMap<Name, std::rc::Rc<[Name]>>,
+    /// The constants of `realized_by`: the module's, whichever Lean environment branch realized them, as Lean
+    /// memoizes a realization for every branch.
+    pub(in crate::elab) realized_consts: rustc_hash::FxHashSet<Name>,
+    /// The constants of the realizations asked for since a Lean caller asked, made now or found made: Lean's
+    /// `realizeConst` replays a memoized realization into the caller's environment.
+    pub(in crate::elab) replayed: Vec<Name>,
     /// Elaboration is on an asynchronous proof or realization branch; escaped realizations use global lookup.
     pub async_branch: bool,
     /// An asynchronous theorem proof exports reserved realizations through their original constant info.
@@ -672,7 +690,7 @@ impl<C: Core> Elab<C> {
             suppress_tactic_hygiene: false,
             command_aux_name_idx: 1,
             effects: command::CommandEffects::default(),
-            realized_effects: Vec::new(),
+            dropped_realized: Default::default(),
             command_scope: 0,
             deriving_quot_scope: None,
             parser_view: None,
@@ -690,6 +708,7 @@ impl<C: Core> Elab<C> {
             synth: Synth::default(),
             synth_refs: SynthRefs::default(),
             level_names: Vec::new(),
+            scope_level_names: Vec::new(),
             extra_level_names: Vec::new(),
             next_param_idx: 1,
             mvar_errors: Default::default(),
@@ -749,6 +768,11 @@ impl<C: Core> Elab<C> {
             branch_only_realized: Default::default(),
             branch_realized: Default::default(),
             realized_undo: Vec::new(),
+            realized_by: Default::default(),
+            proof_branch_starts: Default::default(),
+            proof_branches: Default::default(),
+            realized_consts: Default::default(),
+            replayed: Vec::new(),
             async_branch: false,
             async_proof: false,
             in_example: false,
@@ -832,8 +856,10 @@ impl<C: Core> Elab<C> {
         }
         lean_meta::forget_terms::<C>();
         self.branch_decls.clear();
+        self.proof_branch_starts.clear();
         self.branch_realized.clear();
         self.realized_undo.clear();
+        self.replayed.clear();
         self.pending.clear();
         self.level_errors.clear();
         self.synth.clear();
@@ -1658,6 +1684,10 @@ impl<C: Core> Elab<C> {
                 (r, _) => me.recover_elab_fn(r, expected),
             }
         });
+        let r = match r {
+            Err(Ex::UnsupportedSyntax) => self.elab_term_without_builtin(stx, expected, s.as_ref()),
+            r => r,
+        };
         self.depth -= 1;
         if self.trace {
             match &r {

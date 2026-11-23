@@ -705,6 +705,19 @@ impl Known {
     }
 }
 
+/// Names introduced by native arithmetic and numeral expansion, and the
+/// constant occurrences in the expansion of a string literal.
+pub(crate) fn recursor_dependency_names(env: &Environment) -> (
+    [Option<Name>; 5], [Option<Name>; 3], [Option<Name>; 2],
+) {
+    let known = Known::new(env);
+    (
+        [known.nat, known.nat_zero, known.nat_succ, known.bool_true, known.bool_false],
+        [known.string_of_list, known.list_nil, known.char_],
+        [known.list_cons, known.char_of_nat],
+    )
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NatOp {
     Add,

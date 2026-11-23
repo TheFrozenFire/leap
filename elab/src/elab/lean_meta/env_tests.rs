@@ -484,7 +484,7 @@ fn retracting_unseen_bindings_matches_a_full_scan() {
             let unseen: rustc_hash::FxHashSet<u32> = exts.added_at.iter()
                 .filter(|(_, b)| b.epoch > epoch0 && !exts.sees_epoch(seen, b.epoch)).map(|(&n, _)| n).collect();
             let before = exts.added_at.map.clone();
-            exts.retract_unseen(epoch0, seen, restored);
+            exts.retract_unseen(epoch0, seen, restored, &|_| false);
             for (n, b) in before.iter().filter(|(n, _)| !unseen.contains(n)) {
                 let now = &exts.added_at[n];
                 assert!(now.epoch == b.epoch && std::rc::Rc::ptr_eq(&now.retired, &b.retired));

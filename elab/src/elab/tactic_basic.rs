@@ -249,7 +249,7 @@ impl<C: Core> Elab<C> {
                 }
                 None => {
                     if goals.is_empty() {
-                        return err("no goals to be proved");
+                        return err("No goals to be solved");
                     }
                     0
                 }

@@ -176,6 +176,10 @@ pub struct MetaHost<C: Core> {
     /// Native names as Lean objects (persistent), and the native names of persistent Lean names by address.
     names: FxHashMap<u32, O>,
     native_names: FxHashMap<usize, crate::name::Name>,
+    /// The native names of the latest Lean names converted (`syntax::native_name`): persistent ones by address, others
+    /// by Lean's cached hash.
+    persistent_name_memo: Box<[(usize, crate::name::Name)]>,
+    name_memo: Box<[(u64, crate::name::Name)]>,
     /// The current module's text (a persistent Lean string), which source information spans.
     source: O,
     diagnostic_file: env::State,
@@ -189,6 +193,14 @@ pub struct MetaHost<C: Core> {
     frozen_mctxs: info::FrozenContexts,
     /// The `[deprecated_arg]` entries of the declarations whose applications named arguments so far in the module.
     pub(in crate::elab) deprecated_args: FxHashMap<crate::name::Name, Vec<(crate::name::Name, Option<crate::name::Name>)>>,
+    /// The Lean terms info tree conversions made of the module's lasting terms (`Store::is_lasting`: stable, without
+    /// variables), each holding one reference, for the conversions of later commands.
+    pub(in crate::elab) info_lasting_exprs: FxHashMap<u32, O>,
+    /// The module's linter step so far (`lean_meta_frontend_linters`): instructions converting its info trees, and
+    /// running Lean's linters on them.
+    pub(in crate::elab) linter_instructions: [u64; 2],
+    /// The same steps' wall time.
+    pub(in crate::elab) linter_time: [std::time::Duration; 2],
     /// Macros and tactic elaborators by syntax kind, in import order, with the namespace scoped ones need.
     macros: FxHashMap<NameKey, Vec<Entry>>,
     /// The macro attribute's environment extension and the state used for negative lookups.
@@ -505,7 +517,10 @@ impl<C: Core> Host for MetaHost<C> {
         let lean: rustc_hash::FxHashSet<crate::name::Name> = made.into_iter().filter(|&n| env::bound(rt, n)).collect();
         let e = rt.elab();
         if let Some(hb) = hb { e.m.leave_task_heartbeats(hb); }
-        retain_from(&mut e.aux_decls, decls, |d| lean.contains(&d.name));
+        // A realization is the module's whichever branch made it (`dropped_constants`).
+        let realized = std::mem::take(&mut e.realized_consts);
+        retain_from(&mut e.aux_decls, decls, |d| lean.contains(&d.name) || realized.contains(&d.name));
+        e.realized_consts = realized;
         retain_from(&mut e.module_aux_lemmas, lemmas, |l| lean.contains(&l.name));
         retain_from(&mut e.module_matchers, matchers, |m| lean.contains(&m.name));
         e.aux_name_idx = idx + 1;
@@ -855,9 +870,9 @@ fn record_extension<C: Core>(rt: &mut Rt<MetaHost<C>>, name: &str) -> lean_rt::i
     Ok(rt.host.record_exts.as_ref().expect("record extensions").iter().any(|n| n == name))
 }
 
-/// The records `log_record` kept of `module`, from the `from`-th on.
-fn records_of(module: &str, from: usize) -> Vec<std::rc::Rc<Logged>> {
-    RECORDS.with(|r| r.borrow().get(module).map(|v| v.entries.iter().skip(from).cloned().collect()).unwrap_or_default())
+/// The records `log_record` kept of `module`, from the `from`-th on: a slice sharing the log's nodes.
+fn records_of(module: &str, from: usize) -> im::Vector<std::rc::Rc<Logged>> {
+    RECORDS.with(|r| r.borrow().get(module).filter(|v| from < v.entries.len()).map(|v| v.entries.skip(from)).unwrap_or_default())
 }
 
 /// The builtin entries of the `KeyedDeclsAttribute` constant `attr` (`[builtin_tactic]`, `[builtin_macro]`), which
@@ -1050,6 +1065,8 @@ impl<C: Core> Meta<C> {
             console_to_process: false,
             names: FxHashMap::default(),
             native_names: FxHashMap::default(),
+            persistent_name_memo: vec![(0, crate::name::Name::ANON); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
+            name_memo: vec![(0, crate::name::Name::ANON); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
             source: { let s = mk_string(""); mark_persistent(s); s },
             diagnostic_file: env::State(bx(0)),
             info_fns: info::Fns::default(),
@@ -1057,6 +1074,9 @@ impl<C: Core> Meta<C> {
             info_conv: None,
             frozen_mctxs: Default::default(),
             deprecated_args: FxHashMap::default(),
+            info_lasting_exprs: FxHashMap::default(),
+            linter_instructions: [0; 2],
+            linter_time: [std::time::Duration::ZERO; 2],
             macros: FxHashMap::default(),
             macro_extension: None,
             macro_state: None,
@@ -1150,9 +1170,12 @@ impl<C: Core> Meta<C> {
         }).collect();
         let mode = native_mode();
         if mode != NativeMode::Off {
+            // The environment's library compiles the toolchain's modules, as stock's are; the dependencies' code runs
+            // interpreted, as in stock, its functions that run often promoted (`native_tier`).
+            let toolchain: Vec<String> = prepared.iter().map(|m| m.name.clone()).filter(|n| toolchain_module(n)).collect();
             let indirect = rt.not_from_ir();
-            let key = lean_native::env_key(prepared.iter().map(|m| (&m.name, m.hash)), mode == NativeMode::Profile, &indirect);
-            let lib = env_library(&names, &indirect, &key, mode == NativeMode::Profile);
+            let key = lean_native::env_key(prepared.iter().filter(|m| toolchain_module(&m.name)).map(|m| (&m.name, m.hash)), mode == NativeMode::Profile, &indirect);
+            let lib = env_library(&toolchain, &indirect, &key, mode == NativeMode::Profile);
             let images: FxHashMap<NameKey, lean_rt::native::Image> = im.modules.iter().zip(&prepared).map(|(m, p)| {
                 (NameKey(m.name), lean_rt::native::Image { hash: p.hash, begin: p.begin })
             }).collect();
@@ -1165,6 +1188,11 @@ impl<C: Core> Meta<C> {
             }
             rt.host.native_lib = Some(lib);
             rt.host.native_stale = loaded.stale;
+            for (m, p) in im.modules.iter().zip(&prepared) {
+                if !toolchain_module(&p.name) && m.ir.size > 0 {
+                    native_tier::remember_dependency(&mut rt, &p.name, p.begin, p.size, p.hash);
+                }
+            }
         }
         rt.open_prepared(cache.join("prepared"), prepared);
         rt.host.macros = keyed_entries(&mut rt, &mut im, "Lean.Elab.macroAttribute");
@@ -1172,7 +1200,7 @@ impl<C: Core> Meta<C> {
         rt.host.commands = keyed_entries(&mut rt, &mut im, "Lean.Elab.Command.commandElabAttribute");
         rt.host.terms = keyed_entries(&mut rt, &mut im, "Lean.Elab.Term.termElabAttribute");
         rt.host.core_modules = (im.modules.iter().enumerate())
-            .filter(|(_, m)| matches!(name_string(m.name).split('.').next(), Some("Init" | "Std" | "Lean" | "Lake")))
+            .filter(|(_, m)| core_module(&name_string(m.name)))
             .map(|(i, _)| i)
             .collect();
         TERM_ELAB_KINDS.with(|t| {
@@ -1984,7 +2012,7 @@ fn interpreted_report<C: Core>(rt: &Rt<MetaHost<C>>) {
     let names: Vec<String> = rt.host.im.modules.iter().map(|m| name_string(m.name)).collect();
     for (r, n) in regions.iter_mut().zip(&names) { r.2 = n.as_str(); }
     regions.extend(rt.host.built_native.images.values().map(|im| {
-        (im.region.begin, im.region.begin + im.region.size, im.module.as_str(), Place::Built)
+        (im.begin, im.begin + im.size, im.module.as_str(), Place::Built)
     }));
     regions.sort_unstable_by_key(|r| r.0);
     let stale: rustc_hash::FxHashSet<&str> = rt.host.native_stale.iter().map(String::as_str).collect();
@@ -2037,6 +2065,7 @@ pub(crate) fn settle_record_layers<C: Core>() {
 pub fn finish_run<C: Core>() {
     let Some(mut meta) = Meta::<C>::enter_alone() else { return };
     native_tier::promote(&mut meta.rt);
+    native_tier::consolidate(&mut meta.rt);
     if meta.rt.host.built_native.compiled != 0 {
         crate::instr::uncharged(|| lean_native::prune(&cache_dir().join("native")));
     }
@@ -2116,6 +2145,9 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     let rt = &mut meta.rt;
     rt.host.frozen_mctxs.clear();
     rt.host.deprecated_args.clear();
+    for (_, o) in rt.host.info_lasting_exprs.drain() {
+        dec(o);
+    }
     let source = mk_string(text);
     mark_persistent(source);
     rt.host.source = source;
@@ -2219,6 +2251,17 @@ fn native_mode() -> NativeMode {
         }
         Ok(v) => panic!("LEAP_NATIVE={v}: unset (native code), off (the interpreter) or profile"),
     }
+}
+
+/// Whether module `name` is Lean's own (its toolchain's `Init`, `Std`, `Lean` and `Lake`).
+fn core_module(name: &str) -> bool {
+    matches!(name.split('.').next(), Some("Init" | "Std" | "Lean" | "Lake"))
+}
+
+/// Whether module `name` comes with the toolchain leap runs: Lean's own and the meta layer's (`LeapMeta`), whose code the
+/// environment's library compiles ahead.
+fn toolchain_module(name: &str) -> bool {
+    core_module(name) || name.split('.').next() == Some("LeapMeta")
 }
 
 /// This machine's cache of what leap prepares from content: native libraries (`native/`), the interpreter's
@@ -2420,6 +2463,12 @@ fn report_profile_of<C: Core>(m: &mut Meta<C>) {
         for (name, [calls, total, ir, native]) in categories {
             eprintln!("Lean category {name:?}: {calls} calls, {:.3} G instructions inclusive ({:.3} G IR/runtime, {:.3} G native callbacks)", total as f64 / 1e9, ir as f64 / 1e9, native as f64 / 1e9);
         }
+    }
+    let [conversion, linters] = std::mem::take(&mut m.rt.host.linter_instructions);
+    let [conversion_time, linters_time] = std::mem::take(&mut m.rt.host.linter_time);
+    if conversion + linters > 0 {
+        eprintln!("frontend linters: {:.3} G instructions ({:.0} ms) converting info trees, {:.3} G instructions ({:.0} ms) running the linters",
+            conversion as f64 / 1e9, conversion_time.as_secs_f64() * 1e3, linters as f64 / 1e9, linters_time.as_secs_f64() * 1e3);
     }
     let sync = std::mem::take(&mut m.rt.host.sync_instr);
     let [terms, environment, building, overlay] = meters::take();
@@ -2833,7 +2882,11 @@ impl<C: Core> Elab<C> {
             return Ok(());
         };
         let result = (|| {
+            let (start, started) = (crate::instr::count(), std::time::Instant::now());
             let converted = info::convert(&mut meta.rt, &trees, &holes);
+            let (converted_at, converted_time) = (crate::instr::count(), std::time::Instant::now());
+            meta.rt.host.linter_instructions[0] += converted_at - start;
+            meta.rt.host.linter_time[0] += converted_time - started;
             let el = meta.rt.elab();
             (el.info.trees, el.info.assignment) = (trees, holes);
             let trees = converted.map_err(|Trap(t)| format!("linter info trees: {t}"))?;
@@ -2845,7 +2898,10 @@ impl<C: Core> Elab<C> {
             let stx = syntax::to_lean(&mut meta.rt.host, stx);
             inc(stx);
             let f = fun(&mut meta.rt, "Leap.runFrontendLinters");
-            meta.run_lean_command(f, &[stx as u64, array as u64], stx)
+            let r = meta.run_lean_command(f, &[stx as u64, array as u64], stx);
+            meta.rt.host.linter_instructions[1] += crate::instr::count() - converted_at;
+            meta.rt.host.linter_time[1] += converted_time.elapsed();
+            r
         })();
         // The command's trees end with its linters.
         meta.rt.host.frozen_mctxs.clear();
@@ -4076,7 +4132,7 @@ impl<C: Core> Elab<C> {
             for alt in stx.args().to_vec() {
                 let r = self.backtracking(goals, |e, g| e.eval_tactic(&alt, g));
                 match &r {
-                    Err(crate::meta::Ex::Error(m)) if m.starts_with("tactic not supported") || m.starts_with("unsupported syntax") => continue,
+                    Err(crate::meta::Ex::Error(m)) if m.starts_with("unsupported syntax") => continue,
                     _ => return Some(r),
                 }
             }

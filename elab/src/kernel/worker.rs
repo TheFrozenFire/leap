@@ -938,7 +938,7 @@ mod tests {
         let Response { result, .. } = receive(&mut output).unwrap();
         assert_eq!(result.unwrap(), [1]);
         assert!(output.is_empty());
-        assert_eq!(kernel.input.count, 2);
+        assert_eq!(kernel.input.count(), 2);
     }
 
     #[test]
@@ -971,7 +971,7 @@ mod tests {
             assert_eq!(result.unwrap(), expected);
         }
         assert!(output.is_empty());
-        assert_eq!(kernel.input.count, 0);
+        assert_eq!(kernel.input.count(), 0);
     }
 
     #[test]
@@ -1036,7 +1036,7 @@ mod tests {
             assert_eq!(result.map_err(|_| ()), e, "response {i}");
         }
         assert!(output.is_empty());
-        assert_eq!(kernel.input.count, 1);
+        assert_eq!(kernel.input.count(), 1);
     }
 
     #[test]
@@ -1162,7 +1162,7 @@ mod tests {
             assert_eq!(decoded.lv.list_len(), 1);
             assert!(kernel.declared(&decoded, cs[0].name));
         }
-        assert_eq!(kernel.input.count, 63);
+        assert_eq!(kernel.input.count(), 63);
     }
 
     #[test]
@@ -1233,6 +1233,6 @@ mod tests {
             assert_eq!(result.unwrap(), expected);
         }
         assert!(output.is_empty());
-        assert_eq!(kernel.input.count, 3);
+        assert_eq!(kernel.input.count(), 3);
     }
 }

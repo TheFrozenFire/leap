@@ -3,7 +3,7 @@ use leap_kernel::{
     declaration::{Constructor, Declaration, Inductive, InductiveBlock, Safety, Signature},
     env::{Hints, Kind},
     parse::Input,
-    term::{Expr, Node},
+    term::{Expr, Node, Univ, universe_args},
 };
 use std::num::NonZeroUsize;
 
@@ -48,37 +48,40 @@ impl World {
             input: Input::new(NonZeroUsize::MIN),
         }
     }
+    fn name(&mut self, text: &str) -> u32 {
+        text.split('.').fold(0, |p, part| self.input.str_name(p, part))
+    }
     fn tm(&mut self, e: &E, ctx: &mut Vec<&'static str>) -> Expr {
         match e {
             E::Sort(k) => {
                 let mut l = 0;
                 for _ in 0..*k {
-                    l = self.input.t.succ(l);
+                    l = self.input.level(Univ::Succ(l));
                 }
-                self.input.t.node(Node::Sort(l))
+                self.input.node(Node::Sort(l))
             }
             E::C(n) => {
-                let n = self.input.env.name(n);
-                self.input.t.constant(n, &[])
+                let n = self.name(n);
+                self.input.node(Node::Const(n, universe_args(&[])))
             }
             E::V(x) => {
                 let at = ctx
                     .iter()
                     .rposition(|y| y == x)
                     .unwrap_or_else(|| panic!("unbound {x}"));
-                self.input.t.node(Node::Bound((ctx.len() - 1 - at) as u32))
+                self.input.node(Node::Bound((ctx.len() - 1 - at) as u32))
             }
             E::App(f, a) => {
                 let f = self.tm(f, ctx);
                 let a = self.tm(a, ctx);
-                self.input.t.app(f, a)
+                self.input.node(Node::App(f, a))
             }
             E::Pi(x, a, b) | E::Lam(x, a, b) => {
                 let ta = self.tm(a, ctx);
                 ctx.push(x);
                 let tb = self.tm(b, ctx);
                 ctx.pop();
-                self.input.t.node(if matches!(e, E::Pi(..)) {
+                self.input.node(if matches!(e, E::Pi(..)) {
                     Node::Pi(ta, tb)
                 } else {
                     Node::Lam(ta, tb)
@@ -87,7 +90,7 @@ impl World {
         }
     }
     fn def(&mut self, name: &'static str, ty: E, value: E) {
-        let name = self.input.env.name(name);
+        let name = self.name(name);
         let ty = self.tm(&ty, &mut Vec::new());
         let value = self.tm(&value, &mut Vec::new());
         self.input
@@ -112,8 +115,8 @@ impl World {
         sort: E,
         fields: &[E],
     ) -> Result<usize, String> {
-        let n = self.input.env.name(name);
-        let mk = self.input.env.str_name(n, "mk");
+        let n = self.name(name);
+        let mk = self.input.str_name(n, "mk");
         let result = app(
             c(name),
             &params.iter().map(|(x, _)| v(x)).collect::<Vec<_>>(),
@@ -149,7 +152,7 @@ impl World {
         }));
         r.and_then(|()| self.input.flush())
             .map_err(|e| e.to_string())?;
-        let Kind::Inductive { nested, .. } = self.input.env.get(n).unwrap().kind else {
+        let Kind::Inductive { nested, .. } = self.input.get_decl(n).unwrap().kind else {
             unreachable!()
         };
         Ok(nested)

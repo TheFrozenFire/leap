@@ -72,7 +72,7 @@ measure() {
   done
   mv "$dest/performance/files" "$dest/"
   rmdir "$dest/performance"
-  find "$dest/files" -mindepth 2 -type f ! -name status.jsonl ! -name memory.json ! -name memory-samples.jsonl -delete
+  find "$dest/files" -mindepth 2 -type f ! -name status.jsonl ! -name memory.json ! -name memory-samples.jsonl ! -name trace.jsonl -delete
   find "$dest/files" -mindepth 2 -type l -delete
 }
 
@@ -90,7 +90,7 @@ cache_key() {
 has_reference() {
   local key=$1 project artifact
   for project in comppoly compstark aeneas; do
-    for artifact in status.jsonl memory.json memory-samples.jsonl; do
+    for artifact in status.jsonl memory.json memory-samples.jsonl trace.jsonl; do
       [ -s "$cache/$key/files/$project/$artifact" ] || return 1
     done
   done
@@ -102,7 +102,7 @@ keep_reference() {
   stage=$(mktemp -d "$cache/.incoming.XXXXXXXX")
   for project in comppoly compstark aeneas; do
     mkdir -p "$stage/files/$project"
-    cp "$files/$project/"{status.jsonl,memory.json,memory-samples.jsonl} "$stage/files/$project/"
+    cp "$files/$project/"{status.jsonl,memory.json,memory-samples.jsonl,trace.jsonl} "$stage/files/$project/"
   done
   mv "$stage" "$cache/$key"
 }

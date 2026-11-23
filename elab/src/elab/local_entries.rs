@@ -106,12 +106,12 @@ impl<C: crate::core::Core> super::Elab<C> {
     }
 
     /// Take the syntax the environment layers `dropped` says Lean code dropped declared out: their global and scoped
-    /// native macros, and their parser entries and activations out of the command's parser effects and the parser
-    /// state (`ParserFrontend::drop_layers`), as they leave the macro attribute's and the parser extension's states.
+    /// native macros, and their parser changes out of the command's parser effects and the parser state
+    /// (`ParserFrontend::drop_layers`), as they leave the macro attribute's and the parser extension's states.
     pub(crate) fn drop_syntax_layers(&mut self, dropped: &dyn Fn(RecordLayer) -> bool) -> Result<(), String> {
         self.module_macros.drop_layers(dropped);
-        if self.effects.parser.iter().any(|p| p.layer().is_some_and(dropped)) {
-            self.effects.parser.retain(|p| !p.layer().is_some_and(dropped));
+        if self.effects.parser.iter().any(|p| dropped(p.layer())) {
+            self.effects.parser.retain(|p| !dropped(p.layer()));
         }
         let Some(mut frontend) = self.parser_frontend.take() else { return Ok(()) };
         let r = frontend.drop_layers(self, dropped);
