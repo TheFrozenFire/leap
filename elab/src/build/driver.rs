@@ -381,6 +381,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let kernel0 = crate::instr::background();
         let i0 = crate::instr::raw();
         cx.e.reset();
+        // The module's discarded terms: their pages, reused by each declaration of the module, go back at its end.
+        cx.e.m.st.ex.release_unused_pages();
         cx.e.m.st.ex.release_file_pages();
         // Module exports own their live allocations; return the completed command's free pages.
         unsafe extern "C" { fn mi_collect(force: bool); }
