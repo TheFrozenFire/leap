@@ -238,9 +238,12 @@ impl Fingerprints {
             if self.exprs.contains_key(&e) {
                 continue;
             }
+            let Some(node) = t.nodes.try_get(e as usize) else {
+                return Err("unknown expression handle".into());
+            };
             if !ready {
                 todo.push((e, true));
-                match &t.nodes[e as usize] {
+                match node {
                     Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
                         todo.push((*a, false));
                         todo.push((*b, false));
@@ -255,7 +258,7 @@ impl Fingerprints {
                 }
                 continue;
             }
-            let h = match &t.nodes[e as usize] {
+            let h = match node {
                 Node::Bound(i) => absorb(absorb(SEED, 10), *i as u64),
                 Node::Free(i) => absorb(absorb(SEED, 11), *i as u64),
                 Node::Sort(l) => absorb_wide(absorb(SEED, 12), self.level(t, env, *l)),
