@@ -735,7 +735,7 @@ fn in_zeta_delta_set<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, id: O) -> R<bool> 
     }
     inc(meta_ctx);
     let ids = rt.call(rt.host.fns.zeta_delta_fvars, &[meta_ctx as u64])? as O;
-    let found = objs(ids).iter().any(|&x| unsafe { lean_rt::name::name_eq(x, id) });
+    let found = objs(ids).iter().any(|&x| unsafe { lean_rt::name::name_eq(Ref::from_raw(x), Ref::from_raw(id)) });
     dec(ids);
     Ok(found)
 }

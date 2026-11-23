@@ -669,7 +669,7 @@ fn var_name(map: &mut FxHashMap<u32, O>, back: &mut FxHashMap<NameKey, u32>, gen
 impl Handles {
     /// Whether `name` is the name the engine gave its metavariable `i`.
     pub fn generated_mvar_name(&self, i: u32, name: Ref) -> bool {
-        self.generated_names[1].get(&i).is_some_and(|&o| unsafe { lean_rt::name::name_eq(o, name.raw()) })
+        self.generated_names[1].get(&i).is_some_and(|&o| unsafe { lean_rt::name::name_eq(Ref::from_raw(o), name) })
     }
 }
 
