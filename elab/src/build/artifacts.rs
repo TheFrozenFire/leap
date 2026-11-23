@@ -4,14 +4,6 @@ use super::layout::Layout;
 use crate::artifact::{DirectImport, Hash, Header, Import, Origin};
 use std::path::PathBuf;
 
-/// What a module in the environment is, for the manifests of its importers.
-#[derive(Clone, Copy)]
-pub(super) enum Present {
-    /// Built by the stack: the hash of its artifact.
-    Built(Hash),
-    /// Stood in for by stock's version: the BLAKE3 of stock's export of the module.
-    StandIn(Hash),
-}
 
 pub(super) struct Artifacts {
     /// The store the build's artifacts are named by hash in.
@@ -23,7 +15,8 @@ pub(super) struct Artifacts {
     imports: Vec<Vec<usize>>,
     direct: Vec<Vec<DirectImport>>,
     rank: Vec<usize>,
-    present: Vec<Option<Present>>,
+    /// The artifact of each module in the environment, and whether it is a stand-in.
+    present: Vec<Option<(Hash, bool)>>,
 }
 
 impl Artifacts {
@@ -40,21 +33,19 @@ impl Artifacts {
         Artifacts { dir, base, names: layout.names.clone(), imports, direct, rank, present: vec![None; layout.names.len()] }
     }
 
-    pub(super) fn set(&mut self, k: usize, present: Present) {
-        self.present[k] = Some(present);
+    /// Module `k` is in the environment, from the artifact `hash` of origin `origin`.
+    pub(super) fn set(&mut self, k: usize, hash: Hash, origin: Origin) {
+        self.present[k] = Some((hash, origin == Origin::StandIn));
     }
 
-    /// The artifact hash of module `k`, which the build made.
-    pub(super) fn built(&self, k: usize) -> crate::artifact::Hash {
-        match self.present[k] {
-            Some(Present::Built(hash)) => hash,
-            _ => panic!("{} has no artifact", self.names[k]),
-        }
+    /// The artifact hash of module `k`.
+    pub(super) fn hash(&self, k: usize) -> Hash {
+        self.present[k].unwrap_or_else(|| panic!("{} has no artifact", self.names[k])).0
     }
 
-    /// The header of the artifact of module `k`, built from source: its import closure among the build's modules, in
+    /// The header of the artifact of module `k` of origin `origin`: its import closure among the build's modules, in
     /// canonical order. Every module of the closure is in the environment.
-    pub(super) fn header(&self, k: usize) -> Header {
+    pub(super) fn header(&self, k: usize, origin: Origin) -> Header {
         let mut closure = Vec::new();
         let mut seen = vec![false; self.names.len()];
         let mut todo = self.imports[k].clone();
@@ -66,12 +57,9 @@ impl Artifacts {
         // Restricting a topological order with lexical tie-breaking to a dependency closure preserves its order.
         closure.sort_unstable_by_key(|&j| self.rank[j]);
         let manifest = closure.into_iter().map(|j| {
-            let (hash, stand_in) = match self.present[j].unwrap_or_else(|| panic!("{} imports {}, which is not in the environment", self.names[k], self.names[j])) {
-                Present::Built(h) => (h, false),
-                Present::StandIn(h) => (h, true),
-            };
+            let (hash, stand_in) = self.present[j].unwrap_or_else(|| panic!("{} imports {}, which is not in the environment", self.names[k], self.names[j]));
             Import { module: self.names[j].clone(), hash, stand_in }
         }).collect();
-        Header { module: self.names[k].clone(), origin: Origin::Built, base: self.base, direct: self.direct[k].clone(), manifest }
+        Header { module: self.names[k].clone(), origin, base: self.base, direct: self.direct[k].clone(), manifest }
     }
 }

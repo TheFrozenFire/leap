@@ -473,7 +473,11 @@ impl Input {
         self.names.commit();
         self.levels.commit();
         self.exprs.commit();
+        let closes_module = checkpoint.views.current.is_none() && self.in_module();
         self.views.commit(&checkpoint.views);
+        if closes_module {
+            self.clear_dependencies();
+        }
         self.transaction = checkpoint.parent.clone();
         if self.transaction.is_none() {
             self.dependency_undo.clear();
@@ -503,8 +507,8 @@ impl Input {
         self.levels.rollback();
         self.exprs.rollback();
         for i in self.dependency_undo.drain(checkpoint.dependency_undo..) {
-            if i < checkpoint.dependencies {
-                self.dependencies[i] = false;
+            if i < checkpoint.dependencies && let Some(mark) = self.dependencies.get_mut(i) {
+                *mark = false;
             }
         }
         self.dependencies.truncate(checkpoint.dependencies);
