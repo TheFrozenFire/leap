@@ -167,22 +167,22 @@ impl FormatCheck {
     /// Run the steps on the printed expressions of command `idx` with the parser state in force.
     pub fn at_command(&mut self, idx: u64, ps: &mut crate::parse::parsers::Parsers, src: &mut crate::parse::parsers::Src, tokens: &crate::parse::tokens::TokenTable, module: &str) {
         let Some(items) = self.by_command.remove(&idx) else { return };
-        let term = src.names.of("term");
+        let term = src.names_mut().of("term");
         for (delab, paren, want) in items {
             self.total += 1;
             let mut format = |ps: &mut crate::parse::parsers::Parsers, src: &mut crate::parse::parsers::Src, stx: &crate::parse::stx::Stx| {
                 super::formatter::Formatter::new(ps, src, tokens, super::formatter::Opts::default(), "").format_category(term, stx).map(|f| f.pretty(super::format::DEF_WIDTH, 0, 0))
             };
             // The formatter alone.
-            let stock_paren = stx_of_json(src.names, &paren);
+            let stock_paren = stx_of_json(src.names_mut(), &paren);
             match format(ps, src, &stock_paren) {
                 Ok(g) if g == want => self.format_same += 1,
                 Ok(g) => self.fail("formatter: text differs".into(), || Some(format!("{module} command {idx} (formatter):\n      ours  {g:?}\n      stock {want:?}"))),
                 Err(e) => self.fail(format!("formatter: {}", e.chars().take(100).collect::<String>()), || None),
             }
             // The sanitizer and parenthesizer.
-            let stx = stx_of_json(src.names, &delab);
-            let stx = super::sanitize::Sanitizer::new(true).sanitize_syntax(src.names, &stx);
+            let stx = stx_of_json(src.names_mut(), &delab);
+            let stx = super::sanitize::Sanitizer::new(true).sanitize_syntax(src.names_mut(), &stx);
             let ours = super::parenthesizer::Parenthesizer::new(ps, src, false).parenthesize_category(term, &stx);
             let ours = match ours {
                 Ok(s) => s,
@@ -191,7 +191,7 @@ impl FormatCheck {
                     continue;
                 }
             };
-            let (oj, sj) = (crate::parse::diff::stx_json(src.names, &ours), without_raw(&paren));
+            let (oj, sj) = (crate::parse::diff::stx_json(src.names(), &ours), without_raw(&paren));
             if oj == sj {
                 self.paren_same += 1;
             } else {

@@ -28,6 +28,9 @@ use std::path::Path;
 enum Status {
     Probed,
     Built { compatible: bool, first_difference: Option<String>, ir_difference: Option<String> },
+    /// Built, but its output differs from stock's (`first_difference`): the build stands stock's version in for it, so
+    /// that its importers build on imports equivalent to stock's.
+    Incompatible { first_difference: String },
     Failed { stage: &'static str, command: Option<usize>, line: Option<usize>, kind: Option<String>, reason: String },
     Blocked { by: String },
 }
@@ -52,8 +55,9 @@ struct Stages {
 }
 
 /// `trace.jsonl`: the build's work units for the span simulator (`bench/span.py`). Each module's `elaborate`,
-/// `check`, `compile` and `write`, with their instructions and the units they wait for; a `startup` unit; and, in a
-/// striped build, the instructions each restored module cost to install. A sequential build runs elaboration,
+/// `check`, `compile`, `native` (the target code its hot functions were compiled to, in child processes the build waits
+/// for) and `write`, with their instructions and the units they wait for; a `startup` unit; and, in a striped build,
+/// the instructions each restored module cost to install. A sequential build runs elaboration, compilation, native
 /// compilation and writing on its main thread and checks on its one kernel worker, the units' serial resources.
 struct Trace {
     file: std::fs::File,
@@ -82,7 +86,7 @@ impl Trace {
     /// the module's total, apart from the comparison with stock, which is not build work.
     fn module(&mut self, module: &str, imports: &[&str], instructions: &serde_json::Value, kernel: u64) {
         let get = |key: &str| instructions[key].as_u64().unwrap_or(0);
-        let (compile, write) = (get("compile"), get("write"));
+        let (compile, native, write) = (get("compile"), get("targetLLVM"), get("write"));
         let elaborate = get("total").saturating_sub(kernel + compile + write + get("compare"));
         let ready: Vec<String> = if imports.is_empty() { vec!["startup".into()] } else { imports.iter().map(|j| format!("{j}/write")).collect() };
         let (main, checker) = if self.striped { (json!(null), json!(null)) } else { (json!("main"), json!("kernel")) };
@@ -91,7 +95,8 @@ impl Trace {
             ("elaborate", elaborate, ready.clone(), &main),
             ("check", kernel, ready, &checker),
             ("compile", compile, vec![unit("elaborate")], &main),
-            ("write", write, vec![unit("elaborate"), unit("check"), unit("compile")], &main),
+            ("native", native, vec![unit("elaborate")], &main),
+            ("write", write, vec![unit("elaborate"), unit("check"), unit("compile"), unit("native")], &main),
         ] {
             self.write(&json!({"unit": unit(stage), "module": module, "stage": stage, "instructions": n, "after": after, "resource": resource}));
         }
@@ -239,7 +244,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let ps = cached.unwrap_or_else(|| {
         let st = &mut e.m.st;
         let boot = parser_boot.as_ref().map(|(ex, env)| (ex, env));
-        let mut src = crate::parse::parsers::Src { names: &mut st.names, ex: &st.ex, env: &e.m.env, boot };
+        let mut tables = crate::parse::parsers::Plain { names: &mut st.names, ex: &st.ex, env: &e.m.env, ns: &crate::parse::parsers::TopScope };
+        let mut src = crate::parse::parsers::Src::new(&mut tables, boot);
         let mut ps = crate::parse::parsers::Parsers::new(&mut src, &pexport);
         ps.dependencies(&pexport);
         ps
@@ -247,13 +253,11 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     startup_phase("parser tables", &mut phase);
     let mut cx = Cx { e, ps, parser_boot, export: pexport, unloaded: None, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(),
         stock_parse, visibility, renamed: FxHashMap::default(), out: out.to_path_buf(), artifacts };
-    // Parsers written in Lean run on the meta layer, for the elaborator, which stays in `cx` from here on.
-    cx.ps.g.lean = Some(std::rc::Rc::new(crate::elab::syntax_cmds::lean_parsers::ElabLeanParsers::new(&mut cx.e)));
-    if restored { crate::parse::cache::bind(&mut cx.ps); }
+    // From here on the parser reads the elaborator, whose meta layer runs the parsers written in Lean.
     {
-        let st = &mut cx.e.m.st;
         let boot = cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
-        let mut src = crate::parse::parsers::Src { names: &mut st.names, ex: &st.ex, env: &cx.e.m.env, boot };
+        let mut src = crate::parse::parsers::Src::new(&mut cx.e, boot);
+        if restored { crate::parse::cache::bind(&mut cx.ps, &mut src); }
         cx.ps.warm(&mut src, &cx.export, &parser_prefixes);
     }
     if !restored {
@@ -294,13 +298,14 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let cached = stripe.as_ref().and_then(|stripe| stripe.load(k, !lane.as_ref().expect("a lane").owned[k]));
         if let Some(row) = &cached {
             assert_eq!(row["module"], m.as_str(), "checkpoint at build index {k}");
-            if blocker.is_none() && row["status"] == "built" && failure.is_none_or(|f| f.restore.is_none()) {
+            // A built module, or a stand-in, from its artifact.
+            if blocker.is_none() && row.get("artifact").is_some() && failure.is_none_or(|f| f.restore.is_none()) {
                 recovery.enter(m, Phase::Restore);
                 let restore_start = crate::instr::count_with_workers();
                 if stripe.as_ref().unwrap().restore(&mut cx, k, m, row) {
                     trace.restore(m, crate::instr::count_with_workers() - restore_start);
                     present[k] = true;
-                    on_stand_ins[k] = upstream || row["onStandIns"] == true;
+                    on_stand_ins[k] = upstream || row["onStandIns"] == true || row["standIn"] == true;
                     cx.stock_parse.remove(m);
                     cx.visibility.remove(&layout.stock[k]);
                     cx.e.reset();
@@ -354,7 +359,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         };
         present[k] = matches!(s, Status::Built { .. });
         let mut stood_in = None;
-        if !crate::tactic_dump::enabled() && let Status::Failed { .. } = s {
+        if !crate::tactic_dump::enabled() && matches!(s, Status::Failed { .. } | Status::Incompatible { .. }) {
             let r = if let Some(cause) = failure.and_then(|f| f.stand_in.as_ref()) {
                 Err(format!("{} installing stock stand-in: {}", cause.stage(), cause.reason()))
             } else {
@@ -396,7 +401,10 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             Status::Probed => json!({"module": m, "status": "probed"}),
             Status::Built { compatible, first_difference, ir_difference } => {
                 json!({"module": m, "status": "built", "compatible": compatible, "firstDifference": first_difference, "irDifference": ir_difference,
-                    "artifact": crate::artifact::hex(&cx.artifacts.built(k))})
+                    "artifact": crate::artifact::hex(&cx.artifacts.hash(k))})
+            }
+            Status::Incompatible { first_difference } => {
+                json!({"module": m, "status": "built", "compatible": false, "firstDifference": first_difference, "irDifference": null})
             }
             Status::Failed { stage, command, line, kind, reason } => {
                 json!({"module": m, "status": "failed", "stage": stage, "command": command, "line": line, "kind": kind, "reason": reason})
@@ -410,6 +418,9 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
                 None => json!(true),
                 Some(reason) => json!(reason),
             };
+            if line["standIn"] == true {
+                line["artifact"] = json!(crate::artifact::hex(&cx.artifacts.hash(k)));
+            }
         }
         line["onStandIns"] = json!(upstream);
         line["instructions"] = json!({"load": stages.load, "parse": stages.parse, "elaborate": stages.elaborate, "compile": stages.compile, "check": stages.check, "write": stages.write, "compare": stages.compare, "standIn": stages.stand_in, "standInCheck": stages.stand_in_check,
@@ -613,9 +624,8 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
     let boot = cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
     let i0 = crate::instr::raw();
     let (mut fe, header) = {
-        let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
-        let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
-        let (mut fe, header) = Frontend::new(&cx.ps, &mut src, &text, &ns);
+        let mut src = Src::new(&mut *e, boot);
+        let (mut fe, header) = Frontend::new(&cx.ps, &mut src, &text);
         if crate::tactic_dump::enabled() {
             fe.imports.push(crate::parse::state::Import { module: format!("{m}._divergencePrefix"), exported: false, all: false });
         }
@@ -642,9 +652,8 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
         let i0 = crate::instr::raw();
         let start = fe.file.pos as usize;
         let stx = {
-            let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
-            let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
-            fe.next_command(&mut cx.ps, &mut src, &ns)
+            let mut src = Src::new(&mut *e, boot);
+            fe.next_command(&mut cx.ps, &mut src)
         };
         stages.parse += crate::instr::raw() - i0;
         if let Some((d, _)) = fe.file.unsupported.iter().next() {
@@ -747,7 +756,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
             }
             let effects = e.take_effects();
             {
-                let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
+                let mut src = Src::new(&mut *e, boot);
                 if let Err(x) = apply_parser_effects(&mut fe, &mut cx.ps, &mut src, &mut parser_entries, effects.parser) {
                     return first_error.unwrap_or(Status::Failed { stage: "parse", command: Some(k), line: None, kind, reason: x });
                 }
@@ -836,13 +845,6 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
         return Status::Failed { stage: "write", command: None, line: None, kind: None, reason };
     }
     let refs: Vec<&crate::env::Const> = consts.iter().collect();
-    let i0 = crate::instr::count_with_workers();
-    if let Some(kernel) = &mut cx.e.m.kernel {
-        if let Err(reason) = kernel.commit_module() {
-            return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
-        }
-    }
-    stages.check += crate::instr::count_with_workers() - i0;
     let region = match region {
         Ok(region) => region,
         Err(reason) => return Status::Failed { stage: "write", command: None, line: None, kind: None, reason },
@@ -850,7 +852,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
     let imports = fe.imports.clone();
     let parser = crate::parse::state::Module { imports, entries: parser_entries };
     let s = finish(cx, m, k, stock, start, &refs, &entries, &parser, region, stages);
-    cx.export.add(m.to_string(), parser);
+    if !matches!(s, Status::Incompatible { .. }) {
+        cx.export.add(m.to_string(), parser);
+    }
     s
 }
 
@@ -962,10 +966,7 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     meta.entries_changed();
     let read = |p: std::path::PathBuf| std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     let st = std::mem::replace(&mut meta.st, crate::env::Store::empty());
-    let stock_bin = read(cx.stock_export.join(format!("{stock}.bin")));
-    let stock_hash = *blake3::hash(&stock_bin).as_bytes();
-    let (st, consts, wf, structural) = crate::ingest::read_module_rec(st, stand_in_mod, &stock_bin, renamed);
-    drop(stock_bin);
+    let (st, consts, wf, structural) = crate::ingest::read_module_rec(st, stand_in_mod, &read(cx.stock_export.join(format!("{stock}.bin"))), renamed);
     meta.st = st;
     for (n, mut w) in wf {
         w.ty = meta.st.persist(w.ty).expect("the persistent segment is full");
@@ -1000,6 +1001,7 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
         }
     }
     let meta = &mut cx.e.m;
+    let mut adopted = Vec::new();
     for c in consts {
         let f = form.get(&c.name).copied().unwrap_or(Exported::AsIs);
         // A visible realization can also belong to the stand-in, as Lean's import merges them.
@@ -1009,6 +1011,7 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
             let modules = meta.modules.as_mut().expect("the build's modules");
             let m = modules.current.expect("the stand-in module");
             modules.adopt(m, i, &k, f);
+            adopted.push(c);
             continue;
         }
         meta.add_const(c, f);
@@ -1031,7 +1034,8 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     stages.stand_in_check += crate::instr::count_with_workers() - i0;
     checked?;
     let stock_records = String::from_utf8(read(cx.stock_meta.join(format!("{stock}.jsonl")))).expect("UTF-8");
-    // Their Lean entries are those of stock's `.olean` (`stand_in_entries`).
+    // The stand-in's records are stock's, under the renaming; its Lean entries are those of stock's `.olean`.
+    let mut jsonl = String::new();
     for l in stock_records.lines().filter(|l| !l.is_empty()) {
         let translated;
         let l = if records.is_empty() { l } else {
@@ -1040,10 +1044,18 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
         };
         let r = crate::record::Record::from_json(&mut meta.st.names, &crate::json::J::parse(l)).unwrap_or_else(|e| panic!("stock's record: {e}"));
         meta.add_held_entry(&r);
+        jsonl.push_str(l);
+        jsonl.push('\n');
     }
-    crate::elab::lean_meta::stand_in_entries(&mut cx.e, m)?;
+    let region = crate::elab::lean_meta::export_stand_in_entries(&mut cx.e, m)?;
+    let data = ModuleData { imports: parse.imports.clone(), parser: super::equiv::parser_entries(&cx.e.m.st.names, &parse),
+        visibility: v, renames: Vec::new(), recursion: cx.e.recursion_json(first) };
+    let consts: Vec<crate::env::Const> = cx.e.m.env.since(first).cloned().chain(adopted).collect();
+    let artifact = store_artifact(cx, k, crate::artifact::Origin::StandIn, &consts.iter().collect::<Vec<_>>(), &jsonl, &data, region.as_ref())?;
+    if region.is_some() {
+        crate::elab::lean_meta::install_stand_in_entries(&mut cx.e, m, &artifact)?;
+    }
     cx.export.add(m.to_string(), parse);
-    cx.artifacts.set(k, super::artifacts::Present::StandIn(stock_hash));
     Ok(())
 }
 
@@ -1073,7 +1085,7 @@ impl CommandParser {
         // The frontend, the tables and the entries outlive the command, and the driver leaves them alone meanwhile.
         let (fe, ps, entries) = unsafe { (&mut *self.fe, &mut *self.ps, &mut *self.entries) };
         let boot = self.boot.map(|(ex, env)| unsafe { (&*ex, &*env) });
-        let mut src = crate::parse::parsers::Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
+        let mut src = crate::parse::parsers::Src::new(e, boot);
         apply_parser_effects(fe, ps, &mut src, entries, effects)?;
         e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: self.aliases.clone(), src: self.text.clone() });
         Ok(())
@@ -1225,6 +1237,19 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
     let stock_parser = cx.stock_parse.get(m).map_or(json!([]), |p| super::equiv::parser_entries(names, p));
     let our_parser = super::equiv::parser_entries(names, parser);
     let incompatibility = super::equiv::incompatibility(&st, &stock_consts, &our_consts, &r, [&stock_visibility, &our_visibility], [&stock_parser, &our_parser]);
+    stages.compare += crate::instr::raw() - i0;
+    let display = |ns: &[crate::name::Name]| ns.iter().map(|n| st.names.display(*n)).collect::<Vec<_>>();
+    let diff = |ir: serde_json::Value| json!({"missing": display(&r.missing), "extra": display(&r.extra), "ir": ir,
+        "differ": r.differ.iter().map(|(n, f)| json!({"name": st.names.display(*n), "field": f})).collect::<Vec<_>>(),
+        "missingRecords": r.missing_records, "extraRecords": r.extra_records,
+        "renamed": r.renamed.iter().map(|(a, b)| [st.names.display(*a), st.names.display(*b)]).collect::<Vec<_>>(),
+        "stockVisibility": stock_visibility, "visibility": our_visibility, "stockParser": stock_parser, "parser": our_parser});
+    if let Some(first_difference) = &incompatibility {
+        // The module's kernel transaction stays open: the stand-in rolls it back.
+        std::fs::write(cx.out.join(format!("{m}.diff.json")), format!("{}\n", diff(serde_json::Value::Null))).expect("write the module's differences");
+        return Status::Incompatible { first_difference: first_difference.clone() };
+    }
+    // The module stays ours: its auxiliary declarations are what importers see in place of stock's.
     if !r.matched_renames.is_empty() {
         let live = &mut cx.e.m.st.names;
         let mut intern = |n| crate::info::name(live, &crate::record::name_json(&st.names, n));
@@ -1232,22 +1257,22 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
         let owner = cx.e.m.modules.as_ref().expect("the build's modules").current.expect("the built module");
         cx.renamed.insert(owner, pairs);
     }
-    stages.compare += crate::instr::raw() - i0;
+    let i0 = crate::instr::count_with_workers();
+    if let Some(kernel) = &mut cx.e.m.kernel {
+        if let Err(reason) = kernel.commit_module() {
+            return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
+        }
+    }
+    stages.check += crate::instr::count_with_workers() - i0;
     let i0 = crate::instr::raw();
     if let Err(reason) = write_artifact(cx, m, k, start, consts, &jsonl, parser, &our_parser, &our_visibility, region) {
         return Status::Failed { stage: "write", command: None, line: None, kind: None, reason };
     }
     stages.write += crate::instr::raw() - i0;
     let i0 = crate::instr::raw();
-    let display = |ns: &[crate::name::Name]| ns.iter().map(|n| st.names.display(*n)).collect::<Vec<_>>();
     // The IR the module exports, which importers' Lean code runs, against stock's `.ir`.
     let (ir_difference, ir_json) = compare_ir(&mut cx.e, m);
-    let diff = json!({"missing": display(&r.missing), "extra": display(&r.extra), "ir": ir_json,
-        "differ": r.differ.iter().map(|(n, f)| json!({"name": st.names.display(*n), "field": f})).collect::<Vec<_>>(),
-        "missingRecords": r.missing_records, "extraRecords": r.extra_records,
-        "renamed": r.renamed.iter().map(|(a, b)| [st.names.display(*a), st.names.display(*b)]).collect::<Vec<_>>(),
-        "stockVisibility": stock_visibility, "visibility": our_visibility, "stockParser": stock_parser, "parser": our_parser});
-    std::fs::write(cx.out.join(format!("{m}.diff.json")), format!("{diff}\n")).expect("write the module's differences");
+    std::fs::write(cx.out.join(format!("{m}.diff.json")), format!("{}\n", diff(ir_json))).expect("write the module's differences");
     stages.compare += crate::instr::raw() - i0;
     Status::Built { compatible: incompatibility.is_none(), first_difference: incompatibility, ir_difference }
 }
@@ -1268,25 +1293,31 @@ pub(super) struct ModuleData {
 #[allow(clippy::too_many_arguments)]
 fn write_artifact(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate::env::Const], jsonl: &str, module: &crate::parse::state::Module,
     parser: &serde_json::Value, visibility: &serde_json::Value, region: Option<lean_rt::region::Compacted>) -> Result<(), String> {
-    use crate::artifact::Section;
-    let meta = &cx.e.m;
-    let names = &meta.st.names;
+    let names = &cx.e.m.st.names;
     let name = |n| crate::record::name_json(names, n);
     let renames = cx.renamed.get(&(k as u32)).into_iter().flatten().map(|&(stock, ours)| (name(stock), name(ours))).collect();
     let data = ModuleData { imports: module.imports.clone(), parser: parser.clone(),
         visibility: visibility.clone(), renames, recursion: cx.e.recursion_json(start) };
-    let data = serde_json::to_vec(&data).expect("module data");
-    let constants = super::write::Writer::checkpoint(&meta.st, consts, &meta.env);
-    let header = cx.artifacts.header(k);
-    let mut sections = vec![(Section::Constants, &constants[..]), (Section::Records, jsonl.as_bytes()), (Section::Module, &data[..])];
-    if let Some(region) = &region { sections.push((Section::Entries, &region.bytes)); }
-    let hash = crate::artifact::store(&cx.artifacts.dir, &header, &sections).map_err(|e| format!("storing the artifact: {e}"))?;
+    let artifact = store_artifact(cx, k, crate::artifact::Origin::Built, consts, jsonl, &data, region.as_ref())?;
     if let Some(region) = region {
-        let artifact = crate::artifact::Artifact::open(&cx.artifacts.dir, &hash)?;
         crate::elab::lean_meta::install_module_entries(&mut cx.e, m, &artifact, region.immutable)?;
     }
-    cx.artifacts.set(k, super::artifacts::Present::Built(hash));
     Ok(())
+}
+
+/// Store the artifact of module `k` of the build, of origin `origin`, and note it as the module's.
+#[allow(clippy::too_many_arguments)]
+fn store_artifact(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts: &[&crate::env::Const], jsonl: &str, data: &ModuleData,
+    region: Option<&lean_rt::region::Compacted>) -> Result<crate::artifact::Artifact, String> {
+    use crate::artifact::Section;
+    let data = serde_json::to_vec(data).expect("module data");
+    let constants = super::write::Writer::checkpoint(&cx.e.m.st, consts, &cx.e.m.env);
+    let header = cx.artifacts.header(k, origin);
+    let mut sections = vec![(Section::Constants, &constants[..]), (Section::Records, jsonl.as_bytes()), (Section::Module, &data[..])];
+    if let Some(region) = region { sections.push((Section::Entries, &region.bytes)); }
+    let hash = crate::artifact::store(&cx.artifacts.dir, &header, &sections).map_err(|e| format!("storing the artifact: {e}"))?;
+    cx.artifacts.set(k, hash, origin);
+    crate::artifact::Artifact::open(&cx.artifacts.dir, &hash)
 }
 
 /// The constants the constants `cs` mention, in their types and values.

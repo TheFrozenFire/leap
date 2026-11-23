@@ -29,6 +29,7 @@ impl<C: Core> Elab<C> {
             AuxDecl { name: p.name, lparams: p.lparams.clone(), ty: p.ty, value, kind, exported, unsafe_: true, partial: false, all: all.clone() }
         }).collect();
         self.warn_if_clique_uses_sorry(&clique[0].ref_, &decls)?;
+        self.unsafe_cliques.extend(names.iter().copied());
         let mut out = None;
         for (p, d) in clique.iter().zip(decls) {
             if p.name == target {
@@ -62,6 +63,7 @@ impl<C: Core> Elab<C> {
             AuxDecl { name: rec, lparams: p.lparams.clone(), ty: p.ty, value, kind: AuxKind::Def(Hints::Opaque), exported, unsafe_: false, partial: true, all: crate::env::Block::of(rec, recs.clone()) }
         }).collect();
         self.warn_if_clique_uses_sorry(&clique[0].ref_, &decls)?;
+        self.unsafe_cliques.extend(recs.iter().copied());
         for d in decls {
             self.push_aux_decl(d, None, None);
         }
