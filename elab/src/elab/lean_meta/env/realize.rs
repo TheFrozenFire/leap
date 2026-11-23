@@ -265,6 +265,17 @@ pub(in crate::elab::lean_meta) fn published<C: Core>(rt: &mut Rt<H<C>>, o: O) ->
     r.map(Obj::into_raw)
 }
 
+/// State `o` (owned) that replaces one of extension version `v`'s: lasting when the declaration made the version's
+/// states lasting (`own_extension_version`).
+pub(super) fn version_state_value<C: Core>(rt: &mut Rt<H<C>>, v: usize, o: O) -> R<O> {
+    if !rt.host.exts.realizations.objects.owned_versions.contains_key(&v) { return Ok(o); }
+    let lasting = published(rt, o);
+    dec(o);
+    let lasting = lasting?;
+    rt.host.exts.realizations.objects.owned_states.insert(lasting as usize);
+    Ok(lasting)
+}
+
 pub(in crate::elab::lean_meta) fn owned<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<O> {
     owned_state(rt, o).map(|(value, _)| value)
 }

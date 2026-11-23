@@ -2998,7 +2998,8 @@ fn sync_version<C: Core>(rt: &mut Rt<H<C>>, v: usize) -> R<()> {
                 st = rt.apply(add, &[st, e])?;
             }
             inc(imported);
-            rt.host.exts.versions[v - 1].insert(*i, State(mk(0, &[imported, st], 0)));
+            let s = realize::version_state_value(rt, v, mk(0, &[imported, st], 0))?;
+            rt.host.exts.versions[v - 1].insert(*i, State(s));
         }
     }
     Ok(())
