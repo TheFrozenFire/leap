@@ -290,6 +290,13 @@ impl<C: Core> Elab<C> {
         let outer_records = std::mem::replace(&mut self.command_records, crate::elab::lean_meta::record_revision());
         // Each command lifts term elaboration into a fresh Meta.State, even when it declares no constants.
         self.m.reset_command_caches();
+        // A command of the file sees no auxiliary declaration of an earlier command's overlay, as a declaration starts
+        // without one (`Meta::reset`): those the module keeps are its constants, the others left with the Lean
+        // environments that had them (`#eval`'s matchers). A command Lean code runs keeps its caller's, which the
+        // caller's messages may still show.
+        if !super::lean_meta::in_forwarded_command::<C>() {
+            self.m.truncate_aux(0);
+        }
         // The section variables' locals are the declaration's (`runTermElabM`'s `sectionFVars`).
         self.section_fvars.clear();
         // `elabCommandUsing`'s `withInfoTreeContext`: the command's trees under its node, in its context.
@@ -297,6 +304,8 @@ impl<C: Core> Elab<C> {
         let el = super::info_tree::Elaborator::CommandKind(s.kind());
         let reference = s.clone();
         let outer_traces = std::mem::take(&mut self.traces);
+        let tasks = self.task_logs.len();
+        self.commands_running += 1;
         let r = self.with_info_tree_context(
             |me| me.with_ref(&reference, |me| {
                 let result = me.elab_command_core(stx).and_then(|()| {
@@ -309,8 +318,11 @@ impl<C: Core> Elab<C> {
             |_, cs| super::info_tree::Tree::Context(super::info_tree::Context::Command, Box::new(super::info_tree::Tree::Node(super::info_tree::Info::Command { elaborator: el, stx: s }, cs))),
         );
         self.command_records = outer_records;
+        self.commands_running -= 1;
         let traces = std::mem::replace(&mut self.traces, outer_traces);
         self.flush_traces(&reference, traces)?;
+        // The command's snapshot tasks, reported after its own messages.
+        self.report_task_logs(tasks)?;
         // A command that fails, also in compiling, leaves nothing for later commands to compile or apply.
         if r.is_err() {
             self.compile_queue.clear();
