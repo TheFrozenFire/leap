@@ -1,5 +1,7 @@
 use super::*;
-use crate::declaration::{Constructor, Declaration, Inductive, InductiveBlock, Safety, Signature};
+use crate::declaration::{
+    Constructor, Declaration, Inductive, InductiveBlock, MutualDefinition, Safety, Signature,
+};
 use crate::env::{Hints, Kind};
 use crate::term::{Expr, Node};
 use std::num::NonZeroUsize;
@@ -341,4 +343,59 @@ fn shared_universe_dag_does_not_require_recursive_validation() {
     assert_eq!(rows.levels.len(), levels);
     assert_eq!(rows.terms.len(), 1);
     assert!(!input.t.meta[rows.terms[0] as usize].polymorphic);
+}
+
+#[test]
+fn replay_keeps_same_block_references_and_provenance() {
+    let module = module(9, "Recursive", &[]);
+    let mut producer = input();
+    let checkpoint = begin(&mut producer, &module, &[]);
+    let ty = producer.t.node(Node::Sort(0));
+    let left = producer.env.name("left");
+    let right = producer.env.name("right");
+    let defs = [(left, right), (right, left)]
+        .into_iter()
+        .map(|(name, other)| MutualDefinition {
+            signature: Signature {
+                name,
+                params: Vec::new(),
+                ty,
+            },
+            value: producer.t.constant(other, &[]),
+            hints: Hints::Opaque,
+        })
+        .collect();
+    producer
+        .declare(Declaration::MutualDefinitions {
+            defs,
+            safety: Safety::Unsafe,
+        })
+        .unwrap();
+    let section = producer
+        .commit_module_artifact(&checkpoint, &module, Provenance::StandIn)
+        .unwrap();
+
+    let mut reader = input();
+    reader
+        .name_native_module(module.index, module.name)
+        .unwrap();
+    assert_eq!(
+        reader
+            .import_module_artifact(&module, &section.bytes, section.hash)
+            .unwrap(),
+        Provenance::StandIn
+    );
+    assert_eq!(reader.count, producer.count);
+    let left = reader.env.name("left");
+    let right = reader.env.name("right");
+    for (name, expected) in [(left, right), (right, left)] {
+        let declaration = reader.env.get(name).unwrap();
+        assert!(declaration.unsafe_);
+        let Kind::Definition { value, .. } = declaration.kind else {
+            panic!("lost definition")
+        };
+        assert!(
+            matches!(reader.t.nodes[value as usize], Node::Const(other, _) if other == expected)
+        );
+    }
 }
