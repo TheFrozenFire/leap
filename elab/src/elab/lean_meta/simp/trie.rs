@@ -29,7 +29,7 @@ impl Value for SimpTheorem {
 
 impl Value for Simproc {
     fn eq<C: Core>(_: &mut Rt<H<C>>, a: O, b: O) -> R<bool> {
-        unsafe { Ok(lean_rt::name::name_eq(ctor_get(ctor_get(a, 0), 0), ctor_get(ctor_get(b, 0), 0))) }
+        unsafe { Ok(lean_rt::name::name_eq(Ref::from_raw(ctor_get(ctor_get(a, 0), 0)), Ref::from_raw(ctor_get(ctor_get(b, 0), 0)))) }
     }
 }
 
@@ -62,7 +62,7 @@ pub(in crate::elab::lean_meta) fn key_lt(a: O, b: O) -> bool {
                 if tag(a) == 0 { nat_cmp(x, y).is_lt() } else { str_bytes(x) < str_bytes(y) }
             }
             3 | 4 | 6 => {
-                let cmp = name_quick_cmp(ctor_get(a, 0), ctor_get(b, 0));
+                let cmp = name_quick_cmp(Ref::from_raw(ctor_get(a, 0)), Ref::from_raw(ctor_get(b, 0)));
                 if cmp != Equal { return cmp.is_lt(); }
                 let cmp = nat_cmp(ctor_get(a, 1), ctor_get(b, 1));
                 if cmp != Equal || ta != 6 { return cmp.is_lt(); }

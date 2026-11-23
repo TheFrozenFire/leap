@@ -12,15 +12,28 @@ use crate::parse::stx::Stx;
 
 const LEAD_PREC: u32 = MAX_PREC - 2;
 
-/// How a command's attribute is in force (`attrKind`): global, `scoped` or `local`.
-pub fn attr_kind<H: Host>(h: &H, stx: &Stx) -> Kind {
-    let inner = arg(stx, 0);
-    let Some(k) = inner.args().first() else { return Kind::Global };
+/// How the attributes of the command `cmd`, whose `attrKind` is its argument `idx`, are in force
+/// (`toAttributeKind`): global, `scoped` (inside a namespace) or `local`. The error is at the command after its
+/// `attrKind`.
+pub fn attr_kind<H: Host>(h: &mut H, cmd: &Stx, idx: usize) -> R<Kind> {
+    let inner = arg(&arg(cmd, idx), 0);
+    let Some(k) = inner.args().first() else { return Ok(Kind::Global) };
     if kind_is(h, k, "Lean.Parser.Term.local") {
-        Kind::Local
-    } else {
-        Kind::Scoped(h.namespace())
+        return Ok(Kind::Local);
     }
+    let ns = h.namespace();
+    if ns.is_anon() {
+        let null = h.st().names.of("null");
+        let rest = Stx::node(null, cmd.args()[idx + 1..].to_vec());
+        return Err(super::Error::at(&rest, "Scoped attributes must be used inside namespaces"));
+    }
+    Ok(Kind::Scoped(ns))
+}
+
+/// The command after its `attrKind` (argument `idx`), where its expansion's errors are.
+pub fn after_attr_kind<H: Host>(h: &mut H, cmd: &Stx, idx: usize) -> Stx {
+    let null = h.st().names.of("null");
+    Stx::node(null, cmd.args()[idx + 1..].to_vec())
 }
 
 /// The name a declaration `name` gets in namespace `ns` (`mkDeclName`): `_root_.n` is `n`.
@@ -131,7 +144,9 @@ fn append_index_after<H: Host>(h: &mut H, n: Name, i: u32) -> Name {
 pub struct SyntaxCmd {
     pub doc: Stx,
     pub attrs: Stx,
-    pub kind: Kind,
+    /// `None` when the parser attribute failed (its error logged, as `elabAttrs` logs it): the declaration is made
+    /// without its parser and node kind.
+    pub kind: Option<Kind>,
     /// `$[: $prec]?`, `$[(name := $name)]?` and the priority, already evaluated.
     pub prec: Stx,
     pub name: Stx,
@@ -146,13 +161,15 @@ pub fn elab_syntax_cmd<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<Name> 
     let prio_stx = arg(stx, 6);
     let prio = if is_none(h, &prio_stx) { 1000 } else { eval_num(h, &arg(&arg(&prio_stx, 0), 3), "priority")? };
     let cat = ident(&arg(stx, 9)).ok_or("unsupported syntax")?;
-    let cmd = SyntaxCmd { doc: arg(stx, 0), attrs: arg(stx, 1), kind: attr_kind(h, &arg(stx, 2)), prec: arg(stx, 4), name: arg(stx, 5), prio, ps: arg(stx, 7), cat };
+    let kind = attr_kind(h, stx, 2);
+    let kind = kind.map_err(|e| out.errors.push(e)).ok();
+    let cmd = SyntaxCmd { doc: arg(stx, 0), attrs: arg(stx, 1), kind, prec: arg(stx, 4), name: arg(stx, 5), prio, ps: arg(stx, 7), cat };
     elab_syntax(h, &cmd, out)
 }
 
 /// The node kind and declaration of a `syntax` command (`elabSyntax`), stock's names exactly.
 pub fn elab_syntax<H: Host>(h: &mut H, c: &SyntaxCmd, out: &mut Out) -> R<Name> {
-    let kind = c.kind;
+    let kind = c.kind.unwrap_or(Kind::Global);
     let cat = h.st_ref().names.erase_macro_scopes(c.cat);
     if !h.parser_scope().cats.contains_key(&cat) {
         return Err(format!("unknown category `{}`", h.st_ref().names.display(cat)).into());
@@ -221,9 +238,11 @@ pub fn elab_syntax<H: Host>(h: &mut H, c: &SyntaxCmd, out: &mut Out) -> R<Name> 
     let exported = h.decl_export(&cst, &c.attrs);
     out.add_meta_def(h, cst, exported);
     out.decorate(h, decl, &c.doc, &c.attrs);
-    // `addSyntaxNodeKind` of the parser's kinds, global whatever the attribute's kind.
-    out.parser.push((Entry::Kind(node_kind), Kind::Global));
-    out.parser.push((Entry::Parser { cat, decl, prio }, kind));
+    // The parser attribute's `addSyntaxNodeKind` of the parser's kinds, global whatever the attribute's kind.
+    if c.kind.is_some() {
+        out.parser.push((Entry::Kind(node_kind), Kind::Global));
+        out.parser.push((Entry::Parser { cat, decl, prio }, kind));
+    }
     Ok(node_kind)
 }
 
