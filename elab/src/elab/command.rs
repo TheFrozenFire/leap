@@ -8,16 +8,29 @@ use crate::name::Name;
 use crate::parse::stx::Stx;
 use crate::syntax::Syntax;
 
-/// A change to the parser's state a command made, applied by the driver before the next command is parsed.
+/// A change to the parser's state a command made, applied by the driver before the next command is parsed. An entry
+/// and an activation are the environment's (Lean's parser extension), each in the environment layer it was taken in
+/// (`crate::record::RecordLayer`), and leave the parser state with the layers Lean code drops; the scope stack's
+/// structure is the commands'.
 #[derive(Clone)]
 pub enum ParserEffect {
-    Register(crate::parse::state::Entry, crate::parse::module::Kind),
+    Register(crate::parse::state::Entry, crate::parse::module::Kind, crate::record::RecordLayer),
     PushScope,
     PopScope,
     /// `end_local_scope depth`: the innermost `depth` scopes let local entries through (`setDelimitsLocal`).
     EndLocalScope(usize),
     /// The scoped entries of a namespace activated (Lean's `activateScoped`).
-    Activate(Name),
+    Activate(Name, crate::record::RecordLayer),
+}
+
+impl ParserEffect {
+    /// The environment layer of an entry or an activation.
+    pub fn layer(&self) -> Option<crate::record::RecordLayer> {
+        match *self {
+            ParserEffect::Register(_, _, layer) | ParserEffect::Activate(_, layer) => Some(layer),
+            ParserEffect::PushScope | ParserEffect::PopScope | ParserEffect::EndLocalScope(_) => None,
+        }
+    }
 }
 
 /// What a command added: constants (auxiliary ones included, in Lean's order), elaboration data records (as
@@ -183,11 +196,12 @@ impl<C: Core> Elab<C> {
         let result = match cmd {
             HandlerCommand::Elaborate(stx) => self.elab_command(&stx),
             HandlerCommand::FinishInductive { docs, attributes, binders } => {
-                self.finish_inductive(&docs, &attributes, &binders).and_then(|()| self.finish_command())
+                let reference = self.get_ref().clone();
+                self.with_handler_traces(&reference, |me| me.finish_inductive(&docs, &attributes, &binders))
             }
             HandlerCommand::Derive { class, targets, reference } => {
-                let outer = std::mem::replace(&mut self.deriving_ref, reference);
-                let r = self.derive_targets(class, targets).and_then(|()| self.finish_command());
+                let outer = std::mem::replace(&mut self.deriving_ref, reference.clone());
+                let r = self.with_handler_traces(&reference, |me| me.derive_targets(class, targets));
                 self.deriving_ref = outer;
                 r
             }
@@ -198,6 +212,19 @@ impl<C: Core> Elab<C> {
             self.set_exporting(exporting);
         }
         result
+    }
+
+    /// The rest of the command that queued a handler (Lean runs it within that command): `f`, then the command's
+    /// end, the traces it captured logged as the command's.
+    fn with_handler_traces(&mut self, reference: &Syntax, f: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
+        let outer = std::mem::take(&mut self.traces);
+        let r = f(self).and_then(|()| {
+            self.retain_meta_traces()?;
+            self.finish_command()
+        });
+        let traces = std::mem::replace(&mut self.traces, outer);
+        self.flush_traces(reference, traces)?;
+        r
     }
 
     /// Lean's nested `elabCommand` returns after its deriving handlers. The next sibling or the
@@ -472,6 +499,7 @@ impl<C: Core> Elab<C> {
         self.scope = Scope::default();
         self.scopes.clear();
         self.scope_generation += 1;
+        self.parser_scopes = 0;
         self.equation_views.new_file(&self.m.info().red);
         self.async_realized.clear();
         self.branch_only_realized.clear();
@@ -481,7 +509,7 @@ impl<C: Core> Elab<C> {
         self.marked_meta.clear();
         self.module_matchers.clear();
         self.eqn_thm_owner.clear();
-        self.module_macros.clear();
+        self.module_macros = Default::default();
         self.command_aux_name_idx = 1;
         self.module_aux_lemmas.clear();
         self.effects = CommandEffects::default();
@@ -514,6 +542,11 @@ impl<C: Core> Elab<C> {
             let i = if d.kind() == instance { d.arg(3).arg(0) } else { d.arg(1) };
             if i.is_ident() { i.ident_name() } else { i.arg(0).ident_name() }
         };
+        // `expandDeclNamespace?`: the namespace of a `_root_` name is checked by `ensureValidNamespace`.
+        let root = self.m.k().root_prefix;
+        if let Some(n) = id(&d) && let Some(rest) = self.m.st().names.strip_prefix(root, n) {
+            self.ensure_valid_namespace(rest)?;
+        }
         let names = &self.m.st_ref().names;
         let hint = if k == self.k.example {
             let n = self.m.n("_example");
@@ -814,6 +847,23 @@ impl<C: Core> Elab<C> {
         self.add_declaration_ranges(decl, c, &selection);
     }
 
+    /// Lean's `ensureValidNamespace`: no `_root_` and no numeric component.
+    fn ensure_valid_namespace(&mut self, name: Name) -> R<()> {
+        if name.is_anon() {
+            return Ok(());
+        }
+        let names = &self.m.st_ref().names;
+        let shown = names.display(name);
+        match names.last_str(name).map(|s| s == "_root_") {
+            Some(true) => err(format!("invalid namespace `{shown}`, `_root_` is a reserved namespace")),
+            Some(false) => {
+                let p = names.prefix(name);
+                self.ensure_valid_namespace(p)
+            }
+            None => err(format!("invalid namespace `{shown}`, it must not contain numeric parts")),
+        }
+    }
+
     /// Whether `expandDeclNamespace?` rewrites the declaration identifier.
     pub(super) fn expands_decl_namespace(&mut self, name: Name) -> bool {
         let root = self.m.k().root_prefix;
@@ -1023,7 +1073,7 @@ impl<C: Core> Elab<C> {
             for p in self.m.st().names.parts(prefixes[0]) {
                 self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
                 let ns = self.scope.ns;
-                self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len(), self.m.local_entry_layer());
+                self.scope_open(ns);
                 // `namespace A` registers it (`addNamespace`).
                 self.register_namespace(ns)?;
             }
@@ -2024,7 +2074,8 @@ impl<C: Core> Elab<C> {
                     let prio = if attr.arg(1).nargs() > 0 { self.priority(&attr.arg(1).arg(0))? } else { 1000 };
                     let entry = crate::parse::state::Entry::Parser { cat, decl, prio };
                     self.lean_meta_parser_entries(&[(entry.clone(), kind)])?;
-                    self.effects.parser.push(ParserEffect::Register(entry, kind));
+                    let layer = self.m.local_entry_layer();
+                    self.effects.parser.push(ParserEffect::Register(entry, kind, layer));
                     return Ok(());
                 }
                 return self.other_attr(decl, inst, &name);
@@ -2484,7 +2535,8 @@ impl<C: Core> Elab<C> {
             let before = self.scope.active.len();
             self.process_open(&c.arg(1))?;
             for i in before..self.scope.active.len() {
-                self.scope_effect(ParserEffect::Activate(self.scope.active[i]));
+                let layer = self.m.local_entry_layer();
+                self.scope_effect(ParserEffect::Activate(self.scope.active[i], layer));
             }
         } else if k == self.k.variable {
             // Lean's `elabVariable`: the binders after `replaceBinderAnnotation`, which updates the scope's binders.
@@ -2559,22 +2611,24 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// The scopes Lean code left (`outer`, `current`), its environment's scoped entries already pushed and popped
-    /// with them (`pushScope`, `popScopes`, `activateScoped`): the native elaborator's local simp theorems and the
-    /// parser's scopes follow the scopes it closed and opened.
-    pub(crate) fn follow_lean_scopes(&mut self, outer: &[OuterScope], current: &Scope) {
-        let (old, new) = (self.scopes.len(), outer.len());
+    /// The parser view and the native elaborator's local simp scopes following the scopes a Lean command left,
+    /// now the native ones, its environment's scoped entries already pushed and popped with them (`pushScope`,
+    /// `popScopes`, `activateScoped`): the scopes it closed and opened.
+    pub(crate) fn follow_lean_scopes(&mut self) {
+        let (old, new) = (self.parser_scopes, self.scopes.len());
         for depth in (new + 1..=old).rev() {
             self.leave_local_simp_scope(depth);
             self.effects.parser.push(ParserEffect::PopScope);
         }
         for d in old..new {
             self.effects.parser.push(ParserEffect::PushScope);
-            let ns = outer.get(d + 1).map_or(current.ns, |o| o.saved.ns);
-            if ns != outer[d].saved.ns {
-                self.effects.parser.push(ParserEffect::Activate(ns));
+            let ns = self.scopes.get(d + 1).map_or(self.scope.ns, |o| o.saved.ns);
+            if ns != self.scopes[d].saved.ns {
+                let layer = self.m.local_entry_layer();
+                self.effects.parser.push(ParserEffect::Activate(ns, layer));
             }
         }
+        self.parser_scopes = new;
     }
 
     /// Lean's `registerNamespace`: `ns` a namespace for the rest of the file, and for importers unless it is the
@@ -2589,8 +2643,9 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `activateScoped`: the scoped entries of `ns` active, for the elaborator and the parser.
     pub(super) fn activate_scoped(&mut self, ns: Name) {
-        self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len(), self.m.local_entry_layer());
-        self.scope_effect(ParserEffect::Activate(ns));
+        let layer = self.m.local_entry_layer();
+        self.scope_open(ns);
+        self.scope_effect(ParserEffect::Activate(ns, layer));
     }
 
     /// A change of scopes, for the parser and, through the meta layer, for the scoped extensions of Lean's
@@ -2600,11 +2655,16 @@ impl<C: Core> Elab<C> {
         let op = match &e {
             ParserEffect::PushScope => ScopeOp::Push,
             ParserEffect::PopScope => ScopeOp::Pop,
-            ParserEffect::Activate(ns) => ScopeOp::Activate(*ns),
+            ParserEffect::Activate(ns, _) => ScopeOp::Activate(*ns),
             ParserEffect::EndLocalScope(depth) => ScopeOp::DelimitsLocal(*depth),
             ParserEffect::Register(..) => unreachable!("a parser entry is not a scope change"),
         };
         self.lean_meta_scope(op);
+        match e {
+            ParserEffect::PushScope => self.parser_scopes += 1,
+            ParserEffect::PopScope => self.parser_scopes -= 1,
+            _ => {}
+        }
         self.effects.parser.push(e);
     }
 
@@ -2657,6 +2717,7 @@ impl<C: Core> Elab<C> {
         self.scope = Scope::default();
         self.scopes.clear();
         self.scope_generation += 1;
+        self.parser_scopes = 0;
         self.file_namespaces.clear();
         self.new_namespaces.clear();
         self.new_entries.clear();

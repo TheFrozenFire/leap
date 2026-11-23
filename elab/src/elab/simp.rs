@@ -257,6 +257,9 @@ pub struct SimpCtx {
     pub unfold: FxHashSet<Name>,
     /// `let` variables to unfold (`addLetDeclToUnfold`).
     pub unfold_fvars: FxHashSet<u32>,
+    /// The caller's `zetaDelta` and `zetaDeltaSet` where the run's first `simp` or `dsimp` started. Lean's `withSimpContext` keeps the caller's
+    /// configuration, which simp's own (`withSimpMetaConfig`) replaces only for its reductions and unifications.
+    pub caller_zeta: Option<(bool, FxHashSet<u32>)>,
     pub local: Vec<LocalThm>,
     pub local_pre: Trie,
     pub local_post: Trie,
@@ -345,6 +348,7 @@ impl SimpCtx {
             lemma_names: FxHashSet::default(),
             unfold: FxHashSet::default(),
             unfold_fvars: FxHashSet::default(),
+            caller_zeta: None,
             local: Vec::new(),
             local_pre: Trie::new(),
             local_post: Trie::new(),
@@ -546,6 +550,9 @@ impl<C: Core> Elab<C> {
     fn simp_impl(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
         if self.m.is_proof(e) {
             return Ok(SRes::same(e));
+        }
+        if ctx.caller_zeta.is_none() {
+            ctx.caller_zeta = Some(self.m.zeta_delta_config());
         }
         let set = if ctx.cfg.zeta_delta { Default::default() } else { ctx.unfold_fvars.clone() };
         let saved = self.m.enter_zeta_delta(ctx.cfg.zeta_delta, set);
@@ -3082,12 +3089,12 @@ impl<C: Core> Elab<C> {
         for (&x, &bi) in ms.iter().zip(bis) {
             let ty = self.m.infer(x)?;
             let ty = self.m.instantiate_mvars(ty);
-            if !skip_assigned_instances && bi == BI::Inst && !self.synth_arg(x, ty)? {
+            if !skip_assigned_instances && bi == BI::Inst && !self.synth_arg(ctx, x, ty)? {
                 return Ok(false);
             }
             let xi = self.m.instantiate_mvars(x);
             if matches!(self.m.st_ref().get(xi), E::MVar(_)) {
-                if self.m.is_class(ty).is_some() && self.synth_arg(x, ty)? {
+                if self.m.is_class(ty).is_some() && self.synth_arg(ctx, x, ty)? {
                     continue;
                 }
                 if self.m.is_prop(ty) && !self.discharge(ctx, x, ty)? {
@@ -3097,12 +3104,16 @@ impl<C: Core> Elab<C> {
         }
         Ok(true)
     }
-    fn synth_arg(&mut self, x: Expr, ty: Expr) -> R<bool> {
-        match self.m.synth_instance(ty) {
-            Ok(Some(v)) => self.m.with_transparency(T::Instances, |m| m.is_def_eq(x, v)),
+    /// `synthesizeInstance` in the caller's `zetaDelta`, with the run's let variables as its `zetaDeltaSet`
+    /// (`withTrackingZetaDeltaSet`). A rewrite outside `simp`'s and `dsimp`'s entries runs in the caller's.
+    fn synth_arg(&mut self, ctx: &SimpCtx, x: Expr, ty: Expr) -> R<bool> {
+        let (on, caller_set) = ctx.caller_zeta.clone().unwrap_or_else(|| self.m.zeta_delta_config());
+        let set = if on { Default::default() } else if ctx.unfold_fvars.is_empty() { caller_set } else { ctx.unfold_fvars.clone() };
+        self.m.with_zeta_delta(on, set, |m| match m.synth_instance(ty) {
+            Ok(Some(v)) => m.with_transparency(T::Instances, |m| m.is_def_eq(x, v)),
             Ok(None) | Err(crate::meta::Ex::Stuck) => Ok(false),
             Err(e) => Err(e),
-        }
+        })
     }
 
     /// Lean's `discharge?'` with the default discharger: simplify the hypothesis to `True`.
@@ -3467,6 +3478,9 @@ impl<C: Core> Elab<C> {
         if !ctx.cfg.dsimp {
             return Ok(e);
         }
+        if ctx.caller_zeta.is_none() {
+            ctx.caller_zeta = Some(self.m.zeta_delta_config());
+        }
         let set = if ctx.cfg.zeta_delta { Default::default() } else { ctx.unfold_fvars.clone() };
         let saved = self.m.enter_zeta_delta(ctx.cfg.zeta_delta, set);
         let t = self.m.transparency();
@@ -3644,7 +3658,7 @@ impl<C: Core> Elab<C> {
 
     pub(super) fn simproc_on(&self, ctx: &SimpCtx, n: &str) -> bool {
         let names = &self.m.st_ref().names;
-        let on = (ctx.simprocs || ctx.listed_simprocs.iter().any(|&x| names.display(x) == n))
+        let on = self.m.opts().simprocs && (ctx.simprocs || ctx.listed_simprocs.iter().any(|&x| names.display(x) == n))
             && ctx.simproc_only.is_none_or(|o| o == n)
             && !ctx.erased_simprocs.iter().any(|&x| names.display(x) == n);
         if on {
@@ -3673,7 +3687,8 @@ impl<C: Core> Elab<C> {
     /// first that applies (Lean's `simprocCore`); one matching a prefix runs on it, and the result takes the
     /// remaining arguments again (`SimprocEntry.try`, `Step.addExtraArgs`).
     fn lean_simproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool) -> R<Option<Step>> {
-        if ctx.lean_simprocs.is_empty() {
+        // `userPreSimprocs`/`userPostSimprocs`: none run with `simprocs` off.
+        if ctx.lean_simprocs.is_empty() || !self.m.opts().simprocs {
             return Ok(None);
         }
         let found = self.with_simp_reductions(ctx.cfg, true, |me| me.m.dt_get_match_with_extra(if post { &ctx.lean_simproc_post } else { &ctx.lean_simproc_pre }, e))?;
@@ -3706,7 +3721,7 @@ impl<C: Core> Elab<C> {
     /// The Lean `dsimproc`s of `ctx` (post or pre) whose keys match `e` or a prefix of it, up to the first that applies
     /// (Lean's `dsimprocCore`), the remaining arguments applied again.
     fn lean_dsimproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool) -> R<Option<Step>> {
-        if ctx.lean_simprocs.is_empty() {
+        if ctx.lean_simprocs.is_empty() || !self.m.opts().simprocs {
             return Ok(None);
         }
         let found = self.with_simp_reductions(ctx.cfg, true, |me| me.m.dt_get_match_with_extra(if post { &ctx.lean_simproc_post } else { &ctx.lean_simproc_pre }, e))?;
@@ -3820,7 +3835,7 @@ impl<C: Core> Elab<C> {
     /// Whether the simproc `n`, not a default one, is given as an argument and not erased.
     fn simproc_listed(&self, ctx: &SimpCtx, n: &str) -> bool {
         let names = &self.m.st_ref().names;
-        let on = ctx.listed_simprocs.iter().any(|&x| names.display(x) == n) && ctx.simproc_only.is_none_or(|o| o == n)
+        let on = self.m.opts().simprocs && ctx.listed_simprocs.iter().any(|&x| names.display(x) == n) && ctx.simproc_only.is_none_or(|o| o == n)
             && !ctx.erased_simprocs.iter().any(|&x| names.display(x) == n);
         if on {
             *self.simproc_fired.borrow_mut() = Some(n.to_string());
@@ -3941,7 +3956,8 @@ impl<C: Core> Elab<C> {
         let mut ctx = SimpCtx::new(base.into_iter().collect(), cfg);
         ctx.base = base;
         ctx.user_config = user_config;
-        ctx.simprocs = !only && self.m.opts().simprocs;
+        // `mkSimpContext`: the default simprocs unless `only`; the `simprocs` option decides when they run.
+        ctx.simprocs = !only;
         for set in ctx.sets.clone() {
             self.add_set_state(&mut ctx, set);
         }
@@ -3965,7 +3981,7 @@ impl<C: Core> Elab<C> {
         let items: Vec<Syntax> = args.arg(1).args().iter().filter(|a| a.atom_val().is_none()).cloned().collect();
         let simp_all = kind == SimpKind::SimpAll;
         let parsed = self.elab_simp_args(&mut ctx, &items, simp_all, kind, simp_all, &mut lean_sets, &mut lean_listed)?;
-        self.lean_meta_simprocs(&mut ctx, only || !self.m.opts().simprocs, &lean_sets, &lean_listed)?;
+        self.lean_meta_simprocs(&mut ctx, only, &lean_sets, &lean_listed)?;
         Ok(super::simp_args::MkSimpContextResult { ctx, args: parsed })
     }
 

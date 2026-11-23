@@ -177,6 +177,12 @@ pub struct Frontend {
     pub imports: Vec<Import>,
 }
 
+/// A frontend's parser state (`Frontend::save`).
+pub struct Saved {
+    scopes: Vec<Rc<Scope>>,
+    delimits_local: Vec<bool>,
+}
+
 impl Frontend {
     /// Parse the header of `text`. [`Frontend::start`] then starts the parser state from its imports.
     pub fn new(ps: &Parsers, src: &mut Src, text: &str, ns: &dyn NsScope) -> (Frontend, Stx) {
@@ -277,6 +283,17 @@ impl Frontend {
             }
         }
         Ok(entries)
+    }
+
+    /// The parser state, for `Frontend::restore`.
+    pub fn save(&self) -> Saved {
+        Saved { scopes: self.scopes.clone(), delimits_local: self.delimits_local.clone() }
+    }
+
+    /// Go back to the parser state `save` gave.
+    pub fn restore(&mut self, s: &Saved) {
+        self.scopes.clone_from(&s.scopes);
+        self.delimits_local.clone_from(&s.delimits_local);
     }
 
     /// `activateScoped`: the entries scoped to `ns` come into force in the current scope.

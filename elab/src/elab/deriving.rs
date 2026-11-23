@@ -5,6 +5,7 @@
 //! elaborate next in the same scope (`CommandEffects::commands`), under the names Lean's handler gives them, its
 //! hygienic names from `mkFreshUserName`.
 use super::Elab;
+use super::lean_meta::traces::Part;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::meta::{Ex, R, err};
@@ -920,11 +921,21 @@ impl<C: Core> Elab<C> {
             defs.push(self.ds_def(false, false, aux, h.binders, ty, body, structural));
         }
         let block = self.ds_aux_block(defs);
-        self.ds_command(block);
         let aux = ctx.aux_of(Some(t)).expect("the type in its block");
         let cmd = self.instance_cmd("DecidableEq", &ind, ctx.inst, aux, false)?;
+        self.dec_eq_trace(Part::Syntaxes(&[block.clone(), cmd.clone()]))?;
+        self.ds_command(block);
         self.ds_command(cmd);
         Ok(true)
+    }
+
+    /// `trace[Elab.Deriving.decEq] "\n{cmds}"`.
+    fn dec_eq_trace(&mut self, cmds: Part<'_>) -> R<()> {
+        const CLASS: &str = "Elab.Deriving.decEq";
+        if !self.trace_enabled(CLASS)? {
+            return Ok(());
+        }
+        self.capture_trace(CLASS, &[Part::Text("\n"), cmds])
     }
 
     /// `mkMatchOld` of `DecidableEq`: an alternative for each pair of compatible constructors, `isFalse` for different
@@ -1333,6 +1344,7 @@ impl<C: Core> Elab<C> {
         let val = self.ds_fun(vec![x, y], body);
         let ty = self.ds_app(dec_eq, vec![t]);
         let cmd = self.ds_instance(None, Vec::new(), ty, val);
+        self.dec_eq_trace(Part::Syntax(&cmd))?;
         self.ds_command(cmd);
         Ok(())
     }
