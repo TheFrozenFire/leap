@@ -51,6 +51,53 @@ struct Stages {
     check: u64,
 }
 
+/// `trace.jsonl`: the build's work units for the span simulator (`bench/span.py`). Each module's `elaborate`,
+/// `check`, `compile` and `write`, with their instructions and the units they wait for; a `startup` unit; and, in a
+/// striped build, the instructions each restored module cost to install. A sequential build runs elaboration,
+/// compilation and writing on its main thread and checks on its one kernel worker, the units' serial resources.
+struct Trace {
+    file: std::fs::File,
+    striped: bool,
+}
+
+impl Trace {
+    fn start(out: &Path, striped: bool, startup: u64) -> Self {
+        let file = std::fs::File::create(out.join("trace.jsonl")).expect("trace.jsonl");
+        let mut trace = Trace { file, striped };
+        let mut unit = json!({"unit": "startup", "module": null, "stage": "startup", "instructions": startup, "after": [], "resource": null});
+        if striped { unit["perCore"] = json!(true); }
+        trace.write(&unit);
+        trace
+    }
+
+    fn write(&mut self, unit: &serde_json::Value) {
+        std::io::Write::write_all(&mut self.file, format!("{unit}\n").as_bytes()).expect("write trace");
+    }
+
+    fn restore(&mut self, module: &str, instructions: u64) {
+        self.write(&json!({"unit": format!("{module}/restore"), "module": module, "stage": "restore", "instructions": instructions}));
+    }
+
+    /// The units of `module` from its status row's `instructions` and its kernel worker's: elaboration is the rest of
+    /// the module's total, apart from the comparison with stock, which is not build work.
+    fn module(&mut self, module: &str, imports: &[&str], instructions: &serde_json::Value, kernel: u64) {
+        let get = |key: &str| instructions[key].as_u64().unwrap_or(0);
+        let (compile, write) = (get("compile"), get("write"));
+        let elaborate = get("total").saturating_sub(kernel + compile + write + get("compare"));
+        let ready: Vec<String> = if imports.is_empty() { vec!["startup".into()] } else { imports.iter().map(|j| format!("{j}/write")).collect() };
+        let (main, checker) = if self.striped { (json!(null), json!(null)) } else { (json!("main"), json!("kernel")) };
+        let unit = |stage: &str| format!("{module}/{stage}");
+        for (stage, n, after, resource) in [
+            ("elaborate", elaborate, ready.clone(), &main),
+            ("check", kernel, ready, &checker),
+            ("compile", compile, vec![unit("elaborate")], &main),
+            ("write", write, vec![unit("elaborate"), unit("check"), unit("compile")], &main),
+        ] {
+            self.write(&json!({"unit": unit(stage), "module": module, "stage": stage, "instructions": n, "after": after, "resource": resource}));
+        }
+    }
+}
+
 fn meta_instructions() -> [u64; 2] {
     crate::elab::lean_meta::run_instructions::<crate::meta::Meta>()
 }
@@ -229,6 +276,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     }
     // Each line one write, so a build that aborts leaves whole lines.
     let mut status = std::fs::File::create(out.join("status.jsonl")).expect("status.jsonl");
+    let mut trace = Trace::start(out, stripe.is_some(), crate::instr::count_with_workers() - startup);
     // Whether each module is in the environment (ours or its stand-in), and whether its import closure holds a stand-in.
     let mut present = vec![false; layout.names.len()];
     let mut on_stand_ins = vec![false; layout.names.len()];
@@ -244,7 +292,9 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             assert_eq!(row["module"], m.as_str(), "checkpoint at build index {k}");
             if blocker.is_none() && row["status"] == "built" && failure.is_none_or(|f| f.restore.is_none()) {
                 recovery.enter(m, Phase::Restore);
+                let restore_start = crate::instr::count_with_workers();
                 if stripe.as_ref().unwrap().restore(&mut cx, k, m) {
+                    trace.restore(m, crate::instr::count_with_workers() - restore_start);
                     present[k] = true;
                     on_stand_ins[k] = upstream || row["onStandIns"] == true;
                     cx.stock_parse.remove(m);
@@ -267,6 +317,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let process_start = process_tree.count();
         let llvm_start = crate::elab::lean_meta::target_llvm_instructions::<crate::meta::Meta>();
         let module_start = crate::instr::count_with_workers();
+        let kernel_start = crate::instr::background();
         let mut stages = Stages::default();
         let start = cx.e.m.env.len();
         let prior_fault = failure.and_then(|f| f.build.as_ref().or(f.stand_in.as_ref()));
@@ -376,6 +427,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             line["memory"]["meta"] = crate::elab::lean_meta::memory_counts::<crate::meta::Meta>();
         }
         std::io::Write::write_all(&mut status, format!("{line}\n").as_bytes()).expect("write status");
+        let imports: Vec<&str> = project_imports().map(|j| layout.names[j].as_str()).collect();
+        trace.module(m, &imports, &line["instructions"], crate::instr::background() - kernel_start);
         if let Some(stripe) = &stripe {
             if let Some(row) = cached {
                 if line["status"] != row["status"] || line["standIn"] != row["standIn"] {
@@ -1127,6 +1180,7 @@ fn message(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> 
         Ex::Postpone => "postponed".to_string(),
         Ex::Stuck => "stuck".to_string(),
         Ex::Internal(ex) => ex.name,
+        Ex::UnsupportedSyntax => "unsupported syntax".to_string(),
         Ex::AutoBound(n) => format!("Unknown identifier `{}`", e.m.st.names.display(n)),
         Ex::Abort | Ex::AbortTerm | Ex::AbortTactic => e.logged_errors_message(),
     }

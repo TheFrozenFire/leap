@@ -93,12 +93,18 @@ impl Published {
         self.collect(persistent);
     }
 
-    /// Release the indexed nodes only the index still owns, and then those they alone kept.
+    /// Release the indexed nodes only the index still owns, and then those they alone kept. One pass over the index
+    /// reads each node's header once.
     fn collect(&mut self, persistent: &mut super::persistent::Persistent) {
-        self.nodes.retain(|s| {
-            if unsafe { is_persistent(s.0) } { persistent.insert(s.0 as usize); false } else { true }
+        let mut dead = Vec::new();
+        self.nodes.retain(|s| unsafe {
+            if is_persistent(s.0) {
+                persistent.insert(s.0 as usize);
+                return false;
+            }
+            if (*s.0).rc == 1 { dead.push(s.0); }
+            true
         });
-        let mut dead: Vec<O> = self.nodes.iter().filter(|s| unsafe { (*s.0).rc == 1 }).map(|s| s.0).collect();
         let mut fields = Vec::new();
         while let Some(o) = dead.pop() {
             if let Some(root) = self.nodes.take(&o) {

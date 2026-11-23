@@ -43,6 +43,22 @@ pub enum DeclKind {
     Opaque,
 }
 
+/// What Lean's `check` reads of an elaborated definition header.
+pub(super) struct HeaderCheck {
+    theorem: bool,
+    unsafe_: bool,
+    partial: bool,
+    compute: super::predef::ComputeKind,
+    /// The universe names once the header is elaborated.
+    pub(super) levels: Vec<Name>,
+}
+
+impl HeaderCheck {
+    pub(super) fn new(kind: DeclKind, modifiers: &super::predef::Modifiers, levels: Vec<Name>) -> Self {
+        HeaderCheck { theorem: kind == DeclKind::Theorem, unsafe_: modifiers.unsafe_, partial: modifiers.partial, compute: modifiers.compute_kind, levels }
+    }
+}
+
 pub struct Elaborated {
     pub all: crate::env::Block,
     pub lparams: Vec<Name>,
@@ -290,7 +306,20 @@ impl<C: Core> Elab<C> {
         // The realization's additions to the module-local caches (`matcherExt`, `sparseCasesOnCacheExt`,
         // `auxLemmasExt`: `asyncMode := .local`) stay in its environment branch.
         let (matchers, aux_lemmas) = (self.module_matchers.len(), self.module_aux_lemmas.len());
+        let (consts, aux) = (self.effects.consts.len(), self.aux_decls.len());
+        // Its records are the module's, as its constants are.
+        let layer = self.m.enter_record_layer(crate::record::MODULE_LAYER);
         let r = self.as_snapshot(|me| me.with_realization_quot_context(|me| me.with_aux_name_base(key, realize)));
+        self.m.leave_record_layer(layer);
+        if fresh && r.is_ok() {
+            let made: std::rc::Rc<[Name]> = self.effects.consts.get(consts..).unwrap_or_default().iter().map(|c| c.name)
+                .chain(self.aux_decls.get(aux..).unwrap_or_default().iter().map(|d| d.name)).collect();
+            self.realized_consts.extend(made.iter().copied());
+            self.realized_by.insert(key, made);
+        }
+        if !fresh && let Some(made) = self.realized_by.get(&key) {
+            self.replayed.extend(made.iter().copied());
+        }
         self.module_matchers.truncate(matchers);
         self.module_aux_lemmas.truncate(aux_lemmas);
         self.suppress_tactic_hygiene = suppressed;
@@ -1076,6 +1105,8 @@ impl<C: Core> Elab<C> {
             let user = self.private_to_user_name(self.decl_name);
             self.decl_short = self.short_decl_name(&decl_id, user, true, false)?;
         }
+        let header_ref = self.header_ref(&d);
+        self.check_not_section_var(&header_ref, self.decl_short)?;
         self.level_names = self.scope.univs.clone();
 
         let mods = stx.arg(0);
@@ -1170,6 +1201,65 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// Lean's `check` in `elabHeaders`, under the header's reference: the modifiers a theorem and a `partial`
+    /// definition allow, and in a `mutual` block agreement with the `first` header.
+    pub(super) fn check_def_header(&mut self, header_ref: &Syntax, new: &HeaderCheck, first: Option<&HeaderCheck>) -> R<()> {
+        use super::predef::ComputeKind::{Meta, Noncomputable};
+        let noncomputable = new.compute == Noncomputable;
+        let msg = if new.theorem && new.unsafe_ {
+            "'unsafe' theorems are not allowed".to_string()
+        } else if new.theorem && new.partial {
+            "'partial' theorems are not allowed, 'partial' is a code generation directive".to_string()
+        } else if new.theorem && new.compute == Meta {
+            "'meta' theorems are not allowed, 'meta' is a code generation directive".to_string()
+        } else if new.theorem && noncomputable {
+            "'theorem' subsumes 'noncomputable', code is not generated for theorems".to_string()
+        } else if noncomputable && new.partial {
+            "'noncomputable partial' is not allowed".to_string()
+        } else if new.partial && new.unsafe_ {
+            "'unsafe' subsumes 'partial'".to_string()
+        } else if let Some(first) = first {
+            // `checkModifiers` and `checkKinds`.
+            let mismatch = if new.levels != first.levels {
+                "universe parameters mismatch"
+            } else if new.unsafe_ != first.unsafe_ {
+                "cannot mix unsafe and safe definitions"
+            } else if noncomputable != (first.compute == Noncomputable) {
+                "cannot mix computable and non-computable definitions"
+            } else if new.partial != first.partial {
+                "cannot mix partial and non-partial definitions"
+            } else if new.theorem != first.theorem {
+                "cannot mix theorems and definitions"
+            } else {
+                return Ok(());
+            };
+            format!("invalid mutually recursive definitions, {mismatch}")
+        } else {
+            return Ok(());
+        };
+        self.with_ref(header_ref, |_| err(msg))
+    }
+
+    /// `elabMutualDef`'s `catch ex => logException ex` around the bodies (`elabFunValues`): an error or an abort is
+    /// logged, and each value becomes a `sorry` of its header at its name; runtime errors and the other exceptions
+    /// propagate.
+    pub(super) fn log_fun_values_failure(&mut self, ex: crate::meta::Ex) -> R<()> {
+        use crate::meta::Ex;
+        match ex {
+            Ex::Error(_) | Ex::Abort | Ex::AbortTerm | Ex::AbortTactic if !ex.is_runtime() => self.log_exception(&ex),
+            ex => Err(ex),
+        }
+    }
+
+    /// `Term.expandDeclId` under `reference`: no section variable has the declaration's short name `short`.
+    pub(super) fn check_not_section_var(&mut self, reference: &Syntax, short: Name) -> R<()> {
+        if !self.scope.vars.iter().any(|v| v.name == short) {
+            return Ok(());
+        }
+        let msg = format!("invalid declaration name `{}`, there is a section variable with the same name", self.m.st_ref().names.display(short));
+        self.with_ref(reference, |_| err(msg))
+    }
+
     /// Lean's `DefView.headerRef`: the keyword, name and signature of the declaration `d`.
     pub(super) fn header_ref(&self, d: &Syntax) -> Syntax {
         let n = if d.kind() == self.k.instance { 5 } else if d.kind() == self.k.example { 2 } else { 3 };
@@ -1243,6 +1333,7 @@ impl<C: Core> Elab<C> {
     fn elab_decl_with_section_vars(&mut self, kind: DeclKind, decl: &Syntax, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], decl_id: &Syntax, termination: super::predef::TerminationHints, mut modifiers: super::predef::Modifiers, var_fvars: Vec<Expr>) -> R<Elaborated> {
         // `expandDeclId` inside `runTermElabM`: the declaration's own universes after the scope's and those the section
         // variables bound.
+        self.scope_level_names = self.level_names.clone();
         self.add_decl_univs(decl_id)?;
         self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars[var_fvars.len() - vars.len()..].iter().copied()).collect();
         // Header (Lean's `elabHeaders`).
@@ -1288,6 +1379,8 @@ impl<C: Core> Elab<C> {
         if ty_stx.is_some() {
             self.log_header_errors(header, kind == DeclKind::Theorem, kind == DeclKind::Opaque, &binders)?;
         }
+        let checked = HeaderCheck::new(kind, &modifiers, self.level_names.clone());
+        self.check_def_header(&header_ref, &checked, None)?;
         self.instance_header_reducibility(kind, decl_name, header, &modifiers.attrs);
         // Lean's `allUserLevelNames`: the universe names once the header is elaborated.
         let user_univs = self.level_names.clone();
@@ -1384,9 +1477,14 @@ impl<C: Core> Elab<C> {
                 this.module_matchers.truncate(matchers);
             }
             this.m.set_lctx(saved);
-            let body = body?;
             let header = this.m.instantiate_mvars(header);
-            let value = this.m.mk_lambda(&bfvars, body)?;
+            let value = match body {
+                Ok(body) => this.m.mk_lambda(&bfvars, body)?,
+                Err(ex) => {
+                    this.log_fun_values_failure(ex)?;
+                    this.with_ref(decl_id, |me| me.mk_labeled_sorry(header, true, true))?
+                }
+            };
             if let Some(included) = &used_for_thm {
                 this.warn_unused_section_vars(decl, this.decl_name, header, value, &var_ids, included)?;
             }
@@ -1417,7 +1515,8 @@ impl<C: Core> Elab<C> {
             let fty = this.level_mvar_to_param(fty, false);
             let fty = this.m.instantiate_mvars(fty);
             let fval = this.m.instantiate_mvars(fval);
-            let lparams = this.sort_level_params(&user_univs, &[fty, fval]);
+            let scope_univs = this.scope_level_names.clone();
+            let lparams = this.sort_level_params(&scope_univs, &user_univs, &[fty, fval])?;
             // Lean's `MutualClosure`: the function's local replaced by its constant, applied to the section
             // variables the declaration takes.
             let fval = match fun_local.filter(|_| recursive) {
@@ -1913,11 +2012,15 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// `sortDeclLevelParams`: user universes in order, then the others by `Name.lt`.
-    pub(super) fn sort_level_params(&mut self, user: &[Name], es: &[Expr]) -> Vec<Name> {
+    /// `sortDeclLevelParams`: the universes of `user` that `es` use in order, then the others by `Name.lt`; an
+    /// error for the last declared of `user` that `es` do not use and that is not one of the `scope`'s.
+    pub(super) fn sort_level_params(&mut self, scope: &[Name], user: &[Name], es: &[Expr]) -> R<Vec<Name>> {
         let mut used: Vec<Name> = Vec::new();
         for &e in es {
             self.collect_lparams(e, &mut used, &mut rustc_hash::FxHashSet::default());
+        }
+        if let Some(&u) = user.iter().rev().find(|u| !used.contains(u) && !scope.contains(u)) {
+            return err(format!("unused universe parameter '{}'", self.m.st_ref().names.display(u)));
         }
         let mut out: Vec<Name> = user.iter().copied().filter(|u| used.contains(u)).collect();
         let mut rest: Vec<Name> = used.into_iter().filter(|u| !user.contains(u)).collect();
@@ -1932,7 +2035,7 @@ impl<C: Core> Elab<C> {
             }
         });
         out.extend(rest);
-        out
+        Ok(out)
     }
     pub fn collect_lparams_pub(&self, e: Expr, out: &mut Vec<Name>) {
         self.collect_lparams(e, out, &mut rustc_hash::FxHashSet::default());

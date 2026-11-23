@@ -1436,12 +1436,13 @@ impl Exts {
 
     /// Discard the bindings after epoch `epoch0` that environments at `seen`, with constants `restored`, do not see:
     /// the installations that leave with them, by name.
-    fn retract_unseen(&mut self, epoch0: usize, seen: usize, restored: &Constants) -> Vec<(u32, Binding)> {
+    fn retract_unseen(&mut self, epoch0: usize, seen: usize, restored: &Constants, keep: &dyn Fn(u32) -> bool) -> Vec<(u32, Binding)> {
         let (changed, all_seen) = self.added_at.unseen(&self.epochs, epoch0, seen);
         if !changed.is_empty() {
             self.envs.clear();
         }
-        let retracted = changed.iter().filter_map(|&n| self.retract_binding(n, epoch0, restored).map(|b| (n, b))).collect();
+        let retracted = changed.iter().filter(|&&n| !keep(n))
+            .filter_map(|&n| self.retract_binding(n, epoch0, restored).map(|b| (n, b))).collect();
         // A retracted binding gives way to the earlier one the environment has, or to one from `epoch0` or before.
         if all_seen && changed.iter().all(|n| self.added_at.get(n).is_none_or(|b| self.sees_epoch(seen, b.epoch))) {
             self.added_at.seen_by = (seen, self.added_at.log.len());
@@ -1518,6 +1519,12 @@ pub fn added_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O)
     bind_constants(rt, names.iter().copied().map(|name| (name, true)), state_ref)
 }
 
+/// Lean code's state reference `state_ref` sees the constants `names` a memoized realization made (`realizeConst`'s
+/// replay): leaving that environment does not take them out of the module.
+pub fn replayed_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O) -> Option<usize> {
+    bind_constants(rt, names.iter().copied().map(|name| (name, false)), state_ref)
+}
+
 fn bind_constants<C: Core>(rt: &mut Rt<H<C>>, names: impl ExactSizeIterator<Item = (Name, bool)>, state_ref: O) -> Option<usize> {
     if names.len() == 0 {
         return None;
@@ -1562,6 +1569,20 @@ pub(super) fn publish_equation_tags<C: Core>(rt: &mut Rt<H<C>>, state: O, strict
     let env = unsafe { ctor_get(*cell_val(state), 0) };
     let f = super::fun(rt, "Leap.publishEquationTags");
     let env = rt.call_borrowing(f, &[env as u64, strict.0 as u64, backward.0 as u64])? as O;
+    update_state_environment(state, |_| env);
+    Ok(())
+}
+
+/// The argument kinds of the congruence theorem `name` the native elaborator realized for Lean code, in `congrKindsExt`
+/// of the Core state `state`'s environment.
+pub(super) fn publish_congr_kinds<C: Core>(rt: &mut Rt<H<C>>, state: O, name: Name, kinds: &[crate::info::CongrArgKind]) -> R<()> {
+    let n = State(lean_name(&mut rt.host, name));
+    let strings: Vec<O> = kinds.iter().map(|k| mk_string(k.as_str())).collect();
+    let strings = State(lean_rt::prims::array::mk_array(&strings));
+    let env = unsafe { ctor_get(*cell_val(state), 0) };
+    let f = super::fun(rt, "Leap.publishCongrKinds");
+    let out = rt.call_borrowing(f, &[env as u64, n.0 as u64, strings.0 as u64, bx(0) as u64])? as O;
+    let env = est_value(rt, out, "Leap.publishCongrKinds")?;
     update_state_environment(state, |_| env);
     Ok(())
 }
@@ -1644,7 +1665,10 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R
         return Ok(Vec::new());
     }
     let restored = unsafe { &*(external_data(env_constants(env)) as *const Constants) };
-    let retracted = rt.host.exts.retract_unseen(epoch0, seen, restored);
+    // A realization stays the module's: Lean memoizes it for every branch, which replays it on demand.
+    let realized = std::mem::take(&mut rt.elab().realized_consts);
+    let retracted = rt.host.exts.retract_unseen(epoch0, seen, restored, &|n| realized.contains(&Name(n)));
+    rt.elab().realized_consts = realized;
     let mut dropped = Vec::new();
     for (n, binding) in retracted {
         dropped.push(n);
@@ -5161,6 +5185,10 @@ fn replace_cell(cell: O, value: O) {
 fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u64> {
     let n = native_name(&mut rt.host, a[1] as O);
     if !rt.elab().realizes(n) {
+        // The memoized realization, replayed into the caller's environment.
+        if let Some(made) = rt.elab().realized_by.get(&n).cloned() {
+            replayed_constants(rt, &made, a[6] as O);
+        }
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
     let for_const = native_name(&mut rt.host, a[0] as O);
@@ -5180,17 +5208,20 @@ fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u6
         if e.m.st_ref().names.is_private(n) { e.mk_private_name(n) } else { n }
     };
     let prefix = super::syntax::lean_name(&mut rt.host, prefix);
+    // The realization logs in a state of its own, reported as a snapshot task of the caller's (`realizeAndReport`).
+    let state = a[6] as O;
+    let outer = State::retain(unsafe { *cell_val(state) });
+    let begin = super::fun(rt, "Leap.realizationState");
+    replace_cell(state, rt.call_borrowing(begin, &[outer.0 as u64])? as O);
     super::boundary::set_core_decl_ngen(a[6] as O, mk(0, &[prefix, bx(1), bx(0)], 0));
     rt.host.realizing.push(older.then_some(for_const));
     let args = [meta_ctx, a[4] as O, a[5] as O, a[6] as O, a[7] as O];
     for &state_or_context in &args[1..4] {
         inc(state_or_context);
     }
-    // The realization logs in a state of its own, reported as a snapshot task of the caller's (`realizeAndReport`).
-    let state = a[6] as O;
-    let outer = State::retain(unsafe { *cell_val(state) });
-    let begin = super::fun(rt, "Leap.realizationState");
-    replace_cell(state, rt.call_borrowing(begin, &[outer.0 as u64])? as O);
+    let (consts, aux) = (rt.elab().effects.consts.len(), rt.elab().aux_decls.len());
+    // Its records are the module's, as its constants are.
+    let layer = rt.elab().m.enter_record_layer(crate::record::MODULE_LAYER);
     let r = rt.apply(realize.into_raw(), &args);
     let end = super::fun(rt, "Leap.endRealizationState");
     let inner = unsafe { *cell_val(state) };
@@ -5200,10 +5231,18 @@ fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u6
         Err(e) => Err(e),
     };
     rt.host.realizing.pop();
+    if matches!(r, Ok(o) if unsafe { tag(o as O) } == 0) {
+        let e = rt.elab();
+        let made: std::rc::Rc<[Name]> = e.effects.consts.get(consts..).unwrap_or_default().iter().map(|c| c.name)
+            .chain(e.aux_decls.get(aux..).unwrap_or_default().iter().map(|d| d.name)).collect();
+        e.realized_consts.extend(made.iter().copied());
+        e.realized_by.insert(n, made);
+    }
     super::boundary::set_core_decl_ngen(a[6] as O, caller_gen);
-    advance_decl_ngen(a[6] as O)?;
+    let advanced = advance_decl_ngen(a[6] as O);
     rt.elab().note_realized(n);
     let result = (|| {
+        advanced?;
         let r = r?;
         if unsafe { tag(r) } != 0 {
             return Ok(r as u64);
@@ -5247,6 +5286,7 @@ fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u6
         }
         Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
     })();
+    rt.elab().m.leave_record_layer(layer);
     dec(env0);
     result
 }

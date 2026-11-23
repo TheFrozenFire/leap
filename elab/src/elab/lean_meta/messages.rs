@@ -707,7 +707,7 @@ pub(super) fn format_message<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) ->
         return rt.fallback(args);
     }
     rt.host.formatting_message = true;
-    let result = state::isolated(rt, |rt| rt.fallback(args));
+    let result = state::isolated_metavariables(rt, |rt| rt.fallback(args));
     rt.host.formatting_message = false;
     result
 }

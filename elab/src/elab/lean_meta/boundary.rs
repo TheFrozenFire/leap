@@ -1830,6 +1830,7 @@ pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64>
             }
         }
         crate::meta::Ex::Internal(ex) => Ok(super::syntax::mk(1, &[ex.value.into_object()]) as u64),
+        crate::meta::Ex::UnsupportedSyntax => unreachable!("elab_term takes up a term no native elaborator takes"),
     }
 }
 

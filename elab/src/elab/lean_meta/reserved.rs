@@ -34,9 +34,9 @@ impl<C: Core> crate::elab::Elab<C> {
 
 /// `f` in the caller's Core context and state, the constants it adds published to Lean's environment.
 pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f: impl FnOnce(&mut crate::elab::Elab<C>) -> crate::meta::R<T>) -> R<crate::meta::R<T>> {
-    let (consts, aux) = {
+    let (consts, aux, replayed) = {
         let e = rt.elab();
-        (e.effects.consts.len(), e.aux_decls.len())
+        (e.effects.consts.len(), e.aux_decls.len(), e.replayed.len())
     };
     let r = super::options::with_core(rt, ctx, state, |e| {
         let saved_ctx = e.m.lctx();
@@ -57,6 +57,9 @@ pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f:
         added
     };
     super::env::added_constants(rt, &added, state);
+    // What the realizations found made already, in the caller's environment too (`realizeConst`'s replay).
+    let replays: Vec<Name> = { let e = rt.elab(); let at = replayed.min(e.replayed.len()); e.replayed.drain(at..).collect() };
+    super::env::replayed_constants(rt, &replays, state);
     if super::file_build() && !added.is_empty() {
         use crate::record::{Record, Tag};
         let realized_tag = |record: &Record| {
@@ -96,16 +99,26 @@ fn some_name<C: Core>(rt: &mut Rt<MetaHost<C>>, n: Option<Name>) -> O {
 fn execute_reserved_name_action_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     let name = native_name(&mut rt.host, a[0] as O);
     let core_env = unsafe { ctor_get(*cell_val(a[2] as O), 0) };
-    let native = {
+    let (native, congr) = {
         let e = rt.elab();
-        e.m.find(name).is_none() && e.reserved_name(name).is_some()
+        let reserved = if e.m.find(name).is_none() { e.reserved_name(name) } else { None };
+        let congr = matches!(reserved, Some(crate::elab::eqn_proofs::Reserved::CongrSimp(_) | crate::elab::eqn_proofs::Reserved::HCongr(..)));
+        (reserved.is_some(), congr)
     };
     let parent = rt.elab().m.st_ref().names.prefix(name);
     if !native || super::env::hidden(rt, core_env, parent) {
         return rt.fallback(a);
     }
     match realize(rt, a[1] as O, a[2] as O, |e| e.realize_reserved(name))? {
-        Ok(()) => Ok(io_ok(bx(0)) as u64),
+        Ok(()) => {
+            // Lean code that asks for a congruence theorem (`mkCongrSimpForConst?`, `mkHCongrWithArityForConst?`)
+            // reads its argument kinds from `congrKindsExt` next: the action's `modifyEnv` in the caller's environment.
+            let kinds = if congr { rt.elab().m.info().congr_kinds.get(&name).cloned() } else { None };
+            if let Some(kinds) = kinds {
+                super::env::publish_congr_kinds(rt, a[2] as O, name, &kinds)?;
+            }
+            Ok(io_ok(bx(0)) as u64)
+        }
         Err(x) => super::boundary::ex_error(rt, x),
     }
 }

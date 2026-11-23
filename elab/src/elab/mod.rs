@@ -390,6 +390,9 @@ pub struct Elab<C: Core> {
     /// Universe names usable in the declaration, in order.
     /// Universe names of the declaration, oldest first (Lean keeps them newest first).
     pub level_names: Vec<Name>,
+    /// Lean's `scopeLevelNames` of the declaration: its universe names before its own `.{…}`, the scope's and those
+    /// its section variables bound.
+    pub scope_level_names: Vec<Name>,
     /// Parameters made from level metavariables of the final declaration.
     pub extra_level_names: Vec<Name>,
     pub next_param_idx: u32,
@@ -533,6 +536,14 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) branch_realized: rustc_hash::FxHashSet<Name>,
     /// Realization marks changed since the declaration began, for restoring failed branches.
     pub(in crate::elab) realized_undo: Vec<(Name, bool, bool)>,
+    /// The constants each realization key made: `realizeConst`'s memoized result.
+    pub(in crate::elab) realized_by: rustc_hash::FxHashMap<Name, std::rc::Rc<[Name]>>,
+    /// The constants of `realized_by`: the module's, whichever Lean environment branch realized them, as Lean
+    /// memoizes a realization for every branch.
+    pub(in crate::elab) realized_consts: rustc_hash::FxHashSet<Name>,
+    /// The constants of the realizations asked for since a Lean caller asked, made now or found made: Lean's
+    /// `realizeConst` replays a memoized realization into the caller's environment.
+    pub(in crate::elab) replayed: Vec<Name>,
     /// Elaboration is on an asynchronous proof or realization branch; escaped realizations use global lookup.
     pub async_branch: bool,
     /// An asynchronous theorem proof exports reserved realizations through their original constant info.
@@ -688,6 +699,7 @@ impl<C: Core> Elab<C> {
             synth: Synth::default(),
             synth_refs: SynthRefs::default(),
             level_names: Vec::new(),
+            scope_level_names: Vec::new(),
             extra_level_names: Vec::new(),
             next_param_idx: 1,
             mvar_errors: Default::default(),
@@ -747,6 +759,9 @@ impl<C: Core> Elab<C> {
             branch_only_realized: Default::default(),
             branch_realized: Default::default(),
             realized_undo: Vec::new(),
+            realized_by: Default::default(),
+            realized_consts: Default::default(),
+            replayed: Vec::new(),
             async_branch: false,
             async_proof: false,
             in_example: false,
@@ -832,6 +847,7 @@ impl<C: Core> Elab<C> {
         self.branch_decls.clear();
         self.branch_realized.clear();
         self.realized_undo.clear();
+        self.replayed.clear();
         self.pending.clear();
         self.level_errors.clear();
         self.synth.clear();
@@ -1656,6 +1672,10 @@ impl<C: Core> Elab<C> {
                 (r, _) => me.recover_elab_fn(r, expected),
             }
         });
+        let r = match r {
+            Err(Ex::UnsupportedSyntax) => self.elab_term_without_builtin(stx, expected, s.as_ref()),
+            r => r,
+        };
         self.depth -= 1;
         if self.trace {
             match &r {
