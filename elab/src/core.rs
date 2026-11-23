@@ -345,6 +345,8 @@ pub trait Core: 'static {
     /// Run `f` with Lean's `Meta.Config.zetaDelta` as `on`, the let variables of `set` unfolding regardless
     /// (`zetaDeltaSet`).
     fn with_zeta_delta<T>(&mut self, on: bool, set: rustc_hash::FxHashSet<u32>, f: impl FnOnce(&mut Self) -> T) -> T;
+    /// The current `zetaDelta` and `zetaDeltaSet`.
+    fn zeta_delta_config(&self) -> (bool, rustc_hash::FxHashSet<u32>);
     /// `with_zeta_delta` in two halves, for code outside `Core`; `None` when the configuration is already that.
     fn enter_zeta_delta(&mut self, on: bool, set: rustc_hash::FxHashSet<u32>) -> Option<crate::meta::ZetaSaved>;
     fn exit_zeta_delta(&mut self, saved: Option<crate::meta::ZetaSaved>);
@@ -1084,6 +1086,9 @@ impl Core for Meta {
     }
     fn with_zeta_delta<T>(&mut self, on: bool, set: rustc_hash::FxHashSet<u32>, f: impl FnOnce(&mut Self) -> T) -> T {
         Meta::with_zeta_delta(self, on, set, f)
+    }
+    fn zeta_delta_config(&self) -> (bool, rustc_hash::FxHashSet<u32>) {
+        (self.zeta_delta, self.zeta_delta_set.clone())
     }
     fn enter_zeta_delta(&mut self, on: bool, set: rustc_hash::FxHashSet<u32>) -> Option<crate::meta::ZetaSaved> {
         (self.zeta_delta != on || self.zeta_delta_set != set).then(|| Meta::enter_zeta_delta(self, on, set))
