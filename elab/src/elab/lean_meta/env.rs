@@ -314,10 +314,18 @@ struct FindEntry {
     public: bool,
     generation: u64,
     value: O,
+    /// The objects Lean's lookups made of `value` (`Form`), null until made.
+    forms: [O; 3],
 }
 
+/// The objects Lean's lookups give of a constant: `find?`'s `some info`, `findConstVal?`'s `some val` and
+/// `findAsync?`'s `some async`. Lean objects are values, so one made for a memo entry serves its later lookups.
+#[derive(Clone, Copy)]
+enum Form { Info, Val, Async }
+
 const FIND_MEMO_BITS: u32 = 12;
-const NO_FIND: FindEntry = FindEntry { name: std::ptr::null_mut(), consts: std::ptr::null_mut(), public: false, generation: 0, value: std::ptr::null_mut() };
+const NO_FIND: FindEntry = FindEntry { name: std::ptr::null_mut(), consts: std::ptr::null_mut(), public: false, generation: 0,
+    value: std::ptr::null_mut(), forms: [std::ptr::null_mut(); 3] };
 
 impl Default for FindMemo {
     fn default() -> Self {
@@ -342,22 +350,27 @@ impl FindMemo {
         self.generation
     }
 
-    fn get(&self, name: O, consts: O, public: bool, generation: u64) -> Option<O> {
-        let e = &self.slots[Self::slot(name, consts)];
-        (e.name == name && e.consts == consts && e.public == public && e.generation == generation).then_some(e.value)
+    /// The slot of the entry of `name`, `consts` and `public` made under `generation`.
+    fn get(&self, name: O, consts: O, public: bool, generation: u64) -> Option<usize> {
+        let i = Self::slot(name, consts);
+        let e = &self.slots[i];
+        (e.name == name && e.consts == consts && e.public == public && e.generation == generation).then_some(i)
     }
 
-    fn insert(&mut self, name: O, consts: O, public: bool, generation: u64, value: O) {
+    /// Enter `value`: the slot of its entry.
+    fn insert(&mut self, name: O, consts: O, public: bool, generation: u64, value: O) -> usize {
         for o in [name, consts, value] { inc(o); }
         let i = Self::slot(name, consts);
-        let old = std::mem::replace(&mut self.slots[i], FindEntry { name, consts, public, generation, value });
+        let old = std::mem::replace(&mut self.slots[i], FindEntry { name, consts, public, generation, value, forms: NO_FIND.forms });
         if old.name.is_null() { self.filled.push(i as u32); }
         Self::release(old);
+        i
     }
 
     fn release(e: FindEntry) {
         if !e.name.is_null() {
             for o in [e.name, e.consts, e.value] { dec(o); }
+            for o in e.forms { if !o.is_null() { dec(o); } }
         }
     }
 
@@ -1019,9 +1032,7 @@ enum EntrySource { Declarations, Ir }
 /// The imports of module `module`'s environment (built once, as import work).
 fn imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<&Imported> {
     if !rt.host.exts.headers.contains_key(&module.0) {
-        let (h, d) = crate::instr::excluding(|| build_imported(rt, module));
-        rt.host.exts.excluded += d;
-        let h = h?;
+        let h = import_work(rt, |rt| build_imported(rt, module))?;
         rt.host.exts.headers.insert(module.0, h);
     }
     Ok(&rt.host.exts.headers[&module.0])
@@ -2044,6 +2055,11 @@ fn memo_generation<C: Core>(h: &mut H<C>) -> u64 {
 
 /// A retained constant, after this environment's visibility and hidden-target checks.
 pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<Option<Constant>> {
+    Ok(lookup_entry(rt, env, name)?.0)
+}
+
+/// `lookup_constant`, with the slot of the `FindMemo` entry that holds the constant now, if one does.
+fn lookup_entry<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<(Option<Constant>, Option<usize>)> {
     check_env(env)?;
     if !engine_environment(env) {
         let args = [env as u64, name as u64, 0];
@@ -2054,7 +2070,7 @@ pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<
         };
         let f = super::fun(rt, function);
         let found = owned(rt.call_borrowing(f, &args[..arity]))?;
-        return Ok((!found.borrow().is_scalar()).then(|| Constant::retain(found.borrow().field(0).raw())));
+        return Ok(((!found.borrow().is_scalar()).then(|| Constant::retain(found.borrow().field(0).raw())), None));
     }
     let id = realize::scope(env);
     let consts = env_constants(env);
@@ -2064,9 +2080,10 @@ pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<
         let generation = memo_generation(&mut rt.host);
         (generation, rt.host.exts.find_memo.get(name, consts, public, generation))
     });
-    if let Some((_, Some(value))) = memo {
+    if let Some((_, Some(i))) = memo {
+        let value = rt.host.exts.find_memo.slots[i].value;
         rt.host.grind_simprocs.read_constant(name, Some(value));
-        return Ok(Some(Constant::retain(value)));
+        return Ok((Some(Constant::retain(value)), Some(i)));
     }
     let n = native_name(&mut rt.host, name);
     // A frozen context other than the running one answers from its kept lookups, without forking its elaborator.
@@ -2088,16 +2105,44 @@ pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<
             value
         }
     };
+    let mut slot = None;
     if let (Some((generation, None)), Some(c)) = (memo, &value) {
         let bindings = unsafe { &(*(external_data(consts) as *const Constants)).bindings };
         if !bindings.contains_key(&n.0) && !rt.host.exts.added_at.contains_key(&n.0) && rt.host.elab_ref().m.finds_imported(n)
             && memo_generation(&mut rt.host) == generation
         {
-            rt.host.exts.find_memo.insert(name, consts, public, generation, c.0);
+            slot = Some(rt.host.exts.find_memo.insert(name, consts, public, generation, c.0));
         }
     }
     rt.host.grind_simprocs.read_constant(name, value.as_ref().map(|c| c.0));
-    Ok(value)
+    Ok((value, slot))
+}
+
+/// The object `form` of the constant `name` of `env` (both borrowed), or `none`: the one kept with the constant's
+/// `FindMemo` entry, made first when missing.
+fn find_form<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O, form: Form) -> R<O> {
+    let _meter = super::meters::enter(super::meters::Kind::Environment);
+    let (Some(constant), slot) = lookup_entry(rt, env, name)? else { return Ok(bx(0)) };
+    if let Some(i) = slot {
+        let o = rt.host.exts.find_memo.slots[i].forms[form as usize];
+        if !o.is_null() {
+            inc(o);
+            return Ok(o);
+        }
+    }
+    let o = match form {
+        Form::Info => some(constant.into_object()),
+        Form::Val => {
+            inc(constant_val(constant.0));
+            some(constant_val(constant.0))
+        }
+        Form::Async => some(async_constant_info(&constant)),
+    };
+    if let Some(i) = slot {
+        inc(o);
+        rt.host.exts.find_memo.slots[i].forms[form as usize] = o;
+    }
+    Ok(o)
 }
 
 /// `SMap.map₂` of the constants map at `epoch` (borrowed): the current module's constants that Lean code at that
@@ -2158,15 +2203,13 @@ pub(super) fn imported_constant_map<C: Core>(rt: &mut Rt<H<C>>, consts: O) -> R<
         Some((m, map)) if *m == module.0 => map.clone(),
         _ => {
             // Import work, as Lean's `finalizeImport` builds the map.
-            let (map, d) = crate::instr::excluding(|| -> R<State> {
+            let map = import_work(rt, |rt| -> R<State> {
                 let header = header(rt, module)?;
                 // `EnvironmentHeader.moduleData`, its seventh field.
                 let data = unsafe { ctor_get(header.0, 6) };
                 let f = rt.find_str("Leap.importedConstantMap").expect("Leap.importedConstantMap");
                 Ok(State(rt.call_borrowing(f, &[data as u64])? as O))
-            });
-            rt.host.exts.excluded += d;
-            let map = map?;
+            })?;
             rt.host.exts.imported_constant_map = Some((module.0, map.clone()));
             map
         }
@@ -2294,11 +2337,7 @@ fn public_constant<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
 
 /// The constant `name` of `env` (both borrowed), an `Option ConstantInfo`.
 fn find_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<O> {
-    let _meter = super::meters::enter(super::meters::Kind::Environment);
-    Ok(match lookup_constant(rt, env, name)? {
-        Some(c) => some(c.into_object()),
-        None => bx(0),
-    })
+    find_form(rt, env, name, Form::Info)
 }
 lean_rt::prim! {
     /// `Environment.find? (env) (n) (skipRealize)`.
@@ -2324,14 +2363,7 @@ fn constant_val(ci: O) -> O {
 }
 /// `findConstVal? (env) (n)` (both borrowed): an `Option ConstantVal`.
 pub(super) fn find_const_val_in<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<O> {
-    let _meter = super::meters::enter(super::meters::Kind::Environment);
-    Ok(match lookup_constant(rt, env, name)? {
-        Some(c) => {
-            inc(constant_val(c.0));
-            some(constant_val(c.0))
-        }
-        None => bx(0),
-    })
+    find_form(rt, env, name, Form::Val)
 }
 lean_rt::prim! {
     fn find_const_val[C: Core](rt: H<C>, env: Obj, name: Obj, skip_realize: u8) -> Obj {
@@ -2357,12 +2389,11 @@ lean_rt::prim! {
         if !engine_environment(env.borrow().raw()) {
             return owned(rt.fallback(&[env.borrow().raw() as u64, name.borrow().raw() as u64, skip_realize as u64]));
         }
-        owned(find_async_in(rt, env.borrow().raw(), name.borrow().raw()))
+        Ok(unsafe { Obj::from_raw(find_form(rt, env.borrow().raw(), name.borrow().raw(), Form::Async)?) })
     }
 }
-fn find_async_in<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
-    let _meter = super::meters::enter(super::meters::Kind::Environment);
-    let Some(constant) = lookup_constant(rt, env, name)? else { return Ok(bx(0) as u64) };
+/// The `AsyncConstantInfo` of `constant`, with finished tasks.
+fn async_constant_info(constant: &Constant) -> O {
     let c = constant.0;
     let kind = info_kind(c);
     let name = unsafe { ctor_get(constant_val(c), 0) };
@@ -2372,7 +2403,7 @@ fn find_async_in<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
     let (sig, ci) = unsafe { (alloc_cell(TASK, constant_val(c), bx(0)), alloc_cell(TASK, c, bx(0))) };
     let o = mk(0, &[name, sig, ci], 1);
     unsafe { *ctor_scalar(o, 3, 0) = kind as u8 };
-    Ok(some(o) as u64)
+    o
 }
 
 /// Lean's `ConstantKind` of a `ConstantInfo` constructor.
@@ -2647,7 +2678,7 @@ fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<String> {
 /// The image whose IR lists `n` (a Lean name, borrowed) among its `extraConstNames`, the first in the images' order.
 fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<usize> {
     if rt.host.exts.extra_owners.is_empty() {
-        let (_, d) = crate::instr::excluding(|| {
+        import_work(rt, |rt| {
             for i in (0..rt.host.im.modules.len()).rev() {
                 if super::is_build_module(&lean_rt::name::name_string(rt.host.im.modules[i].name)) {
                     continue;
@@ -2658,7 +2689,6 @@ fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<usize> {
                 }
             }
         });
-        rt.host.exts.excluded += d;
     }
     rt.host.exts.extra_owners.get(&NameKey(n)).copied()
 }
@@ -3039,9 +3069,7 @@ fn built_state_active<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O) -> R<Option<O>
     match rt.host.exts.base.get(&i).map(|s| s.0) {
         Some(s) => {
             let s = if pending_records(rt, i) {
-                let (r, d) = crate::instr::excluding(|| catch_up(rt, i, s));
-                rt.host.exts.excluded += d;
-                r?
+                import_work(rt, |rt| catch_up(rt, i, s))?
             } else { s };
             scope_catch_up(rt, i, s).map(Some)
         }
@@ -3228,8 +3256,7 @@ fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<State> {
     let s = match rt.host.exts.base.get(&i) {
         Some(s) => s.0,
         None => {
-            let (r, d) = crate::instr::excluding(|| build_state(rt, ext));
-            rt.host.exts.excluded += d;
+            let r = import_work(rt, |rt| build_state(rt, ext));
             // The cache holds a reference: Lean code sees the state shared, so it never updates it in place.
             let built = r?;
             let state = super::meters::publication(i, "build", || built.publish(rt, i), |_| false)?;
@@ -3240,11 +3267,19 @@ fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<State> {
     };
     // The current module's records made since the state was built, or all of them for a state built now.
     let s = if pending_records(rt, i) {
-        let (r, d) = crate::instr::excluding(|| catch_up(rt, i, s));
-        rt.host.exts.excluded += d;
-        r?
+        import_work(rt, |rt| catch_up(rt, i, s))?
     } else { s };
     scope_catch_up(rt, i, s).map(State::retain)
+}
+
+/// Work that Lean's import does before any command runs, here when a command first reads an extension's state:
+/// neither the module's instructions nor the command's heartbeats.
+fn import_work<C: Core, T>(rt: &mut Rt<H<C>>, work: impl FnOnce(&mut Rt<H<C>>) -> T) -> T {
+    let beats = lean_rt::obj::heartbeats();
+    let (r, d) = crate::instr::excluding(|| work(rt));
+    rt.host.exts.excluded += d;
+    lean_rt::obj::set_heartbeats(beats);
+    r
 }
 
 /// Call a polymorphic Lean helper, consuming its value parameters. Erased type parameters precede them.
@@ -5272,16 +5307,6 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let msg = format!("attribute {attr}: Lean's code adds {}, which must be the native elaborator's", names.join(", "));
         return super::boundary::meta_error(rt, &msg);
     }
-    // `addDeclCore`'s asynchronous path for a single definition, theorem, opaque or axiom under `Elab.async`: the
-    // kernel check runs on a branch (`wrapAsyncAsSnapshot`), the caller's declaration name generator moving past the
-    // child it takes (`mkChild`).
-    let opts = State(rt.call_borrowing(rt.host.fns.core_options, &[a[2]])? as O);
-    let key = State(lean_rt::images::mk_name("Elab.async"));
-    let async_default = rt.elab().m.opts().elab_async;
-    let async_check = aux.len() == 1 && super::options::bool_value(opts.0, key.0, u64::from(async_default)) != 0;
-    if async_check {
-        advance_decl_ngen(a[3] as O)?;
-    }
     // From a command elaborator: the module's constants, exported as the environment's `isExporting` and the
     // call's `forceExpose` say (`addDecl (decl) (forceExpose)` and the Core context and state).
     if rt.host.command && rt.host.realizing.is_empty() {
@@ -5299,8 +5324,12 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let force = a[1] & 1 != 0;
         let env = unsafe { ctor_get(*cell_val(state), 0) };
         let exporting = unsafe { *ctor_scalar(env, 8, 0) } != 0;
+        let opts = State(rt.call_borrowing(rt.host.fns.core_options, &[a[2]])? as O);
+        let key = State(lean_rt::images::mk_name("Elab.async"));
         // The native file builder sets the default checking mode. An interpreted command may
         // override it around `addDecl` to observe a kernel exception before it continues.
+        let async_default = rt.elab().m.opts().elab_async;
+        let async_check = aux.len() == 1 && super::options::bool_value(opts.0, key.0, u64::from(async_default)) != 0;
         let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
         let elab = rt.elab();
         // The kernel's refusal, which Lean code receives as `throwKernelException`'s error.
@@ -5631,7 +5660,11 @@ mod import_tests {
         let g = stamp(&mut memo, &m, &bindings);
         memo.insert(name, consts, false, g, value);
         assert_eq!(stamp(&mut memo, &m, &bindings), g);
-        assert_eq!(memo.get(name, consts, false, g), Some(value));
+        let i = memo.get(name, consts, false, g).expect("the entry");
+        assert_eq!(memo.slots[i].value, value);
+        // A form made for the entry goes with it.
+        inc(value);
+        memo.slots[i].forms[Form::Info as usize] = some(value);
         assert_eq!(memo.get(name, consts, true, g), None);
         // Other bindings, and back to the entry's: the entry stays stale.
         let mut bound = bindings.clone();
