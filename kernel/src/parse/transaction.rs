@@ -381,6 +381,34 @@ mod tests {
         assert_eq!(i.count, 0);
         assert_eq!(i.env.decls.len(), 0);
     }
+
+    #[test]
+    fn rollback_clears_literal_marks_when_temporary_support_disappears() {
+        let mut i = input();
+        let names = [i.env.name("Nat"), i.env.name("Nat.zero"), i.env.name("Nat.succ")];
+        let literal = i.t.node(Node::Nat(Arc::new(0u32.into())));
+        let prop = i.t.node(Node::Sort(0));
+        i.check_dependencies(prop).unwrap();
+        assert!((literal as usize) < i.dependencies.len());
+        assert!(!i.dependencies[literal as usize]);
+
+        let checkpoint = i.checkpoint().unwrap();
+        for name in names {
+            i.declare(Declaration::Axiom {
+                signature: Signature { name, params: vec![], ty: prop },
+                unsafe_: false,
+            }).unwrap();
+        }
+        i.check_dependencies(literal).unwrap();
+        assert!(i.dependencies[literal as usize]);
+        i.rollback(checkpoint).unwrap();
+        assert!(!i.dependencies[literal as usize]);
+        for name in names {
+            assert!(i.env.get(name).is_err());
+        }
+        let error = i.check_dependencies(literal).unwrap_err();
+        assert!(error.to_string().contains("Nat"), "{error}");
+    }
 }
 
 impl Input {

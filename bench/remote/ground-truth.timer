@@ -1,0 +1,9 @@
+[Unit]
+Description=leap ground truth of the 8-core span, daily
+
+[Timer]
+OnCalendar=*-*-* 13:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
