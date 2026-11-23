@@ -266,8 +266,8 @@ fn expected_type(ck: &mut Checker<'_>, name: &str, u: Level) -> Result<Expr> {
 mod tests {
     use crate::{
         declaration::{
-            Constructor, Declaration, Inductive, InductiveBlock, MutualDefinition, Safety,
-            Signature,
+            Constructor, Declaration, Inductive, InductiveBlock, MutualDefinition, QuotientKind,
+            Safety, Signature,
         },
         env::Hints,
         parse::Input,
@@ -424,6 +424,91 @@ mod tests {
             let declaration = declarations(&mut typed).swap_remove(i);
             let error = typed.declare(declaration).unwrap_err();
             assert!(error.to_string().contains("reserved declaration is not safe: Nat"), "{error}");
+        }
+    }
+
+    #[test]
+    fn typed_nonblock_paths_reject_reserved_block_names() {
+        #[derive(Clone, Copy, Debug)]
+        enum NonBlock {
+            Axiom(bool),
+            Definition(Safety),
+            Opaque(bool),
+            Theorem,
+            Mutual(Safety),
+            Quotient(QuotientKind),
+        }
+        let cases = [
+            NonBlock::Axiom(false),
+            NonBlock::Axiom(true),
+            NonBlock::Definition(Safety::Safe),
+            NonBlock::Definition(Safety::Unsafe),
+            NonBlock::Definition(Safety::Partial),
+            NonBlock::Opaque(false),
+            NonBlock::Opaque(true),
+            NonBlock::Theorem,
+            NonBlock::Mutual(Safety::Unsafe),
+            NonBlock::Mutual(Safety::Partial),
+            NonBlock::Quotient(QuotientKind::Type),
+            NonBlock::Quotient(QuotientKind::Constructor),
+            NonBlock::Quotient(QuotientKind::Lift),
+            NonBlock::Quotient(QuotientKind::Induction),
+        ];
+        for spelling in [
+            "False", "Eq", "Nat", "Nat.zero", "Nat.succ", "Bool", "Bool.false", "Bool.true",
+        ] {
+            for case in cases {
+                let mut typed = input(1);
+                let name = typed.env.name(spelling);
+                let params = if spelling == "Eq" { vec![typed.env.name("u")] } else { vec![] };
+                let ty = type_zero(&mut typed);
+                let value = typed.t.node(Node::Sort(0));
+                let signature = Signature { name, params, ty };
+                let declaration = match case {
+                    NonBlock::Axiom(unsafe_) => Declaration::Axiom { signature, unsafe_ },
+                    NonBlock::Definition(safety) => Declaration::Definition {
+                        signature, value, hints: Hints::Opaque, safety,
+                    },
+                    NonBlock::Opaque(unsafe_) => Declaration::Opaque { signature, value, unsafe_ },
+                    NonBlock::Theorem => {
+                        let claim = typed.env.name("claim");
+                        typed.declare(Declaration::Axiom {
+                            signature: Signature { name: claim, params: vec![], ty: value },
+                            unsafe_: false,
+                        }).unwrap();
+                        let ty = typed.t.constant(claim, &[]);
+                        let evidence = typed.env.name("evidence");
+                        typed.declare(Declaration::Axiom {
+                            signature: Signature { name: evidence, params: vec![], ty },
+                            unsafe_: false,
+                        }).unwrap();
+                        typed.flush().unwrap();
+                        let value = typed.t.constant(evidence, &[]);
+                        Declaration::Theorem { signature: Signature { ty, ..signature }, value }
+                    }
+                    NonBlock::Mutual(safety) => {
+                        let sibling = Signature { name: typed.env.name("sibling"), params: vec![], ty };
+                        Declaration::MutualDefinitions {
+                            defs: vec![
+                                MutualDefinition { signature: sibling, value, hints: Hints::Opaque },
+                                MutualDefinition { signature, value, hints: Hints::Opaque },
+                            ],
+                            safety,
+                        }
+                    }
+                    NonBlock::Quotient(kind) => Declaration::Quotient { signature, kind },
+                };
+                let expected = match case {
+                    NonBlock::Axiom(true) | NonBlock::Opaque(true)
+                    | NonBlock::Definition(Safety::Unsafe | Safety::Partial) | NonBlock::Mutual(_) => {
+                        format!("reserved declaration is not safe: {spelling}")
+                    }
+                    NonBlock::Quotient(_) => "invalid quotient name".to_owned(),
+                    _ => format!("reserved declaration kind mismatch: {spelling}"),
+                };
+                let error = typed.declare(declaration).and_then(|()| typed.flush()).unwrap_err();
+                assert!(error.to_string().contains(&expected), "{spelling} {case:?}: {error}");
+            }
         }
     }
 }

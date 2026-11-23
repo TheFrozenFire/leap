@@ -882,12 +882,15 @@ impl<C: Core> Elab<C> {
         };
         let saved = self.m.save();
         let marks = (self.effects.consts.len(), self.effects.entries.len(), self.new_entries.len());
+        // The records made since are logged for Lean code (`pend_entry`).
+        let lean_environment = super::lean_meta::environment_checkpoint::<C>();
         for t in plan {
             let k = self.fresh_macro_scope();
             let cmds = match self.mk_eval_instance_cmds(cls, t, k, vis, kind) {
                 Ok(c) => c,
                 Err(_) => {
                     self.m.restore(saved);
+                    super::lean_meta::restore_environment::<C>(&lean_environment, false);
                     self.effects.consts.truncate(marks.0);
                     self.effects.entries.truncate(marks.1);
                     self.new_entries.truncate(marks.2);
