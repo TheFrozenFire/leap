@@ -182,7 +182,7 @@ pub fn encode_name(n: O) -> Vec<u8> {
 /// A call slot's callee name, as native code passes it on the slot's first use: the name's Lean hash (little-endian),
 /// then [`encode_name`]'s bytes, so that the runtime finds the callee without hashing its components.
 pub fn encode_slot_name(n: O) -> Vec<u8> {
-    let mut v = unsafe { crate::name::name_hash(n) }.to_le_bytes().to_vec();
+    let mut v = unsafe { crate::name::name_hash_raw(n) }.to_le_bytes().to_vec();
     v.extend(encode_name(n));
     v
 }

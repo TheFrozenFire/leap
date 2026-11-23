@@ -86,29 +86,27 @@ pub unsafe fn phm_insert<K: Keys>(keys: &mut K, node: O, hash: u64, depth: u64, 
 }
 
 /// A borrowed entry along Lean's five-bit hash path, with collision keys compared in array order.
-pub unsafe fn phm_find<E>(mut node: O, mut hash: u64, mut equal: impl FnMut(O) -> Result<bool, E>) -> Result<Option<(O, O)>, E> {
-    unsafe {
-        loop {
-            if tag(node) == 0 {
-                let entries = ctor_get(node, 0);
-                let i = (hash & 31) as usize;
-                assert!(i < array_size(entries));
-                let entry = array_get(entries, i);
-                if is_scalar(entry) { return Ok(None); }
-                if tag(entry) == 0 {
-                    let key = ctor_get(entry, 0);
-                    return Ok(if equal(key)? { Some((key, ctor_get(entry, 1))) } else { None });
-                }
-                node = ctor_get(entry, 0);
-                hash >>= 5;
-            } else {
-                let (keys, values) = (ctor_get(node, 0), ctor_get(node, 1));
-                for i in 0..array_size(keys) {
-                    let key = array_get(keys, i);
-                    if equal(key)? { return Ok(Some((key, array_get(values, i)))); }
-                }
-                return Ok(None);
+pub fn phm_find<'a, E>(mut node: Ref<'a>, mut hash: u64, mut equal: impl FnMut(Ref<'a>) -> Result<bool, E>) -> Result<Option<(Ref<'a>, Ref<'a>)>, E> {
+    loop {
+        if node.tag() == 0 {
+            let entries = node.field(0);
+            let i = (hash & 31) as usize;
+            assert!(i < entries.array_size());
+            let entry = entries.array_get(i);
+            if entry.is_scalar() { return Ok(None); }
+            if entry.tag() == 0 {
+                let key = entry.field(0);
+                return Ok(if equal(key)? { Some((key, entry.field(1))) } else { None });
             }
+            node = entry.field(0);
+            hash >>= 5;
+        } else {
+            let (keys, values) = (node.field(0), node.field(1));
+            for i in 0..keys.array_size() {
+                let key = keys.array_get(i);
+                if equal(key)? { return Ok(Some((key, values.array_get(i)))); }
+            }
+            return Ok(None);
         }
     }
 }
@@ -116,9 +114,10 @@ pub unsafe fn phm_find<E>(mut node: O, mut hash: u64, mut equal: impl FnMut(O) -
 /// Lookup in a map keyed by a metavariable or free variable ID (a one-field name wrapper).
 pub(super) fn id_value(map: O, id: O) -> lean_rt::interp::R<Option<O>> {
     unsafe {
-        let hash = lean_rt::name::mix_hash(0, lean_rt::name::name_hash(id));
-        phm_find(map, hash, |other| Ok(lean_rt::name::name_eq(id, other)))
-            .map(|entry| entry.map(|(_, decl)| decl))
+        let hash = lean_rt::name::mix_hash(0, lean_rt::name::name_hash(Ref::from_raw(id)));
+        let id = Ref::from_raw(id);
+        phm_find(Ref::from_raw(map), hash, |other| Ok(lean_rt::name::name_eq(id, other)))
+            .map(|entry| entry.map(|(_, decl)| decl.raw()))
     }
 }
 

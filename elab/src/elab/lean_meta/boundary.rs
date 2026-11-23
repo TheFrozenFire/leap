@@ -630,6 +630,21 @@ fn local_decl(context: O, id: O) -> R<Option<O>> {
     super::phm::id_value(unsafe { ctor_get(context, 0) }, id)
 }
 
+/// `withSynthesizeImp k postpone` and `withSynthesizeLightImp k` (any variant; the term state reference is the sixth
+/// argument from the end): Lean's body, whose `pendingMVars := []` and `pendingMVars ++ pendingMVarsSaved` scope the
+/// engine's pending list too, so that its synthesis sees only what `k` registered.
+fn with_synthesis_scope<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let tsref = a[a.len() - 6] as O;
+    with_term_state(rt, tsref, |rt| {
+        let saved = std::mem::take(&mut rt.elab().pending);
+        let r = rt.fallback(a);
+        let e = rt.elab();
+        let new = std::mem::replace(&mut e.pending, saved);
+        e.pending.extend(new);
+        r
+    })
+}
+
 fn fvar_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let context = unsafe { ctor_get(a[1] as O, MCTX_LCTX) };
     if let Some(decl) = local_decl(context, a[0] as O)? {
@@ -720,7 +735,7 @@ fn in_zeta_delta_set<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, id: O) -> R<bool> 
     }
     inc(meta_ctx);
     let ids = rt.call(rt.host.fns.zeta_delta_fvars, &[meta_ctx as u64])? as O;
-    let found = objs(ids).iter().any(|&x| unsafe { lean_rt::name::name_eq(x, id) });
+    let found = objs(ids).iter().any(|&x| unsafe { lean_rt::name::name_eq(Ref::from_raw(x), Ref::from_raw(id)) });
     dec(ids);
     Ok(found)
 }
@@ -2981,6 +2996,11 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     // Its body serves each arity it is called at.
     rt.over("Lean.FVarId.getType", fvar_type, Own::Borrow);
     rt.over("Lean.FVarId.getType._redArg", fvar_type, Own::Borrow);
+    for imp in ["withSynthesizeImp", "withSynthesizeLightImp"] {
+        for variant in ["", "._redArg"] {
+            rt.over(&format!("_private.Lean.Elab.SyntheticMVars.0.Lean.Elab.Term.{imp}{variant}"), with_synthesis_scope, Own::Borrow);
+        }
+    }
     terms::register(rt);
     let ps: &[(&str, Typed<H<C>>)] = &[
         ("Lean.Meta.whnfD", whnf_fixed::<C, 1>()),
