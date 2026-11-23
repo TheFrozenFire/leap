@@ -5,7 +5,7 @@ use crate::check::Result;
 use crate::env::{Decl, Hints, Identity, Kind, NameKey, Rule};
 use crate::parse::Input;
 use crate::term::{Expr, NAT_LITERAL_NAMES, Name, Node, STRING_LITERAL_NAMES, Univ};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -49,15 +49,15 @@ pub(super) fn write_block(
     directory.byte(Group::of(&first.kind, first.unsafe_, first.partial) as u8);
     directory.count(names.len())?;
     directory.bytes.extend_from_slice(address);
-    for &name in names {
+    let mut earlier = FxHashMap::default();
+    let mut i = 0;
+    while i < names.len() {
+        let name = names[i];
         let decl = input.env.get(name)?;
         let display = input.committed_display_name(name);
         directory.row(encoder.name(display)?);
         let parent = match input.env.name_key(name) {
-            NameKey::Str(parent, _) | NameKey::Num(parent, _) => names
-                .iter()
-                .take_while(|&&n| n != name)
-                .position(|n| n == parent),
+            NameKey::Str(parent, _) | NameKey::Num(parent, _) => earlier.get(parent).copied(),
             NameKey::Root => None,
         };
         directory.flag(parent.is_some());
@@ -66,6 +66,8 @@ pub(super) fn write_block(
         }
         directory.count(decl.params.len())?;
         write_decl(encoder, payload, decl)?;
+        earlier.insert(name, i);
+        i += 1;
     }
     Ok(())
 }
@@ -77,13 +79,16 @@ fn write_names(
     declarations: bool,
 ) -> Result<()> {
     writer.count(list.len())?;
-    for &name in list {
+    let mut i = 0;
+    while i < list.len() {
+        let name = list[i];
         let row = if declarations {
             encoder.declaration(name)?
         } else {
             encoder.name(name)?
         };
         writer.row(row);
+        i += 1;
     }
     Ok(())
 }
@@ -161,10 +166,13 @@ pub(super) fn write_decl(
             writer.flag(*k);
             writer.row(encoder.declaration(*induct)?);
             writer.count(rules.len())?;
-            for rule in rules {
+            let mut i = 0;
+            while i < rules.len() {
+                let rule = &rules[i];
                 writer.row(encoder.declaration(rule.ctor)?);
                 writer.count(rule.nfields)?;
                 writer.row(encoder.term(rule.rhs)?);
+                i += 1;
             }
         }
         Kind::Quot(kind) => {
@@ -248,8 +256,32 @@ pub(super) fn read_directory(
         addresses: Vec::new(),
         display: Vec::new(),
     };
-    let mut reserved = rustc_hash::FxHashSet::default();
-    for block in 1..=count {
+    let mut reserved = FxHashSet::default();
+    let mut block = 0;
+    while block < count {
+        block += 1;
+        directory.read_block(
+            input,
+            reader,
+            imported,
+            rows,
+            &mut reserved,
+            index32(block)?,
+        )?;
+    }
+    Ok(directory)
+}
+
+impl Directory {
+    fn read_block(
+        &mut self,
+        input: &mut Input,
+        reader: &mut Reader<'_>,
+        imported: &[&Rows],
+        rows: &mut Rows,
+        reserved: &mut FxHashSet<Name>,
+        block: u32,
+    ) -> Result<()> {
         let group = Group::read(reader)?;
         let size = reader.count(13)?;
         if size == 0 || (group == Group::Single && size != 1) {
@@ -259,10 +291,11 @@ pub(super) fn read_directory(
             .bytes(32)?
             .try_into()
             .map_err(|_| "invalid kernel artifact block address")?;
-        directory.groups.push(group);
-        directory.sizes.push(size);
+        self.groups.push(group);
+        self.sizes.push(size);
         let start = rows.declarations.len();
-        for index in 0..size {
+        let mut index = 0;
+        while index < size {
             let display = arena::resolve(reader.row()?, rows, imported, Table::Names)?;
             if display == 0 || input.artifact_has_copy_component(display) {
                 return Err("invalid kernel artifact display name".into());
@@ -274,7 +307,7 @@ pub(super) fn read_directory(
                     return Err("kernel artifact name parent must precede its child".into());
                 }
                 let actual_parent = rows.declarations[start + parent];
-                let display_parent = directory.display[start + parent];
+                let display_parent = self.display[start + parent];
                 match input.env.name_key(display).clone() {
                     NameKey::Str(prefix, suffix) if prefix == display_parent => {
                         input.env.str_name(actual_parent, &suffix)
@@ -295,13 +328,14 @@ pub(super) fn read_directory(
                 return Err("duplicate kernel artifact declaration".into());
             }
             rows.declarations.push(name);
-            directory.display.push(display);
-            directory.blocks.push(index32(block)?);
-            directory.arities.push(reader.u32()? as usize);
-            directory.addresses.push((address, index32(index)?));
+            self.display.push(display);
+            self.blocks.push(block);
+            self.arities.push(reader.u32()? as usize);
+            self.addresses.push((address, index32(index)?));
+            index += 1;
         }
+        Ok(())
     }
-    Ok(directory)
 }
 
 struct BlockReader<'a> {
@@ -347,14 +381,16 @@ impl BlockReader<'_> {
     }
 
     fn literal_support(&self, input: &Input, names: &[&str]) -> Result<()> {
-        for name in names {
+        let mut i = 0;
+        while i < names.len() {
             let id = input
                 .env
                 .name_map
-                .get(*name)
+                .get(names[i])
                 .copied()
                 .ok_or("missing kernel artifact literal support")?;
             input.get_dependency(id)?;
+            i += 1;
         }
         Ok(())
     }
@@ -362,13 +398,15 @@ impl BlockReader<'_> {
     fn names(&self, reader: &mut Reader<'_>, declarations: bool) -> Result<Vec<Name>> {
         let count = reader.count(8)?;
         let mut names = Vec::new();
-        for _ in 0..count {
+        let mut i = 0;
+        while i < count {
             let row = reader.row()?;
             names.push(if declarations {
                 self.decl(row, true)?
             } else {
                 arena::resolve(row, self.rows, self.imported, Table::Names)?
             });
+            i += 1;
         }
         Ok(names)
     }
@@ -434,11 +472,13 @@ impl BlockReader<'_> {
                 let induct = self.decl(reader.row()?, true)?;
                 let count = reader.count(20)?;
                 let mut rules = Vec::new();
-                for _ in 0..count {
+                let mut i = 0;
+                while i < count {
                     let ctor = self.decl(reader.row()?, true)?;
                     let nfields = reader.u32()? as usize;
                     let rhs = self.term(input, reader.row()?, true)?;
                     rules.push(Rule { ctor, nfields, rhs });
+                    i += 1;
                 }
                 Kind::Recursor {
                     params,
@@ -539,8 +579,10 @@ fn valid_universes(
     match kind {
         Kind::Definition { value, .. } => terms.push(*value),
         Kind::Recursor { rules, .. } => {
-            for rule in rules {
-                terms.push(rule.rhs);
+            let mut i = 0;
+            while i < rules.len() {
+                terms.push(rules[i].rhs);
+                i += 1;
             }
         }
         Kind::Inductive { result, index, .. } => levels.extend_from_slice(&[*result, *index]),
@@ -566,8 +608,10 @@ fn valid_universes(
         }
     }
     let mut allowed = FxHashSet::default();
-    for &param in params {
-        allowed.insert(param);
+    let mut i = 0;
+    while i < params.len() {
+        allowed.insert(params[i]);
+        i += 1;
     }
     visited.clear();
     while let Some(level) = levels.pop() {
@@ -593,7 +637,8 @@ pub(super) fn read_blocks(
     needs: &[Needs],
 ) -> Result<()> {
     let mut index = 0;
-    for block in 0..directory.groups.len() {
+    let mut block = 0;
+    while block < directory.groups.len() {
         let group = directory.groups[block];
         let size = directory.sizes[block];
         let scope = BlockReader {
@@ -603,70 +648,70 @@ pub(super) fn read_blocks(
             directory,
             block: index32(block + 1)?,
         };
+        scope.read_block(input, reader, group, size, index)?;
+        index += size;
+        block += 1;
+    }
+    Ok(())
+}
+
+impl BlockReader<'_> {
+    fn read_block(
+        &self,
+        input: &mut Input,
+        reader: &mut Reader<'_>,
+        group: Group,
+        size: usize,
+        start: usize,
+    ) -> Result<()> {
         let mut declarations = Vec::new();
-        for _ in 0..size {
-            declarations.push(scope.declaration(
-                input,
-                reader,
-                group,
-                index + declarations.len(),
-            )?);
-        }
-        if group == Group::Inductive && !matches!(declarations[0].kind, Kind::Inductive { .. }) {
-            return Err("kernel artifact inductive block does not start with a former".into());
+        let mut i = 0;
+        while i < size {
+            declarations.push(self.declaration(input, reader, group, start + i)?);
+            i += 1;
         }
         if group == Group::Inductive {
+            if !matches!(declarations[0].kind, Kind::Inductive { .. }) {
+                return Err("kernel artifact inductive block does not start with a former".into());
+            }
             validate_inductive_links(input, &declarations)?;
         }
         input.count = input
             .count
             .checked_add(if group == Group::Inductive { 1 } else { size })
             .ok_or("kernel artifact declaration count overflow")?;
-        for decl in declarations {
-            let name = decl.name;
-            input.env.insert(decl)?;
-            input.register_artifact_declaration(name, directory.display[index]);
-            index += 1;
+        declarations.reverse();
+        i = 0;
+        while let Some(declaration) = declarations.pop() {
+            let name = declaration.name;
+            input.env.insert(declaration)?;
+            input.register_artifact_declaration(name, self.directory.display[start + i]);
+            i += 1;
         }
+        Ok(())
     }
-    Ok(())
 }
 
 fn validate_inductive_links(input: &Input, declarations: &[Decl]) -> Result<()> {
-    use rustc_hash::FxHashMap;
-
     let mut local = FxHashMap::default();
     let mut listed_constructors = FxHashSet::default();
     let mut former_count = 0;
-    for declaration in declarations {
+    let mut i = 0;
+    while i < declarations.len() {
+        let declaration = &declarations[i];
         local.insert(declaration.name, &declaration.kind);
         if let Kind::Inductive { ctors, .. } = &declaration.kind {
             former_count += 1;
-            for &ctor in ctors {
-                listed_constructors.insert(ctor);
-            }
+            add_constructors(ctors, &mut listed_constructors);
         }
+        i += 1;
     }
-    for declaration in declarations {
+    i = 0;
+    while i < declarations.len() {
+        let declaration = &declarations[i];
         match &declaration.kind {
             Kind::Inductive { all, ctors, .. } => {
-                if all.len() != former_count
-                    || super::super::has_duplicates(all)
-                    || super::super::has_duplicates(ctors)
-                {
-                    return Err("invalid kernel artifact inductive family".into());
-                }
-                for former in all {
-                    if !matches!(local.get(former), Some(Kind::Inductive { .. })) {
-                        return Err("kernel artifact family member is not a local former".into());
-                    }
-                }
-                for constructor in ctors {
-                    if !matches!(local.get(constructor), Some(Kind::Constructor { induct, .. }) if *induct == declaration.name)
-                    {
-                        return Err("kernel artifact constructor belongs to another former".into());
-                    }
-                }
+                validate_family(&local, all, ctors, declaration.name, former_count)?;
             }
             Kind::Constructor { induct, params, .. } => {
                 if !listed_constructors.contains(&declaration.name)
@@ -677,28 +722,87 @@ fn validate_inductive_links(input: &Input, declarations: &[Decl]) -> Result<()> 
                 }
             }
             Kind::Recursor { induct, rules, .. } => {
-                let former = local
-                    .get(induct)
-                    .copied()
-                    .or_else(|| input.get_dependency(*induct).ok().map(|decl| &decl.kind));
-                if !matches!(former, Some(Kind::Inductive { .. })) {
-                    return Err("kernel artifact recursor has no inductive former".into());
-                }
-                for rule in rules {
-                    let constructor = local
-                        .get(&rule.ctor)
-                        .copied()
-                        .or_else(|| input.get_dependency(rule.ctor).ok().map(|decl| &decl.kind));
-                    if !matches!(constructor, Some(Kind::Constructor { induct: parent, .. }) if parent == induct)
-                    {
-                        return Err(
-                            "kernel artifact recursor rule has no matching constructor".into()
-                        );
-                    }
-                }
+                validate_rules(input, &local, *induct, rules)?;
             }
             _ => return Err("invalid member of kernel artifact inductive block".into()),
         }
+        i += 1;
+    }
+    Ok(())
+}
+
+fn add_constructors(ctors: &[Name], listed: &mut FxHashSet<Name>) {
+    let mut i = 0;
+    while i < ctors.len() {
+        listed.insert(ctors[i]);
+        i += 1;
+    }
+}
+
+fn validate_family(
+    local: &FxHashMap<Name, &Kind>,
+    all: &[Name],
+    ctors: &[Name],
+    name: Name,
+    former_count: usize,
+) -> Result<()> {
+    if all.len() != former_count
+        || super::super::has_duplicates(all)
+        || super::super::has_duplicates(ctors)
+    {
+        return Err("invalid kernel artifact inductive family".into());
+    }
+    let mut i = 0;
+    while i < all.len() {
+        if !matches!(local.get(&all[i]), Some(Kind::Inductive { .. })) {
+            return Err("kernel artifact family member is not a local former".into());
+        }
+        i += 1;
+    }
+    i = 0;
+    while i < ctors.len() {
+        if !matches!(local.get(&ctors[i]), Some(Kind::Constructor { induct, .. }) if *induct == name)
+        {
+            return Err("kernel artifact constructor belongs to another former".into());
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+fn resolve_kind<'a>(
+    input: &'a Input,
+    local: &FxHashMap<Name, &'a Kind>,
+    name: Name,
+) -> Option<&'a Kind> {
+    if let Some(&kind) = local.get(&name) {
+        Some(kind)
+    } else if let Ok(declaration) = input.get_dependency(name) {
+        Some(&declaration.kind)
+    } else {
+        None
+    }
+}
+
+fn validate_rules(
+    input: &Input,
+    local: &FxHashMap<Name, &Kind>,
+    induct: Name,
+    rules: &[Rule],
+) -> Result<()> {
+    if !matches!(
+        resolve_kind(input, local, induct),
+        Some(Kind::Inductive { .. })
+    ) {
+        return Err("kernel artifact recursor has no inductive former".into());
+    }
+    let mut i = 0;
+    while i < rules.len() {
+        if !matches!(resolve_kind(input, local, rules[i].ctor), Some(Kind::Constructor { induct: parent, .. }) if *parent == induct)
+        {
+            return Err("kernel artifact recursor rule has no matching constructor".into());
+        }
+        i += 1;
     }
     Ok(())
 }

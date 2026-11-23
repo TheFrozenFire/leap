@@ -59,7 +59,9 @@ impl ResolvedImports {
         let mut slots = FxHashMap::default();
         let mut by_name = FxHashMap::default();
         let mut required = vec![false; module.imports.len()];
-        for (slot, entry) in module.imports.iter().enumerate() {
+        let mut slot = 0;
+        while slot < module.imports.len() {
+            let entry = &module.imports[slot];
             if slots.insert(entry.module, slot).is_some() || entry.module == module.index {
                 return Err("kernel artifact manifest repeats a module".into());
             }
@@ -76,28 +78,25 @@ impl ResolvedImports {
             }
             by_name.insert(artifact.name.clone(), index32(slot)?);
             modules.push(artifact.clone());
+            slot += 1;
         }
         let mut direct_slots = Vec::with_capacity(module.direct_imports.len());
-        for direct in module.direct_imports {
+        let mut i = 0;
+        while i < module.direct_imports.len() {
+            let direct = module.direct_imports[i];
             let &slot = slots
-                .get(direct)
+                .get(&direct)
                 .ok_or("kernel artifact manifest omits a direct import")?;
             required[slot] = true;
             direct_slots.push(index32(slot)?);
+            i += 1;
         }
-        for slot in (0..modules.len()).rev() {
+        while slot != 0 {
+            slot -= 1;
             if !required[slot] {
                 return Err("kernel artifact manifest contains an unrelated import".into());
             }
-            for dependency in &modules[slot].direct {
-                let imported = *slots
-                    .get(dependency)
-                    .ok_or("kernel artifact manifest omits a transitive import")?;
-                if imported >= slot {
-                    return Err("kernel artifact manifest is not topological".into());
-                }
-                required[imported] = true;
-            }
+            require_imports(&modules[slot].direct, slot, &slots, &mut required)?;
         }
         Ok(Self {
             modules,
@@ -125,6 +124,26 @@ impl ResolvedImports {
     }
 }
 
+fn require_imports(
+    direct: &[u32],
+    slot: usize,
+    slots: &FxHashMap<u32, usize>,
+    required: &mut [bool],
+) -> Result<()> {
+    let mut i = 0;
+    while i < direct.len() {
+        let imported = *slots
+            .get(&direct[i])
+            .ok_or("kernel artifact manifest omits a transitive import")?;
+        if imported >= slot {
+            return Err("kernel artifact manifest is not topological".into());
+        }
+        required[imported] = true;
+        i += 1;
+    }
+    Ok(())
+}
+
 impl Input {
     /// Enter a native module over the committed artifacts in its resolved import closure.
     pub fn begin_module_artifact(&mut self, module: &Module<'_>) -> Result<ModuleCheckpoint> {
@@ -137,8 +156,10 @@ impl Input {
         module: &Module<'_>,
         imports: &ResolvedImports,
     ) -> Result<ModuleCheckpoint> {
-        self.ensure_quiescent()
-            .map_err(|_| "kernel artifact entry requires a quiescent input")?;
+        self.transaction_ready()?;
+        if self.in_module() {
+            return Err("kernel artifact entry requires no active module".into());
+        }
         if self.native_module_name(module.index) != Some(module.name) {
             return Err("kernel artifact entry requires its registered module name".into());
         }
@@ -186,20 +207,7 @@ impl Input {
         provenance: Provenance,
     ) -> Result<Section> {
         self.owns_checkpoint(&checkpoint.module)?;
-        let manifest = ResolvedImports::new(self, module).and_then(|imports| {
-            if !self.current_module_is(module.index)
-                || self.native_module_name(module.index) != Some(module.name)
-            {
-                return Err("kernel artifact module differs from the entered module".into());
-            }
-            if imports.direct != self.views.direct_imports {
-                return Err(
-                    "kernel artifact direct imports differ from the accepted module".into(),
-                );
-            }
-            Ok(imports)
-        });
-        let imports = match manifest {
+        let imports = match self.artifact_commit_imports(module) {
             Ok(imports) => imports,
             Err(error) => {
                 self.rollback_module_artifact(checkpoint)?;
@@ -231,6 +239,19 @@ impl Input {
         );
         self.commit_artifact_checkpoint(checkpoint.publication)?;
         Ok(section)
+    }
+
+    fn artifact_commit_imports(&self, module: &Module<'_>) -> Result<ResolvedImports> {
+        if !self.current_module_is(module.index)
+            || self.native_module_name(module.index) != Some(module.name)
+        {
+            return Err("kernel artifact module differs from the entered module".into());
+        }
+        let imports = ResolvedImports::new(self, module)?;
+        if imports.direct != self.views.direct_imports {
+            return Err("kernel artifact direct imports differ from the accepted module".into());
+        }
+        Ok(imports)
     }
 
     /// Validate and replay one section from the build's kernel artifact store.
@@ -287,6 +308,37 @@ fn section_hash(bytes: &[u8]) -> Digest {
 
 type Address = (Digest, u32);
 
+fn append_references(
+    block: &[Name],
+    references: &mut FxHashMap<Name, Row>,
+    names: &mut Vec<Name>,
+) -> Result<()> {
+    let mut i = 0;
+    while i < block.len() {
+        let name = block[i];
+        references.insert(name, Row::local(names.len())?);
+        names.push(name);
+        i += 1;
+    }
+    Ok(())
+}
+
+fn append_addresses(
+    block: &[Name],
+    address: Digest,
+    known: &mut FxHashMap<Name, Address>,
+    addresses: &mut Vec<Address>,
+) -> Result<()> {
+    let mut row = 0;
+    while row < block.len() {
+        let member = (address, index32(row)?);
+        known.insert(block[row], member);
+        addresses.push(member);
+        row += 1;
+    }
+    Ok(())
+}
+
 fn encode(
     input: &Input,
     module: &Module<'_>,
@@ -297,18 +349,19 @@ fn encode(
     let mut references = FxHashMap::default();
     let mut known_addresses = FxHashMap::default();
     let mut names = Vec::new();
-    for block in blocks {
-        for &name in block {
-            references.insert(name, Row::local(names.len())?);
-            names.push(name);
-        }
+    let mut i = 0;
+    while i < blocks.len() {
+        append_references(&blocks[i], &mut references, &mut names)?;
+        i += 1;
     }
     let mut encoder = Encoder::new(input, references, imports);
     let mut directory = Writer::default();
     let mut payload = Writer::default();
     let mut addresses = Vec::new();
     directory.count(blocks.len())?;
-    for block in blocks {
+    i = 0;
+    while i < blocks.len() {
+        let block = &blocks[i];
         let address = block_address(input, &module.toolchain, block, imports, &known_addresses)?;
         decls::write_block(
             input,
@@ -318,11 +371,8 @@ fn encode(
             &mut directory,
             &mut payload,
         )?;
-        for (row, &name) in block.iter().enumerate() {
-            let member = (address, index32(row)?);
-            known_addresses.insert(name, member);
-            addresses.push(member);
-        }
+        append_addresses(block, address, &mut known_addresses, &mut addresses)?;
+        i += 1;
     }
     let mut writer = Writer::default();
     manifest::write(
@@ -357,15 +407,20 @@ fn block_address(
     known: &FxHashMap<Name, Address>,
 ) -> Result<Digest> {
     let mut members = FxHashMap::default();
-    for (row, &member) in block.iter().enumerate() {
-        members.insert(member, Row::local(row)?);
+    let mut row = 0;
+    while row < block.len() {
+        members.insert(block[row], Row::local(row)?);
+        row += 1;
     }
     let mut encoder = Encoder::for_address(input, members, imports, known);
     let mut declarations = Writer::default();
     declarations.count(block.len())?;
-    for &name in block {
+    row = 0;
+    while row < block.len() {
+        let name = block[row];
         declarations.row(encoder.name(input.committed_display_name(name))?);
         decls::write_decl(&mut encoder, &mut declarations, input.env.get(name)?)?;
+        row += 1;
     }
     let mut content = Writer::default();
     content
@@ -373,9 +428,12 @@ fn block_address(
         .extend_from_slice(b"leap kernel declaration block v1");
     content.bytes.extend_from_slice(toolchain);
     content.count(encoder.referenced_addresses.len())?;
-    for (digest, member) in &encoder.referenced_addresses {
+    row = 0;
+    while row < encoder.referenced_addresses.len() {
+        let (digest, member) = &encoder.referenced_addresses[row];
         content.bytes.extend_from_slice(digest);
         content.u32(*member);
+        row += 1;
     }
     encoder.write_tables(&mut content)?;
     encoder.write_terms(&mut content)?;
@@ -389,8 +447,10 @@ fn replay(
     imports: &ResolvedImports,
 ) -> Result<(Rows, Vec<Address>)> {
     let mut imported = Vec::with_capacity(imports.modules.len());
-    for module in &imports.modules {
-        imported.push(&module.rows);
+    let mut i = 0;
+    while i < imports.modules.len() {
+        imported.push(&imports.modules[i].rows);
+        i += 1;
     }
     let mut rows = Rows::default();
     arena::read_tables(input, &mut reader, &imported, &mut rows)?;

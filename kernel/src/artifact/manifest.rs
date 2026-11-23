@@ -37,13 +37,18 @@ pub(super) fn write(
     });
     writer.blob(name.as_bytes())?;
     writer.count(imports.len())?;
-    for import in imports {
+    let mut i = 0;
+    while i < imports.len() {
+        let import = &imports[i];
         writer.blob(import.name.as_bytes())?;
         writer.bytes.extend_from_slice(&import.hash);
+        i += 1;
     }
     writer.count(direct_slots.len())?;
-    for &slot in direct_slots {
-        writer.u32(slot);
+    i = 0;
+    while i < direct_slots.len() {
+        writer.u32(direct_slots[i]);
+        i += 1;
     }
     Ok(())
 }
@@ -73,20 +78,25 @@ pub(super) fn read(
     if reader.count(36)? != imports.len() {
         return Err("kernel artifact manifest length mismatch".into());
     }
-    for import in imports {
+    let mut i = 0;
+    while i < imports.len() {
+        let import = &imports[i];
         let name = reader.text()?;
         let hash = reader.bytes(32)?;
         if name != import.name || hash != import.hash {
             return Err("kernel artifact import manifest mismatch".into());
         }
+        i += 1;
     }
     if reader.count(4)? != direct_slots.len() {
         return Err("kernel artifact direct import count mismatch".into());
     }
-    for &slot in direct_slots {
-        if reader.u32()? != slot {
+    i = 0;
+    while i < direct_slots.len() {
+        if reader.u32()? != direct_slots[i] {
             return Err("kernel artifact direct import order mismatch".into());
         }
+        i += 1;
     }
     Ok(provenance)
 }

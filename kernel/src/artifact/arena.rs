@@ -96,15 +96,14 @@ impl<'a> Encoder<'a> {
             return Ok(row);
         }
         let row = if let Some(addresses) = self.addresses {
-            let address = addresses
-                .get(&name)
-                .copied()
-                .or_else(|| {
-                    self.imports
-                        .declaration(self.input, name)
-                        .map(|(_, address)| address)
-                })
-                .ok_or("declaration outside artifact imports")?;
+            let address = if let Some(&address) = addresses.get(&name) {
+                address
+            } else {
+                self.imports
+                    .declaration(self.input, name)
+                    .ok_or("declaration outside artifact imports")?
+                    .1
+            };
             let row = Row {
                 slot: 0,
                 index: index32(self.referenced_addresses.len())?,
@@ -281,9 +280,12 @@ impl<'a> Encoder<'a> {
                 self.terms.byte(2);
                 self.terms.row(name);
                 self.terms.count(levels.len())?;
-                for &level in levels.iter() {
-                    let level = self.level(level)?;
+                let args = levels.as_slice();
+                let mut i = 0;
+                while i < args.len() {
+                    let level = self.level(args[i])?;
                     self.terms.row(level);
+                    i += 1;
                 }
             }
             Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
@@ -297,9 +299,9 @@ impl<'a> Encoder<'a> {
             }
             Node::Let(a, b, c) => {
                 self.terms.byte(6);
-                for &expr in &[a, b, c] {
-                    self.terms.row(local(*expr));
-                }
+                self.terms.row(local(*a));
+                self.terms.row(local(*b));
+                self.terms.row(local(*c));
             }
             Node::Proj(name, field, child) => {
                 let name = self.declaration(*name)?;
@@ -324,17 +326,20 @@ impl<'a> Encoder<'a> {
     }
 
     fn address_literal_support(&mut self, names: &[&str]) -> Result<()> {
-        if self.addresses.is_some() {
-            for name in names {
-                let id = self
-                    .input
-                    .env
-                    .name_map
-                    .get(*name)
-                    .copied()
-                    .ok_or("missing literal support for kernel artifact")?;
-                self.declaration(id)?;
-            }
+        if self.addresses.is_none() {
+            return Ok(());
+        }
+        let mut i = 0;
+        while i < names.len() {
+            let id = self
+                .input
+                .env
+                .name_map
+                .get(names[i])
+                .copied()
+                .ok_or("missing literal support for kernel artifact")?;
+            self.declaration(id)?;
+            i += 1;
         }
         Ok(())
     }
@@ -412,7 +417,8 @@ pub(super) fn read_tables(
     rows: &mut Rows,
 ) -> Result<()> {
     let count = reader.count(1)?;
-    for _ in 0..count {
+    let mut i = 0;
+    while i < count {
         let tag = reader.byte()?;
         let name = match tag {
             0 => 0,
@@ -428,9 +434,11 @@ pub(super) fn read_tables(
             _ => return Err("invalid kernel artifact name tag".into()),
         };
         rows.names.push(name);
+        i += 1;
     }
     let count = reader.count(1)?;
-    for _ in 0..count {
+    i = 0;
+    while i < count {
         let tag = reader.byte()?;
         let (node, polymorphic) = match tag {
             0 => (Univ::Zero, false),
@@ -459,6 +467,7 @@ pub(super) fn read_tables(
             .ok_or("invalid kernel artifact universe")?;
         rows.levels.push(id);
         rows.level_parameters.push(polymorphic);
+        i += 1;
     }
     Ok(())
 }
@@ -479,6 +488,42 @@ impl Needs {
     }
 }
 
+fn read_child(
+    reader: &mut Reader<'_>,
+    rows: &Rows,
+    imported: &[&Rows],
+    needs: &[Needs],
+    required: &mut Needs,
+) -> Result<Expr> {
+    let row = reader.row()?;
+    let id = resolve(row, rows, imported, Table::Terms)?;
+    if row.slot == SELF_SLOT {
+        required.merge(needs[row.index as usize]);
+    }
+    Ok(id)
+}
+
+fn read_arguments(
+    reader: &mut Reader<'_>,
+    rows: &Rows,
+    imported: &[&Rows],
+    arity: usize,
+) -> Result<(Vec<Level>, bool)> {
+    if reader.count(8)? != arity {
+        return Err("kernel artifact universe arity mismatch".into());
+    }
+    let mut levels = Vec::new();
+    let mut polymorphic = false;
+    let mut i = 0;
+    while i < arity {
+        let (level, parameters) = read_level(reader, rows, imported)?;
+        polymorphic |= parameters;
+        levels.push(level);
+        i += 1;
+    }
+    Ok((levels, polymorphic))
+}
+
 pub(super) fn read_terms(
     input: &mut Input,
     reader: &mut Reader<'_>,
@@ -489,16 +534,10 @@ pub(super) fn read_terms(
 ) -> Result<Vec<Needs>> {
     let mut needs = Vec::new();
     let count = reader.count(1)?;
-    for _ in 0..count {
+    let mut i = 0;
+    while i < count {
         let tag = reader.byte()?;
         let mut required = Needs::default();
-        let mut expr = |row: Row| {
-            let id = resolve(row, rows, imported, Table::Terms)?;
-            if row.slot == SELF_SLOT {
-                required.merge(needs[row.index as usize]);
-            }
-            Ok::<_, crate::error::Error>(id)
-        };
         let mut polymorphic = false;
         let node = match tag {
             0 => Node::Bound(reader.u32()?),
@@ -516,20 +555,13 @@ pub(super) fn read_terms(
                 } else {
                     input.env.get(name)?.params.len()
                 };
-                if reader.count(8)? != arity {
-                    return Err("kernel artifact universe arity mismatch".into());
-                }
-                let mut levels = Vec::new();
-                for _ in 0..arity {
-                    let (level, parameters) = read_level(reader, rows, imported)?;
-                    polymorphic |= parameters;
-                    levels.push(level);
-                }
+                let (levels, parameters) = read_arguments(reader, rows, imported, arity)?;
+                polymorphic = parameters;
                 Node::Const(name, universe_args(&levels))
             }
             3..=5 => {
-                let left = expr(reader.row()?)?;
-                let right = expr(reader.row()?)?;
+                let left = read_child(reader, rows, imported, &needs, &mut required)?;
+                let right = read_child(reader, rows, imported, &needs, &mut required)?;
                 match tag {
                     3 => Node::App(left, right),
                     4 => Node::Lam(left, right),
@@ -537,15 +569,15 @@ pub(super) fn read_terms(
                 }
             }
             6 => Node::Let(
-                expr(reader.row()?)?,
-                expr(reader.row()?)?,
-                expr(reader.row()?)?,
+                read_child(reader, rows, imported, &needs, &mut required)?,
+                read_child(reader, rows, imported, &needs, &mut required)?,
+                read_child(reader, rows, imported, &needs, &mut required)?,
             ),
             7 => {
                 let row = reader.row()?;
                 let name = resolve(row, rows, imported, Table::Declarations)?;
                 let field = reader.u32()?;
-                let child = expr(reader.row()?)?;
+                let child = read_child(reader, rows, imported, &needs, &mut required)?;
                 if row.slot == SELF_SLOT {
                     required.block = required.block.max(declaration_blocks[row.index as usize]);
                 }
@@ -568,6 +600,7 @@ pub(super) fn read_terms(
             .ok_or("invalid kernel artifact term")?;
         rows.terms.push(id);
         needs.push(required);
+        i += 1;
     }
     Ok(needs)
 }
