@@ -753,6 +753,35 @@ impl Fun<'_> {
     fn inline_obj(&mut self, form: Form, k: u32, vs: &[String]) -> String {
         match form {
             Form::PtrAddr => return vs[1].clone(),
+            Form::StrEq => {
+                // `lean_string_eq`: the same object, else strings of the same size and bytes.
+                let (a, b) = (&vs[0], &vs[1]);
+                let (sizes, bytes, done) = (self.l(), self.l(), self.l());
+                let entry = self.cur();
+                let same = self.t();
+                self.line(&format!("{same} = icmp eq i64 {a}, {b}"));
+                self.line(&format!("br i1 {same}, label %{done}, label %{sizes}"));
+                self.begin(&sizes);
+                let na = self.load("i64", a, 8);
+                let nb = self.load("i64", b, 8);
+                let equal = self.t();
+                self.line(&format!("{equal} = icmp eq i64 {na}, {nb}"));
+                self.line(&format!("br i1 {equal}, label %{bytes}, label %{done}"));
+                self.begin(&bytes);
+                let pa = self.at(a, 32);
+                let pb = self.at(b, 32);
+                let c = self.t();
+                self.line(&format!("{c} = call i32 @memcmp(ptr {pa}, ptr {pb}, i64 {na})"));
+                let z = self.t();
+                self.line(&format!("{z} = icmp eq i32 {c}, 0"));
+                let r = self.t();
+                self.line(&format!("{r} = zext i1 {z} to i64"));
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                let v = self.t();
+                self.line(&format!("{v} = phi i64 [ 1, %{entry} ], [ 0, %{sizes} ], [ {r}, %{bytes} ]"));
+                return v;
+            }
             Form::NameEq => {
                 // `lean_name_eq`: the same object, else two names of the same cached hash compared by the runtime.
                 let (a, b) = (&vs[0], &vs[1]);
@@ -816,11 +845,6 @@ impl Fun<'_> {
         let (fast, slow, done) = (self.l(), self.l(), self.l());
         // The condition of the common case, then its value there.
         let cond = match form {
-            Form::StrEq => {
-                let c = self.t();
-                self.line(&format!("{c} = icmp eq i64 {}, {}", vs[0], vs[1]));
-                c
-            }
             Form::OfNat(_) => self.is_scalar(&vs[0]),
             Form::GetD { .. } => {
                 let s = self.is_scalar(&vs[3]);
@@ -869,7 +893,6 @@ impl Fun<'_> {
         self.line(&format!("br i1 {cond}, label %{fast}, label %{slow}"));
         self.begin(&fast);
         let v = match form {
-            Form::StrEq => "1".to_string(),
             Form::OfNat(bits) => {
                 let x = self.unbx(&vs[0]);
                 if bits == 64 { x } else {
@@ -1394,6 +1417,7 @@ const PRELUDE: &str = r#"target triple = "x86_64-unknown-linux-gnu"
 
 declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)
+declare i32 @memcmp(ptr, ptr, i64)
 
 !0 = !{!"branch_weights", i32 1, i32 4000}
 !1 = !{!"branch_weights", i32 1, i32 4}

@@ -1521,7 +1521,7 @@ impl<C: Core> Elab<C> {
         let u = self.m.new_lmvar();
         let s = self.m.st().sort(u);
         let e = self.elab_term(stx, Some(s), true, true)?;
-        self.ensure_type(e)
+        self.with_ref(stx, |me| me.ensure_type(e))
     }
     /// Lean's `ensureType`: `e` itself if it is a type or its type unifies with a sort, else coerced to a sort; a
     /// term with a synthetic `sorry` aborts (its error is logged).
