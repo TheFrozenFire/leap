@@ -7,6 +7,7 @@ use num_bigint::BigUint;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::io::Read;
 use std::num::NonZeroUsize;
+use std::sync::Arc;
 
 /// Exporters normally number records consecutively from zero. Store that
 /// prefix directly; arbitrary sparse and unbounded indices keep their exact
@@ -210,6 +211,8 @@ pub struct Input {
     clique: Option<Clique>,
     /// The module views of a file build.
     views: views::ModuleViews,
+    /// Kernel artifacts committed in this input, by caller module index.
+    artifacts: FxHashMap<u32, Arc<artifact::Installed>>,
 }
 /// Definition records sharing an `all` list of several names, which Lean
 /// adds as one unsafe or partial mutual block. Members follow each other
@@ -267,6 +270,7 @@ impl Input {
             string_package: false,
             clique: None,
             views: views::ModuleViews::default(),
+            artifacts: FxHashMap::default(),
         }
     }
     pub fn name(&self, v: Value<'_>) -> Result<Name> {
@@ -1981,6 +1985,8 @@ mod tests {
 pub mod trusted;
 #[path = "parse/transaction.rs"]
 mod transaction;
+#[path = "artifact/mod.rs"]
+pub mod artifact;
 #[path = "parse/views.rs"]
 mod views;
 #[path = "parse/query.rs"]

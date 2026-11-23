@@ -1,0 +1,266 @@
+use super::*;
+use crate::declaration::{Constructor, Declaration, Inductive, InductiveBlock, Safety, Signature};
+use crate::env::{Hints, Kind};
+use crate::term::{Expr, Node};
+use std::num::NonZeroUsize;
+
+const TOOLCHAIN: Digest = [17; 32];
+
+fn input() -> Input {
+    Input::new(NonZeroUsize::MIN)
+}
+
+fn module<'a>(index: u32, name: &'a str, imports: &'a [Import<'a>]) -> Module<'a> {
+    Module {
+        index,
+        name,
+        imports,
+        toolchain: TOOLCHAIN,
+    }
+}
+
+fn begin(input: &mut Input, module: &Module<'_>, direct: &[u32]) -> Checkpoint {
+    input.name_native_module(module.index, module.name).unwrap();
+    let checkpoint = input.checkpoint().unwrap();
+    input.enter_module(module.index, direct).unwrap();
+    checkpoint
+}
+
+fn import(input: &mut Input, module: &Module<'_>, section: &Section) {
+    input.name_native_module(module.index, module.name).unwrap();
+    assert_eq!(
+        input
+            .import_module_artifact(module, &section.bytes, section.hash)
+            .unwrap(),
+        Provenance::Source
+    );
+}
+
+fn axiom(input: &mut Input, display: &str, ty: Expr) -> Name {
+    let display = input.env.name(display);
+    let name = input.declaration_name(display);
+    input
+        .declare(Declaration::Axiom {
+            signature: Signature {
+                name,
+                params: Vec::new(),
+                ty,
+            },
+            unsafe_: false,
+        })
+        .unwrap();
+    name
+}
+
+fn foundation(input: &mut Input, module: &Module<'_>) -> Section {
+    let checkpoint = begin(input, module, &[]);
+    let prop = input.t.node(Node::Sort(0));
+    axiom(input, "Claim", prop);
+    let one = input.t.succ(0);
+    let sort = input.t.node(Node::Sort(one));
+    let name = input.env.name("Witness");
+    let constructor = input.env.str_name(name, "intro");
+    let value_type = input.t.constant(name, &[]);
+    input
+        .declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: Signature {
+                    name,
+                    params: Vec::new(),
+                    ty: sort,
+                },
+                indices: 0,
+                constructors: vec![Constructor {
+                    signature: Signature {
+                        name: constructor,
+                        params: Vec::new(),
+                        ty: value_type,
+                    },
+                    fields: 0,
+                    unsafe_: false,
+                }],
+                unsafe_: false,
+            }],
+        }))
+        .unwrap();
+    input
+        .commit_module_artifact(&checkpoint, module, Provenance::Source)
+        .unwrap()
+}
+
+fn dependent(input: &mut Input, module: &Module<'_>, direct: &[u32]) -> Section {
+    let checkpoint = begin(input, module, direct);
+    let prop = input.t.node(Node::Sort(0));
+    let claim = input.env.name("Claim");
+    let claim = input.visible_constant(claim);
+    let value = input.t.constant(claim, &[]);
+    let alias = input.env.name("Alias");
+    let name = input.declaration_name(alias);
+    input
+        .declare(Declaration::Definition {
+            signature: Signature {
+                name,
+                params: Vec::new(),
+                ty: prop,
+            },
+            value,
+            hints: Hints::Abbrev,
+            safety: Safety::Safe,
+        })
+        .unwrap();
+    input
+        .commit_module_artifact(&checkpoint, module, Provenance::Source)
+        .unwrap()
+}
+
+#[test]
+fn committed_sections_replay_over_relocated_imports() {
+    let mut producer = input();
+    let orig_foundation = module(1, "Foundation", &[]);
+    let first = foundation(&mut producer, &orig_foundation);
+    let deps = [Import {
+        module: 1,
+        name: "Foundation",
+        hash: first.hash,
+        direct: Some(0),
+    }];
+    let original = module(2, "Consumer", &deps);
+    let second = dependent(&mut producer, &original, &[1]);
+
+    let mut consumer = input();
+    let unrelated = consumer.checkpoint().unwrap();
+    consumer.enter_module(90, &[]).unwrap();
+    let prop = consumer.t.node(Node::Sort(0));
+    let other_claim = axiom(&mut consumer, "Claim", prop);
+    consumer.commit_checkpoint(&unrelated).unwrap();
+
+    import(&mut consumer, &module(18, "Foundation", &[]), &first);
+    let deps = [Import {
+        module: 18,
+        name: "Foundation",
+        hash: first.hash,
+        direct: Some(0),
+    }];
+    import(&mut consumer, &module(19, "Consumer", &deps), &second);
+
+    let alias = consumer.env.name("Alias");
+    let declaration = consumer.env.get(alias).unwrap();
+    let Kind::Definition {
+        value,
+        hints: Hints::Abbrev,
+    } = declaration.kind
+    else {
+        panic!("lost definition")
+    };
+    let Node::Const(claim, _) = &consumer.t.nodes[value as usize] else {
+        panic!("lost constant reference")
+    };
+    assert_ne!(*claim, other_claim);
+    assert_eq!(consumer.committed_display_name(*claim), other_claim);
+    let recursor = consumer.env.name("Witness.rec");
+    assert!(
+        matches!(&consumer.env.get(recursor).unwrap().kind, Kind::Recursor { rules, .. } if rules.len() == 1)
+    );
+    assert_eq!(consumer.count, producer.count + 1);
+
+    let mut rebuilt = input();
+    let unrelated = rebuilt.checkpoint().unwrap();
+    rebuilt.enter_module(90, &[]).unwrap();
+    let prop = rebuilt.t.node(Node::Sort(0));
+    axiom(&mut rebuilt, "Claim", prop);
+    rebuilt.commit_checkpoint(&unrelated).unwrap();
+    import(&mut rebuilt, &module(18, "Foundation", &[]), &first);
+    let actual = dependent(&mut rebuilt, &module(19, "Consumer", &deps), &[18]);
+    assert_eq!(actual.bytes, second.bytes);
+}
+
+#[test]
+fn rejects_truncation_wrong_manifest_and_trailing_data_atomically() {
+    let mut producer = input();
+    let module = module(1, "Foundation", &[]);
+    let section = foundation(&mut producer, &module);
+
+    let mut reader = input();
+    reader
+        .name_native_module(module.index, module.name)
+        .unwrap();
+    let saved = (reader.env.names.len(), reader.t.checkpoint(), reader.count);
+    for len in 0..section.bytes.len() {
+        let truncated = &section.bytes[..len];
+        assert!(
+            reader
+                .import_module_artifact(&module, truncated, section_hash(truncated))
+                .is_err(),
+            "length {len}"
+        );
+        assert_eq!(
+            (reader.env.names.len(), reader.t.checkpoint(), reader.count),
+            saved
+        );
+        assert_eq!(reader.env.decls.len(), 0);
+    }
+    let mut appended = section.bytes.clone();
+    appended.push(0);
+    assert!(
+        reader
+            .import_module_artifact(&module, &appended, section_hash(&appended))
+            .is_err()
+    );
+    let mut wrong = module;
+    wrong.toolchain[0] ^= 1;
+    assert!(
+        reader
+            .import_module_artifact(&wrong, &section.bytes, section.hash)
+            .is_err()
+    );
+    wrong.toolchain = TOOLCHAIN;
+    reader
+        .import_module_artifact(&wrong, &section.bytes, section.hash)
+        .unwrap();
+    assert_eq!(reader.env.decls.len(), producer.env.decls.len());
+}
+
+#[test]
+fn rejects_a_manifest_that_changes_the_import_identity() {
+    let mut producer = input();
+    let base = module(1, "Foundation", &[]);
+    let first = foundation(&mut producer, &base);
+    let imports = [Import {
+        module: 1,
+        name: "Foundation",
+        hash: first.hash,
+        direct: Some(0),
+    }];
+    let source = module(2, "Consumer", &imports);
+    let section = dependent(&mut producer, &source, &[1]);
+
+    let mut reader = input();
+    import(&mut reader, &base, &first);
+    reader
+        .name_native_module(source.index, source.name)
+        .unwrap();
+    let broken = [Import {
+        direct: None,
+        ..imports[0]
+    }];
+    let wrong = module(2, "Consumer", &broken);
+    assert!(
+        reader
+            .import_module_artifact(&wrong, &section.bytes, section.hash)
+            .is_err()
+    );
+    let broken = [Import {
+        hash: [12; 32],
+        ..imports[0]
+    }];
+    let wrong = module(2, "Consumer", &broken);
+    assert!(
+        reader
+            .import_module_artifact(&wrong, &section.bytes, section.hash)
+            .is_err()
+    );
+    reader
+        .import_module_artifact(&source, &section.bytes, section.hash)
+        .unwrap();
+}

@@ -7,7 +7,7 @@ use std::sync::Arc;
 /// Do not retain storage forks or environment snapshots across these operations.
 pub struct Checkpoint {
     owner: Arc<()>,
-    parent: Option<Arc<()>>,
+    pub(super) parent: Option<Arc<()>>,
     terms: (usize, usize),
     names: usize,
     dependencies: usize,
@@ -451,7 +451,7 @@ impl Input {
         })
     }
 
-    fn owns_checkpoint(&self, checkpoint: &Checkpoint) -> Result<()> {
+    pub(super) fn owns_checkpoint(&self, checkpoint: &Checkpoint) -> Result<()> {
         if self
             .transaction
             .as_ref()

@@ -1,0 +1,534 @@
+use super::ResolvedImports;
+use super::manifest::Digest;
+use super::wire::{Reader, Row, SELF_SLOT, Writer, index32};
+use crate::Result;
+use crate::env::NameKey;
+use crate::parse::Input;
+use crate::term::{
+    Expr, Level, NAT_LITERAL_NAMES, Name, Node, STRING_LITERAL_NAMES, Univ, universe_args,
+};
+use num_bigint::BigUint;
+use rustc_hash::FxHashMap;
+use std::sync::Arc;
+
+#[derive(Default)]
+pub(super) struct Rows {
+    pub(super) names: Vec<Name>,
+    pub(super) levels: Vec<Level>,
+    pub(super) terms: Vec<Expr>,
+    pub(super) declarations: Vec<Name>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Table {
+    Names,
+    Levels,
+    Terms,
+    Declarations,
+}
+
+impl Rows {
+    fn table(&self, table: Table) -> &[u32] {
+        match table {
+            Table::Names => &self.names,
+            Table::Levels => &self.levels,
+            Table::Terms => &self.terms,
+            Table::Declarations => &self.declarations,
+        }
+    }
+}
+
+/// Maps the declaration-rooted DAG to first-use row order. Equivalent term
+/// nodes share a row even when the producer kept both source handles.
+pub(super) struct Encoder<'a> {
+    input: &'a Input,
+    pub(super) rows: Rows,
+    pub(super) declarations: FxHashMap<Name, Row>,
+    imports: &'a ResolvedImports,
+    addresses: Option<&'a FxHashMap<Name, (Digest, u32)>>,
+    pub(super) referenced_addresses: Vec<(Digest, u32)>,
+    name_ids: FxHashMap<Name, u32>,
+    level_ids: FxHashMap<Level, u32>,
+    term_ids: FxHashMap<Expr, u32>,
+    term_keys: FxHashMap<Node, u32>,
+    names: Writer,
+    levels: Writer,
+    terms: Writer,
+}
+
+impl<'a> Encoder<'a> {
+    pub(super) fn new(
+        input: &'a Input,
+        declarations: FxHashMap<Name, Row>,
+        imports: &'a ResolvedImports,
+    ) -> Self {
+        Self {
+            input,
+            declarations,
+            imports,
+            addresses: None,
+            referenced_addresses: Vec::new(),
+            rows: Rows::default(),
+            name_ids: FxHashMap::default(),
+            level_ids: FxHashMap::default(),
+            term_ids: FxHashMap::default(),
+            term_keys: FxHashMap::default(),
+            names: Writer::default(),
+            levels: Writer::default(),
+            terms: Writer::default(),
+        }
+    }
+
+    pub(super) fn for_address(
+        input: &'a Input,
+        members: FxHashMap<Name, Row>,
+        imports: &'a ResolvedImports,
+        addresses: &'a FxHashMap<Name, (Digest, u32)>,
+    ) -> Self {
+        let mut encoder = Self::new(input, members, imports);
+        encoder.addresses = Some(addresses);
+        encoder
+    }
+
+    pub(super) fn declaration(&mut self, name: Name) -> Result<Row> {
+        if let Some(&row) = self.declarations.get(&name) {
+            return Ok(row);
+        }
+        let row = if let Some(addresses) = self.addresses {
+            let address = addresses
+                .get(&name)
+                .copied()
+                .or_else(|| {
+                    self.imports
+                        .declaration(self.input, name)
+                        .map(|(_, address)| address)
+                })
+                .ok_or("declaration outside artifact imports")?;
+            let row = Row {
+                slot: 0,
+                index: index32(self.referenced_addresses.len())?,
+            };
+            self.referenced_addresses.push(address);
+            row
+        } else {
+            self.imports
+                .declaration(self.input, name)
+                .ok_or("declaration outside artifact imports")?
+                .0
+        };
+        self.declarations.insert(name, row);
+        Ok(row)
+    }
+
+    pub(super) fn name(&mut self, root: Name) -> Result<Row> {
+        let mut name = root;
+        let mut pending = Vec::new();
+        while !self.name_ids.contains_key(&name) {
+            pending.push(name);
+            match self.input.env.name_key(name) {
+                NameKey::Root => break,
+                NameKey::Str(prefix, _) | NameKey::Num(prefix, _) => name = *prefix,
+            }
+        }
+        while let Some(name) = pending.pop() {
+            match self.input.env.name_key(name) {
+                NameKey::Root => self.names.byte(0),
+                NameKey::Str(prefix, part) => {
+                    self.names.byte(1);
+                    self.names.row(local(self.name_ids[prefix]));
+                    self.names.blob(part.as_bytes())?;
+                }
+                NameKey::Num(prefix, part) => {
+                    self.names.byte(2);
+                    self.names.row(local(self.name_ids[prefix]));
+                    write_nat(&mut self.names, part)?;
+                }
+            }
+            let id = index32(self.rows.names.len())?;
+            self.rows.names.push(name);
+            self.name_ids.insert(name, id);
+        }
+        Ok(local(self.name_ids[&root]))
+    }
+
+    pub(super) fn level(&mut self, root: Level) -> Result<Row> {
+        let mut pending = vec![(root, false)];
+        while let Some((level, ready)) = pending.pop() {
+            if self.level_ids.contains_key(&level) {
+                continue;
+            }
+            let node = self.input.t.u.levels[level as usize];
+            if !ready {
+                pending.push((level, true));
+                match node {
+                    Univ::Succ(child) => pending.push((child, false)),
+                    Univ::Max(left, right) | Univ::IMax(left, right) => {
+                        pending.push((right, false));
+                        pending.push((left, false));
+                    }
+                    Univ::Zero | Univ::Param(_) => {}
+                }
+                continue;
+            }
+            match node {
+                Univ::Zero => self.levels.byte(0),
+                Univ::Param(param) => {
+                    let param = self.name(param)?;
+                    self.levels.byte(1);
+                    self.levels.row(param);
+                }
+                Univ::Succ(child) => {
+                    self.levels.byte(2);
+                    self.levels.row(local(self.level_ids[&child]));
+                }
+                Univ::Max(left, right) | Univ::IMax(left, right) => {
+                    self.levels
+                        .byte(if matches!(node, Univ::Max(..)) { 3 } else { 4 });
+                    self.levels.row(local(self.level_ids[&left]));
+                    self.levels.row(local(self.level_ids[&right]));
+                }
+            }
+            let id = index32(self.rows.levels.len())?;
+            self.rows.levels.push(level);
+            self.level_ids.insert(level, id);
+        }
+        Ok(local(self.level_ids[&root]))
+    }
+
+    pub(super) fn term(&mut self, root: Expr) -> Result<Row> {
+        let mut pending = vec![(root, false)];
+        while let Some((expr, ready)) = pending.pop() {
+            if self.term_ids.contains_key(&expr) {
+                continue;
+            }
+            let node = &self.input.t.nodes[expr as usize];
+            if !ready {
+                pending.push((expr, true));
+                match *node {
+                    Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                        pending.push((b, false));
+                        pending.push((a, false));
+                    }
+                    Node::Let(a, b, c) => {
+                        pending.push((c, false));
+                        pending.push((b, false));
+                        pending.push((a, false));
+                    }
+                    Node::Proj(_, _, child) => pending.push((child, false)),
+                    Node::Bound(_)
+                    | Node::Sort(_)
+                    | Node::Const(..)
+                    | Node::Nat(_)
+                    | Node::Str(_) => {}
+                    Node::Free(_) => {
+                        return Err("kernel artifact declaration reaches a free local".into());
+                    }
+                }
+                continue;
+            }
+            let key = self.term_key(node);
+            let id = match self.term_keys.get(&key) {
+                Some(&id) => id,
+                None => {
+                    let id = index32(self.rows.terms.len())?;
+                    self.write_term(&key)?;
+                    self.rows.terms.push(expr);
+                    self.term_keys.insert(key, id);
+                    id
+                }
+            };
+            self.term_ids.insert(expr, id);
+        }
+        Ok(local(self.term_ids[&root]))
+    }
+
+    fn term_key(&self, node: &Node) -> Node {
+        let index = |expr| self.term_ids[&expr];
+        match *node {
+            Node::App(a, b) => Node::App(index(a), index(b)),
+            Node::Lam(a, b) => Node::Lam(index(a), index(b)),
+            Node::Pi(a, b) => Node::Pi(index(a), index(b)),
+            Node::Let(a, b, c) => Node::Let(index(a), index(b), index(c)),
+            Node::Proj(name, field, child) => Node::Proj(name, field, index(child)),
+            _ => node.clone(),
+        }
+    }
+
+    fn write_term(&mut self, node: &Node) -> Result<()> {
+        match node {
+            Node::Bound(i) => {
+                self.terms.byte(0);
+                self.terms.u32(*i);
+            }
+            Node::Sort(level) => {
+                let level = self.level(*level)?;
+                self.terms.byte(1);
+                self.terms.row(level);
+            }
+            Node::Const(name, levels) => {
+                let name = self.declaration(*name)?;
+                self.terms.byte(2);
+                self.terms.row(name);
+                self.terms.count(levels.len())?;
+                for &level in levels.iter() {
+                    let level = self.level(level)?;
+                    self.terms.row(level);
+                }
+            }
+            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                self.terms.byte(match node {
+                    Node::App(..) => 3,
+                    Node::Lam(..) => 4,
+                    _ => 5,
+                });
+                self.terms.row(local(*a));
+                self.terms.row(local(*b));
+            }
+            Node::Let(a, b, c) => {
+                self.terms.byte(6);
+                for &expr in &[a, b, c] {
+                    self.terms.row(local(*expr));
+                }
+            }
+            Node::Proj(name, field, child) => {
+                let name = self.declaration(*name)?;
+                self.terms.byte(7);
+                self.terms.row(name);
+                self.terms.u32(*field);
+                self.terms.row(local(*child));
+            }
+            Node::Nat(value) => {
+                self.address_literal_support(&NAT_LITERAL_NAMES)?;
+                self.terms.byte(8);
+                write_nat(&mut self.terms, value)?;
+            }
+            Node::Str(value) => {
+                self.address_literal_support(&STRING_LITERAL_NAMES)?;
+                self.terms.byte(9);
+                self.terms.blob(value.as_bytes())?;
+            }
+            Node::Free(_) => return Err("kernel artifact term contains a free local".into()),
+        }
+        Ok(())
+    }
+
+    fn address_literal_support(&mut self, names: &[&str]) -> Result<()> {
+        if self.addresses.is_some() {
+            for name in names {
+                let id = self
+                    .input
+                    .env
+                    .name_map
+                    .get(*name)
+                    .copied()
+                    .ok_or("missing literal support for kernel artifact")?;
+                self.declaration(id)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn write_tables(&self, writer: &mut Writer) -> Result<()> {
+        writer.count(self.rows.names.len())?;
+        writer.bytes.extend_from_slice(&self.names.bytes);
+        writer.count(self.rows.levels.len())?;
+        writer.bytes.extend_from_slice(&self.levels.bytes);
+        Ok(())
+    }
+
+    pub(super) fn write_terms(&self, writer: &mut Writer) -> Result<()> {
+        writer.count(self.rows.terms.len())?;
+        writer.bytes.extend_from_slice(&self.terms.bytes);
+        Ok(())
+    }
+}
+
+fn local(index: u32) -> Row {
+    Row {
+        slot: SELF_SLOT,
+        index,
+    }
+}
+
+fn write_nat(writer: &mut Writer, n: &BigUint) -> Result<()> {
+    let bytes = n.to_bytes_le();
+    writer.blob(if bytes == [0] { &[] } else { &bytes })
+}
+
+fn read_nat(reader: &mut Reader<'_>) -> Result<BigUint> {
+    let bytes = reader.blob()?;
+    if bytes.last() == Some(&0) {
+        return Err("noncanonical natural literal in kernel artifact".into());
+    }
+    Ok(BigUint::from_bytes_le(bytes))
+}
+
+pub(super) fn resolve(row: Row, local: &Rows, imported: &[&Rows], table: Table) -> Result<u32> {
+    let source = if row.slot == SELF_SLOT {
+        local
+    } else {
+        imported
+            .get(row.slot as usize)
+            .copied()
+            .ok_or("kernel artifact import slot out of bounds")?
+    };
+    source
+        .table(table)
+        .get(row.index as usize)
+        .copied()
+        .ok_or_else(|| "kernel artifact row out of bounds".into())
+}
+
+pub(super) fn read_tables(
+    input: &mut Input,
+    reader: &mut Reader<'_>,
+    imported: &[&Rows],
+    rows: &mut Rows,
+) -> Result<()> {
+    let count = reader.count(1)?;
+    for _ in 0..count {
+        let tag = reader.byte()?;
+        let name = match tag {
+            0 => 0,
+            1 | 2 => {
+                let prefix = resolve(reader.row()?, rows, imported, Table::Names)?;
+                index32(input.env.names.len())?;
+                if tag == 1 {
+                    input.env.str_name(prefix, reader.text()?)
+                } else {
+                    input.env.num_name(prefix, read_nat(reader)?)
+                }
+            }
+            _ => return Err("invalid kernel artifact name tag".into()),
+        };
+        rows.names.push(name);
+    }
+    let count = reader.count(1)?;
+    for _ in 0..count {
+        let tag = reader.byte()?;
+        let level = |row| resolve(row, rows, imported, Table::Levels);
+        let node = match tag {
+            0 => Univ::Zero,
+            1 => Univ::Param(resolve(reader.row()?, rows, imported, Table::Names)?),
+            2 => Univ::Succ(level(reader.row()?)?),
+            3 | 4 => {
+                let left = level(reader.row()?)?;
+                let right = level(reader.row()?)?;
+                if tag == 3 {
+                    Univ::Max(left, right)
+                } else {
+                    Univ::IMax(left, right)
+                }
+            }
+            _ => return Err("invalid kernel artifact universe tag".into()),
+        };
+        let universe = &mut input.t.u;
+        let id = crate::verified_level_store::intern(&mut universe.levels, &mut universe.map, node)
+            .ok_or("invalid kernel artifact universe")?;
+        rows.levels.push(id);
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Needs {
+    /// The greatest local block required by this term, numbered from one.
+    pub(super) block: u32,
+    pub(super) nat: bool,
+    pub(super) string: bool,
+}
+
+impl Needs {
+    fn merge(&mut self, other: Self) {
+        self.block = self.block.max(other.block);
+        self.nat |= other.nat;
+        self.string |= other.string;
+    }
+}
+
+pub(super) fn read_terms(
+    input: &mut Input,
+    reader: &mut Reader<'_>,
+    imported: &[&Rows],
+    rows: &mut Rows,
+    declaration_blocks: &[u32],
+    declaration_arities: &[usize],
+) -> Result<Vec<Needs>> {
+    let mut needs = Vec::new();
+    let count = reader.count(1)?;
+    for _ in 0..count {
+        let tag = reader.byte()?;
+        let mut required = Needs::default();
+        let mut expr = |row: Row| {
+            let id = resolve(row, rows, imported, Table::Terms)?;
+            if row.slot == SELF_SLOT {
+                required.merge(needs[row.index as usize]);
+            }
+            Ok::<_, crate::error::Error>(id)
+        };
+        let level = |row| resolve(row, rows, imported, Table::Levels);
+        let node = match tag {
+            0 => Node::Bound(reader.u32()?),
+            1 => Node::Sort(level(reader.row()?)?),
+            2 => {
+                let row = reader.row()?;
+                let name = resolve(row, rows, imported, Table::Declarations)?;
+                let arity = if row.slot == SELF_SLOT {
+                    required.block = declaration_blocks[row.index as usize];
+                    declaration_arities[row.index as usize]
+                } else {
+                    input.env.get(name)?.params.len()
+                };
+                if reader.count(8)? != arity {
+                    return Err("kernel artifact universe arity mismatch".into());
+                }
+                let mut levels = Vec::new();
+                for _ in 0..arity {
+                    levels.push(level(reader.row()?)?);
+                }
+                Node::Const(name, universe_args(&levels))
+            }
+            3..=5 => {
+                let left = expr(reader.row()?)?;
+                let right = expr(reader.row()?)?;
+                match tag {
+                    3 => Node::App(left, right),
+                    4 => Node::Lam(left, right),
+                    _ => Node::Pi(left, right),
+                }
+            }
+            6 => Node::Let(
+                expr(reader.row()?)?,
+                expr(reader.row()?)?,
+                expr(reader.row()?)?,
+            ),
+            7 => {
+                let row = reader.row()?;
+                let name = resolve(row, rows, imported, Table::Declarations)?;
+                let field = reader.u32()?;
+                let child = expr(reader.row()?)?;
+                if row.slot == SELF_SLOT {
+                    required.block = required.block.max(declaration_blocks[row.index as usize]);
+                }
+                Node::Proj(name, field, child)
+            }
+            8 => {
+                required.nat = true;
+                Node::Nat(Arc::new(read_nat(reader)?))
+            }
+            9 => {
+                required.string = true;
+                Node::Str(Arc::new(reader.text()?.into()))
+            }
+            _ => return Err("invalid kernel artifact term tag".into()),
+        };
+        let id = input
+            .t
+            .scope
+            .construct(node, &input.t.u.levels)
+            .ok_or("invalid kernel artifact term")?;
+        rows.terms.push(id);
+        needs.push(required);
+    }
+    Ok(needs)
+}
