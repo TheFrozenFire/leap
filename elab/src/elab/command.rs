@@ -527,6 +527,11 @@ impl<C: Core> Elab<C> {
             let i = if d.kind() == instance { d.arg(3).arg(0) } else { d.arg(1) };
             if i.is_ident() { i.ident_name() } else { i.arg(0).ident_name() }
         };
+        // `expandDeclNamespace?`: the namespace of a `_root_` name is checked by `ensureValidNamespace`.
+        let root = self.m.k().root_prefix;
+        if let Some(n) = id(&d) && let Some(rest) = self.m.st().names.strip_prefix(root, n) {
+            self.ensure_valid_namespace(rest)?;
+        }
         let names = &self.m.st_ref().names;
         let hint = if k == self.k.example {
             let n = self.m.n("_example");
@@ -577,8 +582,9 @@ impl<C: Core> Elab<C> {
         let scope = self.scope.clone();
         scope.sync(&mut self.m);
         // Outside the header and body (`withDeclName`), on the command's name generator. A declaration named `A.b` is
-        // elaborated, given its attributes and derived inside namespace `A` (`expandNamespacedDeclaration`), whose end
-        // drops what its local attributes added to the scope.
+        // elaborated, given its attributes and derived inside namespace `A` (`expandNamespacedDeclaration`), whose
+        // scopes `end_local_scope` keeps from delimiting local entries: what its local attributes add stays.
+        let locals = scope.local_attrs_len();
         self.with_command_aux_names(|me| {
             let mut scope = Some(scope);
             // `runTermElabM`'s `withSaveInfoContext`.
@@ -591,7 +597,9 @@ impl<C: Core> Elab<C> {
             });
             let r = r.and_then(|()| me.def_deriving(c, name));
             if let Some(scope) = scope {
+                let added = me.scope.local_attrs_since(locals);
                 me.scope = scope;
+                me.scope.add_local_attrs(added);
                 me.scope.sync(&mut me.m);
             }
             r
@@ -824,6 +832,23 @@ impl<C: Core> Elab<C> {
         self.add_declaration_ranges(decl, c, &selection);
     }
 
+    /// Lean's `ensureValidNamespace`: no `_root_` and no numeric component.
+    fn ensure_valid_namespace(&mut self, name: Name) -> R<()> {
+        if name.is_anon() {
+            return Ok(());
+        }
+        let names = &self.m.st_ref().names;
+        let shown = names.display(name);
+        match names.last_str(name).map(|s| s == "_root_") {
+            Some(true) => err(format!("invalid namespace `{shown}`, `_root_` is a reserved namespace")),
+            Some(false) => {
+                let p = names.prefix(name);
+                self.ensure_valid_namespace(p)
+            }
+            None => err(format!("invalid namespace `{shown}`, it must not contain numeric parts")),
+        }
+    }
+
     /// Whether `expandDeclNamespace?` rewrites the declaration identifier.
     pub(super) fn expands_decl_namespace(&mut self, name: Name) -> bool {
         let root = self.m.k().root_prefix;
@@ -1033,7 +1058,7 @@ impl<C: Core> Elab<C> {
             for p in self.m.st().names.parts(prefixes[0]) {
                 self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
                 let ns = self.scope.ns;
-                self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len(), self.m.local_entry_layer());
+                self.scope_open(ns);
                 // `namespace A` registers it (`addNamespace`).
                 self.register_namespace(ns)?;
             }
@@ -1081,7 +1106,10 @@ impl<C: Core> Elab<C> {
             }
             self.elab_inductives(&views, &vars, unsafe_ && !coinductive)
         })();
+        // `end_local_scope`: what local attributes added inside the declaration's namespace stays.
+        let added = self.scope.local_attrs_since(scope.local_attrs_len());
         self.scope = scope;
+        self.scope.add_local_attrs(added);
         self.scope.sync(&mut self.m);
         let super::inductive::InductiveBlock { constants: block, mut structures, structure_parameters } = r?;
         self.commit_aux_since(before_aux)?;
@@ -2600,7 +2628,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `activateScoped`: the scoped entries of `ns` active, for the elaborator and the parser.
     pub(super) fn activate_scoped(&mut self, ns: Name) {
         let layer = self.m.local_entry_layer();
-        self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len(), layer);
+        self.scope_open(ns);
         self.scope_effect(ParserEffect::Activate(ns, layer));
     }
 

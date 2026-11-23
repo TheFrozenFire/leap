@@ -343,13 +343,13 @@ pub(super) fn local_simp<C: Core>(rt: &mut Rt<H<C>>, set: Name, record: &Record)
     super::env::carry(rt, env, &[index])
 }
 
-/// Apply a native instance record to Lean's local extension state as a `local` instance, without appending a module
-/// record.
-pub(super) fn local_instance<C: Core>(rt: &mut Rt<H<C>>, record: &Record) -> R<()> {
+/// Apply a native record to its extension's local scope in Lean's state through `add_local` (`Leap.addLocalInstanceEntry`,
+/// say), without appending a module record.
+pub(super) fn local_entry<C: Core>(rt: &mut Rt<H<C>>, record: &Record, add_local: &str) -> R<()> {
     let module = rt.elab().module;
     let env = super::env::environment(rt, module)?;
     let (entries, _) = native(rt, env.0, record)?;
-    let out = super::env::State(call(rt, "Leap.addLocalInstanceEntry", Some(env.0), vec![A::O(entries)], true)?);
+    let out = super::env::State(call(rt, add_local, Some(env.0), vec![A::O(entries)], true)?);
     let (env, index) = unsafe { (ctor_get(out.0, 0), unbx(ctor_get(out.0, 1))) };
     super::env::carry(rt, env, &[index])
 }

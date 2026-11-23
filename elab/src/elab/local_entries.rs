@@ -59,6 +59,17 @@ impl<T: Clone> LocalEntries<T> {
         }
     }
 
+    /// The entries `keep` accepts, each in its layer.
+    pub fn filtered(&self, keep: impl Fn(&T) -> bool) -> Self {
+        let mut out = Self::default();
+        for (i, x) in self.items.iter().enumerate() {
+            if keep(x) {
+                out.push(x.clone(), self.layers.get(i).copied().unwrap_or(MODULE_LAYER));
+            }
+        }
+        out
+    }
+
     /// Take out the entries of the layers `dropped` says Lean code dropped.
     pub fn drop_layers(&mut self, dropped: &dyn Fn(RecordLayer) -> bool) {
         if !self.layers.iter().any(|&l| dropped(l)) {
@@ -72,6 +83,18 @@ impl<T: Clone> LocalEntries<T> {
 }
 
 impl<C: crate::core::Core> super::Elab<C> {
+    /// Activate namespace `ns` in the scope, in the current environment layer.
+    pub(crate) fn scope_open(&mut self, ns: crate::name::Name) {
+        let layer = self.m.local_entry_layer();
+        self.scope.open_namespace(ns, self.m.info(), layer);
+    }
+
+    /// An operation on the scope's active instances, in the current environment layer.
+    pub(crate) fn scope_instance_event(&mut self, action: crate::info::InstanceScopeAction) {
+        let layer = self.m.local_entry_layer();
+        self.scope.instance_event(self.m.info(), action, layer);
+    }
+
     /// Take the local entries of the environment layers `dropped` says Lean code dropped out of the scope stack, as
     /// they leave the scoped extension states of the environments that had them. The engine takes the scope up at
     /// its next `Scope::sync`.

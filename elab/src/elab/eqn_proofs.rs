@@ -131,11 +131,9 @@ impl<C: Core> Elab<C> {
         if !self.module_file {
             return Exported::AsIs;
         }
-        let congr = self.m.st_ref().names.prefix(c.name) == for_const
-            && self.m.st_ref().names.last_str(c.name).is_some_and(|s|
-                s == "congr_simp" || s.strip_prefix("hcongr_").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-            );
         let action = self.reserved_name(c.name);
+        let congr = matches!(action, Some(Reserved::CongrSimp(f) | Reserved::HCongr(f, _)) if f == for_const);
+        let action = action.filter(|_| !congr);
         let wf_induct = action.is_none() && self.wf_fun_ind_name(c.name);
         let reserved = lean_reserved || action.is_some() || wf_induct
             || (congr && self.m.contains_public(for_const));
@@ -589,11 +587,36 @@ pub(in crate::elab) enum Reserved {
     SparseCasesOnEq(Name),
     /// A spec theorem of an instance with `@[method_specs]` (`isSpecThmNameFor`).
     MethodSpec(Name),
+    /// `f.congr_simp` of a constant `f` (`Meta/CongrTheorems`).
+    CongrSimp(Name),
+    /// `f.hcongr_N` of a constant `f`, at arity `N`.
+    HCongr(Name, usize),
+}
+
+/// The arity of a `hcongr_N` suffix (`isHCongrReservedNameSuffix`): `N` a natural as `String.isNat` reads one,
+/// digits with single `_` separators between them.
+pub(in crate::elab) fn hcongr_suffix_arity(s: &str) -> Option<usize> {
+    let digits = s.strip_prefix("hcongr_")?;
+    let mut last_digit = false;
+    let mut n: usize = 0;
+    for b in digits.bytes() {
+        if b == b'_' {
+            if !last_digit { return None; }
+            last_digit = false;
+        } else if b.is_ascii_digit() {
+            last_digit = true;
+            n = n.saturating_mul(10).saturating_add((b - b'0') as usize);
+        } else {
+            return None;
+        }
+    }
+    last_digit.then_some(n)
 }
 
 impl<C: Core> Elab<C> {
     /// `n` as a reserved name not yet realized: `f.eq_N` and `f.eq_def` exactly as `mkEqLikeNameFor` names them
-    /// (`declFromEqLikeName`), `m.eq_N` and `m.splitter` of a matcher `m` (`isMatchEqName?`), or a functional principle.
+    /// (`declFromEqLikeName`), `m.eq_N` and `m.splitter` of a matcher `m` (`isMatchEqName?`), a functional principle,
+    /// or `f.congr_simp` and `f.hcongr_N` of any constant `f`.
     pub(in crate::elab) fn reserved_name(&mut self, n: Name) -> Option<Reserved> {
         if let Some(r) = self.reserved_fun_ind_name(n) {
             return Some(r);
@@ -610,6 +633,12 @@ impl<C: Core> Elab<C> {
         let names = &self.m.st_ref().names;
         let s = names.last_str(n)?.to_string();
         let p = names.prefix(n);
+        if s == "congr_simp" {
+            return self.m.find(p).is_some().then_some(Reserved::CongrSimp(p));
+        }
+        if let Some(arity) = hcongr_suffix_arity(&s) {
+            return self.m.find(p).is_some().then_some(Reserved::HCongr(p, arity));
+        }
         if s == "else_eq" {
             return self.m.info().sparse_cases_on.contains_key(&p).then_some(Reserved::SparseCasesOnEq(p));
         }
@@ -684,6 +713,12 @@ impl<C: Core> Elab<C> {
             }
             Some(Reserved::MethodSpec(i)) => {
                 self.gen_specs(i)?;
+            }
+            Some(Reserved::CongrSimp(f)) => {
+                self.realize_congr_simp_const(f)?;
+            }
+            Some(Reserved::HCongr(f, arity)) => {
+                self.realize_hcongr_const(f, n, arity)?;
             }
             None => {}
         }
