@@ -170,11 +170,18 @@ impl Handles {
             "literalValues": self.lits.len(), "levelLists": self.lists.len()})
     }
     pub(crate) fn swap_context(&mut self, other: &mut Self) {
+        self.swap_metavariable_context(other);
+        macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
+        fields!(fvar_name, fvar_of, fvar_alts, fvar_decl, variable_names);
+    }
+    /// `swap_context` of the metavariable handles and the term conversions that may hold them, the free variables'
+    /// handles kept: terms of the live local context still name their variables.
+    pub(crate) fn swap_metavariable_context(&mut self, other: &mut Self) {
         self.applications = None;
         other.applications = None;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
-        fields!(conv, conv_held, conv_collected, fvar_name, fvar_of, fvar_alts, fvar_decl, mvar_name, mvar_of,
-            lmvar_name, lmvar_of, lmvar_log, lmvar_logged, renamed, retired, variable_names);
+        fields!(conv, conv_held, conv_collected, mvar_name, mvar_of, lmvar_name, lmvar_of, lmvar_log, lmvar_logged,
+            renamed, retired);
     }
     pub(super) fn retain_variable_name(&mut self, name: Ref) { self.variable_names.retain(name); }
     pub fn set_fvar_decl(&mut self, x: u32, d: Ref) {

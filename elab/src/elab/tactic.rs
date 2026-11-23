@@ -243,7 +243,7 @@ impl<C: Core> Elab<C> {
             }
             goals.remove(0);
         }
-        err("no goals to be proved")
+        err("No goals to be solved")
     }
 
     /// The instantiated target of goal `g`, with the local context set to the goal's.
@@ -908,7 +908,8 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.lean_meta_tactic(stx, goals) {
             return r;
         }
-        err(format!("tactic not supported: {}", self.m.st_ref().names.display(k)))
+        let msg = format!("Tactic `{}` has not been implemented", self.m.st_ref().names.display(k));
+        self.with_ref(stx, |_| err(msg))
     }
 
     /// Lean's `repeat'` of the `refine` term `t` from goal `g`: on each new goal again, a goal kept
@@ -2076,8 +2077,14 @@ impl<C: Core> Elab<C> {
     }
 
     /// `get_elem_tactic_extensible`: the polymorphic range extension when imported, then the Fin rule,
-    /// `trivial`, `simp +arith; done`, and `omega`.
+    /// `trivial`, `simp +arith; done`, and `omega`; the file's own `macro_rules` for it first, as its newest
+    /// alternatives (the syntax evaluated with all of them).
     fn get_elem_extensible(&mut self, goals: &mut Goals) -> R<()> {
+        let ext = self.k.tactic_get_elem_extensible;
+        if !self.module_macros_for(ext).is_empty() {
+            let stx = Syntax::node(ext, vec![Syntax::atom("get_elem_tactic_extensible")]);
+            return self.eval_tactic(&stx, goals);
+        }
         let range = self.m.n("Init.Data.Range.Polymorphic.GetElemTactic");
         if self.m.visible_module_named(range) && self.backtracking(goals, |me, gs| me.get_elem_range(gs)).is_ok() {
             return Ok(());
