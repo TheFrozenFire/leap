@@ -689,6 +689,8 @@ pub struct Opts {
     pub wrap_reuse_sub_instances: bool,
     /// `Elab.async`
     pub elab_async: bool,
+    /// `Elab.inServer`
+    pub in_server: bool,
     /// `maxHeartbeats` and `synthInstance.maxHeartbeats`, in thousands (0: no limit).
     pub max_heartbeats: u64,
     pub synth_max_heartbeats: u64,
@@ -780,6 +782,7 @@ impl Default for Opts {
             wrap_instance_data: true,
             wrap_reuse_sub_instances: true,
             elab_async: false,
+            in_server: false,
             max_heartbeats: 200000,
             synth_max_heartbeats: 20000,
             synth_max_size: 128,
@@ -884,6 +887,7 @@ impl Opts {
             "backward.inferInstanceAs.wrap.data" => self.wrap_instance_data = on,
             "backward.inferInstanceAs.wrap.reuseSubInstances" => self.wrap_reuse_sub_instances = on,
             "Elab.async" => self.elab_async = on,
+            "Elab.inServer" => self.in_server = on,
             "hygiene" => self.hygiene = on,
             "tactic.skipAssignedInstances" => self.skip_assigned_instances = on,
             "tactic.hygienic" => self.tactic_hygienic = on,

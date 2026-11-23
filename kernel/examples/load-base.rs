@@ -9,8 +9,8 @@ fn main() {
         leap_kernel::snapshot::load(Path::new(&export), NonZeroUsize::MIN).expect("load base");
     eprintln!(
         "base loaded: {} declarations, {} nodes",
-        input.count,
-        input.t.nodes.len()
+        input.count(),
+        input.term_counts().0
     );
     std::mem::forget(std::hint::black_box(input));
 }

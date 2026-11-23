@@ -128,7 +128,7 @@ impl Builder<'_> {
         let mut parts = Vec::new();
         let mut x = n;
         loop {
-            match self.k.env.name_key(x).clone() {
+            match self.k.name_key(x).clone() {
                 leap_kernel::env::NameKey::Root => break,
                 leap_kernel::env::NameKey::Str(p, s) => {
                     parts.push(Part::Str(s.to_string()));
@@ -151,7 +151,7 @@ impl Builder<'_> {
         if let Some(&i) = self.levels.get(&l) {
             return i;
         }
-        let x = match self.k.t.u.levels[l as usize].clone() {
+        let x = match self.k.get_level(l) {
             Univ::Zero => Level::Zero,
             Univ::Succ(a) => Level::Succ(self.level(a)),
             Univ::Max(a, b) => Level::Max(self.level(a), self.level(b)),
@@ -171,7 +171,7 @@ impl Builder<'_> {
             if self.terms.contains_key(&x) {
                 continue;
             }
-            let node = self.k.t.nodes[x as usize].clone();
+            let node = self.k.get_node(x).clone();
             let kids: Vec<kt::Expr> = match &node {
                 Node::App(f, a) | Node::Lam(f, a) | Node::Pi(f, a) => vec![*f, *a],
                 Node::Let(t, v, b) => vec![*t, *v, *b],
