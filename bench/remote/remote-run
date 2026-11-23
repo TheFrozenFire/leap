@@ -73,12 +73,16 @@ if is_host "$id"; then
     build=$(mktemp)
     tmps+=("$build")
     # A target per slot and checkout (KEY, the checkout's path): cargo leaves a path dependency's directory out of its
-    # identity and trusts source mtimes, so another checkout's build of lean-rt would pass for this one's. Cargo checks
-    # need metadata, not incremental codegen.
+    # identity and trusts source mtimes, so another checkout's build of lean-rt would pass for this one's. Within the
+    # target, freshness follows the sources' content (check-fresh.py): a file that changed since the target's last check
+    # is touched first, whatever its mtime. Cargo checks need metadata, not incremental codegen.
+    target=$HOME/code/leap-scratch/check-target/$id/$key
+    python3 "$REMOTE_DIR/check-fresh.py" "$top" "$target/sources.json" ||
+      { say "could not hash $top's sources for the check"; exit 1; }
     host_run "$id" bash -c '
       cd "$1/elab" && CARGO_TARGET_DIR="$2" CARGO_INCREMENTAL=0 cargo check -q &&
         cd lean-meta && lake build -q
-    ' _ "$top" "$HOME/code/leap-scratch/check-target/$id/$key" > "$build" 2>&1 ||
+    ' _ "$top" "$target" > "$build" 2>&1 ||
       { cat "$build" >&2; exit 1; }
   fi
   ran=1

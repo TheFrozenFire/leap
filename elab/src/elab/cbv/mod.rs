@@ -154,7 +154,7 @@ impl<C: Core> Elab<C> {
             None => {
                 let opaque = cbv.opaque.clone();
                 let red = self.m.info().red.clone();
-                let p: crate::meta::CanUnfold = Rc::new(move |n: Name| {
+                let p: crate::meta::CanUnfold = Rc::new(move |_: &mut crate::meta::Meta, n: Name| {
                     if opaque.contains(&n) {
                         return false;
                     }
