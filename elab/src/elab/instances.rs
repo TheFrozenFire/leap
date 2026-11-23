@@ -542,7 +542,7 @@ impl<C: Core> Elab<C> {
             let class = self.m.st_ref().names.display(class);
             return err(format!("invalid default instance `{name}`, it has type `({class} ...)`, but `{class}` is not a type class"));
         }
-        self.new_entries.push(crate::record::Record::DefaultInstance { name: decl, class, priority: prio });
+        self.pend_entry(crate::record::Record::DefaultInstance { name: decl, class, priority: prio });
         self.publish_pending_entries();
         Ok(())
     }
@@ -559,7 +559,7 @@ impl<C: Core> Elab<C> {
         if kind == AttrKind::Scoped && let crate::record::Record::Instance { scope, .. } = &mut rec {
             *scope = Some(self.scope.ns);
         }
-        self.new_entries.push(rec);
+        self.pend_entry(rec);
         Ok(())
     }
 
