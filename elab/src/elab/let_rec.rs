@@ -20,6 +20,8 @@ pub struct LetRecToLift {
     fvar: u32,
     attrs: Vec<Syntax>,
     decl_name: Name,
+    /// The name it is declared with (Lean's `shortDeclName`).
+    short: Name,
     lctx: Ctx,
     ty: Expr,
     pub(super) parent_name: Name,
@@ -145,6 +147,7 @@ impl<C: Core> Elab<C> {
                     fvar: self.m.fvar_id(x),
                     attrs: v.attrs.clone(),
                     decl_name: v.decl_name,
+                    short: v.short,
                     parent_name: self.decl_name,
                     lctx,
                     ty: v.ty,
@@ -222,6 +225,49 @@ impl<C: Core> Elab<C> {
         std::mem::take(&mut self.let_recs_to_lift).into_iter().rev().flatten().collect()
     }
 
+    /// Lean's `checkLetRecsToLiftTypes`: no `let rec`'s type uses one of the functions being defined, the first it uses
+    /// (`typeHasRecFun`) named as `getFunName` does.
+    fn check_let_recs_to_lift_types(&mut self, fun_fvars: &[u32], lrs: &[LetRecToLift]) -> R<()> {
+        let rec: FxHashSet<u32> = {
+            let st = self.m.st_ref();
+            fun_fvars.iter().chain(lrs.iter().map(|l| &l.fvar)).map(|&x| st.fvar_root(x)).collect()
+        };
+        for lr in lrs {
+            let Some(x) = self.find_rec_fun(lr.ty, &rec) else { continue };
+            let lctx = self.m.lctx();
+            let name = match self.m.local_fvar(lctx, x) {
+                Some(y) => self.m.local_name(lctx, y),
+                // The free variables of nested `let rec`s are not in the current local context.
+                None => match lrs.iter().find(|l| self.m.st_ref().same_fvar(l.fvar, x)) {
+                    Some(l) => l.short,
+                    None => return err("unknown function"),
+                },
+            };
+            let msg = format!("invalid type in `let rec`, it uses `{}` which is being defined simultaneously", self.m.st_ref().names.display(name));
+            return self.with_ref(&lr.ref_, |_| err(msg));
+        }
+        Ok(())
+    }
+
+    /// The first free variable in `rec` that `e` mentions, in `Expr.find?` order.
+    fn find_rec_fun(&self, e: Expr, rec: &FxHashSet<u32>) -> Option<u32> {
+        let st = self.m.st_ref();
+        let mut seen = FxHashSet::default();
+        let mut todo = vec![e];
+        while let Some(e) = todo.pop() {
+            if !st.has_fvar(e) || !seen.insert(e) { continue; }
+            match st.get(e) {
+                E::FVar(x) if rec.contains(&st.fvar_root(x)) => return Some(x),
+                E::App(f, a) => todo.extend([a, f]),
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
+                E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
+                E::Proj(_, _, a) | E::MData(_, a) => todo.push(a),
+                _ => {}
+            }
+        }
+        None
+    }
+
     /// `instantiateMVars` and `Meta.check` under `withTrackingZetaDelta` (Lean's `preprocess` in `MutualClosure`), the
     /// let variables unfolded added to `zeta`.
     fn closure_preprocess(&mut self, e: Expr, zeta: &mut FxHashSet<u32>) -> R<Expr> {
@@ -238,6 +284,13 @@ impl<C: Core> Elab<C> {
         let saved_lctx = self.m.lctx();
         let mut zeta = FxHashSet::default();
         let mut lrs = self.take_let_recs();
+        // `instantiateMVarsAtLetRecToLift`.
+        for lr in lrs.iter_mut() {
+            lr.ty = self.m.instantiate_mvars(lr.ty);
+            lr.val = self.m.instantiate_mvars(lr.val);
+        }
+        let fun_locals: Vec<u32> = mains.iter().filter_map(|m| m.fun_local).collect();
+        self.check_let_recs_to_lift_types(&fun_locals, &lrs)?;
         for lr in lrs.iter_mut() {
             self.m.set_lctx(lr.lctx);
             lr.ty = self.closure_preprocess(lr.ty, &mut zeta)?;
@@ -255,7 +308,6 @@ impl<C: Core> Elab<C> {
         };
         let mut headers: Vec<Expr> = mains.iter().map(|m| self.m.instantiate_mvars(m.header)).collect();
         let mut values: Vec<Expr> = mains.iter().map(|m| self.m.instantiate_mvars(m.value)).collect();
-        let fun_locals: Vec<u32> = mains.iter().filter_map(|m| m.fun_local).collect();
         // `withUsed`: the section variables the declarations and the `let rec`s use (a theorem's: its header's).
         let used = match main0.used.clone().filter(|_| mains.len() == 1) {
             Some(u) => u,
