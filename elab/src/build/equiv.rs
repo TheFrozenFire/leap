@@ -600,7 +600,7 @@ pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Repo
         let namespaces: FxHashSet<&String> = r.aux_namespaces[side].iter().collect();
         let mut m = FxHashMap::default();
         for l in s.lines().filter(|l| !l.is_empty()) {
-            let v: serde_json::Value = serde_json::from_str(l).expect("a JSON record");
+            let v: serde_json::Value = crate::json::J::parse(l).to_value();
             if mentions(&v, &one_sided) || v.get("namespace").is_some_and(|n| namespaces.contains(&canonical(n))) {
                 continue;
             }
@@ -632,7 +632,7 @@ pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Repo
     let mut back: FxHashMap<String, String> = FxHashMap::default();
     let mut used = vec![false; extra.len()];
     for m in missing {
-        let mv: serde_json::Value = serde_json::from_str(&m).expect("a JSON record");
+        let mv: serde_json::Value = crate::json::J::parse(&m).to_value();
         let (ms, mn) = scoped_skeleton(&mv);
         let mut found = None;
         if !mn.is_empty() {
@@ -640,7 +640,7 @@ pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Repo
                 if used[j] {
                     continue;
                 }
-                let ev: serde_json::Value = serde_json::from_str(e).expect("a JSON record");
+                let ev: serde_json::Value = crate::json::J::parse(e).to_value();
                 let (es, en) = scoped_skeleton(&ev);
                 if es != ms || en.len() != mn.len() {
                     continue;

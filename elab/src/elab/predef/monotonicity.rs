@@ -42,7 +42,7 @@ impl<C: Core> Elab<C> {
         let keys = r?;
         let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
         let rec = crate::record::Record::PartialFixpointMonotone { name: decl, keys, scope };
-        self.new_entries.push(rec);
+        self.pend_entry(rec);
         Ok(())
     }
 
