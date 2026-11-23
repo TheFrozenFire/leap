@@ -165,8 +165,11 @@ pub trait Interp {
     fn names(&self) -> &Names;
     fn names_mut(&mut self) -> &mut Names;
     fn pred(&mut self, f: &V, arg: Arg) -> Result<bool, String>;
-    /// The parser declarations (`Parser`, `TrailingParser`, `ParserDescr`, `TrailingParserDescr`) a name
-    /// resolves to in the elaborator's scope, with `opened` opened before it (`resolveGlobalName`).
+    /// Whether `n` is a parser declaration (of type `Parser`, `TrailingParser`, `ParserDescr` or
+    /// `TrailingParserDescr`).
+    fn is_parser_decl(&mut self, n: Name) -> bool;
+    /// The parser declarations a name resolves to without fields in the elaborator's scope, with `opened` opened
+    /// last (`resolveGlobalName`).
     fn resolve_parser(&mut self, id: Name, opened: &[Name]) -> Vec<Name>;
     /// `ResolveName.resolveNamespace` in the elaborator's scope, with `opened` opened before it.
     fn resolve_namespace(&mut self, id: Name, opened: &[Name]) -> Vec<Name>;
@@ -1321,15 +1324,24 @@ impl<'a> Engine<'a> {
                 if n < *offset as usize + 1 {
                     return s.mk_unexpected("failed to determine parser using syntax stack, stack is too small", true);
                 }
-                let Stx::Ident(_, _, id, _) = s.stack[s.drop + n - *offset as usize - 1].clone() else {
+                let Stx::Ident(_, _, id, pre) = s.stack[s.drop + n - *offset as usize - 1].clone() else {
                     return s.mk_unexpected("failed to determine parser using syntax stack, the specified element on the stack is not an identifier", true);
                 };
-                // `resolveParserNameCore`: a category, or else the parser declarations the name resolves to.
+                // `resolveParserNameCore`: a preresolved parser declaration, a category, the parser declarations the
+                // name resolves to, and last an alias.
+                let preresolved = pre.iter().find_map(|p| match p {
+                    crate::syntax::Pre::Decl(d, fields) if fields.is_empty() && self.rt.is_parser_decl(*d) => Some(*d),
+                    _ => None,
+                });
                 let cat = self.rt.names().erase_macro_scopes(id);
-                if c.scope.cats.contains_key(&cat) {
+                if preresolved.is_none() && c.scope.cats.contains_key(&cat) {
                     self.category(cat, c, s);
                 } else {
-                    match self.rt.resolve_parser(id, &c.opened).as_slice() {
+                    let resolved = match preresolved {
+                        Some(d) => vec![d],
+                        None => self.rt.resolve_parser(id, &c.opened),
+                    };
+                    match resolved.as_slice() {
                         [] if self.g.aliases.contains_key(&cat) => {
                             let p = self.g.aliases[&cat];
                             self.run(p, c, s);

@@ -162,9 +162,14 @@ pub struct OuterScope {
 /// that the parser can intern names meanwhile.
 pub struct NsView<'a> {
     pub scope: &'a Scope,
-    pub namespaces: &'a crate::name::NameSet,
+    /// The environment's namespaces, `protected` names and aliases.
+    pub info: &'a crate::info::Info,
     /// The namespaces the file's `namespace` and `section` commands registered.
     pub file: &'a rustc_hash::FxHashSet<Name>,
+    /// The module, whether it is a `module` file, and its effective `import all` modules (`resolvePrivateName`).
+    pub module: Name,
+    pub module_file: bool,
+    pub import_all: &'a [Name],
 }
 
 impl crate::parse::eval::NsScope for NsView<'_> {
@@ -180,7 +185,22 @@ impl crate::parse::eval::NsScope for NsView<'_> {
             .collect()
     }
     fn is_namespace(&self, n: Name) -> bool {
-        self.namespaces.contains(&n) || self.file.contains(&n)
+        self.info.namespaces.contains(&n) || self.file.contains(&n)
+    }
+    fn resolve_global(&self, names: &mut crate::name::Names, env: &crate::env::Env, id: Name, opened: &[Name]) -> Vec<(Name, Vec<Name>)> {
+        let mut private_modules = vec![self.module];
+        if self.module_file {
+            private_modules.extend(self.import_all.iter().copied());
+        }
+        let opens = if opened.is_empty() {
+            self.scope.opens.clone()
+        } else {
+            let mut opens = (*self.scope.opens).clone();
+            opens.extend(opened.iter().map(|&ns| super::OpenDecl::Simple(ns, Vec::new())));
+            std::rc::Rc::new(opens)
+        };
+        let mut g = super::resolve::EnvNames { names, env, info: Some(self.info), private_modules, opens };
+        super::resolve::resolve_global_name(&mut g, self.scope.ns, id)
     }
 }
 
@@ -2500,7 +2520,7 @@ impl<C: Core> Elab<C> {
 
     /// The scope as the parser sees it.
     pub fn ns_scope(&self) -> NsView<'_> {
-        NsView { scope: &self.scope, namespaces: &self.m.info().namespaces, file: &self.file_namespaces }
+        NsView { scope: &self.scope, info: self.m.info(), file: &self.file_namespaces, module: self.module, module_file: self.module_file, import_all: self.m.import_all_modules() }
     }
 
     /// The scope commands: `namespace`, `section`, `end`, `open`, `variable`, `universe`, `include`, `omit`,

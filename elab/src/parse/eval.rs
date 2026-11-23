@@ -1184,6 +1184,9 @@ pub trait NsScope {
     fn current(&self) -> Name;
     fn opened(&self) -> Vec<Name>;
     fn is_namespace(&self, n: Name) -> bool;
+    /// Lean's `resolveGlobalName` in this scope with exporting unset (`resolveParserName (unsetExporting := true)`),
+    /// the namespaces `opened` (an enclosing `open … in`) opened last.
+    fn resolve_global(&self, names: &mut Names, env: &Env, id: Name, opened: &[Name]) -> Vec<(Name, Vec<Name>)>;
 }
 
 impl<'a> Rt<'a> {
@@ -1209,31 +1212,13 @@ impl Interp for Rt<'_> {
         };
         e.apply(f.clone(), Eval::thunk(a)).and_then(|v| e.bool(&Eval::thunk(v)))
     }
-    fn resolve_parser(&mut self, id: Name, opened: &[Name]) -> Vec<Name> {
-        let ns = self.ns;
+    fn is_parser_decl(&mut self, n: Name) -> bool {
         let parser_types: Vec<Name> = ["Lean.Parser.Parser", "Lean.Parser.TrailingParser", "Lean.ParserDescr", "Lean.TrailingParserDescr"].iter().map(|t| self.names.of(t)).collect();
-        let is_parser = |n: Name| self.env.get(n).is_some_and(|c| matches!(self.ex.get(c.ty), crate::expr::E::Const(t, _) if parser_types.contains(&t)));
-        // `resolveGlobalName`: the name in the innermost enclosing namespace that has it, and in the open ones.
-        let mut out = Vec::new();
-        let mut cur = ns.current();
-        loop {
-            let n = self.names.append(cur, id);
-            if is_parser(n) {
-                out.push(n);
-                break;
-            }
-            if cur.is_anon() {
-                break;
-            }
-            cur = self.names.prefix(cur);
-        }
-        for o in opened.iter().copied().chain(ns.opened()) {
-            let n = self.names.append(o, id);
-            if is_parser(n) && !out.contains(&n) {
-                out.push(n);
-            }
-        }
-        out
+        self.env.get(n).is_some_and(|c| matches!(self.ex.get(c.ty), crate::expr::E::Const(t, _) if parser_types.contains(&t)))
+    }
+    fn resolve_parser(&mut self, id: Name, opened: &[Name]) -> Vec<Name> {
+        let resolved = self.ns.resolve_global(self.names, self.env, id, opened);
+        resolved.into_iter().filter(|(n, fields)| fields.is_empty() && self.is_parser_decl(*n)).map(|(n, _)| n).collect()
     }
     fn resolve_namespace(&mut self, id: Name, opened: &[Name]) -> Vec<Name> {
         let ns = self.ns;

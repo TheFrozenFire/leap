@@ -157,7 +157,7 @@ fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &P
         let header = fe.is_none();
         let want = if header { &v["header"] } else { &v["stx"] };
         let got = {
-            let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
+            let ns = crate::elab::command::NsView { scope: &e.scope, info: &e.m.info, file: &e.file_namespaces, module: e.module, module_file: e.module_file, import_all: &e.m.import_all_modules };
             let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot: None };
             match &mut fe {
                 None => {

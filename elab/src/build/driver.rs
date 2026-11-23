@@ -606,7 +606,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     let boot = cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
     let i0 = crate::instr::raw();
     let (mut fe, header) = {
-        let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
+        let ns = crate::elab::command::NsView { scope: &e.scope, info: &e.m.info, file: &e.file_namespaces, module: e.module, module_file: e.module_file, import_all: &e.m.import_all_modules };
         let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
         let (mut fe, header) = Frontend::new(&cx.ps, &mut src, &text, &ns);
         if crate::tactic_dump::enabled() {
@@ -635,7 +635,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
         let i0 = crate::instr::raw();
         let start = fe.file.pos as usize;
         let stx = {
-            let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
+            let ns = crate::elab::command::NsView { scope: &e.scope, info: &e.m.info, file: &e.file_namespaces, module: e.module, module_file: e.module_file, import_all: &e.m.import_all_modules };
             let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
             fe.next_command(&mut cx.ps, &mut src, &ns)
         };

@@ -134,6 +134,12 @@ impl NsScope for NsTrack<'_> {
     fn is_namespace(&self, n: Name) -> bool {
         self.namespaces.contains(&n)
     }
+    /// The file's `namespace`, `section` and `open` commands only: no aliases, `protected` names or private names.
+    fn resolve_global(&self, names: &mut Names, env: &crate::env::Env, id: Name, opened: &[Name]) -> Vec<(Name, Vec<Name>)> {
+        let opens = Rc::new(self.opened.iter().chain(opened).map(|&ns| crate::elab::OpenDecl::Simple(ns, Vec::new())).collect());
+        let mut g = crate::elab::resolve::EnvNames { names, env, info: None, private_modules: Vec::new(), opens };
+        crate::elab::resolve::resolve_global_name(&mut g, self.cur, id)
+    }
 }
 
 impl<'a> NsTrack<'a> {
