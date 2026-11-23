@@ -494,20 +494,40 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.elab_builtin_term(stx, expected) {
             return r;
         }
-        // `elabTermAux`'s `expandMacroImpl?`: a macro the command's expansion did not reach (syntax Lean code
-        // elaborates), expanded with the fresh scope its try takes and its expansion elaborated.
+        Err(Ex::UnsupportedSyntax)
+    }
+
+    /// The rest of Lean's `elabTermAux` for a term no native elaborator takes (`elab_dispatch`'s
+    /// `Ex::UnsupportedSyntax`): a macro the command's expansion did not reach (syntax Lean code elaborates),
+    /// expanded (`expandMacroImpl?`, its error propagating) and its expansion elaborated; else Lean's elaborators of
+    /// the kind in `elabUsingElabFns`, recovered under `errToSorry` (`elabUsingElabFnsAux`); else its error for a
+    /// kind without elaborators, which `errToSorry` does not turn into `sorry`. `saved` is the state to postpone from.
+    pub(super) fn elab_term_without_builtin(&mut self, stx: &Syntax, expected: Option<Expr>, saved: Option<&super::app::ElabSaved<C>>) -> R<Expr> {
         match self.lean_meta_expand_macro(stx) {
             Some(Ok(x)) => return self.with_macro_expansion_info(stx, &x, |me| me.elab_term(&x, expected, true, true)),
             Some(Err(e)) => return Err(e),
             None => {}
         }
-        if let Some(r) = self.lean_meta_term(stx, expected) {
-            return r;
+        let k = stx.kind();
+        let kind = if stx.is_ident() { self.m.st().names.of("ident") } else { k };
+        let r = self.with_term_info_context(super::info_tree::Elaborator::TermKind(kind), stx, expected, |me| {
+            match (me.lean_meta_term(stx, expected), saved) {
+                (None, _) => Err(Ex::UnsupportedSyntax),
+                (Some(Err(Ex::Postpone)), Some(s)) if me.may_postpone => {
+                    me.restore_elab(s);
+                    me.postpone_elab(stx, expected)
+                }
+                (Some(r), _) => me.recover_elab_fn(r, expected),
+            }
+        });
+        match r {
+            Err(Ex::UnsupportedSyntax) => {
+                use crate::meta::msg_data::MsgData;
+                self.throw_msg(crate::md!["elaboration function for `", MsgData::Name(k), "` has not been implemented",
+                    MsgData::Nest(2, Box::new(crate::md![MsgData::Line, MsgData::Syntax(stx.clone())]))])
+            }
+            r => r,
         }
-        // `elabUsingElabFns` with no elaborator of the kind.
-        use crate::meta::msg_data::MsgData;
-        self.throw_msg(crate::md!["elaboration function for `", MsgData::Name(k), "` has not been implemented",
-            MsgData::Nest(2, Box::new(crate::md![MsgData::Line, MsgData::Syntax(stx.clone())]))])
     }
 
     /// Lean's `elabDefaultOrNonempty`: `default` of the expected type (`Inhabited`), else `Classical.ofNonempty`

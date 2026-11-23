@@ -1246,6 +1246,17 @@ impl<C: Core> Elab<C> {
         self.with_ref(header_ref, |_| err(msg))
     }
 
+    /// `elabMutualDef`'s `catch ex => logException ex` around the bodies (`elabFunValues`): an error or an abort is
+    /// logged, and each value becomes a `sorry` of its header at its name; runtime errors and the other exceptions
+    /// propagate.
+    pub(super) fn log_fun_values_failure(&mut self, ex: crate::meta::Ex) -> R<()> {
+        use crate::meta::Ex;
+        match ex {
+            Ex::Error(_) | Ex::Abort | Ex::AbortTerm | Ex::AbortTactic if !ex.is_runtime() => self.log_exception(&ex),
+            ex => Err(ex),
+        }
+    }
+
     /// `Term.expandDeclId` under `reference`: no section variable has the declaration's short name `short`.
     pub(super) fn check_not_section_var(&mut self, reference: &Syntax, short: Name) -> R<()> {
         if !self.scope.vars.iter().any(|v| v.name == short) {
@@ -1468,9 +1479,14 @@ impl<C: Core> Elab<C> {
             self.module_matchers.truncate(matchers);
         }
         self.m.set_lctx(saved);
-        let body = body?;
         let header = self.m.instantiate_mvars(header);
-        let value = self.m.mk_lambda(&bfvars, body)?;
+        let value = match body {
+            Ok(body) => self.m.mk_lambda(&bfvars, body)?,
+            Err(ex) => {
+                self.log_fun_values_failure(ex)?;
+                self.with_ref(decl_id, |me| me.mk_labeled_sorry(header, true, true))?
+            }
+        };
         if let Some(included) = &used_for_thm {
             self.warn_unused_section_vars(decl, self.decl_name, header, value, &var_ids, included)?;
         }
