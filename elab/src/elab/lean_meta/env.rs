@@ -1412,6 +1412,12 @@ pub fn added_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O)
     bind_constants(rt, names.iter().copied().map(|name| (name, true)), state_ref)
 }
 
+/// Lean code's state reference `state_ref` sees the constants `names` a memoized realization made (`realizeConst`'s
+/// replay): leaving that environment does not take them out of the module.
+pub fn replayed_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O) -> Option<usize> {
+    bind_constants(rt, names.iter().copied().map(|name| (name, false)), state_ref)
+}
+
 fn bind_constants<C: Core>(rt: &mut Rt<H<C>>, names: impl ExactSizeIterator<Item = (Name, bool)>, state_ref: O) -> Option<usize> {
     if names.len() == 0 {
         return None;
@@ -5048,7 +5054,7 @@ fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u6
     if !rt.elab().realizes(n) {
         // The memoized realization, replayed into the caller's environment.
         if let Some(made) = rt.elab().realized_by.get(&n).cloned() {
-            added_constants(rt, &made, a[6] as O);
+            replayed_constants(rt, &made, a[6] as O);
         }
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }

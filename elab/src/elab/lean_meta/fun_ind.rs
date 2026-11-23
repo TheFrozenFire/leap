@@ -34,7 +34,7 @@ fn get_fun_induct_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
         (true, false) => "fun_cases",
         (true, true) => "fun_cases_unfolding",
     };
-    let (principle, added, success) = super::boundary::for_core_state(rt, a[4] as O, |rt| {
+    let (principle, added, replays, success) = super::boundary::for_core_state(rt, a[4] as O, |rt| {
         let e = rt.elab();
         let principle = e.m.st().names.str(name, suffix);
         let consts = e.effects.consts.len();
@@ -51,10 +51,11 @@ fn get_fun_induct_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
         e.m.set_transparency(saved_transparency);
         let mut added: Vec<_> = e.effects.consts[consts..].iter().map(|c| c.name).collect();
         added.extend(e.aux_decls[aux..].iter().map(|c| c.name));
-        added.extend(e.replayed.drain(replayed.min(e.replayed.len())..));
-        (principle, added, result.is_ok() && e.m.find(principle).is_some())
+        let replays: Vec<_> = { let at = replayed.min(e.replayed.len()); e.replayed.drain(at..).collect() };
+        (principle, added, replays, result.is_ok() && e.m.find(principle).is_some())
     });
     env::added_constants(rt, &added, a[4] as O);
+    env::replayed_constants(rt, &replays, a[4] as O);
     let result = if success {
         let name = lean_name(&mut rt.host, principle);
         inc(name);

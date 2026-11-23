@@ -54,11 +54,12 @@ pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f:
         let e = rt.elab();
         let mut added: Vec<Name> = e.effects.consts[consts..].iter().map(|c| c.name).collect();
         added.extend(e.aux_decls[aux..].iter().map(|c| c.name));
-        // What the realizations found made already, in the caller's environment too (`realizeConst`'s replay).
-        added.extend(e.replayed.drain(replayed.min(e.replayed.len())..));
         added
     };
     super::env::added_constants(rt, &added, state);
+    // What the realizations found made already, in the caller's environment too (`realizeConst`'s replay).
+    let replays: Vec<Name> = { let e = rt.elab(); let at = replayed.min(e.replayed.len()); e.replayed.drain(at..).collect() };
+    super::env::replayed_constants(rt, &replays, state);
     if super::file_build() && !added.is_empty() {
         use crate::record::{Record, Tag};
         let realized_tag = |record: &Record| {
