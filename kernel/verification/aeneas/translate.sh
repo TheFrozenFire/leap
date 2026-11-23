@@ -19,6 +19,7 @@ mkdir -p "$(dirname "$llbc")"
 #   checked by check_run) and joining the workers' results.
 # - snapshot and flat: trusted base production, file I/O, envelope validation,
 #   record codecs and allocation. Their entry points do not check declarations.
+# - parse::trusted: stock NDJSON ingestion for bootstrap sections and export bases.
 # - storage::producer: whole-map enumeration used only to write trusted bases.
 # - storage::packed: decoder function pointers and OnceLock page initialization.
 #   Pages<T> denotes a fixed sequence; get(i) returns its ith value unchanged by
@@ -61,6 +62,7 @@ cd "$kernel"
 "${CHARON:?}" cargo --preset=aeneas --no-code-duplication --monomorphize-mut=except-types \
   --exclude=leap_kernel::parse::artifact::io \
   --exclude=leap_kernel::parse::views::bootstrap \
+  --exclude=leap_kernel::parse::trusted \
   "${opaque[@]/#/--opaque=}" --include=core::result::_::and_then --dest-file "$llbc"
 # Aeneas translates the function bodies sequentially: in parallel the translation takes several
 # times longer.
