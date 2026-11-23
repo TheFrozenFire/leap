@@ -1456,8 +1456,7 @@ fn partial_declarations_reject_unsafe_constants() {
 "#;
     let run = |safety: &str, value: u32| {
         let mut i = input();
-        i.read(PREFIX.as_bytes(), None).unwrap();
-        i.read(base.as_bytes(), None).unwrap();
+        i.read(format!("{PREFIX}{base}").as_bytes(), None).unwrap();
         let mut doc = Document::default();
         let json = format!(
             r#"{{"def":{{"name":1,"levelParams":[],"type":0,"value":{value},"hints":"opaque","safety":"{safety}","all":[1]}}}}"#
