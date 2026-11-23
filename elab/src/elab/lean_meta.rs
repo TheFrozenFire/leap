@@ -256,6 +256,11 @@ pub struct MetaHost<C: Core> {
     command: bool,
     /// Where the auxiliary declarations the running command's Lean code has the native elaborator make start.
     command_aux: usize,
+    /// For each branch of Lean code running, innermost last, the constants epoch it started at: its Lean command,
+    /// its task, or the native call from Lean code that runs it. Native work for Lean code that went back to an
+    /// earlier environment forgets the constants that environment does not see, back to the innermost start; what
+    /// is older belongs to the branches around it, whose native frames hold their positions in the module's lists.
+    forget_floors: Vec<usize>,
     /// The extensions whose entries become records (`LeapMeta.recordExtensions`), on first use.
     record_exts: Option<Vec<String>>,
     /// The Lean attribute running whose declarations must be native, except realizations for visible declarations.
@@ -379,6 +384,7 @@ struct TaskCalls<C: Core> {
     realizing: Vec<Option<crate::name::Name>>,
     command: bool,
     command_aux: usize,
+    forget_floors: Vec<usize>,
     adds_native: Option<String>,
     eval_envs: Vec<O>,
     eval_envs_held: Vec<Obj>,
@@ -411,6 +417,7 @@ impl<C: Core> TaskContext<C> {
                 realizing: h.realizing.clone(),
                 command: h.command,
                 command_aux: h.command_aux,
+                forget_floors: Vec::new(),
                 adds_native: h.adds_native.clone(),
                 eval_envs: h.eval_envs.clone(),
                 eval_envs_held: held,
@@ -465,7 +472,7 @@ impl<C: Core> TaskContext<C> {
         let h = &mut rt.host;
         let c = &mut self.calls;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut h.$f, &mut c.$f);)* } }
-        fields!(tasks, core_depth, simp_runs, parsing, info_conv, realizing, command, command_aux, adds_native, eval_envs,
+        fields!(tasks, core_depth, simp_runs, parsing, info_conv, realizing, command, command_aux, forget_floors, adds_native, eval_envs,
             eval_envs_held, term_states, unfold_failure, fresh_marks, message_scope, forward_depth, forwarded_parser_entries);
         // Native code holds the cell; the task's Lean caller is its value.
         c.core_state = h.core_state.replace(c.core_state);
@@ -529,9 +536,12 @@ impl<C: Core> Host for MetaHost<C> {
         e.aux_name_parents.push(e.aux_name_idx);
         e.aux_name_idx = 1;
         rt.host.tasks.push(mark);
+        let epoch = rt.host.exts.epoch();
+        rt.host.forget_floors.push(epoch);
     }
     fn task_end(rt: &mut Rt<Self>) {
         let (decls, lemmas, matchers, idx, parents, hb) = rt.host.tasks.pop().expect("a task began");
+        rt.host.forget_floors.pop();
         let made: Vec<crate::name::Name> = {
             let e = rt.elab();
             let decls = e.aux_decls[decls..].iter().map(|d| d.name);
@@ -1142,6 +1152,7 @@ impl<C: Core> Meta<C> {
             realizing: Vec::new(),
             command: false,
             command_aux: 0,
+            forget_floors: Vec::new(),
             record_exts: None,
             adds_native: None,
             tasks: Vec::new(),
@@ -1644,12 +1655,14 @@ impl<C: Core> Meta<C> {
         rt.host.command = true;
         let queued = rt.elab().aux_decls.len();
         let aux = std::mem::replace(&mut rt.host.command_aux, queued);
+        rt.host.forget_floors.push(epoch0);
         let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
         let parent_scope_frame = rt.host.scope_frame.replace(scopes::CommandFrame::default());
         let r = rt.call(run, &args);
         let scope_frame = std::mem::replace(&mut rt.host.scope_frame, parent_scope_frame).unwrap();
         rt.host.exts.frames_epoch = frames0;
         rt.host.command_aux = aux;
+        rt.host.forget_floors.pop();
         rt.host.command = false;
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()));
         if rt.elab().reset_generation == generation {
@@ -2078,6 +2091,12 @@ fn interpreted_report<C: Core>(rt: &Rt<MetaHost<C>>) {
 /// `_eval`), so they leave the module with their auxiliary declarations, and the records go with their layers
 /// (`layers`), as with the environment that had them.
 pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
+    forget_unseen_constants(rt, epoch0, env)?;
+    layers::drop_unseen(rt, epoch0, env)
+}
+
+/// `forget_unseen`'s constants, with their auxiliary declarations.
+pub(super) fn forget_unseen_constants<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
     let dropped = env::dropped_constants(rt, epoch0, env).map_err(|Trap(t)| t)?;
     rt.elab().m.forget_consts(&dropped)?;
     for n in dropped {
@@ -2088,7 +2107,7 @@ pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, en
         e.module_matchers.retain(|a| a.name != n);
         e.unregister_name_prefixes(n);
     }
-    layers::drop_unseen(rt, epoch0, env)
+    Ok(())
 }
 
 /// The records of the layers Lean code entered native work in so far are the module's (`Elab::take_effects`).
@@ -2218,11 +2237,26 @@ pub fn export_module_entries<C: Core>(e: &mut Elab<C>, consts: &[crate::name::Na
     assert!(file_build(), "module entries outside a file build");
     let rt = &mut meta.rt;
     let root = env::State(env::module_export(rt, is_module, consts).map_err(|Trap(t)| format!("meta layer: exporting entries: {t}"))?);
+    compact_entries(rt, &module, root.0).map(Some)
+}
+
+/// What stock's build of `module` exports to the persistent extensions without records (`env::stand_in_export`),
+/// as the region of a stand-in's artifact.
+pub fn export_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result<Option<lean_rt::region::Compacted>, String> {
+    let Some(mut meta) = Meta::enter(e) else { return Ok(None); };
+    assert!(file_build(), "module entries outside a file build");
+    let rt = &mut meta.rt;
+    let root = env::State(env::stand_in_export(rt, module)?);
+    compact_entries(rt, module, root.0).map(Some)
+}
+
+/// The objects reachable from `root` as a compacted region at `module`'s preferred address.
+fn compact_entries<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, root: O) -> Result<lean_rt::region::Compacted, String> {
     let hash = blake3::hash(module.as_bytes());
     // Keep preferred mappings below the 47-bit user-address ceiling, away from low executable mappings.
     let base = (1usize << 32) + (((u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("8 bytes")) % (1 << 30)) << 16) as usize);
-    lean_rt::region::compact(root.0, base, &mut |o| handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw).map_err(|Trap(t)| t))
-        .map(Some).map_err(|e| format!("meta layer: compacting the module's entries: {e}"))
+    lean_rt::region::compact(root, base, &mut |o| handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw).map_err(|Trap(t)| t))
+        .map_err(|e| format!("meta layer: compacting the module's entries: {e}"))
 }
 
 /// Map the entries region of `artifact`, the artifact of `module`.
@@ -2349,13 +2383,12 @@ pub fn native_env(args: &[String]) {
     lean_native::build_env(&images, args[2] == "profile", indirect, &cache_dir().join("native"), std::path::Path::new(&args[0])).unwrap_or_else(|e| panic!("{e}"));
 }
 
-/// Take what stock's `.olean` of `module` exports to the persistent extensions without records, for a stand-in.
-pub fn stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result<(), String> {
-    let Some(mut meta) = Meta::enter(e) else { return Ok(()) };
-    if !file_build() {
-        return Ok(());
-    }
-    env::add_stand_in_entries(&mut meta.rt, module)
+/// Install the entries of a stand-in this process just installed, from its artifact.
+pub(crate) fn install_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact) -> Result<(), String> {
+    let mut meta = Meta::enter(e).ok_or("a file build without the meta layer")?;
+    let region = map_entries(module, artifact)?;
+    env::add_stand_in_entries(&mut meta.rt, module, region.root);
+    Ok(())
 }
 
 /// A file build's imports for the meta layer (the dependencies' modules its project imports; `run` reads them from

@@ -152,6 +152,65 @@ fn restored_module_keeps_functional_induction() {
     assert_eq!(statuses(&second, &stderr), ["CompPoly"], "Bytes is restored, not elaborated");
 }
 
+/// The stand-in tests stand stock's `CompPoly.Data.Classes.LawfulBEq` in: it imports only `Mathlib.Init`, which the
+/// fixture's kernel base has.
+/// A module that fails is stood in for by stock's version, whose artifact (origin stand-in) another lane restores
+/// instead of installing stock's export again; its importer builds on it, measured on stand-ins.
+#[test]
+fn stand_in_restores_from_its_artifact() {
+    let project = fixture_on_stock(&[
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/stand_in_failing.lean")),
+        ("CompPoly", include_str!("fixtures/stand_in_importer.lean")),
+    ], &["CompPoly.Data.Classes.LawfulBEq"]);
+    let checkpoints = project.0.join("checkpoints");
+    std::fs::create_dir(&checkpoints).unwrap();
+    let first = project.0.join("out1");
+    run_build(&project, &first, "CompPoly.Data.Classes.LawfulBEq", &[("LEAP_BUILD_STRIPE", "1/2".into()), ("LEAP_BUILD_CHECKPOINTS", checkpoints.clone())]);
+    let first_rows = rows(&first);
+    assert_eq!(first_rows.len(), 1, "{first_rows:?}");
+    assert_eq!(first_rows[0]["standIn"], true, "{first_rows:?}");
+    let hash = leap_elab::artifact::of_hex(first_rows[0]["artifact"].as_str().unwrap()).unwrap();
+    let artifact = leap_elab::artifact::Artifact::open(&checkpoints.join("artifacts"), &hash).unwrap();
+    assert_eq!(artifact.header.origin, leap_elab::artifact::Origin::StandIn);
+    let second = project.0.join("out0");
+    let stderr = run_build(&project, &second, "CompPoly", &[("LEAP_BUILD_STRIPE", "0/2".into()), ("LEAP_BUILD_CHECKPOINTS", checkpoints)]);
+    let rows = rows(&second);
+    assert_eq!(rows.len(), 1, "the stand-in is restored, not installed again: {rows:?}\n{stderr}");
+    assert_eq!(rows[0]["module"], "CompPoly");
+    assert_eq!(rows[0]["status"], "built", "{rows:?}\n{stderr}");
+    assert_eq!(rows[0]["onStandIns"], true);
+    let restores: Vec<_> = trace(&second).into_iter().filter(|u| u["stage"] == "restore").collect();
+    assert_eq!(restores.len(), 1, "{restores:?}");
+    assert_eq!(restores[0]["module"], "CompPoly.Data.Classes.LawfulBEq");
+}
+
+/// A module that builds but differs from stock's is stood in for by stock's version: the row keeps that its own build
+/// was incompatible, and its importer builds on imports equivalent to stock's.
+#[test]
+fn incompatible_module_is_stood_in() {
+    let project = fixture_on_stock(&[
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/stand_in_incompatible.lean")),
+        ("CompPoly", include_str!("fixtures/stand_in_importer.lean")),
+    ], &["CompPoly.Data.Classes.LawfulBEq"]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "CompPoly", &[]);
+    let rows = rows(&out);
+    let row = |m: &str| rows.iter().find(|r| r["module"] == m).unwrap_or_else(|| panic!("{m}: {rows:?}\n{stderr}"));
+    let bias = row("CompPoly.Data.Classes.LawfulBEq");
+    assert_eq!((&bias["status"], &bias["compatible"], &bias["standIn"]), (&"built".into(), &false.into(), &true.into()), "{bias}");
+    let hash = leap_elab::artifact::of_hex(bias["artifact"].as_str().unwrap()).unwrap();
+    let artifact = leap_elab::artifact::Artifact::open(&out.join("artifacts"), &hash).unwrap();
+    assert_eq!(artifact.header.origin, leap_elab::artifact::Origin::StandIn);
+    let root = row("CompPoly");
+    assert_eq!((&root["status"], &root["onStandIns"]), (&"built".into(), &true.into()), "{root}");
+    let imports = leap_elab::artifact::Artifact::open(&out.join("artifacts"), &leap_elab::artifact::of_hex(root["artifact"].as_str().unwrap()).unwrap()).unwrap();
+    assert_eq!(imports.header.manifest.iter().find(|i| i.module == "CompPoly.Data.Classes.LawfulBEq").map(|i| (i.hash, i.stand_in)), Some((hash, true)));
+}
+
+fn rows(out: &std::path::Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(out.join("status.jsonl")).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+}
+
 /// Lanes build the modules between them: one status row and one set of trace units per module, and a startup unit
 /// charged per core.
 #[test]
@@ -221,36 +280,68 @@ fn ir_names(project: &Project, module: &str) -> Vec<String> {
         })
 }
 
-/// The fixture uses the pinned declaration data and supplies its own `import all` edges.
-fn fixture_export(project: &Project, stock: PathBuf, files: &[(&str, &str)]) -> PathBuf {
-    let private_imports: Vec<_> = files.iter().flat_map(|&(module, source)| {
-        source.lines().filter_map(move |line| line.strip_prefix("import all ").map(|name| (module, name)))
-    }).collect();
-    if private_imports.is_empty() {
-        return stock;
-    }
-    let stage = project.0.join("modules");
-    std::fs::create_dir(&stage).unwrap();
-    for entry in std::fs::read_dir(&stock).unwrap() {
-        let entry = entry.unwrap();
-        if entry.file_name() != "imports.txt" {
+/// Stage the pinned dependency data in `project` (export, metadata, parser export), with each fixture's own `import all`
+/// edges.
+fn stage_inputs(project: &Project, files: &[(&str, &str)]) {
+    let env = scratch().join("verif-elab/comppoly-env");
+    for (dir, from) in [("export", env.join("modules")), ("meta", env.join("meta"))] {
+        let stage = project.0.join(dir);
+        std::fs::create_dir(&stage).unwrap();
+        for entry in std::fs::read_dir(&from).unwrap() {
+            let entry = entry.unwrap();
             std::os::unix::fs::symlink(entry.path(), stage.join(entry.file_name())).unwrap();
         }
     }
-    let modules = std::fs::read_to_string(stock.join("modules.txt")).unwrap();
+    std::fs::copy(scratch().join("parse/stock/comppoly/export.jsonl"), project.0.join("parse.jsonl")).unwrap();
+    let export = project.0.join("export");
+    let modules = std::fs::read_to_string(export.join("modules.txt")).unwrap();
     let index = |name: &str| modules.lines().position(|line| line == name).unwrap();
-    let imports = std::fs::read_to_string(stock.join("imports.txt")).unwrap();
+    let imports = std::fs::read_to_string(export.join("imports.txt")).unwrap();
     let mut rows: Vec<String> = imports.lines().map(str::to_owned).collect();
-    for (module, imported) in private_imports {
-        let row = &mut rows[index(module)];
-        let imported = index(imported).to_string();
-        assert!(row.split_whitespace().any(|edge| import_index(edge) == imported));
-        *row = row.split_whitespace().map(|edge| {
-            if import_index(edge) == imported { format!("{imported}a") } else { edge.to_owned() }
-        }).collect::<Vec<_>>().join(" ");
+    for &(module, source) in files {
+        for imported in source.lines().filter_map(|line| line.strip_prefix("import all ")) {
+            let row = &mut rows[index(module)];
+            let imported = index(imported).to_string();
+            assert!(row.split_whitespace().any(|edge| import_index(edge) == imported));
+            *row = row.split_whitespace().map(|edge| {
+                if import_index(edge) == imported { format!("{imported}a") } else { edge.to_owned() }
+            }).collect::<Vec<_>>().join(" ");
+        }
     }
-    std::fs::write(stage.join("imports.txt"), rows.join("\n") + "\n").unwrap();
-    stage
+    replace(&export.join("imports.txt"), (rows.join("\n") + "\n").as_bytes());
+}
+
+/// Replace a staged file (a link into the pinned data) with `bytes`.
+fn replace(path: &std::path::Path, bytes: &[u8]) {
+    std::fs::remove_file(path).unwrap();
+    std::fs::write(path, bytes).unwrap();
+}
+
+/// Make a fixture's own build of `module` the stock data the build compares it with: the fixture is stock's version of
+/// itself, so the build keeps it.
+fn adopt_reference(project: &Project, module: &str) {
+    let out = project.0.join(format!("reference-{module}"));
+    let stderr = run_build(project, &out, module, &[]);
+    let row = rows(&out).into_iter().find(|r| r["module"] == module).unwrap_or_else(|| panic!("{module}: {stderr}"));
+    assert_eq!(row["status"], "built", "the fixture {module} builds: {row}\n{stderr}");
+    let export = project.0.join("export");
+    let modules = std::fs::read_to_string(export.join("modules.txt")).unwrap();
+    let k = modules.lines().position(|line| line == module).unwrap();
+    replace(&export.join(format!("{k}.bin")), &std::fs::read(out.join(format!("{module}.bin"))).unwrap());
+    replace(&project.0.join("meta").join(format!("{k}.jsonl")), &std::fs::read(out.join(format!("{module}.jsonl"))).unwrap());
+    let diff: serde_json::Value = serde_json::from_slice(&std::fs::read(out.join(format!("{module}.diff.json"))).unwrap()).unwrap();
+    let visibility = std::fs::read_to_string(export.join("visibility.jsonl")).unwrap();
+    let lines: Vec<String> = visibility.lines().enumerate()
+        .map(|(i, line)| if i == k { diff["visibility"].to_string() } else { line.to_owned() }).collect();
+    replace(&export.join("visibility.jsonl"), (lines.join("\n") + "\n").as_bytes());
+    let components: Vec<&str> = module.split('.').collect();
+    let parse = std::fs::read_to_string(project.0.join("parse.jsonl")).unwrap();
+    let lines: Vec<String> = parse.lines().map(|line| {
+        let mut v: serde_json::Value = serde_json::from_str(line).unwrap();
+        if v["module"] == serde_json::json!(components) { v["entries"] = diff["parser"].clone(); }
+        v.to_string()
+    }).collect();
+    std::fs::write(project.0.join("parse.jsonl"), lines.join("\n") + "\n").unwrap();
 }
 
 fn import_index(edge: &str) -> &str {
@@ -261,8 +352,15 @@ fn scratch() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").expect("home directory")).join("code/leap-scratch")
 }
 
-/// A project of the fixture modules `files`, with the dependencies' export it builds on.
+/// A project of the fixture modules `files`, in import order, on the dependencies' pinned data, each fixture module
+/// its own stock version.
 fn fixture(files: &[(&str, &str)]) -> Project {
+    fixture_on_stock(files, &[])
+}
+
+/// A project of the fixture modules `files`, in import order, whose modules `on_stock` have stock's real version and
+/// the others are their own stock version.
+fn fixture_on_stock(files: &[(&str, &str)], on_stock: &[&str]) -> Project {
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let project = Project(std::env::temp_dir().join(format!("leap-checkpoints-{}-{nonce}", std::process::id())));
     std::fs::create_dir(&project.0).unwrap();
@@ -271,8 +369,10 @@ fn fixture(files: &[(&str, &str)]) -> Project {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, source).unwrap();
     }
-    let export = fixture_export(&project, scratch().join("verif-elab/comppoly-env/modules"), files);
-    std::os::unix::fs::symlink(export, project.0.join("export")).unwrap();
+    stage_inputs(&project, files);
+    for &(name, _) in files {
+        if !on_stock.contains(&name) { adopt_reference(&project, name); }
+    }
     project
 }
 
@@ -288,8 +388,8 @@ fn run_build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&s
     command.arg("build")
         .arg(&project.0)
         .arg(project.0.join("export"))
-        .arg(dependencies.join("meta"))
-        .arg(scratch.join("parse/stock/comppoly/export.jsonl"))
+        .arg(project.0.join("meta"))
+        .arg(project.0.join("parse.jsonl"))
         .arg(scratch.join("kernel-deps/comppoly.ndjson"))
         .arg(out)
         .arg(target)
