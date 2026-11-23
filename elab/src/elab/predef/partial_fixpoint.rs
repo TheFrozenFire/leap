@@ -423,6 +423,9 @@ impl<C: Core> Elab<C> {
             // The equation information outlives the declaration.
             values.push(self.m.st().persist(p.value).expect("the persistent segment is full"));
         }
+        for &nm in &names {
+            self.ensure_eqn_reserved_names_available(nm)?;
+        }
         if !clique.iter().all(|p| p.kind == DeclKind::Theorem) && !clique.iter().all(|p| self.m.is_prop(p.ty)) {
             let info = std::rc::Rc::new(EqnInfo {
                 decl_names: names.clone(),
