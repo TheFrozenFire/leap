@@ -798,7 +798,8 @@ impl Input {
         }
         let uninterpreted = d.unsafe_ || d.partial;
         if uninterpreted {
-            self.check_uninterpreted_expr(d.ty, &d.params, &[]).map_err(|error| self.declaration_scope_error(error, d.name, d.ty))?;
+            let rejects_unsafe = !d.unsafe_;
+            self.check_uninterpreted_expr(d.ty, &d.params, &[], rejects_unsafe).map_err(|error| self.declaration_scope_error(error, d.name, d.ty))?;
             if let Some(value) = value {
                 let recursive = [(d.name, d.params.len())];
                 let scope: &[(Name, usize)] = if matches!(d.kind, Kind::Definition { .. }) {
@@ -806,7 +807,7 @@ impl Input {
                 } else {
                     &[]
                 };
-                self.check_uninterpreted_expr(value, &d.params, scope).map_err(|error| self.declaration_scope_error(error, d.name, value))?;
+                self.check_uninterpreted_expr(value, &d.params, scope, rejects_unsafe).map_err(|error| self.declaration_scope_error(error, d.name, value))?;
             }
         } else {
             self.check_dependencies(d.ty)?;
@@ -861,8 +862,8 @@ impl Input {
             }
             self.check_closed(d.name, d.ty)?;
             self.check_closed(d.name, *value)?;
-            self.check_uninterpreted_expr(d.ty, &d.params, &[]).map_err(|error| self.declaration_scope_error(error, d.name, d.ty))?;
-            self.check_uninterpreted_expr(*value, &d.params, &scope).map_err(|error| self.declaration_scope_error(error, d.name, *value))?;
+            self.check_uninterpreted_expr(d.ty, &d.params, &[], !d.unsafe_).map_err(|error| self.declaration_scope_error(error, d.name, d.ty))?;
+            self.check_uninterpreted_expr(*value, &d.params, &scope, !d.unsafe_).map_err(|error| self.declaration_scope_error(error, d.name, *value))?;
             crate::builtins::validate(&mut self.t, &self.env, d)?;
         }
         for (d, _) in decls {
@@ -878,7 +879,7 @@ impl Input {
         if !self.t.meta[root as usize].polymorphic || crate::inductive::params_within(&self.t, root, params) {
             return Ok(());
         }
-        match self.check_uninterpreted_expr(root, params, &[]) {
+        match self.check_uninterpreted_expr(root, params, &[], false) {
             Err(error) => Err(self.declaration_scope_error(error, name, root)),
             Ok(()) => unreachable!("params_within rejects only disallowed universes"),
         }
@@ -906,12 +907,15 @@ impl Input {
     /// Validate closed syntax, universe arguments and declared dependencies
     /// without inferring types or evaluating terms. The names in `scope`, a
     /// recursive definition's own name or its mutual block's, are in scope only
-    /// in bodies, each at its declared universe arity.
+    /// in bodies, each at its declared universe arity. With `rejects_unsafe`,
+    /// the root belongs to a partial declaration, which, as in Lean, must not
+    /// use an unsafe declaration.
     fn check_uninterpreted_expr(
         &mut self,
         root: Expr,
         params: &[Name],
         scope: &[(Name, usize)],
+        rejects_unsafe: bool,
     ) -> Result<()> {
         let meta = self.t.meta[root as usize];
         if meta.short_bound() != 0 {
@@ -938,7 +942,17 @@ impl Input {
                     }
                     let arity = match scope.iter().find(|(n, _)| n == name) {
                         Some(&(_, arity)) => arity,
-                        None => self.env.get(*name)?.params.len(),
+                        None => {
+                            let declaration = self.env.get(*name)?;
+                            if rejects_unsafe && declaration.unsafe_ {
+                                return Err(format!(
+                                    "invalid declaration, it uses unsafe declaration '{}'",
+                                    self.env.names[*name as usize]
+                                )
+                                .into());
+                            }
+                            declaration.params.len()
+                        }
                     };
                     if arity != levels.len() {
                         return Err(crate::error::universe_arity(&self.env, *name, arity, levels.len()));
