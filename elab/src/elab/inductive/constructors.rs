@@ -69,7 +69,7 @@ impl<C: Core> Elab<C> {
         // `applyVisibility`'s `checkNotAlreadyDeclared`, at the constructor's identifier.
         self.with_ref(&ctor.arg(3), |me| me.check_not_already_declared(name))?;
         if mods.arg(3).has_atom("protected") {
-            self.new_entries.push(Record::Tag(Tag::Protected, name));
+            self.pend_entry(Record::Tag(Tag::Protected, name));
         }
         Ok(name)
     }

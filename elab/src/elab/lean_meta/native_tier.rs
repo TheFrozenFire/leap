@@ -20,6 +20,7 @@ pub(super) struct TierImage {
     pub(super) module: String,
     pub(super) begin: usize,
     pub(super) size: usize,
+    content: [u8; 32],
     source: Source,
     /// The declarations (offsets in the image) of the libraries loaded for it: native code before they run.
     native: BTreeSet<u64>,
@@ -28,22 +29,8 @@ pub(super) struct TierImage {
 }
 
 enum Source {
-    /// A dependency's IR image, of this content (`lean_rt::native::image_hash`).
-    Dependency([u8; 32]),
-    /// A module the build made: its region's file, hashed when needed.
-    Output { region: Region, path: PathBuf, hash: Option<[u8; 32]> },
-}
-
-impl TierImage {
-    fn content(&mut self) -> Option<[u8; 32]> {
-        match &mut self.source {
-            Source::Dependency(hash) => Some(*hash),
-            Source::Output { region, path, hash } => {
-                if hash.is_none() { *hash = crate::instr::uncharged(|| region.content_hash(path, &[]).ok().flatten()); }
-                *hash
-            }
-        }
-    }
+    Dependency,
+    Output,
 }
 
 #[derive(Default)]
@@ -105,14 +92,14 @@ fn update_profile(path: &Path, content: [u8; 32], change: impl FnOnce(&mut Profi
 }
 
 /// Register an immutable output before its importers run. Its code compiled before is loaded from the cache.
-pub(super) fn remember<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &Path, region: Region) {
+pub(super) fn remember<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, region: Region, content: [u8; 32]) {
     let (begin, size) = (region.begin, region.size);
-    register(rt, TierImage { module: module.into(), begin, size, source: Source::Output { region, path: path.into(), hash: None }, native: BTreeSet::new(), libraries: 0 });
+    register(rt, TierImage { module: module.into(), begin, size, content, source: Source::Output, native: BTreeSet::new(), libraries: 0 });
 }
 
 /// Register a dependency's IR image, of content `hash`, which the environment's library does not compile.
 pub(super) fn remember_dependency<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, begin: usize, size: usize, hash: [u8; 32]) {
-    register(rt, TierImage { module: module.into(), begin, size, source: Source::Dependency(hash), native: BTreeSet::new(), libraries: 0 });
+    register(rt, TierImage { module: module.into(), begin, size, content: hash, source: Source::Dependency, native: BTreeSet::new(), libraries: 0 });
 }
 
 fn register<C: Core>(rt: &mut Rt<MetaHost<C>>, mut im: TierImage) {
@@ -120,7 +107,7 @@ fn register<C: Core>(rt: &mut Rt<MetaHost<C>>, mut im: TierImage) {
     if rt.host.built_native.images.is_empty() { rt.track_ir(); }
     let dir = cache_dir().join("native").join("built");
     if let Some(profile) = read_profile(&profile_path(&dir, &im.module))
-        && im.content() == Some(profile.content)
+        && im.content == profile.content
     {
         for library in profile.libraries {
             let Some(key) = library.file.strip_suffix(".so") else { continue };
@@ -159,7 +146,7 @@ fn by_image<C: Core>(rt: &Rt<MetaHost<C>>, decls: impl IntoIterator<Item = O>) -
         let address = decl as usize;
         if let Some((&begin, im)) = rt.host.built_native.images.range(..=address).next_back()
             && address - begin < im.size
-            && (matches!(im.source, Source::Dependency(_)) || env::build_ir_decl(rt, unsafe { ctor_get(decl, 0) }) == Some(decl))
+            && (matches!(im.source, Source::Dependency) || env::build_ir_decl(rt, unsafe { ctor_get(decl, 0) }) == Some(decl))
         {
             groups.entry(begin).or_default().push(decl);
         }
@@ -208,7 +195,7 @@ fn library_entry(lib: &Path, hash: [u8; 32], begin: usize, decls: &[O]) -> Libra
 pub(super) fn promote<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     let hot = rt.take_hot_ir();
     for (begin, mut decls) in by_image(rt, hot) {
-        let Some(content) = rt.host.built_native.images.get_mut(&begin).expect("a registered image").content() else { continue };
+        let content = rt.host.built_native.images[&begin].content;
         decls.sort_unstable_by_key(|&decl| decl as usize);
         decls.dedup();
         let (lib, hash) = library(rt, begin, content, &decls);
@@ -240,8 +227,8 @@ pub(super) fn consolidate<C: Core>(rt: &mut Rt<MetaHost<C>>) {
         let decls = ran.remove(&begin).unwrap_or_default();
         let im = rt.host.built_native.images.get_mut(&begin).expect("a registered image");
         // A module the build makes is made anew by the next build: only its code that runs often is compiled.
-        if matches!(im.source, Source::Output { .. }) || decls.is_empty() && im.libraries <= 1 { continue; }
-        let Some(content) = im.content() else { continue };
+        if matches!(im.source, Source::Output) || decls.is_empty() && im.libraries <= 1 { continue; }
+        let content = im.content;
         let module = im.module.clone();
         let mut all: BTreeSet<u64> = im.native.clone();
         all.extend(decls.iter().map(|&d| (d as usize - begin) as u64));

@@ -195,6 +195,8 @@ impl<C: Core> Elab<C> {
         let scope_univs = self.level_names.clone();
         self.scope_level_names = scope_univs.clone();
         let mut first: Option<super::decl::HeaderCheck> = None;
+        // `elabHeaders`' `withAutoBoundImplicitForbiddenPred`: no header binds a name of the block implicitly.
+        let shorts: Vec<Name> = views.iter().map(|v| v.short).collect();
         for v in views.iter() {
             self.level_names = scope_univs.clone();
             self.add_decl_univs(&v.decl_id)?;
@@ -209,7 +211,7 @@ impl<C: Core> Elab<C> {
                 None
             };
             let header_ref = self.header_ref(&v.decl);
-            let (((ids, bfvars), ty), autos) = self.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&v.modifiers.attrs, |me| me.with_aux_name_base(v.name, |me| me.with_auto_bound(|me| me.elab_binders_ex_then(&binders, |me, xs| {
+            let (((ids, bfvars), ty), autos) = self.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&v.modifiers.attrs, |me| me.with_aux_name_base(v.name, |me| me.with_auto_bound_forbidding(&shorts, |me| me.elab_binders_ex_then(&binders, |me, xs| {
                 let (ids, bfvars): (Vec<Syntax>, Vec<Expr>) = xs.into_iter().unzip();
                 let ty = match &ty_stx {
                     Some(t) => me.elab_type(t)?,
