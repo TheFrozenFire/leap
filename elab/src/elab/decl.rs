@@ -1418,14 +1418,7 @@ impl<C: Core> Elab<C> {
         let fval = self.m.mk_binding(true, &used_ordered, value, false)?;
         let fty = self.level_mvar_to_param(fty, false);
         let fty = self.m.instantiate_mvars(fty);
-        let mut fval = self.m.instantiate_mvars(fval);
-        if self.m.st().ex.has_any_mvar(fty) || self.m.st().ex.has_mvar(fval) {
-            fval = self.ensure_no_unassigned_mvars_at_predef(fty, fval)?;
-        }
-        if self.m.st().ex.has_any_mvar(fty) || self.m.st().ex.has_mvar(fval) {
-            let (which, expr) = if self.m.st().ex.has_any_mvar(fty) { ("type", fty) } else { ("value", fval) };
-            return self.throw_msg(crate::md![format!("don't know how to synthesize placeholder in {which}: "), expr]);
-        }
+        let fval = self.m.instantiate_mvars(fval);
         let lparams = self.sort_level_params(&user_univs, &[fty, fval]);
         // Lean's `MutualClosure`: the function's local replaced by its constant, applied to the section
         // variables the declaration takes.
@@ -1441,27 +1434,6 @@ impl<C: Core> Elab<C> {
             }
             None => fval,
         };
-        if self.m.st().has_fvar(fty) || self.m.st().has_fvar(fval) {
-            let mut names = Vec::new();
-            let mut seen = rustc_hash::FxHashSet::default();
-            let mut stack = vec![fty, fval];
-            while let Some(e) = stack.pop() {
-                if !self.m.st_ref().has_fvar(e) || !seen.insert(e) {
-                    continue;
-                }
-                match self.m.st_ref().get(e) {
-                    E::FVar(x) => names.push(self.m.st_ref().names.display(self.m.fdecl(x).name)),
-                    E::App(f, a) => stack.extend([f, a]),
-                    E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([t, b]),
-                    E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
-                    E::Proj(_, _, x) | E::MData(_, x) => stack.push(x),
-                    _ => {}
-                }
-            }
-            names.sort();
-            names.dedup();
-            return err(format!("elaborated term mentions free variables {}", names.join(", ")));
-        }
         // The pre-definition added (`addNonRec`, or structural or well-founded recursion).
         let pd = super::predef::PreDef {
             ref_: self.pre_def_ref(decl),

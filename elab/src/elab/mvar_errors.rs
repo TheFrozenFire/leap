@@ -106,18 +106,6 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Lean's `ensureNoUnassignedMVarsAtPreDef`: the value of the definition of type `ty`, a synthetic `sorry` once
-    /// the error infos of its unassigned metavariables are reported; the command aborts when that leaves some.
-    pub(super) fn ensure_no_unassigned_mvars_at_predef(&mut self, ty: Expr, val: Expr) -> super::R<Expr> {
-        let mut pending = self.m.get_mvars(val);
-        pending.extend(self.m.get_mvars(ty));
-        if !self.log_unassigned_using_error_infos(&pending, None)? {
-            return Ok(val);
-        }
-        let val = self.mk_sorry(ty, true)?;
-        if self.m.get_mvars(ty).is_empty() && self.m.get_mvars(val).is_empty() { Ok(val) } else { Err(crate::meta::Ex::Abort.into()) }
-    }
-
     pub(super) fn register_arg_name(&mut self, arg: Expr, name: Name) {
         if let E::MVar(m) = self.m.st_ref().get(arg) {
             self.mvar_errors.arg_names.insert(m, name);
