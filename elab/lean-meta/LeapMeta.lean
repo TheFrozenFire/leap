@@ -2268,6 +2268,12 @@ unsafe def eqnsEntryUnsafe (e : EnvExtensionEntry) : Name × Array Name := unsaf
 @[implemented_by eqnsEntryUnsafe]
 opaque eqnsEntry (e : EnvExtensionEntry) : Name × Array Name
 
+/-- The entries `env` adds beyond `env₀` to the current module's entries of the persistent extension named `n`. -/
+def newModuleEntries (env₀ env : Environment) (n : Name) : IO (Array EnvExtensionEntry) := do
+  let some ext := (← persistentEnvExtensionsRef.get).find? (·.name == n) | return #[]
+  let es := moduleEntries env ext
+  return es.extract (moduleEntries env₀ ext).size es.size
+
 /-- The current module's entries of the persistent extension named `n` in `env₀` and `env`. -/
 def persistentEntries (env₀ env : Environment) (n : Name) :
     IO (ModuleEntries EnvExtensionEntry × ModuleEntries EnvExtensionEntry) := do
@@ -3074,9 +3080,9 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
       unless old.contains n do
         out := out.push (record [("matchPattern", nameToJson n)], #[recordEntry matchPatternAttr.ext.name n])
   if changed.contains Meta.Match.Extension.extension.name then
-    out := out ++ (← persistentRecords Meta.Match.Extension.extension.name fun es => return es.toArray.map fun e =>
+    for e in ← newModuleEntries env₀ env Meta.Match.Extension.extension.name do
       let m : Meta.Match.Extension.Entry := unsafeCast e
-      (matcherRecord m.name m.info, #[⟨Meta.Match.Extension.extension.name, e⟩]))
+      out := out.push (matcherRecord m.name m.info, #[⟨Meta.Match.Extension.extension.name, e⟩])
   if changed.contains sparseCasesOnInfoExtName then
     let some ext := (← persistentEnvExtensionsRef.get).find? (·.name == sparseCasesOnInfoExtName)
       | throw <| IO.userError s!"no extension {sparseCasesOnInfoExtName}"
