@@ -47,6 +47,10 @@ impl Artifacts {
         self.kernel[k] = Some(hash);
     }
 
+    pub(super) fn name(&self, k: usize) -> &str {
+        &self.names[k]
+    }
+
     /// The artifact hash of module `k`.
     pub(super) fn hash(&self, k: usize) -> Hash {
         self.present[k].unwrap_or_else(|| panic!("{} has no artifact", self.names[k])).0

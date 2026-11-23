@@ -271,8 +271,6 @@ def make_exports(base):
     run([exporter, f'--modules={inputs / "modules"}', 'Lean', 'LeanTestsAll'], env)
     run([LEAN, '--run', ROOT / 'bench/term-elab/TermElab.lean', 'meta', inputs / 'meta', 'Lean', 'LeanTestsAll'], env)
     run([LEAN, '--run', ROOT / 'bench/file-build/ParseExport.lean', inputs / 'parse.jsonl', 'LeanTestsAll'], env)
-    with (inputs / 'kernel.ndjson').open('w') as f:
-        run([exporter, '--export-unsafe', 'Lean', 'Lean', 'Std', 'Init'], env, stdout=f)
     # The export names modules as Lean prints them (`elab.«1058»`), and leap-elab finds a module's files by that name:
     # stock's build of each gets links under it (build() links the sources likewise).
     for q in (inputs / 'modules/modules.txt').read_text().split():
@@ -446,7 +444,7 @@ def build_shard(work, targets, checkpoints, results):
         with logfile.open('w') as log:
             status = run_build(
                 [str(ROOT / 'elab/target/release/leap-elab'), 'build', str(src), str(inputs / 'modules'),
-                 str(inputs / 'meta'), str(inputs / 'parse.jsonl'), str(inputs / 'kernel.ndjson'), str(build), q], log)
+                 str(inputs / 'meta'), str(inputs / 'parse.jsonl'), str(build), q], log)
         exhausted = False
         if checkpoints:
             log = logfile.read_text(errors='replace')

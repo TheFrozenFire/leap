@@ -82,6 +82,9 @@ enum Request {
     RegisterModule { index: u32, name: String },
     /// Install a module from its kernel section, over its imports already installed.
     ImportSection(NativeModule, SectionAt),
+    /// Install a dependency from stock's declarations, the trusted lean4export fragment of the module
+    /// (`fragment::module_fragment`), and answer its kernel section (BLAKE3, then the bytes).
+    BootstrapModule(NativeModule, Vec<u8>),
     /// Enter a module over its imports' sections.
     BeginModule(NativeModule),
     /// Commit the entered module and answer its kernel section (BLAKE3, then the bytes).
@@ -291,6 +294,21 @@ impl BuildKernel {
                 w.finish()?;
                 w.request(&Request::ImportSection(module, section));
                 w.done().map(|_| ())
+            }
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
+    /// Install the dependency `module` from stock's declarations, its `fragment`: its kernel section's BLAKE3 and bytes.
+    pub fn bootstrap_module(&mut self, module: NativeModule, fragment: Vec<u8>) -> Result<(crate::artifact::Hash, Vec<u8>), String> {
+        match self {
+            Self::Background(w) => {
+                w.finish()?;
+                w.request(&Request::BootstrapModule(module, fragment));
+                let mut bytes = w.done()?;
+                let section = bytes.split_off(32);
+                Ok((bytes.try_into().expect("a section hash"), section))
             }
             #[cfg(test)]
             Self::Local(_) => unreachable!("file builds use the kernel process"),
@@ -577,7 +595,7 @@ impl Kept {
 
 /// Whether the worker makes its open layers part of the module before `request`: at the module's boundaries.
 fn settles(request: &Request) -> bool {
-    matches!(request, Request::RegisterModule { .. } | Request::ImportSection(..) | Request::BeginModule(_) | Request::CommitModule(_) | Request::RollbackModule | Request::Quit)
+    matches!(request, Request::RegisterModule { .. } | Request::ImportSection(..) | Request::BootstrapModule(..) | Request::BeginModule(_) | Request::CommitModule(_) | Request::RollbackModule | Request::Quit)
 }
 
 /// Keep unconfirmed declarations, retaining a whole inductive block when any of its members is needed by the
@@ -645,6 +663,9 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
         let result = match request {
             Request::RegisterModule { index, name } => kernel.input.name_native_module(index, &name).map(|()| Vec::new()).map_err(|e| e.to_string()),
             Request::ImportSection(m, at) => import_section(kernel, &m, &at).map(|()| Vec::new()),
+            Request::BootstrapModule(m, fragment) => m.with_kernel(|module| kernel.input.bootstrap_module_artifact(module, fragment.as_slice()))
+                .map(|section| { let mut bytes = section.hash.to_vec(); bytes.extend(section.bytes); bytes })
+                .map_err(|e| e.to_string()),
             // A module the kernel cannot enter (an import clash) leaves no transaction behind.
             Request::BeginModule(m) => module.begin(kernel, m).map(|()| Vec::new()),
             Request::CommitModule(provenance) => module.commit(kernel, provenance).map(|(hash, mut bytes)| {

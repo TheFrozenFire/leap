@@ -380,7 +380,6 @@ fn run_build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&s
         .arg(project.0.join("export"))
         .arg(project.0.join("meta"))
         .arg(project.0.join("parse.jsonl"))
-        .arg(scratch.join("kernel-deps/comppoly.ndjson"))
         .arg(out)
         .arg(target)
         .env("LEAP_LEAN_PATH", format!("{}:{}", lean_path.trim(), meta.display()));

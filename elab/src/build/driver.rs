@@ -1,20 +1,21 @@
-//! `leap-elab build PROJECT EXPORT META PARSE KERNEL OUT [MODULE…]` (bench/file-build.md): builds every module of the
+//! `leap-elab build PROJECT EXPORT META PARSE OUT [MODULE…]` (bench/file-build.md): builds every module of the
 //! project checked out at PROJECT, in import order, or the named modules and the project modules they import. The
 //! environment starts as the project's dependencies alone, from their stock export (EXPORT, per module, their
 //! elaboration data in META, and their parser-extension entries in PARSE, `ParseExport.lean`'s output, of which the
-//! project's own modules are dropped; and KERNEL, their lean4export, whose trusted base (the kernel's snapshot of it,
-//! made when there is none) the kernel check starts from); a project module sees its imports only as our own
-//! outputs, and stock's version of a project module is never loaded. Each module is parsed, every command
-//! elaborated, every constant it adds checked with leap-kernel, and its output written to OUT (`M.bin` in the
-//! per-module export's binary form, `M.jsonl` its elaboration data), then compared with stock's (`M.diff.json`: the
-//! differences, and both export forms of the constants). A module that fails
-//! is stood in by stock's export of it, for its importers, as a measurement of them: a module built on such a stand-in
-//! (one in its import closure) is not ours. A module whose import has no stand-in either (stock's export of it failed
-//! the kernel check) is blocked by it. `OUT/status.jsonl` has a line per project module: its status, the stage and
-//! command it stopped at and why, whether stock's export stood in for it, whether its import closure holds a
-//! stand-in, the import that blocked it, whether a built module equals stock's and whether its public interface is
-//! compatible with stock's (`equiv::compatible`), and the user instructions of each stage.
-//! `OUT/deps/roots.txt` lists the dependency modules the project's modules import, one per line.
+//! project's own modules are dropped); the kernel starts empty and installs each dependency from its bootstrap section,
+//! made once per dependency set from the dependency snapshot. A project module sees its imports only as our own
+//! outputs, and stock's version of a project module is never loaded. Each module is parsed, every command elaborated,
+//! every constant it adds checked with leap-kernel, and its output written to OUT (`M.bin` in the per-module export's
+//! binary form, `M.jsonl` its elaboration data, its artifact `artifacts/HASH.leap` with the kernel's section), then
+//! compared with stock's (`M.diff.json`: the differences, and both export forms of the constants). A module that fails,
+//! or whose output differs from stock's, is stood in by stock's export of it for its importers, which are measured on
+//! the stand-in: a module built on such a stand-in (one in its import closure) is not ours. A module whose import has
+//! no stand-in either (stock's export of it failed the kernel check) is blocked by it. `OUT/status.jsonl` has a line per
+//! project module: its status, the stage and command it stopped at and why, whether stock's export stood in for it,
+//! whether its import closure holds a stand-in, the import that blocked it, whether a built module equals stock's and
+//! whether its public interface is compatible with stock's (`equiv::compatible`), its artifact, and the user
+//! instructions of each stage. `OUT/deps/roots.txt` lists the dependency modules the project's modules import, one
+//! per line.
 use super::checkpoint::Stripe;
 use super::layout::Layout;
 use super::recovery::{self, Phase, Recovery};
@@ -119,7 +120,7 @@ impl Stages {
     }
 }
 
-pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>) {
+pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>) {
     let process_tree = crate::instr::ProcessTree::start();
     let startup = crate::instr::count_with_workers();
     let recovery = Recovery::start();
@@ -276,6 +277,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             Err(reason) => Some(reason),
         };
     }
+    // Held to the end of the build, as the dependency snapshot's lease is.
+    let _bootstrap_lease = cx.e.m.kernel.is_some().then(|| install_dependencies(&mut cx, layout.deps, &dexport, &dmeta, export));
     // Each line one write, so a build that aborts leaves whole lines.
     let mut status = std::fs::File::create(out.join("status.jsonl")).expect("status.jsonl");
     let mut trace = Trace::start(out, stripe.is_some(), crate::instr::count_with_workers() - startup);
@@ -530,6 +533,55 @@ pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path, source: &Pa
     std::os::unix::fs::symlink(target, &link).expect("link dependency snapshot");
     if snap.is_dir() && !snap.is_symlink() { std::fs::remove_dir_all(snap).expect("replace output's dependency snapshot"); }
     std::fs::rename(link, snap).expect("publish dependency snapshot link");
+    lease.published();
+    lease
+}
+
+/// Install the dependencies in the kernel from their bootstrap sections, one artifact per dependency module (origin
+/// [`crate::artifact::Origin::Bootstrap`]), kept in the build cache beside the dependency snapshot for this kernel. Made
+/// when missing from stock's declarations in the dependency snapshot, each module's constants as a trusted fragment
+/// (`kernel::fragment`), which the kernel installs as it makes the section.
+fn install_dependencies(cx: &mut Cx, deps: usize, export: &Path, meta: &Path, source: &Path) -> super::cache::Lease {
+    // The kernel's ABI, as the name of its base for an export says it; the sections' toolchain identity.
+    let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().into_owned();
+    let key = format!("{}-bootstrap{abi}-{}", super::cache::dependencies(&[export, meta]), &crate::artifact::hex(&crate::artifact::toolchain())[..16]);
+    let mut lease = super::cache::Lease::acquire(source, &key);
+    let mut made = false;
+    lease.prepare_snapshot(|staging| {
+        made = true;
+        let ms = cx.e.m.modules.as_ref().expect("the build's modules");
+        let mut owned: Vec<Vec<usize>> = vec![Vec::new(); deps];
+        for i in 0..cx.e.m.env.imported_len() {
+            owned[ms.of_const(i) as usize].push(i);
+        }
+        let mut manifest = String::new();
+        for (k, consts) in owned.iter().enumerate() {
+            let fragment = {
+                let consts: Vec<&crate::env::Const> = consts.iter().map(|&i| cx.e.m.env.at(i)).collect();
+                crate::kernel::fragment::module_fragment(&cx.e.m.st, &consts)
+            };
+            let kernel = cx.e.m.kernel.as_mut().expect("the build's kernel");
+            let (hash, bytes) = kernel.bootstrap_module(cx.artifacts.native(k), fragment)
+                .unwrap_or_else(|e| panic!("bootstrap section of {}: {e}", cx.artifacts.name(k)));
+            let header = cx.artifacts.header(k, crate::artifact::Origin::Bootstrap);
+            let artifact = crate::artifact::store(staging, &header, &[(crate::artifact::Section::Kernel, &bytes)]).expect("store a bootstrap artifact");
+            cx.artifacts.set_kernel(k, hash);
+            manifest.push_str(&format!("{}\n", crate::artifact::hex(&artifact)));
+        }
+        std::fs::write(staging.join("bootstrap.txt"), manifest).expect("write the bootstrap manifest");
+    }).expect("prepare the dependencies' bootstrap sections");
+    if !made {
+        let manifest = std::fs::read_to_string(lease.path.join("bootstrap.txt")).expect("the bootstrap manifest");
+        for (k, line) in manifest.lines().enumerate() {
+            let artifact = crate::artifact::Artifact::open(&lease.path, &crate::artifact::of_hex(line).expect("a bootstrap artifact hash"))
+                .unwrap_or_else(|e| panic!("{e}"));
+            let (offset, len, hash) = artifact.place(crate::artifact::Section::Kernel).unwrap_or_else(|e| panic!("{e}"));
+            let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash };
+            cx.e.m.kernel.as_mut().expect("the build's kernel").import_section(cx.artifacts.native(k), at)
+                .unwrap_or_else(|e| panic!("installing {}: {e}", cx.artifacts.name(k)));
+            cx.artifacts.set_kernel(k, hash);
+        }
+    }
     lease.published();
     lease
 }

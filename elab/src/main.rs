@@ -54,7 +54,7 @@ fn command() {
                 traces => (None, traces),
             };
             tactic_dump::init(&build::layout::source(p(2), &args[7]), p(6), args[8].parse().expect("START"), args[9].parse().expect("END"), traces);
-            build::driver::build(p(2), p(3), p(4), p(5), std::path::Path::new(""), p(6), &args[7..8], bootstrap, None);
+            build::driver::build(p(2), p(3), p(4), p(5), p(6), &args[7..8], bootstrap, None);
         }
         Some("measure-memory") => {
             assert!(args.len() >= 4, "measure-memory OUT PROGRAM [ARG…]");
@@ -72,13 +72,13 @@ fn command() {
         }
         Some("build-worker") => {
             lean_rt::obj::prepare_file_build_allocator();
-            // build PROJECT EXPORT META PARSE KERNEL OUT [--parser-bootstrap EXPORT] [MODULE…]: build every module of
+            // build PROJECT EXPORT META PARSE OUT [--parser-bootstrap EXPORT] [MODULE…]: build every module of
             // the project checked out at PROJECT, or the named ones and the project modules they import (build/driver.rs).
             let p = |i: usize| std::path::Path::new(&args[i]);
             let mut parser_bootstrap = None;
             let mut lake_workspace = None;
             let mut only = Vec::new();
-            let mut i = 8;
+            let mut i = 7;
             while i < args.len() {
                 if args[i] == "--parser-bootstrap" {
                     parser_bootstrap = Some(std::path::Path::new(&args[i + 1]));
@@ -91,7 +91,7 @@ fn command() {
                     i += 1;
                 }
             }
-            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7), &only, parser_bootstrap, lake_workspace);
+            build::driver::build(p(2), p(3), p(4), p(5), p(6), &only, parser_bootstrap, lake_workspace);
         }
         Some("equiv") => {
             // equiv STOCK.bin OURS.bin [STOCK.jsonl OURS.jsonl]

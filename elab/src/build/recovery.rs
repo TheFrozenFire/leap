@@ -63,7 +63,7 @@ fn remove_if_present(path: &Path) -> std::io::Result<()> {
 }
 
 pub(crate) fn supervise(args: &[String]) -> i32 {
-    let out = Path::new(args.get(5).expect("build PROJECT EXPORT META PARSE KERNEL OUT [MODULE…]"));
+    let out = Path::new(args.get(4).expect("build PROJECT EXPORT META PARSE OUT [MODULE…]"));
     fs::create_dir_all(out).expect("create OUT");
     if std::env::var_os("LEAP_BUILD_STRIPE").is_none()
         && let Some(lanes) = std::env::var("LEAP_BUILD_LANES").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&n| n > 1)
@@ -243,7 +243,7 @@ mod lanes {
         let mut children = Vec::new();
         for i in 0..lanes {
             let mut lane_args = args.to_vec();
-            lane_args[5] = root.join(i.to_string()).to_string_lossy().into_owned();
+            lane_args[4] = root.join(i.to_string()).to_string_lossy().into_owned();
             let child = Command::new(&exe).arg("build").args(&lane_args)
                 .env("LEAP_BUILD_STRIPE", format!("{i}/{lanes}")).env("LEAP_BUILD_CHECKPOINTS", &checkpoints)
                 .spawn().expect("start a build lane");
