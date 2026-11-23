@@ -1547,6 +1547,8 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R
     let changed: Vec<u32> = rt.host.exts.added_at.iter()
         .filter(|(_, binding)| binding.epoch > epoch0 && !rt.host.exts.sees_epoch(seen, binding.epoch))
         .map(|(&n, _)| n).collect();
+    // A realization stays the module's: Lean memoizes it for every branch, which replays it on demand.
+    let changed: Vec<u32> = { let e = rt.elab(); changed.into_iter().filter(|&n| !e.realized_consts.contains(&Name(n))).collect() };
     if !changed.is_empty() {
         rt.host.exts.envs.clear();
     }
@@ -5082,18 +5084,22 @@ fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u6
         inc(state_or_context);
     }
     let (consts, aux) = (rt.elab().effects.consts.len(), rt.elab().aux_decls.len());
+    // Its records are the module's, as its constants are.
+    let layer = rt.elab().m.enter_record_layer(crate::record::MODULE_LAYER);
     let r = rt.apply(realize.into_raw(), &args);
     rt.host.realizing.pop();
     if matches!(r, Ok(o) if unsafe { tag(o as O) } == 0) {
         let e = rt.elab();
         let made: std::rc::Rc<[Name]> = e.effects.consts.get(consts..).unwrap_or_default().iter().map(|c| c.name)
             .chain(e.aux_decls.get(aux..).unwrap_or_default().iter().map(|d| d.name)).collect();
+        e.realized_consts.extend(made.iter().copied());
         e.realized_by.insert(n, made);
     }
     super::boundary::set_core_decl_ngen(a[6] as O, caller_gen);
-    advance_decl_ngen(a[6] as O)?;
+    let advanced = advance_decl_ngen(a[6] as O);
     rt.elab().note_realized(n);
     let result = (|| {
+        advanced?;
         let r = r?;
         if unsafe { tag(r) } != 0 {
             return Ok(r as u64);
@@ -5137,6 +5143,7 @@ fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u6
         }
         Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
     })();
+    rt.elab().m.leave_record_layer(layer);
     dec(env0);
     result
 }

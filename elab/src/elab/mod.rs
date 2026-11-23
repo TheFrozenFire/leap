@@ -531,6 +531,9 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) realized_undo: Vec<(Name, bool, bool)>,
     /// The constants each realization key made: `realizeConst`'s memoized result.
     pub(in crate::elab) realized_by: rustc_hash::FxHashMap<Name, std::rc::Rc<[Name]>>,
+    /// The constants of `realized_by`: the module's, whichever Lean environment branch realized them, as Lean
+    /// memoizes a realization for every branch.
+    pub(in crate::elab) realized_consts: rustc_hash::FxHashSet<Name>,
     /// The constants of the realizations asked for since a Lean caller asked, made now or found made: Lean's
     /// `realizeConst` replays a memoized realization into the caller's environment.
     pub(in crate::elab) replayed: Vec<Name>,
@@ -748,6 +751,7 @@ impl<C: Core> Elab<C> {
             branch_realized: Default::default(),
             realized_undo: Vec::new(),
             realized_by: Default::default(),
+            realized_consts: Default::default(),
             replayed: Vec::new(),
             async_branch: false,
             async_proof: false,

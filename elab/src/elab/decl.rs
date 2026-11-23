@@ -292,10 +292,14 @@ impl<C: Core> Elab<C> {
         let (matchers, aux_lemmas) = (self.module_matchers.len(), self.module_aux_lemmas.len());
         let (consts, entries, groups) = (self.effects.consts.len(), self.effects.entries.len(), self.realized_effects.len());
         let aux = self.aux_decls.len();
+        // Its records are the module's, as its constants are.
+        let layer = self.m.enter_record_layer(crate::record::MODULE_LAYER);
         let r = self.with_realization_quot_context(|me| me.with_aux_name_base(key, realize));
+        self.m.leave_record_layer(layer);
         if fresh && r.is_ok() {
             let made: std::rc::Rc<[Name]> = self.effects.consts.get(consts..).unwrap_or_default().iter().map(|c| c.name)
                 .chain(self.aux_decls.get(aux..).unwrap_or_default().iter().map(|d| d.name)).collect();
+            self.realized_consts.extend(made.iter().copied());
             self.realized_by.insert(key, made);
         }
         if !fresh && let Some(made) = self.realized_by.get(&key) {
