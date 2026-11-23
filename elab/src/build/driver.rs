@@ -552,8 +552,12 @@ fn install_dependencies(cx: &mut Cx, deps: usize, export: &Path, meta: &Path, so
     lease.prepare_snapshot(|staging| {
         let ms = cx.e.m.modules.as_ref().expect("the build's modules");
         let mut owned: Vec<Vec<usize>> = vec![Vec::new(); deps];
+        // A constant several modules declare (a realization each made) is in each one's fragment: the kernel keeps a
+        // copy per module outside the others' closures, as stock's modules have their own.
         for i in 0..cx.e.m.env.imported_len() {
-            owned[ms.of_const(i) as usize].push(i);
+            for m in std::iter::once(ms.of_const(i)).chain(ms.adopters(i)) {
+                owned[m as usize].push(i);
+            }
         }
         let kernel = cx.e.m.kernel.as_mut().expect("the build's kernel");
         for k in 0..deps {
