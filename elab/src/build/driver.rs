@@ -1024,10 +1024,10 @@ impl crate::elab::ParserFrontend<crate::meta::Meta> for CommandParser {
 
     fn drop_layers(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, dropped: &dyn Fn(crate::record::RecordLayer) -> bool) -> Result<(), String> {
         let Some(journal) = &mut self.journal else { return Ok(()) };
-        if !journal.applied.iter().any(|p| p.layer().is_some_and(dropped)) {
+        if !journal.applied.iter().any(|p| dropped(p.layer())) {
             return Ok(());
         }
-        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut journal.applied).into_iter().partition(|p| p.layer().is_some_and(dropped));
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut journal.applied).into_iter().partition(|p| dropped(p.layer()));
         let (fe, ps, entries) = unsafe { (&mut *self.fe, &mut *self.ps, &mut *self.entries) };
         // A dropped parser's declaration is gone with its layer: a later one of the name is read anew.
         for p in &gone {
@@ -1057,9 +1057,9 @@ fn apply_parser_effects(fe: &mut crate::parse::module::Frontend, ps: &mut crate:
                     }
                 }
             }
-            ParserEffect::PushScope => fe.push_scope(),
-            ParserEffect::PopScope => fe.pop_scope(),
-            ParserEffect::EndLocalScope(d) => fe.end_local_scope(d),
+            ParserEffect::PushScope(_) => fe.push_scope(),
+            ParserEffect::PopScope(_) => fe.pop_scope(),
+            ParserEffect::EndLocalScope(d, _) => fe.end_local_scope(d),
             ParserEffect::Activate(ns, _) => fe.activate(ns),
         }
     }
