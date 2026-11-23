@@ -237,19 +237,21 @@ impl<'a> Encoder<'a> {
                 continue;
             }
             let key = self.term_key(node);
-            let id = match self.term_keys.get(&key) {
-                Some(&id) => id,
-                None => {
-                    let id = index32(self.rows.terms.len())?;
-                    self.write_term(&key)?;
-                    self.rows.terms.push(expr);
-                    self.term_keys.insert(key, id);
-                    id
-                }
-            };
+            let id = self.record_term(expr, key)?;
             self.term_ids.insert(expr, id);
         }
         Ok(local(self.term_ids[&root]))
+    }
+
+    fn record_term(&mut self, expr: Expr, key: Node) -> Result<u32> {
+        if let Some(id) = self.term_keys.get(&key).copied() {
+            return Ok(id);
+        }
+        let id = index32(self.rows.terms.len())?;
+        self.write_term(&key)?;
+        self.rows.terms.push(expr);
+        self.term_keys.insert(key, id);
+        Ok(id)
     }
 
     fn term_key(&self, node: &Node) -> Node {
@@ -331,13 +333,8 @@ impl<'a> Encoder<'a> {
         }
         let mut i = 0;
         while i < names.len() {
-            let id = self
-                .input
-                .env
-                .name_map
-                .get(names[i])
-                .copied()
-                .ok_or("missing literal support for kernel artifact")?;
+            let name = names[i];
+            let id = literal_dependency(self.input, name)?;
             self.declaration(id)?;
             i += 1;
         }
@@ -357,6 +354,15 @@ impl<'a> Encoder<'a> {
         writer.bytes.extend_from_slice(&self.terms.bytes);
         Ok(())
     }
+}
+
+fn literal_dependency(input: &Input, name: &str) -> Result<Name> {
+    input
+        .env
+        .name_map
+        .get(name)
+        .copied()
+        .ok_or_else(|| "missing literal support for kernel artifact".into())
 }
 
 fn local(index: u32) -> Row {

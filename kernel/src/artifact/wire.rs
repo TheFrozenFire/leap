@@ -43,10 +43,8 @@ impl<'a> Reader<'a> {
     }
 
     pub(super) fn byte(&mut self) -> Result<u8> {
-        let [byte] = self.bytes(1)? else {
-            return Err("truncated kernel artifact byte".into());
-        };
-        Ok(*byte)
+        let bytes = self.bytes(1)?;
+        Ok(bytes[0])
     }
 
     pub(super) fn flag(&mut self) -> Result<bool> {
@@ -58,10 +56,8 @@ impl<'a> Reader<'a> {
     }
 
     pub(super) fn u32(&mut self) -> Result<u32> {
-        let [a, b, c, d] = self.bytes(4)? else {
-            return Err("truncated kernel artifact integer".into());
-        };
-        Ok(u32::from_le_bytes([*a, *b, *c, *d]))
+        let bytes = self.bytes(4)?;
+        Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
     }
 
     pub(super) fn count(&mut self, min_width: usize) -> Result<usize> {

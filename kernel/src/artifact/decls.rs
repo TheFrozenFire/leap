@@ -376,10 +376,10 @@ impl BlockReader<'_> {
                 return Err("kernel artifact term uses a later declaration block".into());
             }
             if need.nat {
-                self.literal_support(input, &NAT_LITERAL_NAMES)?;
+                input.literal_dependencies(&NAT_LITERAL_NAMES)?;
             }
             if need.string {
-                self.literal_support(input, &STRING_LITERAL_NAMES)?;
+                input.literal_dependencies(&STRING_LITERAL_NAMES)?;
             }
         }
         let metadata = input.t.meta[expr as usize];
@@ -387,21 +387,6 @@ impl BlockReader<'_> {
             return Err("kernel artifact declaration contains an unbound variable".into());
         }
         Ok(expr)
-    }
-
-    fn literal_support(&self, input: &Input, names: &[&str]) -> Result<()> {
-        let mut i = 0;
-        while i < names.len() {
-            let id = input
-                .env
-                .name_map
-                .get(names[i])
-                .copied()
-                .ok_or("missing kernel artifact literal support")?;
-            input.get_dependency(id)?;
-            i += 1;
-        }
-        Ok(())
     }
 
     fn names(&self, reader: &mut Reader<'_>, declarations: bool) -> Result<Vec<Name>> {
@@ -704,6 +689,23 @@ impl BlockReader<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum InductiveMember {
+    Former(usize),
+    Constructor(Name),
+    Other,
+}
+
+impl InductiveMember {
+    fn from_kind(kind: &Kind) -> Self {
+        match kind {
+            Kind::Inductive { params, .. } => Self::Former(*params),
+            Kind::Constructor { induct, .. } => Self::Constructor(*induct),
+            _ => Self::Other,
+        }
+    }
+}
+
 fn validate_inductive_links(input: &Input, declarations: &[Decl]) -> Result<()> {
     let mut local = FxHashMap::default();
     let mut listed_constructors = FxHashSet::default();
@@ -711,7 +713,10 @@ fn validate_inductive_links(input: &Input, declarations: &[Decl]) -> Result<()> 
     let mut i = 0;
     while i < declarations.len() {
         let declaration = &declarations[i];
-        local.insert(declaration.name, &declaration.kind);
+        local.insert(
+            declaration.name,
+            InductiveMember::from_kind(&declaration.kind),
+        );
         if let Kind::Inductive { ctors, .. } = &declaration.kind {
             former_count += 1;
             add_constructors(ctors, &mut listed_constructors);
@@ -726,9 +731,9 @@ fn validate_inductive_links(input: &Input, declarations: &[Decl]) -> Result<()> 
                 validate_family(&local, all, ctors, declaration.name, former_count)?;
             }
             Kind::Constructor { induct, params, .. } => {
+                let former = local.get(induct).copied();
                 if !listed_constructors.contains(&declaration.name)
-                    || !matches!(local.get(induct), Some(Kind::Inductive { params: former_params, .. })
-                        if former_params == params)
+                    || !matches!(former, Some(InductiveMember::Former(former_params)) if former_params == *params)
                 {
                     return Err("kernel artifact constructor has no matching former".into());
                 }
@@ -752,7 +757,7 @@ fn add_constructors(ctors: &[Name], listed: &mut FxHashSet<Name>) {
 }
 
 fn validate_family(
-    local: &FxHashMap<Name, &Kind>,
+    local: &FxHashMap<Name, InductiveMember>,
     all: &[Name],
     ctors: &[Name],
     name: Name,
@@ -766,15 +771,16 @@ fn validate_family(
     }
     let mut i = 0;
     while i < all.len() {
-        if !matches!(local.get(&all[i]), Some(Kind::Inductive { .. })) {
+        let former = local.get(&all[i]).copied();
+        if !matches!(former, Some(InductiveMember::Former(_))) {
             return Err("kernel artifact family member is not a local former".into());
         }
         i += 1;
     }
     i = 0;
     while i < ctors.len() {
-        if !matches!(local.get(&ctors[i]), Some(Kind::Constructor { induct, .. }) if *induct == name)
-        {
+        let constructor = local.get(&ctors[i]).copied();
+        if !matches!(constructor, Some(InductiveMember::Constructor(induct)) if induct == name) {
             return Err("kernel artifact constructor belongs to another former".into());
         }
         i += 1;
@@ -782,35 +788,35 @@ fn validate_family(
     Ok(())
 }
 
-fn resolve_kind<'a>(
-    input: &'a Input,
-    local: &FxHashMap<Name, &'a Kind>,
+fn resolve_member(
+    input: &Input,
+    local: &FxHashMap<Name, InductiveMember>,
     name: Name,
-) -> Option<&'a Kind> {
-    if let Some(&kind) = local.get(&name) {
-        Some(kind)
+) -> InductiveMember {
+    if let Some(member) = local.get(&name).copied() {
+        member
     } else if let Ok(declaration) = input.get_dependency(name) {
-        Some(&declaration.kind)
+        InductiveMember::from_kind(&declaration.kind)
     } else {
-        None
+        InductiveMember::Other
     }
 }
 
 fn validate_rules(
     input: &Input,
-    local: &FxHashMap<Name, &Kind>,
+    local: &FxHashMap<Name, InductiveMember>,
     induct: Name,
     rules: &[Rule],
 ) -> Result<()> {
     if !matches!(
-        resolve_kind(input, local, induct),
-        Some(Kind::Inductive { .. })
+        resolve_member(input, local, induct),
+        InductiveMember::Former(_)
     ) {
         return Err("kernel artifact recursor has no inductive former".into());
     }
     let mut i = 0;
     while i < rules.len() {
-        if !matches!(resolve_kind(input, local, rules[i].ctor), Some(Kind::Constructor { induct: parent, .. }) if *parent == induct)
+        if !matches!(resolve_member(input, local, rules[i].ctor), InductiveMember::Constructor(parent) if parent == induct)
         {
             return Err("kernel artifact recursor rule has no matching constructor".into());
         }

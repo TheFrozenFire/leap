@@ -60,24 +60,15 @@ impl ResolvedImports {
         let mut by_name = FxHashMap::default();
         let mut required = vec![false; module.imports.len()];
         let mut slot = 0;
-        while slot < module.imports.len() {
-            let entry = &module.imports[slot];
+        let entries = module.imports;
+        while slot < entries.len() {
+            let entry = entries[slot];
             if slots.insert(entry.module, slot).is_some() || entry.module == module.index {
                 return Err("kernel artifact manifest repeats a module".into());
             }
-            let artifact = input
-                .views
-                .artifacts
-                .get(&entry.module)
-                .ok_or("kernel artifact import is not installed")?;
-            if artifact.name.as_ref() != entry.name
-                || artifact.hash != entry.hash
-                || artifact.toolchain != module.toolchain
-            {
-                return Err("kernel artifact import identity mismatch".into());
-            }
+            let artifact = installed_import(input, entry, module.toolchain)?;
             by_name.insert(artifact.name.clone(), index32(slot)?);
-            modules.push(artifact.clone());
+            modules.push(artifact);
             slot += 1;
         }
         let mut direct_slots = Vec::with_capacity(module.direct_imports.len());
@@ -122,6 +113,21 @@ impl ResolvedImports {
             *artifact.addresses.get(index as usize)?,
         ))
     }
+}
+
+fn installed_import(input: &Input, entry: Import<'_>, toolchain: Digest) -> Result<Arc<Installed>> {
+    let artifact = input
+        .views
+        .artifacts
+        .get(&entry.module)
+        .ok_or("kernel artifact import is not installed")?;
+    if artifact.name.as_ref() != entry.name
+        || artifact.hash != entry.hash
+        || artifact.toolchain != toolchain
+    {
+        return Err("kernel artifact import identity mismatch".into());
+    }
+    Ok(artifact.clone())
 }
 
 fn require_imports(

@@ -40,9 +40,7 @@ pub(super) fn write(
     writer.count(imports.len())?;
     let mut i = 0;
     while i < imports.len() {
-        let import = &imports[i];
-        writer.blob(import.name.as_bytes())?;
-        writer.bytes.extend_from_slice(&import.hash);
+        write_import(writer, imports[i])?;
         i += 1;
     }
     writer.count(direct_slots.len())?;
@@ -51,6 +49,12 @@ pub(super) fn write(
         writer.u32(direct_slots[i]);
         i += 1;
     }
+    Ok(())
+}
+
+fn write_import(writer: &mut Writer, import: Import<'_>) -> Result<()> {
+    writer.blob(import.name.as_bytes())?;
+    writer.bytes.extend_from_slice(&import.hash);
     Ok(())
 }
 
@@ -81,12 +85,7 @@ pub(super) fn read(
     }
     let mut i = 0;
     while i < imports.len() {
-        let import = &imports[i];
-        let name = reader.text()?;
-        let hash = reader.bytes(32)?;
-        if name != import.name || hash != import.hash {
-            return Err("kernel artifact import manifest mismatch".into());
-        }
+        read_import(reader, imports[i])?;
         i += 1;
     }
     if reader.count(4)? != direct_slots.len() {
@@ -100,4 +99,13 @@ pub(super) fn read(
         i += 1;
     }
     Ok(provenance)
+}
+
+fn read_import(reader: &mut Reader<'_>, import: Import<'_>) -> Result<()> {
+    let name = reader.text()?;
+    let hash = reader.bytes(32)?;
+    if name != import.name || hash != import.hash {
+        return Err("kernel artifact import manifest mismatch".into());
+    }
+    Ok(())
 }
