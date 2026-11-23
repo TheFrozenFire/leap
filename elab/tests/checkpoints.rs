@@ -39,6 +39,13 @@ fn file_setting_elab_async_builds() {
     check_project(&[("CompPoly", include_str!("fixtures/elab_async_option.lean"))]);
 }
 
+/// A goal a task closes stays closed when Lean code runs a `MetaM` on a fresh metavariable context before or after
+/// the task and then restores the task's state (`try?` with `exact?` indexing the module's constants).
+#[test]
+fn fresh_context_keeps_restorable_states() {
+    check_project(&[("CompPoly", include_str!("fixtures/fresh_context_restore.lean"))]);
+}
+
 /// Proofs and definitions that run within about 15% of the heartbeats stock spends on them, the first of the module
 /// to read the simp, grind and instance extensions among them.
 #[test]
