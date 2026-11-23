@@ -15,9 +15,6 @@ impl<C: Core> Elab<C> {
     pub(super) fn ext_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
         self.m.set_hidden(&[]);
         let kind = AttrKind::of(&inst.arg(0));
-        if kind == AttrKind::Local {
-            return err("local ext attribute not supported yet");
-        }
         let attr = inst.arg(1);
         let iff = attr.arg(1).nargs() == 0;
         let flat = attr.arg(2).nargs() == 0;
@@ -49,17 +46,61 @@ impl<C: Core> Elab<C> {
             if self.m.st_ref().const_name(f) != Some(eq) || args.len() != 3 || !is_mvar(self, args[1]) || !is_mvar(self, args[2]) {
                 return err("`[ext]` attribute only applies to structures and to theorems proving `x = y` where `x` and `y` are variables");
             }
-            let keys = self.m.with_transparency(Transparency::Reducible, |m| m.dt_path(args[0]))?;
-            keys.iter().map(|&k| self.key_string(k)).collect::<R<Vec<_>>>()
+            self.m.with_transparency(Transparency::Reducible, |m| m.dt_path(args[0]))
         })();
         self.m.exit_depth();
         self.m.restore(s);
         let keys = r?;
         let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
-        let rec = crate::record::Record::Ext { name: decl, priority: prio, keys, scope };
-        self.new_entries.push(rec);
+        let rec = crate::record::Record::Ext { name: decl, priority: prio, keys: keys.iter().map(|&k| self.key_string(k)).collect::<R<_>>()?, scope };
+        // `extExtension.add entry kind`: a local theorem is the scope's until it ends, in Lean's environment too;
+        // the others are the module's record.
+        // `addEntry` takes the theorem out of the erased ones of the states it adds to: a local entry the scope's, a
+        // scoped one those of the scopes where its namespace is active, a global one every scope's.
+        let (ns, layer) = (self.scope.ns, self.m.local_entry_layer());
+        let unerase = |s: &mut super::Scope| if s.ext_erased(decl) { s.ext_erasures.push((decl, false), layer) };
+        match kind {
+            AttrKind::Local => unerase(&mut self.scope),
+            AttrKind::Scoped => {
+                for s in self.scopes.iter_mut().map(|o| &mut o.saved).chain([&mut self.scope]) {
+                    if s.active.contains(&ns) { unerase(s); }
+                }
+            }
+            AttrKind::Global => {
+                for s in self.scopes.iter_mut().map(|o| &mut o.saved).chain([&mut self.scope]) {
+                    unerase(s);
+                }
+            }
+        }
+        if kind == AttrKind::Local {
+            self.scope.local_ext.push(crate::info::ExtEntry { name: decl, prio, keys, scope: None }, layer);
+            self.lean_meta_local_entry(&rec, "Leap.addLocalExtEntry")?;
+        } else {
+            self.new_entries.push(rec);
+        }
         if iff {
             self.realize_ext_iff(decl)?;
+        }
+        Ok(())
+    }
+
+    /// The ext attribute's `erase` (`ExtTheorems.erase`): a theorem in force erased from the scope's state, here and in
+    /// Lean's environment.
+    pub(super) fn erase_ext(&mut self, decl: Name, ident: &Syntax) -> R<()> {
+        let active = &self.scope.active;
+        let in_force = !self.scope.ext_erased(decl)
+            && (self.m.info().ext_theorems.iter().any(|e| e.name == decl && e.scope.is_none_or(|ns| active.contains(&ns)))
+                || self.scope.local_ext.iter().any(|e| e.name == decl));
+        if !in_force {
+            return self.throw_msg(crate::md![
+                "Cannot erase `[ext]` attribute from `", crate::meta::msg_data::MsgData::ConstName(decl), "`: It does not have this attribute",
+            ]);
+        }
+        let layer = self.m.local_entry_layer();
+        self.scope.ext_erasures.push((decl, true), layer);
+        if self.in_file {
+            let attr = self.m.n("ext");
+            self.lean_meta_erase_attribute(decl, attr, ident)?;
         }
         Ok(())
     }
@@ -180,7 +221,16 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.lctx();
         let r = self.ext_iff_decl(&c);
         self.m.set_lctx(lctx);
-        let (ty, value) = r?;
+        let (ty, value) = match r {
+            Err(Ex::Error(e)) => {
+                use crate::meta::msg_data::MsgData;
+                return self.throw_msg(crate::md![
+                    "Failed to generate an `ext_iff` theorem from `", MsgData::ConstName(ext), "`: ", MsgData::Captured(e),
+                    MsgData::Hint("Try `@[ext (iff := false)]` to prevent generating an `ext_iff` theorem.".into()),
+                ]);
+            }
+            r => r?,
+        };
         self.add_handler_const(crate::env::Const { name, lparams: c.lparams.clone(), ty, kind: crate::env::Kind::Thm { value, all: crate::env::Block::Alone }, unsafe_: false })?;
         if !self.m.st_ref().names.prefix(name).is_anon() {
             self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::Protected, name));
@@ -190,28 +240,52 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// `mkExtIffType` and the proof of its statement.
     fn ext_iff_decl(&mut self, c: &crate::env::Const) -> R<(Expr, Expr)> {
+        use crate::meta::msg_data::MsgData;
         let (args, ty) = self.m.forall_telescope_reducing(c.ty);
         let eq = self.m.k().eq;
         let (f, eargs) = self.m.st_ref().app_args(ty);
+        let not_eq = |me: &mut Self| me.throw_msg(crate::md![
+            "Expected a theorem proving a proposition of the form `x = y`, but `", MsgData::ConstName(c.name), "` proves",
+            MsgData::indent_d(ty),
+        ]);
         if self.m.st_ref().const_name(f) != Some(eq) || eargs.len() != 3 {
-            return err("Expected a theorem proving a proposition of the form `x = y`");
+            return not_eq(self);
         }
         let (x, y) = (eargs[1], eargs[2]);
         let (Some(xi), Some(yi)) = (args.iter().position(|&a| a == x), args.iter().position(|&a| a == y)) else {
-            return err("Expected a theorem proving a proposition of the form `x = y`");
+            return not_eq(self);
         };
         if xi + 1 != yi {
-            return err("Expected `x` and `y` to be consecutive arguments");
+            return self.throw_msg(crate::md!["Expected `", x, "` and `", y, "` to be consecutive arguments"]);
         }
         let start = yi + 1;
         let hyps: Vec<Expr> = args[start..].to_vec();
         let mut hyp_tys = Vec::new();
         for &h in &hyps {
-            if !self.m.is_proof(h) {
-                return err("all arguments after `x` and `y` must be proofs");
-            }
             hyp_tys.push(self.m.infer(h)?);
+        }
+        // `collectFVars` of the hypotheses' types.
+        let hyp_ids: Vec<u32> = hyps.iter().map(|&h| self.m.fvar_id(h)).collect();
+        let mut used = rustc_hash::FxHashSet::default();
+        for &t in &hyp_tys {
+            for v in self.fvars_of(t) {
+                used.insert(v);
+            }
+        }
+        for (&h, &id) in hyps.iter().zip(&hyp_ids) {
+            if !self.m.is_proof(h) {
+                return self.throw_msg(crate::md![
+                    "Argument `", h, "` is not a proof, but all arguments after `", x, "` and `", y, "` must be proofs",
+                ]);
+            }
+            if used.contains(&id) {
+                return self.throw_msg(crate::md![
+                    "Argument `", h, "` is depended upon by a subsequent argument, which is not supported for arguments after `", x,
+                    "` and `", y, "`",
+                ]);
+            }
         }
         let and = self.m.n("And");
         let true_c = self.m.n("True");
@@ -326,12 +400,12 @@ impl<C: Core> Elab<C> {
         match st.get(e) {
             E::Pi(x, bi, t, b) => {
                 let b = self.implicit_but_inst(b, n - 1);
-                let bi = if bi == BI::Inst || bi == BI::Implicit { bi } else { BI::Implicit };
+                let bi = if matches!(bi, BI::Default | BI::StrictImplicit) { BI::Implicit } else { bi };
                 self.m.st().pi(x, bi, t, b)
             }
             E::Lam(x, bi, t, b) => {
                 let b = self.implicit_but_inst(b, n - 1);
-                let bi = if bi == BI::Inst || bi == BI::Implicit { bi } else { BI::Implicit };
+                let bi = if matches!(bi, BI::Default | BI::StrictImplicit) { BI::Implicit } else { bi };
                 self.m.st().lam(x, bi, t, b)
             }
             _ => e,

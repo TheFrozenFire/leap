@@ -10,6 +10,18 @@ use crate::expr::{BI, E, Expr};
 use crate::level::{Level, LevelStore};
 use crate::meta::R;
 use crate::name::{Name, Part};
+use crate::info::CongrArgKind;
+
+impl Kind {
+    pub(super) fn arg_kind(self) -> CongrArgKind {
+        match self {
+            Kind::Fixed => CongrArgKind::Fixed,
+            Kind::Eq => CongrArgKind::Eq,
+            Kind::Cast => CongrArgKind::Cast,
+            Kind::Subsingleton => CongrArgKind::SubsingletonInst,
+        }
+    }
+}
 
 /// What a `mkCast` substitutes: the equation `h : a = b` of a rewritten argument, or a resynthesized instance.
 #[derive(Clone, Copy)]
@@ -34,8 +46,8 @@ impl<C: Core> Elab<C> {
         if self.m.find(name).is_none() {
             return Ok(None);
         }
-        let Some((head, _)) = self.congr_simp_generic_head(c) else { return Ok(None) };
-        if Self::congr_kinds(&self.param_deps(head, usize::MAX)) != kinds {
+        let recorded = self.m.info().congr_kinds.get(&name).expect("a realized `congr_simp` has its argument kinds");
+        if !recorded.iter().copied().eq(kinds.iter().map(|k| k.arg_kind())) {
             return Ok(None);
         }
         let proof = self.m.st().cnst_l(name, levels);
@@ -99,11 +111,7 @@ impl<C: Core> Elab<C> {
 
     fn realize_congr_simp_core(&mut self, f: Expr) -> R<()> {
         let E::Const(c, _) = self.m.st_ref().get(f) else { return Ok(()) };
-        if self.m.info().matchers.contains_key(&c) || !self.can_realize_for(c) {
-            return Ok(());
-        }
-        let name = self.m.st().names.str(c, "congr_simp");
-        if self.m.find(name).is_some() && !self.realizes(name) {
+        if self.m.info().matchers.contains_key(&c) {
             return Ok(());
         }
         // Simp requests a theorem at the application's universes. The reserved-name
@@ -113,28 +121,64 @@ impl<C: Core> Elab<C> {
         if Self::congr_kinds(&actual).iter().all(|k| matches!(k, Kind::Fixed | Kind::Eq)) {
             return Ok(());
         }
+        self.realize_congr_simp_const(c)
+    }
+
+    /// The reserved name action of `c.congr_simp`: `mkCongrSimpCore?` at the constant's own universes and
+    /// `getCongrSimpKinds`, retried with the cast-like arguments held fixed, realized with its argument kinds. Lean's
+    /// action swallows a theorem it cannot make; so does this.
+    pub(super) fn realize_congr_simp_const(&mut self, c: Name) -> R<()> {
+        let name = self.m.st().names.str(c, "congr_simp");
+        if !self.can_realize_for(c) || !self.realizes(name) {
+            return Ok(());
+        }
         let Some((fc, lparams)) = self.congr_simp_generic_head(c) else { return Ok(()) };
+        let transparency = self.m.transparency();
+        self.m.set_transparency(crate::meta::Transparency::Default);
         let infos = self.param_deps(fc, usize::MAX);
-        let kinds = Self::congr_kinds(&infos);
+        let mut kinds = Self::congr_kinds(&infos);
         let backs: Vec<Vec<usize>> = infos.iter().map(|p| p.back.clone()).collect();
         let saved = self.m.lctx();
-        let r = self.mk_congr_simp(fc, &backs, &kinds, BI::Inst);
-        self.m.set_lctx(saved);
-        let Ok(Some((ty, value))) = r else { return Ok(()) };
+        let mut r = self.mk_congr_simp(fc, &backs, &kinds, BI::Inst).ok().flatten();
+        self.m.set_lctx(saved.clone());
+        if r.is_none() && kinds.iter().any(|k| matches!(k, Kind::Cast | Kind::Subsingleton)) {
+            for kind in &mut kinds {
+                if matches!(kind, Kind::Cast | Kind::Subsingleton) {
+                    *kind = Kind::Fixed;
+                }
+            }
+            r = self.mk_congr_simp(fc, &backs, &kinds, BI::Inst).ok().flatten();
+            self.m.set_lctx(saved);
+        }
+        self.m.set_transparency(transparency);
+        let Some((ty, value)) = r else { return Ok(()) };
+        let kinds: Box<[CongrArgKind]> = kinds.iter().map(|k| k.arg_kind()).collect();
+        self.realize_congr_thm(c, name, lparams, ty, value, kinds)
+    }
+
+    /// The reserved name action of `name`, `c.hcongr_N`: `mkHCongrWithArity` at the constant's own universes, realized
+    /// with its argument kinds, nothing when it fails.
+    pub(super) fn realize_hcongr_const(&mut self, c: Name, name: Name, arity: usize) -> R<()> {
+        if !self.can_realize_for(c) || !self.realizes(name) {
+            return Ok(());
+        }
+        let Some((fc, lparams)) = self.congr_simp_generic_head(c) else { return Ok(()) };
+        let Ok(thm) = self.mk_hcongr(fc, arity) else { return Ok(()) };
+        self.realize_congr_thm(c, name, lparams, thm.ty, thm.proof, thm.kinds.into())
+    }
+
+    /// `realizeConst c name`: the congruence theorem added with `mkThmOrUnsafeDef`, its kinds in `congrKindsExt`.
+    fn realize_congr_thm(&mut self, c: Name, name: Name, lparams: Vec<Name>, ty: Expr, value: Expr, kinds: Box<[CongrArgKind]>) -> R<()> {
         self.realize_const(name, |me| {
-            me.add_realized_const(c, Const { name, lparams, ty, kind: CKind::Thm { value, all: crate::env::Block::Alone }, unsafe_: false })?;
+            let k = me.thm_or_unsafe_def(name, lparams, ty, value);
+            me.add_realized_const(c, k)?;
             // The entry belongs to the realization; an `example` discards it with its environment.
             if me.in_file {
-                let kinds: Vec<String> = kinds.iter().map(|k| match k {
-                    Kind::Fixed => "fixed",
-                    Kind::Eq => "eq",
-                    Kind::Cast => "cast",
-                    Kind::Subsingleton => "subsingletonInst",
-                }.into()).collect();
-                let rec = crate::record::Record::CongrKinds { name, kinds };
+                let rec = crate::record::Record::CongrKinds { name, kinds: kinds.iter().map(|k| k.as_str().into()).collect() };
                 me.m.add_entry(&rec);
                 me.effects.entries.push(rec);
             }
+            me.m.info_mut().congr_kinds.insert(name, kinds);
             Ok(())
         })
     }
