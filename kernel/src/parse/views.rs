@@ -43,11 +43,6 @@ pub(crate) struct ModuleViews {
     local: Map<Name, Name>,
     /// The copies minted in the current view, with their display names.
     minted: Map<Name, Name>,
-    /// Dependency walks in the current view, indexed by term.
-    pub(super) dependencies: Vec<bool>,
-    pub(super) dependency_marks: Vec<usize>,
-    /// Whether String's literal dependencies have been resolved in this view.
-    pub(super) string_support: bool,
     generation: u64,
     /// Whether an export name record had the component [`COPY`].
     read_copy_component: bool,
@@ -57,7 +52,7 @@ pub(crate) struct ModuleViews {
 pub(crate) struct ViewsMark {
     closures: usize,
     repeated: usize,
-    current: Option<u32>,
+    pub(super) current: Option<u32>,
 }
 
 impl ModuleViews {
@@ -98,13 +93,6 @@ impl ModuleViews {
         }
         self.local = Map::default();
         self.minted = Map::default();
-        self.clear_dependencies();
-    }
-    fn clear_dependencies(&mut self) {
-        for index in self.dependency_marks.drain(..) {
-            self.dependencies[index] = false;
-        }
-        self.string_support = false;
     }
     fn add_module(&mut self, module: u32, imports: &[u32]) -> Result<u32> {
         if self.modules.contains_key(&module) {
@@ -280,7 +268,7 @@ impl Input {
             Some(&owner) if owner == o => Ok(()),
             None if self.env.decls.contains_key(&n) => {
                 self.views.owner.insert(n, o);
-                self.views.clear_dependencies();
+                self.clear_dependencies();
                 Ok(())
             }
             _ => Err(format!("'{}' is not an unowned base declaration", self.env.names[n as usize]).into()),
@@ -299,6 +287,7 @@ impl Input {
         }
         let ordinal = self.views.add_module(module, imports)?;
         self.views.current = Some(ordinal);
+        self.clear_dependencies();
         self.views.select_all(&self.t, &self.env)
     }
     /// The current view's declaration of display name `n`: the visible copy, else `n`.

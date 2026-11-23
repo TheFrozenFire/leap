@@ -8,15 +8,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::io::Read;
 use std::num::NonZeroUsize;
 
-fn mark_dependency(checked: &mut [bool], marks: &mut Vec<usize>, transactional: bool, e: Expr) -> bool {
-    let index = e as usize;
-    let old = std::mem::replace(&mut checked[index], true);
-    if !old && transactional {
-        marks.push(index);
-    }
-    old
-}
-
 /// Exporters normally number records consecutively from zero. Store that
 /// prefix directly; arbitrary sparse and unbounded indices keep their exact
 /// original keys in the fallback map. No input index controls an allocation.
@@ -1067,31 +1058,21 @@ impl Input {
     }
     /// Check that every constant `e` mentions is declared in the current view.
     pub(crate) fn check_dependencies(&mut self, e: Expr) -> Result<()> {
-        let scoped = self.in_module();
-        let transactional = self.transaction.is_some();
         let nodes = self.t.nodes.len();
-        let (checked, marks) = if scoped {
-            (&mut self.views.dependencies, &mut self.views.dependency_marks)
-        } else {
-            (&mut self.dependencies, &mut self.dependency_undo)
-        };
-        if checked.len() < nodes {
-            checked.resize(nodes, false);
+        if self.dependencies.len() < nodes {
+            self.dependencies.resize(nodes, false);
         }
         // An expression is marked when it is first reached: a missing
         // constant rejects the export or the enclosing module transaction.
-        if mark_dependency(checked, marks, transactional, e) {
+        if self.mark_dependency(e) {
             return Ok(());
         }
         let mut todo = vec![e];
         while let Some(e) = todo.pop() {
-            let (checked, marks) = if scoped {
-                (&mut self.views.dependencies, &mut self.views.dependency_marks)
-            } else {
-                (&mut self.dependencies, &mut self.dependency_undo)
-            };
+            let transactional = self.transaction.is_some();
             let mut visit = |e: Expr| {
-                if !mark_dependency(checked, marks, transactional, e) {
+                if !std::mem::replace(&mut self.dependencies[e as usize], true) {
+                    if transactional { self.dependency_undo.push(e as usize); }
                     todo.push(e);
                 }
             };
@@ -1119,6 +1100,16 @@ impl Input {
         }
         Ok(())
     }
+    fn mark_dependency(&mut self, e: Expr) -> bool {
+        let old = std::mem::replace(&mut self.dependencies[e as usize], true);
+        if !old && self.transaction.is_some() { self.dependency_undo.push(e as usize); }
+        old
+    }
+    /// Forget memoized dependency walks after the set of visible names changes.
+    fn clear_dependencies(&mut self) {
+        self.dependencies.clear();
+        self.string_package = false;
+    }
     fn literal_dependencies(&self, names: &[&str]) -> Result<()> {
         for name in names {
             let n = self
@@ -1134,20 +1125,19 @@ impl Input {
     /// names are declared with Lean's signatures, as in every elaborated
     /// environment.
     pub(crate) fn string_literal_support(&mut self) -> Result<()> {
-        if self.string_package && (!self.in_module() || self.views.string_support) {
+        if self.string_package {
             return Ok(());
         }
         self.literal_dependencies(&STRING_LITERAL_NAMES)?;
-        if !self.string_package && !crate::nbe::canonical_string_package(&self.t, &self.env) {
+        if !crate::nbe::canonical_string_package(&self.t, &self.env) {
             return Err("string literal requires the canonical String package".into());
         }
         self.string_package = true;
-        self.views.string_support = self.in_module();
         Ok(())
     }
     /// Check the string literals of `root` against [`Self::string_literal_support`].
     pub(crate) fn check_string_literals(&mut self, root: Expr) -> Result<()> {
-        if self.string_package && (!self.in_module() || self.views.string_support) {
+        if self.string_package {
             return Ok(());
         }
         let mut seen = FxHashSet::default();
