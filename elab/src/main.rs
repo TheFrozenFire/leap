@@ -43,7 +43,7 @@ fn command() {
         unsafe { leap_configure_build_allocator(); }
     }
     match command {
-        Some("kernel-worker") => kernel::worker::serve(std::path::Path::new(&args[2])),
+        Some("kernel-worker") => kernel::worker::serve(),
         Some("native-env") => elab::lean_meta::native_env(&args[2..]),
         Some("tactic-dump") => {
             // tactic-dump PROJECT EXPORT META PARSE OUT MODULE START END [--parser-bootstrap EXPORT] [TRACE…]

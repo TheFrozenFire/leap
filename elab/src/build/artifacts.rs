@@ -1,9 +1,9 @@
 //! The build's module artifacts (`crate::artifact`): where they are stored, and the artifact hash of every module the
-//! build has in its environment, which the artifacts of its importers name in their manifests.
+//! build has in its environment, which the artifacts of its importers name in their manifests, and the kernel section
+//! of every module the kernel has installed, which the kernel's sections of its importers name.
 use super::layout::Layout;
 use crate::artifact::{DirectImport, Hash, Header, Import, Origin};
 use std::path::PathBuf;
-
 
 pub(super) struct Artifacts {
     /// The store the build's artifacts are named by hash in.
@@ -11,26 +11,30 @@ pub(super) struct Artifacts {
     /// The identity of the dependencies' environment.
     base: Hash,
     names: Vec<String>,
-    /// Each module's imports among the build's modules.
-    imports: Vec<Vec<usize>>,
-    direct: Vec<Vec<DirectImport>>,
+    /// The number of dependencies, which come first in the build's order.
+    deps: usize,
+    /// Each module's direct imports in source order, repeats included.
+    direct: Vec<Vec<(usize, DirectImport)>>,
+    /// Each module's place in the canonical order of all modules.
     rank: Vec<usize>,
-    /// The artifact of each module in the environment, and whether it is a stand-in.
+    /// The artifact of each module of the build in the environment, and whether it is a stand-in.
     present: Vec<Option<(Hash, bool)>>,
+    /// The hash of each installed module's kernel section.
+    kernel: Vec<Option<Hash>>,
 }
 
 impl Artifacts {
     pub(super) fn new(dir: PathBuf, base: Hash, layout: &Layout) -> Self {
-        let imports: Vec<Vec<usize>> = layout.imports.iter().map(|is| is.iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps).collect()).collect();
-        let direct = layout.imports.iter().map(|is| is.iter().map(|(j, flags)| DirectImport {
+        let direct: Vec<Vec<(usize, DirectImport)>> = layout.imports.iter().map(|is| is.iter().map(|(j, flags)| (*j, DirectImport {
             module: layout.names[*j].clone(),
             public: flags.contains('p'), all: flags.contains('a'), meta: flags.contains('m'),
-        }).collect()).collect();
-        let built: Vec<_> = (layout.deps..layout.names.len()).collect();
-        let order = crate::artifact::canonical_order(&built, &|j| imports[j].clone(), &|j| layout.names[j].clone());
+        })).collect()).collect();
+        let all: Vec<usize> = (0..layout.names.len()).collect();
+        let order = crate::artifact::canonical_order(&all, &|j| direct[j].iter().map(|&(i, _)| i).collect(), &|j| layout.names[j].clone());
         let mut rank = vec![0; layout.names.len()];
         for (i, k) in order.into_iter().enumerate() { rank[k] = i; }
-        Artifacts { dir, base, names: layout.names.clone(), imports, direct, rank, present: vec![None; layout.names.len()] }
+        let n = layout.names.len();
+        Artifacts { dir, base, names: layout.names.clone(), deps: layout.deps, direct, rank, present: vec![None; n], kernel: vec![None; n] }
     }
 
     /// Module `k` is in the environment, from the artifact `hash` of origin `origin`.
@@ -38,28 +42,48 @@ impl Artifacts {
         self.present[k] = Some((hash, origin == Origin::StandIn));
     }
 
+    /// Module `k`'s kernel section, of hash `hash`, is installed in the kernel.
+    pub(super) fn set_kernel(&mut self, k: usize, hash: Hash) {
+        self.kernel[k] = Some(hash);
+    }
+
     /// The artifact hash of module `k`.
     pub(super) fn hash(&self, k: usize) -> Hash {
         self.present[k].unwrap_or_else(|| panic!("{} has no artifact", self.names[k])).0
     }
 
-    /// The header of the artifact of module `k` of origin `origin`: its import closure among the build's modules, in
-    /// canonical order. Every module of the closure is in the environment.
-    pub(super) fn header(&self, k: usize, origin: Origin) -> Header {
+    /// Module `k`'s import closure, in canonical order.
+    fn closure(&self, k: usize) -> Vec<usize> {
         let mut closure = Vec::new();
         let mut seen = vec![false; self.names.len()];
-        let mut todo = self.imports[k].clone();
+        let mut todo: Vec<usize> = self.direct[k].iter().map(|&(j, _)| j).collect();
         while let Some(j) = todo.pop() {
             if std::mem::replace(&mut seen[j], true) { continue; }
             closure.push(j);
-            todo.extend(self.imports[j].iter().copied());
+            todo.extend(self.direct[j].iter().map(|&(i, _)| i));
         }
-        // Restricting a topological order with lexical tie-breaking to a dependency closure preserves its order.
+        // Restricting a topological order with lexical tie-breaking to an import closure preserves its order.
         closure.sort_unstable_by_key(|&j| self.rank[j]);
-        let manifest = closure.into_iter().map(|j| {
+        closure
+    }
+
+    /// The header of the artifact of module `k` of origin `origin`: its import closure among the build's modules, in
+    /// canonical order. Every module of the closure is in the environment.
+    pub(super) fn header(&self, k: usize, origin: Origin) -> Header {
+        let manifest = self.closure(k).into_iter().filter(|&j| j >= self.deps).map(|j| {
             let (hash, stand_in) = self.present[j].unwrap_or_else(|| panic!("{} imports {}, which is not in the environment", self.names[k], self.names[j]));
             Import { module: self.names[j].clone(), hash, stand_in }
         }).collect();
-        Header { module: self.names[k].clone(), origin, base: self.base, direct: self.direct[k].clone(), manifest }
+        Header { module: self.names[k].clone(), origin, base: self.base, direct: self.direct[k].iter().map(|(_, d)| d.clone()).collect(), manifest }
+    }
+
+    /// Module `k` as the kernel's sections name it: its import closure with each import's kernel section, in canonical
+    /// order, and its direct imports in source order. Every module of the closure is installed in the kernel.
+    pub(super) fn native(&self, k: usize) -> crate::kernel::worker::NativeModule {
+        let imports = self.closure(k).into_iter().map(|j| {
+            (j as u32, self.kernel[j].unwrap_or_else(|| panic!("{} imports {}, which the kernel does not have", self.names[k], self.names[j])))
+        }).collect();
+        let direct = self.direct[k].iter().map(|&(j, _)| j as u32).collect();
+        crate::kernel::worker::NativeModule { index: k as u32, name: self.names[k].clone(), imports, direct }
     }
 }

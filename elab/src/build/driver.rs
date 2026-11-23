@@ -129,7 +129,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let kernel_tree_start = process_tree.count();
     let kernel_start = crate::instr::count_with_workers();
     let kernel_worker = if crate::tactic_dump::enabled() { None } else {
-        let worker = crate::kernel::worker::BuildKernel::start(kernel);
+        let worker = crate::kernel::worker::BuildKernel::start();
         if let Err(e) = &worker { eprintln!("kernel check: {e}"); }
         Some(worker)
     };
@@ -267,16 +267,12 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let load = crate::instr::raw() - i0;
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", cx.e.m.env.len(), load as f64 / 1e9);
     if let Some(kernel_worker) = kernel_worker {
-        cx.unloaded = match kernel_worker {
-            Ok(mut kernel) => {
-                // The dependencies' import graph: the kernel's base modules, before any module of the build.
-                let ms = cx.e.m.modules.as_ref().expect("the build's modules");
-                let modules = (0..layout.deps).map(|i| (layout.names[i].clone(), ms.import_indices(i as u32))).collect();
-                match kernel.base_modules(modules) {
-                    Ok(()) => { cx.e.m.kernel = Some(kernel); None }
-                    Err(reason) => Some(reason),
-                }
-            }
+        cx.unloaded = match kernel_worker.and_then(|mut kernel| {
+            // The kernel knows every module of the build by its index here, which its sections name.
+            for (k, name) in layout.names.iter().enumerate() { kernel.register_module(k as u32, name)?; }
+            Ok(kernel)
+        }) {
+            Ok(kernel) => { cx.e.m.kernel = Some(kernel); None }
             Err(reason) => Some(reason),
         };
     }
@@ -610,11 +606,8 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
         Err(e) => return Status::Failed { stage: "load", command: None, line: None, kind: None, reason: e.to_string() },
     };
     let i0 = crate::instr::count_with_workers();
-    let ms = cx.e.m.modules.as_ref().expect("the build's modules");
-    let index = ms.current.expect("the module entered");
-    let imports = ms.import_indices(index);
     if let Some(kernel) = &mut cx.e.m.kernel {
-        if let Err(reason) = kernel.begin_module(index, m, imports) {
+        if let Err(reason) = kernel.begin_module(cx.artifacts.native(k)) {
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
         }
     }
@@ -1023,17 +1016,17 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     let (mut added, unsafe_defs): (Vec<_>, Vec<_>) = meta.env.since(first).partition(|c| !c.unsafe_);
     added.extend(unsafe_defs);
     let i0 = crate::instr::count_with_workers();
-    // The stand-in is a module of its own for the kernel, under its own index and the imports re-pointed to it.
-    let imports = meta.modules.as_ref().expect("the build's modules").import_indices(stand_in_mod);
-    let checked = match (&mut meta.kernel, &cx.unloaded) {
-        (Some(k), _) => k.begin_module(stand_in_mod, m, imports)
-            .and_then(|()| k.check(&meta.st, &meta.env, &added))
-            .and_then(|()| k.commit_module())
-            .inspect_err(|_| { let _ = k.rollback_module(); }),
+    // For the kernel the stand-in is the module itself, entered again after the failed build's rollback.
+    let native = cx.artifacts.native(k);
+    let section = match (&mut meta.kernel, &cx.unloaded) {
+        (Some(kernel), _) => kernel.begin_module(native)
+            .and_then(|()| kernel.check(&meta.st, &meta.env, &added))
+            .and_then(|()| kernel.commit_module(crate::kernel::worker::Provenance::StandIn))
+            .inspect_err(|_| { let _ = kernel.rollback_module(); }),
         (None, e) => Err(e.clone().unwrap_or_else(|| "no kernel".into())),
     };
     stages.stand_in_check += crate::instr::count_with_workers() - i0;
-    checked?;
+    let section = section?;
     let stock_records = String::from_utf8(read(cx.stock_meta.join(format!("{stock}.jsonl")))).expect("UTF-8");
     // The stand-in's records are stock's, under the renaming; its Lean entries are those of stock's `.olean`.
     let mut jsonl = String::new();
@@ -1052,7 +1045,7 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     let data = ModuleData { imports: parse.imports.clone(), parser: super::equiv::parser_entries(&cx.e.m.st.names, &parse),
         visibility: v, renames: Vec::new(), recursion: cx.e.recursion_json(first) };
     let consts: Vec<crate::env::Const> = cx.e.m.env.since(first).cloned().chain(adopted).collect();
-    let artifact = store_artifact(cx, k, crate::artifact::Origin::StandIn, &consts.iter().collect::<Vec<_>>(), &jsonl, &data, region.as_ref())?;
+    let artifact = store_artifact(cx, k, crate::artifact::Origin::StandIn, &consts.iter().collect::<Vec<_>>(), &jsonl, &data, region.as_ref(), section)?;
     if region.is_some() {
         crate::elab::lean_meta::install_stand_in_entries(&mut cx.e, m, &artifact)?;
     }
@@ -1259,14 +1252,14 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
         cx.renamed.insert(owner, pairs);
     }
     let i0 = crate::instr::count_with_workers();
-    if let Some(kernel) = &mut cx.e.m.kernel {
-        if let Err(reason) = kernel.commit_module() {
-            return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
-        }
-    }
+    let section = match cx.e.m.kernel.as_mut().map(|kernel| kernel.commit_module(crate::kernel::worker::Provenance::Source)) {
+        Some(Ok(section)) => section,
+        Some(Err(reason)) => return Status::Failed { stage: "check", command: None, line: None, kind: None, reason },
+        None => return Status::Failed { stage: "check", command: None, line: None, kind: None, reason: cx.unloaded.clone().unwrap_or_else(|| "no kernel".into()) },
+    };
     stages.check += crate::instr::count_with_workers() - i0;
     let i0 = crate::instr::raw();
-    if let Err(reason) = write_artifact(cx, m, k, start, consts, &jsonl, parser, &our_parser, &our_visibility, region) {
+    if let Err(reason) = write_artifact(cx, m, k, start, consts, &jsonl, parser, &our_parser, &our_visibility, region, section) {
         return Status::Failed { stage: "write", command: None, line: None, kind: None, reason };
     }
     stages.write += crate::instr::raw() - i0;
@@ -1293,31 +1286,33 @@ pub(super) struct ModuleData {
 /// install its Lean entries from there for the modules after it.
 #[allow(clippy::too_many_arguments)]
 fn write_artifact(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate::env::Const], jsonl: &str, module: &crate::parse::state::Module,
-    parser: &serde_json::Value, visibility: &serde_json::Value, region: Option<lean_rt::region::Compacted>) -> Result<(), String> {
+    parser: &serde_json::Value, visibility: &serde_json::Value, region: Option<lean_rt::region::Compacted>, kernel: (crate::artifact::Hash, Vec<u8>)) -> Result<(), String> {
     let names = &cx.e.m.st.names;
     let name = |n| crate::record::name_json(names, n);
     let renames = cx.renamed.get(&(k as u32)).into_iter().flatten().map(|&(stock, ours)| (name(stock), name(ours))).collect();
     let data = ModuleData { imports: module.imports.clone(), parser: parser.clone(),
         visibility: visibility.clone(), renames, recursion: cx.e.recursion_json(start) };
-    let artifact = store_artifact(cx, k, crate::artifact::Origin::Built, consts, jsonl, &data, region.as_ref())?;
+    let artifact = store_artifact(cx, k, crate::artifact::Origin::Built, consts, jsonl, &data, region.as_ref(), kernel)?;
     if let Some(region) = region {
         crate::elab::lean_meta::install_module_entries(&mut cx.e, m, &artifact, region.immutable)?;
     }
     Ok(())
 }
 
-/// Store the artifact of module `k` of the build, of origin `origin`, and note it as the module's.
+/// Store the artifact of module `k` of the build, of origin `origin`, with the kernel's section `kernel` (its BLAKE3 and
+/// bytes), and note it as the module's.
 #[allow(clippy::too_many_arguments)]
 fn store_artifact(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts: &[&crate::env::Const], jsonl: &str, data: &ModuleData,
-    region: Option<&lean_rt::region::Compacted>) -> Result<crate::artifact::Artifact, String> {
+    region: Option<&lean_rt::region::Compacted>, kernel: (crate::artifact::Hash, Vec<u8>)) -> Result<crate::artifact::Artifact, String> {
     use crate::artifact::Section;
     let data = serde_json::to_vec(data).expect("module data");
     let constants = super::write::Writer::checkpoint(&cx.e.m.st, consts, &cx.e.m.env);
     let header = cx.artifacts.header(k, origin);
-    let mut sections = vec![(Section::Constants, &constants[..]), (Section::Records, jsonl.as_bytes()), (Section::Module, &data[..])];
+    let mut sections = vec![(Section::Constants, &constants[..]), (Section::Records, jsonl.as_bytes()), (Section::Module, &data[..]), (Section::Kernel, &kernel.1[..])];
     if let Some(region) = region { sections.push((Section::Entries, &region.bytes)); }
     let hash = crate::artifact::store(&cx.artifacts.dir, &header, &sections).map_err(|e| format!("storing the artifact: {e}"))?;
     cx.artifacts.set(k, hash, origin);
+    cx.artifacts.set_kernel(k, kernel.0);
     crate::artifact::Artifact::open(&cx.artifacts.dir, &hash)
 }
 
