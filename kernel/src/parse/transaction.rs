@@ -7,7 +7,7 @@ use std::sync::Arc;
 /// Do not retain storage forks or environment snapshots across these operations.
 pub struct Checkpoint {
     owner: Arc<()>,
-    pub(super) parent: Option<Arc<()>>,
+    parent: Option<Arc<()>>,
     terms: (usize, usize),
     names: usize,
     dependencies: usize,

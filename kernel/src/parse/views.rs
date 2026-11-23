@@ -524,6 +524,9 @@ impl Input {
     pub(super) fn native_module_name(&self, module: u32) -> Option<&str> {
         self.views.native_modules.get(&module).map(Arc::as_ref)
     }
+    pub(super) fn has_unowned_declarations(&self) -> bool {
+        self.env.decls.len() != self.views.owner.len()
+    }
     pub(super) fn current_module_is(&self, module: u32) -> bool {
         self.views.current.is_some_and(|ordinal| self.views.modules.get(&module) == Some(&ordinal))
     }

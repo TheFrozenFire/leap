@@ -29,6 +29,12 @@ pub struct Section {
     pub hash: Digest,
 }
 
+/// An entered native module and the enclosing checkpoint for its publication.
+pub struct ModuleCheckpoint {
+    module: Checkpoint,
+    publication: Checkpoint,
+}
+
 pub(super) struct Installed {
     name: Arc<str>,
     hash: Digest,
@@ -129,7 +135,7 @@ impl ResolvedImports {
 
 impl Input {
     /// Enter a native module over the committed artifacts in its resolved import closure.
-    pub fn begin_module_artifact(&mut self, module: &Module<'_>) -> Result<Checkpoint> {
+    pub fn begin_module_artifact(&mut self, module: &Module<'_>) -> Result<ModuleCheckpoint> {
         let imports = ResolvedImports::new(self, module)?;
         self.open_module_artifact(module, &imports)
     }
@@ -138,42 +144,89 @@ impl Input {
         &mut self,
         module: &Module<'_>,
         imports: &ResolvedImports,
-    ) -> Result<Checkpoint> {
+    ) -> Result<ModuleCheckpoint> {
         self.ensure_quiescent()
             .map_err(|_| "kernel artifact entry requires a quiescent input")?;
         if self.native_module_name(module.index) != Some(module.name) {
             return Err("kernel artifact entry requires its registered module name".into());
         }
-        let checkpoint = self.checkpoint()?;
+        if self.has_unowned_declarations() {
+            return Err("kernel artifact input contains unowned declarations; import a bootstrap section first".into());
+        }
+        let publication = self.checkpoint()?;
+        let module_checkpoint = match self.checkpoint() {
+            Ok(checkpoint) => checkpoint,
+            Err(error) => {
+                self.rollback(publication)?;
+                return Err(error);
+            }
+        };
+        let checkpoint = ModuleCheckpoint {
+            module: module_checkpoint,
+            publication,
+        };
         if let Err(error) = self.enter_module(module.index, module.name, &imports.direct) {
-            self.rollback(checkpoint)?;
+            self.rollback_module_artifact(checkpoint)?;
             return Err(error);
         }
         Ok(checkpoint)
     }
 
+    /// Discard an open native module and its enclosing transaction.
+    pub fn rollback_module_artifact(&mut self, checkpoint: ModuleCheckpoint) -> Result<()> {
+        self.rollback(checkpoint.module)?;
+        self.rollback(checkpoint.publication)
+    }
+
+    fn commit_artifact_checkpoint(&mut self, checkpoint: Checkpoint) -> Result<()> {
+        if let Err(error) = self.commit_checkpoint(&checkpoint) {
+            self.rollback(checkpoint)?;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     /// Commit an entered native module and write its kernel-owned section.
     pub fn commit_module_artifact(
         &mut self,
-        checkpoint: &Checkpoint,
+        checkpoint: ModuleCheckpoint,
         module: &Module<'_>,
         provenance: Provenance,
     ) -> Result<Section> {
-        self.owns_checkpoint(checkpoint)?;
-        if checkpoint.parent.is_some()
-            || !self.current_module_is(module.index)
-            || self.native_module_name(module.index) != Some(module.name)
-        {
-            return Err("kernel artifact requires a named outer module checkpoint".into());
-        }
-        let imports = ResolvedImports::new(self, module)?;
-        if imports.direct != self.views.direct_imports {
-            return Err("kernel artifact direct imports differ from the accepted module".into());
-        }
-        self.flush()?;
+        self.owns_checkpoint(&checkpoint.module)?;
+        let manifest = ResolvedImports::new(self, module).and_then(|imports| {
+            if !self.current_module_is(module.index)
+                || self.native_module_name(module.index) != Some(module.name)
+            {
+                return Err("kernel artifact module differs from the entered module".into());
+            }
+            if imports.direct != self.views.direct_imports {
+                return Err(
+                    "kernel artifact direct imports differ from the accepted module".into(),
+                );
+            }
+            Ok(imports)
+        });
+        let imports = match manifest {
+            Ok(imports) => imports,
+            Err(error) => {
+                self.rollback_module_artifact(checkpoint)?;
+                return Err(error);
+            }
+        };
         let blocks = std::mem::take(&mut self.views.installed_blocks);
-        self.commit_checkpoint(checkpoint)?;
-        let (section, rows, addresses) = encode(self, module, provenance, &imports, &blocks)?;
+        if let Err(error) = self.commit_artifact_checkpoint(checkpoint.module) {
+            self.rollback(checkpoint.publication)?;
+            return Err(error);
+        }
+        let (section, rows, addresses) = match encode(self, module, provenance, &imports, &blocks) {
+            Ok(encoded) => encoded,
+            Err(error) => {
+                self.rollback(checkpoint.publication)?;
+                return Err(error);
+            }
+        };
+        self.commit_artifact_checkpoint(checkpoint.publication)?;
         self.artifacts.insert(
             module.index,
             Arc::new(Installed {
@@ -207,14 +260,15 @@ impl Input {
         let (rows, addresses) = match result {
             Ok(result) => result,
             Err(error) => {
-                self.rollback(checkpoint)?;
+                self.rollback_module_artifact(checkpoint)?;
                 return Err(error);
             }
         };
-        if let Err(error) = self.commit_checkpoint(&checkpoint) {
-            self.rollback(checkpoint)?;
+        if let Err(error) = self.commit_artifact_checkpoint(checkpoint.module) {
+            self.rollback(checkpoint.publication)?;
             return Err(error);
         }
+        self.commit_artifact_checkpoint(checkpoint.publication)?;
         self.artifacts.insert(
             module.index,
             Arc::new(Installed {

@@ -21,7 +21,7 @@ fn module<'a>(index: u32, name: &'a str, imports: &'a [Import<'a>]) -> Module<'a
     }
 }
 
-fn begin(input: &mut Input, module: &Module<'_>) -> Checkpoint {
+fn begin(input: &mut Input, module: &Module<'_>) -> ModuleCheckpoint {
     input.name_native_module(module.index, module.name).unwrap();
     input.begin_module_artifact(module).unwrap()
 }
@@ -87,7 +87,7 @@ fn foundation(input: &mut Input, module: &Module<'_>) -> Section {
         }))
         .unwrap();
     input
-        .commit_module_artifact(&checkpoint, module, Provenance::Source)
+        .commit_module_artifact(checkpoint, module, Provenance::Source)
         .unwrap()
 }
 
@@ -126,7 +126,7 @@ fn dependent(input: &mut Input, module: &Module<'_>) -> Section {
         })
         .unwrap();
     input
-        .commit_module_artifact(&checkpoint, module, Provenance::Source)
+        .commit_module_artifact(checkpoint, module, Provenance::Source)
         .unwrap()
 }
 
@@ -370,7 +370,7 @@ fn replay_keeps_same_block_references_and_provenance() {
         })
         .unwrap();
     let section = producer
-        .commit_module_artifact(&checkpoint, &module, Provenance::StandIn)
+        .commit_module_artifact(checkpoint, &module, Provenance::StandIn)
         .unwrap();
 
     let mut reader = input();
@@ -396,4 +396,40 @@ fn replay_keeps_same_block_references_and_provenance() {
             matches!(reader.t.nodes[value as usize], Node::Const(other, _) if other == expected)
         );
     }
+}
+
+#[test]
+fn native_entry_rejects_an_unowned_base_declaration() {
+    let mut input = input();
+    let ty = input.t.node(Node::Sort(0));
+    axiom(&mut input, "Unowned", ty);
+    input.flush().unwrap();
+    let module = module(1, "Native", &[]);
+    input.name_native_module(module.index, module.name).unwrap();
+    let Err(error) = input.begin_module_artifact(&module) else {
+        panic!("accepted unowned base")
+    };
+    assert!(error.to_string().contains("unowned declarations"));
+    assert_eq!(input.count, 1);
+}
+
+#[test]
+fn an_encoding_failure_discards_the_committed_module() {
+    let module = module(1, "Publisher", &[]);
+    let mut input = input();
+    let checkpoint = begin(&mut input, &module);
+    let prop = input.t.node(Node::Sort(0));
+    let required = axiom(&mut input, "Required", prop);
+    let proposition = input.t.constant(required, &[]);
+    axiom(&mut input, "Requires", proposition);
+    // Retain the accepted declarations while making one of them unaddressable to the encoder.
+    input.views.installed_blocks.remove(0);
+    let Err(error) = input.commit_module_artifact(checkpoint, &module, Provenance::Source) else {
+        panic!("encoded an incomplete declaration block list")
+    };
+    assert!(error.to_string().contains("outside artifact imports"));
+    assert_eq!(input.count, 0);
+    assert_eq!(input.env.decls.len(), 0);
+    let retry = input.begin_module_artifact(&module).unwrap();
+    input.rollback_module_artifact(retry).unwrap();
 }
