@@ -3658,7 +3658,7 @@ impl<C: Core> Elab<C> {
 
     pub(super) fn simproc_on(&self, ctx: &SimpCtx, n: &str) -> bool {
         let names = &self.m.st_ref().names;
-        let on = (ctx.simprocs || ctx.listed_simprocs.iter().any(|&x| names.display(x) == n))
+        let on = self.m.opts().simprocs && (ctx.simprocs || ctx.listed_simprocs.iter().any(|&x| names.display(x) == n))
             && ctx.simproc_only.is_none_or(|o| o == n)
             && !ctx.erased_simprocs.iter().any(|&x| names.display(x) == n);
         if on {
@@ -3687,7 +3687,8 @@ impl<C: Core> Elab<C> {
     /// first that applies (Lean's `simprocCore`); one matching a prefix runs on it, and the result takes the
     /// remaining arguments again (`SimprocEntry.try`, `Step.addExtraArgs`).
     fn lean_simproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool) -> R<Option<Step>> {
-        if ctx.lean_simprocs.is_empty() {
+        // `userPreSimprocs`/`userPostSimprocs`: none run with `simprocs` off.
+        if ctx.lean_simprocs.is_empty() || !self.m.opts().simprocs {
             return Ok(None);
         }
         let found = self.with_simp_reductions(ctx.cfg, true, |me| me.m.dt_get_match_with_extra(if post { &ctx.lean_simproc_post } else { &ctx.lean_simproc_pre }, e))?;
@@ -3720,7 +3721,7 @@ impl<C: Core> Elab<C> {
     /// The Lean `dsimproc`s of `ctx` (post or pre) whose keys match `e` or a prefix of it, up to the first that applies
     /// (Lean's `dsimprocCore`), the remaining arguments applied again.
     fn lean_dsimproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool) -> R<Option<Step>> {
-        if ctx.lean_simprocs.is_empty() {
+        if ctx.lean_simprocs.is_empty() || !self.m.opts().simprocs {
             return Ok(None);
         }
         let found = self.with_simp_reductions(ctx.cfg, true, |me| me.m.dt_get_match_with_extra(if post { &ctx.lean_simproc_post } else { &ctx.lean_simproc_pre }, e))?;
@@ -3834,7 +3835,7 @@ impl<C: Core> Elab<C> {
     /// Whether the simproc `n`, not a default one, is given as an argument and not erased.
     fn simproc_listed(&self, ctx: &SimpCtx, n: &str) -> bool {
         let names = &self.m.st_ref().names;
-        let on = ctx.listed_simprocs.iter().any(|&x| names.display(x) == n) && ctx.simproc_only.is_none_or(|o| o == n)
+        let on = self.m.opts().simprocs && ctx.listed_simprocs.iter().any(|&x| names.display(x) == n) && ctx.simproc_only.is_none_or(|o| o == n)
             && !ctx.erased_simprocs.iter().any(|&x| names.display(x) == n);
         if on {
             *self.simproc_fired.borrow_mut() = Some(n.to_string());
@@ -3955,7 +3956,8 @@ impl<C: Core> Elab<C> {
         let mut ctx = SimpCtx::new(base.into_iter().collect(), cfg);
         ctx.base = base;
         ctx.user_config = user_config;
-        ctx.simprocs = !only && self.m.opts().simprocs;
+        // `mkSimpContext`: the default simprocs unless `only`; the `simprocs` option decides when they run.
+        ctx.simprocs = !only;
         for set in ctx.sets.clone() {
             self.add_set_state(&mut ctx, set);
         }
@@ -3979,7 +3981,7 @@ impl<C: Core> Elab<C> {
         let items: Vec<Syntax> = args.arg(1).args().iter().filter(|a| a.atom_val().is_none()).cloned().collect();
         let simp_all = kind == SimpKind::SimpAll;
         let parsed = self.elab_simp_args(&mut ctx, &items, simp_all, kind, simp_all, &mut lean_sets, &mut lean_listed)?;
-        self.lean_meta_simprocs(&mut ctx, only || !self.m.opts().simprocs, &lean_sets, &lean_listed)?;
+        self.lean_meta_simprocs(&mut ctx, only, &lean_sets, &lean_listed)?;
         Ok(super::simp_args::MkSimpContextResult { ctx, args: parsed })
     }
 

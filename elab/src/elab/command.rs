@@ -196,11 +196,12 @@ impl<C: Core> Elab<C> {
         let result = match cmd {
             HandlerCommand::Elaborate(stx) => self.elab_command(&stx),
             HandlerCommand::FinishInductive { docs, attributes, binders } => {
-                self.finish_inductive(&docs, &attributes, &binders).and_then(|()| self.finish_command())
+                let reference = self.get_ref().clone();
+                self.with_handler_traces(&reference, |me| me.finish_inductive(&docs, &attributes, &binders))
             }
             HandlerCommand::Derive { class, targets, reference } => {
-                let outer = std::mem::replace(&mut self.deriving_ref, reference);
-                let r = self.derive_targets(class, targets).and_then(|()| self.finish_command());
+                let outer = std::mem::replace(&mut self.deriving_ref, reference.clone());
+                let r = self.with_handler_traces(&reference, |me| me.derive_targets(class, targets));
                 self.deriving_ref = outer;
                 r
             }
@@ -211,6 +212,19 @@ impl<C: Core> Elab<C> {
             self.set_exporting(exporting);
         }
         result
+    }
+
+    /// The rest of the command that queued a handler (Lean runs it within that command): `f`, then the command's
+    /// end, the traces it captured logged as the command's.
+    fn with_handler_traces(&mut self, reference: &Syntax, f: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
+        let outer = std::mem::take(&mut self.traces);
+        let r = f(self).and_then(|()| {
+            self.retain_meta_traces()?;
+            self.finish_command()
+        });
+        let traces = std::mem::replace(&mut self.traces, outer);
+        self.flush_traces(reference, traces)?;
+        r
     }
 
     /// Lean's nested `elabCommand` returns after its deriving handlers. The next sibling or the
@@ -485,6 +499,7 @@ impl<C: Core> Elab<C> {
         self.scope = Scope::default();
         self.scopes.clear();
         self.scope_generation += 1;
+        self.parser_scopes = 0;
         self.equation_views.new_file(&self.m.info().red);
         self.async_realized.clear();
         self.branch_only_realized.clear();
@@ -2596,23 +2611,24 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// The scopes Lean code left (`outer`, `current`), its environment's scoped entries already pushed and popped
-    /// with them (`pushScope`, `popScopes`, `activateScoped`): the native elaborator's local simp theorems and the
-    /// parser's scopes follow the scopes it closed and opened.
-    pub(crate) fn follow_lean_scopes(&mut self, outer: &[OuterScope], current: &Scope) {
-        let (old, new) = (self.scopes.len(), outer.len());
+    /// The parser view and the native elaborator's local simp scopes following the scopes a Lean command left,
+    /// now the native ones, its environment's scoped entries already pushed and popped with them (`pushScope`,
+    /// `popScopes`, `activateScoped`): the scopes it closed and opened.
+    pub(crate) fn follow_lean_scopes(&mut self) {
+        let (old, new) = (self.parser_scopes, self.scopes.len());
         for depth in (new + 1..=old).rev() {
             self.leave_local_simp_scope(depth);
             self.effects.parser.push(ParserEffect::PopScope);
         }
         for d in old..new {
             self.effects.parser.push(ParserEffect::PushScope);
-            let ns = outer.get(d + 1).map_or(current.ns, |o| o.saved.ns);
-            if ns != outer[d].saved.ns {
+            let ns = self.scopes.get(d + 1).map_or(self.scope.ns, |o| o.saved.ns);
+            if ns != self.scopes[d].saved.ns {
                 let layer = self.m.local_entry_layer();
                 self.effects.parser.push(ParserEffect::Activate(ns, layer));
             }
         }
+        self.parser_scopes = new;
     }
 
     /// Lean's `registerNamespace`: `ns` a namespace for the rest of the file, and for importers unless it is the
@@ -2644,6 +2660,11 @@ impl<C: Core> Elab<C> {
             ParserEffect::Register(..) => unreachable!("a parser entry is not a scope change"),
         };
         self.lean_meta_scope(op);
+        match e {
+            ParserEffect::PushScope => self.parser_scopes += 1,
+            ParserEffect::PopScope => self.parser_scopes -= 1,
+            _ => {}
+        }
         self.effects.parser.push(e);
     }
 
@@ -2696,6 +2717,7 @@ impl<C: Core> Elab<C> {
         self.scope = Scope::default();
         self.scopes.clear();
         self.scope_generation += 1;
+        self.parser_scopes = 0;
         self.file_namespaces.clear();
         self.new_namespaces.clear();
         self.new_entries.clear();
