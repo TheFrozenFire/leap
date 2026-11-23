@@ -100,8 +100,8 @@ def parallel_build(cmd, env, build, names, owners):
             continue
         status = entry / 'status.json'
         row = json.loads(status.read_text()) if status.is_file() else None
-        if row is None or (row['status'] == 'built'
-                           and not (checkpoints / 'artifacts' / f"{row.get('artifact')}.leap").is_file()):
+        if row is None or (row['status'] == 'built' or row.get('standIn') is True) and not (
+                checkpoints / 'artifacts' / f"{row.get('artifact')}.leap").is_file():
             shutil.rmtree(entry)
     modules = [name for name in names if name in owners]
     first = len(names) - len(modules)
