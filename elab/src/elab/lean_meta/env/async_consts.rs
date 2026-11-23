@@ -171,7 +171,9 @@ fn key<C: Core>(rt: &mut Rt<H<C>>, n: Name) -> (Name, Option<usize>) {
 fn async_constant<C: Core>(rt: &mut Rt<H<C>>, consts: O, n: Name, public: bool) -> Option<O> {
     if let Some(value) = retired_constant(rt, consts, n, public) { return value; }
     if rt.host.exts.hidden_at(consts, n) { return None; }
-    if public { public_constant(&mut rt.host, n) } else { constant_info(&mut rt.host, n) }
+    if !public { return constant_info(&mut rt.host, n); }
+    if rt.elab().private_realizations.contains(&n) { return None; }
+    public_constant(&mut rt.host, n)
 }
 
 /// The current module's constants an environment with constants `consts` sees at a level, as its collection has them:
