@@ -817,17 +817,18 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `ensureValidNamespace`: no `_root_` and no numeric component.
     fn ensure_valid_namespace(&mut self, name: Name) -> R<()> {
-        let names = &self.m.st_ref().names;
         if name.is_anon() {
             return Ok(());
         }
-        match names.last_str(name) {
-            Some("_root_") => err(format!("invalid namespace `{}`, `_root_` is a reserved namespace", names.display(name))),
-            Some(_) => {
+        let names = &self.m.st_ref().names;
+        let shown = names.display(name);
+        match names.last_str(name).map(|s| s == "_root_") {
+            Some(true) => err(format!("invalid namespace `{shown}`, `_root_` is a reserved namespace")),
+            Some(false) => {
                 let p = names.prefix(name);
                 self.ensure_valid_namespace(p)
             }
-            None => err(format!("invalid namespace `{}`, it must not contain numeric parts", names.display(name))),
+            None => err(format!("invalid namespace `{shown}`, it must not contain numeric parts")),
         }
     }
 
