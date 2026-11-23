@@ -332,6 +332,16 @@ mod tests {
         }
         let b = modules.add_module(st.names.of("B"), &[(chain, true, false, false)], true);
         let c = modules.add_module(st.names.of("C"), &[(a, false, true, false), (b, true, false, false)], true);
+        let cls = st.names.of("Cls");
+        let instance_leaf = |info: &Info| {
+            use crate::meta::discr::{Key, TrieRead};
+            info.inst_trie.child(0, Key::Const(cls, 0)).into_iter()
+                .flat_map(|node| info.inst_trie.vals(node))
+                .map(|&index| {
+                    let instance = &info.instances[index as usize];
+                    (instance.name, instance.prio)
+                }).collect::<Vec<_>>()
+        };
         let private = crate::info::name(&mut st.names, &serde_json::json!(["_private", "A", 0, "inst"]));
         let public = st.names.of("inst");
         let mut info = Info::default();
@@ -356,7 +366,6 @@ mod tests {
                 info = Info::default();
                 for (m, v) in &records { let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record"); info.add_record(&mut st.names, &r, *m); }
             }
-            info.prepare_instance_priorities();
             if run > 0 { info.cache_views(&cache); }
             if run == 2 { info.plan_views(&modules, [a, b, c]); }
             for m in [b, c, a, b, c] {
@@ -371,17 +380,10 @@ mod tests {
                 let red = st.names.of("red");
                 assert_eq!(info.red.get(&red), replay.red.get(&red));
                 assert!(info.red.get(&red).is_some());
-                for entry in info.instances.iter() {
-                    let slot = info.inst_index.get(&entry.name);
-                    assert_eq!(slot, replay.inst_index.get(&entry.name));
-                    if let Some(i) = slot {
-                        assert_eq!(info.instance_priority(i), replay.instances[i as usize].prio);
-                    }
-                }
-                let first_public = info.instances.iter().position(|e| e.name == public).unwrap();
-                assert_eq!(info.instance_priority(first_public as u32), replay.instances[first_public].prio);
-                assert_eq!(info.inst_index.get(&private).is_some(), m != b);
-                assert!(info.inst_index.get(&public).is_some());
+                let actual = instance_leaf(&info);
+                assert_eq!(actual, instance_leaf(&replay));
+                assert_eq!(actual.iter().any(|&(name, _)| name == private), m != b);
+                assert!(actual.iter().any(|&(name, _)| name == public));
             }
         }
         // Project sources arrive as the build proceeds; retiring cached prefixes must preserve their replay.
@@ -400,7 +402,6 @@ mod tests {
                 project.add_record(&mut st.names, &r, *source);
                 built_records.push((*source, v.clone()));
             }
-            project.prepare_instance_priorities();
             modules.current = Some(m);
             let visible = modules.visible(m);
             project.module_view(&st.names, &modules, &visible);
@@ -408,11 +409,7 @@ mod tests {
             for (source, v) in &built_records { let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record"); replay.add_record(&mut st.names, &r, *source); }
             replay.view(&st.names, |source, private| source == ALWAYS || modules.sees_entry(&visible, source, || private));
             assert_eq!(project.aliases, replay.aliases);
-            for entry in project.instances.iter() {
-                assert_eq!(project.inst_index.get(&entry.name), replay.inst_index.get(&entry.name));
-            }
-            let first_public = project.instances.iter().position(|e| e.name == public).unwrap();
-            assert_eq!(project.instance_priority(first_public as u32), replay.instances[first_public].prio);
+            assert_eq!(instance_leaf(&project), instance_leaf(&replay));
         }
         // A replacement is appended after its importer: record order still decides equal-name overrides.
         let replacement = modules.stand_in(a);

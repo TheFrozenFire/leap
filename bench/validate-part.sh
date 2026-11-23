@@ -40,19 +40,17 @@ declare -A rc_modules=(
 )
 declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/CompStark [aeneas]=$s/aeneas-lib/backends/lean)
 # file_build BIN P DIR [MODULE...]: BIN's file build of project P into DIR, its log in DIR.log. The build runs in a
-# cgroup of its own (a scope of the user's systemd), and DIR/memory.json gets the kernel's high-water mark of the memory
-# charged to it, the build's processes together (cgroup memory.peak), as peakCgroup: unlike the build's own samples of
-# its process tree's PSS, it misses no short peak of a child. The build starts with an empty page cache: the kernel
-# charges a file's cached pages to the cgroup that read it first, so pages an earlier build left cached would be
-# missing from this one's peak.
+# cgroup of its own (a scope of the user's systemd), and DIR/memory.json gets the peak of the anonymous memory charged to
+# it, the build's processes together, as peakCgroup (bench/cgroup-anon-peak.py): unlike the build's own samples of its
+# process tree's PSS, it misses no short peak of a child and does not depend on what earlier builds left in the page cache.
 file_build() {
   local bin=$1 p=$2 d=$3
   shift 3
-  sync
-  echo 1 | sudo -n tee /proc/sys/vm/drop_caches > /dev/null
-  PEAK=$d.peak XDG_RUNTIME_DIR=/run/user/$(id -u) LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$image" \
+  PEAK=$d.peak SAMPLER=$(dirname "$0")/cgroup-anon-peak.py XDG_RUNTIME_DIR=/run/user/$(id -u) \
+    LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$image" \
     /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c \
-    '"$@"; status=$?; cat "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.peak" > "$PEAK"; exit $status' _ \
+    'python3 -B "$SAMPLER" "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.stat" "$PEAK" & sampler=$!
+     "$@"; status=$?; kill $sampler; wait $sampler; exit $status' _ \
     "$bin" build "${checkout[$p]}" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" \
     "$s/kernel-deps/$p.ndjson" "$d" "$@" > "$d.log" 2>&1 || echo "build failed: $p" >> "$d.log"
   if [ -s "$d.peak" ] && [ -s "$d/memory.json" ]; then

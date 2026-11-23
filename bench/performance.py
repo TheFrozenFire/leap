@@ -1,4 +1,4 @@
-"""Compare guard-closure instructions and peak memory (the build cgroup's high-water mark) for guards and full projects."""
+"""Compare guard-closure instructions and peak memory (the build cgroup's peak anonymous memory) for guards and full projects."""
 from dataclasses import dataclass
 import json
 import subprocess
@@ -75,8 +75,8 @@ def stock_allowance(change, costs):
 
 
 def peak(directory):
-    """A build's peak memory: the kernel's high-water mark of its cgroup (validate-part.sh's file_build), which no
-    sampling interval can miss."""
+    """A build's peak memory: the peak anonymous memory of its cgroup (validate-part.sh's file_build), sampled every
+    10 ms."""
     path = directory / 'memory.json'
     value = json.loads(path.read_text()).get('peakCgroup') if path.is_file() else None
     return value if type(value) is int and value > 0 else None
