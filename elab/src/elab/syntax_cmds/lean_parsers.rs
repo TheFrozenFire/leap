@@ -1,49 +1,60 @@
-//! The parsers written in Lean (Mathlib's superscripts and subscripts, ...), which leap's parser runs through the
-//! meta layer ([`LeanParsers`]): a parser's function runs from IR, and the parsers of ours it takes as arguments are
-//! native parsers its code calls back.
+//! The elaborator as the parser's host ([`Host`]): the parser reads the elaborator's names, expressions, constants
+//! and namespace scope through its one borrow of the elaborator, and the parsers written in Lean (Mathlib's
+//! superscripts and subscripts, ...) run on the elaborator's meta layer with that borrow: a parser's function runs
+//! from IR, and the parsers of ours it takes as arguments are native parsers its code calls back, in the elaborator
+//! the calling primitive lends.
 use crate::elab::Elab;
-use crate::elab::lean_meta::parser::{self as lp, LeanParser, NativeParsers};
+use crate::elab::lean_meta::parser::{self as lp, NativeParsers};
+use crate::env::Env;
+use crate::expr::Exprs;
 use crate::meta::Meta;
-use crate::name::Name;
-use crate::parse::engine::{Ctx, PInfo, LeanParsers, Pid, St};
-use std::cell::RefCell;
+use crate::name::{Name, Names};
+use crate::parse::engine::{Ctx, PInfo, Pid, St};
+use crate::parse::eval::NsScope;
+use crate::parse::parsers::Host;
 
-/// The Lean parsers of an elaborator's meta layer.
-pub struct ElabLeanParsers {
-    /// The elaborator, which outlives the parser state this is installed in and does not move meanwhile; the
-    /// parser runs while the elaborator is not borrowed otherwise.
-    e: *mut Elab<Meta>,
-    parsers: RefCell<Vec<LeanParser>>,
-}
-
-impl ElabLeanParsers {
-    pub fn new(e: &mut Elab<Meta>) -> ElabLeanParsers {
-        ElabLeanParsers { e, parsers: RefCell::new(Vec::new()) }
+impl NsScope for Elab<Meta> {
+    fn current(&self) -> Name {
+        self.ns_scope().current()
+    }
+    fn opened(&self) -> Vec<Name> {
+        self.ns_scope().opened()
+    }
+    fn is_namespace(&self, n: Name) -> bool {
+        self.ns_scope().is_namespace(n)
     }
 }
 
-struct Native<'a>(&'a mut dyn FnMut(Pid, &str, &Ctx, &mut St));
+/// The native parsers Lean code calls back, run by the parser's callback in the elaborator the primitive lends.
+struct Native<'a>(&'a mut dyn FnMut(&mut dyn Host, Pid, &str, &Ctx, &mut St));
 
-impl NativeParsers for Native<'_> {
-    fn run(&mut self, id: u32, input: &str, _file: &str, ctx: &Ctx, st: &mut St) {
-        (self.0)(id, input, ctx, st)
+impl NativeParsers<Meta> for Native<'_> {
+    fn run(&mut self, e: &mut Elab<Meta>, id: u32, input: &str, _file: &str, ctx: &Ctx, st: &mut St) {
+        (self.0)(e, id, input, ctx, st)
     }
 }
 
-impl LeanParsers for ElabLeanParsers {
-    fn eval(&self, decl: Name, args: &[Pid]) -> Result<(u32, PInfo), String> {
-        let e = unsafe { &mut *self.e };
-        let objs = args.iter().map(|&p| lp::native_parser(e, p)).collect::<Result<Vec<_>, _>>()?;
-        let p = lp::eval_parser(e, decl, &objs)?;
-        let info = p.info.clone();
-        let mut ps = self.parsers.borrow_mut();
-        ps.push(p);
-        Ok(((ps.len() - 1) as u32, info))
+impl Host for Elab<Meta> {
+    fn names(&self) -> &Names {
+        &self.m.st.names
     }
-
-    fn run(&self, h: u32, input: &str, c: &Ctx, s: &mut St, native: &mut dyn FnMut(Pid, &str, &Ctx, &mut St)) -> Result<(), String> {
-        let e = unsafe { &mut *self.e };
-        let ps = self.parsers.borrow();
-        lp::run_parser_fn(e, &ps[h as usize], input, "", c, s, &mut Native(native))
+    fn names_mut(&mut self) -> &mut Names {
+        &mut self.m.st.names
+    }
+    fn ex(&self) -> &Exprs {
+        &self.m.st.ex
+    }
+    fn env(&self) -> &Env {
+        &self.m.env
+    }
+    fn runs_lean(&self) -> bool {
+        true
+    }
+    fn lean_eval(&mut self, decl: Name, args: &[Pid]) -> Result<(u32, PInfo), String> {
+        let objs = args.iter().map(|&p| lp::native_parser(self, p)).collect::<Result<Vec<_>, _>>()?;
+        lp::eval_parser(self, decl, &objs)
+    }
+    fn lean_run(&mut self, h: u32, input: &str, c: &Ctx, s: &mut St, native: &mut dyn FnMut(&mut dyn Host, Pid, &str, &Ctx, &mut St)) -> Result<(), String> {
+        lp::run_parser_fn(self, h, input, "", c, s, &mut Native(native))
     }
 }
