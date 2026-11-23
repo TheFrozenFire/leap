@@ -79,11 +79,12 @@ impl<C: Core> Elab<C> {
     /// Lean's `realizeConst` keyed on `n` realizes, rather than finding `n` on the branch, when `n` is missing or was
     /// realized only on an earlier declaration's asynchronous proof branch.
     pub(in crate::elab) fn realizes(&mut self, n: Name) -> bool {
-        self.m.find(n).is_none() || (self.async_realized.contains(&n) && !self.branch_realized.contains(&n))
+        self.m.find(n).is_none() || self.dropped_realized.contains(&n) || (self.async_realized.contains(&n) && !self.branch_realized.contains(&n))
     }
 
     /// `n` realized on the current branch.
     pub(in crate::elab) fn note_realized(&mut self, n: Name) {
+        self.dropped_realized.remove(&n);
         let old = (self.branch_realized.contains(&n), self.async_realized.contains(&n));
         self.branch_realized.insert(n);
         if self.async_proof {
