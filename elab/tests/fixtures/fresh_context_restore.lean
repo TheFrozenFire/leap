@@ -1,5 +1,6 @@
 module
-public meta import Lean.Elab.Tactic
+public meta import Lean.Elab.ElabRules
+public meta import Lean.Elab.Tactic.BuiltinTactic
 public meta import Lean.Elab.Parallel
 public section
 
