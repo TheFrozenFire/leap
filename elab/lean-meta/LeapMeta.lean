@@ -188,14 +188,17 @@ def initRuntime (initializedModules : Array Name) : IO Unit := do
 
 /-- A logged message's severity (0 information, 1 warning, 2 error), line, column, end position, error name
 (`errorNameOfKind?`) and text with its caption, as `SerialMessage.toString` prints them. -/
-def messageParts (m : Message) : BaseIO (Nat × Nat × Nat × Option (Nat × Nat) × Option String × String) := do
+def messageParts (m : Message) : Nat × Nat × Nat × Option (Nat × Nat) × Option String :=
   let sev := match m.severity with | .information => 0 | .warning => 1 | .error => 2
+  (sev, m.pos.line, m.pos.column, m.endPos.map (fun p => (p.line, p.column)), (errorNameOfKind? m.kind).map toString)
+
+/-- A message's text as `SerialMessage` has it, formatted when the message is reported. -/
+def messageText (m : Message) : BaseIO String := do
   let r : Except IO.Error String ← EIO.toBaseIO (MessageData.toString m.data)
   let text := match r with
     | .ok t => t
     | .error e => toString e
-  let text := if m.caption == "" then text else m.caption ++ ":\n" ++ text
-  return (sev, m.pos.line, m.pos.column, m.endPos.map (fun p => (p.line, p.column)), (errorNameOfKind? m.kind).map toString, text)
+  return if m.caption == "" then text else m.caption ++ ":\n" ++ text
 
 private def messageSeverity (n : Nat) : MessageSeverity :=
   match n with | 0 => .information | 1 => .warning | _ => .error

@@ -2073,7 +2073,7 @@ mod replay_tests {
             assert!(el.m.env.get(permanent).is_some());
             assert!(el.m.env.get(temporary).is_none());
             assert_eq!(el.m.kernel_pending, queue);
-            assert_eq!(el.messages.iter().map(|m| &*m.text).collect::<Vec<_>>(), ["current"]);
+            assert_eq!(el.messages.iter().map(|m| m.text()).collect::<Vec<_>>(), ["current"]);
         }
     }
 }
