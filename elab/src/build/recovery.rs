@@ -232,8 +232,9 @@ mod lanes {
     use std::{fs, path::Path, process::Command};
 
     const MAX_LANES: usize = 8;
-    /// The memory a lane needs: CompPoly's full build at 8 lanes peaks at 17.0 GiB of PSS, 2.1 GiB a lane.
-    const LANE_MEMORY: u64 = 2200 << 20;
+    /// The memory a lane needs: the largest of the three projects' full builds at 8 lanes, CompStark's, takes 21.3 GiB
+    /// of the machine's memory at its peak, 2.7 GiB a lane.
+    const LANE_MEMORY: u64 = 2765 << 20;
 
     /// How many lanes build: `LEAP_BUILD_LANES` when set, otherwise as many as the cores, the available memory and the
     /// modules to build allow, up to [`MAX_LANES`].
