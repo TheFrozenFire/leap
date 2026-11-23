@@ -1,7 +1,7 @@
 use super::ResolvedImports;
 use super::manifest::Digest;
 use super::wire::{Reader, Row, SELF_SLOT, Writer, index32};
-use crate::Result;
+use crate::check::Result;
 use crate::env::NameKey;
 use crate::parse::Input;
 use crate::term::{
@@ -15,6 +15,7 @@ use std::sync::Arc;
 pub(super) struct Rows {
     pub(super) names: Vec<Name>,
     pub(super) levels: Vec<Level>,
+    level_parameters: Vec<bool>,
     pub(super) terms: Vec<Expr>,
     pub(super) declarations: Vec<Name>,
 }
@@ -189,6 +190,16 @@ impl<'a> Encoder<'a> {
                 }
             }
             let id = index32(self.rows.levels.len())?;
+            let polymorphic = match node {
+                Univ::Zero => false,
+                Univ::Param(_) => true,
+                Univ::Succ(child) => self.rows.level_parameters[self.level_ids[&child] as usize],
+                Univ::Max(left, right) | Univ::IMax(left, right) => {
+                    self.rows.level_parameters[self.level_ids[&left] as usize]
+                        || self.rows.level_parameters[self.level_ids[&right] as usize]
+                }
+            };
+            self.rows.level_parameters.push(polymorphic);
             self.rows.levels.push(level);
             self.level_ids.insert(level, id);
         }
@@ -364,19 +375,34 @@ fn read_nat(reader: &mut Reader<'_>) -> Result<BigUint> {
 }
 
 pub(super) fn resolve(row: Row, local: &Rows, imported: &[&Rows], table: Table) -> Result<u32> {
-    let source = if row.slot == SELF_SLOT {
-        local
-    } else {
-        imported
-            .get(row.slot as usize)
-            .copied()
-            .ok_or("kernel artifact import slot out of bounds")?
-    };
-    source
+    source(row, local, imported)?
         .table(table)
         .get(row.index as usize)
         .copied()
         .ok_or_else(|| "kernel artifact row out of bounds".into())
+}
+
+fn source<'a>(row: Row, local: &'a Rows, imported: &[&'a Rows]) -> Result<&'a Rows> {
+    if row.slot == SELF_SLOT {
+        Ok(local)
+    } else {
+        imported
+            .get(row.slot as usize)
+            .copied()
+            .ok_or_else(|| "kernel artifact import slot out of bounds".into())
+    }
+}
+
+fn read_level(reader: &mut Reader<'_>, rows: &Rows, imported: &[&Rows]) -> Result<(Level, bool)> {
+    let row = reader.row()?;
+    let table = source(row, rows, imported)?;
+    let index = row.index as usize;
+    let level = table
+        .levels
+        .get(index)
+        .copied()
+        .ok_or("kernel artifact universe row out of bounds")?;
+    Ok((level, table.level_parameters[index]))
 }
 
 pub(super) fn read_tables(
@@ -406,19 +432,25 @@ pub(super) fn read_tables(
     let count = reader.count(1)?;
     for _ in 0..count {
         let tag = reader.byte()?;
-        let level = |row| resolve(row, rows, imported, Table::Levels);
-        let node = match tag {
-            0 => Univ::Zero,
-            1 => Univ::Param(resolve(reader.row()?, rows, imported, Table::Names)?),
-            2 => Univ::Succ(level(reader.row()?)?),
+        let (node, polymorphic) = match tag {
+            0 => (Univ::Zero, false),
+            1 => (
+                Univ::Param(resolve(reader.row()?, rows, imported, Table::Names)?),
+                true,
+            ),
+            2 => {
+                let (child, polymorphic) = read_level(reader, rows, imported)?;
+                (Univ::Succ(child), polymorphic)
+            }
             3 | 4 => {
-                let left = level(reader.row()?)?;
-                let right = level(reader.row()?)?;
-                if tag == 3 {
+                let (left, left_polymorphic) = read_level(reader, rows, imported)?;
+                let (right, right_polymorphic) = read_level(reader, rows, imported)?;
+                let node = if tag == 3 {
                     Univ::Max(left, right)
                 } else {
                     Univ::IMax(left, right)
-                }
+                };
+                (node, left_polymorphic || right_polymorphic)
             }
             _ => return Err("invalid kernel artifact universe tag".into()),
         };
@@ -426,6 +458,7 @@ pub(super) fn read_tables(
         let id = crate::verified_level_store::intern(&mut universe.levels, &mut universe.map, node)
             .ok_or("invalid kernel artifact universe")?;
         rows.levels.push(id);
+        rows.level_parameters.push(polymorphic);
     }
     Ok(())
 }
@@ -466,10 +499,14 @@ pub(super) fn read_terms(
             }
             Ok::<_, crate::error::Error>(id)
         };
-        let level = |row| resolve(row, rows, imported, Table::Levels);
+        let mut polymorphic = false;
         let node = match tag {
             0 => Node::Bound(reader.u32()?),
-            1 => Node::Sort(level(reader.row()?)?),
+            1 => {
+                let (level, parameters) = read_level(reader, rows, imported)?;
+                polymorphic = parameters;
+                Node::Sort(level)
+            }
             2 => {
                 let row = reader.row()?;
                 let name = resolve(row, rows, imported, Table::Declarations)?;
@@ -484,7 +521,9 @@ pub(super) fn read_terms(
                 }
                 let mut levels = Vec::new();
                 for _ in 0..arity {
-                    levels.push(level(reader.row()?)?);
+                    let (level, parameters) = read_level(reader, rows, imported)?;
+                    polymorphic |= parameters;
+                    levels.push(level);
                 }
                 Node::Const(name, universe_args(&levels))
             }
@@ -525,7 +564,7 @@ pub(super) fn read_terms(
         let id = input
             .t
             .scope
-            .construct(node, &input.t.u.levels)
+            .construct_artifact(node, polymorphic)
             .ok_or("invalid kernel artifact term")?;
         rows.terms.push(id);
         needs.push(required);

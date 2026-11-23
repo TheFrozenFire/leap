@@ -10,7 +10,7 @@ use self::arena::{Encoder, Rows};
 pub use self::manifest::{Digest, Import, Provenance};
 use self::wire::{Reader, Row, Writer, index32};
 use super::{Checkpoint, Input, ModuleIdentity};
-use crate::Result;
+use crate::check::Result;
 use crate::term::Name;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;

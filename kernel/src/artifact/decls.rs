@@ -1,10 +1,11 @@
 use super::arena::{self, Encoder, Needs, Rows, Table};
 use super::manifest::Digest;
 use super::wire::{Reader, Row, SELF_SLOT, Writer, index32};
-use crate::Result;
+use crate::check::Result;
 use crate::env::{Decl, Hints, Identity, Kind, NameKey, Rule};
 use crate::parse::Input;
-use crate::term::{Expr, NAT_LITERAL_NAMES, Name, STRING_LITERAL_NAMES};
+use crate::term::{Expr, NAT_LITERAL_NAMES, Name, Node, STRING_LITERAL_NAMES, Univ};
+use rustc_hash::FxHashSet;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -511,8 +512,8 @@ impl BlockReader<'_> {
         if !allowed {
             return Err("kernel artifact declaration doesn't match its block or identity".into());
         }
-        if !crate::inductive::params_within(&input.t, ty, &params) {
-            return Err("kernel artifact type contains a foreign universe parameter".into());
+        if !valid_universes(input, &params, ty, &kind, identity.as_ref()) {
+            return Err("kernel artifact declaration contains a foreign universe parameter".into());
         }
         Ok(Decl {
             name: self.rows.declarations[index],
@@ -524,6 +525,56 @@ impl BlockReader<'_> {
             identity: identity.map(Arc::new),
         })
     }
+}
+
+fn valid_universes(
+    input: &Input,
+    params: &[Name],
+    ty: Expr,
+    kind: &Kind,
+    identity: Option<&Identity>,
+) -> bool {
+    let mut terms = vec![ty];
+    let mut levels = Vec::new();
+    match kind {
+        Kind::Definition { value, .. } => terms.push(*value),
+        Kind::Recursor { rules, .. } => terms.extend(rules.iter().map(|rule| rule.rhs)),
+        Kind::Inductive { result, index, .. } => levels.extend_from_slice(&[*result, *index]),
+        _ => {}
+    }
+    if let Some(Identity::Body { value, .. }) = identity {
+        terms.push(*value);
+    }
+    let mut visited = FxHashSet::default();
+    while let Some(expr) = terms.pop() {
+        if !input.t.meta[expr as usize].polymorphic || !visited.insert(expr) {
+            continue;
+        }
+        match &input.t.nodes[expr as usize] {
+            Node::Sort(level) => levels.push(*level),
+            Node::Const(_, universes) => levels.extend_from_slice(universes.as_slice()),
+            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                terms.extend_from_slice(&[*a, *b])
+            }
+            Node::Let(a, b, c) => terms.extend_from_slice(&[*a, *b, *c]),
+            Node::Proj(_, _, child) => terms.push(*child),
+            _ => {}
+        }
+    }
+    let allowed: FxHashSet<_> = params.iter().copied().collect();
+    visited.clear();
+    while let Some(level) = levels.pop() {
+        if !visited.insert(level) {
+            continue;
+        }
+        match input.t.u.levels[level as usize] {
+            Univ::Param(name) if !allowed.contains(&name) => return false,
+            Univ::Succ(child) => levels.push(child),
+            Univ::Max(a, b) | Univ::IMax(a, b) => levels.extend_from_slice(&[a, b]),
+            _ => {}
+        }
+    }
+    true
 }
 
 pub(super) fn read_blocks(
@@ -576,11 +627,13 @@ fn validate_inductive_links(input: &Input, declarations: &[Decl]) -> Result<()> 
     use rustc_hash::FxHashMap;
 
     let mut local = FxHashMap::default();
+    let mut listed_constructors = FxHashSet::default();
     let mut former_count = 0;
     for declaration in declarations {
         local.insert(declaration.name, &declaration.kind);
-        if matches!(declaration.kind, Kind::Inductive { .. }) {
+        if let Kind::Inductive { ctors, .. } = &declaration.kind {
             former_count += 1;
+            listed_constructors.extend(ctors.iter().copied());
         }
     }
     for declaration in declarations {
@@ -605,8 +658,9 @@ fn validate_inductive_links(input: &Input, declarations: &[Decl]) -> Result<()> 
                 }
             }
             Kind::Constructor { induct, params, .. } => {
-                if !matches!(local.get(induct), Some(Kind::Inductive { params: former_params, ctors, .. })
-                    if former_params == params && ctors.contains(&declaration.name))
+                if !listed_constructors.contains(&declaration.name)
+                    || !matches!(local.get(induct), Some(Kind::Inductive { params: former_params, .. })
+                        if former_params == params)
                 {
                     return Err("kernel artifact constructor has no matching former".into());
                 }

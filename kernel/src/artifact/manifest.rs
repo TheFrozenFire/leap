@@ -1,5 +1,5 @@
 use super::wire::{MAGIC, Reader, VERSION, Writer};
-use crate::Result;
+use crate::check::Result;
 
 pub type Digest = [u8; 32];
 

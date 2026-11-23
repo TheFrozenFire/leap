@@ -55,7 +55,9 @@ fn axiom(input: &mut Input, display: &str, ty: Expr) -> Name {
 fn foundation(input: &mut Input, module: &Module<'_>) -> Section {
     let checkpoint = begin(input, module, &[]);
     let prop = input.t.node(Node::Sort(0));
-    axiom(input, "Claim", prop);
+    let claim = axiom(input, "Claim", prop);
+    let claim = input.t.constant(claim, &[]);
+    axiom(input, "Claim.proof", claim);
     let one = input.t.succ(0);
     let sort = input.t.node(Node::Sort(one));
     let name = input.env.name("Witness");
@@ -109,6 +111,20 @@ fn dependent(input: &mut Input, module: &Module<'_>, direct: &[u32]) -> Section 
             safety: Safety::Safe,
         })
         .unwrap();
+    let proof = input.env.name("Claim.proof");
+    let proof = input.visible_constant(proof);
+    let proof = input.t.constant(proof, &[]);
+    let name = input.env.name("AliasProof");
+    input
+        .declare(Declaration::Theorem {
+            signature: Signature {
+                name,
+                params: vec![],
+                ty: value,
+            },
+            value: proof,
+        })
+        .unwrap();
     input
         .commit_module_artifact(&checkpoint, module, Provenance::Source)
         .unwrap()
@@ -133,6 +149,8 @@ fn committed_sections_replay_over_relocated_imports() {
     consumer.enter_module(90, &[]).unwrap();
     let prop = consumer.t.node(Node::Sort(0));
     let other_claim = axiom(&mut consumer, "Claim", prop);
+    let other_claim_type = consumer.t.constant(other_claim, &[]);
+    axiom(&mut consumer, "Claim.proof", other_claim_type);
     consumer.commit_checkpoint(&unrelated).unwrap();
 
     import(&mut consumer, &module(18, "Foundation", &[]), &first);
@@ -162,13 +180,35 @@ fn committed_sections_replay_over_relocated_imports() {
     assert!(
         matches!(&consumer.env.get(recursor).unwrap().kind, Kind::Recursor { rules, .. } if rules.len() == 1)
     );
-    assert_eq!(consumer.count, producer.count + 1);
+    assert_eq!(consumer.count, producer.count + 2);
+
+    let count = consumer.count;
+    let checkpoint = consumer.checkpoint().unwrap();
+    consumer.enter_module(20, &[19]).unwrap();
+    let theorem = consumer.env.name("AliasProof");
+    let proof = consumer.env.name("Claim.proof");
+    let proof = consumer.visible_constant(proof);
+    let proof = consumer.t.constant(proof, &[]);
+    consumer
+        .declare(Declaration::Theorem {
+            signature: Signature {
+                name: theorem,
+                params: vec![],
+                ty: value,
+            },
+            value: proof,
+        })
+        .unwrap();
+    consumer.commit_checkpoint(&checkpoint).unwrap();
+    assert_eq!(consumer.count, count);
 
     let mut rebuilt = input();
     let unrelated = rebuilt.checkpoint().unwrap();
     rebuilt.enter_module(90, &[]).unwrap();
     let prop = rebuilt.t.node(Node::Sort(0));
-    axiom(&mut rebuilt, "Claim", prop);
+    let other_claim = axiom(&mut rebuilt, "Claim", prop);
+    let other_claim_type = rebuilt.t.constant(other_claim, &[]);
+    axiom(&mut rebuilt, "Claim.proof", other_claim_type);
     rebuilt.commit_checkpoint(&unrelated).unwrap();
     import(&mut rebuilt, &module(18, "Foundation", &[]), &first);
     let actual = dependent(&mut rebuilt, &module(19, "Consumer", &deps), &[18]);
@@ -263,4 +303,42 @@ fn rejects_a_manifest_that_changes_the_import_identity() {
     reader
         .import_module_artifact(&source, &section.bytes, section.hash)
         .unwrap();
+}
+
+#[test]
+fn shared_universe_dag_does_not_require_recursive_validation() {
+    let module = module(1, "UniverseDag", &[]);
+    let mut writer = Writer::default();
+    manifest::write(
+        &mut writer,
+        module.name,
+        &module.toolchain,
+        Provenance::Source,
+        &[],
+    )
+    .unwrap();
+    writer.count(0).unwrap(); // names
+    let levels = 4096;
+    writer.count(levels).unwrap();
+    writer.byte(0);
+    for i in 1..levels {
+        writer.byte(3);
+        let child = Row::local(i - 1).unwrap();
+        writer.row(child);
+        writer.row(child);
+    }
+    writer.count(0).unwrap(); // declaration blocks
+    writer.count(1).unwrap(); // terms
+    writer.byte(1);
+    writer.row(Row::local(levels - 1).unwrap());
+
+    let mut input = input();
+    input.name_native_module(module.index, module.name).unwrap();
+    input
+        .import_module_artifact(&module, &writer.bytes, section_hash(&writer.bytes))
+        .unwrap();
+    let rows = &input.artifacts[&module.index].rows;
+    assert_eq!(rows.levels.len(), levels);
+    assert_eq!(rows.terms.len(), 1);
+    assert!(!input.t.meta[rows.terms[0] as usize].polymorphic);
 }
