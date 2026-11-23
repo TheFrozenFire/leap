@@ -65,6 +65,18 @@ fn foundation(input: &mut Input, module: &Module<'_>) -> Section {
     let claim = input.t.constant(claim, &[]);
     axiom(input, "Claim.proof", claim);
     axiom(input, "Witness.rec_1", prop);
+    let numeric = input.env.name("Numeric");
+    let numeric = input.env.num_name(numeric, (1u64 << 40).into());
+    input
+        .declare(Declaration::Axiom {
+            signature: Signature {
+                name: numeric,
+                params: vec![],
+                ty: prop,
+            },
+            unsafe_: false,
+        })
+        .unwrap();
     let one = input.t.succ(0);
     let sort = input.t.node(Node::Sort(one));
     let display = input.env.name("Witness");
@@ -191,6 +203,9 @@ fn committed_sections_replay_over_relocated_imports() {
     assert!(
         matches!(&consumer.env.get(recursor).unwrap().kind, Kind::Recursor { rules, .. } if rules.len() == 1)
     );
+    let numeric = consumer.env.name("Numeric");
+    let numeric = consumer.env.num_name(numeric, (1u64 << 40).into());
+    assert!(consumer.env.get(numeric).is_ok());
     assert_eq!(consumer.count, producer.count + 2);
 
     let count = consumer.count;
