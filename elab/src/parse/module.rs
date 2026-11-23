@@ -2,7 +2,7 @@
 //! stopped, recovering from errors as stock does; and the [`Frontend`] a driver runs a file with, which keeps
 //! the parser state between commands.
 use super::engine::{Engine, Interp, Scope, St, line_starts};
-use super::eval::{NsScope, Rt};
+use super::eval::{Preds, Rt};
 use super::parsers::{Parsers, Src};
 use super::state::{Entry, Export, Import};
 use super::stx::{Info, Stx};
@@ -185,13 +185,14 @@ pub struct Saved {
 
 impl Frontend {
     /// Parse the header of `text`. [`Frontend::start`] then starts the parser state from its imports.
-    pub fn new(ps: &Parsers, src: &mut Src, text: &str, ns: &dyn NsScope) -> (Frontend, Stx) {
+    pub fn new(ps: &Parsers, src: &mut Src, text: &str) -> (Frontend, Stx) {
         let mut file = File::new(text);
         let header = {
-            let mut rt = Rt::new(src.names, src.ex, src.env, src.boot, &ps.k, file.src.clone(), ns, ps.command_memo());
+            let mut preds = Preds::new(ps.command_memo());
+            let mut rt = Rt::new(src, &ps.k, file.src.clone(), &mut preds);
             file.header(ps, &mut rt)
         };
-        let imports = header_imports(src.names, &header);
+        let imports = header_imports(src.names(), &header);
         (Frontend { file, scopes: Vec::new(), delimits_local: Vec::new(), imports }, header)
     }
 
@@ -208,11 +209,12 @@ impl Frontend {
 
     /// The next command (`Lean.Parser.Command.eoi` at the end of the file). Parser declarations it names
     /// that are not read yet (`parserOfStack`) are read, and the command parsed again.
-    pub fn next_command(&mut self, ps: &mut Parsers, src: &mut Src, ns: &dyn NsScope) -> Stx {
+    pub fn next_command(&mut self, ps: &mut Parsers, src: &mut Src) -> Stx {
         let mark = self.file.mark();
         loop {
             let stx = {
-                let mut rt = Rt::new(src.names, src.ex, src.env, src.boot, &ps.k, self.file.src.clone(), ns, ps.command_memo());
+                let mut preds = Preds::new(ps.command_memo());
+                let mut rt = Rt::new(src, &ps.k, self.file.src.clone(), &mut preds);
                 let scope = self.scope().clone();
                 self.file.command(ps, &mut rt, &scope)
             };
@@ -254,7 +256,7 @@ impl Frontend {
                 let (_, p) = ps.parser_of_decl(src, &cats, *decl)?;
                 let info = ps.g.info(p);
                 entries.extend(info.tokens.iter().map(|t| (Entry::Token(t.clone()), kind)));
-                entries.extend(super::kind_set::order(src.names, &info.kinds).into_iter().map(|k| (Entry::Kind(k), Kind::Global)));
+                entries.extend(super::kind_set::order(src.names(), &info.kinds).into_iter().map(|k| (Entry::Kind(k), Kind::Global)));
             }
             _ => {}
         }

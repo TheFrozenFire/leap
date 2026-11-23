@@ -31,12 +31,15 @@ impl<C: Core> Elab<C> {
         let rec = match toks.as_slice() {
             ["cases", rest @ ..] => {
                 let eager = !rest.is_empty();
-                // `validateCasesAttr`: an inductive type, not recursive when eager.
-                let Kind::Induct { is_rec, .. } = decl_kind else {
-                    return err(format!("invalid `[grind cases]`, `{}` is not an inductive datatype or an alias for one", self.m.st_ref().names.display(decl)));
-                };
-                if eager && is_rec {
-                    return err(format!("invalid `[grind cases eager]`, `{}` is not a non-recursive inductive datatype or an alias for one", self.m.st_ref().names.display(decl)));
+                // `validateCasesAttr`: an inductive type, not recursive when eager; the error names the attribute.
+                let candidate = matches!(decl_kind, Kind::Induct { is_rec, .. } if !is_rec || !eager);
+                if !candidate {
+                    let d = self.m.st_ref().names.display(decl);
+                    return err(if eager {
+                        format!("invalid `[grind cases eager]`, `{d}` is not a non-recursive inductive datatype or an alias for one")
+                    } else {
+                        format!("invalid `[grind cases]`, `{d}` is not an inductive datatype or an alias for one")
+                    });
                 }
                 crate::record::Record::GrindCases { set, cases: decl, eager, scope }
             }

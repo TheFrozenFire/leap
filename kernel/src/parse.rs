@@ -999,7 +999,7 @@ impl Input {
                     let arity = match scope.iter().find(|(n, _)| n == name) {
                         Some(&(_, arity)) => arity,
                         None => {
-                            let declaration = self.env.get(*name)?;
+                            let declaration = self.get_dependency(*name)?;
                             if rejects_unsafe && declaration.unsafe_ {
                                 return Err(format!(
                                     "invalid declaration, it uses unsafe declaration '{}'",
@@ -1032,7 +1032,7 @@ impl Input {
                     if self.env.names.try_get(*name as usize).is_none() {
                         return Err("unknown name handle".into());
                     }
-                    self.env.get(*name)?;
+                    self.get_dependency(*name)?;
                     todo.push(*argument);
                 }
                 Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
@@ -1112,14 +1112,14 @@ impl Input {
             c.literal(b",")?;
         }
     }
-    /// Check that every constant `e` mentions is declared.
+    /// Check that every constant `e` mentions is declared in the current view.
     pub(crate) fn check_dependencies(&mut self, e: Expr) -> Result<()> {
         let nodes = self.t.nodes.len();
         if self.dependencies.len() < nodes {
             self.dependencies.resize(nodes, false);
         }
         // An expression is marked when it is first reached: a missing
-        // constant rejects the whole export.
+        // constant rejects the export or the enclosing module transaction.
         if self.mark_dependency(e) {
             return Ok(());
         }
@@ -1144,10 +1144,10 @@ impl Input {
                 }
                 Node::Proj(n, _, a) => {
                     visit(a);
-                    self.env.get(n)?;
+                    self.get_dependency(n)?;
                 }
                 Node::Const(n, _) => {
-                    self.env.get(n)?;
+                    self.get_dependency(n)?;
                 }
                 Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
                 Node::Str(_) => self.string_literal_support()?,
@@ -1161,6 +1161,11 @@ impl Input {
         if !old && self.transaction.is_some() { self.dependency_undo.push(e as usize); }
         old
     }
+    /// Forget memoized dependency walks after the set of visible names changes.
+    fn clear_dependencies(&mut self) {
+        self.dependencies.clear();
+        self.string_package = false;
+    }
     fn literal_dependencies(&self, names: &[&str]) -> Result<()> {
         for name in names {
             let n = self
@@ -1168,7 +1173,7 @@ impl Input {
                 .name_map
                 .get(*name)
                 .ok_or_else(|| format!("missing literal support: {name}"))?;
-            self.env.get(*n)?;
+            self.get_dependency(*n)?;
         }
         Ok(())
     }
