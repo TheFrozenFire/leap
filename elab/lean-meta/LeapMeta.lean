@@ -3455,19 +3455,32 @@ def defDerivingCommand (declName : Name) (classes : Array Syntax) : Command.Comm
 open Language in
 /-- Lean's `compileDecls`, the compilation run where it is called. Under `Elab.async` Lean runs it in a task of its
 own (`wrapAsyncAsSnapshot`, on a branch of the environment whose result `promiseChecked` gives the readers that wait
-for it): the name generators fork, its messages and exception go into a snapshot task of the command's. Here the task
-runs at once and the environment takes its result, which is what those readers see. -/
+for it): the name generators fork (`mkChild`), and the task's messages, traces, output and exception make a snapshot
+task of the command's. Here it runs at once in the caller's state with a log, traces and snapshot tasks of its own, and
+the environment takes its result, which is what those readers see. -/
 def compileDeclsInPlace (decls : Array Name) (logErrors : Bool) : CoreM Unit := do
   if !Elab.async.get (← getOptions) then
     let _ ← traceBlock "compiler env" (← getEnv).checked
     return (← compileDecls.doCompile decls logErrors)
-  let compiled ← IO.mkRef (← getEnv)
-  let act ← Core.wrapAsyncAsSnapshot (cancelTk? := none) (desc := "Lean.compileDecls") fun _ => do
-    try compileDecls.doCompile decls logErrors
-    finally compiled.set (← getEnv)
-  let tree ← act ()
-  setEnv (← compiled.get)
-  Core.logSnapshotTask { stx? := none, reportingRange := .skip, task := .pure tree, cancelTk? := none }
+  let (childNGen, parentNGen) := (← getNGen).mkChild
+  let (childDeclNGen, parentDeclNGen) := (← getDeclNGen).mkChild
+  let outer ← get
+  set { outer with ngen := childNGen, auxDeclNGen := childDeclNGen, messages := outer.messages.markAllReported,
+                   traceState := {}, snapshotTasks := #[], infoState := {} }
+  let (output, ()) ← IO.FS.withIsolatedStreams (isolateStderr := Core.stderrAsMessages.get (← getOptions)) do
+    try
+      withTraceNode `Elab.async (fun _ => return "Lean.compileDecls") do
+        compileDecls.doCompile decls logErrors
+    catch e =>
+      unless e.isInterrupt do
+        logError e.toMessageData
+    finally
+      addTraceAsMessages
+  let inner ← get
+  set { inner with ngen := parentNGen, auxDeclNGen := parentDeclNGen, messages := outer.messages,
+                   traceState := outer.traceState, snapshotTasks := outer.snapshotTasks, infoState := outer.infoState }
+  if let some tree ← Core.mkSnapshot? output (← read) inner (desc := "Lean.compileDecls") then
+    Core.logSnapshotTask (.finished none tree)
 
 inductive CompileErrors where
   | report
