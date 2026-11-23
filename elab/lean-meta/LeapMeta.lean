@@ -1978,6 +1978,70 @@ def keyToString : DiscrTree.Key → String
   | .arrow => "arrow"
   | .proj s i n => s!"proj:{s}:{i}:{n}"
 
+abbrev InstanceLeafChange := Array String × Array (Name × Nat × Array Nat)
+
+structure InstanceViewChange where
+  leaves : Array InstanceLeafChange
+  opened : Array Name
+  closed : Array Name
+  erased : Array Name
+  restored : Array Name
+
+private unsafe def instanceLeafChanges (keys : Array DiscrTree.Key)
+    (before after : Option (DiscrTree.Trie InstanceEntry))
+    (changes : Array InstanceLeafChange) : Array InstanceLeafChange := Id.run do
+  if let (some before, some after) := (before, after) then
+    if ptrAddrUnsafe before == ptrAddrUnsafe after then return changes
+  let empty : DiscrTree.Trie InstanceEntry := .node #[] #[]
+  let .node oldValues oldChildren := before.getD empty
+  let .node values children := after.getD empty
+  let mut changes := changes
+  if (!oldValues.isEmpty || !values.isEmpty) && ptrAddrUnsafe oldValues != ptrAddrUnsafe values then
+    changes := changes.push (keys.map keyToString, values.filterMap fun entry => do
+      return (← entry.globalName?, entry.priority, entry.synthOrder))
+  let find (cs : Array (DiscrTree.Key × DiscrTree.Trie InstanceEntry)) (key : DiscrTree.Key) :=
+    (cs.binSearch (key, empty) (fun a b => a.1 < b.1)).map Prod.snd
+  for (key, child) in children do
+    changes := instanceLeafChanges (keys.push key) (find oldChildren key) (some child) changes
+  for (key, oldChild) in oldChildren do
+    if (find children key).isNone then
+      changes := instanceLeafChanges (keys.push key) (some oldChild) none changes
+  return changes
+
+private unsafe def changedInstanceView (before after : ScopedEnvExtension.State Instances) : Option InstanceViewChange := do
+  let oldRoot := before.state.discrTree.root
+  let root := after.state.discrTree.root
+  let mut leaves := #[]
+  if ptrAddrUnsafe oldRoot != ptrAddrUnsafe root then
+    leaves := root.foldl (init := leaves) fun leaves key child =>
+      instanceLeafChanges #[key] (oldRoot.find? key) (some child) leaves
+    leaves := oldRoot.foldl (init := leaves) fun leaves key child =>
+      if root.contains key then leaves else instanceLeafChanges #[key] (some child) none leaves
+  let opened := after.activeScopes.toList.filter (!before.activeScopes.contains ·)
+  let closed := before.activeScopes.toList.filter (!after.activeScopes.contains ·)
+  let erased := after.state.erased.toList.filter (!before.state.erased.contains ·)
+  let restored := before.state.erased.toList.filter (!after.state.erased.contains ·)
+  if leaves.isEmpty && opened.isEmpty && closed.isEmpty && erased.isEmpty && restored.isEmpty then
+    failure
+  return ⟨leaves, opened.toArray, closed.toArray, erased.toArray, restored.toArray⟩
+
+/-- Replay the affected discrimination-tree leaves of the caller's instance extension in their actual order. -/
+unsafe def instanceViewChange (env₀ env : Environment) : Option InstanceViewChange := do
+  let top (env : Environment) := (instanceExtension.ext.getState env).stateStack.head?
+  changedInstanceView (← top env₀) (← top env)
+
+/-- The instance changes in each layer of the returned command scope. -/
+unsafe def instanceScopeChanges (env₀ env : Environment) : Array (Nat × InstanceViewChange) := Id.run do
+  let stack (env : Environment) := (instanceExtension.ext.getState env).stateStack.reverse.toArray
+  let before := stack env₀
+  let after := stack env
+  let mut changes := #[]
+  for h : i in [:after.size] do
+    let some old := before[i]? <|> after[i-1]? | continue
+    if let some change := changedInstanceView old after[i] then
+      changes := changes.push (i, change)
+  return changes
+
 def scopeOf {α} : ScopedEnvExtension.Entry α → Json × α
   | .global a => (Json.null, a)
   | .scoped ns a => (nameToJson ns, a)
@@ -3006,7 +3070,7 @@ run the Lean code calls: the records of the entries `newRecords` finds in the ex
 sets'); the records of every theorem and declaration to unfold a simp set's state in `env` has beyond its state in
 `env₀`, local, scoped and activated ones too; and the namespaces whose scoped entries `env` activated beyond `env₀`'s
 (`activateScoped`, as `open … in` does). -/
-unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) : IO (Array String × Array Name) := do
+unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) : IO (Array String) := do
   let sets ← simpSets
   let changed := changed.filter fun n => !sets.any (·.2.ext.name == n)
   let mut out := (← newRecords env₀ env changed).map (·.1)
@@ -3023,13 +3087,7 @@ unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) : IO (Ar
     for (n, thms) in s.toUnfoldThms.toList do
       unless s₀.toUnfoldThms.contains n do
         out := out.push (simpRecord attr Json.null (.toUnfoldThms n thms))
-  let active (env : Environment) : NameSet :=
-    match (instanceExtension.ext.getState env).stateStack with
-    | top :: _ => top.activeScopes
-    | [] => {}
-  let active₀ := active env₀
-  let namespaces := (active env).toList.filter (!active₀.contains ·)
-  return (out, namespaces.toArray)
+  return out
 
 /-- This file's text as it was built, which the meta layer checks against the text it was compiled with. -/
 def sourceText : String := include_str "LeapMeta.lean"
