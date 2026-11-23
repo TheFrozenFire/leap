@@ -1719,8 +1719,18 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `cleanupAnnotations`: `e` without metadata and type annotations at the root.
-    pub(crate) fn cleanup_annotations(&mut self, e: Expr) -> Expr {
-        self.m.cleanup_annotations(e)
+    pub(crate) fn cleanup_annotations(&mut self, mut e: Expr) -> Expr {
+        loop {
+            let mut e2 = e;
+            while let E::MData(_, x) = self.m.st_ref().get(e2) {
+                e2 = x;
+            }
+            let e2 = self.m.consume_type_annotations(e2);
+            if e2 == e {
+                return e;
+            }
+            e = e2;
+        }
     }
 
     /// Lean's `Expr.isTrue`.
