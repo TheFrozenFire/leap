@@ -120,42 +120,37 @@ pub struct InstEntry {
     pub module: u32,
 }
 
-/// The first dependency registration of each name is immutable. A module view selects from
-/// that directory by instance slot and records later or project registrations in its own map.
-#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
-pub struct InstanceIndex {
-    directory: crate::shared::Shared<FxHashMap<Name, u32>>,
-    visible: crate::shared::Shared<Vec<u64>>,
-    entries: SharedMap<Name, u32>,
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum InstanceScopeAction {
+    Open(Name),
+    Local(Name, u32),
+    Erase(Name),
+    View(std::rc::Rc<InstanceViewChange>),
 }
 
-impl InstanceIndex {
-    pub fn get(&self, name: &Name) -> Option<u32> {
-        if let Some(&slot) = self.entries.get(name) { return Some(slot); }
-        self.visible_slot(*self.directory.get(name)?)
-    }
-
-    fn visible_slot(&self, slot: u32) -> Option<u32> {
-        self.visible.get(slot as usize / 64)
-            .is_some_and(|word| word & (1 << (slot % 64)) != 0).then_some(slot)
-    }
-
-    pub fn insert(&mut self, name: Name, slot: u32) -> Option<u32> {
-        let canonical = self.directory.get(&name).copied();
-        if canonical == Some(slot) {
-            let word = slot as usize / 64;
-            if self.visible.len() <= word { self.visible.resize(word + 1, 0); }
-            let bit = 1 << (slot % 64);
-            let previous = self.visible[word] & bit != 0;
-            self.visible[word] |= bit;
-            if self.entries.contains_key(&name) { return self.entries.remove(&name); }
-            return previous.then_some(slot);
-        }
-        self.entries.insert(name, slot).or_else(|| canonical.and_then(|i| self.visible_slot(i)))
-    }
-
-    fn clear(&mut self) { *self = Self::default(); }
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct InstanceViewChange {
+    pub leaves: Vec<InstanceLeafChange>,
+    pub opened: Vec<Name>,
+    pub closed: Vec<Name>,
+    pub erased: Vec<Name>,
+    pub restored: Vec<Name>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct InstanceLeafChange {
+    pub keys: Vec<String>,
+    pub values: Vec<(Name, u32, Vec<u32>)>,
+}
+
+/// One operation in a command's active instance scope, after a prefix of registrations.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct InstanceScopeEvent {
+    pub after: usize,
+    pub action: InstanceScopeAction,
+}
+
+pub type InstanceScope = std::rc::Rc<Vec<InstanceScopeEvent>>;
 
 /// The module of entries every declaration sees (Lean's builtin ones).
 pub const ALWAYS: u32 = u32::MAX;
@@ -1023,9 +1018,6 @@ pub struct Info {
     pub instances: crate::shared::AppendVec<InstEntry>,
     /// Discrimination tree keys of `instances`, as exported.
     inst_keys: crate::shared::AppendVec<Vec<crate::meta::discr::Key>>,
-    /// The priority of each of `instances` as its module declared it (`view` gives a re-registered instance
-    /// its last visible priority).
-    inst_prio: crate::shared::AppendVec<u32>,
     /// The entries modules added, with the module of each, in load order.
     added: crate::shared::AppendVec<(u32, Added)>,
     /// The modules that declared each namespace (their namespace entries among `added`), indexed up to
@@ -1036,9 +1028,10 @@ pub struct Info {
     namespace_indexed: usize,
     /// Sources in record load order, including replacement modules.
     source_order: crate::shared::Shared<Vec<u32>>,
-    /// The instance index: the discrimination tree of `instances` by their keys.
+    /// The instance discrimination tree before activation of scoped instances.
     pub inst_trie: crate::meta::discr::Trie,
-    pub inst_index: InstanceIndex,
+    /// Visible registrations in each namespace, in the order the import view added them.
+    pub(crate) scoped_instances: SharedMap<Name, im::Vector<u32>>,
     pub default_instances: SharedMap<Name, Vec<(Name, u32)>>,
     pub classes: crate::shared::LayeredMap<Name, ClassInfo>,
     pub structures: crate::shared::LayeredMap<Name, StructInfo>,
@@ -1095,11 +1088,6 @@ pub struct Info {
     /// `coinductive_fixpoint` (Lean's `WF` and `PartialFixpoint` `eqnInfoExt`).
     pub wf_rec: crate::shared::Shared<FxHashSet<Name>>,
     pub partial_fixpoint: crate::shared::Shared<FxHashSet<Name>>,
-    /// Priorities of re-registered instances in the active import view.
-    view_prio: SharedMap<u32, u32>,
-    /// Instance priorities in the active view, extended with the environment's instance index.
-    #[serde(skip)]
-    priorities: crate::shared::Shared<Vec<u32>>,
     #[serde(skip)]
     views: crate::shared::Shared<Views>,
 }
@@ -1167,7 +1155,6 @@ impl Info {
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct View {
     red: Reducibility,
-    inst_index: InstanceIndex,
     default_instances: SharedMap<Name, Vec<(Name, u32)>>,
     custom_eliminators: SharedMap<(bool, Vec<Name>), Name>,
     ext_theorems: im::Vector<ExtEntry>,
@@ -1180,10 +1167,8 @@ struct View {
     aliases: SharedMap<Name, Vec<Name>>,
     namespaces: crate::name::NameSet,
     eqns: SharedMap<Name, Vec<Name>>,
-    view_prio: SharedMap<u32, u32>,
     trie: crate::meta::discr::Trie,
-    /// First trie slots only for names with multiple visible registrations.
-    first: SharedMap<Name, u32>,
+    scoped_instances: SharedMap<Name, im::Vector<u32>>,
 }
 
 #[derive(Clone, Default)]
@@ -1192,7 +1177,6 @@ struct Views {
     instances: usize,
     sources: std::collections::BTreeMap<u32, (Vec<usize>, Vec<usize>)>,
     source_positions: FxHashMap<u32, u32>,
-    instance_directory: crate::shared::Shared<FxHashMap<Name, u32>>,
     red: RedIndex,
     layers: Vec<Option<Box<View>>>,
     prefixes: FxHashMap<(usize, u32, bool, usize, usize), usize>,
@@ -1316,10 +1300,9 @@ impl Info {
         self.namespace_indexed = self.added.len();
         self.namespace_modules.get(&n).map_or(&[], |ms| ms.as_slice())
     }
-    fn capture_view(&self, first: SharedMap<Name, u32>) -> View {
+    fn capture_view(&self) -> View {
         View {
             red: self.red.clone(),
-            inst_index: self.inst_index.clone(),
             default_instances: self.default_instances.clone(),
             custom_eliminators: self.custom_eliminators.clone(),
             ext_theorems: self.ext_theorems.clone(),
@@ -1332,14 +1315,12 @@ impl Info {
             aliases: self.aliases.clone(),
             namespaces: self.namespaces.clone(),
             eqns: self.eqns.clone(),
-            view_prio: self.view_prio.clone(),
             trie: self.inst_trie.clone(),
-            first,
+            scoped_instances: self.scoped_instances.clone(),
         }
     }
     fn restore_view(&mut self, view: &View) {
         self.red = view.red.clone();
-        self.inst_index = view.inst_index.clone();
         self.default_instances = view.default_instances.clone();
         self.custom_eliminators = view.custom_eliminators.clone();
         self.ext_theorems = view.ext_theorems.clone();
@@ -1352,38 +1333,8 @@ impl Info {
         self.aliases = view.aliases.clone();
         self.namespaces = view.namespaces.clone();
         self.eqns = view.eqns.clone();
-        for &i in self.view_prio.keys() {
-            if let Some(prio) = self.priorities.get_mut(i as usize) { *prio = self.instances[i as usize].prio; }
-        }
-        for (&i, &prio) in &view.view_prio {
-            if let Some(slot) = self.priorities.get_mut(i as usize) { *slot = prio; }
-        }
-        self.view_prio = view.view_prio.clone();
         self.inst_trie = view.trie.clone();
-    }
-    pub fn instance_priority(&self, i: u32) -> u32 {
-        if let Some(&prio) = self.priorities.get(i as usize) { return prio; }
-        if self.view_prio.is_empty() { return self.instances[i as usize].prio; }
-        self.view_prio.get(&i).copied().unwrap_or(self.instances[i as usize].prio)
-    }
-    pub fn set_instance_priority(&mut self, i: u32, prio: u32) {
-        if let Some(slot) = self.priorities.get_mut(i as usize) { *slot = prio; }
-        if prio == self.instances[i as usize].prio {
-            self.view_prio.remove(&i);
-        } else {
-            self.view_prio.insert(i, prio);
-        }
-    }
-    /// Cache each environment instance's priority once; module views update only their overrides. Scoped local
-    /// instances are beyond this prefix and read their own priority directly.
-    pub fn prepare_instance_priorities(&mut self) {
-        let first = self.priorities.len();
-        let end = self.inst_keys.len();
-        if first == end { return; }
-        self.priorities.extend((first..end).map(|i| self.instances[i].prio));
-        for (&i, &prio) in &self.view_prio {
-            if i as usize >= first { self.priorities[i as usize] = prio; }
-        }
+        self.scoped_instances = view.scoped_instances.clone();
     }
     /// Reuse the longest import-order prefix and apply only the entries after it. A source's entry counts
     /// distinguish a module still being elaborated from its completed import state.
@@ -1394,9 +1345,7 @@ impl Info {
             views.advance_project(modules, &self.source_order);
         }
         if views.layers.is_empty() {
-            let mut root = View::default();
-            root.inst_index.directory = views.instance_directory.clone();
-            views.layers.push(Some(Box::new(root)));
+            views.layers.push(Some(Box::new(View::default())));
         }
         let sources = self.source_order.clone();
         let split = views.base_sources.min(sources.len());
@@ -1422,7 +1371,6 @@ impl Info {
             let mut view: View = bincode::deserialize(&bytes).expect("dependency view");
             // Dependency entries are immutable; every resident view can share their source index.
             view.red.set_imported(views.red.clone());
-            view.inst_index.directory = views.instance_directory.clone();
             layer = views.layers.len();
             views.layers.push(Some(Box::new(view)));
             views.bases.insert(key, layer);
@@ -1433,21 +1381,19 @@ impl Info {
             let count = i + 1;
             if !views.materializes(count, dependencies.len(), key) { continue; }
             self.restore_view(views.layers[layer].as_ref().expect("live import view"));
-            let mut instances = views.layers[layer].as_ref().expect("live import view").first.clone();
             for &(m, _) in &dependencies[first..count] {
                 let (added, imported) = &views.sources[&m];
                 if views.disk.is_some() { self.red.import_source(&views.red, views.source_positions[&m]); }
-                self.apply_view_source(names, modules, visible, &mut instances, m, added, imported, views.disk.is_some());
+                self.apply_view_source(names, modules, visible, m, added, imported, views.disk.is_some());
             }
             layer = views.layers.len();
-            views.layers.push(Some(Box::new(self.capture_view(instances))));
+            views.layers.push(Some(Box::new(self.capture_view())));
             views.bases.insert(key, layer);
             first = count;
             if count.is_power_of_two() && !views.disk_keys.contains(&key) {
                 if let Some(disk) = &views.disk {
                     let mut saved = views.layers[layer].as_ref().expect("live import view").clone();
                     saved.red.set_imported(RedIndex::default());
-                    saved.inst_index.directory = Default::default();
                     let bytes = bincode::serialize(&saved).expect("serialize dependency view");
                     crate::env::replace(&disk.join(format!("{key:016x}.bin")), &bytes).expect("save dependency view");
                     views.disk_keys.insert(key);
@@ -1510,11 +1456,6 @@ impl Info {
         let disk = snapshot.join("views");
         std::fs::create_dir_all(&disk).expect("create dependency view cache");
         self.views.base_sources = self.source_order.len();
-        let mut directory = FxHashMap::default();
-        for (slot, instance) in self.instances.iter().take(self.inst_keys.len()).enumerate() {
-            directory.entry(instance.name).or_insert(slot as u32);
-        }
-        self.views.instance_directory = directory.into();
         self.views.disk_keys = std::fs::read_dir(&disk).expect("dependency view cache").filter_map(|entry| {
             let path = entry.expect("dependency view checkpoint").path();
             (path.extension()?.to_str()? == "bin").then_some(())?;
@@ -1551,23 +1492,22 @@ impl Info {
         let base = views.layers[checkpoint].as_ref().expect("live import view");
         self.restore_view(base);
         if pending.is_empty() { return; }
-        let mut first = base.first.clone();
         // Short suffixes are cheaper to replay than to keep as persistent maps and tries.
         const ENTRIES_PER_CHECKPOINT: usize = 256;
         let mut entries = 0;
         for (m, step) in pending {
             let (added, instances) = &views.sources[&m];
             if views.disk.is_some() { self.red.import_source(&views.red, views.source_positions[&m]); }
-            self.apply_view_source(names, modules, visible, &mut first, m, added, instances, views.disk.is_some());
+            self.apply_view_source(names, modules, visible, m, added, instances, views.disk.is_some());
             entries += added.len() + instances.len();
             if !planned || entries >= ENTRIES_PER_CHECKPOINT {
-                views.layers[step] = Some(Box::new(self.capture_view(first.clone())));
+                views.layers[step] = Some(Box::new(self.capture_view()));
                 entries = 0;
             }
         }
     }
     fn apply_view_source(&mut self, names: &Names, modules: &crate::modules::Modules,
-        visible: &crate::modules::ModuleSet, first: &mut SharedMap<Name, u32>, m: u32,
+        visible: &crate::modules::ModuleSet, m: u32,
         added: &[usize], instances: &[usize], shared_red: bool) {
         let private = m == ALWAYS || modules.sees_entry(visible, m, || true);
         for &i in added {
@@ -1583,15 +1523,16 @@ impl Info {
         for &i in instances {
             let e = &self.instances[i];
             if !private && names.is_private(e.name) { continue; }
-            let n = e.name;
-            let slot = match self.inst_index.insert(n, i as u32) {
-                Some(previous) => *first.entry(n).or_insert(previous),
-                None => {
-                    self.inst_trie.insert(&self.inst_keys[i], i as u32);
-                    i as u32
-                }
-            };
-            self.set_instance_priority(slot, self.inst_prio[i]);
+            self.register_instance_in_view(i as u32);
+        }
+    }
+
+    pub(crate) fn register_instance_in_view(&mut self, index: u32) {
+        let entry = &self.instances[index as usize];
+        if let Some(namespace) = entry.scope {
+            self.scoped_instances.entry(namespace).or_default().push_back(index);
+        } else {
+            self.inst_trie.insert(&self.inst_keys[index as usize], index);
         }
     }
 }
@@ -1600,22 +1541,6 @@ impl Info {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn instance_views_select_their_own_registration() {
-        let name = Name(42);
-        let mut imported = InstanceIndex::default();
-        imported.directory = FxHashMap::from_iter([(name, 64)]).into();
-        let mut late = imported.clone();
-        assert_eq!(late.insert(name, 207), None);
-        assert_eq!(imported.get(&name), None);
-        assert_eq!(imported.insert(name, 64), None);
-        assert_eq!(late.get(&name), Some(207));
-        assert_eq!(late.insert(name, 64), Some(207));
-        assert_eq!(imported.insert(name, 207), Some(64));
-        assert_eq!(late.get(&name), Some(64));
-        assert_eq!(imported.get(&name), Some(207));
-    }
 
     #[test]
     fn namespace_index_retains_order_and_isolates_environment_branches() {

@@ -1,6 +1,6 @@
 //! What the environment of Lean code has beyond the module's, in force for a native run the Lean code calls
 //! (`evalTactic`, `elabTerm`, `synthInstance`, …): the entries Lean code added to the extensions, global, scoped or
-//! local, and the namespaces it activated (`Leap.envOverlay`, `instances::added_since`). The native elaborator's
+//! local, and the instance view (`Leap.envOverlay`, `instances::view_change`). The native elaborator's
 //! records and scope come back when the run returns, whatever it returns.
 use crate::elab::lean_meta::lend::Lend as _;
 use super::{env::State, MetaHost};
@@ -15,12 +15,11 @@ pub(super) const UNIFICATION_HINT_EXTENSION: &str = "Lean.Meta.unificationHintEx
 /// The calling environments whose additions the cache holds, at most.
 const CACHED: usize = 4;
 
-/// What an environment adds to the module's (`Leap.envOverlay`'s records and namespaces, and the instances).
+/// Environment records and scoped extension views in force for a callback.
 #[derive(Default)]
 pub(super) struct Additions {
     records: Vec<crate::record::Record>,
-    namespaces: Vec<crate::name::Name>,
-    instances: Vec<(crate::name::Name, u32)>,
+    instances: Option<Rc<crate::info::InstanceViewChange>>,
     hints: Option<crate::info::UnificationHintView>,
 }
 
@@ -43,12 +42,12 @@ pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<Entered> {
         return Ok(Entered(None));
     }
     let additions = additions(rt, env0, env)?;
-    if additions.records.is_empty() && additions.namespaces.is_empty() && additions.instances.is_empty() && additions.hints.is_none() {
+    if additions.records.is_empty() && additions.instances.is_none() && additions.hints.is_none() {
         return Ok(Entered(None));
     }
     let e = rt.elab();
     let aux = e.aux_restore.len();
-    Ok(Entered(Some((e.m.enter_entries(&additions.records, &additions.namespaces, &additions.instances, additions.hints.as_ref()), aux))))
+    Ok(Entered(Some((e.m.enter_entries(&additions.records, additions.instances.as_ref(), additions.hints.as_ref()), aux))))
 }
 
 /// Bring back the native elaborator's state `enter` replaced.
@@ -89,16 +88,18 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: O) -> R<Rc<Additions>
     let out = rt.call_borrowing(f, &[env0.0 as u64, env as u64, names as u64, bx(0) as u64]);
     dec(names);
     let out = State(super::env::est_value(rt, out? as O, "Leap.envOverlay")?);
-    let (records, namespaces) = unsafe { (ctor_get(out.0, 0), ctor_get(out.0, 1)) };
-    let records = decode_records(rt, records)?;
-    let namespaces = decode_names(rt, namespaces);
-    let instances = super::instances::added_since(rt, env0.0, env)?;
+    let records = decode_records(rt, out.0)?;
+    let instances = if changed.iter().any(|(name, _, _)| name == super::instances::EXTENSION) {
+        super::instances::view_change(rt, env0.0, env)?.map(Rc::new)
+    } else {
+        None
+    };
     let hints = if changed.iter().any(|(n, _, _)| n == UNIFICATION_HINT_EXTENSION) {
         hint_overlay(rt, env0.0, env)?
     } else {
         None
     };
-    let a = Rc::new(Additions { records, namespaces, instances, hints });
+    let a = Rc::new(Additions { records, instances, hints });
     inc(env);
     let cache = &mut rt.host.overlays;
     if cache.entries.len() == CACHED {
