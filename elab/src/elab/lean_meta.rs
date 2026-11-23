@@ -2744,7 +2744,12 @@ impl<C: Core> Elab<C> {
     fn compile_batch(&mut self, groups: &[(Vec<Name>, super::CompileErrors)], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
         let start = crate::instr::raw();
         let before = run_instructions::<C>();
-        let r = self.lean_meta_compile_go(groups, inlines, impls, recovering);
+        // Under `Elab.async`, `compileDecls` compiles in a snapshot task: its messages come after the command's own.
+        let r = if self.m.opts().elab_async {
+            self.in_task_log(|me| me.lean_meta_compile_go(groups, inlines, impls, recovering))
+        } else {
+            self.lean_meta_compile_go(groups, inlines, impls, recovering)
+        };
         let after = run_instructions::<C>();
         let elapsed = crate::instr::raw() - start;
         let mut compile = COMPILE_INSTRUCTIONS.get();

@@ -31,20 +31,25 @@ impl<C: Core> Elab<C> {
         if !exprs.iter().any(|&e| self.has_sorry(e)) {
             return Ok(());
         }
-        // Under `Elab.async`, `addDecl` checks a theorem, definition, opaque or axiom in a snapshot task
-        // (`addDeclCore`'s `logSnapshotTask`): its log is the command's as it stands now, and its messages come after
-        // the command's own (`elab_command` reports them at its end).
-        let task = consts.len() == 1 && matches!(consts[0].kind, Kind::Thm { .. } | Kind::Def { .. } | Kind::Opaque { .. } | Kind::Axiom);
-        if !realized && task && self.m.opts().elab_async {
-            let outer = self.messages.clone();
-            self.isolate_messages()?;
-            let r = self.log_uses_sorry(reference, exprs);
-            let task = std::mem::replace(&mut self.messages, outer);
-            r?;
-            self.task_logs.push(task);
-            return Ok(());
+        // A realization reports its messages as a snapshot task (`realizeValue`'s `logSnapshotTask`), and so does an
+        // `addDecl` of a theorem, definition, opaque or axiom under `Elab.async` (`addDeclCore`'s): its log is the
+        // command's as it stands now, and its messages come after the command's own (`elab_command` reports them).
+        let async_decl = consts.len() == 1 && matches!(consts[0].kind, Kind::Thm { .. } | Kind::Def { .. } | Kind::Opaque { .. } | Kind::Axiom);
+        if realized || (async_decl && self.m.opts().elab_async) {
+            return self.in_task_log(|me| me.log_uses_sorry(reference, exprs));
         }
         self.log_uses_sorry(reference, exprs)
+    }
+
+    /// `f` logging into the message log of a snapshot task the command started, which `report_task_logs` reports
+    /// after the command's own messages.
+    pub(crate) fn in_task_log<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let outer = self.messages.clone();
+        self.isolate_messages()?;
+        let r = f(self);
+        let task = std::mem::replace(&mut self.messages, outer);
+        self.task_logs.push(task);
+        r
     }
 
     /// The logs of the snapshot tasks the command started since `start` of `task_logs`, after the command's own
