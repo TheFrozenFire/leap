@@ -50,6 +50,32 @@ fn declarations_compile_in_their_own_module() {
     assert!(!importer.iter().any(|name| name.starts_with("compilerFixtureProducer") || name.starts_with("compilerFixtureDirect")), "{importer:?}");
 }
 
+/// A sequential build's trace: the startup unit, then each module's stages, elaboration waiting for its imports'
+/// writes, on the main thread and the kernel worker.
+#[test]
+fn sequential_trace_orders_modules_by_imports() {
+    let project = check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/compiler_producer.lean")),
+        ("CompPoly", include_str!("fixtures/compiler_importer.lean")),
+    ]);
+    let units = trace(&project.0.join("out"));
+    assert_eq!(units[0]["unit"], "startup");
+    assert!(units[0].get("perCore").is_none());
+    assert!(units[0]["instructions"].as_u64().unwrap() > 0);
+    let unit = |name: &str| units.iter().find(|u| u["unit"] == name).unwrap_or_else(|| panic!("{name}: {units:?}"));
+    assert_eq!(unit("CompPoly.Bivariate.Bytes/elaborate")["after"], serde_json::json!(["startup"]));
+    assert_eq!(unit("CompPoly/elaborate")["after"], serde_json::json!(["CompPoly.Bivariate.Bytes/write"]));
+    assert_eq!(unit("CompPoly/check")["after"], serde_json::json!(["CompPoly.Bivariate.Bytes/write"]));
+    assert_eq!(unit("CompPoly/write")["after"], serde_json::json!(["CompPoly/elaborate", "CompPoly/check", "CompPoly/compile"]));
+    for module in ["CompPoly.Bivariate.Bytes", "CompPoly"] {
+        assert_eq!(unit(&format!("{module}/elaborate"))["resource"], "main");
+        assert_eq!(unit(&format!("{module}/check"))["resource"], "kernel");
+        assert!(unit(&format!("{module}/elaborate"))["instructions"].as_u64().unwrap() > 0);
+        assert!(unit(&format!("{module}/check"))["instructions"].as_u64().unwrap() > 0);
+    }
+    assert_eq!(units.len(), 9, "{units:?}");
+}
+
 /// Two sibling modules declare the same constant, as Lean lets modules outside each other's import closures do (and
 /// as realized constructions often are). A worker that built one restores the other from a checkpoint: the restored
 /// module keeps its own copy, which its kernel view sees, rather than taking up its sibling's, which it does not import.
@@ -70,6 +96,17 @@ fn restored_module_keeps_its_own_copy_of_a_sibling_constant() {
     let stderr = run_build(&project, &second, &[("LEAP_BUILD_STRIPE", "0/2".into()), ("LEAP_BUILD_CHECKPOINTS", checkpoints)]);
     assert!(!stderr.contains("checkpoint restore"), "{stderr}");
     assert_eq!(statuses(&second, &stderr), ["CompPoly.Data.Bytes.Bias", "CompPoly"], "LawfulBEq is restored, not elaborated");
+    let units = trace(&second);
+    assert_eq!(units[0]["perCore"], true);
+    let restores: Vec<_> = units.iter().filter(|u| u["stage"] == "restore").collect();
+    assert_eq!(restores.len(), 1, "{units:?}");
+    assert_eq!(restores[0]["module"], "CompPoly.Data.Classes.LawfulBEq");
+    assert!(restores[0]["instructions"].as_u64().unwrap() > 0);
+    assert!(units.iter().filter(|u| u["stage"] != "restore").all(|u| u["resource"].is_null()), "{units:?}");
+}
+
+fn trace(out: &std::path::Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(out.join("trace.jsonl")).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect()
 }
 
 fn ir_names(project: &Project, module: &str) -> Vec<String> {
