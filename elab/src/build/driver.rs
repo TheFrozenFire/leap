@@ -52,8 +52,9 @@ struct Stages {
 }
 
 /// `trace.jsonl`: the build's work units for the span simulator (`bench/span.py`). Each module's `elaborate`,
-/// `check`, `compile` and `write`, with their instructions and the units they wait for; a `startup` unit; and, in a
-/// striped build, the instructions each restored module cost to install. A sequential build runs elaboration,
+/// `check`, `compile`, `native` (the target code its hot functions were compiled to, in child processes the build waits
+/// for) and `write`, with their instructions and the units they wait for; a `startup` unit; and, in a striped build,
+/// the instructions each restored module cost to install. A sequential build runs elaboration, compilation, native
 /// compilation and writing on its main thread and checks on its one kernel worker, the units' serial resources.
 struct Trace {
     file: std::fs::File,
@@ -82,7 +83,7 @@ impl Trace {
     /// the module's total, apart from the comparison with stock, which is not build work.
     fn module(&mut self, module: &str, imports: &[&str], instructions: &serde_json::Value, kernel: u64) {
         let get = |key: &str| instructions[key].as_u64().unwrap_or(0);
-        let (compile, write) = (get("compile"), get("write"));
+        let (compile, native, write) = (get("compile"), get("targetLLVM"), get("write"));
         let elaborate = get("total").saturating_sub(kernel + compile + write + get("compare"));
         let ready: Vec<String> = if imports.is_empty() { vec!["startup".into()] } else { imports.iter().map(|j| format!("{j}/write")).collect() };
         let (main, checker) = if self.striped { (json!(null), json!(null)) } else { (json!("main"), json!("kernel")) };
@@ -91,7 +92,8 @@ impl Trace {
             ("elaborate", elaborate, ready.clone(), &main),
             ("check", kernel, ready, &checker),
             ("compile", compile, vec![unit("elaborate")], &main),
-            ("write", write, vec![unit("elaborate"), unit("check"), unit("compile")], &main),
+            ("native", native, vec![unit("elaborate")], &main),
+            ("write", write, vec![unit("elaborate"), unit("check"), unit("compile"), unit("native")], &main),
         ] {
             self.write(&json!({"unit": unit(stage), "module": module, "stage": stage, "instructions": n, "after": after, "resource": resource}));
         }
