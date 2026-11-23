@@ -2658,10 +2658,11 @@ impl<C: Core> Meta<C> {
                 if !self.rt.host.sync.versions.is_empty() {
                     state::restore_version(&mut self.rt, 0);
                 }
-                let el = self.rt.elab();
-                el.m.set_lctx(lctx);
-                el.m.set_transparency(transparency);
+                self.rt.elab().m.set_transparency(transparency);
             }
+            // The local context is `TermElabM`'s reader: whatever the elaborator ran under (`withLocalDecl`), its
+            // caller continues in its own.
+            self.rt.elab().m.set_lctx(lctx);
             for v in self.rt.host.sync.versions.drain(..) {
                 dec(v.obj);
             }
@@ -2796,7 +2797,12 @@ impl<C: Core> Elab<C> {
     fn compile_batch(&mut self, groups: &[(Vec<Name>, super::CompileErrors)], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
         let start = crate::instr::raw();
         let before = run_instructions::<C>();
-        let r = self.lean_meta_compile_go(groups, inlines, impls, recovering);
+        // Under `Elab.async`, `compileDecls` compiles in a snapshot task: its messages come after the command's own.
+        let r = if self.m.opts().elab_async {
+            self.in_task_log(|me| me.lean_meta_compile_go(groups, inlines, impls, recovering))
+        } else {
+            self.lean_meta_compile_go(groups, inlines, impls, recovering)
+        };
         let after = run_instructions::<C>();
         let elapsed = crate::instr::raw() - start;
         let mut compile = COMPILE_INSTRUCTIONS.get();

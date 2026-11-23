@@ -279,6 +279,21 @@ impl Meta {
         Ok(self.consume_type_annotations(d))
     }
 
+    /// Lean's `cleanupAnnotations`: `e` without metadata and type annotations at the root.
+    pub fn cleanup_annotations(&mut self, mut e: Expr) -> Expr {
+        loop {
+            let mut e2 = e;
+            while let E::MData(_, x) = self.st.get(e2) {
+                e2 = x;
+            }
+            let e2 = self.consume_type_annotations(e2);
+            if e2 == e {
+                return e;
+            }
+            e = e2;
+        }
+    }
+
     /// Strip `optParam`, `autoParam`, `outParam` and `semiOutParam`.
     pub fn consume_type_annotations(&mut self, mut e: Expr) -> Expr {
         loop {
