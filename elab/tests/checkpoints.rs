@@ -156,10 +156,10 @@ fn stand_in_restores_from_its_artifact() {
     std::fs::create_dir(&checkpoints).unwrap();
     let first = project.0.join("out1");
     run_build(&project, &first, "CompPoly.Data.Bytes.Bias", &[("LEAP_BUILD_STRIPE", "1/2".into()), ("LEAP_BUILD_CHECKPOINTS", checkpoints.clone())]);
-    let rows = rows(&first);
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0]["standIn"], true, "{rows:?}");
-    let hash = leap_elab::artifact::of_hex(rows[0]["artifact"].as_str().unwrap()).unwrap();
+    let first_rows = rows(&first);
+    assert_eq!(first_rows.len(), 1, "{first_rows:?}");
+    assert_eq!(first_rows[0]["standIn"], true, "{first_rows:?}");
+    let hash = leap_elab::artifact::of_hex(first_rows[0]["artifact"].as_str().unwrap()).unwrap();
     let artifact = leap_elab::artifact::Artifact::open(&checkpoints.join("artifacts"), &hash).unwrap();
     assert_eq!(artifact.header.origin, leap_elab::artifact::Origin::StandIn);
     let second = project.0.join("out0");
