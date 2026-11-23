@@ -85,6 +85,11 @@ enum Request {
     /// Install a dependency from stock's declarations, the trusted lean4export fragment of the module
     /// (`fragment::module_fragment`), and answer its kernel section (BLAKE3, then the bytes).
     BootstrapModule(NativeModule, Vec<u8>),
+    /// Write the dependencies' kernel image to the path: a fresh kernel's replay of their bootstrap sections, in order.
+    WriteBootstrapImage(std::path::PathBuf, Vec<(NativeModule, SectionAt)>),
+    /// Take the dependencies' kernel image at the path, of their bootstrap sections `(index, hash)` in replay order, as
+    /// the kernel: before any other module.
+    LoadBootstrapImage(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>),
     /// Enter a module over its imports' sections.
     BeginModule(NativeModule),
     /// Commit the entered module and answer its kernel section (BLAKE3, then the bytes).
@@ -309,6 +314,32 @@ impl BuildKernel {
                 let mut bytes = w.done()?;
                 let section = bytes.split_off(32);
                 Ok((bytes.try_into().expect("a section hash"), section))
+            }
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
+    /// Write the dependencies' kernel image to `path` from their bootstrap sections, in replay order.
+    pub fn write_bootstrap_image(&mut self, path: &std::path::Path, sections: Vec<(NativeModule, SectionAt)>) -> Result<(), String> {
+        match self {
+            Self::Background(w) => {
+                w.finish()?;
+                w.request(&Request::WriteBootstrapImage(path.to_path_buf(), sections));
+                w.done().map(|_| ())
+            }
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
+    /// Take the dependencies' kernel image at `path`, of their bootstrap sections in replay order, as the kernel.
+    pub fn load_bootstrap_image(&mut self, path: &std::path::Path, sections: Vec<(u32, crate::artifact::Hash)>) -> Result<(), String> {
+        match self {
+            Self::Background(w) => {
+                w.finish()?;
+                w.request(&Request::LoadBootstrapImage(path.to_path_buf(), sections));
+                w.done().map(|_| ())
             }
             #[cfg(test)]
             Self::Local(_) => unreachable!("file builds use the kernel process"),
@@ -595,7 +626,7 @@ impl Kept {
 
 /// Whether the worker makes its open layers part of the module before `request`: at the module's boundaries.
 fn settles(request: &Request) -> bool {
-    matches!(request, Request::RegisterModule { .. } | Request::ImportSection(..) | Request::BootstrapModule(..) | Request::BeginModule(_) | Request::CommitModule(_) | Request::RollbackModule | Request::Quit)
+    matches!(request, Request::RegisterModule { .. } | Request::ImportSection(..) | Request::BootstrapModule(..) | Request::WriteBootstrapImage(..) | Request::LoadBootstrapImage(..) | Request::BeginModule(_) | Request::CommitModule(_) | Request::RollbackModule | Request::Quit)
 }
 
 /// Keep unconfirmed declarations, retaining a whole inductive block when any of its members is needed by the
@@ -663,6 +694,9 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
         let result = match request {
             Request::RegisterModule { index, name } => kernel.input.name_native_module(index, &name).map(|()| Vec::new()).map_err(|e| e.to_string()),
             Request::ImportSection(m, at) => import_section(kernel, &m, &at).map(|()| Vec::new()),
+            Request::WriteBootstrapImage(path, sections) => write_bootstrap_image(&path, &sections).map(|()| Vec::new()),
+            Request::LoadBootstrapImage(path, sections) => load_bootstrap_image(&path, &sections)
+                .map(|input| { *kernel = Kernel { input, to: super::ToKernel::new() }; Vec::new() }),
             Request::BootstrapModule(m, fragment) => m.with_kernel(|module| kernel.input.bootstrap_module_artifact(module, fragment.as_slice()))
                 .map(|section| { let mut bytes = section.hash.to_vec(); bytes.extend(section.bytes); bytes })
                 .map_err(|e| e.to_string()),
@@ -928,6 +962,28 @@ impl ModuleTransaction {
         kernel.to.rollback(memo);
         release_checking_memory(kernel)
     }
+}
+
+/// A fresh kernel's replay of the dependencies' bootstrap sections, written to `path` as their kernel image.
+fn write_bootstrap_image(path: &std::path::Path, sections: &[(NativeModule, SectionAt)]) -> Result<(), String> {
+    let mut fresh = Kernel::empty(std::num::NonZeroUsize::MIN);
+    for (m, _) in sections {
+        fresh.input.name_native_module(m.index, &m.name).map_err(|e| e.to_string())?;
+    }
+    for (m, at) in sections {
+        import_section(&mut fresh, m, at)?;
+    }
+    let order: Vec<(u32, crate::artifact::Hash)> = sections.iter().map(|(m, at)| (m.index, at.hash)).collect();
+    leap_kernel::snapshot::write_bootstrap(&fresh.input, path, &order, crate::artifact::toolchain()).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The dependencies' kernel image at `path`, mapped.
+fn load_bootstrap_image(path: &std::path::Path, sections: &[(u32, crate::artifact::Hash)]) -> Result<leap_kernel::parse::Input, String> {
+    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    // SAFETY: cache entries are replaced only by rename, never written in place.
+    let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|e| format!("{}: {e}", path.display()))?;
+    leap_kernel::snapshot::load_bootstrap_mapped(std::sync::Arc::new(map), sections, crate::artifact::toolchain(), std::num::NonZeroUsize::MIN)
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Install `module` from the kernel section at `at`. The mapping is the trusted boundary: the kernel validates and

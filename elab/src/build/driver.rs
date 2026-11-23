@@ -267,17 +267,19 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pat
     let load = crate::instr::raw() - i0;
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", cx.e.m.env.len(), load as f64 / 1e9);
     if let Some(kernel_worker) = kernel_worker {
-        cx.unloaded = match kernel_worker.and_then(|mut kernel| {
-            // The kernel knows every module of the build by its index here, which its sections name.
-            for (k, name) in layout.names.iter().enumerate() { kernel.register_module(k as u32, name)?; }
-            Ok(kernel)
-        }) {
+        cx.unloaded = match kernel_worker {
             Ok(kernel) => { cx.e.m.kernel = Some(kernel); None }
             Err(reason) => Some(reason),
         };
     }
     // Held to the end of the build, as the dependency snapshot's lease is.
     let _bootstrap_lease = cx.e.m.kernel.is_some().then(|| install_dependencies(&mut cx, layout.deps, &dexport, &dmeta, export));
+    if let Some(kernel) = &mut cx.e.m.kernel {
+        // The kernel knows the build's own modules by their index here, which their sections name.
+        for k in layout.deps..layout.names.len() {
+            kernel.register_module(k as u32, &layout.names[k]).expect("register a module of the build");
+        }
+    }
     // Each line one write, so a build that aborts leaves whole lines.
     let mut status = std::fs::File::create(out.join("status.jsonl")).expect("status.jsonl");
     let mut trace = Trace::start(out, stripe.is_some(), crate::instr::count_with_workers() - startup);
@@ -536,51 +538,57 @@ pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path, source: &Pa
     lease
 }
 
-/// Install the dependencies in the kernel from their bootstrap sections, one artifact per dependency module (origin
-/// [`crate::artifact::Origin::Bootstrap`]), kept in the build cache beside the dependency snapshot for this kernel. Made
-/// when missing from stock's declarations in the dependency snapshot, each module's constants as a trusted fragment
-/// (`kernel::fragment`), which the kernel installs as it makes the section.
+/// Install the dependencies in the kernel: their kernel image, the replay of their bootstrap sections (one artifact per
+/// dependency module, origin [`crate::artifact::Origin::Bootstrap`]), mapped. Sections and image are kept in the build
+/// cache beside the dependency snapshot, for this kernel and toolchain; when missing, they are made from stock's
+/// declarations in the dependency snapshot, each module's constants as a trusted fragment (`kernel::fragment`).
 fn install_dependencies(cx: &mut Cx, deps: usize, export: &Path, meta: &Path, source: &Path) -> super::cache::Lease {
     // The kernel's ABI, as the name of its base for an export says it; the sections' toolchain identity.
     let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().into_owned();
     let key = format!("{}-bootstrap{abi}-{}", super::cache::dependencies(&[export, meta]), &crate::artifact::hex(&crate::artifact::toolchain())[..16]);
     let mut lease = super::cache::Lease::acquire(source, &key);
-    let mut made = false;
     lease.prepare_snapshot(|staging| {
-        made = true;
         let ms = cx.e.m.modules.as_ref().expect("the build's modules");
         let mut owned: Vec<Vec<usize>> = vec![Vec::new(); deps];
         for i in 0..cx.e.m.env.imported_len() {
             owned[ms.of_const(i) as usize].push(i);
         }
+        let kernel = cx.e.m.kernel.as_mut().expect("the build's kernel");
+        for k in 0..deps {
+            kernel.register_module(k as u32, cx.artifacts.name(k)).expect("register a dependency");
+        }
         let mut manifest = String::new();
+        let mut sections = Vec::with_capacity(deps);
         for (k, consts) in owned.iter().enumerate() {
             let fragment = {
                 let consts: Vec<&crate::env::Const> = consts.iter().map(|&i| cx.e.m.env.at(i)).collect();
                 crate::kernel::fragment::module_fragment(&cx.e.m.st, &consts)
             };
+            let native = cx.artifacts.native(k);
             let kernel = cx.e.m.kernel.as_mut().expect("the build's kernel");
-            let (hash, bytes) = kernel.bootstrap_module(cx.artifacts.native(k), fragment)
+            let (hash, bytes) = kernel.bootstrap_module(native.clone(), fragment)
                 .unwrap_or_else(|e| panic!("bootstrap section of {}: {e}", cx.artifacts.name(k)));
             let header = cx.artifacts.header(k, crate::artifact::Origin::Bootstrap);
             let artifact = crate::artifact::store(staging, &header, &[(crate::artifact::Section::Kernel, &bytes)]).expect("store a bootstrap artifact");
             cx.artifacts.set_kernel(k, hash);
-            manifest.push_str(&format!("{}\n", crate::artifact::hex(&artifact)));
+            manifest.push_str(&format!("{} {}\n", crate::artifact::hex(&artifact), crate::artifact::hex(&hash)));
+            let artifact = crate::artifact::Artifact::open(staging, &artifact).unwrap_or_else(|e| panic!("{e}"));
+            let (offset, len, _) = artifact.place(crate::artifact::Section::Kernel).unwrap_or_else(|e| panic!("{e}"));
+            sections.push((native, crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash }));
         }
         std::fs::write(staging.join("bootstrap.txt"), manifest).expect("write the bootstrap manifest");
-    }).expect("prepare the dependencies' bootstrap sections");
-    if !made {
-        let manifest = std::fs::read_to_string(lease.path.join("bootstrap.txt")).expect("the bootstrap manifest");
-        for (k, line) in manifest.lines().enumerate() {
-            let artifact = crate::artifact::Artifact::open(&lease.path, &crate::artifact::of_hex(line).expect("a bootstrap artifact hash"))
-                .unwrap_or_else(|e| panic!("{e}"));
-            let (offset, len, hash) = artifact.place(crate::artifact::Section::Kernel).unwrap_or_else(|e| panic!("{e}"));
-            let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash };
-            cx.e.m.kernel.as_mut().expect("the build's kernel").import_section(cx.artifacts.native(k), at)
-                .unwrap_or_else(|e| panic!("installing {}: {e}", cx.artifacts.name(k)));
-            cx.artifacts.set_kernel(k, hash);
-        }
-    }
+        cx.e.m.kernel.as_mut().expect("the build's kernel").write_bootstrap_image(&staging.join("kernel.image"), sections)
+            .unwrap_or_else(|e| panic!("writing the dependencies' kernel image: {e}"));
+    }).expect("prepare the dependencies' kernel image");
+    let manifest = std::fs::read_to_string(lease.path.join("bootstrap.txt")).expect("the bootstrap manifest");
+    let sections: Vec<(u32, crate::artifact::Hash)> = manifest.lines().enumerate().map(|(k, line)| {
+        let (_, hash) = line.split_once(' ').expect("an artifact and its kernel section");
+        (k as u32, crate::artifact::of_hex(hash).expect("a kernel section hash"))
+    }).collect();
+    assert_eq!(sections.len(), deps, "a kernel section per dependency");
+    for &(k, hash) in &sections { cx.artifacts.set_kernel(k as usize, hash); }
+    cx.e.m.kernel.as_mut().expect("the build's kernel").load_bootstrap_image(&lease.path.join("kernel.image"), sections)
+        .unwrap_or_else(|e| panic!("loading the dependencies' kernel image: {e}"));
     lease.published();
     lease
 }
