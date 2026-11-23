@@ -1419,11 +1419,6 @@ impl<C: Core> Elab<C> {
         let fty = self.level_mvar_to_param(fty, false);
         let fty = self.m.instantiate_mvars(fty);
         let fval = self.m.instantiate_mvars(fval);
-        if self.m.st().ex.has_any_mvar(fty) || self.m.st().ex.has_mvar(fval) {
-            self.log_predef_mvar_errors(fty, fval)?;
-            let (which, expr) = if self.m.st().ex.has_any_mvar(fty) { ("type", fty) } else { ("value", fval) };
-            return self.throw_msg(crate::md![format!("don't know how to synthesize placeholder in {which}: "), expr]);
-        }
         let lparams = self.sort_level_params(&user_univs, &[fty, fval]);
         // Lean's `MutualClosure`: the function's local replaced by its constant, applied to the section
         // variables the declaration takes.
