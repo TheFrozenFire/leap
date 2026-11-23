@@ -142,6 +142,50 @@ fn bootstrap_preserves_kernel_packages_and_unsafe_mutual_blocks() {
     }
 }
 
+#[test]
+fn import_rejects_relocating_a_reserved_declaration() {
+    let left = module(1, "Left", &[], &[]);
+    let right = module(2, "Right", &[], &[]);
+    let stock = include_bytes!("../../tests/api/quotient.ndjson");
+    let build = |module: &Module<'_>| {
+        let mut producer = input();
+        producer.name_native_module(module.index, module.name).unwrap();
+        producer.bootstrap_module_artifact(module, &stock[..]).unwrap()
+    };
+    let a = build(&left);
+    let b = build(&right);
+    let mut lane = input();
+    lane.name_native_module(left.index, left.name).unwrap();
+    lane.name_native_module(right.index, right.name).unwrap();
+    lane.import_module_artifact(&left, &a.bytes, a.hash).unwrap();
+    let before = (lane.env.decls.len(), lane.name_count(), lane.term_counts());
+    let error = lane.import_module_artifact(&right, &b.bytes, b.hash).unwrap_err();
+    assert!(error.to_string().contains("cannot relocate a reserved or builtin"));
+    assert_eq!(before, (lane.env.decls.len(), lane.name_count(), lane.term_counts()));
+}
+
+#[test]
+fn publication_rejects_a_reserved_declaration_under_an_alias() {
+    let mut producer = input();
+    let stock = module(1, "Stock", &[], &[]);
+    producer.name_native_module(stock.index, stock.name).unwrap();
+    let fragment = include_bytes!("../../tests/api/quotient.ndjson");
+    producer.bootstrap_module_artifact(&stock, &fragment[..]).unwrap();
+
+    let before = (producer.env.decls.len(), producer.name_count(), producer.term_counts());
+    let unrelated = module(2, "Unrelated", &[], &[]);
+    let checkpoint = begin(&mut producer, &unrelated);
+    let prop = producer.t.node(Node::Sort(0));
+    let alias = axiom(&mut producer, "Eq", prop);
+    assert_ne!(alias, producer.env.name_map["Eq"]);
+    let error = producer
+        .commit_module_artifact(checkpoint, &unrelated, Provenance::Source)
+        .err()
+        .expect("publication rejects an alias for the reserved display name");
+    assert!(error.to_string().contains("cannot relocate a reserved or builtin"));
+    assert_eq!(before, (producer.env.decls.len(), producer.name_count(), producer.term_counts()));
+}
+
 fn axiom(input: &mut Input, display: &str, ty: Expr) -> Name {
     let display = input.env.name(display);
     let name = input.declaration_name(display);

@@ -3,7 +3,7 @@
 use crate::{
     check::{Checker, Result},
     env::{Decl, Environment, Kind},
-    term::{Expr, Level, Name, Node, Terms, Univ},
+    term::{Expr, Level, NAT_LITERAL_NAMES, Name, Node, STRING_LITERAL_NAMES, Terms, Univ},
 };
 
 /// The constructor names of a reserved inductive, in order.
@@ -47,6 +47,30 @@ enum Shape {
     Axiom,
 }
 
+fn quotient_name(name: &str) -> bool {
+    matches!(name, "Quot" | "Quot.mk" | "Quot.lift" | "Quot.ind")
+}
+
+fn literal_name(name: &str, names: &[&str]) -> bool {
+    let mut i = 0;
+    while i < names.len() {
+        if name == names[i] {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether a declaration name must stay fixed during artifact relocation.
+pub(crate) fn fixed_artifact_name(name: &str) -> bool {
+    reserved_shape(name).is_some()
+        || quotient_name(name)
+        || literal_name(name, &NAT_LITERAL_NAMES)
+        || literal_name(name, &STRING_LITERAL_NAMES)
+        || crate::nbe::named_reduction(name)
+}
+
 /// Check a declaration with a reserved name: it is safe, of the reserved kind,
 /// and its signature is canonical (up to universe parameter names). Every
 /// installation path runs this check on every declaration, whatever its kind
@@ -55,7 +79,7 @@ enum Shape {
 /// and recursor rules.
 pub fn validate(t: &mut Terms, env: &Environment, d: &Decl) -> Result<()> {
     let name = env.names[d.name as usize].as_ref();
-    let quotient = matches!(name, "Quot" | "Quot.mk" | "Quot.lift" | "Quot.ind");
+    let quotient = quotient_name(name);
     let shape = reserved_shape(name);
     if !quotient && matches!(shape, None) {
         return Ok(());

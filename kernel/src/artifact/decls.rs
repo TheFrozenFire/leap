@@ -64,6 +64,7 @@ pub(super) fn write_block(
         let name = names[i];
         let decl = input.env.get(name)?;
         let display = input.committed_display_name(name);
+        check_relocation(input, display, name)?;
         directory.row(encoder.name(display)?);
         let parent = if matches!(decl.kind, Kind::Recursor { .. }) {
             let NameKey::Str(parent, _) = input.env.name_key(name) else {
@@ -344,6 +345,7 @@ impl Directory {
             } else {
                 input.declaration_name(display)
             };
+            check_relocation(input, display, name)?;
             if input.env.decls.contains_key(&name) || !reserved.insert(name) {
                 return Err("duplicate kernel artifact declaration".into());
             }
@@ -357,6 +359,18 @@ impl Directory {
         }
         Ok(())
     }
+}
+
+fn check_relocation(input: &Input, display: Name, name: Name) -> Result<()> {
+    if name != display {
+        let display = input.env.names[display as usize].as_ref();
+        if crate::builtins::fixed_artifact_name(display) {
+            return Err(format!(
+                "kernel artifact cannot relocate a reserved or builtin declaration '{display}'"
+            ).into());
+        }
+    }
+    Ok(())
 }
 
 struct BlockReader<'a> {

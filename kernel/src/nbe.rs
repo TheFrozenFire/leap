@@ -666,6 +666,8 @@ pub(crate) fn canonical_string_package(t: &Terms, env: &Environment) -> bool {
     string_schema::supported(t, env, Known::new(env))
 }
 
+const EAGER_REDUCE_NAME: &str = "eagerReduce";
+
 /// Names the engine treats specially, resolved once per engine.
 #[derive(Clone, Copy)]
 struct Known {
@@ -700,7 +702,7 @@ impl Known {
             list_cons: name("List.cons"),
             bool_true: name("Bool.true"),
             bool_false: name("Bool.false"),
-            eager_reduce: name("eagerReduce"),
+            eager_reduce: name(EAGER_REDUCE_NAME),
         }
     }
 }
@@ -767,6 +769,10 @@ fn nat_op(name: &str) -> Option<NatOp> {
         "shiftRight" => NatOp::ShiftRight,
         _ => return None,
     })
+}
+
+pub(crate) fn named_reduction(name: &str) -> bool {
+    name == EAGER_REDUCE_NAME || nat_op(name).is_some()
 }
 
 /// Lean's default bound, in bytes, on the numerals its kernel computes by
