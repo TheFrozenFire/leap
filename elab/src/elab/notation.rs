@@ -351,7 +351,9 @@ impl<C: Core> Elab<C> {
             if self.m.opts().legacy_do {
                 return err("invalid use of `(<- ...)`, must be nested inside a 'do' expression");
             }
-            return err(format!("Nested action `{}` must be nested inside a `do` expression.", self.text(stx)));
+            // `throwErrorAt stx m!"Nested action `{stx}` …"`: the syntax as Lean formats it.
+            let data = crate::md!["Nested action `", crate::meta::msg_data::MsgData::Syntax(stx.clone()), "` must be nested inside a `do` expression."];
+            return self.with_ref(stx, |me| me.throw_msg(data));
         }
         if k == kk.calc {
             return self.elab_calc(stx, expected);
