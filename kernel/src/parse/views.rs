@@ -198,7 +198,10 @@ impl ModuleViews {
                 None => Some(c),
                 Some(prev) if subsumes(t, env, c, prev) => {
                     if subsumes(t, env, prev, c) {
-                        let ranks = ranks.get_or_insert_with(|| self.canonical_ranks());
+                        if ranks.is_none() {
+                            *ranks = Some(self.canonical_ranks());
+                        }
+                        let ranks = ranks.as_ref().expect("canonical ranks were calculated");
                         let rank = |name| self.owner.get(&name).map_or(0, |&owner| ranks[owner as usize]);
                         Some(if rank(c) > rank(prev) { c } else { prev })
                     } else {
