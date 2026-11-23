@@ -307,8 +307,7 @@ fn branch_worklist<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
 /// `Lean.compileDecls (decls) (logErrors)` in the caller's Core context and state (all borrowed), run where it is
 /// called (`Leap.compileDeclsInPlace`).
 fn compile_decls<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let f = crate::elab::lean_meta::fun(rt, "Leap.compileDeclsInPlace");
-    rt.call_borrowing(f, a)
+    rt.call_borrowing(rt.host.fns.compile_decls_in_place, a)
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {

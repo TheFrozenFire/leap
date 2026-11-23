@@ -5211,7 +5211,7 @@ fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u6
     // The realization logs in a state of its own, reported as a snapshot task of the caller's (`realizeAndReport`).
     let state = a[6] as O;
     let outer = State::retain(unsafe { *cell_val(state) });
-    let begin = super::fun(rt, "Leap.realizationState");
+    let [begin, end] = rt.host.fns.realization_state;
     replace_cell(state, rt.call_borrowing(begin, &[outer.0 as u64])? as O);
     super::boundary::set_core_decl_ngen(a[6] as O, mk(0, &[prefix, bx(1), bx(0)], 0));
     rt.host.realizing.push(older.then_some(for_const));
@@ -5223,7 +5223,6 @@ fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u6
     // Its records are the module's, as its constants are.
     let layer = rt.elab().m.enter_record_layer(crate::record::MODULE_LAYER);
     let r = rt.apply(realize.into_raw(), &args);
-    let end = super::fun(rt, "Leap.endRealizationState");
     let inner = unsafe { *cell_val(state) };
     let ended = rt.call_borrowing(end, &[outer.0 as u64, inner as u64, a[5], bx(0) as u64]);
     let r = match ended {
