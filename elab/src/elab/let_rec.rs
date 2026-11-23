@@ -284,11 +284,13 @@ impl<C: Core> Elab<C> {
         let saved_lctx = self.m.lctx();
         let mut zeta = FxHashSet::default();
         let mut lrs = self.take_let_recs();
-        // `instantiateMVarsAtLetRecToLift`.
+        // `instantiateMVarsAtLetRecToLift`, each in its context.
         for lr in lrs.iter_mut() {
+            self.m.set_lctx(lr.lctx);
             lr.ty = self.m.instantiate_mvars(lr.ty);
             lr.val = self.m.instantiate_mvars(lr.val);
         }
+        self.m.set_lctx(saved_lctx);
         let fun_locals: Vec<u32> = mains.iter().filter_map(|m| m.fun_local).collect();
         self.check_let_recs_to_lift_types(&fun_locals, &lrs)?;
         for lr in lrs.iter_mut() {
