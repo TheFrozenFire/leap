@@ -290,8 +290,7 @@ impl<C: Core> Elab<C> {
         // The realization's additions to the module-local caches (`matcherExt`, `sparseCasesOnCacheExt`,
         // `auxLemmasExt`: `asyncMode := .local`) stay in its environment branch.
         let (matchers, aux_lemmas) = (self.module_matchers.len(), self.module_aux_lemmas.len());
-        let (consts, entries, groups) = (self.effects.consts.len(), self.effects.entries.len(), self.realized_effects.len());
-        let aux = self.aux_decls.len();
+        let (consts, aux) = (self.effects.consts.len(), self.aux_decls.len());
         // Its records are the module's, as its constants are.
         let layer = self.m.enter_record_layer(crate::record::MODULE_LAYER);
         let r = self.with_realization_quot_context(|me| me.with_aux_name_base(key, realize));
@@ -304,11 +303,6 @@ impl<C: Core> Elab<C> {
         }
         if !fresh && let Some(made) = self.realized_by.get(&key) {
             self.replayed.extend(made.iter().copied());
-        }
-        // One group for the realization, its nested realizations' effects among its own.
-        if r.is_ok() && self.effects.consts.len() > consts {
-            self.realized_effects.truncate(groups);
-            self.realized_effects.push((self.effects.consts[consts..].to_vec(), self.effects.entries.since(entries)));
         }
         self.module_matchers.truncate(matchers);
         self.module_aux_lemmas.truncate(aux_lemmas);
