@@ -29,7 +29,7 @@ lanes=(
   "files-aeneas files-compstark perf-aeneas perf-compstark rc-check-interp"
 )
 perf_tree=/home/agent/validate/performance
-perf_suite=$(cat "$repo/bench/file-build/guards.txt" "$repo/bench/validate-part.sh" | sha256sum | cut -d' ' -f1)
+perf_suite=$(cat "$repo/bench/file-build/guards.txt" "$repo/bench/validate-part.sh" "$repo/bench/cgroup-anon-peak.py" | sha256sum | cut -d' ' -f1)
 start=$(date +%s)
 # The parts, and (complete.txt) those that completed: validate-board.sh leaves out the others.
 for l in "${lanes[@]}"; do for g in $l; do printf '%s\n' ${g//+/ }; done; done > "$out/parts.txt"
@@ -48,8 +48,8 @@ up() {
   sync_shared "$id" "$SHARED_PINNED" >> "$out/vm-$id.log" 2>&1 || return 1
   native_objects_get "$id" >> "$out/vm-$id.log" 2>&1 || return 1
   vm_ssh "$id" "touch /home/agent/validate/.native-marker" || return 1
-  # The parts script is the lane's, so any commit can be validated.
-  vm_rsync "$id" "$repo/bench/validate-part.sh" "$id:/home/agent/validate/" || return 1
+  # The parts script and its memory sampler are the lane's, so any commit can be validated.
+  vm_rsync "$id" "$repo/bench/validate-part.sh" "$repo/bench/cgroup-anon-peak.py" "$id:/home/agent/validate/" || return 1
 }
 
 # lane I: lease a VM (each lane has its home VM, which keeps its caches warm) and run lane I's parts there; lane 0
