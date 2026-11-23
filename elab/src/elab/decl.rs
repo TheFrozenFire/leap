@@ -251,11 +251,11 @@ impl<C: Core> Elab<C> {
         self.lean_code_aux(d.name);
         if let Some(mi) = matcher {
             let prev = self.m.info_mut().matchers.insert(d.name, mi);
-            self.aux_restore.push(AuxRestore::Matcher(d.name, prev));
+            self.note_aux_registration(AuxRestore::Matcher(d.name, prev));
         }
         if let Some(r) = red {
             let prev = self.m.info_mut().red.insert(d.name, r);
-            self.aux_restore.push(AuxRestore::Red(d.name, prev));
+            self.note_aux_registration(AuxRestore::Red(d.name, prev));
         }
         self.aux_decls.push(d);
     }
@@ -1586,6 +1586,14 @@ impl<C: Core> Elab<C> {
 
     /// `n` constants added outside any declaration's name generator under `Elab.async`, each `addDecl` checking
     /// in a task and forking the command's generator.
+    /// Lean's `logGoalsAccomplishedSnapshotTask` after `elabMutualDef` succeeds, on the command's name generator: in
+    /// the language server (`Elab.inServer`) a task (`Term.wrapAsyncAsSnapshot`), whose `mkChild` forks the generator.
+    pub(in crate::elab) fn log_goals_accomplished_fork(&mut self) {
+        if self.m.opts().in_server {
+            self.aux_name_idx += 1;
+        }
+    }
+
     pub(in crate::elab) fn fork_command_aux_names(&mut self, n: usize) {
         if self.m.opts().elab_async {
             self.command_aux_name_idx += n;
@@ -1619,7 +1627,7 @@ impl<C: Core> Elab<C> {
             ComputeKind::Noncomputable => {
                 let tag = crate::record::Record::Tag(crate::record::Tag::Noncomputable, name);
                 if !self.new_entries.contains(&tag) {
-                    self.new_entries.push(tag);
+                    self.pend_entry(tag);
                 }
             }
         }

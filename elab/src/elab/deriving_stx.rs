@@ -39,9 +39,9 @@ impl<C: Core> Elab<C> {
         self.stx(r#"(Lean.Parser.Term.tuple (Lean.Parser.Term.hygienicLParen "(" (hygieneInfo `[anonymous])) (null) ")")"#, &[])
     }
 
-    /// The pattern `.c x…`.
+    /// The pattern `.c x…`, `c` with the quotation's macro scope.
     pub(super) fn ds_dot_app(&mut self, c: &str, args: Vec<Syntax>) -> Syntax {
-        let c = self.ds_id(c);
+        let c = self.ds_q(c, &[]);
         let d = self.stx(r#"(Lean.Parser.Term.dotIdent "." $c)"#, &[("c", One(c))]);
         self.ds_app(d, args)
     }
@@ -56,11 +56,35 @@ impl<C: Core> Elab<C> {
         Syntax::ident(self.macro_scoped(base))
     }
 
-    /// An identifier a handler's quotation writes: `base` with the command's macro scope, the same for every
-    /// occurrence in the command.
+    /// An identifier a handler's quotation writes: `base` with the quotation's macro scope.
     pub(super) fn ds_quoted(&mut self, base: &str) -> Syntax {
-        let b = self.m.n(base);
-        Syntax::ident(self.add_scope(b, self.command_scope))
+        self.ds_q(base, &[])
+    }
+
+    /// An identifier as a handler's quotation writes it: `n` with the quotation's macro scope (`withFreshMacroScope`'s,
+    /// the command's outside one), preresolved to the constants `resolved` the quotation resolved it to where Lean's
+    /// handler is written.
+    pub(super) fn ds_q(&mut self, n: &str, resolved: &[&str]) -> Syntax {
+        let b = self.m.n(n);
+        let k = self.deriving_quot_scope.unwrap_or(self.command_scope);
+        let id = self.add_scope(b, k);
+        let pre = resolved.iter().map(|r| crate::syntax::Pre::Decl(self.m.n(r), Vec::new())).collect();
+        Syntax::of_node(crate::syntax::Node::Ident(id, pre))
+    }
+
+    /// `withFreshMacroScope f`: `f`'s quotations under a fresh macro scope.
+    pub(super) fn with_fresh_quot_scope<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let k = self.fresh_macro_scope();
+        let outer = self.deriving_quot_scope.replace(k);
+        let r = f(self);
+        self.deriving_quot_scope = outer;
+        r
+    }
+
+    /// `@$f $args*`: an application node, also without arguments.
+    pub(super) fn ds_explicit_app(&mut self, f: Syntax, args: Vec<Syntax>) -> Syntax {
+        let f = self.ds_explicit(f);
+        self.stx("(Lean.Parser.Term.app $f (null $args*))", &[("f", One(f)), ("args", Many(args))])
     }
 
     /// The identifier `x.f`: the field `f` of the variable `x`, with `x`'s macro scopes.
@@ -320,6 +344,13 @@ impl<C: Core> Elab<C> {
     pub(super) fn ds_tactic_kind(&mut self, kind: &str, atom: &str) -> Syntax {
         let k = self.m.n(kind);
         Syntax::node(k, vec![Syntax::atom(atom)])
+    }
+
+    /// The command `set_option name value`.
+    pub(super) fn ds_set_option_cmd(&mut self, name: &str, value: &str) -> Syntax {
+        let k = self.k.set_option;
+        let n = self.m.n(name);
+        Syntax::node(k, vec![Syntax::atom("set_option"), Syntax::ident(n), Syntax::node(self.k.null, Vec::new()), Syntax::atom(value)])
     }
 
     /// `set_option match.ignoreUnusedAlts true in cmd`.

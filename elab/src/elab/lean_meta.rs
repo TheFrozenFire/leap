@@ -870,6 +870,19 @@ fn record_extension<C: Core>(rt: &mut Rt<MetaHost<C>>, name: &str) -> lean_rt::i
     Ok(rt.host.record_exts.as_ref().expect("record extensions").iter().any(|n| n == name))
 }
 
+/// The revision of the latest change to the record logs.
+fn record_revision() -> usize {
+    RECORD_REVISION.get()
+}
+
+/// The records of `module` logged after revision `revision` that its log still holds, in order.
+fn records_after(module: &str, revision: usize) -> Vec<std::rc::Rc<Logged>> {
+    RECORDS.with(|r| r.borrow().get(module).map(|log| {
+        let kept = log.entries.iter().rev().take_while(|l| l.id as usize > revision).count();
+        log.entries.skip(log.entries.len() - kept).into_iter().collect()
+    }).unwrap_or_default())
+}
+
 /// The records `log_record` kept of `module`, from the `from`-th on: a slice sharing the log's nodes.
 fn records_of(module: &str, from: usize) -> im::Vector<std::rc::Rc<Logged>> {
     RECORDS.with(|r| r.borrow().get(module).filter(|v| from < v.entries.len()).map(|v| v.entries.skip(from)).unwrap_or_default())
@@ -3665,10 +3678,10 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `addDecl` from a dependency's command elaborator: the constant is the module's from now on, exported
     /// to importers as `addDeclCore` exports it (`exporting` is the environment's `isExporting`, `force` the
-    /// call's `forceExpose`).
+    /// call's `forceExpose`). Its terms keep their metadata in the environment, as Lean's do; the module writer
+    /// leaves out what exports do not carry.
     fn prepare_lean_const(&mut self, d: super::decl::AuxDecl, exporting: bool, force: bool) -> R<(crate::env::Const, crate::modules::Exported)> {
         let (ty, value) = (self.m.instantiate_mvars(d.ty), self.m.instantiate_mvars(d.value));
-        let (ty, value) = (crate::env::strip_unexported_mdata(self.m.st(), ty), crate::env::strip_unexported_mdata(self.m.st(), value));
         let st = self.m.st_ref();
         if [ty, value].iter().any(|&e| st.has_fvar(e) || st.has_mvar(e)) {
             return err(format!("addDecl from Lean code: {} has free variables or metavariables", st.names.display(d.name)));

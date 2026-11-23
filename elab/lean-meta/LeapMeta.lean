@@ -1929,7 +1929,7 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
     messages := ← currentMessages
     scopes := mkScope s.scopeHeader opts s.currNamespace s.openDecls s.levelNames s.varDecls s.varUIds s.includedVars s.omittedVars
       s.isNoncomputableSection s.isPublic s.isMetaSection s.expose :: s.outerScopes
-    nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix } }
+    nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix }, auxDeclNGen := ← auxDeclNGen }
   return (ctx, st)
 
 unsafe def sameScopesUnsafe (a b : List Command.Scope) : Bool := ptrAddrUnsafe a == ptrAddrUnsafe b
@@ -1956,6 +1956,7 @@ def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
   | .ok (false, _) => return none
   | .ok (true, st) =>
     captureFrontendTrace st.traceState
+    setAuxDeclNGen st.auxDeclNGen
     commitMessages initial st.messages
     -- The scopes the command leaves, when it changed them (`modifyScope`, scope commands it ran).
     let scopes := if sameScopes st.scopes scopes0 then none else some st.scopes
@@ -3181,16 +3182,6 @@ def equationOptions (env : Environment) (decl : Name) : Array (String × String)
 /-- Query this runtime's registered equation getters, newest first. -/
 def queryEqns (s : FrameSpec) (decl : Name) : IO (Out (Option (Array Name))) :=
   runFrame s do Meta.getEqnsFor? decl
-
-/-- `congrKindsExt.insert` of a congruence theorem the native elaborator realized for Lean code, as the reserved-name
-action's `modifyEnv` does. -/
-def publishCongrKinds (env : Environment) (n : Name) (kinds : Array String) : IO Environment := do
-  return congrKindsExt.insert env n (← IO.ofExcept (kinds.mapM congrKindOfString))
-
-/-- Install the equation attributes inferred by a native realization in its Lean caller's environment. -/
-def publishEquationTags (env : Environment) (strict backward : Array Name) : Environment :=
-  let env := strict.foldl (fun env n => defeqAttr.ext.addEntry (asyncDecl := n) env n) env
-  backward.foldl (fun env n => backwardDefeqAttr.ext.addEntry (asyncDecl := n) env n) env
 
 /-- Save equation-affecting options and enable the clique's realizations in elaboration order. -/
 def finishPreDefRealizations : Command.CommandElab := fun actions => Command.liftTermElabM do

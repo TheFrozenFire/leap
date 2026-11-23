@@ -364,6 +364,8 @@ pub struct Elab<C: Core> {
     /// The macro scope the command being elaborated runs under (`elabCommand`'s `withFreshMacroScope`), which its
     /// quotations take.
     pub command_scope: u64,
+    /// The macro scope a deriving handler's quotations take: a `withFreshMacroScope`'s, the command's outside one.
+    pub(super) deriving_quot_scope: Option<u64>,
     pub parser_view: Option<syntax_cmds::elab_host::ParserView>,
     /// The source of the file being elaborated (Lean's `FileMap` text), which positions in commands refer to.
     pub file_text: std::rc::Rc<str>,
@@ -696,6 +698,7 @@ impl<C: Core> Elab<C> {
             effects: command::CommandEffects::default(),
             dropped_realized: Default::default(),
             command_scope: 0,
+            deriving_quot_scope: None,
             parser_view: None,
             file_text: "".into(),
             file_lines: vec![0],

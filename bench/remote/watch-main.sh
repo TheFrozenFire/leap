@@ -18,8 +18,14 @@ main() {
     git -C "$repo" fetch -q origin || true
     # Workers run remote-run and land from this checkout: every five minutes it is fast-forwarded to origin/main when it
     # is on main without changes to tracked files; when it cannot be, the journal says why (once per head and reason).
+    # A detached HEAD without changes to tracked files (someone checked out origin/main) goes back on main first, when
+    # it and main are both on origin/main's history.
     if [ $((n % 5)) = 1 ]; then
       local why=
+      if ! git -C "$repo" symbolic-ref -q HEAD > /dev/null && [ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ] &&
+        git -C "$repo" merge-base --is-ancestor HEAD origin/main && git -C "$repo" merge-base --is-ancestor main origin/main; then
+        git -C "$repo" switch -q main && echo "put $repo back on main from a detached HEAD"
+      fi
       if [ "$(git -C "$repo" symbolic-ref -q --short HEAD)" != main ]; then
         why="it is not on main"
       elif [ -n "$(git -C "$repo" status --porcelain --untracked-files=no)" ]; then

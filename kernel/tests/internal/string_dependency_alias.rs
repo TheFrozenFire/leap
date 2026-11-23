@@ -1,5 +1,5 @@
 //! String literals require the canonical String package, whatever the order of its declarations.
-use leap_kernel::{
+use crate::{
     declaration::{Constructor, Declaration, Inductive, InductiveBlock, Safety, Signature},
     env::Hints,
     parse::Input,
@@ -109,8 +109,8 @@ fn string_alias_prefix(extra_constructor_universe: bool) -> StringAliasPrefix {
 }
 
 const CANONICAL: &str = "string literal requires the canonical String package";
-const NONCANONICAL_FIXTURE: &str = include_str!("malformed-input/string-literal-noncanonical-package.ndjson");
-const CANONICAL_FIXTURE: &str = include_str!("../verification/counterexamples/string-ordinary.ndjson");
+const NONCANONICAL_FIXTURE: &str = include_str!("../malformed-input/string-literal-noncanonical-package.ndjson");
+const CANONICAL_FIXTURE: &str = include_str!("../../verification/counterexamples/string-ordinary.ndjson");
 
 /// The regression's prefix: `String.ofList : U → U` installed and flushed
 /// before `String := U`, whose signature may hide an excluded axiom.
@@ -207,7 +207,7 @@ fn ndjson_literal_over_a_noncanonical_package_is_rejected() {
 }
 
 /// `literalValue : String := text`, declared on the typed path after reading `package`.
-fn typed_literal(package: &str, text: &str) -> leap_kernel::Result<()> {
+fn typed_literal(package: &str, text: &str) -> crate::Result<()> {
     let mut input = Input::new(NonZeroUsize::new(2).unwrap());
     input.read(package.as_bytes(), None)?;
     let ty = input.t.constant(input.env.name("String"), &[]);
@@ -324,7 +324,7 @@ fn string_order_through_trusted_opaque_signature() {
         input.read_trusted(TRUSTED_LITERAL_SIGNATURE.as_bytes(), None).unwrap();
         assert!(input.env.get(string).is_err());
         let witness = input.env.name("witness");
-        assert!(matches!(input.env.get(witness).unwrap().kind, leap_kernel::env::Kind::Opaque));
+        assert!(matches!(input.env.get(witness).unwrap().kind, crate::env::Kind::Opaque));
         let body = input.t.constant(witness, &[]);
         let star_lambda = input.t.node(Node::Lam(unit, star));
         let ty = input.t.app(family_term, star_lambda);
