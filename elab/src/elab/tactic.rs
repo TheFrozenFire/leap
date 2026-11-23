@@ -2077,8 +2077,14 @@ impl<C: Core> Elab<C> {
     }
 
     /// `get_elem_tactic_extensible`: the polymorphic range extension when imported, then the Fin rule,
-    /// `trivial`, `simp +arith; done`, and `omega`.
+    /// `trivial`, `simp +arith; done`, and `omega`; the file's own `macro_rules` for it first, as its newest
+    /// alternatives (the syntax evaluated with all of them).
     fn get_elem_extensible(&mut self, goals: &mut Goals) -> R<()> {
+        let ext = self.k.tactic_get_elem_extensible;
+        if !self.module_macros_for(ext).is_empty() {
+            let stx = Syntax::node(ext, vec![Syntax::atom("get_elem_tactic_extensible")]);
+            return self.eval_tactic(&stx, goals);
+        }
         let range = self.m.n("Init.Data.Range.Polymorphic.GetElemTactic");
         if self.m.visible_module_named(range) && self.backtracking(goals, |me, gs| me.get_elem_range(gs)).is_ok() {
             return Ok(());
