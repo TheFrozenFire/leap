@@ -502,6 +502,7 @@ impl<C: Core> Elab<C> {
         self.parser_scopes = 0;
         self.equation_views.new_file(&self.m.info().red);
         self.async_realized.clear();
+        self.dropped_realized.clear();
         self.branch_only_realized.clear();
         self.file_namespaces.clear();
         self.new_namespaces.clear();
@@ -2448,7 +2449,6 @@ impl<C: Core> Elab<C> {
         debug_assert_eq!(self.effects.entries.layer, crate::record::MODULE_LAYER, "a file's command ends in the module's layer");
         self.m.settle_record_layers();
         super::lean_meta::settle_record_layers::<C>();
-        self.realized_effects.clear();
         let mut effects = std::mem::take(&mut self.effects);
         // `mkMapDeclarationExtension`'s export: the entries of the declarations the module's environment contains.
         if !self.branch_only_realized.is_empty() {
