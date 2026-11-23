@@ -460,6 +460,21 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
+    /// The syntax of `expandRIntroPats`'s patterns, in the order `expand_rintro_patterns` gives them: each pattern
+    /// with the type of its nearest enclosing ascription.
+    pub(super) fn rintro_pattern_stxs(&self, pats: &[Syntax], ty: Option<&Syntax>, out: &mut Vec<(Syntax, Option<Syntax>)>) {
+        for p in pats {
+            match self.last_kind(p).as_str() {
+                "one" => out.push((p.arg(0), ty.cloned())),
+                "binder" => {
+                    let inner_ty = (p.arg(2).nargs() > 0).then(|| p.arg(2).arg(1));
+                    self.rintro_pattern_stxs(p.arg(1).args(), inner_ty.as_ref().or(ty), out);
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// `rintro p` for one binder of the target of `g`.
     pub(super) fn rintro_one(&mut self, g: u32, p: Pat) -> R<Goals> {
         let us = self.m.n("_");

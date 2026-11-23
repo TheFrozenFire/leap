@@ -6,6 +6,14 @@ use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::meta::{R, Transparency as T, err};
 use crate::syntax::Syntax;
+use crate::info::CongrArgKind;
+
+/// `mkHCongrWithArity`'s theorem: its statement, proof and argument kinds (`eq`, or `heq` where the types differ).
+pub(super) struct HCongr {
+    pub ty: Expr,
+    pub proof: Expr,
+    pub kinds: Vec<CongrArgKind>,
+}
 
 impl<C: Core> Elab<C> {
     /// `congr n?` (`MVarId.congrN`, unbounded depth without `n`).
@@ -193,8 +201,7 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         }
         let thm = self.mk_hcongr(f, xs.len())?;
-        let ty = self.m.infer(thm)?;
-        self.apply_congr_thm(g, ty, thm).map(Some)
+        self.apply_congr_thm(g, thm.ty, thm.proof).map(Some)
     }
 
     /// `HEq a b`.
@@ -206,19 +213,27 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkHCongrWithArity`: a proof of `∀ x₁ y₁ (e₁ : x₁ = y₁) …, HEq (f xs) (f ys)`, an
     /// equation `HEq x y` where the two types differ, by `Eq.ndrec` on each equation in turn.
-    pub(super) fn mk_hcongr(&mut self, f: Expr, n: usize) -> R<Expr> {
+    pub(super) fn mk_hcongr(&mut self, f: Expr, n: usize) -> R<HCongr> {
         let saved = self.m.lctx();
         let r = (|| {
             let ft = self.m.infer(f)?;
             let mut xs = Vec::new();
             let mut ys = Vec::new();
             let (mut tx, mut ty) = (ft, ft);
+            // Two `forallBoundedTelescope`s with `cleanupAnnotations`: binders exposed by `whnf`, their domains
+            // without annotations.
             for _ in 0..n {
+                for t in [&mut tx, &mut ty] {
+                    if !matches!(self.m.st_ref().get(*t), E::Pi(..)) {
+                        *t = self.m.whnf(*t);
+                    }
+                }
                 let (E::Pi(xn, _, xd, xb), E::Pi(_, _, yd, yb)) = (self.m.st_ref().get(tx), self.m.st_ref().get(ty)) else {
                     return err("hcongr: not enough arguments");
                 };
+                let (xd, yd) = (self.cleanup_annotations(xd), self.cleanup_annotations(yd));
                 let x = self.m.push_local(xn, xd, None, BI::Default, false);
-                let yn = self.m.st().names.str(xn, "'");
+                let yn = self.m.st().names.append_after(xn, "'");
                 let y = self.m.push_local(yn, yd, None, BI::Default, false);
                 tx = self.m.st().instantiate1(xb, x);
                 ty = self.m.st().instantiate1(yb, y);
@@ -226,8 +241,10 @@ impl<C: Core> Elab<C> {
                 ys.push(y);
             }
             let mut hs = Vec::new();
+            let mut kinds = Vec::with_capacity(n);
             for i in 0..n {
                 let (xt, yt) = (self.m.infer(xs[i])?, self.m.infer(ys[i])?);
+                kinds.push(if xt == yt { CongrArgKind::Eq } else { CongrArgKind::HEq });
                 let eq = if xt == yt { self.mk_eq(xs[i], ys[i])? } else { self.mk_heq(xs[i], ys[i])? };
                 let en = self.m.n(&format!("e_{}", i + 1));
                 let e = self.m.push_local(en, eq, None, BI::Default, false);
@@ -237,7 +254,8 @@ impl<C: Core> Elab<C> {
             let rhs = self.m.st().apps(f, &ys);
             let heq = self.mk_heq(lhs, rhs)?;
             let ty = self.m.mk_forall(&hs, heq)?;
-            self.hcongr_proof(ty)
+            let proof = self.hcongr_proof(ty)?;
+            Ok(HCongr { ty, proof, kinds })
         })();
         self.m.set_lctx(saved);
         r
