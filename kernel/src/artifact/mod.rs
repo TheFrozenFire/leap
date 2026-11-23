@@ -3,6 +3,7 @@
 
 mod arena;
 mod decls;
+mod io;
 mod manifest;
 mod wire;
 
@@ -14,6 +15,13 @@ use crate::check::Result;
 use crate::term::Name;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
+
+#[cfg(test)]
+use self::io::section_hash;
+
+trait SectionHasher {
+    fn hash(&self, bytes: &[u8]) -> Digest;
+}
 
 /// The native build's stable identity and resolved import plan for a module.
 pub struct Module<'a> {
@@ -205,12 +213,12 @@ impl Input {
         Ok(())
     }
 
-    /// Commit an entered native module and write its kernel-owned section.
-    pub fn commit_module_artifact(
+    fn commit_hashed_artifact<H: SectionHasher>(
         &mut self,
         checkpoint: ModuleCheckpoint,
         module: &Module<'_>,
         provenance: Provenance,
+        hasher: &H,
     ) -> Result<Section> {
         self.owns_checkpoint(&checkpoint.module)?;
         let imports = match self.artifact_commit_imports(module) {
@@ -225,13 +233,14 @@ impl Input {
             self.rollback(checkpoint.publication)?;
             return Err(error);
         }
-        let (section, rows, addresses) = match encode(self, module, provenance, &imports, &blocks) {
-            Ok(encoded) => encoded,
-            Err(error) => {
-                self.rollback(checkpoint.publication)?;
-                return Err(error);
-            }
-        };
+        let (section, rows, addresses) =
+            match encode(self, module, provenance, &imports, &blocks, hasher) {
+                Ok(encoded) => encoded,
+                Err(error) => {
+                    self.rollback(checkpoint.publication)?;
+                    return Err(error);
+                }
+            };
         self.views.artifacts.insert(
             module.index,
             Arc::new(Installed {
@@ -260,14 +269,14 @@ impl Input {
         Ok(imports)
     }
 
-    /// Validate and replay one section from the build's kernel artifact store.
-    pub fn import_module_artifact(
+    fn import_hashed_artifact<H: SectionHasher>(
         &mut self,
         module: &Module<'_>,
         bytes: &[u8],
         expected_hash: Digest,
+        hasher: &H,
     ) -> Result<Provenance> {
-        if section_hash(bytes) != expected_hash {
+        if hasher.hash(bytes) != expected_hash {
             return Err("kernel artifact section hash mismatch".into());
         }
         let imports = ResolvedImports::new(self, module)?;
@@ -308,10 +317,6 @@ impl Input {
     }
 }
 
-fn section_hash(bytes: &[u8]) -> Digest {
-    *blake3::hash(bytes).as_bytes()
-}
-
 type Address = (Digest, u32);
 
 fn append_references(
@@ -345,12 +350,13 @@ fn append_addresses(
     Ok(())
 }
 
-fn encode(
+fn encode<H: SectionHasher>(
     input: &Input,
     module: &Module<'_>,
     provenance: Provenance,
     imports: &ResolvedImports,
     blocks: &[Vec<Name>],
+    hasher: &H,
 ) -> Result<(Section, Rows, Vec<Address>)> {
     let mut references = FxHashMap::default();
     let mut known_addresses = FxHashMap::default();
@@ -368,7 +374,14 @@ fn encode(
     i = 0;
     while i < blocks.len() {
         let block = &blocks[i];
-        let address = block_address(input, &module.toolchain, block, imports, &known_addresses)?;
+        let address = block_address(
+            input,
+            &module.toolchain,
+            block,
+            imports,
+            &known_addresses,
+            hasher,
+        )?;
         decls::write_block(
             input,
             block,
@@ -394,7 +407,7 @@ fn encode(
     encoder.write_terms(&mut writer)?;
     writer.bytes.extend_from_slice(&payload.bytes);
     encoder.rows.declarations = names;
-    let hash = section_hash(&writer.bytes);
+    let hash = hasher.hash(&writer.bytes);
     Ok((
         Section {
             bytes: writer.bytes,
@@ -405,12 +418,13 @@ fn encode(
     ))
 }
 
-fn block_address(
+fn block_address<H: SectionHasher>(
     input: &Input,
     toolchain: &Digest,
     block: &[Name],
     imports: &ResolvedImports,
     known: &FxHashMap<Name, Address>,
+    hasher: &H,
 ) -> Result<Digest> {
     let mut members = FxHashMap::default();
     let mut row = 0;
@@ -444,7 +458,7 @@ fn block_address(
     encoder.write_tables(&mut content)?;
     encoder.write_terms(&mut content)?;
     content.bytes.extend_from_slice(&declarations.bytes);
-    Ok(section_hash(&content.bytes))
+    Ok(hasher.hash(&content.bytes))
 }
 
 fn replay(
