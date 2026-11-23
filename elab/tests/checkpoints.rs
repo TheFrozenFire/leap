@@ -39,6 +39,13 @@ fn file_setting_elab_async_builds() {
     check_project(&[("CompPoly", include_str!("fixtures/elab_async_option.lean"))]);
 }
 
+/// Proofs and definitions that run within about 15% of the heartbeats stock spends on them, the first of the module
+/// to read the simp, grind and instance extensions among them.
+#[test]
+fn heartbeats_stay_within_stock_limits() {
+    check_project(&[("CompPoly", include_str!("fixtures/near_heartbeat_limit.lean"))]);
+}
+
 #[test]
 fn declarations_compile_in_their_own_module() {
     let project = check_project(&[
