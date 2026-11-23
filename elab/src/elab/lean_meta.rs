@@ -2550,10 +2550,11 @@ impl<C: Core> Meta<C> {
                 if !self.rt.host.sync.versions.is_empty() {
                     state::restore_version(&mut self.rt, 0);
                 }
-                let el = self.rt.elab();
-                el.m.set_lctx(lctx);
-                el.m.set_transparency(transparency);
+                self.rt.elab().m.set_transparency(transparency);
             }
+            // The local context is `TermElabM`'s reader: whatever the elaborator ran under (`withLocalDecl`), its
+            // caller continues in its own.
+            self.rt.elab().m.set_lctx(lctx);
             for v in self.rt.host.sync.versions.drain(..) {
                 dec(v.obj);
             }

@@ -268,6 +268,7 @@ impl<C: Core> Elab<C> {
         let el = super::info_tree::Elaborator::CommandKind(s.kind());
         let reference = s.clone();
         let outer_traces = std::mem::take(&mut self.traces);
+        let tasks = self.sorry_tasks.len();
         let r = self.with_info_tree_context(
             |me| me.with_ref(&reference, |me| {
                 let result = me.elab_command_core(stx).and_then(|()| {
@@ -281,6 +282,8 @@ impl<C: Core> Elab<C> {
         );
         let traces = std::mem::replace(&mut self.traces, outer_traces);
         self.flush_traces(&reference, traces)?;
+        // The command's snapshot tasks, reported after its own messages.
+        self.report_sorry_tasks(tasks)?;
         // A command that fails, also in compiling, leaves nothing for later commands to compile or apply.
         if r.is_err() {
             self.compile_queue.clear();

@@ -3,7 +3,7 @@
 //! `hasSorry`, for its first synthetic `sorry`, else its first one, in `Declaration.forEachSorryM`'s order.
 use super::Elab;
 use crate::core::Core;
-use crate::env::Const;
+use crate::env::{Const, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::meta::msg_data::MsgData;
 use crate::meta::{Ctx, R};
@@ -31,6 +31,33 @@ impl<C: Core> Elab<C> {
         if !exprs.iter().any(|&e| self.has_sorry(e)) {
             return Ok(());
         }
+        // Under `Elab.async`, `addDecl` checks a theorem, definition, opaque or axiom in a snapshot task
+        // (`addDeclCore`'s `logSnapshotTask`): its log is the command's as it stands now, and its messages come after
+        // the command's own (`elab_command` reports them at its end).
+        let task = consts.len() == 1 && matches!(consts[0].kind, Kind::Thm { .. } | Kind::Def { .. } | Kind::Opaque { .. } | Kind::Axiom);
+        if !realized && task && self.m.opts().elab_async {
+            self.sorry_tasks.push((reference.clone(), consts[0].name));
+            return Ok(());
+        }
+        self.log_uses_sorry(reference, exprs)
+    }
+
+    /// The messages of the `addDecl` snapshot tasks the command since `start` of `sorry_tasks` started, the constants'
+    /// sorry warnings, logged after the command's own.
+    pub(crate) fn report_sorry_tasks(&mut self, start: usize) -> R<()> {
+        for (reference, name) in self.sorry_tasks.split_off(start) {
+            let saved = self.replace_exporting(false);
+            let c = self.m.find(name).cloned();
+            self.set_exporting(saved);
+            let Some(c) = c else { continue };
+            let exprs: Vec<Expr> = std::iter::once(c.ty).chain(c.value()).collect();
+            self.log_uses_sorry(&reference, exprs)?;
+        }
+        Ok(())
+    }
+
+    /// The warning for the first synthetic sorry of `exprs`, else their first one.
+    fn log_uses_sorry(&mut self, reference: &Syntax, exprs: Vec<Expr>) -> R<()> {
         // `Declaration.forEachSorryM`, each sorry with the local context it was found in.
         let saved = self.m.lctx();
         let mut found: Vec<(Expr, Ctx, bool)> = Vec::new();
