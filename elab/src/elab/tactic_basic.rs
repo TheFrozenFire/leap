@@ -72,9 +72,13 @@ impl<C: Core> Elab<C> {
         let fvars = self.m.ctx_fvars(lctx);
         let saved = self.m.save();
         self.m.enter_depth();
+        // `withoutRecover`: an elaboration error is the tactic's, not a `sorry` whose type no hypothesis has.
         let found = (|| {
-            let t = self.elab_term(&stx.arg(1), None, true, true)?;
-            self.synthesize(super::Postpone::Yes)?;
+            let t = self.without_err_to_sorry(|me| {
+                let t = me.elab_term(&stx.arg(1), None, true, true)?;
+                me.synthesize(super::Postpone::Yes)?;
+                Ok(t)
+            })?;
             for &x in fvars.iter().rev() {
                 // `findLocalDeclWithType?`.
                 if self.m.fdecl(x).is_implementation_detail() {
@@ -83,16 +87,17 @@ impl<C: Core> Elab<C> {
                 let xt = self.m.fdecl(x).ty;
                 let s = self.m.save();
                 if self.m.is_def_eq(t, xt)? {
-                    return Ok(Some(x));
+                    return Ok(x);
                 }
                 self.m.restore(s);
             }
-            Ok(None)
+            let t = self.m.instantiate_mvars(t);
+            self.throw_msg(crate::md!["Failed to find a hypothesis with type", crate::meta::msg_data::MsgData::Indent(t)])
         })();
         self.m.exit_depth();
         self.m.restore(saved);
         self.m.set_lctx(lctx);
-        let Some(x) = found? else { return err("rename: failed to find a hypothesis with the given type") };
+        let x = found?;
         goals[0] = self.rename_hyps(g, &fvars, &[(x, h)])?;
         Ok(())
     }

@@ -368,6 +368,8 @@ pub struct Elab<C: Core> {
     /// The macro scope the command being elaborated runs under (`elabCommand`'s `withFreshMacroScope`), which its
     /// quotations take.
     pub command_scope: u64,
+    /// The macro scope a deriving handler's quotations take: a `withFreshMacroScope`'s, the command's outside one.
+    pub(super) deriving_quot_scope: Option<u64>,
     pub parser_view: Option<syntax_cmds::elab_host::ParserView>,
     /// The source of the file being elaborated (Lean's `FileMap` text), which positions in commands refer to.
     pub file_text: std::rc::Rc<str>,
@@ -542,6 +544,12 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) realized_undo: Vec<(Name, bool, bool)>,
     /// The constants each realization key made: `realizeConst`'s memoized result.
     pub(in crate::elab) realized_by: rustc_hash::FxHashMap<Name, std::rc::Rc<[Name]>>,
+    /// Where the module's published constants stood when the proof of each theorem being elaborated on a branch of its
+    /// own (`elabAsync`) began.
+    pub(in crate::elab) proof_branch_starts: rustc_hash::FxHashMap<Name, usize>,
+    /// The constants each theorem elaborated on a branch of its own added there, in the order the module has them,
+    /// itself among them: the theorem's nested constants in Lean's `Environment.asyncConstsMap`.
+    pub proof_branches: rustc_hash::FxHashMap<Name, std::rc::Rc<[Name]>>,
     /// The constants of `realized_by`: the module's, whichever Lean environment branch realized them, as Lean
     /// memoizes a realization for every branch.
     pub(in crate::elab) realized_consts: rustc_hash::FxHashSet<Name>,
@@ -690,6 +698,7 @@ impl<C: Core> Elab<C> {
             effects: command::CommandEffects::default(),
             dropped_realized: Default::default(),
             command_scope: 0,
+            deriving_quot_scope: None,
             parser_view: None,
             file_text: "".into(),
             file_lines: vec![0],
@@ -766,6 +775,8 @@ impl<C: Core> Elab<C> {
             branch_realized: Default::default(),
             realized_undo: Vec::new(),
             realized_by: Default::default(),
+            proof_branch_starts: Default::default(),
+            proof_branches: Default::default(),
             realized_consts: Default::default(),
             replayed: Vec::new(),
             async_branch: false,
@@ -851,6 +862,7 @@ impl<C: Core> Elab<C> {
         }
         lean_meta::forget_terms::<C>();
         self.branch_decls.clear();
+        self.proof_branch_starts.clear();
         self.branch_realized.clear();
         self.realized_undo.clear();
         self.replayed.clear();
@@ -1678,6 +1690,10 @@ impl<C: Core> Elab<C> {
                 (r, _) => me.recover_elab_fn(r, expected),
             }
         });
+        let r = match r {
+            Err(Ex::UnsupportedSyntax) => self.elab_term_without_builtin(stx, expected, s.as_ref()),
+            r => r,
+        };
         self.depth -= 1;
         if self.trace {
             match &r {

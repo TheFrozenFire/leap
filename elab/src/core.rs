@@ -64,6 +64,10 @@ pub trait Core: 'static {
     fn find(&self, n: Name) -> Option<&Const>;
     fn const_kind(&self, n: Name) -> Option<&Kind>;
     fn is_hidden(&self, n: Name) -> bool;
+    /// See `Meta::finds_imported`.
+    fn finds_imported(&self, n: Name) -> bool;
+    /// See `Meta::find_revision`.
+    fn find_revision(&self) -> (&crate::meta::Found, crate::meta::FindRevision);
     /// Whether a constant named `n` is in the current module's import closure or the module itself.
     fn sees_name(&self, n: Name) -> bool;
     /// Starts a computation whose result may be shared with later declarations, ended by `shared_end` with
@@ -563,6 +567,12 @@ impl Core for Meta {
     }
     fn is_hidden(&self, n: Name) -> bool {
         Meta::is_hidden(self, n)
+    }
+    fn finds_imported(&self, n: Name) -> bool {
+        Meta::finds_imported(self, n)
+    }
+    fn find_revision(&self) -> (&crate::meta::Found, crate::meta::FindRevision) {
+        Meta::find_revision(self)
     }
     fn shared_begin(&mut self) -> bool {
         Meta::shared_begin(self)

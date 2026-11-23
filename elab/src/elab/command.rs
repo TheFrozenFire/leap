@@ -491,7 +491,8 @@ impl<C: Core> Elab<C> {
         if c.kind() == self.k.grind_pattern {
             return self.lean_builtin_command("Lean.Elab.Tactic.elabGrindPattern", "grind_pattern", true, stx);
         }
-        if let Some(r) = self.lean_meta_command(stx) {
+        // Lean's command elaborators run on the command state's declaration name generator.
+        if let Some(r) = self.with_command_aux_names(|me| me.lean_meta_command(stx)) {
             return r;
         }
         err(format!("command not supported: {}", self.m.st_ref().names.display(c.kind())))
@@ -618,7 +619,7 @@ impl<C: Core> Elab<C> {
                 }
                 me.file_declaration_add(std::slice::from_ref(c), &[name], r)
             });
-            let r = r.and_then(|()| me.def_deriving(c, name));
+            let r = r.and_then(|()| me.def_deriving(c, name)).map(|()| me.log_goals_accomplished_fork());
             if let Some(scope) = scope {
                 let added = me.scope.local_attrs_since(locals);
                 me.scope = scope;
@@ -721,6 +722,7 @@ impl<C: Core> Elab<C> {
                 for (i, d) in cmds.iter().enumerate() {
                     me.def_deriving(d, names[i])?;
                 }
+                me.log_goals_accomplished_fork();
                 Ok(())
             })
         })
@@ -760,6 +762,13 @@ impl<C: Core> Elab<C> {
         }
         if el.aux_before >= aux.len() {
             consts.push(main);
+        }
+        // A theorem elaborated on a branch of its own has there what the module published since its proof began and
+        // the auxiliary declarations made on the branch, with itself.
+        if let Some(start) = self.proof_branch_starts.remove(&name) && self.branch_decls.contains(&name) {
+            let published = self.effects.consts.get(start..).unwrap_or_default().iter().map(|c| c.name);
+            let made = consts.iter().map(|(c, _)| c.name).filter(|&n| n == name || self.branch_decls.contains(&n));
+            self.proof_branches.insert(name, published.chain(made).collect());
         }
         self.commit_aux_info();
         // `addDecl` under `withRef preDef.ref`: each declaration's identifier.
