@@ -507,6 +507,9 @@ impl<C: Core> Elab<C> {
         self.async_realized.clear();
         self.dropped_realized.clear();
         self.branch_only_realized.clear();
+        self.realized_by.clear();
+        self.realized_consts.clear();
+        self.held_realizations.clear();
         self.file_namespaces.clear();
         self.new_namespaces.clear();
         self.new_entries.clear();
@@ -2499,6 +2502,10 @@ impl<C: Core> Elab<C> {
         self.m.settle_record_layers();
         super::lean_meta::settle_record_layers::<C>();
         let mut effects = std::mem::take(&mut self.effects);
+        // The held realizations a request replayed into the module's environment are exported now.
+        if !self.held_realizations.is_empty() {
+            self.held_realizations.retain(|n, _| !effects.consts.iter().any(|c| c.name == *n));
+        }
         // `mkMapDeclarationExtension`'s export: the entries of the declarations the module's environment contains.
         if !self.branch_only_realized.is_empty() {
             let branch = &self.branch_only_realized;

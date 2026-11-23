@@ -2053,7 +2053,11 @@ fn interpreted_report<C: Core>(rt: &Rt<MetaHost<C>>) {
 /// `_eval`), so they leave the module with their auxiliary declarations, and the records go with their layers
 /// (`layers`), as with the environment that had them.
 pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
-    let dropped = env::dropped_constants(rt, epoch0, env).map_err(|Trap(t)| t)?;
+    let (dropped, held) = env::dropped_constants(rt, epoch0, env).map_err(|Trap(t)| t)?;
+    // The realizations the environment left are not the module's unless a request replays them into it.
+    for n in held {
+        rt.elab().hold_realization(n);
+    }
     rt.elab().m.forget_consts(&dropped)?;
     for n in dropped {
         let e = rt.elab();
