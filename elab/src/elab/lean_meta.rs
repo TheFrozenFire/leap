@@ -1046,6 +1046,110 @@ fn closure<C: Core>(rt: &mut Rt<MetaHost<C>>, f: u32) -> lean_rt::interp::R<O> {
     Ok(unsafe { alloc_closure(f as usize, arity as u16, 0) })
 }
 
+/// The meta layer's runtime over the images of the modules `names`, `LeapMeta` and their imports, found on the Lean
+/// path `path`, with the host's functions registered: its Lean code loaded, not yet initialized.
+fn load_rt<C: Core>(path: &str, mut names: Vec<String>) -> (Rt<MetaHost<C>>, Images) {
+    names.push("LeapMeta".to_string());
+    let roots: Vec<O> = names.iter().map(|n| mk_name(n)).collect();
+    let host = MetaHost {
+        elab: lend::ElabSlot::empty(),
+        console_to_process: false,
+        names: FxHashMap::default(),
+        native_names: FxHashMap::default(),
+        persistent_name_memo: vec![(0, crate::name::Name::ANON); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
+        name_memo: vec![(0, crate::name::Name::ANON); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
+        source: { let s = mk_string(""); mark_persistent(s); s },
+        diagnostic_file: env::State(bx(0)),
+        info_fns: info::Fns::default(),
+        info_epoch: 0,
+        info_conv: None,
+        frozen_mctxs: Default::default(),
+        deprecated_args: FxHashMap::default(),
+        info_lasting_exprs: FxHashMap::default(),
+        linter_instructions: [0; 2],
+        linter_time: [std::time::Duration::ZERO; 2],
+        macros: FxHashMap::default(),
+        macro_extension: None,
+        macro_state: None,
+        do_builtins: None,
+        core_macro_kinds: rustc_hash::FxHashSet::default(),
+        tactics: FxHashMap::default(),
+        commands: FxHashMap::default(),
+        terms: FxHashMap::default(),
+        core_modules: Default::default(),
+        core_tactics: Vec::new(),
+        core_depth: 0,
+        hs: handles::Handles::default(),
+        sync: state::Sync::new(state::Fns::default()),
+        fns: HostFns::default(),
+        exts: env::Exts::bootstrapping(),
+        reducibility: boundary::Reducibility::default(),
+        runs: 0,
+        im: Images::new(Vec::new()),
+        simp_counts: simp::Counts::default(),
+        simp_runs: Vec::new(),
+        simprocs_cache: Default::default(),
+        grind_simprocs: grind::Simprocs::default(),
+        sync_instr: 0,
+        core_state: Default::default(),
+        overlays: Default::default(),
+        realizing: Vec::new(),
+        command: false,
+        command_aux: 0,
+        record_exts: None,
+        adds_native: None,
+        tasks: Vec::new(),
+        eval_envs: Vec::new(),
+        eval_envs_held: Vec::new(),
+        term_states: Default::default(),
+        unfold_failure: None,
+        fresh_marks: Vec::new(),
+        message_scope: None,
+        formatting_message: false,
+        forward_depth: 0,
+        forwarded_parser_entries: Vec::new(),
+        file_setup: None,
+        options_memo: FxHashMap::default(),
+        built_native: Default::default(),
+        native_lib: None,
+        native_stale: Vec::new(),
+        frame_options: Vec::new(),
+        keyed_configs: FxHashMap::default(),
+        section_vars: None,
+        outer_scopes: None,
+        scope_frame: None,
+        macro_methods: [0; 5],
+        parsing: parser::Parsing::default(),
+        parsing_fns: parser::Fns::default(),
+    };
+    let images = image_index::imported(path.split(':').map(Into::into).collect(), &roots);
+    lean_rt::load::load(host, images, |rt| {
+        rt.over("leap.macro.expandMacro?", m_expand_macro::<C>, Own::Decl);
+        rt.over("leap.macro.getCurrNamespace", m_curr_namespace::<C>, Own::Decl);
+        rt.over("leap.macro.hasDecl", m_has_decl::<C>, Own::Decl);
+        rt.over("leap.macro.resolveNamespace", m_resolve_namespace::<C>, Own::Decl);
+        rt.over("leap.macro.resolveGlobalName", m_resolve_global_name::<C>, Own::Decl);
+        boundary::register(rt);
+        discr_tree::register(rt);
+        externs::register(rt);
+        simp::register(rt);
+        env::register(rt);
+        lean_rt::prims::json::register(rt);
+        fun_ind::register(rt);
+        reserved::register(rt);
+        fresh::register(rt);
+        config::register(rt);
+        info::register(rt);
+        options::register(rt);
+        syntax::register(rt);
+        instances::register(rt);
+        grind::register(rt);
+        parser::register(rt);
+        trie::register(rt);
+    })
+    .unwrap_or_else(|e| panic!("loading the meta layer: {e}"));
+}
+
 impl<C: Core> Meta<C> {
     fn load() -> Option<Box<Meta<C>>> {
         let path = std::env::var("LEAP_LEAN_PATH").ok()?;
@@ -1057,106 +1161,7 @@ impl<C: Core> Meta<C> {
                 std::fs::read_to_string(&imports).unwrap_or_else(|e| panic!("{imports}: {e}")).lines().filter(|l| !l.is_empty()).map(String::from).collect()
             }
         };
-        let mut names = names;
-        names.push("LeapMeta".to_string());
-        let roots: Vec<O> = names.iter().map(|n| mk_name(n)).collect();
-        let host = MetaHost {
-            elab: lend::ElabSlot::empty(),
-            console_to_process: false,
-            names: FxHashMap::default(),
-            native_names: FxHashMap::default(),
-            persistent_name_memo: vec![(0, crate::name::Name::ANON); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
-            name_memo: vec![(0, crate::name::Name::ANON); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
-            source: { let s = mk_string(""); mark_persistent(s); s },
-            diagnostic_file: env::State(bx(0)),
-            info_fns: info::Fns::default(),
-            info_epoch: 0,
-            info_conv: None,
-            frozen_mctxs: Default::default(),
-            deprecated_args: FxHashMap::default(),
-            info_lasting_exprs: FxHashMap::default(),
-            linter_instructions: [0; 2],
-            linter_time: [std::time::Duration::ZERO; 2],
-            macros: FxHashMap::default(),
-            macro_extension: None,
-            macro_state: None,
-            do_builtins: None,
-            core_macro_kinds: rustc_hash::FxHashSet::default(),
-            tactics: FxHashMap::default(),
-            commands: FxHashMap::default(),
-            terms: FxHashMap::default(),
-            core_modules: Default::default(),
-            core_tactics: Vec::new(),
-            core_depth: 0,
-            hs: handles::Handles::default(),
-            sync: state::Sync::new(state::Fns::default()),
-            fns: HostFns::default(),
-            exts: env::Exts::bootstrapping(),
-            reducibility: boundary::Reducibility::default(),
-            runs: 0,
-            im: Images::new(Vec::new()),
-            simp_counts: simp::Counts::default(),
-            simp_runs: Vec::new(),
-            simprocs_cache: Default::default(),
-            grind_simprocs: grind::Simprocs::default(),
-            sync_instr: 0,
-            core_state: Default::default(),
-            overlays: Default::default(),
-            realizing: Vec::new(),
-            command: false,
-            command_aux: 0,
-            record_exts: None,
-            adds_native: None,
-            tasks: Vec::new(),
-            eval_envs: Vec::new(),
-            eval_envs_held: Vec::new(),
-            term_states: Default::default(),
-            unfold_failure: None,
-            fresh_marks: Vec::new(),
-            message_scope: None,
-            formatting_message: false,
-            forward_depth: 0,
-            forwarded_parser_entries: Vec::new(),
-            file_setup: None,
-            options_memo: FxHashMap::default(),
-            built_native: Default::default(),
-            native_lib: None,
-            native_stale: Vec::new(),
-            frame_options: Vec::new(),
-            keyed_configs: FxHashMap::default(),
-            section_vars: None,
-            outer_scopes: None,
-            scope_frame: None,
-            macro_methods: [0; 5],
-            parsing: parser::Parsing::default(),
-            parsing_fns: parser::Fns::default(),
-        };
-        let images = image_index::imported(path.split(':').map(Into::into).collect(), &roots);
-        let (mut rt, mut im) = lean_rt::load::load(host, images, |rt| {
-            rt.over("leap.macro.expandMacro?", m_expand_macro::<C>, Own::Decl);
-            rt.over("leap.macro.getCurrNamespace", m_curr_namespace::<C>, Own::Decl);
-            rt.over("leap.macro.hasDecl", m_has_decl::<C>, Own::Decl);
-            rt.over("leap.macro.resolveNamespace", m_resolve_namespace::<C>, Own::Decl);
-            rt.over("leap.macro.resolveGlobalName", m_resolve_global_name::<C>, Own::Decl);
-            boundary::register(rt);
-            discr_tree::register(rt);
-            externs::register(rt);
-            simp::register(rt);
-            env::register(rt);
-            lean_rt::prims::json::register(rt);
-            fun_ind::register(rt);
-            reserved::register(rt);
-            fresh::register(rt);
-            config::register(rt);
-            info::register(rt);
-            options::register(rt);
-            syntax::register(rt);
-            instances::register(rt);
-            grind::register(rt);
-            parser::register(rt);
-            trie::register(rt);
-        })
-        .unwrap_or_else(|e| panic!("loading the meta layer: {e}"));
+        let (mut rt, mut im) = load_rt::<C>(&path, names);
         // Code prepared ahead of time, by content in this machine's cache: native code compiled from the IR of the
         // closure's modules (`lean-native`), and the interpreter's prepared code for the rest.
         let cache = cache_dir();
@@ -1170,12 +1175,10 @@ impl<C: Core> Meta<C> {
         }).collect();
         let mode = native_mode();
         if mode != NativeMode::Off {
-            // The environment's library compiles the toolchain's modules, as stock's are; the dependencies' code runs
-            // interpreted, as in stock, its functions that run often promoted (`native_tier`).
-            let toolchain: Vec<String> = prepared.iter().map(|m| m.name.clone()).filter(|n| toolchain_module(n)).collect();
-            let indirect = rt.not_from_ir();
-            let key = lean_native::env_key(prepared.iter().filter(|m| toolchain_module(&m.name)).map(|m| (&m.name, m.hash)), mode == NativeMode::Profile, &indirect);
-            let lib = env_library(&toolchain, &indirect, &key, mode == NativeMode::Profile);
+            // The toolchain's library compiles Lean's own modules and the meta layer's, as stock ships its own compiled;
+            // the dependencies' code runs interpreted, as in stock, its functions that run often promoted (`native_tier`).
+            let lib = crate::instr::uncharged(|| toolchain_library(&path, &mut hashes, mode == NativeMode::Profile));
+            hashes.save();
             let images: FxHashMap<NameKey, lean_rt::native::Image> = im.modules.iter().zip(&prepared).map(|(m, p)| {
                 (NameKey(m.name), lean_rt::native::Image { hash: p.hash, begin: p.begin })
             }).collect();
@@ -2270,50 +2273,95 @@ pub(crate) fn cache_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var("HOME").expect("HOME")).join(".cache/leap")
 }
 
-/// The native library of the environment of the modules `roots` and their imports, whose key is `key`
-/// (`lean_native::env_key`), calling the functions `indirect` through the table: from the cache, built there first if
-/// missing, by `leap-elab native-env` in a process of its own (uncharged to the run), one process at a time.
-fn env_library(roots: &[String], indirect: &[String], key: &str, profile: bool) -> std::path::PathBuf {
-    let dir = cache_dir().join("native").join("env");
-    let lib = dir.join(format!("{key}.so"));
-    if lean_native::used(&lib) { return lib; }
-    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
-    let lock = std::fs::File::create(dir.join(format!("{key}.lock"))).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
-    if unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX) } != 0 {
-        panic!("locking {}: {}", dir.display(), std::io::Error::last_os_error());
-    }
-    if !lib.exists() {
-        // The native-env argument files belong to this builder, even if another process also builds this library.
-        let list = dir.join(format!("{key}-{}.modules", std::process::id()));
-        std::fs::write(&list, roots.join("\n")).unwrap_or_else(|e| panic!("{}: {e}", list.display()));
-        let ind = dir.join(format!("{key}-{}.indirect", std::process::id()));
-        std::fs::write(&ind, indirect.join("\n")).unwrap_or_else(|e| panic!("{}: {e}", ind.display()));
-        let args = [lib.display().to_string(), list.display().to_string(), if profile { "profile" } else { "native" }.to_string(), ind.display().to_string()];
-        // Unit tests run in the test harness's executable, which has no leap-elab commands: they build in process.
-        #[cfg(test)]
-        native_env(&args);
-        #[cfg(not(test))]
-        {
-            let exe = std::env::current_exe().expect("this executable");
-            let status = std::process::Command::new(exe).arg("native-env").args(&args).status().expect("running leap-elab native-env");
-            assert!(status.success(), "building the environment's native library failed ({status}); LEAP_NATIVE=off runs without native code");
+/// The toolchain's modules on the Lean path `path`: every module of Lean's own (`core_module`) in the directory that has
+/// `Init`, and the meta layer's in the directory that has `LeapMeta`, by name, with their paths without extension.
+fn toolchain_images(path: &str) -> Vec<(String, std::path::PathBuf)> {
+    let dir_of = |root: &str| path.split(':').map(std::path::Path::new).find(|d| d.join(root).with_extension("olean").exists())
+        .unwrap_or_else(|| panic!("no {root}.olean on LEAP_LEAN_PATH {path}"));
+    let mut found = Vec::new();
+    for dir in [dir_of("Init"), dir_of("LeapMeta")] {
+        let mut todo = vec![dir.to_path_buf()];
+        while let Some(d) = todo.pop() {
+            for e in std::fs::read_dir(&d).unwrap_or_else(|e| panic!("{}: {e}", d.display())).flatten() {
+                let p = e.path();
+                if e.file_type().is_ok_and(|t| t.is_dir()) {
+                    todo.push(p);
+                } else if p.extension().is_some_and(|x| x == "olean") {
+                    let stem = p.with_extension("");
+                    let name = stem.strip_prefix(dir).unwrap().components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join(".");
+                    if toolchain_module(&name) { found.push((name, stem)); }
+                }
+            }
         }
-        assert!(lib.exists(), "building the environment's native library made no {}", lib.display());
-        let _ = std::fs::remove_file(&list);
-        let _ = std::fs::remove_file(&ind);
     }
+    found.sort_unstable();
+    found.dedup_by(|a, b| a.0 == b.0);
+    found
+}
+
+/// The native library of the toolchain on the Lean path `path` (`toolchain_images`) for this binary: in `native/` next
+/// to the binary, keyed by the binary's content, the toolchain's images and `profile`. Installing leap builds it
+/// (`elab/native.sh`); a run that finds it missing builds it first, by `leap-elab native-env` in a process of its own
+/// (uncharged to the run).
+fn toolchain_library(path: &str, hashes: &mut lean_rt::native::HashCache, profile: bool) -> std::path::PathBuf {
+    let lib = toolchain_library_path(path, hashes, profile);
+    if lean_native::used(&lib) { return lib; }
+    // Unit tests run in the test harness's executable, which has no leap-elab commands: they build in process.
+    #[cfg(test)]
+    native_env(&if profile { vec!["profile".to_string()] } else { Vec::new() });
+    #[cfg(not(test))]
+    {
+        let exe = std::env::current_exe().expect("this executable");
+        let status = std::process::Command::new(exe).arg("native-env").args(profile.then_some("profile")).status().expect("running leap-elab native-env");
+        assert!(status.success(), "building the toolchain's native library failed ({status}); LEAP_NATIVE=off runs without native code");
+    }
+    assert!(lib.exists(), "building the toolchain's native library made no {}", lib.display());
     lib
 }
 
-/// `leap-elab native-env LIB MODULES MODE INDIRECT`: build the native library `LIB` of the environment of the modules the
-/// file MODULES lists and their imports, found on `LEAP_LEAN_PATH`, calling the functions the file INDIRECT lists
-/// through the table; MODE is `native`, or `profile` for `LEAP_NATIVE=profile`.
+fn toolchain_library_path(path: &str, hashes: &mut lean_rt::native::HashCache, profile: bool) -> std::path::PathBuf {
+    let exe = std::env::current_exe().expect("this executable");
+    let binary = hashes.file(&exe).unwrap_or_else(|e| panic!("{}: {e}", exe.display()));
+    let images = toolchain_images(path).into_iter().map(|(name, p)| {
+        let hash = hashes.hash(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+        (name, hash)
+    });
+    let key = lean_native::toolchain_key(&binary, images, profile);
+    exe.parent().expect("the binary's directory").join("native").join(format!("{key}.so"))
+}
+
+/// `leap-elab native-env [profile]`: build the native library of the toolchain on `LEAP_LEAN_PATH` for this binary
+/// (`toolchain_library`), each function marking that it ran with `profile` (`LEAP_NATIVE=profile`), unless it exists;
+/// one process at a time. Then removes the other libraries next to it unused for an hour.
 pub fn native_env(args: &[String]) {
+    let profile = match args {
+        [] => false,
+        [p] if p == "profile" => true,
+        _ => panic!("leap-elab native-env [profile]"),
+    };
     let path = std::env::var("LEAP_LEAN_PATH").expect("LEAP_LEAN_PATH");
-    let roots: Vec<O> = std::fs::read_to_string(&args[1]).unwrap_or_else(|e| panic!("{}: {e}", args[1])).lines().map(mk_name).collect();
-    let images = Images::imported(path.split(':').map(Into::into).collect(), &roots).unwrap_or_else(|e| panic!("loading imported Lean images: {e}"));
-    let indirect = std::fs::read_to_string(&args[3]).unwrap_or_else(|e| panic!("{}: {e}", args[3])).lines().map(String::from).collect();
-    lean_native::build_env(&images, args[2] == "profile", indirect, &cache_dir().join("native"), std::path::Path::new(&args[0])).unwrap_or_else(|e| panic!("{e}"));
+    let cache = cache_dir();
+    std::fs::create_dir_all(&cache).unwrap_or_else(|e| panic!("{}: {e}", cache.display()));
+    let mut hashes = lean_rt::native::HashCache::open(cache.join("image-hashes"));
+    let lib = toolchain_library_path(&path, &mut hashes, profile);
+    hashes.save();
+    let dir = lib.parent().unwrap();
+    std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    let lock = std::fs::File::create(lib.with_extension("lock")).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    if unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX) } != 0 {
+        panic!("locking {}: {}", dir.display(), std::io::Error::last_os_error());
+    }
+    if !lean_native::used(&lib) {
+        let names: Vec<String> = toolchain_images(&path).into_iter().map(|(name, _)| name).collect();
+        // The functions the runtime does not run from their IR: those the meta layer registers, over every toolchain module.
+        let (rt, _) = load_rt::<crate::meta::Meta>(&path, names.clone());
+        let indirect = rt.not_from_ir().into_iter().collect();
+        drop(rt);
+        let roots: Vec<O> = names.iter().map(|n| mk_name(n)).collect();
+        let images = Images::imported(path.split(':').map(Into::into).collect(), &roots).unwrap_or_else(|e| panic!("loading the toolchain's images: {e}"));
+        lean_native::build_env(&images, profile, indirect, &cache.join("native"), &lib).unwrap_or_else(|e| panic!("{e}"));
+    }
+    lean_native::prune_libraries(dir, std::time::Duration::from_secs(3600));
 }
 
 /// Take what stock's `.olean` of `module` exports to the persistent extensions without records, for a stand-in.

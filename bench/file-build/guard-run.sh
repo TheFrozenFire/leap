@@ -116,7 +116,7 @@ else
   mkdir -p "$HOME/.cache/leap/guard-target"
   ln -s "$HOME/.cache/leap/guard-target" "$work/base/elab/target"
   echo "guards: building reference ${base:0:12} on $cpu"
-  (cd "$work/base/elab" && cargo build --release -q && cd lean-meta && lake build -q) > "$out/reference-build.log" 2>&1
+  (cd "$work/base/elab" && cargo build --release -q && (cd lean-meta && lake build -q) && { [ ! -e native.sh ] || ./native.sh; }) > "$out/reference-build.log" 2>&1
   measure "$work/base" "$out/reference" reference
   keep_reference "$key" "$out/reference/files"
 fi

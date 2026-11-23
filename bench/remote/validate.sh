@@ -101,11 +101,12 @@ lane() {
     # Lean code runs from native code (leap-elab's default), which shapes the instructions too.
     echo "native on" >> "$out/cpus.txt"
     echo "performance-suite $perf_suite" >> "$out/cpus.txt"
-    if vm_ssh_for 2400 "$id" ". /home/agent/.remote-env && cd $tree/elab && ./build.sh && cd lean-meta && lake build -q" > "$out/build.log" 2>&1; then
-      vm_rsync "$id" -a "$id:$tree/elab/target/release/leap-elab" "$products/"
+    if vm_ssh_for 2400 "$id" ". /home/agent/.remote-env && cd $tree/elab && ./build.sh && (cd lean-meta && lake build -q) && ./native.sh" > "$out/build.log" 2>&1; then
+      vm_rsync "$id" -a "$id:$tree/elab/target/release/leap-elab" "$id:$tree/elab/target/release/native" "$products/"
       vm_rsync "$id" -a "$id:$tree/elab/lean-meta/.lake" "$products/"
-      if vm_ssh_for 1200 "$id" ". /home/agent/.remote-env && cd $tree/elab && RUSTFLAGS=-Ctarget-cpu=x86-64-v3 cargo build --release -q --target-dir target/performance" > "$out/performance-build.log" 2>&1; then
+      if vm_ssh_for 1200 "$id" ". /home/agent/.remote-env && cd $tree/elab && RUSTFLAGS=-Ctarget-cpu=x86-64-v3 cargo build --release -q --target-dir target/performance && ./native.sh target/performance/release/leap-elab" > "$out/performance-build.log" 2>&1; then
         vm_rsync "$id" -a "$id:$tree/elab/target/performance/release/leap-elab" "$products/leap-elab-perf"
+        vm_rsync "$id" -a "$id:$tree/elab/target/performance/release/native/" "$products/native-perf/"
       fi
       touch "$products/built"
     else
@@ -116,13 +117,14 @@ lane() {
     until [ -e "$products/built" ] || [ -e "$products/failed" ]; do sleep 5; done
     [ -e "$products/built" ] || return 0
     vm_ssh "$id" "mkdir -p $tree/elab/target/release"
-    vm_rsync "$id" -a "$products/leap-elab" "$id:$tree/elab/target/release/"
+    vm_rsync "$id" -a "$products/leap-elab" "$products/native" "$id:$tree/elab/target/release/"
     vm_rsync "$id" -a --delete "$products/.lake" "$id:$tree/elab/lean-meta/"
   fi
   [ -e "$products/built" ] || return 0
   if [ -s "$products/leap-elab-perf" ]; then
     vm_ssh "$id" "rm -rf $perf_tree && mkdir -p $perf_tree/elab/target/release && ln -s $tree/elab/lean-meta $perf_tree/elab/lean-meta"
     vm_rsync "$id" -a "$products/leap-elab-perf" "$id:$perf_tree/elab/target/release/leap-elab"
+    vm_rsync "$id" -a "$products/native-perf/" "$id:$perf_tree/elab/target/release/native/"
   fi
   for group in $parts; do
     for part in ${group//+/ }; do
