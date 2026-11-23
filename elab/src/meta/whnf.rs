@@ -83,7 +83,7 @@ impl Meta {
         if let Some(&r) = self.caches.const_value.get(&(n, us)) {
             return Some(r);
         }
-        if let Some(r) = self.lasting_get(v, us) {
+        if let Some(r) = self.lasting_get(v, &c.lparams, us) {
             self.caches.const_value.insert((n, us), r);
             return Some(r);
         }
@@ -94,7 +94,7 @@ impl Meta {
         }
         let r = self.st.instantiate_lparams(v, &ps, &usv);
         self.caches.const_value.insert((n, us), r);
-        self.lasting_note(v, us, r);
+        self.lasting_note(v, &ps, us, r);
         Some(r)
     }
     pub fn instantiate_type(&mut self, n: Name, us: crate::level::Levels) -> Option<Expr> {
@@ -103,11 +103,11 @@ impl Meta {
         if c.lparams.is_empty() {
             return Some(t);
         }
-        let key = (t, us);
+        let key = (n, us);
         if let Some(&r) = self.caches.const_type.get(&key) {
             return Some(r);
         }
-        if let Some(r) = self.lasting_get(t, us) {
+        if let Some(r) = self.lasting_get(t, &c.lparams, us) {
             self.caches.const_type.insert(key, r);
             return Some(r);
         }
@@ -118,7 +118,7 @@ impl Meta {
         }
         let r = self.st.instantiate_lparams(t, &ps, &usv);
         self.caches.const_type.insert(key, r);
-        self.lasting_note(t, us, r);
+        self.lasting_note(t, &ps, us, r);
         Some(r)
     }
 
