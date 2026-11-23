@@ -298,8 +298,6 @@ pub struct Exts {
     /// them each scoped extension's state has had applied: a state takes them when it is read.
     scope_log: Shared<Vec<ScopeOp>>,
     scope_seen: Shared<FxHashMap<usize, usize>>,
-    /// The module's states (`base`) as they last had every scope change of the log applied, and the log's length then.
-    scope_caught_up: Option<(usize, ExtensionStates)>,
     /// The constants epoch: how many times Lean code has added constants. An environment object carries the epoch it
     /// was made at, and does not see the constants Lean code added later (Lean's environments are values).
     pub epoch: usize,
@@ -638,7 +636,16 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
 #[derive(Clone)]
 pub(super) struct DiagnosticEnvironmentInput {
     env: State,
-    base: Option<ExtensionStates>,
+    base: Option<PinnedStates>,
+}
+
+/// The module's states a deferred diagnostic pins, with the length of the scope log then and how much of it each
+/// state had applied: the scope changes a state had not had applied are its too.
+#[derive(Clone)]
+struct PinnedStates {
+    states: ExtensionStates,
+    scope_log: usize,
+    scope_seen: Shared<FxHashMap<usize, usize>>,
 }
 
 struct DiagnosticEnvironment {
@@ -650,28 +657,25 @@ struct DiagnosticEnvironment {
 
 pub(super) fn capture_diagnostic_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<DiagnosticEnvironmentInput> {
     let env = environment(rt, module)?;
-    let pinned = exts_version(env_exts(env.0)?)? == 0 && !rt.host.exts.base.is_empty();
-    if pinned {
-        scope_catch_up_base(rt)?;
-    }
-    let base = pinned.then(|| rt.host.exts.base.clone());
+    let exts = &rt.host.exts;
+    let base = (exts_version(env_exts(env.0)?)? == 0 && !exts.base.is_empty())
+        .then(|| PinnedStates { states: exts.base.clone(), scope_log: exts.scope_log.len(), scope_seen: exts.scope_seen.clone() });
     Ok(DiagnosticEnvironmentInput { env, base })
 }
 
-/// The module's states with the scope changes they have not had applied, as Lean's environment has them at once: an
-/// environment that pins them (a deferred diagnostic's) reads its scoped extensions as the scopes are now.
-fn scope_catch_up_base<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
-    let n = rt.host.exts.scope_log.len();
-    if rt.host.exts.scope_caught_up.as_ref().is_some_and(|(m, base)| *m == n && base.ptr_eq(&rt.host.exts.base)) {
-        return Ok(());
+/// The states `pinned` with the scope changes each had not had applied when it was pinned, as Lean's environment has
+/// them at once: a scoped extension of the pinned environment reads as the scopes were. A diagnostic materializes in
+/// the declaration it was thrown in, before the module's scopes change again; the module's states take them too.
+fn caught_up_pins<C: Core>(rt: &mut Rt<H<C>>, pinned: &PinnedStates) -> R<ExtensionStates> {
+    let behind: Vec<usize> = pinned.states.keys().copied()
+        .filter(|i| pinned.scope_seen.get(i).copied().unwrap_or(0) < pinned.scope_log).collect();
+    let mut states = pinned.states.clone();
+    for i in behind {
+        let Some(s) = rt.host.exts.base.get(&i).map(|s| s.0) else { continue };
+        let s = scope_catch_up(rt, i, s)?;
+        states.insert(i, State::retain(s));
     }
-    let seen = &rt.host.exts.scope_seen;
-    let behind: Vec<(usize, O)> = rt.host.exts.base.iter().filter(|(i, _)| seen.get(i).copied().unwrap_or(0) < n).map(|(&i, s)| (i, s.0)).collect();
-    for (i, s) in behind {
-        scope_catch_up(rt, i, s)?;
-    }
-    rt.host.exts.scope_caught_up = Some((n, rt.host.exts.base.clone()));
-    Ok(())
+    Ok(states)
 }
 
 /// Own the saved environment and its declaration-local terms. A live extension view
@@ -696,14 +700,16 @@ pub(super) fn own_diagnostic_environment<C: Core>(
     };
     let owned = match current.base {
         None => base,
-        Some(states) => {
+        Some(pinned) => {
             let cached = rt.host.exts.diagnostic_env.as_ref().and_then(|saved| saved.extensions.as_ref());
-            if let Some((previous, environment)) = cached && states.ptr_eq(previous) {
+            if let Some((previous, environment)) = cached && pinned.states.ptr_eq(previous) {
                 environment.clone()
             } else {
+                let states = pinned.states.clone();
                 // Replacing the extension version changes only the wrapper. Start
                 // from the owned base so unchanged fields witness the delta.
-                let extensions = rt.host.exts.push_version(states.clone(), 0);
+                let caught_up = caught_up_pins(rt, &pinned)?;
+                let extensions = rt.host.exts.push_version(caught_up, 0);
                 let environment = State(with_env_kernel(base.0, |kernel| replace_field(kernel, 3, extensions)));
                 let environment = State(realize::updated_state(rt, environment.0, base.0)?.0);
                 rt.host.exts.diagnostic_env.as_mut().expect("owned diagnostic base").extensions = Some((states, environment.clone()));
@@ -3309,7 +3315,6 @@ fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.carried.clear();
     rt.host.exts.scope_log.clear();
     rt.host.exts.scope_seen.clear();
-    rt.host.exts.scope_caught_up = None;
     rt.host.exts.base.clear();
     rt.host.exts.initial.clear();
     for (_, (p, _)) in rt.host.exts.applied.drain() {
