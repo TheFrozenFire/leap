@@ -675,17 +675,27 @@ fn empty_context<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
 
 /// Run an independent Lean MetaM without letting its context restores undo the suspended caller's work.
 pub(super) fn isolated<C: Core, T>(rt: &mut Rt<MetaHost<C>>, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> R<T>) -> R<T> {
+    isolate(rt, super::handles::Handles::swap_context, f)
+}
+
+/// `isolated` for Lean code run in the live declaration (formatting a message as it is made): its own metavariable
+/// state, the live local context's variable handles kept, which its terms name.
+pub(super) fn isolated_metavariables<C: Core, T>(rt: &mut Rt<MetaHost<C>>, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> R<T>) -> R<T> {
+    isolate(rt, super::handles::Handles::swap_metavariable_context, f)
+}
+
+fn isolate<C: Core, T>(rt: &mut Rt<MetaHost<C>>, swap: fn(&mut super::handles::Handles, &mut super::handles::Handles), f: impl FnOnce(&mut Rt<MetaHost<C>>) -> R<T>) -> R<T> {
     let el = rt.elab();
     let (saved, lctx, depth) = (el.m.save(), el.m.lctx(), el.m.mctx_depth());
     let pending = el.pending.clone();
     let mut names = super::handles::Handles::default();
-    rt.host.hs.swap_context(&mut names);
+    swap(&mut rt.host.hs, &mut names);
     let fresh = Sync::new(rt.host.sync.f);
     let outer = std::mem::replace(&mut rt.host.sync, fresh);
     let result = initial(rt, &[]).and_then(|base| { dec(base); f(rt) });
     rt.host.sync.end_declaration();
     rt.host.sync = outer;
-    rt.host.hs.swap_context(&mut names);
+    swap(&mut rt.host.hs, &mut names);
     names.end_declaration();
     let el = rt.elab();
     el.m.restore(saved);
