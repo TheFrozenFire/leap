@@ -4153,20 +4153,28 @@ fn module_ir_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, name: &str) -> Op
     rt.host.exts.module_ir_entries.get(module).and_then(|m| m.get(name)).copied()
 }
 
-/// Take what stock's build of `module`, standing in for ours, exports: the entries of its `.olean` parts.
-pub fn add_stand_in_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<(), String> {
-    forget_record_entries(rt);
+/// The entries stock's build of `module`, standing in for ours, exports (its `.olean` parts' entries and its IR's), laid
+/// out as [`module_export`] lays out a built module's, for the stand-in's artifact.
+pub fn stand_in_export<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<O, String> {
     let parts = rt.host.im.find_olean(module).map_err(|e| format!("{e}"))?
         .ok_or_else(|| format!("stock's .olean of {module} is not on the search path"))?;
-    let entries = parts.map(|r| Images::index_entries(unsafe { ctor_get(r.root, lean_rt::region::module_data::ENTRIES) }));
-    rt.host.exts.module_entries.insert(module.to_string(), entries);
     // A module outside the module system has its IR in its only `.olean`.
     let ir = match rt.host.im.find_ir(module).map_err(|e| format!("{e}"))? {
         Some(ir) => ir.root,
         None => parts[2].root,
     };
-    add_module_ir(rt, module, Images::index_entries(unsafe { ctor_get(ir, lean_rt::region::module_data::ENTRIES) }));
-    Ok(())
+    let fields = [parts[0].root, parts[1].root, parts[2].root, ir].map(|r| {
+        let entries = unsafe { ctor_get(r, lean_rt::region::module_data::ENTRIES) };
+        inc(entries);
+        entries
+    });
+    Ok(mk(0, &fields, 0))
+}
+
+/// Take a stand-in's entries, the region [`stand_in_export`] laid out, mapped from its artifact.
+pub fn add_stand_in_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) {
+    forget_record_entries(rt);
+    index_module_entries(rt, module, root);
 }
 
 /// Build module `module`'s IR entries (by extension) for its importers. Its IR declarations are also found by name,

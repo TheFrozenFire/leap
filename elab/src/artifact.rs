@@ -46,15 +46,17 @@ impl Section {
 pub enum Origin {
     /// Elaborated from source and checked by the kernel.
     Built = 0,
+    /// Stock's declarations, records and extension entries, standing in for a module the stack failed to build; the
+    /// kernel checked the declarations.
+    StandIn = 1,
 }
 
 /// An import in a module's closure.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Import {
     pub module: String,
-    /// The import's artifact hash; for a stand-in, the BLAKE3 of stock's export of the module.
     pub hash: Hash,
-    /// Stock's version of the module stood in for the stack's.
+    /// The import's artifact is a stand-in's ([`Origin::StandIn`]).
     pub stand_in: bool,
 }
 
@@ -267,6 +269,7 @@ impl Artifact {
         if r.take(8)? != LEAN { return Err("an artifact of another Lean version".into()); }
         let origin = match r.take(8)?[0] {
             0 => Origin::Built,
+            1 => Origin::StandIn,
             o => return Err(format!("artifact origin {o}")),
         };
         let base = r.hash()?;

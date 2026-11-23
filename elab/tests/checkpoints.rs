@@ -144,6 +144,40 @@ fn restored_module_keeps_functional_induction() {
     assert_eq!(statuses(&second, &stderr), ["CompPoly"], "Bytes is restored, not elaborated");
 }
 
+/// A module that fails is stood in for by stock's version, whose artifact (origin stand-in) another lane restores
+/// instead of installing stock's export again; its importer builds on it, measured on stand-ins.
+#[test]
+fn stand_in_restores_from_its_artifact() {
+    let project = fixture(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/stand_in_failing.lean")),
+        ("CompPoly", include_str!("fixtures/stand_in_importer.lean")),
+    ]);
+    let checkpoints = project.0.join("checkpoints");
+    std::fs::create_dir(&checkpoints).unwrap();
+    let first = project.0.join("out1");
+    run_build(&project, &first, "CompPoly.Data.Bytes.Bias", &[("LEAP_BUILD_STRIPE", "1/2".into()), ("LEAP_BUILD_CHECKPOINTS", checkpoints.clone())]);
+    let rows = rows(&first);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["standIn"], true, "{rows:?}");
+    let hash = leap_elab::artifact::of_hex(rows[0]["artifact"].as_str().unwrap()).unwrap();
+    let artifact = leap_elab::artifact::Artifact::open(&checkpoints.join("artifacts"), &hash).unwrap();
+    assert_eq!(artifact.header.origin, leap_elab::artifact::Origin::StandIn);
+    let second = project.0.join("out0");
+    let stderr = run_build(&project, &second, "CompPoly", &[("LEAP_BUILD_STRIPE", "0/2".into()), ("LEAP_BUILD_CHECKPOINTS", checkpoints)]);
+    let rows = rows(&second);
+    assert_eq!(rows.len(), 1, "the stand-in is restored, not installed again: {rows:?}\n{stderr}");
+    assert_eq!(rows[0]["module"], "CompPoly");
+    assert_eq!(rows[0]["status"], "built", "{rows:?}\n{stderr}");
+    assert_eq!(rows[0]["onStandIns"], true);
+    let restores: Vec<_> = trace(&second).into_iter().filter(|u| u["stage"] == "restore").collect();
+    assert_eq!(restores.len(), 1, "{restores:?}");
+    assert_eq!(restores[0]["module"], "CompPoly.Data.Bytes.Bias");
+}
+
+fn rows(out: &std::path::Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(out.join("status.jsonl")).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+}
+
 /// Lanes build the modules between them: one status row and one set of trace units per module, and a startup unit
 /// charged per core.
 #[test]
