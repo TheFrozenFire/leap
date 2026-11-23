@@ -311,6 +311,8 @@ impl<C: Core> Elab<C> {
         let added = self.m.env().get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
         self.module_aux_lemmas.push(super::AuxLemma { name, private, defeq });
+        let lparams = self.m.find(name).expect("the auxiliary lemma just added").lparams.clone();
+        self.share_aux_lemma(name, &lparams, ty, private, defeq);
         if defeq {
             self.tag_defeq(name);
         }

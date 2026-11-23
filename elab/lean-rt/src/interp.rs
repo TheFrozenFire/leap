@@ -1587,7 +1587,7 @@ impl<H: Host> Rt<H> {
 
     fn expr_is_app_of(&mut self, mut e: O, name: O) -> R<bool> {
         while self.expr_tag(e)? == 5 { e = self.expr_field(e, 0)?; }
-        Ok(self.expr_tag(e)? == 4 && unsafe { crate::name::name_eq(self.expr_field(e, 0)?, name) })
+        Ok(self.expr_tag(e)? == 4 && unsafe { crate::name::name_eq_raw(self.expr_field(e, 0)?, name) })
     }
 
     fn expr_app_num_args(&mut self, mut e: O, mdata: bool) -> R<O> {
@@ -2852,10 +2852,10 @@ mod tests {
     #[test]
     fn colliding_image_names_keep_distinct_ids_after_linking_dynamic_functions() {
         use crate::images::mk_name;
-        use crate::name::name_hash;
+        use crate::name::name_hash_raw;
         let a = mk_name("Cache.first");
         let b = mk_name("Cache.second");
-        unsafe { *ctor_scalar(b, 2, 0).cast::<u64>() = name_hash(a); }
+        unsafe { *ctor_scalar(b, 2, 0).cast::<u64>() = name_hash_raw(a); }
         let mut rt = Rt::new(TestHost);
         let first = rt.fun_id(a);
         let second = rt.fun_id(b);

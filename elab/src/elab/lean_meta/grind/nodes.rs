@@ -9,8 +9,8 @@ fn key_hash(expr: O) -> u64 {
 
 pub(super) fn entry(map: O, expr: O) -> Option<O> {
     unsafe {
-        phm::phm_find(map, key_hash(expr), |key| Ok::<_, std::convert::Infallible>(key == expr))
-            .unwrap().map(|(_, value)| value)
+        phm::phm_find(Ref::from_raw(map), key_hash(expr), |key| Ok::<_, std::convert::Infallible>(key.raw() == expr))
+            .unwrap().map(|(_, value)| value.raw())
     }
 }
 

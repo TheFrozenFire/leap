@@ -90,7 +90,7 @@ impl ScopeOptions {
 fn find(mut tree: O, key: O) -> Option<O> {
     unsafe {
         while !is_scalar(tree) {
-            match lean_rt::name::name_quick_cmp(key, ctor_get(tree, 1)) {
+            match lean_rt::name::name_quick_cmp(Ref::from_raw(key), Ref::from_raw(ctor_get(tree, 1))) {
                 std::cmp::Ordering::Less => tree = ctor_get(tree, 3),
                 std::cmp::Ordering::Greater => tree = ctor_get(tree, 4),
                 std::cmp::Ordering::Equal => return Some(ctor_get(tree, 2)),
