@@ -404,10 +404,7 @@ impl<C: Core> Elab<C> {
         checked?;
         let mut types = headers.clone();
         types.extend(ctors_of.iter().flatten().map(|c| c.ty));
-        let lparams = self.sort_level_params(&user_univs, &types);
-        if let Some(level) = user_univs[scope_level_count..].iter().rev().find(|u| !lparams.contains(u)) {
-            return self.with_ref(&views[0].d.arg(1), |me| err(format!("unused universe parameter '{}'", me.m.st_ref().names.display(*level))));
-        }
+        let lparams = self.with_ref(&views[0].d.arg(1), |me| me.sort_level_params(&user_univs[..scope_level_count], &user_univs, &types))?;
         let us: Vec<Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         // `replaceIndFVarsWithConsts`: each type's local becomes its constant applied to the section variables.
         let used_fvars: Vec<Expr> = used.iter().map(|&x| self.m.st().fvar(x)).collect();

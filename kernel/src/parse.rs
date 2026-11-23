@@ -1043,7 +1043,7 @@ impl Input {
         }
     }
     /// Check that every constant `e` mentions is declared.
-    fn check_dependencies(&mut self, e: Expr) -> Result<()> {
+    pub(crate) fn check_dependencies(&mut self, e: Expr) -> Result<()> {
         let nodes = self.t.nodes.len();
         if self.dependencies.len() < nodes {
             self.dependencies.resize(nodes, false);

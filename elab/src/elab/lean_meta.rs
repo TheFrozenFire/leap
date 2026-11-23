@@ -4112,7 +4112,7 @@ impl<C: Core> Elab<C> {
             for alt in stx.args().to_vec() {
                 let r = self.backtracking(goals, |e, g| e.eval_tactic(&alt, g));
                 match &r {
-                    Err(crate::meta::Ex::Error(m)) if m.starts_with("tactic not supported") || m.starts_with("unsupported syntax") => continue,
+                    Err(crate::meta::Ex::Error(m)) if m.starts_with("unsupported syntax") => continue,
                     _ => return Some(r),
                 }
             }

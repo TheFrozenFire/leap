@@ -390,6 +390,9 @@ pub struct Elab<C: Core> {
     /// Universe names usable in the declaration, in order.
     /// Universe names of the declaration, oldest first (Lean keeps them newest first).
     pub level_names: Vec<Name>,
+    /// Lean's `scopeLevelNames` of the declaration: its universe names before its own `.{…}`, the scope's and those
+    /// its section variables bound.
+    pub scope_level_names: Vec<Name>,
     /// Parameters made from level metavariables of the final declaration.
     pub extra_level_names: Vec<Name>,
     pub next_param_idx: u32,
@@ -696,6 +699,7 @@ impl<C: Core> Elab<C> {
             synth: Synth::default(),
             synth_refs: SynthRefs::default(),
             level_names: Vec::new(),
+            scope_level_names: Vec::new(),
             extra_level_names: Vec::new(),
             next_param_idx: 1,
             mvar_errors: Default::default(),
