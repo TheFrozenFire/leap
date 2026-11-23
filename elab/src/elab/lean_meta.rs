@@ -238,8 +238,10 @@ pub struct MetaHost<C: Core> {
     /// Instructions synchronizing the engine and Lean's metavariable contexts in the declaration.
     sync_instr: u64,
     /// The parsing calls in progress and `LeapMeta`'s parser helpers.
-    parsing: parser::Parsing,
+    parsing: parser::Parsing<C>,
     parsing_fns: parser::Fns,
+    /// The parsers written in Lean the native parser runs, by handle (persistent).
+    lean_parsers: Vec<O>,
     /// The `Core.State` reference of the Lean code running the native elaborator, whose macro scopes a Lean
     /// tactic the native elaborator runs in turn continues. A shared cell: the native elaborator reads it through the
     /// meta layer's own handle (`Meta::get`) while a primitive's `&mut Rt` is live, which a store through that
@@ -332,7 +334,7 @@ struct TaskContext<C: Core> {
     generation: u64,
     world: Option<C::Snap>,
     elaboration: TaskElaboration<C>,
-    calls: TaskCalls,
+    calls: TaskCalls<C>,
 }
 
 /// The part of a task's context that a declaration's terms make up, which ends with the declaration.
@@ -360,11 +362,11 @@ impl<C: Core> Drop for TaskElaboration<C> {
 }
 
 /// The host's state of the native calls running in a task (`MetaHost`'s fields of the same names).
-struct TaskCalls {
+struct TaskCalls<C: Core> {
     tasks: Vec<TaskMark>,
     core_depth: u32,
     simp_runs: Vec<simp::ActiveRun>,
-    parsing: parser::Parsing,
+    parsing: parser::Parsing<C>,
     core_state: Option<O>,
     info_conv: Option<Box<info::Conv>>,
     realizing: Vec<Option<crate::name::Name>>,
@@ -437,7 +439,7 @@ impl<C: Core> TaskContext<C> {
     }
 }
 
-impl Drop for TaskCalls {
+impl<C: Core> Drop for TaskCalls<C> {
     fn drop(&mut self) {
         for o in self.forwarded_parser_entries.drain(..) { dec(o); }
     }
@@ -1130,6 +1132,7 @@ impl<C: Core> Meta<C> {
             macro_methods: [0; 5],
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
+            lean_parsers: Vec::new(),
         };
         let images = image_index::imported(path.split(':').map(Into::into).collect(), &roots);
         let (mut rt, mut im) = lean_rt::load::load(host, images, |rt| {

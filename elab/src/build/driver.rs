@@ -236,7 +236,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let ps = cached.unwrap_or_else(|| {
         let st = &mut e.m.st;
         let boot = parser_boot.as_ref().map(|(ex, env)| (ex, env));
-        let mut src = crate::parse::parsers::Src { names: &mut st.names, ex: &st.ex, env: &e.m.env, boot };
+        let mut tables = crate::parse::parsers::Plain { names: &mut st.names, ex: &st.ex, env: &e.m.env, ns: &crate::parse::parsers::TopScope };
+        let mut src = crate::parse::parsers::Src::new(&mut tables, boot);
         let mut ps = crate::parse::parsers::Parsers::new(&mut src, &pexport);
         ps.dependencies(&pexport);
         ps
@@ -244,13 +245,11 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     startup_phase("parser tables", &mut phase);
     let mut cx = Cx { e, ps, parser_boot, export: pexport, unloaded: None, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(),
         stock_parse, visibility, renamed: FxHashMap::default(), out: out.to_path_buf(), checkpoint: stripe.is_some() };
-    // Parsers written in Lean run on the meta layer, for the elaborator, which stays in `cx` from here on.
-    cx.ps.g.lean = Some(std::rc::Rc::new(crate::elab::syntax_cmds::lean_parsers::ElabLeanParsers::new(&mut cx.e)));
-    if restored { crate::parse::cache::bind(&mut cx.ps); }
+    // From here on the parser reads the elaborator, whose meta layer runs the parsers written in Lean.
     {
-        let st = &mut cx.e.m.st;
         let boot = cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
-        let mut src = crate::parse::parsers::Src { names: &mut st.names, ex: &st.ex, env: &cx.e.m.env, boot };
+        let mut src = crate::parse::parsers::Src::new(&mut cx.e, boot);
+        if restored { crate::parse::cache::bind(&mut cx.ps, &mut src); }
         cx.ps.warm(&mut src, &cx.export, &parser_prefixes);
     }
     if !restored {
@@ -606,9 +605,8 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     let boot = cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
     let i0 = crate::instr::raw();
     let (mut fe, header) = {
-        let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
-        let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
-        let (mut fe, header) = Frontend::new(&cx.ps, &mut src, &text, &ns);
+        let mut src = Src::new(&mut *e, boot);
+        let (mut fe, header) = Frontend::new(&cx.ps, &mut src, &text);
         if crate::tactic_dump::enabled() {
             fe.imports.push(crate::parse::state::Import { module: format!("{m}._divergencePrefix"), exported: false, all: false });
         }
@@ -635,9 +633,8 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
         let i0 = crate::instr::raw();
         let start = fe.file.pos as usize;
         let stx = {
-            let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
-            let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
-            fe.next_command(&mut cx.ps, &mut src, &ns)
+            let mut src = Src::new(&mut *e, boot);
+            fe.next_command(&mut cx.ps, &mut src)
         };
         stages.parse += crate::instr::raw() - i0;
         if let Some((d, _)) = fe.file.unsupported.iter().next() {
@@ -740,7 +737,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
             }
             let effects = e.take_effects();
             {
-                let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
+                let mut src = Src::new(&mut *e, boot);
                 if let Err(x) = apply_parser_effects(&mut fe, &mut cx.ps, &mut src, &mut parser_entries, effects.parser) {
                     return first_error.unwrap_or(Status::Failed { stage: "parse", command: Some(k), line: None, kind, reason: x });
                 }
@@ -1060,7 +1057,7 @@ impl CommandParser {
         // The frontend, the tables and the entries outlive the command, and the driver leaves them alone meanwhile.
         let (fe, ps, entries) = unsafe { (&mut *self.fe, &mut *self.ps, &mut *self.entries) };
         let boot = self.boot.map(|(ex, env)| unsafe { (&*ex, &*env) });
-        let mut src = crate::parse::parsers::Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
+        let mut src = crate::parse::parsers::Src::new(e, boot);
         apply_parser_effects(fe, ps, &mut src, entries, effects)?;
         e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: self.aliases.clone(), src: self.text.clone() });
         Ok(())
