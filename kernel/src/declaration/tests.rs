@@ -842,7 +842,7 @@ fn nested_inductives_retain_auxiliary_recursors() {
         let rec = input.env.str_name(tree, suffix);
         assert!(matches!(
             input.env.get(rec).unwrap().kind,
-            Kind::Recursor { .. }
+            Kind::Recursor { k: false, .. }
         ));
     }
 }

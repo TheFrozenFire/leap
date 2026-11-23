@@ -1929,7 +1929,7 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
     messages := ← currentMessages
     scopes := mkScope s.scopeHeader opts s.currNamespace s.openDecls s.levelNames s.varDecls s.varUIds s.includedVars s.omittedVars
       s.isNoncomputableSection s.isPublic s.isMetaSection s.expose :: s.outerScopes
-    nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix } }
+    nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix }, auxDeclNGen := ← auxDeclNGen }
   return (ctx, st)
 
 unsafe def sameScopesUnsafe (a b : List Command.Scope) : Bool := ptrAddrUnsafe a == ptrAddrUnsafe b
@@ -1956,6 +1956,7 @@ def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
   | .ok (false, _) => return none
   | .ok (true, st) =>
     captureFrontendTrace st.traceState
+    setAuxDeclNGen st.auxDeclNGen
     commitMessages initial st.messages
     -- The scopes the command leaves, when it changed them (`modifyScope`, scope commands it ran).
     let scopes := if sameScopes st.scopes scopes0 then none else some st.scopes
@@ -2175,6 +2176,20 @@ def importedConstantMap (moduleData : Array ModuleData) : Std.HashMap Name Const
           if Lean.subsumesInfo map cinfo cinfoPrev then
             map := map.insert cname cinfo
   return map
+
+/-- The empty collection of constants of `Environment.asyncConstsMap` at one level. -/
+private def emptyAsyncConsts : AsyncConsts := default
+
+/-- `aconsts`, a collection of constants of `Environment.asyncConstsMap` at one level, with the current module's constants
+`entries` it lacks, in their order: each with the constants added on the elaboration branch of its own it has (a theorem
+`elabAsync` elaborates), in the branch's order and itself among them, or with none. -/
+private def addAsyncConsts (aconsts : AsyncConsts) (entries : Array (ConstantInfo × Array ConstantInfo)) : AsyncConsts :=
+  entries.foldl (init := aconsts) fun aconsts (info, branch) =>
+    if (aconsts.find? info.name).isSome then aconsts
+    else aconsts.add <| asyncConst info <| branch.foldl (init := default) fun nested c => nested.add (asyncConst c default)
+where
+  asyncConst (info : ConstantInfo) (nested : AsyncConsts) : AsyncConst :=
+    { constInfo := .ofConstantInfo info, exts? := none, aconstsImpl := .pure <| .mk nested }
 
 /-- The entries of the current module that extension `ext` exports (its `exportEntriesFn` on `env`'s state). -/
 unsafe def moduleEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) :

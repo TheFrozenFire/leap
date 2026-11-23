@@ -627,7 +627,7 @@ mod tests {
         el.m.set_lctx(Ctx(0));
         let alias = el.m.push_local_alias(ctx, root, ty, None, false);
         let lr = LetRecToLift {
-            ref_: Syntax::missing(), fvar, attrs: Vec::new(), decl_name: Name::ANON,
+            ref_: Syntax::missing(), fvar, attrs: Vec::new(), decl_name: Name::ANON, short: Name::ANON,
             lctx: ctx, ty, parent_name: Name::ANON, val: alias, mvar: 0,
             termination: TerminationHints::none(), binders: Syntax::missing(),
         };
