@@ -151,6 +151,24 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `ensureReservedNameAvailable`: the reserved name `decl.suffix` is not declared already.
+    pub(super) fn ensure_reserved_name_available(&mut self, decl: Name, suffix: &str) -> R<()> {
+        let reserved = self.m.st().names.str(decl, suffix);
+        if self.m.find(reserved).is_some() {
+            use crate::meta::msg_data::MsgData;
+            return self.throw_msg(crate::md!["failed to declare `", MsgData::ConstName(decl), "` because `", MsgData::Name(reserved), "` has already been declared"]);
+        }
+        Ok(())
+    }
+
+    /// Lean's `ensureEqnReservedNamesAvailable`: the names of `decl`'s equation theorems.
+    pub(super) fn ensure_eqn_reserved_names_available(&mut self, decl: Name) -> R<()> {
+        for suffix in ["eq_unfold", "eq_def", "eq_1"] {
+            self.ensure_reserved_name_available(decl, suffix)?;
+        }
+        Ok(())
+    }
+
     /// Lean's `addPreDefinitions`: add the definitions of a command, clique by clique in dependency order. Every
     /// constant made goes through `add_aux_decl` except the declaration being elaborated (`decl_name`), which is
     /// returned.
@@ -194,6 +212,7 @@ impl<C: Core> Elab<C> {
                 p.value = self.erase_rec_app_syntax(p.value);
                 group.realizations.extend([SaveOptions(p.name), Enable(p.name)]);
                 let hints = p.termination.clone();
+                self.ensure_eqn_reserved_names_available(p.name)?;
                 // `addNonRec` under `withRef preDef.ref`.
                 let reference = p.ref_.clone();
                 if let Some(e) = self.with_ref(&reference, |me| me.add_non_rec(p, target, Block::Alone, true, true, true))? {
@@ -222,6 +241,13 @@ impl<C: Core> Elab<C> {
                 for predef in &mut clique {
                     predef.value = self.m.st().hoist_app_annotation(predef.value, marker);
                 }
+                // `ensureFunIndReservedNamesAvailable`, before the recursion compilers' error recovery.
+                for p in &clique {
+                    let reference = p.ref_.clone();
+                    self.with_ref(&reference, |me| me.ensure_reserved_name_available(p.name, "induct"))?;
+                }
+                let reference = clique[0].ref_.clone();
+                self.with_ref(&reference, |me| me.ensure_reserved_name_available(clique[0].name, "mutual_induct"))?;
                 let result = match self.elab_recursive_clique(&clique, target, &mut group) {
                     Ok(result) => { group.recursive = true; result },
                     Err(ex) => {
@@ -382,9 +408,6 @@ impl<C: Core> Elab<C> {
         let nr = self.structural_non_rec(clique, measures)?;
         let names: Vec<Name> = clique.iter().map(|p| p.name).collect();
         let info = std::rc::Rc::new(fun_ind::RecEqnInfo::Structural { decl_names: names.clone(), rec_arg_pos: nr.rec_arg_pos.clone(), perms: nr.perms.clone() });
-        for &n in &names {
-            self.rec_eqn_infos.insert(n, info.clone());
-        }
         let all = Block::of(names[0], names.clone());
         for mut p in nr.preds {
             p.value = self.erase_rec_app_syntax(p.value);
@@ -398,7 +421,9 @@ impl<C: Core> Elab<C> {
             }
             let mut p = p.clone();
             self.clean_pre_def(&mut p, true)?;
-            // `registerEqnsInfo` (`Structural.eqnInfoExt`).
+            // `registerEqnsInfo` (`Structural.eqnInfoExt`), which functional induction reads.
+            self.ensure_eqn_reserved_names_available(p.name)?;
+            self.rec_eqn_infos.insert(p.name, info.clone());
             self.m.register_structural_eqn(p.name, crate::env::StructuralEqnInfo {
                 lparams: p.lparams.clone(), ty: p.ty, value: p.value, decl_names: names.clone(),
                 rec_arg_pos: pos as u32, num_fixed: nr.perms.num_fixed as u32,
@@ -421,11 +446,15 @@ impl<C: Core> Elab<C> {
         let mut nr = self.wf_non_rec(clique, measures)?;
         let names: Vec<Name> = clique.iter().map(|p| p.name).collect();
         let info = std::rc::Rc::new(fun_ind::RecEqnInfo::Wf { decl_names: names.clone(), non_rec: nr.unary.name, ap: nr.ap.clone(), perms: nr.perms.clone() });
+        // `registerEqnsInfo` (`WF.eqnInfoExt`, which functional induction reads), unless the clique is all theorems
+        // or all propositions.
         for &n in &names {
-            self.rec_eqn_infos.insert(n, info.clone());
+            self.ensure_eqn_reserved_names_available(n)?;
         }
-        // `registerEqnsInfo` (`WF.eqnInfoExt`), unless the clique is all theorems or all propositions.
         if !clique.iter().all(|p| p.kind == DeclKind::Theorem) && !clique.iter().all(|p| self.m.is_prop(p.ty)) {
+            for &n in &names {
+                self.rec_eqn_infos.insert(n, info.clone());
+            }
             for &n in &names {
                 self.pend_entry(crate::record::Record::Tag(crate::record::Tag::WfRec, n));
             }
