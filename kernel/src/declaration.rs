@@ -227,8 +227,10 @@ impl Input {
         let fresh = !names.iter().any(|n| self.env.decls.contains_key(n));
         let result = self.screen_copy_names(&names).and_then(|()| {
             if !fresh {
-                for &name in &names {
-                    self.check_dependency_visibility(name)?;
+                let mut i = 0;
+                while i < names.len() {
+                    self.check_dependency_visibility(names[i])?;
+                    i += 1;
                 }
             }
             self.declare_inner(declaration)
