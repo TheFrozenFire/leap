@@ -552,11 +552,21 @@ fn install_dependencies(cx: &mut Cx, deps: usize, export: &Path, meta: &Path, so
     lease.prepare_snapshot(|staging| {
         let ms = cx.e.m.modules.as_ref().expect("the build's modules");
         let mut owned: Vec<Vec<usize>> = vec![Vec::new(); deps];
-        // A constant several modules declare (a realization each made) is in each one's fragment: the kernel keeps a
-        // copy per module outside the others' closures, as stock's modules have their own.
+        // A constant several modules declare (a realization each made) is in the fragment of each one whose imports
+        // have no copy of it, as Lean's import merges a module's copy with its imports' and keeps independent ones.
+        let mut closures: FxHashMap<usize, rustc_hash::FxHashSet<usize>> = FxHashMap::default();
         for i in 0..cx.e.m.env.imported_len() {
-            for m in std::iter::once(ms.of_const(i)).chain(ms.adopters(i)) {
-                owned[m as usize].push(i);
+            let mut holders: Vec<usize> = std::iter::once(ms.of_const(i)).chain(ms.adopters(i)).map(|m| m as usize).collect();
+            holders.sort_unstable();
+            let mut copies: Vec<usize> = Vec::new();
+            for m in holders {
+                if copies.is_empty() || {
+                    let closure = closures.entry(m).or_insert_with(|| cx.artifacts.closure(m).into_iter().collect());
+                    !copies.iter().any(|c| closure.contains(c))
+                } {
+                    owned[m].push(i);
+                    copies.push(m);
+                }
             }
         }
         let kernel = cx.e.m.kernel.as_mut().expect("the build's kernel");

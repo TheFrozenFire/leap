@@ -57,7 +57,7 @@ impl Artifacts {
     }
 
     /// Module `k`'s import closure, in canonical order.
-    fn closure(&self, k: usize) -> Vec<usize> {
+    pub(super) fn closure(&self, k: usize) -> Vec<usize> {
         let mut closure = Vec::new();
         let mut seen = vec![false; self.names.len()];
         let mut todo: Vec<usize> = self.direct[k].iter().map(|&(j, _)| j).collect();
