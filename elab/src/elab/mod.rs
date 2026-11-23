@@ -117,6 +117,11 @@ pub struct Scope {
     pub unification_hint_scope: LocalEntries<crate::info::UnificationHintScope>,
     /// Local instances with their priorities, in the order they were added.
     pub local_instances: LocalEntries<(Name, u32)>,
+    /// `local` `@[ext]` theorems, in the order they were added.
+    pub local_ext: LocalEntries<crate::info::ExtEntry>,
+    /// `attribute [-ext]` (`true`) and the `ext` attribute's `addEntry` (`false`) of each theorem, in order: the erased
+    /// theorems (`ExtTheorems.erased`) are those whose last change erased them (`Scope::ext_erased`).
+    pub ext_erasures: LocalEntries<(Name, bool)>,
     pub erased_instances: LocalEntries<Name>,
     /// The simproc attribute's `erase` (`attribute [-simp]`, `true`) and its `addCore` (`false`) of each simproc, in
     /// order: the erased simprocs are those whose last change erased them (`Scope::erased_simprocs`).
@@ -153,6 +158,8 @@ pub struct LocalAttrs {
     erased_instances: LocalEntries<Name>,
     simproc_erasures: LocalEntries<(Name, bool)>,
     red: LocalEntries<(Name, crate::info::Red)>,
+    ext: LocalEntries<crate::info::ExtEntry>,
+    ext_erasures: LocalEntries<(Name, bool)>,
 }
 
 /// Compiler diagnostics for a declaration group. The variants match `Leap.CompileErrors`.
@@ -183,16 +190,23 @@ impl Scope {
         changes.iter().enumerate().filter(|&(i, &(n, erased))| erased && !changes[i + 1..].iter().any(|c| c.0 == n)).map(|(_, c)| c.0)
     }
 
-    fn local_attrs_len(&self) -> [usize; 4] {
-        [self.local_instances.len(), self.erased_instances.len(), self.simproc_erasures.len(), self.local_red.len()]
+    /// Whether the last change of `n` in `ext_erasures` erased it.
+    pub fn ext_erased(&self, n: Name) -> bool {
+        self.ext_erasures.iter().rev().find(|c| c.0 == n).is_some_and(|c| c.1)
+    }
+
+    fn local_attrs_len(&self) -> [usize; 6] {
+        [self.local_instances.len(), self.erased_instances.len(), self.simproc_erasures.len(), self.local_red.len(), self.local_ext.len(), self.ext_erasures.len()]
     }
     /// The local attribute entries added since the lengths `local_attrs_len` gave.
-    fn local_attrs_since(&self, [a, b, c, d]: [usize; 4]) -> LocalAttrs {
+    fn local_attrs_since(&self, [a, b, c, d, e, f]: [usize; 6]) -> LocalAttrs {
         LocalAttrs {
             instances: self.local_instances.since(a),
             erased_instances: self.erased_instances.since(b),
             simproc_erasures: self.simproc_erasures.since(c),
             red: self.local_red.since(d),
+            ext: self.local_ext.since(e),
+            ext_erasures: self.ext_erasures.since(f),
         }
     }
     fn add_local_attrs(&mut self, l: LocalAttrs) {
@@ -200,6 +214,8 @@ impl Scope {
         self.erased_instances.append(&l.erased_instances);
         self.simproc_erasures.append(&l.simproc_erasures);
         self.local_red.append(&l.red);
+        self.local_ext.append(&l.ext);
+        self.ext_erasures.append(&l.ext_erasures);
     }
 
     /// The local entries of `other`, a scope at the same depth.
@@ -210,6 +226,8 @@ impl Scope {
         self.erased_instances.clone_from(&other.erased_instances);
         self.simproc_erasures.clone_from(&other.simproc_erasures);
         self.local_red.clone_from(&other.local_red);
+        self.local_ext.clone_from(&other.local_ext);
+        self.ext_erasures.clone_from(&other.ext_erasures);
         self.local_macros.clone_from(&other.local_macros);
     }
 
@@ -221,6 +239,8 @@ impl Scope {
         self.erased_instances.drop_layers(dropped);
         self.simproc_erasures.drop_layers(dropped);
         self.local_red.drop_layers(dropped);
+        self.local_ext.drop_layers(dropped);
+        self.ext_erasures.drop_layers(dropped);
         self.local_macros.drop_layers(dropped);
     }
 }
