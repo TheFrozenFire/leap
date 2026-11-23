@@ -28,6 +28,9 @@ pub struct Q<'a, H: Host> {
     pub h: &'a mut H,
     /// The variables of the quotation being expanded (`Host::quot_vars`).
     qvars: [Name; 3],
+    /// The `hygiene` option of an enclosing `set_option hygiene … in`, which Lean's quotation elaborator reads
+    /// inside its `withOptions`.
+    hygiene: Option<bool>,
 }
 
 /// A pattern of a syntax match: a quotation's content, `_`, a variable, or `x@p`.
@@ -112,7 +115,10 @@ pub(in crate::elab) fn antiquotation_ids(names: &mut crate::name::Names, stx: &S
 
 impl<'a, H: Host> Q<'a, H> {
     pub fn new(h: &'a mut H) -> Self {
-        Q { h, qvars: [Name::ANON; 3] }
+        Q { h, qvars: [Name::ANON; 3], hygiene: None }
+    }
+    fn hygiene(&self) -> bool {
+        self.hygiene.unwrap_or_else(|| self.h.hygiene())
     }
     fn n(&mut self, s: &str) -> Name {
         self.h.st().names.of(s)
@@ -273,6 +279,17 @@ impl<'a, H: Host> Q<'a, H> {
                     && let Some(r) = self.match_syntax(stx)
                 {
                     return r;
+                }
+                // `set_option hygiene v in e`: `e`'s quotations under the option.
+                if kind == "Lean.Parser.Term.set_option"
+                    && let Stx::Ident(_, _, option, _) = &arg(stx, 1)
+                    && self.h.st_ref().names.display(self.h.st_ref().names.erase_macro_scopes(*option)) == "hygiene"
+                    && let Some(value) = first_atom(&arg(stx, 3)).and_then(|v| match &*v { "true" => Some(true), "false" => Some(false), _ => None })
+                {
+                    let outer = self.hygiene.replace(value);
+                    let a = args.iter().map(|x| self.conv(x)).collect::<R<Vec<_>>>();
+                    self.hygiene = outer;
+                    return Ok(Syntax::with_info(Node::Node(*k, a?), *i));
                 }
                 if kind == "Lean.Parser.Term.fun" && self.is_fun_match_quot(stx) {
                     return self.fun_match_alts(stx);
@@ -522,7 +539,7 @@ impl<'a, H: Host> Q<'a, H> {
         match stx {
             Stx::Ident(_, _, val, own) => {
                 // Without hygiene: no macro scope, and only the identifier's own preresolution.
-                let hygienic = self.h.hygiene();
+                let hygienic = self.hygiene();
                 let pre = if hygienic { self.preresolve(*val, own) } else { own.to_vec() };
                 Ok(T::Ident(*val, pre, hygienic))
             }
@@ -609,7 +626,7 @@ impl<'a, H: Host> Q<'a, H> {
                     crate::pretty::names::to_string(&self.h.st_ref().names, *val)
                 };
                 // Without hygiene: no macro scope, and only the identifier's own preresolution.
-                let pres = if self.h.hygiene() { self.preresolve(*val, own) } else { own.to_vec() };
+                let pres = if self.hygiene() { self.preresolve(*val, own) } else { own.to_vec() };
                 let mut pre = Vec::new();
                 for p in pres {
                     pre.push(match p {
@@ -629,7 +646,7 @@ impl<'a, H: Host> Q<'a, H> {
                 let raw = self.capp("String.toRawSubstring'", vec![raw]);
                 let v = self.q_name(*val);
                 let (ctx, scp) = (Syntax::ident(self.qvars[2]), Syntax::ident(self.qvars[1]));
-                let scoped = if self.h.hygiene() { self.capp("Lean.addMacroScope", vec![ctx, v, scp]) } else { v };
+                let scoped = if self.hygiene() { self.capp("Lean.addMacroScope", vec![ctx, v, scp]) } else { v };
                 let pre = self.q_list(pre);
                 Ok(self.capp("Lean.Syntax.ident", vec![info, raw, scoped, pre]))
             }
@@ -1622,5 +1639,14 @@ impl<H: Host> Q<'_, H> {
     /// A literal pattern's value (`isLit?`): the atom's text.
     fn lit_value(&mut self, _kind: Name, v: &str) -> R<Syntax> {
         Ok(self.str_lit(v))
+    }
+}
+
+/// The text of the first atom of `stx`.
+fn first_atom(stx: &Stx) -> Option<std::rc::Rc<str>> {
+    match stx {
+        Stx::Atom(_, v) => Some(v.clone()),
+        Stx::Node(_, _, args) => args.iter().find_map(first_atom),
+        _ => None,
     }
 }
