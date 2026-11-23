@@ -42,10 +42,14 @@ declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/Com
 # file_build BIN P DIR [MODULE...]: BIN's file build of project P into DIR, its log in DIR.log. The build runs in a
 # cgroup of its own (a scope of the user's systemd), and DIR/memory.json gets the kernel's high-water mark of the memory
 # charged to it, the build's processes together (cgroup memory.peak), as peakCgroup: unlike the build's own samples of
-# its process tree's PSS, it misses no short peak of a child.
+# its process tree's PSS, it misses no short peak of a child. The build starts with an empty page cache: the kernel
+# charges a file's cached pages to the cgroup that read it first, so pages an earlier build left cached would be
+# missing from this one's peak.
 file_build() {
   local bin=$1 p=$2 d=$3
   shift 3
+  sync
+  echo 1 | sudo -n tee /proc/sys/vm/drop_caches > /dev/null
   PEAK=$d.peak XDG_RUNTIME_DIR=/run/user/$(id -u) LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$image" \
     /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c \
     '"$@"; status=$?; cat "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.peak" > "$PEAK"; exit $status' _ \
