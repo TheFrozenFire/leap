@@ -400,6 +400,9 @@ vm_release() {
     ttl=$WARM_TTL
   fi
   [ -z "${LEASE_HEARTBEAT:-}" ] || { kill "$LEASE_HEARTBEAT" 2>/dev/null || true; LEASE_HEARTBEAT=; }
+  # A job that left the disk below the lease minimum leaves it trimmed (vm-setup.sh removes what can be made again):
+  # no VM waits for its idle stop, or stays stopped, with its disk nearly full.
+  vm_disk_has_room "$1" 2> /dev/null || vm_setup "$1" || say "could not trim the disk of $1"
   bo extend "$1" --ttl "$ttl" > /dev/null || say "could not set the idle stop of $1"
 }
 
