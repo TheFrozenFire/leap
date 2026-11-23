@@ -2932,11 +2932,11 @@ fn install_state<C: Core>(rt: &mut Rt<H<C>>, index: usize, input: State, path: &
 }
 
 /// The cached state `s` of extension `i` with the records the current module has added since it was built, each
-/// entry added as Lean's `PersistentEnvExtension.addEntry` adds it.
+/// entry added as Lean's `PersistentEnvExtension.addEntry` adds it. Runs after `pending_records`, which names the
+/// current module's record log.
 fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
     let Some(&(p, n)) = rt.host.exts.applied.get(&i) else { return Ok(s) };
-    let current = { let e = rt.elab(); e.m.st_ref().names.display(e.module) };
-    let recs = super::records_of(&current, n);
+    let recs = super::records_of(&rt.host.exts.record_module.as_ref().expect("current module").1, n);
     if recs.is_empty() {
         return Ok(s);
     }

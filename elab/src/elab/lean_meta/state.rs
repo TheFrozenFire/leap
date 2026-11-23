@@ -698,6 +698,13 @@ pub(super) fn isolated<C: Core, T>(rt: &mut Rt<MetaHost<C>>, f: impl FnOnce(&mut
 
 /// The engine's metavariable state as a Lean `MetavarContext`, made the first version.
 pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
+    let m = record_base(rt)?;
+    write_back(rt, m, roots)
+}
+
+/// Record the engine's current state as a base version: an empty Lean context that the engine's metavariables are
+/// not in. Returns that context (owned).
+fn record_base<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
     // Each saved base has an identity of its own, even at depth zero with both counters zero.
     let m = unsafe { exclusive(empty_context(rt)?) };
     let depth = depth_of(m);
@@ -711,7 +718,7 @@ pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
     let pending = pending_of(rt);
     rt.host.sync.record(Version { obj: m, saved: Some(saved), mvars: n, open: im::HashSet::new(), lmvars: im::HashSet::new(), lopen: im::HashSet::new(), llog: 0, depth, skipped, renamed: rt.host.hs.renamed.len(), pending });
     rt.host.sync.scanned_revision = None;
-    write_back(rt, m, roots)
+    Ok(m)
 }
 
 /// The engine's metavariables Lean code reaches from `roots` and from the values of `fresh` (new assignments):
@@ -1018,6 +1025,11 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         let sync = &mut rt.host.sync;
         sync.expr_indices.next = sync.expr_indices.next.max(unbx(ctor_get(m, mctx::MVAR_COUNTER)));
         sync.level_indices.next = sync.level_indices.next.max(unbx(ctor_get(m, mctx::LMVAR_COUNTER)));
+    }
+    // Lean code that runs outside any native frame (an `Elab.async` task, such as the linters' under
+    // `runLintersAsync`) makes its contexts from an empty one, as a frame's base is.
+    if rt.host.sync.versions.is_empty() {
+        dec(record_base(rt)?);
     }
     let top = rt.host.sync.versions.len() - 1;
     if rt.host.sync.versions[top].obj == m {

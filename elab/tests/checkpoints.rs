@@ -33,6 +33,12 @@ fn backtracking_lean_code_sees_what_it_kept() {
     check_project(&[("CompPoly", include_str!("fixtures/epoch_backtracking.lean"))]);
 }
 
+/// A file that sets `Elab.async` itself runs Lean code outside the native elaborator's frames (its linters' tasks).
+#[test]
+fn file_setting_elab_async_builds() {
+    check_project(&[("CompPoly", include_str!("fixtures/elab_async_option.lean"))]);
+}
+
 #[test]
 fn declarations_compile_in_their_own_module() {
     let project = check_project(&[
