@@ -65,6 +65,11 @@ fn remove_if_present(path: &Path) -> std::io::Result<()> {
 pub(crate) fn supervise(args: &[String]) -> i32 {
     let out = Path::new(args.get(5).expect("build PROJECT EXPORT META PARSE KERNEL OUT [MODULE…]"));
     fs::create_dir_all(out).expect("create OUT");
+    if std::env::var_os("LEAP_BUILD_STRIPE").is_none()
+        && let Some(lanes) = std::env::var("LEAP_BUILD_LANES").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&n| n > 1)
+    {
+        return lanes::run(args, out, lanes);
+    }
     let work = out.join(format!(".recovery-{}", std::process::id()));
     fs::create_dir(&work).expect("create build recovery directory");
     let work = WorkDir(work.canonicalize().expect("build recovery directory"));
@@ -218,5 +223,53 @@ impl Recovery {
         if let Some(dir) = &self.dir {
             remove_if_present(&dir.join("active.json")).expect("clear build position");
         }
+    }
+}
+
+/// A build split over lanes: each a supervisor of its own, building the modules it claims and restoring the others
+/// from the lanes' shared checkpoints (`checkpoint::Lane`). OUT gets the modules' outputs and their status rows in
+/// build order.
+mod lanes {
+    use std::{fs, path::Path, process::Command};
+
+    pub(super) fn run(args: &[String], out: &Path, lanes: usize) -> i32 {
+        let root = out.join("lanes");
+        if root.exists() { fs::remove_dir_all(&root).expect("discard earlier lanes"); }
+        let checkpoints = root.join("checkpoints");
+        fs::create_dir_all(&checkpoints).expect("create lane checkpoints");
+        let exe = std::env::current_exe().expect("this executable");
+        let mut children = Vec::new();
+        for i in 0..lanes {
+            let mut lane_args = args.to_vec();
+            lane_args[5] = root.join(i.to_string()).to_string_lossy().into_owned();
+            let child = Command::new(&exe).arg("build").args(&lane_args)
+                .env("LEAP_BUILD_STRIPE", format!("{i}/{lanes}")).env("LEAP_BUILD_CHECKPOINTS", &checkpoints)
+                .spawn().expect("start a build lane");
+            children.push(child);
+        }
+        let mut code = 0;
+        for mut c in children {
+            let status = c.wait().expect("wait for a build lane");
+            if !status.success() { code = status.code().unwrap_or(1); }
+        }
+        // Status rows in build order, from the checkpoints every lane published.
+        let mut rows: Vec<(usize, String)> = fs::read_dir(&checkpoints).expect("lane checkpoints").filter_map(|e| {
+            let e = e.ok()?;
+            let k: usize = e.file_name().to_str()?.parse().ok()?;
+            Some((k, fs::read_to_string(e.path().join("status.json")).ok()?))
+        }).collect();
+        rows.sort_by_key(|r| r.0);
+        fs::write(out.join("status.jsonl"), rows.into_iter().map(|r| r.1).collect::<String>()).expect("write status.jsonl");
+        // Each module's outputs, from the lane that built it.
+        for i in 0..lanes {
+            let Ok(dir) = fs::read_dir(root.join(i.to_string())) else { continue };
+            for e in dir.flatten() {
+                let name = e.file_name();
+                if !e.path().is_file() || !name.to_string_lossy().contains('.') || name == "status.jsonl" { continue; }
+                let target = out.join(&name);
+                if !target.exists() { let _ = fs::hard_link(e.path(), &target); }
+            }
+        }
+        code
     }
 }

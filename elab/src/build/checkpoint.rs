@@ -33,35 +33,26 @@ impl Stripe {
         Some(Self { dir, index, count })
     }
 
-    /// Distribute modules of similar import depth across workers. Within a worker, load
-    /// only the unfinished module's imports before advancing to its next assigned module.
-    pub(super) fn plan(&self, layout: &Layout, selected: &[bool]) -> (Vec<usize>, Vec<bool>) {
-        fn visit(layout: &Layout, k: usize, seen: &mut [bool], order: &mut Vec<usize>) {
-            if std::mem::replace(&mut seen[k], true) { return; }
-            for &(j, _) in &layout.imports[k] {
-                if j >= layout.deps { visit(layout, j, seen, order); }
-            }
-            order.push(k);
+    /// The lane's plan: every selected module in build order (the imports it plans views and the meta layer for), and
+    /// the scheduler that hands out the modules it builds or restores.
+    pub(super) fn plan(&self, layout: &Layout, selected: &[bool], project: &Path) -> (Vec<usize>, Lane) {
+        let order: Vec<usize> = (layout.deps..layout.names.len()).filter(|&k| selected[k]).collect();
+        (order, Lane::new(self, layout, selected, project))
+    }
+
+    fn published(&self, k: usize) -> bool { self.dir.join(k.to_string()).join("status.json").is_file() }
+
+    /// Claim module `k` for this lane: false when another lane has.
+    fn claim(&self, k: usize) -> bool {
+        match fs::OpenOptions::new().write(true).create_new(true).open(self.dir.join(format!("claim-{k}"))) {
+            Ok(mut f) => { std::io::Write::write_all(&mut f, self.index.to_string().as_bytes()).expect("write module claim"); true }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => false,
+            Err(err) => panic!("claim module {k}: {err}"),
         }
-        let mut depth = vec![0; layout.names.len()];
-        let mut roots = Vec::new();
-        for k in layout.deps..layout.names.len() {
-            if selected[k] {
-                depth[k] = 1 + layout.imports[k].iter().map(|&(j, _)| depth[j]).max().unwrap_or(0);
-                roots.push(k);
-            }
-        }
-        roots.sort_by_key(|&k| (depth[k], k));
-        let mut owned = vec![false; layout.names.len()];
-        let mut seen = vec![false; layout.names.len()];
-        let mut order = Vec::new();
-        for &k in roots.iter().skip(self.index).step_by(self.count) {
-            owned[k] = true;
-            if !self.dir.join(k.to_string()).join("status.json").is_file() {
-                visit(layout, k, &mut seen, &mut order);
-            }
-        }
-        (order, owned)
+    }
+
+    fn claimed_by(&self, k: usize) -> Option<usize> {
+        fs::read_to_string(self.dir.join(format!("claim-{k}"))).ok()?.trim().parse().ok()
     }
 
     pub(super) fn load(&self, k: usize, wait: bool) -> Option<Value> {
@@ -172,6 +163,84 @@ impl Stripe {
         }
         fs::write(staging.join("status.json"), format!("{row}\n")).expect("write checkpoint status");
         fs::rename(staging, self.dir.join(k.to_string())).expect("publish module checkpoint");
+    }
+}
+
+/// One lane's share of a build with others: it claims the ready module with the longest remaining import path, then
+/// restores the imports it lacks from their checkpoints and builds it. Lanes share nothing but the checkpoint directory.
+pub(super) struct Lane {
+    selected: Vec<bool>,
+    /// Each module's source size plus its heaviest chain of importers'.
+    priority: Vec<u64>,
+    /// The modules this lane builds.
+    pub(super) owned: Vec<bool>,
+    /// The modules this lane holds or has queued, built or restored.
+    local: Vec<bool>,
+    queue: std::collections::VecDeque<usize>,
+    deps: usize,
+    imports: Vec<Vec<usize>>,
+}
+
+impl Lane {
+    fn new(stripe: &Stripe, layout: &Layout, selected: &[bool], project: &Path) -> Self {
+        let n = layout.names.len();
+        let imports: Vec<Vec<usize>> = layout.imports.iter().map(|is| is.iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps).collect()).collect();
+        let mut importers = vec![Vec::new(); n];
+        for k in layout.deps..n {
+            if selected[k] { for &j in &imports[k] { importers[j].push(k); } }
+        }
+        let mut priority = vec![0u64; n];
+        for k in (layout.deps..n).rev() {
+            if !selected[k] { continue; }
+            let source = project.join(layout.names[k].replace('.', "/")).with_extension("lean");
+            let weight = fs::metadata(&source).map_or(1, |m| m.len().max(1));
+            priority[k] = weight + importers[k].iter().map(|&d| priority[d]).max().unwrap_or(0);
+        }
+        let mut lane = Lane { selected: selected.to_vec(), priority, owned: vec![false; n], local: vec![false; n],
+            queue: Default::default(), deps: layout.deps, imports };
+        // A restarted lane takes back the modules it claimed and has not published.
+        for k in layout.deps..n {
+            if selected[k] && !stripe.published(k) && stripe.claimed_by(k) == Some(stripe.index) { lane.enqueue(k); }
+        }
+        lane
+    }
+
+    /// Queue `k` to build after the imports this lane does not hold yet, in build order.
+    fn enqueue(&mut self, k: usize) {
+        let mut need = Vec::new();
+        let mut todo = self.imports[k].clone();
+        while let Some(j) = todo.pop() {
+            if self.local[j] { continue; }
+            self.local[j] = true;
+            need.push(j);
+            todo.extend(self.imports[j].iter().copied());
+        }
+        need.sort_unstable();
+        self.queue.extend(need);
+        self.owned[k] = true;
+        self.local[k] = true;
+        self.queue.push_back(k);
+    }
+
+    /// The next module to restore or build, waiting for other lanes' checkpoints; none once every module is published.
+    pub(super) fn next(&mut self, stripe: &Stripe) -> Option<usize> {
+        loop {
+            if let Some(k) = self.queue.pop_front() { return Some(k); }
+            let mut best: Option<usize> = None;
+            let mut unfinished = false;
+            for k in self.deps..self.selected.len() {
+                if !self.selected[k] || self.local[k] || stripe.published(k) { continue; }
+                unfinished = true;
+                if stripe.claimed_by(k).is_some() || !self.imports[k].iter().all(|&j| stripe.published(j)) { continue; }
+                if best.is_none_or(|b| self.priority[k] > self.priority[b]) { best = Some(k); }
+            }
+            match best {
+                Some(k) if stripe.claim(k) => self.enqueue(k),
+                Some(_) => {}
+                None if unfinished => std::thread::sleep(Duration::from_millis(20)),
+                None => return None,
+            }
+        }
     }
 }
 
