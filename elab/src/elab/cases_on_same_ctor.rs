@@ -333,7 +333,7 @@ impl<C: Core> Elab<C> {
         };
         let rec = self.matcher_record(decl, &mi);
         self.m.info_mut().matchers.insert(decl, mi);
-        self.new_entries.push(rec);
+        self.pend_entry(rec);
         Ok(())
     }
 }

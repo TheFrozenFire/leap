@@ -43,6 +43,11 @@ pub trait Core: 'static {
     fn realization_environment(&mut self, imported: bool) -> crate::meta::realize::Environment;
     fn fork_realization(&mut self, env: &crate::meta::realize::Environment) -> Self;
     fn restore_realization(&mut self, inner: Self);
+    /// The engine itself.
+    fn engine(&mut self) -> &mut Meta;
+    /// An engine of `of`'s names and known constants holding nothing else, to hold another engine's data while that
+    /// one lends it (`std::mem::swap` with [`Core::engine`]).
+    fn vacant(of: &Meta) -> Self;
     /// A persistent environment checkpoint, independent of metavariable assignments.
     fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint;
     /// Declarations and overlay records appended since a checkpoint, to resume the suspended branch.
@@ -131,6 +136,11 @@ pub trait Core: 'static {
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
     /// force at once.
     fn add_entry(&mut self, r: &crate::record::Record);
+    /// Log a record for the meta layer's states of the current module, in force for Lean code from now on
+    /// (`Meta::log_entry`); `add_logged_entry` takes it up natively.
+    fn log_entry(&mut self, r: &crate::record::Record);
+    /// `add_entry` of a record `log_entry` logged.
+    fn add_logged_entry(&mut self, r: &crate::record::Record);
     /// `add_entry` of a record whose entry the meta layer's extension state already holds (Lean code made it).
     fn add_held_entry(&mut self, r: &crate::record::Record);
     /// Take records in Lean environment layer `layer` from now on (`Meta::enter_record_layer`).
@@ -526,6 +536,8 @@ impl Core for Meta {
     fn realization_environment(&mut self, imported: bool) -> crate::meta::realize::Environment { Meta::realization_environment(self, imported) }
     fn fork_realization(&mut self, env: &crate::meta::realize::Environment) -> Self { Meta::fork_realization(self, env) }
     fn restore_realization(&mut self, inner: Self) { Meta::restore_realization(self, inner) }
+    fn engine(&mut self) -> &mut Meta { self }
+    fn vacant(of: &Meta) -> Self { Meta::vacant(of) }
     fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint { Meta::environment_checkpoint(self) }
     fn branch_entries(&self, base: &crate::meta::realize::Checkpoint) -> crate::meta::realize::BranchEntries { Meta::branch_entries(self, base) }
     fn resume_branch_entries(&mut self, entries: &crate::meta::realize::BranchEntries) { Meta::resume_branch_entries(self, entries); }
@@ -690,6 +702,12 @@ impl Core for Meta {
     }
     fn add_entry(&mut self, r: &crate::record::Record) {
         Meta::add_entry(self, r)
+    }
+    fn log_entry(&mut self, r: &crate::record::Record) {
+        Meta::log_entry(self, r)
+    }
+    fn add_logged_entry(&mut self, r: &crate::record::Record) {
+        Meta::add_logged_entry(self, r)
     }
     fn enter_record_layer(&mut self, layer: crate::record::RecordLayer) -> (crate::record::RecordLayer, bool) {
         Meta::enter_record_layer(self, layer)

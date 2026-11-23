@@ -1929,7 +1929,7 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
     messages := ← currentMessages
     scopes := mkScope s.scopeHeader opts s.currNamespace s.openDecls s.levelNames s.varDecls s.varUIds s.includedVars s.omittedVars
       s.isNoncomputableSection s.isPublic s.isMetaSection s.expose :: s.outerScopes
-    nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix } }
+    nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix }, auxDeclNGen := ← auxDeclNGen }
   return (ctx, st)
 
 unsafe def sameScopesUnsafe (a b : List Command.Scope) : Bool := ptrAddrUnsafe a == ptrAddrUnsafe b
@@ -1946,16 +1946,23 @@ def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
   let (ctx, st) ← s.command
   let scopes0 := st.scopes
   let initial := st.messages
-  -- `elabCommand`'s `addTraceAsMessages`: the command's traces become its messages, whatever it throws.
-  let run : Command.CommandElabM Bool := try (try cmd stx finally addTraceAsMessages); pure true catch ex =>
-    if let .internal id _ := ex then
-      if id == unsupportedSyntaxExceptionId then return false
-    logException ex
-    pure true
+  -- `elabCommand`: the command's exception logged (`withLogging`), then its traces become its messages
+  -- (`addTraceAsMessages`), whatever it throws.
+  let body : Command.CommandElabM Bool := do
+    try
+      cmd stx
+      pure true
+    catch ex =>
+      if let .internal id _ := ex then
+        if id == unsupportedSyntaxExceptionId then return false
+      logException ex
+      pure true
+  let run : Command.CommandElabM Bool := tryFinally body addTraceAsMessages
   match ← (run.run ctx |>.run st).toBaseIO with
   | .ok (false, _) => return none
   | .ok (true, st) =>
     captureFrontendTrace st.traceState
+    setAuxDeclNGen st.auxDeclNGen
     commitMessages initial st.messages
     -- The scopes the command leaves, when it changed them (`modifyScope`, scope commands it ran).
     let scopes := if sameScopes st.scopes scopes0 then none else some st.scopes
@@ -2175,6 +2182,20 @@ def importedConstantMap (moduleData : Array ModuleData) : Std.HashMap Name Const
           if Lean.subsumesInfo map cinfo cinfoPrev then
             map := map.insert cname cinfo
   return map
+
+/-- The empty collection of constants of `Environment.asyncConstsMap` at one level. -/
+private def emptyAsyncConsts : AsyncConsts := default
+
+/-- `aconsts`, a collection of constants of `Environment.asyncConstsMap` at one level, with the current module's constants
+`entries` it lacks, in their order: each with the constants added on the elaboration branch of its own it has (a theorem
+`elabAsync` elaborates), in the branch's order and itself among them, or with none. -/
+private def addAsyncConsts (aconsts : AsyncConsts) (entries : Array (ConstantInfo × Array ConstantInfo)) : AsyncConsts :=
+  entries.foldl (init := aconsts) fun aconsts (info, branch) =>
+    if (aconsts.find? info.name).isSome then aconsts
+    else aconsts.add <| asyncConst info <| branch.foldl (init := default) fun nested c => nested.add (asyncConst c default)
+where
+  asyncConst (info : ConstantInfo) (nested : AsyncConsts) : AsyncConst :=
+    { constInfo := .ofConstantInfo info, exts? := none, aconstsImpl := .pure <| .mk nested }
 
 /-- The entries of the current module that extension `ext` exports (its `exportEntriesFn` on `env`'s state). -/
 unsafe def moduleEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) :
@@ -3167,16 +3188,6 @@ def equationOptions (env : Environment) (decl : Name) : Array (String × String)
 /-- Query this runtime's registered equation getters, newest first. -/
 def queryEqns (s : FrameSpec) (decl : Name) : IO (Out (Option (Array Name))) :=
   runFrame s do Meta.getEqnsFor? decl
-
-/-- `congrKindsExt.insert` of a congruence theorem the native elaborator realized for Lean code, as the reserved-name
-action's `modifyEnv` does. -/
-def publishCongrKinds (env : Environment) (n : Name) (kinds : Array String) : IO Environment := do
-  return congrKindsExt.insert env n (← IO.ofExcept (kinds.mapM congrKindOfString))
-
-/-- Install the equation attributes inferred by a native realization in its Lean caller's environment. -/
-def publishEquationTags (env : Environment) (strict backward : Array Name) : Environment :=
-  let env := strict.foldl (fun env n => defeqAttr.ext.addEntry (asyncDecl := n) env n) env
-  backward.foldl (fun env n => backwardDefeqAttr.ext.addEntry (asyncDecl := n) env n) env
 
 /-- Save equation-affecting options and enable the clique's realizations in elaboration order. -/
 def finishPreDefRealizations : Command.CommandElab := fun actions => Command.liftTermElabM do

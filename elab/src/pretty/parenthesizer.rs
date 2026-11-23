@@ -115,10 +115,10 @@ impl<'a, 'b> Parenthesizer<'a, 'b> {
     }
 
     fn names(&self) -> &Names {
-        self.src.names
+        self.src.names()
     }
     fn n(&mut self, s: &str) -> Name {
-        self.src.names.of(s)
+        self.src.names_mut().of(s)
     }
     fn g(&self) -> &Graph {
         &self.ps.g
@@ -509,7 +509,7 @@ impl<'a, 'b> Parenthesizer<'a, 'b> {
     /// the namespaces open where it is.
     fn hygiene_info(&mut self) -> Stx {
         let n = {
-            let names = &mut self.src.names;
+            let names = self.src.names_mut();
             let at = names.str(Name::ANON, "_@");
             let m = names.str(at, "UnhygienicMain");
             let h = names.str(m, "_hyg");

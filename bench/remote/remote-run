@@ -73,12 +73,16 @@ if is_host "$id"; then
     build=$(mktemp)
     tmps+=("$build")
     # A target per slot and checkout (KEY, the checkout's path): cargo leaves a path dependency's directory out of its
-    # identity and trusts source mtimes, so another checkout's build of lean-rt would pass for this one's. Cargo checks
-    # need metadata, not incremental codegen.
+    # identity and trusts source mtimes, so another checkout's build of lean-rt would pass for this one's. Within the
+    # target, freshness follows the sources' content (check-fresh.py): a file that changed since the target's last check
+    # is touched first, whatever its mtime. Cargo checks need metadata, not incremental codegen.
+    target=$HOME/code/leap-scratch/check-target/$id/$key
+    python3 "$REMOTE_DIR/check-fresh.py" "$top" "$target/sources.json" ||
+      { say "could not hash $top's sources for the check"; exit 1; }
     host_run "$id" bash -c '
       cd "$1/elab" && CARGO_TARGET_DIR="$2" CARGO_INCREMENTAL=0 cargo check -q &&
         cd lean-meta && lake build -q
-    ' _ "$top" "$HOME/code/leap-scratch/check-target/$id/$key" > "$build" 2>&1 ||
+    ' _ "$top" "$target" > "$build" 2>&1 ||
       { cat "$build" >&2; exit 1; }
   fi
   ran=1
@@ -107,8 +111,8 @@ top=$1 ref=$2
 for J in /home/agent/.remote-jobs/build /home/agent/.remote-jobs/current; do
   [ ! -s $J/pgid ] || [ -e $J/status ] || kill -- -"$(cat $J/pgid)" 2>/dev/null || true
 done
-# The checkout's path holds a worktree of the clone, or one is made there: over a directory already at the path (a
-# kernel VM's seed puts con-leche's Lake package at pf-SEM3's) the worktree's link is moved in, so that the checkout
+# The checkout's path holds a worktree of the clone, or one is made there: over a directory already at the path the
+# worktree's link is moved in, so that the checkout
 # keeps what is there besides the tracked files (Lake's packages and builds); a broken link is replaced.
 if [ "$(git -C "$top" rev-parse --show-toplevel 2>/dev/null)" != "$top" ]; then
   [ ! -f "$top/.git" ] || rm "$top/.git"
@@ -201,7 +205,7 @@ fi
 if [ -n "${REMOTE_DEPS_CHECKPOINT:-}" ]; then
   mkdir -p "$REMOTE_DEPS_CHECKPOINT"
   vm_ssh "$id" "mkdir -p $J/checkpoints"
-  vm_rsync "$id" -az --include='/[0-9]*/***' --exclude='*' "$REMOTE_DEPS_CHECKPOINT/" "$id:$J/checkpoints/"
+  vm_rsync "$id" -az --include='/[0-9]*/***' --include='/artifacts/' --include='/artifacts/*.leap' --exclude='*' "$REMOTE_DEPS_CHECKPOINT/" "$id:$J/checkpoints/"
 fi
 vm_ssh "$id" "cat > $J/wrap.sh" <<'EOF'
 J=/home/agent/.remote-jobs/current
