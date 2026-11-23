@@ -289,6 +289,13 @@ impl<C: Core> Elab<C> {
         self.decl_name = Name::ANON;
         // Each command lifts term elaboration into a fresh Meta.State, even when it declares no constants.
         self.m.reset_command_caches();
+        // A command of the file sees no auxiliary declaration of an earlier command's overlay, as a declaration starts
+        // without one (`Meta::reset`): those the module keeps are its constants, the others left with the Lean
+        // environments that had them (`#eval`'s matchers). A command Lean code runs keeps its caller's, which the
+        // caller's messages may still show.
+        if !super::lean_meta::in_forwarded_command::<C>() {
+            self.m.truncate_aux(0);
+        }
         // The section variables' locals are the declaration's (`runTermElabM`'s `sectionFVars`).
         self.section_fvars.clear();
         // `elabCommandUsing`'s `withInfoTreeContext`: the command's trees under its node, in its context.
