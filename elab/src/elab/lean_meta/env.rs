@@ -291,6 +291,8 @@ impl BoundConstants {
 /// them, and its answer.
 struct FindMemo {
     slots: Box<[FindEntry]>,
+    /// The slots filled since the last `clear`.
+    filled: Vec<u32>,
     stamp: Option<FindStamp>,
     /// The number of stamps so far: the entries made under the current one have it.
     generation: u64,
@@ -311,12 +313,12 @@ struct FindEntry {
     value: O,
 }
 
-const FIND_MEMO_BITS: u32 = 9;
+const FIND_MEMO_BITS: u32 = 12;
 const NO_FIND: FindEntry = FindEntry { name: std::ptr::null_mut(), consts: std::ptr::null_mut(), public: false, generation: 0, value: std::ptr::null_mut() };
 
 impl Default for FindMemo {
     fn default() -> Self {
-        Self { slots: vec![NO_FIND; 1 << FIND_MEMO_BITS].into_boxed_slice(), stamp: None, generation: 0 }
+        Self { slots: vec![NO_FIND; 1 << FIND_MEMO_BITS].into_boxed_slice(), filled: Vec::new(), stamp: None, generation: 0 }
     }
 }
 
@@ -325,15 +327,15 @@ impl FindMemo {
         (name as usize ^ (consts as usize).rotate_left(29)).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (usize::BITS - FIND_MEMO_BITS)
     }
 
-    /// The generation of the entries made under the engine's current lookup state, with bindings `added_at`.
-    fn generation(&mut self, found: &crate::meta::Found, revision: crate::meta::FindRevision, added_at: &Bindings) -> u64 {
-        if let Some(s) = &self.stamp
-            && std::rc::Rc::ptr_eq(&s.found, found) && s.revision == revision && s.added_at.ptr_eq(added_at)
-        {
-            return self.generation;
-        }
+    /// Whether the current stamp is the engine's lookup state, with bindings `added_at`.
+    fn stamped(&self, found: &crate::meta::Found, revision: crate::meta::FindRevision, added_at: &Bindings) -> bool {
+        self.stamp.as_ref().is_some_and(|s| std::rc::Rc::ptr_eq(&s.found, found) && s.revision == revision && s.added_at.ptr_eq(added_at))
+    }
+
+    /// The generation of the entries made under the stamp of another lookup state.
+    fn restamp(&mut self, found: crate::meta::Found, revision: crate::meta::FindRevision, added_at: Bindings) -> u64 {
         self.generation += 1;
-        self.stamp = Some(FindStamp { found: found.clone(), added_at: added_at.clone(), revision });
+        self.stamp = Some(FindStamp { found, added_at, revision });
         self.generation
     }
 
@@ -344,7 +346,9 @@ impl FindMemo {
 
     fn insert(&mut self, name: O, consts: O, public: bool, generation: u64, value: O) {
         for o in [name, consts, value] { inc(o); }
-        let old = std::mem::replace(&mut self.slots[Self::slot(name, consts)], FindEntry { name, consts, public, generation, value });
+        let i = Self::slot(name, consts);
+        let old = std::mem::replace(&mut self.slots[i], FindEntry { name, consts, public, generation, value });
+        if old.name.is_null() { self.filled.push(i as u32); }
         Self::release(old);
     }
 
@@ -355,8 +359,8 @@ impl FindMemo {
     }
 
     fn clear(&mut self) {
-        for e in self.slots.iter_mut() {
-            Self::release(std::mem::replace(e, NO_FIND));
+        for i in std::mem::take(&mut self.filled) {
+            Self::release(std::mem::replace(&mut self.slots[i as usize], NO_FIND));
         }
         self.stamp = None;
     }
@@ -2021,6 +2025,17 @@ pub(super) fn has_current_type_binding<C: Core>(rt: &mut Rt<H<C>>, env: O, name:
         && (!public || rt.elab().m.contains_public(n))
 }
 
+/// The generation of `FindMemo`'s entries made under the engine's current lookup state.
+fn memo_generation<C: Core>(h: &mut H<C>) -> u64 {
+    let (found, revision) = h.elab_ref().m.find_revision();
+    if h.exts.find_memo.stamped(found, revision, &h.exts.added_at) {
+        return h.exts.find_memo.generation;
+    }
+    let found = found.clone();
+    let added_at = h.exts.added_at.map.clone();
+    h.exts.find_memo.restamp(found, revision, added_at)
+}
+
 /// A retained constant, after this environment's visibility and hidden-target checks.
 pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<Option<Constant>> {
     check_env(env)?;
@@ -2040,11 +2055,8 @@ pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<
     let public = exporting(env);
     let current = id == 0 || rt.host.exts.realizations.active() == id;
     let memo = (current && !is_scalar(name)).then(|| {
-        let (found, revision) = rt.host.elab_ref().m.find_revision();
-        let found = found.clone();
-        let exts = &mut rt.host.exts;
-        let generation = exts.find_memo.generation(&found, revision, &exts.added_at);
-        (generation, exts.find_memo.get(name, consts, public, generation))
+        let generation = memo_generation(&mut rt.host);
+        (generation, rt.host.exts.find_memo.get(name, consts, public, generation))
     });
     if let Some((_, Some(value))) = memo {
         rt.host.grind_simprocs.read_constant(name, Some(value));
@@ -2072,14 +2084,10 @@ pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<
     };
     if let (Some((generation, None)), Some(c)) = (memo, &value) {
         let bindings = unsafe { &(*(external_data(consts) as *const Constants)).bindings };
-        let m = &rt.host.elab_ref().m;
-        if !bindings.contains_key(&n.0) && !rt.host.exts.added_at.contains_key(&n.0) && m.finds_imported(n) {
-            let (found, revision) = m.find_revision();
-            let found = found.clone();
-            let exts = &mut rt.host.exts;
-            if exts.find_memo.generation(&found, revision, &exts.added_at) == generation {
-                exts.find_memo.insert(name, consts, public, generation, c.0);
-            }
+        if !bindings.contains_key(&n.0) && !rt.host.exts.added_at.contains_key(&n.0) && rt.host.elab_ref().m.finds_imported(n)
+            && memo_generation(&mut rt.host) == generation
+        {
+            rt.host.exts.find_memo.insert(name, consts, public, generation, c.0);
         }
     }
     rt.host.grind_simprocs.read_constant(name, value.as_ref().map(|c| c.0));
@@ -5515,7 +5523,7 @@ mod import_tests {
         let (name, consts, value) = (mk(0, &[], 0), mk(0, &[], 0), mk(0, &[], 0));
         let stamp = |memo: &mut FindMemo, m: &crate::meta::Meta, b: &Bindings| {
             let (found, revision) = m.find_revision();
-            memo.generation(&found.clone(), revision, b)
+            if memo.stamped(found, revision, b) { memo.generation } else { memo.restamp(found.clone(), revision, b.clone()) }
         };
         let g = stamp(&mut memo, &m, &bindings);
         memo.insert(name, consts, false, g, value);
