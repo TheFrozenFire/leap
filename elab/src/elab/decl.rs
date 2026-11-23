@@ -251,11 +251,11 @@ impl<C: Core> Elab<C> {
         self.lean_code_aux(d.name);
         if let Some(mi) = matcher {
             let prev = self.m.info_mut().matchers.insert(d.name, mi);
-            self.aux_restore.push(AuxRestore::Matcher(d.name, prev));
+            self.note_aux_registration(AuxRestore::Matcher(d.name, prev));
         }
         if let Some(r) = red {
             let prev = self.m.info_mut().red.insert(d.name, r);
-            self.aux_restore.push(AuxRestore::Red(d.name, prev));
+            self.note_aux_registration(AuxRestore::Red(d.name, prev));
         }
         self.aux_decls.push(d);
     }
@@ -658,6 +658,12 @@ impl<C: Core> Elab<C> {
             let id = o.arg(0);
             let ns = self.resolve_namespace_id(&id)?[0];
             self.lint_open_namespace(&id, &[ns])?;
+            // `resolveId` of each hidden name: it must name a declaration of `ns` (an alias included).
+            for i in o.arg(2).args() {
+                if i.ident_name().is_some() {
+                    self.resolve_name_using_namespaces(&[ns], i)?;
+                }
+            }
             let hidden: Vec<Name> = o.arg(2).args().iter().filter_map(|i| i.ident_name()).collect();
             std::rc::Rc::make_mut(&mut self.scope.opens).push(OpenDecl::Simple(ns, hidden));
             self.scope_open(ns);
@@ -667,9 +673,9 @@ impl<C: Core> Elab<C> {
             self.lint_open_namespace(&id, &[ns])?;
             for item in o.arg(2).args() {
                 if item.kind() == self.k.open_renaming_item {
-                    let from = item.arg(0).ident_name().unwrap_or(Name::ANON);
+                    // `resolveId`: the declaration `ns ++ from`, or what it resolves to (an alias).
                     let to = item.arg(2).ident_name().unwrap_or(Name::ANON);
-                    let full = self.m.st().names.append(ns, from);
+                    let full = self.resolve_name_using_namespaces(&[ns], &item.arg(0))?;
                     std::rc::Rc::make_mut(&mut self.scope.opens).push(OpenDecl::Explicit(to, full));
                 }
             }
@@ -1443,6 +1449,9 @@ impl<C: Core> Elab<C> {
         // The body under `withDeclName`: a fresh name generator, whose child the branch takes (`mkChild` of index 1).
         let aux_lemmas = self.module_aux_lemmas.len();
         let matchers = self.module_matchers.len();
+        if fork {
+            self.proof_branch_starts.insert(decl_name, self.effects.consts.len());
+        }
         let body = self.with_aux_name_base(decl_name, |me| me.with_fresh_aux_names(if fork { vec![1] } else { Vec::new() }, |me| {
             let saved = (me.async_branch, me.async_proof);
             me.async_branch |= fork;
@@ -1577,6 +1586,14 @@ impl<C: Core> Elab<C> {
 
     /// `n` constants added outside any declaration's name generator under `Elab.async`, each `addDecl` checking
     /// in a task and forking the command's generator.
+    /// Lean's `logGoalsAccomplishedSnapshotTask` after `elabMutualDef` succeeds, on the command's name generator: in
+    /// the language server (`Elab.inServer`) a task (`Term.wrapAsyncAsSnapshot`), whose `mkChild` forks the generator.
+    pub(in crate::elab) fn log_goals_accomplished_fork(&mut self) {
+        if self.m.opts().in_server {
+            self.aux_name_idx += 1;
+        }
+    }
+
     pub(in crate::elab) fn fork_command_aux_names(&mut self, n: usize) {
         if self.m.opts().elab_async {
             self.command_aux_name_idx += n;
@@ -1610,7 +1627,7 @@ impl<C: Core> Elab<C> {
             ComputeKind::Noncomputable => {
                 let tag = crate::record::Record::Tag(crate::record::Tag::Noncomputable, name);
                 if !self.new_entries.contains(&tag) {
-                    self.new_entries.push(tag);
+                    self.pend_entry(tag);
                 }
             }
         }

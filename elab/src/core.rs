@@ -64,6 +64,10 @@ pub trait Core: 'static {
     fn find(&self, n: Name) -> Option<&Const>;
     fn const_kind(&self, n: Name) -> Option<&Kind>;
     fn is_hidden(&self, n: Name) -> bool;
+    /// See `Meta::finds_imported`.
+    fn finds_imported(&self, n: Name) -> bool;
+    /// See `Meta::find_revision`.
+    fn find_revision(&self) -> (&crate::meta::Found, crate::meta::FindRevision);
     /// Whether a constant named `n` is in the current module's import closure or the module itself.
     fn sees_name(&self, n: Name) -> bool;
     /// Starts a computation whose result may be shared with later declarations, ended by `shared_end` with
@@ -127,6 +131,11 @@ pub trait Core: 'static {
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
     /// force at once.
     fn add_entry(&mut self, r: &crate::record::Record);
+    /// Log a record for the meta layer's states of the current module, in force for Lean code from now on
+    /// (`Meta::log_entry`); `add_logged_entry` takes it up natively.
+    fn log_entry(&mut self, r: &crate::record::Record);
+    /// `add_entry` of a record `log_entry` logged.
+    fn add_logged_entry(&mut self, r: &crate::record::Record);
     /// `add_entry` of a record whose entry the meta layer's extension state already holds (Lean code made it).
     fn add_held_entry(&mut self, r: &crate::record::Record);
     /// Take records in Lean environment layer `layer` from now on (`Meta::enter_record_layer`).
@@ -564,6 +573,12 @@ impl Core for Meta {
     fn is_hidden(&self, n: Name) -> bool {
         Meta::is_hidden(self, n)
     }
+    fn finds_imported(&self, n: Name) -> bool {
+        Meta::finds_imported(self, n)
+    }
+    fn find_revision(&self) -> (&crate::meta::Found, crate::meta::FindRevision) {
+        Meta::find_revision(self)
+    }
     fn shared_begin(&mut self) -> bool {
         Meta::shared_begin(self)
     }
@@ -680,6 +695,12 @@ impl Core for Meta {
     }
     fn add_entry(&mut self, r: &crate::record::Record) {
         Meta::add_entry(self, r)
+    }
+    fn log_entry(&mut self, r: &crate::record::Record) {
+        Meta::log_entry(self, r)
+    }
+    fn add_logged_entry(&mut self, r: &crate::record::Record) {
+        Meta::add_logged_entry(self, r)
     }
     fn enter_record_layer(&mut self, layer: crate::record::RecordLayer) -> (crate::record::RecordLayer, bool) {
         Meta::enter_record_layer(self, layer)

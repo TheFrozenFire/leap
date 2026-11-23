@@ -1,10 +1,11 @@
-//! Immutable module results shared by the workers of a dependency build.
-use super::driver::Cx;
+//! Immutable module results shared by the workers of a dependency build: each published module's status row, which
+//! names a built module's artifact in the store `artifacts/`.
+use super::driver::{Cx, ModuleData};
 use super::layout::Layout;
+use crate::artifact::{Artifact, Section};
 use crate::modules::Exported;
-use crate::parse::state::{Import, Module};
+use crate::parse::state::Module;
 use rustc_hash::FxHashMap;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{fs, path::{Path, PathBuf}, time::Duration};
 
@@ -14,15 +15,6 @@ pub(super) struct Stripe {
     count: usize,
     /// Restored modules and the instructions their ingest, kernel check and metadata took.
     restores: std::cell::Cell<[u64; 4]>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Output {
-    imports: Vec<Import>,
-    parser: Value,
-    visibility: Value,
-    renames: Vec<(Value, Value)>,
-    recursion: Value,
 }
 
 impl Stripe {
@@ -58,6 +50,11 @@ impl Stripe {
         fs::read_to_string(self.dir.join(format!("claim-{k}"))).ok()?.trim().parse().ok()
     }
 
+    /// The store of the build's artifacts.
+    pub(super) fn artifacts(&self) -> PathBuf {
+        self.dir.join("artifacts")
+    }
+
     pub(super) fn load(&self, k: usize, wait: bool) -> Option<Value> {
         loop {
             match fs::read(self.dir.join(k.to_string()).join("status.json")) {
@@ -71,22 +68,25 @@ impl Stripe {
         }
     }
 
-    pub(super) fn restore(&self, cx: &mut Cx, k: usize, module: &str) -> bool {
-        let dir = self.dir.join(k.to_string());
-        let output: Output = serde_json::from_slice(&read(&dir, "output.json")).expect("module checkpoint");
+    /// Import module `k`, `module`, from the artifact its status row `row` names.
+    pub(super) fn restore(&self, cx: &mut Cx, k: usize, module: &str, row: &Value) -> bool {
+        let hash = crate::artifact::of_hex(row["artifact"].as_str().expect("a built module's artifact")).expect("an artifact hash");
+        let artifact = Artifact::open(&cx.artifacts.dir, &hash).unwrap_or_else(|e| panic!("{module}: {e}"));
+        if artifact.header != cx.artifacts.header(k) { return false; }
+        let section = |s| artifact.section(s).unwrap_or_else(|e| panic!("{module}: {e}"));
+        let output: ModuleData = serde_json::from_slice(section(Section::Module)).expect("module data");
         if output.visibility["unknown"].as_array().is_some_and(|names| !names.is_empty()) {
             return false;
         }
         let t0 = crate::instr::count_with_workers();
         super::driver::enter_module(cx, module);
-        let path = dir.join("module.entries");
-        crate::elab::lean_meta::restore_module_entries(&mut cx.e, module, &path).expect("read module entries");
+        crate::elab::lean_meta::restore_module_entries(&mut cx.e, module, &artifact).expect("read module entries");
         let meta = &mut cx.e.m;
         let ms = meta.modules.as_ref().expect("the build's modules");
         let index = ms.current.expect("the module entered");
         let imports = ms.import_indices(index);
         let st = std::mem::replace(&mut meta.st, crate::env::Store::empty());
-        let (st, consts, wf, structural) = crate::ingest::read_module_rec(st, index, &read(&dir, "module.bin"), FxHashMap::default());
+        let (st, consts, wf, structural) = crate::ingest::read_module_rec(st, index, section(Section::Constants), FxHashMap::default());
         meta.st = st;
         for (n, mut w) in wf {
             w.ty = meta.st.persist(w.ty).expect("persist well-founded type");
@@ -136,7 +136,7 @@ impl Stripe {
         let t2 = crate::instr::count_with_workers();
         cx.e.restore_recursion(&output.recursion);
         let meta = &mut cx.e.m;
-        for line in std::str::from_utf8(&read(&dir, "module.jsonl")).expect("UTF-8 records").lines() {
+        for line in std::str::from_utf8(section(Section::Records)).expect("UTF-8 records").lines() {
             let record = crate::record::Record::from_json(&mut meta.st.names, &crate::json::J::parse(line)).expect("checkpoint record");
             meta.add_held_entry(&record);
         }
@@ -148,6 +148,7 @@ impl Stripe {
         cx.renamed.insert(index, output.renames.iter().map(|(stock, ours)| {
             (crate::info::name(&mut meta.st.names, stock), crate::info::name(&mut meta.st.names, ours))
         }).collect());
+        cx.artifacts.set(k, super::artifacts::Present::Built(hash));
         let [n, ingest, kernel, rest] = self.restores.get();
         self.restores.set([n + 1, ingest + (t1 - t0), kernel + (t2 - t1), rest + (crate::instr::count_with_workers() - t2)]);
         true
@@ -159,31 +160,11 @@ impl Stripe {
         eprintln!("restored {n} modules: ingest {ingest:.3} G, kernel {kernel:.3} G, metadata {rest:.3} G instructions");
     }
 
-    pub(super) fn publish(&self, cx: &Cx, k: usize, module: &str, row: &Value, first: usize) {
+    /// Publish module `k`'s status row, which names its artifact when it is built.
+    pub(super) fn publish(&self, k: usize, row: &Value) {
         let staging = self.dir.join(format!(".{k}"));
         if staging.exists() { fs::remove_dir_all(&staging).expect("discard an incomplete checkpoint"); }
         fs::create_dir(&staging).expect("stage module checkpoint");
-        if row["status"] == "built" {
-            for (src, dst) in [("checkpoint.bin", "bin"), ("jsonl", "jsonl"), ("entries", "entries")] {
-                let file = cx.out.join(format!("{module}.{src}"));
-                fs::copy(file, staging.join(format!("module.{dst}"))).expect("copy module output");
-            }
-            let diff: Value = serde_json::from_slice(&fs::read(cx.out.join(format!("{module}.diff.json"))).unwrap()).unwrap();
-            let meta = &cx.e.m;
-            let names = &meta.st.names;
-            let index = k as u32;
-            let name = |n| crate::record::name_json(names, n);
-            let renames = cx.renamed.get(&index).into_iter().flatten().map(|&(stock, ours)| (name(stock), name(ours))).collect();
-            let exported = &cx.export.modules[module];
-            let output = Output {
-                imports: exported.imports.clone(),
-                parser: super::equiv::parser_entries(names, exported),
-                visibility: diff["visibility"].clone(),
-                renames,
-                recursion: cx.e.recursion_json(first),
-            };
-            fs::write(staging.join("output.json"), serde_json::to_vec(&output).unwrap()).expect("write module checkpoint");
-        }
         fs::write(staging.join("status.json"), format!("{row}\n")).expect("write checkpoint status");
         fs::rename(staging, self.dir.join(k.to_string())).expect("publish module checkpoint");
     }
@@ -313,8 +294,4 @@ impl Lane {
         self.claimed[k] = self.claimed[k] || stripe.claimed_by(k).is_some();
         self.claimed[k]
     }
-}
-
-fn read(dir: &Path, file: &str) -> Vec<u8> {
-    fs::read(dir.join(file)).unwrap_or_else(|err| panic!("{}/{file}: {err}", dir.display()))
 }

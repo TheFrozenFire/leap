@@ -39,6 +39,13 @@ fn file_setting_elab_async_builds() {
     check_project(&[("CompPoly", include_str!("fixtures/elab_async_option.lean"))]);
 }
 
+/// Proofs and definitions that run within about 15% of the heartbeats stock spends on them, the first of the module
+/// to read the simp, grind and instance extensions among them.
+#[test]
+fn heartbeats_stay_within_stock_limits() {
+    check_project(&[("CompPoly", include_str!("fixtures/near_heartbeat_limit.lean"))]);
+}
+
 #[test]
 fn declarations_compile_in_their_own_module() {
     let project = check_project(&[
@@ -161,6 +168,26 @@ fn lanes_build_each_module_once() {
         }
     }
     assert!(out.join("CompPoly.bin").is_file());
+    // Lanes import each other's modules from their artifacts. A sequential build elaborates every module in one
+    // process, and each module's artifact is byte-identical either way.
+    let sequential = project.0.join("sequential");
+    let stderr = run_build(&project, &sequential, "CompPoly", &[]);
+    assert_eq!(statuses(&sequential, &stderr).len(), 3);
+    let hashes = artifacts(&out);
+    assert_eq!(artifacts(&sequential), hashes);
+    for (module, hash) in hashes {
+        let path = PathBuf::from("artifacts").join(format!("{hash}.leap"));
+        assert_eq!(std::fs::read(sequential.join(&path)).unwrap(), std::fs::read(out.join(path)).unwrap(), "{module}");
+    }
+}
+
+/// Each built module's artifact hash, from the status rows of the build in `out`.
+fn artifacts(out: &std::path::Path) -> std::collections::BTreeMap<String, String> {
+    std::fs::read_to_string(out.join("status.jsonl")).unwrap().lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|row| row["status"] == "built")
+        .map(|row| (row["module"].as_str().unwrap().to_owned(), row["artifact"].as_str().unwrap().to_owned()))
+        .collect()
 }
 
 fn trace(out: &std::path::Path) -> Vec<serde_json::Value> {
@@ -170,8 +197,13 @@ fn trace(out: &std::path::Path) -> Vec<serde_json::Value> {
 fn ir_names(project: &Project, module: &str) -> Vec<String> {
     use lean_rt::obj::{array_get, array_size, ctor_get};
 
-    let path = project.0.join("out").join(format!("{module}.entries"));
-    let region = lean_rt::region::read(&path, &[]).unwrap();
+    let out = project.0.join("out");
+    let row = std::fs::read_to_string(out.join("status.jsonl")).unwrap().lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()).find(|row| row["module"] == module).unwrap();
+    let hash = leap_elab::artifact::of_hex(row["artifact"].as_str().unwrap()).unwrap();
+    let artifact = leap_elab::artifact::Artifact::open(&out.join("artifacts"), &hash).unwrap();
+    let (offset, len, digest) = artifact.place(leap_elab::artifact::Section::Entries).unwrap();
+    let region = lean_rt::region::map_section(&artifact.path, &artifact.file, offset, len, &digest).unwrap();
     let ir = unsafe { ctor_get(region.root, 3) };
     lean_rt::images::Images::index_entries(ir).get("Lean.IR.declMapExt")
         .map_or_else(Vec::new, |&decls| unsafe {
