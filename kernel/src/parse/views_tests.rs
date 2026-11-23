@@ -191,6 +191,22 @@ fn a_rolled_back_module_is_forgotten() {
     assert_eq!(resolved(&mut b.input, 2, &[1], n), copy);
 }
 
+#[test]
+fn rollback_forgets_base_module_classification() {
+    let mut b = base();
+    let p = b.input.env.name("P");
+    let checkpoint = b.input.checkpoint().unwrap();
+    b.input.base_modules(&[("Stock".into(), vec![])]).unwrap();
+    b.input.base_owner(p, 0).unwrap();
+    b.input.rollback(checkpoint).unwrap();
+
+    assert_eq!(b.input.views.base, 0);
+    assert!(!b.input.views.owner.contains_key(&p));
+    module(&mut b.input, 0, &[], |_| Ok(())).unwrap();
+    let error = b.input.base_owner(p, 0).unwrap_err();
+    assert!(error.to_string().contains("is not a base module"));
+}
+
 /// `T : Prop` with constructors `T.mk` and `T.mk'`, the second only when `two`.
 fn inductive(input: &mut Input, two: bool) -> Result<()> {
     let t = input.env.name("T");
