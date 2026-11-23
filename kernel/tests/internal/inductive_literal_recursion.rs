@@ -1,6 +1,6 @@
 //! A literal whose expansion would mention the block being declared, or that
 //! rests on a noncanonical String package, is rejected at declaration entry.
-use leap_kernel::{
+use crate::{
     declaration::{Constructor, Declaration, Inductive, InductiveBlock, Signature},
     parse::Input,
     term::Node,
@@ -12,13 +12,13 @@ fn definition(input: &mut Input, name: u32, params: Vec<u32>, ty: u32, value: u3
         .declare(Declaration::Definition {
             signature: Signature { name, params, ty },
             value,
-            hints: leap_kernel::env::Hints::Abbrev,
-            safety: leap_kernel::declaration::Safety::Safe,
+            hints: crate::env::Hints::Abbrev,
+            safety: crate::declaration::Safety::Safe,
         })
         .unwrap();
 }
 
-fn literal_block(recursive: bool) -> Result<(), leap_kernel::error::Error> {
+fn literal_block(recursive: bool) -> Result<(), crate::error::Error> {
     let mut input = Input::new(NonZeroUsize::MIN);
     let one = input.t.succ(0);
     let two = input.t.succ(one);
@@ -36,7 +36,7 @@ fn literal_block(recursive: bool) -> Result<(), leap_kernel::error::Error> {
     let nil = input.env.str_name(list, "nil");
     let cons = input.env.str_name(list, "cons");
     let u = input.env.str_name(0, "u");
-    let level = input.t.level(leap_kernel::term::Univ::Param(u));
+    let level = input.t.level(crate::term::Univ::Param(u));
     let successor = input.t.succ(level);
     let universe = input.t.node(Node::Sort(successor));
     let nil_type = input.t.node(Node::Pi(universe, universe));
@@ -158,7 +158,7 @@ fn ndjson_rejects_the_same_hidden_negative_block() {
     let mut input = Input::new(NonZeroUsize::MIN);
     let error = input
         .read(
-            include_bytes!("inductive-literal-negative.ndjson").as_slice(),
+            include_bytes!("../inductive-literal-negative.ndjson").as_slice(),
             None,
         )
         .unwrap_err();
