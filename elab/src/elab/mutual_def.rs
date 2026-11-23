@@ -415,14 +415,6 @@ impl<C: Core> Elab<C> {
                 });
             }
             p.lparams = lparams.clone();
-            if self.m.st().ex.has_any_mvar(p.ty) || self.m.st().ex.has_mvar(p.value) {
-                self.log_predef_mvar_errors(p.ty, p.value)?;
-                let which = if self.m.st().ex.has_any_mvar(p.ty) { "type" } else { "value" };
-                return err(format!("don't know how to synthesize placeholder in {which} of {}", self.m.st_ref().names.display(p.name)));
-            }
-            if self.m.st_ref().has_fvar(p.ty) || self.m.st_ref().has_fvar(p.value) {
-                return err(format!("elaborated term of {} mentions free variables", self.m.st_ref().names.display(p.name)));
-            }
         }
         self.decl_name = views[0].name;
         self.add_pre_definitions(preds)
