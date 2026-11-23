@@ -1170,9 +1170,12 @@ impl<C: Core> Meta<C> {
         }).collect();
         let mode = native_mode();
         if mode != NativeMode::Off {
+            // The environment's library compiles the toolchain's modules, as stock's are; the dependencies' code runs
+            // interpreted, as in stock, its functions that run often promoted (`native_tier`).
+            let toolchain: Vec<String> = prepared.iter().map(|m| m.name.clone()).filter(|n| toolchain_module(n)).collect();
             let indirect = rt.not_from_ir();
-            let key = lean_native::env_key(prepared.iter().map(|m| (&m.name, m.hash)), mode == NativeMode::Profile, &indirect);
-            let lib = env_library(&names, &indirect, &key, mode == NativeMode::Profile);
+            let key = lean_native::env_key(prepared.iter().filter(|m| toolchain_module(&m.name)).map(|m| (&m.name, m.hash)), mode == NativeMode::Profile, &indirect);
+            let lib = env_library(&toolchain, &indirect, &key, mode == NativeMode::Profile);
             let images: FxHashMap<NameKey, lean_rt::native::Image> = im.modules.iter().zip(&prepared).map(|(m, p)| {
                 (NameKey(m.name), lean_rt::native::Image { hash: p.hash, begin: p.begin })
             }).collect();
@@ -1185,6 +1188,11 @@ impl<C: Core> Meta<C> {
             }
             rt.host.native_lib = Some(lib);
             rt.host.native_stale = loaded.stale;
+            for (m, p) in im.modules.iter().zip(&prepared) {
+                if !toolchain_module(&p.name) && m.ir.size > 0 {
+                    native_tier::remember_dependency(&mut rt, &p.name, p.begin, p.size, p.hash);
+                }
+            }
         }
         rt.open_prepared(cache.join("prepared"), prepared);
         rt.host.macros = keyed_entries(&mut rt, &mut im, "Lean.Elab.macroAttribute");
@@ -1192,7 +1200,7 @@ impl<C: Core> Meta<C> {
         rt.host.commands = keyed_entries(&mut rt, &mut im, "Lean.Elab.Command.commandElabAttribute");
         rt.host.terms = keyed_entries(&mut rt, &mut im, "Lean.Elab.Term.termElabAttribute");
         rt.host.core_modules = (im.modules.iter().enumerate())
-            .filter(|(_, m)| matches!(name_string(m.name).split('.').next(), Some("Init" | "Std" | "Lean" | "Lake")))
+            .filter(|(_, m)| core_module(&name_string(m.name)))
             .map(|(i, _)| i)
             .collect();
         TERM_ELAB_KINDS.with(|t| {
@@ -2004,7 +2012,7 @@ fn interpreted_report<C: Core>(rt: &Rt<MetaHost<C>>) {
     let names: Vec<String> = rt.host.im.modules.iter().map(|m| name_string(m.name)).collect();
     for (r, n) in regions.iter_mut().zip(&names) { r.2 = n.as_str(); }
     regions.extend(rt.host.built_native.images.values().map(|im| {
-        (im.region.begin, im.region.begin + im.region.size, im.module.as_str(), Place::Built)
+        (im.begin, im.begin + im.size, im.module.as_str(), Place::Built)
     }));
     regions.sort_unstable_by_key(|r| r.0);
     let stale: rustc_hash::FxHashSet<&str> = rt.host.native_stale.iter().map(String::as_str).collect();
@@ -2057,6 +2065,7 @@ pub(crate) fn settle_record_layers<C: Core>() {
 pub fn finish_run<C: Core>() {
     let Some(mut meta) = Meta::<C>::enter_alone() else { return };
     native_tier::promote(&mut meta.rt);
+    native_tier::consolidate(&mut meta.rt);
     if meta.rt.host.built_native.compiled != 0 {
         crate::instr::uncharged(|| lean_native::prune(&cache_dir().join("native")));
     }
@@ -2237,6 +2246,17 @@ fn native_mode() -> NativeMode {
         }
         Ok(v) => panic!("LEAP_NATIVE={v}: unset (native code), off (the interpreter) or profile"),
     }
+}
+
+/// Whether module `name` is Lean's own (its toolchain's `Init`, `Std`, `Lean` and `Lake`).
+fn core_module(name: &str) -> bool {
+    matches!(name.split('.').next(), Some("Init" | "Std" | "Lean" | "Lake"))
+}
+
+/// Whether module `name` comes with the toolchain leap runs: Lean's own and the meta layer's (`LeapMeta`), whose code the
+/// environment's library compiles ahead.
+fn toolchain_module(name: &str) -> bool {
+    core_module(name) || name.split('.').next() == Some("LeapMeta")
 }
 
 /// This machine's cache of what leap prepares from content: native libraries (`native/`), the interpreter's

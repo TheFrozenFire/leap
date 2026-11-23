@@ -33,7 +33,16 @@ pub enum Tmpl {
     /// `hygiene` option): its identifiers take the expansion's macro scope.
     Ident(Name, Vec<Pre>, bool),
     Node(Name, Vec<Tmpl>),
-    Var(Name),
+    /// An antiquotation of a variable, and the node an identifier it binds becomes where the antiquotation's kind
+    /// asks for one (`Coe Ident (TSyntax ``declId)`).
+    Var(Name, Option<IdentNode>),
+}
+
+/// The node Lean's coercion of an identifier to a syntax kind builds: `mkNode kind #[id, mkNullNode #[]]`.
+#[derive(Clone, Copy, Debug)]
+pub struct IdentNode {
+    pub kind: Name,
+    pub null: Name,
 }
 
 /// A macro the module declared, of syntax kind `kind`: its alternatives, tried in order.
@@ -81,7 +90,13 @@ pub fn instantiate(t: &Tmpl, binds: &[(Name, Syntax)], info: Info, scoped: &mut 
         Tmpl::Atom(v) => Node::Atom(v.clone()),
         Tmpl::Ident(n, pre, hygienic) => Node::Ident(if *hygienic { scoped(*n) } else { *n }, pre.clone()),
         Tmpl::Node(k, args) => Node::Node(*k, args.iter().map(|a| instantiate(a, binds, info, scoped)).collect()),
-        Tmpl::Var(x) => return binds.iter().rev().find(|(y, _)| y == x).map(|(_, s)| s.clone()).expect("a pattern variable"),
+        Tmpl::Var(x, coe) => {
+            let s = binds.iter().rev().find(|(y, _)| y == x).map(|(_, s)| s.clone()).expect("a pattern variable");
+            return match coe {
+                Some(c) if matches!(&*s.0, Node::Ident(..)) => Syntax::node(c.kind, vec![s, Syntax::node(c.null, vec![])]),
+                _ => s,
+            };
+        }
     };
     Syntax::with_info(node, info)
 }
@@ -97,7 +112,7 @@ pub fn closed(p: &Pat, t: &Tmpl) -> bool {
     }
     fn uses(t: &Tmpl, vs: &[Name]) -> bool {
         match t {
-            Tmpl::Var(x) => vs.contains(x),
+            Tmpl::Var(x, _) => vs.contains(x),
             Tmpl::Node(_, ts) => ts.iter().all(|t| uses(t, vs)),
             Tmpl::Atom(_) | Tmpl::Ident(..) => true,
         }
