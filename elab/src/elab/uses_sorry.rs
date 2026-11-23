@@ -3,7 +3,7 @@
 //! `hasSorry`, for its first synthetic `sorry`, else its first one, in `Declaration.forEachSorryM`'s order.
 use super::Elab;
 use crate::core::Core;
-use crate::env::Const;
+use crate::env::{Const, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::meta::msg_data::MsgData;
 use crate::meta::{Ctx, R};
@@ -31,6 +31,41 @@ impl<C: Core> Elab<C> {
         if !exprs.iter().any(|&e| self.has_sorry(e)) {
             return Ok(());
         }
+        // A realization reports its messages as a snapshot task (`realizeValue`'s `logSnapshotTask`), and so does an
+        // `addDecl` of a theorem, definition, opaque or axiom under `Elab.async` (`addDeclCore`'s): its log is the
+        // command's as it stands now, and its messages come after the command's own (`elab_command` reports them).
+        let async_decl = consts.len() == 1 && matches!(consts[0].kind, Kind::Thm { .. } | Kind::Def { .. } | Kind::Opaque { .. } | Kind::Axiom);
+        if realized || (async_decl && self.m.opts().elab_async) {
+            return self.in_task_log(|me| me.log_uses_sorry(reference, exprs));
+        }
+        self.log_uses_sorry(reference, exprs)
+    }
+
+    /// `f` logging into the message log of a snapshot task the command started, which `report_task_logs` reports
+    /// after the command's own messages; outside a command, into the log itself.
+    pub(crate) fn in_task_log<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        if self.commands_running == 0 {
+            return f(self);
+        }
+        let outer = self.messages.clone();
+        self.isolate_messages()?;
+        let r = f(self);
+        let task = std::mem::replace(&mut self.messages, outer);
+        self.task_logs.push(task);
+        r
+    }
+
+    /// The logs of the snapshot tasks the command started since `start` of `task_logs`, after the command's own
+    /// messages (`#guard_msgs`'s and the frontend's reporting order).
+    pub(crate) fn report_task_logs(&mut self, start: usize) -> R<()> {
+        for log in self.task_logs.split_off(start) {
+            self.append_messages(log)?;
+        }
+        Ok(())
+    }
+
+    /// The warning for the first synthetic sorry of `exprs`, else their first one.
+    fn log_uses_sorry(&mut self, reference: &Syntax, exprs: Vec<Expr>) -> R<()> {
         // `Declaration.forEachSorryM`, each sorry with the local context it was found in.
         let saved = self.m.lctx();
         let mut found: Vec<(Expr, Ctx, bool)> = Vec::new();

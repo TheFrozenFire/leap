@@ -287,11 +287,11 @@ impl BoundConstants {
 }
 
 /// `lookup_constant`'s answers for constants of imported modules (`Core::finds_imported`), by Lean name object,
-/// constants map and export level: Lean code looks the same constants up in the same environments again and again in
-/// a declaration (the compiler's passes above all). Such an answer reads no binding of the constants map, the engine's
-/// lookup state that `Core::find_revision` stamps, and `added_at` (whose bindings, outside the map's, hide a name from
-/// it); an entry made under another stamp is stale. An entry retains its name and map, so that their addresses name
-/// them, and its answer.
+/// the constants map's bindings and export level: Lean code looks the same constants up in the same environments again
+/// and again in a declaration (the compiler's passes above all). Such an answer reads of the constants map only that
+/// its bindings lack the name, and besides the engine's lookup state that `Core::find_revision` stamps and `added_at`
+/// (whose bindings, outside the map's, hide a name from it); an entry made under another stamp is stale. An entry
+/// retains its name, so that its address names it, the bindings and its answer.
 struct FindMemo {
     slots: Box<[FindEntry]>,
     /// The slots filled since the last `clear`.
@@ -307,10 +307,10 @@ struct FindStamp {
     revision: crate::meta::FindRevision,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct FindEntry {
     name: O,
-    consts: O,
+    bindings: Option<Bindings>,
     public: bool,
     generation: u64,
     value: O,
@@ -324,7 +324,7 @@ struct FindEntry {
 enum Form { Info, Val, Async }
 
 const FIND_MEMO_BITS: u32 = 12;
-const NO_FIND: FindEntry = FindEntry { name: std::ptr::null_mut(), consts: std::ptr::null_mut(), public: false, generation: 0,
+const NO_FIND: FindEntry = FindEntry { name: std::ptr::null_mut(), bindings: None, public: false, generation: 0,
     value: std::ptr::null_mut(), forms: [std::ptr::null_mut(); 3] };
 
 impl Default for FindMemo {
@@ -334,8 +334,8 @@ impl Default for FindMemo {
 }
 
 impl FindMemo {
-    fn slot(name: O, consts: O) -> usize {
-        (name as usize ^ (consts as usize).rotate_left(29)).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (usize::BITS - FIND_MEMO_BITS)
+    fn slot(name: O) -> usize {
+        (name as usize).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (usize::BITS - FIND_MEMO_BITS)
     }
 
     /// Whether the current stamp is the engine's lookup state, with bindings `added_at`.
@@ -350,18 +350,20 @@ impl FindMemo {
         self.generation
     }
 
-    /// The slot of the entry of `name`, `consts` and `public` made under `generation`.
-    fn get(&self, name: O, consts: O, public: bool, generation: u64) -> Option<usize> {
-        let i = Self::slot(name, consts);
+    /// The slot of the entry of `name`, `bindings` and `public` made under `generation`.
+    fn get(&self, name: O, bindings: &Bindings, public: bool, generation: u64) -> Option<usize> {
+        let i = Self::slot(name);
         let e = &self.slots[i];
-        (e.name == name && e.consts == consts && e.public == public && e.generation == generation).then_some(i)
+        (e.name == name && e.public == public && e.generation == generation && e.bindings.as_ref().is_some_and(|b| b.ptr_eq(bindings)))
+            .then_some(i)
     }
 
     /// Enter `value`: the slot of its entry.
-    fn insert(&mut self, name: O, consts: O, public: bool, generation: u64, value: O) -> usize {
-        for o in [name, consts, value] { inc(o); }
-        let i = Self::slot(name, consts);
-        let old = std::mem::replace(&mut self.slots[i], FindEntry { name, consts, public, generation, value, forms: NO_FIND.forms });
+    fn insert(&mut self, name: O, bindings: &Bindings, public: bool, generation: u64, value: O) -> usize {
+        for o in [name, value] { inc(o); }
+        let i = Self::slot(name);
+        let entry = FindEntry { name, bindings: Some(bindings.clone()), public, generation, value, forms: NO_FIND.forms };
+        let old = std::mem::replace(&mut self.slots[i], entry);
         if old.name.is_null() { self.filled.push(i as u32); }
         Self::release(old);
         i
@@ -369,7 +371,7 @@ impl FindMemo {
 
     fn release(e: FindEntry) {
         if !e.name.is_null() {
-            for o in [e.name, e.consts, e.value] { dec(o); }
+            for o in [e.name, e.value] { dec(o); }
             for o in e.forms { if !o.is_null() { dec(o); } }
         }
     }
@@ -2078,7 +2080,8 @@ fn lookup_entry<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<(Option<Consta
     let current = id == 0 || rt.host.exts.realizations.active() == id;
     let memo = (current && !is_scalar(name)).then(|| {
         let generation = memo_generation(&mut rt.host);
-        (generation, rt.host.exts.find_memo.get(name, consts, public, generation))
+        let bindings = unsafe { &(*(external_data(consts) as *const Constants)).bindings };
+        (generation, rt.host.exts.find_memo.get(name, bindings, public, generation))
     });
     if let Some((_, Some(i))) = memo {
         let value = rt.host.exts.find_memo.slots[i].value;
@@ -2111,7 +2114,7 @@ fn lookup_entry<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<(Option<Consta
         if !bindings.contains_key(&n.0) && !rt.host.exts.added_at.contains_key(&n.0) && rt.host.elab_ref().m.finds_imported(n)
             && memo_generation(&mut rt.host) == generation
         {
-            slot = Some(rt.host.exts.find_memo.insert(name, consts, public, generation, c.0));
+            slot = Some(rt.host.exts.find_memo.insert(name, bindings, public, generation, c.0));
         }
     }
     rt.host.grind_simprocs.read_constant(name, value.as_ref().map(|c| c.0));
@@ -5660,39 +5663,41 @@ mod import_tests {
         let mut m = crate::meta::Meta::new(st, crate::env::Env::new(Vec::new()), crate::info::Info::default());
         let mut memo = FindMemo::default();
         let bindings = Bindings::default();
-        let (name, consts, value) = (mk(0, &[], 0), mk(0, &[], 0), mk(0, &[], 0));
+        let (name, value) = (mk(0, &[], 0), mk(0, &[], 0));
         let stamp = |memo: &mut FindMemo, m: &crate::meta::Meta, b: &Bindings| {
             let (found, revision) = m.find_revision();
             if memo.stamped(found, revision, b) { memo.generation } else { memo.restamp(found.clone(), revision, b.clone()) }
         };
         let g = stamp(&mut memo, &m, &bindings);
-        memo.insert(name, consts, false, g, value);
+        memo.insert(name, &bindings, false, g, value);
         assert_eq!(stamp(&mut memo, &m, &bindings), g);
-        let i = memo.get(name, consts, false, g).expect("the entry");
+        let i = memo.get(name, &bindings, false, g).expect("the entry");
         assert_eq!(memo.slots[i].value, value);
         // A form made for the entry goes with it.
         inc(value);
         memo.slots[i].forms[Form::Info as usize] = some(value);
-        assert_eq!(memo.get(name, consts, true, g), None);
-        // Other bindings, and back to the entry's: the entry stays stale.
+        assert_eq!(memo.get(name, &bindings, true, g), None);
+        // A constants map with other bindings.
         let mut bound = bindings.clone();
         bound.insert(x.0, Binding::new(x, 1));
+        assert_eq!(memo.get(name, &bound, false, g), None);
+        // Other bindings in force, and back to the entry's: the entry stays stale.
         let g1 = stamp(&mut memo, &m, &bound);
         let g2 = stamp(&mut memo, &m, &bindings);
         assert!(g < g1 && g1 < g2);
-        assert_eq!(memo.get(name, consts, false, g2), None);
+        assert_eq!(memo.get(name, &bindings, false, g2), None);
         // Another engine state.
-        memo.insert(name, consts, false, g2, value);
+        memo.insert(name, &bindings, false, g2, value);
         m.set_hidden_names(&[x]);
         let g3 = stamp(&mut memo, &m, &bindings);
         assert!(g3 > g2);
-        assert_eq!(memo.get(name, consts, false, g3), None);
+        assert_eq!(memo.get(name, &bindings, false, g3), None);
         // A new declaration's record of found constants.
-        memo.insert(name, consts, false, g3, value);
+        memo.insert(name, &bindings, false, g3, value);
         m.reset();
         assert!(stamp(&mut memo, &m, &bindings) > g3);
         memo.clear();
-        for o in [name, consts, value] { dec(o); }
+        for o in [name, value] { dec(o); }
     }
 
     #[test]
