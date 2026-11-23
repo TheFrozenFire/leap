@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from performance import (Change, comparable_projects, compare, full_memory_changes, full_projects,
+from performance import (Change, comparable_projects, compare, full_changes, full_projects,
                          project_changes, regression, stock_costs)
 
 
@@ -19,6 +19,10 @@ def result(directory, rows, samples, cgroup=None):
     (data / 'status.jsonl').write_text(''.join(json.dumps(dict(row, module=module)) + '\n' for module, row in rows.items()))
     peak = max(pss for _, pss in samples)
     (data / 'memory.json').write_text(json.dumps({'peakPss': peak, 'peakCgroup': cgroup or peak}))
+    # A sequential build's trace: its span is its modules' total.
+    (data / 'trace.jsonl').write_text(''.join(json.dumps({'unit': f'{m}/elaborate', 'module': m, 'stage': 'elaborate',
+                                                          'instructions': row['instructions']['total'], 'after': [],
+                                                          'resource': 'main'}) + '\n' for m, row in rows.items()))
     (data / 'memory-samples.jsonl').write_text(''.join(json.dumps({'module': module, 'pss': pss}) + '\n' for module, pss in samples))
 
 
@@ -27,11 +31,12 @@ class PerformanceTest(unittest.TestCase):
         base = {'comppoly': {'M': measurements(200_000_000, 1 << 30), 'N': measurements(200_000_000, 1 << 30)}}
         head = {'comppoly': {'M': measurements(210_000_000, (1 << 30) + (64 << 20)),
                             'N': dict(measurements(400_000_000, 2 << 30), onStandIns=True)}}
-        self.assertEqual([c.item for c in compare(base, head, {'comppoly'}) if regression(c)],
+        self.assertEqual([c.item for c in compare(base, head, {'comppoly'})],
                          ['instructions comppoly M', 'memory comppoly M'])
-        self.assertFalse(regression(Change('instructions', 'comppoly', 'M', 10_000, 100_000)))
+        self.assertTrue(regression(Change('span', 'comppoly', None, 200_000_000, 210_000_000)))
+        self.assertFalse(regression(Change('span', 'comppoly', None, 10_000, 100_000)))
 
-    def test_instructions_are_charged_once_to_the_closure(self):
+    def test_the_closure_span_is_charged_once(self):
         mib = 1 << 20
         with tempfile.TemporaryDirectory() as tmp:
             before, after = Path(tmp) / 'before', Path(tmp) / 'after'
@@ -43,7 +48,7 @@ class PerformanceTest(unittest.TestCase):
             shifted['N'] = measurements(430_000_000, 100*mib)
             result(after, shifted, [('M', 100*mib)])
             changes = list(project_changes(before, after, {'comppoly'}, {'instructions comppoly M': (20_000_000, 'stock')}))
-            self.assertEqual([c.item for c in changes if regression(c)], ['instructions comppoly'])
+            self.assertEqual([c.item for c in changes if regression(c)], ['span comppoly'])
             self.assertEqual(changes[0].allowed, 20_000_000)
 
     def test_memory_scores_the_closure_peak_with_module_scoped_allowance(self):
@@ -93,13 +98,14 @@ class PerformanceTest(unittest.TestCase):
             rows = {'M': measurements(250_000_000, 200*mib), 'N': incompatible}
             result(before, rows, [('M', 200*mib), ('N', 230*mib)])
             result(after, rows, [('M', 200*mib), ('N', 280*mib)])
-            [change] = full_memory_changes(before, after, {'comppoly'}, {})
+            [span, change] = full_changes(before, after, {'comppoly'}, {})
+            self.assertEqual((span.item, span.increase), ('project-span comppoly', 0))
             self.assertEqual(change.item, 'project-memory comppoly')
             self.assertTrue(regression(change))
             self.assertEqual(change.increase, 50*mib)
             self.assertEqual(list(project_changes(before, after, {'comppoly'}, {})), [])
             result(after, {'M': rows['M']}, [('M', 280*mib)])
-            self.assertEqual(list(full_memory_changes(before, after, {'comppoly'}, {})), [])
+            self.assertEqual(list(full_changes(before, after, {'comppoly'}, {})), [])
 
     def test_full_peak_cross_cpu_requires_confirmation_and_both_parts_must_complete(self):
         with tempfile.TemporaryDirectory() as tmp:

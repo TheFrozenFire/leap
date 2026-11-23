@@ -1043,7 +1043,7 @@ impl Input {
         }
     }
     /// Check that every constant `e` mentions is declared.
-    fn check_dependencies(&mut self, e: Expr) -> Result<()> {
+    pub(crate) fn check_dependencies(&mut self, e: Expr) -> Result<()> {
         let nodes = self.t.nodes.len();
         if self.dependencies.len() < nodes {
             self.dependencies.resize(nodes, false);
@@ -1728,6 +1728,33 @@ mod tests {
             for threads in [1, 2, 16] {
                 input_with(threads).read(source.as_bytes(), None).unwrap();
             }
+        }
+    }
+
+    /// A safe definition `k : Type := (fun (_ : Prop) => Bool) ax` over an unapproved axiom `ax`, then a block
+    /// that ignores `k`, one with a field of type `k`, and one whose constructor typechecks only by unfolding `k`.
+    /// The control replaces `Bool` by `False` in `k`'s body, so the last block's constructor is ill-typed.
+    #[test]
+    fn excluded_definition_dependents_are_accepted() {
+        for source in [
+            include_str!("../verification/counterexamples/excluded-definition-plain-block.ndjson"),
+            include_str!("../verification/counterexamples/excluded-definition-block-field.ndjson"),
+            include_str!("../verification/counterexamples/excluded-definition-block-index.ndjson"),
+        ] {
+            for threads in [1, 2, 16] {
+                input_with(threads).read(source.as_bytes(), None).unwrap();
+            }
+        }
+        let control =
+            include_str!("../verification/counterexamples/excluded-definition-control.ndjson");
+        for threads in [1, 2, 16] {
+            let error = input_with(threads)
+                .read(control.as_bytes(), None)
+                .unwrap_err();
+            assert!(
+                error.to_string().contains("application type mismatch"),
+                "{error}"
+            );
         }
     }
 

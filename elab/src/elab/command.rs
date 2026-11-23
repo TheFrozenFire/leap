@@ -8,27 +8,28 @@ use crate::name::Name;
 use crate::parse::stx::Stx;
 use crate::syntax::Syntax;
 
-/// A change to the parser's state a command made, applied by the driver before the next command is parsed. An entry
-/// and an activation are the environment's (Lean's parser extension), each in the environment layer it was taken in
-/// (`crate::record::RecordLayer`), and leave the parser state with the layers Lean code drops; the scope stack's
-/// structure is the commands'.
+/// A change to the parser's state a command made, applied by the driver before the next command is parsed. The parser
+/// state is the environment's (Lean's parser extension, a scoped extension whose scope stack `pushScope` and
+/// `popScope` change in the environment): each change is in the environment layer it was taken in
+/// (`crate::record::RecordLayer`), and leaves the parser state with the layers Lean code drops, while the commands'
+/// scopes keep a `section` or `end` whose environment Lean code dropped.
 #[derive(Clone)]
 pub enum ParserEffect {
     Register(crate::parse::state::Entry, crate::parse::module::Kind, crate::record::RecordLayer),
-    PushScope,
-    PopScope,
+    PushScope(crate::record::RecordLayer),
+    PopScope(crate::record::RecordLayer),
     /// `end_local_scope depth`: the innermost `depth` scopes let local entries through (`setDelimitsLocal`).
-    EndLocalScope(usize),
+    EndLocalScope(usize, crate::record::RecordLayer),
     /// The scoped entries of a namespace activated (Lean's `activateScoped`).
     Activate(Name, crate::record::RecordLayer),
 }
 
 impl ParserEffect {
-    /// The environment layer of an entry or an activation.
-    pub fn layer(&self) -> Option<crate::record::RecordLayer> {
+    /// The environment layer the change was taken in.
+    pub fn layer(&self) -> crate::record::RecordLayer {
         match *self {
-            ParserEffect::Register(_, _, layer) | ParserEffect::Activate(_, layer) => Some(layer),
-            ParserEffect::PushScope | ParserEffect::PopScope | ParserEffect::EndLocalScope(_) => None,
+            ParserEffect::Register(_, _, layer) | ParserEffect::Activate(_, layer) | ParserEffect::PushScope(layer)
+            | ParserEffect::PopScope(layer) | ParserEffect::EndLocalScope(_, layer) => layer,
         }
     }
 }
@@ -196,11 +197,12 @@ impl<C: Core> Elab<C> {
         let result = match cmd {
             HandlerCommand::Elaborate(stx) => self.elab_command(&stx),
             HandlerCommand::FinishInductive { docs, attributes, binders } => {
-                self.finish_inductive(&docs, &attributes, &binders).and_then(|()| self.finish_command())
+                let reference = self.get_ref().clone();
+                self.with_handler_traces(&reference, |me| me.finish_inductive(&docs, &attributes, &binders))
             }
             HandlerCommand::Derive { class, targets, reference } => {
-                let outer = std::mem::replace(&mut self.deriving_ref, reference);
-                let r = self.derive_targets(class, targets).and_then(|()| self.finish_command());
+                let outer = std::mem::replace(&mut self.deriving_ref, reference.clone());
+                let r = self.with_handler_traces(&reference, |me| me.derive_targets(class, targets));
                 self.deriving_ref = outer;
                 r
             }
@@ -211,6 +213,19 @@ impl<C: Core> Elab<C> {
             self.set_exporting(exporting);
         }
         result
+    }
+
+    /// The rest of the command that queued a handler (Lean runs it within that command): `f`, then the command's
+    /// end, the traces it captured logged as the command's.
+    fn with_handler_traces(&mut self, reference: &Syntax, f: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
+        let outer = std::mem::take(&mut self.traces);
+        let r = f(self).and_then(|()| {
+            self.retain_meta_traces()?;
+            self.finish_command()
+        });
+        let traces = std::mem::replace(&mut self.traces, outer);
+        self.flush_traces(reference, traces)?;
+        r
     }
 
     /// Lean's nested `elabCommand` returns after its deriving handlers. The next sibling or the
@@ -421,7 +436,8 @@ impl<C: Core> Elab<C> {
             let ns = self.scope.ns;
             self.push_scope(Name::ANON, ns)?;
             let r = self.elab_command_core(&stx.args()[0]).and_then(|_| {
-                self.scope_effect(ParserEffect::EndLocalScope(1));
+                let layer = self.m.local_entry_layer();
+                self.scope_effect(ParserEffect::EndLocalScope(1, layer));
                 self.scope.simp_depth = self.scopes.last().expect("the in-command scope").saved.simp_depth;
                 let before = self.scope.local_attrs_len();
                 self.elab_nested_command(&stx.args()[2])?;
@@ -485,8 +501,10 @@ impl<C: Core> Elab<C> {
         self.scope = Scope::default();
         self.scopes.clear();
         self.scope_generation += 1;
+        self.parser_scopes = 0;
         self.equation_views.new_file(&self.m.info().red);
         self.async_realized.clear();
+        self.dropped_realized.clear();
         self.branch_only_realized.clear();
         self.file_namespaces.clear();
         self.new_namespaces.clear();
@@ -935,8 +953,6 @@ impl<C: Core> Elab<C> {
         self.log_lint(option, &v, text.into())
     }
 
-    /// Lean's `mkDeclName` for the declaration command `c` of a file: its identifier in the current namespace, or
-    /// at the root under `_root_`, private under `private`; an error when the name is taken.
     /// Lean's `Visibility.isInferredPublic`'s negation for a declaration's modifiers: `private`, or in a `module`
     /// file neither `public` nor in a `public section`.
     pub(super) fn decl_private(&self, mods: &Syntax) -> bool {
@@ -950,6 +966,8 @@ impl<C: Core> Elab<C> {
         self.module_file && !self.scope.public
     }
 
+    /// Lean's `mkDeclName` for the declaration command `c` of a file: its identifier in the current namespace, or
+    /// at the root under `_root_`, private under `private`; an error when it shadows a structure field or is taken.
     pub(super) fn file_decl_name(&mut self, c: &Syntax) -> R<Name> {
         self.lint_visibility(&c.arg(0))?;
         let private = self.decl_private(&c.arg(0));
@@ -962,10 +980,35 @@ impl<C: Core> Elab<C> {
             Some(n) => n,
             None => self.m.st().names.append(self.scope.ns, id),
         };
+        self.with_ref(&decl_id, |me| me.check_if_shadowing_structure_field(name))?;
         let name = if private { self.mk_private_name(name) } else { name };
         // `applyVisibility`.
         self.with_ref(&decl_id, |me| me.check_not_already_declared(name))?;
         Ok(name)
+    }
+
+    /// Lean's `checkIfShadowingStructureField`: `declName` is not `S.f` for a field `f` of structure `S`, its
+    /// parents' fields and subobject fields included (`getStructureFieldsFlattened`).
+    pub(super) fn check_if_shadowing_structure_field(&mut self, decl_name: Name) -> R<()> {
+        let names = &self.m.st_ref().names;
+        if names.last_str(decl_name).is_none() {
+            return Ok(());
+        }
+        let (pre, field) = (names.prefix(decl_name), names.part(decl_name));
+        if !self.m.info().structures.contains_key(&pre) {
+            return Ok(());
+        }
+        let field = self.m.st().names.mk(Name::ANON, field);
+        if !self.has_flattened_field(pre, field) {
+            return Ok(());
+        }
+        let names = &self.m.st_ref().names;
+        err(format!("invalid declaration name `{}`, structure `{}` has field `{}`", names.display(decl_name), names.display(pre), names.display(field)))
+    }
+
+    fn has_flattened_field(&self, s: Name, field: Name) -> bool {
+        let Some(info) = self.m.info().structures.get(&s) else { return false };
+        info.field_names.contains(&field) || info.fields.iter().any(|f| f.subobject.is_some_and(|p| self.has_flattened_field(p, field)))
     }
 
     /// Lean's `elabInductives` for one `inductive` or `structure` command of a file.
@@ -2433,7 +2476,6 @@ impl<C: Core> Elab<C> {
         debug_assert_eq!(self.effects.entries.layer, crate::record::MODULE_LAYER, "a file's command ends in the module's layer");
         self.m.settle_record_layers();
         super::lean_meta::settle_record_layers::<C>();
-        self.realized_effects.clear();
         let mut effects = std::mem::take(&mut self.effects);
         // `mkMapDeclarationExtension`'s export: the entries of the declarations the module's environment contains.
         if !self.branch_only_realized.is_empty() {
@@ -2468,6 +2510,7 @@ impl<C: Core> Elab<C> {
         if k == self.k.namespace {
             // Lean's `addNamespace`: a scope per component, its scoped entries activated.
             let id = c.arg(1).ident_name().unwrap_or(Name::ANON);
+            self.check_scope_header(id)?;
             for p in self.m.st().names.parts(id) {
                 let header = self.m.st().names.mk(Name::ANON, p);
                 let ns = self.m.st().names.mk(self.scope.ns, p);
@@ -2476,6 +2519,9 @@ impl<C: Core> Elab<C> {
             }
         } else if k == self.k.section || k == self.k.noncomputable_section {
             let id = c.arg(c.nargs() - 1).arg(0).ident_name();
+            if let Some(id) = id {
+                self.check_scope_header(id)?;
+            }
             let headers: Vec<Name> = match id {
                 Some(id) => self.m.st().names.parts(id).into_iter().map(|p| self.m.st().names.mk(Name::ANON, p)).collect(),
                 None => vec![Name::ANON],
@@ -2592,27 +2638,40 @@ impl<C: Core> Elab<C> {
         self.scope_generation += 1;
         self.scope.simp_depth = self.scopes.len();
         self.scope.ns = ns;
-        self.scope_effect(ParserEffect::PushScope);
+        let layer = self.m.local_entry_layer();
+        self.scope_effect(ParserEffect::PushScope(layer));
         Ok(())
     }
 
-    /// The scopes Lean code left (`outer`, `current`), its environment's scoped entries already pushed and popped
-    /// with them (`pushScope`, `popScopes`, `activateScoped`): the native elaborator's local simp theorems and the
-    /// parser's scopes follow the scopes it closed and opened.
-    pub(crate) fn follow_lean_scopes(&mut self, outer: &[OuterScope], current: &Scope) {
-        let (old, new) = (self.scopes.len(), outer.len());
+    /// The parser view and the native elaborator's local simp scopes following the scopes a Lean command left,
+    /// now the native ones, its environment's scoped entries already pushed and popped with them (`pushScope`,
+    /// `popScopes`, `activateScoped`): the scopes it closed and opened.
+    pub(crate) fn follow_lean_scopes(&mut self) {
+        let (old, new) = (self.parser_scopes, self.scopes.len());
+        if old == new {
+            return;
+        }
+        let layer = self.m.local_entry_layer();
         for depth in (new + 1..=old).rev() {
             self.leave_local_simp_scope(depth);
-            self.effects.parser.push(ParserEffect::PopScope);
+            self.effects.parser.push(ParserEffect::PopScope(layer));
         }
         for d in old..new {
-            self.effects.parser.push(ParserEffect::PushScope);
-            let ns = outer.get(d + 1).map_or(current.ns, |o| o.saved.ns);
-            if ns != outer[d].saved.ns {
-                let layer = self.m.local_entry_layer();
+            self.effects.parser.push(ParserEffect::PushScope(layer));
+            let ns = self.scopes.get(d + 1).map_or(self.scope.ns, |o| o.saved.ns);
+            if ns != self.scopes[d].saved.ns {
                 self.effects.parser.push(ParserEffect::Activate(ns, layer));
             }
         }
+        self.parser_scopes = new;
+    }
+
+    /// `addScopes`' check of a header: one with a numeric component (a hygienic name's macro scopes) opens no scope.
+    fn check_scope_header(&mut self, header: Name) -> R<()> {
+        if self.m.st().names.parts(header).iter().any(|p| matches!(p, crate::name::Part::Num(_))) {
+            return err("invalid scope");
+        }
+        Ok(())
     }
 
     /// Lean's `registerNamespace`: `ns` a namespace for the rest of the file, and for importers unless it is the
@@ -2637,13 +2696,18 @@ impl<C: Core> Elab<C> {
     fn scope_effect(&mut self, e: ParserEffect) {
         use super::lean_meta::ScopeOp;
         let op = match &e {
-            ParserEffect::PushScope => ScopeOp::Push,
-            ParserEffect::PopScope => ScopeOp::Pop,
+            ParserEffect::PushScope(_) => ScopeOp::Push,
+            ParserEffect::PopScope(_) => ScopeOp::Pop,
             ParserEffect::Activate(ns, _) => ScopeOp::Activate(*ns),
-            ParserEffect::EndLocalScope(depth) => ScopeOp::DelimitsLocal(*depth),
+            ParserEffect::EndLocalScope(depth, _) => ScopeOp::DelimitsLocal(*depth),
             ParserEffect::Register(..) => unreachable!("a parser entry is not a scope change"),
         };
         self.lean_meta_scope(op);
+        match e {
+            ParserEffect::PushScope(_) => self.parser_scopes += 1,
+            ParserEffect::PopScope(_) => self.parser_scopes -= 1,
+            _ => {}
+        }
         self.effects.parser.push(e);
     }
 
@@ -2683,7 +2747,8 @@ impl<C: Core> Elab<C> {
             // The scope's local simp theorems leave their sets.
             self.leave_local_simp_scope(self.scopes.len() + 1);
             self.scope = outer.saved;
-            self.scope_effect(ParserEffect::PopScope);
+            let layer = self.m.local_entry_layer();
+            self.scope_effect(ParserEffect::PopScope(layer));
         }
         Ok(())
     }
@@ -2696,6 +2761,7 @@ impl<C: Core> Elab<C> {
         self.scope = Scope::default();
         self.scopes.clear();
         self.scope_generation += 1;
+        self.parser_scopes = 0;
         self.file_namespaces.clear();
         self.new_namespaces.clear();
         self.new_entries.clear();

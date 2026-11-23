@@ -142,7 +142,7 @@ def generate(release):
 
     data = [header, f"import Proof.Native.FixedImages.{ns}.Chunk{len(chunks)-1}", "import Proof.Spec.Read", "",
               "open ConLeche", "", f"namespace Kernel.Proof.Native.FixedImages.{ns}", "",
-              "set_option maxRecDepth 1000000", "set_option maxHeartbeats 0", "",
+              "set_option maxRecDepth 1000000", "set_option maxHeartbeats 200000", "",
               "/-- Fixed complete declaration syntax in the private map's newest-first order.",
               "Its connection to generated loading is the separate `ReferenceReads` obligation. -/",
               f"def constants : List ConstantInfo := {seq(reversed(declarations))}", "",
@@ -165,7 +165,7 @@ def generate(release):
               "import Proof.Native.PackageLayout", "import Proof.Native.PrivateMapReading",
               "import Proof.Native.SuccessfulLoading", "", "open ConLeche", "",
               f"namespace Kernel.Proof.Native.FixedImages.{ns}", "",
-              "set_option maxRecDepth 1000000", "set_option maxHeartbeats 0", ""]
+              "set_option maxRecDepth 1000000", "set_option maxHeartbeats 200000", ""]
 
     for full in (('Nat', 'zero'), ('Nat', 'succ'), ('Bool', 'true'), ('Bool', 'false')):
         decl, tag, cv, d = by_name[full]
@@ -232,35 +232,14 @@ def generate(release):
                    "  intro nm hn", "  simp only [List.mem_cons, List.not_mem_nil, or_false] at hn",
                    "  rcases hn with rfl | rfl <;> decide +kernel", ""]
 
-    output += ["/-- Every fixed inductive retains its constructors in the complete loader group map. -/",
+    output += ["set_option maxHeartbeats 20000 in",
+               "/-- Every fixed inductive retains its constructors and recursor in the complete loader group map. -/",
                "theorem constructorGroups (reference : native.Reference)",
                "    (injective : ∀ a b nm, Spec.CNameReads reference.input.env a nm →",
                "      Spec.CNameReads reference.input.env b nm → a = b)",
                "    (hg : GroupMapReads reference.input.env reference.group.contents groups) :",
                "    ReferenceGroups reference image := by",
-               "  intro nm cv caps found id named",
-               "  have member := Env.find?_mem found",
-               "  change ConstantInfo.indInfo cv caps ∈ constants at member",
-               f"  simp only [constants, {', '.join(declarations)}, List.mem_cons, List.not_mem_nil,",
-               "    or_false, false_or, reduceCtorEq, ConstantInfo.indInfo.injEq] at member",
-               "  have namedFamily := Env.find?_name found",
-               "  rcases member with " + " | ".join("⟨rfl, rfl⟩" for _ in
-                   (entry for entry in by_name.values() if entry[1] == 'types'))]
-    for full, (decl, tag, cv, d) in reversed(list(by_name.items())):
-        if tag != 'types':
-            continue
-        group = group_names[full]
-        output += [f"  · have familyName : nm = n{d['name']} := namedFamily.symm",
-                   "    subst nm",
-                   f"    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n{d['name']}) =",
-                   f"      some (n{d['name']}, g{group}) from rfl)",
-                   ]
-        if d['ctors']:
-            output += ["      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;",
-                       "          rcases member with " + " | ".join("rfl" for _ in d['ctors']) + " <;> decide +kernel)"]
-        else:
-            output += ["      (by simp)"]
-    output += [""]
+               "  exact hg.inductive_groups injective (by decide +kernel)", ""]
 
     def occurrence(index, target):
         record = expressions[index]

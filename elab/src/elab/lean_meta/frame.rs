@@ -235,13 +235,14 @@ impl Drop for Owned {
 /// `FrameSpec.env`, the environment a run starts in.
 pub(super) const SPEC_ENV: usize = 0;
 
-/// `Out`'s fields: result, env, mctx, nextMacroScope, levelNames, pending, infoTrees, postponed, diagnostics?.
+/// `Out`'s fields: result, env, mctx, nextMacroScope, levelNames, pending, infoTrees, postponed, diagnostics?, traces.
 pub(super) const OUT_ENV: usize = 1;
 pub(super) const OUT_LEVEL_NAMES: usize = 4;
 pub(super) const OUT_PENDING: usize = 5;
 pub(super) const OUT_INFO_TREES: usize = 6;
 const OUT_POSTPONED: usize = 7;
 const OUT_DIAGNOSTICS: usize = 8;
+const OUT_TRACES: usize = 9;
 
 /// Share `Core.State.nextMacroScope` with the native elaborator across a callback.
 pub(super) fn take_macro_scope(state: O) {
@@ -282,7 +283,7 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::State, r: O,
         super::env::frame_ended(rt, ctor_get(out, OUT_ENV));
         // What the frame added and dropped with its environment (`withoutModifyingEnv`, as `nativeEqTrue` does with
         // its auxiliary definition) leaves now, before a later kernel request makes it part of the module.
-        if rt.host.exts.epoch != epoch0 {
+        if rt.host.exts.epoch() != epoch0 {
             super::forget_unseen(rt, epoch0, ctor_get(out, OUT_ENV)).map_err(lean_rt::interp::Trap)?;
         }
         if super::file_build() && rt.host.realizing.is_empty() {
@@ -296,6 +297,8 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::State, r: O,
         // The info trees the run recorded, the native elaborator's where it ran the code.
         let trees = super::info::lean_trees(ctor_get(out, OUT_INFO_TREES));
         rt.elab().push_lean_info_trees(trees);
+        // The traces the run added, the command's until it ends.
+        super::traces::retain_frame_traces(rt, ctor_get(out, OUT_TRACES))?;
         let result = ctor_get(out, 0);
         if tag(result) == 1 {
             return Ok(ran(Ok(ctor_get(result, 0))));

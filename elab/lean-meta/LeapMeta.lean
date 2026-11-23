@@ -87,11 +87,18 @@ def moduleOptions (env : Environment) (setup : LakeSetup) : IO (Array (String ×
     entries := entries.push (key.toString, literal)
   return entries
 
-/-- Source option literals applied to the caller's option snapshot, in scope order. -/
+/-- Source option literals applied to the caller's option snapshot, in scope order. Lean's internal options
+(`withInPattern`'s `_inPattern`), which have no declaration, are Boolean. -/
 def scopeOptions (base : Options) (entries : Array (String × String)) : IO Options := do
   let mut opts := base
   for (key, literal) in entries do
     let name := key.toName
+    if name.isInternal then
+      match literal with
+      | "true" => opts := opts.insert name (.ofBool true)
+      | "false" => opts := opts.insert name (.ofBool false)
+      | _ => throw <| IO.userError s!"internal option `{name}` expects a Boolean literal, got {literal}"
+      continue
     let decl ← getOptionDecl name
     let value ← match decl.defValue with
       | .ofBool _ =>
@@ -932,6 +939,9 @@ structure Out (α : Type) where
   infoTrees : Array Elab.InfoTree
   postponed : Array Meta.PostponedEntry
   diagnostics? : Option NativeDiagnostics := none
+  /-- The traces the run added, which stay traces until the native caller's command logs them (`addTraceAsMessages`):
+  a state the caller restores keeps them, as `Core.SavedState.restore` keeps the trace state. -/
+  traces : Array TraceElem := #[]
 
 private structure FrontendProfile where
   startTime : Float
@@ -980,9 +990,8 @@ def finishFrontendProfile (name : String) (finalOpts : Options) : IO Unit := do
   else
     Firefox.Profile.serve json
 
-/-- Run `x` in the frame `s`: every exception it throws caught with the states it leaves, its traces messages as
-Lean's command makes them (`addTraceAsMessages`), its message log returned to the caller, its declaration name
-generator the native elaborator's again. -/
+/-- Run `x` in the frame `s`: every exception it throws caught with the states it leaves, its traces and message log
+returned to the caller, its declaration name generator the native elaborator's again. -/
 def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
   let coreCtx ← s.coreContext
   let x : TermElabM (Except Exception α) := do
@@ -992,7 +1001,6 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
         let nc := { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
         pure (.error (.error ref (MessageData.withNamingContext nc (← addMessageContext msg))))
       | ex => pure (.error ex)
-    addTraceAsMessages
     return r
   let st ← s.coreState
   let initial := st.messages
@@ -1017,7 +1025,7 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
       result, env := cs.env, mctx := ms.mctx, nextMacroScope := cs.nextMacroScope, levelNames := ts.levelNames,
       pending := pendingOuts ts,
       infoTrees := cs.infoState.trees.toArray.map (·.substitute cs.infoState.assignment),
-      postponed := ms.postponed.toArray, diagnostics? }
+      postponed := ms.postponed.toArray, diagnostics?, traces := cs.traceState.traces.toArray }
   | .error e =>
     return {
       result := .error (.error .missing (toString e)), env := s.env, mctx := s.mctx,
@@ -3228,6 +3236,7 @@ inductive StructureTracePart where
   | values (fs : Array (Name × Expr))
   | defaultVal (e : Expr) (deps : Array Name)
   | exception (ex : Exception)
+  | stxs (ss : Array Syntax)
 
 private def StructureTracePart.message : StructureTracePart → TermElabM MessageData
   | .text s => return m!"{s}"
@@ -3236,6 +3245,7 @@ private def StructureTracePart.message : StructureTracePart → TermElabM Messag
   | .names ns => return m!"{ns.toList}"
   | .indent e => return indentExpr e
   | .stx s => return m!"{s}"
+  | .stxs ss => return m!"{ss}"
   | .binder bi => return m!"{repr bi}"
   | .defaults ds => return m!"{repr ds}"
   | .expr e => return m!"{e}"
@@ -3334,6 +3344,7 @@ def appendNativeMetaTraces (state : Core.State) (entries : Array TraceElem) : Co
 def flushNativeTraces (s : FrameSpec) (entries : Array TraceElem) : IO (Out Unit) :=
   runFrame s <| withOptions (fun _ => s.opts) do
     modifyTraces (fun traces => entries.foldl (·.push ·) traces)
+    addTraceAsMessages
 
 /-- Trace the descriptive name computed for an anonymous or explicitly named instance. -/
 def traceInstanceName : Command.CommandElab := fun stx => withRef stx[0] do
@@ -3550,6 +3561,9 @@ def dotTermCompletion (stx : Syntax) (lctx : LocalContext) (expr : Expr) (expect
 def dotCompletion (stx : Syntax) (name : Name) (lctx : LocalContext) (expectedType? : Option Expr) : Elab.Info :=
   .ofCompletionInfo (.dotId stx name lctx expectedType?)
 
+def idCompletion (stx : Syntax) (id : Name) (lctx : LocalContext) (expectedType? : Option Expr) : Elab.Info :=
+  .ofCompletionInfo (.id stx id (danglingDot := false) lctx expectedType?)
+
 def endSectionCompletion (stx : Syntax) (id? : Option Name) (danglingDot : Bool) (scopeNames : Array String) : Elab.Info :=
   .ofCompletionInfo (.endSection stx id? danglingDot scopeNames.toList)
 
@@ -3743,7 +3757,10 @@ def elaboratorOf (env : Environment) (cat : Nat) (kind : Name) : Name :=
   let first {γ} (a : KeyedDeclsAttribute γ) : Name :=
     (a.getEntries env kind).head?.map (·.declName) |>.getD .anonymous
   match cat with
-  | 0 => first Term.termElabAttribute
+  -- A term of a kind without term elaborators is elaborated as its macro expands it (`mkTermInfo decl`).
+  | 0 => match first Term.termElabAttribute with
+    | .anonymous => first macroAttribute
+    | n => n
   | 1 => first Command.commandElabAttribute
   | _ => first Tactic.tacticElabAttribute
 

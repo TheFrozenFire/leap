@@ -301,6 +301,7 @@ impl<C: Core> Elab<C> {
         for &(n, branch, asynchronous) in &f.realized_now {
             if branch { self.branch_realized.insert(n); } else { self.branch_realized.remove(&n); }
             if asynchronous { self.async_realized.insert(n); } else { self.async_realized.remove(&n); }
+            self.dropped_realized.remove(&n);
         }
         self.branch_decls.extend(f.branch_decls.iter().copied());
         self.eqn_thm_owner = f.after.eqn_thm_owner.clone();
@@ -349,6 +350,7 @@ impl<C: Core> Elab<C> {
             let (n, branch, asynchronous) = self.realized_undo.pop().expect("a realization mark past the checkpoint");
             if branch { self.branch_realized.insert(n); } else { self.branch_realized.remove(&n); }
             if asynchronous { self.async_realized.insert(n); } else { self.async_realized.remove(&n); }
+            self.dropped_realized.insert(n);
         }
         let aux = self.m.aux_len();
         let native_restored = self.m.restore_environment(&s.environment);
@@ -360,22 +362,6 @@ impl<C: Core> Elab<C> {
         }
         // Lean code's constant lookups may have read the auxiliary declarations the restore dropped.
         super::lean_meta::restore_environment::<C>(&s.lean_environment, native_restored || self.m.aux_len() != aux);
-        self.restore_realized_effects();
-    }
-
-    /// The effects of the command's realizations whose constants the restored environment keeps, back in order where
-    /// the restore dropped them.
-    fn restore_realized_effects(&mut self) {
-        if self.realized_effects.is_empty() { return; }
-        let mut present: rustc_hash::FxHashSet<crate::name::Name> = self.effects.consts.iter().map(|c| c.name).collect();
-        for (consts, entries) in &self.realized_effects {
-            if consts.iter().any(|c| present.contains(&c.name)) || !consts.iter().all(|c| self.m.env().get(c.name).is_some()) {
-                continue;
-            }
-            present.extend(consts.iter().map(|c| c.name));
-            self.effects.consts.extend(consts.iter().cloned());
-            self.effects.entries.extend_tagged(entries);
-        }
     }
 
     /// Lean's `withoutModifyingEnv'`: `f`, then the environment as it was before, and the definitions and theorems
@@ -752,6 +738,10 @@ impl<C: Core> Elab<C> {
         results: &mut AppResults<C::Snap>,
     ) -> R<()> {
         let n = id.ident_name().unwrap();
+        // `resolveName`'s `CompletionInfo.id`.
+        if self.info.enabled {
+            self.push_info_leaf(super::info_tree::Info::IdCompletion { stx: id.clone(), id: n, lctx: self.m.lctx(), expected });
+        }
         let cands = match self.resolve_name_cands(n, id.pre(), us) {
             Ok(c) if c.is_empty() => {
                 let result = self.with_ref(id, |me| me.throw_unknown_app_identifier(n));

@@ -34,9 +34,9 @@ impl<C: Core> crate::elab::Elab<C> {
 
 /// `f` in the caller's Core context and state, the constants it adds published to Lean's environment.
 pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f: impl FnOnce(&mut crate::elab::Elab<C>) -> crate::meta::R<T>) -> R<crate::meta::R<T>> {
-    let (consts, aux) = {
+    let (consts, aux, replayed) = {
         let e = rt.elab();
-        (e.effects.consts.len(), e.aux_decls.len())
+        (e.effects.consts.len(), e.aux_decls.len(), e.replayed.len())
     };
     let r = super::options::with_core(rt, ctx, state, |e| {
         let saved_ctx = e.m.lctx();
@@ -57,6 +57,9 @@ pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f:
         added
     };
     super::env::added_constants(rt, &added, state);
+    // What the realizations found made already, in the caller's environment too (`realizeConst`'s replay).
+    let replays: Vec<Name> = { let e = rt.elab(); let at = replayed.min(e.replayed.len()); e.replayed.drain(at..).collect() };
+    super::env::replayed_constants(rt, &replays, state);
     if super::file_build() && !added.is_empty() {
         use crate::record::{Record, Tag};
         let realized_tag = |record: &Record| {
