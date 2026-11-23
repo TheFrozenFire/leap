@@ -149,6 +149,16 @@ pub struct Scope {
 
 /// The pending synthetic metavariables, oldest first, and their kinds: persistent, so that saving
 /// the elaboration state is cheap (Lean's `pendingMVars` and `syntheticMVars`).
+/// The file build's parser state while a command runs (`Elab::parser_frontend`). It is given the elaborator, whose
+/// parser view it refreshes.
+pub trait ParserFrontend<C: crate::core::Core> {
+    /// Apply `effects` to the parser state at once.
+    fn apply(&mut self, e: &mut Elab<C>, effects: Vec<command::ParserEffect>) -> Result<(), String>;
+    /// Take the entries and activations of the environment layers `dropped` says Lean code dropped out of the parser
+    /// state, as they leave the parser extension's state of the environments that had them.
+    fn drop_layers(&mut self, e: &mut Elab<C>, dropped: &dyn Fn(RecordLayer) -> bool) -> Result<(), String>;
+}
+
 /// The local attribute entries of a scope (Lean's local entries of scoped environment extensions).
 #[derive(Default)]
 pub struct LocalAttrs {
@@ -358,10 +368,9 @@ pub struct Elab<C: Core> {
     pub(crate) deriving_ref: Syntax,
     /// The declaration ranges of the definitions the running syntax command makes.
     pub(crate) syntax_ranges: syntax_cmds::elab_host::SyntaxRanges,
-    /// The file build's parser frontend for the running command: applies parser effects at once and refreshes
-    /// `parser_view` (a command Lean code has the engine elaborate changes the parser state as it returns, as
-    /// `elabCommand` does). It is given the elaborator, whose parser view it refreshes.
-    pub parser_frontend: Option<Box<dyn FnMut(&mut Elab<C>, Vec<command::ParserEffect>) -> Result<(), String>>>,
+    /// The file build's parser frontend for the running command (a command Lean code has the engine elaborate
+    /// changes the parser state as it returns, as `elabCommand` does).
+    pub parser_frontend: Option<Box<dyn ParserFrontend<C>>>,
     /// Lean's `sectionFVars`: the section variables' unique names (`varUIds`) with their locals in the declaration.
     pub section_fvars: Vec<(Name, Expr)>,
     /// Lean's `letRecsToLift`: the `let rec` blocks registered, in registration order.
@@ -477,7 +486,7 @@ pub struct Elab<C: Core> {
     /// with its definition (Lean's `eqnsExt` `mapInv`, not exported).
     pub(in crate::elab) eqn_thm_owner: im::HashMap<Name, Name>,
     /// The module's global and scoped (with their namespace) native macros, by declaration order.
-    pub(in crate::elab) module_macros: Vec<(u64, Option<Name>, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
+    pub(in crate::elab) module_macros: LocalEntries<(u64, Option<Name>, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
     /// The declaration order of the module's native macros.
     pub(in crate::elab) macro_seq: u64,
     /// The auxiliary lemmas the module made before the current declaration (Lean's module-local `auxLemmasExt`),
@@ -715,7 +724,7 @@ impl<C: Core> Elab<C> {
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
             eqn_thm_owner: Default::default(),
-            module_macros: Vec::new(),
+            module_macros: LocalEntries::default(),
             macro_seq: 0,
             module_aux_lemmas: Vec::new(),
             rec_eqn_infos: Default::default(),

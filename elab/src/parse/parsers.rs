@@ -782,6 +782,13 @@ impl Parsers {
         })
     }
 
+    /// Forget the parser read of declaration `d`, which left the environment: a declaration of the name is read anew.
+    pub fn forget_decl(&mut self, d: Name) {
+        if let Some((_, p)) = self.decls.remove(&d) && self.g.decls.get(&d) == Some(&p) {
+            self.g.decls.remove(&d);
+        }
+    }
+
     /// Record a parser declaration that cannot be read, so that a parse naming it fails rather than asks
     /// for it again.
     pub fn mark_unsupported(&mut self, d: Name) {
