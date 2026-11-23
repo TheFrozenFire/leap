@@ -24,7 +24,6 @@ trait SectionHasher {
 }
 
 /// The native build's stable identity and resolved import plan for a module.
-#[derive(Clone, Copy)]
 pub struct Module<'a> {
     pub index: u32,
     pub name: &'a str,
@@ -33,6 +32,18 @@ pub struct Module<'a> {
     pub imports: &'a [Import],
     /// Caller module indices in source import order, repeats included.
     pub direct_imports: &'a [u32],
+}
+
+impl Module<'_> {
+    fn resolve_imports(&self, input: &Input) -> Result<ResolvedImports> {
+        ResolvedImports::new(
+            input,
+            self.index,
+            self.toolchain,
+            self.imports,
+            self.direct_imports,
+        )
+    }
 }
 
 /// The bytes and content hash of a committed kernel section.
@@ -64,29 +75,33 @@ struct ResolvedImports {
 }
 
 impl ResolvedImports {
-    fn new(input: &Input, module: Module<'_>) -> Result<Self> {
+    fn new(
+        input: &Input,
+        module: u32,
+        toolchain: Digest,
+        entries: &[Import],
+        direct: &[u32],
+    ) -> Result<Self> {
         let mut modules = Vec::new();
         let mut slots = FxHashMap::default();
         let mut by_name = FxHashMap::default();
-        let mut required = vec![false; module.imports.len()];
+        let mut required = vec![false; entries.len()];
         let mut slot = 0;
-        let entries = module.imports;
         while slot < entries.len() {
             let entry = entries[slot];
-            if slots.insert(entry.module, slot).is_some() || entry.module == module.index {
+            if slots.insert(entry.module, slot).is_some() || entry.module == module {
                 return Err("kernel artifact manifest repeats a module".into());
             }
-            let artifact = installed_import(input, entry, module.toolchain)?;
+            let artifact = installed_import(input, entry, toolchain)?;
             by_name.insert(artifact.name.clone(), index32(slot)?);
             modules.push(artifact);
             slot += 1;
         }
-        let mut direct_slots = Vec::with_capacity(module.direct_imports.len());
+        let mut direct_slots = Vec::with_capacity(direct.len());
         let mut i = 0;
-        while i < module.direct_imports.len() {
-            let direct = module.direct_imports[i];
+        while i < direct.len() {
             let &slot = slots
-                .get(&direct)
+                .get(&direct[i])
                 .ok_or("kernel artifact manifest omits a direct import")?;
             required[slot] = true;
             direct_slots.push(index32(slot)?);
@@ -101,7 +116,7 @@ impl ResolvedImports {
         }
         Ok(Self {
             modules,
-            direct: module.direct_imports.to_vec(),
+            direct: direct.to_vec(),
             direct_slots,
             by_name,
         })
@@ -160,7 +175,7 @@ fn require_imports(
 impl Input {
     /// Enter a native module over the committed artifacts in its resolved import closure.
     pub fn begin_module_artifact(&mut self, module: &Module<'_>) -> Result<ModuleCheckpoint> {
-        let imports = ResolvedImports::new(self, *module)?;
+        let imports = module.resolve_imports(self)?;
         self.open_module_artifact(module, &imports)
     }
 
@@ -261,7 +276,7 @@ impl Input {
         {
             return Err("kernel artifact module differs from the entered module".into());
         }
-        let imports = ResolvedImports::new(self, *module)?;
+        let imports = module.resolve_imports(self)?;
         if imports.direct != self.views.direct_imports {
             return Err("kernel artifact direct imports differ from the accepted module".into());
         }
@@ -278,7 +293,7 @@ impl Input {
         if hasher.hash(bytes) != expected_hash {
             return Err("kernel artifact section hash mismatch".into());
         }
-        let imports = ResolvedImports::new(self, *module)?;
+        let imports = module.resolve_imports(self)?;
         let mut reader = Reader::new(bytes);
         let provenance = manifest::read(
             &mut reader,
