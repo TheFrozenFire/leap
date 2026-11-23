@@ -4,7 +4,7 @@ use leap_kernel::{
     env::{Hints, Kind, NameKey},
     parse::Input,
     snapshot,
-    term::Node,
+    term::{Node, Univ, universe_args},
 };
 use std::{
     num::NonZeroUsize,
@@ -24,20 +24,33 @@ impl Drop for Export {
 #[should_panic(expected = "used an invalid child")]
 fn typed_sort_rejects_a_missing_universe_handle() {
     let mut input = Input::new(NonZeroUsize::MIN);
-    input.t.node(Node::Sort(1));
+    input.node(Node::Sort(1));
 }
 
 #[test]
 fn unused_typed_constant_rejects_a_missing_universe_handle_before_flush() {
     let mut input = Input::new(NonZeroUsize::MIN);
-    let name = input.env.str_name(0, "unused");
-    let param = input.env.str_name(0, "u");
-    let level = input.t.param_levels(&[param])[0];
-    let prefix = input.t.checkpoint();
-    let result = catch_unwind(AssertUnwindSafe(|| input.t.constant(name, &[level, u32::MAX])));
+    let name = input.str_name(0, "unused");
+    let param = input.str_name(0, "u");
+    let level = input.level(Univ::Param(param));
+    let prefix = input.term_counts();
+    let result = catch_unwind(AssertUnwindSafe(|| input.node(Node::Const(name, universe_args(&[level, u32::MAX])))));
     assert!(result.is_err());
     input.flush().unwrap();
-    assert_eq!(input.t.checkpoint(), prefix);
+    assert_eq!(input.term_counts(), prefix);
+}
+
+#[test]
+fn typed_syntax_rejects_unknown_name_handles_before_interning() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let unknown = input.name_count() as u32;
+    let prop = input.node(Node::Sort(0));
+    let prefix = input.term_counts();
+    for node in [Node::Const(unknown, universe_args(&[])), Node::Proj(unknown, 0, prop)] {
+        assert!(catch_unwind(AssertUnwindSafe(|| input.node(node))).is_err());
+    }
+    assert!(catch_unwind(AssertUnwindSafe(|| input.level(Univ::Param(unknown)))).is_err());
+    assert_eq!(input.term_counts(), prefix);
 }
 
 #[test]
@@ -46,10 +59,10 @@ fn typed_declarations_extend_a_trusted_base_with_public_api_only() {
         Export(std::env::temp_dir().join(format!("leap-typed-api-{}.ndjson", std::process::id())));
     std::fs::write(&export.0, b"typed environment fixture").unwrap();
     let mut input = Input::new(NonZeroUsize::MIN);
-    let name = input.env.str_name(0, "PropAlias");
-    let one = input.t.succ(0);
-    let ty = input.t.node(Node::Sort(one));
-    let value = input.t.node(Node::Sort(0));
+    let name = input.str_name(0, "PropAlias");
+    let one = input.level(Univ::Succ(0));
+    let ty = input.node(Node::Sort(one));
+    let value = input.node(Node::Sort(0));
     input
         .declare(Declaration::Definition {
             signature: Signature {
@@ -65,10 +78,10 @@ fn typed_declarations_extend_a_trusted_base_with_public_api_only() {
     input.flush().unwrap();
     snapshot::write(&input, &export.0).unwrap();
     let mut loaded = snapshot::load(&export.0, NonZeroUsize::MIN).unwrap();
-    let dependency = loaded.env.str_name(0, "PropAlias");
+    let dependency = loaded.str_name(0, "PropAlias");
     assert_eq!(dependency, name);
-    let copy = loaded.env.str_name(0, "CopyAlias");
-    let value = loaded.t.constant(dependency, &[]);
+    let copy = loaded.str_name(0, "CopyAlias");
+    let value = loaded.node(Node::Const(dependency, universe_args(&[])));
     let checkpoint = loaded.checkpoint().unwrap();
     loaded
         .declare(Declaration::Definition {
@@ -84,19 +97,19 @@ fn typed_declarations_extend_a_trusted_base_with_public_api_only() {
         .unwrap();
     loaded.commit_checkpoint(&checkpoint).unwrap();
     assert!(matches!(
-        loaded.env.get(copy).unwrap().kind,
+        loaded.get_decl(copy).unwrap().kind,
         Kind::Definition { .. }
     ));
-    assert_eq!(loaded.count, 2);
-    let prefix = loaded.t.checkpoint();
+    assert_eq!(loaded.count(), 2);
+    let prefix = loaded.term_counts();
     let checkpoint = loaded.checkpoint().unwrap();
-    loaded.env.str_name(copy, "speculative");
-    loaded.t.app(value, value);
+    loaded.str_name(copy, "speculative");
+    loaded.node(Node::App(value, value));
     loaded.rollback(checkpoint).unwrap();
-    assert_eq!(loaded.t.checkpoint(), prefix);
-    assert_eq!(loaded.env.str_name(0, "CopyAlias"), copy);
-    assert_eq!(loaded.t.constant(dependency, &[]), value);
-    assert!(loaded.env.get(copy).is_ok());
+    assert_eq!(loaded.term_counts(), prefix);
+    assert_eq!(loaded.str_name(0, "CopyAlias"), copy);
+    assert_eq!(loaded.node(Node::Const(dependency, universe_args(&[]))), value);
+    assert!(loaded.get_decl(copy).is_ok());
 }
 
 #[test]
@@ -106,15 +119,15 @@ fn unsafe_inductive_signatures_survive_snapshots_and_reject_safe_uses() {
     std::fs::write(&export.0, include_bytes!("api/unsafe.ndjson")).unwrap();
     snapshot::create(&export.0).unwrap();
     let mut loaded = snapshot::load(&export.0, NonZeroUsize::MIN).unwrap();
-    assert_eq!(loaded.count, 1);
+    assert_eq!(loaded.count(), 1);
     for name in ["UnsafeBox", "UnsafeBox.mk", "UnsafeBox.rec"] {
-        let n = loaded.env.name(name);
-        let d = loaded.env.get(n).unwrap();
+        let n = name.split('.').fold(0, |p, part| loaded.str_name(p, part));
+        let d = loaded.get_decl(n).unwrap();
         assert!(d.unsafe_);
         assert!(matches!(d.kind, Kind::Axiom));
     }
-    let n = loaded.env.name("UnsafeBox");
-    let c = loaded.env.name("UnsafeBox.mk");
+    let n = loaded.str_name(0, "UnsafeBox");
+    let c = loaded.str_name(n, "mk");
     loaded
         .declare(Declaration::Inductive(InductiveBlock {
             params: 0,
@@ -122,7 +135,7 @@ fn unsafe_inductive_signatures_survive_snapshots_and_reject_safe_uses() {
                 signature: Signature {
                     name: n,
                     params: vec![],
-                    ty: loaded.env.get(n).unwrap().ty,
+                    ty: loaded.get_decl(n).unwrap().ty,
                 },
                 indices: 0,
                 unsafe_: true,
@@ -130,7 +143,7 @@ fn unsafe_inductive_signatures_survive_snapshots_and_reject_safe_uses() {
                     signature: Signature {
                         name: c,
                         params: vec![],
-                        ty: loaded.env.get(c).unwrap().ty,
+                        ty: loaded.get_decl(c).unwrap().ty,
                     },
                     fields: 0,
                     unsafe_: true,
@@ -138,16 +151,17 @@ fn unsafe_inductive_signatures_survive_snapshots_and_reject_safe_uses() {
             }],
         }))
         .unwrap();
-    assert_eq!(loaded.count, 1);
-    let records = r#"{"meta":{"format":{"version":"3.1.0"}}}
-{"in":1,"str":{"pre":0,"str":"UnsafeBox"}}
-{"in":2,"str":{"pre":1,"str":"mk"}}
-{"in":3,"str":{"pre":0,"str":"SafeUse"}}
-{"ie":0,"const":{"name":1,"us":[]}}
-{"ie":1,"const":{"name":2,"us":[]}}
-{"def":{"name":3,"levelParams":[],"type":0,"value":1,"hints":"abbrev","safety":"safe","all":[3]}}
-"#;
-    let error = loaded.read(records.as_bytes(), None).unwrap_err();
+    assert_eq!(loaded.count(), 1);
+    let name = loaded.str_name(0, "SafeUse");
+    let ty = loaded.node(Node::Const(n, universe_args(&[])));
+    let value = loaded.node(Node::Const(c, universe_args(&[])));
+    loaded.declare(Declaration::Definition {
+        signature: Signature { name, params: vec![], ty },
+        value,
+        hints: Hints::Abbrev,
+        safety: Safety::Safe,
+    }).unwrap();
+    let error = loaded.flush().unwrap_err();
     assert!(error.to_string().contains("unsafe declaration"));
 }
 
@@ -159,15 +173,15 @@ fn unsafe_and_partial_entries_keep_their_flags_and_identity_in_snapshots() {
     )));
     std::fs::write(&export.0, b"uninterpreted entries fixture").unwrap();
     let mut input = Input::new(NonZeroUsize::MIN);
-    let prop = input.t.node(Node::Sort(0));
-    let one = input.t.succ(0);
-    let value = input.t.node(Node::Sort(one));
+    let prop = input.node(Node::Sort(0));
+    let one = input.level(Univ::Succ(0));
+    let value = input.node(Node::Sort(one));
     let mut declarations = Vec::new();
     for (variant, text) in ["UnsafeAxiom", "UnsafeOpaque", "UnsafeDef", "PartialDef"]
         .iter()
         .enumerate()
     {
-        let name = input.env.str_name(0, text);
+        let name = input.str_name(0, text);
         let signature = Signature {
             name,
             params: vec![],
@@ -201,13 +215,13 @@ fn unsafe_and_partial_entries_keep_their_flags_and_identity_in_snapshots() {
     snapshot::write(&input, &export.0).unwrap();
     let mut loaded = snapshot::load(&export.0, NonZeroUsize::MIN).unwrap();
     for (variant, (name, declaration)) in declarations.into_iter().enumerate() {
-        let d = loaded.env.get(name).unwrap();
+        let d = loaded.get_decl(name).unwrap();
         assert_eq!((d.unsafe_, d.partial), (variant != 3, variant == 3));
         loaded.declare(declaration).unwrap();
-        assert_eq!(loaded.count, 4, "erased opaque identity survives loading");
+        assert_eq!(loaded.count(), 4, "erased opaque identity survives loading");
         let checkpoint = loaded.checkpoint().unwrap();
-        let value = loaded.t.constant(name, &[]);
-        let copy = loaded.env.str_name(name, "safeCopy");
+        let value = loaded.node(Node::Const(name, universe_args(&[])));
+        let copy = loaded.str_name(name, "safeCopy");
         loaded
             .declare(Declaration::Definition {
                 signature: Signature {
@@ -234,11 +248,11 @@ fn unsafe_and_partial_entries_keep_their_flags_and_identity_in_snapshots() {
 #[test]
 fn generated_recursors_are_readable_through_public_handles() {
     let mut input = Input::new(NonZeroUsize::MIN);
-    let unit = input.env.str_name(0, "Unit'");
-    let mk = input.env.str_name(unit, "mk");
-    let one = input.t.succ(0);
-    let ty = input.t.node(Node::Sort(one));
-    let mk_ty = input.t.constant(unit, &[]);
+    let unit = input.str_name(0, "Unit'");
+    let mk = input.str_name(unit, "mk");
+    let one = input.level(Univ::Succ(0));
+    let ty = input.node(Node::Sort(one));
+    let mk_ty = input.node(Node::Const(unit, universe_args(&[])));
     input
         .declare(Declaration::Inductive(InductiveBlock {
             params: 0,
@@ -263,11 +277,11 @@ fn generated_recursors_are_readable_through_public_handles() {
         }))
         .unwrap();
     input.flush().unwrap();
-    assert!(matches!(input.env.get(unit).unwrap().kind,
+    assert!(matches!(input.get_decl(unit).unwrap().kind,
         Kind::Inductive { recursive: false, reflexive: false, nested: 0, .. }));
-    let rec = input.env.str_name(unit, "rec");
-    assert!(matches!(input.env.name_key(rec), NameKey::Str(p, s) if *p == unit && &**s == "rec"));
-    let d = input.env.get(rec).unwrap();
+    let rec = input.str_name(unit, "rec");
+    assert!(matches!(input.name_key(rec), NameKey::Str(p, s) if *p == unit && &**s == "rec"));
+    let d = input.get_decl(rec).unwrap();
     assert_eq!(d.params.len(), 1);
     let Kind::Recursor {
         params,
@@ -289,10 +303,10 @@ fn generated_recursors_are_readable_through_public_handles() {
     assert_eq!(rules.len(), 1);
     assert_eq!((rules[0].ctor, rules[0].nfields), (mk, 0));
     assert!(matches!(
-        input.t.nodes[rules[0].rhs as usize],
+        *input.get_node(rules[0].rhs),
         Node::Lam(..)
     ));
-    assert!(matches!(input.t.nodes[d.ty as usize], Node::Pi(..)));
+    assert!(matches!(*input.get_node(d.ty), Node::Pi(..)));
 }
 
 #[test]
@@ -302,14 +316,14 @@ fn computed_reflexive_metadata_survives_a_snapshot_and_redeclaration() {
     )));
     std::fs::write(&export.0, b"computed metadata fixture").unwrap();
     let mut input = Input::new(NonZeroUsize::MIN);
-    let n = input.env.str_name(0, "Branch");
-    let mk = input.env.str_name(n, "mk");
-    let one = input.t.succ(0);
-    let ty = input.t.node(Node::Sort(one));
-    let prop = input.t.node(Node::Sort(0));
-    let self_ty = input.t.constant(n, &[]);
-    let field = input.t.node(Node::Pi(prop, self_ty));
-    let ctor_ty = input.t.node(Node::Pi(field, self_ty));
+    let n = input.str_name(0, "Branch");
+    let mk = input.str_name(n, "mk");
+    let one = input.level(Univ::Succ(0));
+    let ty = input.node(Node::Sort(one));
+    let prop = input.node(Node::Sort(0));
+    let self_ty = input.node(Node::Const(n, universe_args(&[])));
+    let field = input.node(Node::Pi(prop, self_ty));
+    let ctor_ty = input.node(Node::Pi(field, self_ty));
     let block = InductiveBlock {
         params: 0,
         types: vec![Inductive {
@@ -325,25 +339,25 @@ fn computed_reflexive_metadata_survives_a_snapshot_and_redeclaration() {
     };
     input.declare(Declaration::Inductive(block.clone())).unwrap();
     input.flush().unwrap();
-    assert!(matches!(input.env.get(n).unwrap().kind,
+    assert!(matches!(input.get_decl(n).unwrap().kind,
         Kind::Inductive { recursive: true, reflexive: true, nested: 0, .. }));
     snapshot::write(&input, &export.0).unwrap();
     let mut loaded = snapshot::load(&export.0, NonZeroUsize::MIN).unwrap();
-    assert!(matches!(loaded.env.get(n).unwrap().kind,
+    assert!(matches!(loaded.get_decl(n).unwrap().kind,
         Kind::Inductive { recursive: true, reflexive: true, nested: 0, .. }));
     loaded.declare(Declaration::Inductive(block)).unwrap();
-    assert_eq!(loaded.count, 1);
+    assert_eq!(loaded.count(), 1);
 }
 
 #[test]
 fn an_occupied_elimination_universe_is_named_like_lean() {
     let mut input = Input::new(NonZeroUsize::MIN);
-    let unit = input.env.str_name(0, "PUnit'");
-    let mk = input.env.str_name(unit, "mk");
-    let u = input.env.str_name(0, "u");
-    let level = input.t.param_levels(&[u])[0];
-    let ty = input.t.node(Node::Sort(level));
-    let mk_ty = input.t.constant(unit, &[level]);
+    let unit = input.str_name(0, "PUnit'");
+    let mk = input.str_name(unit, "mk");
+    let u = input.str_name(0, "u");
+    let level = input.level(Univ::Param(u));
+    let ty = input.node(Node::Sort(level));
+    let mk_ty = input.node(Node::Const(unit, universe_args(&[level])));
     input
         .declare(Declaration::Inductive(InductiveBlock {
             params: 0,
@@ -368,9 +382,9 @@ fn an_occupied_elimination_universe_is_named_like_lean() {
         }))
         .unwrap();
     input.flush().unwrap();
-    let rec = input.env.str_name(unit, "rec");
-    let params = &input.env.get(rec).unwrap().params;
-    let names: Vec<&str> = params.iter().map(|&p| &*input.env.names[p as usize]).collect();
+    let rec = input.str_name(unit, "rec");
+    let params = &input.get_decl(rec).unwrap().params;
+    let names: Vec<&str> = params.iter().map(|&p| input.name_text(p)).collect();
     assert_eq!(names, ["u_1", "u"]);
 }
 

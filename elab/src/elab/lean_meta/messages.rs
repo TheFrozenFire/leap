@@ -430,6 +430,30 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Append the messages of an isolated log to the restored caller's log.
+    pub(in crate::elab) fn append_messages(&mut self, branch: MessageLog) -> R<()> {
+        if branch.len() == 0 {
+            return Ok(());
+        }
+        if let Some(log) = &branch.lean {
+            let mut meta = Meta::enter(self).expect("a Lean message log belongs to a live runtime");
+            let rt = &mut meta.rt;
+            let appended = (|| {
+                let original = current(rt)?;
+                let append = fun(rt, "Lean.MessageLog.append");
+                let merged = env::State(rt.call_borrowing(append, &[original.0 as u64, log.0.0 as u64])? as O);
+                install(rt, merged.0)
+            })();
+            drop(meta);
+            appended.map_err(|Trap(t)| crate::meta::Ex::error(t))
+        } else {
+            for m in branch.iter() {
+                self.messages.push_shared(m.clone());
+            }
+            Ok(())
+        }
+    }
+
     /// Append the unreported warnings from an isolated log to the restored caller's log.
     pub(in crate::elab) fn append_warning_messages(&mut self, branch: MessageLog) -> R<()> {
         if !branch.iter().any(|m| m.severity == Severity::Warning) {

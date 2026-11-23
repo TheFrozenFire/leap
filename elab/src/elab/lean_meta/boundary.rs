@@ -2443,12 +2443,12 @@ fn mk_aux_theorem_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     ok(expr(&mut rt.host, r).into_raw())
 }
 
-/// `Match.Extension.getMatcherInfo? (env) (declName)`: Lean's, and for a matcher of the module the native elaborator
-/// made, whose record joins Lean's matcher extension only as its command ends, the native one: Lean code sees it, as
-/// Lean's matcher creation adds it at once.
+/// `Match.Extension.getMatcherInfo? (env) (declName)`: Lean's, and for a matcher the native elaborator made in a
+/// declaration replay, whose extension states do not take the module's records (`log_record`), the native one: Lean
+/// code sees it, as Lean's matcher creation adds it at once.
 fn matcher_info_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let r = rt.fallback(a)? as O;
-    if !is_scalar(r) {
+    if !is_scalar(r) || super::file_build() {
         return Ok(r as u64);
     }
     let n = super::syntax::native_name(&mut rt.host, a[1] as O);

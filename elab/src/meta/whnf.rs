@@ -482,6 +482,8 @@ impl Meta {
     /// Lean's `isOffset?`: `e` as `a + k` for a ground `k` (`Nat.succ`, `Nat.add`, and `Add.add` and `HAdd.hAdd` with
     /// `Nat`'s instances).
     pub fn is_nat_offset(&mut self, e: Expr) -> Option<(Expr, u64)> {
+        // `match_expr`'s `cleanupAnnotations`: a pattern's annotations, say, do not hide the offset.
+        let e = self.cleanup_annotations(e);
         let c = self.st.head_const(e)?;
         if c != self.k.nat_succ && c != self.k.nat_add && c != self.k.hadd && c != self.k.add_add {
             return None;
