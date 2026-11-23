@@ -113,17 +113,15 @@ impl ModuleViews {
         let mut closure = vec![0u64; ordinal as usize / 64 + 1];
         closure[ordinal as usize / 64] |= 1 << (ordinal % 64);
         let mut parents = Vec::with_capacity(imports.len());
-        for &i in imports {
-            let Some(&o) = self.modules.get(&i) else {
-                return Err(format!("module {module} imports module {i}, which is not entered").into());
+        let mut i = 0;
+        while i < imports.len() {
+            let import = imports[i];
+            let Some(&o) = self.modules.get(&import) else {
+                return Err(format!("module {module} imports module {import}, which is not entered").into());
             };
             parents.push(o);
-            let imported = &self.closures[o as usize];
-            let mut w = 0;
-            while w < imported.len() {
-                closure[w] |= imported[w];
-                w += 1;
-            }
+            union_closure(&mut closure, &self.closures[o as usize]);
+            i += 1;
         }
         self.closures.push(closure);
         self.modules.insert(module, ordinal);
@@ -197,31 +195,42 @@ impl ModuleViews {
         let mut indegree = vec![0; current + 1];
         let mut dependents = vec![Vec::new(); current + 1];
         let mut ready = BTreeSet::new();
-        for module in 0..=current {
-            if closure[module / 64] & (1 << (module % 64)) == 0 {
-                continue;
+        let mut module = 0;
+        while module <= current {
+            if closure[module / 64] & (1 << (module % 64)) != 0 {
+                let parents = &self.parents[module];
+                add_dependents(&mut dependents, parents, module);
+                indegree[module] = parents.len();
+                if indegree[module] == 0 {
+                    ready.insert((self.names[module].as_ref(), module));
+                }
             }
-            for &parent in &self.parents[module] {
-                dependents[parent as usize].push(module);
-            }
-            indegree[module] = self.parents[module].len();
-            if indegree[module] == 0 {
-                ready.insert((self.names[module].as_ref(), module));
-            }
+            module += 1;
         }
         let mut ranks = vec![0; current + 1];
         let mut rank = 1;
         while let Some((_, module)) = ready.pop_first() {
             ranks[module] = rank;
             rank += 1;
-            for &next in &dependents[module] {
-                indegree[next] -= 1;
-                if indegree[next] == 0 {
-                    ready.insert((self.names[next].as_ref(), next));
-                }
-            }
+            self.release_dependents(&dependents[module], &mut indegree, &mut ready);
         }
         ranks
+    }
+    fn release_dependents<'a>(
+        &'a self,
+        dependents: &[usize],
+        indegree: &mut [usize],
+        ready: &mut BTreeSet<(&'a str, usize)>,
+    ) {
+        let mut i = 0;
+        while i < dependents.len() {
+            let next = dependents[i];
+            indegree[next] -= 1;
+            if indegree[next] == 0 {
+                ready.insert((self.names[next].as_ref(), next));
+            }
+            i += 1;
+        }
     }
     /// Record `n`, just installed, as the current module's, and as a copy of its display name `display`.
     fn register(&mut self, n: Name, display: Name, env: &Environment) {
@@ -244,6 +253,22 @@ impl ModuleViews {
             self.local.insert(display, n);
             self.generation += 1;
         }
+    }
+}
+
+fn union_closure(closure: &mut [u64], imported: &[u64]) {
+    let mut i = 0;
+    while i < imported.len() {
+        closure[i] |= imported[i];
+        i += 1;
+    }
+}
+
+fn add_dependents(dependents: &mut [Vec<usize>], parents: &[u32], module: usize) {
+    let mut i = 0;
+    while i < parents.len() {
+        dependents[parents[i] as usize].push(module);
+        i += 1;
     }
 }
 
@@ -479,16 +504,16 @@ impl Input {
             i += 1;
         }
         if let Some(&first) = types.first() {
-            let mut k: u64 = 1;
-            loop {
-                let mut suffix = String::from("rec_");
-                crate::env::push_decimal(&mut suffix, k);
-                let n = self.env.str_name(first, &suffix);
-                if !self.env.decls.contains_key(&n) {
-                    break;
-                }
-                installed.push(n);
+            let Ok(Decl { kind: Kind::Inductive { nested, .. }, .. }) = self.env.get(first) else {
+                unreachable!("the accepted package installed its first inductive")
+            };
+            let nested = *nested;
+            let mut k = 0;
+            while k < nested {
                 k += 1;
+                let mut suffix = String::from("rec_");
+                crate::env::push_decimal(&mut suffix, k as u64);
+                installed.push(self.env.str_name(first, &suffix));
             }
         }
         let mut i = 0;
