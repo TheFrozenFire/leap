@@ -39,7 +39,7 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.lctx();
         let before = self.aux_decls.len();
         let attrs = self.elab_attr_instances(mods.arg(1).arg(0).arg(1).args())?;
-        let r = self.axiom_type(&d.arg(2), &user_univs, &attrs);
+        let r = self.axiom_type(&d.arg(2), short, &user_univs, &attrs);
         self.m.set_lctx(lctx);
         self.level_names = saved_univs;
         self.scope = scope;
@@ -71,7 +71,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// The axiom's type and universe parameters from its signature `sig` (`declSig`).
-    fn axiom_type(&mut self, sig: &Syntax, user_univs: &[Name], attrs: &[Syntax]) -> R<(Vec<Name>, Expr)> {
+    /// The axiom's type, its own name `short` not bound implicitly in it (`withAutoBoundImplicitForbiddenPred`).
+    fn axiom_type(&mut self, sig: &Syntax, short: Name, user_univs: &[Name], attrs: &[Syntax]) -> R<(Vec<Name>, Expr)> {
         let vars = self.scope.vars.clone();
         let (var_fvars, var_autos) = self.with_auto_bound(|me| {
             let mut xs = Vec::new();
@@ -91,7 +92,7 @@ impl<C: Core> Elab<C> {
         let scope_univs: Vec<Name> = self.level_names.iter().copied().filter(|u| !explicit.contains(u)).collect();
         let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
         let ty_stx = sig.arg(1).arg(1);
-        let ((xs, ty), autos) = self.with_deprecation_attrs(attrs, |me| me.with_auto_bound(|me| me.elab_binders_then(&binders, |me, xs| {
+        let ((xs, ty), autos) = self.with_deprecation_attrs(attrs, |me| me.with_auto_bound_forbidding(&[short], |me| me.elab_binders_then(&binders, |me, xs| {
             let ty = me.elab_type(&ty_stx)?;
             me.synthesize(Postpone::No)?;
             Ok((xs, ty))

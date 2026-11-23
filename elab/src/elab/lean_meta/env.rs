@@ -1032,9 +1032,7 @@ enum EntrySource { Declarations, Ir }
 /// The imports of module `module`'s environment (built once, as import work).
 fn imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<&Imported> {
     if !rt.host.exts.headers.contains_key(&module.0) {
-        let (h, d) = crate::instr::excluding(|| build_imported(rt, module));
-        rt.host.exts.excluded += d;
-        let h = h?;
+        let h = import_work(rt, |rt| build_imported(rt, module))?;
         rt.host.exts.headers.insert(module.0, h);
     }
     Ok(&rt.host.exts.headers[&module.0])
@@ -2205,15 +2203,13 @@ pub(super) fn imported_constant_map<C: Core>(rt: &mut Rt<H<C>>, consts: O) -> R<
         Some((m, map)) if *m == module.0 => map.clone(),
         _ => {
             // Import work, as Lean's `finalizeImport` builds the map.
-            let (map, d) = crate::instr::excluding(|| -> R<State> {
+            let map = import_work(rt, |rt| -> R<State> {
                 let header = header(rt, module)?;
                 // `EnvironmentHeader.moduleData`, its seventh field.
                 let data = unsafe { ctor_get(header.0, 6) };
                 let f = rt.find_str("Leap.importedConstantMap").expect("Leap.importedConstantMap");
                 Ok(State(rt.call_borrowing(f, &[data as u64])? as O))
-            });
-            rt.host.exts.excluded += d;
-            let map = map?;
+            })?;
             rt.host.exts.imported_constant_map = Some((module.0, map.clone()));
             map
         }
@@ -2682,7 +2678,7 @@ fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<String> {
 /// The image whose IR lists `n` (a Lean name, borrowed) among its `extraConstNames`, the first in the images' order.
 fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<usize> {
     if rt.host.exts.extra_owners.is_empty() {
-        let (_, d) = crate::instr::excluding(|| {
+        import_work(rt, |rt| {
             for i in (0..rt.host.im.modules.len()).rev() {
                 if super::is_build_module(&lean_rt::name::name_string(rt.host.im.modules[i].name)) {
                     continue;
@@ -2693,7 +2689,6 @@ fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<usize> {
                 }
             }
         });
-        rt.host.exts.excluded += d;
     }
     rt.host.exts.extra_owners.get(&NameKey(n)).copied()
 }
@@ -3074,9 +3069,7 @@ fn built_state_active<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O) -> R<Option<O>
     match rt.host.exts.base.get(&i).map(|s| s.0) {
         Some(s) => {
             let s = if pending_records(rt, i) {
-                let (r, d) = crate::instr::excluding(|| catch_up(rt, i, s));
-                rt.host.exts.excluded += d;
-                r?
+                import_work(rt, |rt| catch_up(rt, i, s))?
             } else { s };
             scope_catch_up(rt, i, s).map(Some)
         }
@@ -3282,8 +3275,7 @@ fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<State> {
     let s = match rt.host.exts.base.get(&i) {
         Some(s) => s.0,
         None => {
-            let (r, d) = crate::instr::excluding(|| build_state(rt, ext));
-            rt.host.exts.excluded += d;
+            let r = import_work(rt, |rt| build_state(rt, ext));
             // The cache holds a reference: Lean code sees the state shared, so it never updates it in place.
             let built = r?;
             let state = super::meters::publication(i, "build", || built.publish(rt, i), |_| false)?;
@@ -3294,11 +3286,19 @@ fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<State> {
     };
     // The current module's records made since the state was built, or all of them for a state built now.
     let s = if pending_records(rt, i) {
-        let (r, d) = crate::instr::excluding(|| catch_up(rt, i, s));
-        rt.host.exts.excluded += d;
-        r?
+        import_work(rt, |rt| catch_up(rt, i, s))?
     } else { s };
     scope_catch_up(rt, i, s).map(State::retain)
+}
+
+/// Work that Lean's import does before any command runs, here when a command first reads an extension's state:
+/// neither the module's instructions nor the command's heartbeats.
+fn import_work<C: Core, T>(rt: &mut Rt<H<C>>, work: impl FnOnce(&mut Rt<H<C>>) -> T) -> T {
+    let beats = lean_rt::obj::heartbeats();
+    let (r, d) = crate::instr::excluding(|| work(rt));
+    rt.host.exts.excluded += d;
+    lean_rt::obj::set_heartbeats(beats);
+    r
 }
 
 /// Call a polymorphic Lean helper, consuming its value parameters. Erased type parameters precede them.
@@ -5326,16 +5326,6 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let msg = format!("attribute {attr}: Lean's code adds {}, which must be the native elaborator's", names.join(", "));
         return super::boundary::meta_error(rt, &msg);
     }
-    // `addDeclCore`'s asynchronous path for a single definition, theorem, opaque or axiom under `Elab.async`: the
-    // kernel check runs on a branch (`wrapAsyncAsSnapshot`), the caller's declaration name generator moving past the
-    // child it takes (`mkChild`).
-    let opts = State(rt.call_borrowing(rt.host.fns.core_options, &[a[2]])? as O);
-    let key = State(lean_rt::images::mk_name("Elab.async"));
-    let async_default = rt.elab().m.opts().elab_async;
-    let async_check = aux.len() == 1 && super::options::bool_value(opts.0, key.0, u64::from(async_default)) != 0;
-    if async_check {
-        advance_decl_ngen(a[3] as O)?;
-    }
     // From a command elaborator: the module's constants, exported as the environment's `isExporting` and the
     // call's `forceExpose` say (`addDecl (decl) (forceExpose)` and the Core context and state).
     if rt.host.command && rt.host.realizing.is_empty() {
@@ -5353,8 +5343,12 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let force = a[1] & 1 != 0;
         let env = unsafe { ctor_get(*cell_val(state), 0) };
         let exporting = unsafe { *ctor_scalar(env, 8, 0) } != 0;
+        let opts = State(rt.call_borrowing(rt.host.fns.core_options, &[a[2]])? as O);
+        let key = State(lean_rt::images::mk_name("Elab.async"));
         // The native file builder sets the default checking mode. An interpreted command may
         // override it around `addDecl` to observe a kernel exception before it continues.
+        let async_default = rt.elab().m.opts().elab_async;
+        let async_check = aux.len() == 1 && super::options::bool_value(opts.0, key.0, u64::from(async_default)) != 0;
         let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
         let elab = rt.elab();
         // The kernel's refusal, which Lean code receives as `throwKernelException`'s error.

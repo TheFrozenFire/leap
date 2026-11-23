@@ -19,5 +19,6 @@ One page per idea, named `<short-name>.md`. Each page has:
 - [zk proofs of kernel checking](zk-kernel.md)
 - [TypeScript as a Lean frontend](typescript-frontend.md)
 - [A Lean stack in Rust](rust-stack.md)
+- [Native module artifacts](module-artifacts.md)
 
 Questions, counterproposals and experiment coordination live in [`discussion/`](../discussion/README.md), with a thread linked from each new design.

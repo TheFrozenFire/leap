@@ -1355,7 +1355,8 @@ impl<C: Core> Elab<C> {
         // The header under `withDeclName`: a fresh name generator.
         let decl_name = self.decl_name;
         let header_ref = self.header_ref(decl);
-        let (((binder_ids, bfvars), ty), autos) = self.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| me.with_aux_name_base(decl_name, |me| me.with_auto_bound(|me| me.elab_binders_ex_then(&binders, |me, xs| {
+        let short = [self.decl_short];
+        let (((binder_ids, bfvars), ty), autos) = self.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| me.with_aux_name_base(decl_name, |me| me.with_auto_bound_forbidding(&short, |me| me.elab_binders_ex_then(&binders, |me, xs| {
             let (binder_ids, bfvars): (Vec<Syntax>, Vec<Expr>) = xs.into_iter().unzip();
             let ty = match &ty_stx {
                 Some(t) => me.elab_type(t)?,
@@ -1681,6 +1682,16 @@ impl<C: Core> Elab<C> {
                 AuxKind::Def(_) | AuxKind::Opaque => 1 + compiled as usize,
             };
         }
+    }
+
+    /// `with_auto_bound` under `withAutoBoundImplicitForbiddenPred`: the names `forbidden` (the declarations a
+    /// header belongs to) are not bound implicitly.
+    pub(super) fn with_auto_bound_forbidding<T>(&mut self, forbidden: &[Name], k: impl FnMut(&mut Self) -> R<T>) -> R<(T, Vec<Expr>)> {
+        let n = self.auto_bound_forbidden.len();
+        self.auto_bound_forbidden.extend_from_slice(forbidden);
+        let r = self.with_auto_bound(k);
+        self.auto_bound_forbidden.truncate(n);
+        r
     }
 
     /// Lean's `withAutoBoundImplicit`: run `k`; when it meets an unbound name that may be bound
