@@ -1332,6 +1332,16 @@ pub struct Meta {
 
 pub type Found = Rc<std::cell::RefCell<FoundSet>>;
 
+/// The revisions of the engine state a lookup reads: of the constant index's branch, of the visibility settings and
+/// the module views (`environment_generation`), of the auxiliary declarations, and the export level of lookups.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct FindRevision {
+    index: usize,
+    generation: u64,
+    aux: u64,
+    exported: bool,
+}
+
 /// Looked-up constants and their prefixes, shared by cached results of the declaration.
 #[derive(Default)]
 pub struct FoundSet {
@@ -1581,6 +1591,18 @@ impl Meta {
             }
         }
         Some(c)
+    }
+    /// Whether [`Meta::find`] of `n` reads only the constant index and the module views: `n` is a constant of an
+    /// imported module, neither hidden nor shadowed by an auxiliary declaration.
+    pub fn finds_imported(&self, n: Name) -> bool {
+        self.aux.entry(n).is_none() && !self.is_hidden(n)
+            && self.modules.as_ref().zip(self.env.index_of(n)).is_some_and(|(ms, i)| Some(ms.of_const(i)) != ms.current)
+    }
+    /// What [`Meta::find`] of a constant [`Meta::finds_imported`] depends on besides it: the declaration's record of
+    /// the constants it looked up, which `find` extends, and [`FindRevision`].
+    pub fn find_revision(&self) -> (&Found, FindRevision) {
+        (&self.found, FindRevision { index: self.env.revision(), generation: self.environment_generation, aux: self.aux.revision(),
+            exported: self.exported_lookup })
     }
     /// `find` of an auxiliary declaration of the current declaration; out of line, so that `find` stays small where
     /// every caller inlines it.
@@ -2900,5 +2922,32 @@ mod find_tests {
             assert!(set.borrow().contains(name));
             assert!(set.borrow().contains(prefix));
         }
+    }
+
+    #[test]
+    fn find_revision_moves_with_what_find_reads() {
+        let mut st = Store::empty();
+        let name = st.names.of("A.x");
+        let aux = st.names.of("A.y");
+        let c = Const { name, lparams: Vec::new(), ty: st.prop(), kind: Kind::Axiom, unsafe_: false };
+        let mut m = Meta::new(st, Env::new(vec![c.clone()]), Info::default());
+        // Without the modules no constant is an imported module's.
+        assert!(!m.finds_imported(name));
+        let revision = |m: &Meta| m.find_revision().1;
+        let r0 = revision(&m);
+        assert!(r0 == revision(&m));
+        m.set_hidden_names(&[name]);
+        let r1 = revision(&m);
+        assert!(r1 != r0);
+        m.aux.push(Const { name: aux, ..c }, crate::modules::Exported::AsIs);
+        let r2 = revision(&m);
+        assert!(r2 != r1);
+        m.exported_lookup = true;
+        assert!(revision(&m) != r2);
+        m.exported_lookup = false;
+        assert!(revision(&m) == r2);
+        let found = m.find_revision().0.clone();
+        m.reset();
+        assert!(!Rc::ptr_eq(&found, m.find_revision().0));
     }
 }

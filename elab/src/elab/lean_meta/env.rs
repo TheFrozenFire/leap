@@ -283,6 +283,89 @@ impl BoundConstants {
     }
 }
 
+/// `lookup_constant`'s answers for constants of imported modules (`Core::finds_imported`), by Lean name object,
+/// constants map and export level: Lean code looks the same constants up in the same environments again and again in
+/// a declaration (the compiler's passes above all). Such an answer reads no binding of the constants map, the engine's
+/// lookup state that `Core::find_revision` stamps, and `added_at` (whose bindings, outside the map's, hide a name from
+/// it); an entry made under another stamp is stale. An entry retains its name and map, so that their addresses name
+/// them, and its answer.
+struct FindMemo {
+    slots: Box<[FindEntry]>,
+    stamp: Option<FindStamp>,
+    /// The number of stamps so far: the entries made under the current one have it.
+    generation: u64,
+}
+
+struct FindStamp {
+    found: crate::meta::Found,
+    added_at: Bindings,
+    revision: crate::meta::FindRevision,
+}
+
+#[derive(Clone, Copy)]
+struct FindEntry {
+    name: O,
+    consts: O,
+    public: bool,
+    generation: u64,
+    value: O,
+}
+
+const FIND_MEMO_BITS: u32 = 9;
+const NO_FIND: FindEntry = FindEntry { name: std::ptr::null_mut(), consts: std::ptr::null_mut(), public: false, generation: 0, value: std::ptr::null_mut() };
+
+impl Default for FindMemo {
+    fn default() -> Self {
+        Self { slots: vec![NO_FIND; 1 << FIND_MEMO_BITS].into_boxed_slice(), stamp: None, generation: 0 }
+    }
+}
+
+impl FindMemo {
+    fn slot(name: O, consts: O) -> usize {
+        (name as usize ^ (consts as usize).rotate_left(29)).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (usize::BITS - FIND_MEMO_BITS)
+    }
+
+    /// The generation of the entries made under the engine's current lookup state, with bindings `added_at`.
+    fn generation(&mut self, found: &crate::meta::Found, revision: crate::meta::FindRevision, added_at: &Bindings) -> u64 {
+        if let Some(s) = &self.stamp
+            && std::rc::Rc::ptr_eq(&s.found, found) && s.revision == revision && s.added_at.ptr_eq(added_at)
+        {
+            return self.generation;
+        }
+        self.generation += 1;
+        self.stamp = Some(FindStamp { found: found.clone(), added_at: added_at.clone(), revision });
+        self.generation
+    }
+
+    fn get(&self, name: O, consts: O, public: bool, generation: u64) -> Option<O> {
+        let e = &self.slots[Self::slot(name, consts)];
+        (e.name == name && e.consts == consts && e.public == public && e.generation == generation).then_some(e.value)
+    }
+
+    fn insert(&mut self, name: O, consts: O, public: bool, generation: u64, value: O) {
+        for o in [name, consts, value] { inc(o); }
+        let old = std::mem::replace(&mut self.slots[Self::slot(name, consts)], FindEntry { name, consts, public, generation, value });
+        Self::release(old);
+    }
+
+    fn release(e: FindEntry) {
+        if !e.name.is_null() {
+            for o in [e.name, e.consts, e.value] { dec(o); }
+        }
+    }
+
+    fn clear(&mut self) {
+        for e in self.slots.iter_mut() {
+            Self::release(std::mem::replace(e, NO_FIND));
+        }
+        self.stamp = None;
+    }
+}
+
+impl Drop for FindMemo {
+    fn drop(&mut self) { self.clear(); }
+}
+
 struct Constants {
     bindings: Bindings,
     epoch_scope: usize,
@@ -381,6 +464,8 @@ pub struct Exts {
     pub frames_epoch: usize,
     /// `ConstantInfo`s by constant name.
     pub consts: FxHashMap<u32, O>,
+    /// `lookup_constant`'s answers for constants of imported modules in the current declaration.
+    find_memo: FindMemo,
     /// Constant versions in the native environment, separately for original and axiom export forms.
     imported_consts: FxHashMap<(usize, bool), O>,
     /// The axiom forms the public environment has of constants without an exposed value, by constant name.
@@ -591,6 +676,7 @@ impl Exts {
         }
         self.pinned_catch_ups.clear();
         self.checked_env = None;
+        self.find_memo.clear();
         for (_, o) in self.consts.drain() { dec(o); }
         loop {
             self.collect_versions();
@@ -1935,17 +2021,30 @@ pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<
         let found = owned(rt.call_borrowing(f, &args[..arity]))?;
         return Ok((!found.borrow().is_scalar()).then(|| Constant::retain(found.borrow().field(0).raw())));
     }
+    let id = realize::scope(env);
+    let consts = env_constants(env);
+    let public = exporting(env);
+    let current = id == 0 || rt.host.exts.realizations.active() == id;
+    let memo = (current && !is_scalar(name)).then(|| {
+        let (found, revision) = rt.host.elab_ref().m.find_revision();
+        let found = found.clone();
+        let exts = &mut rt.host.exts;
+        let generation = exts.find_memo.generation(&found, revision, &exts.added_at);
+        (generation, exts.find_memo.get(name, consts, public, generation))
+    });
+    if let Some((_, Some(value))) = memo {
+        rt.host.grind_simprocs.read_constant(name, Some(value));
+        return Ok(Some(Constant::retain(value)));
+    }
     let n = native_name(&mut rt.host, name);
     // A frozen context other than the running one answers from its kept lookups, without forking its elaborator.
-    let id = realize::scope(env);
-    let key = (id != 0 && rt.host.exts.realizations.active() != id).then(|| (id, env_epoch(env), exporting(env), n.0));
+    let key = (!current).then(|| (id, env_epoch(env), public, n.0));
     let kept = key.and_then(|k| rt.host.exts.realizations.lookup(k));
     let value = match kept {
         Some(v) => v.map(Constant::retain),
         None => {
             let value = realize::with_environment(rt, env, |rt| {
-                let public = exporting(env);
-                let value = if let Some(value) = retired_constant(rt, env_constants(env), n, public) { value }
+                let value = if let Some(value) = retired_constant(rt, consts, n, public) { value }
                     else if hidden(rt, env, n) { None }
                     else if public { public_constant(&mut rt.host, n) }
                     else { constant_info(&mut rt.host, n) };
@@ -1957,6 +2056,18 @@ pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<
             value
         }
     };
+    if let (Some((generation, None)), Some(c)) = (memo, &value) {
+        let bindings = unsafe { &(*(external_data(consts) as *const Constants)).bindings };
+        let m = &rt.host.elab_ref().m;
+        if !bindings.contains_key(&n.0) && !rt.host.exts.added_at.contains_key(&n.0) && m.finds_imported(n) {
+            let (found, revision) = m.find_revision();
+            let found = found.clone();
+            let exts = &mut rt.host.exts;
+            if exts.find_memo.generation(&found, revision, &exts.added_at) == generation {
+                exts.find_memo.insert(name, consts, public, generation, c.0);
+            }
+        }
+    }
     rt.host.grind_simprocs.read_constant(name, value.as_ref().map(|c| c.0));
     Ok(value)
 }
@@ -5379,6 +5490,44 @@ mod tests;
 #[cfg(test)]
 mod import_tests {
     use super::*;
+
+    #[test]
+    fn find_memo_answers_only_under_the_stamp_of_its_entry() {
+        let mut st = crate::env::Store::empty();
+        let x = st.names.of("A.x");
+        let mut m = crate::meta::Meta::new(st, crate::env::Env::new(Vec::new()), crate::info::Info::default());
+        let mut memo = FindMemo::default();
+        let bindings = Bindings::default();
+        let (name, consts, value) = (mk(0, &[], 0), mk(0, &[], 0), mk(0, &[], 0));
+        let stamp = |memo: &mut FindMemo, m: &crate::meta::Meta, b: &Bindings| {
+            let (found, revision) = m.find_revision();
+            memo.generation(&found.clone(), revision, b)
+        };
+        let g = stamp(&mut memo, &m, &bindings);
+        memo.insert(name, consts, false, g, value);
+        assert_eq!(stamp(&mut memo, &m, &bindings), g);
+        assert_eq!(memo.get(name, consts, false, g), Some(value));
+        assert_eq!(memo.get(name, consts, true, g), None);
+        // Other bindings, and back to the entry's: the entry stays stale.
+        let mut bound = bindings.clone();
+        bound.insert(x.0, Binding::new(x, 1));
+        let g1 = stamp(&mut memo, &m, &bound);
+        let g2 = stamp(&mut memo, &m, &bindings);
+        assert!(g < g1 && g1 < g2);
+        assert_eq!(memo.get(name, consts, false, g2), None);
+        // Another engine state.
+        memo.insert(name, consts, false, g2, value);
+        m.set_hidden_names(&[x]);
+        let g3 = stamp(&mut memo, &m, &bindings);
+        assert!(g3 > g2);
+        assert_eq!(memo.get(name, consts, false, g3), None);
+        // A new declaration's record of found constants.
+        memo.insert(name, consts, false, g3, value);
+        m.reset();
+        assert!(stamp(&mut memo, &m, &bindings) > g3);
+        memo.clear();
+        for o in [name, consts, value] { dec(o); }
+    }
 
     #[test]
     fn epoch_cache_eviction_keeps_borrowed_maps_until_their_environment_dies() {
