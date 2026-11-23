@@ -236,13 +236,15 @@ pub struct Profile {
     /// Totals indexed by the runtime's dense function IDs.
     pub incl: Vec<u64>,
     pub own: Vec<u64>,
+    /// Calls of each host function.
+    pub host_calls: Vec<u64>,
     seen: Vec<u64>,
     sample_id: u64,
 }
 
 impl Profile {
     pub fn new(every: u64, clock: fn() -> u64) -> Profile {
-        Profile { calls: 0, every, clock, last: clock(), incl: Vec::new(), own: Vec::new(), seen: Vec::new(), sample_id: 0 }
+        Profile { calls: 0, every, clock, last: clock(), incl: Vec::new(), own: Vec::new(), host_calls: Vec::new(), seen: Vec::new(), sample_id: 0 }
     }
     fn call(&mut self, frames: &[u32]) {
         self.calls += 1;
@@ -277,6 +279,13 @@ impl Profile {
         }
         // Keep the attribution work out of the next sample.
         self.last = (self.clock)();
+    }
+    /// Entry into host function `f` from `frames`: what ran before it is charged to the callers.
+    fn enter_host(&mut self, frames: &[u32], f: u32) {
+        self.sample(frames);
+        let f = f as usize;
+        if f >= self.host_calls.len() { self.host_calls.resize((f + 1).next_power_of_two(), 0); }
+        self.host_calls[f] += 1;
     }
     /// Restart the clock (after time spent outside the interpreter).
     pub fn reset(&mut self) {
@@ -381,6 +390,8 @@ impl<H: Host> Functions<H> {
     }
 
     pub fn len(&self) -> usize { self.imported.len() + self.added.len() }
+    /// The imported functions are the first this many.
+    pub(crate) fn imported_len(&self) -> usize { self.imported.len() }
     pub fn is_empty(&self) -> bool { self.imported.is_empty() && self.added.is_empty() }
     pub fn iter(&self) -> impl Iterator<Item = &Fun<H>> {
         self.imported.iter().chain(&self.added)
@@ -705,11 +716,14 @@ pub struct Rt<H: Host> {
     pub(crate) native: Option<Box<crate::native::State>>,
     /// Prepared code kept across runs ([`Rt::open_prepared`]).
     pub(crate) prepared: Option<Box<crate::prepared::Store>>,
+    /// The key of the function directory the imports were numbered by, when they come from or go to the directory
+    /// cache: runs under the same key number every imported function alike.
+    pub(crate) directory_key: Option<blake3::Hash>,
 }
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), ir_heat: None, host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), native: None, prepared: None }
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), ir_heat: None, host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), native: None, prepared: None, directory_key: None }
     }
 
     /// Record function entries and loop backedges in the interpreted tier.
@@ -1286,7 +1300,7 @@ impl<H: Host> Rt<H> {
                 if self.fns[f as usize].host
                     && let Some(p) = &mut self.profile
                 {
-                    p.sample(&self.frames);
+                    p.enter_host(&self.frames, f);
                 }
                 if matches!(self.entry[f as usize], Entry::Slow)
                     && let Some(h) = &self.fns[f as usize].head
@@ -1573,7 +1587,7 @@ impl<H: Host> Rt<H> {
 
     fn expr_is_app_of(&mut self, mut e: O, name: O) -> R<bool> {
         while self.expr_tag(e)? == 5 { e = self.expr_field(e, 0)?; }
-        Ok(self.expr_tag(e)? == 4 && unsafe { crate::name::name_eq(self.expr_field(e, 0)?, name) })
+        Ok(self.expr_tag(e)? == 4 && unsafe { crate::name::name_eq_raw(self.expr_field(e, 0)?, name) })
     }
 
     fn expr_app_num_args(&mut self, mut e: O, mdata: bool) -> R<O> {
@@ -2838,10 +2852,10 @@ mod tests {
     #[test]
     fn colliding_image_names_keep_distinct_ids_after_linking_dynamic_functions() {
         use crate::images::mk_name;
-        use crate::name::name_hash;
+        use crate::name::name_hash_raw;
         let a = mk_name("Cache.first");
         let b = mk_name("Cache.second");
-        unsafe { *ctor_scalar(b, 2, 0).cast::<u64>() = name_hash(a); }
+        unsafe { *ctor_scalar(b, 2, 0).cast::<u64>() = name_hash_raw(a); }
         let mut rt = Rt::new(TestHost);
         let first = rt.fun_id(a);
         let second = rt.fun_id(b);

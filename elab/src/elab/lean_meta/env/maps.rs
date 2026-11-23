@@ -15,7 +15,7 @@ unsafe fn imported(map: O, key: O, hash: u64) -> Option<O> {
         let index = ((fold ^ (fold >> 16)) as usize) & (array_size(buckets) - 1);
         let mut list = array_get(buckets, index);
         while !is_scalar(list) {
-            if name_eq(ctor_get(list, 0), key) { return Some(ctor_get(list, 1)); }
+            if name_eq(Ref::from_raw(ctor_get(list, 0)), Ref::from_raw(key)) { return Some(ctor_get(list, 1)); }
             list = ctor_get(list, 2);
         }
         None
@@ -24,14 +24,15 @@ unsafe fn imported(map: O, key: O, hash: u64) -> Option<O> {
 
 unsafe fn local(map: O, key: O, hash: u64) -> Option<O> {
     unsafe {
-        super::super::phm::phm_find(map, hash, |other| Ok::<_, std::convert::Infallible>(name_eq(key, other)))
-            .unwrap().map(|(_, value)| value)
+        let key = Ref::from_raw(key);
+        super::super::phm::phm_find(Ref::from_raw(map), hash, |other| Ok::<_, std::convert::Infallible>(name_eq(key, other)))
+            .unwrap().map(|(_, value)| value.raw())
     }
 }
 
 unsafe fn lookup(map: O, key: O) -> Option<O> {
     unsafe {
-        let hash = name_hash(key);
+        let hash = name_hash(Ref::from_raw(key));
         if *ctor_scalar(map, 2, 0) != 0 {
             imported(ctor_get(map, 0), key, hash)
         } else {
@@ -114,7 +115,7 @@ fn find<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn contains<C: Core, const BOXED: bool>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     unsafe {
         let (map, key) = (a[a.len() - 2] as O, a[a.len() - 1] as O);
-        let hash = name_hash(key);
+        let hash = name_hash(Ref::from_raw(key));
         let found = imported(ctor_get(map, 0), key, hash).is_some()
             || (*ctor_scalar(map, 2, 0) == 0 && local(ctor_get(map, 1), key, hash).is_some());
         Ok(if BOXED { bx(found as usize) as u64 } else { found as u64 })
@@ -137,7 +138,7 @@ lean_rt::prim! {
 fn aliases<C: Core>(rt: &mut Rt<H<C>>, name: O, skip_protected: bool) -> Obj {
     let key = super::native_name(&mut rt.host, name);
     let targets: Vec<crate::name::Name> = {
-        let info = rt.host.elab().m.info();
+        let info = rt.elab().m.info();
         match info.aliases.get(&key) {
             Some(es) => es
                 .iter()
@@ -186,8 +187,8 @@ mod tests {
     struct Names;
     impl Keys for Names {
         type Error = std::convert::Infallible;
-        fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok(unsafe { name_hash(key) }) }
-        fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(unsafe { name_eq(a, b) }) }
+        fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok(unsafe { name_hash(Ref::from_raw(key)) }) }
+        fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(unsafe { name_eq(Ref::from_raw(a), Ref::from_raw(b)) }) }
     }
 
     #[test]
@@ -198,7 +199,7 @@ mod tests {
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let initial_root = super::super::environment(rt, Name::ANON).unwrap();
             let initial = initial_root.0;
@@ -267,7 +268,7 @@ mod tests {
             }
             for branch in branches { dec(branch); }
             for name in names { dec(name); }
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 
@@ -283,7 +284,7 @@ mod tests {
             unsafe {
                 let mut buckets = vec![bx(0); 16];
                 for (i, &key) in names.iter().enumerate().take(96) {
-                    let hash = name_hash(key);
+                    let hash = name_hash(Ref::from_raw(key));
                     let fold = hash ^ (hash >> 32);
                     let index = ((fold ^ (fold >> 16)) as usize) & 15;
                     inc(key);
@@ -293,7 +294,7 @@ mod tests {
                 let mut local = mk(0, &[lean_rt::prims::array::mk_array(&[bx(2); 32])], 0);
                 for (i, &key) in names.iter().enumerate().take(112).skip(64) {
                     inc(key);
-                    local = phm_insert(&mut Names, local, name_hash(key), 1, key, bx(i + 200)).unwrap();
+                    local = phm_insert(&mut Names, local, name_hash(Ref::from_raw(key)), 1, key, bx(i + 200)).unwrap();
                 }
                 for stage in [false, true] {
                     inc(imported); inc(local);

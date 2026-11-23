@@ -169,7 +169,10 @@ def commandStateMessages (s : Command.State) : MessageLog := s.messages
 def setCoreMessages (s : Core.State) (messages : MessageLog) : Core.State := { s with messages }
 def setCommandMessages (s : Command.State) (messages : MessageLog) : Command.State := { s with messages }
 
-def allMessages (log : MessageLog) : Array Message := log.reportedPlusUnreported.toArray
+/-- The log with message `i` of `reportedPlusUnreported` replaced by `m`. -/
+def setMessage (log : MessageLog) (i : Nat) (m : Message) : MessageLog :=
+  if i < log.reported.size then { log with reported := log.reported.set i m }
+  else { log with unreported := log.unreported.set (i - log.reported.size) m }
 
 /-- Start runtime imports with the toolchain search path and the modules whose image initializers have run. -/
 def initRuntime (initializedModules : Array Name) : IO Unit := do
@@ -1722,6 +1725,12 @@ def simpStateWith (s : Simp.State) (used : Array Meta.Origin) (usedCounts triedC
 /-- Whether `n` is a simproc (`Simp.isSimproc`: its declaration has keys, or it is a builtin one). -/
 def isSimprocDecl (n : Name) (env : Environment) (opts : Options) : IO Bool := do
   IO.ofExcept (← runCoreIO (Simp.isSimproc n) env opts)
+
+/-- `env` with the auxiliary lemma `name` the native elaborator made in the module-local auxiliary lemma cache, as
+`mkAuxLemma`'s `mkNewAuxLemma` enters a new one. -/
+def addCachedAuxLemma (env : Environment) (name : Name) (levelParams : List Name) (type : Expr) (isPrivate defeq : Bool) :
+    Environment :=
+  auxLemmasExt.modifyState env fun ⟨lemmas⟩ => ⟨lemmas.insert { type, isPrivate, defeq } (name, levelParams)⟩
 
 /-- The lemma for this statement and visibility in the module-local auxiliary lemma cache. -/
 def cachedAuxLemma (s : AuxLemmas) (type : Expr) (isPrivate defeq : Bool) : Name :=

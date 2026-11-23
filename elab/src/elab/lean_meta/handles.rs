@@ -11,6 +11,7 @@
 //! Handles of persistent store terms are cached while referenced by Lean values. Declaration-local handles are reference counted;
 //! the cache owns one reference and releases unused handles and their projected fields during the declaration.
 //! Handles still referenced when the declaration ends are marked dead, so that a stale use traps.
+use crate::elab::lean_meta::lend::Lend as _;
 use super::MetaHost;
 mod own;
 mod images;
@@ -485,15 +486,15 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: Ref, previous: Ref) -> R
             let mut retained = FxHashMap::default();
             let id = if k == K_EXPR {
                 let e = Expr(id);
-                let st = h.elab().m.st_ref();
+                let st = h.elab_held().m.st_ref();
                 if st.ex.has_fvar(e) || st.ex.has_mvar(e) {
                     return trap("a retired constant holds a term of the declaration's local context");
                 }
                 let e = if st.ex.has_lmvar(e) { retain_expr_lmvars(h, e, &mut retained, &mut FxHashMap::default()) } else { e };
-                h.elab().m.st().persist(e).expect("the persistent segment is full").0
+                h.elab_held().m.st().persist(e).expect("the persistent segment is full").0
             } else {
                 let l = retain_lmvars(h, Level(id), &mut retained);
-                h.elab().m.st().lv.persist(l).expect("the persistent segment is full").0
+                h.elab_held().m.st().lv.persist(l).expect("the persistent segment is full").0
             };
             h.hs.applications = None;
             let slot = h.hs.new_slot(true, id, t as usize);
@@ -509,7 +510,7 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: Ref, previous: Ref) -> R
 /// `l` with each universe metavariable a retained one (`Handles::retained_lmvars`), the same for the same
 /// metavariable (`retained`).
 fn retain_lmvars<C: Core>(h: &mut MetaHost<C>, l: Level, retained: &mut FxHashMap<u32, Level>) -> Level {
-    let lv = &h.elab().m.st_ref().lv;
+    let lv = &h.elab_held().m.st_ref().lv;
     if !lv.has_mvar(l) {
         return l;
     }
@@ -519,22 +520,22 @@ fn retain_lmvars<C: Core>(h: &mut MetaHost<C>, l: Level, retained: &mut FxHashMa
                 return r;
             }
             let k = h.hs.retained_lmvars.len() as u64;
-            let names = &mut h.elab().m.st().names;
+            let names = &mut h.elab_held().m.st().names;
             let base = names.str(crate::name::Name::ANON, "_leap_retained_lmvar");
             let n = names.num(base, k);
             h.hs.retained_lmvars.insert(n);
-            let r = h.elab().m.st().lv.param(n);
+            let r = h.elab_held().m.st().lv.param(n);
             retained.insert(m, r);
             r
         }
         LNode::Succ(a) => {
             let a = retain_lmvars(h, a, retained);
-            h.elab().m.st().lv.succ(a)
+            h.elab_held().m.st().lv.succ(a)
         }
         LNode::Max(a, b) | LNode::IMax(a, b) => {
             let imax = matches!(lv.get(l), LNode::IMax(..));
             let (a, b) = (retain_lmvars(h, a, retained), retain_lmvars(h, b, retained));
-            let lv = &mut h.elab().m.st().lv;
+            let lv = &mut h.elab_held().m.st().lv;
             if imax { lv.imax_raw(a, b) } else { lv.max_raw(a, b) }
         }
         LNode::Zero | LNode::Param(_) => l,
@@ -543,46 +544,46 @@ fn retain_lmvars<C: Core>(h: &mut MetaHost<C>, l: Level, retained: &mut FxHashMa
 
 /// `e` (without free variables or term metavariables) with its universe metavariables retained (`retain_lmvars`).
 fn retain_expr_lmvars<C: Core>(h: &mut MetaHost<C>, e: Expr, retained: &mut FxHashMap<u32, Level>, memo: &mut FxHashMap<Expr, Expr>) -> Expr {
-    if !h.elab().m.st_ref().ex.has_lmvar(e) {
+    if !h.elab_held().m.st_ref().ex.has_lmvar(e) {
         return e;
     }
     if let Some(&r) = memo.get(&e) {
         return r;
     }
-    let n = h.elab().m.st_ref().get(e);
+    let n = h.elab_held().m.st_ref().get(e);
     let r = match n {
         E::Sort(l) => {
             let l = retain_lmvars(h, l, retained);
-            h.elab().m.st().sort(l)
+            h.elab_held().m.st().sort(l)
         }
         E::Const(c, us) => {
-            let us: Vec<Level> = h.elab().m.st_ref().lv.list_get(us).to_vec();
+            let us: Vec<Level> = h.elab_held().m.st_ref().lv.list_get(us).to_vec();
             let us: Vec<Level> = us.into_iter().map(|u| retain_lmvars(h, u, retained)).collect();
-            h.elab().m.st().cnst(c, &us)
+            h.elab_held().m.st().cnst(c, &us)
         }
         E::App(f, a) => {
             let (f, a) = (retain_expr_lmvars(h, f, retained, memo), retain_expr_lmvars(h, a, retained, memo));
-            h.elab().m.st().app(f, a)
+            h.elab_held().m.st().app(f, a)
         }
         E::Lam(x, bi, t, b) => {
             let (t, b) = (retain_expr_lmvars(h, t, retained, memo), retain_expr_lmvars(h, b, retained, memo));
-            h.elab().m.st().lam(x, bi, t, b)
+            h.elab_held().m.st().lam(x, bi, t, b)
         }
         E::Pi(x, bi, t, b) => {
             let (t, b) = (retain_expr_lmvars(h, t, retained, memo), retain_expr_lmvars(h, b, retained, memo));
-            h.elab().m.st().pi(x, bi, t, b)
+            h.elab_held().m.st().pi(x, bi, t, b)
         }
         E::Let(x, t, v, b, nd) => {
             let (t, v, b) = (retain_expr_lmvars(h, t, retained, memo), retain_expr_lmvars(h, v, retained, memo), retain_expr_lmvars(h, b, retained, memo));
-            h.elab().m.st().mk(E::Let(x, t, v, b, nd))
+            h.elab_held().m.st().mk(E::Let(x, t, v, b, nd))
         }
         E::MData(kv, y) => {
             let y = retain_expr_lmvars(h, y, retained, memo);
-            h.elab().m.st().mk(E::MData(kv, y))
+            h.elab_held().m.st().mk(E::MData(kv, y))
         }
         E::Proj(s2, i, y) => {
             let y = retain_expr_lmvars(h, y, retained, memo);
-            h.elab().m.st().mk(E::Proj(s2, i, y))
+            h.elab_held().m.st().mk(E::Proj(s2, i, y))
         }
         _ => e,
     };
@@ -594,7 +595,7 @@ fn retain_expr_lmvars<C: Core>(h: &mut MetaHost<C>, e: Expr, retained: &mut FxHa
 #[inline]
 pub fn expr<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Obj {
     let _meter = super::meters::enter(super::meters::Kind::Terms);
-    let lasting = h.elab().m.st_ref().ex.is_lasting(e);
+    let lasting = h.elab_held().m.st_ref().ex.is_lasting(e);
     let map = if lasting { &h.hs.lasting } else { &h.hs.local };
     if let Some(&o) = map.get(&e.0) {
         return unsafe { Ref::from_raw(o) }.to_owned();
@@ -616,7 +617,7 @@ fn new_handle(h: &mut Handles, kind: usize, id: u32, lasting: bool, t: usize) ->
 #[cold]
 fn expr_uncached<C: Core>(h: &mut MetaHost<C>, e: Expr, lasting: bool) -> Obj {
     if !lasting { h.hs.allocation(); }
-    let t = expr_tag(h.elab().m.st_ref().get(e));
+    let t = expr_tag(h.elab_held().m.st_ref().get(e));
     new_handle(&mut h.hs, K_EXPR, e.0, lasting, t)
 }
 
@@ -624,13 +625,13 @@ pub fn level<C: Core>(h: &mut MetaHost<C>, l: Level) -> Obj {
     // Lean IR can copy a known nullary constructor without retaining it.
     if l == crate::level::LevelStore::ZERO { return Obj::scalar(0); }
     let _meter = super::meters::enter(super::meters::Kind::Terms);
-    let lasting = h.elab().m.st_ref().lv.is_lasting(l);
+    let lasting = h.elab_held().m.st_ref().lv.is_lasting(l);
     let map = if lasting { &h.hs.lasting_lv } else { &h.hs.local_lv };
     if let Some(&o) = map.get(&l.0) {
         return unsafe { Ref::from_raw(o) }.to_owned();
     }
     if !lasting { h.hs.allocation(); }
-    let t = match h.elab().m.st_ref().lv.get(l) {
+    let t = match h.elab_held().m.st_ref().lv.get(l) {
         LNode::Param(n) if h.hs.retained_lmvars.contains(&n) => level_tag(LNode::MVar(0)),
         n => level_tag(n),
     };
@@ -641,12 +642,12 @@ fn levels<C: Core>(h: &mut MetaHost<C>, ls: Levels) -> Obj {
     if let Some(value) = h.hs.lists.get(&ls.0) {
         return value.clone();
     }
-    let v: Vec<Level> = h.elab().m.st_ref().lv.list_get(ls).to_vec();
+    let v: Vec<Level> = h.elab_held().m.st_ref().lv.list_get(ls).to_vec();
     let mut l = Obj::scalar(0);
     for u in v.into_iter().rev() {
         l = Obj::ctor(1, [level(h, u), l], 0);
     }
-    if h.elab().m.st_ref().lv.list_is_lasting(ls) {
+    if h.elab_held().m.st_ref().lv.list_is_lasting(ls) {
         h.hs.lists.insert(ls.0, l.clone());
     }
     l
@@ -668,7 +669,7 @@ fn var_name(map: &mut FxHashMap<u32, O>, back: &mut FxHashMap<NameKey, u32>, gen
 impl Handles {
     /// Whether `name` is the name the engine gave its metavariable `i`.
     pub fn generated_mvar_name(&self, i: u32, name: Ref) -> bool {
-        self.generated_names[1].get(&i).is_some_and(|&o| unsafe { lean_rt::name::name_eq(o, name.raw()) })
+        self.generated_names[1].get(&i).is_some_and(|&o| unsafe { lean_rt::name::name_eq(Ref::from_raw(o), name) })
     }
 }
 
@@ -676,7 +677,7 @@ impl Handles {
 pub fn fvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj {
     if let Some(index) = i.checked_sub(crate::meta::synth::TC_FVAR_BASE) {
         // Table keys use loose free variables to number the goal's assignable metavariables.
-        let names = &mut h.elab().m.st().names;
+        let names = &mut h.elab_held().m.st().names;
         let prefix = names.of("_tc");
         let name = names.num(prefix, u64::from(index));
         return name_obj(h, name);
@@ -684,7 +685,7 @@ pub fn fvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj {
     if let Some(&name) = h.hs.fvar_name.get(&i) {
         return unsafe { Ref::from_raw(name) }.to_owned();
     }
-    let root = h.elab().m.st_ref().fvar_root(i);
+    let root = h.elab_held().m.st_ref().fvar_root(i);
     let name = var_name(&mut h.hs.fvar_name, &mut h.hs.fvar_of, &mut h.hs.generated_names[0],
         &mut h.hs.generated_prefixes[0], "_leap_fvar", root);
     if i != root {
@@ -742,13 +743,13 @@ pub fn app<C: Core>(rt: &mut Rt<MetaHost<C>>, f: Obj, a: Obj) -> R<Obj> {
             let (f_id, a_id) = (rt.host.hs.slot(fd).id, rt.host.hs.slot(ad).id);
             let i = (f_id.wrapping_mul(31) ^ a_id) as usize & 255;
             // Persisting a local application can change the result of interning the same pair.
-            let persisted = rt.host.elab().m.st_ref().ex.persisted_len();
+            let persisted = rt.elab().m.st_ref().ex.persisted_len();
             let out = if let Some(row) = rt.host.hs.applications.as_ref().map(|rows| rows[i])
                 && !row.result.is_null() && (row.fun, row.arg, row.persisted) == (f_id, a_id, persisted)
             {
                 unsafe { Ref::from_raw(row.result) }.to_owned()
             } else {
-                let value = rt.host.elab().m.st().app(Expr(f_id), Expr(a_id));
+                let value = rt.elab().m.st().app(Expr(f_id), Expr(a_id));
                 let out = expr(&mut rt.host, value);
                 let rows = rt.host.hs.applications.get_or_insert_with(|| Box::new([Application::default(); 256]));
                 rows[i] = Application { fun: f_id, arg: a_id, persisted, result: out.borrow().raw() };
@@ -811,7 +812,7 @@ fn proj_go<C: Core>(h: &mut MetaHost<C>, k: usize, id: u32, i: usize) -> R<Obj> 
     match k {
         K_EXPR => {
             let e = Expr(id);
-            let n = h.elab().m.st_ref().get(e);
+            let n = h.elab_held().m.st_ref().get(e);
             Ok(match (n, i) {
                 (E::BVar(j), 0) => Obj::scalar(j as usize),
                 (E::FVar(x), 0) => fvar_name(h, x),
@@ -839,7 +840,7 @@ fn proj_go<C: Core>(h: &mut MetaHost<C>, k: usize, id: u32, i: usize) -> R<Obj> 
         }
         K_LEVEL => {
             let l = Level(id);
-            Ok(match (h.elab().m.st_ref().lv.get(l), i) {
+            Ok(match (h.elab_held().m.st_ref().lv.get(l), i) {
                 (LNode::Succ(u), 0) | (LNode::Max(u, _), 0) | (LNode::IMax(u, _), 0) => level(h, u),
                 (LNode::Max(_, v), 1) | (LNode::IMax(_, v), 1) => level(h, v),
                 (LNode::Param(n), 0) => name_obj(h, n),
@@ -860,7 +861,7 @@ pub(super) fn literal<C: Core>(h: &mut MetaHost<C>, e: Expr, n: E) -> Obj {
     if let Some(value) = h.hs.lits.get(&e.0) {
         return value.clone();
     }
-    let st = h.elab().m.st_ref();
+    let st = h.elab_held().m.st_ref();
     let (t, v) = match n {
         E::Nat(k) => (0, lean_rt::prims::num::mk_nat_u64(k)),
         E::BigNat(i) => (0, lean_rt::prims::num::mk_nat(num_bigint::BigInt::from(st.ex.bignats[i as usize].clone()))),
@@ -883,7 +884,7 @@ pub fn sproj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, _n: usize, off: usize) -
         (K_EXPR, 0) => expr_data(rt, o),
         (K_EXPR, 8) => Ok(match {
             let id = rt.host.hs.slot(d).id;
-            rt.host.elab().m.st_ref().get(Expr(id))
+            rt.elab().m.st_ref().get(Expr(id))
         } {
             E::Lam(_, b, _, _) | E::Pi(_, b, _, _) => bi_byte(b),
             E::Let(_, _, _, _, nd) => nd as u64,
@@ -901,7 +902,7 @@ pub fn app_spine<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, mdata: bool) -> R<(E
     let (kind, slot) = live(o)?;
     if kind != K_EXPR { return trap("application spine of a non-expression handle"); }
     let mut e = Expr(rt.host.hs.slot(slot).id);
-    let st = rt.host.elab().m.st_ref();
+    let st = rt.elab().m.st_ref();
     let mut n = 0;
     loop {
         match st.get(e) {
@@ -920,7 +921,7 @@ pub fn expr_flags<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
     let (kind, slot) = live(o)?;
     if kind != K_EXPR { return trap("expression flags of a non-expression handle"); }
     let e = Expr(rt.host.hs.slot(slot).id);
-    let info = rt.host.elab().m.st_ref().ex.properties(e);
+    let info = rt.elab().m.st_ref().ex.properties(e);
     Ok(((info.flags() & 15) as u64) << 40 | (info.lbr() as u64) << 44)
 }
 
@@ -932,7 +933,7 @@ pub fn expr_range<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u32> {
     let (kind, slot) = live(o)?;
     if kind != K_EXPR { return trap("bound variable range of a non-expression handle"); }
     let e = Expr(rt.host.hs.slot(slot).id);
-    Ok(rt.host.elab().m.st_ref().ex.properties(e).lbr())
+    Ok(rt.elab().m.st_ref().ex.properties(e).lbr())
 }
 
 /// Lean's `Expr.data` of a term, a handle or one of Lean's objects.
@@ -1042,9 +1043,9 @@ const UNKNOWN: &str = "a variable the engine has none for";
 /// undeclared until one does (`state::to_ctx`). Lean shows it as `_fvar.N` (`delabFVar`).
 pub(super) fn undeclared_fvar<C: Core>(h: &mut MetaHost<C>, id: Ref) -> Expr {
     let shown = lean_rt::name::name_string(id.raw()).replacen("_uniq", "_fvar", 1);
-    let name = h.elab().m.st().names.of(&shown);
-    let e = h.elab().m.undeclared_fvar(name);
-    let x = h.elab().m.fvar_id(e);
+    let name = h.elab_held().m.st().names.of(&shown);
+    let e = h.elab_held().m.undeclared_fvar(name);
+    let x = h.elab_held().m.fvar_id(e);
     h.hs.retain_variable_name(id);
     h.hs.fvar_name.insert(x, id.raw());
     h.hs.map_fvar(NameKey(id.raw()), x);
@@ -1055,8 +1056,8 @@ pub(super) fn undeclared_fvar<C: Core>(h: &mut MetaHost<C>, id: Ref) -> Expr {
 /// (Lean code made it since): undeclared until a sync does (`state::sync`).
 fn undeclared_mvar<C: Core>(h: &mut MetaHost<C>, id: Ref) -> Expr {
     let name = native_name(h, id.raw());
-    let e = h.elab().m.undeclared_mvar(name);
-    let m = match h.elab().m.st_ref().get(e) { E::MVar(m) => m, _ => unreachable!("a metavariable") };
+    let e = h.elab_held().m.undeclared_mvar(name);
+    let m = match h.elab_held().m.st_ref().get(e) { E::MVar(m) => m, _ => unreachable!("a metavariable") };
     h.hs.retain_variable_name(id);
     h.hs.mvar_name.insert(m, id.raw());
     h.hs.mvar_of.insert(NameKey(id.raw()), m);
@@ -1082,21 +1083,21 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref, memo: &mut FxHashMap<usize, 
             if !i.is_scalar() {
                 return trap("bound variable index out of range");
             }
-            h.elab().m.st().bvar(i.unbox() as u32)
+            h.elab_held().m.st().bvar(i.unbox() as u32)
         }
         tags::FVAR => match h.hs.fvar_of.get(&NameKey(f(0).raw())) {
-            Some(&x) => h.elab().m.st().fvar(x),
+            Some(&x) => h.elab_held().m.st().fvar(x),
             None if h.hs.known_only => return trap(UNKNOWN),
             None => undeclared_fvar(h, f(0)),
         },
         tags::MVAR => match h.hs.mvar_of.get(&NameKey(f(0).raw())) {
-            Some(&m) => h.elab().m.st().mvar(m),
+            Some(&m) => h.elab_held().m.st().mvar(m),
             None if h.hs.known_only => return trap(UNKNOWN),
             None => undeclared_mvar(h, f(0)),
         },
         tags::SORT => {
             let l = to_level(h, f(0))?;
-            h.elab().m.st().sort(l)
+            h.elab_held().m.st().sort(l)
         }
         tags::CONST => {
             let n = native_name(h, f(0).raw());
@@ -1106,12 +1107,12 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref, memo: &mut FxHashMap<usize, 
                 us.push(to_level(h, l.field(0))?);
                 l = l.field(1);
             }
-            h.elab().m.st().cnst(n, &us)
+            h.elab_held().m.st().cnst(n, &us)
         }
         tags::APP => {
             let a = to_expr_go(h, f(0), memo)?;
             let b = to_expr_go(h, f(1), memo)?;
-            h.elab().m.st().app(a, b)
+            h.elab_held().m.st().app(a, b)
         }
         tags::LAM | tags::FORALL => {
             let x = native_name(h, f(0).raw());
@@ -1123,7 +1124,7 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref, memo: &mut FxHashMap<usize, 
                 2 => BI::StrictImplicit,
                 _ => BI::Inst,
             };
-            if t == tags::LAM { h.elab().m.st().lam(x, bi, ty, b) } else { h.elab().m.st().pi(x, bi, ty, b) }
+            if t == tags::LAM { h.elab_held().m.st().lam(x, bi, ty, b) } else { h.elab_held().m.st().pi(x, bi, ty, b) }
         }
         tags::LET => {
             let x = native_name(h, f(0).raw());
@@ -1131,7 +1132,7 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref, memo: &mut FxHashMap<usize, 
             let v = to_expr_go(h, f(2), memo)?;
             let b = to_expr_go(h, f(3), memo)?;
             let nd = o.scalar_field::<u8>(4, 8) != 0;
-            h.elab().m.st().mk(E::Let(x, ty, v, b, nd))
+            h.elab_held().m.st().mk(E::Let(x, ty, v, b, nd))
         }
         tags::LIT => {
             let l = f(0);
@@ -1139,10 +1140,10 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref, memo: &mut FxHashMap<usize, 
             if l.tag() == 0 {
                 let n = lean_rt::prims::num::big(v.raw());
                 let n = n.to_biguint().unwrap();
-                h.elab().m.mk_nat_big(n)
+                h.elab_held().m.mk_nat_big(n)
             } else {
                 let s = v.str();
-                let st = h.elab().m.st();
+                let st = h.elab_held().m.st();
                 let i = st.ex.strs.intern(s.into());
                 st.mk(E::Str(i))
             }
@@ -1150,13 +1151,13 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref, memo: &mut FxHashMap<usize, 
         tags::MDATA => {
             let x = to_expr_go(h, f(1), memo)?;
             let kv = kv_of(h, f(0))?;
-            h.elab().m.st().mdata(kv, x)
+            h.elab_held().m.st().mdata(kv, x)
         }
         tags::PROJ => {
             let s = native_name(h, f(0).raw());
             let i = f(1);
             let y = to_expr_go(h, f(2), memo)?;
-            h.elab().m.st().mk(E::Proj(s, i.unbox() as u32, y))
+            h.elab_held().m.st().mk(E::Proj(s, i.unbox() as u32, y))
         }
         _ => return trap(format!("an object with tag {t} as a term")),
     };
@@ -1187,12 +1188,12 @@ fn kv_of<C: Core>(h: &mut MetaHost<C>, mut l: Ref) -> R<KV> {
         es.push((native_name(h, k.raw()), val));
         l = l.field(1);
     }
-    Ok(h.elab().m.st().kv(&es))
+    Ok(h.elab_held().m.st().kv(&es))
 }
 
 /// The store's metadata map as Lean's `KVMap`.
 pub(super) fn kvmap<C: Core>(h: &mut MetaHost<C>, kv: KV) -> Obj {
-    let es = h.elab().m.st_ref().kv_entries(kv).to_vec();
+    let es = h.elab_held().m.st_ref().kv_entries(kv).to_vec();
     let mut l = Obj::scalar(0);
     for (k, v) in es.into_iter().rev() {
         let owned = |o: O| unsafe { Obj::from_raw(o) };
@@ -1229,29 +1230,29 @@ pub fn to_level<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Level> {
         0 => crate::level::LevelStore::ZERO,
         1 => {
             let u = to_level(h, f(0))?;
-            h.elab().m.st().lv.succ(u)
+            h.elab_held().m.st().lv.succ(u)
         }
         2 | 3 => {
             let u = to_level(h, f(0))?;
             let v = to_level(h, f(1))?;
-            let lv = &mut h.elab().m.st().lv;
+            let lv = &mut h.elab_held().m.st().lv;
             if o.tag() == 2 { lv.max_raw(u, v) } else { lv.imax_raw(u, v) }
         }
         4 => {
             let n = native_name(h, f(0).raw());
-            h.elab().m.st().lv.param(n)
+            h.elab_held().m.st().lv.param(n)
         }
         5 => match h.hs.lmvar_of.get(&NameKey(f(0).raw())).copied() {
-            Some(m) => h.elab().m.st().lv.mvar(m),
+            Some(m) => h.elab_held().m.st().lv.mvar(m),
             None if !h.hs.retained_lmvars.is_empty() && { let n = native_name(h, f(0).raw()); h.hs.retained_lmvars.contains(&n) } => {
                 let n = native_name(h, f(0).raw());
-                h.elab().m.st().lv.param(n)
+                h.elab_held().m.st().lv.param(n)
             }
             None if h.hs.known_only => return trap(UNKNOWN),
             // One Lean code made since the engine last saw its metavariable context: undeclared until a sync declares it.
             None => {
-                let l = h.elab().m.undeclared_lmvar();
-                let LNode::MVar(m) = h.elab().m.st_ref().lv.get(l) else { unreachable!("a universe metavariable") };
+                let l = h.elab_held().m.undeclared_lmvar();
+                let LNode::MVar(m) = h.elab_held().m.st_ref().lv.get(l) else { unreachable!("a universe metavariable") };
                 h.hs.retain_variable_name(f(0));
                 h.hs.lmvar_name.insert(m, f(0).raw());
                 h.hs.lmvar_logged.insert(m);
@@ -1442,7 +1443,7 @@ mod tests {
             let universe = elab.m.st.lv.succ(Level(0));
             let us = elab.m.st.lv.list(&[universe]);
             let us = elab.m.st.lv.persist_list(us).unwrap();
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let h = &mut layer.rt.host;
             let first = literal(h, term, E::Nat(42));
             let second = literal(h, term, E::Nat(42));
@@ -1464,7 +1465,7 @@ mod tests {
             h.hs.collect_lasting();
             assert!(h.hs.lists.is_empty());
             assert!(h.hs.lasting_lv.is_empty());
-            h.elab = std::ptr::null_mut();
+            h.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 
@@ -1602,7 +1603,7 @@ mod tests {
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
                 crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let h = &mut layer.rt.host;
             unsafe {
                 let leaf = alloc_ctor(tags::BVAR as u8, 1, 8);
@@ -1613,11 +1614,11 @@ mod tests {
                 let root = alloc_ctor(tags::APP as u8, 2, 8);
                 ctor_set(root, 0, branch); ctor_set(root, 1, bx(0));
                 // The second argument is an external engine term, with its own lifetime.
-                let arg = h.elab().m.st().bvar(3);
+                let arg = h.elab_held().m.st().bvar(3);
                 ctor_set(root, 1, expr(h, arg).into_raw());
-                let expected_leaf = h.elab().m.st().bvar(7);
-                let expected_branch = h.elab().m.st().app(expected_leaf, expected_leaf);
-                let expected = h.elab().m.st().app(expected_branch, arg);
+                let expected_leaf = h.elab_held().m.st().bvar(7);
+                let expected_branch = h.elab_held().m.st().app(expected_leaf, expected_leaf);
+                let expected = h.elab_held().m.st().app(expected_branch, arg);
                 assert_eq!(to_expr(h, Ref::from_raw(root)).unwrap(), expected);
                 assert_eq!(h.hs.conv.len(), 1);
                 assert_eq!(h.hs.conv[&(leaf as usize)], expected_leaf);
@@ -1633,7 +1634,7 @@ mod tests {
                 assert!(h.hs.conv.is_empty() && h.hs.conv_held.is_empty());
                 h.hs.end_declaration();
             }
-            layer.rt.host.elab = std::ptr::null_mut();
+            layer.rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 
@@ -1782,7 +1783,7 @@ mod tests {
                 }
                 (levels, terms)
             };
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             for f in rt.host.hs.expr_ctor.into_iter().chain(rt.host.hs.level_ctor).filter(|&f| f != 0) {
                 rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
