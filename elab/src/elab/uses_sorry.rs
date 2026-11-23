@@ -42,8 +42,11 @@ impl<C: Core> Elab<C> {
     }
 
     /// `f` logging into the message log of a snapshot task the command started, which `report_task_logs` reports
-    /// after the command's own messages.
+    /// after the command's own messages; outside a command, into the log itself.
     pub(crate) fn in_task_log<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        if self.commands_running == 0 {
+            return f(self);
+        }
         let outer = self.messages.clone();
         self.isolate_messages()?;
         let r = f(self);

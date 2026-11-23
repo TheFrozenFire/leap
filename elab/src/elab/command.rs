@@ -297,6 +297,7 @@ impl<C: Core> Elab<C> {
         let reference = s.clone();
         let outer_traces = std::mem::take(&mut self.traces);
         let tasks = self.task_logs.len();
+        self.commands_running += 1;
         let r = self.with_info_tree_context(
             |me| me.with_ref(&reference, |me| {
                 let result = me.elab_command_core(stx).and_then(|()| {
@@ -308,6 +309,7 @@ impl<C: Core> Elab<C> {
             }),
             |_, cs| super::info_tree::Tree::Context(super::info_tree::Context::Command, Box::new(super::info_tree::Tree::Node(super::info_tree::Info::Command { elaborator: el, stx: s }, cs))),
         );
+        self.commands_running -= 1;
         let traces = std::mem::replace(&mut self.traces, outer_traces);
         self.flush_traces(&reference, traces)?;
         // The command's snapshot tasks, reported after its own messages.
