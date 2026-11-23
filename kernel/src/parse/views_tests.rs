@@ -283,6 +283,64 @@ fn an_identical_redeclaration_keeps_a_base_declaration_unowned() {
 }
 
 #[test]
+fn declaration_dependencies_are_checked_in_each_import_closure() {
+    let mut b = base();
+    let mut proof = 0;
+    module(&mut b.input, 0, &[], |input| {
+        proof = axiom(input, "module_proof", b.p);
+        Ok(())
+    }).unwrap();
+    module(&mut b.input, 1, &[0], |_| Ok(())).unwrap();
+    module(&mut b.input, 2, &[1], |input| {
+        let name = input.env.name("uses_transitive_import");
+        theorem(input, name, b.p, proof)
+    }).unwrap();
+
+    let error = module(&mut b.input, 3, &[], |input| {
+        let name = input.env.name("uses_invisible_proof");
+        theorem(input, name, b.p, proof)
+    }).unwrap_err();
+    assert!(error.to_string().contains("unknown constant module_proof"), "{error}");
+}
+
+#[test]
+fn unchecked_definition_bodies_cannot_use_an_unimported_constant() {
+    use crate::declaration::Safety;
+
+    let mut b = base();
+    let mut proof = 0;
+    module(&mut b.input, 0, &[], |input| {
+        proof = axiom(input, "module_proof", b.p);
+        Ok(())
+    }).unwrap();
+    let error = module(&mut b.input, 1, &[], |input| {
+        let name = input.env.name("unsafe_definition");
+        input.declare(Declaration::Definition {
+            signature: Signature { name, params: vec![], ty: b.p },
+            value: proof,
+            hints: crate::env::Hints::Opaque,
+            safety: Safety::Unsafe,
+        })
+    }).unwrap_err();
+    assert!(error.to_string().contains("unknown constant module_proof"), "{error}");
+}
+
+#[test]
+fn an_identical_redeclaration_requires_a_visible_original() {
+    let mut b = base();
+    let name = b.input.env.name("module_axiom");
+    let declaration = || Declaration::Axiom {
+        signature: Signature { name, params: vec![], ty: b.p },
+        unsafe_: false,
+    };
+    module(&mut b.input, 0, &[], |input| input.declare(declaration())).unwrap();
+    module(&mut b.input, 1, &[0], |input| input.declare(declaration())).unwrap();
+
+    let error = module(&mut b.input, 2, &[], |input| input.declare(declaration())).unwrap_err();
+    assert!(error.to_string().contains("unknown constant module_axiom"), "{error}");
+}
+
+#[test]
 fn only_declaration_name_makes_copy_names() {
     let mut b = base();
     let copy = b.input.env.name("x._leap_copy");

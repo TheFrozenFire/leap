@@ -13,7 +13,7 @@
 //! declaration. Checkpoints journal the views; a view lasts until the checkpoint that entered it closes.
 use super::Input;
 use crate::check::Result;
-use crate::env::{Environment, Identity, Kind, NameKey};
+use crate::env::{Decl, Environment, Identity, Kind, NameKey};
 use crate::expr_ast::Node;
 use crate::storage::Map;
 use crate::term::{Expr, Name, Terms};
@@ -43,6 +43,11 @@ pub(crate) struct ModuleViews {
     local: Map<Name, Name>,
     /// The copies minted in the current view, with their display names.
     minted: Map<Name, Name>,
+    /// Dependency walks in the current view, indexed by term.
+    pub(super) dependencies: Vec<bool>,
+    pub(super) dependency_marks: Vec<usize>,
+    /// Whether String's literal dependencies have been resolved in this view.
+    pub(super) string_support: bool,
     generation: u64,
     /// Whether an export name record had the component [`COPY`].
     read_copy_component: bool,
@@ -93,6 +98,13 @@ impl ModuleViews {
         }
         self.local = Map::default();
         self.minted = Map::default();
+        self.clear_dependencies();
+    }
+    fn clear_dependencies(&mut self) {
+        for index in self.dependency_marks.drain(..) {
+            self.dependencies[index] = false;
+        }
+        self.string_support = false;
     }
     fn add_module(&mut self, module: u32, imports: &[u32]) -> Result<u32> {
         if self.modules.contains_key(&module) {
@@ -117,7 +129,8 @@ impl ModuleViews {
         Ok(ordinal)
     }
     fn visible(&self, n: Name) -> bool {
-        let (Some(current), Some(&owner)) = (self.current, self.owner.get(&n)) else { return true };
+        let Some(current) = self.current else { return true };
+        let Some(&owner) = self.owner.get(&n) else { return true };
         let closure = &self.closures[current as usize];
         closure.get(owner as usize / 64).is_some_and(|w| w & (1 << (owner % 64)) != 0)
     }
@@ -267,6 +280,7 @@ impl Input {
             Some(&owner) if owner == o => Ok(()),
             None if self.env.decls.contains_key(&n) => {
                 self.views.owner.insert(n, o);
+                self.views.clear_dependencies();
                 Ok(())
             }
             _ => Err(format!("'{}' is not an unowned base declaration", self.env.names[n as usize]).into()),
@@ -394,6 +408,17 @@ impl Input {
     }
     pub(crate) fn in_module(&self) -> bool {
         self.views.current.is_some()
+    }
+    /// Resolve an already elaborated declaration identity in the current view.
+    pub(crate) fn get_dependency(&self, name: Name) -> Result<&Decl> {
+        self.check_dependency_visibility(name)?;
+        self.env.get(name)
+    }
+    pub(crate) fn check_dependency_visibility(&self, name: Name) -> Result<()> {
+        if !self.views.visible(name) {
+            return Err(self.env.unknown_constant(name));
+        }
+        Ok(())
     }
     /// Record the declarations `names`, just installed in the current module, with the recursors generated for
     /// the inductive `types` among them (`T.rec`, and the nested `T.rec_i` of the first).

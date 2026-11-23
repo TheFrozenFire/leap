@@ -8,6 +8,15 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::io::Read;
 use std::num::NonZeroUsize;
 
+fn mark_dependency(checked: &mut [bool], marks: &mut Vec<usize>, transactional: bool, e: Expr) -> bool {
+    let index = e as usize;
+    let old = std::mem::replace(&mut checked[index], true);
+    if !old && transactional {
+        marks.push(index);
+    }
+    old
+}
+
 /// Exporters normally number records consecutively from zero. Store that
 /// prefix directly; arbitrary sparse and unbounded indices keep their exact
 /// original keys in the fallback map. No input index controls an allocation.
@@ -943,7 +952,7 @@ impl Input {
                     let arity = match scope.iter().find(|(n, _)| n == name) {
                         Some(&(_, arity)) => arity,
                         None => {
-                            let declaration = self.env.get(*name)?;
+                            let declaration = self.get_dependency(*name)?;
                             if rejects_unsafe && declaration.unsafe_ {
                                 return Err(format!(
                                     "invalid declaration, it uses unsafe declaration '{}'",
@@ -976,7 +985,7 @@ impl Input {
                     if self.env.names.try_get(*name as usize).is_none() {
                         return Err("unknown name handle".into());
                     }
-                    self.env.get(*name)?;
+                    self.get_dependency(*name)?;
                     todo.push(*argument);
                 }
                 Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
@@ -1056,23 +1065,33 @@ impl Input {
             c.literal(b",")?;
         }
     }
-    /// Check that every constant `e` mentions is declared.
+    /// Check that every constant `e` mentions is declared in the current view.
     pub(crate) fn check_dependencies(&mut self, e: Expr) -> Result<()> {
+        let scoped = self.in_module();
+        let transactional = self.transaction.is_some();
         let nodes = self.t.nodes.len();
-        if self.dependencies.len() < nodes {
-            self.dependencies.resize(nodes, false);
+        let (checked, marks) = if scoped {
+            (&mut self.views.dependencies, &mut self.views.dependency_marks)
+        } else {
+            (&mut self.dependencies, &mut self.dependency_undo)
+        };
+        if checked.len() < nodes {
+            checked.resize(nodes, false);
         }
         // An expression is marked when it is first reached: a missing
-        // constant rejects the whole export.
-        if self.mark_dependency(e) {
+        // constant rejects the export or the enclosing module transaction.
+        if mark_dependency(checked, marks, transactional, e) {
             return Ok(());
         }
         let mut todo = vec![e];
         while let Some(e) = todo.pop() {
-            let transactional = self.transaction.is_some();
+            let (checked, marks) = if scoped {
+                (&mut self.views.dependencies, &mut self.views.dependency_marks)
+            } else {
+                (&mut self.dependencies, &mut self.dependency_undo)
+            };
             let mut visit = |e: Expr| {
-                if !std::mem::replace(&mut self.dependencies[e as usize], true) {
-                    if transactional { self.dependency_undo.push(e as usize); }
+                if !mark_dependency(checked, marks, transactional, e) {
                     todo.push(e);
                 }
             };
@@ -1088,10 +1107,10 @@ impl Input {
                 }
                 Node::Proj(n, _, a) => {
                     visit(a);
-                    self.env.get(n)?;
+                    self.get_dependency(n)?;
                 }
                 Node::Const(n, _) => {
-                    self.env.get(n)?;
+                    self.get_dependency(n)?;
                 }
                 Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
                 Node::Str(_) => self.string_literal_support()?,
@@ -1100,11 +1119,6 @@ impl Input {
         }
         Ok(())
     }
-    fn mark_dependency(&mut self, e: Expr) -> bool {
-        let old = std::mem::replace(&mut self.dependencies[e as usize], true);
-        if !old && self.transaction.is_some() { self.dependency_undo.push(e as usize); }
-        old
-    }
     fn literal_dependencies(&self, names: &[&str]) -> Result<()> {
         for name in names {
             let n = self
@@ -1112,7 +1126,7 @@ impl Input {
                 .name_map
                 .get(*name)
                 .ok_or_else(|| format!("missing literal support: {name}"))?;
-            self.env.get(*n)?;
+            self.get_dependency(*n)?;
         }
         Ok(())
     }
@@ -1120,19 +1134,20 @@ impl Input {
     /// names are declared with Lean's signatures, as in every elaborated
     /// environment.
     pub(crate) fn string_literal_support(&mut self) -> Result<()> {
-        if self.string_package {
+        if self.string_package && (!self.in_module() || self.views.string_support) {
             return Ok(());
         }
         self.literal_dependencies(&STRING_LITERAL_NAMES)?;
-        if !crate::nbe::canonical_string_package(&self.t, &self.env) {
+        if !self.string_package && !crate::nbe::canonical_string_package(&self.t, &self.env) {
             return Err("string literal requires the canonical String package".into());
         }
         self.string_package = true;
+        self.views.string_support = self.in_module();
         Ok(())
     }
     /// Check the string literals of `root` against [`Self::string_literal_support`].
     pub(crate) fn check_string_literals(&mut self, root: Expr) -> Result<()> {
-        if self.string_package {
+        if self.string_package && (!self.in_module() || self.views.string_support) {
             return Ok(());
         }
         let mut seen = FxHashSet::default();
