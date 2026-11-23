@@ -20,7 +20,7 @@ VERUS=path/to/verus python3 verification/check_formal.py   # Verus proofs
 | [`tests/`](tests) | the regression oracle: Arena tests, con-leche fixtures and known soundness-bug witnesses, with deliberate deviations from con-leche listed in `deviations.tsv`, and the check that their verdicts and errors do not depend on the thread count |
 | [`pgo/`](pgo) | the Lean prelude export that trains the profile-guided build |
 
-[REPORT.md](REPORT.md) has the measurements against the official kernel, the full design, and the soundness argument with its limits; [SPEC.md](SPEC.md) is the task specification the kernel was built to.
+[REPORT.md](REPORT.md) has the measurements against the official kernel, the full design, and the soundness argument with its limits.
 
 The kernel does not have to match Lean's kernel exactly: the goal is a kernel that is sound, complete and practically as powerful as Lean's. Being stricter than Lean on inputs no elaborator produces is fine; rejecting anything real code needs is not.
 

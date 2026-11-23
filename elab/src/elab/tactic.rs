@@ -243,7 +243,7 @@ impl<C: Core> Elab<C> {
             }
             goals.remove(0);
         }
-        err("no goals to be proved")
+        err("No goals to be solved")
     }
 
     /// The instantiated target of goal `g`, with the local context set to the goal's.
@@ -908,7 +908,8 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.lean_meta_tactic(stx, goals) {
             return r;
         }
-        err(format!("tactic not supported: {}", self.m.st_ref().names.display(k)))
+        let msg = format!("Tactic `{}` has not been implemented", self.m.st_ref().names.display(k));
+        self.with_ref(stx, |_| err(msg))
     }
 
     /// Lean's `repeat'` of the `refine` term `t` from goal `g`: on each new goal again, a goal kept
