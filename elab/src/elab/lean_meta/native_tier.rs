@@ -253,5 +253,8 @@ pub(super) fn consolidate<C: Core>(rt: &mut Rt<MetaHost<C>>) {
         crate::instr::uncharged(|| {
             let _ = update_profile(&profile_path(&dir, &module), content, |p| p.libraries = vec![entry]);
         });
+        if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
+            eprintln!("[native] {module}: one library of {} functions for later runs", all.len());
+        }
     }
 }
