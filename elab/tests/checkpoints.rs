@@ -39,6 +39,13 @@ fn file_setting_elab_async_builds() {
     check_project(&[("CompPoly", include_str!("fixtures/elab_async_option.lean"))]);
 }
 
+/// Lean code that adds an extension entry and then runs native work adding another to the same extension, in one
+/// frame, leaves both in the module, each once: an instance, a class and a matcher.
+#[test]
+fn frame_keeps_lean_and_native_records() {
+    check_project(&[("CompPoly", include_str!("fixtures/frame_mixed_records.lean"))]);
+}
+
 #[test]
 fn declarations_compile_in_their_own_module() {
     let project = check_project(&[

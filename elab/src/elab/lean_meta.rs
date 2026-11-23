@@ -794,9 +794,11 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
             inc(o);
             o
         }).collect::<Vec<_>>()));
+        let since = rt.elab().command_records;
+        let recent = env::recent_entries(rt, since).map_err(tr)?;
         inc(env1);
         let out = env::State(rt.call(rt.host.fns.new_records, &[env0_root.argument(rt, rt.host.fns.new_records, 0), env1 as u64,
-            names.argument(rt, rt.host.fns.new_records, 2), bx(0) as u64]).map_err(tr)? as O);
+            names.argument(rt, rt.host.fns.new_records, 2), recent.argument(rt, rt.host.fns.new_records, 3), bx(0) as u64]).map_err(tr)? as O);
         let arr = ctor_get(out.0, 0);
         // A local attribute changes the scoped state without producing a persistent entry. No
         // record will replay that change. Keep the state until the corresponding scope pops.
@@ -871,7 +873,7 @@ fn record_extension<C: Core>(rt: &mut Rt<MetaHost<C>>, name: &str) -> lean_rt::i
 }
 
 /// The revision of the latest change to the record logs.
-fn record_revision() -> usize {
+pub(crate) fn record_revision() -> usize {
     RECORD_REVISION.get()
 }
 
