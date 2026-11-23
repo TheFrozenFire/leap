@@ -65,10 +65,9 @@ fn remove_if_present(path: &Path) -> std::io::Result<()> {
 pub(crate) fn supervise(args: &[String]) -> i32 {
     let out = Path::new(args.get(5).expect("build PROJECT EXPORT META PARSE KERNEL OUT [MODULE…]"));
     fs::create_dir_all(out).expect("create OUT");
-    if std::env::var_os("LEAP_BUILD_STRIPE").is_none()
-        && let Some(lanes) = std::env::var("LEAP_BUILD_LANES").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&n| n > 1)
-    {
-        return lanes::run(args, out, lanes);
+    if std::env::var_os("LEAP_BUILD_STRIPE").is_none() {
+        let lanes = lanes::count(args);
+        if lanes > 1 { return lanes::run(args, out, lanes); }
     }
     let work = out.join(format!(".recovery-{}", std::process::id()));
     fs::create_dir(&work).expect("create build recovery directory");
@@ -232,7 +231,27 @@ impl Recovery {
 mod lanes {
     use std::{fs, path::Path, process::Command};
 
+    const MAX_LANES: usize = 8;
+    /// The memory a lane needs: CompPoly's full build at 8 lanes peaks at 17.0 GiB of PSS, 2.1 GiB a lane.
+    const LANE_MEMORY: u64 = 2200 << 20;
+
+    /// How many lanes build: `LEAP_BUILD_LANES` when set, otherwise as many as the cores, the available memory and the
+    /// modules to build allow, up to [`MAX_LANES`].
+    pub(super) fn count(args: &[String]) -> usize {
+        if let Ok(lanes) = std::env::var("LEAP_BUILD_LANES") {
+            return lanes.parse().expect("LEAP_BUILD_LANES: a number of lanes");
+        }
+        let layout = super::super::layout::Layout::new(Path::new(&args[1]), Path::new(&args[0]));
+        let modules = layout.closure(&super::super::targets(&args[6..]).only).into_iter().filter(|&taken| taken).count();
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let meminfo = fs::read_to_string("/proc/meminfo").expect("read /proc/meminfo");
+        let available = meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.split_whitespace().next()?.parse::<u64>().ok())
+            .expect("MemAvailable") * 1024;
+        MAX_LANES.min(cores).min((available / LANE_MEMORY) as usize).min(modules).max(1)
+    }
+
     pub(super) fn run(args: &[String], out: &Path, lanes: usize) -> i32 {
+        let memory = super::super::memory::Tracker::start(out, false);
         let root = out.join("lanes");
         if root.exists() { fs::remove_dir_all(&root).expect("discard earlier lanes"); }
         let checkpoints = root.join("checkpoints");
@@ -273,6 +292,7 @@ mod lanes {
             }
         }
         merge_traces(&root, out, lanes);
+        drop(memory);
         code
     }
 
