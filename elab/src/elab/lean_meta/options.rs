@@ -336,11 +336,11 @@ pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, 
 }
 
 pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> R<T>) -> R<T> {
-    // What Lean code dropped with an environment the caller went back from leaves before the work, which takes its
-    // records in a layer of its own.
+    // What Lean code dropped with an environment the caller went back from (`SavedState.restore`), its constants and
+    // their records, leaves before the work, which makes its own in the caller's environment instead of reusing them.
     let env = unsafe { ctor_get(*cell_val(state), 0) };
     if env::engine_environment(env) {
-        super::layers::drop_unseen(rt, 0, env).map_err(lean_rt::interp::Trap)?;
+        super::forget_unseen(rt, 0, env).map_err(lean_rt::interp::Trap)?;
     }
     let opts = rt.call_borrowing(rt.host.fns.core_options, &[ctx as u64])? as O;
     let outer = rt.host.core_state.replace(Some(state));

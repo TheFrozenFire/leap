@@ -634,6 +634,8 @@ impl Core for Meta {
         }
         let mut retracted = self.kernel.as_mut().map(|k| k.retract(&names)).unwrap_or_default();
         for &n in &names {
+            // `add_const` puts a constant the overlay names there too, which `find` reads first.
+            self.aux.forget(n);
             let index = self.env.index_of(n).expect("a live declaration");
             if let Some(modules) = &mut self.modules
                 && let Some(module) = modules.current

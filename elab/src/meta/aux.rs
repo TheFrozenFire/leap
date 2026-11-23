@@ -1,5 +1,7 @@
 //! Auxiliary constants in declaration order, indexed by name. A later declaration of the same name shadows
-//! its earlier entry, as when a recursive definition replaces its provisional axiom.
+//! its earlier entry, as when a recursive definition replaces its provisional axiom. A forgotten constant (Lean code
+//! dropped it with its environment) keeps its entries, so that lengths taken before stay valid, but no lookup finds
+//! them.
 use crate::{env::{Const, Kind, Store}, modules::Exported, name::Name};
 use rustc_hash::FxHashMap;
 use std::{cell::OnceCell, rc::Rc};
@@ -9,6 +11,7 @@ pub(super) struct Entry {
     pub(super) constant: Const,
     pub(super) exported: Exported,
     axiom: OnceCell<Box<Const>>,
+    forgotten: bool,
 }
 
 impl Entry {
@@ -49,7 +52,7 @@ impl AuxDecls {
     }
 
     pub fn push(&mut self, constant: Const, exported: Exported) {
-        self.push_entry(Entry { constant, exported, axiom: OnceCell::new() });
+        self.push_entry(Entry { constant, exported, axiom: OnceCell::new(), forgotten: false });
     }
     pub(super) fn push_entry(&mut self, entry: Entry) {
         self.by_name.insert(entry.constant.name, self.declarations.len());
@@ -67,7 +70,7 @@ impl AuxDecls {
         let removed: Vec<Name> = Rc::make_mut(&mut self.declarations).drain(keep..).map(|c| c.constant.name).collect();
         for n in removed {
             self.by_name.remove(&n);
-            if let Some(i) = self.declarations.iter().rposition(|c| c.constant.name == n) {
+            if let Some(i) = self.declarations.iter().rposition(|c| c.constant.name == n && !c.forgotten) {
                 self.by_name.insert(n, i);
             }
         }
@@ -80,6 +83,23 @@ impl AuxDecls {
                     Some(i) => { self.frozen.by_name.insert(name, i); }
                     None => { self.frozen.by_name.remove(&name); }
                 }
+            }
+        }
+    }
+    /// Forget the declarations named `n` of this branch: lookups find the inherited prefix's, if any.
+    pub fn forget(&mut self, n: Name) {
+        if self.by_name.remove(&n).is_none() {
+            return;
+        }
+        self.revision += 1;
+        for c in Rc::make_mut(&mut self.declarations).iter_mut().filter(|c| c.constant.name == n) {
+            c.forgotten = true;
+        }
+        let inherited = self.inherited.declarations.len();
+        if self.frozen.by_name.get(&n).is_some_and(|&i| i >= inherited) {
+            match self.inherited.by_name.get(&n) {
+                Some(&i) => { self.frozen.by_name.insert(n, i); }
+                None => { self.frozen.by_name.remove(&n); }
             }
         }
     }
@@ -125,8 +145,10 @@ impl AuxDecls {
                 Kind::Rec { rules, .. } => for r in rules { r.rhs = persist(r.rhs); },
                 _ => {}
             }
-            self.frozen.by_name.insert(constant.name, self.frozen.declarations.len());
-            self.frozen.declarations.push_back(Entry { constant, exported: c.exported, axiom: OnceCell::new() });
+            if !c.forgotten {
+                self.frozen.by_name.insert(constant.name, self.frozen.declarations.len());
+            }
+            self.frozen.declarations.push_back(Entry { constant, exported: c.exported, axiom: OnceCell::new(), forgotten: c.forgotten });
         }
         self.frozen.clone()
     }
@@ -165,6 +187,37 @@ mod tests {
         assert!(get(&aux, Name(1)).is_none());
         aux.push(Const { name: Name(1), lparams: Vec::new(), ty: Expr(9), kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
         assert_eq!(get(&aux, Name(1)).unwrap().ty, Expr(9));
+    }
+
+    #[test]
+    fn forgotten_declarations_keep_their_positions_and_leave_lookups() {
+        let mut store = Store::empty();
+        let mut aux = AuxDecls::default();
+        let prop = store.prop();
+        let one = store.lv.succ(crate::level::LevelStore::ZERO);
+        let ty = store.sort(one);
+        let c = |name, ty| Const { name, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false };
+        let (a, b) = (store.names.of("a"), store.names.of("b"));
+        aux.push(c(a, prop), Exported::AsIs);
+        aux.push(c(b, prop), Exported::AsIs);
+        let frozen = aux.snapshot(&mut store);
+        aux.push(c(a, ty), Exported::AsIs);
+        aux.forget(a);
+        assert!(get(&aux, a).is_none());
+        assert_eq!(aux.len(), 3);
+        assert_eq!(frozen.by_name.get(&a), Some(&0));
+        assert!(!aux.snapshot(&mut store).by_name.contains_key(&a));
+        // A truncation does not bring an earlier entry of the name back.
+        aux.truncate(2);
+        assert!(get(&aux, a).is_none());
+        assert!(get(&aux, b).is_some());
+        // A new constant of the name is found again.
+        aux.push(c(a, ty), Exported::AsIs);
+        assert_eq!(get(&aux, a).unwrap().ty, ty);
+        assert_eq!(aux.snapshot(&mut store).by_name.get(&a), Some(&2));
+        aux.clear();
+        store.ex.rewind();
+        store.lv.rewind();
     }
 
     #[test]
