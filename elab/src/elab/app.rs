@@ -73,8 +73,8 @@ pub struct ElabSaved<C: Core> {
 pub(super) struct EnvSaved {
     environment: crate::meta::realize::Checkpoint,
     lean_environment: super::lean_meta::EnvironmentCheckpoint,
-    hint_scope: crate::info::UnificationHintScopes,
-    outer_hint_scopes: smallvec::SmallVec<[crate::info::UnificationHintScopes; 4]>,
+    hint_scope: super::local_entries::LocalEntries<crate::info::UnificationHintScope>,
+    outer_hint_scopes: smallvec::SmallVec<[super::local_entries::LocalEntries<crate::info::UnificationHintScope>; 4]>,
     aux_decls: usize,
     aux_lemmas: usize,
     aux_restore: usize,
@@ -273,7 +273,7 @@ impl<C: Core> Elab<C> {
             effects: (
                 self.effects.consts[base.effects.0..].to_vec(),
                 self.effects.entries.since(base.effects.1),
-                self.effects.parser[base.effects.2..].to_vec(),
+                self.effects.parser[base.effects.2.min(self.effects.parser.len())..].to_vec(),
                 self.effects.commands[base.effects.3..].to_vec(),
             ),
             realized,

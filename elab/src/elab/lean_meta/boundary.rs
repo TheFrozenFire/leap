@@ -1960,7 +1960,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
         && let Some(mut frontend) = e.parser_frontend.take()
     {
         let effects = e.effects.parser.split_off(parser0);
-        let out = frontend(rt.elab(), effects);
+        let out = frontend.apply(rt.elab(), effects);
         rt.elab().parser_frontend = Some(frontend);
         if let Err(x) = out {
             return trap(format!("the parser state of a command Lean code elaborates: {x}"));
@@ -3432,7 +3432,7 @@ mod expression_tests {
             rt.fns[f as usize].host = false;
             for status in [crate::info::Red::Reducible, crate::info::Red::Semireducible, crate::info::Red::Irreducible,
                 crate::info::Red::ImplicitReducible, crate::info::Red::InstanceReducible] {
-                rt.elab().scope.local_red = vec![(n, status)];
+                rt.elab().scope.local_red = crate::elab::local_entries::LocalEntries::of_module(vec![(n, status)]);
                 for mode in 0..6 {
                     unsafe { *ctor_scalar(cfg, 0, 9) = mode; }
                     let args = [cfg as u64, info as u64, bx(0) as u64, state as u64, bx(0) as u64];

@@ -8,16 +8,29 @@ use crate::name::Name;
 use crate::parse::stx::Stx;
 use crate::syntax::Syntax;
 
-/// A change to the parser's state a command made, applied by the driver before the next command is parsed.
+/// A change to the parser's state a command made, applied by the driver before the next command is parsed. An entry
+/// and an activation are the environment's (Lean's parser extension), each in the environment layer it was taken in
+/// (`crate::record::RecordLayer`), and leave the parser state with the layers Lean code drops; the scope stack's
+/// structure is the commands'.
 #[derive(Clone)]
 pub enum ParserEffect {
-    Register(crate::parse::state::Entry, crate::parse::module::Kind),
+    Register(crate::parse::state::Entry, crate::parse::module::Kind, crate::record::RecordLayer),
     PushScope,
     PopScope,
     /// `end_local_scope depth`: the innermost `depth` scopes let local entries through (`setDelimitsLocal`).
     EndLocalScope(usize),
     /// The scoped entries of a namespace activated (Lean's `activateScoped`).
-    Activate(Name),
+    Activate(Name, crate::record::RecordLayer),
+}
+
+impl ParserEffect {
+    /// The environment layer of an entry or an activation.
+    pub fn layer(&self) -> Option<crate::record::RecordLayer> {
+        match *self {
+            ParserEffect::Register(_, _, layer) | ParserEffect::Activate(_, layer) => Some(layer),
+            ParserEffect::PushScope | ParserEffect::PopScope | ParserEffect::EndLocalScope(_) => None,
+        }
+    }
 }
 
 /// What a command added: constants (auxiliary ones included, in Lean's order), elaboration data records (as
@@ -325,7 +338,7 @@ impl<C: Core> Elab<C> {
             (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents) =
                 (ctx.decl_attrs, ctx.aux_name_base, idx, ctx.aux_name_parents.clone());
             let before = self.aux_decls.len();
-            let moved = ctx.ns != self.scope.ns || ctx.active != self.scope.active;
+            let moved = ctx.ns != self.scope.ns || *ctx.active != *self.scope.active;
             let outer = moved.then(|| {
                 let outer = (std::mem::replace(&mut self.scope.ns, ctx.ns), std::mem::replace(&mut self.scope.active, ctx.active.clone()));
                 self.scope.sync(&mut self.m);
@@ -356,7 +369,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn elab_command_core(&mut self, stx: &Stx) -> R<()> {
-        self.m.set_unification_hint_scope(&self.scope.unification_hint_scope);
+        self.m.set_unification_hint_scope(self.scope.unification_hint_scope.shared());
         // `elabCommand` runs every command, a macro's expansion and each command of a sequence too, under
         // `withFreshMacroScope`: the command's quotations take that scope.
         let k = self.fresh_macro_scope();
@@ -481,7 +494,7 @@ impl<C: Core> Elab<C> {
         self.marked_meta.clear();
         self.module_matchers.clear();
         self.eqn_thm_owner.clear();
-        self.module_macros.clear();
+        self.module_macros = Default::default();
         self.command_aux_name_idx = 1;
         self.module_aux_lemmas.clear();
         self.effects = CommandEffects::default();
@@ -514,6 +527,11 @@ impl<C: Core> Elab<C> {
             let i = if d.kind() == instance { d.arg(3).arg(0) } else { d.arg(1) };
             if i.is_ident() { i.ident_name() } else { i.arg(0).ident_name() }
         };
+        // `expandDeclNamespace?`: the namespace of a `_root_` name is checked by `ensureValidNamespace`.
+        let root = self.m.k().root_prefix;
+        if let Some(n) = id(&d) && let Some(rest) = self.m.st().names.strip_prefix(root, n) {
+            self.ensure_valid_namespace(rest)?;
+        }
         let names = &self.m.st_ref().names;
         let hint = if k == self.k.example {
             let n = self.m.n("_example");
@@ -564,8 +582,9 @@ impl<C: Core> Elab<C> {
         let scope = self.scope.clone();
         scope.sync(&mut self.m);
         // Outside the header and body (`withDeclName`), on the command's name generator. A declaration named `A.b` is
-        // elaborated, given its attributes and derived inside namespace `A` (`expandNamespacedDeclaration`), whose end
-        // drops what its local attributes added to the scope.
+        // elaborated, given its attributes and derived inside namespace `A` (`expandNamespacedDeclaration`), whose
+        // scopes `end_local_scope` keeps from delimiting local entries: what its local attributes add stays.
+        let locals = scope.local_attrs_len();
         self.with_command_aux_names(|me| {
             let mut scope = Some(scope);
             // `runTermElabM`'s `withSaveInfoContext`.
@@ -578,7 +597,9 @@ impl<C: Core> Elab<C> {
             });
             let r = r.and_then(|()| me.def_deriving(c, name));
             if let Some(scope) = scope {
+                let added = me.scope.local_attrs_since(locals);
                 me.scope = scope;
+                me.scope.add_local_attrs(added);
                 me.scope.sync(&mut me.m);
             }
             r
@@ -811,6 +832,23 @@ impl<C: Core> Elab<C> {
         self.add_declaration_ranges(decl, c, &selection);
     }
 
+    /// Lean's `ensureValidNamespace`: no `_root_` and no numeric component.
+    fn ensure_valid_namespace(&mut self, name: Name) -> R<()> {
+        if name.is_anon() {
+            return Ok(());
+        }
+        let names = &self.m.st_ref().names;
+        let shown = names.display(name);
+        match names.last_str(name).map(|s| s == "_root_") {
+            Some(true) => err(format!("invalid namespace `{shown}`, `_root_` is a reserved namespace")),
+            Some(false) => {
+                let p = names.prefix(name);
+                self.ensure_valid_namespace(p)
+            }
+            None => err(format!("invalid namespace `{shown}`, it must not contain numeric parts")),
+        }
+    }
+
     /// Whether `expandDeclNamespace?` rewrites the declaration identifier.
     pub(super) fn expands_decl_namespace(&mut self, name: Name) -> bool {
         let root = self.m.k().root_prefix;
@@ -1020,7 +1058,7 @@ impl<C: Core> Elab<C> {
             for p in self.m.st().names.parts(prefixes[0]) {
                 self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
                 let ns = self.scope.ns;
-                self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
+                self.scope_open(ns);
                 // `namespace A` registers it (`addNamespace`).
                 self.register_namespace(ns)?;
             }
@@ -1035,7 +1073,7 @@ impl<C: Core> Elab<C> {
                 super::inductive::Ctors::Structure { view: structures[i].as_ref().expect("structure view"), class: d.arg(0).has_atom("class") }
             };
             let id = d.arg(1).arg(0).ident_name().ok_or_else(|| Ex::Error("inductive name expected".into()))?;
-            let short = self.short_decl_name(id, namespaced, cmds[i].arg(0).arg(3).has_atom("protected"))?;
+            let short = self.short_decl_name(&d.arg(1), id, namespaced, cmds[i].arg(0).arg(3).has_atom("protected"))?;
             Ok(super::inductive::IndView { d: d.clone(), ctors, name: names[i], user_name: users[i], short, unsafe_: cmds[i].arg(0).arg(5).nargs() != 0,
                 deprecated: attrs[i].iter().any(|a| self.attr_named(a, "deprecated")) })
         }).collect::<R<_>>()?;
@@ -1068,7 +1106,10 @@ impl<C: Core> Elab<C> {
             }
             self.elab_inductives(&views, &vars, unsafe_ && !coinductive)
         })();
+        // `end_local_scope`: what local attributes added inside the declaration's namespace stays.
+        let added = self.scope.local_attrs_since(scope.local_attrs_len());
         self.scope = scope;
+        self.scope.add_local_attrs(added);
         self.scope.sync(&mut self.m);
         let super::inductive::InductiveBlock { constants: block, mut structures, structure_parameters } = r?;
         self.commit_aux_since(before_aux)?;
@@ -2018,7 +2059,8 @@ impl<C: Core> Elab<C> {
                     let prio = if attr.arg(1).nargs() > 0 { self.priority(&attr.arg(1).arg(0))? } else { 1000 };
                     let entry = crate::parse::state::Entry::Parser { cat, decl, prio };
                     self.lean_meta_parser_entries(&[(entry.clone(), kind)])?;
-                    self.effects.parser.push(ParserEffect::Register(entry, kind));
+                    let layer = self.m.local_entry_layer();
+                    self.effects.parser.push(ParserEffect::Register(entry, kind, layer));
                     return Ok(());
                 }
                 return self.other_attr(decl, inst, &name);
@@ -2026,7 +2068,7 @@ impl<C: Core> Elab<C> {
             _ => return self.other_attr(decl, inst, &name),
         };
         if local {
-            self.scope.local_red.push((decl, red));
+            self.scope.local_red.push((decl, red), self.m.local_entry_layer());
         } else {
             // In force at once (`setReducibilityStatus`), for the attributes after it.
             let rec = crate::record::Record::Reducibility { name: decl, status: status.into(), scope: None };
@@ -2478,7 +2520,8 @@ impl<C: Core> Elab<C> {
             let before = self.scope.active.len();
             self.process_open(&c.arg(1))?;
             for i in before..self.scope.active.len() {
-                self.scope_effect(ParserEffect::Activate(self.scope.active[i]));
+                let layer = self.m.local_entry_layer();
+                self.scope_effect(ParserEffect::Activate(self.scope.active[i], layer));
             }
         } else if k == self.k.variable {
             // Lean's `elabVariable`: the binders after `replaceBinderAnnotation`, which updates the scope's binders.
@@ -2566,7 +2609,8 @@ impl<C: Core> Elab<C> {
             self.effects.parser.push(ParserEffect::PushScope);
             let ns = outer.get(d + 1).map_or(current.ns, |o| o.saved.ns);
             if ns != outer[d].saved.ns {
-                self.effects.parser.push(ParserEffect::Activate(ns));
+                let layer = self.m.local_entry_layer();
+                self.effects.parser.push(ParserEffect::Activate(ns, layer));
             }
         }
     }
@@ -2583,8 +2627,9 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `activateScoped`: the scoped entries of `ns` active, for the elaborator and the parser.
     pub(super) fn activate_scoped(&mut self, ns: Name) {
-        self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
-        self.scope_effect(ParserEffect::Activate(ns));
+        let layer = self.m.local_entry_layer();
+        self.scope_open(ns);
+        self.scope_effect(ParserEffect::Activate(ns, layer));
     }
 
     /// A change of scopes, for the parser and, through the meta layer, for the scoped extensions of Lean's
@@ -2594,7 +2639,7 @@ impl<C: Core> Elab<C> {
         let op = match &e {
             ParserEffect::PushScope => ScopeOp::Push,
             ParserEffect::PopScope => ScopeOp::Pop,
-            ParserEffect::Activate(ns) => ScopeOp::Activate(*ns),
+            ParserEffect::Activate(ns, _) => ScopeOp::Activate(*ns),
             ParserEffect::EndLocalScope(depth) => ScopeOp::DelimitsLocal(*depth),
             ParserEffect::Register(..) => unreachable!("a parser entry is not a scope change"),
         };

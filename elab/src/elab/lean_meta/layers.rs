@@ -4,7 +4,9 @@
 //! caller's environment holds its records, as Lean's environment holds the entries Lean code adds. When Lean code
 //! goes back to an environment that does not see that epoch (`withoutModifyingEnv`, a restored state, a failed
 //! branch), the layer's records leave the module's records, the records log and the extension states built from it,
-//! and the engine's entries in force, as the layer's constants leave the environment.
+//! and the engine's entries in force, the native scopes' local entries (`crate::elab::local_entries`), and the
+//! syntax it declared (`Elab::drop_syntax_layers`: native macros, the parser state's entries), as the layer's
+//! constants leave the environment.
 use crate::elab::lean_meta::lend::Lend as _;
 use super::{MetaHost, env};
 use crate::core::Core;
@@ -56,6 +58,8 @@ pub(super) fn drop_unseen<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> 
     let e = rt.elab();
     e.effects.entries.drop_layers(&dropped);
     e.m.drop_record_layers(&dropped);
+    e.drop_scope_layers(&dropped);
+    e.drop_syntax_layers(&dropped)?;
     let module = e.m.st_ref().names.display(e.module).to_string();
     let removed = super::drop_logged(&module, &dropped);
     env::restore_layered_states(rt, &removed).map_err(|Trap(t)| t)

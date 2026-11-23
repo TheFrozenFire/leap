@@ -1,4 +1,4 @@
-"""Compare guard-closure instructions and peak process-tree PSS for guards and full projects."""
+"""Compare guard-closure instructions and peak memory (the build cgroup's peak anonymous memory) for guards and full projects."""
 from dataclasses import dataclass
 import json
 import subprocess
@@ -35,7 +35,7 @@ class Change:
         return self.after - self.before
 
     def report(self):
-        unit = 'instructions' if self.metric == 'instructions' else 'bytes peak PSS'
+        unit = 'instructions' if self.metric == 'instructions' else 'bytes peak memory'
         credit = f', {self.allowed:,} justified' if self.allowed else ''
         return f'{self.scope}: {self.increase:+,} {unit} ({self.before:,} → {self.after:,}, {100 * self.increase / self.before:+.2f}%{credit})'
 
@@ -75,13 +75,17 @@ def stock_allowance(change, costs):
 
 
 def peak(directory):
+    """A build's peak memory: the peak anonymous memory of its cgroup (validate-part.sh's file_build), sampled every
+    10 ms."""
     path = directory / 'memory.json'
-    value = json.loads(path.read_text()).get('peakPss') if path.is_file() else None
+    value = json.loads(path.read_text()).get('peakCgroup') if path.is_file() else None
     return value if type(value) is int and value > 0 else None
 
 
-def peak_allowance(directory, peak_pss, allowances):
-    """Discount named modules throughout the trace, including when another module sets the adjusted peak."""
+def peak_allowance(directory, allowances):
+    """The part of the peak the named modules' allowances discount, from the build's samples of its process tree's
+    PSS (the cgroup's peak has no modules): how much lower the sampled peak is when each sample is discounted by its
+    module's allowance, another module's sample setting the adjusted peak included."""
     path = directory / 'memory-samples.jsonl'
     if not any(allowances.values()) or not path.is_file():
         return 0
@@ -92,7 +96,7 @@ def peak_allowance(directory, peak_pss, allowances):
         if pss is not None:
             observed = max(observed, pss)
             adjusted = max(adjusted, pss - allowances.get(sample['module'], 0))
-    return peak_pss - adjusted if observed == peak_pss else 0
+    return observed - adjusted
 
 
 def project_changes(before_dir, after_dir, projects, costs):
@@ -112,8 +116,7 @@ def project_changes(before_dir, after_dir, projects, costs):
         after_peak = peak(directory)
         if before_peak is not None and after_peak is not None:
             allowances = {c.module: stock_allowance(c, costs) for c in modules if c.metric == 'memory'}
-            yield Change('memory', project, None, before_peak, after_peak,
-                         peak_allowance(directory, after_peak, allowances))
+            yield Change('memory', project, None, before_peak, after_peak, peak_allowance(directory, allowances))
 
 
 def full_memory_changes(before_dir, after_dir, projects, costs):
@@ -129,7 +132,7 @@ def full_memory_changes(before_dir, after_dir, projects, costs):
         if old is not None and new is not None:
             allowances = {c.module: stock_allowance(c, costs)
                           for c in compare(before, after, {project}) if c.metric == 'memory'}
-            yield Change(PROJECT_MEMORY, project, None, old, new, peak_allowance(directory, new, allowances))
+            yield Change(PROJECT_MEMORY, project, None, old, new, peak_allowance(directory, allowances))
 
 
 def regression(change):

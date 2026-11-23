@@ -25,13 +25,12 @@ pub(super) struct Scopes {
     /// slot expires.
     lookups: FxHashMap<(usize, usize, bool, u32), Option<O>>,
     /// Answers of the read-only extension queries in frozen contexts (`env::kept_query`), by context, environment
-    /// epoch, extension version, exporting view, query, extension, name and the query's other input: the answer, and
-    /// whether it is a Lean object (retained). A version's answers go when the version dies, before its index is
-    /// reused.
+    /// epoch, frozen extension versions, exporting view, query, extension, name and the query's other input: the
+    /// answer, and whether it is a Lean object (retained).
     queries: FxHashMap<QueryKey, (u64, bool)>,
 }
 
-pub(super) type QueryKey = (usize, usize, usize, bool, u8, usize, u32, u64);
+pub(super) type QueryKey = (usize, usize, usize, usize, bool, u8, usize, u32, u64);
 
 struct NativeOptions {
     source: O,
@@ -340,14 +339,6 @@ impl Scopes {
     pub(super) fn keep_lookup(&mut self, key: (usize, usize, bool, u32), value: Option<O>) {
         if let Some(o) = value { inc(o); }
         if let Some(Some(old)) = self.lookups.insert(key, value) { dec(old); }
-    }
-    /// Forget the answers about the dead extension versions `dead`.
-    pub(super) fn forget_versions(&mut self, dead: &rustc_hash::FxHashSet<usize>) {
-        self.queries.retain(|k, &mut (v, object)| {
-            if !dead.contains(&k.2) { return true; }
-            if object { dec(v as O); }
-            false
-        });
     }
     /// The answer of a query `kept_query` answered in a frozen context, if it did (an object borrowed).
     pub(super) fn query(&self, key: QueryKey) -> Option<u64> {

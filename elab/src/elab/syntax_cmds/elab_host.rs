@@ -444,7 +444,8 @@ impl<C: Core> Elab<C> {
         self.lean_meta_parser_entries(&now)?;
         self.after_compile_parsers.extend(parsers);
         for (e, k) in out.parser {
-            self.effects.parser.push(ParserEffect::Register(e, k));
+            let layer = self.m.local_entry_layer();
+            self.effects.parser.push(ParserEffect::Register(e, k, layer));
         }
         // `@[macro k] decl`; a local one is not in the module's records.
         for (kind, m) in out.native_macros {
@@ -481,9 +482,9 @@ impl<C: Core> Elab<C> {
         self.macro_seq += 1;
         let m = std::rc::Rc::new(m);
         match kind {
-            Kind::Local => self.scope.local_macros.push((self.macro_seq, m)),
-            Kind::Scoped(ns) => self.module_macros.push((self.macro_seq, Some(ns), m)),
-            Kind::Global => self.module_macros.push((self.macro_seq, None, m)),
+            Kind::Local => self.scope.local_macros.push((self.macro_seq, m), self.m.local_entry_layer()),
+            Kind::Scoped(ns) => self.module_macros.push((self.macro_seq, Some(ns), m), self.m.local_entry_layer()),
+            Kind::Global => self.module_macros.push((self.macro_seq, None, m), self.m.local_entry_layer()),
         }
     }
 

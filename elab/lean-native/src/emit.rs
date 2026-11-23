@@ -36,6 +36,7 @@ const FIRST: u32 = std::mem::offset_of!(NativeCtx, first) as u32;
 const TABLE: u32 = std::mem::offset_of!(NativeCtx, table) as u32;
 const NAME_NODE: u32 = std::mem::offset_of!(NativeCtx, name_node) as u32;
 const NAME_CMP: u32 = std::mem::offset_of!(NativeCtx, name_cmp) as u32;
+const NAME_EQ: u32 = std::mem::offset_of!(NativeCtx, name_eq) as u32;
 const APP_DATA: u32 = std::mem::offset_of!(NativeCtx, app_data) as u32;
 const HEADS: u32 = std::mem::offset_of!(NativeCtx, heads) as u32;
 const BEATS: u32 = std::mem::offset_of!(NativeCtx, beats) as u32;
@@ -752,6 +753,65 @@ impl Fun<'_> {
     fn inline_obj(&mut self, form: Form, k: u32, vs: &[String]) -> String {
         match form {
             Form::PtrAddr => return vs[1].clone(),
+            Form::StrEq => {
+                // `lean_string_eq`: the same object, else strings of the same size and bytes.
+                let (a, b) = (&vs[0], &vs[1]);
+                let (sizes, bytes, done) = (self.l(), self.l(), self.l());
+                let entry = self.cur();
+                let same = self.t();
+                self.line(&format!("{same} = icmp eq i64 {a}, {b}"));
+                self.line(&format!("br i1 {same}, label %{done}, label %{sizes}"));
+                self.begin(&sizes);
+                let na = self.load("i64", a, 8);
+                let nb = self.load("i64", b, 8);
+                let equal = self.t();
+                self.line(&format!("{equal} = icmp eq i64 {na}, {nb}"));
+                self.line(&format!("br i1 {equal}, label %{bytes}, label %{done}"));
+                self.begin(&bytes);
+                let pa = self.at(a, 32);
+                let pb = self.at(b, 32);
+                let c = self.t();
+                self.line(&format!("{c} = call i32 @memcmp(ptr {pa}, ptr {pb}, i64 {na})"));
+                let z = self.t();
+                self.line(&format!("{z} = icmp eq i32 {c}, 0"));
+                let r = self.t();
+                self.line(&format!("{r} = zext i1 {z} to i64"));
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                let v = self.t();
+                self.line(&format!("{v} = phi i64 [ 1, %{entry} ], [ 0, %{sizes} ], [ {r}, %{bytes} ]"));
+                return v;
+            }
+            Form::NameEq => {
+                // `lean_name_eq`: the same object, else two names of the same cached hash compared by the runtime.
+                let (a, b) = (&vs[0], &vs[1]);
+                let (objects, hashes, call, done) = (self.l(), self.l(), self.l(), self.l());
+                let entry = self.cur();
+                let same = self.t();
+                self.line(&format!("{same} = icmp eq i64 {a}, {b}"));
+                self.line(&format!("br i1 {same}, label %{done}, label %{objects}"));
+                self.begin(&objects);
+                let either = self.t();
+                self.line(&format!("{either} = or i64 {a}, {b}"));
+                let scalar = self.is_scalar(&either);
+                self.line(&format!("br i1 {scalar}, label %{done}, label %{hashes}"));
+                self.begin(&hashes);
+                let ha = self.load("i64", a, 24);
+                let hb = self.load("i64", b, 24);
+                let equal = self.t();
+                self.line(&format!("{equal} = icmp eq i64 {ha}, {hb}"));
+                self.line(&format!("br i1 {equal}, label %{call}, label %{done}"));
+                self.begin(&call);
+                let f = self.rt_fn(NAME_EQ);
+                let r = self.t();
+                self.line(&format!("{r} = call i64 {f}(i64 {a}, i64 {b})"));
+                let call_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                let v = self.t();
+                self.line(&format!("{v} = phi i64 [ 1, %{entry} ], [ 0, %{objects} ], [ 0, %{hashes} ], [ {r}, %{call_end} ]"));
+                return v;
+            }
             Form::MixHash => {
                 // `lean_uint64_mix_hash`.
                 let m = 0xc6a4a7935bd1e995u64;
@@ -785,11 +845,6 @@ impl Fun<'_> {
         let (fast, slow, done) = (self.l(), self.l(), self.l());
         // The condition of the common case, then its value there.
         let cond = match form {
-            Form::NameEq | Form::StrEq => {
-                let c = self.t();
-                self.line(&format!("{c} = icmp eq i64 {}, {}", vs[0], vs[1]));
-                c
-            }
             Form::OfNat(_) => self.is_scalar(&vs[0]),
             Form::GetD { .. } => {
                 let s = self.is_scalar(&vs[3]);
@@ -838,7 +893,6 @@ impl Fun<'_> {
         self.line(&format!("br i1 {cond}, label %{fast}, label %{slow}"));
         self.begin(&fast);
         let v = match form {
-            Form::NameEq | Form::StrEq => "1".to_string(),
             Form::OfNat(bits) => {
                 let x = self.unbx(&vs[0]);
                 if bits == 64 { x } else {
@@ -1363,6 +1417,7 @@ const PRELUDE: &str = r#"target triple = "x86_64-unknown-linux-gnu"
 
 declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)
+declare i32 @memcmp(ptr, ptr, i64)
 
 !0 = !{!"branch_weights", i32 1, i32 4000}
 !1 = !{!"branch_weights", i32 1, i32 4}
