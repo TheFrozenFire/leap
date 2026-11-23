@@ -1224,11 +1224,11 @@ impl<C: Core> Elab<C> {
                     if i > 0 { shown.push(MsgData::from("\n\n")); }
                     shown.push(MsgData::Expr(p));
                 }
-                return self.throw_msg(crate::md![
+                return self.with_in_pattern(|me| me.throw_msg(crate::md![
                     "Invalid pattern(s): `", xe,
                     "` is an explicit pattern variable, but it only occurs in positions that are inaccessible to pattern matching:",
                     MsgData::indent_d(MsgData::Compose(shown)),
-                ]);
+                ]));
             }
         }
         // `pack`/`unpack`: each pattern variable redeclared, in order, with the earlier ones substituted.
@@ -1444,6 +1444,15 @@ impl<C: Core> Elab<C> {
         let k = self.m.n(kind);
         self.annotation(k, e)
     }
+    /// Lean's `withInPattern`: `f` with the `_inPattern` option, with which the delaborator shows inaccessible terms
+    /// as `.(e)`.
+    pub(crate) fn with_in_pattern<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        self.scope.options.push(("_inPattern".into(), "true".into()));
+        let r = f(self);
+        self.scope.options.pop();
+        r
+    }
+
     fn mk_inaccessible(&mut self, e: Expr) -> Expr {
         let k = self.m.n("_inaccessible");
         self.mk_annotation(k, e)

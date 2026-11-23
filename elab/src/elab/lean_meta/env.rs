@@ -358,6 +358,11 @@ pub struct Exts {
     /// them each scoped extension's state has had applied: a state takes them when it is read.
     scope_log: Shared<Vec<ScopeOp>>,
     scope_seen: Shared<FxHashMap<usize, usize>>,
+    /// Each extension's state with the scope changes it lacked, as the last deferred diagnostic that pinned the
+    /// extension took it (`caught_up_pins`), with what it was made from. A native backtracking point restores the
+    /// module's states (`restore_checkpoint`), dropping the scope changes they took; the next diagnostic it pins from
+    /// the same states takes the state from here.
+    pinned_catch_ups: FxHashMap<usize, PinnedCatchUp>,
     /// The constants epochs and their ancestry: an epoch for each time Lean code added constants. An environment
     /// object carries the epoch it was made at, and sees the constants added at that epoch and its ancestors (Lean's
     /// environments are values).
@@ -584,6 +589,7 @@ impl Exts {
             env.input = None;
             env.extensions = None;
         }
+        self.pinned_catch_ups.clear();
         self.checked_env = None;
         for (_, o) in self.consts.drain() { dec(o); }
         loop {
@@ -721,6 +727,18 @@ pub(super) fn capture_diagnostic_environment<C: Core>(rt: &mut Rt<H<C>>, module:
     Ok(DiagnosticEnvironmentInput { env, base })
 }
 
+/// A module state with the scope changes it lacked (`Exts::pinned_catch_ups`), and what it was made from: the module
+/// state, the module's records it had taken and those of the module then, how much of the scope log it had applied
+/// and the log (kept, so that its contents stay those it had).
+struct PinnedCatchUp {
+    from: State,
+    applied: Option<usize>,
+    records: super::RecordKey,
+    seen: usize,
+    scope_log: Shared<Vec<ScopeOp>>,
+    caught_up: State,
+}
+
 /// The states `pinned` with the scope changes each had not had applied when it was pinned, as Lean's environment has
 /// them at once: a scoped extension of the pinned environment reads as the scopes were. A diagnostic materializes in
 /// the declaration it was thrown in, before the module's scopes change again; the module's states take them too.
@@ -728,10 +746,25 @@ fn caught_up_pins<C: Core>(rt: &mut Rt<H<C>>, pinned: &PinnedStates) -> R<Extens
     let behind: Vec<usize> = pinned.states.keys().copied()
         .filter(|i| pinned.scope_seen.get(i).copied().unwrap_or(0) < pinned.scope_log).collect();
     let mut states = pinned.states.clone();
+    let module = { let e = rt.elab(); e.m.st_ref().names.display(e.module).to_string() };
+    let records = record_key(&module);
     for i in behind {
-        let Some(s) = rt.host.exts.base.get(&i).map(|s| s.0) else { continue };
-        let s = scope_catch_up(rt, i, s)?;
-        states.insert(i, State::retain(s));
+        let Some(from) = rt.host.exts.base.get(&i).cloned() else { continue };
+        let exts = &rt.host.exts;
+        let applied = exts.applied.get(&i).map(|&(_, n)| n);
+        let seen = exts.scope_seen.get(&i).copied().unwrap_or(0);
+        let made = exts.pinned_catch_ups.get(&i).filter(|c| c.from.0 == from.0 && c.applied == applied && c.records == records
+            && c.seen == seen && Shared::ptr_eq(&c.scope_log, &exts.scope_log));
+        let caught_up = match made {
+            Some(c) => c.caught_up.clone(),
+            None => {
+                let caught_up = State::retain(scope_catch_up(rt, i, from.0)?);
+                let scope_log = rt.host.exts.scope_log.clone();
+                rt.host.exts.pinned_catch_ups.insert(i, PinnedCatchUp { from, applied, records, seen, scope_log, caught_up: caught_up.clone() });
+                caught_up
+            }
+        };
+        states.insert(i, caught_up);
     }
     Ok(states)
 }
@@ -2513,7 +2546,12 @@ fn ir_entries<C: Core>(rt: &mut Rt<H<C>>, module: usize, name: &str) -> Option<O
 }
 
 fn record_count(module: &str) -> usize {
-    super::RECORDS.with(|records| records.borrow().get(module).map_or(0, |log| log.key.count))
+    record_key(module).count
+}
+
+/// The identity of the records log of module `module`: its length and the revision that made it.
+fn record_key(module: &str) -> super::RecordKey {
+    super::RECORDS.with(|records| records.borrow().get(module).map_or_else(Default::default, |log| log.key))
 }
 
 fn ensure_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
@@ -3380,6 +3418,7 @@ pub(super) fn forget_import_option_states<C: Core>(rt: &mut Rt<H<C>>) {
 fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.found.clear();
     rt.host.exts.carried.clear();
+    rt.host.exts.pinned_catch_ups.clear();
     rt.host.exts.scope_log.clear();
     rt.host.exts.scope_seen.clear();
     rt.host.exts.base.clear();
