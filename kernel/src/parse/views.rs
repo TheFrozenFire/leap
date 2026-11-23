@@ -214,7 +214,8 @@ fn subsumes(t: &Terms, env: &Environment, a: Name, b: Name) -> bool {
         return false;
     }
     let theorem = |d: &crate::env::Decl| {
-        matches!(d.kind, Kind::Opaque) && matches!(d.identity.as_deref(), Some(Identity::Body { theorem: true, .. }))
+        matches!(d.kind, Kind::Opaque)
+            && matches!(d.identity.as_deref(), Some(Identity::Body { theorem: true, .. } | Identity::Theorem { .. }))
     };
     if theorem(a) {
         return theorem(b) || (matches!(b.kind, Kind::Axiom) && !b.unsafe_);

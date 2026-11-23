@@ -59,6 +59,11 @@ pub(crate) enum Identity {
         value: Expr,
         theorem: bool,
     },
+    /// A theorem declared through the typed interface, whose value leaves the
+    /// term storage once checked: the value's structural fingerprint.
+    Theorem {
+        fingerprint: u128,
+    },
     Inductive {
         params: usize,
         indices: usize,
