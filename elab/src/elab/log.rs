@@ -172,6 +172,14 @@ impl<C: Core> Elab<C> {
         super::lean_meta::has_errors(self)
     }
 
+    /// Lean's `throwMVarError`: after an earlier error the term aborts without another diagnostic.
+    pub(crate) fn throw_mvar_error<T>(&mut self, data: crate::meta::msg_data::MsgData) -> R<T> {
+        if self.has_errors()? {
+            return Err(Ex::AbortTerm);
+        }
+        self.throw_msg(data)
+    }
+
     pub(crate) fn log_at(&mut self, reference: &Syntax, severity: Severity, msg: MessageData) -> R<()> {
         let reference = if reference.head_pos().is_some() { reference } else { self.get_ref() }.clone();
         self.emit_message(&reference, severity, msg, None)
