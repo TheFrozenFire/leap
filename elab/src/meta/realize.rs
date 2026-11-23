@@ -224,6 +224,11 @@ impl Meta {
         }
     }
 
+    /// An engine of this one's known constants that holds nothing else ([`crate::core::Core::vacant`]).
+    pub fn vacant(&self) -> Meta {
+        Meta::with_known(Store::empty(), Env::new(Vec::new()), crate::info::Info::default(), self.k.clone())
+    }
+
     pub fn fork_realization(&mut self, env: &Environment) -> Meta {
         let empty = self.realization_stores.pop().unwrap_or_else(Store::empty);
         let mut inner = Meta::with_known(empty, Env::new(Vec::new()), env.info.clone(), self.k.clone());

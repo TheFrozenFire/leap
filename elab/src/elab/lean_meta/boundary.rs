@@ -270,16 +270,34 @@ fn enter_in_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O
     let can_unfold: Option<crate::meta::CanUnfold> = (!is_scalar(custom)).then(|| {
         let (p, cfg) = unsafe { (ctor_get(custom, 0) as usize, ctor_get(ctor_get(meta_ctx, MCTX_CONFIG), 0) as usize) };
         let (core_ctx, cs_ref) = (core_ctx as usize, cs_ref as usize);
-        std::rc::Rc::new(move |n: crate::name::Name| {
-            let mut meta = super::Meta::<C>::reenter();
-            let rt = &mut meta.rt;
-            match custom_can_unfold(rt, p as O, cfg as O, core_ctx as O, cs_ref as O, n) {
-                Ok(Ok(b)) => b,
-                Ok(Err(msg)) | Err(lean_rt::interp::Trap(msg)) => {
-                    rt.host.unfold_failure.get_or_insert(msg);
-                    false
+        let el = rt.elab();
+        let (module, module_file, kinds) = (el.module, el.module_file, el.k.clone());
+        // The elaborators the predicate's calls hold the lending engine's data in, one per nested call.
+        let held: std::cell::RefCell<Vec<Box<crate::elab::Elab<C>>>> = Default::default();
+        std::rc::Rc::new(move |engine: &mut crate::meta::Meta, n: crate::name::Name| {
+            // The engine lends itself to the predicate, whose Lean code runs on an elaborator of its own holding the
+            // engine's data for the call.
+            let mut el = held.borrow_mut().pop().unwrap_or_else(|| {
+                let mut el = Box::new(crate::elab::Elab::with_kinds(C::vacant(engine), kinds.clone()));
+                el.module = module;
+                el.module_file = module_file;
+                el
+            });
+            std::mem::swap(el.m.engine(), engine);
+            let r = {
+                let mut meta = super::Meta::enter(&mut el).expect("a loaded meta layer");
+                let rt = &mut meta.rt;
+                match custom_can_unfold(rt, p as O, cfg as O, core_ctx as O, cs_ref as O, n) {
+                    Ok(Ok(b)) => b,
+                    Ok(Err(msg)) | Err(lean_rt::interp::Trap(msg)) => {
+                        rt.host.unfold_failure.get_or_insert(msg);
+                        false
+                    }
                 }
-            }
+            };
+            std::mem::swap(el.m.engine(), engine);
+            held.borrow_mut().push(el);
+            r
         }) as crate::meta::CanUnfold
     });
     let key = config_key(meta_ctx);

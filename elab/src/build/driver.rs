@@ -52,8 +52,9 @@ struct Stages {
 }
 
 /// `trace.jsonl`: the build's work units for the span simulator (`bench/span.py`). Each module's `elaborate`,
-/// `check`, `compile` and `write`, with their instructions and the units they wait for; a `startup` unit; and, in a
-/// striped build, the instructions each restored module cost to install. A sequential build runs elaboration,
+/// `check`, `compile`, `native` (the target code its hot functions were compiled to, in child processes the build waits
+/// for) and `write`, with their instructions and the units they wait for; a `startup` unit; and, in a striped build,
+/// the instructions each restored module cost to install. A sequential build runs elaboration, compilation, native
 /// compilation and writing on its main thread and checks on its one kernel worker, the units' serial resources.
 struct Trace {
     file: std::fs::File,
@@ -82,7 +83,7 @@ impl Trace {
     /// the module's total, apart from the comparison with stock, which is not build work.
     fn module(&mut self, module: &str, imports: &[&str], instructions: &serde_json::Value, kernel: u64) {
         let get = |key: &str| instructions[key].as_u64().unwrap_or(0);
-        let (compile, write) = (get("compile"), get("write"));
+        let (compile, native, write) = (get("compile"), get("targetLLVM"), get("write"));
         let elaborate = get("total").saturating_sub(kernel + compile + write + get("compare"));
         let ready: Vec<String> = if imports.is_empty() { vec!["startup".into()] } else { imports.iter().map(|j| format!("{j}/write")).collect() };
         let (main, checker) = if self.striped { (json!(null), json!(null)) } else { (json!("main"), json!("kernel")) };
@@ -91,7 +92,8 @@ impl Trace {
             ("elaborate", elaborate, ready.clone(), &main),
             ("check", kernel, ready, &checker),
             ("compile", compile, vec![unit("elaborate")], &main),
-            ("write", write, vec![unit("elaborate"), unit("check"), unit("compile")], &main),
+            ("native", native, vec![unit("elaborate")], &main),
+            ("write", write, vec![unit("elaborate"), unit("check"), unit("compile"), unit("native")], &main),
         ] {
             self.write(&json!({"unit": unit(stage), "module": module, "stage": stage, "instructions": n, "after": after, "resource": resource}));
         }
@@ -239,7 +241,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let ps = cached.unwrap_or_else(|| {
         let st = &mut e.m.st;
         let boot = parser_boot.as_ref().map(|(ex, env)| (ex, env));
-        let mut src = crate::parse::parsers::Src { names: &mut st.names, ex: &st.ex, env: &e.m.env, boot };
+        let mut tables = crate::parse::parsers::Plain { names: &mut st.names, ex: &st.ex, env: &e.m.env, ns: &crate::parse::parsers::TopScope };
+        let mut src = crate::parse::parsers::Src::new(&mut tables, boot);
         let mut ps = crate::parse::parsers::Parsers::new(&mut src, &pexport);
         ps.dependencies(&pexport);
         ps
@@ -247,13 +250,11 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     startup_phase("parser tables", &mut phase);
     let mut cx = Cx { e, ps, parser_boot, export: pexport, unloaded: None, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(),
         stock_parse, visibility, renamed: FxHashMap::default(), out: out.to_path_buf(), artifacts };
-    // Parsers written in Lean run on the meta layer, for the elaborator, which stays in `cx` from here on.
-    cx.ps.g.lean = Some(std::rc::Rc::new(crate::elab::syntax_cmds::lean_parsers::ElabLeanParsers::new(&mut cx.e)));
-    if restored { crate::parse::cache::bind(&mut cx.ps); }
+    // From here on the parser reads the elaborator, whose meta layer runs the parsers written in Lean.
     {
-        let st = &mut cx.e.m.st;
         let boot = cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
-        let mut src = crate::parse::parsers::Src { names: &mut st.names, ex: &st.ex, env: &cx.e.m.env, boot };
+        let mut src = crate::parse::parsers::Src::new(&mut cx.e, boot);
+        if restored { crate::parse::cache::bind(&mut cx.ps, &mut src); }
         cx.ps.warm(&mut src, &cx.export, &parser_prefixes);
     }
     if !restored {
@@ -268,8 +269,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             Ok(mut kernel) => {
                 // The dependencies' import graph: the kernel's base modules, before any module of the build.
                 let ms = cx.e.m.modules.as_ref().expect("the build's modules");
-                let imports = (0..layout.deps as u32).map(|i| ms.import_indices(i)).collect();
-                match kernel.base_modules(imports) {
+                let modules = (0..layout.deps).map(|i| (layout.names[i].clone(), ms.import_indices(i as u32))).collect();
+                match kernel.base_modules(modules) {
                     Ok(()) => { cx.e.m.kernel = Some(kernel); None }
                     Err(reason) => Some(reason),
                 }
@@ -606,7 +607,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
     let index = ms.current.expect("the module entered");
     let imports = ms.import_indices(index);
     if let Some(kernel) = &mut cx.e.m.kernel {
-        if let Err(reason) = kernel.begin_module(index, imports) {
+        if let Err(reason) = kernel.begin_module(index, m, imports) {
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
         }
     }
@@ -615,9 +616,8 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
     let boot = cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
     let i0 = crate::instr::raw();
     let (mut fe, header) = {
-        let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
-        let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
-        let (mut fe, header) = Frontend::new(&cx.ps, &mut src, &text, &ns);
+        let mut src = Src::new(&mut *e, boot);
+        let (mut fe, header) = Frontend::new(&cx.ps, &mut src, &text);
         if crate::tactic_dump::enabled() {
             fe.imports.push(crate::parse::state::Import { module: format!("{m}._divergencePrefix"), exported: false, all: false });
         }
@@ -644,9 +644,8 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
         let i0 = crate::instr::raw();
         let start = fe.file.pos as usize;
         let stx = {
-            let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
-            let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
-            fe.next_command(&mut cx.ps, &mut src, &ns)
+            let mut src = Src::new(&mut *e, boot);
+            fe.next_command(&mut cx.ps, &mut src)
         };
         stages.parse += crate::instr::raw() - i0;
         if let Some((d, _)) = fe.file.unsupported.iter().next() {
@@ -749,7 +748,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
             }
             let effects = e.take_effects();
             {
-                let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
+                let mut src = Src::new(&mut *e, boot);
                 if let Err(x) = apply_parser_effects(&mut fe, &mut cx.ps, &mut src, &mut parser_entries, effects.parser) {
                     return first_error.unwrap_or(Status::Failed { stage: "parse", command: Some(k), line: None, kind, reason: x });
                 }
@@ -992,7 +991,7 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     let own: rustc_hash::FxHashSet<crate::name::Name> = consts.iter().map(|c| c.name).collect();
     for n in mentioned(&cx.e.m.st, &consts) {
         let names = &cx.e.m.st.names;
-        if own.contains(&n) || cx.e.m.env.get(n).is_some() || names.last_str(n) != Some("else_eq") {
+        if own.contains(&n) || cx.e.m.sees_name(n) || names.last_str(n) != Some("else_eq") {
             continue;
         }
         let s = names.prefix(n);
@@ -1004,8 +1003,10 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     let meta = &mut cx.e.m;
     for c in consts {
         let f = form.get(&c.name).copied().unwrap_or(Exported::AsIs);
-        // A constant an earlier module realized too: the stand-in's as well, as Lean's import merges them.
-        if let Some((i, k)) = meta.env.get_indexed(c.name).map(|(i, k)| (i, k.clone())) {
+        // A visible realization can also belong to the stand-in, as Lean's import merges them.
+        if meta.sees_name(c.name)
+            && let Some((i, k)) = meta.env.get_indexed(c.name).map(|(i, k)| (i, k.clone()))
+        {
             let modules = meta.modules.as_mut().expect("the build's modules");
             let m = modules.current.expect("the stand-in module");
             modules.adopt(m, i, &k, f);
@@ -1022,7 +1023,7 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     // The stand-in is a module of its own for the kernel, under its own index and the imports re-pointed to it.
     let imports = meta.modules.as_ref().expect("the build's modules").import_indices(stand_in_mod);
     let checked = match (&mut meta.kernel, &cx.unloaded) {
-        (Some(k), _) => k.begin_module(stand_in_mod, imports)
+        (Some(k), _) => k.begin_module(stand_in_mod, m, imports)
             .and_then(|()| k.check(&meta.st, &meta.env, &added))
             .and_then(|()| k.commit_module())
             .inspect_err(|_| { let _ = k.rollback_module(); }),
@@ -1073,7 +1074,7 @@ impl CommandParser {
         // The frontend, the tables and the entries outlive the command, and the driver leaves them alone meanwhile.
         let (fe, ps, entries) = unsafe { (&mut *self.fe, &mut *self.ps, &mut *self.entries) };
         let boot = self.boot.map(|(ex, env)| unsafe { (&*ex, &*env) });
-        let mut src = crate::parse::parsers::Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
+        let mut src = crate::parse::parsers::Src::new(e, boot);
         apply_parser_effects(fe, ps, &mut src, entries, effects)?;
         e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: self.aliases.clone(), src: self.text.clone() });
         Ok(())
