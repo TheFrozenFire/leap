@@ -80,6 +80,19 @@ impl<'a> J<'a> {
     pub fn get(&self, k: &str) -> Option<&J<'a>> {
         self.as_object()?.iter().find(|(x, _)| *x == k).map(|(_, v)| v)
     }
+    /// The value as `serde_json` reads its text, at any depth.
+    pub fn to_value(&self) -> serde_json::Value {
+        use serde_json::Value;
+        match self {
+            J::Null => Value::Null,
+            J::Bool(b) => Value::Bool(*b),
+            J::Nat(k) => Value::from(*k),
+            J::Num(t) => Value::Number(t.parse().unwrap_or_else(|e| panic!("JSON: the number {t}: {e}"))),
+            J::Str(s) => Value::String(s.to_string()),
+            J::Arr(xs) => Value::Array(xs.iter().map(J::to_value).collect()),
+            J::Obj(kvs) => Value::Object(kvs.iter().map(|(k, v)| (k.to_string(), v.to_value())).collect()),
+        }
+    }
 }
 
 impl<'a> std::ops::Index<&str> for J<'a> {
@@ -277,6 +290,14 @@ mod tests {
             r#" { "k" : [ { "x" : "«a.b»" } ] } "#,
         ] {
             assert!(same(&J::parse(line), &serde_json::from_str(line).unwrap()), "{line}");
+            assert_eq!(J::parse(line).to_value(), serde_json::from_str::<serde_json::Value>(line).unwrap(), "{line}");
         }
+        // Deeper than `serde_json`'s default limit, as a grind pattern of a constructor with many fields.
+        let deep = format!("{}0{}", "[".repeat(1000), "]".repeat(1000));
+        let mut v = &J::parse(&deep).to_value();
+        for _ in 0..1000 {
+            v = &v[0];
+        }
+        assert_eq!(v, &serde_json::Value::from(0u64));
     }
 }

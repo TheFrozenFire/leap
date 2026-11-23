@@ -378,7 +378,7 @@ impl<C: Core> Elab<C> {
     /// Publish native metadata for constants the command has committed.
     pub(super) fn publish_pending_entries(&mut self) {
         for rec in std::mem::take(&mut self.new_entries) {
-            self.m.add_entry(&rec);
+            self.m.add_logged_entry(&rec);
             self.effects.entries.push(rec);
         }
     }
@@ -486,7 +486,8 @@ impl<C: Core> Elab<C> {
         if c.kind() == self.k.grind_pattern {
             return self.lean_builtin_command("Lean.Elab.Tactic.elabGrindPattern", "grind_pattern", true, stx);
         }
-        if let Some(r) = self.lean_meta_command(stx) {
+        // Lean's command elaborators run on the command state's declaration name generator.
+        if let Some(r) = self.with_command_aux_names(|me| me.lean_meta_command(stx)) {
             return r;
         }
         err(format!("command not supported: {}", self.m.st_ref().names.display(c.kind())))
@@ -613,7 +614,7 @@ impl<C: Core> Elab<C> {
                 }
                 me.file_declaration_add(std::slice::from_ref(c), &[name], r)
             });
-            let r = r.and_then(|()| me.def_deriving(c, name));
+            let r = r.and_then(|()| me.def_deriving(c, name)).map(|()| me.log_goals_accomplished_fork());
             if let Some(scope) = scope {
                 let added = me.scope.local_attrs_since(locals);
                 me.scope = scope;
@@ -716,6 +717,7 @@ impl<C: Core> Elab<C> {
                 for (i, d) in cmds.iter().enumerate() {
                     me.def_deriving(d, names[i])?;
                 }
+                me.log_goals_accomplished_fork();
                 Ok(())
             })
         })
@@ -1627,7 +1629,7 @@ impl<C: Core> Elab<C> {
             let n = c.name;
             self.add_derived(c, exported, &["reducible"])?;
             let rec = crate::record::Record::NoConfusion { name: n, arity: 4, shape: crate::record::NoConfusionShape::Sides { lhs: 1, rhs: 2 } };
-            self.new_entries.push(rec);
+            self.pend_entry(rec);
         } else if large && !prop {
             let t = self.mk_no_confusion_type(ind)?;
             self.add_derived(t, exported, &["reducible", "protected"])?;
@@ -1638,12 +1640,12 @@ impl<C: Core> Elab<C> {
             let k = nparams + nindices + 1;
             let shape = crate::record::NoConfusionShape::Sides { lhs: (nparams + nindices + 1) as u32, rhs: (2 * nparams + 2 * nindices + 2) as u32 };
             let rec = crate::record::Record::NoConfusion { name: n, arity: (1 + 3 * k) as u32, shape };
-            self.new_entries.push(rec);
+            self.pend_entry(rec);
             for (c, arity, fields) in self.mk_no_confusion_ctors(ind)? {
                 let n = c.name;
                 self.add_derived(c, exported, &["reducible"])?;
                 let rec = crate::record::Record::NoConfusion { name: n, arity: arity as u32, shape: crate::record::NoConfusionShape::Fields(fields as u32) };
-                self.new_entries.push(rec);
+                self.pend_entry(rec);
             }
         }
         Ok(())
@@ -1790,7 +1792,7 @@ impl<C: Core> Elab<C> {
             return err(format!("{} has no explicit arguments", self.m.st_ref().names.display(decl)));
         };
         let rec = crate::record::Record::Coe { name: decl, ty: "coe".into(), num_args: coercee as u32 + 1, coercee: coercee as u32, scope: None };
-        self.new_entries.push(rec);
+        self.pend_entry(rec);
         Ok(())
     }
 
@@ -2035,7 +2037,7 @@ impl<C: Core> Elab<C> {
                 self.lean_attribute(decl, inst, &name)?;
                 for (old_arg, new_arg) in self.deprecated_args_of(decl)? {
                     if !before.contains(&(old_arg, new_arg)) {
-                        self.new_entries.push(crate::record::Record::DeprecatedArg { name: decl, old_arg, new_arg });
+                        self.pend_entry(crate::record::Record::DeprecatedArg { name: decl, old_arg, new_arg });
                     }
                 }
                 return Ok(());
@@ -2087,7 +2089,7 @@ impl<C: Core> Elab<C> {
             // Lean's `elabAsElim` tag attribute.
             "elab_as_elim" => {
                 let rec = crate::record::Record::Tag(crate::record::Tag::ElabAsElim, decl);
-                self.new_entries.push(rec);
+                self.pend_entry(rec);
                 return Ok(());
             }
             "ext" => return self.ext_attr(decl, inst),
@@ -2253,7 +2255,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn record_class(&mut self, name: Name, out_params: Vec<u32>, out_level_params: Vec<u32>) {
-        self.new_entries.push(crate::record::Record::Class { name, out_params, out_level_params });
+        self.pend_entry(crate::record::Record::Class { name, out_params, out_level_params });
         self.publish_pending_entries();
     }
 
@@ -2407,7 +2409,7 @@ impl<C: Core> Elab<C> {
             let decl = self.resolve_name_using_namespaces(&nss, id)?;
             let alias = self.m.st().names.append(curr, x);
             let rec = crate::record::Record::Alias { name: alias, target: decl };
-            self.new_entries.push(rec);
+            self.pend_entry(rec);
         }
         Ok(())
     }
@@ -2452,28 +2454,41 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Retain auxiliary registrations after a successful declaration elaboration.
+    /// A record the command makes, logged for Lean code at once (`Core::log_entry`), as Lean's `modifyEnv` on an
+    /// extension puts its entry in the environment it makes, and taken up natively when the command commits it
+    /// (`publish_pending_entries`).
+    pub(super) fn pend_entry(&mut self, rec: crate::record::Record) {
+        self.m.log_entry(&rec);
+        self.new_entries.push(rec);
+    }
+
+    /// Note an auxiliary declaration's matcher, sparse casesOn or reducibility registration, made in place (`r` holds
+    /// what it replaced): undone with the declaration, and its record logged for Lean code at once.
+    pub(super) fn note_aux_registration(&mut self, r: super::decl::AuxRestore) {
+        if let Some(rec) = self.aux_record(&r) {
+            self.m.log_entry(&rec);
+        }
+        self.aux_restore.push(r);
+    }
+
+    /// The record of the auxiliary registration `r` names, as it is now.
+    fn aux_record(&self, r: &super::decl::AuxRestore) -> Option<crate::record::Record> {
+        match *r {
+            super::decl::AuxRestore::Matcher(n, _) => self.m.info().matchers.get(&n).map(|mi| self.matcher_record(n, mi)),
+            super::decl::AuxRestore::Sparse(n, _) => self.m.info().sparse_cases_on.get(&n).map(|si| self.sparse_cases_on_record(n, si)),
+            super::decl::AuxRestore::Red(n, _) => self.m.info().red.get(&n).copied().and_then(red_status)
+                .map(|status| crate::record::Record::Reducibility { name: n, status: status.into(), scope: None }),
+        }
+    }
+
+    /// Retain auxiliary registrations after a successful declaration elaboration: their records, logged when they
+    /// were made, are the command's.
     pub(super) fn commit_aux_info(&mut self) {
         // The auxiliary metadata stays in the module and is serialized with its declarations.
         for r in std::mem::take(&mut self.aux_restore) {
-            let rec = match r {
-                super::decl::AuxRestore::Matcher(n, _) => match self.m.info().matchers.get(&n).cloned() {
-                    Some(mi) => self.matcher_record(n, &mi),
-                    None => continue,
-                },
-                super::decl::AuxRestore::Sparse(n, _) => match self.m.info().sparse_cases_on.get(&n) {
-                    Some(si) => self.sparse_cases_on_record(n, si),
-                    None => continue,
-                },
-                super::decl::AuxRestore::Red(n, _) => match self.m.info().red.get(&n).copied() {
-                    Some(r) => match red_status(r) {
-                        Some(status) => crate::record::Record::Reducibility { name: n, status: status.into(), scope: None },
-                        None => continue,
-                    },
-                    None => continue,
-                },
-            };
-            self.new_entries.push(rec);
+            if let Some(rec) = self.aux_record(&r) {
+                self.new_entries.push(rec);
+            }
         }
     }
 

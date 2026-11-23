@@ -88,7 +88,7 @@ seed_paths() {
   case $1 in
     kernel-seed) ;;
     kernel) echo /home/agent/rk-lake/artifacts /home/agent/code/aeneas-pp/bin/aeneas /home/agent/code/aeneas-pp/charon/bin/charon \
-      /home/agent/kp-wt/pf-SEM3/kernel/verification/aeneas/lean/.lake/packages/con-leche \
+      /home/agent/code/con-leche \
       /home/agent/bench/arena/_build/tests/mathlib.ndjson ;;
     *) echo /home/agent/code/leap-scratch/term-elab/run2/corpus.jsonl /home/agent/code/leap-scratch/verif-elab/corpus.jsonl \
       /home/agent/code/leap-scratch/snap/mathlib /home/agent/code/leap-scratch/ml-check/.lake/build/lib/lean/Mathlib.olean ;;
@@ -182,9 +182,25 @@ vm_up() {
   [ -z "$missing" ] || { say "$id is not ready after setup: $(echo $missing)"; return 1; }
 }
 
-# Supply the host's current kernel cache working set before setup trims the disk.
+# vm_prune_worktrees ID: remove VM ID's checkouts whose path no longer exists on the host (nothing runs in them again,
+# and their builds take most of a disk): the worktrees of its clone, which remote-run makes at the callers' paths, and
+# the directories under ~/kp-wt.
+vm_prune_worktrees() {
+  local id=$1 checkouts p gone=()
+  checkouts=$(vm_ssh "$id" 'git -C /home/agent/code/leap worktree list --porcelain | sed -n "s/^worktree //p"
+      ls -d /home/agent/kp-wt/*/ 2> /dev/null | sed "s|/\$||"') || { say "$id: could not list its checkouts"; return 1; }
+  for p in $checkouts; do
+    case $p in /home/agent/code/leap) ;; /home/agent/?*) [ -e "$p" ] || gone+=("$p") ;; esac
+  done
+  [ "${#gone[@]}" = 0 ] || vm_ssh "$id" "rm -rf -- $(printf '%q ' "${gone[@]}") && git -C /home/agent/code/leap worktree prune" ||
+    { say "$id: could not remove its checkouts of deleted worktrees"; return 1; }
+}
+
+# Remove the VM's checkouts of deleted worktrees, and on a kernel VM supply the host's current kernel cache working set,
+# before setup trims the disk.
 vm_prepare_disk() {
   local id=$1 role=$2
+  vm_prune_worktrees "$id" || return 1
   if [ "$role" = kernel ]; then
     [ -n "$(find "$R/rk-keep.txt" -mmin -60 2>/dev/null)" ] || python3 "$REMOTE_DIR/rk-keep.py" "$R/rk-keep.txt" || return 1
     # A disk too full for the list first loses its least recently used kernel build.

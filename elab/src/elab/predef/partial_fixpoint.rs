@@ -423,6 +423,9 @@ impl<C: Core> Elab<C> {
             // The equation information outlives the declaration.
             values.push(self.m.st().persist(p.value).expect("the persistent segment is full"));
         }
+        for &nm in &names {
+            self.ensure_eqn_reserved_names_available(nm)?;
+        }
         if !clique.iter().all(|p| p.kind == DeclKind::Theorem) && !clique.iter().all(|p| self.m.is_prop(p.ty)) {
             let info = std::rc::Rc::new(EqnInfo {
                 decl_names: names.clone(),
@@ -435,7 +438,7 @@ impl<C: Core> Elab<C> {
             for &nm in &names {
                 self.pf_eqn_infos.insert(nm, info.clone());
                 self.m.info_mut().partial_fixpoint.insert(nm);
-                self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::PartialFixpoint, nm));
+                self.pend_entry(crate::record::Record::Tag(crate::record::Tag::PartialFixpoint, nm));
             }
         }
         // `Mutual.addPreDefAttributes`: irreducible unless the modifiers ask for another reducibility.
@@ -445,7 +448,7 @@ impl<C: Core> Elab<C> {
             });
             if p.kind != DeclKind::Theorem && !overridden {
                 let prev = self.m.info_mut().red.insert(p.name, crate::info::Red::Irreducible);
-                self.aux_restore.push(super::super::decl::AuxRestore::Red(p.name, prev));
+                self.note_aux_registration(super::super::decl::AuxRestore::Red(p.name, prev));
             }
         }
         Ok(out)
