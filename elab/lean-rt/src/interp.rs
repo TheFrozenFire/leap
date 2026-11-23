@@ -661,7 +661,7 @@ struct IrHeat {
     ready: Vec<(u32, O)>,
 }
 
-const HOT_IR: u32 = 1 << 16;
+const HOT_IR: u32 = 1 << 10;
 
 pub struct Rt<H: Host> {
     pub fns: Functions<H>,
