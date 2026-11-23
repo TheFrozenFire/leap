@@ -210,7 +210,7 @@ fn check_attribute_declarations() {
         dec(result);
         assert!(elab.m.find(theorem).is_none());
         assert!(elab.effects.consts.is_empty());
-        assert_eq!(rt.host.exts.epoch, 0);
+        assert_eq!(rt.host.exts.epoch(), 0);
     }
     rt.host.realizing = vec![Some(parent)];
     let result = add_decl_in(rt, &args).unwrap() as O;
@@ -419,7 +419,7 @@ fn forwarding_an_installation_keeps_the_inner_snapshot_and_reuse_gets_a_new_bind
     let inner_binding = exts.added_at[&name.0].clone();
     let outer_epoch = exts.enter_constants_epoch(Name(2), 0, &[name]);
     let outer = State(constants_object(&exts, outer_epoch, &exts.added_at));
-    let outer_binding = exts.added_at.remove(&name.0).unwrap();
+    let outer_binding = exts.added_at.remove(name.0).unwrap();
     assert!(std::rc::Rc::ptr_eq(&inner_binding.retired, &outer_binding.retired));
     let reused = exts.enter_constants_epoch(Name(2), 0, &[name]);
     assert!(exts.hidden_at(root.0, name));
@@ -452,4 +452,49 @@ fn discarding_realization_aliases_preserves_live_installations() {
     assert!(exts.hidden_at(root.0, earlier));
     assert!(exts.retract_binding(speculative.0, prior, restored).is_some());
     assert!(!exts.added_at.contains_key(&speculative.0));
+}
+
+/// Retracting what an environment does not see finds every binding a scan of all of them finds, however the
+/// environments Lean code returns to branch, and leaves the others as they were.
+#[test]
+fn retracting_unseen_bindings_matches_a_full_scan() {
+    let mut state = 0x243f_6a88_85a3_08d3_u64;
+    let mut below = move |n: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % n as u64) as usize
+    };
+    let module = Name(2);
+    let mut exts = Exts::default();
+    // The constants of the environment at each epoch, by epoch.
+    let mut envs = vec![State(constants_object(&exts, 0, &exts.added_at))];
+    for _ in 0..4000 {
+        let last = exts.epoch();
+        let recent = |below: &mut dyn FnMut(usize) -> usize| match below(4) {
+            0 | 1 => last,
+            2 => last - below(last.min(4) + 1),
+            _ => below(last + 1),
+        };
+        if below(3) == 0 {
+            // A frame or command ends in an environment Lean code restored.
+            let seen = recent(&mut below);
+            let epoch0 = if below(2) == 0 { 0 } else { below(last + 1) };
+            let restored = unsafe { &*(external_data(envs[seen].0) as *const Constants) };
+            let unseen: rustc_hash::FxHashSet<u32> = exts.added_at.iter()
+                .filter(|(_, b)| b.epoch > epoch0 && !exts.sees_epoch(seen, b.epoch)).map(|(&n, _)| n).collect();
+            let before = exts.added_at.map.clone();
+            exts.retract_unseen(epoch0, seen, restored);
+            for (n, b) in before.iter().filter(|(n, _)| !unseen.contains(n)) {
+                let now = &exts.added_at[n];
+                assert!(now.epoch == b.epoch && std::rc::Rc::ptr_eq(&now.retired, &b.retired));
+            }
+            assert!(exts.added_at.iter().all(|(_, b)| b.epoch <= epoch0 || exts.sees_epoch(seen, b.epoch)));
+        } else {
+            let parent = recent(&mut below);
+            let names: Vec<Name> = (0..1 + below(3)).map(|_| Name(10 + below(300) as u32)).collect();
+            let epoch = exts.enter_constants_epoch(module, parent, &names);
+            envs.push(State(constants_object(&exts, epoch, &exts.added_at)));
+        }
+    }
 }

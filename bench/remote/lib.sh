@@ -35,6 +35,12 @@ bo() {
   return 1
 }
 
+# boat_answers: whether Boat's API answers now (one try): a VM that failed while it does not was not at fault.
+boat_answers() {
+  local r
+  r=$(timeout 60 boat limits --json 2>&1) && ! jq -e 'select(type == "object" and .event == "error")' <<< "$r" > /dev/null 2>&1
+}
+
 # budget_left: dollars of compute credit left: the plan's included compute this billing period plus credit packs.
 budget_left() { bo limits | jq '.creditBalanceSeconds / .creditSecondsPerDollar | floor'; }
 
@@ -103,8 +109,9 @@ ready_paths() {
 
 # vm_up ID ROLE: resume VM ID if it is not running (as ROLE's size), push its auto-stop out for the lease, wait for its disk, write its
 # ssh_config, check its seed, and run vm-setup.sh on it (perf counters, job environment). Fails, saying why, for a VM
-# Boat reports broken (state `error`, health `degraded`), one that does not come up within the bounds below, and one
-# whose disk is not seeded; returns 2 while Boat has no machine to resume it on.
+# Boat reports broken (state `error`), one that does not come up within the bounds below, and one whose disk is not
+# seeded; returns 2 while Boat has no machine to resume it on. Health `degraded` is not broken: Boat's tunnel to the VM
+# is down, and the ssh below, which goes to the VM's direct address, decides.
 vm_up() {
   local id=$1 role=$2 type info state health cur r resized=
   type=$(role_type "$role")
@@ -113,7 +120,7 @@ vm_up() {
     state=$(jq -r .sandbox.state <<< "$info")
     health=$(jq -r .sandbox.health <<< "$info")
     case $state/$health in
-      error/*|*/degraded) say "$id is broken: state $state, health $health: $(jq -r '.sandbox.error // .sandbox.healthReason // ""' <<< "$info")"; return 1 ;;
+      error/*) say "$id is broken: state $state, health $health: $(jq -r '.sandbox.error // .sandbox.healthReason // ""' <<< "$info")"; return 1 ;;
       ready/*|idle/*|running/*)
         # A VM changes size only on resume: one leased while it runs at another size than its role's (kept busy, it
         # never stops) is stopped, and resumed below at the role's size.
@@ -254,8 +261,10 @@ quarantine() {
   say "quarantined $1 ($2); see $R/quarantine.tsv"
 }
 
-# lease_up ROLE KEY: lease (below) a VM of ROLE for KEY and bring it up (vm_up). A VM that does not come up is
-# quarantined and the next one leased; while Boat has no machine to resume one on, it waits and tries again. Sets LEASED and LEASE_FD as lease does.
+# lease_up ROLE KEY: lease (below) a VM of ROLE for KEY and bring it up (vm_up). A VM that does not come up counts as
+# failed (vm_failed: its second failure within a day quarantines it), and the next lease follows a minute later; while
+# Boat's API does not answer, or Boat has no machine to resume one on, the failure is not the VM's, and lease_up waits
+# two minutes and tries again. Trouble on Boat's side fails every VM alike, and must not work through the pool. Sets LEASED and LEASE_FD as lease does.
 lease_up() {
   # A leased VM's setup runs these here: one missing from PATH (a detached unit started without the caller's PATH)
   # would fail vm_up through no fault of the VM, and quarantine it.
@@ -276,8 +285,12 @@ lease_up() {
     if [ "$status" = 2 ]; then
       say "waiting two minutes for Boat capacity"
       sleep 120
+    elif ! boat_answers; then
+      say "the Boat API does not answer; waiting two minutes"
+      sleep 120
     else
-      quarantine "$LEASED" "did not come up for a lease"
+      vm_failed "$LEASED" "did not come up for a lease"
+      sleep 60
     fi
   done
 }
@@ -579,7 +592,7 @@ sync_kernel_data() {
 requalify() {
   local id role ts reason
   while read -r id role ts reason; do
-    [ "$reason" = "did not come up for a lease" ] && ! is_host "$id" || continue
+    [ "$reason" = "failed twice within a day: did not come up for a lease" ] && ! is_host "$id" || continue
     case $(vm_state "$id") in ready|idle|running) ;; *) continue ;; esac
     (
       exec 9>> "$R/lock/$id"

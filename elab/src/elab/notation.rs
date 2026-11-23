@@ -22,10 +22,12 @@ enum OpKind {
 }
 
 enum Tree {
-    Term(Syntax, Expr),
+    /// A leaf, with the info trees its elaboration made (`getResetInfoTrees`), which `toExprCore` puts back.
+    Term(Syntax, Vec<super::info_tree::Tree>, Expr),
     BinOp(Syntax, OpKind, Expr, Box<Tree>, Box<Tree>),
     UnOp(Syntax, Expr, Box<Tree>),
-    Macro(Syntax, Box<Tree>),
+    /// A macro's step: the syntax and its expansion.
+    Macro(Syntax, Syntax, Box<Tree>),
 }
 
 #[derive(Default)]
@@ -493,7 +495,7 @@ impl<C: Core> Elab<C> {
         // `elabTermAux`'s `expandMacroImpl?`: a macro the command's expansion did not reach (syntax Lean code
         // elaborates), expanded with the fresh scope its try takes and its expansion elaborated.
         match self.lean_meta_expand_macro(stx) {
-            Some(Ok(x)) => return self.elab_term(&x, expected, true, true),
+            Some(Ok(x)) => return self.with_macro_expansion_info(stx, &x, |me| me.elab_term(&x, expected, true, true)),
             Some(Err(e)) => return Err(e),
             None => {}
         }
@@ -1177,6 +1179,10 @@ impl<C: Core> Elab<C> {
 
     fn resolve_op(&mut self, f: &Syntax) -> R<Expr> {
         let n = f.ident_name().ok_or(Ex::Error("operator name expected".into()))?;
+        // `resolveId?`'s `resolveName`: its `CompletionInfo.id`.
+        if self.info.enabled {
+            self.push_info_leaf(super::info_tree::Info::IdCompletion { stx: f.clone(), id: n, lctx: self.m.lctx(), expected: None });
+        }
         // `resolveId? f`, else `throwUnknownConstantAt f f.getId`.
         let cands = match self.resolve_name(n, f.pre(), &[]) {
             Ok(cands) => cands,
@@ -1227,13 +1233,19 @@ impl<C: Core> Elab<C> {
         }
         // `toTree.go`: a macro's expansion is part of the tree.
         self.with_ref(s, |me| match me.lean_meta_expand_macro(s) {
-            Some(Ok(x)) => Ok(Tree::Macro(s.clone(), Box::new(me.to_tree_go(&x)?))),
+            Some(Ok(x)) => {
+                let nested = me.to_tree_go(&x)?;
+                Ok(Tree::Macro(s.clone(), x, Box::new(nested)))
+            }
             Some(Err(e)) => Err(e),
             None => me.leaf(s),
         })
     }
+    /// `processLeaf`: the term elaborated, its info trees taken.
     fn leaf(&mut self, s: &Syntax) -> R<Tree> {
-        Ok(Tree::Term(s.clone(), self.elab(s, None)?))
+        let e = self.elab(s, None)?;
+        let trees = self.take_info_trees();
+        Ok(Tree::Term(s.clone(), trees, e))
     }
 
     fn is_unknown(&self, mut e: Expr) -> bool {
@@ -1286,8 +1298,8 @@ impl<C: Core> Elab<C> {
                 self.analyze_go(l, a)?;
                 self.analyze_go(r, a)
             }
-            Tree::UnOp(_, _, x) | Tree::Macro(_, x) => self.analyze_go(x, a),
-            Tree::Term(_, e) => {
+            Tree::UnOp(_, _, x) | Tree::Macro(_, _, x) => self.analyze_go(x, a),
+            Tree::Term(_, _, e) => {
                 let ty = self.m.infer(*e)?;
                 let ty = self.m.instantiate_mvars(ty);
                 let ty = self.cleanup_annotations(ty);
@@ -1340,17 +1352,28 @@ impl<C: Core> Elab<C> {
 
     fn to_expr_core(&mut self, t: Tree) -> R<Expr> {
         match t {
-            Tree::Term(_, e) => Ok(e),
+            Tree::Term(_, trees, e) => {
+                self.restore_info_trees(trees);
+                Ok(e)
+            }
             Tree::BinOp(reference, kind, f, l, r) => self.with_ref(&reference, |me| {
-                let l = me.to_expr_core(*l)?;
-                let r = me.to_expr_core(*r)?;
-                me.mk_binop(kind == OpKind::Lazy, f, l, r)
+                me.with_term_info_context(super::info_tree::Elaborator::Anonymous, &reference, None, |me| {
+                    let l = me.to_expr_core(*l)?;
+                    let r = me.to_expr_core(*r)?;
+                    me.mk_binop(kind == OpKind::Lazy, f, l, r)
+                })
             }),
             Tree::UnOp(reference, f, a) => self.with_ref(&reference, |me| {
-                let a = me.to_expr_core(*a)?;
-                me.mk_unop(f, a)
+                me.with_term_info_context(super::info_tree::Elaborator::Anonymous, &reference, None, |me| {
+                    let a = me.to_expr_core(*a)?;
+                    me.mk_unop(f, a)
+                })
             }),
-            Tree::Macro(reference, tree) => self.with_ref(&reference, |me| me.to_expr_core(*tree)),
+            Tree::Macro(reference, expansion, tree) => self.with_ref(&reference, |me| {
+                // `withTermInfoContext' macroName stx <| withMacroExpansion stx stx'`.
+                let el = super::info_tree::Elaborator::TermKind(reference.kind());
+                me.with_term_info_context(el, &reference, None, |me| me.with_macro_expansion_info(&reference, &expansion, |me| me.to_expr_core(*tree)))
+            }),
         }
     }
 
@@ -1415,18 +1438,19 @@ impl<C: Core> Elab<C> {
                         let r = me.op_to_expr(*r, None)?;
                         me.mk_binop(kind == OpKind::Lazy, g, l, r)
                     })?;
-                    Ok(Tree::Term(reference, value))
+                    let trees = self.take_info_trees();
+                    Ok(Tree::Term(reference, trees, value))
                 }
             }
             Tree::UnOp(reference, g, a) => {
                 let a = self.apply_coe_go(*a, max, None, false, false)?;
                 Ok(Tree::UnOp(reference, g, Box::new(a)))
             }
-            Tree::Macro(reference, tree) => {
+            Tree::Macro(reference, expansion, tree) => {
                 let result = self.with_ref(&reference, |me| me.apply_coe_go(*tree, max, f, lhs, is_pred))?;
-                Ok(Tree::Macro(reference, Box::new(result)))
+                Ok(Tree::Macro(reference, expansion, Box::new(result)))
             }
-            Tree::Term(reference, e) => {
+            Tree::Term(reference, trees, e) => {
                 let ty = self.m.infer(e)?;
                 let ty = self.m.instantiate_mvars(ty);
                 let ty = self.cleanup_annotations(ty);
@@ -1434,13 +1458,13 @@ impl<C: Core> Elab<C> {
                     && let Some(g) = f
                     && self.has_heterogeneous_default_instances(g, max, lhs)
                 {
-                    return Ok(Tree::Term(reference, e));
+                    return Ok(Tree::Term(reference, trees, e));
                 }
                 if self.m.is_def_eq(max, ty).unwrap_or(false) {
-                    return Ok(Tree::Term(reference, e));
+                    return Ok(Tree::Term(reference, trees, e));
                 }
                 let value = self.with_ref(&reference, |me| me.mk_coe_pub(max, e))?;
-                Ok(Tree::Term(reference, value))
+                Ok(Tree::Term(reference, trees, value))
             }
         }
     }

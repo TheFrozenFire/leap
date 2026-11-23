@@ -193,6 +193,14 @@ pub struct MetaHost<C: Core> {
     frozen_mctxs: info::FrozenContexts,
     /// The `[deprecated_arg]` entries of the declarations whose applications named arguments so far in the module.
     pub(in crate::elab) deprecated_args: FxHashMap<crate::name::Name, Vec<(crate::name::Name, Option<crate::name::Name>)>>,
+    /// The Lean terms info tree conversions made of the module's lasting terms (`Store::is_lasting`: stable, without
+    /// variables), each holding one reference, for the conversions of later commands.
+    pub(in crate::elab) info_lasting_exprs: FxHashMap<u32, O>,
+    /// The module's linter step so far (`lean_meta_frontend_linters`): instructions converting its info trees, and
+    /// running Lean's linters on them.
+    pub(in crate::elab) linter_instructions: [u64; 2],
+    /// The same steps' wall time.
+    pub(in crate::elab) linter_time: [std::time::Duration; 2],
     /// Macros and tactic elaborators by syntax kind, in import order, with the namespace scoped ones need.
     macros: FxHashMap<NameKey, Vec<Entry>>,
     /// The macro attribute's environment extension and the state used for negative lookups.
@@ -1063,6 +1071,9 @@ impl<C: Core> Meta<C> {
             info_conv: None,
             frozen_mctxs: Default::default(),
             deprecated_args: FxHashMap::default(),
+            info_lasting_exprs: FxHashMap::default(),
+            linter_instructions: [0; 2],
+            linter_time: [std::time::Duration::ZERO; 2],
             macros: FxHashMap::default(),
             macro_extension: None,
             macro_state: None,
@@ -1571,7 +1582,7 @@ impl<C: Core> Meta<C> {
         let module_n = rt.elab().module;
         let env0_root = env::environment(rt, module_n).map_err(tr)?;
         let env0 = env0_root.0;
-        let epoch0 = rt.host.exts.epoch;
+        let epoch0 = rt.host.exts.epoch();
         let forwarded0 = env::forwarded_mark(rt);
         // A command starts in an empty local context. If it does not run a native declaration that
         // resets the arena, restore the caller's context and metavariable baseline afterward.
@@ -1647,6 +1658,11 @@ impl<C: Core> Meta<C> {
                     drop(rt, env0)?;
                     return Err(error);
                 }
+                // A command of the file's: the scopes it leaves are the parser's. Commands Lean code runs leave
+                // theirs to their caller.
+                if rt.host.forward_depth == 0 {
+                    rt.elab().follow_lean_scopes();
+                }
             }
             // The info trees the command recorded, the native elaborator's where it ran the code.
             let trees = info::lean_trees(trees);
@@ -1684,7 +1700,7 @@ impl<C: Core> Meta<C> {
             }
         }
         inc(stx);
-        let epoch0 = rt.host.exts.epoch;
+        let epoch0 = rt.host.exts.epoch();
         let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: stx, command: false }).map_err(tr)?;
         let expected = match expected {
             None => bx(0),
@@ -1751,7 +1767,7 @@ impl<C: Core> Meta<C> {
             None => rt.elab().m.lctx(),
         };
         inc(stx);
-        let epoch0 = rt.host.exts.epoch;
+        let epoch0 = rt.host.exts.epoch();
         let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: stx, command: false }).map_err(tr)?;
         let gl = lean_goals(&mut rt.host, goals);
         let tac = closure(rt, f).map_err(tr)?;
@@ -2117,6 +2133,9 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     let rt = &mut meta.rt;
     rt.host.frozen_mctxs.clear();
     rt.host.deprecated_args.clear();
+    for (_, o) in rt.host.info_lasting_exprs.drain() {
+        dec(o);
+    }
     let source = mk_string(text);
     mark_persistent(source);
     rt.host.source = source;
@@ -2421,6 +2440,12 @@ fn report_profile_of<C: Core>(m: &mut Meta<C>) {
         for (name, [calls, total, ir, native]) in categories {
             eprintln!("Lean category {name:?}: {calls} calls, {:.3} G instructions inclusive ({:.3} G IR/runtime, {:.3} G native callbacks)", total as f64 / 1e9, ir as f64 / 1e9, native as f64 / 1e9);
         }
+    }
+    let [conversion, linters] = std::mem::take(&mut m.rt.host.linter_instructions);
+    let [conversion_time, linters_time] = std::mem::take(&mut m.rt.host.linter_time);
+    if conversion + linters > 0 {
+        eprintln!("frontend linters: {:.3} G instructions ({:.0} ms) converting info trees, {:.3} G instructions ({:.0} ms) running the linters",
+            conversion as f64 / 1e9, conversion_time.as_secs_f64() * 1e3, linters as f64 / 1e9, linters_time.as_secs_f64() * 1e3);
     }
     let sync = std::mem::take(&mut m.rt.host.sync_instr);
     let [terms, environment, building, overlay] = meters::take();
@@ -2834,7 +2859,11 @@ impl<C: Core> Elab<C> {
             return Ok(());
         };
         let result = (|| {
+            let (start, started) = (crate::instr::count(), std::time::Instant::now());
             let converted = info::convert(&mut meta.rt, &trees, &holes);
+            let (converted_at, converted_time) = (crate::instr::count(), std::time::Instant::now());
+            meta.rt.host.linter_instructions[0] += converted_at - start;
+            meta.rt.host.linter_time[0] += converted_time - started;
             let el = meta.rt.elab();
             (el.info.trees, el.info.assignment) = (trees, holes);
             let trees = converted.map_err(|Trap(t)| format!("linter info trees: {t}"))?;
@@ -2846,7 +2875,10 @@ impl<C: Core> Elab<C> {
             let stx = syntax::to_lean(&mut meta.rt.host, stx);
             inc(stx);
             let f = fun(&mut meta.rt, "Leap.runFrontendLinters");
-            meta.run_lean_command(f, &[stx as u64, array as u64], stx)
+            let r = meta.run_lean_command(f, &[stx as u64, array as u64], stx);
+            meta.rt.host.linter_instructions[1] += crate::instr::count() - converted_at;
+            meta.rt.host.linter_time[1] += converted_time.elapsed();
+            r
         })();
         // The command's trees end with its linters.
         meta.rt.host.frozen_mctxs.clear();
