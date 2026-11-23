@@ -3,8 +3,9 @@ use super::*;
 use crate::{
     env::{Environment, Identity, NameKey},
     parse::ModuleIdentity,
-    term::{Node, Terms, Univ},
+    term::{Level, Node, Terms, Univ},
 };
+use num_bigint::BigUint;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Imported compound nodes need not be hash-consed. Memoizing pairs bounds
@@ -142,12 +143,53 @@ fn absorb_wide(h: u128, word: u128) -> u128 {
 /// Fold the bytes of `bytes`, after their length, eight at a time.
 fn absorb_bytes(mut h: u128, bytes: &[u8]) -> u128 {
     h = absorb(h, bytes.len() as u64);
-    for chunk in bytes.chunks(8) {
+    let mut start = 0;
+    while start < bytes.len() {
+        let width = (bytes.len() - start).min(8);
+        let end = start + width;
         let mut word = [0u8; 8];
-        word[..chunk.len()].copy_from_slice(chunk);
+        word[..width].copy_from_slice(&bytes[start..end]);
         h = absorb(h, u64::from_le_bytes(word));
+        start = end;
     }
     h
+}
+
+fn absorb_nat(h: u128, value: &BigUint) -> u128 {
+    let digits = value.to_u32_digits();
+    let len = digits.len();
+    let mut h = absorb(h, (len / 2 + len % 2) as u64);
+    let mut i = 0;
+    while i < len {
+        let mut word = digits[i] as u64;
+        i += 1;
+        if i < len {
+            word |= (digits[i] as u64) << 32;
+            i += 1;
+        }
+        h = absorb(h, word);
+    }
+    h
+}
+
+#[test]
+fn fingerprint_little_endian_words() {
+    assert_eq!(
+        absorb_bytes(SEED, "leap ℕ proof".as_bytes()),
+        0x63e5_70ac_b2a1_7c83_4f0e_bd97_6eb7_7eb9,
+    );
+    assert_eq!(
+        absorb_nat(SEED, &BigUint::new(vec![])),
+        0x16c6_1bb2_27cc_4aa4_3099_9a92_e265_2748,
+    );
+    assert_eq!(
+        absorb_nat(SEED, &BigUint::new(vec![0x89ab_cdef, 0x0123_4567])),
+        0xf4b1_0b4b_f04d_0b55_19e7_3443_fd80_401f,
+    );
+    assert_eq!(
+        absorb_nat(SEED, &BigUint::new(vec![0x89ab_cdef, 0x0123_4567, 0xfedc_ba98])),
+        0x6026_ab6f_9c32_9fe8_0a4d_5aab_ea82_33cb,
+    );
 }
 
 impl Fingerprints {
@@ -189,14 +231,7 @@ impl Fingerprints {
             let h = match key {
                 NameKey::Root => absorb(SEED, 30),
                 NameKey::Str(p, s) => absorb_bytes(absorb_wide(absorb(SEED, 31), self.names[p]), s.as_bytes()),
-                NameKey::Num(p, i) => {
-                    let digits = i.to_u64_digits();
-                    let mut h = absorb(absorb_wide(absorb(SEED, 32), self.names[p]), digits.len() as u64);
-                    for d in digits {
-                        h = absorb(h, d);
-                    }
-                    h
-                }
+                NameKey::Num(p, i) => absorb_nat(absorb_wide(absorb(SEED, 32), self.names[p]), i),
             };
             self.names.insert(n, h);
         }
@@ -231,6 +266,16 @@ impl Fingerprints {
         }
         self.levels[&root]
     }
+    fn constant_expr(&mut self, input: &Input, name: Name, args: &[Level]) -> Result<u128> {
+        let identity = self.constant(input, name)?;
+        let mut h = absorb(absorb_wide(absorb(SEED, 13), identity), args.len() as u64);
+        let mut i = 0;
+        while i < args.len() {
+            h = absorb_wide(h, self.level(&input.t, &input.env, args[i]));
+            i += 1;
+        }
+        Ok(h)
+    }
     fn expr(&mut self, input: &Input, root: Expr) -> Result<u128> {
         let (t, env) = (&input.t, &input.env);
         let mut todo = vec![(root, false)];
@@ -262,15 +307,7 @@ impl Fingerprints {
                 Node::Bound(i) => absorb(absorb(SEED, 10), *i as u64),
                 Node::Free(i) => absorb(absorb(SEED, 11), *i as u64),
                 Node::Sort(l) => absorb_wide(absorb(SEED, 12), self.level(t, env, *l)),
-                Node::Const(n, us) => {
-                    let mut h = absorb(absorb_wide(absorb(SEED, 13), self.constant(input, *n)?), us.len() as u64);
-                    let mut i = 0;
-                    while i < us.len() {
-                        h = absorb_wide(h, self.level(t, env, us[i]));
-                        i += 1;
-                    }
-                    h
-                }
+                Node::Const(n, us) => self.constant_expr(input, *n, us.as_slice())?,
                 Node::App(a, b) => absorb_wide(absorb_wide(absorb(SEED, 14), self.exprs[a]), self.exprs[b]),
                 Node::Lam(a, b) => absorb_wide(absorb_wide(absorb(SEED, 15), self.exprs[a]), self.exprs[b]),
                 Node::Pi(a, b) => absorb_wide(absorb_wide(absorb(SEED, 16), self.exprs[a]), self.exprs[b]),
@@ -281,15 +318,8 @@ impl Fingerprints {
                 Node::Proj(n, i, a) => {
                     absorb_wide(absorb(absorb_wide(absorb(SEED, 18), self.constant(input, *n)?), *i as u64), self.exprs[a])
                 }
-                Node::Nat(n) => {
-                    let digits = n.to_u64_digits();
-                    let mut h = absorb(absorb(SEED, 19), digits.len() as u64);
-                    for d in digits {
-                        h = absorb(h, d);
-                    }
-                    h
-                }
-                Node::Str(s) => absorb_bytes(absorb(SEED, 20), s.as_bytes()),
+                Node::Nat(n) => absorb_nat(absorb(SEED, 19), n),
+                Node::Str(s) => absorb_bytes(absorb(SEED, 20), s.as_str().as_bytes()),
             };
             self.exprs.insert(e, h);
         }
