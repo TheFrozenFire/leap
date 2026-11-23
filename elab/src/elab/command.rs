@@ -514,6 +514,10 @@ impl<C: Core> Elab<C> {
             let i = if d.kind() == instance { d.arg(3).arg(0) } else { d.arg(1) };
             if i.is_ident() { i.ident_name() } else { i.arg(0).ident_name() }
         };
+        // `expandDeclNamespace?`: the namespace of a `_root_` name is checked by `ensureValidNamespace`.
+        if let Some(n) = id(&d) && let Some(rest) = self.m.st().names.strip_prefix(self.m.k().root_prefix, n) {
+            self.ensure_valid_namespace(rest)?;
+        }
         let names = &self.m.st_ref().names;
         let hint = if k == self.k.example {
             let n = self.m.n("_example");
@@ -809,6 +813,22 @@ impl<C: Core> Elab<C> {
             (true, None) => Syntax::missing(),
         };
         self.add_declaration_ranges(decl, c, &selection);
+    }
+
+    /// Lean's `ensureValidNamespace`: no `_root_` and no numeric component.
+    fn ensure_valid_namespace(&mut self, name: Name) -> R<()> {
+        let names = &self.m.st_ref().names;
+        if name.is_anon() {
+            return Ok(());
+        }
+        match names.last_str(name) {
+            Some("_root_") => err(format!("invalid namespace `{}`, `_root_` is a reserved namespace", names.display(name))),
+            Some(_) => {
+                let p = names.prefix(name);
+                self.ensure_valid_namespace(p)
+            }
+            None => err(format!("invalid namespace `{}`, it must not contain numeric parts", names.display(name))),
+        }
     }
 
     /// Whether `expandDeclNamespace?` rewrites the declaration identifier.
