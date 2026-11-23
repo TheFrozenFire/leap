@@ -26,7 +26,7 @@ def rows(v):
     return {r['module']: r for r in map(json.loads, open(out / v / 'status.jsonl'))}
 rule, control = rows('rule'), rows('control')
 assert all(r['status'] == 'built' for r in rule.values()), rule
-assert (out / 'rule/CompPoly.Bivariate.Bytes.entries').is_file()
+assert (out / 'rule/artifacts' / (rule['CompPoly.Bivariate.Bytes']['artifact'] + '.leap')).is_file()
 assert control['CompPoly.Bivariate.Bytes']['status'] == 'built', control
 assert control['CompPoly']['status'] == 'failed' and 'aesop' in control['CompPoly']['reason'], control
 print('the Aesop rule reached the importing module through its exported entries')

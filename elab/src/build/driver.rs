@@ -144,9 +144,9 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     if crate::tactic_dump::enabled() { layout.stock_imports(&only[0]); }
     let selected = layout.closure(only);
     let stripe = Stripe::from_env();
-    let (order, owned) = stripe.as_ref().map_or_else(
-        || ((layout.deps..layout.names.len()).filter(|&k| selected[k]).collect(), Vec::new()),
-        |stripe| stripe.plan(&layout, &selected),
+    let (order, mut lane) = stripe.as_ref().map_or_else(
+        || ((layout.deps..layout.names.len()).filter(|&k| selected[k]).collect(), None),
+        |stripe| { let (order, lane) = stripe.plan(&layout, &selected, project); (order, Some(lane)) },
     );
     if stripe.is_some() && order.is_empty() { return; }
     let targets: Vec<_> = (layout.deps..layout.names.len()).filter(|&k| selected[k]).map(|k| layout.names[k].as_str()).collect();
@@ -160,6 +160,9 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let snap = deps.join("snap");
     // Held to the end of the build, so that no other process prunes the snapshot meanwhile.
     let _cache_lease = deps_snapshot(&dexport, &dmeta, &snap, export);
+    // The dependencies' environment is the snapshot of their stock export, which its cache key identifies.
+    let base = *blake3::hash(_cache_lease.path.file_name().expect("a cache key").as_encoded_bytes()).as_bytes();
+    let artifacts = super::artifacts::Artifacts::new(stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts), base, &layout);
     crate::elab::lean_meta::set_build_imports(&roots, &layout.names[layout.deps..]);
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
     let i0 = crate::instr::raw();
@@ -243,7 +246,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     });
     startup_phase("parser tables", &mut phase);
     let mut cx = Cx { e, ps, parser_boot, export: pexport, unloaded: None, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(),
-        stock_parse, visibility, renamed: FxHashMap::default(), out: out.to_path_buf(), checkpoint: stripe.is_some() };
+        stock_parse, visibility, renamed: FxHashMap::default(), out: out.to_path_buf(), artifacts };
     // Parsers written in Lean run on the meta layer, for the elaborator, which stays in `cx` from here on.
     cx.ps.g.lean = Some(std::rc::Rc::new(crate::elab::syntax_cmds::lean_parsers::ElabLeanParsers::new(&mut cx.e)));
     if restored { crate::parse::cache::bind(&mut cx.ps); }
@@ -281,19 +284,20 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let mut present = vec![false; layout.names.len()];
     let mut on_stand_ins = vec![false; layout.names.len()];
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
-    for k in order {
+    let mut sequential = order.clone().into_iter();
+    while let Some(k) = match (&stripe, &mut lane) { (Some(stripe), Some(lane)) => lane.next(stripe), _ => sequential.next() } {
         let m = &layout.names[k];
         let project_imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
         let blocker = project_imports().find(|&j| !present[j]);
         let upstream = project_imports().any(|j| on_stand_ins[j]);
         let failure = recovery.failure(m);
-        let cached = stripe.as_ref().and_then(|stripe| stripe.load(k, !owned[k]));
+        let cached = stripe.as_ref().and_then(|stripe| stripe.load(k, !lane.as_ref().expect("a lane").owned[k]));
         if let Some(row) = &cached {
             assert_eq!(row["module"], m.as_str(), "checkpoint at build index {k}");
             if blocker.is_none() && row["status"] == "built" && failure.is_none_or(|f| f.restore.is_none()) {
                 recovery.enter(m, Phase::Restore);
                 let restore_start = crate::instr::count_with_workers();
-                if stripe.as_ref().unwrap().restore(&mut cx, k, m) {
+                if stripe.as_ref().unwrap().restore(&mut cx, k, m, row) {
                     trace.restore(m, crate::instr::count_with_workers() - restore_start);
                     present[k] = true;
                     on_stand_ins[k] = upstream || row["onStandIns"] == true;
@@ -339,7 +343,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             // Messages Lean code logged outside a module's commands are not the module's.
             drop(cx.e.take_module_messages());
             let settings = settings.remove(m);
-            let s = module(&mut cx, project, m, layout.stock[k], settings.as_deref().map(|raw| raw.get()), &mut stages);
+            let s = module(&mut cx, project, m, k, layout.stock[k], start, settings.as_deref().map(|raw| raw.get()), &mut stages);
             cx.e.leave_local_simp_scope(0);
             // The module's messages (`M.messages`, `line:column: severity: text`), as Lean's build prints them.
             let msgs = cx.e.take_module_messages();
@@ -366,7 +370,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
                 }
                 let parse = cx.stock_parse.remove(m).unwrap_or_default();
                 let visibility = cx.visibility.remove(&layout.stock[k]).expect("project visibility");
-                let r = stand_in(&mut cx, m, layout.stock[k], &visibility, start, parse, &mut stages);
+                let r = stand_in(&mut cx, m, k, layout.stock[k], &visibility, start, parse, &mut stages);
                 stages.stand_in += crate::instr::count_with_workers() - i0 - stages.stand_in_check;
                 r
             };
@@ -391,7 +395,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let line = match s {
             Status::Probed => json!({"module": m, "status": "probed"}),
             Status::Built { compatible, first_difference, ir_difference } => {
-                json!({"module": m, "status": "built", "compatible": compatible, "firstDifference": first_difference, "irDifference": ir_difference})
+                json!({"module": m, "status": "built", "compatible": compatible, "firstDifference": first_difference, "irDifference": ir_difference,
+                    "artifact": crate::artifact::hex(&cx.artifacts.built(k))})
             }
             Status::Failed { stage, command, line, kind, reason } => {
                 json!({"module": m, "status": "failed", "stage": stage, "command": command, "line": line, "kind": kind, "reason": reason})
@@ -435,7 +440,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
                     eprintln!("{m}: import reconstruction: {line}");
                 }
             } else {
-                stripe.publish(&cx, k, m, &line);
+                stripe.publish(k, &line);
             }
         }
         recovery.leave();
@@ -457,6 +462,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     drop(memory);
     eprintln!("build state released: {:.3} G instructions", (crate::instr::count_with_workers() - teardown) as f64 / 1e9);
     let build_instructions = crate::instr::count_with_workers() - startup - kernel_setup;
+    if let Some(stripe) = &stripe { stripe.report_restores(); }
     eprintln!("file build: {:.3} G instructions", build_instructions as f64 / 1e9);
     if profiling {
         let (reserved, live) = lean_rt::obj::small_object_memory();
@@ -556,7 +562,8 @@ pub(super) struct Cx {
     /// Checked pairs of stock and own auxiliary declarations, by defining module.
     pub(super) renamed: FxHashMap<u32, Vec<(Name, Name)>>,
     pub(super) out: std::path::PathBuf,
-    checkpoint: bool,
+    /// The build's module artifacts.
+    pub(super) artifacts: super::artifacts::Artifacts,
 }
 
 pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
@@ -576,7 +583,7 @@ pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
 
 /// Build module `m` of the project: its header, then each command parsed with the parser state the commands
 /// before it left, elaborated, and its constants checked; then its output written and compared with stock's.
-fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&str>, stages: &mut Stages) -> Status {
+fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: usize, settings: Option<&str>, stages: &mut Stages) -> Status {
     use crate::parse::module::Frontend;
     use crate::parse::parsers::Src;
     let i0 = crate::instr::raw();
@@ -807,14 +814,13 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     }
     let i0 = crate::instr::raw();
     let names: Vec<crate::name::Name> = refs.iter().map(|c| c.name).collect();
-    let written = crate::elab::lean_meta::write_module_entries(&mut cx.e, &cx.out.join(format!("{m}.entries")), &names);
+    let region = crate::elab::lean_meta::export_module_entries(&mut cx.e, &names);
     stages.write += crate::instr::raw() - i0;
     if !refs.is_empty() {
         let i0 = crate::instr::count_with_workers();
         let checked = cx.e.m.kernel.as_mut().expect("submitted kernel check").finish();
         stages.check += crate::instr::count_with_workers() - i0;
         if let Err(reason) = checked {
-            let _ = std::fs::remove_file(cx.out.join(format!("{m}.entries")));
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
         }
     }
@@ -837,12 +843,13 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
         }
     }
     stages.check += crate::instr::count_with_workers() - i0;
-    if let Err(reason) = written {
-        return Status::Failed { stage: "write", command: None, line: None, kind: None, reason };
-    }
+    let region = match region {
+        Ok(region) => region,
+        Err(reason) => return Status::Failed { stage: "write", command: None, line: None, kind: None, reason },
+    };
     let imports = fe.imports.clone();
     let parser = crate::parse::state::Module { imports, entries: parser_entries };
-    let s = finish(cx, m, stock, &refs, &entries, &parser, stages);
+    let s = finish(cx, m, k, stock, start, &refs, &entries, &parser, region, stages);
     cx.export.add(m.to_string(), parser);
     s
 }
@@ -919,7 +926,7 @@ fn submit_declarations(m: &mut crate::meta::Meta, unloaded: &Option<String>, sta
 /// kernel's module transaction has been rolled back), and a stand-in module (`Modules::stand_in`) gets stock's
 /// constants checked by the kernel, its elaboration-data records, its parser entries (`parse`) and the persistent
 /// extension entries of stock's `.olean` of it.
-fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, parse: crate::parse::state::Module, stages: &mut Stages) -> Result<(), String> {
+fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, start: usize, parse: crate::parse::state::Module, stages: &mut Stages) -> Result<(), String> {
     use crate::modules::Exported;
     // Stock's records, not those of the failed build (whose auxiliary constants the stand-in does not have).
     crate::elab::lean_meta::drop_records(m);
@@ -955,7 +962,10 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     meta.entries_changed();
     let read = |p: std::path::PathBuf| std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     let st = std::mem::replace(&mut meta.st, crate::env::Store::empty());
-    let (st, consts, wf, structural) = crate::ingest::read_module_rec(st, stand_in_mod, &read(cx.stock_export.join(format!("{stock}.bin"))), renamed);
+    let stock_bin = read(cx.stock_export.join(format!("{stock}.bin")));
+    let stock_hash = *blake3::hash(&stock_bin).as_bytes();
+    let (st, consts, wf, structural) = crate::ingest::read_module_rec(st, stand_in_mod, &stock_bin, renamed);
+    drop(stock_bin);
     meta.st = st;
     for (n, mut w) in wf {
         w.ty = meta.st.persist(w.ty).expect("the persistent segment is full");
@@ -1031,6 +1041,7 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     }
     crate::elab::lean_meta::stand_in_entries(&mut cx.e, m)?;
     cx.export.add(m.to_string(), parse);
+    cx.artifacts.set(k, super::artifacts::Present::StandIn(stock_hash));
     Ok(())
 }
 
@@ -1187,17 +1198,16 @@ fn message(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> 
     }
 }
 
-/// Write module `m`'s output (its constants `consts`, its elaboration-data records `entries`) and compare it with
-/// stock's export of it (the `stock`-th module there).
-fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], entries: &[serde_json::Value], parser: &crate::parse::state::Module, stages: &mut Stages) -> Status {
+/// Write module `m`'s output (its constants `consts`, its elaboration-data records `entries`, its Lean entries
+/// `region`) and its artifact, install the region for the modules after it, and compare the output with stock's
+/// export of it (the `stock`-th module there). `m` is module `k` of the build, whose constants start at `start` in the
+/// environment.
+#[allow(clippy::too_many_arguments)]
+fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[&crate::env::Const], entries: &[serde_json::Value], parser: &crate::parse::state::Module, region: Option<lean_rt::region::Compacted>, stages: &mut Stages) -> Status {
     let i0 = crate::instr::raw();
     let bin = super::write::Writer::module(&cx.e.m.st, consts, &cx.e.m.env.structural);
     let jsonl: String = entries.iter().map(|e| format!("{e}\n")).collect();
     std::fs::write(cx.out.join(format!("{m}.bin")), &bin).expect("write the module's output");
-    if cx.checkpoint {
-        let bytes = super::write::Writer::checkpoint(&cx.e.m.st, consts, &cx.e.m.env);
-        std::fs::write(cx.out.join(format!("{m}.checkpoint.bin")), bytes).expect("write the checked module");
-    }
     std::fs::write(cx.out.join(format!("{m}.jsonl")), &jsonl).expect("write the module's output");
     stages.write += crate::instr::raw() - i0;
     let i0 = crate::instr::raw();
@@ -1220,6 +1230,13 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
         let owner = cx.e.m.modules.as_ref().expect("the build's modules").current.expect("the built module");
         cx.renamed.insert(owner, pairs);
     }
+    stages.compare += crate::instr::raw() - i0;
+    let i0 = crate::instr::raw();
+    if let Err(reason) = write_artifact(cx, m, k, start, consts, &jsonl, parser, &our_parser, &our_visibility, region) {
+        return Status::Failed { stage: "write", command: None, line: None, kind: None, reason };
+    }
+    stages.write += crate::instr::raw() - i0;
+    let i0 = crate::instr::raw();
     let display = |ns: &[crate::name::Name]| ns.iter().map(|n| st.names.display(*n)).collect::<Vec<_>>();
     // The IR the module exports, which importers' Lean code runs, against stock's `.ir`.
     let (ir_difference, ir_json) = compare_ir(&mut cx.e, m);
@@ -1231,6 +1248,43 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
     std::fs::write(cx.out.join(format!("{m}.diff.json")), format!("{diff}\n")).expect("write the module's differences");
     stages.compare += crate::instr::raw() - i0;
     Status::Built { compatible: incompatibility.is_none(), first_difference: incompatibility, ir_difference }
+}
+
+/// What a module's artifact holds besides its constants, records and Lean entries.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct ModuleData {
+    pub(super) imports: Vec<crate::parse::state::Import>,
+    pub(super) parser: serde_json::Value,
+    pub(super) visibility: serde_json::Value,
+    /// The checked pairs of stock's and our auxiliary declarations.
+    pub(super) renames: Vec<(serde_json::Value, serde_json::Value)>,
+    pub(super) recursion: serde_json::Value,
+}
+
+/// Store the artifact of module `m`, module `k` of the build, whose constants start at `start` in the environment, and
+/// install its Lean entries from there for the modules after it.
+#[allow(clippy::too_many_arguments)]
+fn write_artifact(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate::env::Const], jsonl: &str, module: &crate::parse::state::Module,
+    parser: &serde_json::Value, visibility: &serde_json::Value, region: Option<lean_rt::region::Compacted>) -> Result<(), String> {
+    use crate::artifact::Section;
+    let meta = &cx.e.m;
+    let names = &meta.st.names;
+    let name = |n| crate::record::name_json(names, n);
+    let renames = cx.renamed.get(&(k as u32)).into_iter().flatten().map(|&(stock, ours)| (name(stock), name(ours))).collect();
+    let data = ModuleData { imports: module.imports.clone(), parser: parser.clone(),
+        visibility: visibility.clone(), renames, recursion: cx.e.recursion_json(start) };
+    let data = serde_json::to_vec(&data).expect("module data");
+    let constants = super::write::Writer::checkpoint(&meta.st, consts, &meta.env);
+    let header = cx.artifacts.header(k);
+    let mut sections = vec![(Section::Constants, &constants[..]), (Section::Records, jsonl.as_bytes()), (Section::Module, &data[..])];
+    if let Some(region) = &region { sections.push((Section::Entries, &region.bytes)); }
+    let hash = crate::artifact::store(&cx.artifacts.dir, &header, &sections).map_err(|e| format!("storing the artifact: {e}"))?;
+    if let Some(region) = region {
+        let artifact = crate::artifact::Artifact::open(&cx.artifacts.dir, &hash)?;
+        crate::elab::lean_meta::install_module_entries(&mut cx.e, m, &artifact, region.immutable)?;
+    }
+    cx.artifacts.set(k, super::artifacts::Present::Built(hash));
+    Ok(())
 }
 
 /// The constants the constants `cs` mention, in their types and values.
