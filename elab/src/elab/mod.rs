@@ -309,8 +309,8 @@ pub struct Elab<C: Core> {
     pub m: C,
     reference: Syntax,
     messages: log::MessageLog,
-    /// The `addDecl` snapshot tasks that warn of a sorry (`Elab.async`): their references and constants.
-    sorry_tasks: Vec<(Syntax, Name)>,
+    /// The message logs of the command's snapshot tasks (`Core.logSnapshotTask`), in the order it started them.
+    task_logs: Vec<log::MessageLog>,
     pending_diagnostics: lean_meta::Captures,
     traces: lean_meta::traces::Traces,
     module_messages: log::ModuleMessages,
@@ -641,7 +641,7 @@ impl<C: Core> Elab<C> {
             m,
             reference: Syntax::missing(),
             messages: Default::default(),
-            sorry_tasks: Vec::new(),
+            task_logs: Vec::new(),
             pending_diagnostics: Default::default(),
             traces: Default::default(),
             module_messages: Default::default(),

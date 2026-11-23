@@ -36,22 +36,22 @@ impl<C: Core> Elab<C> {
         // the command's own (`elab_command` reports them at its end).
         let task = consts.len() == 1 && matches!(consts[0].kind, Kind::Thm { .. } | Kind::Def { .. } | Kind::Opaque { .. } | Kind::Axiom);
         if !realized && task && self.m.opts().elab_async {
-            self.sorry_tasks.push((reference.clone(), consts[0].name));
+            let outer = self.messages.clone();
+            self.isolate_messages()?;
+            let r = self.log_uses_sorry(reference, exprs);
+            let task = std::mem::replace(&mut self.messages, outer);
+            r?;
+            self.task_logs.push(task);
             return Ok(());
         }
         self.log_uses_sorry(reference, exprs)
     }
 
-    /// The messages of the `addDecl` snapshot tasks the command since `start` of `sorry_tasks` started, the constants'
-    /// sorry warnings, logged after the command's own.
-    pub(crate) fn report_sorry_tasks(&mut self, start: usize) -> R<()> {
-        for (reference, name) in self.sorry_tasks.split_off(start) {
-            let saved = self.replace_exporting(false);
-            let c = self.m.find(name).cloned();
-            self.set_exporting(saved);
-            let Some(c) = c else { continue };
-            let exprs: Vec<Expr> = std::iter::once(c.ty).chain(c.value()).collect();
-            self.log_uses_sorry(&reference, exprs)?;
+    /// The logs of the snapshot tasks the command started since `start` of `task_logs`, after the command's own
+    /// messages (`#guard_msgs`'s and the frontend's reporting order).
+    pub(crate) fn report_task_logs(&mut self, start: usize) -> R<()> {
+        for log in self.task_logs.split_off(start) {
+            self.append_messages(log)?;
         }
         Ok(())
     }
