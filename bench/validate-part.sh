@@ -42,8 +42,9 @@ declare -A rc_modules=(
 declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/CompStark [aeneas]=$s/aeneas-lib/backends/lean)
 # file_build BIN P DIR [MODULE...]: BIN's file build of project P into DIR, its log in DIR.log. The build runs in a
 # cgroup of its own (a scope of the user's systemd), and DIR/memory.json gets the peak of the anonymous memory charged to
-# it, the build's processes together, as peakCgroup (bench/cgroup-anon-peak.py): unlike the build's own samples of its
-# process tree's PSS, it misses no short peak of a child and does not depend on what earlier builds left in the page cache.
+# it, the build's processes together, as peakCgroup, and when the build reached it as peakCgroupMillis
+# (bench/cgroup-anon-peak.py): unlike the build's own samples of its process tree's PSS, it misses no short peak of a
+# child and does not depend on what earlier builds left in the page cache.
 file_build() {
   local bin=$1 p=$2 d=$3
   shift 3
@@ -55,7 +56,7 @@ file_build() {
     "$bin" build "${checkout[$p]}" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" \
     "$s/kernel-deps/$p.ndjson" "$d" "$@" > "$d.log" 2>&1 || echo "build failed: $p" >> "$d.log"
   if [ -s "$d.peak" ] && [ -s "$d/memory.json" ]; then
-    python3 -c 'import json, sys; p = sys.argv[1]; m = json.load(open(p)); m["peakCgroup"] = int(open(sys.argv[2]).read()); json.dump(m, open(p, "w"))' \
+    python3 -c 'import json, sys; p = sys.argv[1]; m = json.load(open(p)); m["peakCgroup"], m["peakCgroupMillis"] = map(int, open(sys.argv[2]).read().split()); json.dump(m, open(p, "w"))' \
       "$d/memory.json" "$d.peak"
   fi
   rm -f "$d.peak"
