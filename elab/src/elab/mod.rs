@@ -537,6 +537,12 @@ pub struct Elab<C: Core> {
     /// Realizations an asynchronous proof made that stay on its branch (not reserved names): the module's
     /// environment does not contain them, so map-declaration extensions export no entry of theirs.
     pub(in crate::elab) branch_only_realized: rustc_hash::FxHashSet<Name>,
+    /// The module's private realizations the public view finds through `allRealizations` only: `addDecl` leaves
+    /// them out of the public `asyncConstsMap` collection.
+    pub(in crate::elab) private_realizations: rustc_hash::FxHashSet<Name>,
+    /// The constants `addAndCompileUnsafe` added (`_unsafe_rec` cliques and `unsafe` definitions), which have no
+    /// realization context.
+    pub(in crate::elab) unsafe_cliques: rustc_hash::FxHashSet<Name>,
     equation_views: predef::EquationViews,
     /// The realizations on the current declaration's branch.
     pub(in crate::elab) branch_realized: rustc_hash::FxHashSet<Name>,
@@ -772,6 +778,8 @@ impl<C: Core> Elab<C> {
             async_realized: Default::default(),
             equation_views: Default::default(),
             branch_only_realized: Default::default(),
+            private_realizations: Default::default(),
+            unsafe_cliques: Default::default(),
             branch_realized: Default::default(),
             realized_undo: Vec::new(),
             realized_by: Default::default(),
