@@ -112,9 +112,9 @@ fn origin_eq(a: O, b: O) -> bool {
             return false;
         }
         if tag(a) == 0 {
-            return name_eq(ctor_get(a, 0), ctor_get(b, 0)) && *ctor_scalar(a, 1, 1) == *ctor_scalar(b, 1, 1);
+            return name_eq(Ref::from_raw(ctor_get(a, 0)), Ref::from_raw(ctor_get(b, 0))) && *ctor_scalar(a, 1, 1) == *ctor_scalar(b, 1, 1);
         }
-        name_eq(ctor_get(a, 0), ctor_get(b, 0))
+        name_eq(Ref::from_raw(ctor_get(a, 0)), Ref::from_raw(ctor_get(b, 0)))
     }
 }
 
@@ -132,8 +132,8 @@ fn key_eq(a: O, b: O) -> bool {
                 let (la, lb) = (ctor_get(a, 0), ctor_get(b, 0));
                 tag(la) == tag(lb) && lit_eq(ctor_get(la, 0), ctor_get(lb, 0))
             }
-            3 | 4 => name_eq(ctor_get(a, 0), ctor_get(b, 0)) && nat_eq(ctor_get(a, 1), ctor_get(b, 1)),
-            _ => name_eq(ctor_get(a, 0), ctor_get(b, 0)) && nat_eq(ctor_get(a, 1), ctor_get(b, 1)) && nat_eq(ctor_get(a, 2), ctor_get(b, 2)),
+            3 | 4 => name_eq(Ref::from_raw(ctor_get(a, 0)), Ref::from_raw(ctor_get(b, 0))) && nat_eq(ctor_get(a, 1), ctor_get(b, 1)),
+            _ => name_eq(Ref::from_raw(ctor_get(a, 0)), Ref::from_raw(ctor_get(b, 0))) && nat_eq(ctor_get(a, 1), ctor_get(b, 1)) && nat_eq(ctor_get(a, 2), ctor_get(b, 2)),
         }
     }
 }
@@ -593,7 +593,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
         }
         let mut unfold = Vec::new();
         let mut removed = false;
-        unsafe { phm_diff(b.map(|b| ctor_get(b, 3)), ctor_get(t, 3), &|x, y| name_eq(x, y), &mut unfold, &mut removed) };
+        unsafe { phm_diff(b.map(|b| ctor_get(b, 3)), ctor_get(t, 3), &|x, y| name_eq(Ref::from_raw(x), Ref::from_raw(y)), &mut unfold, &mut removed) };
         // `addLetDeclToUnfold` puts a `let` variable's name among the declarations (`isLetDeclToUnfold`).
         for (n, _, _) in unfold {
             match rt.host.hs.fvar_of.get(&NameKey(n)) {
@@ -687,8 +687,8 @@ pub struct SimprocsOf {
 /// Whether `sp` extends the default set in this environment's extension registry.
 fn default_simprocs(sp: O, sp_bases: &[(O, env::State)]) -> bool {
     let default_n = lean_rt::images::mk_name("simprocAttr");
-    let base = closest(sp_bases, sp, 2, &|x, y| unsafe { name_eq(x, y) });
-    let default = base.is_some_and(|j| unsafe { name_eq(sp_bases[j].0, default_n) });
+    let base = closest(sp_bases, sp, 2, &|x, y| unsafe { name_eq(Ref::from_raw(x), Ref::from_raw(y)) });
+    let default = base.is_some_and(|j| unsafe { name_eq(Ref::from_raw(sp_bases[j].0), Ref::from_raw(default_n)) });
     dec(default_n);
     default
 }

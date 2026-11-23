@@ -147,8 +147,16 @@ pub(super) struct CommandFrame {
 }
 
 impl CommandFrame {
+    /// The stack at the frame's entry, with the local entries the stack holds now at each depth: they are the
+    /// environment's (`crate::elab::local_entries`), and leave with the layers Lean code drops.
     pub(super) fn restore<C: Core>(self, elab: &mut Elab<C>) {
-        if let Some((current, outer)) = self.original {
+        if let Some((mut current, mut outer)) = self.original {
+            let now: Vec<&Scope> = elab.scopes.iter().map(|o| &o.saved).chain(std::iter::once(&elab.scope)).collect();
+            for (d, scope) in outer.iter_mut().map(|o| &mut o.saved).chain(std::iter::once(&mut current)).enumerate() {
+                if let Some(now) = now.get(d) {
+                    scope.take_local_entries(now);
+                }
+            }
             elab.scope = current;
             elab.scopes = outer;
             elab.scope_generation += 1;
@@ -235,6 +243,7 @@ pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: O) -> R<crate::meta::
     for (header, scope) in stack {
         outer.push(OuterScope { header, saved: std::mem::replace(&mut current, scope) });
     }
+    e.follow_lean_scopes(&outer, &current);
     let previous = (std::mem::replace(&mut e.scope, current), std::mem::replace(&mut e.scopes, outer));
     e.scope_generation += 1;
     if let Some(frame) = &mut rt.host.scope_frame {
