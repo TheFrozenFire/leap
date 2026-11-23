@@ -5,7 +5,7 @@ use super::{Meta, Opts};
 use crate::{env::{Env, Store}, info::{Info, UnificationHintScopes}, modules::ModuleSet, name::Name};
 
 pub(super) struct Parent {
-    revision: usize,
+    walk: crate::env::Walk,
     wf: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>>,
     structural: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::StructuralEqnInfo>>,
 }
@@ -192,23 +192,19 @@ impl Meta {
             }
         }
         let aux = if imported { super::aux::Snapshot::default() } else { self.aux.snapshot(&mut self.st) };
-        let (info, trie) = if imported && let (Some(modules), Some(visible)) = (&self.modules, &visible) {
-            let mut info = self.info.clone_module_view(&self.st.names, modules, visible, self.local.base);
-            let trie = std::mem::take(&mut info.inst_trie);
-            (info, trie)
+        let mut info = if imported && let (Some(modules), Some(visible)) = (&self.modules, &visible) {
+            self.info.clone_module_view(&self.st.names, modules, visible, self.local.base)
         } else {
-            let mut info = self.info.clone();
-            let mut trie = self.inst_trie.clone();
-            if imported {
-                for (j, keys) in self.local.entries.iter().enumerate().rev() {
-                    trie.pop(keys, (self.local.base + j) as u32);
-                }
-                info.instances.truncate(self.local.base);
-            }
-            (info, trie)
+            self.info.clone()
         };
-        let mut local = self.local.environment();
-        if imported { local.entries.clear(); }
+        let (trie, local) = if imported {
+            info.instances.truncate(self.local.base);
+            let mut local = super::localinst::LocalInsts::imported(&info);
+            local.base = info.instances.len();
+            (info.inst_trie.clone(), local)
+        } else {
+            (self.inst_trie.clone(), self.local.environment())
+        };
         let xcands = self.xcands.environment(info.instances.len());
         Environment {
             exporting: self.exporting,
@@ -255,11 +251,10 @@ impl Meta {
         inner.modules = env.modules.clone();
         inner.import_rank = env.rank.clone();
         inner.inst_trie = env.trie.clone();
-        let revision = inner.env.revision();
-        inner.env.select(env.revision);
+        let walk = inner.env.enter(env.revision);
         let wf = std::mem::replace(&mut inner.env.wf, env.wf.clone());
         let structural = std::mem::replace(&mut inner.env.structural, env.structural.clone());
-        inner.realization_parent = Some(Parent { revision, wf, structural });
+        inner.realization_parent = Some(Parent { walk, wf, structural });
         inner.hb.counted = inner.st.ex.local_len();
         inner.hb.core_init = lean_rt::obj::heartbeats();
         inner.environment_limit = env.constants;
@@ -271,8 +266,8 @@ impl Meta {
 
     pub fn restore_realization(&mut self, mut inner: Meta) {
         inner.restore(super::Saved { trail: 0, user_names: Default::default(), postponed: Vec::new(), undo: 0 });
-        let Parent { revision, wf, structural } = inner.realization_parent.take().expect("an isolated realization");
-        inner.env.select(revision);
+        let Parent { walk, wf, structural } = inner.realization_parent.take().expect("an isolated realization");
+        inner.env.leave(&walk);
         inner.env.wf = wf;
         inner.env.structural = structural;
         let mut membership = std::mem::take(&mut inner.ctx_membership);

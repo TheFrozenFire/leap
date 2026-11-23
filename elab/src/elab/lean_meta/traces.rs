@@ -92,6 +92,7 @@ pub(in crate::elab) enum Part<'a> {
     Values(&'a rustc_hash::FxHashMap<Name, Expr>),
     Default(Expr, &'a [Name]),
     Exception(&'a crate::meta::Ex),
+    Syntaxes(&'a [Syntax]),
 }
 
 impl Part<'_> {
@@ -150,6 +151,7 @@ impl Part<'_> {
                 inc(ex);
                 (15, ex)
             }
+            Self::Syntaxes(ss) => (16, arr(&ss.iter().map(|s| syntax::to_lean(host, s)).collect::<Vec<_>>())),
         };
         Ok(syntax::mk(tag, &[field]))
     }

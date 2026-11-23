@@ -51,8 +51,6 @@ impl Info {
     /// has a private name or not: Lean exports an instance on a private name only at the private level, and a default
     /// instance only when its constant is at the exported level, which an instance is when its name is not private.
     pub fn view(&mut self, names: &Names, sees: impl Fn(u32, bool) -> bool) {
-        self.priorities.clear();
-        self.view_prio.clear();
         self.red.clear();
         self.default_instances.clear();
         self.custom_eliminators.clear();
@@ -120,31 +118,14 @@ impl Info {
             }
         }
     }
-    /// The instance index of the visible instances from the exported keys. Re-registered instances keep their first
-    /// visible slot with the last visible priority.
+    /// Index the global entries and keep the namespace registration lists for later activation.
     fn build_instance_trie(&mut self, visible: &[bool]) {
-        let mut first: FxHashMap<Name, u32> = FxHashMap::default();
-        let mut last_prio: FxHashMap<Name, u32> = FxHashMap::default();
-        for (i, e) in self.instances.iter().enumerate() {
-            if visible[i] {
-                first.entry(e.name).or_insert(i as u32);
-                last_prio.insert(e.name, self.inst_prio[i]);
-            }
-        }
         self.inst_trie = crate::meta::discr::Trie::new();
-        self.inst_index.clear();
-        for (i, ks) in self.inst_keys.iter().enumerate() {
-            if !visible[i] {
-                continue;
+        self.scoped_instances.clear();
+        for (index, &visible) in visible.iter().enumerate() {
+            if visible {
+                self.register_instance_in_view(index as u32);
             }
-            let e = &self.instances[i];
-            self.inst_index.insert(e.name, i as u32);
-            if first[&e.name] == i as u32 {
-                self.inst_trie.insert(ks, i as u32);
-            }
-        }
-        for (e, _) in self.instances.iter_mut().zip(visible).filter(|(_, v)| **v) {
-            e.prio = last_prio[&e.name];
         }
     }
     /// `attribute [-simp]` in simp set `set` by module `module`: the declarations and directions `origins` erased
@@ -201,6 +182,10 @@ impl Info {
         let (flat, added) = (self.simp_sets.get(&n), self.simp_data.get(&n));
         (flat.is_some() || added.is_some()).then_some(SimpSetView { flat, added: added.map(|s| &**s), sees })
     }
+    pub(crate) fn instance_record_count(&self) -> usize {
+        self.inst_keys.len()
+    }
+
     /// The discrimination tree keys of the `i`-th instance.
     pub fn inst_keys(&self, i: usize) -> &[crate::meta::discr::Key] {
         &self.inst_keys[i]
@@ -274,7 +259,6 @@ impl Info {
                     synth_order: std::rc::Rc::new(synth_order.clone()), scope: *scope, module,
                 };
                 let keys = keys(names, &mut self.big_lits, ks);
-                self.inst_prio.push(e.prio);
                 self.instances.push(e);
                 self.inst_keys.push(keys);
             }
@@ -700,13 +684,12 @@ impl Clone for Info {
             red: self.red.clone(),
             instances: self.instances.clone(),
             inst_keys: self.inst_keys.clone(),
-            inst_prio: self.inst_prio.clone(),
             added: self.added.clone(),
             namespace_modules: self.namespace_modules.clone(),
             namespace_indexed: self.namespace_indexed,
             source_order: self.source_order.clone(),
             inst_trie: self.inst_trie.clone(),
-            inst_index: self.inst_index.clone(),
+            scoped_instances: self.scoped_instances.clone(),
             default_instances: self.default_instances.clone(),
             classes: self.classes.clone(),
             structures: self.structures.clone(),
@@ -739,8 +722,6 @@ impl Clone for Info {
             eqns: self.eqns.clone(),
             wf_rec: self.wf_rec.clone(),
             partial_fixpoint: self.partial_fixpoint.clone(),
-            view_prio: self.view_prio.clone(),
-            priorities: self.priorities.clone(),
             // The memo of module views belongs to the run, not to a saved environment.
             views: Default::default(),
         }
