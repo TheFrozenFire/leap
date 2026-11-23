@@ -273,9 +273,6 @@ def main():
             run([exporter, '--export-unsafe', 'Lean', *external], env, stdout=f)
     run([LEAN, '--run', HERE / 'ParseExport.lean', inputs / 'parse.jsonl', *targets], env)
     env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(ROOT / 'elab/lean-meta/.lake/build/lib/lean')
-    # The published closure is stock-equivalent: a module whose output differs from stock's is stood in for, so each
-    # module is measured on imports equivalent to stock's.
-    env['LEAP_BUILD_STAND_IN_INCOMPATIBLE'] = '1'
     build = out / 'build'
     build_cmd = [ROOT / 'elab/target/release/leap-elab', 'build', checkout, inputs / 'modules', inputs / 'meta',
                  inputs / 'parse.jsonl', inputs / 'kernel.ndjson', build]

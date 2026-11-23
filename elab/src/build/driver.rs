@@ -28,8 +28,8 @@ use std::path::Path;
 enum Status {
     Probed,
     Built { compatible: bool, first_difference: Option<String>, ir_difference: Option<String> },
-    /// Built, but its output differs from stock's (`first_difference`), and the build stands stock's version in for it
-    /// (`Cx::stand_in_incompatible`): its importers build on stock-equivalent imports.
+    /// Built, but its output differs from stock's (`first_difference`): the build stands stock's version in for it, so
+    /// that its importers build on imports equivalent to stock's.
     Incompatible { first_difference: String },
     Failed { stage: &'static str, command: Option<usize>, line: Option<usize>, kind: Option<String>, reason: String },
     Blocked { by: String },
@@ -249,8 +249,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     });
     startup_phase("parser tables", &mut phase);
     let mut cx = Cx { e, ps, parser_boot, export: pexport, unloaded: None, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(),
-        stock_parse, visibility, renamed: FxHashMap::default(), out: out.to_path_buf(), artifacts,
-        stand_in_incompatible: std::env::var_os("LEAP_BUILD_STAND_IN_INCOMPATIBLE").is_some_and(|v| v == "1") };
+        stock_parse, visibility, renamed: FxHashMap::default(), out: out.to_path_buf(), artifacts };
     // Parsers written in Lean run on the meta layer, for the elaborator, which stays in `cx` from here on.
     cx.ps.g.lean = Some(std::rc::Rc::new(crate::elab::syntax_cmds::lean_parsers::ElabLeanParsers::new(&mut cx.e)));
     if restored { crate::parse::cache::bind(&mut cx.ps); }
@@ -575,9 +574,6 @@ pub(super) struct Cx {
     pub(super) out: std::path::PathBuf,
     /// The build's module artifacts.
     pub(super) artifacts: super::artifacts::Artifacts,
-    /// Whether a built module whose output differs from stock's is stood in for by stock's
-    /// (`LEAP_BUILD_STAND_IN_INCOMPATIBLE=1`), as the dependency lane builds the closure it publishes.
-    stand_in_incompatible: bool,
 }
 
 pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
@@ -1247,7 +1243,7 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
         "missingRecords": r.missing_records, "extraRecords": r.extra_records,
         "renamed": r.renamed.iter().map(|(a, b)| [st.names.display(*a), st.names.display(*b)]).collect::<Vec<_>>(),
         "stockVisibility": stock_visibility, "visibility": our_visibility, "stockParser": stock_parser, "parser": our_parser});
-    if let Some(first_difference) = incompatibility.as_ref().filter(|_| cx.stand_in_incompatible) {
+    if let Some(first_difference) = &incompatibility {
         // The module's kernel transaction stays open: the stand-in rolls it back.
         std::fs::write(cx.out.join(format!("{m}.diff.json")), format!("{}\n", diff(serde_json::Value::Null))).expect("write the module's differences");
         return Status::Incompatible { first_difference: first_difference.clone() };
