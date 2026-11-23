@@ -17,6 +17,7 @@ use crate::env::{Decl, Environment, Identity, Kind, NameKey};
 use crate::expr_ast::Node;
 use crate::storage::Map;
 use crate::term::{Expr, Name, Terms};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// The name component of copies.
@@ -26,6 +27,10 @@ pub(crate) const COPY: &str = "_leap_copy";
 pub(crate) struct ModuleViews {
     /// The ordinal of each module entered, by the caller's module index.
     modules: Map<u32, u32>,
+    ordinals_by_name: Map<Arc<str>, u32>,
+    names: Vec<Arc<str>>,
+    /// Direct requirements, by ordinal, used to order mutually subsuming copies.
+    parents: Vec<Vec<u32>>,
     /// Each module's import closure, itself included, as a bitset over ordinals.
     closures: Vec<Vec<u64>>,
     /// The number of base modules, which take the first ordinals.
@@ -70,6 +75,7 @@ pub(crate) struct ViewsMark {
 impl ModuleViews {
     pub(crate) fn begin(&mut self) -> ViewsMark {
         self.modules.begin();
+        self.ordinals_by_name.begin();
         self.owner.begin();
         self.declaration_rows.begin();
         self.copies.begin();
@@ -79,6 +85,7 @@ impl ModuleViews {
     /// Keep the changes since `mark`; the view ends with the checkpoint that entered it.
     pub(crate) fn commit(&mut self, mark: &ViewsMark) {
         self.modules.commit();
+        self.ordinals_by_name.commit();
         self.owner.commit();
         self.declaration_rows.commit();
         self.copies.commit();
@@ -93,12 +100,15 @@ impl ModuleViews {
     }
     pub(crate) fn rollback(&mut self, t: &Terms, env: &Environment, mark: ViewsMark) {
         self.modules.rollback();
+        self.ordinals_by_name.rollback();
         self.owner.rollback();
         self.declaration_rows.rollback();
         self.copies.rollback();
         self.copy_of.rollback();
         self.closures.truncate(mark.closures);
         self.identities.truncate(mark.closures);
+        self.names.truncate(mark.closures);
+        self.parents.truncate(mark.closures);
         self.repeated.truncate(mark.repeated);
         self.current = mark.current;
         self.next_row = mark.next_row;
@@ -118,17 +128,19 @@ impl ModuleViews {
         self.local = Map::default();
         self.minted = Map::default();
     }
-    fn add_module(&mut self, module: u32, imports: &[u32]) -> Result<u32> {
-        if self.modules.contains_key(&module) {
-            return Err(format!("module {module} is entered already").into());
+    fn add_module(&mut self, module: u32, name: &str, imports: &[u32]) -> Result<u32> {
+        if self.modules.contains_key(&module) || self.ordinals_by_name.contains_key(name) {
+            return Err(format!("module {name} is entered already").into());
         }
         let ordinal = u32::try_from(self.closures.len()).map_err(|_| "too many modules")?;
         let mut closure = vec![0u64; ordinal as usize / 64 + 1];
         closure[ordinal as usize / 64] |= 1 << (ordinal % 64);
+        let mut parents = Vec::with_capacity(imports.len());
         for &i in imports {
             let Some(&o) = self.modules.get(&i) else {
                 return Err(format!("module {module} imports module {i}, which is not entered").into());
             };
+            parents.push(o);
             let imported = &self.closures[o as usize];
             let mut w = 0;
             while w < imported.len() {
@@ -139,6 +151,10 @@ impl ModuleViews {
         self.closures.push(closure);
         self.identities.push(self.native_modules.get(&module).cloned());
         self.modules.insert(module, ordinal);
+        let name: Arc<str> = Arc::from(name);
+        self.ordinals_by_name.insert(name.clone(), ordinal);
+        self.names.push(name);
+        self.parents.push(parents);
         Ok(ordinal)
     }
     fn visible(&self, n: Name) -> bool {
@@ -150,9 +166,10 @@ impl ModuleViews {
     /// Build the current view's resolution of every repeated display name.
     fn select_all(&mut self, t: &Terms, env: &Environment) -> Result<()> {
         let mut i = 0;
+        let mut ranks = None;
         while i < self.repeated.len() {
             let display = self.repeated[i];
-            if let Some(chosen) = self.select(t, env, display)?
+            if let Some(chosen) = self.select(t, env, display, &mut ranks)?
                 && chosen != display
             {
                 self.local.insert(display, chosen);
@@ -165,7 +182,7 @@ impl ModuleViews {
         Ok(())
     }
     /// The declaration of `display` the current view sees, as stock's import keeps one of several copies.
-    fn select(&self, t: &Terms, env: &Environment, display: Name) -> Result<Option<Name>> {
+    fn select(&self, t: &Terms, env: &Environment, display: Name, ranks: &mut Option<Vec<usize>>) -> Result<Option<Name>> {
         let copies = &self.copies[&display];
         let mut chosen: Option<Name> = None;
         let mut i = 0;
@@ -177,7 +194,15 @@ impl ModuleViews {
             }
             chosen = match chosen {
                 None => Some(c),
-                Some(prev) if subsumes(t, env, c, prev) => Some(c),
+                Some(prev) if subsumes(t, env, c, prev) => {
+                    if subsumes(t, env, prev, c) {
+                        let ranks = ranks.get_or_insert_with(|| self.canonical_ranks());
+                        let rank = |name| self.owner.get(&name).map_or(0, |&owner| ranks[owner as usize]);
+                        Some(if rank(c) > rank(prev) { c } else { prev })
+                    } else {
+                        Some(c)
+                    }
+                }
                 Some(prev) if subsumes(t, env, prev, c) => Some(prev),
                 Some(_) => {
                     return Err(crate::error::Error::structured(
@@ -188,6 +213,39 @@ impl ModuleViews {
             };
         }
         Ok(chosen)
+    }
+    /// Canonical topological order of the current closure, with logical names breaking ties.
+    fn canonical_ranks(&self) -> Vec<usize> {
+        let current = self.current.expect("a module view is active") as usize;
+        let closure = &self.closures[current];
+        let mut indegree = vec![0; current + 1];
+        let mut dependents = vec![Vec::new(); current + 1];
+        let mut ready = BTreeSet::new();
+        for module in 0..=current {
+            if closure[module / 64] & (1 << (module % 64)) == 0 {
+                continue;
+            }
+            for &parent in &self.parents[module] {
+                dependents[parent as usize].push(module);
+            }
+            indegree[module] = self.parents[module].len();
+            if indegree[module] == 0 {
+                ready.insert((self.names[module].as_ref(), module));
+            }
+        }
+        let mut ranks = vec![0; current + 1];
+        let mut rank = 1;
+        while let Some((_, module)) = ready.pop_first() {
+            ranks[module] = rank;
+            rank += 1;
+            for &next in &dependents[module] {
+                indegree[next] -= 1;
+                if indegree[next] == 0 {
+                    ready.insert((self.names[next].as_ref(), next));
+                }
+            }
+        }
+        ranks
     }
     /// Record `n`, just installed, as the current module's, and as a copy of its display name `display`.
     fn register(&mut self, n: Name, display: Name, env: &Environment) {
@@ -303,18 +361,19 @@ impl Input {
         None
     }
 
-    /// Enter the dependencies' modules once, before any other: module `i` imports `imports[i]`, modules entered
+    /// Enter the named dependencies' modules once, before any other: each entry imports modules entered
     /// before it. Base declarations stay visible everywhere unless [`Input::base_owner`] gives them a module.
-    pub fn base_modules(&mut self, imports: &[Vec<u32>]) -> Result<()> {
+    pub fn base_modules(&mut self, modules: &[(String, Vec<u32>)]) -> Result<()> {
         if self.views.closures.len() != 0 {
             return Err("base modules must be entered first".into());
         }
         let mut i = 0;
-        while i < imports.len() {
-            self.views.add_module(i as u32, &imports[i])?;
+        while i < modules.len() {
+            let (name, imports) = &modules[i];
+            self.views.add_module(i as u32, name, imports)?;
             i += 1;
         }
-        self.views.base = imports.len();
+        self.views.base = modules.len();
         Ok(())
     }
     /// The base declaration `n` belongs to base module `module`: only modules importing it see `n`. Give it before
@@ -338,14 +397,17 @@ impl Input {
     /// modules entered and committed before. It requires an active checkpoint; the view lasts until that checkpoint
     /// closes, whose commit keeps the module importable and whose rollback forgets it. Two visible copies of a name,
     /// neither subsuming the other, are an import clash.
-    pub fn enter_module(&mut self, module: u32, imports: &[u32]) -> Result<()> {
+    pub fn enter_module(&mut self, module: u32, name: &str, imports: &[u32]) -> Result<()> {
         if self.transaction.is_none() {
             return Err("entering a module requires an active checkpoint".into());
         }
         if self.views.current.is_some() {
             return Err("a module is entered already".into());
         }
-        let ordinal = self.views.add_module(module, imports)?;
+        if self.native_module_name(module).is_some_and(|expected| expected != name) {
+            return Err("module name differs from its registered artifact identity".into());
+        }
+        let ordinal = self.views.add_module(module, name, imports)?;
         self.views.current = Some(ordinal);
         self.views.direct_imports.extend_from_slice(imports);
         self.clear_dependencies();

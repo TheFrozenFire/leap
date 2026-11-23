@@ -119,7 +119,7 @@ impl Stripe {
         let (mut checked, unsafe_defs): (Vec<_>, Vec<_>) = meta.env.since(first).partition(|c| !c.unsafe_);
         checked.extend(unsafe_defs);
         let kernel = meta.kernel.as_mut().expect("checkpoint imports use the kernel");
-        kernel.begin_module(index, imports).expect("enter checkpoint module in kernel");
+        kernel.begin_module(index, module, imports).expect("enter checkpoint module in kernel");
         kernel.check(&meta.st, &meta.env, &checked).expect("check checkpoint module");
         let refusals = kernel.take_refusals();
         if !refusals.is_empty() {

@@ -21,11 +21,9 @@ fn module<'a>(index: u32, name: &'a str, imports: &'a [Import<'a>]) -> Module<'a
     }
 }
 
-fn begin(input: &mut Input, module: &Module<'_>, direct: &[u32]) -> Checkpoint {
+fn begin(input: &mut Input, module: &Module<'_>) -> Checkpoint {
     input.name_native_module(module.index, module.name).unwrap();
-    let checkpoint = input.checkpoint().unwrap();
-    input.enter_module(module.index, direct).unwrap();
-    checkpoint
+    input.begin_module_artifact(module).unwrap()
 }
 
 fn import(input: &mut Input, module: &Module<'_>, section: &Section) {
@@ -55,7 +53,7 @@ fn axiom(input: &mut Input, display: &str, ty: Expr) -> Name {
 }
 
 fn foundation(input: &mut Input, module: &Module<'_>) -> Section {
-    let checkpoint = begin(input, module, &[]);
+    let checkpoint = begin(input, module);
     let prop = input.t.node(Node::Sort(0));
     let claim = axiom(input, "Claim", prop);
     let claim = input.t.constant(claim, &[]);
@@ -93,8 +91,8 @@ fn foundation(input: &mut Input, module: &Module<'_>) -> Section {
         .unwrap()
 }
 
-fn dependent(input: &mut Input, module: &Module<'_>, direct: &[u32]) -> Section {
-    let checkpoint = begin(input, module, direct);
+fn dependent(input: &mut Input, module: &Module<'_>) -> Section {
+    let checkpoint = begin(input, module);
     let prop = input.t.node(Node::Sort(0));
     let claim = input.env.name("Claim");
     let claim = input.visible_constant(claim);
@@ -144,11 +142,11 @@ fn committed_sections_replay_over_relocated_imports() {
         direct: Some(0),
     }];
     let original = module(2, "Consumer", &deps);
-    let second = dependent(&mut producer, &original, &[1]);
+    let second = dependent(&mut producer, &original);
 
     let mut consumer = input();
     let unrelated = consumer.checkpoint().unwrap();
-    consumer.enter_module(90, &[]).unwrap();
+    consumer.enter_module(90, "Unrelated", &[]).unwrap();
     let prop = consumer.t.node(Node::Sort(0));
     let other_claim = axiom(&mut consumer, "Claim", prop);
     let other_claim_type = consumer.t.constant(other_claim, &[]);
@@ -186,7 +184,7 @@ fn committed_sections_replay_over_relocated_imports() {
 
     let count = consumer.count;
     let checkpoint = consumer.checkpoint().unwrap();
-    consumer.enter_module(20, &[19]).unwrap();
+    consumer.enter_module(20, "Redeclaration", &[19]).unwrap();
     let theorem = consumer.env.name("AliasProof");
     let proof = consumer.env.name("Claim.proof");
     let proof = consumer.visible_constant(proof);
@@ -206,14 +204,14 @@ fn committed_sections_replay_over_relocated_imports() {
 
     let mut rebuilt = input();
     let unrelated = rebuilt.checkpoint().unwrap();
-    rebuilt.enter_module(90, &[]).unwrap();
+    rebuilt.enter_module(90, "Unrelated", &[]).unwrap();
     let prop = rebuilt.t.node(Node::Sort(0));
     let other_claim = axiom(&mut rebuilt, "Claim", prop);
     let other_claim_type = rebuilt.t.constant(other_claim, &[]);
     axiom(&mut rebuilt, "Claim.proof", other_claim_type);
     rebuilt.commit_checkpoint(&unrelated).unwrap();
     import(&mut rebuilt, &module(18, "Foundation", &[]), &first);
-    let actual = dependent(&mut rebuilt, &module(19, "Consumer", &deps), &[18]);
+    let actual = dependent(&mut rebuilt, &module(19, "Consumer", &deps));
     assert_eq!(actual.bytes, second.bytes);
 }
 
@@ -275,7 +273,7 @@ fn rejects_a_manifest_that_changes_the_import_identity() {
         direct: Some(0),
     }];
     let source = module(2, "Consumer", &imports);
-    let section = dependent(&mut producer, &source, &[1]);
+    let section = dependent(&mut producer, &source);
 
     let mut reader = input();
     import(&mut reader, &base, &first);
@@ -349,7 +347,7 @@ fn shared_universe_dag_does_not_require_recursive_validation() {
 fn replay_keeps_same_block_references_and_provenance() {
     let module = module(9, "Recursive", &[]);
     let mut producer = input();
-    let checkpoint = begin(&mut producer, &module, &[]);
+    let checkpoint = begin(&mut producer, &module);
     let ty = producer.t.node(Node::Sort(0));
     let left = producer.env.name("left");
     let right = producer.env.name("right");

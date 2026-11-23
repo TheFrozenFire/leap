@@ -265,8 +265,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             Ok(mut kernel) => {
                 // The dependencies' import graph: the kernel's base modules, before any module of the build.
                 let ms = cx.e.m.modules.as_ref().expect("the build's modules");
-                let imports = (0..layout.deps as u32).map(|i| ms.import_indices(i)).collect();
-                match kernel.base_modules(imports) {
+                let modules = (0..layout.deps).map(|i| (layout.names[i].clone(), ms.import_indices(i as u32))).collect();
+                match kernel.base_modules(modules) {
                     Ok(()) => { cx.e.m.kernel = Some(kernel); None }
                     Err(reason) => Some(reason),
                 }
@@ -597,7 +597,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     let index = ms.current.expect("the module entered");
     let imports = ms.import_indices(index);
     if let Some(kernel) = &mut cx.e.m.kernel {
-        if let Err(reason) = kernel.begin_module(index, imports) {
+        if let Err(reason) = kernel.begin_module(index, m, imports) {
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
         }
     }
@@ -1010,7 +1010,7 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     // The stand-in is a module of its own for the kernel, under its own index and the imports re-pointed to it.
     let imports = meta.modules.as_ref().expect("the build's modules").import_indices(stand_in_mod);
     let checked = match (&mut meta.kernel, &cx.unloaded) {
-        (Some(k), _) => k.begin_module(stand_in_mod, imports)
+        (Some(k), _) => k.begin_module(stand_in_mod, m, imports)
             .and_then(|()| k.check(&meta.st, &meta.env, &added))
             .and_then(|()| k.commit_module())
             .inspect_err(|_| { let _ = k.rollback_module(); }),

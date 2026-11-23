@@ -35,8 +35,9 @@ fn theorem(input: &mut Input, name: Name, ty: Expr, value: Expr) -> Result<()> {
 
 /// Build module `module` importing `imports`, committed when `body` succeeds and rolled back otherwise.
 fn module(input: &mut Input, module: u32, imports: &[u32], body: impl FnOnce(&mut Input) -> Result<()>) -> Result<()> {
+    let name = input.native_module_name(module).map(str::to_owned).unwrap_or_else(|| format!("Module{module:010}"));
     let cp = input.checkpoint().unwrap();
-    let result = input.enter_module(module, imports).and_then(|()| body(input));
+    let result = input.enter_module(module, &name, imports).and_then(|()| body(input));
     match result {
         Ok(()) => input.commit_checkpoint(&cp),
         Err(e) => {
@@ -145,6 +146,26 @@ fn subsumed_copies_are_one_declaration() {
 }
 
 #[test]
+fn equivalent_copies_follow_the_canonical_import_order() {
+    for order in [[1, 2], [2, 1]] {
+        let mut b = base();
+        let claim = b.input.env.name("realized");
+        module(&mut b.input, 9, &[], |_| Ok(())).unwrap();
+        let mut expected = 0;
+        for owner in order {
+            let parents: &[u32] = if owner == 1 { &[9] } else { &[] };
+            module(&mut b.input, owner, parents, |input| {
+                let name = input.declaration_name(claim);
+                if owner == 1 { expected = name; }
+                theorem(input, name, b.p, b.hp)
+            }).unwrap();
+        }
+        // Module 2 is ready first. Module 1 is ready after its parent 9.
+        assert_eq!(resolved(&mut b.input, 10, &[1, 2], claim), expected);
+    }
+}
+
+#[test]
 fn a_rolled_back_module_is_forgotten() {
     let mut b = base();
     let n = b.input.env.name("forall_const._simp_2");
@@ -236,7 +257,7 @@ fn subsumption_compares_statements_by_structure() {
 fn base_declarations_belong_to_the_base_module_given() {
     let mut b = base();
     let n = b.input.env.name("hp");
-    b.input.base_modules(&[vec![], vec![]]).unwrap();
+    b.input.base_modules(&[("Base0".into(), vec![]), ("Base1".into(), vec![])]).unwrap();
     b.input.base_owner(n, 1).unwrap();
     let (q, hq) = (b.q, b.hq);
     let mut copy = 0;
@@ -256,7 +277,7 @@ fn base_declarations_belong_to_the_base_module_given() {
 fn giving_a_base_owner_again_does_nothing() {
     let mut b = base();
     let n = b.input.env.name("hp");
-    b.input.base_modules(&[vec![], vec![]]).unwrap();
+    b.input.base_modules(&[("Base0".into(), vec![]), ("Base1".into(), vec![])]).unwrap();
     b.input.base_owner(n, 1).unwrap();
     b.input.base_owner(n, 1).unwrap();
     assert!(b.input.base_owner(n, 0).is_err());

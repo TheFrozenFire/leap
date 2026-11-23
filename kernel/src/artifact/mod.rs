@@ -128,6 +128,30 @@ impl ResolvedImports {
 }
 
 impl Input {
+    /// Enter a native module over the committed artifacts in its resolved import closure.
+    pub fn begin_module_artifact(&mut self, module: &Module<'_>) -> Result<Checkpoint> {
+        let imports = ResolvedImports::new(self, module)?;
+        self.open_module_artifact(module, &imports)
+    }
+
+    fn open_module_artifact(
+        &mut self,
+        module: &Module<'_>,
+        imports: &ResolvedImports,
+    ) -> Result<Checkpoint> {
+        self.ensure_quiescent()
+            .map_err(|_| "kernel artifact entry requires a quiescent input")?;
+        if self.native_module_name(module.index) != Some(module.name) {
+            return Err("kernel artifact entry requires its registered module name".into());
+        }
+        let checkpoint = self.checkpoint()?;
+        if let Err(error) = self.enter_module(module.index, module.name, &imports.direct) {
+            self.rollback(checkpoint)?;
+            return Err(error);
+        }
+        Ok(checkpoint)
+    }
+
     /// Commit an entered native module and write its kernel-owned section.
     pub fn commit_module_artifact(
         &mut self,
@@ -171,8 +195,6 @@ impl Input {
         bytes: &[u8],
         expected_hash: Digest,
     ) -> Result<Provenance> {
-        self.ensure_quiescent()
-            .map_err(|_| "kernel artifact replay requires a quiescent input")?;
         if section_hash(bytes) != expected_hash {
             return Err("kernel artifact section hash mismatch".into());
         }
@@ -180,14 +202,8 @@ impl Input {
         let mut reader = Reader::new(bytes);
         let provenance =
             manifest::read(&mut reader, module.name, &module.toolchain, module.imports)?;
-        if self.native_module_name(module.index) != Some(module.name) {
-            return Err("kernel artifact replay requires its registered module name".into());
-        }
-
-        let checkpoint = self.checkpoint()?;
-        let result = self
-            .enter_module(module.index, &imports.direct)
-            .and_then(|()| replay(self, reader, &imports));
+        let checkpoint = self.open_module_artifact(module, &imports)?;
+        let result = replay(self, reader, &imports);
         let (rows, addresses) = match result {
             Ok(result) => result,
             Err(error) => {

@@ -1483,7 +1483,7 @@ fn value_fingerprints_follow_declaration_identities() {
         }
         i.name_native_module(0, "M").unwrap();
         let _module = i.checkpoint().unwrap();
-        i.enter_module(0, &[]).unwrap();
+        i.enter_module(0, "M", &[]).unwrap();
         let prop = i.t.node(Node::Sort(0));
         let c = i.env.name("C");
         let one = i.t.succ(0);
