@@ -1,5 +1,5 @@
 //! Command messages in emission order, shared by native and interpreted elaboration.
-use super::{Elab, lean_meta::{LeanMessage, LeanMessageLog}};
+use super::{Elab, lean_meta::{LeanMessage, LeanMessageLog, LeanSnapshotTasks}};
 use crate::{core::Core, meta::{Ex, R}, syntax::Syntax};
 use std::rc::Rc;
 
@@ -60,11 +60,15 @@ impl ModuleMessages {
     }
 }
 
-/// Saving a branch shares the log. A later restore can revisit either branch.
+/// Saving a branch shares the log. A later restore can revisit either branch. The command's snapshot tasks go with
+/// its messages, as both are in Lean's `Core.State` and `SavedState.restore` restores both.
 #[derive(Default, Clone)]
 pub(super) struct MessageLog {
     entries: Option<Rc<Entries>>,
     pub(super) lean: Option<LeanMessageLog>,
+    /// The snapshot tasks logged so far; `None` when there are none or, in a native call from Lean code, when they
+    /// are the caller's still.
+    pub(super) snapshot_tasks: Option<LeanSnapshotTasks>,
 }
 
 #[derive(Default, Clone)]
@@ -201,8 +205,14 @@ impl<C: Core> Elab<C> {
         self.emit_range(&reference, pos, end, Severity::Error, text.into(), None)
     }
 
+    /// The end of the command: the messages of its snapshot tasks after its own (stock's frontend reports a
+    /// command's snapshot tree in that order), all of them the module's; its errors.
     pub(crate) fn command_logged_errors(&mut self) -> Vec<String> {
-        let errors = self.messages.errors_since(0);
+        let reported = self.report_snapshot_tasks();
+        let mut errors = self.messages.errors_since(0);
+        if let Err(e) = reported {
+            errors.push(format!("snapshot tasks: {e}"));
+        }
         let messages = std::mem::take(&mut self.messages);
         for line in Self::module_lines(&messages) {
             self.module_messages.push(line);

@@ -1,6 +1,9 @@
 //! Lean's `warnIfUsesSorry` (`AddDecl.lean`), which `addDecl` runs on the declaration it adds: with `warn.sorry` and
 //! no error logged yet, a declaration that mentions `sorryAx` gets the warning "declaration uses `s`", tagged
-//! `hasSorry`, for its first synthetic `sorry`, else its first one, in `Declaration.forEachSorryM`'s order.
+//! `hasSorry`, for its first synthetic `sorry`, else its first one, in `Declaration.forEachSorryM`'s order. Under
+//! `Elab.async`, `addDecl` checks a single definition, theorem, opaque or axiom in a task of its own, which logs the
+//! warning (`Elab::as_snapshot`); other declarations it checks where it is called. A realization's warning is in
+//! the snapshot task its `realizeConst` reports.
 use super::Elab;
 use crate::core::Core;
 use crate::env::Const;
@@ -9,6 +12,13 @@ use crate::meta::msg_data::MsgData;
 use crate::meta::{Ctx, R};
 use crate::name::Name;
 use crate::syntax::Syntax;
+
+/// Whether `addDecl` checks the declaration of `consts` in a task under `Elab.async` (`addDeclCore`'s
+/// `addConstAsync` cases).
+fn checked_in_task(consts: &[&Const]) -> bool {
+    matches!(consts, [c] if matches!(c.kind, crate::env::Kind::Def { .. } | crate::env::Kind::Thm { .. }
+        | crate::env::Kind::Opaque { .. } | crate::env::Kind::Axiom))
+}
 
 impl<C: Core> Elab<C> {
     /// `addDecl`'s `warnIfUsesSorry` at `reference` for the declaration of the constants `consts`.
@@ -45,7 +55,9 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         let msg = self.msg(MsgData::Tagged(has_sorry, Box::new(crate::md!["declaration uses `", s, "`"])));
         self.m.set_lctx(saved);
-        self.log_at(reference, super::log::Severity::Warning, msg)
+        let log = |me: &mut Self| me.log_at(reference, super::log::Severity::Warning, msg);
+        // A realization reports what it logs in a snapshot task (`realizeConst`'s `realizeAndReport`).
+        if realized || self.m.opts().elab_async && checked_in_task(consts) { self.as_snapshot(log) } else { log(self) }
     }
 
     /// `Meta.forEachSorryM` (`forEachExpr'`): the sorries of `e` in visiting order, binder types before the bodies

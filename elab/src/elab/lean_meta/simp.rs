@@ -1111,7 +1111,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
         };
         let cached = env::State(ctx.lean_thms.as_ref().filter(|t| same_sets(t)).map_or(bx(0), |t| some(t.thms.0)));
         let full = env::State(current.as_ref().map_or(bx(0), |t| some(t.0)));
-        let initial_messages = super::messages::current(rt)?;
+        let initial_messages = super::messages::current_logs(rt)?;
         let entry = rt.host.fns.simp_callback_env;
         let args = [config.argument(rt, entry, 0), user.argument(rt, entry, 1), full.argument(rt, entry, 2), cached.argument(rt, entry, 3),
             mk.argument(rt, entry, 4), spec.argument(rt, entry, 5), bx(0) as u64];

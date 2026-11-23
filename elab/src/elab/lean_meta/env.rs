@@ -4925,9 +4925,10 @@ lean_rt::prim! {
 }
 
 /// Lean's `warnIfUsesSorry (decl)` of `addDecl (decl) (forceExpose)` in the caller's Core context and state (`a`,
-/// borrowed): the exception's result when it throws.
+/// borrowed), in a snapshot task where `addDecl` checks in a task (`Leap.addDeclWarnIfUsesSorry`): the exception's
+/// result when it throws.
 fn warn_if_uses_sorry<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<Option<u64>> {
-    let f = super::fun(rt, "Lean.warnIfUsesSorry");
+    let f = super::fun(rt, "Leap.addDeclWarnIfUsesSorry");
     let r = rt.call_borrowing(f, &[a[0], a[2], a[3], bx(0) as u64])? as O;
     if unsafe { tag(r) } != 0 {
         return Ok(Some(r as u64));
@@ -5148,6 +5149,14 @@ lean_rt::prim! {
     }
 }
 
+/// Put `value` (owned) in the reference cell `cell`, releasing what it held.
+fn replace_cell(cell: O, value: O) {
+    unsafe {
+        let old = std::mem::replace(&mut *cell_val(cell), value);
+        dec(old);
+    }
+}
+
 /// `realizeConst` with the arguments `a` (borrowed) but `realize`.
 fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u64> {
     let n = native_name(&mut rt.host, a[1] as O);
@@ -5177,7 +5186,19 @@ fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u6
     for &state_or_context in &args[1..4] {
         inc(state_or_context);
     }
+    // The realization logs in a state of its own, reported as a snapshot task of the caller's (`realizeAndReport`).
+    let state = a[6] as O;
+    let outer = State::retain(unsafe { *cell_val(state) });
+    let begin = super::fun(rt, "Leap.realizationState");
+    replace_cell(state, rt.call_borrowing(begin, &[outer.0 as u64])? as O);
     let r = rt.apply(realize.into_raw(), &args);
+    let end = super::fun(rt, "Leap.endRealizationState");
+    let inner = unsafe { *cell_val(state) };
+    let ended = rt.call_borrowing(end, &[outer.0 as u64, inner as u64, a[5], bx(0) as u64]);
+    let r = match ended {
+        Ok(s) => { replace_cell(state, s as O); r }
+        Err(e) => Err(e),
+    };
     rt.host.realizing.pop();
     super::boundary::set_core_decl_ngen(a[6] as O, caller_gen);
     advance_decl_ngen(a[6] as O)?;

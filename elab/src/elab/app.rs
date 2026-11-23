@@ -108,11 +108,13 @@ pub(super) struct ElabBranch<S> {
 type AppResults<S> = Vec<(R<Expr>, Option<ElabBranch<S>>)>;
 
 /// The elaboration state of the running Lean task that its native calls keep while Lean code they called runs: its
-/// term state, the messages its calls logged and the settings its frames set. Each task has its own, as a thread of
-/// its own has in stock (`Elab::swap_task_term`).
+/// term state, the messages, snapshot tasks, info trees and traces its calls recorded and the settings its frames
+/// set. Each task has its own, as a thread of its own has in stock (`Elab::swap_task_term`).
 pub(crate) struct TaskTerm {
     reference: Syntax,
     messages: super::log::MessageLog,
+    info: super::info_tree::State,
+    traces: super::lean_meta::traces::Traces,
     pending: super::Pending,
     level_errors: super::level_errors::LevelErrors,
     synth: super::Synth,
@@ -528,6 +530,8 @@ impl<C: Core> Elab<C> {
         TaskTerm {
             reference: self.reference.clone(),
             messages: Default::default(),
+            info: super::info_tree::State { enabled: self.info.enabled, ..Default::default() },
+            traces: Default::default(),
             pending: self.pending.clone(),
             level_errors: self.level_errors.clone(),
             synth: self.synth.clone(),
@@ -559,7 +563,7 @@ impl<C: Core> Elab<C> {
     pub(crate) fn swap_task_term(&mut self, t: &mut TaskTerm) {
         use std::mem::swap;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut self.$f, &mut t.$f);)* } }
-        fields!(reference, messages, pending, level_errors, synth, synth_refs, level_names, next_param_idx, mvar_errors,
+        fields!(reference, messages, info, traces, pending, level_errors, synth, synth_refs, level_names, next_param_idx, mvar_errors,
             may_postpone, err_to_sorry, check_deprecated, tactic_recover, heed_elab_as_elim, depth, discarding_errors,
             term_reader, auto_bound, auto_bound_forbidden, in_pattern, holes_as_synthetic_opaque, ignore_tc_failures,
             save_rec_app_syntax, suppress_elab_errors, pattern_refinement);

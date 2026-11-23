@@ -304,7 +304,15 @@ fn branch_worklist<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
     run_worklist(rt, args, "Leap.solveBranchAssignments")
 }
 
+/// `Lean.compileDecls (decls) (logErrors)` in the caller's Core context and state (all borrowed), run where it is
+/// called (`Leap.compileDeclsInPlace`).
+fn compile_decls<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let f = crate::elab::lean_meta::fun(rt, "Leap.compileDeclsInPlace");
+    rt.call_borrowing(f, a)
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over("Lean.compileDecls", compile_decls, Own::Borrow);
     rt.over("_private.Lean.Compiler.LCNF.InferBorrow.0.Lean.Compiler.LCNF.infer", borrow_worklist, Own::Borrow);
     rt.over("Lean.Compiler.LCNF.UnreachableBranches.inferMain", branch_worklist, Own::Borrow);
     rt.over_typed("Lean.hasNeverExtractAttribute", never_extract::<C>());

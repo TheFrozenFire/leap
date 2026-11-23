@@ -36,7 +36,7 @@ pub(super) use options::SavedOptions;
 
 pub(crate) use messages::StructuredMessage;
 pub(super) use messages::Captures;
-pub(super) use messages::{LeanMessage, LeanMessageLog, has_errors};
+pub(super) use messages::{LeanMessage, LeanMessageLog, LeanSnapshotTasks, has_errors};
 mod options;
 mod term_reader;
 pub(super) use term_reader::TermReader;
@@ -320,14 +320,17 @@ fn retain_from<T>(v: &mut Vec<T>, at: usize, keep: impl Fn(&T) -> bool) {
 type TaskMark = (usize, usize, usize, usize, Vec<usize>, Option<crate::meta::Heartbeats>);
 
 /// What a Lean task's elaboration has of its own while another task runs, as a thread of its own has in stock: the
-/// world of metavariable assignments it is in (relative to `Core::origin`, `None` for a task that has not run, which
-/// continues the world of the task that starts it), the elaborator's term state and the engine's registers, the
-/// synchronized contexts with the names they declared, and the host's state of the native calls running in it. A
-/// switch between tasks exchanges all of it (`Host::switch_task`), so that a task suspended in a native call, as a
-/// tactic sleeping in Lean code the native elaborator called, resumes to the state it left. The Lean names of the
-/// engine's variables are shared: tasks draw them from name generators of their own, and a task's results name the
-/// engine's variables its caller takes up. What a task undoes of them and which universe metavariables its contexts
-/// take up are its own.
+/// world of metavariable assignments it is in (relative to `Core::origin`, `None` for a task whose declaration ended
+/// before it ran, which continues the world of the task that starts it), the elaborator's term state and the engine's
+/// registers, the synchronized contexts with the names they declared, and the host's state of the native calls running
+/// in it. A task starts from its creator's context as it was when the task was created (`Host::task_context`), as its
+/// Lean closure starts from the state its creator gave it, so that what it sees does not depend on when it runs. When
+/// it runs, its synchronized contexts extend a base (`state::record_base`) like a native frame's, also when its
+/// creator ran outside any. A switch between tasks exchanges all of it (`Host::switch_task`), so that a task suspended
+/// in a native call, as a tactic sleeping in Lean code the native elaborator called, resumes to the state it left. The
+/// Lean names of the engine's variables are shared: tasks draw them from name generators of their own, and a task's
+/// results name the engine's variables its caller takes up. What a task undoes of them and which universe
+/// metavariables its contexts take up are its own.
 struct TaskContext<C: Core> {
     generation: u64,
     world: Option<C::Snap>,
@@ -382,6 +385,18 @@ struct TaskCalls {
 }
 
 impl<C: Core> TaskContext<C> {
+    /// The context of a task the running one creates now: the running task's world, settings, synchronized contexts
+    /// and the command it runs in, with none of its native calls.
+    fn created(rt: &mut Rt<MetaHost<C>>) -> Self {
+        let mut c = Self::fork(rt);
+        let m = &mut rt.elab().m;
+        let origin = m.origin();
+        let world = m.snapshot(&origin);
+        m.adopt_snapshot(&origin, &world);
+        c.world = Some(world);
+        c
+    }
+
     /// The context of a task that starts now, in Lean code of the running task: its settings, synchronized contexts
     /// and the command it runs in, with none of the running task's native calls.
     fn fork(rt: &mut Rt<MetaHost<C>>) -> Self {
@@ -457,6 +472,12 @@ impl<C: Core> Host for MetaHost<C> {
     fn ext_value(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<O> {
         handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw)
     }
+    /// A task starts from its creator's context (`TaskContext::created`); outside elaboration (the runtime's
+    /// initializers) it has none.
+    fn task_context(rt: &mut Rt<Self>) -> lean_rt::tasks::HostState {
+        if !rt.host.has_elab() { return Default::default(); }
+        lean_rt::tasks::HostState(Some(Box::new(TaskContext::created(rt))))
+    }
     /// Each task keeps its own context (`TaskContext`), and the stack limit counts from its own stack.
     fn switch_task(rt: &mut Rt<Self>, out: &mut lean_rt::tasks::HostState, into: &mut lean_rt::tasks::HostState, finished: bool, stack_top: Option<usize>) {
         crate::stack::switch(stack_top);
@@ -485,6 +506,11 @@ impl<C: Core> Host for MetaHost<C> {
         next.exchange(rt);
         if let Some(world) = target {
             rt.elab().m.goto(&origin, &world);
+        }
+        // A task's Lean code makes its contexts from its creator's versions, or from a base, as a native frame's: a
+        // creator outside native frames had none, and a task whose declaration ended has none of its own.
+        if stack_top.is_some() && rt.host.sync.versions.is_empty() {
+            dec(state::record_base(rt).expect("a task's base context"));
         }
         if !finished {
             next.world = mine;
@@ -1221,7 +1247,12 @@ impl<C: Core> Meta<C> {
             mk_let_decl: fun(&mut rt, "Lean.LocalContext.mkLetDecl"),
             mk_aux_decl: fun(&mut rt, "Lean.LocalContext.mkAuxDecl"),
             lctx_empty: fun(&mut rt, "Lean.LocalContext.empty"),
-            mctx_empty: fun(&mut rt, "Lean.instInhabitedMetavarContext"),
+            mctx_empty: {
+                let f = fun(&mut rt, "Lean.instInhabitedMetavarContext");
+                let empty = rt.call(f, &[]).unwrap_or_else(|t| panic!("meta layer: the empty MetavarContext: {}", t.0)) as O;
+                mark_persistent(empty);
+                empty as usize
+            },
             phm_insert: fun(&mut rt, "Lean.PersistentHashMap.insert"),
             add_lmvar_decl: fun(&mut rt, "Lean.MetavarContext.addLevelMVarDecl"),
             assign_level: fun(&mut rt, "Lean.assignLevelMVarExp"),
@@ -2119,13 +2150,18 @@ pub fn diagnostic_file<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Resu
     set_source_file(rt, file, source).map_err(|Trap(t)| t)
 }
 
+/// Lake's module settings for a module outside any Lake package: none, the frontend's own options alone.
+const NO_LAKE_SETTINGS: &str = r#"{"settings":[],"package":null}"#;
+
 /// The start of the current module of a file build, the file `file` with text `text`: Lean code runs in that file
 /// (its source information spans `text`), after the initializers of the build's modules it imports, as Lean's
-/// import runs them (`env::run_initializers`).
+/// import runs them (`env::run_initializers`). Its options are the frontend's over Lake's `settings`, when it has
+/// them (`options::prepare_import`).
 pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: Option<&str>) -> Result<(), String> {
     let module = e.module;
+    let settings = settings.unwrap_or(NO_LAKE_SETTINGS);
     let Some(mut meta) = Meta::enter(e) else {
-        return if settings.is_none() { Ok(()) } else { Err("Lake options require the module option registry".into()) };
+        return Err("a file build's options require the module option registry".into());
     };
     if !file_build() {
         return Ok(());
@@ -2146,10 +2182,8 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
         .and_then(|()| env::environment(rt, module))
         // The linters of the module's imports (`Leap.scopeLinters`).
         .and_then(|env| {
-            let env = if settings.is_some() {
-                options::apply_module(rt, &env)?;
-                options::install_package(rt, env)?
-            } else { env };
+            options::apply_module(rt, &env)?;
+            let env = options::install_package(rt, env)?;
             rt.call(rt.host.info_fns.scope_linters, &[env.into_object() as u64, bx(0) as u64])
         })
         .and_then(|out| env::est_value(rt, out as O, "the module's linters").map(dec))

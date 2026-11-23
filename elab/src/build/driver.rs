@@ -508,7 +508,6 @@ pub(super) struct Cx {
 
 pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
     cx.e.m.project_opts = Default::default();
-    cx.e.m.project_opts.set("Elab.async", "true");
     cx.e.project_options.clear();
     cx.e.m.opts = cx.e.m.project_opts;
     let name = cx.e.m.st.names.of(m);
