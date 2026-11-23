@@ -4,9 +4,7 @@ use super::wire::{Reader, Row, SELF_SLOT, Writer, index32};
 use crate::check::Result;
 use crate::env::NameKey;
 use crate::parse::Input;
-use crate::term::{
-    Expr, Level, NAT_LITERAL_NAMES, Name, Node, STRING_LITERAL_NAMES, Univ, universe_args,
-};
+use crate::term::{Expr, Level, Name, Node, Univ, universe_args};
 use num_bigint::BigUint;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
@@ -313,12 +311,12 @@ impl<'a> Encoder<'a> {
                 self.terms.row(local(*child));
             }
             Node::Nat(value) => {
-                self.address_literal_support(&NAT_LITERAL_NAMES)?;
+                self.address_literal_support(false)?;
                 self.terms.byte(8);
                 write_nat(&mut self.terms, value)?;
             }
             Node::Str(value) => {
-                self.address_literal_support(&STRING_LITERAL_NAMES)?;
+                self.address_literal_support(true)?;
                 self.terms.byte(9);
                 self.terms.blob(value.as_bytes())?;
             }
@@ -327,14 +325,15 @@ impl<'a> Encoder<'a> {
         Ok(())
     }
 
-    fn address_literal_support(&mut self, names: &[&str]) -> Result<()> {
+    fn address_literal_support(&mut self, string: bool) -> Result<()> {
         if self.addresses.is_none() {
             return Ok(());
         }
+        let (nat, text) = crate::nbe::literal_dependency_names(&self.input.env);
+        let names: &[Option<Name>] = if string { &text } else { &nat };
         let mut i = 0;
         while i < names.len() {
-            let name = names[i];
-            let id = literal_dependency(self.input, name)?;
+            let id = names[i].ok_or("missing literal support for kernel artifact")?;
             self.declaration(id)?;
             i += 1;
         }
@@ -354,15 +353,6 @@ impl<'a> Encoder<'a> {
         writer.bytes.extend_from_slice(&self.terms.bytes);
         Ok(())
     }
-}
-
-fn literal_dependency(input: &Input, name: &str) -> Result<Name> {
-    input
-        .env
-        .name_map
-        .get(name)
-        .copied()
-        .ok_or_else(|| "missing literal support for kernel artifact".into())
 }
 
 fn local(index: u32) -> Row {

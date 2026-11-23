@@ -718,6 +718,16 @@ pub(crate) fn recursor_dependency_names(env: &Environment) -> (
     )
 }
 
+/// Resolve the dependency slots for natural and string literals.
+pub(crate) fn literal_dependency_names(env: &Environment) -> ([Option<Name>; 3], [Option<Name>; 10]) {
+    let known = Known::new(env);
+    (
+        [known.nat, known.nat_zero, known.nat_succ],
+        [known.string, known.string_of_list, known.char_, known.char_of_nat,
+            known.list, known.list_nil, known.list_cons, known.nat, known.nat_zero, known.nat_succ],
+    )
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NatOp {
     Add,
