@@ -325,7 +325,7 @@ impl<C: Core> Elab<C> {
             (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents) =
                 (ctx.decl_attrs, ctx.aux_name_base, idx, ctx.aux_name_parents.clone());
             let before = self.aux_decls.len();
-            let moved = ctx.ns != self.scope.ns || ctx.active != self.scope.active;
+            let moved = ctx.ns != self.scope.ns || *ctx.active != *self.scope.active;
             let outer = moved.then(|| {
                 let outer = (std::mem::replace(&mut self.scope.ns, ctx.ns), std::mem::replace(&mut self.scope.active, ctx.active.clone()));
                 self.scope.sync(&mut self.m);
@@ -356,7 +356,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn elab_command_core(&mut self, stx: &Stx) -> R<()> {
-        self.m.set_unification_hint_scope(&self.scope.unification_hint_scope);
+        self.m.set_unification_hint_scope(self.scope.unification_hint_scope.shared());
         // `elabCommand` runs every command, a macro's expansion and each command of a sequence too, under
         // `withFreshMacroScope`: the command's quotations take that scope.
         let k = self.fresh_macro_scope();
@@ -564,8 +564,9 @@ impl<C: Core> Elab<C> {
         let scope = self.scope.clone();
         scope.sync(&mut self.m);
         // Outside the header and body (`withDeclName`), on the command's name generator. A declaration named `A.b` is
-        // elaborated, given its attributes and derived inside namespace `A` (`expandNamespacedDeclaration`), whose end
-        // drops what its local attributes added to the scope.
+        // elaborated, given its attributes and derived inside namespace `A` (`expandNamespacedDeclaration`), whose
+        // scopes `end_local_scope` keeps from delimiting local entries: what its local attributes add stays.
+        let locals = scope.local_attrs_len();
         self.with_command_aux_names(|me| {
             let mut scope = Some(scope);
             // `runTermElabM`'s `withSaveInfoContext`.
@@ -578,7 +579,9 @@ impl<C: Core> Elab<C> {
             });
             let r = r.and_then(|()| me.def_deriving(c, name));
             if let Some(scope) = scope {
+                let added = me.scope.local_attrs_since(locals);
                 me.scope = scope;
+                me.scope.add_local_attrs(added);
                 me.scope.sync(&mut me.m);
             }
             r
@@ -1020,7 +1023,7 @@ impl<C: Core> Elab<C> {
             for p in self.m.st().names.parts(prefixes[0]) {
                 self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
                 let ns = self.scope.ns;
-                self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
+                self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len(), self.m.local_entry_layer());
                 // `namespace A` registers it (`addNamespace`).
                 self.register_namespace(ns)?;
             }
@@ -1035,7 +1038,7 @@ impl<C: Core> Elab<C> {
                 super::inductive::Ctors::Structure { view: structures[i].as_ref().expect("structure view"), class: d.arg(0).has_atom("class") }
             };
             let id = d.arg(1).arg(0).ident_name().ok_or_else(|| Ex::Error("inductive name expected".into()))?;
-            let short = self.short_decl_name(id, namespaced, cmds[i].arg(0).arg(3).has_atom("protected"))?;
+            let short = self.short_decl_name(&d.arg(1), id, namespaced, cmds[i].arg(0).arg(3).has_atom("protected"))?;
             Ok(super::inductive::IndView { d: d.clone(), ctors, name: names[i], user_name: users[i], short, unsafe_: cmds[i].arg(0).arg(5).nargs() != 0,
                 deprecated: attrs[i].iter().any(|a| self.attr_named(a, "deprecated")) })
         }).collect::<R<_>>()?;
@@ -1068,7 +1071,10 @@ impl<C: Core> Elab<C> {
             }
             self.elab_inductives(&views, &vars, unsafe_ && !coinductive)
         })();
+        // `end_local_scope`: what local attributes added inside the declaration's namespace stays.
+        let added = self.scope.local_attrs_since(scope.local_attrs_len());
         self.scope = scope;
+        self.scope.add_local_attrs(added);
         self.scope.sync(&mut self.m);
         let super::inductive::InductiveBlock { constants: block, mut structures, structure_parameters } = r?;
         self.commit_aux_since(before_aux)?;
@@ -2026,7 +2032,7 @@ impl<C: Core> Elab<C> {
             _ => return self.other_attr(decl, inst, &name),
         };
         if local {
-            self.scope.local_red.push((decl, red));
+            self.scope.local_red.push((decl, red), self.m.local_entry_layer());
         } else {
             // In force at once (`setReducibilityStatus`), for the attributes after it.
             let rec = crate::record::Record::Reducibility { name: decl, status: status.into(), scope: None };
@@ -2583,7 +2589,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `activateScoped`: the scoped entries of `ns` active, for the elaborator and the parser.
     pub(super) fn activate_scoped(&mut self, ns: Name) {
-        self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
+        self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len(), self.m.local_entry_layer());
         self.scope_effect(ParserEffect::Activate(ns));
     }
 

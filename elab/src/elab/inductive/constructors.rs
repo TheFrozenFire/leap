@@ -66,9 +66,8 @@ impl<C: Core> Elab<C> {
             let prefix = names.str(names.prefix(name), "_functor");
             name = names.mk(prefix, names.part(name));
         }
-        if self.m.find(name).is_some() {
-            return err(format!("'{}' has already been declared", self.m.st_ref().names.display(name)));
-        }
+        // `applyVisibility`'s `checkNotAlreadyDeclared`, at the constructor's identifier.
+        self.with_ref(&ctor.arg(3), |me| me.check_not_already_declared(name))?;
         if mods.arg(3).has_atom("protected") {
             self.new_entries.push(Record::Tag(Tag::Protected, name));
         }

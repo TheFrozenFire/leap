@@ -481,7 +481,7 @@ impl<C: Core> Elab<C> {
         self.macro_seq += 1;
         let m = std::rc::Rc::new(m);
         match kind {
-            Kind::Local => self.scope.local_macros.push((self.macro_seq, m)),
+            Kind::Local => self.scope.local_macros.push((self.macro_seq, m), self.m.local_entry_layer()),
             Kind::Scoped(ns) => self.module_macros.push((self.macro_seq, Some(ns), m)),
             Kind::Global => self.module_macros.push((self.macro_seq, None, m)),
         }

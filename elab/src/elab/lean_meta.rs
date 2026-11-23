@@ -812,11 +812,11 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
                 } else {
                     continue;
                 };
-                scope.unification_hint_scope = std::rc::Rc::new(vec![crate::info::UnificationHintScope {
+                scope.unification_hint_scope = super::local_entries::LocalEntries::of_module(vec![crate::info::UnificationHintScope {
                     after, action: crate::info::UnificationHintAction::View(std::rc::Rc::new(view)),
                 }]);
             }
-            e.m.set_unification_hint_scope(&e.scope.unification_hint_scope);
+            e.m.set_unification_hint_scope(e.scope.unification_hint_scope.shared());
         }
         carried.extend(replayed.into_iter().map(|(_, idx)| idx));
         env::carry(rt, env1, &carried).map_err(tr)?;
@@ -1589,7 +1589,12 @@ impl<C: Core> Meta<C> {
         // drops what it restored away (`withoutModifyingEnv`).
         let drop = |rt: &mut Rt<MetaHost<C>>, env: O| -> Result<(), String> {
             env::end_forwarded(rt, forwarded0, env);
-            forget_unseen(rt, epoch0, env)
+            forget_unseen(rt, epoch0, env)?;
+            // The local entries the scope stack holds now are the engine's: those its Lean frames' environments
+            // brought in force for them are gone with the frames.
+            let e = rt.elab();
+            e.scope.sync(&mut e.m);
+            Ok(())
         };
         let r = match r {
             Ok(r) => r as O,
@@ -3584,13 +3589,13 @@ impl<C: Core> Elab<C> {
         result.or_else(|Trap(t)| err(format!("local simp entry: {t}")))
     }
 
-    /// A `local` instance (`record`) mirrored in the local scope of `instanceExtension` in the current module's Lean
-    /// environment.
-    pub(super) fn lean_meta_local_instance(&mut self, record: &crate::record::Record) -> R<()> {
+    /// A `local` entry (`record`) mirrored in its extension's local scope in the current module's Lean environment by
+    /// `add_local` (`Leap.addLocalInstanceEntry`, `Leap.addLocalExtEntry`).
+    pub(super) fn lean_meta_local_entry(&mut self, record: &crate::record::Record, add_local: &str) -> R<()> {
         let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
-        let result = records::local_instance(&mut meta.rt, record);
+        let result = records::local_entry(&mut meta.rt, record, add_local);
         drop(meta);
-        result.or_else(|Trap(t)| err(format!("local instance entry: {t}")))
+        result.or_else(|Trap(t)| err(format!("local entry: {t}")))
     }
 
     /// A scope change mirrored on the scoped extensions of the current module's Lean environment.
