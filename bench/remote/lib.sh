@@ -254,8 +254,10 @@ quarantine() {
   say "quarantined $1 ($2); see $R/quarantine.tsv"
 }
 
-# lease_up ROLE KEY: lease (below) a VM of ROLE for KEY and bring it up (vm_up). A VM that does not come up is
-# quarantined and the next one leased; while Boat has no machine to resume one on, it waits and tries again. Sets LEASED and LEASE_FD as lease does.
+# lease_up ROLE KEY: lease (below) a VM of ROLE for KEY and bring it up (vm_up). A VM that does not come up counts as
+# failed (vm_failed: its second failure within a day quarantines it), and the next lease follows a minute later: trouble
+# on Boat's side (its tunnel or API) fails every VM alike, and must not work through the pool. While Boat has no machine
+# to resume one on, it waits and tries again. Sets LEASED and LEASE_FD as lease does.
 lease_up() {
   # A leased VM's setup runs these here: one missing from PATH (a detached unit started without the caller's PATH)
   # would fail vm_up through no fault of the VM, and quarantine it.
@@ -277,7 +279,8 @@ lease_up() {
       say "waiting two minutes for Boat capacity"
       sleep 120
     else
-      quarantine "$LEASED" "did not come up for a lease"
+      vm_failed "$LEASED" "did not come up for a lease"
+      sleep 60
     fi
   done
 }
@@ -579,7 +582,7 @@ sync_kernel_data() {
 requalify() {
   local id role ts reason
   while read -r id role ts reason; do
-    [ "$reason" = "did not come up for a lease" ] && ! is_host "$id" || continue
+    [ "$reason" = "failed twice within a day: did not come up for a lease" ] && ! is_host "$id" || continue
     case $(vm_state "$id") in ready|idle|running) ;; *) continue ;; esac
     (
       exec 9>> "$R/lock/$id"
