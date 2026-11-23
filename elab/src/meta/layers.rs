@@ -41,6 +41,15 @@ impl Meta {
         std::mem::replace(&mut self.layer_used, outer.1)
     }
 
+    /// The layer the native scope's local entries are taken in (`crate::elab::local_entries`): the current one, which
+    /// has taken an entry once a Lean layer.
+    pub fn local_entry_layer(&mut self) -> RecordLayer {
+        if self.record_layer != MODULE_LAYER {
+            self.layer_used = true;
+        }
+        self.record_layer
+    }
+
     /// Take record `r` of layer `layer` in force.
     pub(crate) fn take_entry(&mut self, layer: RecordLayer, r: &Record) {
         self.take(layer, Take::Entry(r.clone()));
