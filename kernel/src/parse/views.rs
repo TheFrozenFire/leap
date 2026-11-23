@@ -19,6 +19,9 @@ use crate::storage::Map;
 use crate::term::{Expr, Name, Terms};
 use std::sync::Arc;
 
+#[path = "views/bootstrap.rs"]
+mod bootstrap;
+
 /// The name component of copies.
 pub(crate) const COPY: &str = "_leap_copy";
 

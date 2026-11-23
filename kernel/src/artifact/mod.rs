@@ -8,6 +8,7 @@ mod manifest;
 mod wire;
 
 use self::arena::{Encoder, Rows};
+pub(crate) use self::io::{decode_bootstrap_registry, encode_bootstrap_registry};
 pub use self::manifest::{Digest, Import, Provenance};
 use self::wire::{Reader, Row, Writer, index32};
 use super::{Checkpoint, Input, ModuleIdentity};
@@ -62,6 +63,7 @@ pub(super) struct Installed {
     name: Arc<str>,
     hash: Digest,
     toolchain: Digest,
+    provenance: Provenance,
     direct: Vec<u32>,
     rows: Rows,
     addresses: Vec<(Digest, u32)>,
@@ -261,6 +263,7 @@ impl Input {
                 name: Arc::from(module.name),
                 hash: section.hash,
                 toolchain: module.toolchain,
+                provenance,
                 direct: imports.direct,
                 rows,
                 addresses,
@@ -321,6 +324,7 @@ impl Input {
                 name: Arc::from(module.name),
                 hash: expected_hash,
                 toolchain: module.toolchain,
+                provenance,
                 direct: imports.direct,
                 rows,
                 addresses,

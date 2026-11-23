@@ -3,7 +3,7 @@
 use crate::{
     check::{Checker, Result},
     env::{Decl, Environment, Kind},
-    term::{Expr, Level, NAT_LITERAL_NAMES, Name, Node, STRING_LITERAL_NAMES, Terms, Univ},
+    term::{Expr, Level, Name, Node, Terms, Univ},
 };
 
 /// The constructor names of a reserved inductive, in order.
@@ -51,23 +51,11 @@ fn quotient_name(name: &str) -> bool {
     matches!(name, "Quot" | "Quot.mk" | "Quot.lift" | "Quot.ind")
 }
 
-fn literal_name(name: &str, names: &[&str]) -> bool {
-    let mut i = 0;
-    while i < names.len() {
-        if name == names[i] {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
 /// Whether a declaration name must stay fixed during artifact relocation.
 pub(crate) fn fixed_artifact_name(name: &str) -> bool {
     reserved_shape(name).is_some()
         || quotient_name(name)
-        || literal_name(name, &NAT_LITERAL_NAMES)
-        || literal_name(name, &STRING_LITERAL_NAMES)
+        || crate::term::literal_support_name(name)
         || crate::nbe::named_reduction(name)
 }
 

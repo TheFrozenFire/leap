@@ -13,7 +13,7 @@ use std::sync::Arc;
 pub(super) struct Rows {
     pub(super) names: Vec<Name>,
     pub(super) levels: Vec<Level>,
-    level_parameters: Vec<bool>,
+    pub(super) level_parameters: Vec<bool>,
     pub(super) terms: Vec<Expr>,
     pub(super) declarations: Vec<Name>,
 }
