@@ -9,6 +9,8 @@ use crate::{
     term::*,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
+#[path = "inductive/dependencies.rs"]
+mod dependencies;
 #[derive(Clone)]
 struct Ind {
     d: Decl,
@@ -985,6 +987,7 @@ fn generate_inner(
         recursor_declarations(&mut ck, inds, ctors, &shapes, recnames, &recps, &levels, k, elim);
     (input.t, input.checks) = ck.into_parts();
     let generated = generated?;
+    dependencies::check(input, inds, ctors, &generated)?;
     declare(input, &without_rules(&generated))?;
     check_computation_rules(input, &generated)?;
     install_rules(input, &generated);
@@ -2816,6 +2819,8 @@ fn generate_nested(
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     declare_constructors(input, ctors, inds[0].params)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
+    dependencies::check(input, inds, ctors, &restored)
+        .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     declare(input, &without_rules(&restored))
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     check_all_restored(input, &restored)
@@ -2930,6 +2935,45 @@ mod tests {
     fn rejected(source: &str, message: &str) {
         let error = check(source).unwrap_err().to_string();
         assert!(error.contains(message), "{error}");
+    }
+
+    #[test]
+    fn typed_recursor_reaches_index_domain_through_an_alias() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let domain = input.env.name("Domain");
+        let alias = input.env.name("Arity");
+        let family = input.env.name("Indexed");
+        let one = input.t.succ(0);
+        let two = input.t.succ(one);
+        let type_zero = input.t.node(Node::Sort(one));
+        let type_one = input.t.node(Node::Sort(two));
+        let signature = |name, ty| Signature { name, ty, params: vec![] };
+        input.declare(Declaration::Axiom {
+            signature: signature(domain, type_zero),
+            unsafe_: false,
+        }).unwrap();
+        let domain_ref = input.t.constant(domain, &[]);
+        let arity = input.t.node(Node::Pi(domain_ref, type_zero));
+        input.declare(Declaration::Definition {
+            signature: signature(alias, type_one),
+            value: arity,
+            hints: Hints::Abbrev,
+            safety: Safety::Safe,
+        }).unwrap();
+        let alias_ref = input.t.constant(alias, &[]);
+        input.declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: signature(family, alias_ref),
+                indices: 1,
+                constructors: vec![],
+                unsafe_: false,
+            }],
+        })).unwrap();
+        input.flush().unwrap();
+        let rec = input.env.str_name(family, "rec");
+        let ty = input.env.get(rec).unwrap().ty;
+        assert!(has_occ(&input.t, &input.env, ty, &[domain]));
     }
 
     fn negative_block(input: &mut Input, unsafe_: bool) -> InductiveBlock {

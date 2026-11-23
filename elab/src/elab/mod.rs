@@ -1672,6 +1672,10 @@ impl<C: Core> Elab<C> {
                 (r, _) => me.recover_elab_fn(r, expected),
             }
         });
+        let r = match r {
+            Err(Ex::UnsupportedSyntax) => self.elab_term_without_builtin(stx, expected, s.as_ref()),
+            r => r,
+        };
         self.depth -= 1;
         if self.trace {
             match &r {

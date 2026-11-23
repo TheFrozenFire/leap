@@ -490,6 +490,9 @@ pub enum Ex {
     AbortTerm,
     /// Stop the current tactic sequence after logging errors (Lean’s `throwAbortTactic`).
     AbortTactic,
+    /// No native elaborator of a term's kind applies (Lean's `throwUnsupportedSyntax` from its builtin
+    /// elaborators): the term goes on to its macros and Lean's elaborators, outside `errToSorry`.
+    UnsupportedSyntax,
     Internal(crate::elab::lean_meta::InternalException),
 }
 
