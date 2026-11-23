@@ -9,7 +9,7 @@ fn added_names(top: O, below: O) -> O {
     let mut changes = Vec::new();
     let mut removed = false;
     unsafe {
-        super::phm::phm_diff(Some(below), top, &|a, b| lean_rt::name::name_eq(a, b), &mut changes, &mut removed);
+        super::phm::phm_diff(Some(below), top, &|a, b| lean_rt::name::name_eq(Ref::from_raw(a), Ref::from_raw(b)), &mut changes, &mut removed);
         let mut pairs = Vec::new();
         for (name, entry, old) in changes {
             if old.is_some() { continue; }
@@ -78,8 +78,8 @@ mod tests {
     struct NameKeys;
     impl super::super::phm::Keys for NameKeys {
         type Error = std::convert::Infallible;
-        fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok(unsafe { lean_rt::name::name_hash(key) }) }
-        fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(unsafe { lean_rt::name::name_eq(a, b) }) }
+        fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok(unsafe { lean_rt::name::name_hash(Ref::from_raw(key)) }) }
+        fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(unsafe { lean_rt::name::name_eq(Ref::from_raw(a), Ref::from_raw(b)) }) }
     }
 
     fn object(fields: &[O], bytes: usize) -> O {
@@ -102,7 +102,7 @@ mod tests {
         let entry = object(&[array.0, bx(0), bx(i + 10), bx(0), array.0], 1);
         unsafe {
             *ctor_scalar(entry, 5, 0) = kind;
-            let hash = lean_rt::name::name_hash(name);
+            let hash = lean_rt::name::name_hash(Ref::from_raw(name));
             inc(root.0);
             State(super::super::phm::phm_insert(&mut NameKeys, root.0, hash, 1, name, entry).unwrap())
         }
@@ -117,7 +117,7 @@ mod tests {
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
                 crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
             let extension = State(rt.call(rt.host.fns.local_instance_helpers[0], &[]).unwrap() as O);
@@ -157,14 +157,14 @@ mod tests {
                             assert_eq!(array_size(expected.0), array_size(actual.0));
                             for i in 0..array_size(expected.0) {
                                 let (a, b) = (array_get(expected.0, i), array_get(actual.0, i));
-                                assert!(lean_rt::name::name_eq(ctor_get(a, 0), ctor_get(b, 0)));
+                                assert!(lean_rt::name::name_eq(Ref::from_raw(ctor_get(a, 0)), Ref::from_raw(ctor_get(b, 0))));
                                 assert_eq!(ctor_get(a, 1), ctor_get(b, 1));
                             }
                         }
                     }
                 }
             }
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 }

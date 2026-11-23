@@ -1,4 +1,5 @@
 //! Re-entry for source-defined functional principles. Imported recursion metadata stays in Lean's extension states.
+use crate::elab::lean_meta::lend::Lend as _;
 use super::{MetaHost, env};
 use super::syntax::{lean_name, native_name};
 use crate::core::Core;
@@ -18,7 +19,7 @@ fn get_fun_induct_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     }
     let cases = a[1] != 0;
     let native = {
-        let e = rt.host.elab();
+        let e = rt.elab();
         e.m.find(name).is_some_and(|c| !c.unsafe_ && matches!(c.kind, Kind::Def { .. }))
             && (cases || e.rec_eqn_infos.contains_key(&name))
     };
@@ -34,7 +35,7 @@ fn get_fun_induct_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
         (true, true) => "fun_cases_unfolding",
     };
     let (principle, added, success) = super::boundary::for_core_state(rt, a[4] as O, |rt| {
-        let e = rt.host.elab();
+        let e = rt.elab();
         let principle = e.m.st().names.str(name, suffix);
         let consts = e.effects.consts.len();
         let aux = e.aux_decls.len();

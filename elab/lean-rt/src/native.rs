@@ -472,7 +472,7 @@ unsafe extern "C" fn n_name_node(p: Obj, c: Obj, kind: u64) -> Obj {
 }
 
 unsafe extern "C" fn n_name_cmp(a: Ref<'_>, b: Ref<'_>) -> u64 {
-    match unsafe { crate::name::name_quick_cmp(a.raw(), b.raw()) } {
+    match unsafe { crate::name::name_quick_cmp_raw(a.raw(), b.raw()) } {
         std::cmp::Ordering::Less => 0,
         std::cmp::Ordering::Equal => 1,
         std::cmp::Ordering::Greater => 2,
@@ -529,15 +529,18 @@ unsafe extern "C" fn n_table<H: Host>(ctx: *mut NativeCtx, mi: u64) -> *mut u64 
 }
 
 impl<H: Host> Rt<H> {
-    /// Run native code through its adapter on `args`, as the interpreter calls a function.
+    /// Run native code through its adapter on `args`, as the interpreter calls a function. Native code reaches the
+    /// runtime through `ctx.rt`, which holds a pointer derived from this call's `&mut self` while it runs and the outer
+    /// native call's again once it returns: the callbacks of native code always use the innermost live reference.
     #[inline]
     pub(crate) fn call_native(&mut self, adapter: Adapter, args: &[u64]) -> Result<u64, Trap> {
         let me = self as *mut Rt<H> as *mut ();
         let st = self.native.as_mut().expect("native state");
         let ctx = &mut *st.ctx as *mut NativeCtx;
         unsafe {
-            (*ctx).rt = me;
+            let outer = std::mem::replace(&mut (*ctx).rt, me);
             let r = adapter(ctx, args.as_ptr());
+            (*ctx).rt = outer;
             if (*ctx).trapped != 0 {
                 (*ctx).trapped = 0;
                 let st = self.native.as_mut().expect("native state");
@@ -829,7 +832,7 @@ impl<H: Host> Rt<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::name::{mk_name_num, mk_name_str, name_eq, name_hash};
+    use crate::name::{mk_name_num, mk_name_str, name_eq_raw, name_hash_raw};
 
     #[test]
     fn encoded_lookup_matches_decoded_name() {
@@ -843,9 +846,9 @@ mod tests {
         for bytes in [encode_name(bx(0)), encode_name(name), encode_name(other), encoded_number] {
             let decoded = unsafe { decode_name_temp(bytes.as_ptr()) };
             let slot = encode_slot_name(decoded);
-            assert_eq!(u64::from_le_bytes(slot[..8].try_into().unwrap()), unsafe { name_hash(decoded) });
+            assert_eq!(u64::from_le_bytes(slot[..8].try_into().unwrap()), unsafe { name_hash_raw(decoded) });
             for candidate in [bx(0), name, other, decoded] {
-                assert_eq!(unsafe { encoded_is(bytes.as_ptr(), candidate) }, unsafe { name_eq(decoded, candidate) });
+                assert_eq!(unsafe { encoded_is(bytes.as_ptr(), candidate) }, unsafe { name_eq_raw(decoded, candidate) });
             }
             dec(decoded);
         }

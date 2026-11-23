@@ -303,7 +303,7 @@ mod tests {
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let f = rt.fns.iter().position(|f| lean_rt::name::name_string(f.name) == "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.go").unwrap() as u32;
             let node = |fields: &[O]| unsafe {
@@ -492,7 +492,7 @@ mod tests {
             for e in pool { dec(e); }
             for s in states { dec(s); }
             dec(ctx); dec(name);
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 }

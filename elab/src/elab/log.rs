@@ -168,7 +168,7 @@ impl<C: Core> Elab<C> {
         Err(Ex::Error(self.structured_message("failed to synthesize an instance".into(), message)))
     }
 
-    pub(crate) fn has_errors(&self) -> R<bool> {
+    pub(crate) fn has_errors(&mut self) -> R<bool> {
         super::lean_meta::has_errors(self)
     }
 

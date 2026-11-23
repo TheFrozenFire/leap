@@ -1,6 +1,7 @@
 //! A kernel refusal as Lean reports it: the kernel's structured exception ([`Report`]) read back into the engine's
 //! terms, in the local context of the exception's locals, and logged through Lean's
 //! `Kernel.Exception.toMessageData` (`LeapMeta.logKernelException`), whose text `#guard_msgs` compares.
+use crate::elab::lean_meta::lend::Lend as _;
 use super::{MetaHost, env, handles, state, syntax};
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
@@ -121,7 +122,7 @@ struct Read {
 }
 
 fn read<C: Core>(rt: &mut Rt<H<C>>, rep: &Report) -> Read {
-    let e = rt.host.elab();
+    let e = rt.elab();
     let saved = e.m.lctx();
     // The exception's local context is its own locals only.
     e.m.set_lctx(crate::meta::Ctx::default());
@@ -150,7 +151,7 @@ fn read<C: Core>(rt: &mut Rt<H<C>>, rep: &Report) -> Read {
     let free = rep.locals.len() - rep.bound as usize;
     let mut bound: Vec<Expr> = Vec::new();
     for (i, l) in rep.locals.iter().enumerate() {
-        let e = rt.host.elab();
+        let e = rt.elab();
         let (n, bi) = r.binder(&mut e.m, l.binder, i);
         let ty = r.term(&mut e.m, l.ty);
         let value = l.value.map(|v| r.term(&mut e.m, v));
@@ -161,7 +162,7 @@ fn read<C: Core>(rt: &mut Rt<H<C>>, rep: &Report) -> Read {
         let x = e.m.push_local(n, ty, value, bi, false);
         if i < free { r.locals.push(x) } else { bound.push(x) }
     }
-    let e = rt.host.elab();
+    let e = rt.elab();
     let mut term = |i: u32| {
         let t = r.term(&mut e.m, i);
         e.m.st().instantiate_rev(t, &bound)
@@ -188,10 +189,10 @@ fn read<C: Core>(rt: &mut Rt<H<C>>, rep: &Report) -> Read {
     let name = name.map(|n| r.names[n as usize]);
     // The kernel's environment at the refusal: the constants it installed provisionally, found while the message is
     // made.
-    let aux = rt.host.elab().m.aux_len();
+    let aux = rt.elab().m.aux_len();
     let mut provisional = Vec::new();
     for (n, ps, ty) in &rep.provisional {
-        let e = rt.host.elab();
+        let e = rt.elab();
         let ty = r.term(&mut e.m, *ty);
         let c = crate::env::Const { name: r.names[*n as usize], lparams: ps.iter().map(|&p| r.names[p as usize]).collect(), ty, kind: crate::env::Kind::Axiom, unsafe_: false };
         provisional.push(c.name);
@@ -202,8 +203,8 @@ fn read<C: Core>(rt: &mut Rt<H<C>>, rep: &Report) -> Read {
 
 /// Drop what `read` added and restore the local context.
 fn release<C: Core>(rt: &mut Rt<H<C>>, r: Read) {
-    rt.host.elab().m.set_lctx(r.saved);
-    rt.host.elab().m.truncate_aux(r.aux);
+    rt.elab().m.set_lctx(r.saved);
+    rt.elab().m.truncate_aux(r.aux);
     for n in r.provisional {
         if let Some(o) = rt.host.exts.consts.remove(&n.0) {
             dec(o);
@@ -215,16 +216,16 @@ fn release<C: Core>(rt: &mut Rt<H<C>>, r: Read) {
 /// `a[2]`, borrowed): Lean's message of it, its terms in the local context of its locals.
 pub(super) fn log<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], rep: &Report) -> R<u64> {
     let r = read(rt, rep);
-    let lctx_native = rt.host.elab().m.lctx();
+    let lctx_native = rt.elab().m.lctx();
     let lctx = env::State::retain(state::lean_lctx(rt, lctx_native)?);
     let lean_exprs: Vec<O> = r.exprs.iter().map(|&x| handles::expr(&mut rt.host, x).into_raw()).collect();
     let lean_names: Vec<O> = r.name.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
-    let module = rt.host.elab().module;
+    let module = rt.elab().module;
     let env_root = env::environment(rt, module)?;
     let (exprs, names) = (env::State(lean_rt::prims::array::mk_array(&lean_exprs)), env::State(lean_rt::prims::array::mk_array(&lean_names)));
     let msg = env::State(mk_string(&r.msg));
     let kind = r.kind;
-    rt.host.elab().m.set_lctx(r.saved);
+    rt.elab().m.set_lctx(r.saved);
     let f = rt.host.fns.log_kernel_exception;
     let out = rt.call_borrowing(f, &[a[0], env_root.0 as u64, lctx.0 as u64, bx(kind) as u64, names.0 as u64, exprs.0 as u64, msg.0 as u64, a[1], a[2], bx(0) as u64]);
     release(rt, r);
@@ -234,7 +235,7 @@ pub(super) fn log<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], rep: &Report) -> R<u64>
 /// The Lean `Kernel.Exception` of `rep` (`Leap.kernelException`), or of the kernel's message `text` when it has no
 /// structured exception (`Kernel.Exception.other`).
 pub(super) fn exception_object<C: Core>(rt: &mut Rt<H<C>>, rep: Option<&Report>, text: &str) -> R<O> {
-    let module = rt.host.elab().module;
+    let module = rt.elab().module;
     let env_root = env::environment(rt, module)?;
     let f = super::fun(rt, "Leap.kernelException");
     let Some(rep) = rep else {
@@ -245,7 +246,7 @@ pub(super) fn exception_object<C: Core>(rt: &mut Rt<H<C>>, rep: Option<&Report>,
     };
     let r = read(rt, rep);
     let out = (|| {
-        let lctx_native = rt.host.elab().m.lctx();
+        let lctx_native = rt.elab().m.lctx();
         let lctx = env::State::retain(state::lean_lctx(rt, lctx_native)?);
         let lean_exprs: Vec<O> = r.exprs.iter().map(|&x| handles::expr(&mut rt.host, x).into_raw()).collect();
         let lean_names: Vec<O> = r.name.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
@@ -274,13 +275,13 @@ pub(super) fn kernel_error<C: Core>(rt: &mut Rt<H<C>>, rep: Option<&Report>, tex
 /// Log the kernel's refusal `rep` of a declaration checked after its command, at `reference` (Lean's message of the
 /// exception, `Leap.nativeKernelMessage`).
 pub(in crate::elab) fn log_refusal<C: Core>(e: &mut crate::elab::Elab<C>, reference: &crate::syntax::Syntax, rep: &Report) -> crate::meta::R<()> {
-    let rt = &mut super::Meta::<C>::get().expect("a file build's meta layer").rt;
-    let caller = std::mem::replace(&mut rt.host.elab, e);
+    let mut meta = super::Meta::enter(e).expect("a file build's meta layer");
+    let rt = &mut meta.rt;
     let result = (|| -> R<()> {
         let r = read(rt, rep);
-        let lctx_native = rt.host.elab().m.lctx();
+        let lctx_native = rt.elab().m.lctx();
         let out = (|| {
-            let module = rt.host.elab().module;
+            let module = rt.elab().module;
             let env_root = env::environment(rt, module)?;
             let lctx = env::State::retain(state::lean_lctx(rt, lctx_native)?);
             let lean_exprs: Vec<O> = r.exprs.iter().map(|&x| handles::expr(&mut rt.host, x).into_raw()).collect();
@@ -296,7 +297,7 @@ pub(in crate::elab) fn log_refusal<C: Core>(e: &mut crate::elab::Elab<C>, refere
         release(rt, r);
         out
     })();
-    rt.host.elab = caller;
+    drop(meta);
     result.map_err(|lean_rt::interp::Trap(text)| crate::meta::Ex::error(text))
 }
 
@@ -313,7 +314,7 @@ mod tests {
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
                 crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let spec = env::State(super::super::frame::spec(rt, super::super::frame::FrameIn {
                 lctx: crate::meta::Ctx(0), roots: &[], ref_stx: bx(0), command: false,
@@ -377,7 +378,7 @@ mod tests {
             env::enter_module(rt, &[], &[]);
             assert_eq!(rt.host.exts.memory_counts()["realizationContexts"], 0,
                 "a finished command must not keep its imported environment alive");
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 }

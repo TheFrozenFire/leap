@@ -152,7 +152,7 @@ mod tests {
             let name = elab.m.st().names.of("outer");
             let atom = elab.m.st().cnst(name, &[]);
             let outer = elab.m.st().app(atom, atom);
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let [hash, equal] = ["congrHash", "isCongruent"].map(|name| {
                 let id = boundary::fun(rt, &format!("_private.Lean.Meta.Tactic.Grind.Types.0.Lean.Meta.Grind.{name}"));

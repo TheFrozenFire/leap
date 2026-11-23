@@ -24,7 +24,7 @@ impl<const CACHE: bool> Subst<'_, CACHE> {
         match t {
             4 => {
                 let n = field(rt, u, 0)?;
-                Ok(self.params.iter().find(|(p, _)| unsafe { name_eq(p.raw(), n.raw()) })
+                Ok(self.params.iter().find(|(p, _)| name_eq(*p, n))
                     .map_or_else(|| u.to_owned(), |&(_, v)| v.to_owned()))
             }
             1 => {
@@ -216,7 +216,7 @@ mod tests {
             super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             for name in ["Lean.Expr.replaceNoCache._at_.Lean.Expr.instantiateLevelParamsNoCache.spec_0", "Lean.Expr.instantiateLevelParamsNoCache", "Lean.ConstantInfo.instantiateTypeLevelParams", "Lean.Expr.instantiateLevelParams", "Lean.Expr.instantiateLevelParamsArray", "Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParams.spec_0", "Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParamsArray.spec_0"] {
                 let f = rt.find(mk_name(name)).unwrap();
@@ -294,7 +294,7 @@ mod tests {
             for o in roots { dec(o); }
             for o in levels { dec(o); }
             for o in names { dec(o); }
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 }

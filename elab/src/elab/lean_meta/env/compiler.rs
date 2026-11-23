@@ -78,11 +78,12 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
         } else { exported };
         let state = state(rt, ext, version)?;
         let local = unsafe { ctor_get(state.0, 1) };
-        let entry = unsafe { super::super::phm::phm_find(local, lean_rt::name::name_hash(name), |other| {
+        let name = unsafe { Ref::from_raw(name) };
+        let entry = super::super::phm::phm_find(unsafe { Ref::from_raw(local) }, lean_rt::name::name_hash(name), |other| {
             Ok::<_, lean_rt::interp::Trap>(lean_rt::name::name_eq(name, other))
-        })? };
+        })?;
         Ok(match entry {
-            Some((_, value)) => { inc(value); some(value) },
+            Some((_, value)) => some(value.to_owned().into_raw()),
             None => bx(0),
         } as u64)
     })
@@ -101,7 +102,7 @@ mod tests {
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
                 crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let env = environment(rt, Name::ANON).unwrap();
             let attribute = State(rt.call(rt.host.fns.never_extract_attr, &[]).unwrap() as O);
@@ -151,7 +152,7 @@ mod tests {
                     assert_eq!(actual != 0, tagged && inherits, "{text}");
                 }
             }
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 
@@ -164,7 +165,7 @@ mod tests {
             let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
                 crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let env_root = environment(rt, Name::ANON).unwrap();
             let env = env_root.0;
@@ -214,12 +215,12 @@ mod tests {
                 struct Names;
                 impl super::super::super::phm::Keys for Names {
                     type Error = lean_rt::interp::Trap;
-                    fn hash(&mut self, n: O) -> R<u64> { Ok(unsafe { lean_rt::name::name_hash(n) }) }
-                    fn equal(&mut self, a: O, b: O) -> R<bool> { Ok(unsafe { lean_rt::name::name_eq(a, b) }) }
+                    fn hash(&mut self, n: O) -> R<u64> { Ok(unsafe { lean_rt::name::name_hash(Ref::from_raw(n)) }) }
+                    fn equal(&mut self, a: O, b: O) -> R<bool> { Ok(unsafe { lean_rt::name::name_eq(Ref::from_raw(a), Ref::from_raw(b)) }) }
                 }
                 inc(local_state); inc(local); inc(entry);
                 let map = unsafe { super::super::super::phm::phm_insert(&mut Names, local_state,
-                    lean_rt::name::name_hash(local), 1, local, entry) }.unwrap();
+                    lean_rt::name::name_hash(Ref::from_raw(local)), 1, local, entry) }.unwrap();
                 let modules = unsafe { ctor_get(exported.0, 0) }; inc(modules);
                 let next = mk(0, &[modules, map], 0);
                 let version = set_version(rt, env_exts(env).unwrap(), envext, next).unwrap();
@@ -248,7 +249,7 @@ mod tests {
                 assert!(!is_scalar(present)); dec(present);
                 dec(branch); dec(local); dec(absent); dec(ext);
             }
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 }

@@ -175,6 +175,21 @@ impl Syntax {
             Syntax(self.0.clone(), info)
         }
     }
+    /// A quotation's syntax at `info` (`SourceInfo.fromRef`): its tokens without source information take `info`;
+    /// the antiquoted syntax keeps its own.
+    pub fn with_quotation_info(&self, info: Info) -> Syntax {
+        let s = self.with_token_quotation_info(info);
+        // The quotation's own root node is at the reference too.
+        if matches!(s.1, Info::None) && matches!(&*s.0, Node::Node(..)) { Syntax(s.0, info) } else { s }
+    }
+
+    fn with_token_quotation_info(&self, info: Info) -> Syntax {
+        match &*self.0 {
+            Node::Node(k, args) => Syntax::with_info(Node::Node(*k, args.iter().map(|a| a.with_token_quotation_info(info)).collect()), self.1),
+            Node::Atom(_) | Node::Ident(..) if matches!(self.1, Info::None) => Syntax(self.0.clone(), info),
+            _ => self.clone(),
+        }
+    }
     pub fn missing() -> Syntax {
         Syntax::of_node(Node::Missing)
     }
