@@ -302,6 +302,12 @@ impl Conv {
             if self.exprs.contains_key(&x.0) {
                 continue;
             }
+            let lasting = rt.elab().m.st_ref().ex.is_lasting(x);
+            if lasting && let Some(&o) = rt.host.info_lasting_exprs.get(&x.0) {
+                inc(o);
+                self.exprs.insert(x.0, o);
+                continue;
+            }
             let n = rt.elab().m.st_ref().get(x);
             if !ready {
                 stack.push((x, true));
@@ -362,6 +368,10 @@ impl Conv {
                 }
             };
             self.exprs.insert(x.0, o);
+            if lasting {
+                inc(o);
+                rt.host.info_lasting_exprs.insert(x.0, o);
+            }
         }
         let o = self.exprs[&e.0];
         inc(o);
