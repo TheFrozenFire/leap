@@ -24,3 +24,5 @@ Measurements:
 - [File builds](file-build.md): the end-to-end milestone; our stack builds every module of CompPoly, CompStark and the Aeneas Lean library from source (own parser, every command, leap-kernel, own module outputs, no fallback to stock), measured by modules built, equivalence to stock and instructions against stock `lean`.
 
 Large runs (file builds, boards, the validation's suites, the kernel's proof builds) run on Boat VMs through [remote-run](remote/README.md), the remote counterpart of the host's `heavy-run`.
+
+The progress dashboard (`dashboard/`, served on the tailnet at https://gregor-main.lemur-diatonic.ts.net:8443) charts coverage, speed and memory against stock over main's history. `dashboard/collect.py` runs at the end of the validation lane, the dependency lane, the Lean test suite and the daily wall-time ground truth: it appends each finished run to `~/sites/leap/data/history.ndjson` and regenerates the page in `~/sites/leap/current`, which `dashboard/leap-dashboard.service` serves.
