@@ -207,9 +207,9 @@ fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &P
             };
             let fx: Vec<String> = effects.parser.iter().map(|p| match p {
                 ParserEffect::Register(en, ..) => format!("register {en:?}"),
-                ParserEffect::PushScope => "push".into(),
-                ParserEffect::PopScope => "pop".into(),
-                ParserEffect::EndLocalScope(d) => format!("end_local_scope {d}"),
+                ParserEffect::PushScope(_) => "push".into(),
+                ParserEffect::PopScope(_) => "pop".into(),
+                ParserEffect::EndLocalScope(d, _) => format!("end_local_scope {d}"),
                 ParserEffect::Activate(ns, _) => format!("activate {}", e.m.st.names.display(*ns)),
             }).collect();
             eprintln!("{m} command {idx} {kind}: {res}; effects {fx:?}");
@@ -231,9 +231,9 @@ fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &P
                         Err(x) => r.error = Some(format!("command {idx}: {x}")),
                     }
                 }
-                ParserEffect::PushScope => f.push_scope(),
-                ParserEffect::PopScope => f.pop_scope(),
-                ParserEffect::EndLocalScope(d) => f.end_local_scope(d),
+                ParserEffect::PushScope(_) => f.push_scope(),
+                ParserEffect::PopScope(_) => f.pop_scope(),
+                ParserEffect::EndLocalScope(d, _) => f.end_local_scope(d),
                 ParserEffect::Activate(ns, _) => f.activate(ns),
             }
         }

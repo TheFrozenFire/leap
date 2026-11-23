@@ -154,8 +154,9 @@ pub struct Scope {
 pub trait ParserFrontend<C: crate::core::Core> {
     /// Apply `effects` to the parser state at once.
     fn apply(&mut self, e: &mut Elab<C>, effects: Vec<command::ParserEffect>) -> Result<(), String>;
-    /// Take the entries and activations of the environment layers `dropped` says Lean code dropped out of the parser
-    /// state, as they leave the parser extension's state of the environments that had them.
+    /// Take the changes of the environment layers `dropped` says Lean code dropped (entries, activations, scopes pushed
+    /// and popped) out of the parser state, as they leave the parser extension's state of the environments that had
+    /// them.
     fn drop_layers(&mut self, e: &mut Elab<C>, dropped: &dyn Fn(RecordLayer) -> bool) -> Result<(), String>;
 }
 
