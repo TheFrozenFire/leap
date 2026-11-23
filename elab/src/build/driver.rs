@@ -405,6 +405,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     drop(memory);
     eprintln!("build state released: {:.3} G instructions", (crate::instr::count_with_workers() - teardown) as f64 / 1e9);
     let build_instructions = crate::instr::count_with_workers() - startup - kernel_setup;
+    if let Some(stripe) = &stripe { stripe.report_restores(); }
     eprintln!("file build: {:.3} G instructions", build_instructions as f64 / 1e9);
     if profiling {
         let (reserved, live) = lean_rt::obj::small_object_memory();
