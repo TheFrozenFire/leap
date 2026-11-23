@@ -15,7 +15,7 @@ fn input() -> Input {
 fn module<'a>(
     index: u32,
     name: &'a str,
-    imports: &'a [Import<'a>],
+    imports: &'a [Import],
     direct_imports: &'a [u32],
 ) -> Module<'a> {
     Module {
@@ -158,7 +158,6 @@ fn committed_sections_replay_over_relocated_imports() {
     let first = foundation(&mut producer, &orig_foundation);
     let deps = [Import {
         module: 1,
-        name: "Foundation",
         hash: first.hash,
     }];
     let original = module(2, "Consumer", &deps, &[1, 1]);
@@ -176,7 +175,6 @@ fn committed_sections_replay_over_relocated_imports() {
     import(&mut consumer, &module(18, "Foundation", &[], &[]), &first);
     let deps = [Import {
         module: 18,
-        name: "Foundation",
         hash: first.hash,
     }];
     import(
@@ -329,7 +327,6 @@ fn rejects_a_manifest_that_changes_the_import_identity() {
     let first = foundation(&mut producer, &base);
     let imports = [Import {
         module: 1,
-        name: "Foundation",
         hash: first.hash,
     }];
     let source = module(2, "Consumer", &imports, &[1, 1]);

@@ -24,11 +24,13 @@ trait SectionHasher {
 }
 
 /// The native build's stable identity and resolved import plan for a module.
+#[derive(Clone, Copy)]
 pub struct Module<'a> {
     pub index: u32,
     pub name: &'a str,
     pub toolchain: Digest,
-    pub imports: &'a [Import<'a>],
+    /// The exact import closure in canonical topological order.
+    pub imports: &'a [Import],
     /// Caller module indices in source import order, repeats included.
     pub direct_imports: &'a [u32],
 }
@@ -62,7 +64,7 @@ struct ResolvedImports {
 }
 
 impl ResolvedImports {
-    fn new(input: &Input, module: &Module<'_>) -> Result<Self> {
+    fn new(input: &Input, module: Module<'_>) -> Result<Self> {
         let mut modules = Vec::new();
         let mut slots = FxHashMap::default();
         let mut by_name = FxHashMap::default();
@@ -123,16 +125,13 @@ impl ResolvedImports {
     }
 }
 
-fn installed_import(input: &Input, entry: Import<'_>, toolchain: Digest) -> Result<Arc<Installed>> {
+fn installed_import(input: &Input, entry: Import, toolchain: Digest) -> Result<Arc<Installed>> {
     let artifact = input
         .views
         .artifacts
         .get(&entry.module)
         .ok_or("kernel artifact import is not installed")?;
-    if artifact.name.as_ref() != entry.name
-        || artifact.hash != entry.hash
-        || artifact.toolchain != toolchain
-    {
+    if artifact.hash != entry.hash || artifact.toolchain != toolchain {
         return Err("kernel artifact import identity mismatch".into());
     }
     Ok(artifact.clone())
@@ -161,7 +160,7 @@ fn require_imports(
 impl Input {
     /// Enter a native module over the committed artifacts in its resolved import closure.
     pub fn begin_module_artifact(&mut self, module: &Module<'_>) -> Result<ModuleCheckpoint> {
-        let imports = ResolvedImports::new(self, module)?;
+        let imports = ResolvedImports::new(self, *module)?;
         self.open_module_artifact(module, &imports)
     }
 
@@ -262,7 +261,7 @@ impl Input {
         {
             return Err("kernel artifact module differs from the entered module".into());
         }
-        let imports = ResolvedImports::new(self, module)?;
+        let imports = ResolvedImports::new(self, *module)?;
         if imports.direct != self.views.direct_imports {
             return Err("kernel artifact direct imports differ from the accepted module".into());
         }
@@ -279,13 +278,13 @@ impl Input {
         if hasher.hash(bytes) != expected_hash {
             return Err("kernel artifact section hash mismatch".into());
         }
-        let imports = ResolvedImports::new(self, module)?;
+        let imports = ResolvedImports::new(self, *module)?;
         let mut reader = Reader::new(bytes);
         let provenance = manifest::read(
             &mut reader,
             module.name,
             &module.toolchain,
-            module.imports,
+            &imports.modules,
             &imports.direct_slots,
         )?;
         let checkpoint = self.open_module_artifact(module, &imports)?;
@@ -399,7 +398,7 @@ fn encode<H: SectionHasher>(
         module.name,
         &module.toolchain,
         provenance,
-        module.imports,
+        &imports.modules,
         &imports.direct_slots,
     )?;
     encoder.write_tables(&mut writer)?;

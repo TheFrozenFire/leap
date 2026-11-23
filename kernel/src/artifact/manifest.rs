@@ -1,13 +1,14 @@
+use super::Installed;
 use super::wire::{MAGIC, Reader, VERSION, Writer};
 use crate::check::Result;
+use std::sync::Arc;
 
 pub type Digest = [u8; 32];
 
 /// An exact import in the section's topologically ordered closure.
 #[derive(Clone, Copy)]
-pub struct Import<'a> {
+pub struct Import {
     pub module: u32,
-    pub name: &'a str,
     pub hash: Digest,
 }
 
@@ -25,7 +26,7 @@ pub(super) fn write(
     name: &str,
     toolchain: &Digest,
     provenance: Provenance,
-    imports: &[Import<'_>],
+    imports: &[Arc<Installed>],
     direct_slots: &[u32],
 ) -> Result<()> {
     writer.bytes.extend_from_slice(MAGIC);
@@ -40,7 +41,7 @@ pub(super) fn write(
     writer.count(imports.len())?;
     let mut i = 0;
     while i < imports.len() {
-        write_import(writer, imports[i])?;
+        write_import(writer, imports[i].as_ref())?;
         i += 1;
     }
     writer.count(direct_slots.len())?;
@@ -52,7 +53,7 @@ pub(super) fn write(
     Ok(())
 }
 
-fn write_import(writer: &mut Writer, import: Import<'_>) -> Result<()> {
+fn write_import(writer: &mut Writer, import: &Installed) -> Result<()> {
     writer.blob(import.name.as_bytes())?;
     writer.bytes.extend_from_slice(&import.hash);
     Ok(())
@@ -62,7 +63,7 @@ pub(super) fn read(
     reader: &mut Reader<'_>,
     name: &str,
     toolchain: &Digest,
-    imports: &[Import<'_>],
+    imports: &[Arc<Installed>],
     direct_slots: &[u32],
 ) -> Result<Provenance> {
     if reader.bytes(MAGIC.len())? != MAGIC || reader.u32()? != VERSION {
@@ -85,7 +86,7 @@ pub(super) fn read(
     }
     let mut i = 0;
     while i < imports.len() {
-        read_import(reader, imports[i])?;
+        read_import(reader, imports[i].as_ref())?;
         i += 1;
     }
     if reader.count(4)? != direct_slots.len() {
@@ -101,10 +102,10 @@ pub(super) fn read(
     Ok(provenance)
 }
 
-fn read_import(reader: &mut Reader<'_>, import: Import<'_>) -> Result<()> {
+fn read_import(reader: &mut Reader<'_>, import: &Installed) -> Result<()> {
     let name = reader.text()?;
     let hash = reader.bytes(32)?;
-    if name != import.name || hash != import.hash {
+    if name != import.name.as_ref() || hash != import.hash {
         return Err("kernel artifact import manifest mismatch".into());
     }
     Ok(())
