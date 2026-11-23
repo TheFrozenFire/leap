@@ -351,7 +351,7 @@ fn parametric_attribute_queries_match_lean_for_both_export_orders() {
                         let actual = rt.call_borrowing(f, &args).unwrap() as O;
                         assert_eq!(is_scalar(actual), is_scalar(expected), "{attr_name}");
                         if !is_scalar(actual) {
-                            assert!(unsafe { lean_rt::name::name_eq(ctor_get(actual, 0), ctor_get(expected, 0)) });
+                            assert!(unsafe { lean_rt::name::name_eq(Ref::from_raw(ctor_get(actual, 0)), Ref::from_raw(ctor_get(expected, 0))) });
                         }
                         dec(expected); dec(actual);
                     }

@@ -37,7 +37,8 @@ fn opt_prec_of<H: Host>(h: &mut H, prec: Stx) -> Stx {
 struct NotationCmd {
     doc: Stx,
     attrs: Stx,
-    kind_stx: Stx,
+    /// The command, its `attrKind` its argument 2.
+    cmd: Stx,
     prec: Stx,
     name: Stx,
     prio: Stx,
@@ -151,8 +152,8 @@ fn elab_notation<H: Host>(h: &mut H, c: &NotationCmd, out: &mut Out) -> R<()> {
     let parts = c.items.iter().map(|i| syntax_item(h, i)).collect::<R<Vec<_>>>()?;
     let ps = null(h, parts);
     let term = h.st().names.of("term");
-    let kind = attr_kind(h, &c.kind_stx);
-    let cmd = SyntaxCmd { doc: c.doc.clone(), attrs, kind, prec: c.prec.clone(), name: c.name.clone(), prio, ps, cat: term };
+    let kind = attr_kind(h, &c.cmd, 2)?;
+    let cmd = SyntaxCmd { doc: c.doc.clone(), attrs, kind: Some(kind), prec: c.prec.clone(), name: c.name.clone(), prio, ps, cat: term };
     let k = elab_syntax(h, &cmd, out)?;
     h.finish_syntax(out)?;
     let vars: Vec<Name> = c.items.iter().filter(|i| kind_is(h, i, "Lean.Parser.Command.identPrec")).filter_map(|i| ident(&arg(i, 0))).collect();
@@ -177,15 +178,16 @@ fn elab_notation<H: Host>(h: &mut H, c: &NotationCmd, out: &mut Out) -> R<()> {
     Ok(())
 }
 
-/// `removeParentheses`; `(·)` sections are not taken apart.
+/// `removeParentheses`: a parenthesized term as its body, its `·`s for the parentheses' hygiene info expanded
+/// (`expandCDot?`), with the parentheses' outer whitespace (`removeParenthesesAux`).
 fn remove_parens<H: Host>(h: &mut H, stx: &Stx) -> R<Stx> {
     // `paren`: `hygienicLParen` (`(` and its hygiene info), the term, `)`.
     if kind_is(h, stx, "Lean.Parser.Term.paren") {
+        let info = ident(&arg(&arg(&arg(stx, 0), 1), 0));
         let e = arg(stx, 1);
-        if has_cdot(h, &e) {
-            return Err("notation unexpander: a parenthesized `·` section".into());
-        }
-        return remove_parens(h, &e);
+        let e = h.expand_cdot(&e, info)?.unwrap_or(e);
+        let body = remove_parens(h, &e)?;
+        return Ok(remove_parens_aux(stx, body));
     }
     match stx {
         Stx::Node(i, k, a) => {
@@ -196,12 +198,15 @@ fn remove_parens<H: Host>(h: &mut H, stx: &Stx) -> R<Stx> {
     }
 }
 
-/// Whether `stx` has a `·` outside nested parentheses (`expandCDot?` expands it).
-fn has_cdot<H: Host>(h: &H, stx: &Stx) -> bool {
-    if kind_is(h, stx, "Lean.Parser.Term.cdot") {
-        return true;
+/// `removeParenthesesAux`: `body` with the leading whitespace of `parens`' head and the trailing whitespace of its
+/// tail, when all four are original.
+fn remove_parens_aux(parens: &Stx, body: Stx) -> Stx {
+    match (parens.head_info(), body.head_info(), body.tail_info(), parens.tail_info()) {
+        (Some(Info::Orig { lead, .. }), Some(Info::Orig { pos, trail, end, .. }), Some(Info::Orig { lead: end_lead, pos: end_pos, end: end_end, .. }), Some(Info::Orig { trail: end_trail, .. })) => body
+            .set_head_info(Info::Orig { lead, pos, trail, end })
+            .set_tail_info(Info::Orig { lead: end_lead, pos: end_pos, trail: end_trail, end: end_end }),
+        _ => body,
     }
-    !kind_is(h, stx, "Lean.Parser.Term.paren") && stx.args().iter().any(|a| has_cdot(h, a))
 }
 
 /// `hasDuplicateAntiquot`.
@@ -267,7 +272,7 @@ fn unexpander<H: Host>(h: &mut H, kind: Kind, pat: &Stx, qrhs: &Stx, out: &mut O
 
 /// A `notation` command.
 pub fn notation<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
-    let c = NotationCmd { doc: arg(stx, 0), attrs: arg(stx, 1), kind_stx: arg(stx, 2), prec: arg(stx, 4), name: arg(stx, 5), prio: arg(stx, 6), items: arg(stx, 7).args().to_vec(), rhs: arg(stx, 9) };
+    let c = NotationCmd { doc: arg(stx, 0), attrs: arg(stx, 1), cmd: stx.clone(), prec: arg(stx, 4), name: arg(stx, 5), prio: arg(stx, 6), items: arg(stx, 7).args().to_vec(), rhs: arg(stx, 9) };
     elab_notation(h, &c, out)
 }
 
@@ -308,7 +313,7 @@ pub fn mixfix<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
     let vars = null(h, vars);
     let rhs = node(h, "Lean.Parser.Term.app", vec![arg(stx, 9), vars]);
     let opt = null(h, vec![prec_node]);
-    let c = NotationCmd { doc: arg(stx, 0), attrs: arg(stx, 1), kind_stx: arg(stx, 2), prec: opt, name: arg(stx, 5), prio: arg(stx, 6), items, rhs };
+    let c = NotationCmd { doc: arg(stx, 0), attrs: arg(stx, 1), cmd: stx.clone(), prec: opt, name: arg(stx, 5), prio: arg(stx, 6), items, rhs };
     elab_notation(h, &c, out)
 }
 
@@ -429,7 +434,7 @@ fn arg_antiquot<H: Host>(h: &mut H, stx: &Stx, id: &Stx) -> R<Stx> {
 
 /// The `syntax` command of a `macro` or `elab` (`elabMacro`, `elabElab`), elaborated: its node kind, the
 /// patterns of its arguments, and how it is in force.
-fn macro_syntax<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<(Name, Vec<Stx>, Kind)> {
+fn macro_syntax<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<(Name, Vec<Stx>, Option<Kind>)> {
     let prio_stx = arg(stx, 6);
     let prio = if is_none(h, &prio_stx) { 1000 } else { eval_num(h, &arg(&arg(&prio_stx, 0), 3), "priority")? };
     let (mut parts, mut pats) = (Vec::new(), Vec::new());
@@ -449,16 +454,29 @@ fn macro_syntax<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<(Name, Vec<St
     let ps = null(h, parts);
     let tail = arg(stx, 8);
     let cat = ident(&arg(&tail, 1)).ok_or("unsupported syntax")?;
-    let kind = attr_kind(h, &arg(stx, 2));
+    let kind = attr_kind(h, stx, 2);
+    let kind = kind.map_err(|e| out.errors.push(e)).ok();
     let cmd = SyntaxCmd { doc: arg(stx, 0), attrs: arg(stx, 1), kind, prec: arg(stx, 4), name: arg(stx, 5), prio, ps, cat };
     let k = elab_syntax(h, &cmd, out)?;
     h.finish_syntax(out)?;
     Ok((k, pats, kind))
 }
 
+/// The rules of a `macro` or `elab` whose syntax has no parser (its attribute failed): `elabMacroRulesAux`'s and
+/// `elabElabRulesAux`'s check that the alternatives' kind is a syntax node kind fails.
+fn unregistered_kind<H: Host>(h: &mut H, stx: &Stx, k: Name, out: &mut Out) -> R<()> {
+    let at = super::cmd::after_attr_kind(h, stx, 2);
+    let msg = format!("invalid syntax node kind `{}`", h.st_ref().names.display(k));
+    out.errors.push(super::Error::at(&at, msg));
+    Ok(())
+}
+
 /// `elabElab`: the syntax command, and `elab_rules : cat <= e? | `($pat) => rhs` (a global attribute).
 pub fn elab_cmd<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
-    let (k, pats, _) = macro_syntax(h, stx, out)?;
+    let (k, pats, kind) = macro_syntax(h, stx, out)?;
+    if kind.is_none() {
+        return unregistered_kind(h, stx, k, out);
+    }
     let tail = arg(stx, 8);
     let cat = ident(&arg(&tail, 1)).ok_or("unsupported syntax")?;
     let expty = if is_none(h, &arg(&tail, 2)) { None } else { ident(&arg(&arg(&tail, 2), 1)) };
@@ -480,6 +498,7 @@ pub fn elab_cmd<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
 /// `elabMacro`: the syntax command and `macro_rules | `($pat) => Functor.map (@TSyntax.raw cat) $rhs`.
 pub fn macro_cmd<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
     let (k, pats, kind) = macro_syntax(h, stx, out)?;
+    let Some(kind) = kind else { return unregistered_kind(h, stx, k, out) };
     let tail = arg(stx, 8);
     let cat = ident(&arg(&tail, 1)).ok_or("unsupported syntax")?;
     let pat = Stx::node(k, pats);

@@ -249,9 +249,9 @@ pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
         }
         Bi::NatLt => nat2(a).map(|(x, y)| (x < y) as u64),
         Bi::NatLe => nat2(a).map(|(x, y)| (x <= y) as u64),
-        Bi::NameEq => Some(u64::from(unsafe { crate::name::name_eq(a[0] as O, a[1] as O) })),
-        Bi::NameLt => Some(u64::from(unsafe { crate::name::name_quick_cmp(a[0] as O, a[1] as O) }.is_lt())),
-        Bi::NameCmp => Some(match unsafe { crate::name::name_quick_cmp(a[0] as O, a[1] as O) } {
+        Bi::NameEq => Some(u64::from(unsafe { crate::name::name_eq_raw(a[0] as O, a[1] as O) })),
+        Bi::NameLt => Some(u64::from(unsafe { crate::name::name_quick_cmp_raw(a[0] as O, a[1] as O) }.is_lt())),
+        Bi::NameCmp => Some(match unsafe { crate::name::name_quick_cmp_raw(a[0] as O, a[1] as O) } {
             std::cmp::Ordering::Less => 0,
             std::cmp::Ordering::Equal => 1,
             std::cmp::Ordering::Greater => 2,

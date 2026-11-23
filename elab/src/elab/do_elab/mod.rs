@@ -1014,9 +1014,10 @@ impl<C: Core> Elab<C> {
                 }
             }
             if !agree {
-                return self.with_ref(stx, |me| err(format!(
-                    "Cannot lift nested action `{}` over inconsistent syntax variants.\nConsider lifting out the binding manually.", me.text(stx)
-                )));
+                use crate::meta::msg_data::MsgData;
+                return self.with_ref(stx, |me| me.throw_msg(crate::md![
+                    "Cannot lift nested action `", MsgData::Syntax(stx.clone()), "` over inconsistent syntax variants.\nConsider lifting out the binding manually."
+                ]));
             }
             lifts.extend(first.unwrap_or_default());
             return Ok(Syntax::with_info(Node::Node(k, alts), stx.1));
@@ -1035,10 +1036,10 @@ impl<C: Core> Elab<C> {
         if k == self.k.nested_action && !in_quot {
             self.fresh_macro_scope();
             if in_binder {
-                return self.with_ref(stx, |me| err(format!(
-                    "Cannot lift nested action `{}` over a binder.\nThis error usually happens when you are trying to lift a method nested in a `fun`, `let`, or `match`-alternative, and it can often be fixed by adding a missing `do`.",
-                    me.text(stx)
-                )));
+                use crate::meta::msg_data::MsgData;
+                return self.with_ref(stx, |me| me.throw_msg(crate::md![
+                    "Cannot lift nested action `", MsgData::Syntax(stx.clone()), "` over a binder.\nThis error usually happens when you are trying to lift a method nested in a `fun`, `let`, or `match`-alternative, and it can often be fixed by adding a missing `do`."
+                ]));
             }
             let arg = self.expand_nested_actions_aux(base, in_quot, in_binder, &stx.arg(1), lifts)?;
             let act = if self.is_do_elem(&arg)? { arg } else { Syntax::node(self.k.do_expr, vec![arg]) };

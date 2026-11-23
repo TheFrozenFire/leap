@@ -23,7 +23,7 @@ fn regions(a: Ref) -> Vec<Region> {
 }
 
 /// `Name.hash` of a name object.
-fn name_hash(n: O) -> u64 {
+fn name_hash_raw(n: O) -> u64 {
     if is_scalar(n) { 1723 } else { unsafe { *(ctor_scalar(n, 2, 0) as *const u64) } }
 }
 
@@ -40,7 +40,7 @@ crate::prim! {
             return user_fail(format!("failed to write '{path}': closures in compacted data are not supported"));
         }
         let compactor = if prev.borrow().is_scalar() {
-            let base = ((name_hash(key.raw()) as usize) % 0x7f00_0000_0000) & !(ALIGN - 1);
+            let base = ((name_hash_raw(key.raw()) as usize) % 0x7f00_0000_0000) & !(ALIGN - 1);
             unsafe { Obj::from_raw(alloc_external_owned(K_COMPACTOR, Box::into_raw(Box::new(Compactor::new(base, regions(deps)))) as usize, finalize)) }
         } else {
             prev.borrow().field(0).to_owned()

@@ -1726,6 +1726,12 @@ def simpStateWith (s : Simp.State) (used : Array Meta.Origin) (usedCounts triedC
 def isSimprocDecl (n : Name) (env : Environment) (opts : Options) : IO Bool := do
   IO.ofExcept (← runCoreIO (Simp.isSimproc n) env opts)
 
+/-- `env` with the auxiliary lemma `name` the native elaborator made in the module-local auxiliary lemma cache, as
+`mkAuxLemma`'s `mkNewAuxLemma` enters a new one. -/
+def addCachedAuxLemma (env : Environment) (name : Name) (levelParams : List Name) (type : Expr) (isPrivate defeq : Bool) :
+    Environment :=
+  auxLemmasExt.modifyState env fun ⟨lemmas⟩ => ⟨lemmas.insert { type, isPrivate, defeq } (name, levelParams)⟩
+
 /-- The lemma for this statement and visibility in the module-local auxiliary lemma cache. -/
 def cachedAuxLemma (s : AuxLemmas) (type : Expr) (isPrivate defeq : Bool) : Name :=
   (s.lemmas.find? { type, isPrivate, defeq }).map (·.1) |>.getD .anonymous
@@ -1805,6 +1811,10 @@ def simpCallbackEnv (config : Simp.Config) (userConfig : Options) (full : Option
 /-- The exception `throwError msg` raises. -/
 def mkError (msg : String) : Exception :=
   .error .missing (MessageData.ofFormat (.text msg))
+
+/-- `mkError` at `ref`, the reference the native error has. -/
+def mkErrorAt (ref : Syntax) (msg : String) : Exception :=
+  .error ref (MessageData.ofFormat (.text msg))
 
 /-- The error `addDecl` throws for the kernel exception `ex` (`throwKernelException`). -/
 def kernelError (ex : Kernel.Exception) (opts : Options) : Exception :=
@@ -3323,8 +3333,11 @@ def compileRecoveryCommand (inlines : Array (Name × Nat × Bool)) (impls : Arra
 /-- Lean's parser extension takes up the entries a command of the native elaborator registered (`scope`: 0 global, 1
 scoped to `ns`, 2 local), as `addSyntaxNodeKind`, `addToken`, `registerParserCategory` and the parser attributes add them;
 a parser is made of its declaration (`mkParserOfConstant`), its tokens and node kinds taken up before it as
-`ParserAttribute.add` adds them (`collectTokens`, of the parser's scope; `collectKinds`, global). -/
-def parserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension.OLeanEntry)) : Command.CommandElab := fun _ => do
+`ParserAttribute.add` adds them (`collectTokens`, of the parser's scope; `collectKinds`, global). A parser attribute
+hook's error is the declaration command's, logged when `logHooks`, its parser kept (`ParserAttribute.add` adds the
+parser before it runs the hooks). -/
+def parserEntriesCore (logHooks : Bool) (entries : Array (Nat × Name × Parser.ParserExtension.OLeanEntry)) :
+    Command.CommandElabM Unit := do
   let add (scope : Nat) (ns : Name) (entry : Parser.ParserExtension.Entry) : Command.CommandElabM Unit :=
     modifyEnv fun env => match scope with
       | 0 => Parser.parserExtension.addEntry env entry
@@ -3343,7 +3356,19 @@ def parserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension
         add scope ns (.token tk)
       (p.info.collectKinds {}).forM fun k _ => add 0 .anonymous (.kind k)
       add scope ns (.parser cat d leading p prio)
-      Command.liftCoreM <| Parser.runParserAttributeHooks cat d (builtin := false)
+      try
+        Command.liftCoreM <| Parser.runParserAttributeHooks cat d (builtin := false)
+      catch ex =>
+        if logHooks then logException ex
+
+def parserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension.OLeanEntry)) : Command.CommandElab :=
+  fun _ => parserEntriesCore true entries
+
+/-- `parserEntriesCommand` again in the state of the Lean code that ran the command, whose hook errors were logged
+the first time. -/
+def forwardedParserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension.OLeanEntry)) :
+    Command.CommandElab :=
+  fun _ => parserEntriesCore false entries
 
 /-- The `[init]` declarations the build's process has run. -/
 initialize ranInits : IO.Ref NameSet ← IO.mkRef {}
@@ -3577,22 +3602,43 @@ def runFrontendLinters (s : FrameSpec) (stx : Syntax) (trees : Array InfoTree) :
   let result ← runCommand s (fun stx => do
     if !Parser.isTerminalCommand stx then
       frontendLintCommands.modify (·.push stx)
+    -- `runLintersAsync` and `runStatefulLintersAsync` put the info trees the linters made in a `LinterInfoGroup` node of
+    -- the command's tree (`pushInfoChild`); the synchronous ones put none.
+    let async := Elab.async.get (← getOptions)
+    let mut groups : Array (IO.Promise InfoTree) := #[]
     -- The guard elaborator runs its own top-level command and collects its linter messages.
     unless (stx.find? (·.isOfKind ``Lean.guardMsgsCmd)).isSome do
+      let lintersInfo ← IO.Promise.new (α := InfoTree)
+      let statefulInfo ← IO.Promise.new (α := InfoTree)
+      let stateful := !(← Command.statefulLintersRef.get).isEmpty
       let old ← getInfoState
       modifyInfoState fun i => { i with trees := trees.toPArray' }
       try
         withoutModifyingEnv do
-          Command.runLinters stx
+          Command.runLinters stx (infoTreePromise? := if async then some lintersInfo else none)
           if Parser.isTerminalCommand stx then
             Command.runModuleLinters (← frontendLintCommands.get)
-          unless (← Command.statefulLintersRef.get).isEmpty do
+          if stateful then
             let prev ← match ← frontendLinterStates.get with
               | some xs => pure xs
               | none => Command.initialLinterStates
-            frontendLinterStates.set (some (← Command.runStatefulLinters stx prev))
+            frontendLinterStates.set (some (← Command.runStatefulLinters stx prev
+              (infoTreePromise? := if async then some statefulInfo else none)))
       finally
-        modifyInfoState fun _ => old) stx
+        modifyInfoState fun _ => old
+      if async then
+        groups := #[lintersInfo] ++ (if stateful then #[statefulInfo] else #[])
+    -- `Language.Lean`'s report of the command's info tree under `trace.Elab.info`, after its messages.
+    if checkTraceOption (← inheritedTraceOptions.get) (← getOptions) `Elab.info then
+      if let some tree := trees[0]? then
+        let mut tree := tree
+        for group in groups do
+          if let some t := group.result?.get then
+            tree := pushInfoChild tree t
+        if let .ok msg ← tree.format.toBaseIO then
+          let data := .tagged `trace <| .trace { cls := `Elab.info } .nil #[msg]
+          logMessage { fileName := ← getFileName, severity := .information
+                       pos := (← getFileMap).toPosition (stx.getPos?.getD 0), data }) stx
   return result.map fun (env, _, infos, scopes) => (env, s.nextMacroScope, infos, scopes)
 
 /-- Lean's linters for elaborating a module whose environment is `env`, as a `lean` process elaborating it has
