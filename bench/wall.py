@@ -2,8 +2,8 @@
 """wall.py TREE OUT: the ground truth of the 8-core span (span.py): full builds of each project, ours (validate-part.sh's
 files-P with TREE's build) and stock's (a cold `lake build` against the pinned project's built dependencies, as
 stock-memory.sh does it), three each, alternating, on CPUs 0-7 of the machine. Each run's wall time, and its
-instructions and CPU time (perf stat over the build's processes), go to OUT/wall.jsonl; our runs' outputs stay in
-OUT/ours-P-N. Runs on a pool VM through remote-run, which has it to itself."""
+instructions and CPU time (perf stat over the build's processes), go to OUT/wall.jsonl; of our runs' outputs,
+OUT/ours-P-N/files/P keeps the trace, statuses and memory. Runs on a pool VM through remote-run, which has it to itself."""
 import json
 import os
 from pathlib import Path
@@ -43,7 +43,12 @@ def ours(p, n):
     shutil.rmtree(d, ignore_errors=True)
     # The build's lane count (module-level parallelism) at 8 cores.
     env = dict(os.environ, LEAP_BUILD_LANES='8')
-    return measured(['bash', str(here / 'validate-part.sh'), str(tree), str(d), f'files-{p}'], tree, env, d.with_suffix('.log'))
+    result = measured(['bash', str(here / 'validate-part.sh'), str(tree), str(d), f'files-{p}'], tree, env, d.with_suffix('.log'))
+    files = d / 'files' / p
+    for f in files.iterdir():
+        if f.name not in ('trace.jsonl', 'status.jsonl', 'memory.json'):
+            shutil.rmtree(f) if f.is_dir() and not f.is_symlink() else f.unlink()
+    return result
 
 
 def stock(p, n):
