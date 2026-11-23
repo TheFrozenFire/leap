@@ -121,15 +121,13 @@ pub(super) fn check(input: &Input, inds: &[Ind], ctors: &[Ctor], recursors: &[De
     walk.expressions();
     let mut needed = FxHashSet::default();
     let mut missing = 0usize;
-    {
-        let names = std::mem::take(&mut walk.names);
-        i = 0;
-        while i < names.len() {
-            if needed.insert(names[i]) {
-                missing += 1;
-            }
-            i += 1;
+    let names = std::mem::take(&mut walk.names);
+    i = 0;
+    while i < names.len() {
+        if needed.insert(names[i]) {
+            missing += 1;
         }
+        i += 1;
     }
     i = 0;
     while i < native_names.len() {
@@ -171,7 +169,14 @@ pub(super) fn check(input: &Input, inds: &[Ind], ctors: &[Ctor], recursors: &[De
     if missing == 0 {
         return Ok(());
     }
-    let name = needed.into_iter().next().expect("unresolved recursor dependency");
-    Err(format!("generated recursor for {} uses {} outside its block dependency closure",
-        input.env.names[inds[0].d.name as usize], input.env.names[name as usize]).into())
+    i = 0;
+    while i < names.len() {
+        let name = names[i];
+        if needed.contains(&name) {
+            return Err(format!("generated recursor for {} uses {} outside its block dependency closure",
+                input.env.names[inds[0].d.name as usize], input.env.names[name as usize]).into());
+        }
+        i += 1;
+    }
+    Err("generated recursor dependencies are unresolved".into())
 }
