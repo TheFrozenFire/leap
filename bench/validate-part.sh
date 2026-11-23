@@ -6,8 +6,9 @@
 #   verification-P  project P's part of the verification board (elab/verif-run.sh on $s/verif-elab):
 #                   OUT/verification/{term,tac}/P, verification-P.log;
 #   files-P         the file build of project P (bench/file-build/board.sh's build): OUT/files/P, files/P.log; with
-#                   MODULEs, of those modules and the project modules they import.
-#   full-pss-P      build all of P after a focused warm-up, for a paired peak-PSS probe.
+#                   MODULEs, of those modules and the project modules they import; after a warm-up build of P's
+#                   first guard module, which makes the VM-local caches the measured build reads.
+#   full-pss-P      build all of P after a focused warm-up, for a paired probe of its peak memory and span.
 #   perf-P          repeat the given guard closure for project P after warming its native build cache:
 #                   OUT/performance/files/P and its log. Uses the same release build as the landing guard.
 #   rc-check        the elaborator built with lean-rt's `rc-check` feature (elab/target/rc), file-building for each
@@ -80,6 +81,14 @@ case $part in
   files-*)
     p=${part#files-}
     mkdir -p "$out/files"
+    # A throwaway build of the project's first guard module first makes the VM-local caches the measured build reads
+    # (the kernel base, the dependency snapshot): a VM whose disk trim removed one would otherwise build it inside the
+    # measurement, in memory (some 3 GB more peak anonymous memory on CompStark) and instructions.
+    warm=$(mktemp -d)
+    trap 'rm -rf "$warm"' EXIT
+    module=$(awk -v p="$p" '$1 == p {print $2; exit}' "$tree/bench/file-build/guards.txt")
+    [ -n "$module" ]
+    file_build "$bin" "$p" "$warm/$p" "$module"
     file_build "$bin" "$p" "$out/files/$p" "$@"
     ;;
   full-pss-*)

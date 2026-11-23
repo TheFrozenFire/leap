@@ -219,7 +219,7 @@ impl<'a, 'b> Reader<'a, 'b> {
     }
     fn values(&self, k: &str) -> R<Vec<Value>> {
         let vs = self.field(k)?.as_array().ok_or_else(|| format!("`{k}` of {}", self.v))?;
-        vs.iter().map(|v| serde_json::from_str(&v.to_string()).map_err(|e| format!("`{k}`: {e}"))).collect()
+        Ok(vs.iter().map(J::to_value).collect())
     }
     fn has(&self, k: &str) -> bool {
         self.v.get(k).is_some()
