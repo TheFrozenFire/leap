@@ -225,7 +225,16 @@ impl Input {
         let (names, types) = declaration.names();
         // An identical redeclaration installs nothing, so its declarations keep their modules.
         let fresh = !names.iter().any(|n| self.env.decls.contains_key(n));
-        let result = self.screen_copy_names(&names).and_then(|()| self.declare_inner(declaration));
+        let result = self.screen_copy_names(&names).and_then(|()| {
+            if !fresh {
+                let mut i = 0;
+                while i < names.len() {
+                    self.check_dependency_visibility(names[i])?;
+                    i += 1;
+                }
+            }
+            self.declare_inner(declaration)
+        });
         if result.is_ok() && fresh && self.in_module() {
             self.register_installed(&names, &types);
         }

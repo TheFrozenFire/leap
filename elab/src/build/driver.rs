@@ -269,8 +269,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             Ok(mut kernel) => {
                 // The dependencies' import graph: the kernel's base modules, before any module of the build.
                 let ms = cx.e.m.modules.as_ref().expect("the build's modules");
-                let imports = (0..layout.deps as u32).map(|i| ms.import_indices(i)).collect();
-                match kernel.base_modules(imports) {
+                let modules = (0..layout.deps).map(|i| (layout.names[i].clone(), ms.import_indices(i as u32))).collect();
+                match kernel.base_modules(modules) {
                     Ok(()) => { cx.e.m.kernel = Some(kernel); None }
                     Err(reason) => Some(reason),
                 }
@@ -605,7 +605,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
     let index = ms.current.expect("the module entered");
     let imports = ms.import_indices(index);
     if let Some(kernel) = &mut cx.e.m.kernel {
-        if let Err(reason) = kernel.begin_module(index, imports) {
+        if let Err(reason) = kernel.begin_module(index, m, imports) {
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
         }
     }
@@ -989,7 +989,7 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     let own: rustc_hash::FxHashSet<crate::name::Name> = consts.iter().map(|c| c.name).collect();
     for n in mentioned(&cx.e.m.st, &consts) {
         let names = &cx.e.m.st.names;
-        if own.contains(&n) || cx.e.m.env.get(n).is_some() || names.last_str(n) != Some("else_eq") {
+        if own.contains(&n) || cx.e.m.sees_name(n) || names.last_str(n) != Some("else_eq") {
             continue;
         }
         let s = names.prefix(n);
@@ -1001,8 +1001,10 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     let meta = &mut cx.e.m;
     for c in consts {
         let f = form.get(&c.name).copied().unwrap_or(Exported::AsIs);
-        // A constant an earlier module realized too: the stand-in's as well, as Lean's import merges them.
-        if let Some((i, k)) = meta.env.get_indexed(c.name).map(|(i, k)| (i, k.clone())) {
+        // A visible realization can also belong to the stand-in, as Lean's import merges them.
+        if meta.sees_name(c.name)
+            && let Some((i, k)) = meta.env.get_indexed(c.name).map(|(i, k)| (i, k.clone()))
+        {
             let modules = meta.modules.as_mut().expect("the build's modules");
             let m = modules.current.expect("the stand-in module");
             modules.adopt(m, i, &k, f);
@@ -1019,7 +1021,7 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     // The stand-in is a module of its own for the kernel, under its own index and the imports re-pointed to it.
     let imports = meta.modules.as_ref().expect("the build's modules").import_indices(stand_in_mod);
     let checked = match (&mut meta.kernel, &cx.unloaded) {
-        (Some(k), _) => k.begin_module(stand_in_mod, imports)
+        (Some(k), _) => k.begin_module(stand_in_mod, m, imports)
             .and_then(|()| k.check(&meta.st, &meta.env, &added))
             .and_then(|()| k.commit_module())
             .inspect_err(|_| { let _ = k.rollback_module(); }),
