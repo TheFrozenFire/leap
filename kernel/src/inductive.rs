@@ -3242,6 +3242,28 @@ mod tests {
     const UNIVERSE_CAPTURE: &str =
         include_str!("../verification/counterexamples/recursor-universe-parameter-capture.ndjson");
 
+    /// `T.rec` with the supplied rule `fun motive mk => (fun (_ : k) => mk) Bool.true`, where the safe
+    /// definition `k : Type := (fun (_ : Prop) => Bool) ax` reads the unapproved axiom `ax`.
+    const SUPPLIED_EXCLUDED_RHS: &str =
+        include_str!("../verification/counterexamples/supplied-recursor-excluded-rhs.ndjson");
+
+    #[test]
+    fn supplied_recursors_are_installed_with_their_own_terms() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        input.read(SUPPLIED_EXCLUDED_RHS.as_bytes(), None).unwrap();
+        let k = input.env.name_map["k"];
+        let former = input.env.get(input.env.name_map["T"]).unwrap().clone();
+        let ctor = input.env.get(input.env.name_map["T.mk"]).unwrap().clone();
+        let rec = input.env.get(input.env.name_map["T.rec"]).unwrap().clone();
+        // The block's former and constructor do not mention `k`; its recursor's installed rule does.
+        assert!(!has_occ(&input.t, &input.env, former.ty, &[k]));
+        assert!(!has_occ(&input.t, &input.env, ctor.ty, &[k]));
+        let Kind::Recursor { rules, .. } = &rec.kind else {
+            panic!("T.rec is a recursor")
+        };
+        assert!(has_occ(&input.t, &input.env, rules[0].rhs, &[k]));
+    }
+
     #[test]
     fn supplied_recursors_mention_only_their_own_universe_parameters() {
         rejected(

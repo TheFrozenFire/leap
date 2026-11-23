@@ -202,7 +202,7 @@ fn rule_patterns<H: Host>(q: &mut Q<'_, H>, alt: &Stx, expected: Name, cmd: &str
 /// one's kind make a `macro_rules (kind := k)` command, the others again a `macro_rules` command, each with the
 /// command's doc comment and attributes.
 pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
-    let kind = attr_kind(h, &arg(stx, 2));
+    let kind = attr_kind(h, stx, 2)?;
     let alts: Vec<Stx> = arg(&arg(stx, 5), 0).args().to_vec();
     let opt_kind = arg(stx, 4);
     let explicit_kind = !is_none(h, &opt_kind);
@@ -332,7 +332,7 @@ pub fn native<H: Host>(h: &mut H, kind: Kind, k: Name, decl: Name, alts: &[(Pat,
 /// An `elab_rules` command (Lean's `elabElabRules`): the alternatives grouped by kind as `macro_rules`' are, each
 /// group `elabElabRulesAux`'s.
 pub fn elab_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
-    let kind = attr_kind(h, &arg(stx, 2));
+    let kind = attr_kind(h, stx, 2)?;
     let alts: Vec<Stx> = arg(&arg(stx, 7), 0).args().to_vec();
     let opt_ident = |h: &mut H, s: Stx| if is_none(h, &s) { None } else { ident(&arg(&s, 1)) };
     let cat = opt_ident(h, arg(stx, 5));

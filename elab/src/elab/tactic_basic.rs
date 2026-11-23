@@ -1067,7 +1067,8 @@ impl<C: Core> Elab<C> {
         let (active, erased) = (self.scope.active.clone(), self.scope.erased_instances.clone());
         let local = self.scope.local_instances.clone();
         let mut inner = local.clone();
-        inner.push((self.m.n("Classical.propDecidable"), 10));
+        // The tactic's own, gone when it ends.
+        inner.push((self.m.n("Classical.propDecidable"), 10), crate::record::MODULE_LAYER);
         self.scope.local_instances = inner.clone();
         self.m.set_scope(&active, &inner, &erased);
         let r = self.eval_tactic(&stx.arg(1), goals);
