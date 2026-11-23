@@ -25,7 +25,7 @@ unsafe fn fields(a: &[u64], n: usize) -> Vec<Obj> {
 }
 
 fn variable_data(name: Ref, kind: usize) -> u64 {
-    let h = mix_hash(if kind == FVAR { 13 } else { 17 }, mix_hash(0, unsafe { name_hash(name.raw()) }));
+    let h = mix_hash(if kind == FVAR { 13 } else { 17 }, mix_hash(0, name_hash(name)));
     (h as u32 as u64) | (1 << if kind == FVAR { 40 } else { 41 })
 }
 
@@ -47,7 +47,7 @@ pub(crate) fn expression_data<C: Core>(rt: &mut Rt<H<C>>, kind: usize, a: &[Ref]
                 flags |= data;
                 us = us.field(1);
             }
-            let hash = mix_hash(5, mix_hash(unsafe { name_hash(a[0].raw()) }, hash));
+            let hash = mix_hash(5, mix_hash(name_hash(a[0]), hash));
             Ok((hash as u32 as u64) | ((flags & (3 << 32)) << 10))
         }
         APP => Ok(lean_rt::prog::expr_app_data(expr_data(rt, a[0])?, expr_data(rt, a[1])?)),
@@ -100,8 +100,8 @@ fn constant<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 pub(crate) fn level_node_data<C: Core>(rt: &mut Rt<H<C>>, a: &[Ref], kind: usize) -> R<u64> {
     let (hash, depth, flags) = match kind {
-        4 => (mix_hash(2239, unsafe { name_hash(a[0].raw()) }), 0, 1 << 33),
-        5 => (mix_hash(2237, mix_hash(0, unsafe { name_hash(a[0].raw()) })), 0, 1 << 32),
+        4 => (mix_hash(2239, name_hash(a[0])), 0, 1 << 33),
+        5 => (mix_hash(2237, mix_hash(0, name_hash(a[0]))), 0, 1 << 32),
         1 => {
             let u = level_bits(rt, a[0])?;
             (mix_hash(2243, u as u32 as u64), (u >> 40) + 1, u & (3 << 32))
@@ -197,7 +197,6 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 
 #[cfg(test)]
 mod tests {
-    use crate::elab::lean_meta::lend::Lend as _;
     use super::*;
 
     fn eq_raw<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O, binders: bool) -> R<bool> {
@@ -369,15 +368,15 @@ mod tests {
                 for (&f, &(native, own)) in fs.iter().zip(&kinds) { rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(native, own); rt.fns[f as usize].host = true; }
                 let actual = rt.call_borrowing(fs[i], args).unwrap() as O;
                 unsafe {
-                    assert_eq!(name_hash(expected), name_hash(actual));
-                    assert!(lean_rt::name::name_eq(expected, actual));
+                    assert_eq!(name_hash(Ref::from_raw(expected)), name_hash(Ref::from_raw(actual)));
+                    assert!(lean_rt::name::name_eq(Ref::from_raw(expected), Ref::from_raw(actual)));
                 }
                 if i < 2 {
                     for &arg in args { inc(arg as O); }
                     let inline = lean_rt::prog::eval_bi(if i == 0 { lean_rt::prog::Bi::NameStr } else { lean_rt::prog::Bi::NameNum }, [args[0], args[1]]).unwrap() as O;
                     unsafe {
-                        assert_eq!(name_hash(expected), name_hash(inline));
-                        assert!(lean_rt::name::name_eq(expected, inline));
+                        assert_eq!(name_hash(Ref::from_raw(expected)), name_hash(Ref::from_raw(inline)));
+                        assert!(lean_rt::name::name_eq(Ref::from_raw(expected), Ref::from_raw(inline)));
                     }
                     dec(inline);
                 }

@@ -4104,7 +4104,7 @@ fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level:
     if matches!(keys, DeclarationKeys::OrderedPairs) {
         for j in 0..n {
             let entry = unsafe { array_get(entries, j) };
-            if unsafe { lean_rt::name::name_eq(ctor_get(entry, 0), name) } {
+            if unsafe { lean_rt::name::name_eq(Ref::from_raw(ctor_get(entry, 0)), Ref::from_raw(name)) } {
                 return Ok(Some(Some(Constant::retain(entry))));
             }
         }
@@ -4116,7 +4116,7 @@ fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level:
         let mid = lo + (hi - lo) / 2;
         let entry = unsafe { array_get(entries, mid) };
         let key = if matches!(keys, DeclarationKeys::Names) { entry } else { unsafe { ctor_get(entry, 0) } };
-        match unsafe { lean_rt::name::name_quick_cmp(key, name) } {
+        match unsafe { lean_rt::name::name_quick_cmp(Ref::from_raw(key), Ref::from_raw(name)) } {
             std::cmp::Ordering::Less => {
                 if mid == hi { return Ok(Some(None)); }
                 lo = mid + 1;
@@ -5464,7 +5464,7 @@ mod import_tests {
                             assert_eq!(array_size(expected), array_size(actual));
                             for j in 0..array_size(expected) {
                                 let (a, b) = (array_get(expected, j), array_get(actual, j));
-                                assert!(lean_rt::name::name_eq(ctor_get(a, 0), ctor_get(b, 0)));
+                                assert!(lean_rt::name::name_eq(Ref::from_raw(ctor_get(a, 0)), Ref::from_raw(ctor_get(b, 0))));
                                 assert_eq!(ctor_get(a, 1), ctor_get(b, 1));
                             }
                             assert_eq!(rt.host.exts.registries[&f].input, *cell_val(reference));

@@ -294,8 +294,8 @@ crate::prim! {
     }
 }
 crate::prim! {
-    pub(crate) fn name_eq(rt, a: Ref, b: Ref) -> bool {
-        Ok(unsafe { crate::name::name_eq(a.raw(), b.raw()) })
+    pub(crate) fn name_eq_raw(rt, a: Ref, b: Ref) -> bool {
+        Ok(unsafe { crate::name::name_eq_raw(a.raw(), b.raw()) })
     }
 }
 crate::prim! {

@@ -10,7 +10,7 @@ fn leaf() -> Obj { Obj::scalar(1) }
 fn size(t: Ref) -> usize { if t.is_scalar() { 0 } else { t.field(0).unbox() } }
 
 fn cmp(key: Ref, k: Ref) -> Ordering {
-    unsafe { lean_rt::name::name_quick_cmp(key.raw(), k.raw()) }
+    lean_rt::name::name_quick_cmp(key, k)
 }
 
 /// Split a node into its exclusive cell (for reuse) and its key, value and children: an exclusive node gives up its
@@ -148,7 +148,7 @@ mod tests {
         unsafe {
             if a == b { return true; }
             if is_scalar(a) || is_scalar(b) { return false; }
-            size(Ref::from_raw(a)) == size(Ref::from_raw(b)) && name_eq(ctor_get(a, 1), ctor_get(b, 1))
+            size(Ref::from_raw(a)) == size(Ref::from_raw(b)) && name_eq(Ref::from_raw(ctor_get(a, 1)), Ref::from_raw(ctor_get(b, 1)))
                 && ctor_get(a, 2) == ctor_get(b, 2)
                 && equal(ctor_get(a, 3), ctor_get(b, 3)) && equal(ctor_get(a, 4), ctor_get(b, 4))
         }
