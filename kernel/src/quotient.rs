@@ -42,18 +42,19 @@ pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
     // quotient type, and the eliminators need the type and its constructor,
     // each declared as that primitive and not as any other constant.
     if kind != "type" {
-        let quotient = input.env.get(quot)?;
+        let quotient = input.get_dependency(quot)?;
         if !matches!(&quotient.kind, Kind::Quot(k) if k == "type") || quotient.unsafe_ || quotient.partial {
             return Err("quotient package requires the primitive Quot type".into());
         }
     }
     if matches!(kind, "lift" | "ind") {
-        let constructor = input.env.get(mk)?;
+        let constructor = input.get_dependency(mk)?;
         if !matches!(&constructor.kind, Kind::Quot(k) if k == "ctor") || constructor.unsafe_ || constructor.partial {
             return Err("quotient eliminators require the primitive Quot.mk constructor".into());
         }
     }
     let eq = input.env.name("Eq");
+    input.check_dependency_visibility(eq)?;
     let eq_info = input.env.get(eq)?;
     let Kind::Inductive {
         ctors,
@@ -67,6 +68,7 @@ pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
     if eq_info.params.len() != 1 || ctors.len() != 1 {
         return Err("quotient package requires the primitive Eq signature".into());
     }
+    input.check_dependency_visibility(ctors[0])?;
     let eq_ctor = input.env.get(ctors[0])?;
     let eu = input.t.level(Univ::Param(eq_info.params[0]));
     let mut eqcheck = Checker::new(

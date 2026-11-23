@@ -306,7 +306,14 @@ impl Environment {
         self.decls
             .get(&n)
             .map(Arc::as_ref)
-            .ok_or_else(|| crate::error::Error::structured(crate::error::KernelException::UnknownConstant { name: n }, format!("unknown constant {}", self.names[n as usize])))
+            .ok_or_else(|| self.unknown_constant(n))
+    }
+    pub(crate) fn unknown_constant(&self, n: Name) -> crate::error::Error {
+        let message = match self.names.try_get(n as usize) {
+            Some(name) => format!("unknown constant {name}"),
+            None => format!("unknown constant handle {n}"),
+        };
+        crate::error::Error::structured(crate::error::KernelException::UnknownConstant { name: n }, message)
     }
     pub fn insert(&mut self, d: Decl) -> crate::check::Result<()> {
         if d.name == 0 {
