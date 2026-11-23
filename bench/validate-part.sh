@@ -119,12 +119,18 @@ case $part in
     dest=$out/performance/files/$p
     warm=$(mktemp -d)
     trap 'rm -rf "$warm"' EXIT
-    file_build "$bin" "$p" "$warm/$p" "$@"
-    if ! grep -q '^file build: ' "$warm/$p.log" || grep -q '^build failed: ' "$warm/$p.log"; then
-      cp "$warm/$p.log" "$dest.log"
-      exit 1
-    fi
-    rm -rf "$warm/$p"
+    # Warm-ups until one compiles no native code (at most three): a build that compiles in the measurement pays for its
+    # LLVM processes (some 150 MB more peak memory on CompPoly, and minutes), and whether one warm-up completes the
+    # native cache depends on what the VM had cached for this binary.
+    for _ in 1 2 3; do
+      file_build "$bin" "$p" "$warm/$p" "$@"
+      if ! grep -q '^file build: ' "$warm/$p.log" || grep -q '^build failed: ' "$warm/$p.log"; then
+        cp "$warm/$p.log" "$dest.log"
+        exit 1
+      fi
+      rm -rf "$warm/$p"
+      grep -q '^file build target LLVM: 0.000 G' "$warm/$p.log" && break
+    done
     file_build "$bin" "$p" "$dest" "$@"
     grep -q '^file build: ' "$dest.log"
     ! grep -q '^build failed: ' "$dest.log"
