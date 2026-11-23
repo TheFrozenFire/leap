@@ -88,7 +88,7 @@ seed_paths() {
   case $1 in
     kernel-seed) ;;
     kernel) echo /home/agent/rk-lake/artifacts /home/agent/code/aeneas-pp/bin/aeneas /home/agent/code/aeneas-pp/charon/bin/charon \
-      /home/agent/kp-wt/pf-SEM3/kernel/verification/aeneas/lean/.lake/packages/con-leche \
+      /home/agent/code/con-leche \
       /home/agent/bench/arena/_build/tests/mathlib.ndjson ;;
     *) echo /home/agent/code/leap-scratch/term-elab/run2/corpus.jsonl /home/agent/code/leap-scratch/verif-elab/corpus.jsonl \
       /home/agent/code/leap-scratch/snap/mathlib /home/agent/code/leap-scratch/ml-check/.lake/build/lib/lean/Mathlib.olean ;;
