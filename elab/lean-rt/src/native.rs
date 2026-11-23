@@ -480,7 +480,7 @@ unsafe extern "C" fn n_name_cmp(a: Ref<'_>, b: Ref<'_>) -> u64 {
 }
 
 unsafe extern "C" fn n_name_eq(a: Ref<'_>, b: Ref<'_>) -> u64 {
-    u64::from(unsafe { crate::name::name_eq(a.raw(), b.raw()) })
+    u64::from(crate::name::name_eq(a, b))
 }
 
 unsafe extern "C" fn n_app_data(f: u64, a: u64) -> u64 {
