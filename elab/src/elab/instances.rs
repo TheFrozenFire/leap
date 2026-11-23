@@ -554,7 +554,7 @@ impl<C: Core> Elab<C> {
         let mut rec = self.instance_record(decl, prio)?;
         if kind == AttrKind::Local {
             self.scope.local_instances.push((decl, prio), self.m.local_entry_layer());
-            return self.lean_meta_local_instance(&rec);
+            return self.lean_meta_local_entry(&rec, "Leap.addLocalInstanceEntry");
         }
         if kind == AttrKind::Scoped && let crate::record::Record::Instance { scope, .. } = &mut rec {
             *scope = Some(self.scope.ns);

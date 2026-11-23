@@ -13,11 +13,12 @@ def measurements(total, peak):
             'instructions': {'total': total, 'elaborate': 100}, 'memory': {'peakPss': peak}}
 
 
-def result(directory, rows, samples):
+def result(directory, rows, samples, cgroup=None):
     data = directory / 'files/comppoly'
     data.mkdir(parents=True, exist_ok=True)
     (data / 'status.jsonl').write_text(''.join(json.dumps(dict(row, module=module)) + '\n' for module, row in rows.items()))
-    (data / 'memory.json').write_text(json.dumps({'peakPss': max(pss for _, pss in samples)}))
+    peak = max(pss for _, pss in samples)
+    (data / 'memory.json').write_text(json.dumps({'peakPss': peak, 'peakCgroup': cgroup or peak}))
     (data / 'memory-samples.jsonl').write_text(''.join(json.dumps({'module': module, 'pss': pss}) + '\n' for module, pss in samples))
 
 
@@ -58,6 +59,19 @@ class PerformanceTest(unittest.TestCase):
             [memory] = [c for c in changes if regression(c)]
             self.assertEqual(memory.item, 'memory comppoly')
             self.assertEqual(memory.after - memory.allowed, 225*mib)
+
+    def test_memory_is_the_cgroup_peak_not_the_sampled_one(self):
+        # A short child peak one run's samples caught and the other's missed: the cgroup's peaks are equal.
+        mib = 1 << 20
+        with tempfile.TemporaryDirectory() as tmp:
+            before, after = Path(tmp) / 'before', Path(tmp) / 'after'
+            rows = {'M': measurements(200_000_000, 800*mib)}
+            result(before, rows, [('M', 800*mib)], cgroup=1024*mib)
+            result(after, rows, [('M', 1000*mib)], cgroup=1024*mib)
+            self.assertEqual([c.item for c in project_changes(before, after, {'comppoly'}, {}) if regression(c)], [])
+            result(after, rows, [('M', 800*mib)], cgroup=1124*mib)
+            self.assertEqual([c.item for c in project_changes(before, after, {'comppoly'}, {}) if regression(c)],
+                             ['memory comppoly'])
 
     def test_requires_same_cpu_and_runtime(self):
         with tempfile.TemporaryDirectory() as tmp:
