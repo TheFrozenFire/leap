@@ -55,10 +55,11 @@ struct Stages {
 }
 
 /// `trace.jsonl`: the build's work units for the span simulator (`bench/span.py`). Each module's `elaborate`,
-/// `check`, `compile`, `native` (the target code its hot functions were compiled to, in child processes the build waits
-/// for) and `write`, with their instructions and the units they wait for; a `startup` unit; and, in a striped build,
-/// the instructions each restored module cost to install. A sequential build runs elaboration, compilation, native
-/// compilation and writing on its main thread and checks on its one kernel worker, the units' serial resources.
+/// `check`, `compile`, `native` (the native code of hot functions installed while it was built, compiled on other
+/// threads and their child processes) and `write`, with their instructions and the units they wait for; a `startup`
+/// unit; and, in a striped build, the instructions each restored module cost to install. A sequential build runs
+/// elaboration, compilation and writing on its main thread and checks on its one kernel worker, the units' serial
+/// resources. The supervisor adds the dependencies' libraries compiled at the build's end (`recovery::supervise`).
 struct Trace {
     file: std::fs::File,
     striped: bool,
@@ -95,7 +96,7 @@ impl Trace {
             ("elaborate", elaborate, ready.clone(), &main),
             ("check", kernel, ready, &checker),
             ("compile", compile, vec![unit("elaborate")], &main),
-            ("native", native, vec![unit("elaborate")], &main),
+            ("native", native, vec![unit("elaborate")], &json!(null)),
             ("write", write, vec![unit("elaborate"), unit("check"), unit("compile"), unit("native")], &main),
         ] {
             self.write(&json!({"unit": unit(stage), "module": module, "stage": stage, "instructions": n, "after": after, "resource": resource}));
