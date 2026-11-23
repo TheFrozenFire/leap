@@ -287,6 +287,7 @@ impl State {
             expr_app: n_expr_app::<H>,
             inc: n_inc,
             live: n_live,
+            name_eq: n_name_eq,
         });
         Box::new(State { ctx, tables, libraries: Vec::new(), modules: Vec::new(), by_index: Default::default(), trap: None, pending: Default::default(), by_decl: Default::default(), late: 0 })
     }
@@ -476,6 +477,10 @@ unsafe extern "C" fn n_name_cmp(a: Ref<'_>, b: Ref<'_>) -> u64 {
         std::cmp::Ordering::Equal => 1,
         std::cmp::Ordering::Greater => 2,
     }
+}
+
+unsafe extern "C" fn n_name_eq(a: Ref<'_>, b: Ref<'_>) -> u64 {
+    u64::from(unsafe { crate::name::name_eq(a.raw(), b.raw()) })
 }
 
 unsafe extern "C" fn n_app_data(f: u64, a: u64) -> u64 {
