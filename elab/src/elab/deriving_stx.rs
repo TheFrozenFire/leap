@@ -39,9 +39,9 @@ impl<C: Core> Elab<C> {
         self.stx(r#"(Lean.Parser.Term.tuple (Lean.Parser.Term.hygienicLParen "(" (hygieneInfo `[anonymous])) (null) ")")"#, &[])
     }
 
-    /// The pattern `.c x…`.
+    /// The pattern `.c x…`, `c` with the quotation's macro scope.
     pub(super) fn ds_dot_app(&mut self, c: &str, args: Vec<Syntax>) -> Syntax {
-        let c = self.ds_id(c);
+        let c = self.ds_q(c, &[]);
         let d = self.stx(r#"(Lean.Parser.Term.dotIdent "." $c)"#, &[("c", One(c))]);
         self.ds_app(d, args)
     }
