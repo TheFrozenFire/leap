@@ -144,9 +144,9 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     if crate::tactic_dump::enabled() { layout.stock_imports(&only[0]); }
     let selected = layout.closure(only);
     let stripe = Stripe::from_env();
-    let (order, owned) = stripe.as_ref().map_or_else(
-        || ((layout.deps..layout.names.len()).filter(|&k| selected[k]).collect(), Vec::new()),
-        |stripe| stripe.plan(&layout, &selected),
+    let (order, mut lane) = stripe.as_ref().map_or_else(
+        || ((layout.deps..layout.names.len()).filter(|&k| selected[k]).collect(), None),
+        |stripe| { let (order, lane) = stripe.plan(&layout, &selected, project); (order, Some(lane)) },
     );
     if stripe.is_some() && order.is_empty() { return; }
     let targets: Vec<_> = (layout.deps..layout.names.len()).filter(|&k| selected[k]).map(|k| layout.names[k].as_str()).collect();
@@ -281,13 +281,14 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let mut present = vec![false; layout.names.len()];
     let mut on_stand_ins = vec![false; layout.names.len()];
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
-    for k in order {
+    let mut sequential = order.clone().into_iter();
+    while let Some(k) = match (&stripe, &mut lane) { (Some(stripe), Some(lane)) => lane.next(stripe), _ => sequential.next() } {
         let m = &layout.names[k];
         let project_imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
         let blocker = project_imports().find(|&j| !present[j]);
         let upstream = project_imports().any(|j| on_stand_ins[j]);
         let failure = recovery.failure(m);
-        let cached = stripe.as_ref().and_then(|stripe| stripe.load(k, !owned[k]));
+        let cached = stripe.as_ref().and_then(|stripe| stripe.load(k, !lane.as_ref().expect("a lane").owned[k]));
         if let Some(row) = &cached {
             assert_eq!(row["module"], m.as_str(), "checkpoint at build index {k}");
             if blocker.is_none() && row["status"] == "built" && failure.is_none_or(|f| f.restore.is_none()) {
@@ -435,7 +436,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
                     eprintln!("{m}: import reconstruction: {line}");
                 }
             } else {
-                stripe.publish(&cx, k, m, &line);
+                stripe.publish(&cx, k, m, &line, start);
             }
         }
         recovery.leave();
@@ -457,6 +458,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     drop(memory);
     eprintln!("build state released: {:.3} G instructions", (crate::instr::count_with_workers() - teardown) as f64 / 1e9);
     let build_instructions = crate::instr::count_with_workers() - startup - kernel_setup;
+    if let Some(stripe) = &stripe { stripe.report_restores(); }
     eprintln!("file build: {:.3} G instructions", build_instructions as f64 / 1e9);
     if profiling {
         let (reserved, live) = lean_rt::obj::small_object_memory();
