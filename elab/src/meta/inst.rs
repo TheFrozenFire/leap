@@ -12,7 +12,7 @@ pub struct Caches {
     pub whnf: super::termcache::TermCache<Expr>,
     pub diagnostic_whnf: super::termcache::DiagnosticWhnf,
     pub infer: FxHashMap<Expr, Expr>,
-    pub const_type: FxHashMap<(Expr, Levels), Expr>,
+    pub const_type: FxHashMap<(Name, Levels), Expr>,
     pub const_value: FxHashMap<(Name, Levels), Expr>,
     /// The inductive head of the major binder in a recursor telescope.
     pub rec_major: FxHashMap<(Expr, usize), Name>,

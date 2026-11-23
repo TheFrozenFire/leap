@@ -2168,7 +2168,8 @@ impl<C: Core> Elab<C> {
             if !self.level_names.contains(&n) {
                 if !self.m.opts().auto_implicit || self.auto_bound.is_none() || !self.auto_bound_level_ok(n) {
                     use crate::meta::msg_data::MsgData;
-                    return self.throw_msg(crate::md!["unknown universe level `", MsgData::Name(n), "`"]);
+                    // `mkIdent paramName`: the name as an identifier, its macro scopes sanitized.
+                    return self.throw_msg(crate::md!["unknown universe level `", MsgData::Syntax(Syntax::ident(n)), "`"]);
                 }
                 self.level_names.push(n);
             }

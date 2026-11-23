@@ -329,10 +329,11 @@ impl<C: Core> Elab<C> {
                             t
                         }
                         None if nindices > 0 => {
-                            return err(format!(
+                            // At the constructor (`withRef ctorView.ref`).
+                            return me.with_ref(&c, |me| err(format!(
                                 "Missing resulting type for constructor `{}`: Its resulting type must be specified because it is part of an inductive family declaration",
                                 me.m.st_ref().names.display(cname)
-                            ));
+                            )));
                         }
                         None => ind_params,
                     };

@@ -52,9 +52,9 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
         let checked = checked_exts(rt, env)?;
         let version = exts_version(checked)?;
         dec(checked);
-        version as u64
+        version
     } else { 0 };
-    kept_query(rt, env, 5 + sig as u8, ext, name, checked, true, |rt| {
+    kept_query(rt, env, 5 + sig as u8, ext, name, 0, checked, true, |rt| {
         let ext = unsafe { ctor_get(ext, 0) };
         let exported = exts_version(env_exts(env)?)?;
         if let Some(module) = lean_module_idx(rt, name)? {

@@ -39,13 +39,23 @@ declare -A rc_modules=(
   [compstark]="CompStark.Poseidon2.Unrolled CompStark.Poseidon2.PackedCorrectness CompStark.KoalaBear.Field CompStark.Sound.Johnson CompStark.Stark.ProgGen"
 )
 declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/CompStark [aeneas]=$s/aeneas-lib/backends/lean)
-# file_build BIN P DIR [MODULE...]: BIN's file build of project P into DIR, its log in DIR.log.
+# file_build BIN P DIR [MODULE...]: BIN's file build of project P into DIR, its log in DIR.log. The build runs in a
+# cgroup of its own (a scope of the user's systemd), and DIR/memory.json gets the kernel's high-water mark of the memory
+# charged to it, the build's processes together (cgroup memory.peak), as peakCgroup: unlike the build's own samples of
+# its process tree's PSS, it misses no short peak of a child.
 file_build() {
   local bin=$1 p=$2 d=$3
   shift 3
-  LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$image" "$s/heavy-run" systemd-run --user --slice=leap.slice --scope -q -p MemoryMax=24G -E LEAP_LEAN_PATH \
+  PEAK=$d.peak XDG_RUNTIME_DIR=/run/user/$(id -u) LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$image" \
+    /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c \
+    '"$@"; status=$?; cat "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.peak" > "$PEAK"; exit $status' _ \
     "$bin" build "${checkout[$p]}" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" \
     "$s/kernel-deps/$p.ndjson" "$d" "$@" > "$d.log" 2>&1 || echo "build failed: $p" >> "$d.log"
+  if [ -s "$d.peak" ] && [ -s "$d/memory.json" ]; then
+    python3 -c 'import json, sys; p = sys.argv[1]; m = json.load(open(p)); m["peakCgroup"] = int(open(sys.argv[2]).read()); json.dump(m, open(p, "w"))' \
+      "$d/memory.json" "$d.peak"
+  fi
+  rm -f "$d.peak"
 }
 case $part in
   term)
