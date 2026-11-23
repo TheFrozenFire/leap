@@ -2062,6 +2062,7 @@ pub(crate) fn settle_record_layers<C: Core>() {
 pub fn finish_run<C: Core>() {
     let Some(mut meta) = Meta::<C>::enter_alone() else { return };
     native_tier::promote(&mut meta.rt);
+    native_tier::consolidate(&mut meta.rt);
     if meta.rt.host.built_native.compiled != 0 {
         crate::instr::uncharged(|| lean_native::prune(&cache_dir().join("native")));
     }
