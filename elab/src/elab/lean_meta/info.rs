@@ -37,6 +37,7 @@ pub struct Fns {
     dot_completion: u32,
     dot_term_completion: u32,
     end_section_completion: u32,
+    id_completion: u32,
     error_name_completion: u32,
     error_name_info: u32,
     fvar_alias_info: u32,
@@ -76,6 +77,7 @@ impl Fns {
             dot_completion: f("Leap.dotCompletion"),
             dot_term_completion: f("Leap.dotTermCompletion"),
             end_section_completion: f("Leap.endSectionCompletion"),
+            id_completion: f("Leap.idCompletion"),
             error_name_completion: f("Leap.errorNameCompletion"),
             error_name_info: f("Leap.errorNameInfo"),
             fvar_alias_info: f("Leap.fvarAliasInfo"),
@@ -547,6 +549,13 @@ impl Conv {
                 let lctx = self.lctx(rt, *lctx)?;
                 let expected = self.opt_term(rt, *expected)?;
                 call(rt, f.dot_completion, &[stx as u64, name as u64, lctx as u64, expected as u64])
+            }
+            Info::IdCompletion { stx, id, lctx, expected } => {
+                let stx = self.syntax(rt, stx);
+                let id = syntax::lean_name(&mut rt.host, *id);
+                let lctx = self.lctx(rt, *lctx)?;
+                let expected = self.opt_term(rt, *expected)?;
+                call(rt, f.id_completion, &[stx as u64, id as u64, lctx as u64, expected as u64])
             }
             Info::EndSectionCompletion { stx, id, dangling, scopes } => {
                 let stx = self.syntax(rt, stx);
