@@ -193,6 +193,7 @@ impl<C: Core> Elab<C> {
         // Each header's binders, which its parameters' info nodes are recorded at (`binderIds`).
         let mut binder_ids: Vec<Vec<Syntax>> = Vec::new();
         let scope_univs = self.level_names.clone();
+        self.scope_level_names = scope_univs.clone();
         let mut first: Option<super::decl::HeaderCheck> = None;
         for v in views.iter() {
             self.level_names = scope_univs.clone();
@@ -403,7 +404,7 @@ impl<C: Core> Elab<C> {
             p.value = self.m.instantiate_mvars(p.value);
         }
         let all: Vec<Expr> = preds.iter().flat_map(|p| [p.ty, p.value]).collect();
-        let scope_univs = self.scope.univs.clone();
+        let scope_univs = self.scope_level_names.clone();
         let lparams = self.sort_level_params(&scope_univs, &user_univs, &all)?;
         let us: Vec<Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let names: Vec<Name> = preds.iter().map(|p| p.name).collect();

@@ -86,6 +86,9 @@ impl<C: Core> Elab<C> {
             Ok(xs)
         })?;
         let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
+        // `scopeLevelNames`: those of the scope and the section variables, not the axiom's own.
+        let explicit = &user_univs[self.scope.univs.len()..];
+        let scope_univs: Vec<Name> = self.level_names.iter().copied().filter(|u| !explicit.contains(u)).collect();
         let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
         let ty_stx = sig.arg(1).arg(1);
         let ((xs, ty), autos) = self.with_deprecation_attrs(attrs, |me| me.with_auto_bound(|me| me.elab_binders_then(&binders, |me, xs| {
@@ -104,7 +107,6 @@ impl<C: Core> Elab<C> {
         if self.m.st().ex.has_any_mvar(ty) {
             return self.throw_msg(crate::md!["don't know how to synthesize placeholder in the axiom's type: ", ty]);
         }
-        let scope_univs = self.scope.univs.clone();
         let lparams = self.sort_level_params(&scope_univs, user_univs, &[ty])?;
         Ok((lparams, ty))
     }

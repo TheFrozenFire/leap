@@ -1315,6 +1315,7 @@ impl<C: Core> Elab<C> {
     fn elab_decl_with_section_vars(&mut self, kind: DeclKind, decl: &Syntax, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], decl_id: &Syntax, termination: super::predef::TerminationHints, mut modifiers: super::predef::Modifiers, var_fvars: Vec<Expr>) -> R<Elaborated> {
         // `expandDeclId` inside `runTermElabM`: the declaration's own universes after the scope's and those the section
         // variables bound.
+        self.scope_level_names = self.level_names.clone();
         self.add_decl_univs(decl_id)?;
         self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars[var_fvars.len() - vars.len()..].iter().copied()).collect();
         // Header (Lean's `elabHeaders`).
@@ -1487,7 +1488,7 @@ impl<C: Core> Elab<C> {
         let fty = self.level_mvar_to_param(fty, false);
         let fty = self.m.instantiate_mvars(fty);
         let fval = self.m.instantiate_mvars(fval);
-        let scope_univs = self.scope.univs.clone();
+        let scope_univs = self.scope_level_names.clone();
         let lparams = self.sort_level_params(&scope_univs, &user_univs, &[fty, fval])?;
         // Lean's `MutualClosure`: the function's local replaced by its constant, applied to the section
         // variables the declaration takes.

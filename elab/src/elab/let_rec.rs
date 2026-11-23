@@ -428,7 +428,7 @@ impl<C: Core> Elab<C> {
             p.value = self.m.instantiate_mvars(p.value);
         }
         let all: Vec<Expr> = preds.iter().flat_map(|p| [p.ty, p.value]).collect();
-        let scope_univs = self.scope.univs.clone();
+        let scope_univs = self.scope_level_names.clone();
         let lparams = self.sort_level_params(&scope_univs, &user_univs, &all)?;
         let us: Vec<crate::level::Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let names: Vec<Name> = preds.iter().map(|p| p.name).collect();
