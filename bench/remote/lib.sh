@@ -131,9 +131,16 @@ vm_up() {
         if [ "$cur" != "$type" ]; then
           resized=1
           # A VM changes size on resume, when its data fits the new size's disk.
-          r=$(boat resume "$id" --type "$type" --ttl "$((LEASE_HOURS * 3600))" --json 2>&1) ||
-            { say "$id stays $cur: resuming it as $type failed: $(jq -r '.error // empty' <<< "$r" 2>/dev/null | cut -c1-160)"
-              r=$(boat resume "$id" --ttl "$((LEASE_HOURS * 3600))" --json 2>&1) || true; }
+          if ! r=$(boat resume "$id" --type "$type" --ttl "$((LEASE_HOURS * 3600))" --json 2>&1); then
+            # A VM whose data does not fit its role's disk can never take that size: it leaves the pool (refill_pool
+            # forks a VM of the role's size in its place) instead of being stopped and resumed at its size each lease.
+            if grep -q 'does not fit' <<< "$r"; then
+              quarantine "$id" "runs as $cur, and its data does not fit a $type disk: $(jq -r '.error // empty' <<< "$r" 2>/dev/null | cut -c1-120)"
+              return 1
+            fi
+            say "$id stays $cur: resuming it as $type failed: $(jq -r '.error // empty' <<< "$r" 2>/dev/null | cut -c1-160)"
+            r=$(boat resume "$id" --ttl "$((LEASE_HOURS * 3600))" --json 2>&1) || true
+          fi
         else
           r=$(boat resume "$id" --ttl "$((LEASE_HOURS * 3600))" --json 2>&1) || true
         fi

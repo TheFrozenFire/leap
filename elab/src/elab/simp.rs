@@ -3952,7 +3952,7 @@ impl<C: Core> Elab<C> {
             }
         } else {
             // The scope's `attribute [-simp]` erasures of simprocs.
-            ctx.erased_simprocs.extend(self.scope.erased_simprocs.iter().copied());
+            ctx.erased_simprocs.extend(self.scope.erased_simprocs());
         }
         if ctx.cfg.locals {
             self.add_simp_locals(&mut ctx, kind == SimpKind::DSimp);
