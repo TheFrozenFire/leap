@@ -20,6 +20,7 @@ struct Output {
     parser: Value,
     visibility: Value,
     renames: Vec<(Value, Value)>,
+    recursion: Value,
 }
 
 impl Stripe {
@@ -122,6 +123,8 @@ impl Stripe {
         }
         kernel.commit_module().expect("commit checkpoint module");
         meta.kernel_pending.clear();
+        cx.e.restore_recursion(&output.recursion);
+        let meta = &mut cx.e.m;
         for line in std::str::from_utf8(&read(&dir, "module.jsonl")).expect("UTF-8 records").lines() {
             let record = crate::record::Record::from_json(&mut meta.st.names, &crate::json::J::parse(line)).expect("checkpoint record");
             meta.add_held_entry(&record);
@@ -137,7 +140,7 @@ impl Stripe {
         true
     }
 
-    pub(super) fn publish(&self, cx: &Cx, k: usize, module: &str, row: &Value) {
+    pub(super) fn publish(&self, cx: &Cx, k: usize, module: &str, row: &Value, first: usize) {
         let staging = self.dir.join(format!(".{k}"));
         if staging.exists() { fs::remove_dir_all(&staging).expect("discard an incomplete checkpoint"); }
         fs::create_dir(&staging).expect("stage module checkpoint");
@@ -158,6 +161,7 @@ impl Stripe {
                 parser: super::equiv::parser_entries(names, exported),
                 visibility: diff["visibility"].clone(),
                 renames,
+                recursion: cx.e.recursion_json(first),
             };
             fs::write(staging.join("output.json"), serde_json::to_vec(&output).unwrap()).expect("write module checkpoint");
         }

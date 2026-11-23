@@ -383,7 +383,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
                     eprintln!("{m}: import reconstruction: {line}");
                 }
             } else {
-                stripe.publish(&cx, k, m, &line);
+                stripe.publish(&cx, k, m, &line, start);
             }
         }
         recovery.leave();

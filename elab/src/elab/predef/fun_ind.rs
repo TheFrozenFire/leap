@@ -32,6 +32,56 @@ pub struct FunIndInfo {
     pub params: Vec<&'static str>,
 }
 
+impl<C: Core> Elab<C> {
+    /// The recursion metadata of the cliques whose functions are constants from `first` on, as JSON: what a module
+    /// checkpoint carries for [`Self::restore_recursion`].
+    pub fn recursion_json(&self, first: usize) -> serde_json::Value {
+        use serde_json::json;
+        let names = &self.m.st_ref().names;
+        let env = self.m.env();
+        let name = |n| crate::record::name_json(names, n);
+        let mut cliques: Vec<&std::rc::Rc<RecEqnInfo>> = self.rec_eqn_infos.iter()
+            .filter(|(n, _)| env.index_of(**n).is_some_and(|i| i >= first)).map(|(_, info)| info).collect();
+        cliques.sort_by_key(|info| std::rc::Rc::as_ptr(info));
+        cliques.dedup_by_key(|info| std::rc::Rc::as_ptr(info));
+        let perms_json = |p: &FixedParamPerms| json!({"numFixed": p.num_fixed, "perms": p.perms, "revDeps": p.rev_deps});
+        cliques.into_iter().map(|info| match &**info {
+            RecEqnInfo::Structural { decl_names, rec_arg_pos, perms } => json!({
+                "structural": decl_names.iter().map(|&n| name(n)).collect::<Vec<_>>(), "recArgPos": rec_arg_pos, "perms": perms_json(perms),
+            }),
+            RecEqnInfo::Wf { decl_names, non_rec, ap, perms } => json!({
+                "wf": decl_names.iter().map(|&n| name(n)).collect::<Vec<_>>(), "nonRec": name(*non_rec),
+                "varNamess": ap.var_namess.iter().map(|ns| ns.iter().map(|&n| name(n)).collect::<Vec<_>>()).collect::<Vec<_>>(),
+                "perms": perms_json(perms),
+            }),
+        }).collect()
+    }
+
+    /// Install the recursion metadata [`Self::recursion_json`] recorded under each function of its clique.
+    pub fn restore_recursion(&mut self, cliques: &serde_json::Value) {
+        fn parse<T: serde::de::DeserializeOwned>(v: &serde_json::Value) -> T { serde_json::from_value(v.clone()).expect("recursion metadata") }
+        for clique in cliques.as_array().expect("recursion cliques") {
+            let names = &mut self.m.st().names;
+            let mut name_list = |v: &serde_json::Value| v.as_array().expect("names").iter().map(|n| crate::info::name(names, n)).collect::<Vec<_>>();
+            let p = &clique["perms"];
+            let perms = FixedParamPerms { num_fixed: parse(&p["numFixed"]), perms: parse(&p["perms"]), rev_deps: parse(&p["revDeps"]) };
+            let info = if clique.get("structural").is_some() {
+                RecEqnInfo::Structural { decl_names: name_list(&clique["structural"]), rec_arg_pos: parse(&clique["recArgPos"]), perms }
+            } else {
+                let decl_names = name_list(&clique["wf"]);
+                let var_namess = clique["varNamess"].as_array().expect("variable names").iter().map(&mut name_list).collect();
+                let non_rec = crate::info::name(names, &clique["nonRec"]);
+                RecEqnInfo::Wf { decl_names, non_rec, ap: ArgsPacker { var_namess }, perms }
+            };
+            let info = std::rc::Rc::new(info);
+            let (RecEqnInfo::Structural { decl_names, .. } | RecEqnInfo::Wf { decl_names, .. }) = &*info;
+            for &n in decl_names {
+                self.rec_eqn_infos.insert(n, info.clone());
+            }
+        }
+    }
+}
+
 /// The induction hypotheses collected so far (Lean's `FunInd.M`) and the cases made (`M2`).
 #[derive(Default)]
 struct St {
