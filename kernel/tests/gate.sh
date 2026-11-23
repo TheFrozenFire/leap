@@ -11,7 +11,7 @@ CAP=(nice -n 10 systemd-run --user --scope -q --slice=kp.slice -p MemoryMax=12G 
 mkdir -p "$O"
 cd "$K" && "${CAP[@]}" cargo test --release 2>&1 | grep -E "test result|FAILED|panicked|^error" | sort | uniq -c > "$O/test.txt"
 "${CAP[@]}" cargo build --release > /dev/null 2>&1 && cp target/release/leap-kernel "$O/new"
-CONLECHE=/home/agent/kp-wt/pf-SEM3/kernel/verification/aeneas/lean/.lake/packages/con-leche nice -n 10 python3 tests/regress.py 2>&1 | tail -3 > "$O/regress.txt" || echo "REGRESS FAILED (exit $?)" >> "$O/regress.txt"
+CONLECHE=/home/agent/code/con-leche nice -n 10 python3 tests/regress.py 2>&1 | tail -3 > "$O/regress.txt" || echo "REGRESS FAILED (exit $?)" >> "$O/regress.txt"
 cd /home/agent/code/leap && git fetch -q origin && git worktree add -q --detach "$B" origin/main
 cd "$B/kernel" && "${CAP[@]}" cargo build --release > /dev/null 2>&1 && cp target/release/leap-kernel "$O/base"
 cd /home/agent/code/leap && git worktree remove --force "$B"

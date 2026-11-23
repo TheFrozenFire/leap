@@ -220,7 +220,8 @@ impl<H: Host> Rt<H> {
         let key = encode_name(self.fns[f as usize].name);
         let file = self.prepared.as_mut()?.loaded(i);
         let begins = file.begins.as_ref()?;
-        let e: Entry = bincode::deserialize(file.entries.get(&key)?).ok()?;
+        // The entry's bytes go once decoded: the function keeps its code for the rest of the run.
+        let e: Entry = bincode::deserialize(&file.entries.remove(&key)?).ok()?;
         let lits: Vec<u64> = e.lits.iter().map(|&(d, off)| (begins[d as usize] + off as usize) as u64).collect();
         let mut ops = e.ops;
         for &(k, w, l) in &e.vals {

@@ -6,8 +6,9 @@
 #   verification-P  project P's part of the verification board (elab/verif-run.sh on $s/verif-elab):
 #                   OUT/verification/{term,tac}/P, verification-P.log;
 #   files-P         the file build of project P (bench/file-build/board.sh's build): OUT/files/P, files/P.log; with
-#                   MODULEs, of those modules and the project modules they import.
-#   full-pss-P      build all of P after a focused warm-up, for a paired peak-PSS probe.
+#                   MODULEs, of those modules and the project modules they import; after a warm-up build of P's
+#                   first guard module, which makes the VM-local caches the measured build reads.
+#   full-pss-P      build all of P after a focused warm-up, for a paired probe of its peak memory and span.
 #   perf-P          repeat the given guard closure for project P after warming its native build cache:
 #                   OUT/performance/files/P and its log. Uses the same release build as the landing guard.
 #   rc-check        the elaborator built with lean-rt's `rc-check` feature (elab/target/rc), file-building for each
@@ -41,8 +42,9 @@ declare -A rc_modules=(
 declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/CompStark [aeneas]=$s/aeneas-lib/backends/lean)
 # file_build BIN P DIR [MODULE...]: BIN's file build of project P into DIR, its log in DIR.log. The build runs in a
 # cgroup of its own (a scope of the user's systemd), and DIR/memory.json gets the peak of the anonymous memory charged to
-# it, the build's processes together, as peakCgroup (bench/cgroup-anon-peak.py): unlike the build's own samples of its
-# process tree's PSS, it misses no short peak of a child and does not depend on what earlier builds left in the page cache.
+# it, the build's processes together, as peakCgroup, and when the build reached it as peakCgroupMillis
+# (bench/cgroup-anon-peak.py): unlike the build's own samples of its process tree's PSS, it misses no short peak of a
+# child and does not depend on what earlier builds left in the page cache.
 file_build() {
   local bin=$1 p=$2 d=$3
   shift 3
@@ -54,7 +56,7 @@ file_build() {
     "$bin" build "${checkout[$p]}" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" \
     "$s/kernel-deps/$p.ndjson" "$d" "$@" > "$d.log" 2>&1 || echo "build failed: $p" >> "$d.log"
   if [ -s "$d.peak" ] && [ -s "$d/memory.json" ]; then
-    python3 -c 'import json, sys; p = sys.argv[1]; m = json.load(open(p)); m["peakCgroup"] = int(open(sys.argv[2]).read()); json.dump(m, open(p, "w"))' \
+    python3 -c 'import json, sys; p = sys.argv[1]; m = json.load(open(p)); m["peakCgroup"], m["peakCgroupMillis"] = map(int, open(sys.argv[2]).read().split()); json.dump(m, open(p, "w"))' \
       "$d/memory.json" "$d.peak"
   fi
   rm -f "$d.peak"
@@ -80,6 +82,14 @@ case $part in
   files-*)
     p=${part#files-}
     mkdir -p "$out/files"
+    # A throwaway build of the project's first guard module first makes the VM-local caches the measured build reads
+    # (the kernel base, the dependency snapshot): a VM whose disk trim removed one would otherwise build it inside the
+    # measurement, in memory (some 3 GB more peak anonymous memory on CompStark) and instructions.
+    warm=$(mktemp -d)
+    trap 'rm -rf "$warm"' EXIT
+    module=$(awk -v p="$p" '$1 == p {print $2; exit}' "$tree/bench/file-build/guards.txt")
+    [ -n "$module" ]
+    file_build "$bin" "$p" "$warm/$p" "$module"
     file_build "$bin" "$p" "$out/files/$p" "$@"
     ;;
   full-pss-*)
@@ -109,12 +119,18 @@ case $part in
     dest=$out/performance/files/$p
     warm=$(mktemp -d)
     trap 'rm -rf "$warm"' EXIT
-    file_build "$bin" "$p" "$warm/$p" "$@"
-    if ! grep -q '^file build: ' "$warm/$p.log" || grep -q '^build failed: ' "$warm/$p.log"; then
-      cp "$warm/$p.log" "$dest.log"
-      exit 1
-    fi
-    rm -rf "$warm/$p"
+    # Warm-ups until one compiles no native code (at most three): a build that compiles in the measurement pays for its
+    # LLVM processes (some 150 MB more peak memory on CompPoly, and minutes), and whether one warm-up completes the
+    # native cache depends on what the VM had cached for this binary.
+    for _ in 1 2 3; do
+      file_build "$bin" "$p" "$warm/$p" "$@"
+      if ! grep -q '^file build: ' "$warm/$p.log" || grep -q '^build failed: ' "$warm/$p.log"; then
+        cp "$warm/$p.log" "$dest.log"
+        exit 1
+      fi
+      rm -rf "$warm/$p"
+      grep -q '^file build target LLVM: 0.000 G' "$warm/$p.log" && break
+    done
     file_build "$bin" "$p" "$dest" "$@"
     grep -q '^file build: ' "$dest.log"
     ! grep -q '^build failed: ' "$dest.log"

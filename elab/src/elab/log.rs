@@ -208,7 +208,10 @@ impl<C: Core> Elab<C> {
     /// The end of the command: the messages of its snapshot tasks after its own (stock's frontend reports a
     /// command's snapshot tree in that order), all of them the module's; its errors.
     pub(crate) fn command_logged_errors(&mut self) -> Vec<String> {
-        let reported = self.report_snapshot_tasks();
+        let reported = match self.messages.snapshot_tasks.take() {
+            Some(tasks) => self.report_snapshot_tasks(tasks),
+            None => Ok(()),
+        };
         let mut errors = self.messages.errors_since(0);
         if let Err(e) = reported {
             errors.push(format!("snapshot tasks: {e}"));

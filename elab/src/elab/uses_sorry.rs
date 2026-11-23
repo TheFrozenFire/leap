@@ -1,24 +1,14 @@
 //! Lean's `warnIfUsesSorry` (`AddDecl.lean`), which `addDecl` runs on the declaration it adds: with `warn.sorry` and
 //! no error logged yet, a declaration that mentions `sorryAx` gets the warning "declaration uses `s`", tagged
-//! `hasSorry`, for its first synthetic `sorry`, else its first one, in `Declaration.forEachSorryM`'s order. Under
-//! `Elab.async`, `addDecl` checks a single definition, theorem, opaque or axiom in a task of its own, which logs the
-//! warning (`Elab::as_snapshot`); other declarations it checks where it is called. A realization's warning is in
-//! the snapshot task its `realizeConst` reports.
+//! `hasSorry`, for its first synthetic `sorry`, else its first one, in `Declaration.forEachSorryM`'s order.
 use super::Elab;
 use crate::core::Core;
-use crate::env::Const;
+use crate::env::{Const, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::meta::msg_data::MsgData;
 use crate::meta::{Ctx, R};
 use crate::name::Name;
 use crate::syntax::Syntax;
-
-/// Whether `addDecl` checks the declaration of `consts` in a task under `Elab.async` (`addDeclCore`'s
-/// `addConstAsync` cases).
-fn checked_in_task(consts: &[&Const]) -> bool {
-    matches!(consts, [c] if matches!(c.kind, crate::env::Kind::Def { .. } | crate::env::Kind::Thm { .. }
-        | crate::env::Kind::Opaque { .. } | crate::env::Kind::Axiom))
-}
 
 impl<C: Core> Elab<C> {
     /// `addDecl`'s `warnIfUsesSorry` at `reference` for the declaration of the constants `consts`.
@@ -41,6 +31,63 @@ impl<C: Core> Elab<C> {
         if !exprs.iter().any(|&e| self.has_sorry(e)) {
             return Ok(());
         }
+        // A realization reports its messages as a snapshot task (`realizeValue`'s `logSnapshotTask`), and so does an
+        // `addDecl` of a theorem, definition, opaque or axiom under `Elab.async` (`addDeclCore`'s): its log is the
+        // command's as it stands now, and its messages come after the command's own (`elab_command` reports them).
+        let async_decl = consts.len() == 1 && matches!(consts[0].kind, Kind::Thm { .. } | Kind::Def { .. } | Kind::Opaque { .. } | Kind::Axiom);
+        if realized || (async_decl && self.m.opts().elab_async) {
+            return self.in_task_log(|me| me.log_uses_sorry(reference, exprs));
+        }
+        self.log_uses_sorry(reference, exprs)
+    }
+
+    /// `f` logging into the message log of a snapshot task the command started, which `report_task_logs` reports
+    /// after the command's own messages; outside a command, into the log itself. The snapshot tasks `f` starts are the
+    /// task's own, reported after its messages, and those Lean code started before it come before it.
+    pub(crate) fn in_task_log<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        if self.commands_running == 0 {
+            return f(self);
+        }
+        self.take_lean_snapshot_tasks();
+        let outer = self.messages.clone();
+        self.isolate_messages()?;
+        let nested = self.task_logs.len();
+        let r = f(self);
+        let task = std::mem::replace(&mut self.messages, outer);
+        let children = self.task_logs.split_off(nested);
+        self.task_logs.push(task);
+        self.task_logs.extend(children);
+        r
+    }
+
+    /// The logs of the snapshot tasks the command started since `start` of `task_logs`, after the command's own
+    /// messages (`#guard_msgs`'s and the frontend's reporting order): each one's messages, then the snapshot tasks Lean
+    /// code started in it.
+    pub(crate) fn report_task_logs(&mut self, start: usize) -> R<()> {
+        self.take_lean_snapshot_tasks();
+        for mut log in self.task_logs.split_off(start) {
+            let tasks = log.snapshot_tasks.take();
+            self.append_messages(log)?;
+            if let Some(tasks) = tasks {
+                self.report_snapshot_tasks(tasks).map_err(crate::meta::Ex::error)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The snapshot tasks Lean code started in the log as it stands, a task log of their own in `task_logs`, in the
+    /// order they started among the native elaborator's.
+    fn take_lean_snapshot_tasks(&mut self) {
+        if self.commands_running == 0 { return; }
+        if let Some(tasks) = self.messages.snapshot_tasks.take() {
+            let mut log = super::log::MessageLog::default();
+            log.snapshot_tasks = Some(tasks);
+            self.task_logs.push(log);
+        }
+    }
+
+    /// The warning for the first synthetic sorry of `exprs`, else their first one.
+    fn log_uses_sorry(&mut self, reference: &Syntax, exprs: Vec<Expr>) -> R<()> {
         // `Declaration.forEachSorryM`, each sorry with the local context it was found in.
         let saved = self.m.lctx();
         let mut found: Vec<(Expr, Ctx, bool)> = Vec::new();
@@ -55,9 +102,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         let msg = self.msg(MsgData::Tagged(has_sorry, Box::new(crate::md!["declaration uses `", s, "`"])));
         self.m.set_lctx(saved);
-        let log = |me: &mut Self| me.log_at(reference, super::log::Severity::Warning, msg);
-        // A realization reports what it logs in a snapshot task (`realizeConst`'s `realizeAndReport`).
-        if realized || self.m.opts().elab_async && checked_in_task(consts) { self.as_snapshot(log) } else { log(self) }
+        self.log_at(reference, super::log::Severity::Warning, msg)
     }
 
     /// `Meta.forEachSorryM` (`forEachExpr'`): the sorries of `e` in visiting order, binder types before the bodies

@@ -22,7 +22,6 @@ pub(super) struct Functions {
     core_set_tasks: u32,
     command_tasks: u32,
     command_set_tasks: u32,
-    push_native_snapshot: u32,
     snapshot_messages: u32,
 }
 
@@ -43,7 +42,6 @@ impl Functions {
             core_set_tasks: fun(rt, "Leap.setCoreSnapshotTasks"),
             command_tasks: fun(rt, "Leap.commandStateSnapshotTasks"),
             command_set_tasks: fun(rt, "Leap.setCommandSnapshotTasks"),
-            push_native_snapshot: fun(rt, "Leap.pushNativeSnapshot"),
             snapshot_messages: fun(rt, "Leap.snapshotMessages"),
         }
     }
@@ -337,9 +335,8 @@ impl StructuredMessage {
 pub(in crate::elab) struct LeanMessage(env::State);
 #[derive(Clone)]
 pub(in crate::elab) struct LeanMessageLog(env::State);
-/// The snapshot tasks a command logged so far (`Core.State.snapshotTasks`): Lean code's (`logSnapshotTask`), and
-/// the native elaborator's for the steps stock runs as tasks (`Elab::as_snapshot`). They are reported after the
-/// command's own messages, in the order logged (`report_snapshot_tasks`), as stock's frontend reports them.
+/// The snapshot tasks Lean code logged (`Core.State.snapshotTasks`, `logSnapshotTask`), reported after the messages of
+/// the log they were logged in, in the order logged (`report_task_logs`), as stock's frontend reports them.
 #[derive(Clone)]
 pub(in crate::elab) struct LeanSnapshotTasks(env::State);
 
@@ -477,10 +474,9 @@ pub(super) fn run_frame<C: Core>(
 }
 
 impl<C: Core> Elab<C> {
-    /// The command's snapshot tasks reported, each run to its end in the order logged: their trees' messages after
-    /// the command's own (`SnapshotTree.runAndReport`).
-    pub(in crate::elab) fn report_snapshot_tasks(&mut self) -> Result<(), String> {
-        let Some(tasks) = self.messages.snapshot_tasks.take() else { return Ok(()) };
+    /// Lean's snapshot tasks `tasks` reported, each run to its end in the order logged: their trees' messages added
+    /// to the log (`SnapshotTree.runAndReport`).
+    pub(in crate::elab) fn report_snapshot_tasks(&mut self, tasks: LeanSnapshotTasks) -> Result<(), String> {
         let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
         let rt = &mut meta.rt;
         let reported = (|| {
@@ -499,42 +495,11 @@ impl<C: Core> Elab<C> {
         reported.map_err(|Trap(t)| t)
     }
 
-    /// Run `f`, a step stock runs as a task of its own (`wrapAsyncAsSnapshot`), which the command waits for only to
-    /// report it: `f` logs on top of the command's log (the errors logged before it count, `markAllReported`), and
-    /// what it logs becomes a snapshot task of the command's, logged where `f` starts, followed by the snapshot tasks
-    /// `f` logs itself. The command's log goes on as it was before `f`.
-    pub(in crate::elab) fn as_snapshot<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
-        let start = {
-            let Some(mut meta) = Meta::enter(self) else { return f(self) };
-            current(&mut meta.rt).map(|log| sequence::len(log.0)).map_err(|Trap(t)| crate::meta::Ex::error(t))?
-        };
-        let outer = self.messages.clone();
-        self.messages.snapshot_tasks = Some(LeanSnapshotTasks(env::State(lean_rt::prims::array::mk_array(&[]))));
-        let r = f(self);
-        let Some(mut meta) = Meta::enter(self) else { unreachable!("the meta layer is loaded") };
-        let rt = &mut meta.rt;
-        let logged = (|| {
-            let log = current(rt)?;
-            let children = rt.elab().messages.snapshot_tasks.take().expect("the step's snapshot tasks").0;
-            rt.elab().messages = outer;
-            if sequence::len(log.0) == start && unsafe { array_size(children.0) } == 0 { return Ok(()); }
-            let tasks = current_snapshot_tasks(rt)?;
-            let push = rt.host.fns.messages.push_native_snapshot;
-            let tasks = env::State(rt.call_borrowing(push, &[tasks.0 as u64, log.0 as u64, bx(start) as u64, children.0 as u64, bx(0) as u64])? as O);
-            rt.elab().messages.snapshot_tasks = Some(LeanSnapshotTasks(tasks));
-            Ok(())
-        })();
-        drop(meta);
-        logged.map_err(|Trap(t)| crate::meta::Ex::error(t))?;
-        r
-    }
-
     /// Start the empty log of a speculative computation, including inside a Lean callback.
     pub(in crate::elab) fn isolate_messages(&mut self) -> R<()> {
         let mut log = MessageLog::default();
-        let me = self as *const Elab<C>;
         if Meta::<C>::loaded() && let Some(mut meta) = Meta::enter(self)
-            && meta.entered_from(me) && meta.rt.host.message_scope.is_some()
+            && meta.reentered() && meta.rt.host.message_scope.is_some()
         {
             let rt = &mut meta.rt;
             let empty = rt.call(rt.host.fns.messages.empty, &[]).map_err(|Trap(t)| crate::meta::Ex::error(t))?;
@@ -543,6 +508,30 @@ impl<C: Core> Elab<C> {
         }
         self.messages = log;
         Ok(())
+    }
+
+    /// Append the messages of an isolated log to the restored caller's log.
+    pub(in crate::elab) fn append_messages(&mut self, branch: MessageLog) -> R<()> {
+        if branch.len() == 0 {
+            return Ok(());
+        }
+        if let Some(log) = &branch.lean {
+            let mut meta = Meta::enter(self).expect("a Lean message log belongs to a live runtime");
+            let rt = &mut meta.rt;
+            let appended = (|| {
+                let original = current(rt)?;
+                let append = fun(rt, "Lean.MessageLog.append");
+                let merged = env::State(rt.call_borrowing(append, &[original.0 as u64, log.0.0 as u64])? as O);
+                install(rt, merged.0)
+            })();
+            drop(meta);
+            appended.map_err(|Trap(t)| crate::meta::Ex::error(t))
+        } else {
+            for m in branch.iter() {
+                self.messages.push_shared(m.clone());
+            }
+            Ok(())
+        }
     }
 
     /// Append the unreported warnings from an isolated log to the restored caller's log.
@@ -581,9 +570,8 @@ lean_rt::prim! {
 
 pub(in crate::elab) fn has_errors<C: Core>(el: &mut Elab<C>) -> R<bool> {
     if el.messages.lean.is_some() { return Ok(el.messages.has_errors()); }
-    let me = el as *const Elab<C>;
     if Meta::<C>::loaded() && let Some(mut meta) = Meta::enter(el)
-        && meta.entered_from(me) && let Some(caller) = meta.rt.host.message_scope
+        && meta.reentered() && let Some(caller) = meta.rt.host.message_scope
     {
         let rt = &mut meta.rt;
         let result = caller.get(rt).and_then(|log| rt.call_borrowing(rt.host.fns.messages.has_errors, &[log.0 as u64]));

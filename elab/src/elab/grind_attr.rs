@@ -75,7 +75,7 @@ impl<C: Core> Elab<C> {
             }
             _ => unreachable!("a simple kind"),
         };
-        self.new_entries.push(rec);
+        self.pend_entry(rec);
         Ok(())
     }
 }
