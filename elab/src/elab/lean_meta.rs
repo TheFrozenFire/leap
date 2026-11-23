@@ -517,7 +517,10 @@ impl<C: Core> Host for MetaHost<C> {
         let lean: rustc_hash::FxHashSet<crate::name::Name> = made.into_iter().filter(|&n| env::bound(rt, n)).collect();
         let e = rt.elab();
         if let Some(hb) = hb { e.m.leave_task_heartbeats(hb); }
-        retain_from(&mut e.aux_decls, decls, |d| lean.contains(&d.name));
+        // A realization is the module's whichever branch made it (`dropped_constants`).
+        let realized = std::mem::take(&mut e.realized_consts);
+        retain_from(&mut e.aux_decls, decls, |d| lean.contains(&d.name) || realized.contains(&d.name));
+        e.realized_consts = realized;
         retain_from(&mut e.module_aux_lemmas, lemmas, |l| lean.contains(&l.name));
         retain_from(&mut e.module_matchers, matchers, |m| lean.contains(&m.name));
         e.aux_name_idx = idx + 1;
@@ -4109,7 +4112,7 @@ impl<C: Core> Elab<C> {
             for alt in stx.args().to_vec() {
                 let r = self.backtracking(goals, |e, g| e.eval_tactic(&alt, g));
                 match &r {
-                    Err(crate::meta::Ex::Error(m)) if m.starts_with("tactic not supported") || m.starts_with("unsupported syntax") => continue,
+                    Err(crate::meta::Ex::Error(m)) if m.starts_with("unsupported syntax") => continue,
                     _ => return Some(r),
                 }
             }

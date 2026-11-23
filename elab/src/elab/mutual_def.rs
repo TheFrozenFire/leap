@@ -132,6 +132,8 @@ impl<C: Core> Elab<C> {
         let (decl_id, sig, val) = if kind == DeclKind::Instance { (d.arg(3).arg(0), d.arg(4), d.arg(5)) } else { (d.arg(1), d.arg(2), d.arg(3)) };
         let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
         let short = self.short_decl_name(&decl_id, id, false, mods.arg(3).has_atom("protected"))?;
+        let header_ref = self.header_ref(&d);
+        self.check_not_section_var(&header_ref, short)?;
         let mut attrs = self.elab_attr_instances(mods.arg(1).arg(0).arg(1).args())?;
         self.mark_defeq_syntax(&val, &mut attrs);
         let termination = self.termination_hints(&val)?;
@@ -191,7 +193,8 @@ impl<C: Core> Elab<C> {
         // Each header's binders, which its parameters' info nodes are recorded at (`binderIds`).
         let mut binder_ids: Vec<Vec<Syntax>> = Vec::new();
         let scope_univs = self.level_names.clone();
-        let mut header_univs: Option<Vec<Name>> = None;
+        self.scope_level_names = scope_univs.clone();
+        let mut first: Option<super::decl::HeaderCheck> = None;
         for v in views.iter() {
             self.level_names = scope_univs.clone();
             self.add_decl_univs(&v.decl_id)?;
@@ -230,19 +233,15 @@ impl<C: Core> Elab<C> {
             }
             headers.push((header, bfvars.len()));
             self.m.set_lctx(saved);
-            match &header_univs {
-                Some(us) if *us != self.level_names => {
-                    return err("invalid mutually recursive definitions, universe parameters mismatch");
-                }
-                Some(_) => {}
-                None => header_univs = Some(self.level_names.clone()),
-            }
+            let checked = super::decl::HeaderCheck::new(v.kind, &v.modifiers, self.level_names.clone());
+            self.check_def_header(&header_ref, &checked, first.as_ref())?;
+            first.get_or_insert(checked);
         }
         for (v, &(header, _)) in views.iter().zip(&headers) {
             self.instance_header_reducibility(v.kind, v.name, header, &v.modifiers.attrs);
         }
         // Lean's `allUserLevelNames`: the headers' universe names.
-        let user_univs = header_univs.unwrap_or(scope_univs);
+        let user_univs = first.map_or(scope_univs, |h| h.levels);
         self.level_names = user_univs.clone();
         // `withFunLocalDecls`: every function a local under its short name, for the calls between them.
         let saved = self.m.lctx();
@@ -405,7 +404,8 @@ impl<C: Core> Elab<C> {
             p.value = self.m.instantiate_mvars(p.value);
         }
         let all: Vec<Expr> = preds.iter().flat_map(|p| [p.ty, p.value]).collect();
-        let lparams = self.sort_level_params(&user_univs, &all);
+        let scope_univs = self.scope_level_names.clone();
+        let lparams = self.sort_level_params(&scope_univs, &user_univs, &all)?;
         let us: Vec<Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let names: Vec<Name> = preds.iter().map(|p| p.name).collect();
         for p in preds.iter_mut() {
