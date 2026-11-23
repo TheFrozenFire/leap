@@ -1,5 +1,5 @@
 use super::arena::{self, Encoder, Needs, Rows, Table};
-use super::manifest::Digest;
+use super::manifest::{Digest, Provenance};
 use super::wire::{Reader, Row, SELF_SLOT, Writer, index32};
 use crate::check::Result;
 use crate::env::{Decl, Hints, Identity, Kind, NameKey, Rule};
@@ -14,6 +14,7 @@ enum Group {
     Inductive,
     Unsafe,
     Partial,
+    BootstrapInductive,
 }
 
 impl Group {
@@ -26,12 +27,13 @@ impl Group {
         }
     }
 
-    fn read(reader: &mut Reader<'_>) -> Result<Self> {
+    fn read(reader: &mut Reader<'_>, provenance: Provenance) -> Result<Self> {
         match reader.byte()? {
             0 => Ok(Self::Single),
             1 => Ok(Self::Inductive),
             2 => Ok(Self::Unsafe),
             3 => Ok(Self::Partial),
+            4 if provenance == Provenance::StockBootstrap => Ok(Self::BootstrapInductive),
             _ => Err("invalid kernel artifact declaration block".into()),
         }
     }
@@ -46,7 +48,14 @@ pub(super) fn write_block(
     payload: &mut Writer,
 ) -> Result<()> {
     let first = input.env.get(names[0])?;
-    directory.byte(Group::of(&first.kind, first.unsafe_, first.partial) as u8);
+    let group = if matches!(&first.kind, Kind::Axiom)
+        && matches!(first.identity.as_deref(), Some(Identity::Inductive { unsafe_: true, .. }))
+    {
+        Group::BootstrapInductive
+    } else {
+        Group::of(&first.kind, first.unsafe_, first.partial)
+    };
+    directory.byte(group as u8);
     directory.count(names.len())?;
     directory.bytes.extend_from_slice(address);
     let mut earlier = FxHashMap::default();
@@ -255,6 +264,7 @@ pub(super) fn read_directory(
     reader: &mut Reader<'_>,
     imported: &[&Rows],
     rows: &mut Rows,
+    provenance: Provenance,
 ) -> Result<Directory> {
     let count = reader.count(37)?;
     let mut directory = Directory {
@@ -277,6 +287,7 @@ pub(super) fn read_directory(
             rows,
             &mut reserved,
             index32(block)?,
+            provenance,
         )?;
     }
     Ok(directory)
@@ -291,8 +302,9 @@ impl Directory {
         rows: &mut Rows,
         reserved: &mut FxHashSet<Name>,
         block: u32,
+        provenance: Provenance,
     ) -> Result<()> {
-        let group = Group::read(reader)?;
+        let group = Group::read(reader, provenance)?;
         let size = reader.count(13)?;
         if size == 0 || (group == Group::Single && size != 1) {
             return Err("incorrect kernel artifact block size".into());
@@ -429,7 +441,8 @@ impl BlockReader<'_> {
         let ty = self.term(
             input,
             ty_ref,
-            matches!(tag, 4 | 5) && group == Group::Inductive,
+            (matches!(tag, 4 | 5) && group == Group::Inductive)
+                || (tag == 0 && group == Group::BootstrapInductive),
         )?;
         let kind = match tag {
             0 => Kind::Axiom,
@@ -530,6 +543,10 @@ impl BlockReader<'_> {
             _ => return Err("invalid kernel artifact declaration identity".into()),
         };
         let allowed = match (&kind, identity.as_ref()) {
+            (
+                Kind::Axiom,
+                None | Some(Identity::Inductive { unsafe_: true, .. } | Identity::Constructor { unsafe_: true, .. }),
+            ) if group == Group::BootstrapInductive => unsafe_ && !partial,
             (Kind::Axiom, None) => group == Group::Single && !partial,
             (Kind::Definition { .. }, None) => group == Group::of(&kind, unsafe_, partial),
             (Kind::Opaque, Some(Identity::Body { .. })) => group == Group::Single && !partial,
@@ -673,9 +690,14 @@ impl BlockReader<'_> {
             }
             validate_inductive_links(input, &declarations)?;
         }
+        if group == Group::BootstrapInductive
+            && !matches!(declarations[0].identity.as_deref(), Some(Identity::Inductive { .. }))
+        {
+            return Err("kernel bootstrap inductive block does not start with a former".into());
+        }
         input.count = input
             .count
-            .checked_add(if group == Group::Inductive { 1 } else { size })
+            .checked_add(if matches!(group, Group::Inductive | Group::BootstrapInductive) { 1 } else { size })
             .ok_or("kernel artifact declaration count overflow")?;
         declarations.reverse();
         i = 0;

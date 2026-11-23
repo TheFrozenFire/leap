@@ -8,6 +8,24 @@ use std::num::NonZeroUsize;
 
 const TOOLCHAIN: Digest = [17; 32];
 
+const BOOTSTRAP_FOUNDATION: &str = r#"{"meta":{"format":{"version":"3.1.0"}}}
+{"in":1,"str":{"pre":0,"str":"Claim"}}
+{"in":2,"str":{"pre":1,"str":"proof"}}
+{"ie":0,"sort":0}
+{"ie":1,"const":{"name":1,"us":[]}}
+{"axiom":{"name":1,"levelParams":[],"type":0,"isUnsafe":false}}
+{"axiom":{"name":2,"levelParams":[],"type":1,"isUnsafe":false}}
+"#;
+
+const BOOTSTRAP_DEPENDENT: &str = r#"{"meta":{"format":{"version":"3.1.0"}}}
+{"in":1,"str":{"pre":0,"str":"Claim"}}
+{"in":2,"str":{"pre":1,"str":"proof"}}
+{"in":3,"str":{"pre":1,"str":"theorem"}}
+{"ie":0,"const":{"name":1,"us":[]}}
+{"ie":1,"const":{"name":2,"us":[]}}
+{"thm":{"all":[3],"levelParams":[],"name":3,"type":0,"value":1}}
+"#;
+
 fn input() -> Input {
     Input::new(NonZeroUsize::MIN)
 }
@@ -40,6 +58,88 @@ fn import(input: &mut Input, module: &Module<'_>, section: &Section) {
             .unwrap(),
         Provenance::Source
     );
+}
+
+#[test]
+fn bootstrap_fragments_use_local_indices_and_exact_imports() {
+    let mut producer = input();
+    let foundation = module(1, "Foundation", &[], &[]);
+    let orphan = module(2, "Dependent", &[], &[]);
+    producer.name_native_module(1, foundation.name).unwrap();
+    producer.name_native_module(2, orphan.name).unwrap();
+    let a = producer
+        .bootstrap_module_artifact(&foundation, BOOTSTRAP_FOUNDATION.as_bytes())
+        .unwrap();
+    let error = producer
+        .bootstrap_module_artifact(&orphan, BOOTSTRAP_DEPENDENT.as_bytes())
+        .err()
+        .expect("bootstrap declaration references an unimported module");
+    assert!(error.to_string().contains("outside artifact imports"));
+    assert_eq!(producer.env.decls.len(), 2);
+
+    let imports = [Import { module: 1, hash: a.hash }];
+    let dependent = module(2, "Dependent", &imports, &[1]);
+    let b = producer
+        .bootstrap_module_artifact(&dependent, BOOTSTRAP_DEPENDENT.as_bytes())
+        .unwrap();
+    let mut lane = input();
+    for (module, section) in [(&foundation, &a), (&dependent, &b)] {
+        lane.name_native_module(module.index, module.name).unwrap();
+        assert_eq!(
+            lane.import_module_artifact(module, &section.bytes, section.hash).unwrap(),
+            Provenance::StockBootstrap,
+        );
+    }
+    let fingerprint = |input: &Input| {
+        let name = input.env.name_map["Claim.theorem"];
+        match input.env.get(name).unwrap().identity.as_deref() {
+            Some(crate::env::Identity::Theorem { fingerprint }) => *fingerprint,
+            _ => panic!("bootstrap theorem must have a fingerprint"),
+        }
+    };
+    assert_eq!(fingerprint(&lane), fingerprint(&producer));
+}
+
+#[test]
+fn bootstrap_unsafe_inductives_replay_as_unsafe_axioms() {
+    let mut producer = input();
+    let module = module(1, "Unsafe", &[], &[]);
+    producer.name_native_module(1, module.name).unwrap();
+    let stock = include_bytes!("../../tests/api/unsafe.ndjson");
+    let section = producer.bootstrap_module_artifact(&module, &stock[..]).unwrap();
+    let mut lane = input();
+    lane.name_native_module(1, module.name).unwrap();
+    assert_eq!(
+        lane.import_module_artifact(&module, &section.bytes, section.hash).unwrap(),
+        Provenance::StockBootstrap,
+    );
+    assert_eq!(lane.count, producer.count);
+    for name in ["UnsafeBox", "UnsafeBox.mk", "UnsafeBox.rec"] {
+        let d = lane.env.get(lane.env.name_map[name]).unwrap();
+        assert!(d.unsafe_ && matches!(d.kind, Kind::Axiom));
+    }
+}
+
+#[test]
+fn bootstrap_preserves_kernel_packages_and_unsafe_mutual_blocks() {
+    let fixtures: [&[u8]; 2] = [
+        include_bytes!("../../tests/api/quotient.ndjson"),
+        include_bytes!("../../tests/mutual-definitions/unsafe-clique.ndjson"),
+    ];
+    for stock in fixtures {
+        let mut producer = input();
+        let module = module(1, "Stock", &[], &[]);
+        producer.name_native_module(1, module.name).unwrap();
+        let section = producer.bootstrap_module_artifact(&module, stock).unwrap();
+        let mut lane = input();
+        lane.name_native_module(1, module.name).unwrap();
+        assert_eq!(
+            lane.import_module_artifact(&module, &section.bytes, section.hash).unwrap(),
+            Provenance::StockBootstrap,
+        );
+        assert_eq!(lane.env.decls.len(), producer.env.decls.len());
+        assert_eq!(lane.count, producer.count);
+    }
 }
 
 fn axiom(input: &mut Input, display: &str, ty: Expr) -> Name {

@@ -303,7 +303,7 @@ impl Input {
             &imports.direct_slots,
         )?;
         let checkpoint = self.open_module_artifact(module, &imports)?;
-        let result = replay(self, reader, &imports);
+        let result = replay(self, reader, &imports, provenance);
         let (rows, addresses) = match result {
             Ok(result) => result,
             Err(error) => {
@@ -479,6 +479,7 @@ fn replay(
     input: &mut Input,
     mut reader: Reader<'_>,
     imports: &ResolvedImports,
+    provenance: Provenance,
 ) -> Result<(Rows, Vec<Address>)> {
     let mut imported = Vec::with_capacity(imports.modules.len());
     let mut i = 0;
@@ -488,7 +489,7 @@ fn replay(
     }
     let mut rows = Rows::default();
     arena::read_tables(input, &mut reader, &imported, &mut rows)?;
-    let directory = decls::read_directory(input, &mut reader, &imported, &mut rows)?;
+    let directory = decls::read_directory(input, &mut reader, &imported, &mut rows, provenance)?;
     let needs = arena::read_terms(
         input,
         &mut reader,
