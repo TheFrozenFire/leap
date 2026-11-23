@@ -96,6 +96,21 @@ def peak(directory):
     return value if type(value) is int and value > 0 else None
 
 
+def peak_module(directory):
+    """The module the build was at when its cgroup's peak was reached (memory-samples.jsonl's row at that time)."""
+    memory, samples = directory / 'memory.json', directory / 'memory-samples.jsonl'
+    when = json.loads(memory.read_text()).get('peakCgroupMillis') if memory.is_file() else None
+    if when is None or not samples.is_file():
+        return None
+    module = None
+    for line in samples.read_text().splitlines():
+        sample = json.loads(line)
+        if sample['elapsedMillis'] > when:
+            break
+        module = sample['module']
+    return module
+
+
 def peak_allowance(directory, allowances):
     """The part of the peak the named modules' allowances discount, from the build's samples of its process tree's
     PSS (the cgroup's peak has no modules): how much lower the sampled peak is when each sample is discounted by its
