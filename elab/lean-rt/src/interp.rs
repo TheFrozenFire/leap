@@ -236,13 +236,15 @@ pub struct Profile {
     /// Totals indexed by the runtime's dense function IDs.
     pub incl: Vec<u64>,
     pub own: Vec<u64>,
+    /// Calls of each host function.
+    pub host_calls: Vec<u64>,
     seen: Vec<u64>,
     sample_id: u64,
 }
 
 impl Profile {
     pub fn new(every: u64, clock: fn() -> u64) -> Profile {
-        Profile { calls: 0, every, clock, last: clock(), incl: Vec::new(), own: Vec::new(), seen: Vec::new(), sample_id: 0 }
+        Profile { calls: 0, every, clock, last: clock(), incl: Vec::new(), own: Vec::new(), host_calls: Vec::new(), seen: Vec::new(), sample_id: 0 }
     }
     fn call(&mut self, frames: &[u32]) {
         self.calls += 1;
@@ -277,6 +279,13 @@ impl Profile {
         }
         // Keep the attribution work out of the next sample.
         self.last = (self.clock)();
+    }
+    /// Entry into host function `f` from `frames`: what ran before it is charged to the callers.
+    fn enter_host(&mut self, frames: &[u32], f: u32) {
+        self.sample(frames);
+        let f = f as usize;
+        if f >= self.host_calls.len() { self.host_calls.resize((f + 1).next_power_of_two(), 0); }
+        self.host_calls[f] += 1;
     }
     /// Restart the clock (after time spent outside the interpreter).
     pub fn reset(&mut self) {
@@ -381,6 +390,8 @@ impl<H: Host> Functions<H> {
     }
 
     pub fn len(&self) -> usize { self.imported.len() + self.added.len() }
+    /// The imported functions are the first this many.
+    pub(crate) fn imported_len(&self) -> usize { self.imported.len() }
     pub fn is_empty(&self) -> bool { self.imported.is_empty() && self.added.is_empty() }
     pub fn iter(&self) -> impl Iterator<Item = &Fun<H>> {
         self.imported.iter().chain(&self.added)
@@ -418,9 +429,10 @@ pub trait Host: Sized {
     fn ext_sproj(rt: &mut Rt<Self>, o: O, n: usize, off: usize) -> R<u64>;
     /// The plain Lean value (owned) external object `o` stands for, as a compacted region stores it.
     fn ext_value(_: &mut Rt<Self>, _o: O) -> R<O> { trap("an external object has no plain value") }
-    /// Exchange the host's state of the running task with `state`, the state of the task to run next (empty for a task
-    /// that has not run), which runs on the stack whose highest address is `stack_top` (`None`: the thread's own).
-    fn switch_task(_: &mut Rt<Self>, _state: &mut crate::tasks::HostState, _stack_top: Option<usize>) {}
+    /// Switch from the running task to the next: the host's state of the running task goes to `out` (unless it
+    /// `finished`), and that of the next comes from `into` (empty for a task that has not run, which starts from the
+    /// running task's). The next runs on the stack whose highest address is `stack_top` (`None`: the thread's own).
+    fn switch_task(_: &mut Rt<Self>, _out: &mut crate::tasks::HostState, _into: &mut crate::tasks::HostState, _finished: bool, _stack_top: Option<usize>) {}
     /// The IR of function `f`, which the runtime does not have, added with [`Rt::add_decl`]: whether it was.
     fn resolve(_: &mut Rt<Self>, _f: u32) -> R<bool> {
         Ok(false)
@@ -642,6 +654,15 @@ fn core_builtin(mut n: O) -> Option<Bi> {
     }
 }
 
+/// How often each function ran from its IR, by function id: those that ran often are candidates for native code
+/// (functions with native code do not run from their IR).
+struct IrHeat {
+    counts: Vec<u32>,
+    ready: Vec<(u32, O)>,
+}
+
+const HOT_IR: u32 = 1 << 10;
+
 pub struct Rt<H: Host> {
     pub fns: Functions<H>,
     /// Typed primitives whose signatures disagree with the declarations added since [`Rt::refuse_signature_errors`].
@@ -665,6 +686,7 @@ pub struct Rt<H: Host> {
     pub(crate) stack: Stack,
     /// By function id, how a call from IR runs it, once known.
     entry: Vec<Entry<H>>,
+    ir_heat: Option<IrHeat>,
     pub host: H,
     /// The externs a primitive implements that the functions run so far call (Lean's `@[extern]` declarations, by
     /// function id), as a compiled program's code references them.
@@ -695,11 +717,47 @@ pub struct Rt<H: Host> {
     pub(crate) native: Option<Box<crate::native::State>>,
     /// Prepared code kept across runs ([`Rt::open_prepared`]).
     pub(crate) prepared: Option<Box<crate::prepared::Store>>,
+    /// The key of the function directory the imports were numbered by, when they come from or go to the directory
+    /// cache: runs under the same key number every imported function alike.
+    pub(crate) directory_key: Option<blake3::Hash>,
 }
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), native: None, prepared: None }
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), ir_heat: None, host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), native: None, prepared: None, directory_key: None }
+    }
+
+    /// Record function entries and loop backedges in the interpreted tier.
+    pub fn track_ir(&mut self) {
+        assert!(self.ir_heat.is_none());
+        self.ir_heat = Some(IrHeat { counts: vec![0; self.fns.len()], ready: Vec::new() });
+    }
+
+    #[inline(always)]
+    fn note_ir(&mut self, f: u32) {
+        let Some(heat) = &mut self.ir_heat else { return };
+        let count = &mut heat.counts[f as usize];
+        if *count >= HOT_IR { return; }
+        *count += 1;
+        if *count == HOT_IR && let Some(head) = &self.fns[f as usize].head {
+            heat.ready.push((f, head.source()));
+        }
+    }
+
+    #[inline(always)]
+    fn note_ir_backedge(&mut self) {
+        if self.ir_heat.is_some() { self.note_ir(self.current()); }
+    }
+
+    /// Current declarations that reached the threshold since the last drain. Replacing a declaration
+    /// invalidates observations of its old body, even when the function ID is reused.
+    pub fn take_hot_ir(&mut self) -> Vec<O> {
+        let Some(heat) = &mut self.ir_heat else { return Vec::new() };
+        std::mem::take(&mut heat.ready).into_iter().filter_map(|(f, source)| {
+            let fun = &self.fns[f as usize];
+            (matches!(fun.kind, Kind::Ir) && !fun.host && fun.native.is_none()
+                && fun.head.as_ref().is_some_and(|head| head.source() == source)).then_some(source)
+        }).collect()
     }
 
     #[inline]
@@ -868,6 +926,7 @@ impl<H: Host> Rt<H> {
     /// value dropped: Lean code compiled another declaration under a name it reuses (`#eval`'s `_eval`).
     pub fn replace_decl(&mut self, d: O) {
         let id = self.fun_id(unsafe { ctor_get(d, 0) });
+        if let Some(heat) = &mut self.ir_heat { heat.counts[id as usize] = 0; }
         let f = &mut self.fns[id as usize];
         f.head = None;
         f.code = None;
@@ -972,6 +1031,7 @@ impl<H: Host> Rt<H> {
     pub(crate) fn install_head(&mut self, name: O, head: Option<Head>, kind: Kind<H>, host: bool) {
         self.fns.added.push(Fun::new(name, head, kind, host));
         self.entry.push(Entry::Slow);
+        if let Some(heat) = &mut self.ir_heat { heat.counts.push(0); }
     }
 
     /// Install a complete directory of validated function heads.
@@ -1236,7 +1296,7 @@ impl<H: Host> Rt<H> {
                 if self.fns[f as usize].host
                     && let Some(p) = &mut self.profile
                 {
-                    p.sample(&self.frames);
+                    p.enter_host(&self.frames, f);
                 }
                 if matches!(self.entry[f as usize], Entry::Slow)
                     && let Some(h) = &self.fns[f as usize].head
@@ -1373,6 +1433,7 @@ impl<H: Host> Rt<H> {
 
     /// Run `f`'s flattened body on arguments `args`, in a new frame.
     fn enter(&mut self, f: u32, code: &'static Prog, args: &[u64]) -> R<u64> {
+        self.note_ir(f);
         let base = self.frames.len();
         let fp = self.stack.frame(code, 0)?;
         for (i, &a) in args.iter().enumerate() {
@@ -1462,6 +1523,7 @@ impl<H: Host> Rt<H> {
         #[cfg(not(feature = "rc-check"))]
         match unsafe { *self.entry.get_unchecked(g as usize) } {
             Entry::Ir(p) if !self.trace => {
+                self.note_ir(g);
                 if let Some(pr) = &mut self.profile { pr.call(&self.frames); }
                 let nfp = self.stack.frame(p, 0)?;
                 for (i, &y) in a.iter().enumerate() {
@@ -1521,7 +1583,7 @@ impl<H: Host> Rt<H> {
 
     fn expr_is_app_of(&mut self, mut e: O, name: O) -> R<bool> {
         while self.expr_tag(e)? == 5 { e = self.expr_field(e, 0)?; }
-        Ok(self.expr_tag(e)? == 4 && unsafe { crate::name::name_eq(self.expr_field(e, 0)?, name) })
+        Ok(self.expr_tag(e)? == 4 && unsafe { crate::name::name_eq_raw(self.expr_field(e, 0)?, name) })
     }
 
     fn expr_app_num_args(&mut self, mut e: O, mdata: bool) -> R<O> {
@@ -1627,6 +1689,13 @@ impl<H: Host> Rt<H> {
             }};
         }
         let mut pc = ops;
+        macro_rules! jump {
+            ($to:expr) => {{
+                let target = unsafe { ops.add($to as usize) };
+                if target < pc { self.note_ir_backedge(); }
+                pc = target;
+            }};
+        }
         macro_rules! return_value {
             ($value:expr) => {{
                 let v = $value;
@@ -1655,6 +1724,7 @@ impl<H: Host> Rt<H> {
                         if fixed + n as usize == arity
                             && let Entry::Ir(q) = unsafe { *self.entry.get_unchecked(g as usize) }
                         {
+                            self.note_ir(g);
                             if let Some(pr) = &mut self.profile { pr.call(&self.frames); }
                             let nfp = if tail {
                                 // The argument variables overlap the caller's replacement frame.
@@ -1725,6 +1795,7 @@ impl<H: Host> Rt<H> {
                     if let Entry::Ir(q) = unsafe { *self.entry.get_unchecked(g as usize) }
                         && !self.trace
                     {
+                        self.note_ir(g);
                         if let Some(pr) = &mut self.profile { pr.call(&self.frames); }
                         // Arguments can overlap the replacement frame. Its return words remain below fp.
                         let nfp = unsafe { with_vals(fp, sl!(a, n), |values| {
@@ -1747,6 +1818,7 @@ impl<H: Host> Rt<H> {
                     if let Entry::Ir(q) = unsafe { *self.entry.get_unchecked(g as usize) }
                         && !self.trace
                     {
+                        self.note_ir(g);
                         if let Some(pr) = &mut self.profile { pr.call(&self.frames); }
                         let nfp = self.stack.frame(q, RET)?;
                         unsafe { copy_args(nfp, fp, sl!(a, n)) };
@@ -1860,16 +1932,16 @@ impl<H: Host> Rt<H> {
                     wr!(x, o as u64);
                 },
                 Op::Val { x, v } => wr!(x, v),
-                Op::Jump { to } => pc = unsafe { ops.add(to as usize) },
+                Op::Jump { to } => jump!(to),
                 Op::MoveJump { to, x, y } => {
                     wr!(x, unsafe { val(fp, y) });
-                    pc = unsafe { ops.add(to as usize) };
+                    jump!(to);
                 }
                 Op::Jmp { to, a, n } => {
                     for pair in sl!(a, 2 * n).chunks_exact(2) {
                         wr!(pair[0], unsafe { val(fp, pair[1]) });
                     }
-                    pc = unsafe { ops.add(to as usize) };
+                    jump!(to);
                 }
                 Op::RefRead { x, reference, take, a, n, f: g } => {
                     #[cfg(not(feature = "rc-check"))]
@@ -1978,6 +2050,7 @@ impl<H: Host> Rt<H> {
                     pc = next as *const Op;
                 }
                 Op::TailSelf { a, n } => {
+                    self.note_ir_backedge();
                     for pair in sl!(a, 2 * n).chunks_exact(2) {
                         wr!(pair[0], unsafe { val(fp, pair[1]) });
                     }
@@ -2461,6 +2534,26 @@ mod tests {
     }
 
     #[test]
+    fn interpreter_promotes_imported_and_added_functions_that_execute_often() {
+        let mut rt = Rt::new(TestHost);
+        let imported = ir(&mut rt, "imported", 1, vec![Op::Ret { y: 0 }], vec![]);
+        rt.fns.finish_imports();
+        rt.track_ir();
+        let local = ir(&mut rt, "local", 1, vec![Op::Ret { y: 0 }], vec![]);
+        for _ in 0..HOT_IR - 1 {
+            assert_eq!(rt.call(imported, &[17]).unwrap(), 17);
+            assert_eq!(rt.call(local, &[23]).unwrap(), 23);
+        }
+        assert!(rt.take_hot_ir().is_empty());
+        rt.call(imported, &[17]).unwrap();
+        assert_eq!(rt.take_hot_ir(), [bx(0)]);
+        rt.call(local, &[23]).unwrap();
+        assert_eq!(rt.take_hot_ir(), [bx(0)]);
+        rt.call(local, &[23]).unwrap();
+        assert!(rt.take_hot_ir().is_empty());
+    }
+
+    #[test]
     fn join_transfers_preserve_values_on_every_branch() {
         for arity in 0..=3 {
             for branch in 0..=1 {
@@ -2756,10 +2849,10 @@ mod tests {
     #[test]
     fn colliding_image_names_keep_distinct_ids_after_linking_dynamic_functions() {
         use crate::images::mk_name;
-        use crate::name::name_hash;
+        use crate::name::name_hash_raw;
         let a = mk_name("Cache.first");
         let b = mk_name("Cache.second");
-        unsafe { *ctor_scalar(b, 2, 0).cast::<u64>() = name_hash(a); }
+        unsafe { *ctor_scalar(b, 2, 0).cast::<u64>() = name_hash_raw(a); }
         let mut rt = Rt::new(TestHost);
         let first = rt.fun_id(a);
         let second = rt.fun_id(b);

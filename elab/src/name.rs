@@ -641,13 +641,13 @@ mod tests {
             let prefix_hash = names.lean_hash(prefix);
             prefix = names.mk(prefix, part);
             object = name_node(object, component, kind);
-            assert_eq!(names.lean_hash(prefix), unsafe { name_hash(object) });
+            assert_eq!(names.lean_hash(prefix), unsafe { name_hash(lean_rt::obj::Ref::from_raw(object)) });
             assert_eq!(names.lean_hash(names.prefix(prefix)), prefix_hash);
-            assert_eq!(names.lean_hash(prefix), unsafe { name_hash(object) });
+            assert_eq!(names.lean_hash(prefix), unsafe { name_hash(lean_rt::obj::Ref::from_raw(object)) });
             inc(object);
             let sibling = names.str(prefix, "sibling");
             let sibling_object = name_node(object, mk_string("sibling"), 1);
-            assert_eq!(names.lean_hash(sibling), unsafe { name_hash(sibling_object) });
+            assert_eq!(names.lean_hash(sibling), unsafe { name_hash(lean_rt::obj::Ref::from_raw(sibling_object)) });
             dec(sibling_object);
         }
         dec(object);

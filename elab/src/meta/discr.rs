@@ -119,6 +119,16 @@ impl Children {
         };
         small.iter().chain(large.into_iter().flat_map(|xs| xs.iter()))
     }
+    fn remove(&mut self, key: Key) {
+        let edges: Vec<_> = self.iter().copied().filter(|&(current, _)| current != key).collect();
+        *self = if edges.is_empty() {
+            Self::Empty
+        } else if edges.len() < INDEX_MIN {
+            Self::Small(Rc::new(edges))
+        } else {
+            Self::Large(Rc::new(edges.into()))
+        };
+    }
     fn push(&mut self, value: (Key, u32)) {
         match self {
             Self::Empty => *self = Self::Small(Rc::new(vec![value])),
@@ -523,11 +533,57 @@ impl Trie {
         n
     }
     pub fn insert(&mut self, keys: &[Key], v: u32) {
-        let mut n = 0u32;
-        for &k in keys {
-            n = self.child_or_new(n, k);
-        }
+        let n = self.ensure_leaf(keys);
         self.edit(n, |node| Rc::make_mut(&mut node.vals).push(v));
+    }
+
+    pub(crate) fn edit_leaf<V>(&mut self, keys: &[Key], edit: impl FnOnce(&mut Vec<u32>) -> V) -> V {
+        let node = self.ensure_leaf(keys);
+        self.edit(node, |node| edit(Rc::make_mut(&mut node.vals)))
+    }
+
+    /// Replace a caller's changed instance leaf, pruning paths with no values or descendants.
+    pub(crate) fn replace_leaf(&mut self, keys: &[Key], values: Vec<u32>) {
+        if !values.is_empty() {
+            self.edit_leaf(keys, |leaf| *leaf = values);
+            return;
+        }
+
+        let mut node = 0;
+        let mut parents = smallvec::SmallVec::<[(u32, Key); 8]>::new();
+        for &key in keys {
+            let next = if key == Key::Star { self.star(node) } else { self.child(node, key) };
+            let Some(next) = next else { return };
+            parents.push((node, key));
+            node = next;
+        }
+        self.edit(node, |leaf| Rc::make_mut(&mut leaf.vals).clear());
+        for (parent, key) in parents.into_iter().rev() {
+            if !self.is_leaf(node) || !self.vals(node).is_empty() {
+                break;
+            }
+            self.edit(parent, |entry| {
+                if key == Key::Star {
+                    entry.star = None;
+                } else {
+                    entry.children.remove(key);
+                    if entry.children.len() < INDEX_MIN {
+                        entry.index = None;
+                    } else if let Some(index) = &mut entry.index {
+                        Rc::make_mut(index).remove(&key);
+                    }
+                }
+            });
+            node = parent;
+        }
+    }
+
+    fn ensure_leaf(&mut self, keys: &[Key]) -> u32 {
+        let mut node = 0;
+        for &key in keys {
+            node = self.child_or_new(node, key);
+        }
+        node
     }
     /// Remove `v` from the leaf of `keys`.
     pub fn remove(&mut self, keys: &[Key], v: u32) {
@@ -611,7 +667,7 @@ impl Trie {
 
 impl Meta {
     /// Lean's `DiscrTree.reduceDT`.
-    fn dt_reduce(&mut self, e: Expr, root: bool) -> Expr {
+    pub(crate) fn dt_reduce(&mut self, e: Expr, root: bool) -> Expr {
         let mut e = e;
         loop {
             let e1 = self.whnf_core(e);
@@ -788,16 +844,27 @@ impl Meta {
             Ok(out)
         })
     }
-    /// A leaf's instances in the order the current module's import inserted them into Lean's tree (the builtin ones
-    /// first; `Meta::import_rank`).
+    /// Apply the imported registrations in module order, with active scope entries at their insertion positions.
     fn dt_push_leaf(&self, vals: &[u32], out: &mut Vec<u32>) {
         let start = out.len();
         out.extend_from_slice(vals);
-        let rank = |i: u32| match self.info.instances[i as usize].module {
-            crate::info::ALWAYS => 0,
-            m => self.import_rank.get(m as usize).map_or(u32::MAX, |&r| r.saturating_add(1)),
-        };
-        out[start..].sort_by_key(|&i| (rank(i), i));
+        if vals.len() <= 1 {
+            return;
+        }
+        out[start..].sort_by_key(|&index| self.instance_order(index));
+        let mut names = rustc_hash::FxHashMap::default();
+        let mut next = start;
+        for i in start..out.len() {
+            let index = out[i];
+            let name = self.info.instances[index as usize].name;
+            let slot = *names.entry(name).or_insert_with(|| {
+                let slot = next;
+                next += 1;
+                slot
+            });
+            out[slot] = index;
+        }
+        out.truncate(next);
     }
     fn dt_all<Tr: TrieRead + ?Sized>(&self, trie: &Tr, n: u32, out: &mut Vec<u32>) {
         self.dt_push_leaf(trie.vals(n), out);

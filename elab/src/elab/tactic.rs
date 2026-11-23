@@ -102,6 +102,14 @@ impl<C: Core> Elab<C> {
     /// auxiliary theorem made back in the exporting context, so that the exported term mentions no private
     /// declaration.
     pub(super) fn run_tactic(&mut self, mvar: u32, by: &Syntax, kind: TacticKind) -> R<()> {
+        let incremental = self.incremental_by.as_ref().is_some_and(|b| std::rc::Rc::ptr_eq(&b.0, &by.0));
+        let saved = std::mem::replace(&mut self.tac_incremental, incremental);
+        let r = self.run_tactic_core(mvar, by, kind);
+        self.tac_incremental = saved;
+        r
+    }
+
+    fn run_tactic_core(&mut self, mvar: u32, by: &Syntax, kind: TacticKind) -> R<()> {
         let d = self.m.mdecl(mvar).clone();
         let saved_lctx = self.m.lctx();
         self.m.set_lctx(d.lctx);
@@ -186,7 +194,7 @@ impl<C: Core> Elab<C> {
         let saved_recover = std::mem::replace(&mut self.tactic_recover, recover);
         let mut goals: Goals = vec![g];
         let r = self.with_err_to_sorry(recover, |me| {
-            me.eval_tactic(code, &mut goals)?;
+            me.with_reuse_context(code, |me| me.eval_tactic(code, &mut goals))?;
             me.synthesize(Postpone::No)
         });
         self.tactic_recover = saved_recover;
@@ -235,7 +243,7 @@ impl<C: Core> Elab<C> {
             }
             goals.remove(0);
         }
-        err("no goals to be proved")
+        err("No goals to be solved")
     }
 
     /// The instantiated target of goal `g`, with the local context set to the goal's.
@@ -277,10 +285,27 @@ impl<C: Core> Elab<C> {
     /// `evalTactic`: the tactic `stx` on `goals`, under its info node (`withTacticInfoContext`) with the unsolved
     /// goals before and after it.
     pub(super) fn eval_tactic(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        self.with_ref(stx, |me| me.with_inc_rec_depth(|me| me.with_tactic_info(stx, stx.kind(), goals, |me, gs| me.eval_tactic_core(stx, gs))))
+        // `withoutTacticIncrementality` for a tactic not marked `incremental`.
+        let incremental = self.tac_incremental;
+        if incremental && !self.is_incremental_tactic(stx) {
+            self.tac_incremental = false;
+        }
+        let r = self.with_ref(stx, |me| me.with_inc_rec_depth(|me| me.with_tactic_info(stx, stx.kind(), goals, |me, gs| me.eval_tactic_core(stx, gs))));
+        self.tac_incremental = incremental;
+        r
     }
 
-    fn with_tactic_info<T>(
+    /// The tactics marked `builtin_incremental`, the null node of a macro's tactic sequence, and `next` (a macro for
+    /// `case`); `case` with a single tag.
+    fn is_incremental_tactic(&self, stx: &Syntax) -> bool {
+        let (k, kk) = (stx.kind(), &self.k);
+        if k == kk.tactic_case {
+            return stx.arg(1).args().iter().filter(|a| a.atom_val().is_none()).count() == 1;
+        }
+        [kk.null, kk.tactic_seq, kk.tactic_seq1, kk.tactic_seq_bracketed, kk.tactic_paren, kk.tactic_cdot, kk.tactic_focus, kk.tactic_next, kk.tactic_classical, kk.tactic_induction, kk.tactic_cases].contains(&k)
+    }
+
+    pub(super) fn with_tactic_info<T>(
         &mut self, stx: &Syntax, kind: Name, goals: &mut Goals, f: impl FnOnce(&mut Self, &mut Goals) -> R<T>,
     ) -> R<T> {
         if stx.is_missing() || !self.info.enabled {
@@ -322,15 +347,16 @@ impl<C: Core> Elab<C> {
             }
             return Ok(());
         }
+        // `withNarrowedArgTacticReuse` on the sequences' contents.
         if k == kk.tactic_seq {
-            return self.eval_tactic(&stx.arg(0), goals);
+            return self.with_reuse_context(&stx.arg(0), |me| me.eval_tactic(&stx.arg(0), goals));
         }
         if k == kk.tactic_seq1 {
-            return self.eval_seq_items(&stx.arg(0), goals);
+            return self.with_reuse_context(&stx.arg(0), |me| me.eval_seq_items(&stx.arg(0), goals));
         }
         if k == kk.tactic_seq_bracketed {
             // Lean's `evalTacticSeqBracketed`: `closeUsingOrAdmit` at the closing brace.
-            return self.with_ref(&stx.arg(2), |me| me.close_using_or_admit(goals, |me, gs| me.eval_seq_items(&stx.arg(1), gs)));
+            return self.with_ref(&stx.arg(2), |me| me.close_using_or_admit(goals, |me, gs| me.with_reuse_context(&stx.arg(1), |me| me.eval_seq_items(&stx.arg(1), gs))));
         }
         if stx.is_missing() {
             return Ok(());
@@ -882,7 +908,8 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.lean_meta_tactic(stx, goals) {
             return r;
         }
-        err(format!("tactic not supported: {}", self.m.st_ref().names.display(k)))
+        let msg = format!("Tactic `{}` has not been implemented", self.m.st_ref().names.display(k));
+        self.with_ref(stx, |_| err(msg))
     }
 
     /// Lean's `repeat'` of the `refine` term `t` from goal `g`: on each new goal again, a goal kept
@@ -968,14 +995,34 @@ impl<C: Core> Elab<C> {
         Syntax::node(self.k.hole, vec![Syntax::atom("_")])
     }
 
+    /// Lean's `evalSepTactics`: each tactic under `withNarrowedTacticReuse` on the items after it, and incrementally
+    /// under `withReuseContext` on itself.
     fn eval_seq_items(&mut self, items: &Syntax, goals: &mut Goals) -> R<()> {
-        for t in items.args() {
-            if t.atom_val().is_some() || t.kind() == self.k.null {
-                continue;
+        let outer = self.suppress_elab_errors;
+        // Whether the items from `i` on have `missing` syntax, when errors are suppressed.
+        let missing_from: Vec<bool> = if outer {
+            let mut v = vec![false; items.nargs() + 1];
+            for (i, t) in items.args().iter().enumerate().rev() {
+                v[i] = v[i + 1] || t.has_missing();
             }
-            self.eval_tactic(t, goals)?;
-        }
-        Ok(())
+            v
+        } else {
+            Vec::new()
+        };
+        let r = (|| {
+            for (i, t) in items.args().iter().enumerate() {
+                if t.atom_val().is_some() || t.kind() == self.k.null {
+                    continue;
+                }
+                if outer {
+                    self.suppress_elab_errors = missing_from[i + 1] && (!self.tac_incremental || t.has_missing());
+                }
+                self.eval_tactic(t, goals)?;
+            }
+            Ok(())
+        })();
+        self.suppress_elab_errors = outer;
+        r
     }
 
     /// Lean's `Tactic.runTermElab` shares the tactic's pending synthetic metavariables.
@@ -2021,12 +2068,23 @@ impl<C: Core> Elab<C> {
         if goals.is_empty() || self.backtracking(goals, |me, gs| me.tac_assumption(gs)).is_ok() {
             return Ok(());
         }
-        self.backtracking(goals, |me, gs| me.get_elem_extensible(gs)).or_else(|_| err("failed to prove index is valid"))
+        self.backtracking(goals, |me, gs| me.get_elem_extensible(gs)).or_else(|_| {
+            self.throw_msg(crate::md![
+                "failed to prove index is valid, possible solutions:\n  - Use `have`-expressions to prove the index is valid\n  - Use `a[i]!` notation instead, runtime check is performed, and 'Panic' error message is produced if index is not valid\n  - Use `a[i]?` notation instead, result is an `Option` type\n  - Use `a[i]'h` notation instead, where `h` is a proof that index is valid\n",
+                MsgData::goals(goals),
+            ])
+        })
     }
 
     /// `get_elem_tactic_extensible`: the polymorphic range extension when imported, then the Fin rule,
-    /// `trivial`, `simp +arith; done`, and `omega`.
+    /// `trivial`, `simp +arith; done`, and `omega`; the file's own `macro_rules` for it first, as its newest
+    /// alternatives (the syntax evaluated with all of them).
     fn get_elem_extensible(&mut self, goals: &mut Goals) -> R<()> {
+        let ext = self.k.tactic_get_elem_extensible;
+        if !self.module_macros_for(ext).is_empty() {
+            let stx = Syntax::node(ext, vec![Syntax::atom("get_elem_tactic_extensible")]);
+            return self.eval_tactic(&stx, goals);
+        }
         let range = self.m.n("Init.Data.Range.Polymorphic.GetElemTactic");
         if self.m.visible_module_named(range) && self.backtracking(goals, |me, gs| me.get_elem_range(gs)).is_ok() {
             return Ok(());
@@ -2469,7 +2527,7 @@ mod apply_tests {
         let aux_name = el.m.n("example.helper");
         let local = el.m.push_local_raw(a, missing, None, BI::Default);
         let original = el.m.fvar_id(local);
-        std::rc::Rc::make_mut(&mut el.aux_rec_decls).push((original, aux_name));
+        el.register_aux_decl(original, aux_name);
         let value = el.m.new_mvar(missing, MKind::Natural);
         let h = el.m.push_local(Name::ANON, missing, Some(value), BI::Implicit, true);
         let original_ctx = el.m.lctx();
@@ -2628,7 +2686,7 @@ mod tactic_term_tests {
         let p = el.m.push_local(Name::ANON, prop, None, BI::Default, false);
         let hole = el.m.new_mvar(prop, MKind::Synthetic);
         let id = el.mvar_id(hole);
-        el.register(id, SynthKind::Coe { e: p, expected: prop, calc: None });
+        el.register(id, SynthKind::Coe { e: p, expected: prop, header: String::new(), f: None, calc: None });
 
         el.without_recover(|el| {
             el.run_term_elab(Postpone::No, |el| {

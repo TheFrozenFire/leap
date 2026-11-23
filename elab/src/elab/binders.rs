@@ -34,25 +34,33 @@ impl<C: Core> Elab<C> {
         Syntax::node(self.k.hole, vec![Syntax::atom("_")])
     }
 
+    /// Lean's `mkHole ref`: a hole whose atom has `reference`'s position (`mkAtomFrom`).
+    pub(super) fn hole_from(&self, reference: &Syntax) -> Syntax {
+        Syntax::node(self.k.hole, vec![Syntax::with_info(crate::syntax::Node::Atom("_".into()), reference.synth_info())])
+    }
+
     /// The binder views of a bracketed binder or a bare identifier/hole.
     pub fn binder_views(&mut self, b: &Syntax) -> R<Vec<BinderView>> {
         let k = b.kind();
         if b.is_ident() || k == self.k.hole {
             let id = self.binder_ident_name(b);
-            return Ok(vec![BinderView { stx: b.clone(), id, bi: BI::Default, ty: self.hole(), tactic: None }]);
+            return Ok(vec![BinderView { stx: b.clone(), id, bi: BI::Default, ty: self.hole_from(b), tactic: None }]);
         }
         if k == self.k.type_ascription
             && let Some(ids) = self.fun_binder_ids(&b.arg(1))
         {
             // `fun (x y : T) => …`, parsed as an ascription: a binder for each identifier (Lean's `expandFunBinders`).
-            let ty = if b.arg(3).nargs() > 0 { b.arg(3).arg(0) } else { self.hole() };
-            return Ok(ids.iter().map(|i| BinderView { stx: i.clone(), id: self.binder_ident_name(i), bi: BI::Default, ty: ty.clone(), tactic: None }).collect());
+            let ty = (b.arg(3).nargs() > 0).then(|| b.arg(3).arg(0));
+            return Ok(ids.iter().map(|i| {
+                let ty = ty.clone().unwrap_or_else(|| self.hole_from(i));
+                BinderView { stx: i.clone(), id: self.binder_ident_name(i), bi: BI::Default, ty, tactic: None }
+            }).collect());
         }
         if k == self.k.paren
             && let Some(ids) = self.fun_binder_ids(&b.arg(1))
         {
             // `fun (x y) => …`, not a pattern (`expand_fun_binders` decided): binders of unknown types.
-            return Ok(ids.iter().map(|i| BinderView { stx: i.clone(), id: self.binder_ident_name(i), bi: BI::Default, ty: self.hole(), tactic: None }).collect());
+            return Ok(ids.iter().map(|i| BinderView { stx: i.clone(), id: self.binder_ident_name(i), bi: BI::Default, ty: self.hole_from(i), tactic: None }).collect());
         }
         let (bi, ids, ty) = if k == self.k.explicit_binder {
             (BI::Default, b.arg(1), b.arg(2))
@@ -77,7 +85,9 @@ impl<C: Core> Elab<C> {
             return err(format!("unsupported binder {}", self.m.st().names.display(k)));
         };
         // `ty` is `null(":" T)` or empty.
-        let ty = if ty.nargs() >= 2 { ty.arg(1) } else { self.hole() };
+        // `expandBinderType id type`: a missing type is a hole at each identifier.
+        let ty = (ty.nargs() >= 2).then(|| ty.arg(1));
+        let ty_of = |me: &Self, i: &Syntax| ty.clone().unwrap_or_else(|| me.hole_from(i));
         if k == self.k.explicit_binder {
             let dflt = b.arg(3);
             if dflt.nargs() > 0 {
@@ -87,7 +97,7 @@ impl<C: Core> Elab<C> {
                     let mut out = Vec::new();
                     for i in ids.args() {
                         let id = self.binder_ident_name(i);
-                        out.push(BinderView { stx: i.clone(), id, bi, ty: ty.clone(), tactic: Some(d.arg(2)) });
+                        out.push(BinderView { stx: i.clone(), id, bi, ty: ty_of(self, i), tactic: Some(d.arg(2)) });
                     }
                     return Ok(out);
                 }
@@ -95,14 +105,14 @@ impl<C: Core> Elab<C> {
                     // `(x : T := v)`: an `optParam`.
                     let v = d.arg(1);
                     let opt = self.m.st().names.of("optParam");
-                    let ty2 = Syntax::node(
-                        self.k.app,
-                        vec![Syntax::ident(opt), Syntax::node(self.k.null, vec![ty.clone(), v])],
-                    );
                     let mut out = Vec::new();
                     for i in ids.args() {
                         let id = self.binder_ident_name(i);
-                        out.push(BinderView { stx: i.clone(), id, bi, ty: ty2.clone(), tactic: None });
+                        let ty2 = Syntax::node(
+                            self.k.app,
+                            vec![Syntax::ident(opt), Syntax::node(self.k.null, vec![ty_of(self, i), v.clone()])],
+                        );
+                        out.push(BinderView { stx: i.clone(), id, bi, ty: ty2, tactic: None });
                     }
                     return Ok(out);
                 }
@@ -111,7 +121,7 @@ impl<C: Core> Elab<C> {
         let mut out = Vec::new();
         for i in ids.args() {
             let id = self.binder_ident_name(i);
-            out.push(BinderView { stx: i.clone(), id, bi, ty: ty.clone(), tactic: None });
+            out.push(BinderView { stx: i.clone(), id, bi, ty: ty_of(self, i), tactic: None });
         }
         Ok(out)
     }
@@ -133,13 +143,22 @@ impl<C: Core> Elab<C> {
         Ok(Syntax::node(self.k.app, vec![Syntax::ident(ap), Syntax::node(self.k.null, vec![ty.clone(), c])]))
     }
 
-    /// Elaborate binders, pushing them on the local context; returns the fvars.
-    pub fn elab_binders(&mut self, bs: &[Syntax]) -> R<Vec<Expr>> {
-        Ok(self.elab_binders_ex(bs)?.into_iter().map(|(_, x)| x).collect())
+    /// Lean's `elabBinders`: `k` on the binders' variables, pushed on the local context (see `elab_binders_ex_then`).
+    pub fn elab_binders_then<T>(&mut self, bs: &[Syntax], k: impl FnOnce(&mut Self, Vec<Expr>) -> R<T>) -> R<T> {
+        self.elab_binders_ex_then(bs, |me, xs| k(me, xs.into_iter().map(|(_, x)| x).collect()))
     }
 
-    /// `elabBindersEx`: the binders' variables, each with the syntax it is recorded at.
-    pub fn elab_binders_ex(&mut self, bs: &[Syntax]) -> R<Vec<(Syntax, Expr)>> {
+    /// Lean's `elabBindersEx`: `k` on the binders' variables, pushed on the local context, each with the syntax it is
+    /// recorded at, under `universeConstraintsCheckpoint`.
+    pub fn elab_binders_ex_then<T>(&mut self, bs: &[Syntax], k: impl FnOnce(&mut Self, Vec<(Syntax, Expr)>) -> R<T>) -> R<T> {
+        self.universe_constraints_checkpoint(|me| {
+            let xs = me.push_binders(bs)?;
+            k(me, xs)
+        })
+    }
+
+    /// `elabBindersAux`: the binders' variables, pushed on the local context, each with the syntax it is recorded at.
+    fn push_binders(&mut self, bs: &[Syntax]) -> R<Vec<(Syntax, Expr)>> {
         let mut xs = Vec::new();
         for b in bs {
             let mut declared = None;
@@ -178,11 +197,10 @@ impl<C: Core> Elab<C> {
             }
         }
         let saved = self.m.lctx();
-        let r = (|| {
-            let xs = self.elab_binders(&bs)?;
-            let body = self.elab_type(&stx.arg(4))?;
-            self.m.mk_forall(&xs, body)
-        })();
+        let r = self.elab_binders_then(&bs, |me, xs| {
+            let body = me.elab_type(&stx.arg(4))?;
+            me.m.mk_forall(&xs, body)
+        });
         self.m.set_lctx(saved);
         r
     }
@@ -197,11 +215,10 @@ impl<C: Core> Elab<C> {
 
     pub fn elab_dep_arrow(&mut self, stx: &Syntax) -> R<Expr> {
         let saved = self.m.lctx();
-        let r = (|| {
-            let xs = self.elab_binders(&[stx.arg(0)])?;
-            let body = self.elab_type(&stx.arg(2))?;
-            self.m.mk_forall(&xs, body)
-        })();
+        let r = self.elab_binders_then(&[stx.arg(0)], |me, xs| {
+            let body = me.elab_type(&stx.arg(2))?;
+            me.m.mk_forall(&xs, body)
+        });
         self.m.set_lctx(saved);
         r
     }
@@ -308,7 +325,7 @@ impl<C: Core> Elab<C> {
             }
             let val = if d.arg(2).nargs() > 0 {
                 let ty = Syntax::node(self.k.null, vec![d.arg(2).arg(0).arg(1)]);
-                Syntax::node(self.k.type_ascription, vec![Syntax::atom("("), d.arg(4), Syntax::atom(":"), ty, Syntax::atom(")")])
+                Syntax::node(self.k.type_ascription, vec![self.hygienic_lparen(), d.arg(4), Syntax::atom(":"), ty, Syntax::atom(")")])
             } else {
                 d.arg(4)
             };
@@ -319,33 +336,39 @@ impl<C: Core> Elab<C> {
             return err("unsupported let declaration");
         }
         let id_stx = d.arg(0);
-        // `let _ := …` gets a fresh inaccessible identifier. A missing name denotes `this`.
+        // `let _ := …` gets a fresh inaccessible identifier. A missing name denotes `this` with the hygiene of the
+        // declaration (`HygieneInfo.mkIdent`).
         let ident = id_stx.arg(0);
         let id = match ident.ident_name() {
             Some(n) => n,
             None if ident.kind() == self.k.hole => self.macro_scoped("x"),
+            None if ident.kind() == self.k.hygiene_info && let Some(n) = ident.arg(0).ident_name() => {
+                let (_, scopes) = self.split_macro_scopes(n);
+                let this = self.m.n("this");
+                self.review(this, scopes)
+            }
             None => self.m.n("this"),
         };
         let binders: Vec<Syntax> = d.arg(1).args().to_vec();
-        let ty_stx = if d.arg(2).nargs() > 0 { d.arg(2).arg(0).arg(1) } else { self.hole() };
+        // `expandOptType id optType`.
+        let ty_stx = if d.arg(2).nargs() > 0 { d.arg(2).arg(0).arg(1) } else { self.hole_from(&id_stx) };
         let val_stx = d.arg(4);
         let saved = self.m.lctx();
         let (ty, val) = {
-            let r = (|| {
-                let xs = self.elab_binders(&binders)?;
-                let ty = self.with_synthesize_as(super::Postpone::Partial, |me| me.elab_type(&ty_stx))?;
-                self.register_level_error(ty, &ty_stx, if nondep { crate::meta::LevelErrorSite::Have } else { crate::meta::LevelErrorSite::Let });
-                self.register_let_type_error(ty, &ty_stx, nondep);
+            let r = self.elab_binders_then(&binders, |me, xs| {
+                let ty = me.with_synthesize_as(super::Postpone::Partial, |me| me.elab_type(&ty_stx))?;
+                me.register_level_error(ty, &ty_stx, if nondep { crate::meta::LevelErrorSite::Have } else { crate::meta::LevelErrorSite::Let });
+                me.register_let_type_error(ty, &ty_stx, nondep);
                 if postpone_value {
-                    let ty = self.m.mk_forall(&xs, ty)?;
-                    let val = self.m.new_mvar(ty, crate::meta::MKind::Natural);
+                    let ty = me.m.mk_forall(&xs, ty)?;
+                    let val = me.m.new_mvar(ty, crate::meta::MKind::Natural);
                     return Ok((ty, val));
                 }
-                let val = self.elab_ensuring(&val_stx, Some(ty))?;
-                let val = self.m.mk_lambda(&xs, val)?;
-                let ty = self.m.mk_forall(&xs, ty)?;
+                let val = me.elab_ensuring(&val_stx, Some(ty))?;
+                let val = me.m.mk_lambda(&xs, val)?;
+                let ty = me.m.mk_forall(&xs, ty)?;
                 Ok((ty, val))
-            })();
+            });
             self.m.set_lctx(saved);
             r?
         };

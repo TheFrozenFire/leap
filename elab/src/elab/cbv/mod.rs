@@ -591,7 +591,7 @@ impl<C: Core> Elab<C> {
                     return Ok(SymRes::rfl(true, cd));
                 }
                 let hc = self.mk_hcongr(fun, 1)?;
-                let hp = self.m.st().apps(hc, &[s, s2, proof]);
+                let hp = self.m.st().apps(hc.proof, &[s, s2, proof]);
                 let h = self.mk_eq_of_heq_unchecked(hp)?;
                 let ne = self.m.st().mk(E::Proj(sn, idx, s2));
                 let ne = self.sym_share_inc(cx.sym, ne)?;

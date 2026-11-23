@@ -8,6 +8,7 @@ use crate::core::Core;
 use crate::env::Kind;
 use crate::expr::{BI, E, Expr};
 use crate::meta::{R, err};
+use crate::meta::msg_data::MsgData;
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -90,8 +91,53 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `expandMatchAltsWhereDecls`: as `expand_match_alts_into_match` (with `@fun`), the `where` declarations
     /// of `matchAlts Termination.suffix (whereDecls)?` around the `match`.
-    pub(super) fn expand_match_alts_where_decls(&mut self, maw: &Syntax) -> Syntax {
-        self.match_alts_into_match(maw, &maw.arg(0), true, &maw.arg(2))
+    pub(super) fn expand_match_alts_where_decls(&mut self, maw: &Syntax, expected: Expr) -> R<Syntax> {
+        let alts = maw.arg(0);
+        let num_discrs = alts.arg(0).arg(0).arg(1).arg(0).args().iter().step_by(2).count();
+        self.check_match_alt_pattern_counts(&alts, num_discrs, expected)?;
+        Ok(self.match_alts_into_match(maw, &alts, true, &maw.arg(2)))
+    }
+
+    /// Lean's `checkMatchAltPatternCounts`: the alternatives (with one pattern group, `getMatchAlt`) of a definition
+    /// by pattern matching of type `expected` have `num_discrs` patterns, at most as many as `expected` has arrows.
+    fn check_match_alt_pattern_counts(&mut self, alts: &Syntax, num_discrs: usize, expected: Expr) -> R<()> {
+        let sep_pats = |pats: &[Syntax]| {
+            let mut parts = Vec::new();
+            for (i, p) in pats.iter().enumerate() {
+                if i > 0 {
+                    parts.push(MsgData::Text(", ".into()));
+                }
+                parts.push(MsgData::Syntax(p.clone()));
+            }
+            MsgData::Compose(parts)
+        };
+        let num_patterns = |n: usize| format!("{n} {}", if n == 1 { "pattern" } else { "patterns" });
+        let saved = self.m.lctx();
+        let (xs, body) = self.m.forall_telescope_reducing(expected);
+        let head = self.m.st().app_fn(body);
+        let max_discrs = (!matches!(self.m.st().get(head), E::MVar(_))).then_some(xs.len());
+        self.m.set_lctx(saved);
+        // `(lhs, patterns)` of each alternative with one pattern group.
+        let views: Vec<(Syntax, Vec<Syntax>)> = alts.arg(0).args().iter()
+            .filter(|alt| alt.arg(1).nargs() == 1)
+            .map(|alt| (alt.arg(1), alt.arg(1).arg(0).args().iter().step_by(2).cloned().collect()))
+            .collect();
+        let Some((lhs0, pats0)) = views.first() else { return Ok(()) };
+        if let Some(max) = max_discrs && num_discrs > max {
+            let msg = if max == 0 {
+                crate::md!["Cannot define a value of type", MsgData::Indent(expected), "\nby pattern matching because it is not a function type"]
+            } else {
+                crate::md![format!("Too many patterns in match alternative: At most {} expected in a definition of type ", num_patterns(max)), MsgData::Indent(expected), format!("\nbut found {num_discrs}:"), MsgData::indent_d(sep_pats(pats0))]
+            };
+            return self.with_ref(lhs0, |me| me.throw_msg(msg));
+        }
+        for (lhs, pats) in &views {
+            if pats.len() != num_discrs {
+                let msg = crate::md![format!("Inconsistent number of patterns in match alternatives: This alternative contains {}:", num_patterns(pats.len())), MsgData::indent_d(sep_pats(pats)), format!("\nbut a preceding alternative contains {num_discrs}:"), MsgData::indent_d(sep_pats(pats0))];
+                return self.with_ref(lhs, |me| me.throw_msg(msg));
+            }
+        }
+        Ok(())
     }
 
     /// The `fun`s and `match` of the alternatives `alts`, the optional `where` declarations `where_opt` around the
@@ -321,6 +367,7 @@ impl<C: Core> Elab<C> {
         self.elab_term(&body, expected, true, true)
     }
 
+
     /// Lean's `elabMatchAux`.
     fn elab_match_aux(&mut self, generalizing: Option<bool>, discr_stxs: &[Syntax], alts: Vec<AltView>, motive: &Syntax, expected: Expr) -> R<Expr> {
         let generalizing = if motive.nargs() > 0 {
@@ -350,13 +397,7 @@ impl<C: Core> Elab<C> {
             lhss: lhss.clone(),
             is_splitter: None,
         })?;
-        if !res.counter_examples.is_empty() {
-            let shown: Vec<String> = res.counter_examples.iter().take(5).cloned().collect();
-            return err(format!("Missing cases:\n{}", shown.join("\n")));
-        }
-        if !res.unused_alts.is_empty() && !self.m.opts().match_ignore_unused_alts {
-            return err("Redundant alternative: Any expression matching this pattern will match one of the preceding alternatives");
-        }
+        self.report_matcher_result_errors(&lhss, &res)?;
         let saved = self.m.lctx();
         let mut t = match_type;
         let mut xs = Vec::new();
@@ -410,11 +451,25 @@ impl<C: Core> Elab<C> {
                 let t = self.m.instantiate_mvars(t);
                 if self.m.st_ref().has_mvar(t) {
                     self.try_postpone()?;
-                    self.run_pending_tactics_at(t)?;
-                    let t = self.m.instantiate_mvars(t);
-                    if self.m.st_ref().has_mvar(t) {
-                        return err(format!("Invalid match expression: The type of pattern variable contains metavariables: {}", self.show(t)));
+                    // `withExistingLocalDecls altLHS.fvarDecls`.
+                    let saved = self.m.lctx();
+                    let mut c = saved;
+                    for &y in &l.fvar_decls {
+                        let name = self.m.fdecl(y).name;
+                        c = self.m.ctx_push(c, y, name);
                     }
+                    self.m.set_lctx(c);
+                    let r = (|| {
+                        self.run_pending_tactics_at(t)?;
+                        let t = self.m.instantiate_mvars(t);
+                        if self.m.st_ref().has_mvar(t) {
+                            let xe = self.m.st().fvar(x);
+                            return self.throw_msg(crate::md!["Invalid match expression: The type of pattern variable '", xe, "' contains metavariables:", MsgData::Indent(t)]);
+                        }
+                        Ok(())
+                    })();
+                    self.m.set_lctx(saved);
+                    r?;
                 }
             }
             let mut pats = Vec::new();
@@ -423,11 +478,11 @@ impl<C: Core> Elab<C> {
                 let e = self.pattern_expr(&p);
                 if self.m.st_ref().has_mvar(e) {
                     self.try_postpone()?;
-                    return err(format!("Invalid match expression: This pattern contains metavariables: {}", self.show(e)));
+                    return self.throw_msg(crate::md!["Invalid match expression: This pattern contains metavariables:", MsgData::Indent(e)]);
                 }
                 pats.push(p);
             }
-            out.push(AltLhs { fvar_decls: l.fvar_decls, patterns: pats });
+            out.push(AltLhs { reference: l.reference, fvar_decls: l.fvar_decls, patterns: pats });
         }
         Ok(out)
     }
@@ -1006,9 +1061,10 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `elabMatchAltView`: the alternative's left-hand side and its right-hand side abstracted over the pattern
     /// variables and the equations (a `Unit` thunk without them).
+    /// Lean's `elabMatchAltView`, under `withRef alt.ref`.
     fn elab_match_alt_view(&mut self, discrs: &[Discr], alt: &AltView, match_type: Expr, to_clear: &[u32]) -> R<(AltLhs, Expr)> {
         let saved = self.m.lctx();
-        let r = self.elab_match_alt_view_core(discrs, alt, match_type, to_clear);
+        let r = self.with_ref(&alt.reference, |me| me.elab_match_alt_view_core(discrs, alt, match_type, to_clear));
         self.m.set_lctx(saved);
         r
     }
@@ -1051,7 +1107,7 @@ impl<C: Core> Elab<C> {
         // All approximations, so that the auxiliary type is defeq to the original one (`fullApproxDefEq`).
         if !self.m.full_approx_def_eq(mt2, mt)? {
             let (a, b) = (self.m.instantiate_mvars(mt2), self.m.instantiate_mvars(mt));
-            return err(format!("Type mismatch: Alternative has type {} but is expected to have type {}", self.show(a), self.show(b)));
+            return self.throw_msg(crate::md!["Type mismatch: Alternative ", MsgData::HasTypeButIsExpected(a, b)]);
         }
         let mut xs: Vec<Expr> = decls.iter().map(|&x| self.m.st().fvar(x)).collect();
         xs.extend(eqs);
@@ -1064,7 +1120,7 @@ impl<C: Core> Elab<C> {
         } else {
             self.m.mk_lambda(&xs, rhs)?
         };
-        Ok((AltLhs { fvar_decls: decls, patterns: pats }, rhs))
+        Ok((AltLhs { reference: alt.lhs.clone(), fvar_decls: decls, patterns: pats }, rhs))
     }
 
     /// Lean's `withEqs`: `h : discr = pattern` for each discriminant named `h :`.
@@ -1163,7 +1219,16 @@ impl<C: Core> Elab<C> {
         for &x in explicit {
             let xe = self.m.st().fvar(x);
             if !vars.contains(&xe) {
-                return err(format!("Invalid pattern(s): `{}` is an explicit pattern variable, but it only occurs in positions that are inaccessible to pattern matching", self.show(xe)));
+                let mut shown = Vec::with_capacity(2 * ps2.len());
+                for (i, &p) in ps2.iter().enumerate() {
+                    if i > 0 { shown.push(MsgData::from("\n\n")); }
+                    shown.push(MsgData::Expr(p));
+                }
+                return self.with_in_pattern(|me| me.throw_msg(crate::md![
+                    "Invalid pattern(s): `", xe,
+                    "` is an explicit pattern variable, but it only occurs in positions that are inaccessible to pattern matching:",
+                    MsgData::indent_d(MsgData::Compose(shown)),
+                ]));
             }
         }
         // `pack`/`unpack`: each pattern variable redeclared, in order, with the earlier ones substituted.
@@ -1379,6 +1444,15 @@ impl<C: Core> Elab<C> {
         let k = self.m.n(kind);
         self.annotation(k, e)
     }
+    /// Lean's `withInPattern`: `f` with the `_inPattern` option, with which the delaborator shows inaccessible terms
+    /// as `.(e)`.
+    pub(crate) fn with_in_pattern<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        self.scope.options.push(("_inPattern".into(), "true".into()));
+        let r = f(self);
+        self.scope.options.pop();
+        r
+    }
+
     fn mk_inaccessible(&mut self, e: Expr) -> Expr {
         let k = self.m.n("_inaccessible");
         self.mk_annotation(k, e)
@@ -1509,7 +1583,7 @@ impl<C: Core> Elab<C> {
             if matches!(self.m.st_ref().get(e), E::MVar(_)) {
                 return Ok(self.dep_process_var(st, e, user_name));
             }
-            return err(format!("Invalid pattern {}", self.show(e)));
+            return self.throw_msg(crate::md!["Invalid pattern", MsgData::Indent(e)]);
         }
         let e2 = self.whnf_preserving_pattern_refs(e);
         if e2 != e {
@@ -1527,7 +1601,7 @@ impl<C: Core> Elab<C> {
         };
         let args = self.m.st_ref().app_args(e).1.to_vec();
         if args.len() != (nparams + nfields) as usize {
-            return err(format!("Invalid pattern {}", self.show(e)));
+            return self.throw_msg(crate::md!["Invalid pattern", MsgData::Indent(e)]);
         }
         let mut new_args = Vec::new();
         for (i, &a) in args.iter().enumerate() {
@@ -1600,7 +1674,7 @@ impl<C: Core> Elab<C> {
             if matches!(self.m.st_ref().get(bare), E::MVar(_)) {
                 return Ok(self.dep_process_var(st, bare, user_name));
             }
-            return err(format!("Invalid pattern {}", self.show(e)));
+            return self.throw_msg(crate::md!["Invalid pattern", MsgData::Indent(e)]);
         }
         let e2 = self.m.instantiate_mvars(e);
         let e2 = self.erase_inaccessible(e2);
@@ -1680,8 +1754,8 @@ impl<C: Core> Elab<C> {
         }
         let (h, args) = self.m.st_ref().app_args(e);
         let args = args.to_vec();
-        let E::Const(c, us) = self.m.st_ref().get(h) else { return err(format!("Invalid pattern {}", self.show(e))) };
-        let Some(Kind::Ctor { nparams, .. }) = self.m.const_kind(c).cloned() else { return err(format!("Invalid pattern {}", self.show(e))) };
+        let E::Const(c, us) = self.m.st_ref().get(h) else { return self.throw_msg(crate::md!["Invalid pattern ", e]) };
+        let Some(Kind::Ctor { nparams, .. }) = self.m.const_kind(c).cloned() else { return self.throw_msg(crate::md!["Invalid pattern ", e]) };
         let us = self.m.st_ref().lv.list_get(us).to_vec();
         let params = args[..nparams as usize].iter().map(|&p| self.m.instantiate_mvars(p)).collect();
         let mut fields = Vec::new();

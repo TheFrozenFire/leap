@@ -3,6 +3,7 @@
 //! recursive calls given decreasing proofs by `decreasing_by` or `decreasing_tactic`, and each function defined
 //! from the unary one.
 use super::super::Elab;
+use super::super::simp::{SimpCfg, SimpCtx, UnfoldPre};
 use super::PreDef;
 use super::args_packer::ArgsPacker;
 use super::fixed_params::{FixedParamPerms, pick_fixed, pick_varying};
@@ -11,7 +12,7 @@ use crate::core::Core;
 use crate::env::{Const, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
-use crate::meta::{MKind, R, err};
+use crate::meta::{MKind, R, Transparency, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -245,7 +246,7 @@ impl<C: Core> Elab<C> {
         let c = self.cnst(wfr, &[v]);
         let goal = self.m.st().app(c, beta);
         let Some(inst) = self.m.synth_instance(goal)? else {
-            return err(format!("failed to synthesize WellFoundedRelation {}", self.show(beta)));
+            return self.throw_failed_to_synthesize(goal);
         };
         let ii = self.m.n("invImage");
         let f = self.cnst(ii, &[u, v]);
@@ -524,7 +525,7 @@ impl<C: Core> Elab<C> {
                     }
                 }
             }
-            _ => return err(format!("unexpected occurrence of recursive application {}", self.show(e))),
+            _ => return self.throw_msg(crate::md!["unexpected occurrence of recursive application", crate::meta::msg_data::MsgData::Indent(e)]),
         };
         let at = self.m.ctx_fvars(self.m.lctx()).last().copied();
         memo.insert(e, (r, at));
@@ -656,7 +657,7 @@ impl<C: Core> Elab<C> {
         if let Some(&g) = goals.first() {
             let ty = self.m.mdecl(g).ty;
             let ty = self.m.instantiate_mvars(ty);
-            return err(format!("failed to prove termination: unsolved goal {}", self.show(ty)));
+            return self.throw_msg(crate::md!["failed to prove termination: unsolved goal ", ty]);
         }
         Ok(())
     }
@@ -760,10 +761,8 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
-    /// Lean's `WF.mkUnfoldEq` where the fixpoint's one-step unfolding is the preprocessed body definitionally (no
-    /// matcher took an extra argument): `c.eq_def : ∀ xs, c xs = body` proved by rewriting `body` to the
-    /// preprocessed body with `preprocessed`'s proof, then `fix_eq` and `rfl` (`rwFixEq`). `value` is the
-    /// non-recursive value of `c`. Returns whether it was made.
+    /// Lean's `WF.mkUnfoldEq`: rewrite the body to its preprocessed form, apply `fix_eq`, then prove the
+    /// resulting equation. `value` is the non-recursive value of `c`.
     pub(super) fn wf_mk_unfold_eq(&mut self, pre: &PreDef, unary_name: Name, value: Expr, unary_value: Expr, preprocessed: &(Expr, Option<Expr>)) -> R<bool> {
         let name = self.eq_like_name(pre.name, "eq_def");
         let us: Vec<Level> = pre.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
@@ -808,26 +807,10 @@ impl<C: Core> Elab<C> {
             let body2 = if pre.name == unary_name { self.m.st().beta(preprocessed.0, &xs) } else { body };
             let alpha = self.m.infer(lhs)?;
             let u = self.m.get_level(alpha)?;
-            // `mkUnfoldProof`: `simp` on the goal `lhs_new = body2` pushes the arguments `WF.Fix` added to matchers
-            // back into their alternatives, on both sides in turn, then `refl`.
-            let pushed_lhs = self.push_matcher_args(lhs_new)?;
-            let pushed_rhs = self.push_matcher_args(body2)?;
-            let refl = self.m.n("Eq.refl");
-            let refl = self.cnst(refl, &[u]);
-            let (l2, hl) = match pushed_lhs {
-                Some((l2, hl)) => (l2, hl),
-                None => (lhs_new, self.m.st().apps(refl, &[alpha, lhs_new])),
-            };
-            let h2 = match pushed_rhs {
-                None if self.m.is_def_eq(l2, body2)? => hl,
-                Some((r2, hr)) if self.m.is_def_eq(l2, r2)? => {
-                    let symm = self.m.n("Eq.symm");
-                    let symm = self.cnst(symm, &[u]);
-                    let hr_symm = self.m.st().apps(symm, &[alpha, body2, r2, hr]);
-                    self.push_eq_trans(lhs_new, r2, body2, hl, hr_symm)?
-                }
-                _ => return Ok(None),
-            };
+            let unfolded = self.mk_eq(lhs_new, body2)?;
+            let h2 = self.with_exporting(false, |me| {
+                me.without_tactic_hygiene(|me| me.wf_unfold_proof(unfolded))
+            })?;
             let trans = self.m.n("Eq.trans");
             let trans = self.cnst(trans, &[u]);
             let mut prf = self.m.st().apps(trans, &[alpha, lhs, lhs_new, body2, h, h2]);
@@ -857,9 +840,30 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let Some((ty, prf)) = r? else { return Ok(false) };
-        self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm, exported: self.aux_export(name, super::super::decl::AuxKind::Thm), unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, None);
+        self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm, exported: self.aux_export(name, super::super::decl::AuxKind::Thm), unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, None)?;
         self.fork_on_add(super::super::decl::AuxKind::Thm, false);
         Ok(true)
+    }
+
+    /// Lean's `WF.mkUnfoldProof`: one `simpTarget` pass with `matcherPushArg`, then reflexivity.
+    fn wf_unfold_proof(&mut self, ty: Expr) -> R<Expr> {
+        let root = self.m.new_mvar(ty, MKind::SyntheticOpaque);
+        let goal = self.mvar_id(root);
+        let cfg = SimpCfg { dsimp: false, eta_struct: 2, let_to_have: false, single_pass: true, ..Default::default() };
+        let mut ctx = SimpCtx::new(Vec::new(), cfg);
+        ctx.simprocs = false;
+        ctx.user_congr = false;
+        ctx.unfold_pre = Some(UnfoldPre::MatcherPushArg);
+        let transparency = self.m.transparency();
+        self.m.set_transparency(Transparency::All);
+        let result = (|| {
+            if let Some(goal) = self.simp_target(&mut ctx, goal)? {
+                self.mvar_refl(goal)?;
+            }
+            Ok(self.m.instantiate_mvars(root))
+        })();
+        self.m.set_transparency(transparency);
+        result
     }
 
     /// Lean's `WF.mkBinaryUnfoldEq`: `c.eq_def` of a function packed into the unary one, from the unary
@@ -896,7 +900,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let Some((ty, prf)) = r? else { return Ok(false) };
-        self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm, exported: self.aux_export(name, super::super::decl::AuxKind::Thm), unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, None);
+        self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm, exported: self.aux_export(name, super::super::decl::AuxKind::Thm), unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, None)?;
         self.fork_on_add(super::super::decl::AuxKind::Thm, false);
         Ok(true)
     }

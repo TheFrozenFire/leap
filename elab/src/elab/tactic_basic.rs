@@ -72,26 +72,32 @@ impl<C: Core> Elab<C> {
         let fvars = self.m.ctx_fvars(lctx);
         let saved = self.m.save();
         self.m.enter_depth();
+        // `withoutRecover`: an elaboration error is the tactic's, not a `sorry` whose type no hypothesis has.
         let found = (|| {
-            let t = self.elab_term(&stx.arg(1), None, true, true)?;
-            self.synthesize(super::Postpone::Yes)?;
+            let t = self.without_err_to_sorry(|me| {
+                let t = me.elab_term(&stx.arg(1), None, true, true)?;
+                me.synthesize(super::Postpone::Yes)?;
+                Ok(t)
+            })?;
             for &x in fvars.iter().rev() {
-                if self.aux_rec_name(x).is_some() {
+                // `findLocalDeclWithType?`.
+                if self.m.fdecl(x).is_implementation_detail() {
                     continue;
                 }
                 let xt = self.m.fdecl(x).ty;
                 let s = self.m.save();
                 if self.m.is_def_eq(t, xt)? {
-                    return Ok(Some(x));
+                    return Ok(x);
                 }
                 self.m.restore(s);
             }
-            Ok(None)
+            let t = self.m.instantiate_mvars(t);
+            self.throw_msg(crate::md!["Failed to find a hypothesis with type", crate::meta::msg_data::MsgData::Indent(t)])
         })();
         self.m.exit_depth();
         self.m.restore(saved);
         self.m.set_lctx(lctx);
-        let Some(x) = found? else { return err("rename: failed to find a hypothesis with the given type") };
+        let x = found?;
         goals[0] = self.rename_hyps(g, &fvars, &[(x, h)])?;
         Ok(())
     }
@@ -119,7 +125,7 @@ impl<C: Core> Elab<C> {
             let bi = self.m.local_bi(ctx, local);
             let mut new_name = name;
             ctx = prev;
-            if !self.m.fdecl(local).impl_detail {
+            if !self.m.fdecl(local).is_implementation_detail() {
                 let (_, scope) = self.split_macro_scopes(name);
                 let shadowed = !seen.insert(name);
                 if scope != caller_scope || shadowed {
@@ -248,7 +254,7 @@ impl<C: Core> Elab<C> {
                 }
                 None => {
                     if goals.is_empty() {
-                        return err("no goals to be proved");
+                        return err("No goals to be solved");
                     }
                     0
                 }
@@ -1063,15 +1069,14 @@ impl<C: Core> Elab<C> {
     /// `classical tacs` (Lean's `Elab.Tactic.classical`): `tacs` with `Classical.propDecidable` a
     /// local instance at priority 10.
     pub(super) fn tac_classical(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        let (active, erased) = (self.scope.active.clone(), self.scope.erased_instances.clone());
-        let local = self.scope.local_instances.clone();
-        let mut inner = local.clone();
-        inner.push((self.m.n("Classical.propDecidable"), 10));
-        self.scope.local_instances = inner.clone();
-        self.m.set_scope(&active, &inner, &erased);
+        let saved = self.scope.instance_scope.clone();
+        let instance = self.m.n("Classical.propDecidable");
+        // The tactic's own, gone when it ends.
+        self.scope.instance_event(self.m.info(), crate::info::InstanceScopeAction::Local(instance, 10), crate::record::MODULE_LAYER);
+        self.scope.sync(&mut self.m);
         let r = self.eval_tactic(&stx.arg(1), goals);
-        self.scope.local_instances = local.clone();
-        self.m.set_scope(&active, &local, &erased);
+        self.scope.instance_scope = saved;
+        self.scope.sync(&mut self.m);
         r
     }
 
@@ -1141,25 +1146,20 @@ impl<C: Core> Elab<C> {
             self.m.assign(g, v);
             return Ok(true);
         }
-        let xs = self.m.ctx_fvars(self.m.lctx());
+        // Implementation details (a recursive declaration's own local among them) take no part.
+        let xs: Vec<u32> = self.m.ctx_fvars(self.m.lctx()).into_iter().filter(|&x| !self.m.fdecl(x).is_implementation_detail()).collect();
         for &x in &xs {
             let t = self.m.fdecl(x).ty;
             let t = self.m.instantiate_mvars(t);
             let h = self.m.st().fvar(x);
             // `(h : ¬p) (h' : p)`.
-            if let Some(p) = self.match_not(t) {
-                for &y in xs.iter().rev() {
-                    let yt = self.m.fdecl(y).ty;
-                    let s = self.m.save();
-                    if self.m.is_def_eq(p, yt)? {
-                        let hy = self.m.st().fvar(y);
-                        let f = self.m.st().app(h, hy);
-                        let v = self.mk_const_app("False.elim", &[u], &[target, f]);
-                        self.m.assign(g, v);
-                        return Ok(true);
-                    }
-                    self.m.restore(s);
-                }
+            if let Some(p) = self.match_not(t)
+                && let Some(hy) = self.local_of_type(p)?
+            {
+                let f = self.m.st().app(h, hy);
+                let v = self.mk_const_app("False.elim", &[u], &[target, f]);
+                self.m.assign(g, v);
+                return Ok(true);
             }
             // `(h : Nat.hasNotBit mask i)` with that bit set.
             if let Some(prf) = self.refutable_has_not_bit(t)? {

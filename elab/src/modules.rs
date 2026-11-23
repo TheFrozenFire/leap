@@ -5,7 +5,7 @@
 //! sees an import's private declarations only through an uninterrupted chain of `import all` edges.
 use crate::env::{Const, Env, Kind};
 use crate::name::{Name, Names, NameDelta};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use serde_json::Value;
 use std::path::Path;
 
@@ -21,6 +21,7 @@ pub struct ModuleSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustc_hash::FxHashSet;
     use crate::core::Core;
     use crate::env::Store;
 
@@ -282,35 +283,6 @@ mod tests {
     }
 
     #[test]
-    fn compile_time_union_matches_each_roots_effective_imports() {
-        let mut st = Store::empty();
-        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
-            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
-        // Every combination of public, all and meta edges, in both module-file import levels.
-        let base = modules.add_module(st.names.of("Base"), &[], true);
-        let mut roots = Vec::new();
-        for flags in 0..8 {
-            let mid = modules.add_module(st.names.of(&format!("Mid{flags}")),
-                &[(base, flags & 1 != 0, flags & 2 != 0, flags & 4 != 0)], true);
-            for root_flags in 0..16 {
-                roots.push(modules.add_module(st.names.of(&format!("Root{flags}_{root_flags}")),
-                    &[(mid, root_flags & 1 != 0, root_flags & 2 != 0, root_flags & 4 != 0)], root_flags & 8 != 0));
-            }
-        }
-        let reference = |roots: &[u32]| roots.iter().flat_map(|&m| modules.effective_imports(m))
-            .filter(|e| e.needs_ir_trans).map(|e| modules.name(e.module)).collect::<FxHashSet<_>>();
-        for (i, &root) in roots.iter().enumerate() {
-            assert_eq!(modules.compile_time_imports([root]), reference(&[root]));
-            assert_eq!(modules.compile_time_imports(roots[..=i].iter().copied()), reference(&roots[..=i]));
-        }
-        let root = modules.add_module(st.names.of("Shared"), &[
-            (roots[5], true, false, true), (roots[12], true, true, false), (roots[5], false, true, false),
-        ], true);
-        let expected = modules.effective_imports(root).into_iter().filter(|e| e.needs_ir_trans).map(|e| modules.name(e.module)).collect();
-        assert_eq!(modules.compile_time_imports([root]), expected);
-    }
-
-    #[test]
     fn a_module_reached_again_passes_on_its_own_import_flags() {
         let mut st = Store::empty();
         let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
@@ -360,6 +332,16 @@ mod tests {
         }
         let b = modules.add_module(st.names.of("B"), &[(chain, true, false, false)], true);
         let c = modules.add_module(st.names.of("C"), &[(a, false, true, false), (b, true, false, false)], true);
+        let cls = st.names.of("Cls");
+        let instance_leaf = |info: &Info| {
+            use crate::meta::discr::{Key, TrieRead};
+            info.inst_trie.child(0, Key::Const(cls, 0)).into_iter()
+                .flat_map(|node| info.inst_trie.vals(node))
+                .map(|&index| {
+                    let instance = &info.instances[index as usize];
+                    (instance.name, instance.prio)
+                }).collect::<Vec<_>>()
+        };
         let private = crate::info::name(&mut st.names, &serde_json::json!(["_private", "A", 0, "inst"]));
         let public = st.names.of("inst");
         let mut info = Info::default();
@@ -384,7 +366,6 @@ mod tests {
                 info = Info::default();
                 for (m, v) in &records { let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record"); info.add_record(&mut st.names, &r, *m); }
             }
-            info.prepare_instance_priorities();
             if run > 0 { info.cache_views(&cache); }
             if run == 2 { info.plan_views(&modules, [a, b, c]); }
             for m in [b, c, a, b, c] {
@@ -399,17 +380,10 @@ mod tests {
                 let red = st.names.of("red");
                 assert_eq!(info.red.get(&red), replay.red.get(&red));
                 assert!(info.red.get(&red).is_some());
-                for entry in info.instances.iter() {
-                    let slot = info.inst_index.get(&entry.name);
-                    assert_eq!(slot, replay.inst_index.get(&entry.name));
-                    if let Some(i) = slot {
-                        assert_eq!(info.instance_priority(i), replay.instances[i as usize].prio);
-                    }
-                }
-                let first_public = info.instances.iter().position(|e| e.name == public).unwrap();
-                assert_eq!(info.instance_priority(first_public as u32), replay.instances[first_public].prio);
-                assert_eq!(info.inst_index.get(&private).is_some(), m != b);
-                assert!(info.inst_index.get(&public).is_some());
+                let actual = instance_leaf(&info);
+                assert_eq!(actual, instance_leaf(&replay));
+                assert_eq!(actual.iter().any(|&(name, _)| name == private), m != b);
+                assert!(actual.iter().any(|&(name, _)| name == public));
             }
         }
         // Project sources arrive as the build proceeds; retiring cached prefixes must preserve their replay.
@@ -428,7 +402,6 @@ mod tests {
                 project.add_record(&mut st.names, &r, *source);
                 built_records.push((*source, v.clone()));
             }
-            project.prepare_instance_priorities();
             modules.current = Some(m);
             let visible = modules.visible(m);
             project.module_view(&st.names, &modules, &visible);
@@ -436,11 +409,7 @@ mod tests {
             for (source, v) in &built_records { let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record"); replay.add_record(&mut st.names, &r, *source); }
             replay.view(&st.names, |source, private| source == ALWAYS || modules.sees_entry(&visible, source, || private));
             assert_eq!(project.aliases, replay.aliases);
-            for entry in project.instances.iter() {
-                assert_eq!(project.inst_index.get(&entry.name), replay.inst_index.get(&entry.name));
-            }
-            let first_public = project.instances.iter().position(|e| e.name == public).unwrap();
-            assert_eq!(project.instance_priority(first_public as u32), replay.instances[first_public].prio);
+            assert_eq!(instance_leaf(&project), instance_leaf(&replay));
         }
         // A replacement is appended after its importer: record order still decides equal-name overrides.
         let replacement = modules.stand_in(a);
@@ -1099,27 +1068,6 @@ impl Modules {
         let mut out: Vec<EffectiveImport> = Vec::new();
         let mut at: FxHashMap<u32, usize> = FxHashMap::default();
         self.import_go(m, true, !private_level, true, false, private_level, &mut out, &mut at);
-        out
-    }
-    /// Modules whose IR is transitively needed at compile time by any root. The import flags are
-    /// propagated independently along each path, with shared suffixes visited once per flag combination.
-    pub fn compile_time_imports(&self, roots: impl IntoIterator<Item = u32>) -> FxHashSet<Name> {
-        let mut seen = vec![0u16; self.imports.len()];
-        let mut out = FxHashSet::default();
-        let mut pending: Vec<_> = roots.into_iter().map(|m| (m, !self.is_module[m as usize], true, true, false)).collect();
-        while let Some((from, private, all, data, trans)) = pending.pop() {
-            let state = u32::from(private) | u32::from(all) << 1 | u32::from(data) << 2 | u32::from(trans) << 3;
-            if seen[from as usize] & (1 << state) != 0 { continue; }
-            seen[from as usize] |= 1 << state;
-            for i in &self.imports[from as usize] {
-                let data = data && (i.public || all);
-                let all = private || all && i.all;
-                let trans = trans || data && i.meta;
-                if !data && !trans && !all { continue; }
-                if trans { out.insert(self.name(i.module)); }
-                pending.push((i.module, private, all, data, trans));
-            }
-        }
         out
     }
     #[allow(clippy::too_many_arguments)]

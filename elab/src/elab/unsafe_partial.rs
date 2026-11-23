@@ -11,25 +11,35 @@ use crate::meta::R;
 use crate::name::Name;
 
 impl<C: Core> Elab<C> {
+    /// `addAndCompileUnsafe`'s `addDecl` of the clique `decls` as one mutual declaration: `warnIfUsesSorry` at `reference`.
+    fn warn_if_clique_uses_sorry(&mut self, reference: &crate::syntax::Syntax, decls: &[AuxDecl]) -> R<()> {
+        let consts: Vec<crate::env::Const> = decls.iter().map(AuxDecl::constant).collect();
+        self.warn_if_uses_sorry(reference, &consts.iter().collect::<Vec<_>>())
+    }
+
     /// `addAndCompileUnsafe`: each pre-definition a definition with opaque hints, unsafe; the one named `target` is
     /// the declaration's own.
     pub(super) fn add_and_compile_unsafe(&mut self, clique: &[PreDef], target: Name) -> R<Option<Elaborated>> {
         let names: Vec<_> = clique.iter().map(|p| p.name).collect();
         let all = crate::env::Block::of(names[0], names.clone());
-        let mut out = None;
-        for p in clique {
+        let kind = AuxKind::Def(Hints::Opaque);
+        let decls: Vec<AuxDecl> = clique.iter().map(|p| {
             let value = self.erase_rec_app_syntax(p.value);
-            let kind = AuxKind::Def(Hints::Opaque);
             let exported = self.clique_export(p.name, kind, clique.len());
+            AuxDecl { name: p.name, lparams: p.lparams.clone(), ty: p.ty, value, kind, exported, unsafe_: true, partial: false, all: all.clone() }
+        }).collect();
+        self.warn_if_clique_uses_sorry(&clique[0].ref_, &decls)?;
+        let mut out = None;
+        for (p, d) in clique.iter().zip(decls) {
             if p.name == target {
-                out = Some(Elaborated { all: all.clone(), lparams: p.lparams.clone(), ty: p.ty, value, kind: p.kind, aux_before: self.aux_decls.len(), hints: Some(Hints::Opaque), exported, groups: Vec::new() });
+                out = Some(Elaborated { all: all.clone(), lparams: d.lparams, ty: d.ty, value: d.value, kind: p.kind, aux_before: self.aux_decls.len(), hints: Some(Hints::Opaque), exported: d.exported, groups: Vec::new() });
             } else {
-                self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams.clone(), ty: p.ty, value, kind, exported, unsafe_: true, partial: false, all: all.clone() }, None, None);
+                self.push_aux_decl(d, None, None);
             }
         }
         // One mutual declaration: one `addDecl`, one `compileDecl`.
         self.fork_on_add(AuxKind::Def(Hints::Opaque), true);
-        self.compile_later(&names);
+        self.compile_predefinition(&names);
         Ok(out)
     }
 
@@ -42,17 +52,22 @@ impl<C: Core> Elab<C> {
         }
         let names: Vec<Name> = clique.iter().map(|p| p.name).collect();
         let recs: Vec<Name> = names.iter().map(|&n| self.m.st().names.str(n, "_unsafe_rec")).collect();
-        for (p, &rec) in clique.iter().zip(&recs) {
+        let decls: Vec<AuxDecl> = clique.iter().zip(&recs).map(|(p, &rec)| {
             let value = self.m.st().replace(p.value, &mut |st, e, _| match st.get(e) {
                 E::Const(n, us) => names.iter().position(|&m| m == n).map(|i| st.cnst_l(recs[i], us)),
                 _ => None,
             });
             let value = self.erase_rec_app_syntax(value);
-            self.add_aux_decl(AuxDecl { name: rec, lparams: p.lparams.clone(), ty: p.ty, value, kind: AuxKind::Def(Hints::Opaque), exported: self.clique_export(rec, AuxKind::Def(Hints::Opaque), clique.len()), unsafe_: false, partial: true, all: crate::env::Block::of(rec, recs.clone()) }, None, None);
+            let exported = self.clique_export(rec, AuxKind::Def(Hints::Opaque), clique.len());
+            AuxDecl { name: rec, lparams: p.lparams.clone(), ty: p.ty, value, kind: AuxKind::Def(Hints::Opaque), exported, unsafe_: false, partial: true, all: crate::env::Block::of(rec, recs.clone()) }
+        }).collect();
+        self.warn_if_clique_uses_sorry(&clique[0].ref_, &decls)?;
+        for d in decls {
+            self.push_aux_decl(d, None, None);
         }
         // `addAndCompileUnsafe`: one mutual declaration, one `addDecl` and one `compileDecl`.
         self.fork_on_add(AuxKind::Def(Hints::Opaque), true);
-        self.compile_later(&recs);
+        self.compile_predefinition(&recs);
         Ok(())
     }
 }

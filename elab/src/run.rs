@@ -191,6 +191,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
                     Ex::Postpone => "postponed".to_string(),
                     Ex::Stuck => "stuck".to_string(),
                     Ex::Internal(ex) => ex.name,
+                    Ex::UnsupportedSyntax => "unsupported syntax".to_string(),
                     Ex::AutoBound(n) => format!("Unknown identifier `{}`", e.m.st().names.display(n)),
                     Ex::Abort | Ex::AbortTerm | Ex::AbortTactic => e.logged_errors_message(),
                 };

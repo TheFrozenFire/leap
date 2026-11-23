@@ -75,8 +75,7 @@ impl<C: Core> Elab<C> {
         } else {
             None
         };
-        let ((ps, mut ty), autos) = self.with_auto_bound(|me| {
-            let ps = me.elab_binders(binders.args())?;
+        let ((ps, mut ty), autos) = self.with_auto_bound(|me| me.elab_binders_then(binders.args(), |me, ps| {
             let ctx = me.m.lctx();
             let (mut ty, indices) = me.with_auto_bound(|me| {
                 let ty = if let Some(t) = &type_stx {
@@ -92,7 +91,7 @@ impl<C: Core> Elab<C> {
             let ty = me.m.mk_forall(&indices, ty)?;
             me.m.set_lctx(ctx);
             Ok((ps, ty))
-        })?;
+        }))?;
         let params = self.add_auto_bound(autos, ps, std::slice::from_mut(&mut ty))?;
         let reference = type_stx.as_ref().unwrap_or(&view.d);
         let (nindices, _) = self.with_ref(reference, |me| match view.ctors {
@@ -151,7 +150,7 @@ impl<C: Core> Elab<C> {
                 return err(format!("Invalid mutually inductive types: Parameter names `{}` and `{}` differ but were expected to match", display(n), display(n0)));
             }
             if !self.m.is_def_eq(d, d0)? {
-                return err(format!("Invalid mutually inductive types: Parameter `{}` has type\n  {}\nbut is expected to have type\n  {}", self.m.st_ref().names.display(n), self.show(d), self.show(d0)));
+                return self.throw_msg(crate::md!["Invalid mutually inductive types: Parameter `", crate::meta::msg_data::MsgData::Syntax(crate::syntax::Syntax::ident(n)), "` ", crate::meta::msg_data::MsgData::HasTypeButIsExpected(d, d0)]);
             }
             let x = self.m.push_local(n, d, None, bi, false);
             ty = self.m.st().instantiate1(b, x);
@@ -161,7 +160,11 @@ impl<C: Core> Elab<C> {
         let (_, first_body) = self.m.forall_telescope_reducing(first);
         let body = self.m.st().sort(u);
         if !self.m.is_def_eq(first_body, body)? {
-            return err(format!("Invalid mutually inductive types: The resulting type of this declaration\n  {}\ndiffers from a preceding one\n  {}\n\nNote: All inductive types declared in the same `mutual` block must belong to the same type universe", self.show(body), self.show(first_body)));
+            return self.throw_msg(crate::md![
+                "Invalid mutually inductive types: The resulting type of this declaration", crate::meta::msg_data::MsgData::Indent(body),
+                "\ndiffers from a preceding one", crate::meta::msg_data::MsgData::Indent(first_body),
+                crate::meta::msg_data::MsgData::note("All inductive types declared in the same `mutual` block must belong to the same type universe"),
+            ]);
         }
         Ok(())
     }

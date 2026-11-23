@@ -6,7 +6,9 @@
 #   verification-P  project P's part of the verification board (elab/verif-run.sh on $s/verif-elab):
 #                   OUT/verification/{term,tac}/P, verification-P.log;
 #   files-P         the file build of project P (bench/file-build/board.sh's build): OUT/files/P, files/P.log; with
-#                   MODULEs, of those modules and the project modules they import.
+#                   MODULEs, of those modules and the project modules they import; after a warm-up build of P's
+#                   first guard module, which makes the VM-local caches the measured build reads.
+#   full-pss-P      build all of P after a focused warm-up, for a paired probe of its peak memory and span.
 #   perf-P          repeat the given guard closure for project P after warming its native build cache:
 #                   OUT/performance/files/P and its log. Uses the same release build as the landing guard.
 #   rc-check        the elaborator built with lean-rt's `rc-check` feature (elab/target/rc), file-building for each
@@ -38,13 +40,25 @@ declare -A rc_modules=(
   [compstark]="CompStark.Poseidon2.Unrolled CompStark.Poseidon2.PackedCorrectness CompStark.KoalaBear.Field CompStark.Sound.Johnson CompStark.Stark.ProgGen"
 )
 declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/CompStark [aeneas]=$s/aeneas-lib/backends/lean)
-# file_build BIN P DIR [MODULE...]: BIN's file build of project P into DIR, its log in DIR.log.
+# file_build BIN P DIR [MODULE...]: BIN's file build of project P into DIR, its log in DIR.log. The build runs in a
+# cgroup of its own (a scope of the user's systemd), and DIR/memory.json gets the peak of the anonymous memory charged to
+# it, the build's processes together, as peakCgroup (bench/cgroup-anon-peak.py): unlike the build's own samples of its
+# process tree's PSS, it misses no short peak of a child and does not depend on what earlier builds left in the page cache.
 file_build() {
   local bin=$1 p=$2 d=$3
   shift 3
-  LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$image" "$s/heavy-run" systemd-run --user --slice=leap.slice --scope -q -p MemoryMax=24G -E LEAP_LEAN_PATH \
+  PEAK=$d.peak SAMPLER=$(dirname "$0")/cgroup-anon-peak.py XDG_RUNTIME_DIR=/run/user/$(id -u) \
+    LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$image" \
+    /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c \
+    'python3 -B "$SAMPLER" "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.stat" "$PEAK" & sampler=$!
+     "$@"; status=$?; kill $sampler; wait $sampler; exit $status' _ \
     "$bin" build "${checkout[$p]}" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" \
     "$s/kernel-deps/$p.ndjson" "$d" "$@" > "$d.log" 2>&1 || echo "build failed: $p" >> "$d.log"
+  if [ -s "$d.peak" ] && [ -s "$d/memory.json" ]; then
+    python3 -c 'import json, sys; p = sys.argv[1]; m = json.load(open(p)); m["peakCgroup"] = int(open(sys.argv[2]).read()); json.dump(m, open(p, "w"))' \
+      "$d/memory.json" "$d.peak"
+  fi
+  rm -f "$d.peak"
 }
 case $part in
   term)
@@ -67,7 +81,35 @@ case $part in
   files-*)
     p=${part#files-}
     mkdir -p "$out/files"
+    # A throwaway build of the project's first guard module first makes the VM-local caches the measured build reads
+    # (the kernel base, the dependency snapshot): a VM whose disk trim removed one would otherwise build it inside the
+    # measurement, in memory (some 3 GB more peak anonymous memory on CompStark) and instructions.
+    warm=$(mktemp -d)
+    trap 'rm -rf "$warm"' EXIT
+    module=$(awk -v p="$p" '$1 == p {print $2; exit}' "$tree/bench/file-build/guards.txt")
+    [ -n "$module" ]
+    file_build "$bin" "$p" "$warm/$p" "$module"
     file_build "$bin" "$p" "$out/files/$p" "$@"
+    ;;
+  full-pss-*)
+    p=${part#full-pss-}
+    mkdir -p "$out/files"
+    dest=$out/files/$p
+    warm=$(mktemp -d)
+    trap 'rm -rf "$warm"' EXIT
+    module=$(awk -v p="$p" '$1 == p {print $2; exit}' "$tree/bench/file-build/guards.txt")
+    [ -n "$module" ]
+    file_build "$bin" "$p" "$warm/$p" "$module"
+    if ! grep -q '^file build: ' "$warm/$p.log" || grep -q '^build failed: ' "$warm/$p.log"; then
+      cp "$warm/$p.log" "$dest.log"
+      exit 1
+    fi
+    rm -rf "$warm/$p"
+    file_build "$bin" "$p" "$dest"
+    grep -q '^file build: ' "$dest.log"
+    ! grep -q '^build failed: ' "$dest.log"
+    [ "$(wc -l < "$dest/status.jsonl")" = "$(wc -l < "$s/baseline-run/out/$p/files.txt")" ]
+    [ -s "$dest/memory.json" ] && [ -s "$dest/memory-samples.jsonl" ]
     ;;
   perf-*)
     p=${part#perf-}
@@ -129,7 +171,7 @@ measured = {
     'status.jsonl': ('instructions', 'coreTactics', 'metaRuns', 'compileRuns', 'elaborationRuns', 'memory'),
 }
 files = lambda d: {os.path.relpath(os.path.join(r, f), d) for r, _, fs in os.walk(d) if not os.path.relpath(r, d).startswith('deps')
-                   for f in fs if f not in ('memory.json', 'memory-samples.jsonl', 'externs.json') and not f.endswith('.log')}
+                   for f in fs if f not in ('memory.json', 'memory-samples.jsonl', 'trace.jsonl', 'externs.json') and not f.endswith('.log')}
 fa, fb = files(a), files(b)
 for f in sorted(fa ^ fb):
     print(f'{f}: only in the {"native" if f in fa else "interpreted"} run')

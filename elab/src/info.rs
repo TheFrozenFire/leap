@@ -1,7 +1,7 @@
 //! Elaboration data beyond kernel terms, from `TermElab.lean meta`.
 mod load;
 use crate::expr::BI;
-use crate::meta::discr::{FlatArrays, FlatNode, FlatTrie, Key, KeyRec};
+use crate::meta::discr::{FlatArrays, FlatNode, FlatTrie, Key, KeyRec, TrieRead};
 use crate::name::{Name, Names};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use serde_json::Value;
@@ -120,42 +120,37 @@ pub struct InstEntry {
     pub module: u32,
 }
 
-/// The first dependency registration of each name is immutable. A module view selects from
-/// that directory by instance slot and records later or project registrations in its own map.
-#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
-pub struct InstanceIndex {
-    directory: crate::shared::Shared<FxHashMap<Name, u32>>,
-    visible: crate::shared::Shared<Vec<u64>>,
-    entries: SharedMap<Name, u32>,
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum InstanceScopeAction {
+    Open(Name),
+    Local(Name, u32),
+    Erase(Name),
+    View(std::rc::Rc<InstanceViewChange>),
 }
 
-impl InstanceIndex {
-    pub fn get(&self, name: &Name) -> Option<u32> {
-        if let Some(&slot) = self.entries.get(name) { return Some(slot); }
-        self.visible_slot(*self.directory.get(name)?)
-    }
-
-    fn visible_slot(&self, slot: u32) -> Option<u32> {
-        self.visible.get(slot as usize / 64)
-            .is_some_and(|word| word & (1 << (slot % 64)) != 0).then_some(slot)
-    }
-
-    pub fn insert(&mut self, name: Name, slot: u32) -> Option<u32> {
-        let canonical = self.directory.get(&name).copied();
-        if canonical == Some(slot) {
-            let word = slot as usize / 64;
-            if self.visible.len() <= word { self.visible.resize(word + 1, 0); }
-            let bit = 1 << (slot % 64);
-            let previous = self.visible[word] & bit != 0;
-            self.visible[word] |= bit;
-            if self.entries.contains_key(&name) { return self.entries.remove(&name); }
-            return previous.then_some(slot);
-        }
-        self.entries.insert(name, slot).or_else(|| canonical.and_then(|i| self.visible_slot(i)))
-    }
-
-    fn clear(&mut self) { *self = Self::default(); }
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct InstanceViewChange {
+    pub leaves: Vec<InstanceLeafChange>,
+    pub opened: Vec<Name>,
+    pub closed: Vec<Name>,
+    pub erased: Vec<Name>,
+    pub restored: Vec<Name>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct InstanceLeafChange {
+    pub keys: Vec<String>,
+    pub values: Vec<(Name, u32, Vec<u32>)>,
+}
+
+/// One operation in a command's active instance scope, after a prefix of registrations.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct InstanceScopeEvent {
+    pub after: usize,
+    pub action: InstanceScopeAction,
+}
+
+pub type InstanceScope = std::rc::Rc<Vec<InstanceScopeEvent>>;
 
 /// The module of entries every declaration sees (Lean's builtin ones).
 pub const ALWAYS: u32 = u32::MAX;
@@ -230,6 +225,34 @@ pub struct AltInfo {
     pub has_unit_thunk: bool,
 }
 
+/// Lean's `CongrArgKind`: how a congruence theorem treats an argument.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+pub enum CongrArgKind { Fixed, FixedNoParam, Eq, Cast, HEq, SubsingletonInst }
+
+impl CongrArgKind {
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "fixed" => Self::Fixed,
+            "fixedNoParam" => Self::FixedNoParam,
+            "eq" => Self::Eq,
+            "cast" => Self::Cast,
+            "heq" => Self::HEq,
+            "subsingletonInst" => Self::SubsingletonInst,
+            _ => return None,
+        })
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Fixed => "fixed",
+            Self::FixedNoParam => "fixedNoParam",
+            Self::Eq => "eq",
+            Self::Cast => "cast",
+            Self::HEq => "heq",
+            Self::SubsingletonInst => "subsingletonInst",
+        }
+    }
+}
+
 /// A sparse `casesOn` (`mkSparseCasesOn`): a `casesOn` of `ind` with arms for `ctors` only, in their order, and a
 /// catch-all.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -281,27 +304,96 @@ struct SavedSimpSet {
     previous: Option<crate::shared::Shared<SimpSet>>,
 }
 
+/// Which entries a declaration sees ([`crate::meta::Meta::visible_entry`]): of module `module`, on declaration
+/// `origin`.
+pub trait SeesEntry {
+    fn sees_entry(&self, module: u32, origin: Name) -> bool;
+}
+
+/// No index, in the links of simp records.
+const NO_LINK: u32 = u32::MAX;
+
+/// A theorem record of a [`SimpSet`]: the record, the chain of records with its proof at its keys it is in (an index
+/// of `SimpSet::chains`, or [`NO_LINK`]), and the previous record of its declaration in the set (or [`NO_LINK`]).
+#[derive(Clone)]
+struct SetSlot {
+    thm: SimpThm,
+    chain: u32,
+    prev: u32,
+}
+
+/// An add of a declaration as a simp theorem in one direction (`INV`), or with `ERASE` its erasure (`eraseCore`), by
+/// module `module`.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct DirEvent {
+    module: u32,
+    flags: u32,
+}
+
+/// An add of a declaration to unfold (`addDeclToUnfoldCore`), scoped to a namespace, or its erasure (`eraseCore`).
+#[derive(Clone, Copy)]
+struct UnfoldEntry {
+    name: Name,
+    scope: Option<Name>,
+    module: u32,
+    erase: bool,
+}
+
+/// Lean's `lemmaNames` and `erased` for declaration `origin` after the `events` that `sees` sees, folded in order as
+/// `addSimpTheorem` (whose `eraseFwdIfBwd` erases the converse when it is a lemma) and `eraseCore` do: bit `inv` is
+/// whether that direction is a lemma, bit `2 + inv` whether it is erased. (`eraseCore`'s `toUnfold` and
+/// `toUnfoldThms` side of `eraseFwdIfBwd` is empty: a theorem's declaration is no definition to unfold.)
+fn fold_events(events: &[DirEvent], origin: Name, sees: &dyn SeesEntry) -> u8 {
+    let mut s = 0u8;
+    for e in events {
+        if !sees.sees_entry(e.module, origin) {
+            continue;
+        }
+        let d = (e.flags & INV != 0) as u8;
+        if e.flags & ERASE != 0 {
+            s = (s | 4 << d) & !(1 << d);
+        } else {
+            let c = 1 - d;
+            if s & (1 << c) != 0 {
+                s = (s | 4 << c) & !(1 << c);
+            }
+            s |= 1 << d;
+        }
+    }
+    s
+}
+
 /// A simp set (`@[simp]` and the sets registered with `register_simp_attr`) as the data is read, which
-/// [`Info::save`] writes to `simp.bin` for [`SimpSets`] to read in place.
-#[derive(Default)]
+/// [`Info::save`] writes to `simp.bin` for [`SimpSets`] to read in place; during a run, the records the run adds after
+/// the mapped set's. It is a log of every loaded module's records that [`SimpSetView`] resolves against the modules
+/// a declaration sees, as Lean folds `addSimpEntry` over the entries of a module's imports: no record overwrites
+/// another. Theorems are numbered on from the mapped set's (view indices, [`SimpSetView::added_from`]).
+#[derive(Clone, Default)]
 pub struct SimpSet {
-    pub thms: Vec<SimpThm>,
-    pub pre: crate::meta::discr::Trie,
-    pub post: crate::meta::discr::Trie,
-    /// Declarations unfolded by the set, with the namespace that scopes them.
-    pub unfold: Vec<(Name, Option<Name>, u32)>,
-    /// The equation lemmas of definitions in the set.
-    pub unfold_thms: FxHashMap<Name, (Vec<Name>, u32)>,
-    /// The theorems erased (Lean's `erased`), by declaration and direction: the converse of a theorem added after
-    /// it, or `attribute [-simp]`.
-    pub erased: FxHashSet<(Name, bool)>,
-    /// The theorems added and not erased since (Lean's `lemmaNames`), beyond the mapped set's.
-    pub lemma_names: FxHashSet<(Name, bool)>,
-    /// The mapped set's declarations to unfold that an erasure removed.
-    pub unfold_erased: FxHashSet<Name>,
-    /// The mapped set's theorems that a theorem with the same proof at the same keys replaced in place (Lean's
-    /// `insertVal`): the replacement's index among `thms`, which is not in the trees.
-    pub replaced: FxHashMap<u32, u32>,
+    /// Every theorem record, in load order, each in the tree of its phase.
+    thms: Vec<SetSlot>,
+    pre: crate::meta::discr::Trie,
+    post: crate::meta::discr::Trie,
+    /// The records with the same proof at the same keys of the same tree, by view index in load order: Lean's
+    /// `insertVal` keeps the first one's place at the leaf and gives it the last one's content. Only chains of two or
+    /// more records.
+    chains: Vec<Vec<u32>>,
+    /// The chains of `chains` that mapped theorems are in, by their index.
+    flat_chains: FxHashMap<u32, u32>,
+    /// The last record of each declaration in `thms`, which starts its list through `SetSlot::prev`, and the
+    /// directions of its records (bit `inv`).
+    last_of: FxHashMap<Name, (u32, u8)>,
+    /// The adds and erasures, in load order and the mapped set's included, of the declarations added in both
+    /// directions or erased: what their `lemmaNames` and `erased` are folded from (`fold_events`).
+    events: FxHashMap<Name, Vec<DirEvent>>,
+    /// How many of `events` are erasures.
+    erase_events: u32,
+    /// The declarations to unfold added and erased, in load order.
+    unfold: Vec<UnfoldEntry>,
+    /// The equation lemmas registered for definitions of the set (`toUnfoldThms`), in load order, with the module
+    /// that registered them.
+    unfold_thms: FxHashMap<Name, Vec<(Vec<Name>, u32)>>,
 }
 
 /// The first word of a snapshot's `consts.bin`: the layout of the constant records `env::write_const` writes, changed
@@ -337,14 +429,17 @@ struct ThmRec {
     /// `INV | POST | PERM | RFL`.
     flags: u32,
     module: u32,
+    /// The set's chain of theorems with its proof at its keys that it is in (an index of its `ChainRec`s), or
+    /// [`NO_LINK`].
+    chain: u32,
 }
 
 const INV: u32 = 1;
 const POST: u32 = 2;
 const PERM: u32 = 4;
 const RFL: u32 = 8;
-/// Erased while the data was read: the converse of a theorem added after it.
-const ERASED: u32 = 16;
+/// A [`DirEvent`] that erases its declaration in its direction (`eraseCore`) rather than adding it.
+const ERASE: u32 = 16;
 
 /// A simp set in `simp.bin`: its name and ranges of the file's arrays.
 #[repr(C)]
@@ -356,9 +451,13 @@ struct SetRec {
     post: [u32; 2],
     unfold: [u32; 2],
     unfold_thms: [u32; 2],
+    chains: [u32; 2],
+    origins: [u32; 2],
+    events: [u32; 2],
 }
 
-/// The equation lemmas of a definition in `simp.bin`: a range of its names.
+/// An equation lemma registration of a definition in `simp.bin` (`toUnfoldThms`): a range of its names, and the
+/// module that registered them.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct UnfoldThms {
@@ -378,6 +477,31 @@ struct UnfoldRec {
     module: u32,
 }
 
+/// A chain of theorems in `simp.bin`: a range of the chain members array.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct ChainRec {
+    start: u32,
+    len: u32,
+}
+
+/// A theorem of a set in `simp.bin` by its declaration, for the lookup by declaration.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct OriginRec {
+    origin: Name,
+    thm: u32,
+}
+
+/// The [`DirEvent`]s of a declaration in `simp.bin`: a range of the events array.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct EventsRec {
+    origin: Name,
+    start: u32,
+    len: u32,
+}
+
 /// A theorem of a simp set.
 #[derive(Clone, Copy)]
 pub struct SetThm {
@@ -393,11 +517,9 @@ pub struct SetThm {
     pub scope: Option<Name>,
     /// The module that added it.
     pub module: u32,
-    /// Whether the set erased it (Lean's `erased` holds its declaration and direction).
-    pub erased: bool,
 }
 
-/// A simp set read in place from `simp.bin`.
+/// A simp set read in place from `simp.bin`: the log a [`SimpSet`] keeps, written flat.
 #[derive(Clone, Copy)]
 pub struct FlatSet {
     thms: &'static [ThmRec],
@@ -405,13 +527,23 @@ pub struct FlatSet {
     pub pre: FlatTrie<'static>,
     pub post: FlatTrie<'static>,
     unfold: &'static [UnfoldRec],
-    /// Sorted by name.
+    /// Sorted by name, a name's in load order.
     unfold_thms: &'static [UnfoldThms],
     unfold_names: &'static [Name],
+    chains: &'static [ChainRec],
+    chain_members: &'static [u32],
+    /// Sorted by declaration, then theorem.
+    origins: &'static [OriginRec],
+    /// Sorted by declaration.
+    events: &'static [EventsRec],
+    dir_events: &'static [DirEvent],
 }
 
 impl FlatSet {
-    pub fn thm(&self, i: u32) -> SetThm {
+    fn len(&self) -> u32 {
+        self.thms.len() as u32
+    }
+    fn thm(&self, i: u32) -> SetThm {
         let t = &self.thms[i as usize];
         SetThm {
             origin: Name(t.origin),
@@ -422,71 +554,158 @@ impl FlatSet {
             rfl: t.flags & RFL != 0,
             scope: (t.scope != u32::MAX).then_some(Name(t.scope)),
             module: t.module,
-            erased: t.flags & ERASED != 0,
         }
     }
-    /// The theorem with `proof` at `keys` among the pre or post ones, which a theorem with the same proof added at
-    /// the same keys replaces (Lean's `insertVal`).
-    pub fn find(&self, post: bool, keys: &[Key], proof: Name) -> Option<u32> {
-        (0..self.thms.len() as u32).find(|&i| {
-            let t = &self.thms[i as usize];
-            t.proof == proof.0 && (t.flags & POST != 0) == post && self.keys(i) == keys
+    /// The chain theorem `i` is in, by theorem index in load order.
+    fn chain(&self, i: u32) -> Option<&'static [u32]> {
+        let c = self.thms[i as usize].chain;
+        (c != NO_LINK).then(|| {
+            let r = self.chains[c as usize];
+            &self.chain_members[r.start as usize..(r.start + r.len) as usize]
         })
     }
-    /// Whether the set has a theorem of declaration `origin` in direction `inv` that it did not erase.
-    pub fn has_lemma(&self, origin: Name, inv: bool) -> bool {
-        self.thms.iter().any(|t| t.origin == origin.0 && (t.flags & INV != 0) == inv && t.flags & ERASED == 0)
+    /// The theorem with `proof` in the pre or post tree at the leaf of `keys`.
+    fn find(&self, post: bool, keys: &[Key], proof: Name) -> Option<u32> {
+        let trie = if post { self.post } else { self.pre };
+        let leaf = trie_leaf(&trie, keys)?;
+        trie.vals(leaf).iter().copied().find(|&i| self.thms[i as usize].proof == proof.0)
+    }
+    /// The theorems of declaration `origin`, in load order.
+    fn records_of(self, origin: Name) -> impl Iterator<Item = u32> + 'static {
+        let o = self.origins;
+        let start = o.partition_point(|r| r.origin < origin);
+        o[start..].iter().take_while(move |r| r.origin == origin).map(|r| r.thm)
+    }
+    fn events_of(&self, origin: Name) -> Option<&'static [DirEvent]> {
+        let i = self.events.binary_search_by_key(&origin, |e| e.origin).ok()?;
+        let e = self.events[i];
+        Some(&self.dir_events[e.start as usize..(e.start + e.len) as usize])
     }
     /// The discrimination tree path of theorem `i`'s left side.
-    pub fn keys(&self, i: u32) -> Vec<Key> {
+    fn keys(&self, i: u32) -> Vec<Key> {
         let t = &self.thms[i as usize];
         self.keys[t.keys_start as usize..(t.keys_start + t.keys_len) as usize].iter().map(|&k| Key::of_rec(k)).collect()
     }
-    /// Declarations unfolded by the set, with the namespace that scopes them and the module that added them.
-    pub fn unfold(&self) -> impl Iterator<Item = (Name, Option<Name>, u32)> + '_ {
-        self.unfold.iter().map(|u| (u.name, (u.scope != u32::MAX).then_some(Name(u.scope)), u.module))
-    }
-    /// The equation lemmas of definition `c` in the set, with the module that added them.
-    pub fn unfold_thms(&self, c: Name) -> Option<(&'static [Name], u32)> {
-        let u = self.unfold_thms;
-        let i = u.binary_search_by_key(&c, |x| x.name).ok()?;
-        Some((&self.unfold_names[u[i].start as usize..(u[i].start + u[i].len) as usize], u[i].module))
+    /// The equation lemma registrations of definition `c`, in load order.
+    fn unfold_thms(self, c: Name) -> impl DoubleEndedIterator<Item = (&'static [Name], u32)> + 'static {
+        let (u, names) = (self.unfold_thms, self.unfold_names);
+        let start = u.partition_point(|x| x.name < c);
+        let end = start + u[start..].partition_point(|x| x.name == c);
+        u[start..end].iter().map(move |x| (&names[x.start as usize..(x.start + x.len) as usize], x.module))
     }
 }
 
-/// A simp set as a run sees it: the mapped one, then what the run added to it. Theorem indices run on from the
+/// The node at the end of path `keys` in `trie`.
+fn trie_leaf(trie: &impl TrieRead, keys: &[Key]) -> Option<u32> {
+    let mut node = 0;
+    for &key in keys {
+        node = (if key == Key::Star { trie.star(node) } else { trie.child(node, key) })?;
+    }
+    Some(node)
+}
+
+/// A simp set as a declaration sees it: the mapped set's records and those the run added, resolved against the
+/// modules the declaration sees (`sees`), as Lean folds `addSimpEntry` over them. Theorem indices run on from the
 /// mapped set's into the added ones.
 #[derive(Clone, Copy)]
 pub struct SimpSetView<'a> {
     flat: Option<&'a FlatSet>,
     added: Option<&'a SimpSet>,
+    sees: &'a dyn SeesEntry,
 }
 
 impl<'a> SimpSetView<'a> {
     /// The index of the first added theorem: the added trees' indices are numbered from it.
     pub fn added_from(&self) -> u32 {
-        self.flat.map_or(0, |f| f.thms.len() as u32)
+        self.flat.map_or(0, |f| f.len())
     }
-    /// Theorem `i`: a mapped one as the run replaced it, if it did, and erased if the set or the run erased it.
+    /// Theorem record `i` as it was added.
     pub fn thm(&self, i: u32) -> SetThm {
         let n = self.added_from();
-        let added = |j: u32| {
-            let t = &self.added.expect("an added theorem").thms[j as usize];
-            SetThm { origin: t.origin, inv: t.inv, proof: t.proof, prio: t.prio, perm: t.perm, rfl: t.rfl, scope: t.scope, module: t.module, erased: false }
-        };
-        let mut t = match self.added.and_then(|a| if i < n { a.replaced.get(&i).copied() } else { Some(i - n) }) {
-            Some(j) => added(j),
-            None => self.flat.expect("a mapped theorem").thm(i),
-        };
-        t.erased |= self.added.is_some_and(|a| a.erased.contains(&(t.origin, t.inv)));
-        t
-    }
-    /// Whether the set has a theorem of declaration `origin` in direction `inv` it did not erase (Lean's `isLemma`).
-    pub fn has_lemma(&self, origin: Name, inv: bool) -> bool {
-        if self.added.is_some_and(|a| a.erased.contains(&(origin, inv))) {
-            return false;
+        if i < n {
+            return self.flat.expect("a mapped theorem").thm(i);
         }
-        self.flat.is_some_and(|f| f.has_lemma(origin, inv)) || self.added.is_some_and(|a| a.thms.iter().any(|t| t.origin == origin && t.inv == inv))
+        let t = &self.added.expect("an added theorem").thms[(i - n) as usize].thm;
+        SetThm { origin: t.origin, inv: t.inv, proof: t.proof, prio: t.prio, perm: t.perm, rfl: t.rfl, scope: t.scope, module: t.module }
+    }
+    fn visible(&self, i: u32) -> bool {
+        let t = self.thm(i);
+        self.sees.sees_entry(t.module, t.origin)
+    }
+    /// The chain of theorems with the same proof at the same keys theorem `i` is in, by index in load order.
+    fn chain(&self, i: u32) -> Option<&'a [u32]> {
+        let n = self.added_from();
+        if i < n {
+            if let Some(a) = self.added
+                && !a.flat_chains.is_empty()
+                && let Some(&c) = a.flat_chains.get(&i)
+            {
+                return Some(a.chains[c as usize].as_slice());
+            }
+            return self.flat.expect("a mapped theorem").chain(i);
+        }
+        let a = self.added.expect("an added theorem");
+        let c = a.thms[(i - n) as usize].chain;
+        (c != NO_LINK).then(|| a.chains[c as usize].as_slice())
+    }
+    /// What the leaf entry of theorem record `i` is to the declaration: none if it does not see it, or if it is not
+    /// the first visible record of its chain; else the record whose content the entry holds, the chain's last visible
+    /// one (Lean's `insertVal` keeps the first insertion's place and replaces its value).
+    pub fn matched(&self, i: u32) -> Option<u32> {
+        match self.chain(i) {
+            None => self.visible(i).then_some(i),
+            Some(members) => {
+                let mut seen = members.iter().copied().filter(|&m| self.visible(m));
+                let first = seen.next()?;
+                (first == i).then(|| seen.last().unwrap_or(first))
+            }
+        }
+    }
+    /// The add and erase events of declaration `origin`, if it has some (added in both directions or erased).
+    fn events_of(&self, origin: Name) -> Option<&'a [DirEvent]> {
+        if let Some(a) = self.added
+            && !a.events.is_empty()
+            && let Some(ev) = a.events.get(&origin)
+        {
+            return Some(ev.as_slice());
+        }
+        self.flat.and_then(|f| f.events_of(origin))
+    }
+    /// The theorem records of declaration `origin`, in no particular order.
+    fn records_of(self, origin: Name) -> impl Iterator<Item = u32> + 'a {
+        let n = self.added_from();
+        let flat = self.flat.into_iter().flat_map(move |f| f.records_of(origin));
+        let added = self.added.into_iter().flat_map(move |a| {
+            let mut j = a.last_of.get(&origin).map_or(NO_LINK, |l| l.0);
+            std::iter::from_fn(move || {
+                (j != NO_LINK).then(|| {
+                    let i = j;
+                    j = a.thms[i as usize].prev;
+                    n + i
+                })
+            })
+        });
+        flat.chain(added)
+    }
+    /// Lean's `isLemma`: whether `lemmaNames` holds declaration `origin` in direction `inv`.
+    pub fn has_lemma(&self, origin: Name, inv: bool) -> bool {
+        match self.events_of(origin) {
+            Some(ev) => fold_events(ev, origin, self.sees) & (1 << inv as u8) != 0,
+            None => self.records_of(origin).any(|i| self.thm(i).inv == inv && self.visible(i)),
+        }
+    }
+    /// Whether `erased` holds declaration `origin` in direction `inv`.
+    pub fn erased(&self, origin: Name, inv: bool) -> bool {
+        self.events_of(origin).is_some_and(|ev| fold_events(ev, origin, self.sees) & (4 << inv as u8) != 0)
+    }
+    /// The declarations and directions erasures of the run erased (`attribute [-simp]`, which only the module that
+    /// makes it sees).
+    pub fn erasures(self) -> impl Iterator<Item = (Name, bool)> + 'a {
+        let sees = self.sees;
+        let events = self.added.into_iter().filter(|a| a.erase_events > 0).flat_map(|a| a.events.iter());
+        events.flat_map(move |(&o, ev)| {
+            ev.iter().filter(move |e| e.flags & ERASE != 0 && sees.sees_entry(e.module, o)).map(move |e| (o, e.flags & INV != 0))
+        })
     }
 
     /// The discrimination tree path of theorem `i`'s left side.
@@ -495,7 +714,7 @@ impl<'a> SimpSetView<'a> {
         if i < n {
             return self.flat.expect("a mapped theorem").keys(i);
         }
-        self.added.expect("an added theorem").thms[(i - n) as usize].keys.clone()
+        self.added.expect("an added theorem").thms[(i - n) as usize].thm.keys.clone()
     }
     /// The mapped set's tree of pre or post theorems.
     pub fn trie(&self, post: bool) -> Option<crate::meta::discr::FlatTrie<'static>> {
@@ -506,18 +725,58 @@ impl<'a> SimpSetView<'a> {
     pub fn added_trie(&self, post: bool) -> Option<&'a crate::meta::discr::Trie> {
         self.added.map(|s| if post { &s.post } else { &s.pre })
     }
-    /// Declarations unfolded by the set, with the namespace that scopes them and the module that added them.
-    pub fn unfold(&self) -> impl Iterator<Item = (Name, Option<Name>, u32)> + 'a {
-        let added = self.added;
-        let flat = self.flat.into_iter().flat_map(|f| f.unfold()).filter(move |u| !added.is_some_and(|a| a.unfold_erased.contains(&u.0)));
-        flat.chain(added.into_iter().flat_map(|s| s.unfold.iter().copied()))
+    /// Lean's `toUnfold`: the declarations the set unfolds, with the namespace that scopes them, those a later visible
+    /// erasure erased left out. A declaration added more than once may come more than once.
+    pub fn unfold(self) -> impl Iterator<Item = (Name, Option<Name>)> + 'a {
+        let sees = self.sees;
+        let added = self.added.map_or(&[][..], |a| a.unfold.as_slice());
+        // Erasures are the run's own and rare: the positions among the added entries of the visible ones.
+        let erasures: Vec<(usize, Name)> = match self.added {
+            Some(a) if a.erase_events > 0 => added.iter().enumerate().filter(|(_, u)| u.erase && sees.sees_entry(u.module, u.name)).map(|(p, u)| (p, u.name)).collect(),
+            _ => Vec::new(),
+        };
+        let erased_after = move |p: Option<usize>, n: Name| erasures.iter().any(|&(q, m)| m == n && p.is_none_or(|p| q > p));
+        let flat = self.flat.into_iter().flat_map(|f| f.unfold.iter()).map(|u| (None, u.name, (u.scope != u32::MAX).then_some(Name(u.scope)), u.module));
+        let added = added.iter().enumerate().filter(|(_, u)| !u.erase).map(|(p, u)| (Some(p), u.name, u.scope, u.module));
+        flat.chain(added).filter(move |&(p, n, _, m)| sees.sees_entry(m, n) && !erased_after(p, n)).map(|(_, n, s, _)| (n, s))
     }
-    /// The equation lemmas of definition `c` in the set, with the module that registered them last.
-    pub fn unfold_thms(&self, c: Name) -> Option<(&'a [Name], u32)> {
-        if let Some((ns, m)) = self.added.and_then(|s| s.unfold_thms.get(&c)) {
-            return Some((ns.as_slice(), *m));
+    /// Lean's `isDeclToUnfold`, the namespaces that scope a declaration aside.
+    fn unfolds(&self, decl: Name) -> bool {
+        self.unfold().any(|(n, _)| n == decl)
+    }
+    /// Lean's `toUnfoldThms` of definition `c`: the equation lemmas its last visible registration gives.
+    pub fn unfold_thms(&self, c: Name) -> Option<&'a [Name]> {
+        let sees = self.sees;
+        let added = self.added.and_then(|a| a.unfold_thms.get(&c)).and_then(|rs| rs.iter().rev().find(|r| sees.sees_entry(r.1, c)));
+        if let Some((ns, _)) = added {
+            return Some(ns.as_slice());
         }
-        self.flat.and_then(|f| f.unfold_thms(c))
+        self.flat.and_then(|f| f.unfold_thms(c).rev().find(|r| sees.sees_entry(r.1, c))).map(|r| r.0)
+    }
+    /// Lean's `SimpTheorems.erase` of declaration `decl` (`attribute [-simp] decl`): the declarations and directions
+    /// `eraseCore` erases, its own or failing those its converse's, with the equation lemmas of a definition; none if
+    /// there is nothing to erase.
+    pub fn erase_origins(&self, decl: Name) -> Option<Vec<(Name, bool)>> {
+        let o = if self.has_lemma(decl, false) || self.unfolds(decl) || self.unfold_thms(decl).is_some() {
+            (decl, false)
+        } else if self.has_lemma(decl, true) {
+            (decl, true)
+        } else {
+            return None;
+        };
+        let mut out = Vec::new();
+        self.erase_core_origins(o, &mut out);
+        Some(out)
+    }
+    /// `eraseCore`'s recursion through `toUnfoldThms`, each declaration once.
+    fn erase_core_origins(&self, o: (Name, bool), out: &mut Vec<(Name, bool)>) {
+        if out.contains(&o) {
+            return;
+        }
+        out.push(o);
+        for &t in self.unfold_thms(o.0).into_iter().flatten() {
+            self.erase_core_origins((t, false), out);
+        }
     }
 }
 
@@ -529,41 +788,51 @@ impl SimpSets {
     pub fn get(&self, n: &Name) -> Option<&FlatSet> {
         self.0.get(n)
     }
-    pub fn contains_key(&self, n: &Name) -> bool {
-        self.0.contains_key(n)
-    }
-    pub fn values(&self) -> impl Iterator<Item = &FlatSet> {
-        self.0.values()
-    }
-    pub fn names(&self) -> impl Iterator<Item = Name> + '_ {
-        self.0.keys().copied()
-    }
     /// Write `sets` to `path`, after the stamp of the snapshot whose name table holds their names and the
     /// fingerprint of the types they are written as: a header, a directory of the arrays below as byte ranges,
-    /// then the arrays.
+    /// then the arrays. The sets are read data: nothing mapped under them, and no erasures (not exported).
     fn save(sets: &FxHashMap<Name, crate::shared::Shared<SimpSet>>, path: &std::path::Path, stamp: u64) -> std::io::Result<()> {
         let (mut recs, mut thms, mut keys, mut tries) = (Vec::new(), Vec::new(), Vec::new(), FlatArrays::default());
         let (mut unfold, mut unfold_thms, mut unfold_names) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut chains, mut chain_members, mut origins, mut events, mut dir_events) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for (&name, s) in sets {
+            assert!(s.flat_chains.is_empty() && s.erase_events == 0, "a simp set saved over a mapped one or with erasures");
             let thms_start = thms.len() as u32;
-            for t in &s.thms {
-                let erased = s.erased.contains(&(t.origin, t.inv));
-                let flags = (t.inv as u32 * INV) | (t.post as u32 * POST) | (t.perm as u32 * PERM) | (t.rfl as u32 * RFL) | (erased as u32 * ERASED);
+            for slot in &s.thms {
+                let t = &slot.thm;
+                let flags = (t.inv as u32 * INV) | (t.post as u32 * POST) | (t.perm as u32 * PERM) | (t.rfl as u32 * RFL);
                 let scope = t.scope.map_or(u32::MAX, |n| n.0);
                 let (keys_start, keys_len) = (keys.len() as u32, t.keys.len() as u32);
                 keys.extend(t.keys.iter().map(|k| k.rec()));
-                thms.push(ThmRec { origin: t.origin.0, proof: t.proof.0, prio: t.prio, scope, keys_start, keys_len, flags, module: t.module });
+                thms.push(ThmRec { origin: t.origin.0, proof: t.proof.0, prio: t.prio, scope, keys_start, keys_len, flags, module: t.module, chain: slot.chain });
             }
             let (p0, p1) = s.pre.flatten(&mut tries);
             let (q0, q1) = s.post.flatten(&mut tries);
             let unfold_start = unfold.len() as u32;
-            unfold.extend(s.unfold.iter().map(|&(name, sc, module)| UnfoldRec { name, scope: sc.map_or(u32::MAX, |s| s.0), module }));
+            unfold.extend(s.unfold.iter().map(|u| UnfoldRec { name: u.name, scope: u.scope.map_or(u32::MAX, |s| s.0), module: u.module }));
             let ut_start = unfold_thms.len() as u32;
             let mut ut: Vec<_> = s.unfold_thms.iter().collect();
             ut.sort_by_key(|(n, _)| **n);
-            for (&n, (ns, module)) in ut {
-                unfold_thms.push(UnfoldThms { name: n, start: unfold_names.len() as u32, len: ns.len() as u32, module: *module });
-                unfold_names.extend_from_slice(ns);
+            for (&n, regs) in ut {
+                for (ns, module) in regs {
+                    unfold_thms.push(UnfoldThms { name: n, start: unfold_names.len() as u32, len: ns.len() as u32, module: *module });
+                    unfold_names.extend_from_slice(ns);
+                }
+            }
+            let chains_start = chains.len() as u32;
+            for c in &s.chains {
+                chains.push(ChainRec { start: chain_members.len() as u32, len: c.len() as u32 });
+                chain_members.extend_from_slice(c);
+            }
+            let origins_start = origins.len() as u32;
+            origins.extend(s.thms.iter().enumerate().map(|(j, slot)| OriginRec { origin: slot.thm.origin, thm: j as u32 }));
+            origins[origins_start as usize..].sort_unstable_by_key(|r| (r.origin, r.thm));
+            let events_start = events.len() as u32;
+            let mut ev: Vec<_> = s.events.iter().collect();
+            ev.sort_by_key(|(n, _)| **n);
+            for (&origin, es) in ev {
+                events.push(EventsRec { origin, start: dir_events.len() as u32, len: es.len() as u32 });
+                dir_events.extend_from_slice(es);
             }
             recs.push(SetRec {
                 name: name.0,
@@ -571,10 +840,13 @@ impl SimpSets {
                 pre: [p0, p1],
                 post: [q0, q1],
                 unfold: [unfold_start, s.unfold.len() as u32],
-                unfold_thms: [ut_start, s.unfold_thms.len() as u32],
+                unfold_thms: [ut_start, unfold_thms.len() as u32 - ut_start],
+                chains: [chains_start, s.chains.len() as u32],
+                origins: [origins_start, s.thms.len() as u32],
+                events: [events_start, s.events.len() as u32],
             });
         }
-        let arrays: [&[u8]; 10] = [
+        let arrays: [&[u8]; 15] = [
             bytemuck::cast_slice(&recs),
             bytemuck::cast_slice(&thms),
             bytemuck::cast_slice(&keys),
@@ -585,6 +857,11 @@ impl SimpSets {
             bytemuck::cast_slice(&unfold),
             bytemuck::cast_slice(&unfold_thms),
             bytemuck::cast_slice(&unfold_names),
+            bytemuck::cast_slice(&chains),
+            bytemuck::cast_slice(&chain_members),
+            bytemuck::cast_slice(&origins),
+            bytemuck::cast_slice(&events),
+            bytemuck::cast_slice(&dir_events),
         ];
         let mut out = Vec::new();
         out.extend_from_slice(&stamp.to_le_bytes());
@@ -616,6 +893,9 @@ impl SimpSets {
         let (vals, kids, table) = (bytemuck::cast_slice(array(4)), bytemuck::cast_slice(array(5)), bytemuck::cast_slice(array(6)));
         let (unfold, unfold_thms): (&[UnfoldRec], &[UnfoldThms]) = (bytemuck::cast_slice(array(7)), bytemuck::cast_slice(array(8)));
         let unfold_names: &[Name] = bytemuck::cast_slice(array(9));
+        let (chains, chain_members): (&[ChainRec], &[u32]) = (bytemuck::cast_slice(array(10)), bytemuck::cast_slice(array(11)));
+        let (origins, events): (&[OriginRec], &[EventsRec]) = (bytemuck::cast_slice(array(12)), bytemuck::cast_slice(array(13)));
+        let dir_events: &[DirEvent] = bytemuck::cast_slice(array(14));
         let range = |r: [u32; 2]| r[0] as usize..(r[0] + r[1]) as usize;
         let trie = |r: [u32; 2]| FlatTrie { nodes: &nodes[range(r)], vals, kids, table };
         let sets = recs.iter().map(|r| {
@@ -627,6 +907,11 @@ impl SimpSets {
                 unfold: &unfold[range(r.unfold)],
                 unfold_thms: &unfold_thms[range(r.unfold_thms)],
                 unfold_names,
+                chains: &chains[range(r.chains)],
+                chain_members,
+                origins: &origins[range(r.origins)],
+                events: &events[range(r.events)],
+                dir_events,
             };
             (Name(r.name), set)
         });
@@ -733,9 +1018,6 @@ pub struct Info {
     pub instances: crate::shared::AppendVec<InstEntry>,
     /// Discrimination tree keys of `instances`, as exported.
     inst_keys: crate::shared::AppendVec<Vec<crate::meta::discr::Key>>,
-    /// The priority of each of `instances` as its module declared it (`view` gives a re-registered instance
-    /// its last visible priority).
-    inst_prio: crate::shared::AppendVec<u32>,
     /// The entries modules added, with the module of each, in load order.
     added: crate::shared::AppendVec<(u32, Added)>,
     /// The modules that declared each namespace (their namespace entries among `added`), indexed up to
@@ -746,9 +1028,10 @@ pub struct Info {
     namespace_indexed: usize,
     /// Sources in record load order, including replacement modules.
     source_order: crate::shared::Shared<Vec<u32>>,
-    /// The instance index: the discrimination tree of `instances` by their keys.
+    /// The instance discrimination tree before activation of scoped instances.
     pub inst_trie: crate::meta::discr::Trie,
-    pub inst_index: InstanceIndex,
+    /// Visible registrations in each namespace, in the order the import view added them.
+    pub(crate) scoped_instances: SharedMap<Name, im::Vector<u32>>,
     pub default_instances: SharedMap<Name, Vec<(Name, u32)>>,
     pub classes: crate::shared::LayeredMap<Name, ClassInfo>,
     pub structures: crate::shared::LayeredMap<Name, StructInfo>,
@@ -756,6 +1039,8 @@ pub struct Info {
     pub projections: crate::shared::LayeredMap<Name, ProjInfo>,
     pub matchers: SharedMap<Name, MatcherInfo>,
     pub sparse_cases_on: crate::shared::LayeredMap<Name, SparseCasesOnInfo>,
+    /// The argument kinds of the realized congruence theorems `f.congr_simp` and `f.hcongr_N` (`congrKindsExt`).
+    pub congr_kinds: crate::shared::LayeredMap<Name, Box<[CongrArgKind]>>,
     pub aux_recursors: crate::shared::Shared<FxHashSet<Name>>,
     /// `@[match_pattern]` definitions, which match reduction may unfold at any transparency.
     pub match_patterns: crate::name::NameSet,
@@ -803,11 +1088,6 @@ pub struct Info {
     /// `coinductive_fixpoint` (Lean's `WF` and `PartialFixpoint` `eqnInfoExt`).
     pub wf_rec: crate::shared::Shared<FxHashSet<Name>>,
     pub partial_fixpoint: crate::shared::Shared<FxHashSet<Name>>,
-    /// Priorities of re-registered instances in the active import view.
-    view_prio: SharedMap<u32, u32>,
-    /// Instance priorities in the active view, extended with the environment's instance index.
-    #[serde(skip)]
-    priorities: crate::shared::Shared<Vec<u32>>,
     #[serde(skip)]
     views: crate::shared::Shared<Views>,
 }
@@ -820,12 +1100,14 @@ pub struct CongrThm {
     pub prio: u32,
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
-/// An `@[ext]` theorem with its priority and the discrimination tree keys of the type it is about.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+/// An `@[ext]` theorem with its priority and the discrimination tree keys of the type it is about, and for a
+/// `scoped` one the namespace whose scope it is active in.
 pub struct ExtEntry {
     pub name: Name,
     pub prio: u32,
     pub keys: Vec<crate::meta::discr::Key>,
+    pub scope: Option<Name>,
 }
 
 pub fn name(names: &mut Names, v: &Value) -> Name {
@@ -873,7 +1155,6 @@ impl Info {
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct View {
     red: Reducibility,
-    inst_index: InstanceIndex,
     default_instances: SharedMap<Name, Vec<(Name, u32)>>,
     custom_eliminators: SharedMap<(bool, Vec<Name>), Name>,
     ext_theorems: im::Vector<ExtEntry>,
@@ -886,10 +1167,8 @@ struct View {
     aliases: SharedMap<Name, Vec<Name>>,
     namespaces: crate::name::NameSet,
     eqns: SharedMap<Name, Vec<Name>>,
-    view_prio: SharedMap<u32, u32>,
     trie: crate::meta::discr::Trie,
-    /// First trie slots only for names with multiple visible registrations.
-    first: SharedMap<Name, u32>,
+    scoped_instances: SharedMap<Name, im::Vector<u32>>,
 }
 
 #[derive(Clone, Default)]
@@ -898,7 +1177,6 @@ struct Views {
     instances: usize,
     sources: std::collections::BTreeMap<u32, (Vec<usize>, Vec<usize>)>,
     source_positions: FxHashMap<u32, u32>,
-    instance_directory: crate::shared::Shared<FxHashMap<Name, u32>>,
     red: RedIndex,
     layers: Vec<Option<Box<View>>>,
     prefixes: FxHashMap<(usize, u32, bool, usize, usize), usize>,
@@ -1022,10 +1300,9 @@ impl Info {
         self.namespace_indexed = self.added.len();
         self.namespace_modules.get(&n).map_or(&[], |ms| ms.as_slice())
     }
-    fn capture_view(&self, first: SharedMap<Name, u32>) -> View {
+    fn capture_view(&self) -> View {
         View {
             red: self.red.clone(),
-            inst_index: self.inst_index.clone(),
             default_instances: self.default_instances.clone(),
             custom_eliminators: self.custom_eliminators.clone(),
             ext_theorems: self.ext_theorems.clone(),
@@ -1038,14 +1315,12 @@ impl Info {
             aliases: self.aliases.clone(),
             namespaces: self.namespaces.clone(),
             eqns: self.eqns.clone(),
-            view_prio: self.view_prio.clone(),
             trie: self.inst_trie.clone(),
-            first,
+            scoped_instances: self.scoped_instances.clone(),
         }
     }
     fn restore_view(&mut self, view: &View) {
         self.red = view.red.clone();
-        self.inst_index = view.inst_index.clone();
         self.default_instances = view.default_instances.clone();
         self.custom_eliminators = view.custom_eliminators.clone();
         self.ext_theorems = view.ext_theorems.clone();
@@ -1058,38 +1333,8 @@ impl Info {
         self.aliases = view.aliases.clone();
         self.namespaces = view.namespaces.clone();
         self.eqns = view.eqns.clone();
-        for &i in self.view_prio.keys() {
-            if let Some(prio) = self.priorities.get_mut(i as usize) { *prio = self.instances[i as usize].prio; }
-        }
-        for (&i, &prio) in &view.view_prio {
-            if let Some(slot) = self.priorities.get_mut(i as usize) { *slot = prio; }
-        }
-        self.view_prio = view.view_prio.clone();
         self.inst_trie = view.trie.clone();
-    }
-    pub fn instance_priority(&self, i: u32) -> u32 {
-        if let Some(&prio) = self.priorities.get(i as usize) { return prio; }
-        if self.view_prio.is_empty() { return self.instances[i as usize].prio; }
-        self.view_prio.get(&i).copied().unwrap_or(self.instances[i as usize].prio)
-    }
-    pub fn set_instance_priority(&mut self, i: u32, prio: u32) {
-        if let Some(slot) = self.priorities.get_mut(i as usize) { *slot = prio; }
-        if prio == self.instances[i as usize].prio {
-            self.view_prio.remove(&i);
-        } else {
-            self.view_prio.insert(i, prio);
-        }
-    }
-    /// Cache each environment instance's priority once; module views update only their overrides. Scoped local
-    /// instances are beyond this prefix and read their own priority directly.
-    pub fn prepare_instance_priorities(&mut self) {
-        let first = self.priorities.len();
-        let end = self.inst_keys.len();
-        if first == end { return; }
-        self.priorities.extend((first..end).map(|i| self.instances[i].prio));
-        for (&i, &prio) in &self.view_prio {
-            if i as usize >= first { self.priorities[i as usize] = prio; }
-        }
+        self.scoped_instances = view.scoped_instances.clone();
     }
     /// Reuse the longest import-order prefix and apply only the entries after it. A source's entry counts
     /// distinguish a module still being elaborated from its completed import state.
@@ -1100,9 +1345,7 @@ impl Info {
             views.advance_project(modules, &self.source_order);
         }
         if views.layers.is_empty() {
-            let mut root = View::default();
-            root.inst_index.directory = views.instance_directory.clone();
-            views.layers.push(Some(Box::new(root)));
+            views.layers.push(Some(Box::new(View::default())));
         }
         let sources = self.source_order.clone();
         let split = views.base_sources.min(sources.len());
@@ -1128,7 +1371,6 @@ impl Info {
             let mut view: View = bincode::deserialize(&bytes).expect("dependency view");
             // Dependency entries are immutable; every resident view can share their source index.
             view.red.set_imported(views.red.clone());
-            view.inst_index.directory = views.instance_directory.clone();
             layer = views.layers.len();
             views.layers.push(Some(Box::new(view)));
             views.bases.insert(key, layer);
@@ -1139,21 +1381,19 @@ impl Info {
             let count = i + 1;
             if !views.materializes(count, dependencies.len(), key) { continue; }
             self.restore_view(views.layers[layer].as_ref().expect("live import view"));
-            let mut instances = views.layers[layer].as_ref().expect("live import view").first.clone();
             for &(m, _) in &dependencies[first..count] {
                 let (added, imported) = &views.sources[&m];
                 if views.disk.is_some() { self.red.import_source(&views.red, views.source_positions[&m]); }
-                self.apply_view_source(names, modules, visible, &mut instances, m, added, imported, views.disk.is_some());
+                self.apply_view_source(names, modules, visible, m, added, imported, views.disk.is_some());
             }
             layer = views.layers.len();
-            views.layers.push(Some(Box::new(self.capture_view(instances))));
+            views.layers.push(Some(Box::new(self.capture_view())));
             views.bases.insert(key, layer);
             first = count;
             if count.is_power_of_two() && !views.disk_keys.contains(&key) {
                 if let Some(disk) = &views.disk {
                     let mut saved = views.layers[layer].as_ref().expect("live import view").clone();
                     saved.red.set_imported(RedIndex::default());
-                    saved.inst_index.directory = Default::default();
                     let bytes = bincode::serialize(&saved).expect("serialize dependency view");
                     crate::env::replace(&disk.join(format!("{key:016x}.bin")), &bytes).expect("save dependency view");
                     views.disk_keys.insert(key);
@@ -1216,11 +1456,6 @@ impl Info {
         let disk = snapshot.join("views");
         std::fs::create_dir_all(&disk).expect("create dependency view cache");
         self.views.base_sources = self.source_order.len();
-        let mut directory = FxHashMap::default();
-        for (slot, instance) in self.instances.iter().take(self.inst_keys.len()).enumerate() {
-            directory.entry(instance.name).or_insert(slot as u32);
-        }
-        self.views.instance_directory = directory.into();
         self.views.disk_keys = std::fs::read_dir(&disk).expect("dependency view cache").filter_map(|entry| {
             let path = entry.expect("dependency view checkpoint").path();
             (path.extension()?.to_str()? == "bin").then_some(())?;
@@ -1257,23 +1492,22 @@ impl Info {
         let base = views.layers[checkpoint].as_ref().expect("live import view");
         self.restore_view(base);
         if pending.is_empty() { return; }
-        let mut first = base.first.clone();
         // Short suffixes are cheaper to replay than to keep as persistent maps and tries.
         const ENTRIES_PER_CHECKPOINT: usize = 256;
         let mut entries = 0;
         for (m, step) in pending {
             let (added, instances) = &views.sources[&m];
             if views.disk.is_some() { self.red.import_source(&views.red, views.source_positions[&m]); }
-            self.apply_view_source(names, modules, visible, &mut first, m, added, instances, views.disk.is_some());
+            self.apply_view_source(names, modules, visible, m, added, instances, views.disk.is_some());
             entries += added.len() + instances.len();
             if !planned || entries >= ENTRIES_PER_CHECKPOINT {
-                views.layers[step] = Some(Box::new(self.capture_view(first.clone())));
+                views.layers[step] = Some(Box::new(self.capture_view()));
                 entries = 0;
             }
         }
     }
     fn apply_view_source(&mut self, names: &Names, modules: &crate::modules::Modules,
-        visible: &crate::modules::ModuleSet, first: &mut SharedMap<Name, u32>, m: u32,
+        visible: &crate::modules::ModuleSet, m: u32,
         added: &[usize], instances: &[usize], shared_red: bool) {
         let private = m == ALWAYS || modules.sees_entry(visible, m, || true);
         for &i in added {
@@ -1289,15 +1523,16 @@ impl Info {
         for &i in instances {
             let e = &self.instances[i];
             if !private && names.is_private(e.name) { continue; }
-            let n = e.name;
-            let slot = match self.inst_index.insert(n, i as u32) {
-                Some(previous) => *first.entry(n).or_insert(previous),
-                None => {
-                    self.inst_trie.insert(&self.inst_keys[i], i as u32);
-                    i as u32
-                }
-            };
-            self.set_instance_priority(slot, self.inst_prio[i]);
+            self.register_instance_in_view(i as u32);
+        }
+    }
+
+    pub(crate) fn register_instance_in_view(&mut self, index: u32) {
+        let entry = &self.instances[index as usize];
+        if let Some(namespace) = entry.scope {
+            self.scoped_instances.entry(namespace).or_default().push_back(index);
+        } else {
+            self.inst_trie.insert(&self.inst_keys[index as usize], index);
         }
     }
 }
@@ -1306,22 +1541,6 @@ impl Info {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn instance_views_select_their_own_registration() {
-        let name = Name(42);
-        let mut imported = InstanceIndex::default();
-        imported.directory = FxHashMap::from_iter([(name, 64)]).into();
-        let mut late = imported.clone();
-        assert_eq!(late.insert(name, 207), None);
-        assert_eq!(imported.get(&name), None);
-        assert_eq!(imported.insert(name, 64), None);
-        assert_eq!(late.get(&name), Some(207));
-        assert_eq!(late.insert(name, 64), Some(207));
-        assert_eq!(imported.insert(name, 207), Some(64));
-        assert_eq!(late.get(&name), Some(64));
-        assert_eq!(imported.get(&name), Some(207));
-    }
 
     #[test]
     fn namespace_index_retains_order_and_isolates_environment_branches() {

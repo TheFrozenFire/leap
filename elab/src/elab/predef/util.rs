@@ -140,13 +140,13 @@ impl<C: Core> Elab<C> {
         let r = (|| {
             let (xs, _) = self.forall_bounded(t, n);
             if xs.len() != n {
-                return err(format!("type {} does not have {n} parameters", self.show(t)));
+                return self.throw_msg(crate::md!["type ", t, format!(" does not have {n} parameters")]);
             }
             let mut tys = Vec::new();
             for &x in &xs {
                 let ty = self.m.fdecl(self.m.fvar_id(x)).ty;
                 if xs.iter().any(|&y| self.has_local(ty, y)) {
-                    return err(format!("unexpected dependent type in {}", self.show(t)));
+                    return self.throw_msg(crate::md!["unexpected dependent type ", ty, " in ", t]);
                 }
                 tys.push(ty);
             }

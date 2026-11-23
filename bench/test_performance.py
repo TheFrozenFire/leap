@@ -4,7 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from performance import Change, comparable_projects, compare, project_changes, regression, stock_costs
+from performance import (Change, comparable_projects, compare, full_changes, full_projects,
+                         project_changes, regression, stock_costs)
 
 
 def measurements(total, peak):
@@ -12,11 +13,16 @@ def measurements(total, peak):
             'instructions': {'total': total, 'elaborate': 100}, 'memory': {'peakPss': peak}}
 
 
-def result(directory, rows, samples):
+def result(directory, rows, samples, cgroup=None):
     data = directory / 'files/comppoly'
     data.mkdir(parents=True, exist_ok=True)
     (data / 'status.jsonl').write_text(''.join(json.dumps(dict(row, module=module)) + '\n' for module, row in rows.items()))
-    (data / 'memory.json').write_text(json.dumps({'peakPss': max(pss for _, pss in samples)}))
+    peak = max(pss for _, pss in samples)
+    (data / 'memory.json').write_text(json.dumps({'peakPss': peak, 'peakCgroup': cgroup or peak}))
+    # A sequential build's trace: its span is its modules' total.
+    (data / 'trace.jsonl').write_text(''.join(json.dumps({'unit': f'{m}/elaborate', 'module': m, 'stage': 'elaborate',
+                                                          'instructions': row['instructions']['total'], 'after': [],
+                                                          'resource': 'main'}) + '\n' for m, row in rows.items()))
     (data / 'memory-samples.jsonl').write_text(''.join(json.dumps({'module': module, 'pss': pss}) + '\n' for module, pss in samples))
 
 
@@ -25,11 +31,12 @@ class PerformanceTest(unittest.TestCase):
         base = {'comppoly': {'M': measurements(200_000_000, 1 << 30), 'N': measurements(200_000_000, 1 << 30)}}
         head = {'comppoly': {'M': measurements(210_000_000, (1 << 30) + (64 << 20)),
                             'N': dict(measurements(400_000_000, 2 << 30), onStandIns=True)}}
-        self.assertEqual([c.item for c in compare(base, head, {'comppoly'}) if regression(c)],
+        self.assertEqual([c.item for c in compare(base, head, {'comppoly'})],
                          ['instructions comppoly M', 'memory comppoly M'])
-        self.assertFalse(regression(Change('instructions', 'comppoly', 'M', 10_000, 100_000)))
+        self.assertTrue(regression(Change('span', 'comppoly', None, 200_000_000, 210_000_000)))
+        self.assertFalse(regression(Change('span', 'comppoly', None, 10_000, 100_000)))
 
-    def test_instructions_are_charged_once_to_the_closure(self):
+    def test_the_closure_span_is_charged_once(self):
         mib = 1 << 20
         with tempfile.TemporaryDirectory() as tmp:
             before, after = Path(tmp) / 'before', Path(tmp) / 'after'
@@ -41,7 +48,7 @@ class PerformanceTest(unittest.TestCase):
             shifted['N'] = measurements(430_000_000, 100*mib)
             result(after, shifted, [('M', 100*mib)])
             changes = list(project_changes(before, after, {'comppoly'}, {'instructions comppoly M': (20_000_000, 'stock')}))
-            self.assertEqual([c.item for c in changes if regression(c)], ['instructions comppoly'])
+            self.assertEqual([c.item for c in changes if regression(c)], ['span comppoly'])
             self.assertEqual(changes[0].allowed, 20_000_000)
 
     def test_memory_scores_the_closure_peak_with_module_scoped_allowance(self):
@@ -58,6 +65,19 @@ class PerformanceTest(unittest.TestCase):
             self.assertEqual(memory.item, 'memory comppoly')
             self.assertEqual(memory.after - memory.allowed, 225*mib)
 
+    def test_memory_is_the_cgroup_peak_not_the_sampled_one(self):
+        # A short child peak one run's samples caught and the other's missed: the cgroup's peaks are equal.
+        mib = 1 << 20
+        with tempfile.TemporaryDirectory() as tmp:
+            before, after = Path(tmp) / 'before', Path(tmp) / 'after'
+            rows = {'M': measurements(200_000_000, 800*mib)}
+            result(before, rows, [('M', 800*mib)], cgroup=1024*mib)
+            result(after, rows, [('M', 1000*mib)], cgroup=1024*mib)
+            self.assertEqual([c.item for c in project_changes(before, after, {'comppoly'}, {}) if regression(c)], [])
+            result(after, rows, [('M', 800*mib)], cgroup=1124*mib)
+            self.assertEqual([c.item for c in project_changes(before, after, {'comppoly'}, {}) if regression(c)],
+                             ['memory comppoly'])
+
     def test_requires_same_cpu_and_runtime(self):
         with tempfile.TemporaryDirectory() as tmp:
             before, after = Path(tmp) / 'before', Path(tmp) / 'after'
@@ -69,6 +89,39 @@ class PerformanceTest(unittest.TestCase):
             self.assertEqual(comparable_projects(before, after), {'comppoly'})
             (after / 'cpus.txt').write_text(common.replace('native on', 'native off'))
             self.assertEqual(comparable_projects(before, after), set())
+
+    def test_full_peak_includes_incompatible_modules_and_requires_the_same_cohort(self):
+        mib = 1 << 20
+        with tempfile.TemporaryDirectory() as tmp:
+            before, after = Path(tmp) / 'before', Path(tmp) / 'after'
+            incompatible = dict(measurements(100_000_000, 100*mib), compatible=False)
+            rows = {'M': measurements(250_000_000, 200*mib), 'N': incompatible}
+            result(before, rows, [('M', 200*mib), ('N', 230*mib)])
+            result(after, rows, [('M', 200*mib), ('N', 280*mib)])
+            [span, change] = full_changes(before, after, {'comppoly'}, {})
+            self.assertEqual((span.item, span.increase), ('project-span comppoly', 0))
+            self.assertEqual(change.item, 'project-memory comppoly')
+            self.assertTrue(regression(change))
+            self.assertEqual(change.increase, 50*mib)
+            self.assertEqual(list(project_changes(before, after, {'comppoly'}, {})), [])
+            result(after, {'M': rows['M']}, [('M', 280*mib)])
+            self.assertEqual(list(full_changes(before, after, {'comppoly'}, {})), [])
+
+    def test_full_peak_cross_cpu_requires_confirmation_and_both_parts_must_complete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            before, after = Path(tmp) / 'before', Path(tmp) / 'after'
+            before.mkdir()
+            after.mkdir()
+            settings = 'target x86-64-v3\nnative on\nfiles-comppoly CPU A, large\nfiles-aeneas CPU A, large\n'
+            (before / 'cpus.txt').write_text(settings)
+            (before / 'complete.txt').write_text('files-comppoly\nfiles-aeneas\n')
+            (after / 'cpus.txt').write_text(settings.replace('CPU A', 'CPU B'))
+            (after / 'complete.txt').write_text('files-comppoly\n')
+            self.assertEqual(full_projects(before, after), {'comppoly': False})
+            (after / 'cpus.txt').write_text(settings)
+            self.assertEqual(full_projects(before, after), {'comppoly': True})
+            (after / 'cpus.txt').write_text(settings.replace('native on', 'native off'))
+            self.assertEqual(full_projects(before, after), {})
 
     def test_stock_costs_are_scoped_to_landing_module_and_metric(self):
         with tempfile.TemporaryDirectory() as repo:

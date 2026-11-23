@@ -94,9 +94,9 @@ impl MapKey for DiscrKey {
                     let value = ctor_get(literal, 0);
                     mix_hash(1879, if tag(literal) == 0 { nat(value) } else { string_hash(str_bytes(value)) })
                 }
-                3 => mix_hash(3541, mix_hash(mix_hash(0, name_hash(ctor_get(a, 0))), nat(ctor_get(a, 1)))),
-                4 => mix_hash(5237, mix_hash(name_hash(ctor_get(a, 0)), nat(ctor_get(a, 1)))),
-                6 => mix_hash(nat(ctor_get(a, 2)), mix_hash(name_hash(ctor_get(a, 0)), nat(ctor_get(a, 1)))),
+                3 => mix_hash(3541, mix_hash(mix_hash(0, name_hash(Ref::from_raw(ctor_get(a, 0)))), nat(ctor_get(a, 1)))),
+                4 => mix_hash(5237, mix_hash(name_hash(Ref::from_raw(ctor_get(a, 0))), nat(ctor_get(a, 1)))),
+                6 => mix_hash(nat(ctor_get(a, 2)), mix_hash(name_hash(Ref::from_raw(ctor_get(a, 0))), nat(ctor_get(a, 1)))),
                 _ => unreachable!("a discrimination key"),
             }
         }
@@ -106,16 +106,16 @@ impl MapKey for DiscrKey {
 /// The borrowed trie at a discrimination key in a persistent root map.
 pub(in crate::elab::lean_meta) fn find(root: O, key: O) -> Option<O> {
     unsafe {
-        super::super::super::phm::phm_find(root, DiscrKey::hash(key), |other| {
-            Ok::<_, std::convert::Infallible>(DiscrKey::eq(key, other))
-        }).unwrap().map(|(_, value)| value)
+        super::super::super::phm::phm_find(Ref::from_raw(root), DiscrKey::hash(key), |other| {
+            Ok::<_, std::convert::Infallible>(DiscrKey::eq(key, other.raw()))
+        }).unwrap().map(|(_, value)| value.raw())
     }
 }
 
 struct NameKey;
 impl MapKey for NameKey {
-    fn eq(a: O, b: O) -> bool { unsafe { lean_rt::name::name_eq(a, b) } }
-    fn hash(a: O) -> u64 { unsafe { lean_rt::name::name_hash(a) } }
+    fn eq(a: O, b: O) -> bool { unsafe { lean_rt::name::name_eq(Ref::from_raw(a), Ref::from_raw(b)) } }
+    fn hash(a: O) -> u64 { unsafe { lean_rt::name::name_hash(Ref::from_raw(a)) } }
 }
 
 struct OriginKey;
@@ -124,12 +124,12 @@ impl MapKey for OriginKey {
     fn eq(a: O, b: O) -> bool {
         unsafe {
             if (tag(a) == 0) != (tag(b) == 0) { return false; }
-            lean_rt::name::name_eq(ctor_get(a, 0), ctor_get(b, 0)) && (tag(a) != 0 || *ctor_scalar(a, 1, 1) == *ctor_scalar(b, 1, 1))
+            lean_rt::name::name_eq(Ref::from_raw(ctor_get(a, 0)), Ref::from_raw(ctor_get(b, 0))) && (tag(a) != 0 || *ctor_scalar(a, 1, 1) == *ctor_scalar(b, 1, 1))
         }
     }
     fn hash(a: O) -> u64 {
         unsafe {
-            let h = lean_rt::name::name_hash(ctor_get(a, 0));
+            let h = lean_rt::name::name_hash(Ref::from_raw(ctor_get(a, 0)));
             if tag(a) == 0 { lean_rt::name::mix_hash(h, if *ctor_scalar(a, 1, 1) == 0 { 13 } else { 11 }) } else { h }
         }
     }
@@ -484,7 +484,7 @@ mod tests {
             super::super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let f = rt.find_str("Lean.Meta.addInstanceEntry").unwrap();
             rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
@@ -531,7 +531,7 @@ mod tests {
                 for name in names { dec(name); }
                 for key in keys { dec(key); }
             }
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 
@@ -689,7 +689,7 @@ mod tests {
             super::super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let f = rt.find(mk_name("Lean.Meta.SimpTheorems.addSimpTheorem")).unwrap();
             rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
@@ -758,7 +758,7 @@ mod tests {
                 dec(a);
                 dec(b);
             }
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 
@@ -770,7 +770,7 @@ mod tests {
             super::super::super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::super::super::Meta::<Native>::load().expect("meta image");
             let mut e = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut e;
+            layer.rt.host.set_test_elab(&mut e);
             let rt = &mut layer.rt;
             for (simproc, instance) in [(false, false), (true, false), (false, true)] {
                 let alter_name = if instance { INSTANCE_ALTER } else if simproc { "Lean.PersistentHashMap.alterAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.Simp.Simprocs.addCore.spec_0.spec_1" } else { ALTER };
@@ -843,7 +843,7 @@ mod tests {
                     for ks in keys { dec(ks); }
                 }
             }
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 }

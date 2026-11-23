@@ -8,6 +8,7 @@
 //! save point, so that a context Lean restores (`saveState`/`restore`, `observing?`) restores the engine.
 //! What the engine adds during a call is written back as Lean's `MetavarContext` updates would make it
 //! ([`write_back`]).
+use crate::elab::lean_meta::lend::Lend as _;
 use super::MetaHost;
 use super::handles::{expr, fvar_name, mvar_name, to_expr};
 use super::syntax::{lean_name, native_name};
@@ -123,7 +124,7 @@ pub struct Sync<C: Core> {
 /// Lean assigns the index when it declares the metavariable, including declarations a caller
 /// cannot reach from its result. Native IDs grow in declaration order. Reserve their indices
 /// together at each handoff and keep the original indices of declarations arriving from Lean.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct DeclarationIndices {
     by_native_id: Vec<usize>,
     next: usize,
@@ -192,6 +193,25 @@ impl<C: Core> Sync<C> {
             insts_of: FxHashMap::default(),
             f,
         }
+    }
+    /// The synchronization of a task that starts now in Lean code of the running one: its versions (objects
+    /// retained), depth and declaration indices. Context conversions start anew, and the names the task declares
+    /// and the universe metavariables it names are its own (`Handles::renamed`, `Handles::lmvar_log`): its versions
+    /// have seen none.
+    pub(super) fn fork(&self) -> Self {
+        let mut s = Sync::new(self.f);
+        s.versions = self.versions.iter().map(|v| {
+            inc(v.obj);
+            Version { obj: v.obj, saved: v.saved.clone(), mvars: v.mvars, open: v.open.clone(), lmvars: v.lmvars.clone(),
+                lopen: v.lopen.clone(), llog: 0, depth: v.depth, skipped: v.skipped.clone(), renamed: 0,
+                pending: v.pending.clone() }
+        }).collect();
+        s.until_collection = self.until_collection;
+        s.empty_ids = self.empty_ids.clone();
+        s.depth = self.depth;
+        s.expr_indices = self.expr_indices.clone();
+        s.level_indices = self.level_indices.clone();
+        s
     }
     pub(super) fn suspend(&mut self) -> FrameVersions<C::Saved> {
         self.scanned_revision = None;
@@ -292,7 +312,7 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
     let mut suffix = Vec::new();
     let mut prefix = c;
     while !rt.host.sync.converted_ctx.contains_key(&prefix.0) {
-        let Some((prev, x)) = rt.host.elab().m.ctx_tail(prefix) else { break; };
+        let Some((prev, x)) = rt.elab().m.ctx_tail(prefix) else { break; };
         suffix.push((prefix, x));
         prefix = prev;
     }
@@ -303,9 +323,9 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
     };
     for (ctx, x) in suffix.into_iter().rev() {
         // The variable's user name in this context (`LocalDecl.userName`).
-        let name = rt.host.elab().m.local_name(ctx, x);
+        let name = rt.elab().m.local_name(ctx, x);
         // And its binder info in this context (`LocalDecl.binderInfo`).
-        let local_bi = rt.host.elab().m.local_bi(ctx, x);
+        let local_bi = rt.elab().m.local_bi(ctx, x);
         if let Some(&e) = rt.host.sync.converted_step.get(&(prev, x, name, local_bi)) {
             dec(l);
             l = rt.host.sync.converted[e].lctx;
@@ -314,7 +334,7 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
             rt.host.sync.converted_ctx.insert(ctx.0, prev);
             continue;
         }
-        let d = rt.host.elab().m.fdecl(x).clone();
+        let d = rt.elab().m.fdecl(x).clone();
         let id = fvar_name(&mut rt.host, x);
         let un = lean_name(&mut rt.host, name);
         let ty = expr(&mut rt.host, d.ty).into_raw();
@@ -325,7 +345,7 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
             crate::expr::BI::Inst => 3,
         };
         // A recursive declaration's own local (`withAuxDecl`): `LocalDeclKind.auxDecl`, with its full name.
-        let aux = rt.host.elab().aux_rec_name(x);
+        let aux = rt.elab().aux_rec_name(x);
         l = match (d.val, aux) {
             (None, Some(full)) => {
                 let full = lean_name(&mut rt.host, full);
@@ -334,12 +354,12 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
             }
             (None, None) => {
                 let id = super::env::borrowed_argument(rt, f.mk_local_decl, 1, id.borrow().raw());
-                call(rt, f.mk_local_decl, &[l as u64, id, un as u64, ty as u64, bi, d.impl_detail as u64])?
+                call(rt, f.mk_local_decl, &[l as u64, id, un as u64, ty as u64, bi, d.kind as u64])?
             },
             (Some(v), _) => {
                 let v = expr(&mut rt.host, v).into_raw();
                 let id = super::env::borrowed_argument(rt, f.mk_let_decl, 1, id.borrow().raw());
-                call(rt, f.mk_let_decl, &[l as u64, id, un as u64, ty as u64, v as u64, d.nondep as u64, d.impl_detail as u64])?
+                call(rt, f.mk_let_decl, &[l as u64, id, un as u64, ty as u64, v as u64, d.nondep as u64, d.kind as u64])?
             }
         };
         inc(l);
@@ -359,20 +379,20 @@ pub fn lean_insts<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
     if let Some(&o) = rt.host.sync.insts_of.get(&c.0) {
         return Ok(o);
     }
-    let mut xs = rt.host.elab().m.ctx_insts(c);
+    let mut xs = rt.elab().m.ctx_insts(c);
     xs.reverse();
     let mut v = Vec::new();
     for x in xs {
-        let d = rt.host.elab().m.fdecl(x).clone();
+        let d = rt.elab().m.fdecl(x).clone();
         if !d.inst {
             continue;
         }
-        let saved = rt.host.elab().m.lctx();
-        rt.host.elab().m.set_lctx(c);
-        let cls = rt.host.elab().m.is_class(d.ty);
-        rt.host.elab().m.set_lctx(saved);
+        let saved = rt.elab().m.lctx();
+        rt.elab().m.set_lctx(c);
+        let cls = rt.elab().m.is_class(d.ty);
+        rt.elab().m.set_lctx(saved);
         let Some(cls) = cls else { continue };
-        let fv = rt.host.elab().m.st().fvar(x);
+        let fv = rt.elab().m.st().fvar(x);
         unsafe {
             let li = alloc_ctor(0, 2, 0);
             ctor_set(li, 0, lean_name(&mut rt.host, cls));
@@ -423,9 +443,15 @@ fn decl_bi(d: O) -> crate::expr::BI {
 
 /// Whether Lean's local declaration `d` (borrowed) is an implementation detail (`LocalDeclKind.implDetail`, after
 /// the binder info or `nondep` scalar).
-fn impl_detail(d: O) -> bool {
+/// The `LocalDeclKind` of Lean's local declaration `d` (borrowed).
+fn local_kind(d: O) -> crate::meta::LocalKind {
+    use crate::meta::LocalKind;
     let objs = if unsafe { tag(d) } == 0 { 4 } else { 5 };
-    unsafe { *ctor_scalar(d, objs, 1) == 1 }
+    match unsafe { *ctor_scalar(d, objs, 1) } {
+        0 => LocalKind::Default,
+        1 => LocalKind::ImplDetail,
+        _ => LocalKind::AuxDecl,
+    }
 }
 
 pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
@@ -433,7 +459,7 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
         if !rt.host.hs.fvar_alts.is_empty() {
             // An ID with several declarations names the one of this context. A variable of `c` is one of `l`'s
             // declarations, so the IDs to look at are those with several declarations, or `l`'s, whichever are fewer.
-            let m = unsafe { &(*rt.host.elab).m };
+            let m = &rt.host.elab_ref().m;
             let mapped: Vec<(NameKey, u32)> = if rt.host.hs.fvar_alts.len() <= m.ctx_len(c) as usize {
                 rt.host.hs.fvar_alts.iter().filter_map(|(&k, xs)| xs.iter().find(|&&x| m.ctx_contains(c, x)).map(|&x| (k, x))).collect()
             } else {
@@ -468,8 +494,8 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
     let mut c = match known.last() {
         None => Ctx(0),
         Some(&last) => {
-            let home = rt.host.elab().m.fdecl(last).home;
-            let have = rt.host.elab().m.ctx_fvars(home);
+            let home = rt.elab().m.fdecl(last).home;
+            let have = rt.elab().m.ctx_fvars(home);
             if have == known {
                 home
             } else {
@@ -483,30 +509,30 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
                     // Variables of different engine contexts, or in another order: a context of their own.
                     Ctx(0)
                 } else {
-                    rt.host.elab().m.ctx_erase(home, &drop)
+                    rt.elab().m.ctx_erase(home, &drop)
                 }
             }
         }
     };
     let named: Vec<(u32, crate::name::Name)> = known.iter().copied().zip(names.iter().copied()).collect();
-    let rebinds = known.iter().zip(&bis).any(|(&x, &bi)| rt.host.elab().m.local_bi(c, x) != bi);
-    if rebinds || rt.host.elab().m.ctx_named(c) != named {
+    let rebinds = known.iter().zip(&bis).any(|(&x, &bi)| rt.elab().m.local_bi(c, x) != bi);
+    if rebinds || rt.elab().m.ctx_named(c) != named {
         // Another order, other engine contexts, or variables Lean code renamed or rebound: a context of their own.
         c = Ctx(0);
         for (&(x, n), &bi) in named.iter().zip(&bis) {
-            c = rt.host.elab().m.ctx_push_bi(c, x, n, bi);
+            c = rt.elab().m.ctx_push_bi(c, x, n, bi);
         }
     }
     if i < decls.len() {
-        let saved = rt.host.elab().m.lctx();
+        let saved = rt.elab().m.lctx();
         for &d in &decls[i..] {
             let id = unsafe { ctor_get(d, 1) };
             if let Some(x) = known_decl(rt, d)? {
                 let n = super::syntax::native_name(&mut rt.host, unsafe { ctor_get(d, 2) });
-                c = rt.host.elab().m.ctx_push_bi(c, x, n, decl_bi(d));
+                c = rt.elab().m.ctx_push_bi(c, x, n, decl_bi(d));
                 continue;
             }
-            rt.host.elab().m.set_lctx(c);
+            rt.elab().m.set_lctx(c);
             let un = super::syntax::native_name(&mut rt.host, unsafe { ctor_get(d, 2) });
             let ty = to_expr(&mut rt.host, unsafe { Ref::from_raw(d) }.field(3))?;
             let (val, bi, nondep) = unsafe {
@@ -528,35 +554,31 @@ pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
             };
             // A variable Lean's terms mentioned before a context declared it gets its declaration here.
             if let Some(&x) = rt.host.hs.fvar_of.get(&NameKey(id))
-                && rt.host.elab().m.fdecl(x).home == crate::meta::UNDECLARED
+                && rt.elab().m.fdecl(x).home == crate::meta::UNDECLARED
             {
-                rt.host.elab().m.declare_fvar(x, un, ty, val, bi, nondep);
-                if impl_detail(d) {
-                    rt.host.elab().m.set_impl_detail(x);
-                }
+                rt.elab().m.declare_fvar(x, un, ty, val, bi, nondep);
+                rt.elab().m.set_local_kind(x, local_kind(d));
                 rt.host.hs.set_fvar_decl(x, unsafe { Ref::from_raw(d) });
-                c = rt.host.elab().m.lctx();
+                c = rt.elab().m.lctx();
                 continue;
             }
             // A local of a class type is a local instance, as Lean's `withLocalDecl` and `intro` make it.
-            let fv = rt.host.elab().m.push_local(un, ty, val, bi, nondep);
-            let x = rt.host.elab().m.fvar_id(fv);
-            if impl_detail(d) {
-                rt.host.elab().m.set_impl_detail(x);
-            }
+            let fv = rt.elab().m.push_local(un, ty, val, bi, nondep);
+            let x = rt.elab().m.fvar_id(fv);
+            rt.elab().m.set_local_kind(x, local_kind(d));
             rt.host.hs.retain_variable_name(unsafe { Ref::from_raw(id) });
             rt.host.hs.fvar_name.insert(x, id);
             // Lean replaced the declaration of a known ID (`replaceLocalDeclDefEq`): both stay, each in its contexts.
             if let Some(old) = rt.host.hs.map_fvar(NameKey(id), x) {
                 rt.host.hs.fvar_alts.entry(NameKey(id)).or_insert_with(|| vec![old]).push(x);
-                let st = rt.host.elab().m.st();
+                let st = rt.elab().m.st();
                 let root = st.fvar_root(old);
                 st.fvar_alias.insert(x, root);
             }
             rt.host.hs.set_fvar_decl(x, unsafe { Ref::from_raw(d) });
-            c = rt.host.elab().m.lctx();
+            c = rt.elab().m.lctx();
         }
-        rt.host.elab().m.set_lctx(saved);
+        rt.elab().m.set_lctx(saved);
     }
     rt.host.sync.cache_context(l, c);
     Ok(c)
@@ -591,9 +613,9 @@ fn same_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, x: u32, d: O) -> R<bool> {
     }
     let ty = to_expr(&mut rt.host, unsafe { Ref::from_raw(d) }.field(3))?;
     let val = if unsafe { tag(d) } == 0 { None } else { Some(to_expr(&mut rt.host, unsafe { Ref::from_raw(d) }.field(4))?) };
-    let m = &mut rt.host.elab().m;
+    let m = &mut rt.elab().m;
     let native = m.fdecl(x).clone();
-    let same = native.impl_detail == impl_detail(d) && m.instantiate_mvars(native.ty) == m.instantiate_mvars(ty)
+    let same = native.kind == local_kind(d) && m.instantiate_mvars(native.ty) == m.instantiate_mvars(ty)
         && native.val.map(|v| m.instantiate_mvars(v)) == val.map(|v| m.instantiate_mvars(v));
     if same { rt.host.hs.set_fvar_decl(x, unsafe { Ref::from_raw(d) }); }
     Ok(same)
@@ -629,7 +651,7 @@ pub(super) fn captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: &crate::m
 /// Counter values for all native declarations, including those a projection omits.
 fn projection_counters<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (usize, usize) {
     let (exprs, levels) = {
-        let m = &rt.host.elab().m;
+        let m = &rt.elab().m;
         (m.num_mvars(), m.num_lmvars())
     };
     rt.host.sync.expr_indices.reserve_native(exprs);
@@ -641,7 +663,7 @@ fn projection_counters<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (usize, usize) {
 fn empty_context<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
     let (exprs, levels) = projection_counters(rt);
     let empty = call(rt, rt.host.sync.f.mctx_empty, &[])?;
-    let depth = rt.host.elab().m.mctx_depth() as usize;
+    let depth = rt.elab().m.mctx_depth() as usize;
     let m = with_counters(empty, exprs, levels);
     unsafe {
         if unbx(ctor_get(m, mctx::DEPTH)) == depth { return Ok(m); }
@@ -653,19 +675,29 @@ fn empty_context<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
 
 /// Run an independent Lean MetaM without letting its context restores undo the suspended caller's work.
 pub(super) fn isolated<C: Core, T>(rt: &mut Rt<MetaHost<C>>, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> R<T>) -> R<T> {
-    let el = rt.host.elab();
+    isolate(rt, super::handles::Handles::swap_context, f)
+}
+
+/// `isolated` for Lean code run in the live declaration (formatting a message as it is made): its own metavariable
+/// state, the live local context's variable handles kept, which its terms name.
+pub(super) fn isolated_metavariables<C: Core, T>(rt: &mut Rt<MetaHost<C>>, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> R<T>) -> R<T> {
+    isolate(rt, super::handles::Handles::swap_metavariable_context, f)
+}
+
+fn isolate<C: Core, T>(rt: &mut Rt<MetaHost<C>>, swap: fn(&mut super::handles::Handles, &mut super::handles::Handles), f: impl FnOnce(&mut Rt<MetaHost<C>>) -> R<T>) -> R<T> {
+    let el = rt.elab();
     let (saved, lctx, depth) = (el.m.save(), el.m.lctx(), el.m.mctx_depth());
     let pending = el.pending.clone();
     let mut names = super::handles::Handles::default();
-    rt.host.hs.swap_context(&mut names);
+    swap(&mut rt.host.hs, &mut names);
     let fresh = Sync::new(rt.host.sync.f);
     let outer = std::mem::replace(&mut rt.host.sync, fresh);
     let result = initial(rt, &[]).and_then(|base| { dec(base); f(rt) });
     rt.host.sync.end_declaration();
     rt.host.sync = outer;
-    rt.host.hs.swap_context(&mut names);
+    swap(&mut rt.host.hs, &mut names);
     names.end_declaration();
-    let el = rt.host.elab();
+    let el = rt.elab();
     el.m.restore(saved);
     while el.m.mctx_depth() < depth { el.m.enter_depth(); }
     while el.m.mctx_depth() > depth { el.m.exit_depth(); }
@@ -676,12 +708,19 @@ pub(super) fn isolated<C: Core, T>(rt: &mut Rt<MetaHost<C>>, f: impl FnOnce(&mut
 
 /// The engine's metavariable state as a Lean `MetavarContext`, made the first version.
 pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
+    let m = record_base(rt)?;
+    write_back(rt, m, roots)
+}
+
+/// Record the engine's current state as a base version: an empty Lean context that the engine's metavariables are
+/// not in. Returns that context (owned).
+fn record_base<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
     // Each saved base has an identity of its own, even at depth zero with both counters zero.
     let m = unsafe { exclusive(empty_context(rt)?) };
     let depth = depth_of(m);
     rt.host.sync.depth = depth;
-    let n = rt.host.elab().m.num_mvars();
-    let saved = rt.host.elab().m.save();
+    let n = rt.elab().m.num_mvars();
+    let saved = rt.elab().m.save();
     // A version that declares nothing: the write-back adds what Lean's terms reach.
     let mut skipped = Skipped::default();
     skipped.insert_range(0, n as u32);
@@ -689,7 +728,7 @@ pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
     let pending = pending_of(rt);
     rt.host.sync.record(Version { obj: m, saved: Some(saved), mvars: n, open: im::HashSet::new(), lmvars: im::HashSet::new(), lopen: im::HashSet::new(), llog: 0, depth, skipped, renamed: rt.host.hs.renamed.len(), pending });
     rt.host.sync.scanned_revision = None;
-    write_back(rt, m, roots)
+    Ok(m)
 }
 
 /// The engine's metavariables Lean code reaches from `roots` and from the values of `fresh` (new assignments):
@@ -697,7 +736,7 @@ pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
 fn reachable<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr], fresh: &[u32]) -> (FxHashSet<u32>, FxHashSet<u32>) {
     let version = rt.host.sync.versions.last().expect("synchronized context");
     let (known, skipped) = (version.mvars, version.skipped.clone());
-    crate::meta::projection::reachable(&mut rt.host.elab().m, roots.to_vec(), fresh, |j| {
+    crate::meta::projection::reachable(&mut rt.elab().m, roots.to_vec(), fresh, |j| {
         j as usize >= known || skipped.contains(&j)
     })
 }
@@ -708,16 +747,16 @@ fn reachable<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr], fresh: &[u32]) -
 struct IdKeys;
 impl super::phm::Keys for IdKeys {
     type Error = std::convert::Infallible;
-    fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok(lean_rt::name::mix_hash(0, unsafe { lean_rt::name::name_hash(key) })) }
-    fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(unsafe { lean_rt::name::name_eq(a, b) }) }
+    fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok(lean_rt::name::mix_hash(0, unsafe { lean_rt::name::name_hash(Ref::from_raw(key)) })) }
+    fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(unsafe { lean_rt::name::name_eq(Ref::from_raw(a), Ref::from_raw(b)) }) }
 }
 
 /// `Name` keys (`userNames`).
 struct NameKeys;
 impl super::phm::Keys for NameKeys {
     type Error = std::convert::Infallible;
-    fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok(unsafe { lean_rt::name::name_hash(key) }) }
-    fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(unsafe { lean_rt::name::name_eq(a, b) }) }
+    fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok(unsafe { lean_rt::name::name_hash(Ref::from_raw(key)) }) }
+    fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(unsafe { lean_rt::name::name_eq(Ref::from_raw(a), Ref::from_raw(b)) }) }
 }
 
 /// `m` (owned), unshared.
@@ -786,17 +825,18 @@ fn add_expr_decl(m: O, id: O, user_name: O, lctx: O, insts: O, ty: O, kind: u8, 
     }
 }
 
-fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, v: (im::HashSet<u32>, im::HashSet<u32>, usize)) -> R<(O, im::HashSet<u32>, im::HashSet<u32>, usize)> {
+/// Declare the universe metavariables named since the version `v` describes and write the assignments of `check`, its
+/// open ones assigned since, and of those named.
+fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, v: (im::HashSet<u32>, im::HashSet<u32>, usize), mut check: Vec<u32>) -> R<(O, im::HashSet<u32>, im::HashSet<u32>, usize)> {
     let f = rt.host.sync.f;
     let (mut m, (mut lmvars, mut lopen, mut llog)) = (m, v);
-    let mut check: Vec<u32> = lopen.iter().copied().collect();
     // Assigned values may name further universe metavariables, which the log then lists.
     loop {
         while llog < rt.host.hs.lmvar_log.len() {
             let i = rt.host.hs.lmvar_log[llog];
             llog += 1;
             if lmvars.insert(i).is_none() {
-                let depth = rt.host.elab().m.lmvar_depth(i);
+                let depth = rt.elab().m.lmvar_depth(i);
                 m = add_level_decl(m, rt.host.hs.lmvar_name[&i], depth, rt.host.sync.level_indices.by_native_id[i as usize]);
                 lopen.insert(i);
                 check.push(i);
@@ -806,13 +846,13 @@ fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, v: (im::HashSet<u32>, im:
             return Ok((m, lmvars, lopen, llog));
         }
         for i in std::mem::take(&mut check) {
-            if let Some(l) = rt.host.elab().m.lassignment(i) {
+            if let Some(l) = rt.elab().m.lassignment(i) {
                 let name = rt.host.hs.lmvar_name[&i];
                 let mut todo = vec![l];
                 let mut seen = FxHashSet::default();
                 while let Some(u) = todo.pop() {
-                    if !rt.host.elab().m.st_ref().lv.has_mvar(u) || !seen.insert(u) { continue; }
-                    match rt.host.elab().m.st_ref().lv.get(u) {
+                    if !rt.elab().m.st_ref().lv.has_mvar(u) || !seen.insert(u) { continue; }
+                    match rt.elab().m.st_ref().lv.get(u) {
                         LNode::MVar(j) => { super::handles::lmvar_name(&mut rt.host, j); }
                         LNode::Succ(u) => todo.push(u),
                         LNode::Max(a, b) | LNode::IMax(a, b) => todo.extend([a, b]),
@@ -829,7 +869,7 @@ fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, v: (im::HashSet<u32>, im:
 
 /// Add engine metavariable `i`'s delayed assignment to `m` (consumed): `{ fvars, mvarIdPending }`.
 fn add_delayed<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32) -> R<O> {
-    let d = rt.host.elab().m.delayed(i).unwrap().clone();
+    let d = rt.elab().m.delayed(i).unwrap().clone();
     add_delayed_value(rt, m, i, &d)
 }
 
@@ -839,7 +879,7 @@ fn add_delayed_value<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32, d: &crate:
         .fvars
         .iter()
         .map(|&x| {
-            let e = rt.host.elab().m.st().fvar(x);
+            let e = rt.elab().m.st().fvar(x);
             expr(&mut rt.host, e)
         })
         .collect();
@@ -864,7 +904,7 @@ fn add_delayed_value<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32, d: &crate:
 
 /// Add engine metavariable `i`'s declaration to `m` (consumed).
 fn add_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32) -> R<O> {
-    let d = rt.host.elab().m.mdecl(i).clone();
+    let d = rt.elab().m.mdecl(i).clone();
     add_captured_decl(rt, m, i, &d)
 }
 
@@ -882,7 +922,7 @@ fn add_captured_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32, d: &crate:
 /// The entries of map `new` that map `old` lacks or maps to another value (keys are names, with `old`'s value);
 /// `removed` when `old` has keys `new` lacks.
 unsafe fn phm_added(old: O, new: O, out: &mut Vec<(O, O, Option<O>)>, removed: &mut bool) {
-    unsafe { super::phm::phm_diff(Some(old), new, &|x, y| lean_rt::name::name_eq(x, y), out, removed) };
+    unsafe { super::phm::phm_diff(Some(old), new, &|x, y| lean_rt::name::name_eq(Ref::from_raw(x), Ref::from_raw(y)), out, removed) };
 }
 
 /// Whether declaration `new`, of a name the engine knows, declares a metavariable anew rather than updating the
@@ -899,9 +939,9 @@ fn retyped<C: Core>(rt: &mut Rt<MetaHost<C>>, j: u32, old: Option<O>, d: O, move
     if old.is_some_and(|o| unsafe { ctor_get(o, 2) == ctor_get(d, 2) }) {
         return Ok(false);
     }
-    let ctx = rt.host.elab().m.mdecl(j).lctx;
+    let ctx = rt.elab().m.mdecl(j).lctx;
     let ty = to_expr_moved(rt, ctx, unsafe { ctor_get(d, 2) }, moved)?;
-    let m = &mut rt.host.elab().m;
+    let m = &mut rt.elab().m;
     let a = m.mdecl(j).ty;
     let (a, b) = (m.instantiate_mvars(a), m.instantiate_mvars(ty));
     Ok(a != b)
@@ -911,11 +951,11 @@ fn retyped<C: Core>(rt: &mut Rt<MetaHost<C>>, j: u32, old: Option<O>, d: O, move
 /// synchronization gave it a metavariable of its own.
 fn to_expr_moved<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: Ctx, o: O, moved: &FxHashMap<Expr, Expr>) -> R<Expr> {
     let e = to_expr(&mut rt.host, unsafe { Ref::from_raw(o) })?;
-    let e = rt.host.elab().m.fvars_in_context(ctx, e);
+    let e = rt.elab().m.fvars_in_context(ctx, e);
     if moved.is_empty() {
         return Ok(e);
     }
-    Ok(rt.host.elab().m.st().replace(e, &mut |st, sub, _| match st.get(sub) {
+    Ok(rt.elab().m.st().replace(e, &mut |st, sub, _| match st.get(sub) {
         E::MVar(_) => moved.get(&sub).copied(),
         _ => None,
     }))
@@ -928,11 +968,11 @@ fn depth_of(m: O) -> usize {
 /// Put the engine at the synchronized depth `d`.
 fn set_depth<C: Core>(rt: &mut Rt<MetaHost<C>>, d: usize) {
     while rt.host.sync.depth < d {
-        rt.host.elab().m.enter_depth();
+        rt.elab().m.enter_depth();
         rt.host.sync.depth += 1;
     }
     while rt.host.sync.depth > d {
-        rt.host.elab().m.exit_depth();
+        rt.elab().m.exit_depth();
         rt.host.sync.depth -= 1;
     }
 }
@@ -958,7 +998,7 @@ fn unrename<C: Core>(rt: &mut Rt<MetaHost<C>>, n: usize) {
 
 /// The elaborator's pending synthetic metavariables and the term state they are of, for a version.
 fn pending_of<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (usize, super::boundary::NativeTermState) {
-    (rt.host.term_states.current, super::boundary::NativeTermState::capture(rt.host.elab()))
+    (rt.host.term_states.current, super::boundary::NativeTermState::capture(rt.elab()))
 }
 
 /// Restore a version's engine state, depth and names, including after an interrupted synchronization, and the
@@ -967,7 +1007,7 @@ pub fn restore_version<C: Core>(rt: &mut Rt<MetaHost<C>>, i: usize) {
     let v = &rt.host.sync.versions[i];
     let (saved, depth, renamed) = (v.saved.as_ref().expect("a live synchronized context").clone(), v.depth, v.renamed);
     let (owner, pending) = v.pending.clone();
-    rt.host.elab().m.restore(saved);
+    rt.elab().m.restore(saved);
     super::boundary::restore_term_state(rt, owner, pending);
     set_depth(rt, depth);
     unrename(rt, renamed);
@@ -976,9 +1016,9 @@ pub fn restore_version<C: Core>(rt: &mut Rt<MetaHost<C>>, i: usize) {
 
 /// The metavariable context and postponed constraints are separate fields of Meta.State.
 fn restore_context_version<C: Core>(rt: &mut Rt<MetaHost<C>>, i: usize) {
-    let postponed = rt.host.elab().m.replace_postponed_levels(Vec::new());
+    let postponed = rt.elab().m.replace_postponed_levels(Vec::new());
     restore_version(rt, i);
-    rt.host.elab().m.replace_postponed_levels(postponed);
+    rt.elab().m.replace_postponed_levels(postponed);
 }
 
 /// Bring the engine in line with Lean's metavariable context `m` (borrowed).
@@ -995,6 +1035,11 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         let sync = &mut rt.host.sync;
         sync.expr_indices.next = sync.expr_indices.next.max(unbx(ctor_get(m, mctx::MVAR_COUNTER)));
         sync.level_indices.next = sync.level_indices.next.max(unbx(ctor_get(m, mctx::LMVAR_COUNTER)));
+    }
+    // Lean code that runs outside any native frame (an `Elab.async` task, such as the linters' under
+    // `runLintersAsync`) makes its contexts from an empty one, as a frame's base is.
+    if rt.host.sync.versions.is_empty() {
+        dec(record_base(rt)?);
     }
     let top = rt.host.sync.versions.len() - 1;
     if rt.host.sync.versions[top].obj == m {
@@ -1037,7 +1082,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         };
         // The engine keeps the declarations of metavariables made after the base version, which Lean lacks.
         let mut skipped = rt.host.sync.versions[i].skipped.clone();
-        skipped.insert_range(rt.host.sync.versions[i].mvars as u32, rt.host.elab().m.num_mvars() as u32);
+        skipped.insert_range(rt.host.sync.versions[i].mvars as u32, rt.elab().m.num_mvars() as u32);
         let depth = depth_of(m);
         set_depth(rt, depth);
         if rt.trace_frames {
@@ -1047,7 +1092,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             let index = unbx(unsafe { ctor_get(d, 1) });
             let lean_depth = unbx(unsafe { ctor_get(d, 0) });
             if let Some(&j) = rt.host.hs.lmvar_of.get(&NameKey(k)) {
-                let engine = &mut rt.host.elab().m;
+                let engine = &mut rt.elab().m;
                 if engine.lmvar_depth(j) == lean_depth as u32 || engine.lassignment(j).is_none() {
                     if engine.lmvar_depth(j) != lean_depth as u32 {
                         engine.redeclare_lmvar(j, lean_depth as u32);
@@ -1055,7 +1100,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                     // The native caller may have assigned this universe since Lean captured the declaration.
                     let binding = super::phm::id_value(unsafe { ctor_get(m, mctx::LASSIGNMENT) }, k)?;
                     let value = binding.map(|v| super::handles::to_level(&mut rt.host, unsafe { Ref::from_raw(v) })).transpose()?;
-                    rt.host.elab().m.set_level_assignment(j, value);
+                    rt.elab().m.set_level_assignment(j, value);
                     rt.host.sync.level_indices.imported(j, index);
                     lmvars.insert(j);
                     if value.is_some() { lopen.remove(&j); } else { lopen.insert(j); }
@@ -1063,14 +1108,15 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 }
             }
             set_depth(rt, lean_depth);
-            let l = rt.host.elab().m.new_lmvar();
+            let l = rt.elab().m.new_lmvar();
             set_depth(rt, depth);
-            let j = match rt.host.elab().m.st_ref().lv.get(l) {
+            let j = match rt.elab().m.st_ref().lv.get(l) {
                 crate::level::LNode::MVar(j) => j,
                 _ => unreachable!(),
             };
             rt.host.hs.retain_variable_name(unsafe { Ref::from_raw(k) });
             rt.host.hs.lmvar_name.insert(j, k);
+            rt.host.hs.lmvar_logged.insert(j);
             rt.host.sync.level_indices.imported(j, index);
             if let Some(prev) = rt.host.hs.lmvar_of.insert(NameKey(k), j) {
                 rt.host.hs.renamed.push((k, Some(prev), true));
@@ -1083,8 +1129,8 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 return trap(format!("assignment of unknown universe metavariable {}", name_string(k)));
             };
             let v = super::handles::to_level(&mut rt.host, unsafe { Ref::from_raw(v) })?;
-            if rt.host.elab().m.lassignment(j) != Some(v) {
-                rt.host.elab().m.lassign_set(j, v);
+            if rt.elab().m.lassignment(j) != Some(v) {
+                rt.elab().m.lassign_set(j, v);
             }
             lopen.remove(&j);
         }
@@ -1095,13 +1141,13 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         let mut moved: FxHashMap<Expr, Expr> = FxHashMap::default();
         for (k, d, old) in decls {
             let before = rt.host.hs.mvar_of.get(&NameKey(k)).copied();
-            let undeclared = before.is_some_and(|j| !rt.host.elab().m.mdecl(j).declared());
+            let undeclared = before.is_some_and(|j| !rt.elab().m.mdecl(j).declared());
             if let Some(j) = before
                 && !undeclared
                 && !redeclared(old, d, 6)
                 && !retyped(rt, j, old, d, &moved)?
             {
-                let md = rt.host.elab().m.mdecl(j).clone();
+                let md = rt.elab().m.mdecl(j).clone();
                 let same_ctx = old.is_some_and(|prev| unsafe { ctor_get(prev, 1) == ctor_get(d, 1) });
                 let ctx = if same_ctx { md.lctx } else { to_ctx(rt, unsafe { ctor_get(d, 1) })? };
                 let ty = if ctx == md.lctx && old.is_some_and(|prev| unsafe { ctor_get(prev, 2) == ctor_get(d, 2) }) {
@@ -1113,7 +1159,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 let kind = kind_of(unsafe { *ctor_scalar(d, 7, 0) });
                 let depth = unbx(unsafe { ctor_get(d, 3) }) as u32;
                 if (ctx, ty, user_name, kind, depth) != (md.lctx, md.ty, md.user_name, md.kind, md.depth) {
-                    rt.host.elab().m.redeclare_mvar(j, ty, ctx, kind, depth, user_name);
+                    rt.elab().m.redeclare_mvar(j, ty, ctx, kind, depth, user_name);
                 }
                 continue;
             }
@@ -1131,7 +1177,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 let user_name = native_name(&mut rt.host, unsafe { ctor_get(d, 0) });
                 let kind = kind_of(unsafe { *ctor_scalar(d, 7, 0) });
                 let mdepth = unbx(unsafe { ctor_get(d, 3) }) as u32;
-                rt.host.elab().m.redeclare_mvar(j, ty, c, kind, mdepth, user_name);
+                rt.elab().m.redeclare_mvar(j, ty, c, kind, mdepth, user_name);
                 rt.host.sync.expr_indices.imported(j, lean_index);
                 open.insert(j);
                 skipped.remove(&j);
@@ -1139,8 +1185,8 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             }
             if before.is_none()
                 && let Some(&j) = rt.host.hs.retired.get(&NameKey(k))
-                && rt.host.elab().m.assignment(j).is_none()
-                && rt.host.elab().m.delayed(j).is_none()
+                && rt.elab().m.assignment(j).is_none()
+                && rt.elab().m.delayed(j).is_none()
             {
                 // A metavariable is its name: Lean's terms that mention the name, and the engine's terms made through
                 // it, mean this declaration, so the name keeps its engine metavariable, declared anew where it differs
@@ -1154,7 +1200,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 let user_name = native_name(&mut rt.host, unsafe { ctor_get(d, 0) });
                 let kind = kind_of(unsafe { *ctor_scalar(d, 7, 0) });
                 let mdepth = unbx(unsafe { ctor_get(d, 3) }) as u32;
-                let m = &mut rt.host.elab().m;
+                let m = &mut rt.elab().m;
                 let old = m.mdecl(j).clone();
                 if (old.lctx, old.kind, old.depth, old.user_name) != (c, kind, mdepth, user_name) || m.instantiate_mvars(old.ty) != m.instantiate_mvars(ty) {
                     m.redeclare_mvar(j, ty, c, kind, mdepth, user_name);
@@ -1172,15 +1218,15 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             let ty = to_expr_moved(rt, c, unsafe { ctor_get(d, 2) }, &moved)?;
             let user_name = native_name(&mut rt.host, unsafe { ctor_get(d, 0) });
             let kind = kind_of(unsafe { *ctor_scalar(d, 7, 0) });
-            let saved = rt.host.elab().m.lctx();
-            rt.host.elab().m.set_lctx(c);
+            let saved = rt.elab().m.lctx();
+            rt.elab().m.set_lctx(c);
             // At the depth Lean declared it (`MetavarDecl.depth`), not the version's: an earlier depth's metavariable
             // that a deeper context first mentions stays assignable at its own depth.
             set_depth(rt, unbx(unsafe { ctor_get(d, 3) }));
-            let mv = rt.host.elab().m.new_mvar_named(ty, kind, user_name);
+            let mv = rt.elab().m.new_mvar_named(ty, kind, user_name);
             set_depth(rt, depth);
-            rt.host.elab().m.set_lctx(saved);
-            let idx = match rt.host.elab().m.st_ref().get(mv) {
+            rt.elab().m.set_lctx(saved);
+            let idx = match rt.elab().m.st_ref().get(mv) {
                 crate::expr::E::MVar(j) => j,
                 _ => unreachable!(),
             };
@@ -1190,7 +1236,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             let prev = rt.host.hs.mvar_of.insert(NameKey(k), idx);
             rt.host.hs.renamed.push((k, prev, false));
             if let Some(prev) = prev {
-                let (a, b) = (rt.host.elab().m.st().mvar(prev), rt.host.elab().m.st().mvar(idx));
+                let (a, b) = (rt.elab().m.st().mvar(prev), rt.elab().m.st().mvar(idx));
                 moved.insert(a, b);
             }
             open.insert(idx);
@@ -1203,9 +1249,9 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             let Some(&j) = rt.host.hs.mvar_of.get(&NameKey(k)) else {
                 return trap(format!("assignment of unknown metavariable {}", name_string(k)));
             };
-            let ctx = rt.host.elab().m.mdecl(j).lctx;
+            let ctx = rt.elab().m.mdecl(j).lctx;
             let v = to_expr_moved(rt, ctx, v, &moved)?;
-            rt.host.elab().m.set_assignment(j, v);
+            rt.elab().m.set_assignment(j, v);
             open.remove(&j);
         }
         // `DelayedMetavarAssignment { fvars, mvarIdPending }`, for a metavariable the engine has unassigned.
@@ -1213,10 +1259,10 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             let Some(&j) = rt.host.hs.mvar_of.get(&NameKey(k)) else {
                 return trap(format!("delayed assignment of unknown metavariable {}", name_string(k)));
             };
-            if rt.host.elab().m.delayed(j).is_some() {
+            if rt.elab().m.delayed(j).is_some() {
                 continue;
             }
-            if rt.host.elab().m.assignment(j).is_some() {
+            if rt.elab().m.assignment(j).is_some() {
                 return trap(format!("delayed assignment of assigned metavariable {}", name_string(k)));
             }
             let (fs, pending) = unsafe { (ctor_get(v, 0), ctor_get(v, 1)) };
@@ -1226,16 +1272,16 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             let mut fvars = Vec::new();
             for i in 0..unsafe { array_size(fs) } {
                 let x = to_expr(&mut rt.host, unsafe { Ref::from_raw(fs) }.array_get(i))?;
-                match rt.host.elab().m.st_ref().get(x) {
+                match rt.elab().m.st_ref().get(x) {
                     E::FVar(id) => fvars.push(id),
                     _ => return trap("a delayed assignment over a term that is not a free variable"),
                 }
             }
-            rt.host.elab().m.assign_delayed(j, fvars, p);
+            rt.elab().m.assign_delayed(j, fvars, p);
             open.remove(&j);
         }
-        let saved = rt.host.elab().m.save();
-        let mvars = rt.host.elab().m.num_mvars();
+        let saved = rt.elab().m.save();
+        let mvars = rt.elab().m.num_mvars();
         inc(m);
         let renamed = rt.host.hs.renamed.len();
         let pending = pending_of(rt);
@@ -1276,9 +1322,9 @@ pub fn hand_over<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
 fn record_now<C: Core>(rt: &mut Rt<MetaHost<C>>, c: O) {
     let top = rt.host.sync.versions.last().expect("synchronized context");
     let (open, lmvars, lopen, llog, depth, mut skipped, known) = (top.open.clone(), top.lmvars.clone(), top.lopen.clone(), top.llog, top.depth, top.skipped.clone(), top.mvars);
-    let n = rt.host.elab().m.num_mvars();
+    let n = rt.elab().m.num_mvars();
     skipped.insert_range(known as u32, n as u32);
-    let saved = rt.host.elab().m.save();
+    let saved = rt.elab().m.save();
     inc(c);
     let renamed = rt.host.hs.renamed.len();
     let pending = pending_of(rt);
@@ -1312,18 +1358,18 @@ pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<
 
 fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O> {
     let top = rt.host.sync.versions.len() - 1;
-    let revision = rt.host.elab().m.assignment_revision();
+    let revision = rt.elab().m.assignment_revision();
     let scanned = rt.host.sync.scanned_revision == Some(revision);
     let known = rt.host.sync.versions[top].mvars;
-    let n = rt.host.elab().m.num_mvars();
+    let n = rt.elab().m.num_mvars();
     let assigned_now = |rt: &Rt<MetaHost<C>>, i: u32| {
-        let el = unsafe { &*rt.host.elab };
+        let el = rt.host.elab_ref();
         el.m.assignment(i).is_some() || el.m.delayed(i).is_some()
     };
     // The open metavariables assigned since the version: from the engine's trail past the lowest point it went down
     // to since, or by looking at each when they are fewer.
     let since = if scanned { None } else {
-        let el = unsafe { &*rt.host.elab };
+        let el = rt.host.elab_ref();
         let v = &rt.host.sync.versions[top];
         v.saved.as_ref().and_then(|s| el.m.assigned_since(s, v.open.len()))
     };
@@ -1335,12 +1381,22 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     };
     fresh.sort_unstable();
     fresh.dedup();
-    let mut levels_new = {
-        let (v, el) = (&rt.host.sync.versions[top], unsafe { &*rt.host.elab });
-        rt.host.hs.lmvar_log.len() > v.llog || !scanned && v.lopen.iter().any(|&i| el.m.lassignment(i).is_some())
+    // The open universe metavariables assigned since the version, found as the open metavariables are.
+    let lfresh: Vec<u32> = if scanned { Vec::new() } else {
+        let (v, el) = (&rt.host.sync.versions[top], rt.host.elab_ref());
+        let assigned = |i: &u32| el.m.lassignment(*i).is_some();
+        match v.saved.as_ref().and_then(|s| el.m.lassigned_since(s, v.lopen.len())) {
+            Some(mut ids) => {
+                ids.sort_unstable();
+                ids.dedup();
+                ids.into_iter().filter(|i| v.lopen.contains(i)).filter(assigned).collect()
+            }
+            None => v.lopen.iter().copied().filter(assigned).collect(),
+        }
     };
+    let mut levels_new = rt.host.hs.lmvar_log.len() > rt.host.sync.versions[top].llog || !lfresh.is_empty();
     if fresh.is_empty() && !levels_new { rt.host.sync.scanned_revision = Some(revision); }
-    if fresh.is_empty() && !levels_new && roots.iter().all(|&e| !rt.host.elab().m.st_ref().ex.has_any_mvar(e)) {
+    if fresh.is_empty() && !levels_new && roots.iter().all(|&e| !rt.elab().m.st_ref().ex.has_any_mvar(e)) {
         return Ok(m);
     }
     let (reach, universe) = reachable(rt, roots, &fresh);
@@ -1354,7 +1410,7 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     let mut decls: Vec<u32> = reach.iter().copied()
         .filter(|&i| i as usize >= known || rt.host.sync.versions[top].skipped.contains(&i))
         .collect();
-    decls.retain(|&i| rt.host.elab().m.mdecl(i).declared());
+    decls.retain(|&i| rt.elab().m.mdecl(i).declared());
     decls.sort_unstable();
     if decls.is_empty() && fresh.is_empty() && !levels_new {
         return Ok(m);
@@ -1382,18 +1438,18 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     }
     for i in writes {
         open.remove(&i);
-        if rt.host.elab().m.delayed(i).is_some() {
+        if rt.elab().m.delayed(i).is_some() {
             m = add_delayed(rt, m, i)?;
             continue;
         }
-        let v = rt.host.elab().m.assignment(i).unwrap();
+        let v = rt.elab().m.assignment(i).unwrap();
         let name = mvar_name(&mut rt.host, i);
         let v = expr(&mut rt.host, v).into_raw();
         m = assign_field(m, mctx::EASSIGNMENT, name.borrow().raw(), v);
     }
-    let (m, lmvars, lopen, llog) = add_levels(rt, m, lv)?;
+    let (m, lmvars, lopen, llog) = add_levels(rt, m, lv, lfresh)?;
     let depth = rt.host.sync.versions[top].depth;
-    let saved = rt.host.elab().m.save();
+    let saved = rt.elab().m.save();
     inc(m);
     let renamed = rt.host.hs.renamed.len();
     let pending = pending_of(rt);
@@ -1419,38 +1475,38 @@ mod prefix_tests {
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            layer.rt.host.elab = &mut elab;
+            layer.rt.host.set_test_elab(&mut elab);
             let rt = &mut layer.rt;
             let empty = lean_lctx(rt, Ctx(0)).unwrap();
             assert!(local_decls(empty).is_empty());
             let mut xs = Vec::new();
             let mut contexts = Vec::new();
             for i in 0..64 {
-                let ty = rt.host.elab().m.st.sort(crate::level::Level(0));
-                let name = rt.host.elab().m.n(&format!("x{i}"));
-                let v = rt.host.elab().m.push_local_raw(name, ty, None, crate::expr::BI::Default);
-                xs.push(rt.host.elab().m.fvar_id(v));
-                let c = rt.host.elab().m.lctx;
+                let ty = rt.elab().m.st.sort(crate::level::Level(0));
+                let name = rt.elab().m.n(&format!("x{i}"));
+                let v = rt.elab().m.push_local_raw(name, ty, None, crate::expr::BI::Default);
+                xs.push(rt.elab().m.fvar_id(v));
+                let c = rt.elab().m.lctx;
                 contexts.push(c);
                 let l = lean_lctx(rt, c).unwrap();
                 let decls = local_decls(l);
                 assert_eq!(decls.len(), xs.len());
                 for (&d, &x) in decls.iter().zip(&xs) {
-                    assert!(unsafe { lean_rt::name::name_eq(ctor_get(d, 1), fvar_name(&mut rt.host, x).borrow().raw()) });
+                    assert!(unsafe { lean_rt::name::name_eq(Ref::from_raw(ctor_get(d, 1)), fvar_name(&mut rt.host, x).borrow()) });
                 }
                 assert_eq!(to_ctx(rt, l).unwrap(), c);
                 assert_eq!(rt.host.sync.converted.len(), xs.len());
             }
             let mut c = Ctx(0);
-            for &x in &xs { let n = rt.host.elab().m.fdecl(x).name; c = rt.host.elab().m.ctx_push(c, x, n); }
+            for &x in &xs { let n = rt.elab().m.fdecl(x).name; c = rt.elab().m.ctx_push(c, x, n); }
             assert_eq!(lean_lctx(rt, c).unwrap(), lean_lctx(rt, *contexts.last().unwrap()).unwrap());
             assert_eq!(rt.host.sync.converted.len(), xs.len());
-            let c = rt.host.elab().m.ctx_erase(c, &[xs[20]]);
+            let c = rt.elab().m.ctx_erase(c, &[xs[20]]);
             let l = lean_lctx(rt, c).unwrap();
             let ds = local_decls(l);
             assert_eq!(ds.len(), 63);
-            assert!(!ds.iter().any(|&d| unsafe { lean_rt::name::name_eq(ctor_get(d, 1), fvar_name(&mut rt.host, xs[20]).borrow().raw()) }));
-            rt.host.elab = std::ptr::null_mut();
+            assert!(!ds.iter().any(|&d| unsafe { lean_rt::name::name_eq(Ref::from_raw(ctor_get(d, 1)), fvar_name(&mut rt.host, xs[20]).borrow()) }));
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 }

@@ -28,6 +28,9 @@ pub struct Q<'a, H: Host> {
     pub h: &'a mut H,
     /// The variables of the quotation being expanded (`Host::quot_vars`).
     qvars: [Name; 3],
+    /// The `hygiene` option of an enclosing `set_option hygiene … in`, which Lean's quotation elaborator reads
+    /// inside its `withOptions`.
+    hygiene: Option<bool>,
 }
 
 /// A pattern of a syntax match: a quotation's content, `_`, a variable, or `x@p`.
@@ -112,7 +115,10 @@ pub(in crate::elab) fn antiquotation_ids(names: &mut crate::name::Names, stx: &S
 
 impl<'a, H: Host> Q<'a, H> {
     pub fn new(h: &'a mut H) -> Self {
-        Q { h, qvars: [Name::ANON; 3] }
+        Q { h, qvars: [Name::ANON; 3], hygiene: None }
+    }
+    fn hygiene(&self) -> bool {
+        self.hygiene.unwrap_or_else(|| self.h.hygiene())
     }
     fn n(&mut self, s: &str) -> Name {
         self.h.st().names.of(s)
@@ -274,6 +280,17 @@ impl<'a, H: Host> Q<'a, H> {
                 {
                     return r;
                 }
+                // `set_option hygiene v in e`: `e`'s quotations under the option.
+                if kind == "Lean.Parser.Term.set_option"
+                    && let Stx::Ident(_, _, option, _) = &arg(stx, 1)
+                    && self.h.st_ref().names.display(self.h.st_ref().names.erase_macro_scopes(*option)) == "hygiene"
+                    && let Some(value) = first_atom(&arg(stx, 3)).and_then(|v| match &*v { "true" => Some(true), "false" => Some(false), _ => None })
+                {
+                    let outer = self.hygiene.replace(value);
+                    let a = args.iter().map(|x| self.conv(x)).collect::<R<Vec<_>>>();
+                    self.hygiene = outer;
+                    return Ok(Syntax::with_info(Node::Node(*k, a?), *i));
+                }
                 if kind == "Lean.Parser.Term.fun" && self.is_fun_match_quot(stx) {
                     return self.fun_match_alts(stx);
                 }
@@ -362,7 +379,7 @@ impl<'a, H: Host> Q<'a, H> {
                 if self.h.st_ref().names.last_str(kn) == Some("quot") {
                     self.h.st_ref().names.prefix(kn)
                 } else {
-                    return Err(format!("unexpected quotation kind {k}"));
+                    return Err(format!("unexpected quotation kind {k}").into());
                 }
             }
         })
@@ -521,8 +538,10 @@ impl<'a, H: Host> Q<'a, H> {
         use super::native_macro::Tmpl as T;
         match stx {
             Stx::Ident(_, _, val, own) => {
-                let pre = self.preresolve(*val, own);
-                Ok(T::Ident(*val, pre))
+                // Without hygiene: no macro scope, and only the identifier's own preresolution.
+                let hygienic = self.hygiene();
+                let pre = if hygienic { self.preresolve(*val, own) } else { own.to_vec() };
+                Ok(T::Ident(*val, pre, hygienic))
             }
             Stx::Atom(_, v) => Ok(T::Atom(v.clone())),
             Stx::Missing => Err("missing syntax in a quotation".into()),
@@ -533,8 +552,13 @@ impl<'a, H: Host> Q<'a, H> {
                 if self.is_antiquots(stx) && !self.is_escaped(&self.canonical_antiquot(stx)) {
                     let c = self.canonical_antiquot(stx);
                     let t = self.antiquot_term(&c);
+                    // The quotation's elaboration coerces an identifier to the antiquotation's kind; of Init's
+                    // coercions, only `declId`'s builds a node.
+                    let decl_id = self.n("Lean.Parser.Command.declId");
+                    let coe = self.antiquot_kinds(stx).iter().any(|&(k, pseudo)| k == decl_id && !pseudo)
+                        .then(|| super::native_macro::IdentNode { kind: decl_id, null: self.n("null") });
                     return match &t {
-                        Stx::Ident(_, _, x, _) => Ok(T::Var(*x)),
+                        Stx::Ident(_, _, x, _) => Ok(T::Var(*x, coe)),
                         _ => Err("native macro: an antiquotation of a term".into()),
                     };
                 }
@@ -607,7 +631,7 @@ impl<'a, H: Host> Q<'a, H> {
                     crate::pretty::names::to_string(&self.h.st_ref().names, *val)
                 };
                 // Without hygiene: no macro scope, and only the identifier's own preresolution.
-                let pres = if self.h.hygiene() { self.preresolve(*val, own) } else { own.to_vec() };
+                let pres = if self.hygiene() { self.preresolve(*val, own) } else { own.to_vec() };
                 let mut pre = Vec::new();
                 for p in pres {
                     pre.push(match p {
@@ -627,7 +651,7 @@ impl<'a, H: Host> Q<'a, H> {
                 let raw = self.capp("String.toRawSubstring'", vec![raw]);
                 let v = self.q_name(*val);
                 let (ctx, scp) = (Syntax::ident(self.qvars[2]), Syntax::ident(self.qvars[1]));
-                let scoped = if self.h.hygiene() { self.capp("Lean.addMacroScope", vec![ctx, v, scp]) } else { v };
+                let scoped = if self.hygiene() { self.capp("Lean.addMacroScope", vec![ctx, v, scp]) } else { v };
                 let pre = self.q_list(pre);
                 Ok(self.capp("Lean.Syntax.ident", vec![info, raw, scoped, pre]))
             }
@@ -712,7 +736,7 @@ impl<'a, H: Host> Q<'a, H> {
                                     let none = self.cid("Option.none");
                                     self.mk_match(vec![d], vec![(vec![some], pushed), (vec![none], empty)])
                                 }
-                                other => return Err(format!("antiquotation suffix splice `{other}`")),
+                                other => return Err(format!("antiquotation suffix splice `{other}`").into()),
                             };
                             let built = match arr.take() {
                                 Some(x) => x,
@@ -986,7 +1010,7 @@ impl<'a, H: Host> Q<'a, H> {
             }
             _ => match p {
                 Stx::Ident(_, _, n, _) => Ok(Pat::Var(*n)),
-                _ => Err(format!("match (syntax) : unexpected pattern kind {}", self.kind(p))),
+                _ => Err(format!("match (syntax) : unexpected pattern kind {}", self.kind(p)).into()),
             },
         }
     }
@@ -1620,5 +1644,14 @@ impl<H: Host> Q<'_, H> {
     /// A literal pattern's value (`isLit?`): the atom's text.
     fn lit_value(&mut self, _kind: Name, v: &str) -> R<Syntax> {
         Ok(self.str_lit(v))
+    }
+}
+
+/// The text of the first atom of `stx`.
+fn first_atom(stx: &Stx) -> Option<std::rc::Rc<str>> {
+    match stx {
+        Stx::Atom(_, v) => Some(v.clone()),
+        Stx::Node(_, _, args) => args.iter().find_map(first_atom),
+        _ => None,
     }
 }

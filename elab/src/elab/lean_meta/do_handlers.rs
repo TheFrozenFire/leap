@@ -1,4 +1,5 @@
 //! Run source-defined do element handlers with the enclosing term elaborator's state.
+use crate::elab::lean_meta::lend::Lend as _;
 use super::{Elab, InternalException, Meta, MetaHost, StructuredMessage, boundary, env, frame, handles, register_pending, syntax};
 use crate::core::Core;
 use crate::elab::do_elab::{CodeLiveness, ContInfo, ControlInfo, DoAction, DoCont, DoCtx, DoK, MonadInfo, MutVar, ReturnCont};
@@ -46,18 +47,17 @@ impl<C: Core> Elab<C> {
         run: impl FnOnce(&mut Rt<MetaHost<C>>, O) -> RuntimeResult<u64>,
         decode: impl FnOnce(&mut Rt<MetaHost<C>>, O) -> RuntimeResult<T>,
     ) -> R<T> {
-        let meta = Meta::<C>::get().ok_or_else(|| Ex::error("do element handler requires the Lean runtime"))?;
-        let rt = &mut meta.rt;
-        let outer_elab = std::mem::replace(&mut rt.host.elab, self);
-        let versions = rt.host.sync.suspend();
         let ctx = self.m.lctx();
         let transparency = self.m.transparency();
-        let core_state = rt.host.core_state;
+        let mut meta = Meta::enter(self).ok_or_else(|| Ex::error("do element handler requires the Lean runtime"))?;
+        let rt = &mut meta.rt;
+        let versions = rt.host.sync.suspend();
+        let core_state = rt.host.core_state.get();
         if let Some(cell) = core_state { frame::take_macro_scope(cell); }
         let trap = |Trap(s)| Ex::error(s);
         let result = (|| {
             let stx = syntax::to_lean(&mut rt.host, reference);
-            let epoch0 = rt.host.exts.epoch;
+            let epoch0 = rt.host.exts.epoch();
             let spec = frame::Owned(frame::spec(rt, frame::FrameIn { lctx: ctx, roots, ref_stx: stx, command: false }).map_err(trap)?);
             let mark = rt.host.term_states.roots();
             let out = run(rt, spec.0);
@@ -65,7 +65,8 @@ impl<C: Core> Elab<C> {
             let env0 = env::State::retain(unsafe { ctor_get(spec.0, frame::SPEC_ENV) });
             let ran = frame::finish(rt, &env0, out.map_err(trap)? as O, epoch0).map_err(trap)?;
             let levels = unsafe { ctor_get(ran.out.0, frame::OUT_LEVEL_NAMES) };
-            self.level_names = frame::decode_levels(rt, levels);
+            let levels = frame::decode_levels(rt, levels);
+            rt.elab().level_names = levels;
             register_pending(rt, unsafe { ctor_get(ran.out.0, frame::OUT_PENDING) }).map_err(trap)?;
             match ran.result {
                 Ok(value) => decode(rt, value).map_err(trap),
@@ -93,11 +94,11 @@ impl<C: Core> Elab<C> {
                 }
             }
         })();
-        self.m.set_lctx(ctx);
-        self.m.set_transparency(transparency);
+        let el = rt.elab();
+        el.m.set_lctx(ctx);
+        el.m.set_transparency(transparency);
         if let Some(cell) = core_state { frame::give_macro_scope(cell); }
         rt.host.sync.resume(versions);
-        rt.host.elab = outer_elab;
         result
     }
 }
@@ -117,11 +118,10 @@ enum Selection<'a> {
 
 impl<C: Core> Elab<C> {
     pub(in crate::elab) fn do_elem_overrides_builtin(&mut self, kind: Name) -> R<bool> {
-        let Some(meta) = Meta::<C>::get() else { return Ok(false) };
+        let Some(mut meta) = Meta::enter(self) else { return Ok(false) };
         let rt = &mut meta.rt;
-        let caller = std::mem::replace(&mut rt.host.elab, self);
         let result = do_elem_overrides_builtin(rt, kind);
-        rt.host.elab = caller;
+        drop(meta);
         result.map_err(|Trap(s)| Ex::error(s))
     }
 
@@ -197,7 +197,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub(in crate::elab) fn lean_do_is_pure(&mut self, ops: &Obj, e: Expr) -> R<Option<Expr>> {
-        let meta = Meta::<C>::get().ok_or_else(|| Ex::error("do operations require the Lean runtime"))?;
+        let mut meta = Meta::enter(self).ok_or_else(|| Ex::error("do operations require the Lean runtime"))?;
         let rt = &mut meta.rt;
         let f = super::fun(rt, "Leap.doIsPure");
         let e = handles::expr(&mut rt.host, e);
@@ -226,7 +226,7 @@ impl<C: Core> Elab<C> {
 }
 
 fn do_elem_overrides_builtin<C: Core>(rt: &mut Rt<MetaHost<C>>, kind: Name) -> RuntimeResult<bool> {
-    let module = rt.host.elab().module;
+    let module = rt.elab().module;
     let env = env::environment(rt, module)?;
     let f = super::fun(rt, "Leap.doElemOverridesBuiltin");
     let name = frame::Owned(syntax::lean_name(&mut rt.host, kind));
@@ -239,7 +239,7 @@ fn decode_expr<C: Core>(rt: &mut Rt<MetaHost<C>>, value: O) -> RuntimeResult<Exp
 }
 
 fn register_action<C: Core>(host: &mut MetaHost<C>, action: DoAction<C>) -> O {
-    let e = host.elab();
+    let e = host.elab_held();
     let id = e.do_action_base + e.do_actions.len();
     e.do_actions.push(action);
     bx(id)
@@ -303,7 +303,7 @@ fn decode_reader<C: Core>(rt: &mut Rt<MetaHost<C>>, reader: Ref) -> RuntimeResul
             Some(&id) => id,
             None => {
                 let e = handles::undeclared_fvar(&mut rt.host, base_id);
-                rt.host.elab().m.fvar_id(e)
+                rt.elab().m.fvar_id(e)
             }
         };
         Ok(MutVar { name, ident, base, erased: mv.scalar_field::<u8>(2, 0) != 0 })
@@ -355,7 +355,7 @@ impl<C: Core> Elab<C> {
 pub(super) fn run_native_action<C: Core>(rt: &mut Rt<MetaHost<C>>, id: usize, reader: Ref, arg: Option<Expr>) -> RuntimeResult<R<Expr>> {
     let ctx = decode_reader(rt, reader)?;
     let arg = arg.map(|arg| boundary::in_context(rt, arg));
-    let e = rt.host.elab();
+    let e = rt.elab();
     let action = id.checked_sub(e.do_action_base).and_then(|i| e.do_actions.get(i)).cloned();
     let Some(action) = action else { return Ok(Err(Ex::error("do continuation belongs to a finished declaration"))) };
     Ok(action(e, &ctx, arg))

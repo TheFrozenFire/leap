@@ -347,7 +347,9 @@ impl<C: Core> Elab<C> {
             }
         }
         if !found_target && !self.m.st_ref().lv.is_zero(tl) {
-            return err("induction: recursor can only eliminate into Prop");
+            use crate::meta::msg_data::MsgData;
+            let msg = crate::md!["recursor `", MsgData::Name(ri.name), "` can only eliminate into `Prop`"];
+            return self.throw_named("lean.propRecLargeElim", MsgData::tactic_ex("induction", g, msg));
         }
         let mut recursor = self.m.st().cnst(ri.name, &levels);
         for &p in &ri.params_pos {
@@ -538,18 +540,27 @@ impl<C: Core> Elab<C> {
     /// a sparse `casesOn` with arms for `interesting` and a catch-all when given and fewer than all constructors;
     /// the fields named by `names` as in `meta_induction`.
     pub(super) fn meta_cases(&mut self, g: u32, x: u32, names: &[(bool, Vec<Name>)], nat_aux: bool, interesting: Option<&[Name]>) -> R<Vec<CasesSubgoal>> {
+        // `throwNestedTacticEx`.
+        match self.meta_cases_core(g, x, names, nat_aux, interesting) {
+            Err(crate::meta::Ex::Error(e)) => self.throw_msg(crate::md!["Tactic `cases` failed with a nested error:\n", crate::meta::msg_data::MsgData::Captured(e)]),
+            r => r,
+        }
+    }
+
+    fn meta_cases_core(&mut self, g: u32, x: u32, names: &[(bool, Vec<Name>)], nat_aux: bool, interesting: Option<&[Name]>) -> R<Vec<CasesSubgoal>> {
         self.goal_type(g);
         let ty = self.m.fdecl(x).ty;
         let ty = self.m.whnf(ty);
         let args = self.m.st_ref().app_args(ty).1.to_vec();
         let nargs = args.len();
-        let Some(ind) = self.m.st_ref().head_const(ty) else { return err("cases: not applicable to the given hypothesis") };
+        let not_applicable = |me: &mut Self| me.throw_tactic_ex("cases", g, "not applicable to the given hypothesis".into());
+        let Some(ind) = self.m.st_ref().head_const(ty) else { return not_applicable(self) };
         let Some(Kind::Induct { nparams, nindices, ctors, .. }) = self.m.const_kind(ind).cloned() else {
-            return err("cases: not applicable to the given hypothesis");
+            return not_applicable(self);
         };
         let cases_on = self.m.st().names.str(ind, "casesOn");
         if nargs != (nparams + nindices) as usize || self.m.find(cases_on).is_none() {
-            return err("cases: not applicable to the given hypothesis");
+            return not_applicable(self);
         }
         if self.indep_indices(x, &args[nparams as usize..]) {
             return self.induction_cases_on(g, x, ind, &ctors, names, nat_aux, interesting);
@@ -559,7 +570,7 @@ impl<C: Core> Elab<C> {
         let s2 = self.elim_aux_indices(&s1, s2);
         let mut out = Vec::new();
         for s in s2 {
-            if let Some((g, subst)) = self.unify_eqs(s1.num_eqs, s.g, s.subst)? {
+            if let Some((g, subst)) = self.unify_eqs(s1.num_eqs, s.g, s.subst, s.ctor)? {
                 let fields = s.fields.iter().map(|&f| self.fsub_apply(&subst, f)).collect();
                 out.push(CasesSubgoal { g, fields, subst, ctor: s.ctor });
             }
@@ -789,7 +800,7 @@ impl<C: Core> Elab<C> {
         let value = r?;
         let ty = self.m.infer(value)?;
         let d = super::decl::AuxDecl { name, lparams: c.lparams.clone(), ty, value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(name, super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_: c.unsafe_, partial: false, all: crate::env::Block::Alone };
-        self.add_aux_decl(d, None, Some(crate::info::Red::Reducible));
+        self.add_aux_decl(d, None, Some(crate::info::Red::Reducible))?;
         // `mkSparseCasesOn` calls `addDecl` without `compileDecls`; in a realization, `addDecl` forks once more.
         self.fork_on_add(super::decl::AuxKind::Def(crate::env::Hints::Abbrev), false);
         if self.m.opts().elab_async && self.realizing_async {
@@ -988,14 +999,11 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkHasNotBit`: `Nat.hasNotBit mask e` with the bits `ns` of `mask` set.
     fn mk_has_not_bit(&mut self, e: Expr, ns: &[usize]) -> R<Expr> {
-        let mut mask: u64 = 0;
+        let mut mask = num_bigint::BigUint::default();
         for &k in ns {
-            if k >= 64 {
-                return err("mkSparseCasesOn: constructor index beyond 63");
-            }
-            mask |= 1 << k;
+            mask.set_bit(k as u64, true);
         }
-        let m = self.m.st().nat_lit(mask);
+        let m = self.m.mk_nat_big(mask);
         Ok(self.mk_const_app("Nat.hasNotBit", &[], &[m, e]))
     }
 

@@ -66,9 +66,8 @@ impl<C: Core> Elab<C> {
             let prefix = names.str(names.prefix(name), "_functor");
             name = names.mk(prefix, names.part(name));
         }
-        if self.m.find(name).is_some() {
-            return err(format!("'{}' has already been declared", self.m.st_ref().names.display(name)));
-        }
+        // `applyVisibility`'s `checkNotAlreadyDeclared`, at the constructor's identifier.
+        self.with_ref(&ctor.arg(3), |me| me.check_not_already_declared(name))?;
         if mods.arg(3).has_atom("protected") {
             self.new_entries.push(Record::Tag(Tag::Protected, name));
         }
@@ -80,13 +79,13 @@ impl<C: Core> Elab<C> {
             let ty = self.m.infer(ind)?;
             let ty = self.whnf_d(ty);
             let application = if matches!(self.m.st_ref().get(ty), E::Pi(..)) { " an application of" } else { "" };
-            return err(format!("Unexpected resulting type for constructor `{}`: Expected{}\n  {}\nbut found\n  {}",
-                self.m.st_ref().names.display(name), application, self.show(ind), self.show(result)));
+            let msg = crate::md!["Unexpected resulting type for constructor `", crate::meta::msg_data::MsgData::Name(name), "`: Expected", application, crate::meta::msg_data::MsgData::Indent(ind), "\nbut found", crate::meta::msg_data::MsgData::Indent(result)];
+            return self.throw_named("lean.ctorResultingTypeMismatch", msg);
         }
         if !self.m.is_type(result) {
             let ty = self.m.infer(result)?;
-            return err(format!("Unexpected resulting type for constructor `{}`: Expected a type, but found\n  {}\nof type\n  {}",
-                self.m.st_ref().names.display(name), self.show(result), self.show(ty)));
+            let msg = crate::md!["Unexpected resulting type for constructor `", crate::meta::msg_data::MsgData::Name(name), "`: Expected a type, but found", crate::meta::msg_data::MsgData::Indent(result), "\nof type", crate::meta::msg_data::MsgData::Indent(ty)];
+            return self.throw_named("lean.ctorResultingTypeMismatch", msg);
         }
         Ok(())
     }

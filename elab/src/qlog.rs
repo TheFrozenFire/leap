@@ -719,7 +719,7 @@ impl Meta {
             }
             Ex::Stuck => q.rec.b(2),
             Ex::Postpone => q.rec.b(3),
-            Ex::Internal(_) | Ex::AutoBound(_) | Ex::Abort | Ex::AbortTerm | Ex::AbortTactic => unreachable!("raised by the elaborator only"),
+            Ex::Internal(_) | Ex::UnsupportedSyntax | Ex::AutoBound(_) | Ex::Abort | Ex::AbortTerm | Ex::AbortTactic => unreachable!("raised by the elaborator only"),
         };
         match a {
             Answer::Bool(r) => match r {
@@ -1331,7 +1331,7 @@ fn read_rec(t: u8, d: &mut Dec, m: &mut Meta, ids: &mut Ids) -> Option<Change> {
             let nondep = d.b() != 0;
             let home = Ctx(d.u32());
             let inst = d.b() != 0;
-            Some(Change::FVar(i, FVarDecl { name, ty, val, bi, nondep, home, inst, impl_detail: false }))
+            Some(Change::FVar(i, FVarDecl { name, ty, val, bi, nondep, home, inst, kind: Default::default() }))
         }
         T_CTX => {
             let i = d.u() as usize;
@@ -1662,7 +1662,7 @@ fn err_tag(x: &Ex) -> u8 {
         Ex::Error(_) => 1,
         Ex::Stuck => 2,
         Ex::Postpone => 3,
-        Ex::Internal(_) | Ex::AutoBound(_) | Ex::Abort | Ex::AbortTerm | Ex::AbortTactic => unreachable!("raised by the elaborator only"),
+        Ex::Internal(_) | Ex::UnsupportedSyntax | Ex::AutoBound(_) | Ex::Abort | Ex::AbortTerm | Ex::AbortTactic => unreachable!("raised by the elaborator only"),
     }
 }
 

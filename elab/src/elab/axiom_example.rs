@@ -2,7 +2,7 @@
 use super::{Elab, Postpone};
 use crate::core::Core;
 use crate::expr::Expr;
-use crate::meta::{R, err};
+use crate::meta::R;
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -23,6 +23,12 @@ impl<C: Core> Elab<C> {
         self.set_exporting(!private);
         self.add_builtin_declaration_ranges(name, c);
         let decl_id = d.arg(1);
+        // `Term.expandDeclId`'s short name, in the namespace `expandNamespacedDeclaration` enters.
+        let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
+        let base = self.m.st().names.erase_macro_scopes(id);
+        let namespaced = !self.m.st().names.prefix(base).is_anon() && self.m.st().names.root(base) != self.m.k().root_prefix;
+        let short = self.short_decl_name(&decl_id, id, namespaced, mods.arg(3).has_atom("protected"))?;
+        self.check_not_section_var(c, short)?;
         let mut user_univs = self.scope.univs.clone();
         if decl_id.arg(1).nargs() > 0 {
             user_univs.extend(decl_id.arg(1).arg(1).args().iter().filter_map(|u| u.ident_name()));
@@ -41,7 +47,10 @@ impl<C: Core> Elab<C> {
         self.commit_aux_since(before)?;
         let unsafe_ = mods.arg(5).nargs() > 0;
         let export = self.aux_export(name, super::decl::AuxKind::Axiom);
-        self.m.add_const(crate::env::Const { name, lparams, ty, kind: crate::env::Kind::Axiom, unsafe_ }, export);
+        let axiom = crate::env::Const { name, lparams, ty, kind: crate::env::Kind::Axiom, unsafe_ };
+        // `elabAxiom`'s `addDecl`, at the command.
+        self.warn_if_uses_sorry(c, &[&axiom])?;
+        self.m.add_const(axiom, export);
         self.register_name_prefixes(name)?;
         let added = self.m.env().get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
@@ -77,14 +86,16 @@ impl<C: Core> Elab<C> {
             Ok(xs)
         })?;
         let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
+        // `scopeLevelNames`: those of the scope and the section variables, not the axiom's own.
+        let explicit = &user_univs[self.scope.univs.len()..];
+        let scope_univs: Vec<Name> = self.level_names.iter().copied().filter(|u| !explicit.contains(u)).collect();
         let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
         let ty_stx = sig.arg(1).arg(1);
-        let ((xs, ty), autos) = self.with_deprecation_attrs(attrs, |me| me.with_auto_bound(|me| {
-            let xs = me.elab_binders(&binders)?;
+        let ((xs, ty), autos) = self.with_deprecation_attrs(attrs, |me| me.with_auto_bound(|me| me.elab_binders_then(&binders, |me, xs| {
             let ty = me.elab_type(&ty_stx)?;
             me.synthesize(Postpone::No)?;
             Ok((xs, ty))
-        }))?;
+        })))?;
         let mut ty = ty;
         let xs = self.add_auto_bound(autos, xs, std::slice::from_mut(&mut ty))?;
         let ty = self.m.instantiate_mvars(ty);
@@ -94,9 +105,9 @@ impl<C: Core> Elab<C> {
         let ty = self.level_mvar_to_param(ty, false);
         let ty = self.m.instantiate_mvars(ty);
         if self.m.st().ex.has_any_mvar(ty) {
-            return err(format!("don't know how to synthesize placeholder in the axiom's type: {}", self.show(ty)));
+            return self.throw_msg(crate::md!["don't know how to synthesize placeholder in the axiom's type: ", ty]);
         }
-        let lparams = self.sort_level_params(user_univs, &[ty]);
+        let lparams = self.sort_level_params(&scope_univs, user_univs, &[ty])?;
         Ok((lparams, ty))
     }
 
@@ -148,7 +159,7 @@ impl<C: Core> Elab<C> {
         // discards (`withoutModifyingEnv`): its messages (compiler traces) stay, its constants and code go with the branch.
         let r = self.with_command_aux_names(|me| {
             let r = me.elab_declaration(&c, &vars);
-            me.file_declaration_add(std::slice::from_ref(&c), &[name], r)
+            me.file_declaration_add(std::slice::from_ref(&c), &[name], r).map(|()| me.log_goals_accomplished_fork())
         });
         let r = r.and_then(|()| self.lean_meta_compile());
         self.freeze_info_trees();

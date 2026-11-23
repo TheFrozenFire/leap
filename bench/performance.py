@@ -1,14 +1,23 @@
-"""Compare guard-closure instruction totals and peak simultaneous build-process PSS."""
+"""Compare the 8-core span (span.py) and peak memory (the build cgroup's peak anonymous memory) of guard closures and full
+projects. Per-module instructions and peak PSS are diagnostics, and what stock-cost trailers name."""
 from dataclasses import dataclass
 import json
 import subprocess
 from pathlib import Path
 
-# Relative and absolute bounds in percent and the metric's native unit.
+import span
+
+# Relative and absolute bounds of a closure's or project's metric, in percent and the metric's native unit.
 LIMITS = {
-    'instructions': (1, 1_000_000),
+    'span': (1, 1_000_000),
     'memory': (3, 16 * 1024 * 1024),
 }
+PROJECT_SPAN = 'project-span'
+PROJECT_MEMORY = 'project-memory'
+PROJECT_METRIC = {PROJECT_SPAN: 'span', PROJECT_MEMORY: 'memory'}
+PERFORMANCE_ITEMS = {*LIMITS, *PROJECT_METRIC}
+# Per-module metrics, for diagnostics and stock-cost trailers.
+MODULE_METRICS = ('instructions', 'memory')
 
 
 @dataclass(frozen=True)
@@ -33,7 +42,8 @@ class Change:
         return self.after - self.before
 
     def report(self):
-        unit = 'instructions' if self.metric == 'instructions' else 'bytes peak PSS'
+        unit = {'instructions': 'instructions', 'span': f'instructions of {span.CORES}-core span',
+                PROJECT_SPAN: f'instructions of {span.CORES}-core span'}.get(self.metric, 'bytes peak memory')
         credit = f', {self.allowed:,} justified' if self.allowed else ''
         return f'{self.scope}: {self.increase:+,} {unit} ({self.before:,} → {self.after:,}, {100 * self.increase / self.before:+.2f}%{credit})'
 
@@ -61,7 +71,7 @@ def compare(before, after, projects):
         for module in sorted(a.keys() & b.keys()):
             if not (own(a[module]) and own(b[module])):
                 continue
-            for metric in LIMITS:
+            for metric in MODULE_METRICS:
                 old, new = measurement(a[module], metric), measurement(b[module], metric)
                 if old is not None and new is not None:
                     yield Change(metric, project, module, old, new)
@@ -72,14 +82,24 @@ def stock_allowance(change, costs):
     return min(max(0, change.increase), bound)
 
 
+def build_span(directory):
+    """A build's 8-core span, from its trace.jsonl."""
+    path = directory / 'trace.jsonl'
+    return span.span(span.read(path)) if path.is_file() else None
+
+
 def peak(directory):
+    """A build's peak memory: the peak anonymous memory of its cgroup (validate-part.sh's file_build), sampled every
+    10 ms."""
     path = directory / 'memory.json'
-    value = json.loads(path.read_text()).get('peakPss') if path.is_file() else None
+    value = json.loads(path.read_text()).get('peakCgroup') if path.is_file() else None
     return value if type(value) is int and value > 0 else None
 
 
-def peak_allowance(directory, peak_pss, allowances):
-    """Discount named modules throughout the trace, including when another module sets the adjusted peak."""
+def peak_allowance(directory, allowances):
+    """The part of the peak the named modules' allowances discount, from the build's samples of its process tree's
+    PSS (the cgroup's peak has no modules): how much lower the sampled peak is when each sample is discounted by its
+    module's allowance, another module's sample setting the adjusted peak included."""
     path = directory / 'memory-samples.jsonl'
     if not any(allowances.values()) or not path.is_file():
         return 0
@@ -90,7 +110,7 @@ def peak_allowance(directory, peak_pss, allowances):
         if pss is not None:
             observed = max(observed, pss)
             adjusted = max(adjusted, pss - allowances.get(sample['module'], 0))
-    return peak_pss - adjusted if observed == peak_pss else 0
+    return observed - adjusted
 
 
 def project_changes(before_dir, after_dir, projects, costs):
@@ -100,22 +120,45 @@ def project_changes(before_dir, after_dir, projects, costs):
         if not a or a.keys() != b.keys() or not all(own(a[m]) and own(b[m]) for m in a):
             continue
         modules = list(compare(before, after, {project}))
-        instructions = [c for c in modules if c.metric == 'instructions']
-        if len(instructions) == len(a):
-            yield Change('instructions', project, None, sum(c.before for c in instructions),
-                         sum(c.after for c in instructions), sum(stock_allowance(c, costs) for c in instructions))
+        old, new = build_span(before_dir / 'files' / project), build_span(after_dir / 'files' / project)
+        if old is not None and new is not None:
+            yield Change('span', project, None, old, new, span_allowance(modules, costs, new - old))
 
         before_peak = peak(before_dir / 'files' / project)
         directory = after_dir / 'files' / project
         after_peak = peak(directory)
         if before_peak is not None and after_peak is not None:
             allowances = {c.module: stock_allowance(c, costs) for c in modules if c.metric == 'memory'}
-            yield Change('memory', project, None, before_peak, after_peak,
-                         peak_allowance(directory, after_peak, allowances))
+            yield Change('memory', project, None, before_peak, after_peak, peak_allowance(directory, allowances))
+
+
+def span_allowance(modules, costs, increase):
+    """The part of a span's increase that the modules' instruction stock costs justify: a module's extra instructions
+    lengthen the span by at most their number."""
+    return min(max(0, increase), sum(stock_allowance(c, costs) for c in modules if c.metric == 'instructions'))
+
+
+def full_changes(before_dir, after_dir, projects, costs):
+    """Compare complete builds of the same cohort, including projects with incompatible modules: their span and peak
+    memory."""
+    before, after = files(before_dir), files(after_dir)
+    for project in sorted(projects & before.keys() & after.keys()):
+        a, b = before[project], after[project]
+        if not a or a.keys() != b.keys():
+            continue
+        modules = list(compare(before, after, {project}))
+        directory = after_dir / 'files' / project
+        old, new = build_span(before_dir / 'files' / project), build_span(directory)
+        if old is not None and new is not None:
+            yield Change(PROJECT_SPAN, project, None, old, new, span_allowance(modules, costs, new - old))
+        old, new = peak(before_dir / 'files' / project), peak(directory)
+        if old is not None and new is not None:
+            allowances = {c.module: stock_allowance(c, costs) for c in modules if c.metric == 'memory'}
+            yield Change(PROJECT_MEMORY, project, None, old, new, peak_allowance(directory, allowances))
 
 
 def regression(change):
-    percent, floor = LIMITS[change.metric]
+    percent, floor = LIMITS[PROJECT_METRIC.get(change.metric, change.metric)]
     increase = change.increase - change.allowed
     return increase > floor and 100 * increase > change.before * percent
 
@@ -137,7 +180,7 @@ def stock_costs(repo, base, head):
             if len(fields) != 5:
                 raise ValueError(f'invalid stock cost trailer: {line}')
             project, module, metric, amount, reason = fields
-            if metric not in LIMITS or not amount.isascii() or not amount.isdecimal() or int(amount) <= 0:
+            if metric not in MODULE_METRICS or not amount.isascii() or not amount.isdecimal() or int(amount) <= 0:
                 raise ValueError(f'invalid stock cost trailer: {line}')
             key = f'{metric} {project} {module}'
             bound = int(amount)
@@ -157,3 +200,18 @@ def comparable_projects(before, after):
         return set()
     return {part.removeprefix('perf-') for part, cpu in a.items()
             if part.startswith('perf-') and cpu and not cpu.startswith(',') and b.get(part) == cpu}
+
+
+def full_projects(before, after):
+    """Complete full-project parts and whether they used the same CPU model and VM size."""
+    a, b = cpu_settings(before), cpu_settings(after)
+    if any(not a.get(field) or a[field] != b.get(field) for field in ('target', 'native')):
+        return {}
+    completed = []
+    for run in (before, after):
+        path = run / 'complete.txt'
+        completed.append(set(path.read_text().split()) if path.is_file() else set())
+    return {part.removeprefix('files-'): a[part] == b[part]
+            for part in sorted(completed[0] & completed[1])
+            if part.startswith('files-') and a.get(part) and b.get(part)
+            and not (a[part].startswith(',') or b[part].startswith(','))}

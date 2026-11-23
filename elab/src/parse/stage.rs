@@ -206,18 +206,18 @@ fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &P
                 Err(_) => "postponed".into(),
             };
             let fx: Vec<String> = effects.parser.iter().map(|p| match p {
-                ParserEffect::Register(en, _) => format!("register {en:?}"),
-                ParserEffect::PushScope => "push".into(),
-                ParserEffect::PopScope => "pop".into(),
-                ParserEffect::EndLocalScope(d) => format!("end_local_scope {d}"),
-                ParserEffect::Activate(ns) => format!("activate {}", e.m.st.names.display(*ns)),
+                ParserEffect::Register(en, ..) => format!("register {en:?}"),
+                ParserEffect::PushScope(_) => "push".into(),
+                ParserEffect::PopScope(_) => "pop".into(),
+                ParserEffect::EndLocalScope(d, _) => format!("end_local_scope {d}"),
+                ParserEffect::Activate(ns, _) => format!("activate {}", e.m.st.names.display(*ns)),
             }).collect();
             eprintln!("{m} command {idx} {kind}: {res}; effects {fx:?}");
         }
         for p in effects.parser {
             let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot: None };
             match p {
-                ParserEffect::Register(entry, scope) => {
+                ParserEffect::Register(entry, scope, _) => {
                     match f.register(ps, &mut src, &entry, scope) {
                         Ok(added) => {
                             for (entry, scope) in added {
@@ -231,10 +231,10 @@ fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &P
                         Err(x) => r.error = Some(format!("command {idx}: {x}")),
                     }
                 }
-                ParserEffect::PushScope => f.push_scope(),
-                ParserEffect::PopScope => f.pop_scope(),
-                ParserEffect::EndLocalScope(d) => f.end_local_scope(d),
-                ParserEffect::Activate(ns) => f.activate(ns),
+                ParserEffect::PushScope(_) => f.push_scope(),
+                ParserEffect::PopScope(_) => f.pop_scope(),
+                ParserEffect::EndLocalScope(d, _) => f.end_local_scope(d),
+                ParserEffect::Activate(ns, _) => f.activate(ns),
             }
         }
         // The parser state the command leaves against stock's.

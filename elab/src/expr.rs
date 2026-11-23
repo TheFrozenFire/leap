@@ -382,10 +382,8 @@ pub struct Base<'a> {
 /// [`crate::env::Store::persist`] copies there outlives the declaration that made it. Persisted terms have ids
 /// from `base + LOCAL_CAP`, after the declaration's own.
 pub const PERSIST_BASE: u32 = 1 << 30;
-/// The number of terms after the environment's that a declaration, or the ingest of an environment, makes at most,
-/// and the number the persistent segment holds at most.
+/// The index range reserved for terms local to a declaration or the ingest of an environment.
 pub const LOCAL_CAP: usize = 1 << 28;
-pub const PERSIST_CAP: usize = 1 << 24;
 
 /// The terms (or their data) made after the environment: a declaration's from index 0, the persisted ones from
 /// `LOCAL_CAP`, in one mapping whose pages are committed when written, so one subtraction finds either.
@@ -393,19 +391,20 @@ struct Slab<T: Copy> {
     ptr: *mut T,
     len: usize,
     plen: usize,
+    persistent_capacity: usize,
     /// Largest local prefix truncated since unused pages were returned to the OS.
     truncated: usize,
 }
 
 impl<T: Copy> Slab<T> {
-    fn new() -> Slab<T> {
-        let bytes = (LOCAL_CAP + PERSIST_CAP) * std::mem::size_of::<T>();
+    fn new(persistent_capacity: usize) -> Slab<T> {
+        let bytes = (LOCAL_CAP + persistent_capacity) * std::mem::size_of::<T>();
         // SAFETY: an anonymous private mapping, owned by the slab and unmapped when it is dropped.
         let p = unsafe {
             libc::mmap(std::ptr::null_mut(), bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0)
         };
         assert!(p != libc::MAP_FAILED, "mapping the term store");
-        Slab { ptr: p as *mut T, len: 0, plen: 0, truncated: 0 }
+        Slab { ptr: p as *mut T, len: 0, plen: 0, persistent_capacity, truncated: 0 }
     }
     #[inline(always)]
     fn at(&self, i: usize) -> &T {
@@ -443,7 +442,7 @@ impl<T: Copy> Slab<T> {
         self.truncated = self.len;
     }
     fn persisted_capacity_bytes(&self) -> usize {
-        PERSIST_CAP * std::mem::size_of::<T>()
+        self.persistent_capacity * std::mem::size_of::<T>()
     }
 
     fn map_persisted(&mut self, file: &std::fs::File, offset: usize) -> std::io::Result<()> {
@@ -483,7 +482,8 @@ impl<T: Copy> Slab<T> {
         unsafe { std::slice::from_raw_parts(self.ptr.add(LOCAL_CAP), self.plen) }
     }
     fn persist(&mut self, x: T) {
-        // SAFETY: inside the mapping's persistent part; the caller checks `PERSIST_CAP`.
+        debug_assert!(self.plen < self.persistent_capacity);
+        // SAFETY: the caller reserves this index in the mapping's persistent part.
         unsafe { self.ptr.add(LOCAL_CAP + self.plen).write(x) };
         self.plen += 1;
     }
@@ -492,7 +492,7 @@ impl<T: Copy> Slab<T> {
 impl<T: Copy> Drop for Slab<T> {
     fn drop(&mut self) {
         // SAFETY: the mapping made in `new`, with its size.
-        unsafe { libc::munmap(self.ptr as *mut libc::c_void, (LOCAL_CAP + PERSIST_CAP) * std::mem::size_of::<T>()) };
+        unsafe { libc::munmap(self.ptr as *mut libc::c_void, (LOCAL_CAP + self.persistent_capacity) * std::mem::size_of::<T>()) };
     }
 }
 
@@ -627,16 +627,20 @@ impl Exprs {
     pub fn new(base: Base<'static>, bignats: Vec<BigUint>, strs: Vec<Box<str>>, kvs: Vec<Box<[(Name, KVal)]>>) -> Exprs {
         assert_eq!(base.nodes.len(), base.info.len(), "a base with a node count unlike its info count");
         assert_eq!(base.nodes.len(), base.properties.len());
-        let base_len = base.nodes.len() as u32;
+        let base_len = u32::try_from(base.nodes.len()).expect("the base fits in an expression ID");
+        let first_persisted = base_len.checked_add(LOCAL_CAP as u32).expect("space for local expression IDs");
+        // Keep the rest of the expression ID space available. The reservation and backing file are sparse.
+        let persistent_capacity = (FRONT_EMPTY - first_persisted) as usize;
+        assert!(persistent_capacity > 0, "space for persistent expression IDs");
         let mut e = Exprs {
             base_nodes: base.nodes,
             base_info: base.info,
             base_properties: base.properties,
             base_table: base.table,
             base_id_mask: index_mask(base_len),
-            nodes: Slab::new(),
-            properties: Slab::new(),
-            local_hashes: Slab::new(),
+            nodes: Slab::new(persistent_capacity),
+            properties: Slab::new(persistent_capacity),
+            local_hashes: Slab::new(0),
             persistent_page_size: None,
             local: LocalTable::new(),
             ptable: LocalTable::new(),
@@ -970,7 +974,7 @@ impl Exprs {
             Ok(idx) => return Some(Expr(self.persist_start() + idx)),
             Err(slot) => slot,
         };
-        if self.nodes.plen >= PERSIST_CAP {
+        if self.nodes.plen == self.nodes.persistent_capacity {
             return None;
         }
         let properties = self.compute_properties(lv, &n);
@@ -1268,6 +1272,23 @@ mod tests {
     }
 
     #[test]
+    fn file_backing_covers_the_last_persistent_expression_id() {
+        let mut st = crate::env::Store::empty();
+        st.ex.back_persisted_terms(&std::env::temp_dir()).unwrap();
+        let i = LOCAL_CAP + st.ex.nodes.persistent_capacity - 1;
+        assert_eq!(st.ex.persist_start() as usize + i - LOCAL_CAP, (FRONT_EMPTY - 1) as usize);
+        // Only these pages are touched. The slab still has an empty logical persistent prefix.
+        unsafe {
+            let node = st.ex.nodes.ptr.add(i);
+            let property = st.ex.properties.ptr.add(i);
+            node.write(StoredNode::pack(Node::of(E::BVar(7))));
+            property.write(8);
+            assert_eq!(node.read().unpack().view(), E::BVar(7));
+            assert_eq!(property.read(), 8);
+        }
+    }
+
+    #[test]
     fn persisted_applications_keep_large_bound_variable_ranges_across_index_growth() {
         let mut st = crate::env::Store::empty();
         let variable = st.bvar(1024);
@@ -1321,7 +1342,7 @@ mod tests {
 
     #[test]
     fn slab_reclamation_preserves_live_partial_pages_and_persisted_terms() {
-        let mut slab = Slab::<u64>::new();
+        let mut slab = Slab::<u64>::new(1);
         let count = (4 << 20) / 8;
         let kept = (2 << 20) / 8 + 3;
         for i in 0..count { slab.push(i as u64 + 1); }

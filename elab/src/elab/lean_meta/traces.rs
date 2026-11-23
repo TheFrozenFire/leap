@@ -12,9 +12,8 @@ pub(super) fn begin_profile<C: Core>(rt: &mut Rt<MetaHost<C>>) -> lean_rt::inter
 }
 
 pub(crate) fn finish_profile<C: Core>(elab: &mut Elab<C>, name: &str) -> Result<(), String> {
-    let Some(meta) = Meta::<C>::get() else { return Ok(()) };
+    let Some(mut meta) = Meta::enter(elab) else { return Ok(()) };
     let rt = &mut meta.rt;
-    let caller = std::mem::replace(&mut rt.host.elab, elab);
     // The server prints its URL before waiting for a request.
     let console = std::mem::replace(&mut rt.host.console_to_process, true);
     let result = (|| {
@@ -25,12 +24,29 @@ pub(crate) fn finish_profile<C: Core>(elab: &mut Elab<C>, name: &str) -> Result<
         env::est_value(rt, result as O, "export the frontend profile").map(dec)
     })();
     rt.host.console_to_process = console;
-    rt.host.elab = caller;
+    drop(meta);
     result.map_err(|Trap(message)| message)
 }
 
 #[derive(Default)]
 pub(in crate::elab) struct Traces(Option<Box<Captured>>);
+
+/// The `TraceElem`s of the array `traces` (borrowed) a Lean run added, the current command's.
+pub(super) fn retain_frame_traces<C: Core>(rt: &mut Rt<MetaHost<C>>, traces: O) -> lean_rt::interp::R<()> {
+    let n = unsafe { array_size(traces) };
+    if n == 0 { return Ok(()); }
+    let mut captured = rt.elab().traces.0.take().unwrap_or_default();
+    let mut result = Ok(());
+    for i in 0..n {
+        let t = unsafe { array_get(traces, i) };
+        match captured.objects.copy(rt, unsafe { Ref::from_raw(t) }) {
+            Ok(copy) => captured.entries.push(env::State(copy.into_raw())),
+            Err(e) => { result = Err(e); break; }
+        }
+    }
+    rt.elab().traces.0 = Some(captured);
+    result
+}
 
 #[derive(Default)]
 struct Captured {
@@ -93,6 +109,7 @@ pub(in crate::elab) enum Part<'a> {
     Values(&'a rustc_hash::FxHashMap<Name, Expr>),
     Default(Expr, &'a [Name]),
     Exception(&'a crate::meta::Ex),
+    Syntaxes(&'a [Syntax]),
 }
 
 impl Part<'_> {
@@ -151,6 +168,7 @@ impl Part<'_> {
                 inc(ex);
                 (15, ex)
             }
+            Self::Syntaxes(ss) => (16, arr(&ss.iter().map(|s| syntax::to_lean(host, s)).collect::<Vec<_>>())),
         };
         Ok(syntax::mk(tag, &[field]))
     }
@@ -191,7 +209,7 @@ pub(super) fn emit_meta<C: Core>(
         unsafe { *cell_val(cell) = updated; }
         dec(state);
     } else {
-        let captured = rt.host.elab().traces.0.get_or_insert_with(Default::default);
+        let captured = rt.elab().traces.0.get_or_insert_with(Default::default);
         captured.entries.extend(entries);
     }
     Ok(())
@@ -199,10 +217,9 @@ pub(super) fn emit_meta<C: Core>(
 
 impl<C: Core> Elab<C> {
     pub(in crate::elab) fn trace_enabled(&mut self, class: &str) -> crate::meta::R<bool> {
-        let Some(meta) = Meta::<C>::get() else { return Ok(false) };
         let name = self.m.n(class);
+        let Some(mut meta) = Meta::enter(self) else { return Ok(false) };
         let rt = &mut meta.rt;
-        let caller = std::mem::replace(&mut rt.host.elab, self);
         let result = (|| {
             let opts = env::State(options::caller(rt)? as O);
             let name = env::State(syntax::lean_name(&mut rt.host, name));
@@ -211,7 +228,7 @@ impl<C: Core> Elab<C> {
             let value = env::State(env::est_value(rt, result as O, "read trace option")?);
             Ok(unbx(value.0) != 0)
         })();
-        rt.host.elab = caller;
+        drop(meta);
         result.map_err(|Trap(s)| crate::meta::Ex::error(s))
     }
 
@@ -219,11 +236,10 @@ impl<C: Core> Elab<C> {
         let events = self.m.take_meta_traces();
         if events.is_empty() { return Ok(()); }
         let reference = self.get_ref().clone();
-        let meta = Meta::<C>::get().ok_or_else(|| crate::meta::Ex::error("tracing requires the Lean meta layer"))?;
+        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("tracing requires the Lean meta layer"))?;
         let rt = &mut meta.rt;
-        let caller = std::mem::replace(&mut rt.host.elab, self);
         let result = emit_meta(rt, &reference, events);
-        rt.host.elab = caller;
+        drop(meta);
         result.map_err(|Trap(s)| crate::meta::Ex::error(s))
     }
 
@@ -313,9 +329,8 @@ impl<C: Core> Elab<C> {
             }
         }
         roots.extend(node.as_ref().and_then(|n| n.value));
-        let meta = Meta::<C>::get().ok_or_else(|| crate::meta::Ex::error("tracing requires the Lean meta layer"))?;
+        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("tracing requires the Lean meta layer"))?;
         let rt = &mut meta.rt;
-        let caller = std::mem::replace(&mut rt.host.elab, self);
         let result = messages::run_frame(rt, &reference, ctx, &roots, |rt, spec| {
             let parts = parts.iter().map(|p| p.object(rt).map(env::State)).collect::<lean_rt::interp::R<Vec<_>>>()?;
             let parts = parts.into_iter().map(env::State::into_object).collect::<Vec<_>>();
@@ -334,26 +349,28 @@ impl<C: Core> Elab<C> {
             }));
             rt.call_borrowing(f, &[spec as u64, name.0 as u64, parts.0 as u64, node.0 as u64, bx(0) as u64])
         }).and_then(|value| {
-            let captured = self.traces.0.get_or_insert_with(Default::default);
-            captured.entries.push(env::State(captured.objects.copy(rt, unsafe { Ref::from_raw(value.0) })?.into_raw()));
-            Ok(())
+            let mut captured = rt.elab().traces.0.take().unwrap_or_default();
+            let copied = captured.objects.copy(rt, unsafe { Ref::from_raw(value.0) })
+                .map(|copy| captured.entries.push(env::State(copy.into_raw())));
+            rt.elab().traces.0 = Some(captured);
+            copied
         });
-        rt.host.elab = caller;
+        drop(meta);
         result.map_err(|Trap(s)| crate::meta::Ex::error(s))
     }
 
     pub(in crate::elab) fn flush_traces(&mut self, reference: &Syntax, traces: Traces) -> crate::meta::R<()> {
         let Some(traces) = traces.0 else { return Ok(()) };
-        let meta = Meta::<C>::get().expect("the layer that captured the traces");
+        let lctx = self.m.lctx();
+        let mut meta = Meta::enter(self).expect("the layer that captured the traces");
         let rt = &mut meta.rt;
-        let caller = std::mem::replace(&mut rt.host.elab, self);
-        let result = messages::run_frame(rt, reference, self.m.lctx(), &[], |rt, spec| {
+        let result = messages::run_frame(rt, reference, lctx, &[], |rt, spec| {
             let entries = traces.entries.into_iter().map(env::State::into_object).collect::<Vec<_>>();
             let entries = env::State(lean_rt::prims::array::mk_array(&entries));
             let f = fun(rt, "Leap.flushNativeTraces");
             rt.call_borrowing(f, &[spec as u64, entries.0 as u64, bx(0) as u64])
         });
-        rt.host.elab = caller;
+        drop(meta);
         result.map(drop).map_err(|Trap(s)| crate::meta::Ex::error(s))
     }
 }

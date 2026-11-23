@@ -85,11 +85,7 @@ impl Stripe {
         }
         super::driver::enter_module(cx, module);
         let path = dir.join("module.entries");
-        if !crate::elab::lean_meta::restore_module_entries(&mut cx.e, module, &path).expect("read module entries") {
-            // Postponed compilation uses the producer's live environment. Reconstruct it by
-            // elaborating this import in this worker, keeping its recorded result.
-            return false;
-        }
+        crate::elab::lean_meta::restore_module_entries(&mut cx.e, module, &path).expect("read module entries");
         let meta = &mut cx.e.m;
         let ms = meta.modules.as_ref().expect("the build's modules");
         let index = ms.current.expect("the module entered");
@@ -126,7 +122,13 @@ impl Stripe {
         kernel.begin_module(index, imports).expect("enter checkpoint module in kernel");
         kernel.check(&meta.st, &meta.env, &checked).expect("check checkpoint module");
         let refusals = kernel.take_refusals();
-        assert!(refusals.is_empty(), "{module}: kernel refused {} checkpoint declarations", refusals.len());
+        if !refusals.is_empty() {
+            let refused: Vec<String> = refusals.iter().map(|r| {
+                let name = r.name(&mut meta.st);
+                format!("{}: {}", meta.st.names.display(name), r.message)
+            }).collect();
+            panic!("{module}: kernel refused {} checkpoint declarations:\n{}", refused.len(), refused.join("\n"));
+        }
         kernel.commit_module().expect("commit checkpoint module");
         meta.kernel_pending.clear();
         for line in std::str::from_utf8(&read(&dir, "module.jsonl")).expect("UTF-8 records").lines() {

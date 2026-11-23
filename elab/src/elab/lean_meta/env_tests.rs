@@ -118,7 +118,7 @@ fn tag_attributes_match_lean_for_present_absent_and_local_names() {
         super::super::set_imports(&["Lean".into()]);
         let mut layer = super::super::Meta::<Native>::load().expect("meta image");
         let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
-        layer.rt.host.elab = &mut elab;
+        layer.rt.host.set_test_elab(&mut elab);
         let rt = &mut layer.rt;
         let env_root = environment(rt, Name::ANON).unwrap();
         let env = env_root.0;
@@ -160,7 +160,7 @@ fn tag_attributes_match_lean_for_present_absent_and_local_names() {
         }
         assert!(present > 0);
         dec(absent); dec(local);
-        rt.host.elab = std::ptr::null_mut();
+        rt.host.set_test_elab(std::ptr::null_mut());
     }).unwrap().join().unwrap();
 }
 
@@ -176,7 +176,7 @@ fn check_attribute_declarations() {
     let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
     let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
     elab.in_file = true;
-    layer.rt.host.elab = &mut elab;
+    layer.rt.host.set_test_elab(&mut elab);
     let rt = &mut layer.rt;
     let parent = elab.n("AttributeFixture.identity");
     let theorem = elab.n("AttributeFixture.identity.congr_simp");
@@ -210,7 +210,7 @@ fn check_attribute_declarations() {
         dec(result);
         assert!(elab.m.find(theorem).is_none());
         assert!(elab.effects.consts.is_empty());
-        assert_eq!(rt.host.exts.epoch, 0);
+        assert_eq!(rt.host.exts.epoch(), 0);
     }
     rt.host.realizing = vec![Some(parent)];
     let result = add_decl_in(rt, &args).unwrap() as O;
@@ -226,7 +226,7 @@ fn check_attribute_declarations() {
     dec(state);
     dec(decl);
     rt.host.hs.end_declaration();
-    rt.host.elab = std::ptr::null_mut();
+    rt.host.set_test_elab(std::ptr::null_mut());
 }
 
 #[test]
@@ -308,7 +308,7 @@ fn parametric_attribute_queries_match_lean_for_both_export_orders() {
         super::super::set_imports(&["Lean".into()]);
         let mut layer = super::super::Meta::<Native>::load().expect("meta image");
         let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
-        layer.rt.host.elab = &mut elab;
+        layer.rt.host.set_test_elab(&mut elab);
         let rt = &mut layer.rt;
         let env_root = environment(rt, Name::ANON).unwrap();
         let env = env_root.0;
@@ -351,7 +351,7 @@ fn parametric_attribute_queries_match_lean_for_both_export_orders() {
                         let actual = rt.call_borrowing(f, &args).unwrap() as O;
                         assert_eq!(is_scalar(actual), is_scalar(expected), "{attr_name}");
                         if !is_scalar(actual) {
-                            assert!(unsafe { lean_rt::name::name_eq(ctor_get(actual, 0), ctor_get(expected, 0)) });
+                            assert!(unsafe { lean_rt::name::name_eq(Ref::from_raw(ctor_get(actual, 0)), Ref::from_raw(ctor_get(expected, 0))) });
                         }
                         dec(expected); dec(actual);
                     }
@@ -361,7 +361,7 @@ fn parametric_attribute_queries_match_lean_for_both_export_orders() {
         }
         assert!(present > 0);
         dec(local); dec(absent);
-        rt.host.elab = std::ptr::null_mut();
+        rt.host.set_test_elab(std::ptr::null_mut());
     }).unwrap().join().unwrap();
 }
 
@@ -387,6 +387,29 @@ fn ordered_entries_release_each_project_field_when_the_last_reader_leaves() {
 }
 
 #[test]
+fn ordered_entries_share_only_closed_empty_fields_and_preserve_reader_updates() {
+    let literal = empty_array_literal();
+    let mut cache = None;
+    let left = OrderedEntries::in_view(&[literal; 3], Vec::new(), true, &mut cache);
+    let right = OrderedEntries::in_view(&[literal; 3], Vec::new(), true, &mut cache);
+    assert_eq!(left.array.0, right.array.0);
+    let reader = unsafe { Obj::from_raw(left.array.clone().into_object()) };
+    let changed = lean_rt::prims::array::set_core(reader, 1, Obj::scalar(3));
+    assert_eq!(unsafe { array_get(changed.borrow().raw(), 1) }, bx(3));
+    assert_eq!(unsafe { array_get(right.array.0, 1) }, literal);
+
+    let short = OrderedEntries::in_view(&[literal; 2], Vec::new(), true, &mut cache);
+    assert_eq!(unsafe { array_size(short.array.0) }, 2);
+    assert_eq!(unsafe { array_size(right.array.0) }, 3);
+    let local = State(lean_rt::prims::array::mk_array(&[]));
+    let mixed = OrderedEntries::in_view(&[literal, local.0], vec![local.0], false, &mut cache);
+    assert_ne!(short.array.0, mixed.array.0);
+    assert_eq!(unsafe { array_get(mixed.array.0, 1) }, local.0);
+    drop(mixed);
+    assert_eq!(unsafe { (*local.0).rc }, 1);
+}
+
+#[test]
 fn forwarding_an_installation_keeps_the_inner_snapshot_and_reuse_gets_a_new_binding() {
     let mut exts = Exts::default();
     let name = Name(42);
@@ -396,7 +419,7 @@ fn forwarding_an_installation_keeps_the_inner_snapshot_and_reuse_gets_a_new_bind
     let inner_binding = exts.added_at[&name.0].clone();
     let outer_epoch = exts.enter_constants_epoch(Name(2), 0, &[name]);
     let outer = State(constants_object(&exts, outer_epoch, &exts.added_at));
-    let outer_binding = exts.added_at.remove(&name.0).unwrap();
+    let outer_binding = exts.added_at.remove(name.0).unwrap();
     assert!(std::rc::Rc::ptr_eq(&inner_binding.retired, &outer_binding.retired));
     let reused = exts.enter_constants_epoch(Name(2), 0, &[name]);
     assert!(exts.hidden_at(root.0, name));
@@ -429,4 +452,49 @@ fn discarding_realization_aliases_preserves_live_installations() {
     assert!(exts.hidden_at(root.0, earlier));
     assert!(exts.retract_binding(speculative.0, prior, restored).is_some());
     assert!(!exts.added_at.contains_key(&speculative.0));
+}
+
+/// Retracting what an environment does not see finds every binding a scan of all of them finds, however the
+/// environments Lean code returns to branch, and leaves the others as they were.
+#[test]
+fn retracting_unseen_bindings_matches_a_full_scan() {
+    let mut state = 0x243f_6a88_85a3_08d3_u64;
+    let mut below = move |n: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % n as u64) as usize
+    };
+    let module = Name(2);
+    let mut exts = Exts::default();
+    // The constants of the environment at each epoch, by epoch.
+    let mut envs = vec![State(constants_object(&exts, 0, &exts.added_at))];
+    for _ in 0..4000 {
+        let last = exts.epoch();
+        let recent = |below: &mut dyn FnMut(usize) -> usize| match below(4) {
+            0 | 1 => last,
+            2 => last - below(last.min(4) + 1),
+            _ => below(last + 1),
+        };
+        if below(3) == 0 {
+            // A frame or command ends in an environment Lean code restored.
+            let seen = recent(&mut below);
+            let epoch0 = if below(2) == 0 { 0 } else { below(last + 1) };
+            let restored = unsafe { &*(external_data(envs[seen].0) as *const Constants) };
+            let unseen: rustc_hash::FxHashSet<u32> = exts.added_at.iter()
+                .filter(|(_, b)| b.epoch > epoch0 && !exts.sees_epoch(seen, b.epoch)).map(|(&n, _)| n).collect();
+            let before = exts.added_at.map.clone();
+            exts.retract_unseen(epoch0, seen, restored, &|_| false);
+            for (n, b) in before.iter().filter(|(n, _)| !unseen.contains(n)) {
+                let now = &exts.added_at[n];
+                assert!(now.epoch == b.epoch && std::rc::Rc::ptr_eq(&now.retired, &b.retired));
+            }
+            assert!(exts.added_at.iter().all(|(_, b)| b.epoch <= epoch0 || exts.sees_epoch(seen, b.epoch)));
+        } else {
+            let parent = recent(&mut below);
+            let names: Vec<Name> = (0..1 + below(3)).map(|_| Name(10 + below(300) as u32)).collect();
+            let epoch = exts.enter_constants_epoch(module, parent, &names);
+            envs.push(State(constants_object(&exts, epoch, &exts.added_at)));
+        }
+    }
 }

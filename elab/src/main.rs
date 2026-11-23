@@ -53,7 +53,7 @@ fn command() {
                 traces => (None, traces),
             };
             tactic_dump::init(&build::layout::source(p(2), &args[7]), p(6), args[8].parse().expect("START"), args[9].parse().expect("END"), traces);
-            build::driver::build(p(2), p(3), p(4), p(5), std::path::Path::new(""), p(6), &args[7..8], bootstrap, None, false);
+            build::driver::build(p(2), p(3), p(4), p(5), std::path::Path::new(""), p(6), &args[7..8], bootstrap, None);
         }
         Some("measure-memory") => {
             assert!(args.len() >= 4, "measure-memory OUT PROGRAM [ARG…]");
@@ -61,15 +61,21 @@ fn command() {
             let code = build::memory::measure_command(std::path::Path::new(out), &args[3..]).expect("measure command memory");
             std::process::exit(code);
         }
-        Some("build") => std::process::exit(build::recovery::supervise(&args[2..])),
+        Some("build") => {
+            let counter = instr::ProcessTree::start();
+            let status = build::recovery::supervise(&args[2..]);
+            if let Some(total) = counter.count() {
+                eprintln!("file build process tree: {:.3} G instructions", total as f64 / 1e9);
+            }
+            std::process::exit(status);
+        }
         Some("build-worker") => {
             lean_rt::obj::prepare_file_build_allocator();
-            // build PROJECT EXPORT META PARSE KERNEL OUT [--parser-bootstrap EXPORT] [--compile-targets] [MODULE…]: build every module of
+            // build PROJECT EXPORT META PARSE KERNEL OUT [--parser-bootstrap EXPORT] [MODULE…]: build every module of
             // the project checked out at PROJECT, or the named ones and the project modules they import (build/driver.rs).
             let p = |i: usize| std::path::Path::new(&args[i]);
             let mut parser_bootstrap = None;
             let mut lake_workspace = None;
-            let mut compile_targets = false;
             let mut only = Vec::new();
             let mut i = 8;
             while i < args.len() {
@@ -79,15 +85,12 @@ fn command() {
                 } else if args[i] == "--lake-workspace" {
                     lake_workspace = Some(p(i + 1));
                     i += 2;
-                } else if args[i] == "--compile-targets" {
-                    compile_targets = true;
-                    i += 1;
                 } else {
                     only.push(args[i].clone());
                     i += 1;
                 }
             }
-            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7), &only, parser_bootstrap, lake_workspace, compile_targets);
+            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7), &only, parser_bootstrap, lake_workspace);
         }
         Some("equiv") => {
             // equiv STOCK.bin OURS.bin [STOCK.jsonl OURS.jsonl]
@@ -387,8 +390,7 @@ pub fn load(env_dir: &str) -> meta::Meta {
     let data_names = st.names.len() as u32;
     let mut m = meta::Meta::new(st, env, info);
     m.data_names = data_names;
-    m.inst_trie = std::mem::take(&mut m.info.inst_trie);
-    m.prepare_instance_indexes();
+    m.initialize_instance_view();
     m.st.lv.checkpoint();
     m.st.ex.set_checkpoint();
     m

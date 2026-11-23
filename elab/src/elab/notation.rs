@@ -22,10 +22,12 @@ enum OpKind {
 }
 
 enum Tree {
-    Term(Syntax, Expr),
+    /// A leaf, with the info trees its elaboration made (`getResetInfoTrees`), which `toExprCore` puts back.
+    Term(Syntax, Vec<super::info_tree::Tree>, Expr),
     BinOp(Syntax, OpKind, Expr, Box<Tree>, Box<Tree>),
     UnOp(Syntax, Expr, Box<Tree>),
-    Macro(Syntax, Box<Tree>),
+    /// A macro's step: the syntax and its expansion.
+    Macro(Syntax, Syntax, Box<Tree>),
 }
 
 #[derive(Default)]
@@ -90,6 +92,10 @@ impl<C: Core> Elab<C> {
         {
             if k == kk.app {
                 return self.elab_app_stx(stx, expected);
+            }
+            // Lean's `elabPipeProj`, under `universeConstraintsCheckpoint`.
+            if k == kk.pipe_proj {
+                return self.universe_constraints_checkpoint(|me| me.elab_atom(stx, expected));
             }
             if k == kk.explicit && !stx.arg(1).is_ident() && stx.arg(1).kind() != kk.explicit_univ && stx.arg(1).kind() != kk.proj {
                 let term = stx.arg(1);
@@ -224,7 +230,7 @@ impl<C: Core> Elab<C> {
             cs.retain(|&c| self.exists(c));
             return match cs[..] {
                 [c] => Ok(self.name_to_expr(c)),
-                [] => err(format!("unknown constant {}", self.m.st().names.display(n))),
+                [] => self.with_ref(&id, |me| Err(Ex::Error(me.unknown_constant(n)))),
                 _ => err(format!("ambiguous identifier {}", self.m.st().names.display(n))),
             };
         }
@@ -273,6 +279,17 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.anonymous_ctor {
             return self.elab_anonymous_ctor(stx, expected);
+        }
+        if k == kk.named_pattern {
+            // `elabNamedPatternErr`.
+            return self.throw_msg(crate::md!["`<identifier>@<term>` is a named pattern and can only be used in pattern matching contexts", MsgData::indent_d(MsgData::Syntax(stx.clone()))]);
+        }
+        if k == kk.cdot {
+            // `elabBadCDot`: a `.` may be an attempt to complete an identifier from the expected type.
+            if stx.arg(0).atom_val() == Some(".") {
+                self.push_info_leaf(super::info_tree::Info::DotCompletion { stx: stx.clone(), name: Name::ANON, lctx: self.m.lctx(), expected });
+            }
+            return err("invalid occurrence of `·` notation, it must be surrounded by parentheses (e.g. `(· + 1)`)");
         }
         if k == kk.fun_ {
             return self.elab_fun(stx, expected);
@@ -334,7 +351,9 @@ impl<C: Core> Elab<C> {
             if self.m.opts().legacy_do {
                 return err("invalid use of `(<- ...)`, must be nested inside a 'do' expression");
             }
-            return err(format!("Nested action `{}` must be nested inside a `do` expression.", self.text(stx)));
+            // `throwErrorAt stx m!"Nested action `{stx}` …"`: the syntax as Lean formats it.
+            let data = crate::md!["Nested action `", crate::meta::msg_data::MsgData::Syntax(stx.clone()), "` must be nested inside a `do` expression."];
+            return self.with_ref(stx, |me| me.throw_msg(data));
         }
         if k == kk.calc {
             return self.elab_calc(stx, expected);
@@ -475,17 +494,40 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.elab_builtin_term(stx, expected) {
             return r;
         }
-        // `elabTermAux`'s `expandMacroImpl?`: a macro the command's expansion did not reach (syntax Lean code
-        // elaborates), expanded with the fresh scope its try takes and its expansion elaborated.
+        Err(Ex::UnsupportedSyntax)
+    }
+
+    /// The rest of Lean's `elabTermAux` for a term no native elaborator takes (`elab_dispatch`'s
+    /// `Ex::UnsupportedSyntax`): a macro the command's expansion did not reach (syntax Lean code elaborates),
+    /// expanded (`expandMacroImpl?`, its error propagating) and its expansion elaborated; else Lean's elaborators of
+    /// the kind in `elabUsingElabFns`, recovered under `errToSorry` (`elabUsingElabFnsAux`); else its error for a
+    /// kind without elaborators, which `errToSorry` does not turn into `sorry`. `saved` is the state to postpone from.
+    pub(super) fn elab_term_without_builtin(&mut self, stx: &Syntax, expected: Option<Expr>, saved: Option<&super::app::ElabSaved<C>>) -> R<Expr> {
         match self.lean_meta_expand_macro(stx) {
-            Some(Ok(x)) => return self.elab_term(&x, expected, true, true),
-            Some(Err(m)) => return err(m),
+            Some(Ok(x)) => return self.with_macro_expansion_info(stx, &x, |me| me.elab_term(&x, expected, true, true)),
+            Some(Err(e)) => return Err(e),
             None => {}
         }
-        if let Some(r) = self.lean_meta_term(stx, expected) {
-            return r;
+        let k = stx.kind();
+        let kind = if stx.is_ident() { self.m.st().names.of("ident") } else { k };
+        let r = self.with_term_info_context(super::info_tree::Elaborator::TermKind(kind), stx, expected, |me| {
+            match (me.lean_meta_term(stx, expected), saved) {
+                (None, _) => Err(Ex::UnsupportedSyntax),
+                (Some(Err(Ex::Postpone)), Some(s)) if me.may_postpone => {
+                    me.restore_elab(s);
+                    me.postpone_elab(stx, expected)
+                }
+                (Some(r), _) => me.recover_elab_fn(r, expected),
+            }
+        });
+        match r {
+            Err(Ex::UnsupportedSyntax) => {
+                use crate::meta::msg_data::MsgData;
+                self.throw_msg(crate::md!["elaboration function for `", MsgData::Name(k), "` has not been implemented",
+                    MsgData::Nest(2, Box::new(crate::md![MsgData::Line, MsgData::Syntax(stx.clone())]))])
+            }
+            r => r,
         }
-        err(format!("unsupported syntax {}", self.m.st().names.display(k)))
     }
 
     /// Lean's `elabDefaultOrNonempty`: `default` of the expected type (`Inhabited`), else `Classical.ofNonempty`
@@ -692,13 +734,24 @@ impl<C: Core> Elab<C> {
             None
         };
         self.synthesize(Postpone::Yes)?;
-        let mut heq = self.with_synthesize(|elab| elab.elab(&stx.arg(0), None))?;
-        let ht = self.m.infer(heq)?;
-        let ht = self.m.instantiate_mvars(ht);
-        let ht = if self.m.st_ref().head_const(ht) == Some(self.m.k().eq) { ht } else { self.m.whnf(ht) };
-        let (f, args) = self.m.st().app_args(ht);
+        let mut heq = self.without_err_to_sorry(|elab| {
+            elab.with_synthesize(|elab| elab.elab(&stx.arg(0), None))
+        })?;
+        let heq_type = self.m.infer(heq)?;
+        let heq_type = self.m.instantiate_mvars(heq_type);
+        let reduced = if self.m.st_ref().head_const(heq_type) == Some(self.m.k().eq) { heq_type } else { self.m.whnf(heq_type) };
+        let (f, args) = self.m.st().app_args(reduced);
         if self.m.st().const_name(f) != Some(self.m.k().eq) || args.len() != 3 {
-            return err("invalid `▸` notation, equality expected");
+            use crate::meta::msg_data::MsgData;
+            let mut parts = vec![
+                "invalid `▸` notation, argument".into(),
+                MsgData::indent_expr(heq),
+                "\nhas type".into(),
+                MsgData::indent_expr(heq_type),
+                "\nequality expected".into(),
+            ];
+            parts.extend(self.auto_implicit_failure_hint(heq, "an equality"));
+            return self.throw_msg(MsgData::Compose(parts));
         }
         let (alpha, mut lhs, mut rhs) = (args[0], args[1], args[2]);
         match expected {
@@ -1148,10 +1201,19 @@ impl<C: Core> Elab<C> {
 
     fn resolve_op(&mut self, f: &Syntax) -> R<Expr> {
         let n = f.ident_name().ok_or(Ex::Error("operator name expected".into()))?;
-        let cands = self.resolve_name(n, f.pre(), &[])?;
+        // `resolveId?`'s `resolveName`: its `CompletionInfo.id`.
+        if self.info.enabled {
+            self.push_info_leaf(super::info_tree::Info::IdCompletion { stx: f.clone(), id: n, lctx: self.m.lctx(), expected: None });
+        }
+        // `resolveId? f`, else `throwUnknownConstantAt f f.getId`.
+        let cands = match self.resolve_name(n, f.pre(), &[]) {
+            Ok(cands) => cands,
+            Err(Ex::Error(_)) => Vec::new(),
+            Err(ex) => return Err(ex),
+        };
         match cands.into_iter().find(|(_, fs)| fs.is_empty()) {
             Some((e, _)) => Ok(e),
-            None => err("unknown operator"),
+            None => self.with_ref(f, |me| Err(Ex::Error(me.unknown_constant(n)))),
         }
     }
 
@@ -1193,13 +1255,19 @@ impl<C: Core> Elab<C> {
         }
         // `toTree.go`: a macro's expansion is part of the tree.
         self.with_ref(s, |me| match me.lean_meta_expand_macro(s) {
-            Some(Ok(x)) => Ok(Tree::Macro(s.clone(), Box::new(me.to_tree_go(&x)?))),
-            Some(Err(m)) => err(m),
+            Some(Ok(x)) => {
+                let nested = me.to_tree_go(&x)?;
+                Ok(Tree::Macro(s.clone(), x, Box::new(nested)))
+            }
+            Some(Err(e)) => Err(e),
             None => me.leaf(s),
         })
     }
+    /// `processLeaf`: the term elaborated, its info trees taken.
     fn leaf(&mut self, s: &Syntax) -> R<Tree> {
-        Ok(Tree::Term(s.clone(), self.elab(s, None)?))
+        let e = self.elab(s, None)?;
+        let trees = self.take_info_trees();
+        Ok(Tree::Term(s.clone(), trees, e))
     }
 
     fn is_unknown(&self, mut e: Expr) -> bool {
@@ -1213,21 +1281,19 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn has_coe(&mut self, from: Expr, to: Expr) -> bool {
+    /// Lean's `hasCoe`: `coerceSimple?` of a local of type `from` to `to`, under `withLocalDeclD`, an undecided
+    /// problem being none. What the coercion problem assigned stays assigned, as in Lean (a level of `from` or `to`
+    /// unified with the other's); a coercion whose result type does not unify is an error.
+    fn has_coe(&mut self, from: Expr, to: Expr) -> R<bool> {
         let saved = self.m.lctx();
-        let s = self.m.save();
         let xn = self.m.st().names.of("x");
         let x = self.m.push_local_raw(xn, from, None, crate::expr::BI::Default);
-        let r = matches!(self.coerce_simple_pub(x, to), Ok(Some(_)));
-        self.m.restore(s);
+        let r = self.coerce_simple(x, to);
         self.m.set_lctx(saved);
-        r
-    }
-    pub fn coerce_simple_pub(&mut self, e: Expr, to: Expr) -> R<Option<Expr>> {
-        // `coerceSimple?`, treating an undecided problem as no coercion.
-        match self.coerce(e, to) {
-            Err(Ex::Stuck) => Ok(None),
-            r => r,
+        match r {
+            Ok(r) => Ok(r.is_some()),
+            Err(Ex::Stuck) => Ok(false),
+            Err(e) => Err(e),
         }
     }
 
@@ -1254,8 +1320,8 @@ impl<C: Core> Elab<C> {
                 self.analyze_go(l, a)?;
                 self.analyze_go(r, a)
             }
-            Tree::UnOp(_, _, x) | Tree::Macro(_, x) => self.analyze_go(x, a),
-            Tree::Term(_, e) => {
+            Tree::UnOp(_, _, x) | Tree::Macro(_, _, x) => self.analyze_go(x, a),
+            Tree::Term(_, _, e) => {
                 let ty = self.m.infer(*e)?;
                 let ty = self.m.instantiate_mvars(ty);
                 let ty = self.cleanup_annotations(ty);
@@ -1273,8 +1339,8 @@ impl<C: Core> Elab<C> {
                         self.m.cfg_mut().stuck_ex = old;
                         self.m.restore(s);
                         if !eq {
-                            if self.has_coe(ty, max) {
-                            } else if self.has_coe(max, ty) {
+                            if self.has_coe(ty, max)? {
+                            } else if self.has_coe(max, ty)? {
                                 a.max = Some(ty);
                             } else {
                                 a.uncomparable = true;
@@ -1308,17 +1374,28 @@ impl<C: Core> Elab<C> {
 
     fn to_expr_core(&mut self, t: Tree) -> R<Expr> {
         match t {
-            Tree::Term(_, e) => Ok(e),
+            Tree::Term(_, trees, e) => {
+                self.restore_info_trees(trees);
+                Ok(e)
+            }
             Tree::BinOp(reference, kind, f, l, r) => self.with_ref(&reference, |me| {
-                let l = me.to_expr_core(*l)?;
-                let r = me.to_expr_core(*r)?;
-                me.mk_binop(kind == OpKind::Lazy, f, l, r)
+                me.with_term_info_context(super::info_tree::Elaborator::Anonymous, &reference, None, |me| {
+                    let l = me.to_expr_core(*l)?;
+                    let r = me.to_expr_core(*r)?;
+                    me.mk_binop(kind == OpKind::Lazy, f, l, r)
+                })
             }),
             Tree::UnOp(reference, f, a) => self.with_ref(&reference, |me| {
-                let a = me.to_expr_core(*a)?;
-                me.mk_unop(f, a)
+                me.with_term_info_context(super::info_tree::Elaborator::Anonymous, &reference, None, |me| {
+                    let a = me.to_expr_core(*a)?;
+                    me.mk_unop(f, a)
+                })
             }),
-            Tree::Macro(reference, tree) => self.with_ref(&reference, |me| me.to_expr_core(*tree)),
+            Tree::Macro(reference, expansion, tree) => self.with_ref(&reference, |me| {
+                // `withTermInfoContext' macroName stx <| withMacroExpansion stx stx'`.
+                let el = super::info_tree::Elaborator::TermKind(reference.kind());
+                me.with_term_info_context(el, &reference, None, |me| me.with_macro_expansion_info(&reference, &expansion, |me| me.to_expr_core(*tree)))
+            }),
         }
     }
 
@@ -1383,18 +1460,19 @@ impl<C: Core> Elab<C> {
                         let r = me.op_to_expr(*r, None)?;
                         me.mk_binop(kind == OpKind::Lazy, g, l, r)
                     })?;
-                    Ok(Tree::Term(reference, value))
+                    let trees = self.take_info_trees();
+                    Ok(Tree::Term(reference, trees, value))
                 }
             }
             Tree::UnOp(reference, g, a) => {
                 let a = self.apply_coe_go(*a, max, None, false, false)?;
                 Ok(Tree::UnOp(reference, g, Box::new(a)))
             }
-            Tree::Macro(reference, tree) => {
+            Tree::Macro(reference, expansion, tree) => {
                 let result = self.with_ref(&reference, |me| me.apply_coe_go(*tree, max, f, lhs, is_pred))?;
-                Ok(Tree::Macro(reference, Box::new(result)))
+                Ok(Tree::Macro(reference, expansion, Box::new(result)))
             }
-            Tree::Term(reference, e) => {
+            Tree::Term(reference, trees, e) => {
                 let ty = self.m.infer(e)?;
                 let ty = self.m.instantiate_mvars(ty);
                 let ty = self.cleanup_annotations(ty);
@@ -1402,13 +1480,13 @@ impl<C: Core> Elab<C> {
                     && let Some(g) = f
                     && self.has_heterogeneous_default_instances(g, max, lhs)
                 {
-                    return Ok(Tree::Term(reference, e));
+                    return Ok(Tree::Term(reference, trees, e));
                 }
                 if self.m.is_def_eq(max, ty).unwrap_or(false) {
-                    return Ok(Tree::Term(reference, e));
+                    return Ok(Tree::Term(reference, trees, e));
                 }
                 let value = self.with_ref(&reference, |me| me.mk_coe_pub(max, e))?;
-                Ok(Tree::Term(reference, value))
+                Ok(Tree::Term(reference, trees, value))
             }
         }
     }

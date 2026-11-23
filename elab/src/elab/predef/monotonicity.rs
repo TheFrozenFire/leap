@@ -6,6 +6,7 @@ use super::super::instances::AttrKind;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::meta::{Ex, MKind, R, Transparency, err};
+use crate::meta::msg_data::MsgData;
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -104,7 +105,7 @@ impl<C: Core> Elab<C> {
             return Ok(vec![self.intro1(g, Some(x))?]);
         }
         let Some([alpha, inst_alpha, _, _, f]) = self.monotone_args(t) else {
-            return err(format!("Unexpected goal:\n{}", self.show(t)));
+            return self.throw_msg(crate::md!["Unexpected goal:", MsgData::Goal(g)]);
         };
         let f = self.m.instantiate_mvars(f);
         let f = self.mono_fun(f)?;
@@ -160,7 +161,7 @@ impl<C: Core> Elab<C> {
         if let Some(hmono) = self.solve_mono_call(alpha, inst_alpha, e)? {
             let ht = self.m.infer(hmono)?;
             if !self.m.is_def_eq(ht, t)? {
-                return err(format!("Failed to prove monotonicity of:\n{}", self.show(f)));
+                return self.throw_msg(crate::md!["Failed to prove monotonicity of:", MsgData::Indent(f), "\n"]);
             }
             self.m.assign(g, hmono);
             return Ok(Vec::new());
@@ -193,12 +194,20 @@ impl<C: Core> Elab<C> {
         {
             return self.split_match(g, e);
         }
-        let tried = if thms.is_empty() {
-            String::new()
-        } else {
-            format!("\nTried to apply {}, but failed.", thms.iter().map(|&n| format!("'{}'", self.m.st_ref().names.display(n))).collect::<Vec<_>>().join(", "))
-        };
-        err(format!("Failed to prove monotonicity of:\n{}{tried}", self.show(f)))
+        // `defaultFailK`: the theorems tried as `MessageData.andList`.
+        let mut parts = vec![MsgData::from("Failed to prove monotonicity of:"), MsgData::Indent(f), MsgData::from("\n")];
+        if !thms.is_empty() {
+            parts.push(MsgData::from("Tried to apply "));
+            for (i, &n) in thms.iter().enumerate() {
+                if i > 0 {
+                    let last = i + 1 == thms.len();
+                    parts.push(MsgData::from(match (last, thms.len()) { (true, 2) => " and ", (true, _) => ", and ", _ => ", " }));
+                }
+                parts.extend([MsgData::from("'"), MsgData::Name(n), MsgData::from("'")]);
+            }
+            parts.push(MsgData::from(", but failed."));
+        }
+        self.throw_msg(MsgData::Compose(parts))
     }
 
     /// Lean's `solveMonoCall`: a proof of `monotone (fun f => e)` for `e` a recursive call `f.1.2 x y` built from the

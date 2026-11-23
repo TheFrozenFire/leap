@@ -217,7 +217,7 @@ impl<C: Core> Elab<C> {
                 let els = e.set_arg(3, rhs);
                 let alts = Syntax::node(alts.kind(), vec![me.null(new_alts), els]);
                 let term = Syntax::node(me.k.match_expr, vec![Syntax::atom("match_expr"), discr.clone(), Syntax::atom("with"), alts]);
-                let term = me.expand_term_macros(&term).map_err(crate::meta::Ex::error)?;
+                let term = me.expand_term_macros(&term)?;
                 let mg = me.monad_app(ctx, ctx.block_ty)?;
                 me.elab(&term, Some(mg))
             })
@@ -246,7 +246,7 @@ impl<C: Core> Elab<C> {
             let mut alts = alts.to_vec();
             for alt in &mut alts {
                 for p in &mut alt.patterns {
-                    *p = self.expand_term_macros(p).map_err(Ex::error)?;
+                    *p = self.expand_term_macros(p)?;
                 }
             }
             let mg = self.monad_app(ctx, ctx.block_ty)?;
@@ -274,16 +274,10 @@ impl<C: Core> Elab<C> {
             name,
             match_type: mt,
             discr_infos: discrs.iter().map(|d| DiscrInfo { h_name: d.h }).collect(),
-            lhss,
+            lhss: lhss.clone(),
             is_splitter: None,
         })?;
-        if !res.counter_examples.is_empty() {
-            let shown: Vec<String> = res.counter_examples.iter().take(5).cloned().collect();
-            return err(format!("Missing cases:\n{}", shown.join("\n")));
-        }
-        if !res.unused_alts.is_empty() && !self.m.opts().match_ignore_unused_alts {
-            return err("Redundant alternative: Any expression matching this pattern will match one of the preceding alternatives");
-        }
+        self.report_matcher_result_errors(&lhss, &res)?;
         let saved = self.m.lctx();
         let mut t = mt;
         let mut xs = Vec::new();
@@ -357,7 +351,7 @@ impl<C: Core> Elab<C> {
         for stx in stxs {
             mt = self.m.whnf(mt);
             let E::Pi(_, _, dom, body) = self.m.st_ref().get(mt) else {
-                return err(format!("unexpected match type {}", self.show(mt)));
+                return self.throw_msg(crate::md!["unexpected match type ", mt]);
             };
             let pattern = self.with_synthesize(|me| me.with_pattern_elab_config(|me| {
                 let term = me.elab_term(&stx, Some(dom), true, false)?;
@@ -396,7 +390,7 @@ impl<C: Core> Elab<C> {
             } else {
                 self.m.mk_lambda(&xs, rhs)?
             };
-            Ok((AltLhs { fvar_decls: decls, patterns: pats }, rhs))
+            Ok((AltLhs { reference: alt.lhs.clone(), fvar_decls: decls, patterns: pats }, rhs))
         })();
         self.m.set_lctx(saved);
         r

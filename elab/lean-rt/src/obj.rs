@@ -1416,7 +1416,7 @@ mod tests {
     #[test]
     fn cached_names_preserve_layout_and_heartbeats_while_scratch_chunks_are_reclaimed() {
         std::thread::spawn(|| {
-            use crate::name::{mk_cached_name_str, mk_cached_name_num, mk_name_str, mk_name_num, name_eq, name_hash};
+            use crate::name::{mk_cached_name_str, mk_cached_name_num, mk_name_str, mk_name_num, name_eq_raw, name_hash_raw};
             assert_eq!(small_object_reserved(), 0);
             let mut saved = Vec::new();
             for i in 0..8192 {
@@ -1432,8 +1432,8 @@ mod tests {
                 let ordinary = mk_name_str(bx(0), &text);
                 assert_eq!(heartbeats() - start, beats);
                 unsafe {
-                    assert!(name_eq(cached, ordinary));
-                    assert_eq!(name_hash(cached), name_hash(ordinary));
+                    assert!(name_eq_raw(cached, ordinary));
+                    assert_eq!(name_hash_raw(cached), name_hash_raw(ordinary));
                     assert_eq!((*cached).rc, 0);
                     assert_eq!((*ctor_get(cached, 1)).rc, 0);
                     assert_eq!(str_bytes(ctor_get(cached, 1)), text.as_bytes());
@@ -1446,7 +1446,7 @@ mod tests {
                 let start = heartbeats();
                 let ordinary_num = mk_name_num(cached, i);
                 assert_eq!(heartbeats() - start, beats);
-                assert!(unsafe { name_eq(cached_num, ordinary_num) });
+                assert!(unsafe { name_eq_raw(cached_num, ordinary_num) });
                 dec(ordinary_num);
                 saved.push(cached_num);
             }

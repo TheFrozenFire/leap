@@ -47,13 +47,12 @@ impl<C: Core> Elab<C> {
         let Some((&last, init)) = xs.split_last() else {
             return Ok(self.const_app("Unit", &[], &[]));
         };
+        let psigma = self.m.n("PSigma");
         let mut d = self.m.infer(last)?;
         for &x in init.iter().rev() {
             let a = self.m.infer(x)?;
-            let u = self.m.get_level(a)?;
-            let v = self.m.get_level(d)?;
             let b = self.m.mk_lambda(&[x], d)?;
-            d = self.const_app("PSigma", &[u, v], &[a, b]);
+            d = self.mk_app_opt_m(psigma, &[Some(a), Some(b)])?;
         }
         Ok(d)
     }
@@ -190,9 +189,7 @@ impl<C: Core> Elab<C> {
     fn mutual_pack_type(&mut self, ds: &[Expr]) -> R<Expr> {
         let mut r = *ds.last().expect("Mutual.packType of nothing");
         for &d in ds[..ds.len() - 1].iter().rev() {
-            let u = self.m.get_level(d)?;
-            let v = self.m.get_level(r)?;
-            r = self.const_app("PSum", &[u, v], &[d, r]);
+            r = self.mk_app_m("PSum", &[d, r])?;
         }
         Ok(r)
     }

@@ -42,8 +42,15 @@ pub enum Info {
     MacroExpansion { lctx: Ctx, stx: Syntax, output: Syntax },
     /// `CompletionInfo.fieldId` for a structure literal field.
     FieldCompletion { stx: Syntax, name: Name, lctx: Ctx, structure: Name },
+    /// `CompletionInfo.dot` for a field of the term `expr` (`addDotCompletionInfo`).
+    DotTermCompletion { stx: Syntax, lctx: Ctx, expr: Expr, expected: Option<Expr> },
     /// `CompletionInfo.dotId` for an identifier inferred from the expected type.
-    DotCompletion { stx: Syntax, name: Name, lctx: Ctx, expected: Expr },
+    DotCompletion { stx: Syntax, name: Name, lctx: Ctx, expected: Option<Expr> },
+    /// `CompletionInfo.id` for an identifier `resolveName` resolves, not after a dot.
+    IdCompletion { stx: Syntax, id: Name, lctx: Ctx, expected: Option<Expr> },
+    /// `CompletionInfo.endSection` for an `end` command: its name, whether a dot trails it, and the names of the
+    /// scopes, innermost first.
+    EndSectionCompletion { stx: Syntax, id: Option<Name>, dangling: bool, scopes: Vec<String> },
     /// Error name completion spans the identifier, including a trailing dot.
     ErrorNameCompletion { stx: Syntax, partial: Syntax },
     ErrorName { stx: Syntax, name: Name },
@@ -211,6 +218,24 @@ impl<C: Core> Elab<C> {
         let t = mk(self, children);
         self.info.trees.push(t);
         r
+    }
+
+    /// `elabCommand` of the end of input (`elabEoi`, which does nothing): its command info node.
+    pub(crate) fn elab_eoi(&mut self, stx: &Syntax) {
+        if self.info.enabled {
+            let info = Info::Command { elaborator: Elaborator::CommandKind(stx.kind()), stx: stx.clone() };
+            self.info.trees.push(Tree::Context(Context::Command, Box::new(Tree::Node(info, Vec::new()))));
+        }
+    }
+
+    /// `getResetInfoTrees`: the info trees made since the enclosing context, taken.
+    pub(crate) fn take_info_trees(&mut self) -> Vec<Tree> {
+        std::mem::take(&mut self.info.trees)
+    }
+
+    /// `modifyInfoState (·.trees ++ trees)`.
+    pub(crate) fn restore_info_trees(&mut self, trees: Vec<Tree>) {
+        self.info.trees.extend(trees);
     }
 
     /// A command's deriving handlers and finalizers complete the same command info tree.
@@ -382,6 +407,12 @@ impl<C: Core> Elab<C> {
             Ok(())
         };
         if save { self.with_save_info_context(add) } else { add(self) }
+    }
+
+    /// The reference of the pre-definition of the declaration node `d`: its view's `getDeclarationSelectionRef`, an
+    /// example's keyword (its view's syntax is the `example` command).
+    pub(crate) fn pre_def_ref(&self, d: &Syntax) -> Syntax {
+        if self.in_example { d.arg(0) } else { self.declaration_selection_ref(d) }
     }
 
     /// `getDeclarationSelectionRef`: a declaration's name (`declId`, an instance's name when it has one), else its

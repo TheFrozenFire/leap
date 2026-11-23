@@ -4,6 +4,7 @@ pub mod app;
 mod app_builder;
 pub mod cbv;
 pub mod axiom_example;
+mod uses_sorry;
 #[cfg(test)]
 mod synth_tests;
 
@@ -54,6 +55,7 @@ pub mod kinds;
 pub mod lean_meta;
 pub(crate) mod log;
 pub mod let_rec;
+pub mod local_entries;
 mod level_errors;
 pub mod mutual_def;
 mod mvar_errors;
@@ -91,6 +93,8 @@ use crate::meta::{Ctx, Ex, MKind, R, Transparency as T, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 use kinds::Kinds;
+use local_entries::LocalEntries;
+use crate::record::RecordLayer;
 use rustc_hash::FxHashSet;
 
 #[derive(Clone, Debug)]
@@ -109,18 +113,22 @@ pub struct Scope {
     pub includes: Vec<Name>,
     pub omits: Vec<Name>,
     /// Namespaces whose scoped entries are active.
-    pub active: Vec<Name>,
-    pub unification_hint_scope: crate::info::UnificationHintScopes,
-    /// Local instances with their priorities, in the order they were added.
-    pub local_instances: Vec<(Name, u32)>,
-    pub erased_instances: Vec<Name>,
-    /// `attribute [-simp]` declarations.
-    pub erased_simp: Vec<Name>,
+    pub active: LocalEntries<Name>,
+    pub unification_hint_scope: LocalEntries<crate::info::UnificationHintScope>,
+    pub(crate) instance_scope: LocalEntries<crate::info::InstanceScopeEvent>,
+    /// `local` `@[ext]` theorems, in the order they were added.
+    pub local_ext: LocalEntries<crate::info::ExtEntry>,
+    /// `attribute [-ext]` (`true`) and the `ext` attribute's `addEntry` (`false`) of each theorem, in order: the erased
+    /// theorems (`ExtTheorems.erased`) are those whose last change erased them (`Scope::ext_erased`).
+    pub ext_erasures: LocalEntries<(Name, bool)>,
+    /// The simproc attribute's `erase` (`attribute [-simp]`, `true`) and its `addCore` (`false`) of each simproc, in
+    /// order: the erased simprocs are those whose last change erased them (`Scope::erased_simprocs`).
+    pub simproc_erasures: LocalEntries<(Name, bool)>,
     /// The innermost scope that delimits local simp entries.
     pub simp_depth: usize,
-    pub local_red: Vec<(Name, crate::info::Red)>,
+    pub local_red: LocalEntries<(Name, crate::info::Red)>,
     /// The module's `local` native macros (`syntax_cmds::native_macro`), by declaration order.
-    pub local_macros: Vec<(u64, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
+    pub local_macros: LocalEntries<(u64, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
     /// Default body exposure from an enclosing `@[expose] section`.
     pub expose: bool,
     /// An enclosing `meta section` (Lean's `Scope.isMeta`).
@@ -141,46 +149,110 @@ pub struct Scope {
 
 /// The pending synthetic metavariables, oldest first, and their kinds: persistent, so that saving
 /// the elaboration state is cheap (Lean's `pendingMVars` and `syntheticMVars`).
+/// The file build's parser state while a command runs (`Elab::parser_frontend`). It is given the elaborator, whose
+/// parser view it refreshes.
+pub trait ParserFrontend<C: crate::core::Core> {
+    /// Apply `effects` to the parser state at once.
+    fn apply(&mut self, e: &mut Elab<C>, effects: Vec<command::ParserEffect>) -> Result<(), String>;
+    /// Take the changes of the environment layers `dropped` says Lean code dropped (entries, activations, scopes pushed
+    /// and popped) out of the parser state, as they leave the parser extension's state of the environments that had
+    /// them.
+    fn drop_layers(&mut self, e: &mut Elab<C>, dropped: &dyn Fn(RecordLayer) -> bool) -> Result<(), String>;
+}
+
 /// The local attribute entries of a scope (Lean's local entries of scoped environment extensions).
 #[derive(Default)]
 pub struct LocalAttrs {
-    instances: Vec<(Name, u32)>,
-    erased_instances: Vec<Name>,
-    erased_simp: Vec<Name>,
-    red: Vec<(Name, crate::info::Red)>,
+    instances: LocalEntries<crate::info::InstanceScopeEvent>,
+    simproc_erasures: LocalEntries<(Name, bool)>,
+    red: LocalEntries<(Name, crate::info::Red)>,
+    ext: LocalEntries<crate::info::ExtEntry>,
+    ext_erasures: LocalEntries<(Name, bool)>,
+}
+
+/// Compiler diagnostics for a declaration group. The variants match `Leap.CompileErrors`.
+#[derive(Clone, Copy, Debug)]
+#[repr(u8)]
+enum CompileErrors {
+    Report,
+    Ignore,
+    MetaOnly,
 }
 
 impl Scope {
     pub(crate) fn sync<C: crate::core::Core>(&self, m: &mut C) {
-        m.set_scope(&self.active, &self.local_instances, &self.erased_instances);
-        m.set_unification_hint_scope(&self.unification_hint_scope);
+        m.set_instance_scope(self.instance_scope.shared());
+        m.set_unification_hint_scope(self.unification_hint_scope.shared());
     }
 
-    fn open_namespace(&mut self, ns: Name, after: usize) {
-        std::rc::Rc::make_mut(&mut self.unification_hint_scope).push(crate::info::UnificationHintScope {
-            after,
-            action: crate::info::UnificationHintAction::Open(ns),
-        });
-        self.active.push(ns);
+    /// Activate namespace `ns`, in environment layer `layer`.
+    fn open_namespace(&mut self, ns: Name, info: &crate::info::Info, layer: RecordLayer) {
+        let action = crate::info::UnificationHintAction::Open(ns);
+        self.unification_hint_scope.push(crate::info::UnificationHintScope { after: info.unification_hints.entries.len(), action }, layer);
+        self.instance_event(info, crate::info::InstanceScopeAction::Open(ns), layer);
+        self.active.push(ns, layer);
     }
 
-    fn local_attrs_len(&self) -> [usize; 4] {
-        [self.local_instances.len(), self.erased_instances.len(), self.erased_simp.len(), self.local_red.len()]
+    /// An operation on the active instances, after the instances registered so far, in environment layer `layer`.
+    fn instance_event(&mut self, info: &crate::info::Info, action: crate::info::InstanceScopeAction, layer: RecordLayer) {
+        self.instance_scope.push(crate::info::InstanceScopeEvent { after: info.instance_record_count(), action }, layer);
+    }
+
+    /// The simprocs erased in this scope.
+    pub fn erased_simprocs(&self) -> impl Iterator<Item = Name> + '_ {
+        let changes = &self.simproc_erasures;
+        changes.iter().enumerate().filter(|&(i, &(n, erased))| erased && !changes[i + 1..].iter().any(|c| c.0 == n)).map(|(_, c)| c.0)
+    }
+
+    /// Whether the last change of `n` in `ext_erasures` erased it.
+    pub fn ext_erased(&self, n: Name) -> bool {
+        self.ext_erasures.iter().rev().find(|c| c.0 == n).is_some_and(|c| c.1)
+    }
+
+    fn local_attrs_len(&self) -> [usize; 5] {
+        [self.instance_scope.len(), self.simproc_erasures.len(), self.local_red.len(), self.local_ext.len(), self.ext_erasures.len()]
     }
     /// The local attribute entries added since the lengths `local_attrs_len` gave.
-    fn local_attrs_since(&self, [a, b, c, d]: [usize; 4]) -> LocalAttrs {
+    fn local_attrs_since(&self, [a, b, c, d, e]: [usize; 5]) -> LocalAttrs {
         LocalAttrs {
-            instances: self.local_instances[a..].to_vec(),
-            erased_instances: self.erased_instances[b..].to_vec(),
-            erased_simp: self.erased_simp[c..].to_vec(),
-            red: self.local_red[d..].to_vec(),
+            instances: self.instance_scope.since(a)
+                .filtered(|event| matches!(event.action, crate::info::InstanceScopeAction::Local(..) | crate::info::InstanceScopeAction::Erase(_))),
+            simproc_erasures: self.simproc_erasures.since(b),
+            red: self.local_red.since(c),
+            ext: self.local_ext.since(d),
+            ext_erasures: self.ext_erasures.since(e),
         }
     }
     fn add_local_attrs(&mut self, l: LocalAttrs) {
-        self.local_instances.extend(l.instances);
-        self.erased_instances.extend(l.erased_instances);
-        self.erased_simp.extend(l.erased_simp);
-        self.local_red.extend(l.red);
+        self.instance_scope.append(&l.instances);
+        self.simproc_erasures.append(&l.simproc_erasures);
+        self.local_red.append(&l.red);
+        self.local_ext.append(&l.ext);
+        self.ext_erasures.append(&l.ext_erasures);
+    }
+
+    /// The local entries of `other`, a scope at the same depth.
+    pub(crate) fn take_local_entries(&mut self, other: &Scope) {
+        self.active.clone_from(&other.active);
+        self.unification_hint_scope.clone_from(&other.unification_hint_scope);
+        self.instance_scope.clone_from(&other.instance_scope);
+        self.simproc_erasures.clone_from(&other.simproc_erasures);
+        self.local_red.clone_from(&other.local_red);
+        self.local_ext.clone_from(&other.local_ext);
+        self.ext_erasures.clone_from(&other.ext_erasures);
+        self.local_macros.clone_from(&other.local_macros);
+    }
+
+    /// Take out the local entries of the environment layers `dropped` says Lean code dropped.
+    fn drop_layers(&mut self, dropped: &dyn Fn(RecordLayer) -> bool) {
+        self.active.drop_layers(dropped);
+        self.unification_hint_scope.drop_layers(dropped);
+        self.instance_scope.drop_layers(dropped);
+        self.simproc_erasures.drop_layers(dropped);
+        self.local_red.drop_layers(dropped);
+        self.local_ext.drop_layers(dropped);
+        self.ext_erasures.drop_layers(dropped);
+        self.local_macros.drop_layers(dropped);
     }
 }
 
@@ -192,7 +264,9 @@ pub type SynthRefs = im::HashMap<u32, Syntax, std::hash::BuildHasherDefault<rust
 #[derive(Clone, Debug)]
 pub enum SynthKind {
     TypeClass { note: Option<crate::meta::InstanceNote> },
-    Coe { e: Expr, expected: Expr, calc: Option<calc::Endpoints> },
+    /// `.coe header? expectedType e f? mkErrorMsg?`: the error header (empty for none), the application whose argument
+    /// `e` is (for "Application type mismatch"), and `calc`'s message for its endpoints.
+    Coe { e: Expr, expected: Expr, header: String, f: Option<Expr>, calc: Option<calc::Endpoints> },
     Postponed { stx: Syntax, lctx: Ctx, context: std::rc::Rc<SavedTermContext> },
     /// A tactic's saved term reader and the conditions under which it is ready to run.
     Tactic { stx: Syntax, lctx: Ctx, context: std::rc::Rc<SavedTermContext>, kind: tactic::TacticKind, delay_on_mvars: bool },
@@ -233,6 +307,11 @@ pub struct AttrCtx {
     pub aux_name_base: Name,
     pub aux_name_idx: usize,
     pub aux_name_parents: Vec<usize>,
+    /// The namespace and the namespaces whose scoped entries were active where the attribute was applied: a
+    /// declaration `A.b` applies its attributes inside namespace `A` (`expandNamespacedDeclaration`), also those
+    /// that run after compilation, at the end of the command.
+    pub ns: Name,
+    pub active: LocalEntries<Name>,
 }
 
 pub struct Elab<C: Core> {
@@ -272,12 +351,21 @@ pub struct Elab<C: Core> {
     pub scopes: Vec<command::OuterScope>,
     /// Changes whenever `scopes` does (a scope pushed or popped, Lean's scopes taken up).
     pub scope_generation: u64,
+    /// The scopes open in the parser view: `scopes`' depth, except while Lean code elaborates commands on scopes of
+    /// its own (`liftCommandElabM`'s), which the file's parser does not see.
+    pub parser_scopes: usize,
     /// The effects of the commands since `take_effects`.
     pub effects: command::CommandEffects,
+    /// The realizations a restore of the environment took back and no request realized again since: the restored
+    /// environment lacks them, so the next request realizes them again (Lean's realization context hands back their
+    /// constants and the environment takes them anew).
+    pub(in crate::elab) dropped_realized: rustc_hash::FxHashSet<Name>,
     /// The parser state the current command was parsed in, for the syntax commands and quotations.
     /// The macro scope the command being elaborated runs under (`elabCommand`'s `withFreshMacroScope`), which its
     /// quotations take.
     pub command_scope: u64,
+    /// The macro scope a deriving handler's quotations take: a `withFreshMacroScope`'s, the command's outside one.
+    pub(super) deriving_quot_scope: Option<u64>,
     pub parser_view: Option<syntax_cmds::elab_host::ParserView>,
     /// The source of the file being elaborated (Lean's `FileMap` text), which positions in commands refer to.
     pub file_text: std::rc::Rc<str>,
@@ -286,10 +374,9 @@ pub struct Elab<C: Core> {
     pub(crate) deriving_ref: Syntax,
     /// The declaration ranges of the definitions the running syntax command makes.
     pub(crate) syntax_ranges: syntax_cmds::elab_host::SyntaxRanges,
-    /// The file build's parser frontend for the running command: applies parser effects at once and refreshes
-    /// `parser_view` (a command Lean code has the engine elaborate changes the parser state as it returns, as
-    /// `elabCommand` does).
-    pub parser_frontend: Option<Box<dyn FnMut(Vec<command::ParserEffect>) -> Result<(), String>>>,
+    /// The file build's parser frontend for the running command (a command Lean code has the engine elaborate
+    /// changes the parser state as it returns, as `elabCommand` does).
+    pub parser_frontend: Option<Box<dyn ParserFrontend<C>>>,
     /// Lean's `sectionFVars`: the section variables' unique names (`varUIds`) with their locals in the declaration.
     pub section_fvars: Vec<(Name, Expr)>,
     /// Lean's `letRecsToLift`: the `let rec` blocks registered, in registration order.
@@ -305,6 +392,9 @@ pub struct Elab<C: Core> {
     /// Universe names usable in the declaration, in order.
     /// Universe names of the declaration, oldest first (Lean keeps them newest first).
     pub level_names: Vec<Name>,
+    /// Lean's `scopeLevelNames` of the declaration: its universe names before its own `.{…}`, the scope's and those
+    /// its section variables bound.
+    pub scope_level_names: Vec<Name>,
     /// Parameters made from level metavariables of the final declaration.
     pub extra_level_names: Vec<Name>,
     pub next_param_idx: u32,
@@ -378,9 +468,8 @@ pub struct Elab<C: Core> {
     pub auto_bound_forbidden: Vec<Name>,
     /// The auxiliary declarations the current declaration's elaboration added, in order.
     pub aux_decls: Vec<decl::AuxDecl>,
-    /// The definitions Lean's elaboration compiles, a group per `compileDecl` with whether it is in a `noncomputable
-    /// section`, in order, until the command's constants are added.
-    pub compile_queue: Vec<(Vec<Name>, bool)>,
+    /// Declaration groups and their compiler diagnostic policies, in elaboration order.
+    compile_queue: Vec<(Vec<Name>, CompileErrors)>,
     /// The declaration's `afterCompilation` attributes, in source order.
     pub after_compile: Vec<(Name, crate::syntax::Syntax, AttrCtx)>,
     /// Declarations whose class reducibility is checked after compilation-time attributes.
@@ -397,9 +486,6 @@ pub struct Elab<C: Core> {
     pub after_compile_parsers: Vec<(crate::parse::state::Entry, crate::parse::module::Kind)>,
     /// The module's declarations marked `meta` (Lean's `markMeta`).
     pub marked_meta: rustc_hash::FxHashSet<Name>,
-    /// The build's modules whose code a module of the build runs at compile time (a `meta import` reaches them):
-    /// compiled as they are declared, the others' compilation postponed.
-    pub compiled_at_once: rustc_hash::FxHashSet<Name>,
     /// The entries their matcher, sparse-case and reducibility registrations replaced, restored at `reset`.
     aux_restore: Vec<decl::AuxRestore>,
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
@@ -409,7 +495,7 @@ pub struct Elab<C: Core> {
     /// with its definition (Lean's `eqnsExt` `mapInv`, not exported).
     pub(in crate::elab) eqn_thm_owner: im::HashMap<Name, Name>,
     /// The module's global and scoped (with their namespace) native macros, by declaration order.
-    pub(in crate::elab) module_macros: Vec<(u64, Option<Name>, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
+    pub(in crate::elab) module_macros: LocalEntries<(u64, Option<Name>, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
     /// The declaration order of the module's native macros.
     pub(in crate::elab) macro_seq: u64,
     /// The auxiliary lemmas the module made before the current declaration (Lean's module-local `auxLemmasExt`),
@@ -452,12 +538,29 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) branch_realized: rustc_hash::FxHashSet<Name>,
     /// Realization marks changed since the declaration began, for restoring failed branches.
     pub(in crate::elab) realized_undo: Vec<(Name, bool, bool)>,
+    /// The constants each realization key made: `realizeConst`'s memoized result.
+    pub(in crate::elab) realized_by: rustc_hash::FxHashMap<Name, std::rc::Rc<[Name]>>,
+    /// Where the module's published constants stood when the proof of each theorem being elaborated on a branch of its
+    /// own (`elabAsync`) began.
+    pub(in crate::elab) proof_branch_starts: rustc_hash::FxHashMap<Name, usize>,
+    /// The constants each theorem elaborated on a branch of its own added there, in the order the module has them,
+    /// itself among them: the theorem's nested constants in Lean's `Environment.asyncConstsMap`.
+    pub proof_branches: rustc_hash::FxHashMap<Name, std::rc::Rc<[Name]>>,
+    /// The constants of `realized_by`: the module's, whichever Lean environment branch realized them, as Lean
+    /// memoizes a realization for every branch.
+    pub(in crate::elab) realized_consts: rustc_hash::FxHashSet<Name>,
+    /// The constants of the realizations asked for since a Lean caller asked, made now or found made: Lean's
+    /// `realizeConst` replays a memoized realization into the caller's environment.
+    pub(in crate::elab) replayed: Vec<Name>,
     /// Elaboration is on an asynchronous proof or realization branch; escaped realizations use global lookup.
     pub async_branch: bool,
     /// An asynchronous theorem proof exports reserved realizations through their original constant info.
     pub async_proof: bool,
     /// Inside an `example`, whose environment changes Lean discards (`withoutModifyingEnv`).
     pub in_example: bool,
+    /// Whether a command starts in the public scope: its caller's environment `isExporting` (a command Lean code
+    /// elaborates under `withExporting`); a command of the file starts outside it.
+    pub command_exporting: bool,
     /// Whether the declaration's module is a `module` file (Lean's `env.header.isModule`).
     pub module_file: bool,
     /// The matcher `mk_matcher` closed, added once its info is known.
@@ -472,6 +575,12 @@ pub struct Elab<C: Core> {
     /// Lean's `suppressElabErrors`: the command being elaborated has a parse error (it has `missing` syntax) and
     /// `showPartialSyntaxErrors` is unset; its elaboration errors are discarded.
     pub suppress_elab_errors: bool,
+    /// The body of the declaration being elaborated when it is a `by` block (Lean's `DefViewElabHeader.tacSnap?`):
+    /// its tactics run incrementally.
+    pub incremental_by: Option<Syntax>,
+    /// Lean's `Term.Context.tacSnap?` is set: the running tactic is reached from the declaration's body `by` block
+    /// through incremental tactics only.
+    pub tac_incremental: bool,
     /// Set by `elab_patterns` when a pattern's type mismatch can be repaired by matching on an index of its
     /// discriminant's type (Lean's `PatternElabException`): the pattern's position and the path to the index.
     pub(in crate::elab) pattern_refinement: Option<(usize, Vec<usize>)>,
@@ -571,6 +680,7 @@ impl<C: Core> Elab<C> {
             project_options: Vec::new(),
             scopes: Vec::new(),
             scope_generation: 0,
+            parser_scopes: 0,
             file_namespaces: rustc_hash::FxHashSet::default(),
             new_namespaces: Vec::new(),
             new_entries: Vec::new(),
@@ -580,7 +690,9 @@ impl<C: Core> Elab<C> {
             suppress_tactic_hygiene: false,
             command_aux_name_idx: 1,
             effects: command::CommandEffects::default(),
+            dropped_realized: Default::default(),
             command_scope: 0,
+            deriving_quot_scope: None,
             parser_view: None,
             file_text: "".into(),
             file_lines: vec![0],
@@ -596,6 +708,7 @@ impl<C: Core> Elab<C> {
             synth: Synth::default(),
             synth_refs: SynthRefs::default(),
             level_names: Vec::new(),
+            scope_level_names: Vec::new(),
             extra_level_names: Vec::new(),
             next_param_idx: 1,
             mvar_errors: Default::default(),
@@ -634,11 +747,10 @@ impl<C: Core> Elab<C> {
             implemented_by: Vec::new(),
             after_compile_parsers: Vec::new(),
             marked_meta: Default::default(),
-            compiled_at_once: Default::default(),
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
             eqn_thm_owner: Default::default(),
-            module_macros: Vec::new(),
+            module_macros: LocalEntries::default(),
             macro_seq: 0,
             module_aux_lemmas: Vec::new(),
             rec_eqn_infos: Default::default(),
@@ -656,9 +768,15 @@ impl<C: Core> Elab<C> {
             branch_only_realized: Default::default(),
             branch_realized: Default::default(),
             realized_undo: Vec::new(),
+            realized_by: Default::default(),
+            proof_branch_starts: Default::default(),
+            proof_branches: Default::default(),
+            realized_consts: Default::default(),
+            replayed: Vec::new(),
             async_branch: false,
             async_proof: false,
             in_example: false,
+            command_exporting: false,
             module_file: false,
             pending_matcher: None,
             in_pattern: false,
@@ -666,6 +784,8 @@ impl<C: Core> Elab<C> {
             ignore_tc_failures: false,
             save_rec_app_syntax: true,
             suppress_elab_errors: false,
+            incremental_by: None,
+            tac_incremental: false,
             method_specs: Default::default(),
             pattern_refinement: None,
             simp_unify_failed: Default::default(),
@@ -736,8 +856,10 @@ impl<C: Core> Elab<C> {
         }
         lean_meta::forget_terms::<C>();
         self.branch_decls.clear();
+        self.proof_branch_starts.clear();
         self.branch_realized.clear();
         self.realized_undo.clear();
+        self.replayed.clear();
         self.pending.clear();
         self.level_errors.clear();
         self.synth.clear();
@@ -1097,11 +1219,11 @@ impl<C: Core> Elab<C> {
                 let ty = self.m.instantiate_mvars(d.ty);
                 Err(self.inst_error(crate::meta::InstanceFailure::Stuck, vec![ty], note.as_ref()))
             }
-            Some(SynthKind::Coe { e, expected, calc }) => {
+            Some(SynthKind::Coe { e, expected, header, f, calc }) => {
                 if let Some(ends) = calc { return self.calc_failure(&ends, expected, e); }
                 let e = self.m.instantiate_mvars(e);
                 let et = self.m.infer(e)?;
-                self.throw_type_mismatch("", expected, et, e)
+                self.throw_type_mismatch_error(&header, expected, et, e, f)
             }
             Some(SynthKind::Tactic { delay_on_mvars: true, .. }) => {
                 let ty = self.m.instantiate_mvars(d.ty);
@@ -1368,14 +1490,29 @@ impl<C: Core> Elab<C> {
             let stuck: Vec<_> = self.m.postponed_levels().iter().map(|p| (p.lhs, p.rhs)).collect();
             if !self.m.process_postponed(false) {
                 // Lean's `mkLevelStuckErrorMessage` for the constraints left.
-                let shown: Vec<String> = stuck.iter().map(|&(l, r)| {
-                    let (l, r) = (self.m.st().sort(l), self.m.st().sort(r));
-                    format!("{} =?= {}", self.show(l), self.show(r))
-                }).collect();
-                return err(format!("stuck at solving universe constraint\n  {}", shown.join("\n  ")));
+                return err(self.universe_constraint_message("stuck at solving universe constraint", &stuck));
             }
         }
         Ok(())
+    }
+
+    /// Lean's `universeConstraintsCheckpoint`: `f`, then the postponed universe constraints retried, those still
+    /// stuck staying postponed and one that fails the error (`mkLevelErrorMessage`).
+    pub(super) fn universe_constraints_checkpoint<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let r = f(self)?;
+        if let Some(failed) = self.m.retry_postponed_levels() {
+            return err(self.universe_constraint_message("failed to solve universe constraint", &[failed]));
+        }
+        Ok(r)
+    }
+
+    /// `header` and the level constraints `constraints`, one per line, as Lean's level error messages show them.
+    fn universe_constraint_message(&mut self, header: &str, constraints: &[(crate::level::Level, crate::level::Level)]) -> String {
+        let shown: Vec<String> = constraints.iter().map(|&(l, r)| {
+            let (l, r) = (self.m.st().sort(l), self.m.st().sort(r));
+            format!("{} =?= {}", self.show(l), self.show(r))
+        }).collect();
+        format!("{header}\n  {}", shown.join("\n  "))
     }
 
     /// `synthesizeSyntheticMVarsUsingDefault`: synthesize with postponement, then apply default instances while
@@ -1426,7 +1563,7 @@ impl<C: Core> Elab<C> {
         let u = self.m.new_lmvar();
         let s = self.m.st().sort(u);
         let e = self.elab_term(stx, Some(s), true, true)?;
-        self.ensure_type(e)
+        self.with_ref(stx, |me| me.ensure_type(e))
     }
     /// Lean's `ensureType`: `e` itself if it is a type or its type unifies with a sort, else coerced to a sort; a
     /// term with a synthetic `sorry` aborts (its error is logged).
@@ -1495,7 +1632,7 @@ impl<C: Core> Elab<C> {
         }
         match self.lean_meta_expand_dependency_macro(stx) {
             Some(Ok(x)) => Ok(Some(x)),
-            Some(Err(m)) => err(m),
+            Some(Err(e)) => Err(e),
             None if k == self.k.explicit => Ok(self.explicit_fun_macro(stx)),
             None if k == self.k.struct_inst => self.struct_inst_macro(stx),
             None if k == self.k.show_term => {
@@ -1547,6 +1684,10 @@ impl<C: Core> Elab<C> {
                 (r, _) => me.recover_elab_fn(r, expected),
             }
         });
+        let r = match r {
+            Err(Ex::UnsupportedSyntax) => self.elab_term_without_builtin(stx, expected, s.as_ref()),
+            r => r,
+        };
         self.depth -= 1;
         if self.trace {
             match &r {
@@ -1764,26 +1905,33 @@ impl<C: Core> Elab<C> {
         Err(Ex::Error(self.structured_message("Type mismatch".into(), msg)))
     }
 
+    /// Lean's `throwTypeMismatchError header? expectedType eType e f?`: for an argument of the application `f`,
+    /// `throwAppTypeMismatch`.
+    fn throw_type_mismatch_error<T>(&mut self, header: &str, expected: Expr, et: Expr, e: Expr, f: Option<Expr>) -> R<T> {
+        let Some(f) = f else { return self.throw_type_mismatch(header, expected, et, e) };
+        let e = self.m.instantiate_mvars(e);
+        let args = vec![self.m.instantiate_mvars(f), e];
+        let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AppTypeMismatch, args };
+        Err(Ex::Error(self.structured_message("Application type mismatch".into(), msg)))
+    }
+
+    /// Lean's `mkCoe`: the coercion, else postponed while it cannot be decided; when there is none or it fails (any
+    /// exception but a runtime one), `throwTypeMismatchError`.
     fn mk_coe(&mut self, expected: Expr, e: Expr, f: Option<Expr>, header: &str) -> R<Expr> {
         match self.coerce_with_info(e, expected) {
             Ok(Some(c)) => Ok(c),
-            Ok(None) => {
-                let et = self.m.infer(e)?;
-                // `throwTypeMismatchError` with `f?`.
-                let Some(f) = f else { return self.throw_type_mismatch(header, expected, et, e) };
-                let e = self.m.instantiate_mvars(e);
-                let args = vec![self.m.instantiate_mvars(f), e];
-                let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AppTypeMismatch, args };
-                Err(Ex::Error(self.structured_message("Application type mismatch".into(), msg)))
-            }
             Err(Ex::Stuck) => {
-                // Delay the coercion until the types are known.
+                // `.undef`: delay the coercion until the types are known.
                 let mv = self.m.new_mvar(expected, MKind::SyntheticOpaque);
                 let id = self.mvar_id(mv);
-                self.register(id, SynthKind::Coe { e, expected, calc: None });
+                self.register(id, SynthKind::Coe { e, expected, header: header.to_string(), f, calc: None });
                 Ok(mv)
             }
-            Err(x) => Err(x),
+            Err(ex) if ex.is_runtime() || matches!(ex, Ex::Internal(_)) => Err(ex),
+            Ok(None) | Err(_) => {
+                let et = self.m.infer(e)?;
+                self.throw_type_mismatch_error(header, expected, et, e, f)
+            }
         }
     }
 
@@ -2040,20 +2188,28 @@ impl<C: Core> Elab<C> {
         let max = self.m.opts().max_universe_offset;
         match text.parse::<u64>() {
             Ok(v) if v <= max => Ok(v),
-            _ => err(format!("Universe level offset `{text}` exceeds maximum offset `{max}`\n\nNote: This code is probably misusing universe levels, since they are usually small natural numbers. If you are confident this is not the case, you can increase the limit using `set_option maxUniverseOffset <limit>`")),
+            _ => self.throw_msg(crate::md![
+                format!("Universe level offset `{text}` exceeds maximum offset `{max}`"),
+                crate::meta::msg_data::MsgData::Note(vec!["This code is probably misusing universe levels, since they are usually small natural numbers. If you are confident this is not the case, you can increase the limit using `set_option maxUniverseOffset <limit>`".into()]),
+            ]),
         }
     }
 
+    /// Lean's `elabLevel`, at the level's syntax (`withRef stx`).
     pub fn elab_level(&mut self, stx: &Syntax) -> R<Level> {
+        self.with_ref(stx, |me| me.elab_level_core(stx))
+    }
+
+    fn elab_level_core(&mut self, stx: &Syntax) -> R<Level> {
         let k = stx.kind();
         if k == self.k.level_num || k == self.k.num {
-            let v = self.with_ref(stx, |e| e.universe_offset(stx.arg(0).atom_val().unwrap_or("0")))?;
+            let v = self.universe_offset(stx.arg(0).atom_val().unwrap_or("0"))?;
             return Ok(self.m.st().lv.of_nat(v));
         }
         if k == self.k.level_add_lit {
             let l = self.elab_level(&stx.arg(0))?;
             let n = stx.arg(2);
-            let v = self.with_ref(stx, |e| e.universe_offset(n.arg(0).atom_val().or(n.atom_val()).unwrap_or("0")))?;
+            let v = self.universe_offset(n.arg(0).atom_val().or(n.atom_val()).unwrap_or("0"))?;
             return Ok(self.m.st().lv.add_offset(l, v));
         }
         let kk = &self.k;
@@ -2076,8 +2232,10 @@ impl<C: Core> Elab<C> {
         }
         if let Some(n) = stx.ident_name() {
             if !self.level_names.contains(&n) {
-                if self.auto_bound.is_none() || !self.auto_bound_level_ok(n) {
-                    return err(format!("unknown universe level {}", self.m.st().names.display(n)));
+                if !self.m.opts().auto_implicit || self.auto_bound.is_none() || !self.auto_bound_level_ok(n) {
+                    use crate::meta::msg_data::MsgData;
+                    // `mkIdent paramName`: the name as an identifier, its macro scopes sanitized.
+                    return self.throw_msg(crate::md!["unknown universe level `", MsgData::Syntax(Syntax::ident(n)), "`"]);
                 }
                 self.level_names.push(n);
             }
@@ -2086,7 +2244,7 @@ impl<C: Core> Elab<C> {
         if stx.kind() == self.k.level_ident {
             return self.elab_level(&stx.arg(0));
         }
-        err(format!("unsupported level syntax {}", self.m.st().names.display(k)))
+        self.throw_msg(crate::md!["unexpected universe level syntax kind"])
     }
 
     /// A fresh universe parameter `u_i`, the first unused (`mkFreshLevelParam`), the newest of `level_names`.

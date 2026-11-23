@@ -150,7 +150,7 @@ impl<C: Core> Elab<C> {
     /// Keep the declaration name generator for an attribute that runs after compilation.
     pub(super) fn defer_attribute(&mut self, decl: Name, inst: &Syntax) {
         let ctx = super::AttrCtx { decl_attrs: self.decl_attrs, aux_name_base: self.aux_name_base, aux_name_idx: self.aux_name_idx,
-            aux_name_parents: self.aux_name_parents.clone() };
+            aux_name_parents: self.aux_name_parents.clone(), ns: self.scope.ns, active: self.scope.active.clone() };
         self.after_compile.push((decl, inst.clone(), ctx));
     }
 
@@ -177,7 +177,17 @@ impl<C: Core> Elab<C> {
                 "seval" => "sevalprocAttr".to_string(),
                 _ => format!("{set_s}_proc"),
             };
-            return self.lean_attribute(decl, inst, &proc_attr);
+            self.lean_attribute(decl, inst, &proc_attr)?;
+            // `Simprocs.addCore` takes the simproc out of `erased`: in the current scope's state for a local entry,
+            // in every state of the scope stack otherwise.
+            let layer = self.m.local_entry_layer();
+            self.scope.simproc_erasures.push((decl, false), layer);
+            if AttrKind::of(&inst.arg(0)) != AttrKind::Local {
+                for outer in &mut self.scopes {
+                    outer.saved.simproc_erasures.push((decl, false), layer);
+                }
+            }
+            return Ok(());
         }
         let attr = inst.arg(1);
         let kind = AttrKind::of(&inst.arg(0));
@@ -259,10 +269,10 @@ impl<C: Core> Elab<C> {
         let c = self.m.find(decl).cloned().ok_or_else(|| Ex::Error("unknown constant".into()))?;
         let us: Vec<_> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let val = self.m.st().cnst(decl, &us);
-        let preprocess = inv || !self.concludes_with_eq(c.ty);
+        let preprocess = inv || self.should_preprocess(c.ty)?;
         let proofs = if preprocess {
             let mut out = Vec::new();
-            for (p, t) in self.preprocess(val, inv)? {
+            for (p, t) in self.preprocess(val, inv, true)? {
                 let t = self.m.instantiate_mvars(t);
                 let defeq = inv && self.m.info().defeq.contains(&decl);
                 out.push(self.mk_simp_aux_lemma(decl, c.lparams.clone(), t, p, defeq)?);
@@ -283,16 +293,6 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// `shouldPreprocess`'s negation: whether `ty`'s conclusion after its binders is an equation.
-    fn concludes_with_eq(&mut self, ty: Expr) -> bool {
-        let lctx = self.m.lctx();
-        let (_, body) = self.m.with_transparency(Transparency::Reducible, |m| m.forall_telescope_reducing(ty));
-        let eq = self.m.k().eq;
-        let r = self.m.st_ref().is_app_of(body, eq, 3);
-        self.m.set_lctx(lctx);
-        r
-    }
-
     /// `mkAuxLemma (kind := _simp) (inferRfl := true) (forceExpose := true)`: the module's auxiliary lemma of the
     /// same statement, universe parameters, privacy and `defeq` flag, or a new theorem `decl._simp_i`, a constant of
     /// the module tagged `@[defeq]` when its proof is a `rfl` proof of an equation definitionally true at implicit
@@ -311,6 +311,8 @@ impl<C: Core> Elab<C> {
         let added = self.m.env().get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
         self.module_aux_lemmas.push(super::AuxLemma { name, private, defeq });
+        let lparams = self.m.find(name).expect("the auxiliary lemma just added").lparams.clone();
+        self.share_aux_lemma(name, &lparams, ty, private, defeq);
         if defeq {
             self.tag_defeq(name);
         }

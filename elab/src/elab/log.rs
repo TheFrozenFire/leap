@@ -87,6 +87,15 @@ impl MessageLog {
 
     pub fn iter(&self) -> impl Iterator<Item = &Rc<Message>> { self.entries.iter().flat_map(|log| &log.items) }
 
+    /// Keep the first `n` messages.
+    pub(super) fn truncate(&mut self, n: usize) {
+        let Some(log) = &mut self.entries else { return };
+        if n >= log.items.len() { return; }
+        let log = Rc::make_mut(log);
+        log.items.truncate(n);
+        log.errors = log.items.iter().filter(|m| m.severity == Severity::Error).count();
+    }
+
     pub fn errors_since(&self, from: usize) -> Vec<String> {
         if !self.has_errors() { return Vec::new(); }
         self.iter().skip(from)
@@ -98,6 +107,16 @@ impl<C: Core> Elab<C> {
     pub(crate) fn get_ref(&self) -> &Syntax { &self.reference }
 
     #[inline]
+    /// Lean's `withReuseContext`: `stx` as the reference, its elaboration errors suppressed only if it has a parse
+    /// error itself.
+    pub(crate) fn with_reuse_context<T>(&mut self, stx: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let outer = self.suppress_elab_errors;
+        self.suppress_elab_errors = outer && stx.has_missing();
+        let r = self.with_ref(stx, f);
+        self.suppress_elab_errors = outer;
+        r
+    }
+
     pub(crate) fn with_ref<T>(&mut self, reference: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.retain_meta_traces()?;
         let outer = reference.head_pos().map(|_| std::mem::replace(&mut self.reference, reference.clone()));
@@ -124,13 +143,32 @@ impl<C: Core> Elab<C> {
         Err(Ex::Error(self.msg(data)))
     }
 
+    /// `throwNamedError name data`.
+    pub(crate) fn throw_named<T>(&mut self, name: &str, data: crate::meta::msg_data::MsgData) -> R<T> {
+        let data = data.tag_with_error_name(&mut self.m.st().names, name);
+        self.throw_msg(data)
+    }
+
+    /// `logNamedErrorAt reference name data`.
+    pub(crate) fn log_named_error_at(&mut self, reference: &Syntax, name: &str, data: crate::meta::msg_data::MsgData) -> R<()> {
+        let data = data.tag_with_error_name(&mut self.m.st().names, name);
+        let msg = self.msg(data);
+        self.log_at(reference, Severity::Error, msg)
+    }
+
+    /// The error of Lean's `throwUnknownConstant name` at the current reference (`lean.unknownIdentifier`).
+    pub(crate) fn unknown_constant(&mut self, name: crate::name::Name) -> MessageData {
+        let text = format!("Unknown constant `{}`", self.m.st_ref().names.display(name));
+        self.structured_message(text, crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::UnknownConstant(name), args: Vec::new() })
+    }
+
     /// Lean's `throwFailedToSynthesize`, including its diagnostics hint.
     pub(crate) fn throw_failed_to_synthesize<T>(&mut self, ty: crate::expr::Expr) -> R<T> {
         let message = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::FailedToSynthesize, args: vec![ty] };
         Err(Ex::Error(self.structured_message("failed to synthesize an instance".into(), message)))
     }
 
-    pub(crate) fn has_errors(&self) -> R<bool> {
+    pub(crate) fn has_errors(&mut self) -> R<bool> {
         super::lean_meta::has_errors(self)
     }
 
@@ -140,7 +178,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub(crate) fn log_lint(&mut self, option: crate::name::Name, reference: &Syntax, msg: MessageData) -> R<()> {
-        let msg = if msg.structure().is_some() { msg } else { self.structured_message(msg.into_text(), crate::meta::Msg::Text) };
+        let msg = if msg.structure().is_some() || msg.deferred().is_some() { msg } else { self.structured_message(msg.into_text(), crate::meta::Msg::Text) };
         self.emit_message(reference, Severity::Warning, msg, Some(option))
     }
 
@@ -150,7 +188,7 @@ impl<C: Core> Elab<C> {
             Ex::Error(msg) => msg.clone(),
             Ex::Postpone => "internal exception: postpone".into(),
             Ex::Stuck => "internal exception: isDefEqStuck".into(),
-            Ex::Internal(_) => return Err(ex.clone()),
+            Ex::Internal(_) | Ex::UnsupportedSyntax => return Err(ex.clone()),
             Ex::AutoBound(_) => "internal exception: autoBoundImplicit".into(),
         };
         let reference = msg.reference().unwrap_or(self.get_ref()).clone();

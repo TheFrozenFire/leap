@@ -432,7 +432,7 @@ impl<C: Core> Elab<C> {
         let ty = self.m.fdecl(carried_id).ty;
         let erased = self.m.n("Erased");
         if !self.m.st_ref().is_app_of(ty, erased, 1) {
-            return err(format!("the carried binding of erased variable `{}` has type\n  {}\ninstead of an `Erased` type", self.m.st_ref().names.display(name), self.show(ty)));
+            return self.throw_msg(crate::md!["the carried binding of erased variable `", MsgData::Name(name), "` has type", MsgData::Indent(ty), "\ninstead of an `Erased` type"]);
         }
         let E::App(head, underlying) = self.m.st_ref().get(ty) else { unreachable!() };
         let E::Const(_, levels) = self.m.st_ref().get(head) else { unreachable!() };
@@ -791,7 +791,7 @@ impl<C: Core> Elab<C> {
         let ty = if matches!(self.m.st_ref().get(self.m.st_ref().app_fn(ty)), E::MVar(_)) { self.m.instantiate_mvars(ty) } else { ty };
         let prod = self.m.n("Prod");
         if !self.m.st_ref().is_app_of(ty, prod, 2) {
-            return err(format!("Internal error: Expected Prod, got {}", self.show(ty)));
+            return self.throw_msg(crate::md!["Internal error: Expected Prod, got ", tuple, " of type ", ty]);
         }
         let (f, args) = self.m.st_ref().app_args(ty);
         let E::Const(_, us) = self.m.st_ref().get(f) else { unreachable!() };
@@ -915,7 +915,7 @@ impl<C: Core> Elab<C> {
 
     fn elab_live_do_elem(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>, catch_postpone: bool) -> R<Expr> {
         if let Some(r) = self.lean_meta_expand_macro(stx) {
-            let s = r.map_err(Ex::error)?;
+            let s = r?;
             return self.with_macro_expansion_info(stx, &s, |me| me.elab_do_elem(ctx, &s, dec, true));
         }
         let (mut lifted, stx) = self.expand_nested_actions(stx)?;
@@ -1014,9 +1014,10 @@ impl<C: Core> Elab<C> {
                 }
             }
             if !agree {
-                return self.with_ref(stx, |me| err(format!(
-                    "Cannot lift nested action `{}` over inconsistent syntax variants.\nConsider lifting out the binding manually.", me.text(stx)
-                )));
+                use crate::meta::msg_data::MsgData;
+                return self.with_ref(stx, |me| me.throw_msg(crate::md![
+                    "Cannot lift nested action `", MsgData::Syntax(stx.clone()), "` over inconsistent syntax variants.\nConsider lifting out the binding manually."
+                ]));
             }
             lifts.extend(first.unwrap_or_default());
             return Ok(Syntax::with_info(Node::Node(k, alts), stx.1));
@@ -1035,10 +1036,10 @@ impl<C: Core> Elab<C> {
         if k == self.k.nested_action && !in_quot {
             self.fresh_macro_scope();
             if in_binder {
-                return self.with_ref(stx, |me| err(format!(
-                    "Cannot lift nested action `{}` over a binder.\nThis error usually happens when you are trying to lift a method nested in a `fun`, `let`, or `match`-alternative, and it can often be fixed by adding a missing `do`.",
-                    me.text(stx)
-                )));
+                use crate::meta::msg_data::MsgData;
+                return self.with_ref(stx, |me| me.throw_msg(crate::md![
+                    "Cannot lift nested action `", MsgData::Syntax(stx.clone()), "` over a binder.\nThis error usually happens when you are trying to lift a method nested in a `fun`, `let`, or `match`-alternative, and it can often be fixed by adding a missing `do`."
+                ]));
             }
             let arg = self.expand_nested_actions_aux(base, in_quot, in_binder, &stx.arg(1), lifts)?;
             let act = if self.is_do_elem(&arg)? { arg } else { Syntax::node(self.k.do_expr, vec![arg]) };

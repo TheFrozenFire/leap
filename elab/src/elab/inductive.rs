@@ -279,7 +279,7 @@ impl<C: Core> Elab<C> {
             headers.push(h.ty);
             nindices_of.push(h.nindices);
             let ind = self.m.push_local(v.short, h.ty, None, BI::Default, false);
-            std::rc::Rc::make_mut(&mut self.aux_rec_decls).push((self.m.fvar_id(ind), v.name));
+            self.register_aux_decl(self.m.fvar_id(ind), v.name);
             inds.push(ind);
         }
         let ind_ids: Vec<u32> = inds.iter().map(|&x| self.m.fvar_id(x)).collect();
@@ -321,8 +321,7 @@ impl<C: Core> Elab<C> {
                 let lctx = self.m.lctx();
                 let exporting = self.exporting();
                 if self.m.st_ref().names.is_private(cname) { self.set_exporting(false); }
-                let result = self.with_deprecation_context(v.deprecated, |me| me.with_auto_bound(|me| {
-                    let xs = me.elab_binders(&cbinders)?;
+                let result = self.with_deprecation_context(v.deprecated, |me| me.with_auto_bound(|me| me.elab_binders_then(&cbinders, |me, xs| {
                     let t = match &cty_stx {
                         Some(t) => {
                             let t = me.elab_type(t)?;
@@ -330,10 +329,11 @@ impl<C: Core> Elab<C> {
                             t
                         }
                         None if nindices > 0 => {
-                            return err(format!(
+                            // At the constructor (`withRef ctorView.ref`).
+                            return me.with_ref(&c, |me| err(format!(
                                 "Missing resulting type for constructor `{}`: Its resulting type must be specified because it is part of an inductive family declaration",
                                 me.m.st_ref().names.display(cname)
-                            ));
+                            )));
                         }
                         None => ind_params,
                     };
@@ -348,7 +348,7 @@ impl<C: Core> Elab<C> {
                     }
                     me.synthesize(Postpone::No)?;
                     Ok((xs, t))
-                }));
+                })));
                 self.set_exporting(exporting);
                 let ((xs, t), cautos) = result?;
                 let mut t = t;
@@ -404,10 +404,7 @@ impl<C: Core> Elab<C> {
         checked?;
         let mut types = headers.clone();
         types.extend(ctors_of.iter().flatten().map(|c| c.ty));
-        let lparams = self.sort_level_params(&user_univs, &types);
-        if let Some(level) = user_univs[scope_level_count..].iter().rev().find(|u| !lparams.contains(u)) {
-            return self.with_ref(&views[0].d.arg(1), |me| err(format!("unused universe parameter '{}'", me.m.st_ref().names.display(*level))));
-        }
+        let lparams = self.with_ref(&views[0].d.arg(1), |me| me.sort_level_params(&user_univs[..scope_level_count], &user_univs, &types))?;
         let us: Vec<Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         // `replaceIndFVarsWithConsts`: each type's local becomes its constant applied to the section variables.
         let used_fvars: Vec<Expr> = used.iter().map(|&x| self.m.st().fvar(x)).collect();
@@ -643,8 +640,12 @@ impl<C: Core> Elab<C> {
                         FieldDefaultSyntax::Value(_) => {
                             let (_, overrides) = me.elab_param_info_updates(struct_params, raw_binders, maybe_param)?;
                             if !overrides.is_empty() {
-                                let params = overrides.iter().map(|&(i, _)| me.show(struct_params[i])).collect::<Vec<_>>().join(", ");
-                                return err(format!("Cannot override structure parameter binder kinds when overriding the default value: {params}"));
+                                let mut msg = vec![MsgData::from("Cannot override structure parameter binder kinds when overriding the default value: ")];
+                                for (k, &(i, _)) in overrides.iter().enumerate() {
+                                    if k > 0 { msg.push(MsgData::from(", ")); }
+                                    msg.push(MsgData::Expr(struct_params[i]));
+                                }
+                                return me.throw_msg(MsgData::Compose(msg));
                             }
                         }
                         FieldDefaultSyntax::Tactic(_) => {
@@ -664,8 +665,7 @@ impl<C: Core> Elab<C> {
                 // Lean's `elabFieldType`: the field's binders around its type.
                 let flctx = me.m.lctx();
                 me.auto_bound_forbidden.push(n);
-                let elaborated = me.with_auto_bound(|me| {
-                    let ys = me.elab_binders(&binders)?;
+                let elaborated = me.with_auto_bound(|me| me.elab_binders_then(&binders, |me, ys| {
                     let t = match ty_stx {
                         Some(t) => {
                             let ty = me.elab_type(t)?;
@@ -677,14 +677,14 @@ impl<C: Core> Elab<C> {
                     let inst = me.m.instantiate_mvars(t);
                     let reference = ty_stx.as_ref().unwrap_or(id);
                     me.register_level_error(t, reference, crate::meta::LevelErrorSite::Field(n));
-                    me.register_custom_error_if_mvar(inst, reference, |el| {
-                        el.message_with_const("Failed to infer type of field `", n, "`")
+                    me.register_custom_error_if_mvar(inst, reference, |_| {
+                        crate::md!["Failed to infer type of field `", crate::meta::msg_data::MsgData::ConstName(n), "`"]
                     });
                     // `synthesizeSyntheticMVarsNoPostponing`, default instances included, before the auto-bound
                     // implicits are added.
                     me.synthesize(Postpone::No)?;
                     Ok((me.m.mk_forall(&ys, t)?, ys.len()))
-                });
+                }));
                 me.auto_bound_forbidden.pop();
                 let ((t, nys), autos) = elaborated?;
                 let mut t = t;
@@ -882,8 +882,8 @@ impl<C: Core> Elab<C> {
                         let value = value?;
                         me.solve_parent_mvars(value, &members.ancestors)?;
                         let inst = me.m.instantiate_mvars(value);
-                        me.register_custom_error_if_mvar(inst, stx, |el| {
-                            el.message_with_const("Failed to infer default value for field `", name, "`")
+                        me.register_custom_error_if_mvar(inst, stx, |_| {
+                            crate::md!["Failed to infer default value for field `", crate::meta::msg_data::MsgData::ConstName(name), "`"]
                         });
                         me.register_level_error(value, stx, crate::meta::LevelErrorSite::FieldDefault(name));
                         values.insert(name, FieldDefault { field: name, value, inherited: false });

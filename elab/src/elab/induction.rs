@@ -16,6 +16,9 @@ use crate::syntax::Syntax;
 struct AltInfo {
     num_fields: usize,
     proves_motive: bool,
+    /// The constructor the alternative is for (`declName?`): the eliminator's namespace, when an inductive type,
+    /// followed by the alternative's name.
+    decl: Option<Name>,
 }
 
 /// Lean's `ElimInfo`.
@@ -47,6 +50,10 @@ impl<C: Core> Elab<C> {
     /// Lean's `getElimExprInfo`.
     fn tac_elim_info(&mut self, elim: Expr) -> R<ElimInfo> {
         let elim_ty = self.m.infer(elim)?;
+        // `getElimNameInfo`'s `getBaseName?`: the eliminator's namespace when it is an inductive type.
+        let head = self.m.st_ref().app_fn(elim);
+        let base = self.m.st_ref().const_name(head).map(|c| self.m.st_ref().names.prefix(c))
+            .filter(|&t| matches!(self.m.const_kind(t), Some(crate::env::Kind::Induct { .. })));
         let saved = self.m.lctx();
         let r = (|| {
             let (xs, body) = self.m.forall_telescope_reducing(elim_ty);
@@ -66,7 +73,7 @@ impl<C: Core> Elab<C> {
                     continue;
                 }
                 let d = self.m.fdecl(self.m.fvar_id(x));
-                let (bi, mut t) = (d.bi, d.ty);
+                let (bi, mut t, name) = (d.bi, d.ty, d.name);
                 if bi != BI::Default {
                     continue;
                 }
@@ -81,7 +88,8 @@ impl<C: Core> Elab<C> {
                     }
                 }
                 let proves_motive = self.m.st_ref().app_fn(t) == motive;
-                alts.push(AltInfo { num_fields: n, proves_motive });
+                let decl = base.map(|b| self.m.st().names.append(b, name)).filter(|&c| self.m.find(c).is_some());
+                alts.push(AltInfo { num_fields: n, proves_motive, decl });
             }
             Ok(ElimInfo { elim, elim_ty, motive_pos, targets_pos, alts })
         })();
@@ -105,7 +113,7 @@ impl<C: Core> Elab<C> {
                     ti += 1;
                     let tt = self.m.infer(target)?;
                     if !self.m.is_def_eq(d, tt)? {
-                        return err(format!("induction: invalid target {}", self.show(target)));
+                        return self.throw_msg(crate::md!["Invalid target:", crate::meta::msg_data::MsgData::Indent(target), "\n", crate::meta::msg_data::MsgData::HasTypeButIsExpected(tt, d)]);
                     }
                     out.push(target);
                     target
@@ -160,7 +168,7 @@ impl<C: Core> Elab<C> {
                 let ok = self.m.is_def_eq(tt, d);
                 self.m.cfg_mut().assign_synthetic_opaque = old;
                 if !ok? {
-                    return err(format!("induction: type mismatch at target {}", self.show(target)));
+                    return self.throw_type_mismatch("", d, tt, target);
                 }
                 target
             } else {
@@ -383,11 +391,12 @@ impl<C: Core> Elab<C> {
         Ok(self.mvar_id(ng))
     }
 
-    /// Lean's `Cases.unifyEqs?`: introduce and solve `n` equations; `None` when the goal is closed.
-    pub(super) fn unify_eqs(&mut self, mut n: usize, mut g: u32, mut fsub: FVarSubst) -> R<Option<(u32, FVarSubst)>> {
+    /// Lean's `Cases.unifyEqs?`: introduce and solve `n` equations, in the case of constructor `case`; `None` when the
+    /// goal is closed.
+    pub(super) fn unify_eqs(&mut self, mut n: usize, mut g: u32, mut fsub: FVarSubst, case: Option<Name>) -> R<Option<(u32, FVarSubst)>> {
         while n > 0 {
             let (h, g2) = self.intro_n(g, 1, &[], false, false)?;
-            match self.unify_eq(g2, h[0], fsub, true)? {
+            match self.unify_eq(g2, h[0], fsub, true, case)? {
                 None => return Ok(None),
                 Some((g3, s, k)) => {
                     g = g3;
@@ -411,7 +420,7 @@ impl<C: Core> Elab<C> {
 
     /// `unifyEq?` of the equation `h` in goal `g` with no substitution: the new goal, `None` when the goal is closed.
     pub(super) fn unify_eq_pub(&mut self, g: u32, h: u32) -> R<Option<u32>> {
-        Ok(self.unify_eq(g, h, Default::default(), false)?.map(|(g, _, _)| g))
+        Ok(self.unify_eq(g, h, Default::default(), false, None)?.map(|(g, _, _)| g))
     }
 
     /// Lean's `MVarId.acyclic`: if a variable equals a constructor term containing it,
@@ -442,10 +451,7 @@ impl<C: Core> Elab<C> {
         ctx.base = Some(simp);
         ctx.simprocs = false;
         ctx.user_congr = false;
-        self.add_set_unfolds(&mut ctx, simp);
-        for &n in &self.scope.erased_simp.clone() {
-            self.simp_theorems_erase(&mut ctx, &super::simp_stats::Origin::decl(n), None)?;
-        }
+        self.add_set_state(&mut ctx, simp);
         if self.simp_target(&mut ctx, self.mvar_id(hlt))?.is_some() {
             return Ok(false);
         }
@@ -465,7 +471,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `unifyEq?`: the new goal, substitution and number of new equations, or `None` when
     /// the goal is closed.
-    fn unify_eq(&mut self, g: u32, h: u32, fsub: FVarSubst, try_acyclic: bool) -> R<Option<(u32, FVarSubst, usize)>> {
+    fn unify_eq(&mut self, g: u32, h: u32, fsub: FVarSubst, try_acyclic: bool, case: Option<Name>) -> R<Option<(u32, FVarSubst, usize)>> {
         self.goal_type(g);
         let hname = self.m.local_name(self.m.lctx(), h);
         let hty = self.m.fdecl(h).ty;
@@ -484,7 +490,10 @@ impl<C: Core> Elab<C> {
             let g = self.clear(g, h)?;
             return Ok(Some((g, fsub, 1)));
         }
-        let Some((_, a, b)) = self.match_eq(hty) else { return err("cases: equality expected") };
+        use crate::meta::msg_data::MsgData;
+        let Some((_, a, b)) = self.match_eq(hty) else {
+            return self.throw_msg(crate::md!["Expected an equality, but found", MsgData::indent_expr(hty)]);
+        };
         let a = self.m.instantiate_mvars(a);
         let b = self.m.instantiate_mvars(b);
         let subst = |me: &mut Self, symm: bool, fsub: FVarSubst| -> R<Option<(u32, FVarSubst, usize)>> {
@@ -505,7 +514,7 @@ impl<C: Core> Elab<C> {
                             }
                             me.restore_elab(&saved);
                         }
-                        err(format!("cases: dependent elimination failed, failed to solve equation {}", me.show(hty)))
+                        me.throw_msg(crate::md!["Dependent elimination failed: Failed to solve equation", MsgData::indent_expr(hty)])
                     }
                 }
             }
@@ -524,6 +533,9 @@ impl<C: Core> Elab<C> {
                     let g2 = self.clear(g, h)?;
                     return Ok(Some((g2, fsub, 0)));
                 }
+                if let Some(g) = self.injection_offset(g, h, a, b)? {
+                    return Ok(Some((g, fsub, 1)));
+                }
                 let ac = self.constructor_app_of_lit(a);
                 let bc = self.constructor_app_of_lit(b);
                 if ac.is_some() && bc.is_some() {
@@ -538,9 +550,52 @@ impl<C: Core> Elab<C> {
                     let g = self.clear(g, h)?;
                     return Ok(Some((g, fsub, 1)));
                 }
-                err(format!("cases: dependent elimination failed, failed to solve equation {}", self.show(hty)))
+                let mut msg = crate::md!["Dependent elimination failed: Failed to solve equation", MsgData::indent_expr(hty)];
+                if let Some(case) = case {
+                    msg = crate::md![msg, "\nat case `", MsgData::ConstName(case), "`"];
+                }
+                self.throw_msg(msg)
             }
         }
+    }
+
+    /// `unifyEq?`'s `injectionOffset?`: `h : x + ka = y + kb` (each side an offset or a ground natural number, both
+    /// offsets positive) replaced through `Nat.Internal.elimOffset` by `x' = y'` with the common offset removed.
+    fn injection_offset(&mut self, g: u32, h: u32, a: Expr, b: Expr) -> R<Option<u32>> {
+        let elim = self.m.n("Nat.Internal.elimOffset");
+        if self.m.find(elim).is_none() { return Ok(None); }
+        let mut to_offset = |me: &mut Self, e: Expr| -> Option<(Expr, u64)> {
+            match me.m.eval_nat(e) {
+                Some(k) => Some((me.mk_nat_lit_expr(0), u64::try_from(k).ok()?)),
+                None => me.m.is_nat_offset(e),
+            }
+        };
+        let Some((xa, ka)) = to_offset(self, a) else { return Ok(None) };
+        let Some((xb, kb)) = to_offset(self, b) else { return Ok(None) };
+        if ka == 0 || kb == 0 { return Ok(None); }
+        let (x, y, k) = if ka < kb {
+            let d = self.mk_nat_lit_expr(kb - ka);
+            (xa, self.m.mk_nat_add(xb, d), ka)
+        } else if ka == kb {
+            (xa, xb, ka)
+        } else {
+            let d = self.mk_nat_lit_expr(ka - kb);
+            (self.m.mk_nat_add(xa, d), xb, kb)
+        };
+        let target = self.goal_type(g);
+        let u = self.m.get_level(target)?;
+        let eq = self.mk_eq(x, y)?;
+        // `mkArrow`: a fresh binder name.
+        let binder = self.m.n("x");
+        let binder = self.inaccessible(binder);
+        let new_target = self.m.st().pi(binder, BI::Default, eq, target);
+        let ng = self.new_goal_of(g, new_target);
+        let lit = self.mk_nat_lit_expr(k);
+        let he = self.m.st().fvar(h);
+        let v = self.mk_const_app("Nat.Internal.elimOffset", &[u], &[target, x, y, lit, he, ng]);
+        self.m.assign(g, v);
+        let ng = self.mvar_id(ng);
+        Ok(Some(self.try_clear(ng, h)))
     }
 
     /// `injection e (with xs)?` (Lean's `evalInjection`): `injectionCore` on `e` (a hypothesis, or
@@ -665,16 +720,27 @@ impl<C: Core> Elab<C> {
         let tac_ref = self.get_ref().clone();
         if let Some(stx) = alts_stx {
             // Lean's `expandAlt?`: each LHS an alternative of its own, with the same RHS or a hole at that LHS.
-            let mut lhss: Vec<(Syntax, Syntax)> = Vec::new();
+            // With the alternative's `=>`, `mkAtomFrom lhs "=>"` when it has no right-hand side.
+            let mut lhss: Vec<(Syntax, Syntax, Syntax)> = Vec::new();
             for alt in stx.arg(2).args() {
                 let rhs = alt.arg(1).arg(1);
                 for lhs in alt.arg(0).args() {
-                    let rhs = if rhs.is_missing() { Syntax(self.hole().0, lhs.synth_info()) } else { rhs.clone() };
-                    lhss.push((lhs.clone(), rhs));
+                    let (arrow, rhs) = if rhs.is_missing() {
+                        (Syntax(Syntax::atom("=>").0, lhs.synth_info()), Syntax(self.hole().0, lhs.synth_info()))
+                    } else {
+                        (alt.arg(1).arg(0), rhs.clone())
+                    };
+                    lhss.push((lhs.clone(), rhs, arrow));
                 }
             }
-            self.check_alt_names(&pending, &lhss)?;
-            for (lhs, rhs) in &lhss {
+            // Each alternative as `expandAlt?` makes it: one left-hand side, with its arrow and right-hand side.
+            let alt_kind = stx.arg(2).args().first().map_or(Name::ANON, |a| a.kind());
+            let lhss_view: Vec<(Syntax, Syntax)> = lhss.iter().map(|(l, r, a)| {
+                let alt = Syntax::node(alt_kind, vec![Syntax::node(self.k.null, vec![l.clone()]), Syntax::node(self.k.null, vec![a.clone(), r.clone()])]);
+                (l.clone(), alt)
+            }).collect();
+            self.check_alt_names(&pending, &lhss_view)?;
+            for (lhs, rhs, arrow) in &lhss {
                 let head = lhs.arg(1);
                 let explicit = head.arg(0).nargs() > 0;
                 let id = head.arg(1);
@@ -695,7 +761,9 @@ impl<C: Core> Elab<C> {
                 };
                 for alt in chosen {
                     // `unusedAlt` of an unreachable alternative.
-                    let Some(g) = self.alt_goal(&alt, &vars, explicit, num_eqs, generalized, to_clear)? else {
+                    let (fields, g) = self.alt_goal(&alt, &vars, explicit, num_eqs, generalized, to_clear)?;
+                    let Some(g) = g else {
+                        self.alt_add_info(lhs, alt.info.decl, fields.0, &fields.1, explicit)?;
                         if id.is_ident() {
                             let msg = format!("Alternative `{}` is not needed", self.m.st_ref().names.display(alt.name));
                             self.throw_or_log_error_at(lhs, msg)?;
@@ -703,19 +771,30 @@ impl<C: Core> Elab<C> {
                         continue;
                     };
                     let Some(remaining) = self.run_alt_pre_tactic(g, &pre_tactic)? else { continue };
+                    let added = (alt.info.decl, fields);
+                    if remaining.is_empty() {
+                        self.alt_add_info(lhs, added.0, added.1.0, &added.1.1, explicit)?;
+                    }
                     if remaining.is_empty() && id.is_ident() {
                         let msg = format!("Alternative `{}` is not needed", self.m.st_ref().names.display(alt.name));
                         self.throw_or_log_error_at(lhs, msg)?;
                     }
-                    for g in remaining {
-                        self.eval_alt_rhs(g, rhs, &mut out)?;
-                    }
+                    // `withNarrowedArgTacticReuse` on the right-hand side; `withoutTacticIncrementality` if it runs
+                    // more than once.
+                    let incremental = self.tac_incremental;
+                    self.tac_incremental &= remaining.len() == 1 && head.kind() != self.k.hole;
+                    let info_stx = Syntax::node(self.k.null, vec![Syntax::node(self.k.null, vec![lhs.clone()]), arrow.clone()]);
+                    let r = self.with_reuse_context(rhs, |me| remaining.into_iter().try_for_each(|g| {
+                        me.eval_alt_rhs(g, rhs, arrow, &info_stx, tac_ref.kind(), &mut out, |me| me.alt_add_info(lhs, added.0, added.1.0, &added.1.1, explicit))
+                    }));
+                    self.tac_incremental = incremental;
+                    r?;
                 }
             }
         }
         // Unreachable branches are dropped. With alternatives, the pre-tactic must close each omitted branch.
         for alt in pending {
-            if let Some(g) = self.alt_goal(&alt, &[], false, num_eqs, generalized, to_clear)? {
+            if let (_, Some(g)) = self.alt_goal(&alt, &[], false, num_eqs, generalized, to_clear)? {
                 let Some(remaining) = self.run_alt_pre_tactic(g, &pre_tactic)? else { continue };
                 out.extend(remaining.iter().copied());
                 if !remaining.is_empty() && alts_stx.is_some() {
@@ -738,13 +817,13 @@ impl<C: Core> Elab<C> {
     fn check_alt_names(&mut self, alts: &[Alt], lhss: &[(Syntax, Syntax)]) -> R<()> {
         let mut seen: Vec<Name> = Vec::new();
         let mut invalid: Vec<(Syntax, Option<Name>)> = Vec::new();
-        for (i, (lhs, _)) in lhss.iter().enumerate() {
+        for (i, (lhs, alt)) in lhss.iter().enumerate() {
             // `getAltName`: a hole in place of `@? name` is the wildcard.
             let head = lhs.arg(1);
             let wildcard = head.kind() == self.k.hole;
             let id = head.arg(1);
             if wildcard && i != lhss.len() - 1 {
-                return self.with_ref(lhs, |_| err("Invalid occurrence of the wildcard alternative `| _ => ...`: It must be the last alternative"));
+                return self.with_ref(alt, |_| err("Invalid occurrence of the wildcard alternative `| _ => ...`: It must be the last alternative"));
             }
             if wildcard {
                 continue;
@@ -754,15 +833,15 @@ impl<C: Core> Elab<C> {
                     let n = self.m.st_ref().names.erase_macro_scopes(n);
                     if seen.contains(&n) {
                         let msg = format!("Duplicate alternative name `{}`", self.m.st_ref().names.display(n));
-                        self.throw_or_log_error_at(lhs, msg)?;
+                        self.throw_or_log_error_at(alt, msg)?;
                     } else {
                         seen.push(n);
                         if !alts.iter().any(|a| a.name == n) {
-                            invalid.push((lhs.clone(), Some(n)));
+                            invalid.push((alt.clone(), Some(n)));
                         }
                     }
                 }
-                None => invalid.push((lhs.clone(), None)),
+                None => invalid.push((alt.clone(), None)),
             }
         }
         if invalid.is_empty() {
@@ -771,12 +850,12 @@ impl<C: Core> Elab<C> {
         let unhandled: Vec<String> =
             alts.iter().filter(|a| !seen.contains(&a.name)).map(|a| format!("`{}`", self.m.st_ref().names.display(a.name))).collect();
         let msg = if unhandled.is_empty() { "There are no unhandled alternatives".to_string() } else { format!("Expected {}", or_list(&unhandled)) };
-        for (lhs, n) in invalid {
+        for (alt, n) in invalid {
             let text = match n {
                 None => format!("Missing alternative name: {msg}"),
                 Some(n) => format!("Invalid alternative name `{}`: {msg}", self.m.st_ref().names.display(n)),
             };
-            self.throw_or_log_error_at(&lhs, text)?;
+            self.throw_or_log_error_at(&alt, text)?;
         }
         Ok(())
     }
@@ -813,34 +892,84 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Elaborate an explicit alternative's RHS on one goal left by the pre-tactic.
-    fn eval_alt_rhs(&mut self, g: u32, rhs: &Syntax, out: &mut Goals) -> R<()> {
+    /// Lean's `evalAlt`: an explicit alternative's RHS on one goal left by the pre-tactic, under `withCaseRef arrow
+    /// rhs`, in the tactic info of the alternative's left-hand side and arrow (`info_stx`, of the tactic `kind`)
+    /// with the alternative's infos (`add_info`).
+    #[allow(clippy::too_many_arguments)]
+    fn eval_alt_rhs(&mut self, g: u32, rhs: &Syntax, arrow: &Syntax, info_stx: &Syntax, kind: Name, out: &mut Goals, add_info: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
         let mut gs = vec![g];
-        if rhs.kind() == self.k.hole || rhs.kind() == self.k.synthetic_hole {
-            // Lean's `evalAlt` elaborates these RHSs as terms, leaving the holes as goals.
-            let saved = std::mem::replace(&mut self.holes_as_synthetic_opaque, true);
-            let r = self.tac_refine(rhs, &mut gs);
-            self.holes_as_synthetic_opaque = saved;
-            r?;
-            for &new in &gs {
-                let d = self.m.mdecl(new);
-                if d.user_name.is_anon() {
-                    let tag = self.m.mdecl(g).user_name;
-                    self.m.set_mvar_user_name(new, tag);
+        let case_ref = Syntax::node(self.k.null, vec![arrow.clone(), rhs.clone()]);
+        self.with_ref(&case_ref, |me| {
+            if rhs.kind() == me.k.hole || rhs.kind() == me.k.synthetic_hole {
+                // Lean's `evalAlt` elaborates these RHSs as terms, leaving the holes as goals.
+                me.with_tactic_info(info_stx, kind, &mut gs, |me, gs| {
+                    add_info(me)?;
+                    let saved = std::mem::replace(&mut me.holes_as_synthetic_opaque, true);
+                    let r = me.tac_refine(rhs, gs);
+                    me.holes_as_synthetic_opaque = saved;
+                    r
+                })?;
+                for &new in &gs {
+                    let d = me.m.mdecl(new);
+                    if d.user_name.is_anon() {
+                        let tag = me.m.mdecl(g).user_name;
+                        me.m.set_mvar_user_name(new, tag);
+                    }
                 }
+                out.extend(gs);
+                return Ok(());
             }
-            out.extend(gs);
+            // `closeUsingOrAdmit (withInfo (evalTactic rhs))`.
+            me.close_using_or_admit(&mut gs, |me, gs| me.with_tactic_info(info_stx, kind, gs, |me, gs| {
+                add_info(me)?;
+                me.eval_tactic(rhs, gs)
+            }))
+        })
+    }
+
+    /// `evalAlts`' `addInfo`: the alternative's constructor at its name (`addConstInfo`), and its variables at the
+    /// fields `fields` of the goal `goal` they name (`saveAltVarsInfo`).
+    fn alt_add_info(&mut self, lhs: &Syntax, decl: Option<Name>, goal: u32, fields: &[u32], explicit: bool) -> R<()> {
+        if !self.info.enabled {
             return Ok(());
         }
-        // `closeUsingOrAdmit (evalTactic rhs)`.
-        self.close_using_or_admit(&mut gs, |me, gs| me.eval_tactic(rhs, gs))
+        if let Some(d) = decl {
+            // `getAltNameStx`.
+            let head = lhs.arg(1);
+            let name_stx = if head.kind() == self.k.hole { head } else { head.arg(1) };
+            let c = self.m.find(d).expect("an alternative's constructor");
+            let lparams = c.lparams.clone();
+            let us: Vec<_> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+            let e = self.m.st().cnst(d, &us);
+            self.add_term_info(&name_stx, e, None, None, super::info_tree::Elaborator::Anonymous, false);
+        }
+        let saved = self.m.lctx();
+        let r = self.with_save_info_context(|me| {
+            me.enter_goal(goal);
+            let vars = lhs.arg(2).args().to_vec();
+            let mut i = 0;
+            for &f in fields {
+                if explicit || me.m.fdecl(f).bi == BI::Default {
+                    if let Some(v) = vars.get(i) {
+                        let x = me.m.st().fvar(f);
+                        me.add_local_var_info(v, x);
+                        i += 1;
+                    }
+                }
+            }
+            Ok(())
+        });
+        self.m.set_lctx(saved);
+        r
     }
 
     /// An alternative's goal with its fields introduced, the equations unified, the generalized
     /// variables reintroduced and the targets cleared; `None` when unreachable.
-    fn alt_goal(&mut self, alt: &Alt, vars: &[Name], explicit: bool, num_eqs: usize, generalized: usize, to_clear: &[u32]) -> R<Option<u32>> {
-        let (_, g) = self.intro_n(alt.goal, alt.info.num_fields, vars, !explicit, false)?;
-        let Some((g, fsub)) = self.unify_eqs(num_eqs, g, FVarSubst::default())? else { return Ok(None) };
+    /// First the goal the fields are introduced in, and the fields.
+    fn alt_goal(&mut self, alt: &Alt, vars: &[Name], explicit: bool, num_eqs: usize, generalized: usize, to_clear: &[u32]) -> R<((u32, Vec<u32>), Option<u32>)> {
+        let (fields, g) = self.intro_n(alt.goal, alt.info.num_fields, vars, !explicit, false)?;
+        let introduced = (g, fields);
+        let Some((g, fsub)) = self.unify_eqs(num_eqs, g, FVarSubst::default(), None)? else { return Ok((introduced, None)) };
         let mut g = g;
         if alt.info.proves_motive && generalized > 0 {
             g = self.intro_n(g, generalized, &[], false, true)?.1;
@@ -853,7 +982,7 @@ impl<C: Core> Elab<C> {
             };
             g = self.try_clear(g, x);
         }
-        Ok(Some(g))
+        Ok((introduced, Some(g)))
     }
 
     /// Lean's `elabElimTargets`: the targets of goal `g`, where a target that is not a variable, a
@@ -933,7 +1062,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `getElimNameInfo` without `using`: the custom eliminator for the head constants of the
     /// targets' types (`getCustomEliminator?`), else the default one of a single target.
-    fn elim_for(&mut self, targets: &[Expr], induction: bool) -> R<Expr> {
+    fn elim_for(&mut self, g: u32, targets: &[Expr], induction: bool) -> R<Expr> {
         let mut key = Vec::with_capacity(targets.len());
         for &t in targets {
             let ty = self.m.infer(t)?;
@@ -955,7 +1084,7 @@ impl<C: Core> Elab<C> {
         if targets.len() != 1 {
             return err("induction: an eliminator must be given for several targets");
         }
-        self.default_elim(targets[0], induction)
+        self.default_elim(g, targets[0], induction)
     }
 
     /// Lean's `mkConstWithFreshMVarLevels`.
@@ -966,14 +1095,27 @@ impl<C: Core> Elab<C> {
     }
 
     /// The default eliminator: `T.rec` for `induction`, `T.casesOn` for `cases`.
-    fn default_elim(&mut self, target: Expr, induction: bool) -> R<Expr> {
+    fn default_elim(&mut self, g: u32, target: Expr, induction: bool) -> R<Expr> {
         let t = self.m.infer(target)?;
         let t = self.m.whnf(t);
         let f = self.m.st_ref().app_fn(t);
-        let E::Const(ind, _) = self.m.st_ref().get(f) else { return err("induction: major premise type is not an inductive type") };
-        if !matches!(self.m.const_kind(ind), Some(crate::env::Kind::Induct { .. })) {
-            return err("induction: major premise type is not an inductive type");
-        }
+        let ind = match self.m.st_ref().get(f) {
+            E::Const(ind, _) if matches!(self.m.const_kind(ind), Some(crate::env::Kind::Induct { .. })) => ind,
+            // `getInductiveValFromMajor`.
+            _ => {
+                use crate::meta::msg_data::MsgData;
+                let tactic = if induction { "induction" } else { "cases" };
+                let mut hint = format!("\n\nExplanation: the `{tactic}` tactic is for constructor-based reasoning as well as for applying custom {tactic} principles with a 'using' clause or a registered '@[{tactic}_eliminator]' theorem. The above type neither is an inductive type nor has a registered theorem.");
+                if let E::Sort(l) = self.m.st_ref().get(t) {
+                    if self.m.st_ref().lv.is_zero(l) {
+                        hint.push_str("\n\nConsider using the 'by_cases' tactic, which does true/false reasoning for propositions.");
+                    } else if matches!(self.m.st_ref().lv.get(l), crate::level::LNode::Succ(_)) {
+                        hint.push_str("\n\nType universes are not inductive types, and type-constructor-based reasoning is not possible. This is a strong limitation. According to Lean's underlying theory, the only provable distinguishing feature of types is their cardinalities.");
+                    }
+                }
+                return self.throw_tactic_ex(tactic, g, crate::md!["major premise type is not an inductive type", MsgData::indent_expr(t), hint]);
+            }
+        };
         let name = self.m.st().names.str(ind, if induction { "rec" } else { "casesOn" });
         if self.m.find(name).is_none() {
             return err("induction: eliminator not found");
@@ -988,7 +1130,7 @@ impl<C: Core> Elab<C> {
         let (targets, g) = self.elim_targets(g, &stx.arg(1))?;
         goals[0] = g;
         self.goal_type(g);
-        let elim = if stx.arg(2).nargs() > 0 { self.using_elim(&stx.arg(2))? } else { self.elim_for(&targets, true)? };
+        let elim = if stx.arg(2).nargs() > 0 { self.using_elim(&stx.arg(2))? } else { self.elim_for(g, &targets, true)? };
         let info = self.tac_elim_info(elim)?;
         let targets = self.add_implicit_targets(&info, &targets)?;
         let mut ids = Vec::new();
@@ -1029,7 +1171,7 @@ impl<C: Core> Elab<C> {
         let (targets, g) = self.elim_targets(g, &stx.arg(1))?;
         goals[0] = g;
         self.goal_type(g);
-        let elim = if stx.arg(2).nargs() > 0 { self.using_elim(&stx.arg(2))? } else { self.elim_for(&targets, false)? };
+        let elim = if stx.arg(2).nargs() > 0 { self.using_elim(&stx.arg(2))? } else { self.elim_for(g, &targets, false)? };
         let info = self.tac_elim_info(elim)?;
         let targets = self.add_implicit_targets(&info, &targets)?;
         let app = self.mk_elim_app(&info, &targets, self.m.mdecl(g).user_name)?;
@@ -1110,7 +1252,7 @@ impl<C: Core> Elab<C> {
         let et = Syntax::node(self.k.elim_target, vec![Syntax::node(self.k.null, vec![]), target]);
         let (targets, g) = self.elim_targets(g, &Syntax::node(self.k.null, vec![et]))?;
         self.goal_type(g);
-        let elim = self.elim_for(&targets, false)?;
+        let elim = self.elim_for(g, &targets, false)?;
         let info = self.tac_elim_info(elim)?;
         let targets = self.add_implicit_targets(&info, &targets)?;
         let app = self.mk_elim_app(&info, &targets, self.m.mdecl(g).user_name)?;
@@ -1122,7 +1264,7 @@ impl<C: Core> Elab<C> {
         self.m.assign(g, app.app);
         let mut out = Vec::new();
         for alt in app.alts {
-            let Some(g) = self.alt_goal(&alt, vars, false, ts.len(), 0, &news)? else { continue };
+            let (_, Some(g)) = self.alt_goal(&alt, vars, false, ts.len(), 0, &news)? else { continue };
             self.goal_type(g);
             let named = vars.get(field).and_then(|&n| self.resolve_local(n)).map(|(x, _)| self.m.fvar_id(x));
             out.push((g, named));

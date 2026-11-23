@@ -1,4 +1,5 @@
 //! Options at native/Lean entry points and re-entry: source scopes extend the enclosing Lean snapshot.
+use crate::elab::lean_meta::lend::Lend as _;
 use super::{MetaHost, env};
 use crate::core::Core;
 use crate::elab::Elab;
@@ -89,7 +90,7 @@ impl ScopeOptions {
 fn find(mut tree: O, key: O) -> Option<O> {
     unsafe {
         while !is_scalar(tree) {
-            match lean_rt::name::name_quick_cmp(key, ctor_get(tree, 1)) {
+            match lean_rt::name::name_quick_cmp(Ref::from_raw(key), Ref::from_raw(ctor_get(tree, 1))) {
                 std::cmp::Ordering::Less => tree = ctor_get(tree, 3),
                 std::cmp::Ordering::Greater => tree = ctor_get(tree, 4),
                 std::cmp::Ordering::Equal => return Some(ctor_get(tree, 2)),
@@ -207,7 +208,7 @@ pub(super) fn apply_module<C: Core>(rt: &mut Rt<MetaHost<C>>, environment: &env:
     let setup = rt.host.file_setup.as_ref().expect("prepared file options").1.0;
     let out = rt.call_borrowing(f, &[environment.0 as u64, setup as u64, bx(0) as u64])?;
     let entries = env::State(env::est_value(rt, out as O, "module options")?);
-    let e = rt.host.elab();
+    let e = rt.elab();
     e.project_options = unsafe { (0..array_size(entries.0)).map(|i| {
         let pair = array_get(entries.0, i);
         (str_ref(ctor_get(pair, 0)).to_owned(), str_ref(ctor_get(pair, 1)).to_owned())
@@ -234,7 +235,7 @@ pub(super) fn imported<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
 
 /// The caller's owned options, including source scopes added since the enclosing native entry.
 pub(super) fn caller<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<u64> {
-    let scope = rt.host.elab().scope.options.clone();
+    let scope = rt.elab().scope.options.clone();
     caller_scope(rt, &scope)
 }
 
@@ -262,7 +263,7 @@ pub(super) fn of_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptions) 
 /// The project's options extended with the source scope's `scope` (owned): Lean's `Options` are values, so each
 /// combination is made once.
 fn memoized<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: Vec<(String, String)>) -> R<O> {
-    let key = (rt.host.elab().project_options.clone(), scope);
+    let key = (rt.elab().project_options.clone(), scope);
     if let Some(&o) = rt.host.options_memo.get(&key) {
         inc(o);
         return Ok(o);
@@ -291,7 +292,7 @@ fn extend<C: Core>(rt: &mut Rt<MetaHost<C>>, base: O, entries: &[(String, String
 
 /// Execute native work with an owned option snapshot; restore the enclosing snapshot on every result.
 pub(super) fn with_inherited<C: Core, T>(rt: &mut Rt<MetaHost<C>>, opts: O, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> T) -> T {
-    let from = rt.host.elab().scope.options.source().len();
+    let from = rt.elab().scope.options.source().len();
     with_snapshot(opts, from, || f(rt))
 }
 
@@ -303,11 +304,11 @@ pub(super) fn with_native<C: Core, T>(rt: &mut Rt<MetaHost<C>>, opts: O, f: impl
 }
 
 pub(super) fn with_native_from<C: Core, T>(rt: &mut Rt<MetaHost<C>>, base: env::State, opts: env::State, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> T) -> R<T> {
-    let outer = *rt.host.elab().m.opts();
+    let outer = *rt.elab().m.opts();
     if base.0 != opts.0 {
         let result = rt.call_borrowing(rt.host.fns.changed_native_options, &[base.0 as u64, opts.0 as u64, bx(0) as u64])? as O;
         let changes = env::State(env::est_value(rt, result, "native option changes")?);
-        let native = rt.host.elab().m.opts_mut();
+        let native = rt.elab().m.opts_mut();
         unsafe {
             for i in 0..array_size(changes.0) {
                 let pair = array_get(changes.0, i);
@@ -316,7 +317,7 @@ pub(super) fn with_native_from<C: Core, T>(rt: &mut Rt<MetaHost<C>>, base: env::
         }
     }
     let result = with_inherited(rt, opts.into_object(), f);
-    *rt.host.elab().m.opts_mut() = outer;
+    *rt.elab().m.opts_mut() = outer;
     Ok(result)
 }
 
@@ -331,12 +332,18 @@ fn with_snapshot<T>(opts: O, from: usize, f: impl FnOnce() -> T) -> T {
 /// A native elaborator call made from CoreM retains the reader's options and takes up the declarations its
 /// nested Lean frames keep into the caller's Core state.
 pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f: impl FnOnce(&mut Elab<C>) -> crate::meta::R<T>) -> R<crate::meta::R<T>> {
-    with_core_rt(rt, ctx, state, |rt| Ok(f(rt.host.elab())))
+    with_core_rt(rt, ctx, state, |rt| Ok(f(rt.elab())))
 }
 
 pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> R<T>) -> R<T> {
+    // What Lean code dropped with an environment the caller went back from leaves before the work, which takes its
+    // records in a layer of its own.
+    let env = unsafe { ctor_get(*cell_val(state), 0) };
+    if env::engine_environment(env) {
+        super::layers::drop_unseen(rt, 0, env).map_err(lean_rt::interp::Trap)?;
+    }
     let opts = rt.call_borrowing(rt.host.fns.core_options, &[ctx as u64])? as O;
-    let outer = rt.host.core_state.replace(state);
+    let outer = rt.host.core_state.replace(Some(state));
     // The native elaborator names auxiliary declarations with the caller's generator, and gives it back advanced.
     super::boundary::decl_ngen_from_core(&mut rt.host, state)?;
     super::frame::take_macro_scope(state);
@@ -346,27 +353,34 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     if engine {
         env::select_constants_epoch(rt, env);
     }
-    let exporting = rt.host.elab().replace_exporting(env::exporting(env));
+    let exporting = rt.elab().replace_exporting(env::exporting(env));
     let caller = super::messages::Caller::Core(state);
     let scope = (rt.host.message_scope != Some(caller)).then(|| super::messages::enter(rt, caller));
     let outer_frames = std::mem::take(&mut rt.host.exts.frames_epoch);
+    let layer = engine.then(|| super::layers::enter(rt));
     let depth = super::boundary::core_recursion_depth(ctx);
-    let result = super::overlay::with(rt, env, |rt| with_native(rt, opts, |rt| {
-        let elab = rt.host.elab();
+    let run = |rt: &mut Rt<MetaHost<C>>| with_native(rt, opts, |rt| {
+        let elab = rt.elab();
         let outer_depth = elab.m.replace_recursion_depth(depth);
         let result = f(rt);
-        rt.host.elab().m.replace_recursion_depth(outer_depth);
+        rt.elab().m.replace_recursion_depth(outer_depth);
         result
-    }));
+    });
+    // Inside a Lean command, the Lean code the native elaborator runs changes the caller's environment.
+    let in_command = engine && rt.host.command && super::file_build();
+    let result = super::overlay::with(rt, env, |rt| if in_command { env::with_caller_extensions(rt, state, run) } else { run(rt) });
     if engine {
         env::adopt_frames_epoch(rt, state);
     }
+    if let Some(layer) = layer {
+        super::layers::leave_into(rt, layer, state);
+    }
     rt.host.exts.frames_epoch = outer_frames;
     let messages = scope.map(|s| super::messages::leave(rt, s)).transpose();
-    rt.host.elab().set_exporting(exporting);
+    rt.elab().set_exporting(exporting);
     super::boundary::decl_ngen_to_core(&mut rt.host, state);
     super::frame::give_macro_scope(state);
-    rt.host.core_state = outer;
+    rt.host.core_state.set(outer);
     messages?;
     result?
 }
@@ -482,7 +496,7 @@ mod tests {
             let mut layer = Meta::<Native>::load().expect("meta image");
             let mut elab = Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             let rt = &mut layer.rt;
-            rt.host.elab = &mut elab;
+            rt.host.set_test_elab(&mut elab);
             let default = elab.m.replace_recursion_depth(RecursionDepth { current: 7, limit: Some(8) });
             let spec = env::State(frame::spec(rt, frame::FrameIn {
                 lctx: crate::meta::Ctx(0), roots: &[], ref_stx: bx(0), command: false,
@@ -509,7 +523,7 @@ mod tests {
             assert!(result.is_err());
             assert_eq!(elab.m.recursion_depth().current, 0);
             assert_eq!(elab.m.recursion_depth().limit, None);
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 
@@ -522,24 +536,24 @@ mod tests {
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             let rt = &mut layer.rt;
-            rt.host.elab = &mut elab;
-            rt.host.elab().m.opts_mut().elab_async = true;
+            rt.host.set_test_elab(&mut elab);
+            rt.elab().m.opts_mut().elab_async = true;
             let base = env::State(caller(rt).unwrap() as O);
             let changes = [("backward.isDefEq.respectTransparency".into(), "false".into())];
             let changed = extend(rt, base.clone().into_object(), &changes).unwrap();
             with_native(rt, changed, |rt| {
-                assert!(!rt.host.elab().m.opts().respect_transparency);
+                assert!(!rt.elab().m.opts().respect_transparency);
                 let inner = with_native(rt, base.clone().into_object(), |rt| {
-                    assert!(rt.host.elab().m.opts().respect_transparency);
-                    assert!(rt.host.elab().m.opts().elab_async);
+                    assert!(rt.elab().m.opts().respect_transparency);
+                    assert!(rt.elab().m.opts().elab_async);
                     Err::<(), _>("native elaboration failed")
                 }).unwrap();
                 assert!(inner.is_err());
-                assert!(!rt.host.elab().m.opts().respect_transparency);
+                assert!(!rt.elab().m.opts().respect_transparency);
             }).unwrap();
-            assert!(rt.host.elab().m.opts().respect_transparency);
-            assert!(rt.host.elab().m.opts().elab_async);
-            rt.host.elab = std::ptr::null_mut();
+            assert!(rt.elab().m.opts().respect_transparency);
+            assert!(rt.elab().m.opts().elab_async);
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 
@@ -552,27 +566,27 @@ mod tests {
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), Default::default()));
             let rt = &mut layer.rt;
-            rt.host.elab = &mut elab;
-            rt.host.elab().project_options.push(("maxSynthPendingDepth".into(), "1".into()));
+            rt.host.set_test_elab(&mut elab);
+            rt.elab().project_options.push(("maxSynthPendingDepth".into(), "1".into()));
             let name = env::State(lean_rt::images::mk_name("elaboratingComputedFields"));
             let empty = env::State(rt.call(rt.host.fns.options_empty, &[]).unwrap() as O);
             let set_bool = super::super::fun(rt, "Lean.Options.setBool");
             let options = env::State(rt.call_borrowing(set_bool, &[empty.0 as u64, name.0 as u64, 1]).unwrap() as O);
-            rt.host.elab().scope.options = ScopeOptions::forwarded(options.0, Vec::new());
+            rt.elab().scope.options = ScopeOptions::forwarded(options.0, Vec::new());
             let scopes = env::State(super::super::scopes::all(rt).unwrap());
             super::super::scopes::set_native(rt, scopes.0).unwrap().unwrap();
             let roundtrip = env::State(caller(rt).unwrap() as O);
             assert_eq!(roundtrip.0, options.0);
             let mut native = crate::meta::Opts::default();
             native.max_synth_pending_depth = 1;
-            for (key, value) in rt.host.elab().scope.options.iter() { native.set(key, value); }
+            for (key, value) in rt.elab().scope.options.iter() { native.set(key, value); }
             assert_eq!(native.max_synth_pending_depth, crate::meta::Opts::default().max_synth_pending_depth);
-            rt.host.elab().scope.options.push(("autoImplicit".into(), "false".into()));
+            rt.elab().scope.options.push(("autoImplicit".into(), "false".into()));
             let extended = env::State(caller(rt).unwrap() as O);
             assert_eq!(bool_value(extended.0, name.0, 0), 1);
             let auto = env::State(lean_rt::images::mk_name("autoImplicit"));
             assert_eq!(bool_value(extended.0, auto.0, 1), 0);
-            rt.host.elab = std::ptr::null_mut();
+            rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }
 

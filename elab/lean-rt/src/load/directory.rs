@@ -4,7 +4,7 @@
 use crate::images::Images;
 use crate::interp::{Fun, Functions, Host, Kind, Rt};
 use crate::ir::Head;
-use crate::name::{NameKey, name_eq};
+use crate::name::{NameKey, name_eq_raw};
 use crate::obj::*;
 use crate::region::{Error, Region};
 use rustc_hash::{FxBuildHasher, FxHashMap};
@@ -37,7 +37,7 @@ impl FunctionIndex {
     #[inline]
     pub(crate) fn find<H: Host>(&self, name: O, fns: &Functions<H>) -> Option<u32> {
         let hash = FxBuildHasher.hash_one(NameKey(name));
-        self.find_hashed(hash, fns, |candidate| unsafe { name_eq(name, candidate) })
+        self.find_hashed(hash, fns, |candidate| unsafe { name_eq_raw(name, candidate) })
     }
 
     #[inline]
@@ -113,7 +113,7 @@ struct Directory {
     exported: FxHashMap<u32, u32>,
 }
 
-pub(super) struct Cache { path: PathBuf, key: blake3::Hash }
+pub(super) struct Cache { path: PathBuf, pub(super) key: blake3::Hash }
 
 impl Cache {
     pub(super) fn new<H: Host>(rt: &Rt<H>, images: &Images) -> Option<Self> {

@@ -661,7 +661,7 @@ impl<C: Core> Elab<C> {
                 },
                 None,
                 Some(crate::info::Red::Reducible),
-            );
+            )?;
             self.fork_on_add(kind, false);
             self.height_overrides.insert(f_name, f_height);
             let c = self.cnst(f_name, &us);
@@ -955,7 +955,7 @@ impl<C: Core> Elab<C> {
                 }
                 self.replace_ind_pred_rec_apps_app(infos, positions, params, ctx, e)
             }
-            _ => err(format!("unexpected occurrence of recursive application {}", self.show(e))),
+            _ => self.throw_msg(crate::md!["unexpected occurrence of recursive application", MsgData::Indent(e)]),
         }
     }
 
@@ -978,10 +978,10 @@ impl<C: Core> Elab<C> {
     /// Lean's `replaceIndPredRecApp`: the recursive call on a proof the matchers exposed a motive proof for.
     fn replace_ind_pred_rec_app(&mut self, info: &RecArgInfo, ctx: &super::super::ind_pred_below::RecursionContext, fn_idx: usize, positions: &Positions, e: Expr, args: &[Expr]) -> R<Expr> {
         let Some(&rec_arg) = args.get(info.rec_arg_pos) else {
-            return err(format!("insufficient number of parameters at recursive application {}", self.show(e)));
+            return self.throw_msg(crate::md!["insufficient number of parameters at recursive application ", MsgData::Indent(e)]);
         };
         let rec_arg = self.m.whnf_core(rec_arg);
-        let fail = |me: &mut Self| err(format!("failed to eliminate recursive application{}", me.show(e)));
+        let fail = |me: &mut Self| me.throw_msg(crate::md!["failed to eliminate recursive application", MsgData::indent_expr(e)]);
         let (h, rargs) = self.m.st_ref().app_args(rec_arg);
         let rargs = rargs.to_vec();
         let E::FVar(v) = self.m.st_ref().get(h) else { return fail(self) };
@@ -1115,7 +1115,7 @@ impl<C: Core> Elab<C> {
                 }
                 self.replace_rec_apps_app(infos, positions, below, e)
             }
-            _ => err(format!("unexpected occurrence of recursive application {}", self.show(e))),
+            _ => self.throw_msg(crate::md!["unexpected occurrence of recursive application", MsgData::Indent(e)]),
         }
     }
 
@@ -1126,7 +1126,7 @@ impl<C: Core> Elab<C> {
         if let Some(fn_idx) = fn_idx {
             let info = &infos[fn_idx];
             let Some(&rec_arg) = args.get(info.rec_arg_pos) else {
-                return err(format!("insufficient number of parameters at recursive application {}", self.show(e)));
+                return self.throw_msg(crate::md!["insufficient number of parameters at recursive application ", MsgData::Indent(e)]);
             };
             let rec_arg = self.replace_rec_apps(infos, positions, below, rec_arg)?;
             let num_ind_params = info.group.params.len();
@@ -1135,7 +1135,7 @@ impl<C: Core> Elab<C> {
                 Ok(g) => g,
                 Err(_) => {
                     self.m.restore(s);
-                    return err(format!("failed to eliminate recursive application {}", self.show(e)));
+                    return self.throw_msg(crate::md!["failed to eliminate recursive application", MsgData::indent_expr(e)]);
                 }
             };
             let ys = pick_varying(&info.perm, &args);

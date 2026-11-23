@@ -260,7 +260,7 @@ impl<C: Core> Elab<C> {
                     self.with_rec_apps(f, fixed, param, h, k)
                 }
             }
-            _ => err(format!("unexpected occurrence of recursive application {}", self.show(e))),
+            _ => self.throw_msg(crate::md!["unexpected occurrence of recursive application", crate::meta::msg_data::MsgData::Indent(e)]),
         }
     }
 

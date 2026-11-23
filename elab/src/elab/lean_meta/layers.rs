@@ -1,0 +1,66 @@
+//! Native work Lean code enters (a callback from `CoreM`, a command Lean code elaborates natively, the auxiliary
+//! declarations a command's Lean code reaches) takes its records in an environment layer of its own
+//! (`crate::record::RecordLayer`). When the work returns, the layer is bound to the constants epoch at which the Lean
+//! caller's environment holds its records, as Lean's environment holds the entries Lean code adds. When Lean code
+//! goes back to an environment that does not see that epoch (`withoutModifyingEnv`, a restored state, a failed
+//! branch), the layer's records leave the module's records, the records log and the extension states built from it,
+//! and the engine's entries in force, the native scopes' local entries (`crate::elab::local_entries`), and the
+//! syntax it declared (`Elab::drop_syntax_layers`: native macros, the parser state's entries), as the layer's
+//! constants leave the environment.
+use crate::elab::lean_meta::lend::Lend as _;
+use super::{MetaHost, env};
+use crate::core::Core;
+use crate::record::RecordLayer;
+use lean_rt::interp::{Rt, Trap};
+use lean_rt::obj::O;
+
+type H<C> = MetaHost<C>;
+
+/// A layer native work entered, with the layers it replaced.
+pub(super) struct Entered {
+    layer: RecordLayer,
+    entries: (RecordLayer, bool),
+    engine: (RecordLayer, bool),
+}
+
+/// Take the records of native work Lean code entered in a layer of their own.
+pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>) -> Entered {
+    let layer = env::new_record_layer(rt);
+    let e = rt.elab();
+    let entries = e.effects.entries.enter_layer(layer);
+    let engine = e.m.enter_record_layer(layer);
+    Entered { layer, entries, engine }
+}
+
+/// Go back to the layers `enter` replaced: the layer entered, when it took a record.
+pub(super) fn leave<C: Core>(rt: &mut Rt<H<C>>, entered: Entered) -> Option<RecordLayer> {
+    let e = rt.elab();
+    let entries = e.effects.entries.leave_layer(entered.entries);
+    let engine = e.m.leave_record_layer(entered.engine);
+    (entries || engine).then_some(entered.layer)
+}
+
+/// Go back to the layers `enter` replaced, the records of the layer entered in the environment of the Lean caller
+/// with the Core state reference `state_ref` from now on.
+pub(super) fn leave_into<C: Core>(rt: &mut Rt<H<C>>, entered: Entered, state_ref: O) {
+    if let Some(layer) = leave(rt, entered) {
+        env::bind_record_layer(rt, layer, state_ref);
+    }
+}
+
+/// Drop the records of the layers bound after constants epoch `epoch0` that environment `env` (borrowed) does not see.
+pub(super) fn drop_unseen<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> Result<(), String> {
+    let layers = env::unseen_record_layers(rt, epoch0, env);
+    if layers.is_empty() {
+        return Ok(());
+    }
+    let dropped = |layer: RecordLayer| layers.contains(&layer);
+    let e = rt.elab();
+    e.effects.entries.drop_layers(&dropped);
+    e.m.drop_record_layers(&dropped);
+    e.drop_scope_layers(&dropped);
+    e.drop_syntax_layers(&dropped)?;
+    let module = e.m.st_ref().names.display(e.module).to_string();
+    let removed = super::drop_logged(&module, &dropped);
+    env::restore_layered_states(rt, &removed).map_err(|Trap(t)| t)
+}

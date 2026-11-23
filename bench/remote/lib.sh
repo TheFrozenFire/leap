@@ -8,7 +8,7 @@ mkdir -p "$R/lock" "$R/ssh" "$R/shared" "$R/affinity"
 
 # A lease ends with the VM due to stop after this many seconds without the next lease.
 IDLE_TTL=600
-# A validation VM stays up this long after its lease, so that the next validation (one per head of main) finds it warm.
+# A validation lane's home VM stays up this long after its lease, so that the next validation (one per head of main) finds it warm.
 WARM_TTL=5400
 # The longest a leased VM runs before Boat stops it, should its lease never end.
 LEASE_HOURS=12
@@ -33,6 +33,12 @@ bo() {
   done
   say "boat $* failed: $r"
   return 1
+}
+
+# boat_answers: whether Boat's API answers now (one try): a VM that failed while it does not was not at fault.
+boat_answers() {
+  local r
+  r=$(timeout 60 boat limits --json 2>&1) && ! jq -e 'select(type == "object" and .event == "error")' <<< "$r" > /dev/null 2>&1
 }
 
 # budget_left: dollars of compute credit left: the plan's included compute this billing period plus credit packs.
@@ -82,7 +88,7 @@ seed_paths() {
   case $1 in
     kernel-seed) ;;
     kernel) echo /home/agent/rk-lake/artifacts /home/agent/code/aeneas-pp/bin/aeneas /home/agent/code/aeneas-pp/charon/bin/charon \
-      /home/agent/kp-wt/pf-SEM3/kernel/verification/aeneas/lean/.lake/packages/con-leche \
+      /home/agent/code/con-leche \
       /home/agent/bench/arena/_build/tests/mathlib.ndjson ;;
     *) echo /home/agent/code/leap-scratch/term-elab/run2/corpus.jsonl /home/agent/code/leap-scratch/verif-elab/corpus.jsonl \
       /home/agent/code/leap-scratch/snap/mathlib /home/agent/code/leap-scratch/ml-check/.lake/build/lib/lean/Mathlib.olean ;;
@@ -103,27 +109,45 @@ ready_paths() {
 
 # vm_up ID ROLE: resume VM ID if it is not running (as ROLE's size), push its auto-stop out for the lease, wait for its disk, write its
 # ssh_config, check its seed, and run vm-setup.sh on it (perf counters, job environment). Fails, saying why, for a VM
-# Boat reports broken (state `error`, health `degraded`), one that does not come up within the bounds below, and one
-# whose disk is not seeded; returns 2 while Boat has no machine to resume it on.
+# Boat reports broken (state `error`), one that does not come up within the bounds below, and one whose disk is not
+# seeded; returns 2 while Boat has no machine to resume it on. Health `degraded` is not broken: Boat's tunnel to the VM
+# is down, and the ssh below, which goes to the VM's direct address, decides.
 vm_up() {
-  local id=$1 role=$2 type info state health cur r
+  local id=$1 role=$2 type info state health cur r resized=
   type=$(role_type "$role")
   for _ in $(seq 100); do
     info=$(bo info "$id") || return 1
     state=$(jq -r .sandbox.state <<< "$info")
     health=$(jq -r .sandbox.health <<< "$info")
     case $state/$health in
-      error/*|*/degraded) say "$id is broken: state $state, health $health: $(jq -r '.sandbox.error // .sandbox.healthReason // ""' <<< "$info")"; return 1 ;;
-      ready/*|idle/*|running/*) break ;;
+      error/*) say "$id is broken: state $state, health $health: $(jq -r '.sandbox.error // .sandbox.healthReason // ""' <<< "$info")"; return 1 ;;
+      ready/*|idle/*|running/*)
+        # A VM changes size only on resume: one leased while it runs at another size than its role's (kept busy, it
+        # never stops) is stopped, and resumed below at the role's size.
+        cur=$(jq -r .sandbox.type <<< "$info")
+        # (Once: a resume that could not change its size, its data too big for the role's disk, leaves it as it is.)
+        [ "$cur" = "$type" ] || [ -n "$resized" ] && break
+        say "$id runs as $cur, its role $role as $type: stopping it to resume it at that size"
+        bo stop "$id" > /dev/null || return 1
+        sleep 10
+        continue ;;
       stopped/*|archived/*)
         budget_check || return 1
         cur=$(jq -r .sandbox.type <<< "$info")
         r=
         if [ "$cur" != "$type" ]; then
+          resized=1
           # A VM changes size on resume, when its data fits the new size's disk.
-          r=$(boat resume "$id" --type "$type" --ttl "$((LEASE_HOURS * 3600))" --json 2>&1) ||
-            { say "$id stays $cur: resuming it as $type failed: $(jq -r '.error // empty' <<< "$r" 2>/dev/null | cut -c1-160)"
-              r=$(boat resume "$id" --ttl "$((LEASE_HOURS * 3600))" --json 2>&1) || true; }
+          if ! r=$(boat resume "$id" --type "$type" --ttl "$((LEASE_HOURS * 3600))" --json 2>&1); then
+            # A VM whose data does not fit its role's disk can never take that size: it leaves the pool (refill_pool
+            # forks a VM of the role's size in its place) instead of being stopped and resumed at its size each lease.
+            if grep -q 'does not fit' <<< "$r"; then
+              quarantine "$id" "runs as $cur, and its data does not fit a $type disk: $(jq -r '.error // empty' <<< "$r" 2>/dev/null | cut -c1-120)"
+              return 1
+            fi
+            say "$id stays $cur: resuming it as $type failed: $(jq -r '.error // empty' <<< "$r" 2>/dev/null | cut -c1-160)"
+            r=$(boat resume "$id" --ttl "$((LEASE_HOURS * 3600))" --json 2>&1) || true
+          fi
         else
           r=$(boat resume "$id" --ttl "$((LEASE_HOURS * 3600))" --json 2>&1) || true
         fi
@@ -158,9 +182,25 @@ vm_up() {
   [ -z "$missing" ] || { say "$id is not ready after setup: $(echo $missing)"; return 1; }
 }
 
-# Supply the host's current kernel cache working set before setup trims the disk.
+# vm_prune_worktrees ID: remove VM ID's checkouts whose path no longer exists on the host (nothing runs in them again,
+# and their builds take most of a disk): the worktrees of its clone, which remote-run makes at the callers' paths, and
+# the directories under ~/kp-wt.
+vm_prune_worktrees() {
+  local id=$1 checkouts p gone=()
+  checkouts=$(vm_ssh "$id" 'git -C /home/agent/code/leap worktree list --porcelain | sed -n "s/^worktree //p"
+      ls -d /home/agent/kp-wt/*/ 2> /dev/null | sed "s|/\$||"') || { say "$id: could not list its checkouts"; return 1; }
+  for p in $checkouts; do
+    case $p in /home/agent/code/leap) ;; /home/agent/?*) [ -e "$p" ] || gone+=("$p") ;; esac
+  done
+  [ "${#gone[@]}" = 0 ] || vm_ssh "$id" "rm -rf -- $(printf '%q ' "${gone[@]}") && git -C /home/agent/code/leap worktree prune" ||
+    { say "$id: could not remove its checkouts of deleted worktrees"; return 1; }
+}
+
+# Remove the VM's checkouts of deleted worktrees, and on a kernel VM supply the host's current kernel cache working set,
+# before setup trims the disk.
 vm_prepare_disk() {
   local id=$1 role=$2
+  vm_prune_worktrees "$id" || return 1
   if [ "$role" = kernel ]; then
     [ -n "$(find "$R/rk-keep.txt" -mmin -60 2>/dev/null)" ] || python3 "$REMOTE_DIR/rk-keep.py" "$R/rk-keep.txt" || return 1
     # A disk too full for the list first loses its least recently used kernel build.
@@ -237,8 +277,10 @@ quarantine() {
   say "quarantined $1 ($2); see $R/quarantine.tsv"
 }
 
-# lease_up ROLE KEY: lease (below) a VM of ROLE for KEY and bring it up (vm_up). A VM that does not come up is
-# quarantined and the next one leased; while Boat has no machine to resume one on, it waits and tries again. Sets LEASED and LEASE_FD as lease does.
+# lease_up ROLE KEY: lease (below) a VM of ROLE for KEY and bring it up (vm_up). A VM that does not come up counts as
+# failed (vm_failed: its second failure within a day quarantines it), and the next lease follows a minute later; while
+# Boat's API does not answer, or Boat has no machine to resume one on, the failure is not the VM's, and lease_up waits
+# two minutes and tries again. Trouble on Boat's side fails every VM alike, and must not work through the pool. Sets LEASED and LEASE_FD as lease does.
 lease_up() {
   # A leased VM's setup runs these here: one missing from PATH (a detached unit started without the caller's PATH)
   # would fail vm_up through no fault of the VM, and quarantine it.
@@ -259,8 +301,12 @@ lease_up() {
     if [ "$status" = 2 ]; then
       say "waiting two minutes for Boat capacity"
       sleep 120
+    elif ! boat_answers; then
+      say "the Boat API does not answer; waiting two minutes"
+      sleep 120
     else
-      quarantine "$LEASED" "did not come up for a lease"
+      vm_failed "$LEASED" "did not come up for a lease"
+      sleep 60
     fi
   done
 }
@@ -360,14 +406,19 @@ vm_rsync() {
   return "$status"
 }
 
-# vm_release ID: the VM stops IDLE_TTL seconds from now (a validation VM WARM_TTL) unless another lease takes it first.
+# vm_release ID: the VM stops IDLE_TTL seconds from now (a validation lane's home VM WARM_TTL) unless another lease takes it first.
 vm_release() {
   ! is_host "$1" || return 0
   local ttl=$IDLE_TTL
-  if [ -f "$R/pool.tsv" ] && awk -v id="$1" '$1 == id && $2 == "validate" {f=1} END {exit !f}' "$R/pool.tsv"; then
+  # The validation lanes' home VMs (their lease keys validate-lane-I) stay warm for the next validation; another VM a
+  # rerun or a probe used is not reused warm.
+  if grep -qlx "$1" "$R"/affinity/validate-lane-[0-9] 2>/dev/null; then
     ttl=$WARM_TTL
   fi
   [ -z "${LEASE_HEARTBEAT:-}" ] || { kill "$LEASE_HEARTBEAT" 2>/dev/null || true; LEASE_HEARTBEAT=; }
+  # A job that left the disk below the lease minimum leaves it trimmed (vm-setup.sh removes what can be made again):
+  # no VM waits for its idle stop, or stays stopped, with its disk nearly full.
+  vm_disk_has_room "$1" 2> /dev/null || vm_setup "$1" || say "could not trim the disk of $1"
   bo extend "$1" --ttl "$ttl" > /dev/null || say "could not set the idle stop of $1"
 }
 
@@ -507,7 +558,7 @@ SH
 # reap: every running VM of the pool, or of the quarantine for over an hour, that no lease holds gets the idle stop,
 # whatever ended its last lease without releasing it, unless it is still downloading its disk.
 reap() {
-  local id
+  local id role
   # A VM quarantined within the hour may still be downloading its disk for requalify to find.
   for id in $(awk '$1 !~ /^host-/ {print $1}' "$R/pool.tsv"; awk -v old="$(date -u -d '-60 min' +%FT%TZ)" '$3 < old {print $1}' "$R/quarantine.tsv" 2>/dev/null); do
     (
@@ -515,6 +566,15 @@ reap() {
       flock -n 9 || exit 0
       info=$(bo info "$id") || exit 0
       case $(jq -r .sandbox.state <<< "$info") in ready|idle|running) ;; *) exit 0 ;; esac
+      # A VM of the pool that runs at another size than its role's (it only changes size on resume) is stopped
+      # while no lease holds it, so that it does not wait at that size's rate and its next lease resumes it at the
+      # role's size.
+      role=$(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv")
+      if [ -n "$role" ] && [ "$(jq -r .sandbox.type <<< "$info")" != "$(role_type "$role")" ]; then
+        say "stopping $id: it runs as $(jq -r .sandbox.type <<< "$info"), its role $role as $(role_type "$role")"
+        bo stop "$id" > /dev/null
+        exit 0
+      fi
       # Only a lifetime longer than a release gives (a lease's that no release ended) is cut back, so that an idle
       # VM's stop is never pushed out again.
       left=$(( $(date -d "$(jq -r .sandbox.archiveAfter <<< "$info")" +%s) - $(date +%s) ))
@@ -551,7 +611,7 @@ sync_kernel_data() {
 requalify() {
   local id role ts reason
   while read -r id role ts reason; do
-    [ "$reason" = "did not come up for a lease" ] && ! is_host "$id" || continue
+    [ "$reason" = "failed twice within a day: did not come up for a lease" ] && ! is_host "$id" || continue
     case $(vm_state "$id") in ready|idle|running) ;; *) continue ;; esac
     (
       exec 9>> "$R/lock/$id"

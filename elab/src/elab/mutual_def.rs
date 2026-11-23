@@ -8,7 +8,7 @@ use super::{Elab, Postpone};
 use crate::core::Core;
 use crate::expr::{E, Expr};
 use crate::level::Level;
-use crate::meta::{Ex, R, err};
+use crate::meta::{R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -38,20 +38,30 @@ impl<C: Core> Elab<C> {
             let expansion = if member.kind() == self.k.declaration {
                 None
             } else {
-                self.with_ref(member, |el| el.lean_meta_expand_macro(member).transpose().map_err(Ex::error))?
+                self.with_ref(member, |el| el.lean_meta_expand_macro(member).transpose())?
             };
             if let Some(expansion) = expansion {
                 changed = true;
-                if expansion.kind() == self.k.null {
-                    elements.extend_from_slice(expansion.args());
-                } else {
-                    elements.push(expansion);
-                }
+                let expanded = if expansion.kind() == self.k.null { expansion.args().to_vec() } else { vec![expansion] };
+                elements.extend(expanded.iter().map(|e| self.with_decl_id_node(e)));
             } else {
                 elements.push(member.clone());
             }
         }
         Ok(changed.then(|| block.set_arg(1, Syntax::node(self.k.null, elements))))
+    }
+
+    /// A declaration whose `declId` is a bare identifier (as a quotation `$id` puts it, which `expandDeclId` accepts)
+    /// with the identifier in a `declId` node.
+    fn with_decl_id_node(&mut self, c: &Syntax) -> Syntax {
+        let d = c.arg(1);
+        let kinds = [self.k.definition, self.k.theorem, self.k.abbrev, self.k.opaque, self.k.inductive, self.k.class_inductive, self.k.coinductive, self.k.structure];
+        if c.kind() != self.k.declaration || !kinds.contains(&d.kind()) || !d.arg(1).is_ident() {
+            return c.clone();
+        }
+        let decl_id = self.m.st().names.of("Lean.Parser.Command.declId");
+        let id = Syntax::node(decl_id, vec![d.arg(1), Syntax::node(self.k.null, vec![])]);
+        c.set_arg(1, d.set_arg(1, id))
     }
 
     /// Lean's `expandMutualNamespace`: move a common declaration-name prefix to an enclosing
@@ -121,7 +131,9 @@ impl<C: Core> Elab<C> {
         // `instance attrKind prio? declId? sig val`.
         let (decl_id, sig, val) = if kind == DeclKind::Instance { (d.arg(3).arg(0), d.arg(4), d.arg(5)) } else { (d.arg(1), d.arg(2), d.arg(3)) };
         let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
-        let short = self.short_decl_name(id, false, mods.arg(3).has_atom("protected"))?;
+        let short = self.short_decl_name(&decl_id, id, false, mods.arg(3).has_atom("protected"))?;
+        let header_ref = self.header_ref(&d);
+        self.check_not_section_var(&header_ref, short)?;
         let mut attrs = self.elab_attr_instances(mods.arg(1).arg(0).arg(1).args())?;
         self.mark_defeq_syntax(&val, &mut attrs);
         let termination = self.termination_hints(&val)?;
@@ -181,7 +193,8 @@ impl<C: Core> Elab<C> {
         // Each header's binders, which its parameters' info nodes are recorded at (`binderIds`).
         let mut binder_ids: Vec<Vec<Syntax>> = Vec::new();
         let scope_univs = self.level_names.clone();
-        let mut header_univs: Option<Vec<Name>> = None;
+        self.scope_level_names = scope_univs.clone();
+        let mut first: Option<super::decl::HeaderCheck> = None;
         for v in views.iter() {
             self.level_names = scope_univs.clone();
             self.add_decl_univs(&v.decl_id)?;
@@ -195,8 +208,9 @@ impl<C: Core> Elab<C> {
             } else {
                 None
             };
-            let (((ids, bfvars), ty), autos) = self.with_deprecation_attrs(&v.modifiers.attrs, |me| me.with_aux_name_base(v.name, |me| me.with_auto_bound(|me| {
-                let (ids, bfvars): (Vec<Syntax>, Vec<Expr>) = me.elab_binders_ex(&binders)?.into_iter().unzip();
+            let header_ref = self.header_ref(&v.decl);
+            let (((ids, bfvars), ty), autos) = self.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&v.modifiers.attrs, |me| me.with_aux_name_base(v.name, |me| me.with_auto_bound(|me| me.elab_binders_ex_then(&binders, |me, xs| {
+                let (ids, bfvars): (Vec<Syntax>, Vec<Expr>) = xs.into_iter().unzip();
                 let ty = match &ty_stx {
                     Some(t) => me.elab_type(t)?,
                     None => me.m.new_type_mvar(),
@@ -204,7 +218,7 @@ impl<C: Core> Elab<C> {
                 me.register_def_type_error(ty, &v.decl, ty_stx.as_ref(), v.kind);
                 me.synthesize(Postpone::No)?;
                 Ok(((ids, bfvars), ty))
-            })))?;
+            })))))?;
             binder_ids.push(ids);
             let mut ty = ty;
             let bfvars = self.add_auto_bound(autos, bfvars, std::slice::from_mut(&mut ty))?;
@@ -219,19 +233,15 @@ impl<C: Core> Elab<C> {
             }
             headers.push((header, bfvars.len()));
             self.m.set_lctx(saved);
-            match &header_univs {
-                Some(us) if *us != self.level_names => {
-                    return err("invalid mutually recursive definitions, universe parameters mismatch");
-                }
-                Some(_) => {}
-                None => header_univs = Some(self.level_names.clone()),
-            }
+            let checked = super::decl::HeaderCheck::new(v.kind, &v.modifiers, self.level_names.clone());
+            self.check_def_header(&header_ref, &checked, first.as_ref())?;
+            first.get_or_insert(checked);
         }
         for (v, &(header, _)) in views.iter().zip(&headers) {
             self.instance_header_reducibility(v.kind, v.name, header, &v.modifiers.attrs);
         }
         // Lean's `allUserLevelNames`: the headers' universe names.
-        let user_univs = header_univs.unwrap_or(scope_univs);
+        let user_univs = first.map_or(scope_univs, |h| h.levels);
         self.level_names = user_univs.clone();
         // `withFunLocalDecls`: every function a local under its short name, for the calls between them.
         let saved = self.m.lctx();
@@ -253,52 +263,72 @@ impl<C: Core> Elab<C> {
         if views.iter().any(|v| v.kind == DeclKind::Theorem) {
             self.disable_private_decl_exports();
         }
-        let mut values = Vec::new();
-        let mut theorem_vars = Vec::new();
-        for (i, (v, &(header, nb))) in views.iter().zip(&headers).enumerate() {
-            self.m.set_lctx(funs_lctx);
-            self.decl_name = v.name;
-            self.decl_short = v.short;
-            let included = if self.restrict_theorem_section_vars(v.kind) {
-                let used = self.header_sec_vars(&var_ids, header)?;
-                let erase: Vec<_> = var_ids.iter().copied().filter(|id| !used.contains(id)).collect();
-                let ctx = self.m.ctx_erase(funs_lctx, &erase);
-                self.m.set_lctx(ctx);
-                Some(used)
-            } else { None };
-            let t = self.m.instantiate_mvars(header);
-            let mut xs = Vec::with_capacity(nb);
-            let mut rest = t;
-            for _ in 0..nb {
-                let E::Pi(x, bi, d, b) = self.m.st_ref().get(rest) else { unreachable!("the header has a binder per parameter") };
-                let d = self.m.st().instantiate_rev(d, &xs);
-                let d = self.cleanup_annotations(d);
-                xs.push(self.m.push_local(x, d, None, bi, false));
-                rest = b;
+        // `elabFunValues`; a failure is logged and every value is a `sorry` of its header (`elabMutualDef`).
+        let elaborated = (|| {
+            let me = &mut *self;
+            let mut values = Vec::new();
+            let mut theorem_vars = Vec::new();
+            for (i, (v, &(header, nb))) in views.iter().zip(&headers).enumerate() {
+                me.m.set_lctx(funs_lctx);
+                me.decl_name = v.name;
+                me.decl_short = v.short;
+                let included = if me.restrict_theorem_section_vars(v.kind) {
+                    let used = me.header_sec_vars(&var_ids, header)?;
+                    let erase: Vec<_> = var_ids.iter().copied().filter(|id| !used.contains(id)).collect();
+                    let ctx = me.m.ctx_erase(funs_lctx, &erase);
+                    me.m.set_lctx(ctx);
+                    Some(used)
+                } else { None };
+                let t = me.m.instantiate_mvars(header);
+                let mut xs = Vec::with_capacity(nb);
+                let mut rest = t;
+                for _ in 0..nb {
+                    let E::Pi(x, bi, d, b) = me.m.st_ref().get(rest) else { unreachable!("the header has a binder per parameter") };
+                    let d = me.m.st().instantiate_rev(d, &xs);
+                    let d = me.cleanup_annotations(d);
+                    xs.push(me.m.push_local(x, d, None, bi, false));
+                    rest = b;
+                }
+                // The parameters' info nodes again, for their new variables, after the auto-bound ones.
+                for (id, &x) in binder_ids[i].iter().zip(&xs[nb - binder_ids[i].len()..]) {
+                    me.add_local_var_info(id, x);
+                }
+                let ty = me.m.st().instantiate_rev(rest, &xs);
+                let (kind, val, unsafe_) = (v.kind, v.val.clone(), v.unsafe_);
+                let body = me.with_reuse_context(&val, |me| me.with_deprecation_attrs(&v.modifiers.attrs, |me| me.with_aux_name_base(v.name, |me| me.with_fresh_aux_names(Vec::new(), |me| {
+                    let ty = me.m.instantiate_mvars(ty);
+                    let body_stx = me.decl_value_term(kind, &val, unsafe_, header)?;
+                    me.with_incremental_body(&val, |me| me.with_body_info(&body_stx, |me| {
+                        let b = me.elab_ensuring(&body_stx, Some(ty))?;
+                        me.synthesize(Postpone::No)?;
+                        Ok(me.m.instantiate_mvars(b))
+                    }))
+                }))))?;
+                let value = me.m.mk_lambda(&xs, body)?;
+                let value = me.m.instantiate_mvars(value);
+                if let Some(used) = &included {
+                    me.warn_unused_section_vars(&v.decl, v.name, header, value, &var_ids, used)?;
+                }
+                values.push(value);
+                theorem_vars.push(included);
             }
-            // The parameters' info nodes again, for their new variables, after the auto-bound ones.
-            for (id, &x) in binder_ids[i].iter().zip(&xs[nb - binder_ids[i].len()..]) {
-                self.add_local_var_info(id, x);
+            Ok((values, theorem_vars))
+        })();
+        let (mut values, theorem_vars) = match elaborated {
+            Ok(r) => r,
+            Err(ex) => {
+                self.m.set_lctx(funs_lctx);
+                self.log_fun_values_failure(ex)?;
+                let mut values = Vec::new();
+                let mut theorem_vars = Vec::new();
+                for (v, &(header, _)) in views.iter().zip(&headers) {
+                    let header = self.m.instantiate_mvars(header);
+                    values.push(self.with_ref(&v.decl_id, |me| me.mk_labeled_sorry(header, true, true))?);
+                    theorem_vars.push(if self.restrict_theorem_section_vars(v.kind) { Some(self.header_sec_vars(&var_ids, header)?) } else { None });
+                }
+                (values, theorem_vars)
             }
-            let ty = self.m.st().instantiate_rev(rest, &xs);
-            let (kind, val, unsafe_) = (v.kind, v.val.clone(), v.unsafe_);
-            let body = self.with_deprecation_attrs(&v.modifiers.attrs, |me| me.with_aux_name_base(v.name, |me| me.with_fresh_aux_names(Vec::new(), |me| {
-                let ty = me.m.instantiate_mvars(ty);
-                let body_stx = me.decl_value_term(kind, &val, unsafe_)?;
-                me.with_body_info(&body_stx, |me| {
-                    let b = me.elab_ensuring(&body_stx, Some(ty))?;
-                    me.synthesize(Postpone::No)?;
-                    Ok(me.m.instantiate_mvars(b))
-                })
-            })))?;
-            let value = self.m.mk_lambda(&xs, body)?;
-            let value = self.m.instantiate_mvars(value);
-            if let Some(used) = &included {
-                self.warn_unused_section_vars(&v.decl, v.name, header, value, &var_ids, used)?;
-            }
-            values.push(value);
-            theorem_vars.push(included);
-        }
+        };
         self.m.set_lctx(funs_lctx);
         // Lean's `fillHolesFromWhereFinally` for each definition in the mutual block.
         for (v, value) in views.iter().zip(values.iter_mut()) {
@@ -318,7 +348,7 @@ impl<C: Core> Elab<C> {
                     n - headers[i].1
                 };
                 mains.push(super::let_rec::MainDef {
-                    ref_: self.declaration_selection_ref(&v.decl),
+                    ref_: self.pre_def_ref(&v.decl),
                     declaration: v.decl.clone(),
                     name: v.name,
                     kind: v.kind,
@@ -372,7 +402,7 @@ impl<C: Core> Elab<C> {
                 n - headers[i].1
             };
             preds.push(PreDef {
-                ref_: self.declaration_selection_ref(&v.decl),
+                ref_: self.pre_def_ref(&v.decl),
                 kind: v.kind,
                 lparams: Vec::new(),
                 modifiers: v.modifiers.clone(),
@@ -394,7 +424,8 @@ impl<C: Core> Elab<C> {
             p.value = self.m.instantiate_mvars(p.value);
         }
         let all: Vec<Expr> = preds.iter().flat_map(|p| [p.ty, p.value]).collect();
-        let lparams = self.sort_level_params(&user_univs, &all);
+        let scope_univs = self.scope_level_names.clone();
+        let lparams = self.sort_level_params(&scope_univs, &user_univs, &all)?;
         let us: Vec<Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let names: Vec<Name> = preds.iter().map(|p| p.name).collect();
         for p in preds.iter_mut() {
@@ -405,14 +436,6 @@ impl<C: Core> Elab<C> {
                 });
             }
             p.lparams = lparams.clone();
-            if self.m.st().ex.has_any_mvar(p.ty) || self.m.st().ex.has_mvar(p.value) {
-                self.log_predef_mvar_errors(p.ty, p.value)?;
-                let which = if self.m.st().ex.has_any_mvar(p.ty) { "type" } else { "value" };
-                return err(format!("don't know how to synthesize placeholder in {which} of {}", self.m.st_ref().names.display(p.name)));
-            }
-            if self.m.st_ref().has_fvar(p.ty) || self.m.st_ref().has_fvar(p.value) {
-                return err(format!("elaborated term of {} mentions free variables", self.m.st_ref().names.display(p.name)));
-            }
         }
         self.decl_name = views[0].name;
         self.add_pre_definitions(preds)

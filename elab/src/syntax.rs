@@ -70,6 +70,17 @@ impl Syntax {
         }
     }
 
+    /// Lean's `Syntax.getHead?`: the leftmost positioned atom or identifier, or the leftmost node with source
+    /// information.
+    pub fn head(&self) -> Option<Syntax> {
+        match &*self.0 {
+            Node::Missing => None,
+            Node::Atom(_) | Node::Ident(..) => self.1.pos().map(|_| self.clone()),
+            Node::Node(_, children) if self.1 == Info::None => children.iter().find_map(Syntax::head),
+            Node::Node(..) => Some(self.clone()),
+        }
+    }
+
     /// Lean's `getTailInfo?`, including the trailing whitespace of an original token.
     pub fn tail_info(&self) -> Option<Info> {
         match &*self.0 {
@@ -164,6 +175,21 @@ impl Syntax {
             Syntax(self.0.clone(), info)
         }
     }
+    /// A quotation's syntax at `info` (`SourceInfo.fromRef`): its tokens without source information take `info`;
+    /// the antiquoted syntax keeps its own.
+    pub fn with_quotation_info(&self, info: Info) -> Syntax {
+        let s = self.with_token_quotation_info(info);
+        // The quotation's own root node is at the reference too.
+        if matches!(s.1, Info::None) && matches!(&*s.0, Node::Node(..)) { Syntax(s.0, info) } else { s }
+    }
+
+    fn with_token_quotation_info(&self, info: Info) -> Syntax {
+        match &*self.0 {
+            Node::Node(k, args) => Syntax::with_info(Node::Node(*k, args.iter().map(|a| a.with_token_quotation_info(info)).collect()), self.1),
+            Node::Atom(_) | Node::Ident(..) if matches!(self.1, Info::None) => Syntax(self.0.clone(), info),
+            _ => self.clone(),
+        }
+    }
     pub fn missing() -> Syntax {
         Syntax::of_node(Node::Missing)
     }
@@ -236,6 +262,14 @@ impl Syntax {
     }
     pub fn is_missing(&self) -> bool {
         matches!(&*self.0, Node::Missing)
+    }
+    /// Lean's `hasMissing`.
+    pub fn has_missing(&self) -> bool {
+        match &*self.0 {
+            Node::Missing => true,
+            Node::Node(_, args) => args.iter().any(Syntax::has_missing),
+            _ => false,
+        }
     }
     pub fn is_ident(&self) -> bool {
         matches!(&*self.0, Node::Ident(..))

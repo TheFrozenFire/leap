@@ -7,6 +7,12 @@ use crate::expr::Expr;
 use crate::modules::Exported;
 use crate::name::Name;
 
+impl crate::info::SeesEntry for Meta {
+    fn sees_entry(&self, module: u32, origin: Name) -> bool {
+        self.visible_entry(module, origin)
+    }
+}
+
 impl Meta {
     /// Whether the current declaration sees entries module `m` added.
     #[inline]
@@ -228,54 +234,43 @@ impl Meta {
     /// built on instances dropped.
     pub fn add_entry(&mut self, r: &crate::record::Record) {
         let module = self.modules.as_ref().and_then(|m| m.current).expect("add_entry outside a module");
-        crate::elab::lean_meta::log_record(|| self.st.names.display(self.modules.as_ref().expect("modules").name(module)).to_string(), r);
+        crate::elab::lean_meta::log_record(|| self.st.names.display(self.modules.as_ref().expect("modules").name(module)).to_string(), r, self.record_layer);
         if let Some(added) = self.overlay_entries.last_mut() {
-            added.push(r.clone());
+            added.push((self.record_layer, r.clone()));
         }
         self.add_held_entry(r);
     }
     /// `add_entry` of a record whose entry Lean's extension state already holds (Lean code made it): in force
     /// natively, and not logged for the meta layer's states.
     pub fn add_held_entry(&mut self, r: &crate::record::Record) {
+        self.take_entry(self.record_layer, r);
+    }
+    /// Record `r` in force (`add_held_entry`), whatever layer takes it.
+    pub(crate) fn apply_entry(&mut self, r: &crate::record::Record) {
         self.environment_generation += 1;
         let module = self.modules.as_ref().and_then(|m| m.current).expect("add_entry outside a module");
         crate::elab::lean_meta::note_record(&self.st.names, r);
-        // The scope's local instances are the last instances; an instance of the environment goes before them.
-        let local = matches!(r, crate::record::Record::Instance { .. }).then(|| {
-            let local = self.local.applied.clone();
-            self.set_local_instances(&[]);
-            local
-        });
+        let rebuild = matches!(r, crate::record::Record::Instance { .. }) && self.local.local_count != 0;
+        if rebuild {
+            self.clear_local_instance_suffix();
+        }
         let first = self.info.instances.len();
         if self.info.add_record(&mut self.st.names, r, module) {
-            for i in first..self.info.instances.len() {
-                let n = self.info.instances[i].name;
-                // As at load: a re-registered instance keeps its first slot, with the new priority.
-                match self.info.inst_index.get(&n) {
-                    Some(j) => self.info.set_instance_priority(j, self.info.instances[i].prio),
-                    None => {
-                        let keys = self.info.inst_keys(i).to_vec();
-                        self.inst_trie.insert(&keys, i as u32);
-                        self.info.inst_index.insert(n, i as u32);
-                    }
-                }
+            for index in first..self.info.instances.len() {
+                self.index_instance_registration(index as u32);
             }
-            self.prepare_instance_indexes();
-            self.xcache.clear_answers();
-            self.xcands.clear();
-            self.synth.clear_scope_caches();
+            self.extend_instance_view(first, rebuild);
+            self.registered_view(r);
         }
         // Instance answers and candidates kept across declarations were found under the reducibility settings in force.
-        if matches!(r, crate::record::Record::Reducibility { .. }) {
+        if let crate::record::Record::Reducibility { name, status, scope } = r {
             self.xcache.clear_answers();
             self.xcands.clear();
             self.synth.clear_scope_caches();
+            self.synth.change_view((name, status, scope));
         }
         if matches!(r, crate::record::Record::UnificationHint { .. }) {
             self.unification_hints_changed();
-        }
-        if let Some(local) = local {
-            self.set_local_instances(&local);
         }
     }
     /// A dependency's constant named `n` that the current module does not see belongs to its module for the kernel,
@@ -328,17 +323,16 @@ impl Meta {
         }
         // The view is over the environment's instances: the scope's local ones go first, and the next declaration
         // sets its own.
-        self.set_local_instances(&[]);
+        self.clear_local_instance_suffix();
         let modules = self.modules.as_ref().expect("modules");
         self.import_all_modules = modules.view(&visible).into_iter()
             .filter_map(|(n, _)| (n != module && visible.private(modules.index(n).expect("visible module"))).then_some(n)).collect();
         self.info.module_view(&self.st.names, modules, &visible);
         self.environment_generation += 1;
         self.visible = Some(visible);
-        self.inst_trie = std::mem::take(&mut self.info.inst_trie);
-        self.prepare_instance_indexes();
-        self.xcache.clear_answers();
-        self.xcands.clear();
+        self.initialize_instance_view();
+        self.synth.view = 0;
+        self.synth.change_view(m);
     }
 }
 

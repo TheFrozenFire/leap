@@ -9,6 +9,8 @@ use crate::{
     term::*,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
+#[path = "inductive/dependencies.rs"]
+mod dependencies;
 #[derive(Clone)]
 struct Ind {
     d: Decl,
@@ -754,8 +756,18 @@ fn check_recursor_names(
 /// Validate the block's declarations against the builtins they define.
 fn validate_all(input: &mut Input, used: FxHashSet<Name>) -> Result<()> {
     for name in used {
-        let declaration = input.env.get(name)?;
-        crate::builtins::validate(&mut input.t, &input.env, declaration)?;
+        let declaration = input.env.decls.get(&name)
+            .ok_or_else(|| format!("unknown constant {}", input.env.names[name as usize]))?
+            .clone();
+        // Resolve syntax in the restored package, after nested auxiliaries
+        // have been rolled back and supplied recursors have been installed.
+        input.check_dependencies(declaration.ty)?;
+        if let Kind::Recursor { rules, .. } = &declaration.kind {
+            for rule in rules {
+                input.check_dependencies(rule.rhs)?;
+            }
+        }
+        crate::builtins::validate(&mut input.t, &input.env, &declaration)?;
     }
     Ok(())
 }
@@ -975,6 +987,7 @@ fn generate_inner(
         recursor_declarations(&mut ck, inds, ctors, &shapes, recnames, &recps, &levels, k, elim);
     (input.t, input.checks) = ck.into_parts();
     let generated = generated?;
+    dependencies::check(input, inds, ctors, &generated)?;
     declare(input, &without_rules(&generated))?;
     check_computation_rules(input, &generated)?;
     install_rules(input, &generated);
@@ -2392,7 +2405,7 @@ impl Nested {
                     )
                 })
             {
-                if args[..np].iter().any(|&a| input.t.meta[a as usize].loose > 0) {
+                if args[..np].iter().any(|&a| input.t.meta[a as usize].short_bound() > 0) {
                     return Err(format!("invalid nested inductive datatype '{}', nested inductive datatypes parameters cannot contain local variables.", input.env.names[n as usize]).into());
                 }
                 let nested = input.t.apps(f, &args[..np]);
@@ -2806,6 +2819,8 @@ fn generate_nested(
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     declare_constructors(input, ctors, inds[0].params)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
+    dependencies::check(input, inds, ctors, &restored)
+        .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     declare(input, &without_rules(&restored))
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     check_all_restored(input, &restored)
@@ -2920,6 +2935,45 @@ mod tests {
     fn rejected(source: &str, message: &str) {
         let error = check(source).unwrap_err().to_string();
         assert!(error.contains(message), "{error}");
+    }
+
+    #[test]
+    fn typed_recursor_reaches_index_domain_through_an_alias() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let domain = input.env.name("Domain");
+        let alias = input.env.name("Arity");
+        let family = input.env.name("Indexed");
+        let one = input.t.succ(0);
+        let two = input.t.succ(one);
+        let type_zero = input.t.node(Node::Sort(one));
+        let type_one = input.t.node(Node::Sort(two));
+        let signature = |name, ty| Signature { name, ty, params: vec![] };
+        input.declare(Declaration::Axiom {
+            signature: signature(domain, type_zero),
+            unsafe_: false,
+        }).unwrap();
+        let domain_ref = input.t.constant(domain, &[]);
+        let arity = input.t.node(Node::Pi(domain_ref, type_zero));
+        input.declare(Declaration::Definition {
+            signature: signature(alias, type_one),
+            value: arity,
+            hints: Hints::Abbrev,
+            safety: Safety::Safe,
+        }).unwrap();
+        let alias_ref = input.t.constant(alias, &[]);
+        input.declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: signature(family, alias_ref),
+                indices: 1,
+                constructors: vec![],
+                unsafe_: false,
+            }],
+        })).unwrap();
+        input.flush().unwrap();
+        let rec = input.env.str_name(family, "rec");
+        let ty = input.env.get(rec).unwrap().ty;
+        assert!(has_occ(&input.t, &input.env, ty, &[domain]));
     }
 
     fn negative_block(input: &mut Input, unsafe_: bool) -> InductiveBlock {
@@ -3241,6 +3295,28 @@ mod tests {
     /// recursor's.
     const UNIVERSE_CAPTURE: &str =
         include_str!("../verification/counterexamples/recursor-universe-parameter-capture.ndjson");
+
+    /// `T.rec` with the supplied rule `fun motive mk => (fun (_ : k) => mk) Bool.true`, where the safe
+    /// definition `k : Type := (fun (_ : Prop) => Bool) ax` reads the unapproved axiom `ax`.
+    const SUPPLIED_EXCLUDED_RHS: &str =
+        include_str!("../verification/counterexamples/supplied-recursor-excluded-rhs.ndjson");
+
+    #[test]
+    fn supplied_recursors_are_installed_with_their_own_terms() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        input.read(SUPPLIED_EXCLUDED_RHS.as_bytes(), None).unwrap();
+        let k = input.env.name_map["k"];
+        let former = input.env.get(input.env.name_map["T"]).unwrap().clone();
+        let ctor = input.env.get(input.env.name_map["T.mk"]).unwrap().clone();
+        let rec = input.env.get(input.env.name_map["T.rec"]).unwrap().clone();
+        // The block's former and constructor do not mention `k`; its recursor's installed rule does.
+        assert!(!has_occ(&input.t, &input.env, former.ty, &[k]));
+        assert!(!has_occ(&input.t, &input.env, ctor.ty, &[k]));
+        let Kind::Recursor { rules, .. } = &rec.kind else {
+            panic!("T.rec is a recursor")
+        };
+        assert!(has_occ(&input.t, &input.env, rules[0].rhs, &[k]));
+    }
 
     #[test]
     fn supplied_recursors_mention_only_their_own_universe_parameters() {

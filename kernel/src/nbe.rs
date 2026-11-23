@@ -344,7 +344,7 @@ pub struct Store {
     lists: Vec<Box<[Level]>>,
     list_ids: FxHashMap<Box<[Level]>, List>,
     nats: Vec<Arc<BigUint>>,
-    nat_ids: FxHashMap<BigUint, V>,
+    nat_ids: FxHashMap<Arc<BigUint>, V>,
     substs: Vec<Subst>,
     locals: Vec<LocalInfo>,
     /// Applications by function and argument; projections by `projections`.
@@ -705,6 +705,19 @@ impl Known {
     }
 }
 
+/// Names introduced by native arithmetic and numeral expansion, and the
+/// constant occurrences in the expansion of a string literal.
+pub(crate) fn recursor_dependency_names(env: &Environment) -> (
+    [Option<Name>; 5], [Option<Name>; 3], [Option<Name>; 2],
+) {
+    let known = Known::new(env);
+    (
+        [known.nat, known.nat_zero, known.nat_succ, known.bool_true, known.bool_false],
+        [known.string_of_list, known.list_nil, known.char_],
+        [known.list_cons, known.char_of_nat],
+    )
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NatOp {
     Add,
@@ -808,7 +821,6 @@ pub struct Engine<'a> {
     /// Remaining conversion and reduction steps of the current argument
     /// probe.
     probe: Option<u32>,
-    exhausted: bool,
     /// Whether the current probe ran out of steps inside a reduction, which
     /// it then abandons with an error.
     aborted: bool,
@@ -985,7 +997,7 @@ impl<'v, 'a> View<'v, 'a> {
     /// The loose bound variables of `e`, as a bit set (or `ALL_VARIABLES`).
     #[inline]
     fn mask(self, e: Expr) -> u64 {
-        self.meta(e).mask
+        self.meta(e).mask()
     }
 
     #[inline(always)]
@@ -1002,11 +1014,6 @@ impl<'v, 'a> View<'v, 'a> {
             unreachable!("universe arguments of a non-constant")
         };
         SmallVec::from_slice(us)
-    }
-
-    #[inline]
-    fn loose(self, e: Expr) -> u64 {
-        self.meta(e).loose
     }
 
     /// Whether `e` mentions a local; only an engine with locals evaluates
@@ -1253,7 +1260,6 @@ impl<'a> Engine<'a> {
             first_trial_env: NONE,
             trial_evals: Vec::new(),
             probe: None,
-            exhausted: false,
             aborted: false,
         }
     }
@@ -1353,7 +1359,8 @@ impl<'a> Engine<'a> {
             return v;
         }
         let i = id(self.s.nats.len());
-        self.s.nats.push(Arc::new(n.clone()));
+        let n = Arc::new(n);
+        self.s.nats.push(Arc::clone(&n));
         let v = self.push(Val::Nat(i));
         self.s.nat_ids.insert(n, v);
         v
@@ -1492,14 +1499,13 @@ impl<'a> Engine<'a> {
     /// with the same universe substitution and values at those indices.
     #[inline]
     fn key_env(&mut self, env: EnvId, e: Expr) -> Result<EnvId> {
-        if self.view().loose(e) == 0 {
-            return Ok(self.view().root_of(env));
+        use crate::scope_backend::KeySupport;
+        let (support, mask) = self.view().meta(e).key_support();
+        match support {
+            KeySupport::Closed => Ok(self.view().root_of(env)),
+            KeySupport::Masked => self.masked_key(env, mask),
+            KeySupport::Sparse => self.sparse_key(env, e),
         }
-        let m = self.view().mask(e);
-        if m == ALL_VARIABLES {
-            return self.sparse_key(env, e);
-        }
-        self.masked_key(env, m)
     }
 
     /// Canonicalize an environment on an exact set of indices below 64.
@@ -1596,7 +1602,7 @@ impl<'a> Engine<'a> {
         }
         self.exact_vars(e);
         let vars = self.s.exact_vars.get(&e).expect("cached variable set");
-        if self.view().loose(e) <= 64 {
+        if self.view().meta(e).short_bound() <= 64 {
             let mut mask = 0;
             let mut i = 0;
             while i < vars.len() {
@@ -2010,7 +2016,7 @@ impl<'a> Engine<'a> {
         #[cfg(debug_assertions)]
         debug_assert!((e as usize) < self.frozen_len);
         if self.view().has_free(e) {
-            if self.view().loose(e) != 0 {
+            if self.view().meta(e).short_bound() != 0 {
                 return self.guarded(|en| en.eval_compound(env, e));
             }
             let root = self.view().root_of(env);
@@ -2454,10 +2460,13 @@ impl<'a> Engine<'a> {
 
     /// `v` as a numeral after reduction: a literal, `Nat.zero` or `Nat.succ` of one.
     fn as_nat(&mut self, v: V) -> Result<Option<BigUint>> {
-        let mut v = v;
+        let w = self.whnf(v)?;
+        self.nat_from_whnf(w)
+    }
+
+    fn nat_from_whnf(&mut self, mut v: V) -> Result<Option<BigUint>> {
         let mut succs = 0u64;
         loop {
-            v = self.whnf(v)?;
             if let Some(n) = self.view().nat_value(v) {
                 return Ok(Some(n + succs));
             }
@@ -2472,7 +2481,7 @@ impl<'a> Engine<'a> {
                 && !self.view().has_projections(sp)
             {
                 succs += 1;
-                v = self.view().args(sp)[0];
+                v = self.whnf(self.view().args(sp)[0])?;
                 continue;
             }
             return Ok(None);
@@ -2533,7 +2542,7 @@ impl<'a> Engine<'a> {
                 cur = V(self.s.vals[cur.0 as usize].whnf_or_domain);
                 break;
             }
-            match self.step(cur)? {
+            match self.step(cur, true)? {
                 Some(r) if matches!(self.view().val(r), Val::Neutral(..)) => cur = r,
                 Some(r) => {
                     cur = r;
@@ -2547,7 +2556,7 @@ impl<'a> Engine<'a> {
     }
 
     /// One head reduction step (delta, iota, quotient, let-local), if any.
-    fn step(&mut self, v: V) -> Result<Option<V>> {
+    fn step(&mut self, v: V, whnf: bool) -> Result<Option<V>> {
         let Val::Neutral(head, sp) = self.view().val(v) else {
             return Ok(None);
         };
@@ -2566,7 +2575,7 @@ impl<'a> Engine<'a> {
                 }
                 None => Ok(None),
             },
-            Head::Const(n, levels, Class::Definition) => en.unfold(v, n, levels, sp),
+            Head::Const(n, levels, Class::Definition) => en.unfold(n, levels, sp, whnf),
             Head::Const(n, levels, Class::Recursor) => en.iota(n, levels, sp),
             Head::Const(n, levels, Class::QuotLift | Class::QuotInd) => en.quot(n, levels, sp),
             _ => Ok(None),
@@ -2575,9 +2584,8 @@ impl<'a> Engine<'a> {
         Ok(r)
     }
 
-    /// A probe's reductions count against its budget. One that runs out is
-    /// abandoned through an error, so that no reduction it cut short is
-    /// recorded.
+    /// Comparisons and head reductions share the enclosing argument probe's
+    /// budget. Exhaustion unwinds to that probe before a result is cached.
     fn charge_probe(&mut self) -> Result<()> {
         if let Some(left) = self.probe {
             if left == 0 {
@@ -2616,7 +2624,7 @@ impl<'a> Engine<'a> {
                 });
             }
         }
-        self.step(v)
+        self.step(v, false)
     }
 
     /// The value of definition `n` at `levels`, evaluated once per store.
@@ -2637,10 +2645,14 @@ impl<'a> Engine<'a> {
         Ok(Some(v))
     }
 
-    fn unfold(&mut self, _v: V, n: Name, levels: List, sp: u32) -> Result<Option<V>> {
-        if let Some(r) = self.native_arithmetic(n, sp)? {
+    fn unfold(&mut self, n: Name, levels: List, sp: u32, whnf: bool) -> Result<Option<V>> {
+        if let Some(r) = self.native_arithmetic(n, sp, whnf)? {
             return Ok(Some(r));
         }
+        self.unfold_body(n, levels, sp)
+    }
+
+    fn unfold_body(&mut self, n: Name, levels: List, sp: u32) -> Result<Option<V>> {
         let Some(h) = self.definition(n, levels)? else {
             return Ok(None);
         };
@@ -2700,7 +2712,7 @@ impl<'a> Engine<'a> {
     /// both arguments reduce to numerals (as in Lean's weak head
     /// normalization; conversion's lazy delta step restricts it, see
     /// `delta_step`).
-    fn native_arithmetic(&mut self, n: Name, sp: u32) -> Result<Option<V>> {
+    fn native_arithmetic(&mut self, n: Name, sp: u32, whnf: bool) -> Result<Option<V>> {
         if self.view().spine_len(sp) != 2 || self.view().has_projections(sp) {
             return Ok(None);
         }
@@ -2726,7 +2738,14 @@ impl<'a> Engine<'a> {
         let Some(b) = self.as_nat(args[1])? else {
             return Ok(None);
         };
-        let Some(a) = self.as_nat(args[0])? else {
+        let left = if op == NatOp::Add && b.is_one() && whnf && self.probe.is_none()
+            && matches!(self.view().val(args[0]), Val::Neutral(Head::Const(_, _, Class::Recursor), _))
+        {
+            self.increment_operand(args[0], n, args[1])?
+        } else {
+            self.as_nat(args[0])?
+        };
+        let Some(a) = left else {
             return Ok(None);
         };
         let result = match op {
@@ -2794,6 +2813,69 @@ impl<'a> Engine<'a> {
             NatOp::ShiftRight => crate::native::shift_right(a, &b),
         };
         Ok(Some(self.nat(result)))
+    }
+
+    /// Force a recursor operand of an authorized addition whose right operand
+    /// has normalized to one. Each entry owes one addition step and the WHNF
+    /// stamp of the operand whose reduction exposed it.
+    fn increment_operand(&mut self, mut root: V, add: Name, one: V) -> Result<Option<BigUint>> {
+        let mut cur = root;
+        let mut pending = Vec::new();
+        let mut stamp_root = self.s.vals[root.0 as usize].whnf_or_domain == NONE;
+        loop {
+            while let Val::Neutral(head, sp) = self.view().val(cur) {
+                let slot = &self.s.vals[cur.0 as usize];
+                if slot.whnf_or_domain != NONE {
+                    cur = V(slot.whnf_or_domain);
+                    break;
+                }
+                if slot.red == NONE
+                    && matches!(head, Head::Const(n, _, Class::Definition) if n == add)
+                    && self.view().spine_len(sp) == 2
+                    && !self.view().has_projections(sp)
+                {
+                    let args = self.view().args(sp);
+                    // The same right operand has a completed numeral reduction.
+                    if args[1] == one
+                        && matches!(self.view().val(args[0]), Val::Neutral(Head::Const(_, _, Class::Recursor), _))
+                    {
+                        pending.push((root, cur));
+                        root = args[0];
+                        cur = root;
+                        stamp_root = self.s.vals[root.0 as usize].whnf_or_domain == NONE;
+                        continue;
+                    }
+                }
+                match self.step(cur, true)? {
+                    Some(next) => cur = next,
+                    None => break,
+                }
+            }
+            if stamp_root {
+                self.s.vals[root.0 as usize].whnf_or_domain = cur.0;
+            }
+            if let Some(mut number) = self.nat_from_whnf(cur)? {
+                while let Some((operand, application)) = pending.pop() {
+                    number += 1u32;
+                    let result = self.nat(number.clone());
+                    self.s.vals[application.0 as usize].red = result.0;
+                    self.s.vals[operand.0 as usize].whnf_or_domain = result.0;
+                }
+                return Ok(Some(number));
+            }
+            let Some((operand, application)) = pending.pop() else { return Ok(None) };
+            let Val::Neutral(Head::Const(_, levels, _), sp) = self.view().val(application) else {
+                unreachable!("pending addition")
+            };
+            let result = self.unfold_body(add, levels, sp)?;
+            self.s.vals[application.0 as usize].red = match result {
+                Some(v) => v.0,
+                None => STUCK,
+            };
+            root = operand;
+            stamp_root = true;
+            cur = result.unwrap_or(application);
+        }
     }
 
     fn iota(&mut self, n: Name, levels: List, sp: u32) -> Result<Option<V>> {
@@ -3624,7 +3706,7 @@ impl<'a> Engine<'a> {
             }
             _ => {
                 let cacheable = !self.view().has_free(e);
-                if !cacheable && check && self.view().loose(e) == 0 {
+                if !cacheable && check && self.view().meta(e).short_bound() == 0 {
                     let root = self.view().root_of(env);
                     let key = pack(root.0, e);
                     if let Some(t) = self.local_infer.get(key) {
@@ -3643,7 +3725,10 @@ impl<'a> Engine<'a> {
                 // Unsafe checks use their own scope, even for these terms.
                 let scope = if !check {
                     0
-                } else if !self.unsafe_ && self.view().loose(e) == 0 && !self.view().polymorphic(e) {
+                } else if !self.unsafe_
+                    && self.view().meta(e).short_bound() == 0
+                    && !self.view().polymorphic(e)
+                {
                     ANY_SCOPE
                 } else {
                     self.scope
@@ -3802,17 +3887,12 @@ impl<'a> Engine<'a> {
 
     // ------------------------------------------------------------ conversion
 
-    /// Definitional equality of two types (or two terms of a common type),
-    /// outside any argument probe.
+    /// Definitional equality of two types (or two terms of a common type).
     fn conv_types(&mut self, x: V, y: V) -> Result<bool> {
         if x == y {
             return Ok(true);
         }
-        let saved = (self.probe.take(), self.exhausted);
-        self.exhausted = false;
-        let r = self.conv(x, y);
-        (self.probe, self.exhausted) = saved;
-        r
+        self.conv(x, y)
     }
 
     /// Conversion iterates over steps that replace the compared pair by an
@@ -3827,13 +3907,7 @@ impl<'a> Engine<'a> {
             if x == y || self.same_closure(x, y)? {
                 break true;
             }
-            if let Some(left) = self.probe {
-                if left == 0 {
-                    self.exhausted = true;
-                    break false;
-                }
-                self.probe = Some(left - 1);
-            }
+            self.charge_probe()?;
             let key = if x < y {
                 pack(x.0, y.0)
             } else {
@@ -3854,7 +3928,7 @@ impl<'a> Engine<'a> {
         for key in visited {
             if verdict {
                 self.s.equal[eager].insert(key, ());
-            } else if !self.exhausted {
+            } else {
                 self.s.unequal[eager].insert(key, ());
             }
         }
@@ -4093,7 +4167,7 @@ impl<'a> Engine<'a> {
         // from the first to the last: a pair that differs is usually found
         // among the smaller leading arguments.
         let ignorable = match self.view().val(x) {
-            Val::Neutral(Head::Const(n, _, _), _) => self.signature(n).ignorable(),
+            Val::Neutral(Head::Const(n, _, _), _) => self.signature(n)?.ignorable(),
             _ => 0,
         };
         let mut pairs = SmallVec::<[(u32, Elim, Elim); 8]>::new();
@@ -4136,7 +4210,7 @@ impl<'a> Engine<'a> {
             return Ok(false);
         }
         let ignorable = match self.view().val(x) {
-            Val::Neutral(Head::Const(n, _, _), _) => self.signature(n).ignorable(),
+            Val::Neutral(Head::Const(n, _, _), _) => self.signature(n)?.ignorable(),
             _ => 0,
         };
         // From the first argument to the last: a pair that differs is
@@ -4163,22 +4237,13 @@ impl<'a> Engine<'a> {
                 _ => return Ok(false),
             };
             self.probe = Some(PROBE_BUDGET);
-            self.exhausted = false;
             let r = self.conv(a, b);
             self.probe = None;
             if std::mem::take(&mut self.aborted) {
                 decided = false;
                 continue;
             }
-            let equal = r?;
-            // An equality found is proved; an inequality only if the probe
-            // did not run out on the way.
-            if !equal && std::mem::take(&mut self.exhausted) {
-                decided = false;
-                continue;
-            }
-            self.exhausted = false;
-            if !equal {
+            if !r? {
                 return Ok(false);
             }
         }
@@ -4189,12 +4254,12 @@ impl<'a> Engine<'a> {
         // Let-bound locals, and projections out of definitions, reduce
         // before any comparison of heads.
         if self.view().reduces_first(x)
-            && let Some(r) = self.step(x)?
+            && let Some(r) = self.step(x, false)?
         {
             return Ok(Step::Next(r, y));
         }
         if self.view().reduces_first(y)
-            && let Some(r) = self.step(y)?
+            && let Some(r) = self.step(y, false)?
         {
             return Ok(Step::Next(x, r));
         }
@@ -4216,12 +4281,12 @@ impl<'a> Engine<'a> {
             return Ok(Step::Done(r));
         }
         if self.view().is_eliminator(x)
-            && let Some(r) = self.step(x)?
+            && let Some(r) = self.step(x, false)?
         {
             return Ok(Step::Next(r, y));
         }
         if self.view().is_eliminator(y)
-            && let Some(r) = self.step(y)?
+            && let Some(r) = self.step(y, false)?
         {
             return Ok(Step::Next(x, r));
         }
@@ -4304,8 +4369,8 @@ impl<'a> Engine<'a> {
     fn proof_irrelevant(&mut self, x: V, y: V) -> Result<Option<bool>> {
         if self.view().is_type_or_literal(x)
             || self.view().is_type_or_literal(y)
-            || self.static_proof(x) == Some(false)
-            || self.static_proof(y) == Some(false)
+            || self.static_proof(x)? == Some(false)
+            || self.static_proof(y)? == Some(false)
         {
             return Ok(None);
         }
@@ -4318,16 +4383,16 @@ impl<'a> Engine<'a> {
     }
 
     /// Whether a constant application is a proof, when its type decides it.
-    fn static_proof(&mut self, v: V) -> Option<bool> {
+    fn static_proof(&mut self, v: V) -> Result<Option<bool>> {
         let Val::Neutral(Head::Const(n, _, _), sp) = self.view().val(v) else {
-            return None;
+            return Ok(None);
         };
         let k = self.view().spine_len(sp);
         if k >= 64 || self.view().has_projections(sp) {
-            return None;
+            return Ok(None);
         }
-        let sig = self.signature(n);
-        (sig.known & (1 << k) != 0).then_some(sig.proofs & (1 << k) != 0)
+        let sig = self.signature(n)?;
+        Ok((sig.known & (1 << k) != 0).then_some(sig.proofs & (1 << k) != 0))
     }
 
     /// The signature of constant `n`, computed at its own universe
@@ -4335,19 +4400,21 @@ impl<'a> Engine<'a> {
     /// parameters is so at every instance. Universe levels do not depend on
     /// terms, so the sorts computed on fresh variables are the sorts at any
     /// arguments.
-    fn signature(&mut self, n: Name) -> Signature {
+    fn signature(&mut self, n: Name) -> Result<Signature> {
         if let Some(&sig) = self.s.signatures.get(&n) {
-            return sig;
+            return Ok(sig);
         }
-        let saved = (self.probe.take(), self.exhausted);
-        let sig = self.declared_signature(n).unwrap_or_default();
+        let sig = match self.declared_signature(n) {
+            Ok(sig) => sig,
+            Err(error) if self.aborted => return Err(error),
+            Err(_) => Signature::default(),
+        };
         let sig = Signature {
             absent: self.absent_arguments(n),
             ..sig
         };
-        (self.probe, self.exhausted) = saved;
         self.s.signatures.insert(n, sig);
-        sig
+        Ok(sig)
     }
 
     /// The signature computed from constant `n`'s type at its own universe
@@ -4791,6 +4858,71 @@ mod tests {
     }
 
     #[test]
+    fn pending_increment_stamps_and_fallback_follow_the_operand_result() {
+        let mut environment = Environment::new();
+        let add = environment.name("add");
+        let rec = environment.name("rec");
+        let mut terms = Terms::new();
+        let ty = terms.node(Node::Sort(0));
+        let seven = terms.node(Node::Nat(BigUint::from(7u32).into()));
+        let body = terms.node(Node::Lam(ty, seven));
+        let function = terms.node(Node::Lam(ty, body));
+        let mut en = Engine::new(terms, None, None, &environment, Store::default(), vec![], false, false);
+        let fallback = en.eval(ROOT, function).ok().unwrap();
+        en.s.unfolded.insert((add, List(0)), fallback);
+        let plus = en.push(Val::Neutral(Head::Const(add, List(0), Class::Definition), 0));
+        let one = en.nat(BigUint::one());
+        let nonnumber = en.sort(0);
+        let recursor = Val::Neutral(Head::Const(rec, List(0), Class::Recursor), 0);
+        en.in_whnf = true;
+        for (reduct, expected) in [(Some(one), Some(2u32)), (Some(nonnumber), Some(7)), (None, None)] {
+            let child = en.push(recursor);
+            if let Some(v) = reduct {
+                en.s.vals[child.0 as usize].red = v.0;
+            }
+            let f = en.neutral_apply(plus, child);
+            let application = en.neutral_apply(f, one);
+            let root = en.push(recursor);
+            en.s.vals[root.0 as usize].red = application.0;
+            let result = en.increment_operand(root, add, one);
+            if let Some(n) = expected {
+                let result_id = en.nat(BigUint::from(n));
+                assert_eq!(result.ok().flatten(), Some(BigUint::from(n)));
+                assert_eq!(en.s.vals[child.0 as usize].whnf_or_domain, reduct.unwrap().0);
+                assert_eq!(en.s.vals[application.0 as usize].red, result_id.0);
+                assert_eq!(en.s.vals[root.0 as usize].whnf_or_domain, result_id.0);
+            } else {
+                assert!(result.is_err());
+                assert_eq!(en.s.vals[child.0 as usize].whnf_or_domain, NONE);
+                assert_eq!(en.s.vals[application.0 as usize].red, NONE);
+                assert_eq!(en.s.vals[root.0 as usize].whnf_or_domain, NONE);
+            }
+            assert_eq!(en.s.vals[application.0 as usize].whnf_or_domain, NONE);
+        }
+    }
+
+    #[test]
+    fn nested_type_comparison_aborts_an_exhausted_argument_probe() {
+        let env = Environment::new();
+        let mut en = Engine::new(Terms::new(), None, None, &env, Store::default(), vec![], false, false);
+        let prop = en.sort(0);
+        let one = en.s.u.succ(0);
+        let type_ = en.sort(one);
+        let key = pack(prop.0.min(type_.0), prop.0.max(type_.0));
+
+        en.probe = Some(0);
+        assert!(en.conv_types(prop, type_).is_err());
+        assert!(en.aborted);
+        assert_eq!(en.probe, Some(0));
+        assert!(en.s.unequal[0].get(key).is_none());
+
+        en.probe = None;
+        en.aborted = false;
+        assert_eq!(en.conv_types(prop, type_).ok(), Some(false));
+        assert!(en.s.unequal[0].get(key).is_some());
+    }
+
+    #[test]
     fn lambda_body_congruence_does_not_read_conversion_cache() {
         let environment = Environment::new();
         let mut engine = Engine::new(
@@ -4987,7 +5119,7 @@ mod tests {
         for _ in 0..65 {
             closed = engine.t.node(Node::Let(sort, prop, closed));
         }
-        assert_eq!(engine.view().loose(closed), 0);
+        assert_eq!(engine.view().meta(closed).loose(), 0);
         assert!(engine.infer(true, ROOT, closed).is_ok());
         engine.locals.push((closed, None));
         let local = engine.local(0).ok().unwrap();

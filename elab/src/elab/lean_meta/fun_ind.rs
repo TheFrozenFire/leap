@@ -1,4 +1,5 @@
 //! Re-entry for source-defined functional principles. Imported recursion metadata stays in Lean's extension states.
+use crate::elab::lean_meta::lend::Lend as _;
 use super::{MetaHost, env};
 use super::syntax::{lean_name, native_name};
 use crate::core::Core;
@@ -18,7 +19,7 @@ fn get_fun_induct_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     }
     let cases = a[1] != 0;
     let native = {
-        let e = rt.host.elab();
+        let e = rt.elab();
         e.m.find(name).is_some_and(|c| !c.unsafe_ && matches!(c.kind, Kind::Def { .. }))
             && (cases || e.rec_eqn_infos.contains_key(&name))
     };
@@ -33,11 +34,12 @@ fn get_fun_induct_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
         (true, false) => "fun_cases",
         (true, true) => "fun_cases_unfolding",
     };
-    let (principle, added, success) = {
-        let e = rt.host.elab();
+    let (principle, added, replays, success) = super::boundary::for_core_state(rt, a[4] as O, |rt| {
+        let e = rt.elab();
         let principle = e.m.st().names.str(name, suffix);
         let consts = e.effects.consts.len();
         let aux = e.aux_decls.len();
+        let replayed = e.replayed.len();
         let saved_ctx = e.m.lctx();
         let saved_transparency = e.m.transparency();
         e.m.set_lctx(Ctx(0));
@@ -49,9 +51,11 @@ fn get_fun_induct_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
         e.m.set_transparency(saved_transparency);
         let mut added: Vec<_> = e.effects.consts[consts..].iter().map(|c| c.name).collect();
         added.extend(e.aux_decls[aux..].iter().map(|c| c.name));
-        (principle, added, result.is_ok() && e.m.find(principle).is_some())
-    };
+        let replays: Vec<_> = { let at = replayed.min(e.replayed.len()); e.replayed.drain(at..).collect() };
+        (principle, added, replays, result.is_ok() && e.m.find(principle).is_some())
+    });
     env::added_constants(rt, &added, a[4] as O);
+    env::replayed_constants(rt, &replays, a[4] as O);
     let result = if success {
         let name = lean_name(&mut rt.host, principle);
         inc(name);

@@ -43,6 +43,22 @@ pub enum DeclKind {
     Opaque,
 }
 
+/// What Lean's `check` reads of an elaborated definition header.
+pub(super) struct HeaderCheck {
+    theorem: bool,
+    unsafe_: bool,
+    partial: bool,
+    compute: super::predef::ComputeKind,
+    /// The universe names once the header is elaborated.
+    pub(super) levels: Vec<Name>,
+}
+
+impl HeaderCheck {
+    pub(super) fn new(kind: DeclKind, modifiers: &super::predef::Modifiers, levels: Vec<Name>) -> Self {
+        HeaderCheck { theorem: kind == DeclKind::Theorem, unsafe_: modifiers.unsafe_, partial: modifiers.partial, compute: modifiers.compute_kind, levels }
+    }
+}
+
 pub struct Elaborated {
     pub all: crate::env::Block,
     pub lparams: Vec<Name>,
@@ -115,6 +131,11 @@ impl AuxDecl {
             AuxKind::Axiom => Kind::Axiom,
         }
     }
+
+    /// The constant the declaration adds.
+    pub fn constant(&self) -> crate::env::Const {
+        crate::env::Const { name: self.name, lparams: self.lparams.clone(), ty: self.ty, kind: self.const_kind(self.value), unsafe_: self.unsafe_ }
+    }
 }
 
 /// What an auxiliary declaration is.
@@ -137,13 +158,17 @@ enum Binder {
 }
 
 impl<C: Core> Elab<C> {
-    /// Lean's `mkDeclName` short name after namespaced declaration expansion. A protected
-    /// declaration's recursive local includes the last namespace component.
-    pub(super) fn short_decl_name(&mut self, id: Name, namespaced: bool, protected: bool) -> R<Name> {
+    /// Lean's `mkDeclName` short name after namespaced declaration expansion, at the declaration's identifier
+    /// `decl_id` (`withRef declId`). A protected declaration's recursive local includes the last namespace component.
+    pub(super) fn short_decl_name(&mut self, decl_id: &Syntax, id: Name, namespaced: bool, protected: bool) -> R<Name> {
+        self.with_ref(decl_id, |me| me.short_decl_name_core(id, namespaced, protected))
+    }
+
+    fn short_decl_name_core(&mut self, id: Name, namespaced: bool, protected: bool) -> R<Name> {
         let (base, scopes) = self.split_macro_scopes(id);
         let root = self.m.k().root_prefix;
         let rooted = self.m.st_ref().names.root(base) == root;
-        if base == root { return err("invalid declaration name `_root_`"); }
+        if base == root { return err("invalid declaration name `_root_`, `_root_` is a prefix used to refer to the 'root' namespace"); }
         let part = self.m.st_ref().names.part(base);
         let short = if rooted || namespaced { self.m.st().names.mk(Name::ANON, part) } else { base };
         let short = if rooted { short } else { self.review(short, scopes) };
@@ -204,17 +229,25 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Add an auxiliary declaration of the current declaration (a matcher when `matcher` is given, with the
-    /// reducibility `red`): later elaboration sees it in place of the hidden stock constant of the same name, and
-    /// the gate checks it.
-    pub fn add_aux_decl(&mut self, d: AuxDecl, matcher: Option<crate::info::MatcherInfo>, red: Option<Red>) {
+    /// Lean's `addDecl` of an auxiliary declaration of the current declaration (a matcher when `matcher` is given,
+    /// with the reducibility `red`) at the current reference: `warnIfUsesSorry`, then `push_aux_decl`.
+    pub fn add_aux_decl(&mut self, d: AuxDecl, matcher: Option<crate::info::MatcherInfo>, red: Option<Red>) -> R<()> {
+        let reference = self.get_ref().clone();
+        self.warn_if_uses_sorry(&reference, &[&d.constant()])?;
+        self.push_aux_decl(d, matcher, red);
+        Ok(())
+    }
+
+    /// Add an auxiliary declaration whose `addDecl` has run `warnIfUsesSorry` already (a matcher when `matcher` is
+    /// given, with the reducibility `red`): later elaboration sees it in place of the hidden stock constant of the
+    /// same name, and the gate checks it.
+    pub fn push_aux_decl(&mut self, d: AuxDecl, matcher: Option<crate::info::MatcherInfo>, red: Option<Red>) {
         // Lean's `addDecl` of it happens here, at the current reference.
         self.note_added(d.name);
-        let kind = d.const_kind(d.value);
         if self.async_proof {
             self.branch_decls.insert(d.name);
         }
-        self.m.add_aux(crate::env::Const { name: d.name, lparams: d.lparams.clone(), ty: d.ty, kind, unsafe_: d.unsafe_ }, d.exported);
+        self.m.add_aux(d.constant(), d.exported);
         self.lean_code_aux(d.name);
         if let Some(mi) = matcher {
             let prev = self.m.info_mut().matchers.insert(d.name, mi);
@@ -273,7 +306,20 @@ impl<C: Core> Elab<C> {
         // The realization's additions to the module-local caches (`matcherExt`, `sparseCasesOnCacheExt`,
         // `auxLemmasExt`: `asyncMode := .local`) stay in its environment branch.
         let (matchers, aux_lemmas) = (self.module_matchers.len(), self.module_aux_lemmas.len());
+        let (consts, aux) = (self.effects.consts.len(), self.aux_decls.len());
+        // Its records are the module's, as its constants are.
+        let layer = self.m.enter_record_layer(crate::record::MODULE_LAYER);
         let r = self.with_realization_quot_context(|me| me.with_aux_name_base(key, realize));
+        self.m.leave_record_layer(layer);
+        if fresh && r.is_ok() {
+            let made: std::rc::Rc<[Name]> = self.effects.consts.get(consts..).unwrap_or_default().iter().map(|c| c.name)
+                .chain(self.aux_decls.get(aux..).unwrap_or_default().iter().map(|d| d.name)).collect();
+            self.realized_consts.extend(made.iter().copied());
+            self.realized_by.insert(key, made);
+        }
+        if !fresh && let Some(made) = self.realized_by.get(&key) {
+            self.replayed.extend(made.iter().copied());
+        }
         self.module_matchers.truncate(matchers);
         self.module_aux_lemmas.truncate(aux_lemmas);
         self.suppress_tactic_hygiene = suppressed;
@@ -486,19 +532,6 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Lean's `warnIfUsesSorry` as `addDecl` calls it: with `warn.sorry` and no error logged yet, a declaration that
-    /// mentions `sorry` gets the warning, at the current reference.
-    pub(super) fn warn_if_uses_sorry(&mut self, c: &crate::env::Const) -> R<()> {
-        if !self.m.opts().warn_sorry || self.has_errors()? {
-            return Ok(());
-        }
-        if !self.has_sorry(c.ty) && !c.value().is_some_and(|v| self.has_sorry(v)) {
-            return Ok(());
-        }
-        let reference = self.get_ref().clone();
-        self.log_at(&reference, super::log::Severity::Warning, "declaration uses `sorry`".into())
-    }
-
     /// Lean's `privateToUserName`: `n` without its `_private.M.0` prefix.
     fn private_to_user_name(&mut self, n: Name) -> Name {
         let parts = self.m.st().names.parts(n);
@@ -600,7 +633,7 @@ impl<C: Core> Elab<C> {
                 self.lint_open_namespace(id, &resolved)?;
                 for ns in resolved {
                     std::rc::Rc::make_mut(&mut self.scope.opens).push(OpenDecl::Simple(ns, Vec::new()));
-                    self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
+                    self.scope_open(ns);
                 }
             }
         } else if k == self.k.open_scoped {
@@ -608,7 +641,7 @@ impl<C: Core> Elab<C> {
                 let resolved = self.resolve_namespace_id(id)?;
                 self.lint_open_namespace(id, &resolved)?;
                 for ns in resolved {
-                    self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
+                    self.scope_open(ns);
                 }
             }
         } else if k == self.k.open_only {
@@ -617,7 +650,7 @@ impl<C: Core> Elab<C> {
             self.lint_open_namespace(&id, &nss)?;
             for id in o.arg(2).args() {
                 if let Some(x) = id.ident_name() {
-                    let full = self.resolve_name_using_namespaces(&nss, x)?;
+                    let full = self.resolve_name_using_namespaces(&nss, id)?;
                     std::rc::Rc::make_mut(&mut self.scope.opens).push(OpenDecl::Explicit(x, full));
                 }
             }
@@ -625,18 +658,24 @@ impl<C: Core> Elab<C> {
             let id = o.arg(0);
             let ns = self.resolve_namespace_id(&id)?[0];
             self.lint_open_namespace(&id, &[ns])?;
+            // `resolveId` of each hidden name: it must name a declaration of `ns` (an alias included).
+            for i in o.arg(2).args() {
+                if i.ident_name().is_some() {
+                    self.resolve_name_using_namespaces(&[ns], i)?;
+                }
+            }
             let hidden: Vec<Name> = o.arg(2).args().iter().filter_map(|i| i.ident_name()).collect();
             std::rc::Rc::make_mut(&mut self.scope.opens).push(OpenDecl::Simple(ns, hidden));
-            self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
+            self.scope_open(ns);
         } else if k == self.k.open_renaming {
             let id = o.arg(0);
             let ns = self.resolve_namespace_id(&id)?[0];
             self.lint_open_namespace(&id, &[ns])?;
             for item in o.arg(2).args() {
                 if item.kind() == self.k.open_renaming_item {
-                    let from = item.arg(0).ident_name().unwrap_or(Name::ANON);
+                    // `resolveId`: the declaration `ns ++ from`, or what it resolves to (an alias).
                     let to = item.arg(2).ident_name().unwrap_or(Name::ANON);
-                    let full = self.m.st().names.append(ns, from);
+                    let full = self.resolve_name_using_namespaces(&[ns], &item.arg(0))?;
                     std::rc::Rc::make_mut(&mut self.scope.opens).push(OpenDecl::Explicit(to, full));
                 }
             }
@@ -645,17 +684,11 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn process_attribute(&mut self, c: &Syntax) -> R<()> {
-        // Lean's `realizeGlobalConstWithInfos`: an identifier's preresolved constants, else its resolution.
-        let mut targets: Vec<Vec<Name>> = Vec::new();
         let mut idents = Vec::new();
         for i in c.arg(4).args() {
-            let Some(n) = i.ident_name() else { continue };
-            idents.push(i.clone());
-            let pre: Vec<Name> = i.pre().iter().filter_map(|p| match p {
-                crate::syntax::Pre::Decl(d, fs) if fs.is_empty() => Some(*d),
-                _ => None,
-            }).collect();
-            targets.push(if pre.is_empty() { self.resolve_global(n).into_iter().map(|(d, _)| d).collect() } else { pre });
+            if i.ident_name().is_some() {
+                idents.push(i.clone());
+            }
         }
         let mut additions = Vec::new();
         let mut erasures = Vec::new();
@@ -675,23 +708,23 @@ impl<C: Core> Elab<C> {
         }
         let additions = self.elab_attr_instances(&additions)?;
         if self.in_file {
-            for (ident, decls) in idents.iter().zip(&targets) {
-                for &decl in decls {
-                    self.realize_reserved(decl)?;
-                    for attr in &additions {
-                        // Each handler runs in the environment its preceding handlers leave.
-                        let before = self.aux_decls.len();
-                        self.with_aux_name_base(decl, |me| me.apply_attr(decl, attr))?;
-                        self.commit_aux_since(before)?;
-                        self.publish_pending_entries();
-                    }
-                    for &attr in &erasures {
-                        self.erase_attribute(decl, attr, ident)?;
-                    }
+            for ident in &idents {
+                let decl = self.attribute_target(ident)?;
+                self.realize_reserved(decl)?;
+                for attr in &additions {
+                    // Each handler runs in the environment its preceding handlers leave.
+                    let before = self.aux_decls.len();
+                    self.with_aux_name_base(decl, |me| me.apply_attr(decl, attr))?;
+                    self.commit_aux_since(before)?;
+                    self.publish_pending_entries();
+                }
+                for &attr in &erasures {
+                    self.erase_attribute(decl, attr, ident)?;
                 }
             }
             return Ok(());
         }
+        let targets: Vec<Vec<Name>> = idents.iter().map(|ident| self.attribute_target(ident).map(|d| vec![d])).collect::<R<_>>()?;
         for a in &additions {
             let local = a.arg(0).has_atom("local") || a.arg(0).has_atom("scoped");
             let attr = a.arg(1);
@@ -701,7 +734,7 @@ impl<C: Core> Elab<C> {
                     if local {
                         let prio = if attr.arg(1).nargs() > 0 { self.priority(&attr.arg(1).arg(0))? } else { 1000 };
                         for &n in targets.iter().flatten() {
-                            self.scope.local_instances.push((n, prio));
+                            self.scope_instance_event(crate::info::InstanceScopeAction::Local(n, prio));
                         }
                     }
                     continue;
@@ -715,7 +748,7 @@ impl<C: Core> Elab<C> {
             };
             if local {
                 for &n in targets.iter().flatten() {
-                    self.scope.local_red.push((n, red));
+                    self.scope.local_red.push((n, red), self.m.local_entry_layer());
                 }
             }
         }
@@ -729,10 +762,59 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// `elabAttr`'s declaration of the identifier `ident`: `realizeGlobalConstWithInfos` (its preresolved
+    /// constants, else the global constants it resolves to without field projections), else a builtin simproc of
+    /// that name (so that `attribute [-simp]` can disable one), else `throwUnknownConstantAt`; then
+    /// `ensureNonAmbiguous`.
+    fn attribute_target(&mut self, ident: &Syntax) -> R<Name> {
+        let n = ident.ident_name().expect("an identifier");
+        let pre: Vec<Name> = ident.pre().iter().filter_map(|p| match p {
+            crate::syntax::Pre::Decl(d, fs) if fs.is_empty() => Some(*d),
+            _ => None,
+        }).collect();
+        let decls = if pre.is_empty() {
+            self.resolve_global(n).into_iter().filter(|(_, fields)| fields.is_empty()).map(|(d, _)| d).collect()
+        } else {
+            pre
+        };
+        let decls = if !decls.is_empty() {
+            decls
+        } else {
+            let name = self.m.st().names.erase_macro_scopes(n);
+            if !self.is_simproc_decl(name)? {
+                let text = format!("Unknown constant `{}`", self.m.st_ref().names.display(name));
+                let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::UnknownConstant(name), args: Vec::new() };
+                return self.with_ref(ident, |me| Err(Ex::Error(me.structured_message(text, msg))));
+            }
+            vec![name]
+        };
+        match decls[..] {
+            [d] => Ok(d),
+            _ => {
+                let id = self.text(ident);
+                let names = &self.m.st_ref().names;
+                let cs: Vec<String> = decls.iter().map(|&d| names.display(d)).collect();
+                self.with_ref(ident, |_| err(format!("ambiguous identifier `{id}`, possible interpretations: [{}]", cs.join(", "))))
+            }
+        }
+    }
+
     fn erase_attribute(&mut self, decl: Name, attr: Name, ident: &Syntax) -> R<()> {
         match self.m.st_ref().names.display(attr).as_str() {
-            "simp" => self.scope.erased_simp.push(decl),
-            "instance" => self.scope.erased_instances.push(decl),
+            "simp" => {
+                // The simp attribute's `erase`: a simproc's attribute erased, else the declaration from the set.
+                if self.is_simproc_decl(decl)? {
+                    self.scope.simproc_erasures.push((decl, true), self.m.local_entry_layer());
+                } else {
+                    let (simp, depth) = (self.m.n("simp"), self.scopes.len());
+                    if !self.m.erase_simp(simp, decl, depth) {
+                        let key = self.m.st_ref().names.display(decl);
+                        self.log_at(ident, super::log::Severity::Warning, format!("`{key}` does not have the `[simp]` attribute").into())?;
+                    }
+                }
+            }
+            "instance" => self.scope_instance_event(crate::info::InstanceScopeAction::Erase(decl)),
+            "ext" => self.with_ref(ident, |me| me.erase_ext(decl, ident))?,
             _ if self.in_file => self.with_ref(ident, |me| me.lean_meta_erase_attribute(decl, attr, ident))?,
             _ => {}
         }
@@ -865,7 +947,7 @@ impl<C: Core> Elab<C> {
                                 let mut vars = self.scope.vars.clone();
                                 self.add_variable(&mut vars, &b)?;
                                 let lctx = self.m.lctx();
-                                let r = self.with_command_aux_names(|me| me.elab_section_vars(&vars));
+                                let r = self.with_command_aux_names(|me| me.elab_section_vars(&vars, vars.len()));
                                 self.m.set_lctx(lctx);
                                 if let Err(e) = r {
                                     let x = self.m.st_ref().names.display(id.ident_name().unwrap_or(Name::ANON));
@@ -941,17 +1023,26 @@ impl<C: Core> Elab<C> {
 
     /// `runTermElabM`'s section variables: their tactic defaults declared, then `elabBinders` of each (its name by
     /// `expandOptIdent`, then its type), under `withAutoBoundImplicit`; the locals and the auto-bound implicits.
-    pub(super) fn elab_section_vars(&mut self, vars: &[Var]) -> R<(Vec<Expr>, Vec<Expr>)> {
+    /// `runTermElabM`'s section variables `vars`: the messages elaborating `vars[..kept]` logs are dropped
+    /// (`Core.resetMessageLog`), the `variable` commands that declared them having logged them.
+    pub(super) fn elab_section_vars(&mut self, vars: &[Var], kept: usize) -> R<(Vec<Expr>, Vec<Expr>)> {
         let var_tys = self.section_var_types(vars)?;
+        let messages = self.messages.clone();
         self.with_auto_bound(|me| {
             let mut xs = Vec::new();
-            for (v, ty) in vars.iter().zip(&var_tys) {
+            for (i, (v, ty)) in vars.iter().zip(&var_tys).enumerate() {
+                if i == kept {
+                    me.messages = messages.clone();
+                }
                 let n = v.local_name(me);
                 let t = me.elab_type(ty)?;
                 me.synthesize(Postpone::Yes)?;
                 xs.push(me.m.push_local(n, t, None, v.bi, false));
             }
             me.synthesize(Postpone::No)?;
+            if kept == vars.len() {
+                me.messages = messages.clone();
+            }
             Ok(xs)
         })
     }
@@ -959,7 +1050,7 @@ impl<C: Core> Elab<C> {
     /// Activate scoped instances and local attributes for the declaration.
     pub(super) fn apply_scope_attrs(&mut self) -> Vec<(Name, Red)> {
         let mut undo = Vec::new();
-        for &(n, r) in &self.scope.local_red.clone() {
+        for &(n, r) in self.scope.local_red.clone().iter() {
             let old = self.m.info().red(n);
             undo.push((n, old));
             self.m.info_mut().red.insert(n, r);
@@ -1007,19 +1098,21 @@ impl<C: Core> Elab<C> {
                 for p in self.m.st().names.parts(pre) {
                     self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
                     let ns = self.scope.ns;
-                    self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
+                    self.scope_open(ns);
                     // `namespace A` registers it (`addNamespace`).
                     self.register_namespace(ns)?;
                 }
-                self.m.set_unification_hint_scope(&self.scope.unification_hint_scope);
+                self.m.set_unification_hint_scope(self.scope.unification_hint_scope.shared());
             }
-            self.decl_short = self.short_decl_name(id, namespaced, stx.arg(0).arg(3).has_atom("protected"))?;
+            self.decl_short = self.short_decl_name(&decl_id, id, namespaced, stx.arg(0).arg(3).has_atom("protected"))?;
         }
         // The corpus supplies the expanded target name for an anonymous instance.
         if self.decl_short.is_anon() {
             let user = self.private_to_user_name(self.decl_name);
-            self.decl_short = self.short_decl_name(user, true, false)?;
+            self.decl_short = self.short_decl_name(&decl_id, user, true, false)?;
         }
+        let header_ref = self.header_ref(&d);
+        self.check_not_section_var(&header_ref, self.decl_short)?;
         self.level_names = self.scope.univs.clone();
 
         let mods = stx.arg(0);
@@ -1059,7 +1152,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn push_fun_local(&mut self, short: Name, full: Name, ty: Expr) -> u32 {
         let f = self.m.push_local_raw(short, ty, None, BI::Default);
         let id = self.m.fvar_id(f);
-        std::rc::Rc::make_mut(&mut self.aux_rec_decls).push((id, full));
+        self.register_aux_decl(id, full);
         id
     }
 
@@ -1088,7 +1181,7 @@ impl<C: Core> Elab<C> {
                 let vars_stx = t.arg(2);
                 let vars: Vec<Syntax> = if vars_stx.nargs() > 0 { vars_stx.arg(0).args().to_vec() } else { Vec::new() };
                 if vars_stx.nargs() > 0 && vars.is_empty() {
-                    return err("no extra parameters bounds, please omit the `=>`");
+                    return self.with_ref(&t, |el| el.throw_msg("no extra parameters bounds, please omit the `=>`".into()));
                 }
                 h.by = Some(super::predef::TerminationBy { ref_: t.clone(), structural: t.arg(1).nargs() > 0, vars, body: t.arg(3) });
             } else if tk == self.k.termination_by_q {
@@ -1102,6 +1195,81 @@ impl<C: Core> Elab<C> {
             h.decreasing_by = Some(d);
         }
         Ok(h)
+    }
+
+    /// `f` with the body `val`'s `by` block, if it is one without `where` declarations, run incrementally (Lean's
+    /// `mkTacTask` of `getBodyTerm?`).
+    pub(super) fn with_incremental_body<T>(&mut self, val: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let by = (val.kind() == self.k.decl_val_simple && val.arg(3).nargs() == 0 && val.arg(1).kind() == self.k.by_tactic).then(|| val.arg(1));
+        let saved = std::mem::replace(&mut self.incremental_by, by);
+        let r = f(self);
+        self.incremental_by = saved;
+        r
+    }
+
+    /// Lean's `check` in `elabHeaders`, under the header's reference: the modifiers a theorem and a `partial`
+    /// definition allow, and in a `mutual` block agreement with the `first` header.
+    pub(super) fn check_def_header(&mut self, header_ref: &Syntax, new: &HeaderCheck, first: Option<&HeaderCheck>) -> R<()> {
+        use super::predef::ComputeKind::{Meta, Noncomputable};
+        let noncomputable = new.compute == Noncomputable;
+        let msg = if new.theorem && new.unsafe_ {
+            "'unsafe' theorems are not allowed".to_string()
+        } else if new.theorem && new.partial {
+            "'partial' theorems are not allowed, 'partial' is a code generation directive".to_string()
+        } else if new.theorem && new.compute == Meta {
+            "'meta' theorems are not allowed, 'meta' is a code generation directive".to_string()
+        } else if new.theorem && noncomputable {
+            "'theorem' subsumes 'noncomputable', code is not generated for theorems".to_string()
+        } else if noncomputable && new.partial {
+            "'noncomputable partial' is not allowed".to_string()
+        } else if new.partial && new.unsafe_ {
+            "'unsafe' subsumes 'partial'".to_string()
+        } else if let Some(first) = first {
+            // `checkModifiers` and `checkKinds`.
+            let mismatch = if new.levels != first.levels {
+                "universe parameters mismatch"
+            } else if new.unsafe_ != first.unsafe_ {
+                "cannot mix unsafe and safe definitions"
+            } else if noncomputable != (first.compute == Noncomputable) {
+                "cannot mix computable and non-computable definitions"
+            } else if new.partial != first.partial {
+                "cannot mix partial and non-partial definitions"
+            } else if new.theorem != first.theorem {
+                "cannot mix theorems and definitions"
+            } else {
+                return Ok(());
+            };
+            format!("invalid mutually recursive definitions, {mismatch}")
+        } else {
+            return Ok(());
+        };
+        self.with_ref(header_ref, |_| err(msg))
+    }
+
+    /// `elabMutualDef`'s `catch ex => logException ex` around the bodies (`elabFunValues`): an error or an abort is
+    /// logged, and each value becomes a `sorry` of its header at its name; runtime errors and the other exceptions
+    /// propagate.
+    pub(super) fn log_fun_values_failure(&mut self, ex: crate::meta::Ex) -> R<()> {
+        use crate::meta::Ex;
+        match ex {
+            Ex::Error(_) | Ex::Abort | Ex::AbortTerm | Ex::AbortTactic if !ex.is_runtime() => self.log_exception(&ex),
+            ex => Err(ex),
+        }
+    }
+
+    /// `Term.expandDeclId` under `reference`: no section variable has the declaration's short name `short`.
+    pub(super) fn check_not_section_var(&mut self, reference: &Syntax, short: Name) -> R<()> {
+        if !self.scope.vars.iter().any(|v| v.name == short) {
+            return Ok(());
+        }
+        let msg = format!("invalid declaration name `{}`, there is a section variable with the same name", self.m.st_ref().names.display(short));
+        self.with_ref(reference, |_| err(msg))
+    }
+
+    /// Lean's `DefView.headerRef`: the keyword, name and signature of the declaration `d`.
+    pub(super) fn header_ref(&self, d: &Syntax) -> Syntax {
+        let n = if d.kind() == self.k.instance { 5 } else if d.kind() == self.k.example { 2 } else { 3 };
+        Syntax::node(self.k.null, d.args()[..n].to_vec())
     }
 
     /// Lean's `cleanupOfNat` on an instance's type: `OfNat T (OfNat.ofNat Nat n _)` as `OfNat T n`.
@@ -1126,7 +1294,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `declValToTerm`: the body, `declValEqns` as `@fun x₁ … xₙ => match x₁, …, xₙ with alts`; an
     /// `opaque` without one is `default_or_ofNonempty%` (`mkDefViewOfOpaque`).
-    pub(super) fn decl_value_term(&mut self, kind: DeclKind, val: &Syntax, unsafe_: bool) -> R<Syntax> {
+    pub(super) fn decl_value_term(&mut self, kind: DeclKind, val: &Syntax, unsafe_: bool, header: Expr) -> R<Syntax> {
         Ok(if kind == DeclKind::Opaque && val.is_missing() {
             let unsafe_ = if unsafe_ { vec![Syntax::atom("unsafe")] } else { Vec::new() };
             Syntax::node(self.k.default_or_of_nonempty, vec![Syntax::atom("default_or_ofNonempty%"), Syntax::node(self.k.null, unsafe_)])
@@ -1134,7 +1302,7 @@ impl<C: Core> Elab<C> {
             // `expandWhereDeclsOpt`.
             if val.arg(3).nargs() > 0 { self.expand_where_decls(&val.arg(3).arg(0), val.arg(1)) } else { val.arg(1) }
         } else if val.kind() == self.k.decl_val_eqns {
-            self.expand_match_alts_where_decls(&val.arg(0))
+            self.expand_match_alts_where_decls(&val.arg(0), header)?
         } else if val.kind() == self.k.where_struct_inst {
             self.expand_where_struct_inst(&val)?
         } else {
@@ -1152,7 +1320,7 @@ impl<C: Core> Elab<C> {
     /// `withAutoBoundImplicit` pass for its section variables.
     pub(super) fn with_section_vars<T>(&mut self, vars: &[Var], f: impl FnOnce(&mut Self, Vec<Expr>) -> R<T>) -> R<T> {
         let auto_implicit = self.m.opts().auto_implicit;
-        let (var_fvars, var_autos) = self.elab_section_vars(vars)?;
+        let (var_fvars, var_autos) = self.elab_section_vars(vars, vars.len())?;
         let depth = if auto_implicit { var_autos.len() + 1 } else { 0 };
         self.with_section_depth(depth, |me| {
             let var_fvars = me.add_auto_bound(var_autos, var_fvars, &mut [])?;
@@ -1171,6 +1339,7 @@ impl<C: Core> Elab<C> {
     fn elab_decl_with_section_vars(&mut self, kind: DeclKind, decl: &Syntax, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], decl_id: &Syntax, termination: super::predef::TerminationHints, mut modifiers: super::predef::Modifiers, var_fvars: Vec<Expr>) -> R<Elaborated> {
         // `expandDeclId` inside `runTermElabM`: the declaration's own universes after the scope's and those the section
         // variables bound.
+        self.scope_level_names = self.level_names.clone();
         self.add_decl_univs(decl_id)?;
         self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars[var_fvars.len() - vars.len()..].iter().copied()).collect();
         // Header (Lean's `elabHeaders`).
@@ -1185,8 +1354,9 @@ impl<C: Core> Elab<C> {
         };
         // The header under `withDeclName`: a fresh name generator.
         let decl_name = self.decl_name;
-        let (((binder_ids, bfvars), ty), autos) = self.with_deprecation_attrs(&modifiers.attrs, |me| me.with_aux_name_base(decl_name, |me| me.with_auto_bound(|me| {
-            let (binder_ids, bfvars): (Vec<Syntax>, Vec<Expr>) = me.elab_binders_ex(&binders)?.into_iter().unzip();
+        let header_ref = self.header_ref(decl);
+        let (((binder_ids, bfvars), ty), autos) = self.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| me.with_aux_name_base(decl_name, |me| me.with_auto_bound(|me| me.elab_binders_ex_then(&binders, |me, xs| {
+            let (binder_ids, bfvars): (Vec<Syntax>, Vec<Expr>) = xs.into_iter().unzip();
             let ty = match &ty_stx {
                 Some(t) => me.elab_type(t)?,
                 None => me.m.new_type_mvar(),
@@ -1194,7 +1364,7 @@ impl<C: Core> Elab<C> {
             me.register_def_type_error(ty, decl, ty_stx.as_ref(), kind);
             me.synthesize(Postpone::No)?;
             Ok(((binder_ids, bfvars), ty))
-        })))?;
+        })))))?;
         let mut ty = ty;
         let mut bfvars = self.add_auto_bound(autos, bfvars, std::slice::from_mut(&mut ty))?;
         let mut ty = self.m.instantiate_mvars(ty);
@@ -1215,6 +1385,8 @@ impl<C: Core> Elab<C> {
         if ty_stx.is_some() {
             self.log_header_errors(header, kind == DeclKind::Theorem, kind == DeclKind::Opaque, &binders)?;
         }
+        let checked = HeaderCheck::new(kind, &modifiers, self.level_names.clone());
+        self.check_def_header(&header_ref, &checked, None)?;
         self.instance_header_reducibility(kind, decl_name, header, &modifiers.attrs);
         // Lean's `allUserLevelNames`: the universe names once the header is elaborated.
         let user_univs = self.level_names.clone();
@@ -1277,6 +1449,9 @@ impl<C: Core> Elab<C> {
         // The body under `withDeclName`: a fresh name generator, whose child the branch takes (`mkChild` of index 1).
         let aux_lemmas = self.module_aux_lemmas.len();
         let matchers = self.module_matchers.len();
+        if fork {
+            self.proof_branch_starts.insert(decl_name, self.effects.consts.len());
+        }
         let body = self.with_aux_name_base(decl_name, |me| me.with_fresh_aux_names(if fork { vec![1] } else { Vec::new() }, |me| {
             let saved = (me.async_branch, me.async_proof);
             me.async_branch |= fork;
@@ -1285,17 +1460,17 @@ impl<C: Core> Elab<C> {
             if fork {
                 me.m.begin_heartbeats();
             }
-            let r = me.with_deprecation_attrs(&modifiers.attrs, |me| {
+            let r = me.with_reuse_context(val, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| {
                 let ty = me.m.instantiate_mvars(ty);
                 // `declValToTerm`, as the value is elaborated (its scopes after the header's).
-                let body_stx = me.decl_value_term(kind, val, unsafe_)?;
+                let body_stx = me.decl_value_term(kind, val, unsafe_, header)?;
                 // The body, instantiated, in the info trees for the unused variables linter (`mkBodyInfo`).
-                me.with_body_info(&body_stx, |me| {
+                me.with_incremental_body(val, |me| me.with_body_info(&body_stx, |me| {
                     let v = me.elab_ensuring(&body_stx, Some(ty))?;
                     me.synthesize(Postpone::No)?;
                     Ok(me.m.instantiate_mvars(v))
-                })
-            });
+                }))
+            }));
             (me.async_branch, me.async_proof) = saved;
             (r, me.aux_name_idx)
         }));
@@ -1307,9 +1482,14 @@ impl<C: Core> Elab<C> {
             self.module_matchers.truncate(matchers);
         }
         self.m.set_lctx(saved);
-        let body = body?;
         let header = self.m.instantiate_mvars(header);
-        let value = self.m.mk_lambda(&bfvars, body)?;
+        let value = match body {
+            Ok(body) => self.m.mk_lambda(&bfvars, body)?,
+            Err(ex) => {
+                self.log_fun_values_failure(ex)?;
+                self.with_ref(decl_id, |me| me.mk_labeled_sorry(header, true, true))?
+            }
+        };
         if let Some(included) = &used_for_thm {
             self.warn_unused_section_vars(decl, self.decl_name, header, value, &var_ids, included)?;
         }
@@ -1326,7 +1506,7 @@ impl<C: Core> Elab<C> {
         };
         // `let rec`s and `where` declarations: `MutualClosure.main` and `addPreDefinitions` on all the definitions.
         if !self.let_recs_to_lift.is_empty() {
-            let main = super::let_rec::MainDef { ref_: self.declaration_selection_ref(decl), declaration: decl.clone(), name: self.decl_name, kind, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
+            let main = super::let_rec::MainDef { ref_: self.pre_def_ref(decl), declaration: decl.clone(), name: self.decl_name, kind, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
             return self.add_on_branch(branch, |me| me.let_rec_closure(vec![main]));
         }
         let used: Vec<u32> = match used_for_thm {
@@ -1340,12 +1520,8 @@ impl<C: Core> Elab<C> {
         let fty = self.level_mvar_to_param(fty, false);
         let fty = self.m.instantiate_mvars(fty);
         let fval = self.m.instantiate_mvars(fval);
-        if self.m.st().ex.has_any_mvar(fty) || self.m.st().ex.has_mvar(fval) {
-            self.log_predef_mvar_errors(fty, fval)?;
-            let (which, expr) = if self.m.st().ex.has_any_mvar(fty) { ("type", fty) } else { ("value", fval) };
-            return self.throw_msg(crate::md![format!("don't know how to synthesize placeholder in {which}: "), expr]);
-        }
-        let lparams = self.sort_level_params(&user_univs, &[fty, fval]);
+        let scope_univs = self.scope_level_names.clone();
+        let lparams = self.sort_level_params(&scope_univs, &user_univs, &[fty, fval])?;
         // Lean's `MutualClosure`: the function's local replaced by its constant, applied to the section
         // variables the declaration takes.
         let fval = match fun_local.filter(|_| recursive) {
@@ -1360,30 +1536,9 @@ impl<C: Core> Elab<C> {
             }
             None => fval,
         };
-        if self.m.st().has_fvar(fty) || self.m.st().has_fvar(fval) {
-            let mut names = Vec::new();
-            let mut seen = rustc_hash::FxHashSet::default();
-            let mut stack = vec![fty, fval];
-            while let Some(e) = stack.pop() {
-                if !self.m.st_ref().has_fvar(e) || !seen.insert(e) {
-                    continue;
-                }
-                match self.m.st_ref().get(e) {
-                    E::FVar(x) => names.push(self.m.st_ref().names.display(self.m.fdecl(x).name)),
-                    E::App(f, a) => stack.extend([f, a]),
-                    E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([t, b]),
-                    E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
-                    E::Proj(_, _, x) | E::MData(_, x) => stack.push(x),
-                    _ => {}
-                }
-            }
-            names.sort();
-            names.dedup();
-            return err(format!("elaborated term mentions free variables {}", names.join(", ")));
-        }
         // The pre-definition added (`addNonRec`, or structural or well-founded recursion).
         let pd = super::predef::PreDef {
-            ref_: self.declaration_selection_ref(decl),
+            ref_: self.pre_def_ref(decl),
             kind,
             lparams,
             modifiers,
@@ -1431,6 +1586,14 @@ impl<C: Core> Elab<C> {
 
     /// `n` constants added outside any declaration's name generator under `Elab.async`, each `addDecl` checking
     /// in a task and forking the command's generator.
+    /// Lean's `logGoalsAccomplishedSnapshotTask` after `elabMutualDef` succeeds, on the command's name generator: in
+    /// the language server (`Elab.inServer`) a task (`Term.wrapAsyncAsSnapshot`), whose `mkChild` forks the generator.
+    pub(in crate::elab) fn log_goals_accomplished_fork(&mut self) {
+        if self.m.opts().in_server {
+            self.aux_name_idx += 1;
+        }
+    }
+
     pub(in crate::elab) fn fork_command_aux_names(&mut self, n: usize) {
         if self.m.opts().elab_async {
             self.command_aux_name_idx += n;
@@ -1499,7 +1662,13 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `compileDecl` of the definitions `names`, run once the command has added its constants.
     pub(in crate::elab) fn compile_later(&mut self, names: &[Name]) {
-        self.compile_queue.push((names.to_vec(), self.scope.noncomputable));
+        self.compile_queue.push((names.to_vec(), super::CompileErrors::Report));
+    }
+
+    /// `PreDefinition.compileDecl` reports failures in a noncomputable section only for meta declarations.
+    pub(super) fn compile_predefinition(&mut self, names: &[Name]) {
+        let errors = if self.scope.noncomputable { super::CompileErrors::MetaOnly } else { super::CompileErrors::Report };
+        self.compile_queue.push((names.to_vec(), errors));
     }
 
     /// The forks of the declaration name generator when a declaration of `kind` is added under `Elab.async`:
@@ -1518,10 +1687,12 @@ impl<C: Core> Elab<C> {
     /// implicitly, restore the state, add the name as an implicit local of a fresh type, and run `k`
     /// again. Returns `k`'s result with the locals bound, oldest first.
     pub(super) fn with_auto_bound<T>(&mut self, mut k: impl FnMut(&mut Self) -> R<T>) -> R<(T, Vec<Expr>)> {
-        if !self.m.opts().auto_implicit {
-            return Ok((k(self)?, Vec::new()));
-        }
         let outer = self.auto_bound.replace(Vec::new());
+        if !self.m.opts().auto_implicit {
+            let result = k(self);
+            self.auto_bound = outer;
+            return Ok((result?, Vec::new()));
+        }
         // Lean's `loop` recurses under `withIncRecDepth`: each pass one level deeper.
         let mut depth = 0;
         let r = loop {
@@ -1651,9 +1822,9 @@ impl<C: Core> Elab<C> {
         out
     }
 
-    /// Lean's `checkValidAutoBoundImplicitName` with `autoImplicit` on.
+    /// Lean's `checkValidAutoBoundImplicitName`.
     pub fn auto_bound_name_ok(&self, n: Name) -> bool {
-        if self.auto_bound_forbidden.contains(&n) {
+        if !self.m.opts().auto_implicit || self.auto_bound_forbidden.contains(&n) {
             return false;
         }
         let names = &self.m.st_ref().names;
@@ -1845,11 +2016,15 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// `sortDeclLevelParams`: user universes in order, then the others by `Name.lt`.
-    pub(super) fn sort_level_params(&mut self, user: &[Name], es: &[Expr]) -> Vec<Name> {
+    /// `sortDeclLevelParams`: the universes of `user` that `es` use in order, then the others by `Name.lt`; an
+    /// error for the last declared of `user` that `es` do not use and that is not one of the `scope`'s.
+    pub(super) fn sort_level_params(&mut self, scope: &[Name], user: &[Name], es: &[Expr]) -> R<Vec<Name>> {
         let mut used: Vec<Name> = Vec::new();
         for &e in es {
             self.collect_lparams(e, &mut used, &mut rustc_hash::FxHashSet::default());
+        }
+        if let Some(&u) = user.iter().rev().find(|u| !used.contains(u) && !scope.contains(u)) {
+            return err(format!("unused universe parameter '{}'", self.m.st_ref().names.display(u)));
         }
         let mut out: Vec<Name> = user.iter().copied().filter(|u| used.contains(u)).collect();
         let mut rest: Vec<Name> = used.into_iter().filter(|u| !user.contains(u)).collect();
@@ -1864,7 +2039,7 @@ impl<C: Core> Elab<C> {
             }
         });
         out.extend(rest);
-        out
+        Ok(out)
     }
     pub fn collect_lparams_pub(&self, e: Expr, out: &mut Vec<Name>) {
         self.collect_lparams(e, out, &mut rustc_hash::FxHashSet::default());
