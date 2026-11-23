@@ -213,7 +213,7 @@ pub fn abstract_<C: Core>(rt: &mut Rt<H<C>>, e: Ref, xs: &[Ref]) -> R<Obj> {
         if t == FVAR || t == MVAR {
             let id = field(rt, m, 0)?;
             for i in (0..n).rev() {
-                if keys[i].0 == t && unsafe { name_eq(keys[i].1.raw(), id.raw()) } {
+                if keys[i].0 == t && name_eq(keys[i].1, id) {
                     return Ok(Some(mk_bvar(rt, off as usize + n - i - 1)?));
                 }
             }
@@ -246,7 +246,7 @@ pub fn level_eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref, b: Ref) -> R<bool> {
         return Ok(false);
     }
     if ta >= 4 {
-        return Ok(unsafe { name_eq(fa[0].raw(), fb[0].raw()) });
+        return Ok(name_eq(fa[0], fb[0]));
     }
     for (x, y) in fa.into_iter().zip(fb) {
         if !level_eq(rt, x, y)? {
@@ -273,7 +273,7 @@ fn levels_eq<C: Core>(rt: &mut Rt<H<C>>, mut a: Ref, mut b: Ref) -> R<bool> {
 /// Structural equality of terms on Lean objects: `Expr.equal` with `binders`, `Expr.eqv` (binder names and
 /// infos ignored) without.
 pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref, b: Ref, binders: bool) -> R<bool> {
-    let names_eq = |x: Ref, y: Ref| unsafe { name_eq(x.raw(), y.raw()) };
+    let names_eq = |x: Ref, y: Ref| name_eq(x, y);
     let mut todo = vec![(a, b)];
     while let Some((a, b)) = todo.pop() {
         if a.same(b) {
