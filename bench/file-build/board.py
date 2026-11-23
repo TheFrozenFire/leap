@@ -7,9 +7,14 @@ stock's under the contract (bench/file-build.md), failed, and the modules measur
 check, or code of the project itself that would have to run) and by stage; the measurement on stand-ins, every
 module's failure by its command kind or reason, the ranking of what to build next; and the user instructions of
 each stage over our built and compatible modules against stock's for the same modules, with the geometric mean of
-stock's over ours; and Lean's own tactics that ran interpreted in the meta layer (`coreTactics`): the modules that ran one, the
+stock's over ours, and the 8-core span (bench/span.py) of our build (OUT/P/trace.jsonl) and of stock's on the project's
+import graph; and Lean's own tactics that ran interpreted in the meta layer (`coreTactics`): the modules that ran one, the
 runs, their instructions and their share of all modules' elaboration instructions."""
 import collections, json, math, os, sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import span
 
 out, baselines = sys.argv[1], sys.argv[2:]
 projects = sorted(p for p in os.listdir(out) if os.path.exists(f'{out}/{p}/status.jsonl'))
@@ -101,6 +106,18 @@ for p in projects:
             count(('modules', "blocked by an import stock's export could not stand in for"), p)
     if logs:
         count(('speed', 'geomean of stock over ours'), p, math.exp(sum(logs) / len(logs)))
+    ours = span.span(span.read(f'{out}/{p}/trace.jsonl')) if os.path.exists(f'{out}/{p}/trace.jsonl') else None
+    theirs = None
+    for b in baselines:
+        if os.path.exists(f'{b}/{p}/baseline.jsonl'):
+            scratch = os.environ.get('SCRATCH', os.path.expanduser('~/code/leap-scratch'))
+            theirs = span.span(span.stock_trace(f'{b}/{p}/baseline.jsonl', f'{scratch}/verif-elab/{p}-env/modules'))
+    if ours:
+        count(('speed', f'{span.CORES}-core span (G)'), p, ours)
+    if theirs:
+        count(('speed', f'stock {span.CORES}-core span (G)'), p, theirs)
+    if ours and theirs:
+        count(('speed', 'stock span over ours'), p, theirs / ours)
     if core:
         count(('interpreted core tactics', 'instructions (G)'), p, core)
         count(('interpreted core tactics', 'share of elaboration (%)'), p, 100 * core / max(elaborate, 1))
