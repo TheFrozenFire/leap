@@ -211,8 +211,6 @@ pub struct Input {
     clique: Option<Clique>,
     /// The module views of a file build.
     views: views::ModuleViews,
-    /// Kernel artifacts committed in this input, by caller module index.
-    artifacts: FxHashMap<u32, Arc<artifact::Installed>>,
 }
 /// Definition records sharing an `all` list of several names, which Lean
 /// adds as one unsafe or partial mutual block. Members follow each other
@@ -270,7 +268,6 @@ impl Input {
             string_package: false,
             clique: None,
             views: views::ModuleViews::default(),
-            artifacts: FxHashMap::default(),
         }
     }
     #[inline]

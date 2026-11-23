@@ -593,7 +593,9 @@ pub(super) fn read_blocks(
     needs: &[Needs],
 ) -> Result<()> {
     let mut index = 0;
-    for (block, (&group, &size)) in directory.groups.iter().zip(&directory.sizes).enumerate() {
+    for block in 0..directory.groups.len() {
+        let group = directory.groups[block];
+        let size = directory.sizes[block];
         let scope = BlockReader {
             imported,
             rows,

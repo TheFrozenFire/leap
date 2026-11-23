@@ -64,6 +64,7 @@ fn foundation(input: &mut Input, module: &Module<'_>) -> Section {
     let claim = axiom(input, "Claim", prop);
     let claim = input.t.constant(claim, &[]);
     axiom(input, "Claim.proof", claim);
+    axiom(input, "Witness.rec_1", prop);
     let one = input.t.succ(0);
     let sort = input.t.node(Node::Sort(one));
     let name = input.env.name("Witness");
@@ -341,7 +342,7 @@ fn shared_universe_dag_does_not_require_recursive_validation() {
     input
         .import_module_artifact(&module, &writer.bytes, section_hash(&writer.bytes))
         .unwrap();
-    let rows = &input.artifacts[&module.index].rows;
+    let rows = &input.views.artifacts[&module.index].rows;
     assert_eq!(rows.levels.len(), levels);
     assert_eq!(rows.terms.len(), 1);
     assert!(!input.t.meta[rows.terms[0] as usize].polymorphic);
@@ -436,4 +437,38 @@ fn an_encoding_failure_discards_the_committed_module() {
     assert_eq!(input.env.decls.len(), 0);
     let retry = input.begin_module_artifact(&module).unwrap();
     input.rollback_module_artifact(retry).unwrap();
+}
+
+#[test]
+fn enclosing_rollback_discards_artifact_rows() {
+    let module = module(1, "Foundation", &[], &[]);
+    let mut producer = input();
+    producer
+        .name_native_module(module.index, module.name)
+        .unwrap();
+    let outer = producer.checkpoint().unwrap();
+    let checkpoint = producer.begin_module_artifact(&module).unwrap();
+    let prop = producer.t.node(Node::Sort(0));
+    axiom(&mut producer, "Claim", prop);
+    let section = producer
+        .commit_module_artifact(checkpoint, &module, Provenance::Source)
+        .unwrap();
+    assert!(producer.views.artifacts.contains_key(&module.index));
+    producer.rollback(outer).unwrap();
+    assert!(producer.env.decls.len() == 0);
+    assert!(!producer.views.artifacts.contains_key(&module.index));
+
+    let outer = producer.checkpoint().unwrap();
+    producer
+        .import_module_artifact(&module, &section.bytes, section.hash)
+        .unwrap();
+    assert!(producer.views.artifacts.contains_key(&module.index));
+    producer.rollback(outer).unwrap();
+    assert!(producer.env.decls.len() == 0);
+    assert!(!producer.views.artifacts.contains_key(&module.index));
+
+    producer
+        .import_module_artifact(&module, &section.bytes, section.hash)
+        .unwrap();
+    assert_eq!(producer.env.decls.len(), 1);
 }

@@ -40,6 +40,8 @@ pub(crate) struct ModuleViews {
     /// Native identities supplied for caller module indices, before entering them.
     native_modules: Map<u32, Arc<str>>,
     native_indices: Map<Arc<str>, u32>,
+    /// Committed kernel sections by caller module index.
+    pub(super) artifacts: Map<u32, Arc<super::artifact::Installed>>,
     /// Logical module names by ordinal. Unnamed modules use their local ordinal.
     identities: Vec<Option<Arc<str>>>,
     declaration_rows: Map<Name, (u32, u32)>,
@@ -76,6 +78,7 @@ impl ModuleViews {
     pub(crate) fn begin(&mut self) -> ViewsMark {
         self.modules.begin();
         self.ordinals_by_name.begin();
+        self.artifacts.begin();
         self.owner.begin();
         self.declaration_rows.begin();
         self.copies.begin();
@@ -86,6 +89,7 @@ impl ModuleViews {
     pub(crate) fn commit(&mut self, mark: &ViewsMark) {
         self.modules.commit();
         self.ordinals_by_name.commit();
+        self.artifacts.commit();
         self.owner.commit();
         self.declaration_rows.commit();
         self.copies.commit();
@@ -101,6 +105,7 @@ impl ModuleViews {
     pub(crate) fn rollback(&mut self, t: &Terms, env: &Environment, mark: ViewsMark) {
         self.modules.rollback();
         self.ordinals_by_name.rollback();
+        self.artifacts.rollback();
         self.owner.rollback();
         self.declaration_rows.rollback();
         self.copies.rollback();
@@ -560,16 +565,13 @@ impl Input {
             i += 1;
         }
         if let Some(&first) = types.first() {
-            let mut k: u64 = 1;
-            loop {
+            let Ok(Decl { kind: Kind::Inductive { nested, .. }, .. }) = self.env.get(first) else {
+                unreachable!("the accepted package installed its first inductive")
+            };
+            for k in 1..=*nested {
                 let mut suffix = String::from("rec_");
-                crate::env::push_decimal(&mut suffix, k);
-                let n = self.env.str_name(first, &suffix);
-                if !self.env.decls.contains_key(&n) {
-                    break;
-                }
-                installed.push(n);
-                k += 1;
+                crate::env::push_decimal(&mut suffix, k as u64);
+                installed.push(self.env.str_name(first, &suffix));
             }
         }
         let mut i = 0;

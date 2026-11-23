@@ -64,6 +64,7 @@ impl ResolvedImports {
                 return Err("kernel artifact manifest repeats a module".into());
             }
             let artifact = input
+                .views
                 .artifacts
                 .get(&entry.module)
                 .ok_or("kernel artifact import is not installed")?;
@@ -217,8 +218,7 @@ impl Input {
                 return Err(error);
             }
         };
-        self.commit_artifact_checkpoint(checkpoint.publication)?;
-        self.artifacts.insert(
+        self.views.artifacts.insert(
             module.index,
             Arc::new(Installed {
                 name: Arc::from(module.name),
@@ -229,6 +229,7 @@ impl Input {
                 addresses,
             }),
         );
+        self.commit_artifact_checkpoint(checkpoint.publication)?;
         Ok(section)
     }
 
@@ -264,8 +265,7 @@ impl Input {
             self.rollback(checkpoint.publication)?;
             return Err(error);
         }
-        self.commit_artifact_checkpoint(checkpoint.publication)?;
-        self.artifacts.insert(
+        self.views.artifacts.insert(
             module.index,
             Arc::new(Installed {
                 name: Arc::from(module.name),
@@ -276,6 +276,7 @@ impl Input {
                 addresses,
             }),
         );
+        self.commit_artifact_checkpoint(checkpoint.publication)?;
         Ok(provenance)
     }
 }
