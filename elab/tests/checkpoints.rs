@@ -174,6 +174,29 @@ fn stand_in_restores_from_its_artifact() {
     assert_eq!(restores[0]["module"], "CompPoly.Data.Bytes.Bias");
 }
 
+/// The dependency lane's build stands stock's version in for a module that builds but differs from stock's: the row
+/// keeps that its own build was incompatible, and its importer builds on stock-equivalent imports.
+#[test]
+fn incompatible_module_is_stood_in_when_asked() {
+    let project = fixture(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/stand_in_incompatible.lean")),
+        ("CompPoly", include_str!("fixtures/stand_in_importer.lean")),
+    ]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_STAND_IN_INCOMPATIBLE", "1".into())]);
+    let rows = rows(&out);
+    let row = |m: &str| rows.iter().find(|r| r["module"] == m).unwrap_or_else(|| panic!("{m}: {rows:?}\n{stderr}"));
+    let bias = row("CompPoly.Data.Bytes.Bias");
+    assert_eq!((&bias["status"], &bias["compatible"], &bias["standIn"]), (&"built".into(), &false.into(), &true.into()), "{bias}");
+    let hash = leap_elab::artifact::of_hex(bias["artifact"].as_str().unwrap()).unwrap();
+    let artifact = leap_elab::artifact::Artifact::open(&out.join("artifacts"), &hash).unwrap();
+    assert_eq!(artifact.header.origin, leap_elab::artifact::Origin::StandIn);
+    let root = row("CompPoly");
+    assert_eq!((&root["status"], &root["onStandIns"]), (&"built".into(), &true.into()), "{root}");
+    let imports = leap_elab::artifact::Artifact::open(&out.join("artifacts"), &leap_elab::artifact::of_hex(root["artifact"].as_str().unwrap()).unwrap()).unwrap();
+    assert_eq!(imports.header.manifest.iter().find(|i| i.module == "CompPoly.Data.Bytes.Bias").map(|i| (i.hash, i.stand_in)), Some((hash, true)));
+}
+
 fn rows(out: &std::path::Path) -> Vec<serde_json::Value> {
     std::fs::read_to_string(out.join("status.jsonl")).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect()
 }

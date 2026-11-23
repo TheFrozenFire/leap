@@ -28,6 +28,9 @@ use std::path::Path;
 enum Status {
     Probed,
     Built { compatible: bool, first_difference: Option<String>, ir_difference: Option<String> },
+    /// Built, but its output differs from stock's (`first_difference`), and the build stands stock's version in for it
+    /// (`Cx::stand_in_incompatible`): its importers build on stock-equivalent imports.
+    Incompatible { first_difference: String },
     Failed { stage: &'static str, command: Option<usize>, line: Option<usize>, kind: Option<String>, reason: String },
     Blocked { by: String },
 }
@@ -246,7 +249,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     });
     startup_phase("parser tables", &mut phase);
     let mut cx = Cx { e, ps, parser_boot, export: pexport, unloaded: None, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(),
-        stock_parse, visibility, renamed: FxHashMap::default(), out: out.to_path_buf(), artifacts };
+        stock_parse, visibility, renamed: FxHashMap::default(), out: out.to_path_buf(), artifacts,
+        stand_in_incompatible: std::env::var_os("LEAP_BUILD_STAND_IN_INCOMPATIBLE").is_some_and(|v| v == "1") };
     // Parsers written in Lean run on the meta layer, for the elaborator, which stays in `cx` from here on.
     cx.ps.g.lean = Some(std::rc::Rc::new(crate::elab::syntax_cmds::lean_parsers::ElabLeanParsers::new(&mut cx.e)));
     if restored { crate::parse::cache::bind(&mut cx.ps); }
@@ -355,7 +359,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         };
         present[k] = matches!(s, Status::Built { .. });
         let mut stood_in = None;
-        if !crate::tactic_dump::enabled() && let Status::Failed { .. } = s {
+        if !crate::tactic_dump::enabled() && matches!(s, Status::Failed { .. } | Status::Incompatible { .. }) {
             let r = if let Some(cause) = failure.and_then(|f| f.stand_in.as_ref()) {
                 Err(format!("{} installing stock stand-in: {}", cause.stage(), cause.reason()))
             } else {
@@ -398,6 +402,9 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             Status::Built { compatible, first_difference, ir_difference } => {
                 json!({"module": m, "status": "built", "compatible": compatible, "firstDifference": first_difference, "irDifference": ir_difference,
                     "artifact": crate::artifact::hex(&cx.artifacts.hash(k))})
+            }
+            Status::Incompatible { first_difference } => {
+                json!({"module": m, "status": "built", "compatible": false, "firstDifference": first_difference, "irDifference": null})
             }
             Status::Failed { stage, command, line, kind, reason } => {
                 json!({"module": m, "status": "failed", "stage": stage, "command": command, "line": line, "kind": kind, "reason": reason})
@@ -568,6 +575,9 @@ pub(super) struct Cx {
     pub(super) out: std::path::PathBuf,
     /// The build's module artifacts.
     pub(super) artifacts: super::artifacts::Artifacts,
+    /// Whether a built module whose output differs from stock's is stood in for by stock's
+    /// (`LEAP_BUILD_STAND_IN_INCOMPATIBLE=1`), as the dependency lane builds the closure it publishes.
+    stand_in_incompatible: bool,
 }
 
 pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
@@ -840,13 +850,6 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
         return Status::Failed { stage: "write", command: None, line: None, kind: None, reason };
     }
     let refs: Vec<&crate::env::Const> = consts.iter().collect();
-    let i0 = crate::instr::count_with_workers();
-    if let Some(kernel) = &mut cx.e.m.kernel {
-        if let Err(reason) = kernel.commit_module() {
-            return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
-        }
-    }
-    stages.check += crate::instr::count_with_workers() - i0;
     let region = match region {
         Ok(region) => region,
         Err(reason) => return Status::Failed { stage: "write", command: None, line: None, kind: None, reason },
@@ -854,7 +857,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
     let imports = fe.imports.clone();
     let parser = crate::parse::state::Module { imports, entries: parser_entries };
     let s = finish(cx, m, k, stock, start, &refs, &entries, &parser, region, stages);
-    cx.export.add(m.to_string(), parser);
+    if !matches!(s, Status::Incompatible { .. }) {
+        cx.export.add(m.to_string(), parser);
+    }
     s
 }
 
@@ -1235,6 +1240,19 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
     let stock_parser = cx.stock_parse.get(m).map_or(json!([]), |p| super::equiv::parser_entries(names, p));
     let our_parser = super::equiv::parser_entries(names, parser);
     let incompatibility = super::equiv::incompatibility(&st, &stock_consts, &our_consts, &r, [&stock_visibility, &our_visibility], [&stock_parser, &our_parser]);
+    stages.compare += crate::instr::raw() - i0;
+    let display = |ns: &[crate::name::Name]| ns.iter().map(|n| st.names.display(*n)).collect::<Vec<_>>();
+    let diff = |ir: serde_json::Value| json!({"missing": display(&r.missing), "extra": display(&r.extra), "ir": ir,
+        "differ": r.differ.iter().map(|(n, f)| json!({"name": st.names.display(*n), "field": f})).collect::<Vec<_>>(),
+        "missingRecords": r.missing_records, "extraRecords": r.extra_records,
+        "renamed": r.renamed.iter().map(|(a, b)| [st.names.display(*a), st.names.display(*b)]).collect::<Vec<_>>(),
+        "stockVisibility": stock_visibility, "visibility": our_visibility, "stockParser": stock_parser, "parser": our_parser});
+    if let Some(first_difference) = incompatibility.as_ref().filter(|_| cx.stand_in_incompatible) {
+        // The module's kernel transaction stays open: the stand-in rolls it back.
+        std::fs::write(cx.out.join(format!("{m}.diff.json")), format!("{}\n", diff(serde_json::Value::Null))).expect("write the module's differences");
+        return Status::Incompatible { first_difference: first_difference.clone() };
+    }
+    // The module stays ours: its auxiliary declarations are what importers see in place of stock's.
     if !r.matched_renames.is_empty() {
         let live = &mut cx.e.m.st.names;
         let mut intern = |n| crate::info::name(live, &crate::record::name_json(&st.names, n));
@@ -1242,22 +1260,22 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
         let owner = cx.e.m.modules.as_ref().expect("the build's modules").current.expect("the built module");
         cx.renamed.insert(owner, pairs);
     }
-    stages.compare += crate::instr::raw() - i0;
+    let i0 = crate::instr::count_with_workers();
+    if let Some(kernel) = &mut cx.e.m.kernel {
+        if let Err(reason) = kernel.commit_module() {
+            return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
+        }
+    }
+    stages.check += crate::instr::count_with_workers() - i0;
     let i0 = crate::instr::raw();
     if let Err(reason) = write_artifact(cx, m, k, start, consts, &jsonl, parser, &our_parser, &our_visibility, region) {
         return Status::Failed { stage: "write", command: None, line: None, kind: None, reason };
     }
     stages.write += crate::instr::raw() - i0;
     let i0 = crate::instr::raw();
-    let display = |ns: &[crate::name::Name]| ns.iter().map(|n| st.names.display(*n)).collect::<Vec<_>>();
     // The IR the module exports, which importers' Lean code runs, against stock's `.ir`.
     let (ir_difference, ir_json) = compare_ir(&mut cx.e, m);
-    let diff = json!({"missing": display(&r.missing), "extra": display(&r.extra), "ir": ir_json,
-        "differ": r.differ.iter().map(|(n, f)| json!({"name": st.names.display(*n), "field": f})).collect::<Vec<_>>(),
-        "missingRecords": r.missing_records, "extraRecords": r.extra_records,
-        "renamed": r.renamed.iter().map(|(a, b)| [st.names.display(*a), st.names.display(*b)]).collect::<Vec<_>>(),
-        "stockVisibility": stock_visibility, "visibility": our_visibility, "stockParser": stock_parser, "parser": our_parser});
-    std::fs::write(cx.out.join(format!("{m}.diff.json")), format!("{diff}\n")).expect("write the module's differences");
+    std::fs::write(cx.out.join(format!("{m}.diff.json")), format!("{}\n", diff(ir_json))).expect("write the module's differences");
     stages.compare += crate::instr::raw() - i0;
     Status::Built { compatible: incompatibility.is_none(), first_difference: incompatibility, ir_difference }
 }
