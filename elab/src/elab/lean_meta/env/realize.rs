@@ -265,6 +265,17 @@ pub(in crate::elab::lean_meta) fn published<C: Core>(rt: &mut Rt<H<C>>, o: O) ->
     r.map(Obj::into_raw)
 }
 
+/// State `o` (owned) that replaces one of extension version `v`'s: lasting when the declaration made the version's
+/// states lasting (`own_extension_version`).
+pub(super) fn version_state_value<C: Core>(rt: &mut Rt<H<C>>, v: usize, o: O) -> R<O> {
+    if !rt.host.exts.realizations.objects.owned_versions.contains_key(&v) { return Ok(o); }
+    let lasting = published(rt, o);
+    dec(o);
+    let lasting = lasting?;
+    rt.host.exts.realizations.objects.owned_states.insert(lasting as usize);
+    Ok(lasting)
+}
+
 pub(in crate::elab::lean_meta) fn owned<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<O> {
     owned_state(rt, o).map(|(value, _)| value)
 }
@@ -432,6 +443,7 @@ pub(super) fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O>
     view.record_layers = Default::default();
     view.layered_bases = Default::default();
     let version = exts_version(env_exts(env)?)?;
+    sync_version(rt, version)?;
     if version > 0 && version & FROZEN == 0 {
         for (i, state) in rt.host.exts.versions[version - 1].clone() {
             capture_version_state(rt, &mut view.base, i, state)?;
@@ -439,6 +451,7 @@ pub(super) fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O>
     }
     let checked = State(checked_exts(rt, env)?);
     let checked_version = exts_version(checked.0)?;
+    sync_version(rt, checked_version)?;
     if checked_version & FROZEN != 0 {
         let checked = version_states(rt, checked_version);
         if !checked.ptr_eq(&view.base) {
