@@ -190,7 +190,8 @@ impl<C: Core> Elab<C> {
             self.check_not_already_declared(decl_name)?;
             self.add_declaration_ranges(decl_name, &decl, &decl.arg(0).arg(0));
             let binders: Vec<Syntax> = decl.arg(1).args().to_vec();
-            let ty_stx = if decl.arg(2).nargs() > 0 { decl.arg(2).arg(0).arg(1) } else { self.hole() };
+            // `expandOptType declId optType`.
+            let ty_stx = if decl.arg(2).nargs() > 0 { decl.arg(2).arg(0).arg(1) } else { self.hole_from(&decl.arg(0)) };
             let saved = self.m.lctx();
             let r = self.elab_binders_then(&binders, |me, xs| {
                 let t = me.elab_type(&ty_stx)?;

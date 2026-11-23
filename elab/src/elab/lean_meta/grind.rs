@@ -50,7 +50,7 @@ impl Simprocs {
     /// The closed simprocs' construction reads constant bindings through `Environment.find?`.
     pub fn read_constant(&mut self, name: O, value: Option<O>) {
         if let Some(reads) = &mut self.reading {
-            if reads.iter().any(|read| unsafe { lean_rt::name::name_eq(read.name, name) }) { return; }
+            if reads.iter().any(|read| unsafe { lean_rt::name::name_eq(Ref::from_raw(read.name), Ref::from_raw(name)) }) { return; }
             inc(name);
             if let Some(value) = value { inc(value); }
             reads.push(ConstantRead { name, value });
@@ -329,7 +329,7 @@ lean_rt::prim! {
         let state = ctor_get(goal, 0);
         let map = ctor_get(state, 3);
         let hash = (root as usize >> 3) as u64;
-        let parents = super::phm::phm_find(map, hash, |other| Ok::<_, lean_rt::interp::Trap>(root == other))?.map_or(bx(0), |(_, value)| value);
+        let parents = super::phm::phm_find(Ref::from_raw(map), hash, |other| Ok::<_, lean_rt::interp::Trap>(root == other.raw()))?.map_or(bx(0), |(_, value)| value.raw());
         let parents = match parent_insert(rt, parents, parent.borrow().raw()) {
             Ok(value) => value,
             Err(err) => { dec(found); return Err(err); }

@@ -257,6 +257,9 @@ pub struct SimpCtx {
     pub unfold: FxHashSet<Name>,
     /// `let` variables to unfold (`addLetDeclToUnfold`).
     pub unfold_fvars: FxHashSet<u32>,
+    /// The caller's `zetaDelta` and `zetaDeltaSet` where the run's first `simp` or `dsimp` started. Lean's `withSimpContext` keeps the caller's
+    /// configuration, which simp's own (`withSimpMetaConfig`) replaces only for its reductions and unifications.
+    pub caller_zeta: Option<(bool, FxHashSet<u32>)>,
     pub local: Vec<LocalThm>,
     pub local_pre: Trie,
     pub local_post: Trie,
@@ -345,6 +348,7 @@ impl SimpCtx {
             lemma_names: FxHashSet::default(),
             unfold: FxHashSet::default(),
             unfold_fvars: FxHashSet::default(),
+            caller_zeta: None,
             local: Vec::new(),
             local_pre: Trie::new(),
             local_post: Trie::new(),
@@ -546,6 +550,9 @@ impl<C: Core> Elab<C> {
     fn simp_impl(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
         if self.m.is_proof(e) {
             return Ok(SRes::same(e));
+        }
+        if ctx.caller_zeta.is_none() {
+            ctx.caller_zeta = Some(self.m.zeta_delta_config());
         }
         let set = if ctx.cfg.zeta_delta { Default::default() } else { ctx.unfold_fvars.clone() };
         let saved = self.m.enter_zeta_delta(ctx.cfg.zeta_delta, set);
@@ -3082,12 +3089,12 @@ impl<C: Core> Elab<C> {
         for (&x, &bi) in ms.iter().zip(bis) {
             let ty = self.m.infer(x)?;
             let ty = self.m.instantiate_mvars(ty);
-            if !skip_assigned_instances && bi == BI::Inst && !self.synth_arg(x, ty)? {
+            if !skip_assigned_instances && bi == BI::Inst && !self.synth_arg(ctx, x, ty)? {
                 return Ok(false);
             }
             let xi = self.m.instantiate_mvars(x);
             if matches!(self.m.st_ref().get(xi), E::MVar(_)) {
-                if self.m.is_class(ty).is_some() && self.synth_arg(x, ty)? {
+                if self.m.is_class(ty).is_some() && self.synth_arg(ctx, x, ty)? {
                     continue;
                 }
                 if self.m.is_prop(ty) && !self.discharge(ctx, x, ty)? {
@@ -3097,12 +3104,16 @@ impl<C: Core> Elab<C> {
         }
         Ok(true)
     }
-    fn synth_arg(&mut self, x: Expr, ty: Expr) -> R<bool> {
-        match self.m.synth_instance(ty) {
-            Ok(Some(v)) => self.m.with_transparency(T::Instances, |m| m.is_def_eq(x, v)),
+    /// `synthesizeInstance` in the caller's `zetaDelta`, with the run's let variables as its `zetaDeltaSet`
+    /// (`withTrackingZetaDeltaSet`). A rewrite outside `simp`'s and `dsimp`'s entries runs in the caller's.
+    fn synth_arg(&mut self, ctx: &SimpCtx, x: Expr, ty: Expr) -> R<bool> {
+        let (on, caller_set) = ctx.caller_zeta.clone().unwrap_or_else(|| self.m.zeta_delta_config());
+        let set = if on { Default::default() } else if ctx.unfold_fvars.is_empty() { caller_set } else { ctx.unfold_fvars.clone() };
+        self.m.with_zeta_delta(on, set, |m| match m.synth_instance(ty) {
+            Ok(Some(v)) => m.with_transparency(T::Instances, |m| m.is_def_eq(x, v)),
             Ok(None) | Err(crate::meta::Ex::Stuck) => Ok(false),
             Err(e) => Err(e),
-        }
+        })
     }
 
     /// Lean's `discharge?'` with the default discharger: simplify the hypothesis to `True`.
@@ -3466,6 +3477,9 @@ impl<C: Core> Elab<C> {
     pub fn dsimp(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Expr> {
         if !ctx.cfg.dsimp {
             return Ok(e);
+        }
+        if ctx.caller_zeta.is_none() {
+            ctx.caller_zeta = Some(self.m.zeta_delta_config());
         }
         let set = if ctx.cfg.zeta_delta { Default::default() } else { ctx.unfold_fvars.clone() };
         let saved = self.m.enter_zeta_delta(ctx.cfg.zeta_delta, set);
@@ -3952,7 +3966,7 @@ impl<C: Core> Elab<C> {
             }
         } else {
             // The scope's `attribute [-simp]` erasures of simprocs.
-            ctx.erased_simprocs.extend(self.scope.erased_simprocs.iter().copied());
+            ctx.erased_simprocs.extend(self.scope.erased_simprocs());
         }
         if ctx.cfg.locals {
             self.add_simp_locals(&mut ctx, kind == SimpKind::DSimp);

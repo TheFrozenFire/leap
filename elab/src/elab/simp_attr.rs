@@ -180,10 +180,11 @@ impl<C: Core> Elab<C> {
             self.lean_attribute(decl, inst, &proc_attr)?;
             // `Simprocs.addCore` takes the simproc out of `erased`: in the current scope's state for a local entry,
             // in every state of the scope stack otherwise.
-            self.scope.erased_simprocs.retain(|&n| n != decl);
+            let layer = self.m.local_entry_layer();
+            self.scope.simproc_erasures.push((decl, false), layer);
             if AttrKind::of(&inst.arg(0)) != AttrKind::Local {
                 for outer in &mut self.scopes {
-                    outer.saved.erased_simprocs.retain(|&n| n != decl);
+                    outer.saved.simproc_erasures.push((decl, false), layer);
                 }
             }
             return Ok(());
@@ -310,6 +311,8 @@ impl<C: Core> Elab<C> {
         let added = self.m.env().get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
         self.module_aux_lemmas.push(super::AuxLemma { name, private, defeq });
+        let lparams = self.m.find(name).expect("the auxiliary lemma just added").lparams.clone();
+        self.share_aux_lemma(name, &lparams, ty, private, defeq);
         if defeq {
             self.tag_defeq(name);
         }

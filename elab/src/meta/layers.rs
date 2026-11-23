@@ -41,6 +41,15 @@ impl Meta {
         std::mem::replace(&mut self.layer_used, outer.1)
     }
 
+    /// The layer the native scope's local entries are taken in (`crate::elab::local_entries`): the current one, which
+    /// has taken an entry once a Lean layer.
+    pub fn local_entry_layer(&mut self) -> RecordLayer {
+        if self.record_layer != MODULE_LAYER {
+            self.layer_used = true;
+        }
+        self.record_layer
+    }
+
     /// Take record `r` of layer `layer` in force.
     pub(crate) fn take_entry(&mut self, layer: RecordLayer, r: &Record) {
         self.take(layer, Take::Entry(r.clone()));
@@ -114,14 +123,14 @@ impl Meta {
             return;
         };
         let (base, takes) = (journal.base.clone(), journal.takes.clone());
-        let local = self.local.applied.clone();
+        // The instance scope in force stays: the base's entries come back under it.
+        let scope = self.local.scope.clone();
         self.restore_entries((*base).clone());
-        self.set_local_instances(&[]);
         let kept: im::Vector<_> = takes.into_iter().filter(|(layer, _)| !dropped(*layer)).collect();
         for (_, t) in &kept {
             self.apply_take(t);
         }
-        self.set_local_instances(&local);
+        self.set_instance_scope(&scope);
         self.unification_hints_changed();
         self.environment_generation += 1;
         self.entry_journals.last_mut().expect("the overlay depth's journal").takes = kept;

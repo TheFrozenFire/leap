@@ -15,7 +15,7 @@ pub fn name_node(parent: O, component: O, kind: u8) -> O {
         let result = alloc_ctor(kind, 2, 8);
         ctor_set(result, 0, parent);
         ctor_set(result, 1, component);
-        *(ctor_scalar(result, 2, 0) as *mut u64) = mix_hash(name_hash(parent), h);
+        *(ctor_scalar(result, 2, 0) as *mut u64) = mix_hash(name_hash_raw(parent), h);
         result
     }
 }
@@ -38,7 +38,23 @@ pub fn name_append(prefix: O, mut suffix: O) -> O {
     result
 }
 
-pub unsafe fn name_hash(n: O) -> u64 {
+/// Lean's `Name.hash` of `n`.
+pub fn name_hash(n: Ref<'_>) -> u64 {
+    unsafe { name_hash_raw(n.raw()) }
+}
+
+/// Lean's `Name.beq`.
+#[inline(always)]
+pub fn name_eq(a: Ref<'_>, b: Ref<'_>) -> bool {
+    unsafe { name_eq_raw(a.raw(), b.raw()) }
+}
+
+/// Lean's `Name.quickCmp`: hash first, then components from the last component to the prefix.
+pub fn name_quick_cmp(a: Ref<'_>, b: Ref<'_>) -> std::cmp::Ordering {
+    unsafe { name_quick_cmp_raw(a.raw(), b.raw()) }
+}
+
+pub(crate) unsafe fn name_hash_raw(n: O) -> u64 {
     if is_scalar(n) {
         1723
     } else {
@@ -47,11 +63,11 @@ pub unsafe fn name_hash(n: O) -> u64 {
 }
 
 #[inline(always)]
-pub unsafe fn name_eq(a: O, b: O) -> bool {
+pub(crate) unsafe fn name_eq_raw(a: O, b: O) -> bool {
     if a == b { return true; }
     if is_scalar(a) || is_scalar(b) { return false; }
     unsafe {
-        if name_hash(a) != name_hash(b) { return false; }
+        if name_hash_raw(a) != name_hash_raw(b) { return false; }
         name_eq_same_hash(a, b)
     }
 }
@@ -72,7 +88,7 @@ unsafe fn name_eq_same_hash(mut a: O, mut b: O) -> bool {
             a = ctor_get(a, 0);
             b = ctor_get(b, 0);
             if a == b { return true; }
-            if is_scalar(a) || is_scalar(b) || name_hash(a) != name_hash(b) { return false; }
+            if is_scalar(a) || is_scalar(b) || name_hash_raw(a) != name_hash_raw(b) { return false; }
         }
     }
 }
@@ -81,12 +97,11 @@ unsafe fn nat_eq(x: O, y: O) -> bool {
     if is_scalar(x) || is_scalar(y) { x == y } else { unsafe { mpz_value(x) == mpz_value(y) } }
 }
 
-/// Lean's `Name.quickCmp`: hash first, then components from the last component to the prefix.
-pub unsafe fn name_quick_cmp(mut a: O, mut b: O) -> std::cmp::Ordering {
+pub(crate) unsafe fn name_quick_cmp_raw(mut a: O, mut b: O) -> std::cmp::Ordering {
     use std::cmp::Ordering::*;
     unsafe {
         if a == b { return Equal; }
-        let cmp = name_hash(a).cmp(&name_hash(b));
+        let cmp = name_hash_raw(a).cmp(&name_hash_raw(b));
         if cmp != Equal { return cmp; }
         loop {
             if a == b { return Equal; }
@@ -202,12 +217,12 @@ pub fn name_string(n: O) -> String {
 pub struct NameKey(pub O);
 impl Hash for NameKey {
     fn hash<H: Hasher>(&self, h: &mut H) {
-        h.write_u64(unsafe { name_hash(self.0) })
+        h.write_u64(unsafe { name_hash_raw(self.0) })
     }
 }
 impl PartialEq for NameKey {
     fn eq(&self, o: &Self) -> bool {
-        unsafe { name_eq(self.0, o.0) }
+        unsafe { name_eq_raw(self.0, o.0) }
     }
 }
 impl Eq for NameKey {}
@@ -265,7 +280,7 @@ pub fn mix_hash(mut h: u64, mut k: u64) -> u64 {
 pub fn mk_name_str(p: O, s: &str) -> O {
     unsafe {
         let o = alloc_ctor(1, 2, 8);
-        let h = mix_hash(name_hash(p), string_hash(s.as_bytes()));
+        let h = mix_hash(name_hash_raw(p), string_hash(s.as_bytes()));
         ctor_set(o, 0, p);
         ctor_set(o, 1, mk_string(s));
         *(ctor_scalar(o, 2, 0) as *mut u64) = h;
@@ -277,7 +292,7 @@ pub fn mk_name_str(p: O, s: &str) -> O {
 pub fn mk_name_num(p: O, k: usize) -> O {
     unsafe {
         let o = alloc_ctor(2, 2, 8);
-        let h = mix_hash(name_hash(p), k as u64);
+        let h = mix_hash(name_hash_raw(p), k as u64);
         ctor_set(o, 0, p);
         ctor_set(o, 1, bx(k));
         *(ctor_scalar(o, 2, 0) as *mut u64) = h;
@@ -289,7 +304,7 @@ pub fn mk_name_num(p: O, k: usize) -> O {
 pub fn mk_cached_name_str(p: O, s: &str) -> O {
     unsafe {
         let o = alloc_cached_ctor(1, 2, 8);
-        let h = mix_hash(name_hash(p), string_hash(s.as_bytes()));
+        let h = mix_hash(name_hash_raw(p), string_hash(s.as_bytes()));
         ctor_set(o, 0, p);
         ctor_set(o, 1, mk_cached_string(s));
         *(ctor_scalar(o, 2, 0) as *mut u64) = h;
@@ -301,7 +316,7 @@ pub fn mk_cached_name_str(p: O, s: &str) -> O {
 pub fn mk_cached_name_num(p: O, k: usize) -> O {
     unsafe {
         let o = alloc_cached_ctor(2, 2, 8);
-        let h = mix_hash(name_hash(p), k as u64);
+        let h = mix_hash(name_hash_raw(p), k as u64);
         ctor_set(o, 0, p);
         ctor_set(o, 1, bx(k));
         *(ctor_scalar(o, 2, 0) as *mut u64) = h;
@@ -383,13 +398,13 @@ mod tests {
             let different_component = mk_name_str(mk_name_num(bx(0), 17), "b");
             let different_tag = mk_name_num(mk_name_num(bx(0), 17), 1);
             for n in [different_parent, different_component, different_tag] {
-                *(ctor_scalar(n, 2, 0) as *mut u64) = name_hash(a);
+                *(ctor_scalar(n, 2, 0) as *mut u64) = name_hash_raw(a);
             }
             let names = [bx(0), a, same, different_parent, different_component, different_tag];
             for (i, &left) in names.iter().enumerate() {
                 for (j, &right) in names.iter().enumerate() {
                     let expected = i == j || (i == 1 && j == 2) || (i == 2 && j == 1);
-                    assert_eq!(name_eq(left, right), expected, "{i}, {j}");
+                    assert_eq!(name_eq_raw(left, right), expected, "{i}, {j}");
                 }
             }
             for n in names { dec(n); }

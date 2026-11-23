@@ -514,7 +514,6 @@ impl Exts {
         loop {
             let dead = std::mem::take(&mut *self.dead_versions.borrow_mut());
             if dead.is_empty() { break; }
-            self.realizations.forget_versions(&dead.iter().copied().collect());
             for version in dead {
                 self.versions[version - 1] = self.empty_version.clone();
                 self.free_versions.push(version);
@@ -2673,6 +2672,36 @@ pub fn changed_plain_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> 
 }
 
 impl<C: Core> crate::elab::Elab<C> {
+    /// Enter the auxiliary lemma `name` the native elaborator made into the `auxLemmasExt` of the environment Lean
+    /// code sees (the caller's in a Lean callback), so that Lean's `mkAuxLemma` finds it as it finds its own.
+    pub(in crate::elab) fn share_aux_lemma(&mut self, name: Name, lparams: &[Name], ty: crate::expr::Expr, private: bool, defeq: bool) {
+        if !super::Meta::<C>::loaded() { return; }
+        let Some(mut meta) = super::Meta::enter(self) else { return };
+        let rt = &mut meta.rt;
+        let result = (|| -> R<()> {
+            let module = rt.elab().module;
+            let env = match rt.host.core_state.get() {
+                Some(cell) => State::retain(unsafe { ctor_get(*cell_val(cell), 0) }),
+                None => environment(rt, module)?,
+            };
+            let ext = State(rt.call(rt.host.fns.aux_lemma_cache[0], &[])? as O);
+            let idx = ext_idx(ext.0);
+            let f = super::fun(rt, "Leap.addCachedAuxLemma");
+            // `lean_name` lends a name the host keeps.
+            let n = lean_name(&mut rt.host, name);
+            let ps = State(lparams.iter().rev().fold(bx(0), |tail, &p| {
+                let head = lean_name(&mut rt.host, p);
+                inc(head);
+                mk(1, &[head, tail], 0)
+            }));
+            let ty = State(expr(&mut rt.host, ty).into_raw());
+            let env1 = State(rt.call_borrowing(f, &[env.0 as u64, n as u64, ps.0 as u64, ty.0 as u64, private as u64, defeq as u64])? as O);
+            carry(rt, env1.0, &[idx])
+        })();
+        drop(meta);
+        result.unwrap_or_else(|e| panic!("meta layer: auxLemmasExt entry: {e:?}"))
+    }
+
     /// Look up a lemma created by Lean code in its current environment's `auxLemmasExt`.
     pub(in crate::elab) fn interpreted_aux_lemma(&mut self, ty: crate::expr::Expr, private: bool, defeq: bool) -> Option<Name> {
         if !super::Meta::<C>::loaded() { return None; }
@@ -4060,25 +4089,29 @@ lean_rt::prim! {
 enum DeclarationKeys { Names, SortedPairs, OrderedPairs }
 
 /// Imported declaration extensions search the declaring module's immutable entries in their export order.
-fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level: u64, keys: DeclarationKeys) -> R<Option<Option<Constant>>> {
-    if !engine_environment(env) { return Ok(None); }
+/// Where a declaration query on an engine environment finds its answer: in the declaring import's entries, or, for a
+/// declaration no import declares (`getModuleIdxFor?` is none), in the extension's state.
+enum Lookup { Imported(Option<Constant>), Local, Lean }
+
+fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level: u64, keys: DeclarationKeys) -> R<Lookup> {
+    if !engine_environment(env) { return Ok(Lookup::Lean); }
     check_env(env)?;
-    let Some(i) = lean_module_idx(rt, name)? else { return Ok(None); };
+    let Some(i) = lean_module_idx(rt, name)? else { return Ok(Lookup::Local); };
     let exts = if level == 0 { env_exts(env)? } else { unsafe { ctor_get(env, 1) } };
     let s = state_from_array(rt, unsafe { ctor_get(ext, 0) }, exts)?;
     let modules = unsafe { ctor_get(s.0, 0) };
-    if i >= unsafe { array_size(modules) } { return Ok(None); }
+    if i >= unsafe { array_size(modules) } { return Ok(Lookup::Lean); }
     let entries = unsafe { array_get(modules, i) };
     let n = unsafe { array_size(entries) };
-    if n == 0 { return Ok(Some(None)); }
+    if n == 0 { return Ok(Lookup::Imported(None)); }
     if matches!(keys, DeclarationKeys::OrderedPairs) {
         for j in 0..n {
             let entry = unsafe { array_get(entries, j) };
-            if unsafe { lean_rt::name::name_eq(ctor_get(entry, 0), name) } {
-                return Ok(Some(Some(Constant::retain(entry))));
+            if unsafe { lean_rt::name::name_eq(Ref::from_raw(ctor_get(entry, 0)), Ref::from_raw(name)) } {
+                return Ok(Lookup::Imported(Some(Constant::retain(entry))));
             }
         }
-        return Ok(Some(None));
+        return Ok(Lookup::Imported(None));
     }
     // Array.binSearchAux uses inclusive endpoints, including its choice among equal keys.
     let (mut lo, mut hi) = (0, n - 1);
@@ -4086,31 +4119,76 @@ fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level:
         let mid = lo + (hi - lo) / 2;
         let entry = unsafe { array_get(entries, mid) };
         let key = if matches!(keys, DeclarationKeys::Names) { entry } else { unsafe { ctor_get(entry, 0) } };
-        match unsafe { lean_rt::name::name_quick_cmp(key, name) } {
+        match unsafe { lean_rt::name::name_quick_cmp(Ref::from_raw(key), Ref::from_raw(name)) } {
             std::cmp::Ordering::Less => {
-                if mid == hi { return Ok(Some(None)); }
+                if mid == hi { return Ok(Lookup::Imported(None)); }
                 lo = mid + 1;
             }
             std::cmp::Ordering::Greater => {
-                if mid == lo { return Ok(Some(None)); }
+                if mid == lo { return Ok(Lookup::Imported(None)); }
                 hi = mid - 1;
             }
-            std::cmp::Ordering::Equal => return Ok(Some(Some(Constant::retain(entry)))),
+            std::cmp::Ordering::Equal => return Ok(Lookup::Imported(Some(Constant::retain(entry)))),
         }
     }
 }
 
+/// The state of the persistent extension `ext` (borrowed) in `env` (borrowed) read in `async_mode` (borrowed), as
+/// `PersistentEnvExtension.getState` reads it, when the engine's states hold it; `None` leaves the read to Lean.
+fn local_state<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, async_mode: O) -> R<Option<State>> {
+    if !is_scalar(async_mode) || lean_states(env_exts(env)?) { return Ok(None); }
+    let args = [bx(0) as u64, ext as u64, env as u64, async_mode as u64, bx(0) as u64];
+    Ok(Some(State(persistent_state_in(rt, &args)? as O)))
+}
+
+/// The value of `key` (borrowed) in a `NameMap` or `NameSet` (borrowed): the size-balanced tree `(size, key, value,
+/// left, right)` in `Name.quickCmp` order.
+fn name_tree_find(mut tree: O, key: O) -> Option<O> {
+    while !is_scalar(tree) {
+        match unsafe { lean_rt::name::name_quick_cmp(Ref::from_raw(key), Ref::from_raw(ctor_get(tree, 1))) } {
+            std::cmp::Ordering::Less => tree = unsafe { ctor_get(tree, 3) },
+            std::cmp::Ordering::Greater => tree = unsafe { ctor_get(tree, 4) },
+            std::cmp::Ordering::Equal => return Some(unsafe { ctor_get(tree, 2) }),
+        }
+    }
+    None
+}
+
+/// The async mode an extension (`PersistentEnvExtension`, borrowed) reads its state in by default.
+fn default_async_mode(ext: O) -> O {
+    unsafe { ctor_get(ctor_get(ext, 0), 2) }
+}
+
+/// `find?` of `name` in a local `NameMap` read by `map` from the extension's state, as an `Option`.
+fn local_find<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, async_mode: O, map: impl FnOnce(O) -> O) -> R<Option<u64>> {
+    let Some(state) = local_state(rt, ext, env, async_mode)? else { return Ok(None) };
+    Ok(Some(match name_tree_find(map(state.0), name) {
+        Some(value) => { inc(value); some(value) as u64 }
+        None => bx(0) as u64,
+    }))
+}
+
+/// `contains` of `name` in a local `NameMap` or `NameSet` read by `set` from the extension's state.
+fn local_contains<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, async_mode: O, set: impl FnOnce(O) -> O) -> R<Option<u64>> {
+    let Some(state) = local_state(rt, ext, env, async_mode)? else { return Ok(None) };
+    Ok(Some(name_tree_find(set(state.0), name).is_some() as u64))
+}
+
 /// A read-only query of the environment `env` (borrowed) about `name` (borrowed) in extension `ext`: in a frozen
-/// realization context other than the running one, answered once per extension version (`Scopes::keep_query`)
-/// instead of forking the context's elaborator again; `object` says whether the answer is an owned Lean object.
-fn kept_query<C: Core>(rt: &mut Rt<H<C>>, env: O, kind: u8, ext: O, name: O, extra: u64, object: bool, f: impl FnOnce(&mut Rt<H<C>>) -> R<u64>) -> R<u64> {
+/// realization context other than the running one, answered once (`Scopes::keep_query`) instead of forking the
+/// context's elaborator again, when the extension states it reads are the context's frozen ones: a version made
+/// on top of them changes in place while its object is exclusive. `checked` is the checked environment's version
+/// the query also reads (0 for none); `object` says whether the answer is an owned Lean object.
+fn kept_query<C: Core>(rt: &mut Rt<H<C>>, env: O, kind: u8, ext: O, name: O, extra: u64, checked: usize, object: bool, f: impl FnOnce(&mut Rt<H<C>>) -> R<u64>) -> R<u64> {
     if !engine_environment(env) { return f(rt); }
     let id = realize::scope(env);
-    if id == 0 || rt.host.exts.realizations.active() == id {
+    let version = exts_version(env_exts(env)?)?;
+    let frozen = |v: usize| v & (1 << 63) != 0;
+    if id == 0 || rt.host.exts.realizations.active() == id || !frozen(version) || checked != 0 && !frozen(checked) {
         return realize::with_environment(rt, env, f);
     }
     let n = native_name(&mut rt.host, name).0;
-    let key = (id, env_epoch(env), exts_version(env_exts(env)?)?, exporting(env), kind, ext as usize, n, extra);
+    let key = (id, env_epoch(env), version, checked, exporting(env), kind, ext as usize, n, extra);
     if let Some(v) = rt.host.exts.realizations.query(key) {
         if object && !is_scalar(v as O) { inc(v as O); }
         return Ok(v);
@@ -4125,19 +4203,21 @@ lean_rt::prim! {
     fn map_declaration_find[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Obj, name: Obj, async_mode: Ref, level: u8) -> Obj {
         let a = [inst.borrow().raw() as u64, ext.raw() as u64, env.borrow().raw() as u64, name.borrow().raw() as u64,
             async_mode.raw() as u64, level as u64];
-        owned(kept_query(rt, a[2] as O, 0, a[1] as O, a[3] as O, a[5], true, |rt| map_declaration_find_active(rt, &a)))
+        owned(kept_query(rt, a[2] as O, 0, a[1] as O, a[3] as O, a[5], 0, true, |rt| map_declaration_find_active(rt, &a)))
     }
 }
 
 fn map_declaration_find_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    match declaration_entry(rt, a[1] as O, a[2] as O, a[3] as O, a[5], DeclarationKeys::SortedPairs)? {
-        Some(Some(entry)) => {
+    let (ext, env, name) = (a[1] as O, a[2] as O, a[3] as O);
+    match declaration_entry(rt, ext, env, name, a[5], DeclarationKeys::SortedPairs)? {
+        Lookup::Imported(Some(entry)) => {
             let value = unsafe { ctor_get(entry.0, 1) };
             inc(value);
             Ok(some(value) as u64)
         }
-        Some(None) => Ok(bx(0) as u64),
-        None => rt.fallback(a),
+        Lookup::Imported(None) => Ok(bx(0) as u64),
+        Lookup::Local => match local_find(rt, ext, env, name, a[4] as O, |s| s)? { Some(r) => Ok(r), None => rt.fallback(a) },
+        Lookup::Lean => rt.fallback(a),
     }
 }
 
@@ -4145,14 +4225,16 @@ lean_rt::prim! {
     /// `MapDeclarationExtension.contains._redArg (inst) (ext : @&) (env) (declName)`.
     fn map_declaration_contains[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Obj, name: Obj) -> u8 {
         let a = [inst.borrow().raw() as u64, ext.raw() as u64, env.borrow().raw() as u64, name.borrow().raw() as u64];
-        Ok(kept_query(rt, a[2] as O, 1, a[1] as O, a[3] as O, 0, false, |rt| map_declaration_contains_active(rt, &a))? as u8)
+        Ok(kept_query(rt, a[2] as O, 1, a[1] as O, a[3] as O, 0, 0, false, |rt| map_declaration_contains_active(rt, &a))? as u8)
     }
 }
 
 fn map_declaration_contains_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    match declaration_entry(rt, a[1] as O, a[2] as O, a[3] as O, 0, DeclarationKeys::SortedPairs)? {
-        Some(found) => Ok(found.is_some() as u64),
-        None => rt.fallback(a),
+    let (ext, env, name) = (a[1] as O, a[2] as O, a[3] as O);
+    match declaration_entry(rt, ext, env, name, 0, DeclarationKeys::SortedPairs)? {
+        Lookup::Imported(found) => Ok(found.is_some() as u64),
+        Lookup::Local => match local_contains(rt, ext, env, name, default_async_mode(ext), |s| s)? { Some(r) => Ok(r), None => rt.fallback(a) },
+        Lookup::Lean => rt.fallback(a),
     }
 }
 
@@ -4160,16 +4242,18 @@ lean_rt::prim! {
     /// `TagDeclarationExtension.isTagged (ext : @&) (env) (declName) (asyncMode : @&)`.
     fn tag_declaration_contains[C: Core](rt: H<C>, ext: Ref, env: Obj, name: Obj, async_mode: Ref) -> u8 {
         let a = [ext.raw() as u64, env.borrow().raw() as u64, name.borrow().raw() as u64, async_mode.raw() as u64];
-        Ok(kept_query(rt, a[1] as O, 2, a[0] as O, a[2] as O, 0, false, |rt| tag_declaration_contains_active(rt, &a))? as u8)
+        Ok(kept_query(rt, a[1] as O, 2, a[0] as O, a[2] as O, 0, 0, false, |rt| tag_declaration_contains_active(rt, &a))? as u8)
     }
 }
 
 fn tag_declaration_contains_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let r = match declaration_entry(rt, a[0] as O, a[1] as O, a[2] as O, 0, DeclarationKeys::Names)? {
-        Some(found) => Ok(found.is_some() as u64),
-        None => rt.fallback(a),
-    };
-    r
+    let (ext, env, name) = (a[0] as O, a[1] as O, a[2] as O);
+    // A `SimplePersistentEnvExtension`'s state is `(entries, state)`.
+    match declaration_entry(rt, ext, env, name, 0, DeclarationKeys::Names)? {
+        Lookup::Imported(found) => Ok(found.is_some() as u64),
+        Lookup::Local => match local_contains(rt, ext, env, name, a[3] as O, |s| unsafe { ctor_get(s, 1) })? { Some(r) => Ok(r), None => rt.fallback(a) },
+        Lookup::Lean => rt.fallback(a),
+    }
 }
 
 lean_rt::prim! {
@@ -4178,11 +4262,12 @@ lean_rt::prim! {
     fn attribute_has_tag[C: Core](rt: H<C>, attr: Ref, env: Obj, name: Obj) -> u8 {
         let _meter = super::meters::enter(super::meters::Kind::Environment);
         let a = [attr.raw() as u64, env.borrow().raw() as u64, name.borrow().raw() as u64];
-        Ok(kept_query(rt, a[1] as O, 3, a[0] as O, a[2] as O, 0, false, |rt| {
-            let ext = unsafe { ctor_get(a[0] as O, 1) };
-            match declaration_entry(rt, ext, a[1] as O, a[2] as O, 0, DeclarationKeys::Names)? {
-                Some(found) => Ok(found.is_some() as u64),
-                None => rt.fallback(&a),
+        Ok(kept_query(rt, a[1] as O, 3, a[0] as O, a[2] as O, 0, 0, false, |rt| {
+            let (ext, env, name) = (unsafe { ctor_get(a[0] as O, 1) }, a[1] as O, a[2] as O);
+            match declaration_entry(rt, ext, env, name, 0, DeclarationKeys::Names)? {
+                Lookup::Imported(found) => Ok(found.is_some() as u64),
+                Lookup::Local => match local_contains(rt, ext, env, name, default_async_mode(ext), |s| s)? { Some(r) => Ok(r), None => rt.fallback(&a) },
+                Lookup::Lean => rt.fallback(&a),
             }
         })? as u8)
     }
@@ -4192,16 +4277,20 @@ lean_rt::prim! {
 fn parametric_attribute_get<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let args = &a[a.len() - 4..];
     let (ext, preserve_order, env, name) = (args[0] as O, args[1] != 0, args[2] as O, args[3] as O);
-    kept_query(rt, env, 4, ext, name, preserve_order as u64, true, |rt| {
+    kept_query(rt, env, 4, ext, name, preserve_order as u64, 0, true, |rt| {
         let keys = if preserve_order { DeclarationKeys::OrderedPairs } else { DeclarationKeys::SortedPairs };
         match declaration_entry(rt, ext, env, name, 0, keys)? {
-            Some(Some(entry)) => {
+            Lookup::Imported(Some(entry)) => {
                 let value = unsafe { ctor_get(entry.0, 1) };
                 inc(value);
                 Ok(some(value) as u64)
             }
-            Some(None) => Ok(bx(0) as u64),
-            None => rt.fallback(a),
+            Lookup::Imported(None) => Ok(bx(0) as u64),
+            // The state is `(declarations, values)`.
+            Lookup::Local => match local_find(rt, ext, env, name, default_async_mode(ext), |s| unsafe { ctor_get(s, 1) })? {
+                Some(r) => Ok(r), None => rt.fallback(a),
+            },
+            Lookup::Lean => rt.fallback(a),
         }
     })
 }
@@ -5434,7 +5523,7 @@ mod import_tests {
                             assert_eq!(array_size(expected), array_size(actual));
                             for j in 0..array_size(expected) {
                                 let (a, b) = (array_get(expected, j), array_get(actual, j));
-                                assert!(lean_rt::name::name_eq(ctor_get(a, 0), ctor_get(b, 0)));
+                                assert!(lean_rt::name::name_eq(Ref::from_raw(ctor_get(a, 0)), Ref::from_raw(ctor_get(b, 0))));
                                 assert_eq!(ctor_get(a, 1), ctor_get(b, 1));
                             }
                             assert_eq!(rt.host.exts.registries[&f].input, *cell_val(reference));

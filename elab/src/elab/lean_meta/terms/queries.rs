@@ -7,7 +7,7 @@ use lean_rt::typed::arg;
 /// from the tree.
 fn name_tree_value<'a>(mut tree: Ref<'a>, key: Ref) -> Option<Ref<'a>> {
     while !tree.is_scalar() {
-        match unsafe { lean_rt::name::name_quick_cmp(key.raw(), tree.field(1).raw()) } {
+        match lean_rt::name::name_quick_cmp(key, tree.field(1)) {
             std::cmp::Ordering::Less => tree = tree.field(3),
             std::cmp::Ordering::Greater => tree = tree.field(4),
             std::cmp::Ordering::Equal => return Some(tree.field(2)),
@@ -139,7 +139,7 @@ pub(super) fn alpha_eq_of<C: Core>(rt: &mut Rt<H<C>>, x: Ref, y: Ref) -> R<bool>
         APP => same(rt, 0)? && same(rt, 1)?,
         LAM | FORALL => same(rt, 1)? && same(rt, 2)?,
         LET => binder_byte(rt, x, 4)? == binder_byte(rt, y, 4)? && same(rt, 2)? && same(rt, 3)?,
-        PROJ => (unsafe { name_eq(field(rt, x, 0)?.raw(), field(rt, y, 0)?.raw()) })
+        PROJ => name_eq(field(rt, x, 0)?, field(rt, y, 0)?)
             && lean_rt::prims::num::big(field(rt, x, 1)?.raw()) == lean_rt::prims::num::big(field(rt, y, 1)?.raw())
             && same(rt, 2)?,
         MDATA => {
@@ -157,8 +157,7 @@ fn alpha_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 /// The entry of persistent hash map `node` whose key is alpha-equivalent to `key`, borrowed from the map.
 pub(super) fn alpha_find<'a, C: Core>(rt: &mut Rt<H<C>>, node: Ref<'a>, hash: u64, key: Ref) -> R<Option<(Ref<'a>, Ref<'a>)>> {
-    let found = unsafe { super::super::phm::phm_find(node.raw(), hash, |other| alpha_eq_of(rt, key, Ref::from_raw(other)))? };
-    Ok(found.map(|(k, v)| unsafe { (Ref::from_raw(k), Ref::from_raw(v)) }))
+    super::super::phm::phm_find(node, hash, |other| alpha_eq_of(rt, key, other))
 }
 
 fn alpha_find_key<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -177,9 +176,8 @@ fn core_type_cache<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], state: usize) -> R<u64
     let (info, us, state) = unsafe { (arg(a, 0), arg(a, 1), arg(a, state)) };
     let name = info.field(0);
     let map = state.cell().field(5).field(0);
-    let found = unsafe { super::super::phm::phm_find(map.raw(), lean_rt::name::name_hash(name.raw()), |other| Ok::<_, lean_rt::interp::Trap>(name_eq(name.raw(), other)))? };
+    let found = super::super::phm::phm_find(map, lean_rt::name::name_hash(name), |other| Ok::<_, lean_rt::interp::Trap>(name_eq(name, other)))?;
     if let Some((_, pair)) = found {
-        let pair = unsafe { Ref::from_raw(pair) };
         if levels_eq(rt, us, pair.field(0))? {
             return Ok(io_ok(pair.field(1).to_owned()).into_raw() as u64);
         }
@@ -208,7 +206,7 @@ fn reducibility_search<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if !lo.is_scalar() || !hi.is_scalar() { return rt.fallback(a); }
     let found = unsafe {
         lean_rt::prims::array::bin_search(entries.raw(), lo.unbox(), hi.unbox(), |entry| {
-            lean_rt::name::name_quick_cmp(Ref::from_raw(entry).field(0).raw(), key.raw())
+            lean_rt::name::name_quick_cmp(Ref::from_raw(entry).field(0), key)
         })
     };
     Ok(found.map_or(Obj::scalar(0), |entry| some(unsafe { Ref::from_raw(entry) })).into_raw() as u64)
@@ -277,7 +275,7 @@ fn app_of_arity<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], skip_metadata: bool) -> R
         let tag = tag_of(rt, e)?;
         if skip_metadata && tag == MDATA { e = field(rt, e, 1)?; continue; }
         if remaining == 0 {
-            return Ok(u64::from(tag == CONST && unsafe { lean_rt::name::name_eq(field(rt, e, 0)?.raw(), name.raw()) }));
+            return Ok(u64::from(tag == CONST && lean_rt::name::name_eq(field(rt, e, 0)?, name)));
         }
         if tag != APP { return Ok(0); }
         e = field(rt, e, 0)?;
@@ -288,12 +286,12 @@ fn app_of_arity<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], skip_metadata: bool) -> R
 /// Find an erased FVarId key in a Lean hash map using its derived hash and scrambled bucket index.
 fn fvar_hashmap_find<'a>(map: Ref<'a>, key: Ref<'_>) -> Option<Ref<'a>> {
     let buckets = map.field(1);
-    let hash = lean_rt::name::mix_hash(0, unsafe { lean_rt::name::name_hash(key.raw()) });
+    let hash = lean_rt::name::mix_hash(0, lean_rt::name::name_hash(key));
     let fold = hash ^ (hash >> 32);
     let index = ((fold ^ (fold >> 16)) as usize) & (buckets.array_size() - 1);
     let mut list = buckets.array_get(index);
     while !list.is_scalar() {
-        if unsafe { name_eq(list.field(0).raw(), key.raw()) } {
+        if name_eq(list.field(0), key) {
             return Some(list.field(1));
         }
         list = list.field(2);
@@ -330,7 +328,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("_private.Lean.Meta.FunInfo.0.Lean.Meta.collectDeps", collect_deps, Own::Borrow);
     rt.over("Lean.getConstInfo._at_._private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.classifyResultType.spec_0", grind_const_info, Own::Borrow);
     rt.over("Array.binSearchAux._at_.Lean.getReducibilityStatusCore.spec_1._redArg", reducibility_search, Own::Borrow);
-    rt.over("Lean.Name.quickLt", |_, a| Ok(unsafe { lean_rt::name::name_quick_cmp(arg(a, 0).raw(), arg(a, 1).raw()).is_lt() } as u64), Own::Borrow);
+    rt.over("Lean.Name.quickLt", |_, a| Ok(unsafe { lean_rt::name::name_quick_cmp(arg(a, 0), arg(a, 1)).is_lt() } as u64), Own::Borrow);
     for name in ["Lean.Name.quickCmp", "_private.Lean.Data.Name.0.Lean.Name.quickCmpImpl"] {
         rt.over(name, |_, a| Ok(lean_rt::prog::eval_bi(lean_rt::prog::Bi::NameCmp, [a[0], a[1]]).unwrap()), Own::Borrow);
     }
@@ -375,7 +373,7 @@ mod tests {
                 unsafe {
                     let mut buckets = vec![bx(0); n];
                     for (i, &key) in keys[..128].iter().enumerate() {
-                        let hash = lean_rt::name::mix_hash(0, lean_rt::name::name_hash(key));
+                        let hash = lean_rt::name::mix_hash(0, lean_rt::name::name_hash(Ref::from_raw(key)));
                         let fold = hash ^ (hash >> 32);
                         let index = ((fold ^ (fold >> 16)) as usize) & (n - 1);
                         let list = alloc_ctor(1, 3, 0);
@@ -635,7 +633,7 @@ mod tests {
             rt.fns[search as usize].host = false;
             unsafe {
                 let mut names: Vec<_> = (0..20).map(|i| mk_name(&format!("Search.n{i}"))).collect();
-                names.sort_by(|&a, &b| lean_rt::name::name_quick_cmp(a, b));
+                names.sort_by(|&a, &b| lean_rt::name::name_quick_cmp(Ref::from_raw(a), Ref::from_raw(b)));
                 let mut entries = Vec::new();
                 for (i, &name) in names.iter().enumerate() {
                     for j in 0..2 {
@@ -870,7 +868,7 @@ mod tests {
                     super::super::super::phm::phm_all(cached(actual_state), &mut a);
                     super::super::super::phm::phm_all(cached(expected_state), &mut e);
                     assert_eq!(a.len(), 1); assert_eq!(e.len(), 1);
-                    assert!(name_eq(a[0].0, e[0].0));
+                    assert!(name_eq(Ref::from_raw(a[0].0), Ref::from_raw(e[0].0)));
                     assert!(levels_eq(rt, Ref::from_raw(a[0].1).field(0), Ref::from_raw(e[0].1).field(0)).unwrap());
                     assert!(eq(rt, Ref::from_raw(a[0].1).field(1), Ref::from_raw(e[0].1).field(1), true).unwrap());
                 }

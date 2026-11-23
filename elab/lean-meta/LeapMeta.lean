@@ -1726,6 +1726,12 @@ def simpStateWith (s : Simp.State) (used : Array Meta.Origin) (usedCounts triedC
 def isSimprocDecl (n : Name) (env : Environment) (opts : Options) : IO Bool := do
   IO.ofExcept (← runCoreIO (Simp.isSimproc n) env opts)
 
+/-- `env` with the auxiliary lemma `name` the native elaborator made in the module-local auxiliary lemma cache, as
+`mkAuxLemma`'s `mkNewAuxLemma` enters a new one. -/
+def addCachedAuxLemma (env : Environment) (name : Name) (levelParams : List Name) (type : Expr) (isPrivate defeq : Bool) :
+    Environment :=
+  auxLemmasExt.modifyState env fun ⟨lemmas⟩ => ⟨lemmas.insert { type, isPrivate, defeq } (name, levelParams)⟩
+
 /-- The lemma for this statement and visibility in the module-local auxiliary lemma cache. -/
 def cachedAuxLemma (s : AuxLemmas) (type : Expr) (isPrivate defeq : Bool) : Name :=
   (s.lemmas.find? { type, isPrivate, defeq }).map (·.1) |>.getD .anonymous
@@ -1805,6 +1811,10 @@ def simpCallbackEnv (config : Simp.Config) (userConfig : Options) (full : Option
 /-- The exception `throwError msg` raises. -/
 def mkError (msg : String) : Exception :=
   .error .missing (MessageData.ofFormat (.text msg))
+
+/-- `mkError` at `ref`, the reference the native error has. -/
+def mkErrorAt (ref : Syntax) (msg : String) : Exception :=
+  .error ref (MessageData.ofFormat (.text msg))
 
 /-- The error `addDecl` throws for the kernel exception `ex` (`throwKernelException`). -/
 def kernelError (ex : Kernel.Exception) (opts : Options) : Exception :=
@@ -1967,6 +1977,70 @@ def keyToString : DiscrTree.Key → String
   | .other => "other"
   | .arrow => "arrow"
   | .proj s i n => s!"proj:{s}:{i}:{n}"
+
+abbrev InstanceLeafChange := Array String × Array (Name × Nat × Array Nat)
+
+structure InstanceViewChange where
+  leaves : Array InstanceLeafChange
+  opened : Array Name
+  closed : Array Name
+  erased : Array Name
+  restored : Array Name
+
+private unsafe def instanceLeafChanges (keys : Array DiscrTree.Key)
+    (before after : Option (DiscrTree.Trie InstanceEntry))
+    (changes : Array InstanceLeafChange) : Array InstanceLeafChange := Id.run do
+  if let (some before, some after) := (before, after) then
+    if ptrAddrUnsafe before == ptrAddrUnsafe after then return changes
+  let empty : DiscrTree.Trie InstanceEntry := .node #[] #[]
+  let .node oldValues oldChildren := before.getD empty
+  let .node values children := after.getD empty
+  let mut changes := changes
+  if (!oldValues.isEmpty || !values.isEmpty) && ptrAddrUnsafe oldValues != ptrAddrUnsafe values then
+    changes := changes.push (keys.map keyToString, values.filterMap fun entry => do
+      return (← entry.globalName?, entry.priority, entry.synthOrder))
+  let find (cs : Array (DiscrTree.Key × DiscrTree.Trie InstanceEntry)) (key : DiscrTree.Key) :=
+    (cs.binSearch (key, empty) (fun a b => a.1 < b.1)).map Prod.snd
+  for (key, child) in children do
+    changes := instanceLeafChanges (keys.push key) (find oldChildren key) (some child) changes
+  for (key, oldChild) in oldChildren do
+    if (find children key).isNone then
+      changes := instanceLeafChanges (keys.push key) (some oldChild) none changes
+  return changes
+
+private unsafe def changedInstanceView (before after : ScopedEnvExtension.State Instances) : Option InstanceViewChange := do
+  let oldRoot := before.state.discrTree.root
+  let root := after.state.discrTree.root
+  let mut leaves := #[]
+  if ptrAddrUnsafe oldRoot != ptrAddrUnsafe root then
+    leaves := root.foldl (init := leaves) fun leaves key child =>
+      instanceLeafChanges #[key] (oldRoot.find? key) (some child) leaves
+    leaves := oldRoot.foldl (init := leaves) fun leaves key child =>
+      if root.contains key then leaves else instanceLeafChanges #[key] (some child) none leaves
+  let opened := after.activeScopes.toList.filter (!before.activeScopes.contains ·)
+  let closed := before.activeScopes.toList.filter (!after.activeScopes.contains ·)
+  let erased := after.state.erased.toList.filter (!before.state.erased.contains ·)
+  let restored := before.state.erased.toList.filter (!after.state.erased.contains ·)
+  if leaves.isEmpty && opened.isEmpty && closed.isEmpty && erased.isEmpty && restored.isEmpty then
+    failure
+  return ⟨leaves, opened.toArray, closed.toArray, erased.toArray, restored.toArray⟩
+
+/-- Replay the affected discrimination-tree leaves of the caller's instance extension in their actual order. -/
+unsafe def instanceViewChange (env₀ env : Environment) : Option InstanceViewChange := do
+  let top (env : Environment) := (instanceExtension.ext.getState env).stateStack.head?
+  changedInstanceView (← top env₀) (← top env)
+
+/-- The instance changes in each layer of the returned command scope. -/
+unsafe def instanceScopeChanges (env₀ env : Environment) : Array (Nat × InstanceViewChange) := Id.run do
+  let stack (env : Environment) := (instanceExtension.ext.getState env).stateStack.reverse.toArray
+  let before := stack env₀
+  let after := stack env
+  let mut changes := #[]
+  for h : i in [:after.size] do
+    let some old := before[i]? <|> after[i-1]? | continue
+    if let some change := changedInstanceView old after[i] then
+      changes := changes.push (i, change)
+  return changes
 
 def scopeOf {α} : ScopedEnvExtension.Entry α → Json × α
   | .global a => (Json.null, a)
@@ -2480,6 +2554,13 @@ unsafe def extEntries (decl : Name) (keys : Array DiscrTree.Key) (priority : Nat
   let thm : Ext.ExtTheorem := { declName := decl, keys, priority }
   return #[recordEntry Ext.extExtension.ext.name (scopedEntry scope thm)]
 
+/-- Install a prepared ext theorem entry in the current local scope, as `extExtension.add` adds a `local` one. -/
+unsafe def addLocalExtEntry (env : Environment) (entries : Array RecordEntry) : IO (Environment × Nat) := do
+  let #[r] := entries | throw <| IO.userError "expected one ext entry"
+  let .global e := (unsafeCast r.entry : ScopedEnvExtension.Entry Ext.ExtTheorem)
+    | throw <| IO.userError "unexpected namespace on a local ext entry"
+  return (Ext.extExtension.addLocalEntry env e, Ext.extExtension.ext.toEnvExtension.idx)
+
 /-- Declaration `n`'s equation theorems `thms` (Mathlib's `@[eqns]`). -/
 unsafe def eqnsEntries (n : Name) (thms : Array Name) : IO (Array RecordEntry) :=
   return #[recordEntry `eqnsAttribute (n, thms)]
@@ -2989,7 +3070,7 @@ run the Lean code calls: the records of the entries `newRecords` finds in the ex
 sets'); the records of every theorem and declaration to unfold a simp set's state in `env` has beyond its state in
 `env₀`, local, scoped and activated ones too; and the namespaces whose scoped entries `env` activated beyond `env₀`'s
 (`activateScoped`, as `open … in` does). -/
-unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) : IO (Array String × Array Name) := do
+unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) : IO (Array String) := do
   let sets ← simpSets
   let changed := changed.filter fun n => !sets.any (·.2.ext.name == n)
   let mut out := (← newRecords env₀ env changed).map (·.1)
@@ -3006,13 +3087,7 @@ unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) : IO (Ar
     for (n, thms) in s.toUnfoldThms.toList do
       unless s₀.toUnfoldThms.contains n do
         out := out.push (simpRecord attr Json.null (.toUnfoldThms n thms))
-  let active (env : Environment) : NameSet :=
-    match (instanceExtension.ext.getState env).stateStack with
-    | top :: _ => top.activeScopes
-    | [] => {}
-  let active₀ := active env₀
-  let namespaces := (active env).toList.filter (!active₀.contains ·)
-  return (out, namespaces.toArray)
+  return out
 
 /-- This file's text as it was built, which the meta layer checks against the text it was compiled with. -/
 def sourceText : String := include_str "LeapMeta.lean"
@@ -3325,8 +3400,11 @@ def compileRecoveryCommand (inlines : Array (Name × Nat × Bool)) (impls : Arra
 /-- Lean's parser extension takes up the entries a command of the native elaborator registered (`scope`: 0 global, 1
 scoped to `ns`, 2 local), as `addSyntaxNodeKind`, `addToken`, `registerParserCategory` and the parser attributes add them;
 a parser is made of its declaration (`mkParserOfConstant`), its tokens and node kinds taken up before it as
-`ParserAttribute.add` adds them (`collectTokens`, of the parser's scope; `collectKinds`, global). -/
-def parserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension.OLeanEntry)) : Command.CommandElab := fun _ => do
+`ParserAttribute.add` adds them (`collectTokens`, of the parser's scope; `collectKinds`, global). A parser attribute
+hook's error is the declaration command's, logged when `logHooks`, its parser kept (`ParserAttribute.add` adds the
+parser before it runs the hooks). -/
+def parserEntriesCore (logHooks : Bool) (entries : Array (Nat × Name × Parser.ParserExtension.OLeanEntry)) :
+    Command.CommandElabM Unit := do
   let add (scope : Nat) (ns : Name) (entry : Parser.ParserExtension.Entry) : Command.CommandElabM Unit :=
     modifyEnv fun env => match scope with
       | 0 => Parser.parserExtension.addEntry env entry
@@ -3345,7 +3423,19 @@ def parserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension
         add scope ns (.token tk)
       (p.info.collectKinds {}).forM fun k _ => add 0 .anonymous (.kind k)
       add scope ns (.parser cat d leading p prio)
-      Command.liftCoreM <| Parser.runParserAttributeHooks cat d (builtin := false)
+      try
+        Command.liftCoreM <| Parser.runParserAttributeHooks cat d (builtin := false)
+      catch ex =>
+        if logHooks then logException ex
+
+def parserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension.OLeanEntry)) : Command.CommandElab :=
+  fun _ => parserEntriesCore true entries
+
+/-- `parserEntriesCommand` again in the state of the Lean code that ran the command, whose hook errors were logged
+the first time. -/
+def forwardedParserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension.OLeanEntry)) :
+    Command.CommandElab :=
+  fun _ => parserEntriesCore false entries
 
 /-- The `[init]` declarations the build's process has run. -/
 initialize ranInits : IO.Ref NameSet ← IO.mkRef {}
@@ -3579,22 +3669,43 @@ def runFrontendLinters (s : FrameSpec) (stx : Syntax) (trees : Array InfoTree) :
   let result ← runCommand s (fun stx => do
     if !Parser.isTerminalCommand stx then
       frontendLintCommands.modify (·.push stx)
+    -- `runLintersAsync` and `runStatefulLintersAsync` put the info trees the linters made in a `LinterInfoGroup` node of
+    -- the command's tree (`pushInfoChild`); the synchronous ones put none.
+    let async := Elab.async.get (← getOptions)
+    let mut groups : Array (IO.Promise InfoTree) := #[]
     -- The guard elaborator runs its own top-level command and collects its linter messages.
     unless (stx.find? (·.isOfKind ``Lean.guardMsgsCmd)).isSome do
+      let lintersInfo ← IO.Promise.new (α := InfoTree)
+      let statefulInfo ← IO.Promise.new (α := InfoTree)
+      let stateful := !(← Command.statefulLintersRef.get).isEmpty
       let old ← getInfoState
       modifyInfoState fun i => { i with trees := trees.toPArray' }
       try
         withoutModifyingEnv do
-          Command.runLinters stx
+          Command.runLinters stx (infoTreePromise? := if async then some lintersInfo else none)
           if Parser.isTerminalCommand stx then
             Command.runModuleLinters (← frontendLintCommands.get)
-          unless (← Command.statefulLintersRef.get).isEmpty do
+          if stateful then
             let prev ← match ← frontendLinterStates.get with
               | some xs => pure xs
               | none => Command.initialLinterStates
-            frontendLinterStates.set (some (← Command.runStatefulLinters stx prev))
+            frontendLinterStates.set (some (← Command.runStatefulLinters stx prev
+              (infoTreePromise? := if async then some statefulInfo else none)))
       finally
-        modifyInfoState fun _ => old) stx
+        modifyInfoState fun _ => old
+      if async then
+        groups := #[lintersInfo] ++ (if stateful then #[statefulInfo] else #[])
+    -- `Language.Lean`'s report of the command's info tree under `trace.Elab.info`, after its messages.
+    if checkTraceOption (← inheritedTraceOptions.get) (← getOptions) `Elab.info then
+      if let some tree := trees[0]? then
+        let mut tree := tree
+        for group in groups do
+          if let some t := group.result?.get then
+            tree := pushInfoChild tree t
+        if let .ok msg ← tree.format.toBaseIO then
+          let data := .tagged `trace <| .trace { cls := `Elab.info } .nil #[msg]
+          logMessage { fileName := ← getFileName, severity := .information
+                       pos := (← getFileMap).toPosition (stx.getPos?.getD 0), data }) stx
   return result.map fun (env, _, infos, scopes) => (env, s.nextMacroScope, infos, scopes)
 
 /-- Lean's linters for elaborating a module whose environment is `env`, as a `lean` process elaborating it has

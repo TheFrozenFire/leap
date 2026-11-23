@@ -287,6 +287,7 @@ impl State {
             expr_app: n_expr_app::<H>,
             inc: n_inc,
             live: n_live,
+            name_eq: n_name_eq,
         });
         Box::new(State { ctx, tables, libraries: Vec::new(), modules: Vec::new(), by_index: Default::default(), trap: None, pending: Default::default(), by_decl: Default::default(), late: 0 })
     }
@@ -471,11 +472,15 @@ unsafe extern "C" fn n_name_node(p: Obj, c: Obj, kind: u64) -> Obj {
 }
 
 unsafe extern "C" fn n_name_cmp(a: Ref<'_>, b: Ref<'_>) -> u64 {
-    match unsafe { crate::name::name_quick_cmp(a.raw(), b.raw()) } {
+    match unsafe { crate::name::name_quick_cmp_raw(a.raw(), b.raw()) } {
         std::cmp::Ordering::Less => 0,
         std::cmp::Ordering::Equal => 1,
         std::cmp::Ordering::Greater => 2,
     }
+}
+
+unsafe extern "C" fn n_name_eq(a: Ref<'_>, b: Ref<'_>) -> u64 {
+    u64::from(crate::name::name_eq(a, b))
 }
 
 unsafe extern "C" fn n_app_data(f: u64, a: u64) -> u64 {
@@ -827,7 +832,7 @@ impl<H: Host> Rt<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::name::{mk_name_num, mk_name_str, name_eq, name_hash};
+    use crate::name::{mk_name_num, mk_name_str, name_eq_raw, name_hash_raw};
 
     #[test]
     fn encoded_lookup_matches_decoded_name() {
@@ -841,9 +846,9 @@ mod tests {
         for bytes in [encode_name(bx(0)), encode_name(name), encode_name(other), encoded_number] {
             let decoded = unsafe { decode_name_temp(bytes.as_ptr()) };
             let slot = encode_slot_name(decoded);
-            assert_eq!(u64::from_le_bytes(slot[..8].try_into().unwrap()), unsafe { name_hash(decoded) });
+            assert_eq!(u64::from_le_bytes(slot[..8].try_into().unwrap()), unsafe { name_hash_raw(decoded) });
             for candidate in [bx(0), name, other, decoded] {
-                assert_eq!(unsafe { encoded_is(bytes.as_ptr(), candidate) }, unsafe { name_eq(decoded, candidate) });
+                assert_eq!(unsafe { encoded_is(bytes.as_ptr(), candidate) }, unsafe { name_eq_raw(decoded, candidate) });
             }
             dec(decoded);
         }

@@ -4,12 +4,13 @@ use crate::core::Core;
 use lean_rt::{interp::{R, Rt}, obj::*};
 
 type H<C> = MetaHost<C>;
+pub(super) const EXTENSION: &str = "Lean.Meta.instanceExtension";
 
 fn added_names(top: O, below: O) -> O {
     let mut changes = Vec::new();
     let mut removed = false;
     unsafe {
-        super::phm::phm_diff(Some(below), top, &|a, b| lean_rt::name::name_eq(a, b), &mut changes, &mut removed);
+        super::phm::phm_diff(Some(below), top, &|a, b| lean_rt::name::name_eq(Ref::from_raw(a), Ref::from_raw(b)), &mut changes, &mut removed);
         let mut pairs = Vec::new();
         for (name, entry, old) in changes {
             if old.is_some() { continue; }
@@ -46,17 +47,57 @@ fn added_instances_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(added_names(top.0, top0.0) as u64)
 }
 
-/// The instances (with priorities) the innermost scope of `env`'s instance extension has beyond `env0`'s (both
-/// borrowed): Lean code's new, local and activated ones (`Leap.addedInstances`).
-pub(super) fn added_since<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<(crate::name::Name, u32)>> {
-    let arr = State(added_instances_in(rt, &[env0 as u64, env as u64])? as O);
-    let mut out = Vec::new();
-    for i in 0..unsafe { array_size(arr.0) } {
-        let p = unsafe { array_get(arr.0, i) };
-        let n = super::syntax::native_name(&mut rt.host, unsafe { ctor_get(p, 0) });
-        out.push((n, unbx(unsafe { ctor_get(p, 1) }) as u32));
+/// The changed instance leaves and scope sets of Lean's caller environment.
+pub(super) fn view_change<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Option<crate::info::InstanceViewChange>> {
+    let function = super::fun(rt, "Leap.instanceViewChange");
+    let change = State(rt.call_borrowing(function, &[env0 as u64, env as u64])? as O);
+    if is_scalar(change.0) {
+        return Ok(None);
     }
-    Ok(out)
+    Ok(Some(decode_view_change(rt, unsafe { ctor_get(change.0, 0) })))
+}
+
+/// Changes to the enclosing scopes a forwarded command returned, outermost first.
+pub(super) fn scope_changes<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<(usize, crate::info::InstanceViewChange)>> {
+    let function = super::fun(rt, "Leap.instanceScopeChanges");
+    let changes = State(rt.call_borrowing(function, &[env0 as u64, env as u64])? as O);
+    Ok((0..unsafe { array_size(changes.0) }).map(|i| {
+        let change = unsafe { array_get(changes.0, i) };
+        let depth = unsafe { unbx(ctor_get(change, 0)) };
+        (depth, decode_view_change(rt, unsafe { ctor_get(change, 1) }))
+    }).collect())
+}
+
+fn decode_view_change<C: Core>(rt: &mut Rt<H<C>>, change: O) -> crate::info::InstanceViewChange {
+    use crate::info::{InstanceLeafChange, InstanceViewChange};
+    unsafe {
+        let leaves = ctor_get(change, 0);
+        let mut decode_names = |array| (0..array_size(array)).map(|i| {
+            super::syntax::native_name(&mut rt.host, array_get(array, i))
+        }).collect();
+        let opened = decode_names(ctor_get(change, 1));
+        let closed = decode_names(ctor_get(change, 2));
+        let erased = decode_names(ctor_get(change, 3));
+        let restored = decode_names(ctor_get(change, 4));
+        let mut decoded = Vec::with_capacity(array_size(leaves));
+        for i in 0..array_size(leaves) {
+            let leaf = array_get(leaves, i);
+            let keys = ctor_get(leaf, 0);
+            let keys = (0..array_size(keys)).map(|i| str_ref(array_get(keys, i)).to_owned()).collect();
+            let values = ctor_get(leaf, 1);
+            let values = (0..array_size(values)).map(|i| {
+                let value = array_get(values, i);
+                let name = super::syntax::native_name(&mut rt.host, ctor_get(value, 0));
+                let data = ctor_get(value, 1);
+                let priority = unbx(ctor_get(data, 0)) as u32;
+                let order = ctor_get(data, 1);
+                let order = (0..array_size(order)).map(|i| unbx(array_get(order, i)) as u32).collect();
+                (name, priority, order)
+            }).collect();
+            decoded.push(InstanceLeafChange { keys, values });
+        }
+        InstanceViewChange { leaves: decoded, opened, closed, erased, restored }
+    }
 }
 
 lean_rt::prim! {
@@ -78,8 +119,8 @@ mod tests {
     struct NameKeys;
     impl super::super::phm::Keys for NameKeys {
         type Error = std::convert::Infallible;
-        fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok(unsafe { lean_rt::name::name_hash(key) }) }
-        fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(unsafe { lean_rt::name::name_eq(a, b) }) }
+        fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok(unsafe { lean_rt::name::name_hash(Ref::from_raw(key)) }) }
+        fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(unsafe { lean_rt::name::name_eq(Ref::from_raw(a), Ref::from_raw(b)) }) }
     }
 
     fn object(fields: &[O], bytes: usize) -> O {
@@ -102,7 +143,7 @@ mod tests {
         let entry = object(&[array.0, bx(0), bx(i + 10), bx(0), array.0], 1);
         unsafe {
             *ctor_scalar(entry, 5, 0) = kind;
-            let hash = lean_rt::name::name_hash(name);
+            let hash = lean_rt::name::name_hash(Ref::from_raw(name));
             inc(root.0);
             State(super::super::phm::phm_insert(&mut NameKeys, root.0, hash, 1, name, entry).unwrap())
         }
@@ -157,7 +198,7 @@ mod tests {
                             assert_eq!(array_size(expected.0), array_size(actual.0));
                             for i in 0..array_size(expected.0) {
                                 let (a, b) = (array_get(expected.0, i), array_get(actual.0, i));
-                                assert!(lean_rt::name::name_eq(ctor_get(a, 0), ctor_get(b, 0)));
+                                assert!(lean_rt::name::name_eq(Ref::from_raw(ctor_get(a, 0)), Ref::from_raw(ctor_get(b, 0))));
                                 assert_eq!(ctor_get(a, 1), ctor_get(b, 1));
                             }
                         }
