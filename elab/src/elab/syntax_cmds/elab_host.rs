@@ -121,6 +121,9 @@ impl<C: Core> Host for ElabHost<'_, C> {
     fn expand_macro(&mut self, stx: &Stx) -> Option<R<Stx>> {
         self.e.lean_meta_expand_macro(&stx.to_syntax()).map(|r| r.map(|x| Stx::of_syntax(&x)).map_err(super::Error::from))
     }
+    fn expand_cdot(&mut self, e: &Stx, info: Option<Name>) -> R<Option<Stx>> {
+        Ok(self.e.expand_cdot(&e.to_syntax(), info)?.map(|s| Stx::of_syntax(&s)))
+    }
     fn precheck_notation(&mut self, qrhs: &Stx, local: bool) -> R<()> {
         let decl = if local { "Leap.precheckLocalNotationCommand" } else { "Leap.precheckNotationCommand" };
         self.e.lean_builtin_command(decl, "notation", false, qrhs).map_err(|e| format!("{e:?}").into())
@@ -423,6 +426,18 @@ impl<C: Core> Elab<C> {
         });
         self.decl_attrs = previous;
         publication?;
+        // The declarations' other attributes after type checking, before the parser attributes (applied after
+        // compilation) register the parsers and their kinds.
+        for (decl, inst) in after_attrs {
+            self.with_aux_name_base(decl, |me| {
+                if me.attr_after_compilation(&inst) {
+                    me.defer_attribute(decl, &inst);
+                    Ok(())
+                } else {
+                    me.apply_attr(decl, &inst)
+                }
+            })?;
+        }
         // Lean's parser extension takes them up for the rest of the command's Lean code: a parser once its
         // declaration is compiled (the parser attributes apply after compilation), the others at once.
         let (parsers, now): (Vec<_>, Vec<_>) = out.parser.iter().cloned().partition(|(e, _)| matches!(e, crate::parse::state::Entry::Parser { .. }));
@@ -452,16 +467,6 @@ impl<C: Core> Elab<C> {
         for (c, decl, kind) in out.unexpanders {
             let inst = self.attr_instance("app_unexpander", c, kind);
             self.defer_attribute(decl, &inst);
-        }
-        for (decl, inst) in after_attrs {
-            self.with_aux_name_base(decl, |me| {
-                if me.attr_after_compilation(&inst) {
-                    me.defer_attribute(decl, &inst);
-                    Ok(())
-                } else {
-                    me.apply_attr(decl, &inst)
-                }
-            })?;
         }
         // What the command made stays, after the errors Lean logs, each at its syntax.
         for e in out.errors {
