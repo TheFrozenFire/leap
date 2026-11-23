@@ -60,7 +60,7 @@ def of_missing(item):
 sys.dont_write_bytecode = True
 sys.path.insert(0, f'{repo}/bench')
 from passes import passes
-from performance import comparable_projects, cpu_settings, full_memory_changes, full_projects, project_changes, regression, stock_costs
+from performance import comparable_projects, cpu_settings, full_changes, full_projects, project_changes, regression, stock_costs
 items, heads = passes(out)
 (out / 'passes.txt').write_text(''.join(f'{p}\n' for p in sorted(items)))
 # The previous run: of the other runs beside OUT, the one at the closest ancestor of OUT's revision (validations can
@@ -95,7 +95,7 @@ if runs:
     performance = {c.item: c.report() for c in project_changes(prev / 'performance', out / 'performance', projects, costs)
                    if regression(c)}
     full = full_projects(prev, out)
-    for change in full_memory_changes(prev, out, full.keys(), costs):
+    for change in full_changes(prev, out, full.keys(), costs):
         if regression(change):
             note = '' if full[change.project] else ' (different CPU or VM size; requires paired confirmation)'
             performance[change.item] = change.report() + note
