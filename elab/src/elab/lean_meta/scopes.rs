@@ -243,7 +243,6 @@ pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: O) -> R<crate::meta::
     for (header, scope) in stack {
         outer.push(OuterScope { header, saved: std::mem::replace(&mut current, scope) });
     }
-    e.follow_lean_scopes(&outer, &current);
     let previous = (std::mem::replace(&mut e.scope, current), std::mem::replace(&mut e.scopes, outer));
     e.scope_generation += 1;
     if let Some(frame) = &mut rt.host.scope_frame {

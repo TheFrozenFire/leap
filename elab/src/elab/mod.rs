@@ -351,6 +351,9 @@ pub struct Elab<C: Core> {
     pub scopes: Vec<command::OuterScope>,
     /// Changes whenever `scopes` does (a scope pushed or popped, Lean's scopes taken up).
     pub scope_generation: u64,
+    /// The scopes open in the parser view: `scopes`' depth, except while Lean code elaborates commands on scopes of
+    /// its own (`liftCommandElabM`'s), which the file's parser does not see.
+    pub parser_scopes: usize,
     /// The effects of the commands since `take_effects`.
     pub effects: command::CommandEffects,
     /// The command's realizations, each with the constants and entries it added, in order: a realization outlives
@@ -658,6 +661,7 @@ impl<C: Core> Elab<C> {
             project_options: Vec::new(),
             scopes: Vec::new(),
             scope_generation: 0,
+            parser_scopes: 0,
             file_namespaces: rustc_hash::FxHashSet::default(),
             new_namespaces: Vec::new(),
             new_entries: Vec::new(),

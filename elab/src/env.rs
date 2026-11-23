@@ -246,6 +246,15 @@ impl ImportedConstants {
     }
 }
 
+/// The constant index's writes that take it from revision `from` to revision `to`: each name with the value written and
+/// the value it replaces, in order. The revision log only grows, so the writes of a pair of revisions never change.
+#[derive(Clone)]
+pub(crate) struct Walk {
+    from: usize,
+    to: usize,
+    steps: std::rc::Rc<[(Name, u32, u32)]>,
+}
+
 pub struct Env {
     imported: ImportedConstants,
     consts: Vec<Const>,
@@ -257,6 +266,8 @@ pub struct Env {
     pub structural: crate::shared::Shared<rustc_hash::FxHashMap<Name, StructuralEqnInfo>>,
     revisions: Vec<(usize, usize, Name, u32, u32)>,
     revision: usize,
+    /// The latest walk [`Env::enter`] took, which the next entry with the same revisions takes again.
+    last_walk: Option<Walk>,
     /// Every constant of a name that modules outside each other's import closures both define (Lean allows that),
     /// in the order they were added; the index has the one the current module sees.
     repeated: rustc_hash::FxHashMap<Name, Vec<u32>>,
@@ -277,7 +288,7 @@ impl Env {
             }
             index.set(c.name.0 as usize, i as u32);
         }
-        Env { imported: ImportedConstants::default(), consts, index, wf: Default::default(), structural: Default::default(), revisions: Vec::new(), revision: 0, repeated }
+        Env { imported: ImportedConstants::default(), consts, index, wf: Default::default(), structural: Default::default(), revisions: Vec::new(), revision: 0, last_walk: None, repeated }
     }
     /// Add a constant, after the environment's; its terms must outlive the declaration (persisted). Its
     /// position among the constants is returned.
@@ -371,6 +382,51 @@ impl Env {
             self.index.set(n.0 as usize, value);
             self.revision = v;
         }
+    }
+    /// Select revision `target` for a computation that [`Env::leave`]s it again, sharing the walk with the latest
+    /// entry between the same revisions.
+    pub(crate) fn enter(&mut self, target: usize) -> Walk {
+        let walk = match &self.last_walk {
+            Some(w) if w.from == self.revision && w.to == target => w.clone(),
+            _ => {
+                let w = self.walk(target);
+                self.last_walk = Some(w.clone());
+                w
+            }
+        };
+        for &(n, value, _) in walk.steps.iter() {
+            self.index.set(n.0 as usize, value);
+        }
+        self.revision = target;
+        walk
+    }
+    /// Return from the revision `walk` entered, and the revisions made on top of it, to the one it was entered from.
+    pub(crate) fn leave(&mut self, walk: &Walk) {
+        self.select(walk.to);
+        for &(n, _, old) in walk.steps.iter().rev() {
+            self.index.set(n.0 as usize, old);
+        }
+        self.revision = walk.from;
+    }
+    /// The writes `select(target)` makes from the current revision.
+    fn walk(&self, mut target: usize) -> Walk {
+        let (from, to) = (self.revision, target);
+        let depth = |v: usize| if v == 0 { 0 } else { self.revisions[v - 1].1 };
+        let (mut back, mut forward) = (Vec::new(), Vec::new());
+        let mut at = self.revision;
+        while at != target {
+            if depth(at) >= depth(target) {
+                let (parent, _, n, old, value) = self.revisions[at - 1];
+                back.push((n, old, value));
+                at = parent;
+            } else {
+                let (parent, _, n, old, value) = self.revisions[target - 1];
+                forward.push((n, value, old));
+                target = parent;
+            }
+        }
+        back.extend(forward.into_iter().rev());
+        Walk { from, to, steps: back.into() }
     }
     #[inline]
     pub fn get(&self, n: Name) -> Option<&Const> {
@@ -872,7 +928,7 @@ pub fn load(dir: &Path) -> (Store, Env, u64) {
     // that may be there.
     ex.base_limits = [env_names, lv.len() as u32, lv.list_len() as u32, ex.bignats.len() as u32, ex.strs.len() as u32];
     let stamp = u64::from_le_bytes(std::fs::read(dir.join("stamp.bin")).expect("stamp.bin").try_into().expect("stamp"));
-    let env = Env { imported: ImportedConstants::read(const_records(dir)), consts: Vec::new(), index: crate::name::MapVec::of_file(&dir.join("const_index.bin")), wf: read_wf(dir).expect("wf.bin").into(), structural: read_structural(dir).expect("structural.bin").into(), revisions: Vec::new(), revision: 0, repeated: Default::default() };
+    let env = Env { imported: ImportedConstants::read(const_records(dir)), consts: Vec::new(), index: crate::name::MapVec::of_file(&dir.join("const_index.bin")), wf: read_wf(dir).expect("wf.bin").into(), structural: read_structural(dir).expect("structural.bin").into(), revisions: Vec::new(), revision: 0, last_walk: None, repeated: Default::default() };
     (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default() }, env, stamp)
 }
 
@@ -1096,5 +1152,28 @@ mod structural_source_tests {
         assert_eq!(actual.perms, info.perms);
         assert_eq!(actual.rev_deps, info.rev_deps);
         assert_eq!(actual.module, info.module);
+    }
+
+    #[test]
+    fn an_entered_revision_is_left_as_select_leaves_it() {
+        let c = |n: u32| Const { name: Name(n), lparams: Vec::new(), ty: expr::Expr(0), kind: Kind::Axiom, unsafe_: false };
+        let mut env = Env::new(Vec::new());
+        for n in 1..4 { env.push(c(n)); }
+        let frozen = env.revision();
+        env.forget(Name(2));
+        for n in 4..7 { env.push(c(n)); }
+        let index = |env: &Env| (0..8).map(|n| env.index_of(Name(n))).collect::<Vec<_>>();
+        let module = (env.revision(), index(&env));
+        let mut expected = Env::new(Vec::new());
+        for n in 1..4 { expected.push(c(n)); }
+        for _ in 0..2 {
+            let walk = env.enter(frozen);
+            assert_eq!(env.revision(), frozen);
+            assert_eq!(index(&env), index(&expected));
+            env.push(c(7));
+            env.forget(Name(1));
+            env.leave(&walk);
+            assert_eq!((env.revision(), index(&env)), module);
+        }
     }
 }
