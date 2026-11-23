@@ -273,7 +273,7 @@ impl<C: Core> Elab<C> {
             effects: (
                 self.effects.consts[base.effects.0..].to_vec(),
                 self.effects.entries.since(base.effects.1),
-                self.effects.parser[base.effects.2..].to_vec(),
+                self.effects.parser[base.effects.2.min(self.effects.parser.len())..].to_vec(),
                 self.effects.commands[base.effects.3..].to_vec(),
             ),
             realized,

@@ -1960,7 +1960,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
         && let Some(mut frontend) = e.parser_frontend.take()
     {
         let effects = e.effects.parser.split_off(parser0);
-        let out = frontend(rt.elab(), effects);
+        let out = frontend.apply(rt.elab(), effects);
         rt.elab().parser_frontend = Some(frontend);
         if let Err(x) = out {
             return trap(format!("the parser state of a command Lean code elaborates: {x}"));

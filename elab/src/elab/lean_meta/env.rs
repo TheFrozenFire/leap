@@ -636,7 +636,16 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
 #[derive(Clone)]
 pub(super) struct DiagnosticEnvironmentInput {
     env: State,
-    base: Option<ExtensionStates>,
+    base: Option<PinnedStates>,
+}
+
+/// The module's states a deferred diagnostic pins, with the length of the scope log then and how much of it each
+/// state had applied: the scope changes a state had not had applied are its too.
+#[derive(Clone)]
+struct PinnedStates {
+    states: ExtensionStates,
+    scope_log: usize,
+    scope_seen: Shared<FxHashMap<usize, usize>>,
 }
 
 struct DiagnosticEnvironment {
@@ -648,9 +657,25 @@ struct DiagnosticEnvironment {
 
 pub(super) fn capture_diagnostic_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<DiagnosticEnvironmentInput> {
     let env = environment(rt, module)?;
-    let base = (exts_version(env_exts(env.0)?)? == 0 && !rt.host.exts.base.is_empty())
-        .then(|| rt.host.exts.base.clone());
+    let exts = &rt.host.exts;
+    let base = (exts_version(env_exts(env.0)?)? == 0 && !exts.base.is_empty())
+        .then(|| PinnedStates { states: exts.base.clone(), scope_log: exts.scope_log.len(), scope_seen: exts.scope_seen.clone() });
     Ok(DiagnosticEnvironmentInput { env, base })
+}
+
+/// The states `pinned` with the scope changes each had not had applied when it was pinned, as Lean's environment has
+/// them at once: a scoped extension of the pinned environment reads as the scopes were. A diagnostic materializes in
+/// the declaration it was thrown in, before the module's scopes change again; the module's states take them too.
+fn caught_up_pins<C: Core>(rt: &mut Rt<H<C>>, pinned: &PinnedStates) -> R<ExtensionStates> {
+    let behind: Vec<usize> = pinned.states.keys().copied()
+        .filter(|i| pinned.scope_seen.get(i).copied().unwrap_or(0) < pinned.scope_log).collect();
+    let mut states = pinned.states.clone();
+    for i in behind {
+        let Some(s) = rt.host.exts.base.get(&i).map(|s| s.0) else { continue };
+        let s = scope_catch_up(rt, i, s)?;
+        states.insert(i, State::retain(s));
+    }
+    Ok(states)
 }
 
 /// Own the saved environment and its declaration-local terms. A live extension view
@@ -675,14 +700,16 @@ pub(super) fn own_diagnostic_environment<C: Core>(
     };
     let owned = match current.base {
         None => base,
-        Some(states) => {
+        Some(pinned) => {
             let cached = rt.host.exts.diagnostic_env.as_ref().and_then(|saved| saved.extensions.as_ref());
-            if let Some((previous, environment)) = cached && states.ptr_eq(previous) {
+            if let Some((previous, environment)) = cached && pinned.states.ptr_eq(previous) {
                 environment.clone()
             } else {
+                let states = pinned.states.clone();
                 // Replacing the extension version changes only the wrapper. Start
                 // from the owned base so unchanged fields witness the delta.
-                let extensions = rt.host.exts.push_version(states.clone(), 0);
+                let caught_up = caught_up_pins(rt, &pinned)?;
+                let extensions = rt.host.exts.push_version(caught_up, 0);
                 let environment = State(with_env_kernel(base.0, |kernel| replace_field(kernel, 3, extensions)));
                 let environment = State(realize::updated_state(rt, environment.0, base.0)?.0);
                 rt.host.exts.diagnostic_env.as_mut().expect("owned diagnostic base").extensions = Some((states, environment.clone()));
@@ -1588,7 +1615,7 @@ pub fn forwarded_effects<C: Core>(rt: &mut Rt<H<C>>, before: ForwardedStart, nam
             kernel
         })
     });
-    rt.host.exts.forwarded.push(Forwarded { epoch, base: before.0, carried: before.1 });
+    rt.host.exts.forwarded.push(Forwarded { epoch, start: before });
     epoch
 }
 
@@ -1625,15 +1652,21 @@ pub(super) fn with_caller_extensions<C: Core, T>(
 /// A command Lean code elaborated natively: its constants epoch and the module's extension states before it.
 struct Forwarded {
     epoch: usize,
-    base: ExtensionStates,
-    carried: Shared<rustc_hash::FxHashSet<usize>>,
+    start: ForwardedStart,
 }
 
-/// The module's extension states before a command Lean code elaborates natively.
-pub struct ForwardedStart(ExtensionStates, Shared<rustc_hash::FxHashSet<usize>>);
+/// The module's extension states before a command Lean code elaborates natively, with the scope changes they had
+/// applied: the length of the scope log then, and how much of it each state had applied.
+pub struct ForwardedStart {
+    base: ExtensionStates,
+    carried: Shared<rustc_hash::FxHashSet<usize>>,
+    scope_log: usize,
+    scope_seen: Shared<FxHashMap<usize, usize>>,
+}
 
 pub fn forwarded_start<C: Core>(rt: &Rt<H<C>>) -> ForwardedStart {
-    ForwardedStart(rt.host.exts.base.clone(), rt.host.exts.carried.clone())
+    let exts = &rt.host.exts;
+    ForwardedStart { base: exts.base.clone(), carried: exts.carried.clone(), scope_log: exts.scope_log.len(), scope_seen: exts.scope_seen.clone() }
 }
 
 /// How many commands Lean code elaborated natively in the running Lean commands.
@@ -1643,14 +1676,20 @@ pub fn forwarded_mark<C: Core>(rt: &Rt<H<C>>) -> usize {
 
 /// A Lean command that started at `mark` ends with environment `env` (borrowed): the module's extension states go
 /// back to those before the first command Lean code elaborated natively in it that `env` does not see (it went back
-/// to an earlier environment: `withoutModifyingEnv`, a docstring's examples).
+/// to an earlier environment: `withoutModifyingEnv`, a docstring's examples), and so do the scope changes, which
+/// Lean's scoped extensions keep in the environment (`activateScoped` of an `open` the command elaborated).
 pub fn end_forwarded<C: Core>(rt: &mut Rt<H<C>>, mark: usize, env: O) {
     let seen = env_epoch(env);
     let exts = &mut rt.host.exts;
     let ended: Vec<Forwarded> = exts.forwarded.drain(mark..).collect();
     if let Some(f) = ended.into_iter().find(|f| !exts.sees_epoch(seen, f.epoch)) {
-        exts.base = f.base;
-        exts.carried = f.carried;
+        let start = f.start;
+        exts.base = start.base;
+        exts.carried = start.carried;
+        if exts.scope_log.len() > start.scope_log {
+            exts.scope_log.truncate(start.scope_log);
+        }
+        exts.scope_seen = start.scope_seen;
         exts.envs.clear();
     }
 }
