@@ -811,7 +811,7 @@ impl<C: Core> Elab<C> {
             arity: (nparams + 1 + nindices + 1 + ctors.len() + 1) as u32, ctors: ctors.to_vec(),
         };
         let prev = self.m.info_mut().sparse_cases_on.insert(name, si);
-        self.aux_restore.push(super::decl::AuxRestore::Sparse(name, prev));
+        self.note_aux_registration(super::decl::AuxRestore::Sparse(name, prev));
         self.module_matchers.push(name.into());
         Ok(name)
     }

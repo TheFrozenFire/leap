@@ -654,13 +654,14 @@ fn core_builtin(mut n: O) -> Option<Bi> {
     }
 }
 
-/// Only dynamically added functions are candidates for promotion. Imported functions are already tiered.
+/// How often each function ran from its IR, by function id: those that ran often are candidates for native code
+/// (functions with native code do not run from their IR).
 struct IrHeat {
     counts: Vec<u32>,
     ready: Vec<(u32, O)>,
 }
 
-const HOT_IR: u32 = 1 << 16;
+const HOT_IR: u32 = 1 << 10;
 
 pub struct Rt<H: Host> {
     pub fns: Functions<H>,
@@ -727,19 +728,18 @@ impl<H: Host> Rt<H> {
     }
 
     /// Record function entries and loop backedges in the interpreted tier.
-    pub fn track_added_ir(&mut self) {
+    pub fn track_ir(&mut self) {
         assert!(self.ir_heat.is_none());
-        self.ir_heat = Some(IrHeat { counts: vec![0; self.fns.added.len()], ready: Vec::new() });
+        self.ir_heat = Some(IrHeat { counts: vec![0; self.fns.len()], ready: Vec::new() });
     }
 
     #[inline(always)]
     fn note_ir(&mut self, f: u32) {
         let Some(heat) = &mut self.ir_heat else { return };
-        let Some(index) = (f as usize).checked_sub(self.fns.imported.len()) else { return };
-        let count = &mut heat.counts[index];
+        let count = &mut heat.counts[f as usize];
         if *count >= HOT_IR { return; }
         *count += 1;
-        if *count == HOT_IR && let Some(head) = &self.fns.added[index].head {
+        if *count == HOT_IR && let Some(head) = &self.fns[f as usize].head {
             heat.ready.push((f, head.source()));
         }
     }
@@ -926,11 +926,7 @@ impl<H: Host> Rt<H> {
     /// value dropped: Lean code compiled another declaration under a name it reuses (`#eval`'s `_eval`).
     pub fn replace_decl(&mut self, d: O) {
         let id = self.fun_id(unsafe { ctor_get(d, 0) });
-        if let Some(heat) = &mut self.ir_heat
-            && let Some(index) = (id as usize).checked_sub(self.fns.imported.len())
-        {
-            heat.counts[index] = 0;
-        }
+        if let Some(heat) = &mut self.ir_heat { heat.counts[id as usize] = 0; }
         let f = &mut self.fns[id as usize];
         f.head = None;
         f.code = None;
@@ -2538,11 +2534,11 @@ mod tests {
     }
 
     #[test]
-    fn interpreter_promotes_only_added_functions_that_execute_often() {
+    fn interpreter_promotes_imported_and_added_functions_that_execute_often() {
         let mut rt = Rt::new(TestHost);
         let imported = ir(&mut rt, "imported", 1, vec![Op::Ret { y: 0 }], vec![]);
         rt.fns.finish_imports();
-        rt.track_added_ir();
+        rt.track_ir();
         let local = ir(&mut rt, "local", 1, vec![Op::Ret { y: 0 }], vec![]);
         for _ in 0..HOT_IR - 1 {
             assert_eq!(rt.call(imported, &[17]).unwrap(), 17);
@@ -2550,6 +2546,7 @@ mod tests {
         }
         assert!(rt.take_hot_ir().is_empty());
         rt.call(imported, &[17]).unwrap();
+        assert_eq!(rt.take_hot_ir(), [bx(0)]);
         rt.call(local, &[23]).unwrap();
         assert_eq!(rt.take_hot_ir(), [bx(0)]);
         rt.call(local, &[23]).unwrap();
