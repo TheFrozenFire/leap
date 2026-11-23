@@ -3223,6 +3223,7 @@ inductive StructureTracePart where
   | values (fs : Array (Name × Expr))
   | defaultVal (e : Expr) (deps : Array Name)
   | exception (ex : Exception)
+  | stxs (ss : Array Syntax)
 
 private def StructureTracePart.message : StructureTracePart → TermElabM MessageData
   | .text s => return m!"{s}"
@@ -3231,6 +3232,7 @@ private def StructureTracePart.message : StructureTracePart → TermElabM Messag
   | .names ns => return m!"{ns.toList}"
   | .indent e => return indentExpr e
   | .stx s => return m!"{s}"
+  | .stxs ss => return m!"{ss}"
   | .binder bi => return m!"{repr bi}"
   | .defaults ds => return m!"{repr ds}"
   | .expr e => return m!"{e}"
