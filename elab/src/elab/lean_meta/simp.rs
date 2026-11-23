@@ -339,8 +339,14 @@ struct Mapped {
     term_origins: HeldOrigins,
 }
 
+/// `Expr.const`'s constructor tag.
+const EXPR_CONST: u8 = 4;
+
 enum MappedThm {
     Decl((Name, bool, bool, u32)),
+    /// A theorem of a declaration's preprocessed form (`mkSimpTheoremFromConst`), proved by the auxiliary lemma
+    /// `mkAuxLemma` made where the theorem was added, as Lean's entry has it.
+    Aux(crate::elab::simp::LocalThm),
     Term { proof: env::State, post: bool, key: Name, prio: u32 },
 }
 
@@ -562,7 +568,18 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
             if unsafe { tag(origin) } == 0 {
                 let n = native_name(&mut rt.host, unsafe { ctor_get(origin, 0) });
                 let inv = unsafe { *ctor_scalar(origin, 1, 1) != 0 };
-                if decls.insert((n, inv, post)) {
+                let aux = (unsafe { tag(proof) } == EXPR_CONST).then(|| native_name(&mut rt.host, unsafe { ctor_get(proof, 0) })).filter(|&a| a != n);
+                if let Some(aux) = aux {
+                    let ks = unsafe { ctor_get(th, 0) };
+                    let mut keys = Vec::new();
+                    for j in 0..unsafe { array_size(ks) } {
+                        keys.push(native_key(rt, unsafe { array_get(ks, j) })?);
+                    }
+                    let (perm, rfl) = unsafe { (*ctor_scalar(th, 5, 1) != 0, *ctor_scalar(th, 5, 2) != 0) };
+                    let origin = crate::elab::simp_stats::Origin::Decl { name: n, post, inv };
+                    let proof = crate::elab::simp::LocalProof::Const(aux);
+                    entries.push(MappedThm::Aux(crate::elab::simp::LocalThm { proof, post, perm, rfl, origin, keys, prio }));
+                } else if decls.insert((n, inv, post)) {
                     entries.push(MappedThm::Decl((n, inv, post, prio)));
                 }
             } else {
@@ -1012,9 +1029,11 @@ fn recorded<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped) -> [O; 6] {
 fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta::R<SRes> {
     let tr = |t: lean_rt::interp::Trap| crate::meta::Ex::Error(format!("meta layer: {}", t.0).into());
     let mut decls = Vec::new();
+    let mut aux = Vec::new();
     for entry in &m.added {
         match entry {
             MappedThm::Decl(decl) => decls.push(*decl),
+            MappedThm::Aux(thm) => aux.push(thm.clone()),
             MappedThm::Term { proof, post, key, prio } => {
                 if !decls.is_empty() {
                     rt.elab().add_local_thms(&mut m.ctx, &decls)?;
@@ -1028,6 +1047,10 @@ fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta:
     }
     if !decls.is_empty() {
         rt.elab().add_local_thms(&mut m.ctx, &decls)?;
+    }
+    // After the declarations, whose index `add_local_thms` caches for a context without local theorems.
+    for thm in aux {
+        rt.elab().apply_simp_entry(&mut m.ctx, crate::elab::simp_args::SimpEntry::Thm(thm));
     }
     m.ctx.erased.extend(m.erased.iter().copied());
     let e = to_expr(&mut rt.host, unsafe { Ref::from_raw(e) }).map_err(tr)?;

@@ -12,8 +12,13 @@ use crate::modules::Exported;
 use crate::name::Name;
 
 impl<C: Core> Elab<C> {
+    /// Whether `owner` has a realization context (`enableRealizationsForConst`): every constant but those
+    /// `addAndCompileUnsafe` adds and those a realization made, whose realization context ends with it, and an
+    /// inductive command's constants until it enables them.
     pub(super) fn can_realize_for(&self, owner: Name) -> bool {
-        self.realization_barriers.iter().all(|block| !block.contains(&owner))
+        !self.unsafe_cliques.contains(&owner)
+            && !self.realized_consts.contains(&owner)
+            && self.realization_barriers.iter().all(|block| !block.contains(&owner))
     }
 
     pub(super) fn check_realization_owner(&self, owner: Name) -> R<()> {
@@ -154,6 +159,9 @@ impl<C: Core> Elab<C> {
             if fun_principle && !self.has_exposed_body(self.m.st_ref().names.prefix(c.name)) {
                 Exported::Absent
             } else {
+                if private {
+                    self.private_realizations.insert(c.name);
+                }
                 Exported::AsIs
             }
         } else if private {
