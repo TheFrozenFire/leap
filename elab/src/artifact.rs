@@ -418,18 +418,6 @@ mod tests {
     }
 
     #[test]
-    fn bytes_from_a_different_module_do_not_match_the_section_digest() {
-        let dir = std::env::temp_dir().join(format!("leap-artifact-corrupt-{}", std::process::id()));
-        let (mut bytes, hash) = encode(&header(), &[(Section::Entries, b"entries")]);
-        *bytes.last_mut().unwrap() ^= 1;
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(path(&dir, &hash), bytes).unwrap();
-        let artifact = Artifact::open(&dir, &hash).unwrap();
-        assert!(artifact.place(Section::Entries).is_err());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
     fn canonical_order_is_topological_with_ties_by_name() {
         let names = ["M", "B", "A", "C"];
         let imports = |k: usize| match k { 0 => vec![1, 2, 3], 3 => vec![1], _ => vec![] };

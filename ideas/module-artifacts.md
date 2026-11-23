@@ -12,7 +12,7 @@ Every module the stack builds is stored as one artifact, written by the build an
 
 A header, a section directory and the sections. Sections start on 64-byte boundaries and the Lean entries region on a page boundary, so each can be used in place from the mapping.
 
-- **Header.** The magic `leapmod`, the format version, the toolchain identity (the Lean version the stack implements, the fingerprint of the elaborator's data schema and the kernel section's format version), the module name, the module's origin (built from source or a stand-in), and the resolved module setup and options used by the producer. Then the manifest: the module's whole import closure in canonical order (Kahn's topological order, ties broken by module name), each entry the module name and its artifact hash, with each direct import's flags (`private`, `all`, `meta`).
+- **Header.** The magic `leapmod`, the format version, the toolchain identity (the Lean version the stack implements, the fingerprint of the elaborator's data schema and the kernel section's format version), the module name, and the module's origin: built from source, or a stand-in. Then the manifest: the module's whole import closure in canonical order (Kahn's topological order, ties broken by module name), each entry the module name and its artifact hash, with each direct import's flags (`private`, `all`, `meta`).
 - **Directory.** For each section, its kind, offset, length and BLAKE3 hash.
 - **Address.** The artifact hash is BLAKE3 over the header and the directory. The directory includes each section's hash, so the artifact hash pins every byte, and through the manifest the artifacts of every import. Two artifacts with one hash are the same module output, built over the same imports.
 
@@ -22,12 +22,10 @@ A header, a section directory and the sections. Sections start on 64-byte bounda
 | terms | elaborator | names, levels, literals, metadata maps and term nodes, with section-local row numbers; a reference into an import is (manifest slot, row); each row's structural hash | read in place (below) |
 | constants | elaborator | the module's constants, each with its export form (as is, as an axiom, absent), recursion data (well-founded, structural, functional-induction equations), and the renaming of auxiliary declarations against stock's | indexed by name in place |
 | data | elaborator | the native elaboration data: instances, simp lemmas, reducibility, attributes, notations, structure and class data, in binary records | replayed into the elaborator's indexes in each process, as stock's `finalizeImport` replays extension entries |
-| entries | meta layer | a compacted region of Lean objects: the persistent-extension entries the engine keeps no records of, and the module's IR and IR signatures | mapped at its preferred address, relocated if it is taken |
+| entries | meta layer | a compacted region of Lean objects: the persistent-extension entries the engine keeps no records of, and the module's IR | mapped at its preferred address, relocated if it is taken |
 | parser | elaborator | the module's parser, token and syntax entries | replayed into the parser tables |
 
 **Determinism.** Rows are numbered by one traversal from the module's declarations in commit order. Maps are written sorted. Nothing in a section depends on a process: no lane's store numbering, times, paths or lane-global names. The same source, options and import artifacts give byte-identical artifacts, whichever lane built the module and whatever else that lane had loaded.
-
-The entries preserve each persistent extension’s exported, server and private views. The IR and its signatures are portable. A machine caches native libraries by the IR content, target and runtime identity. A reader constructs its own import views and adopts an equivalent declaration only when its current environment permits it.
 
 ### The kernel section
 
@@ -61,11 +59,7 @@ A lane publishes a module's artifact by writing it to a temporary file and renam
 
 A module the stack fails to build is stood in for by stock's version of it. The kernel installs stock's declarations, checked as any submission. The build writes the module's artifact from that committed state, marked as a stand-in, and every importer reads the artifact. Stock's export is read once per stand-in, where the artifact is produced.
 
-### Stock inputs
-
-The container stage still reads the stock export and metadata for the dependency snapshot, the stock parser export for parser state, and the stock NDJSON base in the kernel worker. The meta runtime opens stock’s compiled images and stand-ins still load stock declarations and extension entries. Lane restores of built project modules read their own artifact, decode constants and records, map the entries region, and submit declarations to the kernel.
-
-With the module and kernel readers in place, stock inputs have three consumers.
+### Where stock's data is read
 
 - producing a stand-in's artifact, as above;
 - the compatibility check, which compares a built module with stock's export of it, as comparison data and never as an import;

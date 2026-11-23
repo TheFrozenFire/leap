@@ -160,7 +160,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let snap = deps.join("snap");
     // Held to the end of the build, so that no other process prunes the snapshot meanwhile.
     let _cache_lease = deps_snapshot(&dexport, &dmeta, &snap, export);
-    let base = crate::artifact::of_hex(&std::fs::read_to_string(snap.join("dependency-content")).expect("dependency content hash")).expect("a BLAKE3 digest");
+    // The dependencies' environment is the snapshot of their stock export, which its cache key identifies.
+    let base = *blake3::hash(_cache_lease.path.file_name().expect("a cache key").as_encoded_bytes()).as_bytes();
     let artifacts = super::artifacts::Artifacts::new(stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts), base, &layout);
     crate::elab::lean_meta::set_build_imports(&roots, &layout.names[layout.deps..]);
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
@@ -511,7 +512,6 @@ pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path, source: &Pa
         startup_phase("cache metadata ingest", &mut phase);
         let stamp = crate::env::save(temp, &st, &env, env_names, export, &modules, &table, &dups).expect("save the dependencies' snapshot");
         info.save(temp, stamp).expect("save the dependencies' elaboration data");
-        std::fs::write(temp.join("dependency-content"), super::cache::dependency_content(&[export, meta])).expect("store dependency content hash");
         startup_phase("cache snapshot write", &mut phase);
         assert_eq!(super::cache::dependencies(&[export, meta]), key, "dependency inputs changed while snapshotting");
     }).expect("prepare dependency snapshot");
