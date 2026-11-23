@@ -435,7 +435,7 @@ impl<C: Core> Elab<C> {
             for &nm in &names {
                 self.pf_eqn_infos.insert(nm, info.clone());
                 self.m.info_mut().partial_fixpoint.insert(nm);
-                self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::PartialFixpoint, nm));
+                self.pend_entry(crate::record::Record::Tag(crate::record::Tag::PartialFixpoint, nm));
             }
         }
         // `Mutual.addPreDefAttributes`: irreducible unless the modifiers ask for another reducibility.
@@ -445,7 +445,7 @@ impl<C: Core> Elab<C> {
             });
             if p.kind != DeclKind::Theorem && !overridden {
                 let prev = self.m.info_mut().red.insert(p.name, crate::info::Red::Irreducible);
-                self.aux_restore.push(super::super::decl::AuxRestore::Red(p.name, prev));
+                self.note_aux_registration(super::super::decl::AuxRestore::Red(p.name, prev));
             }
         }
         Ok(out)

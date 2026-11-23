@@ -432,6 +432,7 @@ pub(super) fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O>
     view.record_layers = Default::default();
     view.layered_bases = Default::default();
     let version = exts_version(env_exts(env)?)?;
+    sync_version(rt, version)?;
     if version > 0 && version & FROZEN == 0 {
         for (i, state) in rt.host.exts.versions[version - 1].clone() {
             capture_version_state(rt, &mut view.base, i, state)?;
@@ -439,6 +440,7 @@ pub(super) fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O>
     }
     let checked = State(checked_exts(rt, env)?);
     let checked_version = exts_version(checked.0)?;
+    sync_version(rt, checked_version)?;
     if checked_version & FROZEN != 0 {
         let checked = version_states(rt, checked_version);
         if !checked.ptr_eq(&view.base) {

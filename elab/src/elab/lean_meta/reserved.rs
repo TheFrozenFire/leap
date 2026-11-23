@@ -60,21 +60,6 @@ pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f:
     // What the realizations found made already, in the caller's environment too (`realizeConst`'s replay).
     let replays: Vec<Name> = { let e = rt.elab(); let at = replayed.min(e.replayed.len()); e.replayed.drain(at..).collect() };
     super::env::replayed_constants(rt, &replays, state);
-    if super::file_build() && !added.is_empty() {
-        use crate::record::{Record, Tag};
-        let realized_tag = |record: &Record| {
-            matches!(*record, Record::Tag(Tag::Defeq | Tag::BackwardDefeq, name) if added.contains(&name))
-        };
-        let (mut strict, mut backward) = (Vec::new(), Vec::new());
-        // Move only these declarations' pending tags into the frame where they were realized.
-        for record in rt.elab().new_entries.iter().filter(|record| realized_tag(record)) {
-            if let Record::Tag(tag, name) = *record {
-                if tag == Tag::Defeq { strict.push(name); } else { backward.push(name); }
-            }
-        }
-        super::env::publish_equation_tags(rt, state, &strict, &backward)?;
-        rt.elab().new_entries.retain(|record| !realized_tag(record));
-    }
     Ok(r)
 }
 
