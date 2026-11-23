@@ -212,8 +212,7 @@ impl<C: Core> Elab<C> {
                 for p in &clique {
                     group.realizations.extend([SaveOptions(p.name), Enable(p.name)]);
                 }
-                let reference = clique[0].ref_.clone();
-                if let Some(e) = self.with_ref(&reference, |me| me.add_partial(&clique, target))? {
+                if let Some(e) = self.add_partial(&clique, target)? {
                     out = Some(e);
                 }
                 for p in &clique { self.warn_unused_termination_hints(&p.termination, "partial")?; }
@@ -588,7 +587,8 @@ impl<C: Core> Elab<C> {
         for p in clique {
             let t = self.whnf_d(p.ty);
             if p.modifiers.partial && !matches!(self.m.st_ref().get(t), crate::expr::E::Pi(..)) {
-                return err(format!("invalid use of `partial`, `{}` is not a function", self.m.st_ref().names.display(p.name)));
+                let msg = crate::md![format!("invalid use of `partial`, `{}` is not a function", self.m.st_ref().names.display(p.name)), crate::meta::msg_data::MsgData::indent_expr(p.ty)];
+                return self.with_ref(&p.ref_, |me| me.throw_msg(msg));
             }
         }
         self.publish_partial_clique(clique, target, false)
@@ -610,11 +610,14 @@ impl<C: Core> Elab<C> {
             })();
             self.m.set_lctx(saved);
             let q = PreDef { kind: DeclKind::Opaque, value: value?, ..p.clone() };
-            if let Some(e) = self.add_non_rec(q, target, all.clone(), true, false, false)? {
+            // `addNonRec` under `withRef preDef.ref`.
+            if let Some(e) = self.with_ref(&p.ref_, |me| me.add_non_rec(q, target, all.clone(), true, false, false))? {
                 out = Some(e);
             }
         }
-        self.add_and_compile_partial_rec(clique)?;
+        // `addAndCompileUnsafe` under `withRef preDefs[0].ref`.
+        let reference = clique[0].ref_.clone();
+        self.with_ref(&reference, |me| me.add_and_compile_partial_rec(clique))?;
         Ok(out)
     }
 
