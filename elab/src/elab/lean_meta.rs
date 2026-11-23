@@ -1185,7 +1185,7 @@ fn load_rt<C: Core>(path: &str, mut names: Vec<String>) -> (Rt<MetaHost<C>>, Ima
         parser::register(rt);
         trie::register(rt);
     })
-    .unwrap_or_else(|e| panic!("loading the meta layer: {e}"));
+    .unwrap_or_else(|e| panic!("loading the meta layer: {e}"))
 }
 
 impl<C: Core> Meta<C> {
