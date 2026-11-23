@@ -544,6 +544,8 @@ impl<C: Core> Elab<C> {
         let lparams = info.lparams.clone();
         if !self.m.opts().nonrecursive_eqns && !self.is_recursive_definition(c) {
             let eq1 = self.eq_like_name(c, "eq_1");
+            // `mkSimpleEqThm`'s `realizeConst`.
+            self.check_realization_owner(c)?;
             self.simple_equation(c, eq1)?;
             return Ok(Some(vec![eq1]));
         }
@@ -551,6 +553,8 @@ impl<C: Core> Elab<C> {
             let types = me.eqn_realization_value(|me| me.eqn_statements_core(c))?;
             let mut names = Vec::new();
             for (i, ty) in types.into_iter().enumerate() {
+                // `mkEqns`'s `realizeConst` of each equation.
+                me.check_realization_owner(c)?;
                 let n = me.eq_like_name(c, &format!("eq_{}", i + 1));
                 let value = me.eqn_realization_value(|me| {
                     me.in_equation_view(c, |me| me.with_new_mctx_depth(|me| me.mk_eqn_proof(c, ty)))

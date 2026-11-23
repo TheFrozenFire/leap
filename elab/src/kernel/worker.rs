@@ -33,11 +33,11 @@ fn intern(st: &mut Store, n: WireName) -> Name {
 #[derive(Serialize, Deserialize)]
 enum Request {
     /// The dependencies' modules, module `i` importing `imports[i]`: once, before any module.
-    BaseModules(Vec<Vec<u32>>),
+    BaseModules(Vec<(String, Vec<u32>)>),
     /// A dependency's constant belongs to that base module: only its importers see it.
     BaseOwner(WireName, u32),
     /// Enter module `module` (the elaborator's index), whose direct imports are `imports`.
-    BeginModule { module: u32, imports: Vec<u32> },
+    BeginModule { module: u32, name: String, imports: Vec<u32> },
     CommitModule,
     RollbackModule,
     Check(Vec<u8>),
@@ -225,11 +225,11 @@ impl BuildKernel {
     }
 
     /// The dependencies' import graph, before the first module: module `i` imports `imports[i]`.
-    pub fn base_modules(&mut self, imports: Vec<Vec<u32>>) -> Result<(), String> {
+    pub fn base_modules(&mut self, modules: Vec<(String, Vec<u32>)>) -> Result<(), String> {
         match self {
             Self::Background(w) => {
                 w.finish()?;
-                w.request(&Request::BaseModules(imports));
+                w.request(&Request::BaseModules(modules));
                 w.done().map(|_| ())
             }
             #[cfg(test)]
@@ -250,11 +250,11 @@ impl BuildKernel {
         }
     }
 
-    pub fn begin_module(&mut self, module: u32, imports: Vec<u32>) -> Result<(), String> {
+    pub fn begin_module(&mut self, module: u32, name: &str, imports: Vec<u32>) -> Result<(), String> {
         match self {
             Self::Background(w) => {
                 w.finish()?;
-                w.request(&Request::BeginModule { module, imports });
+                w.request(&Request::BeginModule { module, name: name.into(), imports });
                 w.done()?;
                 w.kept.begin_module();
                 Ok(())
@@ -601,8 +601,8 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
                 kernel.input.base_owner(h, m).map(|()| Vec::new()).map_err(|e| e.to_string())
             }
             // A module the kernel cannot enter (an import clash) leaves no transaction behind.
-            Request::BeginModule { module: m, imports } => module.begin(kernel).and_then(|()| {
-                match kernel.input.enter_module(m, &imports) {
+            Request::BeginModule { module: m, name, imports } => module.begin(kernel).and_then(|()| {
+                match kernel.input.enter_module(m, &name, &imports) {
                     Ok(()) => Ok(Vec::new()),
                     Err(e) => {
                         module.rollback(kernel)?;
@@ -912,10 +912,10 @@ mod tests {
         let bad = Const { name: st.names.of("bad"), ty: nope, kind: Kind::Def { value: nope, hints: Hints::Opaque, all: Block::Alone, partial: false }, ..kept.clone() };
         let mut input = Vec::new();
         let packet = |c: &Const| Writer::transport(&st, &[c]);
-        for request in [Request::Check(packet(&kept)), Request::BeginModule { module: 1, imports: Vec::new() }, Request::Check(packet(&pending)),
+        for request in [Request::Check(packet(&kept)), Request::BeginModule { module: 1, name: "Module1".into(), imports: Vec::new() }, Request::Check(packet(&pending)),
             Request::Check(packet(&bad)), Request::RollbackModule,
             Request::Declared(name(&st, kept.name)), Request::Declared(name(&st, pending.name)), Request::Declared(name(&st, bad.name)),
-            Request::BeginModule { module: 2, imports: Vec::new() }, Request::Check(packet(&standin)), Request::CommitModule,
+            Request::BeginModule { module: 2, name: "Module2".into(), imports: Vec::new() }, Request::Check(packet(&standin)), Request::CommitModule,
             Request::Declared(name(&st, pending.name)), Request::Quit] {
             send(&mut input, &request).unwrap();
         }
@@ -950,7 +950,7 @@ mod tests {
         let aux = Const { name: st.names.of("aux"), ..prefix.clone() };
         let value = st.cnst(aux.name, &[]);
         let mut input = Vec::new();
-        for request in [Request::BeginModule { module: 3, imports: Vec::new() }, Request::Check(Writer::transport(&st, &[&prefix])),
+        for request in [Request::BeginModule { module: 3, name: "Module3".into(), imports: Vec::new() }, Request::Check(Writer::transport(&st, &[&prefix])),
             Request::Query(Writer::transport(&st, &[&aux, &Const { name: Name::ANON, kind: Kind::Def { value, hints: Hints::Opaque, all: Block::Alone, partial: false }, ..prefix.clone() }])),
             Request::Query(Writer::transport(&st, &[&aux, &Const { name: Name::ANON, kind: Kind::Def { value: prop, hints: Hints::Opaque, all: Block::Alone, partial: false }, ..prefix.clone() }])),
             Request::Check(Writer::transport(&st, &[&suffix])), Request::RollbackModule,
@@ -1018,7 +1018,7 @@ mod tests {
         let packet = |c: &Const| Writer::transport(&st, &[c]);
         let declared = |c: &Const| Request::Declared(name(&st, c.name));
         let mut input = Vec::new();
-        for request in [Request::BeginModule { module: 1, imports: Vec::new() }, Request::Tentative(packet(&bad)), Request::Tentative(packet(&good)),
+        for request in [Request::BeginModule { module: 1, name: "Module1".into(), imports: Vec::new() }, Request::Tentative(packet(&bad)), Request::Tentative(packet(&good)),
             Request::Retract(0), declared(&good), Request::Tentative(packet(&good)), Request::Tentative(packet(&other)),
             // A checked batch is a layer too: retracting it keeps the earlier ones.
             Request::Retract(1), declared(&other), declared(&good), Request::Check(packet(&after)), Request::Retract(1),
@@ -1053,7 +1053,7 @@ mod tests {
         let after = Const { name: st.names.of("after"), ..first.clone() };
         let declared = |c: &Const| Request::Declared(name(&st, c.name));
         let mut input = Vec::new();
-        for request in [Request::BeginModule { module: 1, imports: Vec::new() }, Request::Check(Writer::transport(&st, &[&first, &bad_thm, &bad_def, &after])),
+        for request in [Request::BeginModule { module: 1, name: "Module1".into(), imports: Vec::new() }, Request::Check(Writer::transport(&st, &[&first, &bad_thm, &bad_def, &after])),
             Request::CommitModule, declared(&first), declared(&bad_thm), declared(&bad_def), declared(&after), Request::Quit] {
             send(&mut input, &request).unwrap();
         }
@@ -1084,7 +1084,7 @@ mod tests {
         let nope = st.cnst(nope, &[]);
         let bad = Const { name: st.names.of("bad"), ty: nope, kind: Kind::Def { value: nope, hints: Hints::Opaque, all: Block::Alone, partial: false }, ..good.clone() };
         let mut input = Vec::new();
-        for request in [Request::BeginModule { module: 4, imports: Vec::new() }, Request::Check(Writer::transport(&st, &[&bad])),
+        for request in [Request::BeginModule { module: 4, name: "Module4".into(), imports: Vec::new() }, Request::Check(Writer::transport(&st, &[&bad])),
             Request::Check(Writer::transport(&st, &[&good])), Request::CommitModule,
             Request::Declared(name(&st, good.name)), Request::Declared(name(&st, bad.name)), Request::Quit] {
             send(&mut input, &request).unwrap();
@@ -1120,7 +1120,7 @@ mod tests {
         let constructor = Const { name: ctor, ty: unit,
             kind: Kind::Ctor { induct: root, cidx: 0, nparams: 0, nfields: 0 }, ..prefix.clone() };
         let mut input = Vec::new();
-        for request in [Request::BeginModule { module: 5, imports: Vec::new() }, Request::Check(Writer::transport(&st, &[&prefix])),
+        for request in [Request::BeginModule { module: 5, name: "Module5".into(), imports: Vec::new() }, Request::Check(Writer::transport(&st, &[&prefix])),
             Request::Inductive(Writer::transport(&st, &[&block, &constructor])),
             Request::Check(Writer::transport(&st, &[&suffix])), Request::RollbackModule,
             Request::Declared(name(&st, prefix.name)), Request::Declared(name(&st, root)),

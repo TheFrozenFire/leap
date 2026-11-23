@@ -72,7 +72,7 @@ impl Stripe {
     pub(super) fn restore(&self, cx: &mut Cx, k: usize, module: &str, row: &Value) -> bool {
         let hash = crate::artifact::of_hex(row["artifact"].as_str().expect("a built module's artifact")).expect("an artifact hash");
         let artifact = Artifact::open(&cx.artifacts.dir, &hash).unwrap_or_else(|e| panic!("{module}: {e}"));
-        if artifact.header != cx.artifacts.header(k) { return false; }
+        if artifact.header != cx.artifacts.header(k, artifact.header.origin) { return false; }
         let section = |s| artifact.section(s).unwrap_or_else(|e| panic!("{module}: {e}"));
         let output: ModuleData = serde_json::from_slice(section(Section::Module)).expect("module data");
         if output.visibility["unknown"].as_array().is_some_and(|names| !names.is_empty()) {
@@ -121,7 +121,7 @@ impl Stripe {
         let (mut checked, unsafe_defs): (Vec<_>, Vec<_>) = stated.iter().partition(|c| !c.unsafe_);
         checked.extend(unsafe_defs);
         let kernel = meta.kernel.as_mut().expect("checkpoint imports use the kernel");
-        kernel.begin_module(index, imports).expect("enter checkpoint module in kernel");
+        kernel.begin_module(index, module, imports).expect("enter checkpoint module in kernel");
         kernel.check(&meta.st, &meta.env, &checked).expect("check checkpoint module");
         let refusals = kernel.take_refusals();
         if !refusals.is_empty() {
@@ -148,7 +148,7 @@ impl Stripe {
         cx.renamed.insert(index, output.renames.iter().map(|(stock, ours)| {
             (crate::info::name(&mut meta.st.names, stock), crate::info::name(&mut meta.st.names, ours))
         }).collect());
-        cx.artifacts.set(k, super::artifacts::Present::Built(hash));
+        cx.artifacts.set(k, hash, artifact.header.origin);
         let [n, ingest, kernel, rest] = self.restores.get();
         self.restores.set([n + 1, ingest + (t1 - t0), kernel + (t2 - t1), rest + (crate::instr::count_with_workers() - t2)]);
         true

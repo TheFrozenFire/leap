@@ -80,7 +80,8 @@ SH
   # projects' packages at the same revisions, so that the disk holds one copy (a symbolic link survives a restore); a
   # project package at another revision keeps a build of its own, fetched the same way.
   export PATH=$H/.elan/bin:$PATH
-  [ -e $s/ml-check/.lake/build/lib/lean/Mathlib.olean ] || (cd $s/ml-check && lake exe cache get > /dev/null 2>&1)
+  # A kernel VM has no shared data, so no ml-check.
+  [ ! -d $s/ml-check ] || [ -e $s/ml-check/.lake/build/lib/lean/Mathlib.olean ] || (cd $s/ml-check && lake exe cache get > /dev/null 2>&1)
   for d in projects/CompPoly projects/CompStark aeneas-lib/backends/lean; do
     [ -d "$s/$d" ] || continue
     CACHED_PACKAGES=${CACHED_PACKAGES:-} python3 - "$s/ml-check" "$s/$d" "$(git -C $s/ml-check rev-parse HEAD)" <<'PY'

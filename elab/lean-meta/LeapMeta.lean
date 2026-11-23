@@ -1949,12 +1949,18 @@ def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
   let (ctx, st) ← s.command
   let scopes0 := st.scopes
   let initial := st.messages
-  -- `elabCommand`'s `addTraceAsMessages`: the command's traces become its messages, whatever it throws.
-  let run : Command.CommandElabM Bool := try (try cmd stx finally addTraceAsMessages); pure true catch ex =>
-    if let .internal id _ := ex then
-      if id == unsupportedSyntaxExceptionId then return false
-    logException ex
-    pure true
+  -- `elabCommand`: the command's exception logged (`withLogging`), then its traces become its messages
+  -- (`addTraceAsMessages`), whatever it throws.
+  let body : Command.CommandElabM Bool := do
+    try
+      cmd stx
+      pure true
+    catch ex =>
+      if let .internal id _ := ex then
+        if id == unsupportedSyntaxExceptionId then return false
+      logException ex
+      pure true
+  let run : Command.CommandElabM Bool := tryFinally body addTraceAsMessages
   match ← (run.run ctx |>.run st).toBaseIO with
   | .ok (false, _) => return none
   | .ok (true, st) =>
