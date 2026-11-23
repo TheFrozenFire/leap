@@ -273,14 +273,14 @@ impl<C: Core> Elab<C> {
         let measures = self.elab_termination_by_hints(clique)?;
         let structural = clique.iter().any(|p| matches!(&p.termination.by, Some(b) if b.structural));
         let wf = clique.iter().any(|p| matches!(&p.termination.by, Some(b) if !b.structural) || p.termination.decreasing_by.is_some());
-        let r = if structural {
-            self.structural_recursion(clique, &measures, target, group)?
+        if structural {
+            self.structural_recursion(clique, &measures, target, group)
         } else if clique.iter().any(|p| p.termination.partial_fixpoint.is_some()) {
             group.realizations.extend(clique.iter().map(|p| SaveOptions(p.name)));
             group.realizations.extend(clique.iter().rev().map(|p| Enable(p.name)));
-            return self.partial_fixpoint(clique, target, group);
+            self.partial_fixpoint(clique, target, group)
         } else if wf {
-            self.wf_recursion(clique, measures, target, group)?
+            self.wf_recursion(clique, measures, target, group)
         } else {
             // `orelseMergeErrors` at the first pre-definition: the structural candidate's environment and assignments
             // are discarded before the well-founded attempt.
@@ -312,10 +312,8 @@ impl<C: Core> Elab<C> {
                     }
                     Err(ex) => Err(ex),
                 }
-            })?
-        };
-        self.add_and_compile_partial_rec(clique)?;
-        Ok(r)
+            })
+        }
     }
 
     /// A failed recursive definition still supplies declarations to subsequent commands.
@@ -415,6 +413,7 @@ impl<C: Core> Elab<C> {
                 out = Some(e);
             }
         }
+        self.add_and_compile_partial_rec(clique)?;
         for (p, &pos) in clique.iter().zip(&nr.rec_arg_pos) {
             if p.kind == DeclKind::Theorem || self.m.is_prop(p.ty) {
                 continue;
@@ -479,6 +478,7 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
+        self.add_and_compile_partial_rec(clique)?;
         // `cleanPreDef`, then the unfolding equations Lean proves eagerly: the unary function's, then each other
         // function's from it.
         let preprocessed = nr.preprocessed;
