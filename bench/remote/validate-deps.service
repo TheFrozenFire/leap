@@ -8,5 +8,6 @@ Type=exec
 ExecStart=/bin/bash /home/agent/code/leap/bench/remote/deps-daily.sh
 Environment=PATH=/home/agent/.local/bin:/home/agent/.ascii/bin:/home/agent/.elan/bin:/home/agent/.cargo/bin:/usr/local/bin:/usr/bin:/bin
 Environment=HOME=/home/agent
-# Two all-Mathlib attempts plus slot queueing fit between daily timer activations.
-RuntimeMaxSec=14h
+# One run, its all-Mathlib part the longest (about 18 hours on its xlarge VM, two build workers in its memory), ends
+# before the next daily activation; a run stopped here is resumed by the next one.
+RuntimeMaxSec=23h
