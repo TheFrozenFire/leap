@@ -182,10 +182,16 @@ vm_up() {
   [ -z "$missing" ] || { say "$id is not ready after setup: $(echo $missing)"; return 1; }
 }
 
-# Supply the host's current kernel cache working set before setup trims the disk.
+# Supply the host's current kernel cache working set before setup trims the disk, after removing the VM's copies of
+# kernel worktrees that no longer exist on the host (nothing can run in them again).
 vm_prepare_disk() {
-  local id=$1 role=$2
+  local id=$1 role=$2 worktrees
   if [ "$role" = kernel ]; then
+    worktrees=$(ls /home/agent/kp-wt | tr '\n' ' ')
+    [ -n "$worktrees" ] || { say "no kernel worktrees on the host to keep on $id"; return 1; }
+    vm_ssh "$id" "cd /home/agent/kp-wt 2> /dev/null || exit 0; keep=' $worktrees '
+      for d in *; do case \"\$keep\" in *\" \$d \"*) ;; *) rm -rf -- \"\$d\" ;; esac; done" ||
+      { say "$id: could not remove its copies of deleted kernel worktrees"; return 1; }
     [ -n "$(find "$R/rk-keep.txt" -mmin -60 2>/dev/null)" ] || python3 "$REMOTE_DIR/rk-keep.py" "$R/rk-keep.txt" || return 1
     # A disk too full for the list first loses its least recently used kernel build.
     vm_rsync "$id" -a "$R/rk-keep.txt" "$id:/home/agent/rk-lake/.keep" 2> /dev/null ||
