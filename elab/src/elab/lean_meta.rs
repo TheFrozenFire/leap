@@ -1576,7 +1576,7 @@ impl<C: Core> Meta<C> {
         let module_n = rt.elab().module;
         let env0_root = env::environment(rt, module_n).map_err(tr)?;
         let env0 = env0_root.0;
-        let epoch0 = rt.host.exts.epoch;
+        let epoch0 = rt.host.exts.epoch();
         let forwarded0 = env::forwarded_mark(rt);
         // A command starts in an empty local context. If it does not run a native declaration that
         // resets the arena, restore the caller's context and metavariable baseline afterward.
@@ -1694,7 +1694,7 @@ impl<C: Core> Meta<C> {
             }
         }
         inc(stx);
-        let epoch0 = rt.host.exts.epoch;
+        let epoch0 = rt.host.exts.epoch();
         let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: stx, command: false }).map_err(tr)?;
         let expected = match expected {
             None => bx(0),
@@ -1761,7 +1761,7 @@ impl<C: Core> Meta<C> {
             None => rt.elab().m.lctx(),
         };
         inc(stx);
-        let epoch0 = rt.host.exts.epoch;
+        let epoch0 = rt.host.exts.epoch();
         let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: stx, command: false }).map_err(tr)?;
         let gl = lean_goals(&mut rt.host, goals);
         let tac = closure(rt, f).map_err(tr)?;

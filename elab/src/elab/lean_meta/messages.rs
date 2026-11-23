@@ -400,7 +400,7 @@ pub(super) fn run_frame<C: Core>(
     let caller = rt.host.sync.suspend();
     let result = (|| {
         let ref_stx = syntax::to_lean(&mut rt.host, reference);
-        let epoch0 = rt.host.exts.epoch;
+        let epoch0 = rt.host.exts.epoch();
         let spec = env::State(frame::spec(rt, frame::FrameIn { lctx, roots, ref_stx, command: false })?);
         let out = run(rt, spec.0)? as O;
         let env0 = env::State::retain(unsafe { ctor_get(spec.0, frame::SPEC_ENV) });
