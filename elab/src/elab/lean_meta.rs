@@ -2160,55 +2160,50 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     r
 }
 
-/// Write what the current module of a file build exports to the persistent extensions without records (the entries
-/// `.olean` stores, `env::module_export`) to `path`, as a compacted region of Lean objects with one
-/// `ModuleData.entries` array per olean level and one for IR; the engine's terms in them become Lean's own `Expr`s.
-/// The region, mapped back, gives the module's importers the entries (`addImportedFn`'s input).
-pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path, consts: &[crate::name::Name]) -> Result<(), String> {
+/// What the current module of a file build exports to the persistent extensions without records (the entries
+/// `.olean` stores, `env::module_export`), as a compacted region of Lean objects with one `ModuleData.entries` array
+/// per olean level and one for IR; the engine's terms in them become Lean's own `Expr`s. The module's artifact holds
+/// the region, and its importers map it from there ([`install_module_entries`]).
+pub fn export_module_entries<C: Core>(e: &mut Elab<C>, consts: &[crate::name::Name]) -> Result<Option<lean_rt::region::Compacted>, String> {
     let module = e.m.st_ref().names.display(e.module).to_string();
     let is_module = e.module_file;
-    let Some(mut meta) = Meta::enter(e) else { return Ok(()) };
-    if !file_build() {
-        return Ok(());
-    }
+    let Some(mut meta) = Meta::enter(e) else { return Ok(None); };
+    assert!(file_build(), "module entries outside a file build");
     let rt = &mut meta.rt;
-    let r = (|| {
-        let root = env::State(env::module_export(rt, is_module, consts).map_err(|Trap(t)| format!("meta layer: exporting entries: {t}"))?);
-        let region = write_entries_region(rt, &module, path, root.0)?;
-        env::add_module_entries(rt, &module, region.root);
-        native_tier::remember(rt, &module, path, region);
-        native_tier::promote(rt);
-        Ok(())
-    })();
-    r
-}
-
-/// Publish a compacted region and keep it owned by the runtime image tables.
-fn write_entries_region<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &std::path::Path, root: O)
-    -> Result<lean_rt::region::Region, String>
-{
-    let written = compact_entries(rt, module, path, root)?;
-    let region = written.map(path).map_err(|e| format!("meta layer: reading the module's entries: {e}"))?;
-    if written.immutable { rt.host.hs.register_export(region); }
-    Ok(region)
-}
-
-fn compact_entries<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &std::path::Path, root: O)
-    -> Result<lean_rt::region::Written, String>
-{
+    let root = env::State(env::module_export(rt, is_module, consts).map_err(|Trap(t)| format!("meta layer: exporting entries: {t}"))?);
     let hash = blake3::hash(module.as_bytes());
     // Keep preferred mappings below the 47-bit user-address ceiling, away from low executable mappings.
     let base = (1usize << 32) + (((u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("8 bytes")) % (1 << 30)) << 16) as usize);
-    lean_rt::region::write(path, root, base, &mut |o| handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw).map_err(|Trap(t)| t))
-        .map_err(|e| format!("meta layer: writing the module's entries: {e}"))
+    lean_rt::region::compact(root.0, base, &mut |o| handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw).map_err(|Trap(t)| t))
+        .map(Some).map_err(|e| format!("meta layer: compacting the module's entries: {e}"))
 }
 
-/// Install an exported module's region as an import.
-pub(crate) fn restore_module_entries<C: Core>(e: &mut Elab<C>, module: &str, path: &std::path::Path) -> Result<(), String> {
-    let mut meta = Meta::enter(e).expect("the file build's meta layer");
-    let region = lean_rt::region::read(path, &[]).map_err(|err| err.to_string())?;
+/// Map the entries region of `artifact`, the artifact of `module`.
+fn map_entries(module: &str, artifact: &crate::artifact::Artifact) -> Result<lean_rt::region::Region, String> {
+    let (offset, len, hash) = artifact.place(crate::artifact::Section::Entries)?;
+    lean_rt::region::map_section(&artifact.path, &artifact.file, offset, len, &hash)
+        .map_err(|e| format!("{module}: mapping its entries: {e}"))
+}
+
+/// Install the entries of the module this process just built, from its artifact, for the modules after it; `immutable`
+/// when the region holds no mutable cells ([`lean_rt::region::Compacted`]).
+pub(crate) fn install_module_entries<C: Core>(e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact, immutable: bool) -> Result<(), String> {
+    let mut meta = Meta::enter(e).ok_or("a file build without the meta layer")?;
+    let region = map_entries(module, artifact)?;
+    let rt = &mut meta.rt;
+    if immutable { rt.host.hs.register_export(region); }
+    env::add_module_entries(rt, module, region.root);
+    native_tier::remember(rt, module, region, artifact.place(crate::artifact::Section::Entries)?.2);
+    native_tier::promote(rt);
+    Ok(())
+}
+
+/// Install another process's module from its artifact as an import.
+pub(crate) fn restore_module_entries<C: Core>(e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact) -> Result<(), String> {
+    let Some(mut meta) = Meta::enter(e) else { return Ok(()); };
+    let region = map_entries(module, artifact)?;
     env::add_module_entries(&mut meta.rt, module, region.root);
-    native_tier::remember(&mut meta.rt, module, path, region);
+    native_tier::remember(&mut meta.rt, module, region, artifact.place(crate::artifact::Section::Entries)?.2);
     Ok(())
 }
 

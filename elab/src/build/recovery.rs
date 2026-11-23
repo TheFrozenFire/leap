@@ -178,7 +178,7 @@ fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
 }
 
 pub(super) fn remove_outputs(out: &Path, module: &str) -> std::io::Result<()> {
-    for suffix in ["bin", "checkpoint.bin", "jsonl", "entries", "diff.json"] {
+    for suffix in ["bin", "jsonl", "diff.json"] {
         remove_if_present(&out.join(format!("{module}.{suffix}")))?;
     }
     Ok(())
@@ -237,6 +237,8 @@ mod lanes {
         if root.exists() { fs::remove_dir_all(&root).expect("discard earlier lanes"); }
         let checkpoints = root.join("checkpoints");
         fs::create_dir_all(&checkpoints).expect("create lane checkpoints");
+        fs::create_dir_all(out.join("artifacts")).expect("create the build's artifact store");
+        std::os::unix::fs::symlink("../../artifacts", checkpoints.join("artifacts")).expect("link the lanes' artifact store");
         let exe = std::env::current_exe().expect("this executable");
         let mut children = Vec::new();
         for i in 0..lanes {

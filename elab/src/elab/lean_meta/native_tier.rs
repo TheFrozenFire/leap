@@ -14,8 +14,8 @@ use std::sync::OnceLock;
 pub(super) struct BuildImage {
     pub(super) module: String,
     pub(super) region: Region,
-    path: PathBuf,
-    hash: Option<[u8; 32]>,
+    /// The BLAKE3 of the region's bytes.
+    hash: [u8; 32],
 }
 
 #[derive(Default)]
@@ -74,14 +74,14 @@ fn record_profile(path: &Path, content: [u8; 32], lib: &Path, hash: [u8; 32]) ->
 }
 
 /// Register an immutable output before its importers run. Previously observed hot code can be loaded from the cache.
-pub(super) fn remember<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &Path, region: Region) {
+/// `content` is the BLAKE3 of the region's bytes.
+pub(super) fn remember<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, region: Region, content: [u8; 32]) {
     if rt.host.native_lib.is_none() || rt.trace { return; }
     if rt.host.built_native.images.is_empty() { rt.track_added_ir(); }
-    let mut im = BuildImage { module: module.into(), region, path: path.into(), hash: None };
+    let im = BuildImage { module: module.into(), region, hash: content };
     let dir = cache_dir().join("native").join("built");
     if let Some(profile) = read_profile(&profile_path(&dir, module)) {
-        im.hash = crate::instr::uncharged(|| region.content_hash(path, &[]).ok().flatten());
-        if im.hash == Some(profile.content) {
+        if im.hash == profile.content {
             for library in profile.libraries {
                 let Some(key) = library.file.strip_suffix(".so") else { continue };
                 if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_hexdigit()) { continue; }
@@ -125,10 +125,7 @@ pub(super) fn promote<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     }
     for (begin, mut decls) in groups {
         let im = rt.host.built_native.images.get_mut(&begin).expect("the compiled image");
-        if im.hash.is_none() {
-            im.hash = crate::instr::uncharged(|| im.region.content_hash(&im.path, &[]).ok().flatten());
-        }
-        let Some(content) = im.hash else { continue };
+        let content = im.hash;
         let size = im.region.size;
         let module = im.module.clone();
         decls.sort_unstable_by_key(|&decl| decl as usize);
