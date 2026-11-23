@@ -106,12 +106,6 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    pub(super) fn log_predef_mvar_errors(&mut self, ty: Expr, val: Expr) -> crate::meta::R<()> {
-        let mut pending = self.m.get_mvars(val);
-        pending.extend(self.m.get_mvars(ty));
-        self.ensure_no_unassigned_mvars(&pending)
-    }
-
     pub(super) fn register_arg_name(&mut self, arg: Expr, name: Name) {
         if let E::MVar(m) = self.m.st_ref().get(arg) {
             self.mvar_errors.arg_names.insert(m, name);

@@ -87,11 +87,18 @@ def moduleOptions (env : Environment) (setup : LakeSetup) : IO (Array (String ×
     entries := entries.push (key.toString, literal)
   return entries
 
-/-- Source option literals applied to the caller's option snapshot, in scope order. -/
+/-- Source option literals applied to the caller's option snapshot, in scope order. Lean's internal options
+(`withInPattern`'s `_inPattern`), which have no declaration, are Boolean. -/
 def scopeOptions (base : Options) (entries : Array (String × String)) : IO Options := do
   let mut opts := base
   for (key, literal) in entries do
     let name := key.toName
+    if name.isInternal then
+      match literal with
+      | "true" => opts := opts.insert name (.ofBool true)
+      | "false" => opts := opts.insert name (.ofBool false)
+      | _ => throw <| IO.userError s!"internal option `{name}` expects a Boolean literal, got {literal}"
+      continue
     let decl ← getOptionDecl name
     let value ← match decl.defValue with
       | .ofBool _ =>

@@ -108,6 +108,49 @@ pub struct PreDef {
 }
 
 impl<C: Core> Elab<C> {
+    /// Lean's `ensureNoUnassignedMVarsAtPreDef`: when the errors of `p`'s unassigned metavariables are logged, its value
+    /// becomes `sorry`, and the command aborts if its type still has some. A definition left with metavariables or free
+    /// variables is an error.
+    fn ensure_no_unassigned_mvars_at_pre_def(&mut self, p: &mut PreDef) -> R<()> {
+        let unassigned = |me: &Self, p: &PreDef| me.m.st_ref().ex.has_mvar(p.ty) || me.m.st_ref().ex.has_mvar(p.value);
+        if unassigned(self, p) {
+            let mut pending = self.m.get_mvars(p.ty);
+            pending.extend(self.m.get_mvars(p.value));
+            if self.log_unassigned_using_error_infos(&pending, None)? {
+                let (reference, ty) = (p.ref_.clone(), p.ty);
+                p.value = self.with_ref(&reference, |me| me.mk_labeled_sorry(ty, true, true))?;
+                if unassigned(self, p) {
+                    return Err(crate::meta::Ex::Abort);
+                }
+            }
+        }
+        if self.m.st_ref().ex.has_any_mvar(p.ty) || self.m.st_ref().ex.has_mvar(p.value) {
+            return err(format!("declaration {} has unassigned metavariables", self.m.st_ref().names.display(p.name)));
+        }
+        if self.m.st_ref().has_fvar(p.ty) || self.m.st_ref().has_fvar(p.value) {
+            let mut names = Vec::new();
+            let mut seen = rustc_hash::FxHashSet::default();
+            let mut stack = vec![p.ty, p.value];
+            while let Some(e) = stack.pop() {
+                if !self.m.st_ref().has_fvar(e) || !seen.insert(e) {
+                    continue;
+                }
+                match self.m.st_ref().get(e) {
+                    E::FVar(x) => names.push(self.m.st_ref().names.display(self.m.fdecl(x).name)),
+                    E::App(f, a) => stack.extend([f, a]),
+                    E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([t, b]),
+                    E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
+                    E::Proj(_, _, x) | E::MData(_, x) => stack.push(x),
+                    _ => {}
+                }
+            }
+            names.sort();
+            names.dedup();
+            return err(format!("elaborated term of {} mentions free variables {}", self.m.st_ref().names.display(p.name), names.join(", ")));
+        }
+        Ok(())
+    }
+
     /// Lean's `addPreDefinitions`: add the definitions of a command, clique by clique in dependency order. Every
     /// constant made goes through `add_aux_decl` except the declaration being elaborated (`decl_name`), which is
     /// returned.
@@ -129,9 +172,7 @@ impl<C: Core> Elab<C> {
         for p in preds.iter_mut() {
             p.ty = self.m.instantiate_mvars(p.ty);
             p.value = self.m.instantiate_mvars(p.value);
-            if self.m.st_ref().ex.has_any_mvar(p.ty) || self.m.st_ref().ex.has_mvar(p.value) {
-                return err(format!("declaration {} has unassigned metavariables", self.m.st_ref().names.display(p.name)));
-            }
+            self.ensure_no_unassigned_mvars_at_pre_def(p)?;
             p.value = self.recover_predef_levels(p.name, p.value)?;
         }
         let preds = self.beta_reduce_let_rec_apps(preds);
