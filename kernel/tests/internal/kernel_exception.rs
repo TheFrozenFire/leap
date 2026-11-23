@@ -1,4 +1,4 @@
-use leap_kernel::{
+use crate::{
     declaration::{Constructor, Declaration, Inductive, InductiveBlock, Safety, Signature},
     env::Hints,
     error::{Error, KernelException},
@@ -645,7 +645,7 @@ fn constructor_universe_and_return_type_errors_use_leans_names() {
 fn declaration_validation_other_payloads_have_leans_exact_text() {
     let mut input = Input::new(NonZeroUsize::MIN);
     let u = input.env.name("u");
-    let level = input.t.level(leap_kernel::term::Univ::Param(u));
+    let level = input.t.level(crate::term::Univ::Param(u));
     let sort = input.t.node(Node::Sort(level));
     let name = input.env.name("Undefined");
     let checkpoint = input.checkpoint().unwrap();
@@ -697,7 +697,7 @@ fn declaration_validation_other_payloads_have_leans_exact_text() {
 fn safe_declarations_reject_undefined_universes_at_declare() {
     let mut input = Input::new(NonZeroUsize::MIN);
     let u = input.env.name("u");
-    let level = input.t.level(leap_kernel::term::Univ::Param(u));
+    let level = input.t.level(crate::term::Univ::Param(u));
     let sort = input.t.node(Node::Sort(level));
     let name = input.env.name("Bad");
     let checkpoint = input.checkpoint().unwrap();

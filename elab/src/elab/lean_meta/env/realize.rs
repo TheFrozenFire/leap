@@ -523,6 +523,9 @@ fn environment_template(env: O) -> State {
             dec(ctor_get(copy, field));
             ctor_set(copy, field, bx(0));
         }
+        let map = super::async_consts::template_async_consts_map(ctor_get(copy, 3));
+        dec(ctor_get(copy, 3));
+        ctor_set(copy, 3, map);
         State(copy)
     }
 }
@@ -546,6 +549,8 @@ fn frozen_environment<C: Core>(rt: &mut Rt<H<C>>, id: usize, env: O, epoch: usiz
         dec(ctor_get(copy, 0)); ctor_set(copy, 0, base);
         dec(ctor_get(copy, 1)); inc(exts); ctor_set(copy, 1, exts);
         dec(ctor_get(copy, 2)); ctor_set(copy, 2, alloc_cell(TASK, kcopy, bx(0)));
+        let map = super::async_consts::async_consts_map(&mut rt.host.exts, ctor_get(kcopy, 0), ctor_get(env, 3));
+        dec(ctor_get(copy, 3)); ctor_set(copy, 3, map);
         copy
     };
     frozen
