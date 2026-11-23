@@ -60,7 +60,7 @@ impl<C: Core> Elab<C> {
             let mut attrs = vec![self.attr_simple("no_expose", None)];
             attrs.extend(user_attrs);
             attrs.push(self.attr_simple(attr, None));
-            let unit = self.global_ident("Unit");
+            let unit = self.quoted_global("Unit");
             let def_mods = self.modifiers(mods.arg(0), attrs, true, &meta, &unsafe_);
             let io = self.io(unit);
             let block = self.do_block(&seq);
@@ -222,14 +222,8 @@ impl<C: Core> Elab<C> {
         Syntax::node(k, args)
     }
 
-    /// An identifier that refers to the global constant `n` whatever is in scope, as a quotation's does.
-    fn global_ident(&mut self, n: &str) -> Syntax {
-        let n = self.m.n(n);
-        Syntax::of_node(Node::Ident(n, vec![Pre::Decl(n, Vec::new())]))
-    }
-
     fn io(&mut self, ty: Syntax) -> Syntax {
-        let io = self.global_ident("IO");
+        let io = self.quoted_global("IO");
         self.syn("Lean.Parser.Term.app", vec![io, Syntax::node(Name::ANON, vec![ty])])
     }
 
