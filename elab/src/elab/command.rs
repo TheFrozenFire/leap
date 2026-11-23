@@ -8,27 +8,28 @@ use crate::name::Name;
 use crate::parse::stx::Stx;
 use crate::syntax::Syntax;
 
-/// A change to the parser's state a command made, applied by the driver before the next command is parsed. An entry
-/// and an activation are the environment's (Lean's parser extension), each in the environment layer it was taken in
-/// (`crate::record::RecordLayer`), and leave the parser state with the layers Lean code drops; the scope stack's
-/// structure is the commands'.
+/// A change to the parser's state a command made, applied by the driver before the next command is parsed. The parser
+/// state is the environment's (Lean's parser extension, a scoped extension whose scope stack `pushScope` and
+/// `popScope` change in the environment): each change is in the environment layer it was taken in
+/// (`crate::record::RecordLayer`), and leaves the parser state with the layers Lean code drops, while the commands'
+/// scopes keep a `section` or `end` whose environment Lean code dropped.
 #[derive(Clone)]
 pub enum ParserEffect {
     Register(crate::parse::state::Entry, crate::parse::module::Kind, crate::record::RecordLayer),
-    PushScope,
-    PopScope,
+    PushScope(crate::record::RecordLayer),
+    PopScope(crate::record::RecordLayer),
     /// `end_local_scope depth`: the innermost `depth` scopes let local entries through (`setDelimitsLocal`).
-    EndLocalScope(usize),
+    EndLocalScope(usize, crate::record::RecordLayer),
     /// The scoped entries of a namespace activated (Lean's `activateScoped`).
     Activate(Name, crate::record::RecordLayer),
 }
 
 impl ParserEffect {
-    /// The environment layer of an entry or an activation.
-    pub fn layer(&self) -> Option<crate::record::RecordLayer> {
+    /// The environment layer the change was taken in.
+    pub fn layer(&self) -> crate::record::RecordLayer {
         match *self {
-            ParserEffect::Register(_, _, layer) | ParserEffect::Activate(_, layer) => Some(layer),
-            ParserEffect::PushScope | ParserEffect::PopScope | ParserEffect::EndLocalScope(_) => None,
+            ParserEffect::Register(_, _, layer) | ParserEffect::Activate(_, layer) | ParserEffect::PushScope(layer)
+            | ParserEffect::PopScope(layer) | ParserEffect::EndLocalScope(_, layer) => layer,
         }
     }
 }
@@ -421,7 +422,8 @@ impl<C: Core> Elab<C> {
             let ns = self.scope.ns;
             self.push_scope(Name::ANON, ns)?;
             let r = self.elab_command_core(&stx.args()[0]).and_then(|_| {
-                self.scope_effect(ParserEffect::EndLocalScope(1));
+                let layer = self.m.local_entry_layer();
+                self.scope_effect(ParserEffect::EndLocalScope(1, layer));
                 self.scope.simp_depth = self.scopes.last().expect("the in-command scope").saved.simp_depth;
                 let before = self.scope.local_attrs_len();
                 self.elab_nested_command(&stx.args()[2])?;
@@ -2468,6 +2470,7 @@ impl<C: Core> Elab<C> {
         if k == self.k.namespace {
             // Lean's `addNamespace`: a scope per component, its scoped entries activated.
             let id = c.arg(1).ident_name().unwrap_or(Name::ANON);
+            self.check_scope_header(id)?;
             for p in self.m.st().names.parts(id) {
                 let header = self.m.st().names.mk(Name::ANON, p);
                 let ns = self.m.st().names.mk(self.scope.ns, p);
@@ -2476,6 +2479,9 @@ impl<C: Core> Elab<C> {
             }
         } else if k == self.k.section || k == self.k.noncomputable_section {
             let id = c.arg(c.nargs() - 1).arg(0).ident_name();
+            if let Some(id) = id {
+                self.check_scope_header(id)?;
+            }
             let headers: Vec<Name> = match id {
                 Some(id) => self.m.st().names.parts(id).into_iter().map(|p| self.m.st().names.mk(Name::ANON, p)).collect(),
                 None => vec![Name::ANON],
@@ -2592,7 +2598,8 @@ impl<C: Core> Elab<C> {
         self.scope_generation += 1;
         self.scope.simp_depth = self.scopes.len();
         self.scope.ns = ns;
-        self.scope_effect(ParserEffect::PushScope);
+        let layer = self.m.local_entry_layer();
+        self.scope_effect(ParserEffect::PushScope(layer));
         Ok(())
     }
 
@@ -2601,18 +2608,29 @@ impl<C: Core> Elab<C> {
     /// parser's scopes follow the scopes it closed and opened.
     pub(crate) fn follow_lean_scopes(&mut self, outer: &[OuterScope], current: &Scope) {
         let (old, new) = (self.scopes.len(), outer.len());
+        if old == new {
+            return;
+        }
+        let layer = self.m.local_entry_layer();
         for depth in (new + 1..=old).rev() {
             self.leave_local_simp_scope(depth);
-            self.effects.parser.push(ParserEffect::PopScope);
+            self.effects.parser.push(ParserEffect::PopScope(layer));
         }
         for d in old..new {
-            self.effects.parser.push(ParserEffect::PushScope);
+            self.effects.parser.push(ParserEffect::PushScope(layer));
             let ns = outer.get(d + 1).map_or(current.ns, |o| o.saved.ns);
             if ns != outer[d].saved.ns {
-                let layer = self.m.local_entry_layer();
                 self.effects.parser.push(ParserEffect::Activate(ns, layer));
             }
         }
+    }
+
+    /// `addScopes`' check of a header: one with a numeric component (a hygienic name's macro scopes) opens no scope.
+    fn check_scope_header(&mut self, header: Name) -> R<()> {
+        if self.m.st().names.parts(header).iter().any(|p| matches!(p, crate::name::Part::Num(_))) {
+            return err("invalid scope");
+        }
+        Ok(())
     }
 
     /// Lean's `registerNamespace`: `ns` a namespace for the rest of the file, and for importers unless it is the
@@ -2637,10 +2655,10 @@ impl<C: Core> Elab<C> {
     fn scope_effect(&mut self, e: ParserEffect) {
         use super::lean_meta::ScopeOp;
         let op = match &e {
-            ParserEffect::PushScope => ScopeOp::Push,
-            ParserEffect::PopScope => ScopeOp::Pop,
+            ParserEffect::PushScope(_) => ScopeOp::Push,
+            ParserEffect::PopScope(_) => ScopeOp::Pop,
             ParserEffect::Activate(ns, _) => ScopeOp::Activate(*ns),
-            ParserEffect::EndLocalScope(depth) => ScopeOp::DelimitsLocal(*depth),
+            ParserEffect::EndLocalScope(depth, _) => ScopeOp::DelimitsLocal(*depth),
             ParserEffect::Register(..) => unreachable!("a parser entry is not a scope change"),
         };
         self.lean_meta_scope(op);
@@ -2683,7 +2701,8 @@ impl<C: Core> Elab<C> {
             // The scope's local simp theorems leave their sets.
             self.leave_local_simp_scope(self.scopes.len() + 1);
             self.scope = outer.saved;
-            self.scope_effect(ParserEffect::PopScope);
+            let layer = self.m.local_entry_layer();
+            self.scope_effect(ParserEffect::PopScope(layer));
         }
         Ok(())
     }
