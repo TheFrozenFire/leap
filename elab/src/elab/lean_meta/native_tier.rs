@@ -1,7 +1,7 @@
 //! Native code for the interpreted functions of the modules the build makes and of the dependencies, whose code the
 //! environment's library leaves to the interpreter as stock does (stock's own toolchain code is compiled ahead, a
 //! project's dependencies are interpreted). A function that runs often is compiled during the run ([`promote`]); at
-//! the end of a run, every function of a module that ran from its IR goes, with those compiled before, into one
+//! the end of a run, every function of a dependency that ran from its IR goes, with those compiled before, into one
 //! library of the module ([`consolidate`]), which later runs load before they execute.
 use super::{MetaHost, NativeMode, cache_dir, env, native_mode};
 use crate::core::Core;
@@ -230,7 +230,7 @@ pub(super) fn promote<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     }
 }
 
-/// At the end of a run: give each module whose functions ran from their IR one library of those and of the ones
+/// At the end of a run: give each dependency whose functions ran from their IR one library of those and of the ones
 /// compiled before, for later runs, in place of the module's libraries so far.
 pub(super) fn consolidate<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     let ran: Vec<O> = rt.ran_from_ir().into_iter().map(|(_, decl, _)| decl as O).filter(|&d| !d.is_null()).collect();
@@ -239,7 +239,8 @@ pub(super) fn consolidate<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     for begin in begins {
         let decls = ran.remove(&begin).unwrap_or_default();
         let im = rt.host.built_native.images.get_mut(&begin).expect("a registered image");
-        if decls.is_empty() && im.libraries <= 1 { continue; }
+        // A module the build makes is made anew by the next build: only its code that runs often is compiled.
+        if matches!(im.source, Source::Output { .. }) || decls.is_empty() && im.libraries <= 1 { continue; }
         let Some(content) = im.content() else { continue };
         let module = im.module.clone();
         let mut all: BTreeSet<u64> = im.native.clone();
