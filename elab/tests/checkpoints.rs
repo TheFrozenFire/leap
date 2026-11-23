@@ -144,18 +144,20 @@ fn restored_module_keeps_functional_induction() {
     assert_eq!(statuses(&second, &stderr), ["CompPoly"], "Bytes is restored, not elaborated");
 }
 
+/// The stand-in tests stand stock's `CompPoly.Data.Classes.LawfulBEq` in: it imports only `Mathlib.Init`, which the
+/// fixture's kernel base has.
 /// A module that fails is stood in for by stock's version, whose artifact (origin stand-in) another lane restores
 /// instead of installing stock's export again; its importer builds on it, measured on stand-ins.
 #[test]
 fn stand_in_restores_from_its_artifact() {
     let project = fixture_on_stock(&[
-        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/stand_in_failing.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/stand_in_failing.lean")),
         ("CompPoly", include_str!("fixtures/stand_in_importer.lean")),
-    ], &["CompPoly.Data.Bytes.Bias"]);
+    ], &["CompPoly.Data.Classes.LawfulBEq"]);
     let checkpoints = project.0.join("checkpoints");
     std::fs::create_dir(&checkpoints).unwrap();
     let first = project.0.join("out1");
-    run_build(&project, &first, "CompPoly.Data.Bytes.Bias", &[("LEAP_BUILD_STRIPE", "1/2".into()), ("LEAP_BUILD_CHECKPOINTS", checkpoints.clone())]);
+    run_build(&project, &first, "CompPoly.Data.Classes.LawfulBEq", &[("LEAP_BUILD_STRIPE", "1/2".into()), ("LEAP_BUILD_CHECKPOINTS", checkpoints.clone())]);
     let first_rows = rows(&first);
     assert_eq!(first_rows.len(), 1, "{first_rows:?}");
     assert_eq!(first_rows[0]["standIn"], true, "{first_rows:?}");
@@ -171,7 +173,7 @@ fn stand_in_restores_from_its_artifact() {
     assert_eq!(rows[0]["onStandIns"], true);
     let restores: Vec<_> = trace(&second).into_iter().filter(|u| u["stage"] == "restore").collect();
     assert_eq!(restores.len(), 1, "{restores:?}");
-    assert_eq!(restores[0]["module"], "CompPoly.Data.Bytes.Bias");
+    assert_eq!(restores[0]["module"], "CompPoly.Data.Classes.LawfulBEq");
 }
 
 /// A module that builds but differs from stock's is stood in for by stock's version: the row keeps that its own build
@@ -179,14 +181,14 @@ fn stand_in_restores_from_its_artifact() {
 #[test]
 fn incompatible_module_is_stood_in() {
     let project = fixture_on_stock(&[
-        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/stand_in_incompatible.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/stand_in_incompatible.lean")),
         ("CompPoly", include_str!("fixtures/stand_in_importer.lean")),
-    ], &["CompPoly.Data.Bytes.Bias"]);
+    ], &["CompPoly.Data.Classes.LawfulBEq"]);
     let out = project.0.join("out");
     let stderr = run_build(&project, &out, "CompPoly", &[]);
     let rows = rows(&out);
     let row = |m: &str| rows.iter().find(|r| r["module"] == m).unwrap_or_else(|| panic!("{m}: {rows:?}\n{stderr}"));
-    let bias = row("CompPoly.Data.Bytes.Bias");
+    let bias = row("CompPoly.Data.Classes.LawfulBEq");
     assert_eq!((&bias["status"], &bias["compatible"], &bias["standIn"]), (&"built".into(), &false.into(), &true.into()), "{bias}");
     let hash = leap_elab::artifact::of_hex(bias["artifact"].as_str().unwrap()).unwrap();
     let artifact = leap_elab::artifact::Artifact::open(&out.join("artifacts"), &hash).unwrap();
@@ -194,7 +196,7 @@ fn incompatible_module_is_stood_in() {
     let root = row("CompPoly");
     assert_eq!((&root["status"], &root["onStandIns"]), (&"built".into(), &true.into()), "{root}");
     let imports = leap_elab::artifact::Artifact::open(&out.join("artifacts"), &leap_elab::artifact::of_hex(root["artifact"].as_str().unwrap()).unwrap()).unwrap();
-    assert_eq!(imports.header.manifest.iter().find(|i| i.module == "CompPoly.Data.Bytes.Bias").map(|i| (i.hash, i.stand_in)), Some((hash, true)));
+    assert_eq!(imports.header.manifest.iter().find(|i| i.module == "CompPoly.Data.Classes.LawfulBEq").map(|i| (i.hash, i.stand_in)), Some((hash, true)));
 }
 
 fn rows(out: &std::path::Path) -> Vec<serde_json::Value> {
