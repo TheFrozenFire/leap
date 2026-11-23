@@ -123,8 +123,8 @@ impl ToKernel {
         }
         let pre = self.name(st, k, st.names.prefix(n));
         let h = match st.names.part(n) {
-            Part::Str(s) => k.env.str_name(pre, st.names.sym_str(s)),
-            Part::Num(i) => k.env.num_name(pre, i.into()),
+            Part::Str(s) => k.str_name(pre, st.names.sym_str(s)),
+            Part::Num(i) => k.num_name(pre, i.into()),
         };
         self.names.insert(n, h);
         self.log.push(Logged::Name(n));
@@ -145,7 +145,7 @@ impl ToKernel {
             LNode::Param(n) => Univ::Param(self.name(st, k, n)),
             LNode::MVar(_) => panic!("level metavariable in a term for the kernel"),
         };
-        let h = k.t.level(u);
+        let h = k.level(u);
         if lasting {
             self.levels.insert(l, h);
             self.log.push(Logged::Level(l));
@@ -239,7 +239,7 @@ impl ToKernel {
                 E::FVar(_) | E::MVar(_) => panic!("free or meta variable in a term for the kernel"),
                 E::MData(..) => unreachable!("metadata seen through"),
             };
-            let h = k.t.node(n);
+            let h = k.node(n);
             if view {
                 self.view_terms.insert(x);
             }
@@ -474,7 +474,7 @@ impl FromKernel {
             self.names.insert(n, x);
             return x;
         }
-        let x = match k.env.name_key(n).clone() {
+        let x = match k.name_key(n).clone() {
             leap_kernel::env::NameKey::Root => Name::ANON,
             leap_kernel::env::NameKey::Str(p, s) => {
                 let p = self.name(st, k, p);
@@ -493,7 +493,7 @@ impl FromKernel {
         if let Some(&x) = self.levels.get(&l) {
             return x;
         }
-        let lv = k.t.u.levels[l as usize].clone();
+        let lv = k.get_level(l);
         let x = match lv {
             Univ::Zero => crate::level::LevelStore::ZERO,
             Univ::Succ(a) => {
@@ -524,7 +524,7 @@ impl FromKernel {
             if self.exprs.contains_key(&x) {
                 continue;
             }
-            let node = k.t.nodes[x as usize].clone();
+            let node = k.get_node(x).clone();
             let kids: Vec<kt::Expr> = match &node {
                 Node::App(f, a) | Node::Lam(f, a) | Node::Pi(f, a) => vec![*f, *a],
                 Node::Let(t, v, b) => vec![*t, *v, *b],
@@ -835,7 +835,7 @@ impl Minor {
 /// The leap-kernel input a run checks against: the dependencies' trusted base and every declaration it accepted since,
 /// with the conversions between its handles and ours.
 pub struct Kernel {
-    pub input: Input,
+    input: Input,
     to: ToKernel,
 }
 
@@ -894,13 +894,13 @@ impl Kernel {
         let memo = self.to.checkpoint();
         let result = (|| {
             let prefix = st.names.of("_leap_kernel_check");
-            let mut serial = self.input.env.names.len() as u64;
+            let mut serial = self.input.name_count() as u64;
             for c in aux {
                 let name = loop {
                     let name = st.names.num(prefix, serial);
                     serial += 1;
                     let key = self.to.name(st, &mut self.input, name);
-                    if self.input.env.get(key).is_err() { break name }
+                    if self.input.get_decl(key).is_err() { break name }
                 };
                 self.to.rename(c.name, name);
             }
@@ -908,7 +908,7 @@ impl Kernel {
                 let name = st.names.num(prefix, serial);
                 serial += 1;
                 let key = self.to.name(st, &mut self.input, name);
-                if self.input.env.get(key).is_err() { break name }
+                if self.input.get_decl(key).is_err() { break name }
             };
             let query = Const { name: query_name, lparams: params.to_vec(), ty,
                 kind: Kind::Def { value, hints: Hints::Opaque, all: Block::Alone, partial: false }, unsafe_: false };
@@ -933,13 +933,13 @@ impl Kernel {
         let result = (|| {
             let mut fk = FromKernel::default();
             let prefix = st.names.of("_leap_kernel_check");
-            let mut serial = self.input.env.names.len() as u64;
+            let mut serial = self.input.name_count() as u64;
             for c in aux {
                 let (name, key) = loop {
                     let name = st.names.num(prefix, serial);
                     serial += 1;
                     let key = self.to.name(st, &mut self.input, name);
-                    if self.input.env.get(key).is_err() { break (name, key) }
+                    if self.input.get_decl(key).is_err() { break (name, key) }
                 };
                 self.to.rename(c.name, name);
                 fk.names.insert(key, c.name);
@@ -991,11 +991,6 @@ impl Kernel {
     pub fn rename(&mut self, from: Name, to: Name) {
         self.to.rename(from, to);
     }
-    /// Read export records (lean4export's, numbered apart from the input's) into the input.
-    pub fn read(&mut self, records: &str) -> Result<(), String> {
-        let text = format!("{{\"meta\":{{\"format\":{{\"version\":\"3.1.0\"}}}}}}\n{records}");
-        self.input.read(text.as_bytes(), None).map_err(|e| e.to_string())
-    }
     /// Whether the kernel's environment has a constant named `n`.
     pub fn declared(&mut self, st: &Store, n: Name) -> bool {
         let h = self.to.name(st, &mut self.input, n);
@@ -1004,8 +999,8 @@ impl Kernel {
     /// The universe parameters of the environment's constant `n`, `None` when it has none of that name.
     pub fn params(&mut self, st: &Store, n: Name) -> Option<Vec<String>> {
         let h = self.to.name(st, &mut self.input, n);
-        let c = self.input.env.get(self.input.visible_constant(h)).ok()?.clone();
-        Some(c.params.iter().map(|p| self.input.env.names[*p as usize].to_string()).collect())
+        let c = self.input.get_decl(self.input.visible_constant(h)).ok()?.clone();
+        Some(c.params.iter().map(|p| self.input.name_text(*p).to_owned()).collect())
     }
 
     /// Declare the original inductive block and read its generated constants through the typed kernel API.
@@ -1019,7 +1014,7 @@ impl Kernel {
         for t in &types {
             let h = self.to.name(st, &mut self.input, t.name);
             let h = self.input.visible_constant(h);
-            let d = self.input.env.get(h).map_err(|e| e.to_string())?;
+            let d = self.input.get_decl(h).map_err(|e| e.to_string())?;
             let leap_kernel::env::Kind::Inductive { recursive, reflexive, nested: n, .. } = d.kind else { unreachable!() };
             nested = n;
             let Kind::Induct { nparams, nindices, all, ctors, .. } = t.kind.clone() else { unreachable!() };
@@ -1034,7 +1029,7 @@ impl Kernel {
         for rec in recs {
             let h = self.to.name(st, &mut self.input, rec);
             let h = self.input.visible_constant(h);
-            let d = self.input.env.get(h).map_err(|e| e.to_string())?.clone();
+            let d = self.input.get_decl(h).map_err(|e| e.to_string())?.clone();
             let leap_kernel::env::Kind::Recursor { params, indices, motives, minors: nminors, rules, k, .. } = &d.kind else { unreachable!() };
             let ty = fk.expr(st, &mut self.input, d.ty);
             let mut rule_out = Vec::with_capacity(rules.len());
@@ -1837,7 +1832,7 @@ mod kernel_query_tests {
         assert_eq!(to.get(&st, term), None);
         let fresh = to.expr(&st, &mut k, term);
         let name = to.name(&st, &mut k, c);
-        assert_eq!(k.t.nodes[fresh as usize], Node::Const(name, kt::universe_args(&[])));
+        assert_eq!(*k.get_node(fresh), Node::Const(name, kt::universe_args(&[])));
     }
 
     #[test]
@@ -1922,7 +1917,7 @@ mod kernel_query_tests {
         let term = m.st.cnst(c.name, &[]);
         let base = {
             let worker::BuildKernel::Local(k) = m.kernel.as_ref().unwrap() else { unreachable!() };
-            (k.input.t.checkpoint(), k.input.env.names.len(), k.input.count)
+            (k.input.term_counts(), k.input.name_count(), k.input.count())
         };
         let mut bad = c.clone();
         bad.kind = Kind::Thm { value: m.st.prop(), all: Block::Alone };
@@ -1934,7 +1929,7 @@ mod kernel_query_tests {
         let ty = m.check_with_kernel(term).unwrap();
         assert!(m.defeq(ty, c.ty).unwrap());
         let worker::BuildKernel::Local(k) = m.kernel.as_ref().unwrap() else { unreachable!() };
-        assert_eq!((k.input.t.checkpoint(), k.input.env.names.len(), k.input.count), base);
+        assert_eq!((k.input.term_counts(), k.input.name_count(), k.input.count()), base);
         m.aux.clear();
         m.set_hidden_names(&[c.name]);
         assert!(m.check_with_kernel(term).is_err());
