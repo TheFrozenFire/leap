@@ -146,11 +146,11 @@ pub fn load(path: &Path, names: &mut Names) -> Option<Parsers> {
 }
 
 /// Runtime parser handles belong to this process; their declarations and graph arguments are persistent.
-pub fn bind(ps: &mut Parsers) {
+pub fn bind(ps: &mut Parsers, src: &mut super::parsers::Src) {
     let mut apps: Vec<_> = ps.g.lean_apps.iter().collect();
     apps.sort_by_key(|(_, p)| **p);
     for ((decl, args), &p) in apps {
-        let (h, _) = ps.g.lean.as_ref().expect("Lean parser runtime").eval(*decl, args).expect("restore Lean parser");
+        let (h, _) = src.lean_eval(*decl, args).expect("restore Lean parser");
         let super::engine::P::Lean(old, _, _) = &mut ps.g.nodes[p as usize] else { panic!("cached Lean parser node") };
         *old = h;
     }

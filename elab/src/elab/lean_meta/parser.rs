@@ -1,8 +1,8 @@
 //! Parsers written in Lean (Mathlib's superscripts and subscripts, its cross-reference identifiers), which leap's
-//! parser (`crate::parse`) runs from IR. [`eval_parser`] gives a declaration's `Parser`; [`run_parser_fn`] runs its
-//! function from the parser's context and state; a parser the Lean code takes as an argument is
-//! [`native_parser`], whose function calls back [`NativeParsers::run`] with the context the Lean code gives,
-//! possibly on a new input string. `ParserContext` and `ParserState` are built and read by `LeapMeta`'s
+//! parser (`crate::parse`) runs from IR. [`eval_parser`] gives a declaration's `Parser`, kept by the layer under a
+//! handle; [`run_parser_fn`] runs its function from the parser's context and state; a parser the Lean code takes as
+//! an argument is [`native_parser`], whose function calls back [`NativeParsers::run`] with the context the Lean code
+//! gives, possibly on a new input string, and the elaborator the primitive lends. `ParserContext` and `ParserState` are built and read by `LeapMeta`'s
 //! helpers (their constructors are private); syntax, source information, syntax stacks and errors here.
 //!
 //! Lean parsers receive the token trie of the active parser scope. Native callbacks recover the scope from the
@@ -24,24 +24,23 @@ use std::rc::Rc;
 
 type H<C> = MetaHost<C>;
 
-/// A parser evaluated by the interpreter and its registration information.
-pub struct LeanParser {
-    pub obj: O,
-    pub info: PInfo,
-}
-
 /// The parser's native parsers, which Lean code calls back.
-pub trait NativeParsers {
-    /// Run native parser `id` on `input` (named `file`) in context `ctx` from state `st`.
-    fn run(&mut self, id: u32, input: &str, file: &str, ctx: &Ctx, st: &mut St);
+pub trait NativeParsers<C: Core> {
+    /// Run native parser `id` on `input` (named `file`) in context `ctx` from state `st`, in elaborator `e`.
+    fn run(&mut self, e: &mut Elab<C>, id: u32, input: &str, file: &str, ctx: &Ctx, st: &mut St);
 }
 
 /// The parsing calls in progress: their native parsers and the parser contexts token tables refer to.
-#[derive(Default)]
-pub struct Parsing {
-    native: Vec<*mut dyn NativeParsers>,
+pub struct Parsing<C: Core> {
+    native: Vec<*mut dyn NativeParsers<C>>,
     ctxs: Vec<(State, Ctx)>,
     tokens: Option<(TokenTable, State)>,
+}
+
+impl<C: Core> Default for Parsing<C> {
+    fn default() -> Self {
+        Parsing { native: Vec::new(), ctxs: Vec::new(), tokens: None }
+    }
 }
 
 /// `LeapMeta`'s helpers.
@@ -108,8 +107,9 @@ fn call<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64]) -> R<O> {
     Ok(r as O)
 }
 
-/// The `Parser` of declaration `decl` applied to `args` (consumed; a nullary declaration takes none).
-pub fn eval_parser<C: Core>(e: &mut Elab<C>, decl: Name, args: &[O]) -> Result<LeanParser, String> {
+/// The `Parser` of declaration `decl` applied to `args` (consumed; a nullary declaration takes none), kept by the
+/// layer: its handle and its registration information.
+pub fn eval_parser<C: Core>(e: &mut Elab<C>, decl: Name, args: &[O]) -> Result<(u32, PInfo), String> {
     let mut m = meta(e)?;
     let rt = &mut m.rt;
     let n = lean_name(&mut rt.host, decl);
@@ -145,7 +145,8 @@ pub fn eval_parser<C: Core>(e: &mut Elab<C>, decl: Name, args: &[O]) -> Result<L
         PInfo { first, tokens, kinds }
     };
     dec(parts);
-    Ok(LeanParser { obj, info })
+    rt.host.lean_parsers.push(obj);
+    Ok(((rt.host.lean_parsers.len() - 1) as u32, info))
 }
 
 /// The `Parser` whose function runs native parser `id` (owned).
@@ -155,17 +156,18 @@ pub fn native_parser<C: Core>(e: &mut Elab<C>, id: u32) -> Result<O, String> {
     m.rt.call(f, &[bx(id as usize) as u64]).map(|o| o as O).map_err(msg)
 }
 
-/// Run parser `p`'s function on `input` (named `file`) in context `ctx` from state `st`, with `native` running the
-/// native parsers the Lean code calls.
-pub fn run_parser_fn<C: Core>(e: &mut Elab<C>, p: &LeanParser, input: &str, file: &str, ctx: &Ctx, st: &mut St, native: &mut dyn NativeParsers) -> Result<(), String> {
+/// Run the function of the parser with handle `h` on `input` (named `file`) in context `ctx` from state `st`, with
+/// `native` running the native parsers the Lean code calls.
+pub fn run_parser_fn<C: Core>(e: &mut Elab<C>, h: u32, input: &str, file: &str, ctx: &Ctx, st: &mut St, native: &mut dyn NativeParsers<C>) -> Result<(), String> {
     let mut m = meta(e)?;
     let rt = &mut m.rt;
+    let p = rt.host.lean_parsers[h as usize];
     // The callbacks run while `native` is borrowed here.
-    let native: *mut (dyn NativeParsers + '_) = native;
-    rt.host.parsing.native.push(unsafe { std::mem::transmute::<*mut (dyn NativeParsers + '_), *mut dyn NativeParsers>(native) });
+    let native: *mut (dyn NativeParsers<C> + '_) = native;
+    rt.host.parsing.native.push(unsafe { std::mem::transmute::<*mut (dyn NativeParsers<C> + '_), *mut dyn NativeParsers<C>>(native) });
     let r = tokens(rt, &ctx.scope.tokens).and_then(|tokens| {
         rt.host.parsing.ctxs.push((tokens.clone(), ctx.clone()));
-        let r = run_go(rt, p.obj, input, file, ctx, tokens, st);
+        let r = run_go(rt, p, input, file, ctx, tokens, st);
         rt.host.parsing.ctxs.pop();
         r
     });
@@ -314,9 +316,9 @@ fn native_parser_fn_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let mut st = St::new(input.len(), 0);
     inc(a[2] as O);
     decode_state(rt, a[2] as O, &mut st)?;
-    // The native parser may run Lean parsers in turn, which enter the layer.
-    rt.lend();
-    unsafe { (*native).run(id, &input, &file, &ctx, &mut st) };
+    // The native parser runs in the elaborator this primitive lends: Lean parsers it runs in turn enter the layer
+    // through the lend.
+    unsafe { (*native).run(rt.elab(), id, &input, &file, &ctx, &mut st) };
     let inp = mk_string(&input);
     let r = encode_state(rt, inp, &st)?;
     dec(inp);
