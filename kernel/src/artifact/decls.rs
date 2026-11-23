@@ -185,7 +185,7 @@ pub(super) fn write_decl(
         }
         Kind::Quot(kind) => {
             writer.byte(6);
-            writer.blob(kind.as_bytes())?;
+            writer.blob(kind.as_str().as_bytes())?;
         }
     }
     match decl.identity.as_deref() {
@@ -559,7 +559,7 @@ impl BlockReader<'_> {
             kind,
             unsafe_,
             partial,
-            identity: identity.map(Arc::new),
+            identity: identity.map(|value| Arc::new(value)),
         })
     }
 }
@@ -610,7 +610,7 @@ fn valid_universes(
         allowed.insert(params[i]);
         i += 1;
     }
-    visited.clear();
+    let mut visited = FxHashSet::default();
     while let Some(level) = levels.pop() {
         if !visited.insert(level) {
             continue;

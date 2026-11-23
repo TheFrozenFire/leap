@@ -318,7 +318,7 @@ impl<'a> Encoder<'a> {
             Node::Str(value) => {
                 self.address_literal_support(true)?;
                 self.terms.byte(9);
-                self.terms.blob(value.as_bytes())?;
+                self.terms.blob(value.as_str().as_bytes())?;
             }
             Node::Free(_) => return Err("kernel artifact term contains a free local".into()),
         }

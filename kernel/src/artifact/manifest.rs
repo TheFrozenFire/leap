@@ -69,7 +69,7 @@ pub(super) fn read(
     if reader.bytes(MAGIC.len())? != MAGIC || reader.u32()? != VERSION {
         return Err("unrecognized kernel artifact version".into());
     }
-    if reader.bytes(32)? != toolchain {
+    if reader.bytes(32)? != toolchain.as_slice() {
         return Err("kernel artifact toolchain mismatch".into());
     }
     let provenance = match reader.byte()? {
@@ -105,7 +105,7 @@ pub(super) fn read(
 fn read_import(reader: &mut Reader<'_>, import: &Installed) -> Result<()> {
     let name = reader.text()?;
     let hash = reader.bytes(32)?;
-    if name != import.name.as_ref() || hash != import.hash {
+    if name != import.name.as_ref() || hash != import.hash.as_slice() {
         return Err("kernel artifact import manifest mismatch".into());
     }
     Ok(())
