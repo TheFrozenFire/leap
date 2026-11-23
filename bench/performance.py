@@ -1,16 +1,23 @@
-"""Compare guard-closure instructions and peak memory (the build cgroup's peak anonymous memory) for guards and full projects."""
+"""Compare the 8-core span (span.py) and peak memory (the build cgroup's peak anonymous memory) of guard closures and full
+projects. Per-module instructions and peak PSS are diagnostics, and what stock-cost trailers name."""
 from dataclasses import dataclass
 import json
 import subprocess
 from pathlib import Path
 
-# Relative and absolute bounds in percent and the metric's native unit.
+import span
+
+# Relative and absolute bounds of a closure's or project's metric, in percent and the metric's native unit.
 LIMITS = {
-    'instructions': (1, 1_000_000),
+    'span': (1, 1_000_000),
     'memory': (3, 16 * 1024 * 1024),
 }
+PROJECT_SPAN = 'project-span'
 PROJECT_MEMORY = 'project-memory'
-PERFORMANCE_ITEMS = {*LIMITS, PROJECT_MEMORY}
+PROJECT_METRIC = {PROJECT_SPAN: 'span', PROJECT_MEMORY: 'memory'}
+PERFORMANCE_ITEMS = {*LIMITS, *PROJECT_METRIC}
+# Per-module metrics, for diagnostics and stock-cost trailers.
+MODULE_METRICS = ('instructions', 'memory')
 
 
 @dataclass(frozen=True)
@@ -35,7 +42,8 @@ class Change:
         return self.after - self.before
 
     def report(self):
-        unit = 'instructions' if self.metric == 'instructions' else 'bytes peak memory'
+        unit = {'instructions': 'instructions', 'span': f'instructions of {span.CORES}-core span',
+                PROJECT_SPAN: f'instructions of {span.CORES}-core span'}.get(self.metric, 'bytes peak memory')
         credit = f', {self.allowed:,} justified' if self.allowed else ''
         return f'{self.scope}: {self.increase:+,} {unit} ({self.before:,} → {self.after:,}, {100 * self.increase / self.before:+.2f}%{credit})'
 
@@ -63,7 +71,7 @@ def compare(before, after, projects):
         for module in sorted(a.keys() & b.keys()):
             if not (own(a[module]) and own(b[module])):
                 continue
-            for metric in LIMITS:
+            for metric in MODULE_METRICS:
                 old, new = measurement(a[module], metric), measurement(b[module], metric)
                 if old is not None and new is not None:
                     yield Change(metric, project, module, old, new)
@@ -72,6 +80,12 @@ def compare(before, after, projects):
 def stock_allowance(change, costs):
     bound, _ = costs.get(change.item, (0, ''))
     return min(max(0, change.increase), bound)
+
+
+def build_span(directory):
+    """A build's 8-core span, from its trace.jsonl."""
+    path = directory / 'trace.jsonl'
+    return span.span(span.read(path)) if path.is_file() else None
 
 
 def peak(directory):
@@ -106,10 +120,9 @@ def project_changes(before_dir, after_dir, projects, costs):
         if not a or a.keys() != b.keys() or not all(own(a[m]) and own(b[m]) for m in a):
             continue
         modules = list(compare(before, after, {project}))
-        instructions = [c for c in modules if c.metric == 'instructions']
-        if len(instructions) == len(a):
-            yield Change('instructions', project, None, sum(c.before for c in instructions),
-                         sum(c.after for c in instructions), sum(stock_allowance(c, costs) for c in instructions))
+        old, new = build_span(before_dir / 'files' / project), build_span(after_dir / 'files' / project)
+        if old is not None and new is not None:
+            yield Change('span', project, None, old, new, span_allowance(modules, costs, new - old))
 
         before_peak = peak(before_dir / 'files' / project)
         directory = after_dir / 'files' / project
@@ -119,24 +132,33 @@ def project_changes(before_dir, after_dir, projects, costs):
             yield Change('memory', project, None, before_peak, after_peak, peak_allowance(directory, allowances))
 
 
-def full_memory_changes(before_dir, after_dir, projects, costs):
-    """Compare complete builds of the same cohort, including projects with incompatible modules."""
+def span_allowance(modules, costs, increase):
+    """The part of a span's increase that the modules' instruction stock costs justify: a module's extra instructions
+    lengthen the span by at most their number."""
+    return min(max(0, increase), sum(stock_allowance(c, costs) for c in modules if c.metric == 'instructions'))
+
+
+def full_changes(before_dir, after_dir, projects, costs):
+    """Compare complete builds of the same cohort, including projects with incompatible modules: their span and peak
+    memory."""
     before, after = files(before_dir), files(after_dir)
     for project in sorted(projects & before.keys() & after.keys()):
         a, b = before[project], after[project]
         if not a or a.keys() != b.keys():
             continue
-        old = peak(before_dir / 'files' / project)
+        modules = list(compare(before, after, {project}))
         directory = after_dir / 'files' / project
-        new = peak(directory)
+        old, new = build_span(before_dir / 'files' / project), build_span(directory)
         if old is not None and new is not None:
-            allowances = {c.module: stock_allowance(c, costs)
-                          for c in compare(before, after, {project}) if c.metric == 'memory'}
+            yield Change(PROJECT_SPAN, project, None, old, new, span_allowance(modules, costs, new - old))
+        old, new = peak(before_dir / 'files' / project), peak(directory)
+        if old is not None and new is not None:
+            allowances = {c.module: stock_allowance(c, costs) for c in modules if c.metric == 'memory'}
             yield Change(PROJECT_MEMORY, project, None, old, new, peak_allowance(directory, allowances))
 
 
 def regression(change):
-    percent, floor = LIMITS['memory' if change.metric == PROJECT_MEMORY else change.metric]
+    percent, floor = LIMITS[PROJECT_METRIC.get(change.metric, change.metric)]
     increase = change.increase - change.allowed
     return increase > floor and 100 * increase > change.before * percent
 
@@ -158,7 +180,7 @@ def stock_costs(repo, base, head):
             if len(fields) != 5:
                 raise ValueError(f'invalid stock cost trailer: {line}')
             project, module, metric, amount, reason = fields
-            if metric not in LIMITS or not amount.isascii() or not amount.isdecimal() or int(amount) <= 0:
+            if metric not in MODULE_METRICS or not amount.isascii() or not amount.isdecimal() or int(amount) <= 0:
                 raise ValueError(f'invalid stock cost trailer: {line}')
             key = f'{metric} {project} {module}'
             bound = int(amount)

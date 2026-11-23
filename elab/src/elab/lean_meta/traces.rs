@@ -31,6 +31,23 @@ pub(crate) fn finish_profile<C: Core>(elab: &mut Elab<C>, name: &str) -> Result<
 #[derive(Default)]
 pub(in crate::elab) struct Traces(Option<Box<Captured>>);
 
+/// The `TraceElem`s of the array `traces` (borrowed) a Lean run added, the current command's.
+pub(super) fn retain_frame_traces<C: Core>(rt: &mut Rt<MetaHost<C>>, traces: O) -> lean_rt::interp::R<()> {
+    let n = unsafe { array_size(traces) };
+    if n == 0 { return Ok(()); }
+    let mut captured = rt.elab().traces.0.take().unwrap_or_default();
+    let mut result = Ok(());
+    for i in 0..n {
+        let t = unsafe { array_get(traces, i) };
+        match captured.objects.copy(rt, unsafe { Ref::from_raw(t) }) {
+            Ok(copy) => captured.entries.push(env::State(copy.into_raw())),
+            Err(e) => { result = Err(e); break; }
+        }
+    }
+    rt.elab().traces.0 = Some(captured);
+    result
+}
+
 #[derive(Default)]
 struct Captured {
     entries: Vec<env::State>,

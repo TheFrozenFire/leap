@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """board.py's counts; run with `python3 -m unittest discover -s bench/file-build`."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -16,7 +17,14 @@ class Board(unittest.TestCase):
             baseline = Path(d) / 'baseline' / 'project'
             baseline.mkdir(parents=True)
             (baseline / 'baseline.jsonl').write_text(''.join(json.dumps(dict(module=r['module'], ok=True, instructions=6_000_000_000)) + '\n' for r in records))
-            return subprocess.check_output(['python3', str(Path(__file__).with_name('board.py')), d, str(baseline.parent)], text=True)
+            # The project's import graph, for stock's span: no module imports another.
+            export = Path(d) / 'scratch/verif-elab/project-env/modules'
+            export.mkdir(parents=True)
+            modules = list(dict.fromkeys(r['module'] for r in records))
+            (export / 'modules.txt').write_text(''.join(f'{m}\n' for m in modules))
+            (export / 'imports.txt').write_text('\n' * len(modules))
+            return subprocess.check_output(['python3', str(Path(__file__).with_name('board.py')), d, str(baseline.parent)],
+                                           text=True, env=dict(os.environ, SCRATCH=str(Path(d) / 'scratch')))
 
     def built(self, **fields):
         r = dict(module='M', status='built', compatible=True, onStandIns=False,
@@ -41,6 +49,7 @@ class Board(unittest.TestCase):
         text = self.board([self.built(instructions=costs)])
         self.assertIn('| compile | 3.00 |', text)
         self.assertIn('| geomean of stock over ours | 1.5x |', text)
+        self.assertIn('| stock 8-core span (G) | 6.00 |', text)
 
 
 if __name__ == '__main__':

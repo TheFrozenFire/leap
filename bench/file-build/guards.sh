@@ -23,7 +23,7 @@ cached() {
   [ "$(cat "$out/key" 2>/dev/null)" = "$key" ] || return 1
   local project artifact
   for project in comppoly compstark aeneas; do
-    for artifact in status.jsonl memory.json memory-samples.jsonl; do
+    for artifact in status.jsonl memory.json memory-samples.jsonl trace.jsonl; do
       [ -s "$out/files/$project/$artifact" ] && [ -s "$out/reference/files/$project/$artifact" ] || return 1
     done
   done
