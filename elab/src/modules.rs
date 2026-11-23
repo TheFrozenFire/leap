@@ -581,6 +581,34 @@ mod tests {
     }
 
     #[test]
+    fn unrelated_realizations_get_their_own_declaration_slots() {
+        let mut meta = crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let first = meta.st.names.of("First");
+        let second = meta.st.names.of("Second");
+        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(),
+            by_name: FxHashMap::default().into(), imports: vec![].into(), is_module: vec![].into(),
+            of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+        modules.add_module(first, &[], true);
+        modules.add_module(second, &[], true);
+        meta.modules = Some(modules);
+        let name = meta.st.names.of("realized");
+        let declaration = Const { name, lparams: vec![], ty: meta.st.prop(), kind: Kind::Axiom, unsafe_: false };
+
+        meta.enter_module(first);
+        meta.add_const(declaration.clone(), Exported::AsIs);
+        let original = meta.env.index_of(name).unwrap();
+        meta.enter_module(second);
+        assert!(!meta.adopt_const(&declaration, Exported::AsIs));
+        meta.add_const(declaration, Exported::AsIs);
+        let second_copy = meta.env.index_of(name).unwrap();
+        assert_ne!(original, second_copy);
+        meta.enter_module(first);
+        assert_eq!(meta.env.index_of(name), Some(original));
+        meta.enter_module(second);
+        assert_eq!(meta.env.index_of(name), Some(second_copy));
+    }
+
+    #[test]
     fn exposed_body_uses_public_paths_and_all_realizing_owners() {
         let mut st = Store::empty();
         let nat = st.names.of("Nat");

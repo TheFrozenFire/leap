@@ -34,11 +34,10 @@ impl<C: Core> crate::elab::Elab<C> {
 
 /// `f` in the caller's Core context and state, the constants it adds published to Lean's environment.
 pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f: impl FnOnce(&mut crate::elab::Elab<C>) -> crate::meta::R<T>) -> R<crate::meta::R<T>> {
-    let (consts, aux, replayed) = {
-        let e = rt.elab();
-        (e.effects.consts.len(), e.aux_decls.len(), e.replayed.len())
-    };
+    // Marked in the caller's environment, after what it went back from left (`with_core`).
+    let mut marks = (0, 0, 0);
     let r = super::options::with_core(rt, ctx, state, |e| {
+        marks = (e.effects.consts.len(), e.aux_decls.len(), e.replayed.len());
         let saved_ctx = e.m.lctx();
         let saved_transparency = e.m.transparency();
         e.m.set_lctx(crate::meta::Ctx(0));
@@ -50,6 +49,7 @@ pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f:
         e.m.set_transparency(saved_transparency);
         r
     })?;
+    let (consts, aux, replayed) = marks;
     let added: Vec<Name> = {
         let e = rt.elab();
         let mut added: Vec<Name> = e.effects.consts[consts..].iter().map(|c| c.name).collect();
