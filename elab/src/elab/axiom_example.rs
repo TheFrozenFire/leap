@@ -23,6 +23,12 @@ impl<C: Core> Elab<C> {
         self.set_exporting(!private);
         self.add_builtin_declaration_ranges(name, c);
         let decl_id = d.arg(1);
+        // `Term.expandDeclId`'s short name, in the namespace `expandNamespacedDeclaration` enters.
+        let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
+        let base = self.m.st().names.erase_macro_scopes(id);
+        let namespaced = !self.m.st().names.prefix(base).is_anon() && self.m.st().names.root(base) != self.m.k().root_prefix;
+        let short = self.short_decl_name(&decl_id, id, namespaced, mods.arg(3).has_atom("protected"))?;
+        self.check_not_section_var(c, short)?;
         let mut user_univs = self.scope.univs.clone();
         if decl_id.arg(1).nargs() > 0 {
             user_univs.extend(decl_id.arg(1).arg(1).args().iter().filter_map(|u| u.ident_name()));
@@ -80,6 +86,9 @@ impl<C: Core> Elab<C> {
             Ok(xs)
         })?;
         let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
+        // `scopeLevelNames`: those of the scope and the section variables, not the axiom's own.
+        let explicit = &user_univs[self.scope.univs.len()..];
+        let scope_univs: Vec<Name> = self.level_names.iter().copied().filter(|u| !explicit.contains(u)).collect();
         let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
         let ty_stx = sig.arg(1).arg(1);
         let ((xs, ty), autos) = self.with_deprecation_attrs(attrs, |me| me.with_auto_bound(|me| me.elab_binders_then(&binders, |me, xs| {
@@ -98,7 +107,7 @@ impl<C: Core> Elab<C> {
         if self.m.st().ex.has_any_mvar(ty) {
             return self.throw_msg(crate::md!["don't know how to synthesize placeholder in the axiom's type: ", ty]);
         }
-        let lparams = self.sort_level_params(user_univs, &[ty]);
+        let lparams = self.sort_level_params(&scope_univs, user_univs, &[ty])?;
         Ok((lparams, ty))
     }
 
