@@ -5057,6 +5057,16 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let msg = format!("attribute {attr}: Lean's code adds {}, which must be the native elaborator's", names.join(", "));
         return super::boundary::meta_error(rt, &msg);
     }
+    // `addDeclCore`'s asynchronous path for a single definition, theorem, opaque or axiom under `Elab.async`: the
+    // kernel check runs on a branch (`wrapAsyncAsSnapshot`), the caller's declaration name generator moving past the
+    // child it takes (`mkChild`).
+    let opts = State(rt.call_borrowing(rt.host.fns.core_options, &[a[2]])? as O);
+    let key = State(lean_rt::images::mk_name("Elab.async"));
+    let async_default = rt.elab().m.opts().elab_async;
+    let async_check = aux.len() == 1 && super::options::bool_value(opts.0, key.0, u64::from(async_default)) != 0;
+    if async_check {
+        advance_decl_ngen(a[3] as O)?;
+    }
     // From a command elaborator: the module's constants, exported as the environment's `isExporting` and the
     // call's `forceExpose` say (`addDecl (decl) (forceExpose)` and the Core context and state).
     if rt.host.command && rt.host.realizing.is_empty() {
@@ -5074,12 +5084,8 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let force = a[1] & 1 != 0;
         let env = unsafe { ctor_get(*cell_val(state), 0) };
         let exporting = unsafe { *ctor_scalar(env, 8, 0) } != 0;
-        let opts = State(rt.call_borrowing(rt.host.fns.core_options, &[a[2]])? as O);
-        let key = State(lean_rt::images::mk_name("Elab.async"));
         // The native file builder sets the default checking mode. An interpreted command may
         // override it around `addDecl` to observe a kernel exception before it continues.
-        let async_default = rt.elab().m.opts().elab_async;
-        let async_check = aux.len() == 1 && super::options::bool_value(opts.0, key.0, u64::from(async_default)) != 0;
         let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
         let elab = rt.elab();
         // The kernel's refusal, which Lean code receives as `throwKernelException`'s error.
