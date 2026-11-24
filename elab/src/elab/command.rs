@@ -2051,8 +2051,9 @@ impl<C: Core> Elab<C> {
                 }
                 return if super::lean_meta::in_file_build() { self.other_attr(decl, inst, &name) } else { Ok(()) };
             }
-            // Documentation is added by the declaration's documentation handler.
-            "inherit_doc" => return Ok(()),
+            "inherit_doc" => return if super::lean_meta::in_file_build() {
+                self.lean_attribute(decl, inst, &name)
+            } else { Ok(()) },
             "deprecated" => return if super::lean_meta::in_file_build() {
                 self.lean_attribute(decl, inst, &name)
             } else { Ok(()) },
