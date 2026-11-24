@@ -389,7 +389,7 @@ struct TaskCalls<C: Core> {
     realizing: Vec<Option<crate::name::Name>>,
     command: bool,
     command_aux: usize,
-    branch_hidden: crate::meta::BranchHidden,
+    branch_view: crate::meta::BranchView,
     adds_native: Option<String>,
     eval_envs: Vec<O>,
     eval_envs_held: Vec<Obj>,
@@ -434,7 +434,7 @@ impl<C: Core> TaskContext<C> {
                 realizing: h.realizing.clone(),
                 command: h.command,
                 command_aux: h.command_aux,
-                branch_hidden: Default::default(),
+                branch_view: Default::default(),
                 adds_native: h.adds_native.clone(),
                 eval_envs: h.eval_envs.clone(),
                 eval_envs_held: held,
@@ -499,7 +499,7 @@ impl<C: Core> TaskContext<C> {
         // Native code holds the cell; the task's Lean caller is its value.
         c.core_state = h.core_state.replace(c.core_state);
         // The engine's view of the module's constants is the running native call's.
-        c.branch_hidden = h.elab_held().m.replace_branch_hidden(std::mem::take(&mut c.branch_hidden));
+        c.branch_view = h.elab_held().m.replace_branch_view(std::mem::take(&mut c.branch_view));
         let e = &mut self.elaboration;
         swap(&mut h.hs.renamed, &mut e.renamed);
         swap(&mut h.hs.lmvar_log, &mut e.lmvar_log);
@@ -668,10 +668,13 @@ pub(crate) struct Logged {
     pub record: crate::record::Record,
     /// The environment layer the record was taken in.
     layer: crate::record::RecordLayer,
+    /// The constants epoch the meta layer was at when the record was taken (`env::Exts::set_epoch`).
+    epoch: usize,
     lean_entries: std::cell::OnceCell<env::State>,
 }
+/// A module's records in the order they were logged (by increasing id), with the id of the latest, or 0.
 #[derive(Clone, Default)]
-struct RecordLog { key: RecordKey, entries: im::Vector<std::rc::Rc<Logged>> }
+struct RecordLog { key: RecordKey, last: usize, entries: im::Vector<std::rc::Rc<Logged>> }
 type Records = im::HashMap<String, RecordLog, rustc_hash::FxBuildHasher>;
 
 /// Persistent extension states and record logs at a native backtracking point. Runtime handles and fresh-name
@@ -712,9 +715,18 @@ pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoin
         };
         if current { return; }
     }
+    // The records logged since the checkpoint leave the log: those after the latest one it kept, of each module.
+    let removed: Vec<std::rc::Rc<Logged>> = RECORDS.with(|r| {
+        let current = r.borrow();
+        current.iter().flat_map(|(module, log)| {
+            let kept = saved.records.get(module).and_then(|l| l.entries.last()).map_or(0, |l| l.id);
+            log.entries.iter().rev().take_while(move |l| l.id > kept).cloned()
+        }).collect()
+    });
     RECORDS.with(|r| r.replace(saved.records.clone()));
     let Some(m) = &mut entered else { return };
     env::restore_checkpoint(&mut m.rt.host.exts, saved.runtime.as_ref().map(|(view, _)| view));
+    env::retire_rolled_back(&mut m.rt.host.exts, removed);
     if let Some((_, Some((cell, env)))) = &saved.runtime
         && m.rt.host.core_state.get() == Some(*cell)
     {
@@ -738,6 +750,8 @@ thread_local! {
     /// The records of a file build's own modules whose entries the module states of extensions take (simp sets,
     /// `grind`, `ext`, …), by module, in the order the modules added them.
     static RECORD_REVISION: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The meta layer's current constants epoch, which the records logged now are taken at.
+    static LOG_EPOCH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static RECORDS: std::cell::RefCell<Records> = std::cell::RefCell::new(Records::default());
     /// The syntax kinds with a `[term_elab]` of a dependency outside Lean's core or of a module of the build: those
     /// whose elaborators run before the builtin one (`elabUsingElabFns`, the latest first).
@@ -782,10 +796,11 @@ fn push_record(module: String, rec: &crate::record::Record, layer: crate::record
         let revision = RECORD_REVISION.get() + 1;
         RECORD_REVISION.set(revision);
         let entry = std::rc::Rc::new(Logged {
-            id: revision as u64, record: rec.clone(), layer, lean_entries: Default::default(),
+            id: revision as u64, record: rec.clone(), layer, epoch: LOG_EPOCH.get(), lean_entries: Default::default(),
         });
         log.entries.push_back(entry.clone());
         log.key = RecordKey { count: log.entries.len(), revision };
+        log.last = revision;
         entry
     })
 }
@@ -799,7 +814,8 @@ fn drop_logged(module: &str, dropped: &impl Fn(crate::record::RecordLayer) -> bo
         let removed: Vec<_> = log.entries.iter().filter(|l| dropped(l.layer)).cloned().collect();
         let revision = RECORD_REVISION.get() + 1;
         RECORD_REVISION.set(revision);
-        *log = RecordLog { key: RecordKey { count: kept.len(), revision }, entries: kept };
+        let last = kept.last().map_or(0, |l| l.id as usize);
+        *log = RecordLog { key: RecordKey { count: kept.len(), revision }, last, entries: kept };
         removed
     })
 }
@@ -811,7 +827,7 @@ pub fn drop_records(module: &str) {
         if let Some(log) = r.borrow_mut().get_mut(module) {
             let revision = RECORD_REVISION.get() + 1;
             RECORD_REVISION.set(revision);
-            *log = RecordLog { key: RecordKey { count: 0, revision }, entries: im::Vector::new() };
+            *log = RecordLog { key: RecordKey { count: 0, revision }, last: 0, entries: im::Vector::new() };
         }
     });
 }
@@ -964,7 +980,7 @@ pub(super) fn take_up_before_native<C: Core>(rt: &mut Rt<MetaHost<C>>, state_ref
     let layer = layers::enter(rt);
     let taken_up = rt.elab().take_records(lean_records(&out));
     env::hold_logged(rt, &versions);
-    layers::leave_into(rt, layer, state_ref)?;
+    layers::leave_into(rt, layer, state_ref);
     taken_up.map_err(|x| Trap(format!("meta layer: Lean code's records before native work: {x:?}")))
 }
 
@@ -980,6 +996,11 @@ fn record_extension<C: Core>(rt: &mut Rt<MetaHost<C>>, name: &str) -> lean_rt::i
     Ok(rt.host.record_exts.as_ref().expect("record extensions").iter().any(|n| n == name))
 }
 
+/// The constants epoch the records logged from now on are taken at.
+fn set_log_epoch(epoch: usize) {
+    LOG_EPOCH.set(epoch);
+}
+
 /// The revision of the latest change to the record logs.
 pub(crate) fn record_revision() -> usize {
     RECORD_REVISION.get()
@@ -987,14 +1008,15 @@ pub(crate) fn record_revision() -> usize {
 
 /// The revision that logged the latest record `module`'s log holds, or 0.
 fn last_record(module: &str) -> usize {
-    RECORDS.with(|r| r.borrow().get(module).and_then(|log| log.entries.last().map(|l| l.id as usize)).unwrap_or(0))
+    RECORDS.with(|r| r.borrow().get(module).map_or(0, |log| log.last))
 }
 
-/// The records of `module` logged after revision `revision` that its log still holds, in order.
-fn records_after(module: &str, revision: usize) -> Vec<std::rc::Rc<Logged>> {
-    RECORDS.with(|r| r.borrow().get(module).map(|log| {
-        let kept = log.entries.iter().rev().take_while(|l| l.id as usize > revision).count();
-        log.entries.skip(log.entries.len() - kept).into_iter().collect()
+/// The records of `module` logged after revision `revision` that its log still holds, in order: a slice sharing the
+/// log's nodes.
+fn records_after(module: &str, revision: usize) -> im::Vector<std::rc::Rc<Logged>> {
+    RECORDS.with(|r| r.borrow().get(module).filter(|log| log.last > revision).map(|log| {
+        let from = log.entries.binary_search_by(|l| (l.id as usize).cmp(&revision)).map_or_else(|k| k, |k| k + 1);
+        log.entries.skip(from)
     }).unwrap_or_default())
 }
 
@@ -2182,43 +2204,60 @@ pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, en
 }
 
 /// Native work for Lean code whose Core state reference is `state` (borrowed) begins: the engine sees the module's
-/// constants that the caller's environment sees and no others (`Meta::replace_branch_hidden`), so that its lookups and
+/// constants that the caller's environment sees and no others (`Meta::replace_branch_view`), so that its lookups and
 /// caches (matchers, auxiliary lemmas) find what that environment has. Nothing leaves: a constant of an environment
 /// Lean code went back from is found again when Lean code returns to an environment that sees it. The view before,
 /// which `leave_caller` restores.
-pub(super) fn enter_caller<C: Core>(rt: &mut Rt<MetaHost<C>>, state: O) -> crate::meta::BranchHidden {
+pub(super) fn enter_caller<C: Core>(rt: &mut Rt<MetaHost<C>>, state: O) -> crate::meta::BranchView {
     let env = unsafe { ctor_get(*cell_val(state), 0) };
     let hidden = if env::engine_environment(env) { env::hidden_constants(rt, env) } else { Default::default() };
-    rt.elab().m.replace_branch_hidden(hidden)
+    rt.elab().m.replace_branch_view(hidden)
 }
 
 /// The end of the native work `enter_caller` began: the view `outer` again.
-pub(super) fn leave_caller<C: Core>(rt: &mut Rt<MetaHost<C>>, outer: crate::meta::BranchHidden) {
-    rt.elab().m.replace_branch_hidden(outer);
+pub(super) fn leave_caller<C: Core>(rt: &mut Rt<MetaHost<C>>, outer: crate::meta::BranchView) {
+    rt.elab().m.replace_branch_view(outer);
 }
 
-/// Constants `names` of the module that the engine's view hides (`enter_caller`) leave, for constants of the same
-/// names the work adds in the caller's environment: a name is one constant of the module.
-pub(super) fn retire_hidden<C: Core>(rt: &mut Rt<MetaHost<C>>, names: &[Name]) -> Result<(), String> {
-    let hidden: Vec<Name> = names.iter().copied().filter(|&n| rt.elab().m.branch_hides(n)).collect();
+/// Constants of `names` that the engine's view hides (`enter_caller`), which the work adds again in the caller's
+/// environment: the new constants are installations of their own, which the caller's environment and those that
+/// follow from it see, and the earlier ones stay for the environments that have them. The kernel takes the earlier
+/// ones back before checking the new ones, as Lean code that retries with declarations of the same names has it.
+pub(super) fn supersede_hidden<C: Core>(rt: &mut Rt<MetaHost<C>>, names: &[Name]) -> Result<(), String> {
+    let hidden: Vec<Name> = names.iter().copied().filter(|&n| rt.elab().m.branch_hides(n) && rt.elab().m.env().index_of(n).is_some()).collect();
     if hidden.is_empty() {
         return Ok(());
     }
-    let retired = env::retract_bindings(rt, &hidden).map_err(|Trap(t)| t)?;
-    forget_dropped(rt, retired)?;
-    let m = &mut rt.elab().m;
-    for n in hidden { m.unhide_branch(n); }
-    Ok(())
+    env::supersede_bindings(rt, &hidden).map_err(|Trap(t)| t)?;
+    rt.elab().m.retract_declarations(&hidden).map_err(|e| format!("{e:?}"))
 }
 
 /// `forget_unseen`'s constants, with their auxiliary declarations.
 pub(super) fn forget_unseen_constants<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
-    let (dropped, held) = env::dropped_constants(rt, epoch0, env).map_err(|Trap(t)| t)?;
+    let mut dropped = env::dropped_constants(rt, epoch0, env).map_err(|Trap(t)| t)?;
+    // A realization lives in the context of the constant it was realized for (`realizeConst`'s `forConst`): those of
+    // the constants that leave go with them, held or not, as Lean's environment drops them together.
+    let left = rt.elab().realizations_leaving_with(&dropped.gone);
+    if !left.is_empty() {
+        env::retract_bindings(rt, &left).map_err(|Trap(t)| t)?;
+        rt.elab().forget_realizations(&left);
+        dropped.held.retain(|n| !left.contains(n));
+        dropped.gone.extend(left);
+    }
     // The realizations the environment left are not the module's unless a request replays them into it.
-    for n in held {
+    for n in dropped.held {
         rt.elab().hold_realization(n);
     }
-    forget_dropped(rt, dropped)
+    // A name whose later installation left: the module's constant is the earlier one the environment has again, and
+    // the later one's entry leaves the module's constants.
+    for (n, kept) in dropped.superseded {
+        rt.elab().m.repoint_const(n, kept)?;
+        let consts = &mut rt.elab().effects.consts;
+        if let Some(last) = consts.iter().rposition(|c| c.name == n) {
+            consts.remove(last);
+        }
+    }
+    forget_dropped(rt, dropped.gone)
 }
 
 /// Constants `dropped`, whose bindings left, leave the engine with their auxiliary declarations.
@@ -2982,7 +3021,14 @@ impl<C: Core> Elab<C> {
     /// Lean's `compileDecls` on the definitions the command compiles (`compile_queue`), now in the environment: in a
     /// file build, which runs their code; a corpus run gates declarations without it.
     pub(super) fn lean_meta_compile(&mut self) -> R<()> {
-        let mut groups = std::mem::take(&mut self.compile_queue);
+        self.compile_queued(self.compile_queue.len())
+    }
+
+    /// Lean's `compileDecls` on the first `n` definitions of the compile queue, with the code generation hints applied
+    /// so far.
+    pub(super) fn compile_queued(&mut self, n: usize) -> R<()> {
+        let rest = self.compile_queue.split_off(n);
+        let mut groups = std::mem::replace(&mut self.compile_queue, rest);
         // Lean's `compileDecls` compiles nothing unless every name is in the environment (one an elaboration
         // attempt added and then rolled back is not).
         groups.retain(|(g, _)| g.iter().all(|&n| self.m.env().get(n).is_some()));
@@ -3878,6 +3924,24 @@ impl<C: Core> Elab<C> {
         r.or_else(|Trap(t)| err(format!("meta layer: cbvData: {t}")))
     }
 
+    /// Native work whose environment is discarded afterwards (an `example`, which Lean elaborates without modifying the
+    /// environment) runs at a constants epoch of its own, after the checkpoint it goes back to: the environments Lean
+    /// code makes in it are told apart from those after `restore_environment`, and keep what they saw. The branch's
+    /// epoch, for `retire_discarded`.
+    pub(super) fn enter_discarded_branch(&mut self) -> Option<usize> {
+        let mut meta = Meta::enter(self)?;
+        Some(env::enter_branch(&mut meta.rt))
+    }
+
+    /// The constants `names` of the discarded branch at constants epoch `epoch` leave with it: the environments Lean
+    /// code keeps from it (a message's) keep them. Runs before the branch's constants go.
+    pub(super) fn retire_discarded(&mut self, names: &[crate::name::Name], epoch: usize) -> R<()> {
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let r = env::retire_discarded(&mut meta.rt, names, epoch);
+        drop(meta);
+        r.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
+    }
+
     /// Run attribute `n`'s handler on `decl` through `LeapMeta.runAttribute`: the records of what it adds, `None` when
     /// it rejects its syntax.
     /// An auxiliary declaration made for Lean code a Lean command runs (an auxiliary lemma or a matcher, which Lean's
@@ -3943,21 +4007,22 @@ impl<C: Core> Elab<C> {
         Ok((c, export))
     }
 
-    /// `retire_hidden` of the constants the engine's view hides among `names`, which the elaborator adds next.
-    pub(in crate::elab) fn retire_hidden_names(&mut self, names: &[crate::name::Name]) -> R<()> {
+    /// `supersede_hidden` of the constants the engine's view hides among `names`, which the elaborator adds next.
+    pub(in crate::elab) fn supersede_hidden_names(&mut self, names: &[crate::name::Name]) -> R<()> {
         if !names.iter().any(|&n| self.m.branch_hides(n)) {
             return Ok(());
         }
         let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
-        retire_hidden(&mut meta.rt, names).map_err(crate::meta::Ex::error)
+        supersede_hidden(&mut meta.rt, names).map_err(crate::meta::Ex::error)
     }
 
     pub(super) fn publish_lean_const(&mut self, c: crate::env::Const, export: crate::modules::Exported) -> R<()> {
         let name = c.name;
-        self.retire_hidden_names(&[name])?;
+        self.supersede_hidden_names(&[name])?;
         self.note_added(name);
-        // The kernel's `alreadyDeclared`: a constant of the name this module sees.
-        if self.m.sees_name(name) {
+        // The kernel's `alreadyDeclared`: a constant of the name this module sees, as the caller's environment has
+        // the module's constants.
+        if self.m.sees_name_in_view(name) {
             return err(format!("(kernel) constant has already been declared '{}'", self.m.st_ref().names.display(name)));
         }
         self.m.add_const(c, export);
@@ -4071,7 +4136,7 @@ impl<C: Core> Elab<C> {
             k
         };
         let named: Vec<crate::name::Name> = types.iter().flat_map(|(t, _, cs)| std::iter::once(*t).chain(cs.iter().map(|(c, _)| *c))).collect();
-        self.retire_hidden_names(&named)?;
+        self.supersede_hidden_names(&named)?;
         let st = self.m.st_ref();
         if types.iter().any(|(_, t, cs)| std::iter::once(t).chain(cs.iter().map(|(_, c)| c)).any(|&e| st.has_fvar(e) || st.has_mvar(e))) {
             return err("addDecl from Lean code: an inductive type with free variables or metavariables");

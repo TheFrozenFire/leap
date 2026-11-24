@@ -15,7 +15,7 @@ export LEAP_LEAN_PATH="$(cat "$corpus/comppoly-env/lean-path.txt"):$here/lean-me
 "$s/heavy-run" timeout 180 systemd-run --user --slice=leap.slice --scope -q -p MemoryMax=16G -E LEAP_LEAN_PATH \
   "$bin" build "$here/meta-options-regress" \
   "$corpus/comppoly-env/modules" "$corpus/comppoly-env/meta" \
-  "$s/parse/stock/comppoly/export.jsonl" "$s/kernel-deps/comppoly.ndjson" "$out/build" \
+  "$s/parse/stock/comppoly/export.jsonl" "$out/build" \
   CompPoly > "$out/run.log" 2>&1
 python3 - "$out" "$here/meta-options-regress" <<'PY'
 import json, sys

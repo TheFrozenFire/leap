@@ -699,6 +699,20 @@ impl<C: Core> Elab<C> {
             }
             return err("invalid use of 'nonrec' modifier in 'mutual' block");
         }
+        // `mkDefViewOfExample` for its examples; `elabMutualDef` elaborates a block with one without modifying the
+        // environment (`isExample`).
+        let examples: Vec<bool> = cmds.iter().map(|c| c.arg(1).kind() == self.k.example).collect();
+        if examples.contains(&true) {
+            let cmds: Vec<Syntax> = cmds.iter().zip(&examples).map(|(c, &e)| if e { self.example_as_def(c) } else { c.clone() }).collect();
+            self.reset();
+            self.m.set_hidden(&[]);
+            return self.with_example_env(|me| me.file_mutual_defs(cmds, &examples));
+        }
+        self.file_mutual_defs(cmds, &examples)
+    }
+
+    /// `elabMutualDef` on the definitions `cmds` of a `mutual` block, `examples` telling the examples among them.
+    fn file_mutual_defs(&mut self, cmds: Vec<Syntax>, examples: &[bool]) -> R<()> {
         let sources = cmds.clone();
         let cmds = cmds.iter().map(|c| self.instance_decl(c)).collect::<R<Vec<_>>>()?;
         let ids: Vec<_> = cmds.iter().map(|c| {
@@ -721,7 +735,7 @@ impl<C: Core> Elab<C> {
             }
             let mut views = Vec::new();
             for (i, d) in cmds.iter().enumerate() {
-                views.push(me.mutual_view(d, names[i], privates[i])?);
+                views.push(me.mutual_view(d, names[i], privates[i], examples[i])?);
             }
             me.set_exporting(privates.iter().any(|p| !p));
             let vars = me.scope.vars.clone();
@@ -812,7 +826,9 @@ impl<C: Core> Elab<C> {
         let source = |name: Name| names.iter().position(|&n| n == name).map(|i| &commands[i]);
         let previous = std::mem::replace(&mut self.decl_attrs, true);
         let result = (|| {
-            for group in el.groups {
+            let cliques = el.groups.len();
+            let mut compiled = 0;
+            for (i, group) in el.groups.into_iter().enumerate() {
                 self.begin_predef_group(&group)?;
                 for (name, attrs) in &group.members {
                     if let Some(cmd) = source(*name) {
@@ -826,6 +842,12 @@ impl<C: Core> Elab<C> {
                     }
                 }
                 self.finish_predef_realizations(&group.realizations)?;
+                // `addAndCompileNonRec` compiles a clique before the next one's attributes apply; the command's last
+                // is compiled when it ends.
+                if i + 1 < cliques {
+                    self.compile_queued(group.compile_end - compiled)?;
+                    compiled = group.compile_end;
+                }
                 for (name, attrs) in &group.members {
                     if let Some(cmd) = source(*name) {
                         self.add_markdown_doc(*name, &cmd.arg(0))?;
@@ -1968,7 +1990,7 @@ impl<C: Core> Elab<C> {
     /// local auxiliaries has the same import and namespace behavior as one published immediately.
     fn publish_decl(&mut self, c: crate::env::Const, exported: crate::modules::Exported) -> R<()> {
         let name = c.name;
-        self.retire_hidden_names(&[name])?;
+        self.supersede_hidden_names(&[name])?;
         let branch = self.branch_decls.remove(&name);
         if self.branch_realized.contains(&name) {
             self.publish_realized_const(c, exported)?;
