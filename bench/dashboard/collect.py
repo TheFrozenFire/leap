@@ -245,6 +245,67 @@ def validation_wall(out):
             'commitTime': commit_time(sha), 'projects': projects}
 
 
+KERNEL_PROOF = 'origin/kernel-proof'
+OPEN_INPUTS = 'kernel/verification/notes/OPEN-INPUTS.md'
+PROOF = 'kernel/verification/aeneas/lean/Proof/'
+GENERATED = ('kernel/verification/aeneas/lean/Kernel/Funs.lean', 'kernel/verification/aeneas/lean/Kernel/Types.lean')
+
+
+class Blobs:
+    """Blob contents from one `git cat-file --batch`, each blob's line count computed once."""
+    def __init__(self):
+        self.proc = subprocess.Popen(['git', '-C', str(REPO), 'cat-file', '--batch'], stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE)
+        self.lines = {}
+
+    def read(self, sha):
+        self.proc.stdin.write(sha.encode() + b'\n')
+        self.proc.stdin.flush()
+        size = int(self.proc.stdout.readline().split()[2])
+        data = self.proc.stdout.read(size)
+        self.proc.stdout.read(1)
+        return data
+
+    def count(self, sha):
+        if sha not in self.lines:
+            self.lines[sha] = self.read(sha).count(b'\n')
+        return self.lines[sha]
+
+
+def open_premises(text_):
+    """The open premises of OPEN-INPUTS.md: the non-empty lines of its ```text blocks."""
+    count, inside = 0, False
+    for line in text_.splitlines():
+        if line.startswith('```text'):
+            inside = True
+        elif line.startswith('```'):
+            inside = False
+        elif inside and line.strip():
+            count += 1
+    return count
+
+
+def kernel_proof_records(seen):
+    """One record per first-parent commit of the kernel proof's branch not in SEEN: its open premises, and the lines of
+    its Lean proof (Proof/**/*.lean) and of the generated Kernel/Funs.lean and Kernel/Types.lean."""
+    log = subprocess.run(['git', '-C', str(REPO), 'log', '--first-parent', '--reverse', '--format=%H %cI', KERNEL_PROOF],
+                         capture_output=True, text=True, check=True).stdout.split('\n')
+    blobs = None
+    for line in filter(None, log):
+        sha, when = line.split()
+        if ('kernel', sha) in seen:
+            continue
+        blobs = blobs or Blobs()
+        tree = subprocess.run(['git', '-C', str(REPO), 'ls-tree', '-r', sha, '--', 'kernel/verification'],
+                              capture_output=True, text=True, check=True).stdout.splitlines()
+        files = {path: blob for entry in tree for meta, path in (entry.split('\t', 1),) for blob in (meta.split()[2],)}
+        yield {'source': 'kernel', 'run': sha, 'time': datetime.fromisoformat(when).astimezone(timezone.utc).isoformat(),
+               'revision': sha,
+               'openPremises': open_premises(blobs.read(files[OPEN_INPUTS]).decode()) if OPEN_INPUTS in files else None,
+               'proofLines': sum(blobs.count(b) for f, b in files.items() if f.startswith(PROOF) and f.endswith('.lean')),
+               'generatedLines': sum(blobs.count(files[f]) for f in GENERATED if f in files)}
+
+
 def finished_runs():
     """(source, directory, reader) of every finished run on disk."""
     now = time.time()
@@ -290,6 +351,9 @@ def main():
                 history.write(json.dumps(record, sort_keys=True) + '\n')
                 records.append(record)
                 print(f'collected {source} {d.name}')
+            for record in kernel_proof_records(seen):
+                history.write(json.dumps(record, sort_keys=True) + '\n')
+                records.append(record)
         records.sort(key=lambda r: (r['time'], r['source'], r['run']))
         # Aeneas end to end (closure-board.py) at the newest validation and dependency parts on disk, again as each
         # validation or completed part arrives.
@@ -322,7 +386,7 @@ def main():
             atomic_write(WEBROOT / 'aeneas-e2e.json', json.dumps(
                 {k: c[k] for k in ('validation', 'revision', 'sources', 'roots')}, indent=1) + '\n')
         records.sort(key=lambda r: (r['time'], r['source'], r['run']))
-        data = {s: [r for r in records if r['source'] == s] for s in ('validate', 'deps', 'tests', 'wall', 'e2e')}
+        data = {s: [r for r in records if r['source'] == s] for s in ('validate', 'deps', 'tests', 'wall', 'e2e', 'kernel')}
         atomic_write(WEBROOT / 'data.json', json.dumps(data, sort_keys=True, separators=(',', ':')))
         atomic_write(WEBROOT / 'index.html', (HERE / 'index.html').read_text())
 
