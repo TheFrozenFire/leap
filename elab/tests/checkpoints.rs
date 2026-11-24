@@ -270,10 +270,9 @@ fn restored_module_keeps_its_own_copy_of_a_sibling_constant() {
 }
 
 /// Unrelated modules each realize `repeatedRealizationCast.congr_simp`. A module whose closure loads the first one's
-/// copy without seeing it realizes the theorem itself and so adopts that copy; a third producer's copy, made in a
-/// definition's body, is exported as an axiom. A module that sees the adopter and the third producer finds the adopted
-/// theorem, not the axiom view and not the copy built just before it, and realizes nothing: its export is the one a
-/// build of its own closure makes, and the theorem it proves with the congruence depends on no axiom of it.
+/// copy without seeing it realizes the theorem itself and so adopts that copy. A module that sees the adopter finds the
+/// adopted copy, not one an unrelated module built just before it, and realizes nothing: its export is the one a build
+/// of its own closure makes.
 #[test]
 fn repeated_realization_resolves_to_the_seen_theorem() {
     let importer = "CompPoly.Bivariate.Kronecker";
