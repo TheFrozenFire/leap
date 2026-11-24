@@ -297,11 +297,11 @@ impl<C: Core> Elab<C> {
         if args[2].nargs() != 0 {
             let ty = args[2].arg(0).arg(1);
             rhs = self.type_ascription(rhs, ty.clone());
-            let erased = self.do_global("Erased");
+            let erased = self.quoted_global("Erased");
             let wrapped = Syntax::node(self.k.app, vec![erased, self.null(vec![ty])]);
             args[2] = self.null(vec![Syntax::node(self.k.type_spec, vec![Syntax::atom(":"), wrapped])]);
         }
-        let mk = self.do_global("Erased.mk");
+        let mk = self.quoted_global("Erased.mk");
         args[4] = Syntax::node(self.k.app, vec![mk, self.null(vec![rhs])]);
         Ok(Syntax::node(self.k.let_decl, vec![Syntax::node(self.k.let_id_decl, args)]))
     }
@@ -330,9 +330,7 @@ impl<C: Core> Elab<C> {
         let mg = self.monad_app(ctx, ctx.block_ty)?;
         let d = decl.arg(0);
         if d.kind() == self.k.let_eqns_decl {
-            let val = self.expand_match_alts_into_match(reference, &d.arg(3), true);
-            let assign = Syntax::with_info(Node::Atom(":=".into()), d.synth_info());
-            let id = Syntax::node(self.k.let_id_decl, vec![d.arg(0), d.arg(1), d.arg(2), assign, val]);
+            let id = self.expand_let_eqns_decl(&d);
             let expanded = Syntax::node(self.k.let_decl, vec![id]);
             return self.with_macro_expansion_info(&decl, &expanded, |me| {
                 me.elab_do_let_or_reassign(ctx, cfg, kind, &expanded, reference, dec)
@@ -566,10 +564,11 @@ impl<C: Core> Elab<C> {
         let mut body = if stx.arg(8).nargs() > 0 {
             stx.arg(8).arg(0)
         } else {
-            let unit = self.do_global("PUnit.unit");
+            let unit = self.quoted_global("PUnit.unit");
             // `pure`, as the quotation preresolves it: the export alias of `Pure.pure`.
             let p = {
-                let (alias, decl) = (self.m.n("pure"), self.m.n("Pure.pure"));
+                let alias = self.macro_scoped("pure");
+                let decl = self.m.n("Pure.pure");
                 Syntax::of_node(crate::syntax::Node::Ident(alias, vec![crate::syntax::Pre::Decl(decl, Vec::new())]))
             };
             let app = Syntax::node(self.k.app, vec![p, self.null(vec![unit])]);
@@ -623,13 +622,13 @@ impl<C: Core> Elab<C> {
                 let c = cond.arg(1);
                 let term = if h.nargs() == 0 {
                     me.let_mvar_wait(c, |me, m| {
-                        let ite = me.do_global("ite");
+                        let ite = me.quoted_global("ite");
                         Syntax::node(me.k.app, vec![ite, me.null(vec![m, t, e])])
                     })
                 } else {
                     let h = h.arg(0);
                     me.let_mvar_wait(c, |me, m| {
-                        let dite = me.do_global("dite");
+                        let dite = me.quoted_global("dite");
                         let f = |me: &Self, b: Syntax| {
                             let bf = Syntax::node(me.k.basic_fun, vec![me.null(vec![h.clone()]), me.null(vec![]), Syntax::atom("=>"), b]);
                             Syntax::node(me.k.fun_, vec![Syntax::atom("fun"), bf])
@@ -649,7 +648,7 @@ impl<C: Core> Elab<C> {
     fn elab_do_repeat(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
         let seq = stx.arg(3);
         let hole = Syntax::node(self.k.hole, vec![Syntax::atom("_")]);
-        let lm = self.do_global("Lean.Loop.mk");
+        let lm = self.quoted_global("Lean.Loop.mk");
         let d = Syntax::node(self.k.do_for_decl, vec![self.null(vec![]), hole, Syntax::atom("in"), lm]);
         let mut token = Syntax::atom("for");
         token.1 = stx.arg(0).synth_info();

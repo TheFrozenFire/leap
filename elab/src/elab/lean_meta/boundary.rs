@@ -173,19 +173,19 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: O, core_r
     if let Err(x) = e.commit_aux_since(mark) {
         return Ok(Err(x));
     }
-    // Their records (`Match.Extension`, the sparse `casesOn` extensions, reducibility) in force at once, in the layer
-    // of the constants' epoch.
+    // Their records (`Match.Extension`, the sparse `casesOn` extensions, reducibility), logged when they were made, in
+    // force at once, in the layer of the constants' epoch.
     let recs = e.new_entries.split_off(queued);
     let layer = super::layers::enter(rt);
     let e = rt.elab();
     for rec in recs {
-        e.m.add_entry(&rec);
+        e.m.add_logged_entry(&rec);
         e.effects.entries.push(rec);
     }
     let layer = super::layers::leave(rt, layer);
     let epoch = super::env::added_constants(rt, &names, core_ref).expect("an epoch for the auxiliary declarations");
     if let Some(layer) = layer {
-        super::env::bind_record_layer_at(rt, layer, epoch);
+        super::layers::bind(rt, layer, epoch, core_ref)?;
     }
     if !super::file_build() { return Ok(Ok(())); }
     // A Lean caller can compile code using these constants before the command ends.
@@ -270,16 +270,34 @@ fn enter_in_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O
     let can_unfold: Option<crate::meta::CanUnfold> = (!is_scalar(custom)).then(|| {
         let (p, cfg) = unsafe { (ctor_get(custom, 0) as usize, ctor_get(ctor_get(meta_ctx, MCTX_CONFIG), 0) as usize) };
         let (core_ctx, cs_ref) = (core_ctx as usize, cs_ref as usize);
-        std::rc::Rc::new(move |n: crate::name::Name| {
-            let mut meta = super::Meta::<C>::reenter();
-            let rt = &mut meta.rt;
-            match custom_can_unfold(rt, p as O, cfg as O, core_ctx as O, cs_ref as O, n) {
-                Ok(Ok(b)) => b,
-                Ok(Err(msg)) | Err(lean_rt::interp::Trap(msg)) => {
-                    rt.host.unfold_failure.get_or_insert(msg);
-                    false
+        let el = rt.elab();
+        let (module, module_file, kinds) = (el.module, el.module_file, el.k.clone());
+        // The elaborators the predicate's calls hold the lending engine's data in, one per nested call.
+        let held: std::cell::RefCell<Vec<Box<crate::elab::Elab<C>>>> = Default::default();
+        std::rc::Rc::new(move |engine: &mut crate::meta::Meta, n: crate::name::Name| {
+            // The engine lends itself to the predicate, whose Lean code runs on an elaborator of its own holding the
+            // engine's data for the call.
+            let mut el = held.borrow_mut().pop().unwrap_or_else(|| {
+                let mut el = Box::new(crate::elab::Elab::with_kinds(C::vacant(engine), kinds.clone()));
+                el.module = module;
+                el.module_file = module_file;
+                el
+            });
+            std::mem::swap(el.m.engine(), engine);
+            let r = {
+                let mut meta = super::Meta::enter(&mut el).expect("a loaded meta layer");
+                let rt = &mut meta.rt;
+                match custom_can_unfold(rt, p as O, cfg as O, core_ctx as O, cs_ref as O, n) {
+                    Ok(Ok(b)) => b,
+                    Ok(Err(msg)) | Err(lean_rt::interp::Trap(msg)) => {
+                        rt.host.unfold_failure.get_or_insert(msg);
+                        false
+                    }
                 }
-            }
+            };
+            std::mem::swap(el.m.engine(), engine);
+            held.borrow_mut().push(el);
+            r
         }) as crate::meta::CanUnfold
     });
     let key = config_key(meta_ctx);
@@ -1846,9 +1864,7 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     crate::elab::hygiene::advance_next_scope(next as u64);
     // The Lean caller's state, which it goes on with whatever the command does (its declarations keep the engine's
     // terms: `Elab::reset` defers to the command the Lean code runs in).
-    let outer = std::mem::take(&mut rt.host.sync.versions);
-    let outer_depth = std::mem::replace(&mut rt.host.sync.depth, 0);
-    rt.host.sync.scanned_revision = None;
+    let outer = rt.host.sync.suspend();
     let command = std::mem::replace(&mut rt.host.command, false);
     // The caller's `suppressElabErrors` (`Command.Context`) is the command's.
     let f = rt.find_str("Leap.commandSuppressElabErrors").expect("Leap.commandSuppressElabErrors");
@@ -1863,12 +1879,7 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     rt.host.forward_depth = forward_depth;
     rt.host.command = command;
     rt.elab().suppress_elab_errors = outer_suppress;
-    for v in rt.host.sync.versions.drain(..) {
-        dec(v.obj);
-    }
-    rt.host.sync.versions = outer;
-    rt.host.sync.depth = outer_depth;
-    rt.host.sync.scanned_revision = None;
+    rt.host.sync.resume(outer);
     // The parser entries of the command: also those of a command Lean code runs this one in.
     let entries = std::mem::replace(&mut rt.host.forwarded_parser_entries, outer_parser_entries);
     if forward_depth > 0 {
@@ -1977,7 +1988,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     let added: Vec<crate::name::Name> = rt.elab().effects.consts[consts0..].iter().map(|c| c.name).collect();
     let epoch = super::env::forwarded_effects(rt, before, &added, states, s_ref);
     if let Some(layer) = layer {
-        super::env::bind_record_layer_at(rt, layer, epoch);
+        super::layers::bind(rt, layer, epoch, s_ref)?;
     }
     if !rt.host.forwarded_parser_entries.is_empty() {
         let entries = rt.host.forwarded_parser_entries.clone();

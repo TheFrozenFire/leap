@@ -3,8 +3,8 @@
 //! parser aliases those register; and the scope a file starts from, adding the parser-extension entries of the
 //! modules it sees. `ParserDescr`s are compiled as `compileParserDescr` does, through the combinators'
 //! definitions.
-use super::engine::{Behavior, Category, Ctx, Graph, Kinds, P, Pid, Scope, Scoped, Tables};
-use super::eval::{Eval, Head, Memo, V};
+use super::engine::{Behavior, Category, Ctx, Graph, Kinds, P, PInfo, Pid, Scope, Scoped, St, Tables};
+use super::eval::{Eval, Head, Memo, NsScope, V};
 use super::state::{Entry, Export, Import, name_in};
 use super::tokens::TokenTable;
 use crate::env::Env;
@@ -140,20 +140,152 @@ pub struct Parsers {
     pub failures: Vec<(Name, String)>,
 }
 
-/// The environment the parsers are read from.
-pub struct Src<'a> {
+/// What parsers are read from and run in: an environment's names, expressions and constants, the namespace scope
+/// parser names resolve in (`NsScope`), and in an elaborator the meta layer that runs the parsers written in Lean.
+/// The parser reaches all of it through its one borrow of the host, so that the Lean code a parser runs works for
+/// the elaborator the parser reads.
+pub trait Host: NsScope {
+    fn names(&self) -> &Names;
+    fn names_mut(&mut self) -> &mut Names;
+    fn ex(&self) -> &Exprs;
+    fn env(&self) -> &Env;
+    /// Lean's `resolveGlobalName` in the host's scope with exporting unset (`resolveParserName (unsetExporting :=
+    /// true)`), the namespaces `opened` (an enclosing `open … in`) opened last.
+    fn resolve_global(&mut self, id: Name, opened: &[Name]) -> Vec<(Name, Vec<Name>)>;
+    /// Whether parsers written in Lean run here; without it they are unsupported.
+    fn runs_lean(&self) -> bool;
+    /// The parser written in Lean `decl` applied to the parsers `args`: a handle to run it by and its registration
+    /// information.
+    fn lean_eval(&mut self, decl: Name, args: &[Pid]) -> R<(u32, PInfo)>;
+    /// Run the parser written in Lean `h` on `input` in context `c` from state `s`; `native` runs a parser of ours
+    /// the Lean code calls (one of the arguments `lean_eval` was given), possibly on another input, in the host the
+    /// Lean code lends it.
+    fn lean_run(&mut self, h: u32, input: &str, c: &Ctx, s: &mut St, native: &mut dyn FnMut(&mut dyn Host, Pid, &str, &Ctx, &mut St)) -> R<()>;
+}
+
+/// An environment's tables on their own, in a namespace scope: parsers written in Lean do not run.
+pub struct Plain<'a> {
     pub names: &'a mut Names,
     pub ex: &'a Exprs,
     pub env: &'a Env,
-    /// Optional stock `Lean` definitions used to replay builtin parser initializers and compile
-    /// `ParserDescr` values when `env` starts without `Lean` (building `Init`/`Std` from source).
-    pub boot: Option<(&'a Exprs, &'a Env)>,
+    pub ns: &'a dyn NsScope,
+}
+
+impl NsScope for Plain<'_> {
+    fn current(&self) -> Name {
+        self.ns.current()
+    }
+    fn opened(&self) -> Vec<Name> {
+        self.ns.opened()
+    }
+    fn is_namespace(&self, n: Name) -> bool {
+        self.ns.is_namespace(n)
+    }
+}
+
+impl Host for Plain<'_> {
+    fn names(&self) -> &Names {
+        self.names
+    }
+    fn names_mut(&mut self) -> &mut Names {
+        self.names
+    }
+    fn ex(&self) -> &Exprs {
+        self.ex
+    }
+    fn env(&self) -> &Env {
+        self.env
+    }
+    /// The namespace scope's `open`s only: no aliases, `protected` names or private names.
+    fn resolve_global(&mut self, id: Name, opened: &[Name]) -> Vec<(Name, Vec<Name>)> {
+        let opens = Rc::new(self.ns.opened().into_iter().chain(opened.iter().copied()).map(|ns| crate::elab::OpenDecl::Simple(ns, Vec::new())).collect());
+        let current = self.ns.current();
+        let mut g = crate::elab::resolve::EnvNames { names: self.names, env: self.env, info: None, private_modules: Vec::new(), opens };
+        crate::elab::resolve::resolve_global_name(&mut g, current, id)
+    }
+    fn runs_lean(&self) -> bool {
+        false
+    }
+    fn lean_eval(&mut self, decl: Name, _: &[Pid]) -> R<(u32, PInfo)> {
+        Err(format!("parser {} is written in Lean, which does not run here", self.names.display(decl)))
+    }
+    fn lean_run(&mut self, _: u32, _: &str, _: &Ctx, _: &mut St, _: &mut dyn FnMut(&mut dyn Host, Pid, &str, &Ctx, &mut St)) -> R<()> {
+        Err("parsers written in Lean do not run here".into())
+    }
+}
+
+/// The scope outside every namespace, with none open.
+pub struct TopScope;
+
+impl NsScope for TopScope {
+    fn current(&self) -> Name {
+        Name::ANON
+    }
+    fn opened(&self) -> Vec<Name> {
+        Vec::new()
+    }
+    fn is_namespace(&self, _: Name) -> bool {
+        false
+    }
+}
+
+/// The environment the parsers are read from: a host, and the stock `Lean` definitions (`boot`) used to replay
+/// builtin parser initializers and compile `ParserDescr` values when the host's environment starts without `Lean`
+/// (building `Init`/`Std` from source).
+pub struct Src<'a> {
+    host: &'a mut dyn Host,
+    boot: Option<(&'a Exprs, &'a Env)>,
+    /// Whether the expressions and constants read are `boot`'s ([`Src::builtin`]).
+    builtin: bool,
 }
 
 impl<'a> Src<'a> {
+    pub fn new(host: &'a mut dyn Host, boot: Option<(&'a Exprs, &'a Env)>) -> Src<'a> {
+        Src { host, boot, builtin: false }
+    }
+    /// The same host, reading the boot definitions when there are any.
     pub fn builtin(&mut self) -> Src<'_> {
-        let (ex, env) = self.boot.unwrap_or((self.ex, self.env));
-        Src { names: self.names, ex, env, boot: self.boot }
+        Src { host: &mut *self.host, boot: self.boot, builtin: self.boot.is_some() }
+    }
+    pub fn boot(&self) -> Option<(&'a Exprs, &'a Env)> {
+        self.boot
+    }
+    pub fn names(&self) -> &Names {
+        self.host.names()
+    }
+    pub fn names_mut(&mut self) -> &mut Names {
+        self.host.names_mut()
+    }
+    pub fn ex(&self) -> &Exprs {
+        match self.boot {
+            Some((ex, _)) if self.builtin => ex,
+            _ => self.host.ex(),
+        }
+    }
+    pub fn env(&self) -> &Env {
+        match self.boot {
+            Some((_, env)) if self.builtin => env,
+            _ => self.host.env(),
+        }
+    }
+    /// The namespace scope names resolve in.
+    pub fn ns(&self) -> &dyn NsScope {
+        &*self.host
+    }
+    /// Lean's `resolveGlobalName` for a parser name ([`Host::resolve_global`]).
+    pub fn resolve_global(&mut self, id: Name, opened: &[Name]) -> Vec<(Name, Vec<Name>)> {
+        self.host.resolve_global(id, opened)
+    }
+    pub fn runs_lean(&self) -> bool {
+        self.host.runs_lean()
+    }
+    pub fn lean_eval(&mut self, decl: Name, args: &[Pid]) -> R<(u32, PInfo)> {
+        self.host.lean_eval(decl, args)
+    }
+    /// [`Host::lean_run`], with `native` given the lent host as a source with the same boot definitions.
+    pub fn lean_run(&mut self, h: u32, input: &str, c: &Ctx, s: &mut St, native: &mut dyn FnMut(&mut Src<'_>, Pid, &str, &Ctx, &mut St)) -> R<()> {
+        let boot = self.boot;
+        self.host.lean_run(h, input, c, s, &mut |host, id, input, c, s| native(&mut Src { host, boot, builtin: false }, id, input, c, s))
     }
 }
 
@@ -177,7 +309,7 @@ impl Parsers {
     pub(super) fn command_memo(&self) -> Memo { self.memo.fresh() }
 
     fn eval<T>(&mut self, src: &mut Src, f: impl FnOnce(&mut Eval) -> T) -> T {
-        let mut e = Eval::new(src.names, src.ex, src.env, &mut self.g, &self.k, &mut self.memo);
+        let mut e = Eval::new(src, &mut self.g, &self.k, &mut self.memo);
         let r = f(&mut e);
         self.failures.append(&mut e.failures);
         r
@@ -185,7 +317,7 @@ impl Parsers {
 
     fn eval_fresh<T>(&mut self, src: &mut Src, f: impl FnOnce(&mut Eval) -> T) -> T {
         let mut memo = Memo::default();
-        let mut e = Eval::new(src.names, src.ex, src.env, &mut self.g, &self.k, &mut memo);
+        let mut e = Eval::new(src, &mut self.g, &self.k, &mut memo);
         let r = f(&mut e);
         self.failures.append(&mut e.failures);
         r
@@ -219,29 +351,29 @@ impl Parsers {
     pub fn new(src: &mut Src, export: &Export) -> Parsers {
         let mut bsrc = src.builtin();
         let src = &mut bsrc;
-        let mut ps = Parsers::empty(src.names);
+        let mut ps = Parsers::empty(src.names_mut());
         for d in export.builtin["inits"].as_array().expect("inits") {
-            let d = name_in(src.names, d);
-            let v = src.env.get(d).and_then(|c| c.value()).unwrap_or_else(|| panic!("initializer {} not in the environment", src.names.display(d)));
+            let d = name_in(src.names_mut(), d);
+            let v = src.env().get(d).and_then(|c| c.value()).unwrap_or_else(|| panic!("initializer {} not in the environment", src.names().display(d)));
             let mut regs = Vec::new();
             ps.registrations(src, v, &mut regs);
             for (head, args) in regs {
                 if let Err(e) = ps.builtin_registration(src, head, &args) {
-                    panic!("initializer {}: {e}", src.names.display(d));
+                    panic!("initializer {}: {e}", src.names().display(d));
                 }
             }
         }
-        let kinds = export.builtin["kinds"].as_array().expect("builtin kinds").iter().map(|k| name_in(src.names, k)).collect();
+        let kinds = export.builtin["kinds"].as_array().expect("builtin kinds").iter().map(|k| name_in(src.names_mut(), k)).collect();
         ps.builtin.kinds = kinds;
-        let antiquot_expr = src.names.of("Lean.Parser.antiquotExpr");
-        let header = src.names.of("Lean.Parser.Module.header");
+        let antiquot_expr = src.names_mut().of("Lean.Parser.antiquotExpr");
+        let header = src.names_mut().of("Lean.Parser.Module.header");
         let (ae, h) = ps.eval(src, |e| (e.parser_of(antiquot_expr), e.parser_of(header)));
         ps.antiquot_expr = ae.expect("antiquotExpr");
         ps.header = h.expect("Module.header");
         for tk in ps.g.info(ps.header).tokens.clone() {
             ps.header_tokens.insert(&tk);
         }
-        let command = src.names.of("command");
+        let command = src.names_mut().of("command");
         let cat = ps.g.add(P::Category(command, 0));
         ps.command = ps.g.add(P::WithPosition(cat));
         ps
@@ -251,12 +383,12 @@ impl Parsers {
     fn registrations(&self, src: &Src, e: Expr, out: &mut Vec<(Name, Vec<Expr>)>) {
         let mut args = Vec::new();
         let mut f = e;
-        while let E::App(g, a) = src.ex.get(f) {
+        while let E::App(g, a) = src.ex().get(f) {
             args.push(a);
             f = g;
         }
         args.reverse();
-        if let E::Const(n, _) = src.ex.get(f) {
+        if let E::Const(n, _) = src.ex().get(f) {
             let arity = [(self.c.add_leading, 4), (self.c.add_trailing, 4), (self.c.register_alias, 5), (self.c.register_category, 4)].iter().find(|(m, _)| *m == n).map(|x| x.1);
             if let Some(a) = arity
                 && args.len() >= a
@@ -265,7 +397,7 @@ impl Parsers {
                 return;
             }
         }
-        match src.ex.get(f) {
+        match src.ex().get(f) {
             E::Lam(_, _, _, b) => self.registrations(src, b, out),
             E::Let(_, _, v, b, _) => {
                 self.registrations(src, v, out);
@@ -286,7 +418,8 @@ impl Parsers {
             let behavior = self.eval(src, |e| e.eval(&empty, args[2]))?;
             let V::App(Head::Ctor(b), _) = behavior else { return Err("leading identifier behavior".into()) };
             let behavior = self.c.behaviors.iter().find(|x| x.0 == b).ok_or("leading identifier behavior")?.1;
-            let cat = src.names.str(Name::ANON, src.names.last_str(decl).ok_or("category name")?.to_string().as_str());
+            let last = src.names().last_str(decl).ok_or("category name")?.to_string();
+            let cat = src.names_mut().str(Name::ANON, &last);
             self.add_category(src, cat, decl, behavior)?;
             return Ok(());
         }
@@ -352,37 +485,37 @@ impl Parsers {
         if let Some(&r) = self.decls.get(&decl) {
             return Ok(r);
         }
-        let (in_boot, c) = match src.env.get(decl) {
-            Some(c) => (false, c),
-            None => match src.boot.and_then(|(_, benv)| benv.get(decl)) {
-                Some(c) => (true, c),
-                None => return Err(format!("unknown parser {}", src.names.display(decl))),
+        let (in_boot, cty, val) = match src.env().get(decl) {
+            Some(c) => (false, c.ty, c.value()),
+            None => match src.boot().and_then(|(_, benv)| benv.get(decl)) {
+                Some(c) => (true, c.ty, c.value()),
+                None => return Err(format!("unknown parser {}", src.names().display(decl))),
             },
         };
-        let (cex, cty) = if in_boot { (src.boot.unwrap().0, c.ty) } else { (src.ex, c.ty) };
+        let cex = if in_boot { src.boot().unwrap().0 } else { src.ex() };
         let E::Const(ty, _) = cex.get(cty) else { return Err("parser type".into()) };
         let r = if ty == self.c.parser || ty == self.c.trailing_parser {
             let p = if in_boot {
                 let mut bsrc = src.builtin();
                 self.eval(&mut bsrc, |e| e.parser_of(decl))?
-            } else if src.boot.is_some() {
+            } else if src.boot().is_some() {
                 self.eval_fresh(src, |e| e.parser_of(decl))?
             } else {
                 self.eval(src, |e| e.parser_of(decl))?
             };
             (ty == self.c.parser, p)
         } else if ty == self.c.descr || ty == self.c.trailing_descr {
-            let val = c.value().expect("parser description");
-            let p = if src.boot.is_some() {
+            let val = val.expect("parser description");
+            let p = if src.boot().is_some() {
                 let descr = if in_boot {
                     let mut bsrc = src.builtin();
-                    let mut e = Eval::new(bsrc.names, bsrc.ex, bsrc.env, &mut self.g, &self.k, &mut self.memo);
+                    let mut e = Eval::new(&mut bsrc, &mut self.g, &self.k, &mut self.memo);
                     let r = e.eval(&Rc::new(Vec::new()), val).and_then(|v| Self::force_descr(&self.c.descr_ctors, &mut e, v));
                     self.failures.append(&mut e.failures);
                     r?
                 } else {
                     let mut memo = Memo::default();
-                    let mut e = Eval::new(src.names, src.ex, src.env, &mut self.g, &self.k, &mut memo);
+                    let mut e = Eval::new(src, &mut self.g, &self.k, &mut memo);
                     let r = e.eval(&Rc::new(Vec::new()), val).and_then(|v| Self::force_descr(&self.c.descr_ctors, &mut e, v));
                     self.failures.append(&mut e.failures);
                     r?
@@ -394,7 +527,7 @@ impl Parsers {
             };
             (ty == self.c.descr, p)
         } else {
-            return Err(format!("unexpected parser type of {}", src.names.display(decl)));
+            return Err(format!("unexpected parser type of {}", src.names().display(decl)));
         };
         self.decls.insert(decl, r);
         self.g.info(r.1);
@@ -441,11 +574,11 @@ impl Parsers {
                     Descr::Binary(_, p1, p2) => (2, vec![*p1, *p2]),
                     _ => unreachable!(),
                 };
-                let alias = self.aliases.get(&n).cloned().ok_or_else(|| format!("parser alias {} not found", src.names.display(n)))?;
+                let alias = self.aliases.get(&n).cloned().ok_or_else(|| format!("parser alias {} not found", src.names().display(n)))?;
                 let V::App(Head::Ctor(ac), aargs) = alias else { return Err("alias value".into()) };
                 let arity = self.c.alias_ctors[&ac];
                 if arity != want {
-                    return Err(format!("parser alias {} has another arity", src.names.display(n)));
+                    return Err(format!("parser alias {} has another arity", src.names().display(n)));
                 }
                 let mut ps = Vec::with_capacity(children.len());
                 for c in children {
@@ -516,7 +649,7 @@ impl Parsers {
             Descr::Parser(n) => Ok(self.parser_of_decl(src, cats, n)?.1),
             Descr::Cat(n, rbp) => {
                 if !cats.contains(&n) {
-                    return Err(format!("unknown parser category `{}`", src.names.display(n)));
+                    return Err(format!("unknown parser category `{}`", src.names().display(n)));
                 }
                 let f = self.c.category_parser;
                 let mut bsrc = src.builtin();
@@ -534,12 +667,12 @@ impl Parsers {
         match ctor.as_str() {
             "const" | "unary" | "binary" => {
                 let n = name(src, self, &args[0])?;
-                let alias = self.aliases.get(&n).cloned().ok_or_else(|| format!("parser alias {} not found", src.names.display(n)))?;
+                let alias = self.aliases.get(&n).cloned().ok_or_else(|| format!("parser alias {} not found", src.names().display(n)))?;
                 let V::App(Head::Ctor(ac), aargs) = alias else { return Err("alias value".into()) };
                 let arity = self.c.alias_ctors[&ac];
                 let want = ["const", "unary", "binary"].iter().position(|x| *x == ctor.as_str()).unwrap();
                 if arity != want {
-                    return Err(format!("parser alias {} has another arity", src.names.display(n)));
+                    return Err(format!("parser alias {} has another arity", src.names().display(n)));
                 }
                 let mut ps = Vec::new();
                 for a in &args[1..] {
@@ -597,7 +730,7 @@ impl Parsers {
             "cat" => {
                 let n = name(src, self, &args[0])?;
                 if !cats.contains(&n) {
-                    return Err(format!("unknown parser category `{}`", src.names.display(n)));
+                    return Err(format!("unknown parser category `{}`", src.names().display(n)));
                 }
                 let f = self.c.category_parser;
                 self.eval(src, |e| e.apply_parser(f, vec![args[0].clone(), args[1].clone()]))
@@ -775,7 +908,7 @@ impl Parsers {
                 Scoped::Category(cat, Category { decl, behavior, tables: Tables::default(), antiquot, decls: Default::default() }.into())
             }
             Entry::Parser { cat, decl, prio } => {
-                let (leading, p) = self.parser_of_decl(src, cats, decl).map_err(|e| format!("{}: {e}", src.names.display(decl)))?;
+                let (leading, p) = self.parser_of_decl(src, cats, decl).map_err(|e| format!("{}: {e}", src.names().display(decl)))?;
                 let first = self.g.info(p).first.clone();
                 Scoped::Parser { cat, decl, leading, p, prio, first }
             }
@@ -864,7 +997,8 @@ mod tests {
         let mut parsers = Parsers::empty(&mut names);
         let exprs = Exprs::new(Base::default(), vec![], vec![], vec![]);
         let env = Env::new(vec![]);
-        let mut src = Src { names: &mut names, ex: &exprs, env: &env, boot: None };
+        let mut tables = Plain { names: &mut names, ex: &exprs, env: &env, ns: &TopScope };
+        let mut src = Src::new(&mut tables, None);
         let mut export = Export::default();
         for module in ["A", "B", "C", "D", "E"] {
             export.add(module.to_owned(), Module {

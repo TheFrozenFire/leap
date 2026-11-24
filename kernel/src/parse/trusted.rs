@@ -2,6 +2,7 @@
 //! trusted (stock Lean checked them), so only the gate's own declarations
 //! go through the kernel.
 use super::*;
+use std::sync::Arc;
 
 impl Input {
     /// Like `read`, but definitions, theorems, axioms and opaque constants
@@ -26,7 +27,7 @@ impl Input {
                 if let Some(len) = self.fast_line(rest) {
                     return Ok(len);
                 }
-                if let Some((d, _, _, len)) = self.fast_declaration(rest) {
+                if self.clique.is_none() && let Some((d, _, _, len)) = self.fast_declaration(rest) {
                     return self
                         .trusted_declaration(d)
                         .map(|()| len)
@@ -51,8 +52,17 @@ impl Input {
         self.flush()
     }
 
-    fn trusted_declaration(&mut self, d: Decl) -> Result<()> {
+    fn trusted_declaration(&mut self, mut d: Decl) -> Result<()> {
+        let name = d.name;
+        if self.in_module() && let Some(Identity::Body { value, theorem: true }) = d.identity.as_deref() {
+            d.identity = Some(Arc::new(Identity::Theorem {
+                fingerprint: crate::declaration::fingerprint_of(self, *value)?,
+            }));
+        }
         self.trusted_entry(d)?;
+        if self.in_module() {
+            self.register_installed(&[name], &[]);
+        }
         self.count += 1;
         Ok(())
     }
@@ -70,13 +80,26 @@ impl Input {
     }
 
     fn trusted_record(&mut self, v: Value<'_>) -> Result<()> {
+        if self.clique.is_some() && v.get("def").is_none() {
+            return self.clique_complete();
+        }
         if let Some(block) = v.get("inductive") {
             if self.trusted_unsafe_inductive(block)? {
                 self.count += 1;
                 return Ok(());
             }
+            if self.in_module() {
+                return self.trusted_inductive_record(v, block);
+            }
+            return self.record(v);
         }
-        if v.get("inductive").is_some() || v.get("quot").is_some() {
+        if let Some(quotient) = v.get("quot") {
+            if self.in_module() {
+                let name = self.name(quotient.field("name")?)?;
+                self.record(v)?;
+                self.register_installed(&[name], &[]);
+                return Ok(());
+            }
             return self.record(v);
         }
         for key in ["axiom", "def", "opaque", "thm"] {
@@ -103,15 +126,25 @@ impl Input {
                 };
                 let mut d = self.base_decl(v, kind)?;
                 if key == "def" {
-                    match &*v.field("safety")?.as_str()? {
-                        "safe" => {}
-                        "unsafe" => d.unsafe_ = true,
-                        "partial" => d.partial = true,
+                    let safety = match &*v.field("safety")?.as_str()? {
+                        "safe" => Safety::Safe,
+                        "unsafe" => Safety::Unsafe,
+                        "partial" => Safety::Partial,
                         _ => return Err("unknown definition safety".into()),
+                    };
+                    if self.in_module() && !matches!(safety, Safety::Safe) {
+                        let all = self.names(v.field("all")?)?;
+                        if self.clique.is_some() || all.len() > 1 {
+                            return self.trusted_mutual_member(d, all, safety);
+                        }
+                    } else if self.clique.is_some() {
+                        return self.clique_complete();
                     }
+                    d.unsafe_ = matches!(safety, Safety::Unsafe);
+                    d.partial = matches!(safety, Safety::Partial);
                 }
                 if key == "thm" || key == "opaque" {
-                    d.identity = Some(std::sync::Arc::new(crate::env::Identity::Body {
+                    d.identity = Some(Arc::new(Identity::Body {
                         value: self.expr(v.field("value")?)?, theorem: key == "thm",
                     }));
                 }
@@ -119,6 +152,31 @@ impl Input {
             }
         }
         Err("unknown record".into())
+    }
+
+    fn trusted_inductive_record(&mut self, v: Value<'_>, block: Value<'_>) -> Result<()> {
+        let mut types = Vec::new();
+        for record in block.field("types")?.elements()? {
+            types.push(self.name(record.field("name")?)?);
+        }
+        let mut members = types.clone();
+        for record in block.field("ctors")?.elements()? {
+            members.push(self.name(record.field("name")?)?);
+        }
+        self.record(v)?;
+        self.register_installed(&members, &types);
+        Ok(())
+    }
+
+    fn trusted_mutual_member(&mut self, d: Decl, all: Vec<Name>, safety: Safety) -> Result<()> {
+        if all.is_empty() {
+            return Err("empty mutual definition block".into());
+        }
+        self.clique_member(d, all.clone(), safety)?;
+        if self.clique.is_none() {
+            self.register_installed(&all, &[]);
+        }
+        Ok(())
     }
 
     /// Unsafe packages are uninterpreted: the evaluator sees ordinary opaque
@@ -139,6 +197,11 @@ impl Input {
         if safety != Some(true) {
             return Ok(false);
         }
+        let module = self.in_module();
+        if module && block.field("types")?.len() == 0 {
+            return Err("empty trusted inductive block".into());
+        }
+        let mut members = Vec::new();
         for key in ["types", "ctors", "recs"] {
             for record in block.field(key)?.elements()? {
                 let mut d = self.base_decl(record, Kind::Axiom)?;
@@ -155,8 +218,15 @@ impl Input {
                         fields: uint(record, "numFields")?, unsafe_: d.unsafe_,
                     }));
                 }
+                let name = d.name;
                 self.trusted_entry(d)?;
+                if module {
+                    members.push(name);
+                }
             }
+        }
+        if module {
+            self.register_installed(&members, &[]);
         }
         Ok(true)
     }

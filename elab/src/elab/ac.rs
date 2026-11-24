@@ -305,6 +305,61 @@ impl<C: Core> Elab<C> {
     pub(super) fn ac_expr_lt_pub(&mut self, a: Expr, b: Expr) -> bool {
         self.ac_expr_lt(a, b)
     }
+    /// `is_lt` on level lists (`kernel/level.cpp`): the first differing level's order, a prefix first.
+    fn ac_levels_lt(&self, a: crate::level::Levels, b: crate::level::Levels) -> bool {
+        let lv = &self.m.st_ref().lv;
+        let (xs, ys) = (lv.list_get(a), lv.list_get(b));
+        for (&x, &y) in xs.iter().zip(ys) {
+            if !lv.same_level(x, y) {
+                return self.ac_level_lt(x, y);
+            }
+        }
+        xs.len() < ys.len()
+    }
+
+    /// `is_lt` on levels (`kernel/level.cpp`): by depth, then kind (zero, succ, max, imax, param, mvar), then
+    /// structure, parameters by name.
+    fn ac_level_lt(&self, a: crate::level::Level, b: crate::level::Level) -> bool {
+        use crate::level::LNode;
+        let st = self.m.st_ref();
+        let lv = &st.lv;
+        if lv.same_level(a, b) {
+            return false;
+        }
+        fn depth(lv: &crate::level::LevelStore, l: crate::level::Level) -> u32 {
+            match lv.get(l) {
+                LNode::Zero | LNode::Param(_) | LNode::MVar(_) => 0,
+                LNode::Succ(x) => depth(lv, x) + 1,
+                LNode::Max(x, y) | LNode::IMax(x, y) => depth(lv, x).max(depth(lv, y)) + 1,
+            }
+        }
+        let (da, db) = (depth(lv, a), depth(lv, b));
+        if da != db {
+            return da < db;
+        }
+        let kind = |n: LNode| match n {
+            LNode::Zero => 0,
+            LNode::Succ(_) => 1,
+            LNode::Max(..) => 2,
+            LNode::IMax(..) => 3,
+            LNode::Param(_) => 4,
+            LNode::MVar(_) => 5,
+        };
+        let (na, nb) = (lv.get(a), lv.get(b));
+        if kind(na) != kind(nb) {
+            return kind(na) < kind(nb);
+        }
+        match (na, nb) {
+            (LNode::Param(x), LNode::Param(y)) => crate::level::name_lt(&st.names, x, y),
+            (LNode::MVar(x), LNode::MVar(y)) => x < y,
+            (LNode::Succ(x), LNode::Succ(y)) => self.ac_level_lt(x, y),
+            (LNode::Max(x1, y1), LNode::Max(x2, y2)) | (LNode::IMax(x1, y1), LNode::IMax(x2, y2)) => {
+                if !lv.same_level(x1, x2) { self.ac_level_lt(x1, x2) } else { self.ac_level_lt(y1, y2) }
+            }
+            _ => false,
+        }
+    }
+
     fn ac_expr_lt(&mut self, a: Expr, b: Expr) -> bool {
         if a == b {
             return false;
@@ -332,10 +387,11 @@ impl<C: Core> Elab<C> {
         match (ea, eb) {
             (E::BVar(i), E::BVar(j)) => i < j,
             (E::FVar(i), E::FVar(j)) | (E::MVar(i), E::MVar(j)) => i < j,
+            (E::Sort(u), E::Sort(v)) => self.ac_level_lt(u, v),
             (E::Nat(i), E::Nat(j)) => i < j,
             (E::Nat(_), _) => true,
             (_, E::Nat(_)) => false,
-            (E::Const(c, _), E::Const(d, _)) => c != d && names(self, c, d),
+            (E::Const(c, us), E::Const(d, vs)) => if c != d { names(self, c, d) } else { self.ac_levels_lt(us, vs) },
             (E::App(f, x), E::App(g, y)) => if f != g { self.ac_expr_lt(f, g) } else { self.ac_expr_lt(x, y) },
             (E::Lam(_, _, d1, b1), E::Lam(_, _, d2, b2)) | (E::Pi(_, _, d1, b1), E::Pi(_, _, d2, b2)) => {
                 if d1 != d2 { self.ac_expr_lt(d1, d2) } else { self.ac_expr_lt(b1, b2) }

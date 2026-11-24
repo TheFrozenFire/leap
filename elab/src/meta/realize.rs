@@ -24,6 +24,7 @@ pub struct Environment {
     rank: std::rc::Rc<[u32]>,
     trie: super::discr::Trie,
     visible: Option<ModuleSet>,
+    loaded: Option<ModuleSet>,
     hidden: Vec<Name>,
     hidden_instances: rustc_hash::FxHashSet<Name>,
     import_all_modules: Vec<Name>,
@@ -185,10 +186,10 @@ impl Meta {
     }
 
     pub fn realization_environment(&mut self, imported: bool) -> Environment {
-        let mut visible = self.visible.clone();
+        let (mut visible, mut loaded) = (self.visible.clone(), self.loaded.clone());
         if imported && let Some(modules) = &self.modules && let Some(current) = modules.current {
-            if let Some(visible) = &mut visible {
-                visible.remove(current);
+            for set in [&mut visible, &mut loaded].into_iter().flatten() {
+                set.remove(current);
             }
         }
         let aux = if imported { super::aux::Snapshot::default() } else { self.aux.snapshot(&mut self.st) };
@@ -210,7 +211,7 @@ impl Meta {
             exporting: self.exporting,
             revision: self.env.revision(), constants: self.env.len(),
             xcache: self.xcache.environment(), xcands, local, info, modules: self.modules.clone(),
-            wf: self.env.wf.clone(), structural: self.env.structural.clone(), rank: self.import_rank.clone(), trie, visible,
+            wf: self.env.wf.clone(), structural: self.env.structural.clone(), rank: self.import_rank.clone(), trie, visible, loaded,
             hidden: if imported { Vec::new() } else { self.hidden_names().collect() },
             hidden_instances: if imported { Default::default() } else { self.hidden_instances.clone() },
             import_all_modules: self.import_all_modules.clone(),
@@ -222,6 +223,11 @@ impl Meta {
             local_instances: if imported { Vec::new() } else { self.local_insts.clone() },
             erased: if imported { Vec::new() } else { self.erased_insts.clone() },
         }
+    }
+
+    /// An engine of this one's known constants that holds nothing else ([`crate::core::Core::vacant`]).
+    pub fn vacant(&self) -> Meta {
+        Meta::with_known(Store::empty(), Env::new(Vec::new()), crate::info::Info::default(), self.k.clone())
     }
 
     pub fn fork_realization(&mut self, env: &Environment) -> Meta {
@@ -236,6 +242,7 @@ impl Meta {
         }
         inner.exporting = env.exporting;
         inner.visible = env.visible.clone();
+        inner.loaded = env.loaded.clone();
         inner.set_hidden_names(&env.hidden);
         inner.hidden_instances = env.hidden_instances.clone();
         inner.import_all_modules = env.import_all_modules.clone();

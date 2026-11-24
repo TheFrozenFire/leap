@@ -390,7 +390,7 @@ impl<C: Core> Elab<C> {
         }
         let num_discrs = discrs.len();
         let name = self.mk_aux_decl_name("match");
-        let res = self.mk_matcher(MkMatcherInput {
+        let mut res = self.mk_matcher(MkMatcherInput {
             name,
             match_type,
             discr_infos: discrs.iter().map(|d| DiscrInfo { h_name: d.h }).collect(),
@@ -398,6 +398,7 @@ impl<C: Core> Elab<C> {
             is_splitter: None,
         })?;
         self.report_matcher_result_errors(&lhss, &res)?;
+        self.add_matcher(&mut res)?;
         let saved = self.m.lctx();
         let mut t = match_type;
         let mut xs = Vec::new();
@@ -464,7 +465,7 @@ impl<C: Core> Elab<C> {
                         let t = self.m.instantiate_mvars(t);
                         if self.m.st_ref().has_mvar(t) {
                             let xe = self.m.st().fvar(x);
-                            return self.throw_msg(crate::md!["Invalid match expression: The type of pattern variable '", xe, "' contains metavariables:", MsgData::Indent(t)]);
+                            return self.throw_mvar_error(crate::md!["Invalid match expression: The type of pattern variable '", xe, "' contains metavariables:", MsgData::Indent(t)]);
                         }
                         Ok(())
                     })();
@@ -478,7 +479,7 @@ impl<C: Core> Elab<C> {
                 let e = self.pattern_expr(&p);
                 if self.m.st_ref().has_mvar(e) {
                     self.try_postpone()?;
-                    return self.throw_msg(crate::md!["Invalid match expression: This pattern contains metavariables:", MsgData::Indent(e)]);
+                    return self.throw_mvar_error(crate::md!["Invalid match expression: This pattern contains metavariables:", MsgData::Indent(e)]);
                 }
                 pats.push(p);
             }

@@ -47,17 +47,27 @@ impl std::fmt::Display for Error {
 
 /// Map `path`, whose pointers may also point into the regions `deps`.
 pub fn read(path: &std::path::Path, deps: &[Region]) -> Result<Region, Error> {
-    map_file(path, &File::open(path)?, deps)
+    let f = File::open(path)?;
+    let metadata = f.metadata()?;
+    let fingerprint = file_fingerprint(&metadata, deps);
+    map_file(path, &f, 0, metadata.len() as usize, fingerprint, deps)
 }
 
-fn map_file(path: &std::path::Path, f: &File, deps: &[Region]) -> Result<Region, Error> {
-    let metadata = f.metadata()?;
-    let size = metadata.len() as usize;
+/// Map the region of `size` bytes at the page-aligned `offset` of `file` (at `path`), whose bytes hash to `content`
+/// and point into nothing outside it.
+pub fn map_section(path: &std::path::Path, file: &File, offset: usize, size: usize, content: &[u8; 32]) -> Result<Region, Error> {
+    let mut hash = blake3::Hasher::new();
+    hash.update(content);
+    hash.update(&0u64.to_le_bytes());
+    map_file(path, file, offset, size, *hash.finalize().as_bytes(), &[])
+}
+
+fn map_file(path: &std::path::Path, f: &File, offset: usize, size: usize, fingerprint: [u8; 32], deps: &[Region]) -> Result<Region, Error> {
     if size < HEADER + 8 {
         return Err(Error::Format(format!("{}: too short", path.display())));
     }
     let mut hdr = [0u8; HEADER + 8];
-    f.read_exact_at(&mut hdr, 0)?;
+    f.read_exact_at(&mut hdr, offset as u64)?;
     if &hdr[0..5] != b"olean" || hdr[5] != 2 {
         return Err(Error::Format(format!("{}: not a version 2 olean image", path.display())));
     }
@@ -67,18 +77,18 @@ fn map_file(path: &std::path::Path, f: &File, deps: &[Region]) -> Result<Region,
     let base = usize::from_le_bytes(hdr[80..88].try_into().unwrap());
     let fd = f.as_raw_fd();
     let prot = libc::PROT_READ | libc::PROT_WRITE;
-    let mut begin = unsafe { libc::mmap(base as *mut libc::c_void, size, prot, libc::MAP_PRIVATE | libc::MAP_FIXED_NOREPLACE, fd, 0) };
+    let at = offset as libc::off_t;
+    let mut begin = unsafe { libc::mmap(base as *mut libc::c_void, size, prot, libc::MAP_PRIVATE | libc::MAP_FIXED_NOREPLACE, fd, at) };
     if begin == libc::MAP_FAILED || begin as usize != base {
         if begin != libc::MAP_FAILED {
             unsafe { libc::munmap(begin, size) };
         }
-        begin = unsafe { libc::mmap(std::ptr::null_mut(), size, prot, libc::MAP_PRIVATE, fd, 0) };
+        begin = unsafe { libc::mmap(std::ptr::null_mut(), size, prot, libc::MAP_PRIVATE, fd, at) };
         if begin == libc::MAP_FAILED {
             return Err(std::io::Error::last_os_error().into());
         }
     }
     let begin = begin as usize;
-    let fingerprint = file_fingerprint(&metadata, deps);
     let mut r = Region { base, begin, size, root: std::ptr::null_mut(), fingerprint };
     if begin == base && deps.iter().all(|d| d.begin == d.base) {
         // The root word follows the header. Reading it with the header leaves unused
@@ -97,18 +107,6 @@ fn file_fingerprint(metadata: &std::fs::Metadata, deps: &[Region]) -> [u8; 32] {
     hash.update(&(deps.len() as u64).to_le_bytes());
     for dependency in deps { hash.update(&dependency.fingerprint); }
     *hash.finalize().as_bytes()
-}
-
-impl Region {
-    /// Hash the backing file if it still supplies this mapping.
-    pub fn content_hash(&self, path: &std::path::Path, deps: &[Region]) -> std::io::Result<Option<[u8; 32]>> {
-        let file = File::open(path)?;
-        let metadata = file.metadata()?;
-        if file_fingerprint(&metadata, deps) != self.fingerprint { return Ok(None); }
-        let mut hash = blake3::Hasher::new();
-        hash.update_reader(&file)?;
-        Ok((file_identity(&file.metadata()?) == file_identity(&metadata)).then(|| *hash.finalize().as_bytes()))
-    }
 }
 
 /// Change time also detects in-place rewrites that preserve length and modification time.
@@ -180,23 +178,16 @@ unsafe fn relocate(r: &Region, deps: &[Region]) -> Result<O, String> {
     }
 }
 
-/// The published file descriptor and whether every serialized object is immutable.
-pub struct Written {
-    file: File,
+/// A compacted region's bytes, and whether every serialized object is immutable.
+pub struct Compacted {
+    pub bytes: Vec<u8>,
     pub immutable: bool,
 }
 
-impl Written {
-    /// Map the same inode the writer inspected, even if the output path has since been replaced.
-    pub fn map(&self, path: &std::path::Path) -> Result<Region, Error> {
-        map_file(path, &self.file, &[])
-    }
-}
-
-/// Write the objects reachable from `root` to `path` as a compacted region `read` maps, at base address `base`
-/// ([`Compactor::save`] of a new compactor without dependencies).
-pub fn write(path: &std::path::Path, root: O, base: usize, external: &mut dyn FnMut(O) -> Result<O, String>) -> Result<Written, Error> {
-    Compactor::new(base, Vec::new()).save(path, root, external)
+/// The objects reachable from `root` as a compacted region at base address `base`, which [`map_section`] maps
+/// ([`Compactor::compact`] of a new compactor without dependencies).
+pub fn compact(root: O, base: usize, external: &mut dyn FnMut(O) -> Result<O, String>) -> Result<Compacted, Error> {
+    Compactor::new(base, Vec::new()).compact(root, external)
 }
 
 /// Lean's `object_compactor`: the parts it saves form one image at its base address, each part a file of its own
@@ -229,13 +220,25 @@ impl Compactor {
         self.deps.iter().find(|d| a >= d.begin && a < d.begin + d.size).map(|d| d.base + (a - d.begin))
     }
 
-    /// Write the objects reachable from `root` not written before as the next part, to `path`: each object once
-    /// (sharing is kept), persistent, arrays and strings without spare capacity, big numbers in GMP's layout, thunks
-    /// and tasks by their values, as Lean's `object_compactor` writes them. An external object is written as the owned
-    /// object `external` gives for it, retained until serialization finishes. Closures and unforced thunks are not
-    /// data and fail the write.
-    pub fn save(&mut self, path: &std::path::Path, root: O, external: &mut dyn FnMut(O) -> Result<O, String>) -> Result<Written, Error> {
-        let fail = |e: String| Error::Format(format!("{}: {e}", path.display()));
+    /// Write the next part to `path` ([`Compactor::compact`]).
+    pub fn save(&mut self, path: &std::path::Path, root: O, external: &mut dyn FnMut(O) -> Result<O, String>) -> Result<(), Error> {
+        let part = self.compact(root, external).map_err(|e| match e {
+            Error::Format(e) => Error::Format(format!("{}: {e}", path.display())),
+            e => e,
+        })?;
+        let temp = path.with_extension(format!("tmp{}", std::process::id()));
+        let mut file = File::options().write(true).create(true).truncate(true).open(&temp)?;
+        file.write_all(&part.bytes)?;
+        std::fs::rename(&temp, path)?;
+        Ok(())
+    }
+
+    /// The objects reachable from `root` not written before, as the next part: each object once (sharing is kept),
+    /// persistent, arrays and strings without spare capacity, big numbers in GMP's layout, thunks and tasks by their
+    /// values, as Lean's `object_compactor` writes them. An external object is written as the owned object `external`
+    /// gives for it, retained until serialization finishes. Closures and unforced thunks are not data and fail.
+    pub fn compact(&mut self, root: O, external: &mut dyn FnMut(O) -> Result<O, String>) -> Result<Compacted, Error> {
+        let fail = Error::Format;
         let start = self.size.div_ceil(PART_ALIGN) * PART_ALIGN;
         let part_base = self.base + start;
         // The new objects in the order they are written, each with its offset in the part; externals map to their
@@ -391,10 +394,6 @@ impl Compactor {
                 }
             }
         }
-        let temp = path.with_extension(format!("tmp{}", std::process::id()));
-        let mut file = File::options().read(true).write(true).create(true).truncate(true).open(&temp)?;
-        file.write_all(&out)?;
-        std::fs::rename(&temp, path)?;
         for (o, off) in &order {
             self.at.insert(*o as usize, part_base + off);
         }
@@ -403,7 +402,7 @@ impl Compactor {
         }
         self.replacements.extend(replaced.into_values());
         self.size = start + end;
-        Ok(Written { file, immutable })
+        Ok(Compacted { bytes: out, immutable })
     }
 }
 
@@ -446,7 +445,7 @@ mod tests {
             let root = crate::prims::array::mk_array(&fields);
             let path = if failure == 2 { dir.join("missing/entries") } else { dir.join("entries") };
             let mut calls = 0;
-            let result = write(&path, root, 0x5a5a_0000_0000, &mut |_| {
+            let result = Compactor::new(0x5a5a_0000_0000, Vec::new()).save(&path, root, &mut |_| {
                 calls += 1;
                 if failure == 3 && calls == 2 { return Err("external conversion".into()); }
                 inc(value);
@@ -508,13 +507,18 @@ mod tests {
             ctor_set(o, 1, s);
             o
         };
-        let entries = write(&path, root, 0x5a5a_0000_0000, &mut |o| Ok(if unsafe { external_kind(o) } == 7 { mk_string("handle") } else { bx(0) })).unwrap();
+        let entries = compact(root, 0x5a5a_0000_0000, &mut |o| Ok(if unsafe { external_kind(o) } == 7 { mk_string("handle") } else { bx(0) })).unwrap();
         assert!(entries.immutable);
         let cell = unsafe { alloc_cell(REF, bx(42), bx(0)) };
-        let replacement = write(&path, cell, 0x5a5a_0000_0000, &mut |_| unreachable!()).unwrap();
+        let replacement = compact(cell, 0x5a5a_0000_0000, &mut |_| unreachable!()).unwrap();
         dec(cell);
         assert!(!replacement.immutable);
-        let r = entries.map(&path).unwrap();
+        // The region at a page boundary inside a larger file, as module artifacts hold it.
+        let mut file = vec![9u8; 8192];
+        file.extend_from_slice(&entries.bytes);
+        std::fs::write(&path, &file).unwrap();
+        let content = *blake3::hash(&entries.bytes).as_bytes();
+        let r = map_section(&path, &File::open(&path).unwrap(), 8192, entries.bytes.len(), &content).unwrap();
         unsafe {
             let a = ctor_get(r.root, 0);
             assert_eq!(array_size(a), 4);

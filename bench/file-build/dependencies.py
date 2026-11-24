@@ -14,10 +14,11 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 SCRATCH = Path(os.environ.get('SCRATCH', Path.home() / 'code/leap-scratch'))
 LEAN = Path.home() / '.elan/toolchains/leanprover--lean4---v4.35.0/bin/lean'
-CORE = {'init': 'Init', 'std': 'Std', 'lean': 'Lean'}
+CORE = {'init': 'Init', 'std': 'Std', 'lean': 'Lean', 'lake': 'Lake'}
 CORE_ROOT = SCRATCH / 'projects/lean4-core'
-# Lean's own sources are the toolchain's, the same version as the pinned Init and Std.
-CORE_PACKAGES = {**{p: CORE_ROOT for p in CORE if p != 'lean'}, 'lean': LEAN.parent.parent / 'src/lean'}
+# Lean's and Lake's own sources are the toolchain's, the same version as the pinned Init and Std.
+CORE_PACKAGES = {'init': CORE_ROOT, 'std': CORE_ROOT, 'lean': LEAN.parent.parent / 'src/lean',
+                 'lake': LEAN.parent.parent / 'src/lean/lake'}
 LIBRARIES = {'batteries': 'Batteries', 'Qq': 'Qq', 'aesop': 'Aesop', 'plausible': 'Plausible',
              'Cli': 'Cli', 'importGraph': 'ImportGraph', 'LeanSearchClient': 'LeanSearchClient',
              'proofwidgets': 'ProofWidgets', 'mathlib': 'Mathlib'}
@@ -99,9 +100,9 @@ def parallel_build(cmd, env, build, names, owners):
         if not entry.name.isdecimal():
             continue
         status = entry / 'status.json'
-        if not status.is_file() or (json.loads(status.read_text())['status'] == 'built'
-                                   and any(not (entry / file).is_file() for file in
-                                           ('module.bin', 'module.jsonl', 'module.entries', 'output.json'))):
+        row = json.loads(status.read_text()) if status.is_file() else None
+        if row is None or (row['status'] == 'built' or row.get('standIn') is True) and not (
+                checkpoints / 'artifacts' / f"{row.get('artifact')}.leap").is_file():
             shutil.rmtree(entry)
     modules = [name for name in names if name in owners]
     first = len(names) - len(modules)
@@ -209,7 +210,8 @@ def main():
     parser_bootstrap = None
     if is_core:
         env['LEAN_PATH'] = str(LEAN.parent.parent / 'lib/lean')
-        targets = args.modules or (['Init', 'Std'] if args.project == 'core' else [CORE[args.project]])
+        # The lean part builds Lake with Lean: projects import it (Aeneas's closure has Lake.Util.String).
+        targets = args.modules or {'core': ['Init', 'Std'], 'lean': ['Lean', 'Lake']}.get(args.project, [CORE[args.project]])
         stock = inputs / 'stock'
         stock.mkdir()
         export, meta = stock / 'modules', stock / 'meta'
@@ -299,7 +301,7 @@ def main():
                 (destination / 'status.jsonl').write_text('\n'.join(lines) + '\n')
                 for line in lines:
                     module = json.loads(line)['module']
-                    for suffix in ('.bin', '.jsonl', '.entries', '.diff.json', '.messages'):
+                    for suffix in ('.bin', '.jsonl', '.diff.json', '.messages'):
                         artifact = build / (module + suffix)
                         link = destination / artifact.name
                         if artifact.is_file() and not link.exists():

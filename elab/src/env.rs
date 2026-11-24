@@ -320,6 +320,10 @@ impl Env {
     pub fn is_repeated(&self, n: Name) -> bool {
         self.repeated.contains_key(&n)
     }
+    /// The positions of the constants named `n` when more than one constant has it.
+    pub fn copies(&self, n: Name) -> Option<&[u32]> {
+        self.repeated.get(&n).map(Vec::as_slice)
+    }
     /// The names more than one constant has, with those constants' positions.
     pub fn repeated(&self) -> impl Iterator<Item = (Name, &[u32])> {
         self.repeated.iter().map(|(&n, is)| (n, is.as_slice()))

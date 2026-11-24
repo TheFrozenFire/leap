@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # ground-truth.sh: the 8-core span's daily ground truth (bench/wall.py) at origin/main, on one xlarge pool VM, into
-# ~/code/leap-scratch/ground-truth/MMDD-SHA (wall.jsonl, our runs' traces, and wall-report.py's report.txt).
+# ~/code/leap-scratch/ground-truth/MMDD-SHA (wall.jsonl, our runs' traces, and wall-report.py's report.txt). Then, on a
+# worker VM, stock's peak memory on each project's guard closure (bench/file-build/stock-guard-memory.py) into
+# ~/code/leap-scratch/baseline-run/guard-memory, for the projects whose stored measurement is stale (its key differs).
 set -euo pipefail
 repo=$HOME/code/leap
 tree=$HOME/code/leap-ground-truth
@@ -15,3 +17,9 @@ mkdir -p "$out"
 cd "$tree"
 REMOTE_TYPE=xlarge "$tree/bench/remote/remote-run" python3 -B bench/wall.py . "$out" > "$out/remote.log" 2>&1
 python3 -B bench/wall-report.py "$out" "$s/baseline-run/out"
+stale=$(for p in aeneas comppoly compstark; do
+  [ "$(python3 -B bench/file-build/stock-guard-memory.py key "$p")" = "$(jq -r .key "$s/baseline-run/guard-memory/$p.json" 2>/dev/null)" ] || echo "$p"
+done)
+[ -z "$stale" ] || "$tree/bench/remote/remote-run" python3 -B bench/file-build/stock-guard-memory.py measure "$s/baseline-run/guard-memory" $stale \
+  > "$out/stock-guard-memory.log" 2>&1
+python3 -B "$HOME/code/leap/bench/dashboard/collect.py" || true

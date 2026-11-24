@@ -167,6 +167,22 @@ enum Constant {
     Theorem,
 }
 
+/// The module namespace of a declaration identity.
+#[derive(Clone, Copy, Eq, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
+pub enum ModuleIdentity<'a> {
+    Native(&'a str),
+    Local(u32),
+}
+
+/// A declaration's position in its original module, independent of replay handles.
+#[derive(Clone, Copy, Eq, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
+pub struct DeclarationIdentity<'a> {
+    pub module: ModuleIdentity<'a>,
+    pub row: u32,
+}
+
 pub struct Input {
     pub(crate) t: Terms,
     pub(crate) env: Environment,
@@ -836,11 +852,20 @@ impl Input {
     /// Install a plain declaration. Safe entries are queued for typing;
     /// unsafe and partial entries, which reserved names reject, receive structural checks and remain
     /// uninterpreted, with their flags retained for the evaluator's use guard.
-    pub(crate) fn declaration(
+    pub(crate) fn declaration(&mut self, d: Decl, value: Option<Expr>, theorem: bool) -> Result<()> {
+        self.install(d, value, theorem, false)
+    }
+    /// Install a theorem declared through the typed interface: its value's
+    /// fingerprint stands for the value in redeclaration checks.
+    pub(crate) fn typed_theorem(&mut self, d: Decl, value: Expr) -> Result<()> {
+        self.install(d, Some(value), true, true)
+    }
+    fn install(
         &mut self,
         mut d: Decl,
         value: Option<Expr>,
         theorem: bool,
+        fingerprinted: bool,
     ) -> Result<()> {
         self.reject_copy_name(d.name)?;
         if self.env.decls.contains_key(&d.name) {
@@ -876,9 +901,11 @@ impl Input {
             }
         }
         if matches!(d.kind, Kind::Opaque) && d.identity.is_none() {
-            d.identity = Some(std::sync::Arc::new(crate::env::Identity::Body {
-                value: value.expect("opaque body"),
-                theorem,
+            let value = value.expect("opaque body");
+            d.identity = Some(std::sync::Arc::new(if fingerprinted {
+                crate::env::Identity::Theorem { fingerprint: crate::declaration::fingerprint_of(self, value)? }
+            } else {
+                crate::env::Identity::Body { value, theorem }
             }));
         }
         if uninterpreted {
@@ -999,7 +1026,7 @@ impl Input {
                     let arity = match scope.iter().find(|(n, _)| n == name) {
                         Some(&(_, arity)) => arity,
                         None => {
-                            let declaration = self.env.get(*name)?;
+                            let declaration = self.get_dependency(*name)?;
                             if rejects_unsafe && declaration.unsafe_ {
                                 return Err(format!(
                                     "invalid declaration, it uses unsafe declaration '{}'",
@@ -1032,7 +1059,7 @@ impl Input {
                     if self.env.names.try_get(*name as usize).is_none() {
                         return Err("unknown name handle".into());
                     }
-                    self.env.get(*name)?;
+                    self.get_dependency(*name)?;
                     todo.push(*argument);
                 }
                 Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
@@ -1112,14 +1139,14 @@ impl Input {
             c.literal(b",")?;
         }
     }
-    /// Check that every constant `e` mentions is declared.
+    /// Check that every constant `e` mentions is declared in the current view.
     pub(crate) fn check_dependencies(&mut self, e: Expr) -> Result<()> {
         let nodes = self.t.nodes.len();
         if self.dependencies.len() < nodes {
             self.dependencies.resize(nodes, false);
         }
         // An expression is marked when it is first reached: a missing
-        // constant rejects the whole export.
+        // constant rejects the export or the enclosing module transaction.
         if self.mark_dependency(e) {
             return Ok(());
         }
@@ -1144,10 +1171,10 @@ impl Input {
                 }
                 Node::Proj(n, _, a) => {
                     visit(a);
-                    self.env.get(n)?;
+                    self.get_dependency(n)?;
                 }
                 Node::Const(n, _) => {
-                    self.env.get(n)?;
+                    self.get_dependency(n)?;
                 }
                 Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
                 Node::Str(_) => self.string_literal_support()?,
@@ -1161,6 +1188,11 @@ impl Input {
         if !old && self.transaction.is_some() { self.dependency_undo.push(e as usize); }
         old
     }
+    /// Forget memoized dependency walks after the set of visible names changes.
+    fn clear_dependencies(&mut self) {
+        self.dependencies.clear();
+        self.string_package = false;
+    }
     fn literal_dependencies(&self, names: &[&str]) -> Result<()> {
         for name in names {
             let n = self
@@ -1168,7 +1200,7 @@ impl Input {
                 .name_map
                 .get(*name)
                 .ok_or_else(|| format!("missing literal support: {name}"))?;
-            self.env.get(*n)?;
+            self.get_dependency(*n)?;
         }
         Ok(())
     }
@@ -2018,6 +2050,8 @@ mod tests {
 pub mod trusted;
 #[path = "parse/transaction.rs"]
 mod transaction;
+#[path = "artifact/mod.rs"]
+pub mod artifact;
 #[path = "parse/views.rs"]
 mod views;
 #[path = "parse/query.rs"]

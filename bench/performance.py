@@ -96,6 +96,21 @@ def peak(directory):
     return value if type(value) is int and value > 0 else None
 
 
+def peak_module(directory):
+    """The module the build was at when its cgroup's peak was reached (memory-samples.jsonl's row at that time)."""
+    memory, samples = directory / 'memory.json', directory / 'memory-samples.jsonl'
+    when = json.loads(memory.read_text()).get('peakCgroupMillis') if memory.is_file() else None
+    if when is None or not samples.is_file():
+        return None
+    module = None
+    for line in samples.read_text().splitlines():
+        sample = json.loads(line)
+        if sample['elapsedMillis'] > when:
+            break
+        module = sample['module']
+    return module
+
+
 def peak_allowance(directory, allowances):
     """The part of the peak the named modules' allowances discount, from the build's samples of its process tree's
     PSS (the cgroup's peak has no modules): how much lower the sampled peak is when each sample is discounted by its
@@ -203,9 +218,10 @@ def comparable_projects(before, after):
 
 
 def full_projects(before, after):
-    """Complete full-project parts and whether they used the same CPU model and VM size."""
+    """Complete full-project parts and whether they used the same CPU model and VM size, of two runs that measured the
+    same way (the same performance suite: validate-part.sh and its memory sampler)."""
     a, b = cpu_settings(before), cpu_settings(after)
-    if any(not a.get(field) or a[field] != b.get(field) for field in ('target', 'native')):
+    if any(not a.get(field) or a[field] != b.get(field) for field in ('target', 'native', 'performance-suite')):
         return {}
     completed = []
     for run in (before, after):

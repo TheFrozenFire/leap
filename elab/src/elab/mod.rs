@@ -320,6 +320,10 @@ pub struct Elab<C: Core> {
     pub m: C,
     reference: Syntax,
     messages: log::MessageLog,
+    /// The message logs of the command's snapshot tasks (`Core.logSnapshotTask`), in the order it started them.
+    task_logs: Vec<log::MessageLog>,
+    /// The `elab_command`s running, which report the task logs started inside them.
+    commands_running: usize,
     pending_diagnostics: lean_meta::Captures,
     traces: lean_meta::traces::Traces,
     module_messages: log::ModuleMessages,
@@ -533,6 +537,12 @@ pub struct Elab<C: Core> {
     /// Realizations an asynchronous proof made that stay on its branch (not reserved names): the module's
     /// environment does not contain them, so map-declaration extensions export no entry of theirs.
     pub(in crate::elab) branch_only_realized: rustc_hash::FxHashSet<Name>,
+    /// The module's private realizations the public view finds through `allRealizations` only: `addDecl` leaves
+    /// them out of the public `asyncConstsMap` collection.
+    pub(in crate::elab) private_realizations: rustc_hash::FxHashSet<Name>,
+    /// The constants `addAndCompileUnsafe` added (`_unsafe_rec` cliques and `unsafe` definitions), which have no
+    /// realization context.
+    pub(in crate::elab) unsafe_cliques: rustc_hash::FxHashSet<Name>,
     equation_views: predef::EquationViews,
     /// The realizations on the current declaration's branch.
     pub(in crate::elab) branch_realized: rustc_hash::FxHashSet<Name>,
@@ -549,6 +559,9 @@ pub struct Elab<C: Core> {
     /// The constants of `realized_by`: the module's, whichever Lean environment branch realized them, as Lean
     /// memoizes a realization for every branch.
     pub(in crate::elab) realized_consts: rustc_hash::FxHashSet<Name>,
+    /// The module's entries of the realizations its environment does not hold: made on a branch Lean code left, they
+    /// stay memoized and return to the module when a request replays them into its environment.
+    pub(in crate::elab) held_realizations: rustc_hash::FxHashMap<Name, HeldRealization>,
     /// The constants of the realizations asked for since a Lean caller asked, made now or found made: Lean's
     /// `realizeConst` replays a memoized realization into the caller's environment.
     pub(in crate::elab) replayed: Vec<Name>,
@@ -558,6 +571,9 @@ pub struct Elab<C: Core> {
     pub async_proof: bool,
     /// Inside an `example`, whose environment changes Lean discards (`withoutModifyingEnv`).
     pub in_example: bool,
+    /// The revision of the record logs when the innermost command being elaborated began: the environments its Lean
+    /// code works in hold the records logged since then (`LeapMeta.addedRecords`).
+    pub(crate) command_records: usize,
     /// Whether a command starts in the public scope: its caller's environment `isExporting` (a command Lean code
     /// elaborates under `withExporting`); a command of the file starts outside it.
     pub command_exporting: bool,
@@ -671,6 +687,8 @@ impl<C: Core> Elab<C> {
             m,
             reference: Syntax::missing(),
             messages: Default::default(),
+            task_logs: Vec::new(),
+            commands_running: 0,
             pending_diagnostics: Default::default(),
             traces: Default::default(),
             module_messages: Default::default(),
@@ -766,16 +784,20 @@ impl<C: Core> Elab<C> {
             async_realized: Default::default(),
             equation_views: Default::default(),
             branch_only_realized: Default::default(),
+            private_realizations: Default::default(),
+            unsafe_cliques: Default::default(),
             branch_realized: Default::default(),
             realized_undo: Vec::new(),
             realized_by: Default::default(),
             proof_branch_starts: Default::default(),
             proof_branches: Default::default(),
             realized_consts: Default::default(),
+            held_realizations: Default::default(),
             replayed: Vec::new(),
             async_branch: false,
             async_proof: false,
             in_example: false,
+            command_records: 0,
             command_exporting: false,
             module_file: false,
             pending_matcher: None,
@@ -2486,6 +2508,55 @@ fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32, coe: Name, names: &mut
             m.st().mk(E::Proj(s, i, x2))
         }
         _ => e,
+    }
+}
+
+/// A realization's entries in the module's lists of constants, auxiliary declarations, auxiliary lemmas and matchers.
+#[derive(Clone, Default)]
+pub(in crate::elab) struct HeldRealization {
+    consts: Vec<crate::env::Const>,
+    aux_decls: Vec<decl::AuxDecl>,
+    aux_lemmas: Vec<AuxLemma>,
+    matchers: Vec<matcher::ModuleMatcher>,
+}
+
+/// The entries of `list` named `n`, taken out of it.
+fn take_named<T>(list: &mut Vec<T>, n: Name, name: impl Fn(&T) -> Name) -> Vec<T> {
+    let (taken, kept) = std::mem::take(list).into_iter().partition(|x| name(x) == n);
+    *list = kept;
+    taken
+}
+
+impl<C: Core> Elab<C> {
+    /// Realization `n`, made on a branch the module's environment left, leaves the module's lists and stays held.
+    pub(in crate::elab) fn hold_realization(&mut self, n: Name) {
+        let held = HeldRealization {
+            consts: take_named(&mut self.effects.consts, n, |c| c.name),
+            aux_decls: take_named(&mut self.aux_decls, n, |d| d.name),
+            aux_lemmas: take_named(&mut self.module_aux_lemmas, n, |l| l.name),
+            matchers: take_named(&mut self.module_matchers, n, |m| m.name),
+        };
+        self.unregister_name_prefixes(n);
+        if !(held.consts.is_empty() && held.aux_decls.is_empty() && held.aux_lemmas.is_empty() && held.matchers.is_empty()) {
+            self.held_realizations.insert(n, held);
+        }
+    }
+
+    /// The constants of the memoized realization that made `n`.
+    pub(in crate::elab) fn realization_of(&self, n: Name) -> Option<std::rc::Rc<[Name]>> {
+        if !self.realized_consts.contains(&n) { return None; }
+        self.realized_by.values().find(|made| made.contains(&n)).cloned()
+    }
+
+    /// Held realization `n` replayed into the module's environment: its entries are the module's again, until a
+    /// command exports them (`take_effects`) or leaves them again.
+    pub(in crate::elab) fn restore_realization(&mut self, n: Name) -> R<()> {
+        let Some(held) = self.held_realizations.get(&n).cloned() else { return Ok(()) };
+        if !self.effects.consts.iter().any(|c| c.name == n) { self.effects.consts.extend(held.consts); }
+        if !self.aux_decls.iter().any(|d| d.name == n) { self.aux_decls.extend(held.aux_decls); }
+        if !self.module_aux_lemmas.iter().any(|l| l.name == n) { self.module_aux_lemmas.extend(held.aux_lemmas); }
+        if !self.module_matchers.iter().any(|m| m.name == n) { self.module_matchers.extend(held.matchers); }
+        self.register_name_prefixes(n)
     }
 }
 
