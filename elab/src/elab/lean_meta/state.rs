@@ -35,37 +35,85 @@ pub(super) mod mctx {
     pub const DASSIGNMENT: usize = 9;
 }
 
-/// Native metavariable IDs a Lean context does not declare. Versions share the bitmap's words; extending
-/// the native ID range writes one word per 64 IDs instead of inserting each ID into a persistent hash trie.
+/// A set of native (universe) metavariable IDs, as bits of words that the versions holding it share: a version's
+/// copy writes one word per ID it adds or removes, and extending the ID range writes one word per 64 IDs, instead of
+/// a path of a persistent hash trie per ID.
 #[derive(Clone, Default)]
-pub struct Skipped {
+pub struct IdSet {
     words: im::Vector<u64>,
+    len: usize,
 }
 
-impl Skipped {
+impl IdSet {
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn contains(&self, id: &u32) -> bool {
+        self.words.get(*id as usize / 64).is_some_and(|word| word & (1 << (id % 64)) != 0)
+    }
+
+    /// Add `id`; whether the set lacked it.
+    pub fn insert(&mut self, id: u32) -> bool {
+        let (i, bit) = (id as usize / 64, 1u64 << (id % 64));
+        if i >= self.words.len() {
+            while self.words.len() < i { self.words.push_back(0); }
+            self.words.push_back(bit);
+            self.len += 1;
+            return true;
+        }
+        let word = self.words[i];
+        if word & bit != 0 { return false; }
+        self.words.set(i, word | bit);
+        self.len += 1;
+        true
+    }
+
+    /// Add the IDs from `start` up to `end`.
     fn insert_range(&mut self, start: u32, end: u32) {
         if start >= end { return }
         let first = start as usize / 64;
         let last = (end as usize - 1) / 64;
-        while self.words.len() <= last { self.words.push_back(0); }
         for i in first..=last {
             let low = if i == first { start % 64 } else { 0 };
             let high = if i == last { (end - 1) % 64 + 1 } else { 64 };
-            let value = self.words[i] | ((u64::MAX << low) & (u64::MAX >> (64 - high)));
-            if value != self.words[i] { self.words.set(i, value); }
+            let mask = (u64::MAX << low) & (u64::MAX >> (64 - high));
+            if i >= self.words.len() {
+                while self.words.len() < i { self.words.push_back(0); }
+                self.words.push_back(mask);
+                self.len += mask.count_ones() as usize;
+                continue;
+            }
+            let word = self.words[i];
+            if word | mask != word {
+                self.len += (mask & !word).count_ones() as usize;
+                self.words.set(i, word | mask);
+            }
         }
     }
 
-    fn contains(&self, id: &u32) -> bool {
-        self.words.get(*id as usize / 64).is_some_and(|word| word & (1 << (id % 64)) != 0)
-    }
-
-    fn remove(&mut self, id: &u32) {
+    /// Remove `id`; whether the set had it.
+    pub fn remove(&mut self, id: &u32) -> bool {
         let i = *id as usize / 64;
-        if let Some(&word) = self.words.get(i) {
-            let value = word & !(1 << (id % 64));
-            if value != word { self.words.set(i, value); }
-        }
+        let Some(&word) = self.words.get(i) else { return false };
+        let value = word & !(1 << (id % 64));
+        if value == word { return false; }
+        self.words.set(i, value);
+        self.len -= 1;
+        true
+    }
+
+    /// The IDs in ascending order.
+    pub fn iter(&self) -> impl Iterator<Item = u32> + '_ {
+        self.words.iter().enumerate().flat_map(|(i, &word)| {
+            let mut rest = word;
+            std::iter::from_fn(move || {
+                if rest == 0 { return None; }
+                let bit = rest.trailing_zeros();
+                rest &= rest - 1;
+                Some(i as u32 * 64 + bit)
+            })
+        })
     }
 }
 
@@ -79,16 +127,16 @@ pub struct Version<P> {
     /// The engine's metavariables below `mvars` it may declare, those it declares without an assignment, and
     /// its depth.
     pub mvars: usize,
-    pub open: im::HashSet<u32>,
+    pub open: IdSet,
     /// The engine's universe metavariables it declares, those it declares without an assignment, and how many
     /// of the engine's named ones (`lmvar_log`) it has seen.
-    pub lmvars: im::HashSet<u32>,
-    pub lopen: im::HashSet<u32>,
+    pub lmvars: IdSet,
+    pub lopen: IdSet,
     pub llog: usize,
     pub depth: usize,
     /// The engine's metavariables below `mvars` that Lean's context does not declare: none of Lean's terms
     /// reached them when it was written.
-    pub skipped: Skipped,
+    pub skipped: IdSet,
     /// The names it has seen (`Handles::renamed`).
     pub renamed: super::handles::Renames,
     /// The elaborator's pending synthetic metavariables at this version and the term state they are of: Lean's
@@ -111,7 +159,6 @@ pub struct Sync<C: Core> {
     /// The next version's `seq`.
     seq: u64,
     until_collection: usize,
-    empty_ids: im::HashSet<u32>,
     /// No declared, unassigned metavariable gained an assignment at this native revision.
     pub(super) scanned_revision: Option<u64>,
     /// The synchronized metavariable context depth (the engine's `restore` keeps the depth).
@@ -191,7 +238,6 @@ impl<C: Core> Sync<C> {
             held: FxHashMap::default(),
             seq: 0,
             until_collection: 0,
-            empty_ids: im::HashSet::new(),
             scanned_revision: None,
             depth: 0,
             expr_indices: Default::default(),
@@ -221,7 +267,6 @@ impl<C: Core> Sync<C> {
         s.held = self.held.iter().map(|(&k, v)| (k, fork(v))).collect();
         s.seq = self.seq;
         s.until_collection = self.until_collection;
-        s.empty_ids = self.empty_ids.clone();
         s.depth = self.depth;
         s.expr_indices = self.expr_indices.clone();
         s.level_indices = self.level_indices.clone();
@@ -283,10 +328,10 @@ impl<C: Core> Sync<C> {
             if is_scalar(v.obj) || held(v.obj) { continue; }
             let obj = std::mem::replace(&mut v.obj, bx(0));
             v.point = None;
-            v.open = self.empty_ids.clone();
-            v.lmvars = self.empty_ids.clone();
-            v.lopen = self.empty_ids.clone();
-            v.skipped = Skipped::default();
+            v.open = IdSet::default();
+            v.lmvars = IdSet::default();
+            v.lopen = IdSet::default();
+            v.skipped = IdSet::default();
             dec(obj);
         }
         self.held.retain(|_, v| {
@@ -769,11 +814,11 @@ fn record_base<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
     let n = rt.elab().m.num_mvars();
     let point = rt.elab().m.point();
     // A version that declares nothing: the write-back adds what Lean's terms reach.
-    let mut skipped = Skipped::default();
+    let mut skipped = IdSet::default();
     skipped.insert_range(0, n as u32);
     inc(m);
     let pending = pending_of(rt);
-    rt.host.sync.record(Version { obj: m, point: Some(point), seq: 0, mvars: n, open: im::HashSet::new(), lmvars: im::HashSet::new(), lopen: im::HashSet::new(), llog: 0, depth, skipped, renamed: rt.host.hs.renamed.clone(), pending });
+    rt.host.sync.record(Version { obj: m, point: Some(point), seq: 0, mvars: n, open: IdSet::default(), lmvars: IdSet::default(), lopen: IdSet::default(), llog: 0, depth, skipped, renamed: rt.host.hs.renamed.clone(), pending });
     rt.host.sync.scanned_revision = None;
     Ok(m)
 }
@@ -874,7 +919,7 @@ fn add_expr_decl(m: O, id: O, user_name: O, lctx: O, insts: O, ty: O, kind: u8, 
 
 /// Declare the universe metavariables named since the version `v` describes and write the assignments of `check`, its
 /// open ones assigned since, and of those named.
-fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, v: (im::HashSet<u32>, im::HashSet<u32>, usize), mut check: Vec<u32>) -> R<(O, im::HashSet<u32>, im::HashSet<u32>, usize)> {
+fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, v: (IdSet, IdSet, usize), mut check: Vec<u32>) -> R<(O, IdSet, IdSet, usize)> {
     let f = rt.host.sync.f;
     let (mut m, (mut lmvars, mut lopen, mut llog)) = (m, v);
     // Assigned values may name further universe metavariables, which the log then lists.
@@ -882,7 +927,7 @@ fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, v: (im::HashSet<u32>, im:
         while llog < rt.host.hs.lmvar_log.len() {
             let i = rt.host.hs.lmvar_log[llog];
             llog += 1;
-            if lmvars.insert(i).is_none() {
+            if lmvars.insert(i) {
                 let depth = rt.elab().m.lmvar_depth(i);
                 m = add_level_decl(m, rt.host.hs.lmvar_name[&i], depth, rt.host.sync.level_indices.by_native_id[i as usize]);
                 lopen.insert(i);
@@ -1458,7 +1503,7 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
         let open = &rt.host.sync.versions[top].open;
         ids.into_iter().filter(|i| open.contains(i)).filter(|&i| assigned_now(rt, i)).collect()
     } else {
-        rt.host.sync.versions[top].open.iter().copied().filter(|&i| assigned_now(rt, i)).collect()
+        rt.host.sync.versions[top].open.iter().filter(|&i| assigned_now(rt, i)).collect()
     };
     fresh.sort_unstable();
     fresh.dedup();
@@ -1472,7 +1517,7 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
                 ids.dedup();
                 ids.into_iter().filter(|i| v.lopen.contains(i)).filter(assigned).collect()
             }
-            None => v.lopen.iter().copied().filter(assigned).collect(),
+            None => v.lopen.iter().filter(assigned).collect(),
         }
     };
     let mut levels_new = rt.host.hs.lmvar_log.len() > rt.host.sync.versions[top].llog || !lfresh.is_empty();

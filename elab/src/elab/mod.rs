@@ -571,6 +571,9 @@ pub struct Elab<C: Core> {
     pub async_proof: bool,
     /// Inside an `example`, whose environment changes Lean discards (`withoutModifyingEnv`).
     pub in_example: bool,
+    /// The revision of the record logs when the innermost command being elaborated began: the environments its Lean
+    /// code works in hold the records logged since then (`LeapMeta.addedRecords`).
+    pub(crate) command_records: usize,
     /// Whether a command starts in the public scope: its caller's environment `isExporting` (a command Lean code
     /// elaborates under `withExporting`); a command of the file starts outside it.
     pub command_exporting: bool,
@@ -794,6 +797,7 @@ impl<C: Core> Elab<C> {
             async_branch: false,
             async_proof: false,
             in_example: false,
+            command_records: 0,
             command_exporting: false,
             module_file: false,
             pending_matcher: None,
