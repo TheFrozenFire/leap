@@ -54,7 +54,7 @@ file_build() {
     'python3 -B "$SAMPLER" "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.stat" "$PEAK" & sampler=$!
      "$@"; status=$?; kill $sampler; wait $sampler; exit $status' _ \
     "$bin" build "${checkout[$p]}" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" \
-    "$s/kernel-deps/$p.ndjson" "$d" "$@" > "$d.log" 2>&1 || echo "build failed: $p" >> "$d.log"
+    "$d" "$@" > "$d.log" 2>&1 || echo "build failed: $p" >> "$d.log"
   if [ -s "$d.peak" ] && [ -s "$d/memory.json" ]; then
     python3 -c 'import json, sys; p = sys.argv[1]; m = json.load(open(p)); m["peakCgroup"], m["peakCgroupMillis"] = map(int, open(sys.argv[2]).read().split()); json.dump(m, open(p, "w"))' \
       "$d/memory.json" "$d.peak"

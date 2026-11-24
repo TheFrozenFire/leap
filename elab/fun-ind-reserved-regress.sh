@@ -12,7 +12,7 @@ export LEAP_LEAN_PATH="$(cat "$corpus/comppoly-env/lean-path.txt"):$here/lean-me
 export LEAP_LEAN_IMPORTS="$corpus/comppoly/imports.txt"
 systemd-run --user --slice=leap.slice --scope -q -p MemoryMax=24G -E LEAP_LEAN_PATH -E LEAP_LEAN_IMPORTS \
   "$bin" build "$here/fun-ind-reserved-regress" "$corpus/comppoly-env/modules" "$corpus/comppoly-env/meta" \
-  "$s/parse/stock/comppoly/export.jsonl" "$s/kernel-deps/comppoly.ndjson" "$out" CompPoly > "$out/run.log" 2>&1
+  "$s/parse/stock/comppoly/export.jsonl" "$out" CompPoly > "$out/run.log" 2>&1
 python3 - "$out" "$here/fun-ind-reserved-regress/stock-forms.jsonl" <<'PY'
 import json, sys
 from pathlib import Path
