@@ -1,4 +1,4 @@
-use super::ResolvedImports;
+use super::{InstalledRows, ResolvedImports};
 use super::manifest::Digest;
 use super::wire::{Reader, Row, SELF_SLOT, Writer, index32};
 use crate::check::Result;
@@ -27,13 +27,17 @@ pub(super) enum Table {
 }
 
 impl Rows {
-    fn table(&self, table: Table) -> &[u32] {
+    pub(super) fn table(&self, table: Table) -> &[u32] {
         match table {
             Table::Names => &self.names,
             Table::Levels => &self.levels,
             Table::Terms => &self.terms,
             Table::Declarations => &self.declarations,
         }
+    }
+
+    pub(super) fn level(&self, index: usize) -> Option<(Level, bool)> {
+        Some((*self.levels.get(index)?, *self.level_parameters.get(index)?))
     }
 }
 
@@ -387,41 +391,47 @@ fn read_nat(reader: &mut Reader<'_>) -> Result<BigUint> {
     Ok(BigUint::new(words))
 }
 
-pub(super) fn resolve(row: Row, local: &Rows, imported: &[&Rows], table: Table) -> Result<u32> {
-    source(row, local, imported)?
-        .table(table)
-        .get(row.index as usize)
-        .copied()
-        .ok_or_else(|| "kernel artifact row out of bounds".into())
-}
-
-fn source<'a>(row: Row, local: &'a Rows, imported: &[&'a Rows]) -> Result<&'a Rows> {
-    if row.slot == SELF_SLOT {
-        Ok(local)
-    } else {
-        imported
-            .get(row.slot as usize)
-            .copied()
-            .ok_or_else(|| "kernel artifact import slot out of bounds".into())
-    }
-}
-
-fn read_level(reader: &mut Reader<'_>, rows: &Rows, imported: &[&Rows]) -> Result<(Level, bool)> {
-    let row = reader.row()?;
-    let table = source(row, rows, imported)?;
+pub(super) fn resolve(
+    row: Row,
+    local: &Rows,
+    imported: &[&InstalledRows],
+    table: Table,
+) -> Result<u32> {
     let index = row.index as usize;
-    let level = table
-        .levels
-        .get(index)
+    let selected = if row.slot == SELF_SLOT {
+        local.table(table).get(index).copied()
+    } else {
+        imported_rows(row, imported)?.get(table, index)
+    };
+    selected.ok_or_else(|| "kernel artifact row out of bounds".into())
+}
+
+fn imported_rows<'a>(row: Row, imported: &[&'a InstalledRows]) -> Result<&'a InstalledRows> {
+    imported
+        .get(row.slot as usize)
         .copied()
-        .ok_or("kernel artifact universe row out of bounds")?;
-    Ok((level, table.level_parameters[index]))
+        .ok_or_else(|| "kernel artifact import slot out of bounds".into())
+}
+
+fn read_level(
+    reader: &mut Reader<'_>,
+    rows: &Rows,
+    imported: &[&InstalledRows],
+) -> Result<(Level, bool)> {
+    let row = reader.row()?;
+    let index = row.index as usize;
+    let selected = if row.slot == SELF_SLOT {
+        rows.level(index)
+    } else {
+        imported_rows(row, imported)?.level(index)
+    };
+    selected.ok_or_else(|| "kernel artifact universe row out of bounds".into())
 }
 
 pub(super) fn read_tables(
     input: &mut Input,
     reader: &mut Reader<'_>,
-    imported: &[&Rows],
+    imported: &[&InstalledRows],
     rows: &mut Rows,
 ) -> Result<()> {
     let count = reader.count(1)?;
@@ -499,7 +509,7 @@ impl Needs {
 fn read_child(
     reader: &mut Reader<'_>,
     rows: &Rows,
-    imported: &[&Rows],
+    imported: &[&InstalledRows],
     needs: &[Needs],
     required: &mut Needs,
 ) -> Result<Expr> {
@@ -514,7 +524,7 @@ fn read_child(
 fn read_arguments(
     reader: &mut Reader<'_>,
     rows: &Rows,
-    imported: &[&Rows],
+    imported: &[&InstalledRows],
     arity: usize,
 ) -> Result<(Vec<Level>, bool)> {
     if reader.count(8)? != arity {
@@ -535,7 +545,7 @@ fn read_arguments(
 pub(super) fn read_terms(
     input: &mut Input,
     reader: &mut Reader<'_>,
-    imported: &[&Rows],
+    imported: &[&InstalledRows],
     rows: &mut Rows,
     declaration_blocks: &[u32],
     declaration_arities: &[usize],

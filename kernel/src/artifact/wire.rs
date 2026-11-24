@@ -32,6 +32,10 @@ impl<'a> Reader<'a> {
         Self { remaining: bytes }
     }
 
+    pub(super) fn remaining_len(&self) -> usize {
+        self.remaining.len()
+    }
+
     pub(super) fn bytes(&mut self, len: usize) -> Result<&'a [u8]> {
         if len > self.remaining.len() {
             return Err("truncated kernel artifact".into());

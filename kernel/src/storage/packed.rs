@@ -5,6 +5,7 @@ use crate::flat::{Data, Image};
 use rustc_hash::FxHashMap;
 use std::{
     collections::VecDeque,
+    ops::Range,
     sync::{Arc, Mutex, OnceLock},
 };
 
@@ -125,6 +126,66 @@ impl HashSlots {
     pub(super) fn as_slice(&self) -> &[u64] {
         bytemuck::cast_slice(self.0.bytes())
     }
+}
+
+/// Section-local row tables backed by the immutable stock image registry.
+pub(crate) struct MappedArtifactRows {
+    pub(crate) data: Data,
+    pub(crate) names: Range<usize>,
+    pub(crate) levels: Range<usize>,
+    pub(crate) terms: Range<usize>,
+    pub(crate) declarations: Range<usize>,
+    pub(crate) name_bound: usize,
+    pub(crate) level_bound: usize,
+    pub(crate) term_bound: usize,
+}
+
+impl MappedArtifactRows {
+    fn row(&self, table: &Range<usize>, width: usize, index: usize) -> Option<&[u8]> {
+        if index >= table.len() / width {
+            return None;
+        }
+        let start = table.start + index * width;
+        Some(&self.data.bytes()[start..start + width])
+    }
+
+    pub(crate) fn name(&self, index: usize) -> Option<u32> {
+        let id = artifact_id(self.row(&self.names, 4, index)?);
+        ((id as usize) < self.name_bound).then_some(id)
+    }
+
+    pub(crate) fn level(&self, index: usize) -> Option<(u32, bool)> {
+        let row = self.row(&self.levels, 5, index)?;
+        let id = artifact_id(row);
+        if id as usize >= self.level_bound || row[4] > 1 {
+            return None;
+        }
+        Some((id, row[4] == 1))
+    }
+
+    pub(crate) fn term(&self, index: usize) -> Option<u32> {
+        let id = artifact_id(self.row(&self.terms, 4, index)?);
+        ((id as usize) < self.term_bound).then_some(id)
+    }
+
+    pub(crate) fn declaration(&self, index: usize) -> Option<u32> {
+        Some(artifact_id(self.row(&self.declarations, 44, index)?))
+    }
+
+    pub(crate) fn address(&self, index: usize) -> Option<([u8; 32], u32)> {
+        let row = self.row(&self.declarations, 44, index)?;
+        let mut digest = [0; 32];
+        digest.copy_from_slice(&row[8..40]);
+        Some((digest, artifact_id(&row[40..])))
+    }
+
+    pub(crate) fn encoded_tables(&self) -> &[u8] {
+        &self.data.bytes()[self.names.start - 4..self.declarations.end]
+    }
+}
+
+fn artifact_id(bytes: &[u8]) -> u32 {
+    u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
 }
 
 #[cfg(test)]

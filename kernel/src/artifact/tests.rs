@@ -905,6 +905,21 @@ fn mapped_bootstrap_restores_import_bindings_and_aliases() {
         NonZeroUsize::MIN,
     )
     .unwrap();
+    let replayed_rows = &replay.views.artifacts[&first.index].rows;
+    let mapped_rows = &mapped.views.artifacts[&first.index].rows;
+    assert!(matches!(mapped_rows, InstalledRows::Mapped(_)));
+    let InstalledRows::Owned { rows, .. } = replayed_rows else {
+        panic!("replay should own its tables");
+    };
+    for table in [Table::Names, Table::Levels, Table::Terms, Table::Declarations] {
+        for (index, &id) in rows.table(table).iter().enumerate() {
+            let row = Row { slot: 0, index: index as u32 };
+            assert_eq!(arena::resolve(row, &Rows::default(), &[mapped_rows], table).unwrap(), id);
+        }
+        assert!(mapped_rows.get(table, rows.table(table).len()).is_none());
+    }
+    assert_eq!(mapped_rows.level(0), replayed_rows.level(0));
+    assert_eq!(mapped_rows.address(0), replayed_rows.address(0));
     assert_eq!(
         mapped.views.artifacts[&dependent.index].direct,
         [first.index, first.index]

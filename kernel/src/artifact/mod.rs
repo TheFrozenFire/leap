@@ -7,12 +7,13 @@ mod io;
 mod manifest;
 mod wire;
 
-use self::arena::{Encoder, Rows};
+use self::arena::{Encoder, Rows, Table};
 pub(crate) use self::io::{decode_bootstrap_registry, encode_bootstrap_registry};
 pub use self::manifest::{Digest, Import, Provenance};
 use self::wire::{Reader, Row, Writer, index32};
 use super::{Checkpoint, Input, ModuleIdentity};
 use crate::check::Result;
+use crate::storage::packed::MappedArtifactRows;
 use crate::term::Name;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
@@ -65,8 +66,40 @@ pub(super) struct Installed {
     toolchain: Digest,
     provenance: Provenance,
     direct: Vec<u32>,
-    rows: Rows,
-    addresses: Vec<(Digest, u32)>,
+    rows: InstalledRows,
+}
+
+enum InstalledRows {
+    Owned { rows: Rows, addresses: Vec<Address> },
+    Mapped(MappedArtifactRows),
+}
+
+impl InstalledRows {
+    fn get(&self, table: Table, index: usize) -> Option<u32> {
+        match self {
+            Self::Owned { rows, .. } => rows.table(table).get(index).copied(),
+            Self::Mapped(rows) => match table {
+                Table::Names => rows.name(index),
+                Table::Levels => rows.level(index).map(|(level, _)| level),
+                Table::Terms => rows.term(index),
+                Table::Declarations => rows.declaration(index),
+            },
+        }
+    }
+
+    fn level(&self, index: usize) -> Option<(u32, bool)> {
+        match self {
+            Self::Owned { rows, .. } => rows.level(index),
+            Self::Mapped(rows) => rows.level(index),
+        }
+    }
+
+    fn address(&self, index: usize) -> Option<Address> {
+        match self {
+            Self::Owned { addresses, .. } => addresses.get(index).copied(),
+            Self::Mapped(rows) => rows.address(index),
+        }
+    }
 }
 
 struct ResolvedImports {
@@ -132,12 +165,12 @@ impl ResolvedImports {
         let &slot = self.by_name.get(module)?;
         let artifact = &self.modules[slot as usize];
         let index = identity.row;
-        if artifact.rows.declarations.get(index as usize) != Some(&name) {
+        if artifact.rows.get(Table::Declarations, index as usize) != Some(name) {
             return None;
         }
         Some((
             Row { slot, index },
-            *artifact.addresses.get(index as usize)?,
+            artifact.rows.address(index as usize)?,
         ))
     }
 }
@@ -265,8 +298,7 @@ impl Input {
                 toolchain: module.toolchain,
                 provenance,
                 direct: imports.direct,
-                rows,
-                addresses,
+                rows: InstalledRows::Owned { rows, addresses },
             }),
         );
         self.commit_artifact_checkpoint(checkpoint.publication)?;
@@ -326,8 +358,7 @@ impl Input {
                 toolchain: module.toolchain,
                 provenance,
                 direct: imports.direct,
-                rows,
-                addresses,
+                rows: InstalledRows::Owned { rows, addresses },
             }),
         );
         self.commit_artifact_checkpoint(checkpoint.publication)?;
