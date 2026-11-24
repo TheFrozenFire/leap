@@ -34,13 +34,11 @@ fn module<'a>(
     index: u32,
     name: &'a str,
     imports: &'a [Import],
-    direct_imports: &'a [u32],
 ) -> Module<'a> {
     Module {
         index,
         name,
         imports,
-        direct_imports,
         toolchain: TOOLCHAIN,
     }
 }
@@ -63,8 +61,8 @@ fn import(input: &mut Input, module: &Module<'_>, section: &Section) {
 #[test]
 fn bootstrap_fragments_use_local_indices_and_exact_imports() {
     let mut producer = input();
-    let foundation = module(1, "Foundation", &[], &[]);
-    let orphan = module(2, "Dependent", &[], &[]);
+    let foundation = module(1, "Foundation", &[]);
+    let orphan = module(2, "Dependent", &[]);
     producer.name_native_module(1, foundation.name).unwrap();
     producer.name_native_module(2, orphan.name).unwrap();
     let a = producer
@@ -78,7 +76,7 @@ fn bootstrap_fragments_use_local_indices_and_exact_imports() {
     assert_eq!(producer.env.decls.len(), 2);
 
     let imports = [Import { module: 1, hash: a.hash }];
-    let dependent = module(2, "Dependent", &imports, &[1]);
+    let dependent = module(2, "Dependent", &imports);
     let b = producer
         .bootstrap_module_artifact(&dependent, BOOTSTRAP_DEPENDENT.as_bytes())
         .unwrap();
@@ -121,27 +119,32 @@ fn bootstrap_scopes_independent_realizations() {
         producer.name_native_module(module.index, module.name).unwrap();
         producer.bootstrap_module_artifact(module, fragment).unwrap()
     };
-    let foundation = module(1, "Foundation", &[], &[]);
+    let foundation = module(1, "Foundation", &[]);
     let base = bootstrap(&foundation, BOOTSTRAP_FOUNDATION.as_bytes());
     let base_import = Import { module: 1, hash: base.hash };
-    let left = module(2, "Left", std::slice::from_ref(&base_import), &[1]);
-    let right = module(3, "Right", std::slice::from_ref(&base_import), &[1]);
+    let left = module(2, "Left", std::slice::from_ref(&base_import));
+    let right = module(3, "Right", std::slice::from_ref(&base_import));
     let a = bootstrap(&left, realization);
     let b = bootstrap(&right, realization);
     let imports = [
-        base_import,
         Import { module: 2, hash: a.hash },
         Import { module: 3, hash: b.hash },
     ];
-    let joined = module(4, "Joined", &imports, &[2, 3]);
+    let joined = module(4, "Joined", &imports);
     let c = bootstrap(&joined, use_realization);
-    let mut transitive = imports.to_vec();
-    transitive.push(Import { module: 4, hash: c.hash });
-    let downstream = module(5, "Downstream", &transitive, &[4]);
+    let direct = [Import { module: 4, hash: c.hash }];
+    let downstream = module(5, "Downstream", &direct);
     let downstream_fragment = std::str::from_utf8(use_realization)
         .unwrap()
         .replace("useRealization", "useTransitiveRealization");
     let d = bootstrap(&downstream, downstream_fragment.as_bytes());
+    let resolved = downstream.resolve_imports(&producer).unwrap();
+    let mut wire = Reader::new(&d.bytes);
+    manifest::read(&mut wire, &downstream, &resolved.modules).unwrap();
+    let slots = manifest::read_references(&mut wire, &producer, &downstream).unwrap();
+    let mut names: Vec<_> = slots.iter().map(|slot| slot.name.as_ref()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["Foundation", "Right"]);
 
     let mut lane = input();
     for (module, section) in [(&foundation, &base), (&left, &a), (&right, &b), (&joined, &c), (&downstream, &d)] {
@@ -170,7 +173,7 @@ fn bootstrap_resolves_terms_and_members_of_copied_packages() {
     let mut producer = input();
     let mut lane = input();
     for (index, label) in [(1, "First"), (2, "Second")] {
-        let module = module(index, label, &[], &[]);
+        let module = module(index, label, &[]);
         for input in [&mut producer, &mut lane] {
             input.name_native_module(index, label).unwrap();
         }
@@ -194,7 +197,7 @@ fn bootstrap_recursors_follow_their_copied_former() {
     let mut producer = input();
     let mut lane = input();
     for (index, label) in [(1, "First"), (2, "Second")] {
-        let module = module(index, label, &[], &[]);
+        let module = module(index, label, &[]);
         for input in [&mut producer, &mut lane] {
             input.name_native_module(index, label).unwrap();
         }
@@ -211,7 +214,7 @@ fn bootstrap_recursors_follow_their_copied_former() {
 #[test]
 fn bootstrap_unsafe_inductives_replay_as_unsafe_axioms() {
     let mut producer = input();
-    let module = module(1, "Unsafe", &[], &[]);
+    let module = module(1, "Unsafe", &[]);
     producer.name_native_module(1, module.name).unwrap();
     let stock = include_bytes!("../../tests/api/unsafe.ndjson");
     let section = producer.bootstrap_module_artifact(&module, &stock[..]).unwrap();
@@ -236,7 +239,7 @@ fn bootstrap_preserves_kernel_packages_and_unsafe_mutual_blocks() {
     ];
     for stock in fixtures {
         let mut producer = input();
-        let module = module(1, "Stock", &[], &[]);
+        let module = module(1, "Stock", &[]);
         producer.name_native_module(1, module.name).unwrap();
         let section = producer.bootstrap_module_artifact(&module, stock).unwrap();
         let mut lane = input();
@@ -252,8 +255,8 @@ fn bootstrap_preserves_kernel_packages_and_unsafe_mutual_blocks() {
 
 #[test]
 fn import_rejects_relocating_a_reserved_declaration() {
-    let left = module(1, "Left", &[], &[]);
-    let right = module(2, "Right", &[], &[]);
+    let left = module(1, "Left", &[]);
+    let right = module(2, "Right", &[]);
     let stock = include_bytes!("../../tests/api/quotient.ndjson");
     let build = |module: &Module<'_>| {
         let mut producer = input();
@@ -275,13 +278,13 @@ fn import_rejects_relocating_a_reserved_declaration() {
 #[test]
 fn publication_rejects_a_reserved_declaration_under_an_alias() {
     let mut producer = input();
-    let stock = module(1, "Stock", &[], &[]);
+    let stock = module(1, "Stock", &[]);
     producer.name_native_module(stock.index, stock.name).unwrap();
     let fragment = include_bytes!("../../tests/api/quotient.ndjson");
     producer.bootstrap_module_artifact(&stock, &fragment[..]).unwrap();
 
     let before = (producer.env.decls.len(), producer.name_count(), producer.term_counts());
-    let unrelated = module(2, "Unrelated", &[], &[]);
+    let unrelated = module(2, "Unrelated", &[]);
     let checkpoint = begin(&mut producer, &unrelated);
     let prop = producer.t.node(Node::Sort(0));
     let alias = axiom(&mut producer, "Eq", prop);
@@ -406,13 +409,13 @@ fn dependent(input: &mut Input, module: &Module<'_>) -> Section {
 #[test]
 fn committed_sections_replay_over_relocated_imports() {
     let mut producer = input();
-    let orig_foundation = module(1, "Foundation", &[], &[]);
+    let orig_foundation = module(1, "Foundation", &[]);
     let first = foundation(&mut producer, &orig_foundation);
     let deps = [Import {
         module: 1,
         hash: first.hash,
-    }];
-    let original = module(2, "Consumer", &deps, &[1, 1]);
+    }; 2];
+    let original = module(2, "Consumer", &deps);
     let second = dependent(&mut producer, &original);
 
     let mut consumer = input();
@@ -424,14 +427,14 @@ fn committed_sections_replay_over_relocated_imports() {
     axiom(&mut consumer, "Claim.proof", other_claim_type);
     consumer.commit_checkpoint(&unrelated).unwrap();
 
-    import(&mut consumer, &module(18, "Foundation", &[], &[]), &first);
+    import(&mut consumer, &module(18, "Foundation", &[]), &first);
     let deps = [Import {
         module: 18,
         hash: first.hash,
-    }];
+    }; 2];
     import(
         &mut consumer,
-        &module(19, "Consumer", &deps, &[18, 18]),
+        &module(19, "Consumer", &deps),
         &second,
     );
 
@@ -486,15 +489,15 @@ fn committed_sections_replay_over_relocated_imports() {
     let other_claim_type = rebuilt.t.constant(other_claim, &[]);
     axiom(&mut rebuilt, "Claim.proof", other_claim_type);
     rebuilt.commit_checkpoint(&unrelated).unwrap();
-    import(&mut rebuilt, &module(18, "Foundation", &[], &[]), &first);
-    let actual = dependent(&mut rebuilt, &module(19, "Consumer", &deps, &[18, 18]));
+    import(&mut rebuilt, &module(18, "Foundation", &[]), &first);
+    let actual = dependent(&mut rebuilt, &module(19, "Consumer", &deps));
     assert_eq!(actual.bytes, second.bytes);
 }
 
 #[test]
 fn generated_names_relocate_independently_of_submitted_names() {
     let mut original = input();
-    let module = module(1, "Foundation", &[], &[]);
+    let module = module(1, "Foundation", &[]);
     let section = foundation(&mut original, &module);
 
     let with_unrelated = || {
@@ -529,7 +532,7 @@ fn generated_names_relocate_independently_of_submitted_names() {
 #[test]
 fn rejects_truncation_wrong_manifest_and_trailing_data_atomically() {
     let mut producer = input();
-    let module = module(1, "Foundation", &[], &[]);
+    let module = module(1, "Foundation", &[]);
     let section = foundation(&mut producer, &module);
 
     let mut reader = input();
@@ -575,13 +578,13 @@ fn rejects_truncation_wrong_manifest_and_trailing_data_atomically() {
 #[test]
 fn rejects_a_manifest_that_changes_the_import_identity() {
     let mut producer = input();
-    let base = module(1, "Foundation", &[], &[]);
+    let base = module(1, "Foundation", &[]);
     let first = foundation(&mut producer, &base);
     let imports = [Import {
         module: 1,
         hash: first.hash,
-    }];
-    let source = module(2, "Consumer", &imports, &[1, 1]);
+    }; 2];
+    let source = module(2, "Consumer", &imports);
     let section = dependent(&mut producer, &source);
 
     let mut reader = input();
@@ -589,7 +592,7 @@ fn rejects_a_manifest_that_changes_the_import_identity() {
     reader
         .name_native_module(source.index, source.name)
         .unwrap();
-    let wrong = module(2, "Consumer", &imports, &[1]);
+    let wrong = module(2, "Consumer", &imports[..1]);
     assert!(
         reader
             .import_module_artifact(&wrong, &section.bytes, section.hash)
@@ -598,8 +601,8 @@ fn rejects_a_manifest_that_changes_the_import_identity() {
     let broken = [Import {
         hash: [12; 32],
         ..imports[0]
-    }];
-    let wrong = module(2, "Consumer", &broken, &[1, 1]);
+    }; 2];
+    let wrong = module(2, "Consumer", &broken);
     assert!(
         reader
             .import_module_artifact(&wrong, &section.bytes, section.hash)
@@ -611,8 +614,47 @@ fn rejects_a_manifest_that_changes_the_import_identity() {
 }
 
 #[test]
+fn rejects_a_sparse_reference_to_an_unrelated_artifact() {
+    let mut producer = input();
+    let base = module(1, "Foundation", &[]);
+    let first = foundation(&mut producer, &base);
+    let unrelated = module(2, "Unrelated", &[]);
+    let checkpoint = begin(&mut producer, &unrelated);
+    let other = producer
+        .commit_module_artifact(checkpoint, &unrelated, Provenance::Source)
+        .unwrap();
+    let imports = [Import { module: base.index, hash: first.hash }];
+    let consumer = module(3, "Consumer", &imports);
+    let section = dependent(&mut producer, &consumer);
+
+    let mut reader = Reader::new(&section.bytes);
+    let resolved = consumer.resolve_imports(&producer).unwrap();
+    manifest::read(&mut reader, &consumer, &resolved.modules).unwrap();
+    assert_eq!(reader.count(36).unwrap(), 1);
+    let start = section.bytes.len() - reader.remaining_len();
+    assert_eq!(reader.text().unwrap(), base.name);
+    reader.bytes(32).unwrap();
+    let end = section.bytes.len() - reader.remaining_len();
+
+    let mut altered = Writer { bytes: section.bytes[..start].to_vec() };
+    altered.blob(unrelated.name.as_bytes()).unwrap();
+    altered.bytes.extend_from_slice(&other.hash);
+    altered.bytes.extend_from_slice(&section.bytes[end..]);
+    let mut lane = input();
+    import(&mut lane, &base, &first);
+    import(&mut lane, &unrelated, &other);
+    lane.name_native_module(consumer.index, consumer.name).unwrap();
+    let error = lane
+        .import_module_artifact(&consumer, &altered.bytes, section_hash(&altered.bytes))
+        .unwrap_err();
+    assert!(error.to_string().contains("reference module is outside its imports"));
+    assert!(!lane.in_module());
+    lane.import_module_artifact(&consumer, &section.bytes, section.hash).unwrap();
+}
+
+#[test]
 fn shared_universe_dag_does_not_require_recursive_validation() {
-    let module = module(1, "UniverseDag", &[], &[]);
+    let module = module(1, "UniverseDag", &[]);
     let mut writer = Writer::default();
     manifest::write(
         &mut writer,
@@ -643,7 +685,9 @@ fn shared_universe_dag_does_not_require_recursive_validation() {
     input
         .import_module_artifact(&module, &writer.bytes, section_hash(&writer.bytes))
         .unwrap();
-    let rows = &input.views.artifacts[&module.index].rows;
+    let InstalledRows::Owned { rows, .. } = &input.views.artifacts[&module.index].rows else {
+        panic!("replay should own its tables");
+    };
     assert_eq!(rows.levels.len(), levels);
     assert_eq!(rows.terms.len(), 1);
     assert!(!input.t.meta[rows.terms[0] as usize].polymorphic);
@@ -651,7 +695,7 @@ fn shared_universe_dag_does_not_require_recursive_validation() {
 
 #[test]
 fn replay_keeps_same_block_references_and_provenance() {
-    let module = module(9, "Recursive", &[], &[]);
+    let module = module(9, "Recursive", &[]);
     let mut producer = input();
     let checkpoint = begin(&mut producer, &module);
     let ty = producer.t.node(Node::Sort(0));
@@ -710,7 +754,7 @@ fn native_entry_rejects_an_unowned_base_declaration() {
     let ty = input.t.node(Node::Sort(0));
     axiom(&mut input, "Unowned", ty);
     input.flush().unwrap();
-    let module = module(1, "Native", &[], &[]);
+    let module = module(1, "Native", &[]);
     input.name_native_module(module.index, module.name).unwrap();
     let Err(error) = input.begin_module_artifact(&module) else {
         panic!("accepted unowned base")
@@ -721,7 +765,7 @@ fn native_entry_rejects_an_unowned_base_declaration() {
 
 #[test]
 fn an_encoding_failure_discards_the_committed_module() {
-    let module = module(1, "Publisher", &[], &[]);
+    let module = module(1, "Publisher", &[]);
     let mut input = input();
     let checkpoint = begin(&mut input, &module);
     let prop = input.t.node(Node::Sort(0));
@@ -742,7 +786,7 @@ fn an_encoding_failure_discards_the_committed_module() {
 
 #[test]
 fn enclosing_rollback_discards_artifact_rows() {
-    let module = module(1, "Foundation", &[], &[]);
+    let module = module(1, "Foundation", &[]);
     let mut producer = input();
     producer
         .name_native_module(module.index, module.name)
@@ -777,7 +821,7 @@ fn enclosing_rollback_discards_artifact_rows() {
 #[test]
 fn rolled_back_native_module_reenters_as_a_stand_in() {
     let mut lane = input();
-    let module = module(7, "Retry", &[], &[]);
+    let module = module(7, "Retry", &[]);
     let checkpoint = begin(&mut lane, &module);
     let prop = lane.t.node(Node::Sort(0));
     let abandoned = axiom(&mut lane, "Abandoned", prop);
@@ -847,8 +891,8 @@ impl Drop for BootstrapImageFile {
 #[test]
 fn mapped_bootstrap_restores_import_bindings_and_aliases() {
     use crate::snapshot::{load_bootstrap_mapped, write_bootstrap};
-    let first = module(4, "First", &[], &[]);
-    let sibling = module(2, "Sibling", &[], &[]);
+    let first = module(4, "First", &[]);
+    let sibling = module(2, "Sibling", &[]);
     let stock = |module: &Module<'_>| {
         let mut producer = input();
         producer
@@ -863,9 +907,8 @@ fn mapped_bootstrap_restores_import_bindings_and_aliases() {
     let stock_imports = [Import {
         module: first.index,
         hash: a.hash,
-    }];
-    let stock_direct = [first.index, first.index];
-    let dependent = module(6, "Dependent", &stock_imports, &stock_direct);
+    }; 2];
+    let dependent = module(6, "Dependent", &stock_imports);
     let mut producer = input();
     producer
         .name_native_module(first.index, first.name)
@@ -961,9 +1004,8 @@ fn mapped_bootstrap_restores_import_bindings_and_aliases() {
     let imports = [Import {
         module: sibling.index,
         hash: b.hash,
-    }];
-    let direct = [sibling.index, sibling.index];
-    let consumer = module(8, "Consumer", &imports, &direct);
+    }; 2];
+    let consumer = module(8, "Consumer", &imports);
     let replayed = begin(&mut replay, &consumer);
     let loaded = begin(&mut mapped, &consumer);
     for lane in [&mut replay, &mut mapped] {
@@ -1001,7 +1043,7 @@ fn bootstrap_image_writer_refuses_source_and_stand_in_sections() {
     use crate::snapshot::write_bootstrap;
     for provenance in [Provenance::Source, Provenance::StandIn] {
         let mut lane = input();
-        let module = module(1, "Ordinary", &[], &[]);
+        let module = module(1, "Ordinary", &[]);
         let checkpoint = begin(&mut lane, &module);
         let prop = lane.t.node(Node::Sort(0));
         axiom(&mut lane, "Claim", prop);

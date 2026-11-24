@@ -1,4 +1,4 @@
-use super::{InstalledRows, ResolvedImports};
+use super::{Installed, InstalledRows, imported_declaration};
 use super::manifest::Digest;
 use super::wire::{Reader, Row, SELF_SLOT, Writer, index32};
 use crate::check::Result;
@@ -47,7 +47,9 @@ pub(super) struct Encoder<'a> {
     input: &'a Input,
     pub(super) rows: Rows,
     pub(super) declarations: FxHashMap<Name, Row>,
-    imports: &'a ResolvedImports,
+    module: u32,
+    pub(super) imported: Vec<Arc<Installed>>,
+    import_slots: FxHashMap<u32, u32>,
     addresses: Option<&'a FxHashMap<Name, (Digest, u32)>>,
     pub(super) referenced_addresses: Vec<(Digest, u32)>,
     name_ids: FxHashMap<Name, u32>,
@@ -63,12 +65,14 @@ impl<'a> Encoder<'a> {
     pub(super) fn new(
         input: &'a Input,
         declarations: FxHashMap<Name, Row>,
-        imports: &'a ResolvedImports,
+        module: u32,
     ) -> Self {
         Self {
             input,
             declarations,
-            imports,
+            module,
+            imported: Vec::new(),
+            import_slots: FxHashMap::default(),
             addresses: None,
             referenced_addresses: Vec::new(),
             rows: Rows::default(),
@@ -85,10 +89,10 @@ impl<'a> Encoder<'a> {
     pub(super) fn for_address(
         input: &'a Input,
         members: FxHashMap<Name, Row>,
-        imports: &'a ResolvedImports,
+        module: u32,
         addresses: &'a FxHashMap<Name, (Digest, u32)>,
     ) -> Self {
-        let mut encoder = Self::new(input, members, imports);
+        let mut encoder = Self::new(input, members, module);
         encoder.addresses = Some(addresses);
         encoder
     }
@@ -101,10 +105,10 @@ impl<'a> Encoder<'a> {
             let address = if let Some(&address) = addresses.get(&name) {
                 address
             } else {
-                self.imports
-                    .declaration(self.input, name)
+                let (_, row, artifact) = imported_declaration(self.input, self.module, name)
+                    .ok_or("declaration outside artifact imports")?;
+                artifact.rows.address(row as usize)
                     .ok_or("declaration outside artifact imports")?
-                    .1
             };
             let row = Row {
                 slot: 0,
@@ -113,10 +117,17 @@ impl<'a> Encoder<'a> {
             self.referenced_addresses.push(address);
             row
         } else {
-            self.imports
-                .declaration(self.input, name)
-                .ok_or("declaration outside artifact imports")?
-                .0
+            let (module, index, artifact) = imported_declaration(self.input, self.module, name)
+                .ok_or("declaration outside artifact imports")?;
+            let slot = if let Some(&slot) = self.import_slots.get(&module) {
+                slot
+            } else {
+                let slot = index32(self.imported.len())?;
+                self.import_slots.insert(module, slot);
+                self.imported.push(artifact.clone());
+                slot
+            };
+            Row { slot, index }
         };
         self.declarations.insert(name, row);
         Ok(row)
