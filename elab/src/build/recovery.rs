@@ -77,7 +77,7 @@ fn remove_if_present(path: &Path) -> std::io::Result<()> {
 }
 
 pub(crate) fn supervise(args: &[String]) -> i32 {
-    let out = Path::new(args.get(5).expect("build PROJECT EXPORT META PARSE KERNEL OUT [MODULE…]"));
+    let out = Path::new(args.get(4).expect("build PROJECT EXPORT META PARSE OUT [MODULE…]"));
     fs::create_dir_all(out).expect("create OUT");
     if std::env::var_os("LEAP_BUILD_STRIPE").is_some() {
         return supervise_worker(args, out);
@@ -291,7 +291,7 @@ mod lanes {
             return lanes.parse().expect("LEAP_BUILD_LANES: a number of lanes");
         }
         let layout = super::super::layout::Layout::new(Path::new(&args[1]), Path::new(&args[0]));
-        let modules = layout.closure(&super::super::targets(&args[6..]).only).into_iter().filter(|&taken| taken).count();
+        let modules = layout.closure(&super::super::targets(&args[5..]).only).into_iter().filter(|&taken| taken).count();
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
         let meminfo = fs::read_to_string("/proc/meminfo").expect("read /proc/meminfo");
         let available = meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.split_whitespace().next()?.parse::<u64>().ok())
@@ -315,7 +315,7 @@ mod lanes {
         let mut children = Vec::new();
         for (i, log) in logs.iter().enumerate() {
             let mut lane_args = args.to_vec();
-            lane_args[5] = root.join(i.to_string()).to_string_lossy().into_owned();
+            lane_args[4] = root.join(i.to_string()).to_string_lossy().into_owned();
             let child = Command::new(&exe).arg("build").args(&lane_args)
                 .env("LEAP_BUILD_STRIPE", format!("{i}/{lanes}")).env("LEAP_BUILD_CHECKPOINTS", &checkpoints)
                 .stderr(fs::File::create(log).expect("create a lane's log"))
