@@ -75,6 +75,9 @@ lease_up "$role" "$key"
 jobs=/home/agent/.remote-jobs/slot-${LEASE_SLOT:-0}
 id=$LEASED
 say "$id ($role) for $top at ${sha:0:12}"
+# The lease's mark (its checkout; its time, the lease's start): while it stands, the disk trim of another slot's lease
+# keeps the checkout and what was used since (vm-setup.sh). vm_release removes it.
+is_host "$id" || vm_ssh "$id" "mkdir -p $jobs && printf '%s\n' '$top' > $jobs/lease"
 
 # On a host slot (a check or a kernel job) the job runs in place, in the caller's checkout.
 if is_host "$id"; then
