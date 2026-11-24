@@ -1,3 +1,8 @@
+module
+
+public meta import Lean.Elab.Command
+public meta import Lean.Meta.CongrTheorems
+
 /-! A realization is one unit of constants, records and output, memoized for the module: a request on a branch that
 lacks it replays it. -/
 
