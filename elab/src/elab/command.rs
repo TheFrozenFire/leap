@@ -699,6 +699,20 @@ impl<C: Core> Elab<C> {
             }
             return err("invalid use of 'nonrec' modifier in 'mutual' block");
         }
+        // `mkDefViewOfExample` for its examples; `elabMutualDef` elaborates a block with one without modifying the
+        // environment (`isExample`).
+        let examples: Vec<bool> = cmds.iter().map(|c| c.arg(1).kind() == self.k.example).collect();
+        if examples.contains(&true) {
+            let cmds: Vec<Syntax> = cmds.iter().zip(&examples).map(|(c, &e)| if e { self.example_as_def(c) } else { c.clone() }).collect();
+            self.reset();
+            self.m.set_hidden(&[]);
+            return self.with_example_env(|me| me.file_mutual_defs(cmds, &examples));
+        }
+        self.file_mutual_defs(cmds, &examples)
+    }
+
+    /// `elabMutualDef` on the definitions `cmds` of a `mutual` block, `examples` telling the examples among them.
+    fn file_mutual_defs(&mut self, cmds: Vec<Syntax>, examples: &[bool]) -> R<()> {
         let sources = cmds.clone();
         let cmds = cmds.iter().map(|c| self.instance_decl(c)).collect::<R<Vec<_>>>()?;
         let ids: Vec<_> = cmds.iter().map(|c| {
@@ -721,7 +735,7 @@ impl<C: Core> Elab<C> {
             }
             let mut views = Vec::new();
             for (i, d) in cmds.iter().enumerate() {
-                views.push(me.mutual_view(d, names[i], privates[i])?);
+                views.push(me.mutual_view(d, names[i], privates[i], examples[i])?);
             }
             me.set_exporting(privates.iter().any(|p| !p));
             let vars = me.scope.vars.clone();
