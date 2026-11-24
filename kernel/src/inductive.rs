@@ -1207,6 +1207,10 @@ fn check_ctor(
         if count < np {
             let p = params[count];
             let pt = ck.annotation(p);
+            // A domain that differs from the former's parameter type must be
+            // a type at the former's parameters, not only convertible to it.
+            // Lean's kernel compares the two by conversion alone, so it also
+            // accepts domains that are ill-typed there and convert by δ.
             if a != pt {
                 ck.infer_sort(a, true)?;
             }
