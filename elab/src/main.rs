@@ -43,7 +43,7 @@ fn command() {
         unsafe { leap_configure_build_allocator(); }
     }
     match command {
-        Some("kernel-worker") => kernel::worker::serve(std::path::Path::new(&args[2])),
+        Some("kernel-worker") => kernel::worker::serve(),
         Some("native-env") => elab::lean_meta::native_env(&args[2..]),
         Some("native-record") => {
             // native-record CHECKPOINTS: after a striped build whose stripes another program started and waited for
@@ -66,7 +66,7 @@ fn command() {
             tactic_dump::init(&build::layout::source(p(2), &args[7]), p(6), args[8].parse().expect("START"), args[9].parse().expect("END"), traces);
             // The run's dependency libraries compile after it, as after a build (`recovery::supervise`).
             let record = p(6).join(".native-tier");
-            build::driver::build(p(2), p(3), p(4), p(5), std::path::Path::new(""), p(6), &args[7..8], bootstrap, None, &record);
+            build::driver::build(p(2), p(3), p(4), p(5), p(6), &args[7..8], bootstrap, None, &record);
             elab::lean_meta::compile_recorded(&record);
             let _ = std::fs::remove_file(&record);
         }
@@ -86,11 +86,11 @@ fn command() {
         }
         Some("build-worker") => {
             lean_rt::obj::prepare_file_build_allocator();
-            // build PROJECT EXPORT META PARSE KERNEL OUT [--parser-bootstrap EXPORT] [MODULE…]: build every module of
+            // build PROJECT EXPORT META PARSE OUT [--parser-bootstrap EXPORT] [MODULE…]: build every module of
             // the project checked out at PROJECT, or the named ones and the project modules they import (build/driver.rs).
             let p = |i: usize| std::path::Path::new(&args[i]);
-            let t = build::targets(&args[8..]);
-            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7), &t.only, t.parser_bootstrap, t.lake_workspace, &build::recovery::native_record(p(7)));
+            let t = build::targets(&args[7..]);
+            build::driver::build(p(2), p(3), p(4), p(5), p(6), &t.only, t.parser_bootstrap, t.lake_workspace, &build::recovery::native_record(p(6)));
         }
         Some("equiv") => {
             // equiv STOCK.bin OURS.bin [STOCK.jsonl OURS.jsonl]
