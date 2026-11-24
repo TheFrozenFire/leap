@@ -2251,14 +2251,15 @@ pub(super) fn leave_caller<C: Core>(rt: &mut Rt<MetaHost<C>>, outer: crate::meta
 /// Constants of `names` that the engine's view hides (`enter_caller`), which the work adds again in the caller's
 /// environment: the new constants are installations of their own, which the caller's environment and those that
 /// follow from it see, and the earlier ones stay for the environments that have them. The kernel takes the earlier
-/// ones back before checking the new ones, as Lean code that retries with declarations of the same names has it.
+/// ones back and does not check them, as Lean code that retries a declaration the kernel refused has it
+/// (`Core::supersede_consts`).
 pub(super) fn supersede_hidden<C: Core>(rt: &mut Rt<MetaHost<C>>, names: &[Name]) -> Result<(), String> {
     let hidden: Vec<Name> = names.iter().copied().filter(|&n| rt.elab().m.branch_hides(n) && rt.elab().m.env().index_of(n).is_some()).collect();
     if hidden.is_empty() {
         return Ok(());
     }
     env::supersede_bindings(rt, &hidden).map_err(|Trap(t)| t)?;
-    rt.elab().m.retract_declarations(&hidden).map_err(|e| format!("{e:?}"))
+    rt.elab().m.supersede_consts(&hidden).map_err(|e| format!("{e:?}"))
 }
 
 /// `forget_unseen`'s constants, with their auxiliary declarations.
