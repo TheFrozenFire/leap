@@ -1262,6 +1262,9 @@ def nativeStructuredMessage (s : FrameSpec) (severity : Nat) (linter? : Option N
     | some opt => Linter.logLint ⟨opt, true⟩ (← getRef) data
     | none => logAt (← getRef) data (messageSeverity severity)
 
+/-- The warning `checkExponent` logs for an exponent the native engine refused, at the frame's reference. -/
+def nativeExponentWarning (s : FrameSpec) (n : Nat) : IO (Out Unit) := runFrame s (discard <| checkExponent n)
+
 /-- Report the inductive universe inference warning with the command's pretty-printing options. -/
 def inductiveUniverseWarning (s : FrameSpec) (levels : Array Level) : IO (Out Unit) := runFrame s do
   let #[u, r, result, ideal] := levels.extract 0 4 | unreachable!
@@ -3958,6 +3961,8 @@ def throwInterrupt : CoreM Unit := throwInterruptException
 def throwHeartbeats (moduleName : String) (max : Nat) : CoreM Unit :=
   Core.throwMaxHeartbeat (.mkSimple moduleName) `maxHeartbeats max
 def recordUnfoldAxiomOf (n : Name) : MetaM Unit := recordUnfoldAxiom n
+/-- The warning `checkExponent` logs for an exponent the native implementation refused. -/
+def warnExponent (n : Nat) : CoreM Unit := discard <| checkExponent n
 
 /-- `s` with `n` names drawn from its name generator, as Lean's implementation of an engine call would have. -/
 def advanceNGen (s : Core.State) (n : Nat) : Core.State :=
