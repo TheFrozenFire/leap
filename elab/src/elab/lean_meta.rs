@@ -670,8 +670,9 @@ pub(crate) struct Logged {
     layer: crate::record::RecordLayer,
     lean_entries: std::cell::OnceCell<env::State>,
 }
+/// A module's records in the order they were logged (by increasing id), with the id of the latest, or 0.
 #[derive(Clone, Default)]
-struct RecordLog { key: RecordKey, entries: im::Vector<std::rc::Rc<Logged>> }
+struct RecordLog { key: RecordKey, last: usize, entries: im::Vector<std::rc::Rc<Logged>> }
 type Records = im::HashMap<String, RecordLog, rustc_hash::FxBuildHasher>;
 
 /// Persistent extension states and record logs at a native backtracking point. Runtime handles and fresh-name
@@ -786,6 +787,7 @@ fn push_record(module: String, rec: &crate::record::Record, layer: crate::record
         });
         log.entries.push_back(entry.clone());
         log.key = RecordKey { count: log.entries.len(), revision };
+        log.last = revision;
         entry
     })
 }
@@ -799,7 +801,8 @@ fn drop_logged(module: &str, dropped: &impl Fn(crate::record::RecordLayer) -> bo
         let removed: Vec<_> = log.entries.iter().filter(|l| dropped(l.layer)).cloned().collect();
         let revision = RECORD_REVISION.get() + 1;
         RECORD_REVISION.set(revision);
-        *log = RecordLog { key: RecordKey { count: kept.len(), revision }, entries: kept };
+        let last = kept.last().map_or(0, |l| l.id as usize);
+        *log = RecordLog { key: RecordKey { count: kept.len(), revision }, last, entries: kept };
         removed
     })
 }
@@ -811,7 +814,7 @@ pub fn drop_records(module: &str) {
         if let Some(log) = r.borrow_mut().get_mut(module) {
             let revision = RECORD_REVISION.get() + 1;
             RECORD_REVISION.set(revision);
-            *log = RecordLog { key: RecordKey { count: 0, revision }, entries: im::Vector::new() };
+            *log = RecordLog { key: RecordKey { count: 0, revision }, last: 0, entries: im::Vector::new() };
         }
     });
 }
@@ -987,14 +990,15 @@ pub(crate) fn record_revision() -> usize {
 
 /// The revision that logged the latest record `module`'s log holds, or 0.
 fn last_record(module: &str) -> usize {
-    RECORDS.with(|r| r.borrow().get(module).and_then(|log| log.entries.last().map(|l| l.id as usize)).unwrap_or(0))
+    RECORDS.with(|r| r.borrow().get(module).map_or(0, |log| log.last))
 }
 
-/// The records of `module` logged after revision `revision` that its log still holds, in order.
-fn records_after(module: &str, revision: usize) -> Vec<std::rc::Rc<Logged>> {
-    RECORDS.with(|r| r.borrow().get(module).map(|log| {
-        let kept = log.entries.iter().rev().take_while(|l| l.id as usize > revision).count();
-        log.entries.skip(log.entries.len() - kept).into_iter().collect()
+/// The records of `module` logged after revision `revision` that its log still holds, in order: a slice sharing the
+/// log's nodes.
+fn records_after(module: &str, revision: usize) -> im::Vector<std::rc::Rc<Logged>> {
+    RECORDS.with(|r| r.borrow().get(module).filter(|log| log.last > revision).map(|log| {
+        let from = log.entries.binary_search_by(|l| (l.id as usize).cmp(&revision)).map_or_else(|k| k, |k| k + 1);
+        log.entries.skip(from)
     }).unwrap_or_default())
 }
 
@@ -2982,7 +2986,14 @@ impl<C: Core> Elab<C> {
     /// Lean's `compileDecls` on the definitions the command compiles (`compile_queue`), now in the environment: in a
     /// file build, which runs their code; a corpus run gates declarations without it.
     pub(super) fn lean_meta_compile(&mut self) -> R<()> {
-        let mut groups = std::mem::take(&mut self.compile_queue);
+        self.compile_queued(self.compile_queue.len())
+    }
+
+    /// Lean's `compileDecls` on the first `n` definitions of the compile queue, with the code generation hints applied
+    /// so far.
+    pub(super) fn compile_queued(&mut self, n: usize) -> R<()> {
+        let rest = self.compile_queue.split_off(n);
+        let mut groups = std::mem::replace(&mut self.compile_queue, rest);
         // Lean's `compileDecls` compiles nothing unless every name is in the environment (one an elaboration
         // attempt added and then rolled back is not).
         groups.retain(|(g, _)| g.iter().all(|&n| self.m.env().get(n).is_some()));
