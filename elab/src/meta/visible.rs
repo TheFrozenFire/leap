@@ -345,9 +345,10 @@ impl Meta {
             self.xcache.clear_answers();
             self.xcands.clear();
         }
-        // Each name more than one module defines: the constant of a module this one sees.
+        // Each name more than one module defines: the constant this module sees, through its own module or a module
+        // that adopted it (`Modules::as_seen`), never another module's.
         let repeated: Vec<usize> = self.env.repeated()
-            .filter_map(|(_, is)| is.iter().rev().map(|&i| i as usize).find(|&i| visible.contains(modules.of_const(i))))
+            .filter_map(|(_, is)| is.iter().rev().map(|&i| i as usize).find(|&i| modules.as_seen(&visible, i, self.env.at(i)).is_some()))
             .collect();
         for i in repeated {
             self.env.point(i);
