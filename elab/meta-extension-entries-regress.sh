@@ -13,7 +13,7 @@ for v in rule control; do
   "$s/heavy-run" timeout 400 systemd-run --user --slice=leap.slice --scope -q -p MemoryMax=16G -E LEAP_LEAN_PATH \
     "$bin" build "$here/meta-extension-entries-regress/$v" \
     "$corpus/comppoly-env/modules" "$corpus/comppoly-env/meta" \
-    "$s/parse/stock/comppoly/export.jsonl" "$s/kernel-deps/comppoly.ndjson" "$out/$v" \
+    "$s/parse/stock/comppoly/export.jsonl" "$out/$v" \
     CompPoly > "$out/$v.log" 2>&1
 done
 python3 - "$out" <<'PY'

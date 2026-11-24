@@ -798,7 +798,7 @@ impl<C: Core> Elab<C> {
         let g = self.sym_preprocess_mvar(&mut s, g)?;
         let t = self.goal_type(g);
         let Some(args) = self.match_app(t, s.ns.eq, 3) else {
-            return err("`decide_cbv`: expected goal of the form `decide _ = true`");
+            return self.throw_msg(crate::md!["`decide_cbv`: expected goal of the form `decide _ = true`, got: ", crate::meta::msg_data::MsgData::Indent(t)]);
         };
         let lhs = args[1];
         let r = self.cbv_core(cbv, &mut s, lhs)?;
@@ -815,7 +815,7 @@ impl<C: Core> Elab<C> {
         } else if s.is_bfalse(val) {
             err("`decide_cbv` failed: the proposition evaluates to `false`")
         } else {
-            err("`decide_cbv` failed: could not reduce the expression to a boolean value")
+            self.throw_msg(crate::md!["`decide_cbv` failed: could not reduce the expression to a boolean value; got stuck at: ", crate::meta::msg_data::MsgData::Indent(val)])
         }
     }
 

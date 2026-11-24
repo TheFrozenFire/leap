@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """collect.py: the progress dashboard's collector. Scans the finished runs of the validation lane
-(~/code/leap-scratch/validate), the dependency lane (validate-deps), the Lean test suite (lean-tests/runs) and the
-8-CPU wall-time ground truth (ground-truth), appends one record per run not yet collected to the append-only history
+(~/code/leap-scratch/validate, with its full builds' wall times against stock's in stock-wall), the dependency lane
+(validate-deps), the Lean test suite (lean-tests/runs) and the 8-CPU wall-time ground truth (ground-truth), appends one record per run not yet collected to the append-only history
 ~/sites/leap/data/history.ndjson, and regenerates the page from the whole history into the web root
 ~/sites/leap/current (index.html beside this script, and data.json). Every lane runs it at its end; a first run
-backfills every finished run on disk. Reads nothing but those four directories' boards and outputs."""
+backfills every finished run on disk. Reads nothing but those directories' boards and outputs."""
 import fcntl, json, re, statistics, subprocess, sys, time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -221,12 +221,38 @@ def ground_truth(out):
             'commitTime': commit_time(sha), 'projects': projects}
 
 
+def validation_wall(out):
+    """A validation's full-project builds on 8 CPUs (files-P's wall.json, with its lanes, machine and the native code it
+    compiled), against
+    stock's wall time on the same CPU model and VM type (stock-wall/MACHINE/P.json), with both 8-core spans."""
+    sha = text(out / 'revision').strip()
+    board = files_board(out)
+    projects = {}
+    for p in PROJECTS:
+        wall = text(out / 'files' / p / 'wall.json')
+        if not wall:
+            continue
+        w = json.loads(wall)
+        r = {'oursWall': w['wall'], 'lanes': w['lanes'], 'nativeCompiledG': w['nativeCompiledG'], 'machine': w.get('machine')}
+        stock = text(SCRATCH / 'stock-wall' / str(w.get('machine')) / f'{p}.json')
+        if stock:
+            r['stockWall'] = json.loads(stock)['wall']
+        for key, field in (('oursSpan', 'span'), ('stockSpan', 'stockSpan')):
+            if field in board.get(p, {}):
+                r[key] = board[p][field]
+        projects[p] = r
+    return {'source': 'wall', 'run': out.name, 'time': iso(out / 'passes.txt'), 'revision': sha,
+            'commitTime': commit_time(sha), 'projects': projects}
+
+
 def finished_runs():
     """(source, directory, reader) of every finished run on disk."""
     now = time.time()
     for d in sorted((SCRATCH / 'validate').iterdir()):
         if RUN.match(d.name) and (d / 'passes.txt').is_file() and (d / 'revision').is_file():
             yield 'validate', d, validation
+            if any((d / 'files').glob('*/wall.json')):
+                yield 'wall', d, validation_wall
     pending = text(SCRATCH / 'remote/deps-pending').strip()
     for d in sorted((SCRATCH / 'validate-deps').iterdir()):
         board = d / 'board.txt'
