@@ -770,6 +770,24 @@ def pendingOuts (ts : Term.State) : Array PendingOut :=
     | .tactic code ctx kind delayOnMVars => .tactic (.mvar m) code kind ctx delayOnMVars
     | .postponed ctx => .postponed (.mvar m) d.stx ctx
 
+/-- The native term elaborator's registrations of where its metavariables came from, in the caller's term state as
+`registerMVarErrorInfo` and `registerMVarArgName` make them (in registration order), for the caller's
+`logUnassignedUsingErrorInfos`. -/
+def addMVarErrorInfos (s : Term.State) (infos : Array Term.MVarErrorInfo) (argNames : Array (MVarId × Name)) :
+    Term.State :=
+  { s with
+    mvarErrorInfos := infos.foldl (fun l i => i :: l) s.mvarErrorInfos
+    mvarArgNames := argNames.foldl (fun m (k, n) => m.insert k n) s.mvarArgNames }
+
+def mvarErrorHole (mvar : Expr) (ref : Syntax) : Term.MVarErrorInfo :=
+  { mvarId := mvar.mvarId!, ref, kind := .hole }
+
+def mvarErrorImplicitArg (mvar : Expr) (ref : Syntax) (lctx : LocalContext) (app : Expr) : Term.MVarErrorInfo :=
+  { mvarId := mvar.mvarId!, ref, kind := .implicitArg lctx app }
+
+def mvarErrorCustom (mvar : Expr) (ref : Syntax) (msg : NativeMsg) : Term.MVarErrorInfo :=
+  { mvarId := mvar.mvarId!, ref, kind := .custom (.ofLazyM msg.toMessageData) }
+
 /-- The synthetic metavariables pending in the term state, taken out of it for the native synthesis loop, which
 synthesizes them with its own. -/
 def takePending : TermElabM (Array PendingOut) := do
