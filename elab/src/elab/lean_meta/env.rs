@@ -507,7 +507,7 @@ pub struct Exts {
     /// `ConstantInfo`s by constant name.
     pub consts: FxHashMap<u32, O>,
     /// The last view `hidden_constants` gave: of which hidden constants, with how many realizations then.
-    realized_view: Option<(crate::meta::BranchHidden, usize, crate::meta::BranchHidden)>,
+    realized_view: Option<(crate::meta::BranchHidden, (usize, usize, usize), crate::meta::BranchHidden)>,
     /// `lookup_constant`'s answers for constants of imported modules in the current declaration.
     find_memo: FindMemo,
     /// Constant versions in the native environment, separately for original and axiom export forms.
@@ -1873,14 +1873,19 @@ pub(super) fn hidden_constants<C: Core>(rt: &mut Rt<H<C>>, env: O) -> crate::met
         return hidden;
     }
     // A realization is the module's whichever branch made it: Lean memoizes it for every branch, and a request replays
-    // it into the caller's environment (`realize_const_in`).
-    let realized = rt.elab().realized_consts.len();
+    // it into the caller's environment (`realize_const_in`). What the realization paths register (equations, splitters,
+    // unfolding theorems) is found under every view, as the realizations themselves run without one.
+    let realized = {
+        let e = rt.elab();
+        (e.realized_consts.len(), e.branch_realized.len(), e.async_realized.len())
+    };
     if let Some((of, count, view)) = &rt.host.exts.realized_view && std::rc::Rc::ptr_eq(of, &hidden) && *count == realized {
         return view.clone();
     }
-    let made = &rt.elab().realized_consts;
-    let view = if hidden.iter().any(|n| made.contains(n)) {
-        crate::meta::BranchHidden::new(hidden.iter().copied().filter(|n| !made.contains(n)).collect())
+    let e = rt.elab();
+    let realization = |n: &Name| e.realized_consts.contains(n) || e.branch_realized.contains(n) || e.async_realized.contains(n);
+    let view = if hidden.iter().any(realization) {
+        crate::meta::BranchHidden::new(hidden.iter().copied().filter(|n| !realization(n)).collect())
     } else {
         hidden.clone()
     };
@@ -5551,8 +5556,10 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if rt.host.command && rt.host.realizing.is_empty() {
         let state = a[3] as O;
         let env = unsafe { ctor_get(*cell_val(state), 0) };
-        // A command can restore its Lean environment and retry before the enclosing frame returns: the records of
-        // what it went back from leave with them, as its constants did (`enter_caller`).
+        // The constants it adds are in that environment's epochs. A command can restore its Lean environment and retry
+        // before the enclosing frame returns: the records of what it went back from leave with them, and the engine
+        // does not see its constants (`enter_caller`).
+        select_constants_epoch(rt, env);
         if env_epoch(env) != rt.host.exts.epoch() {
             super::layers::drop_unseen(rt, 0, env).map_err(lean_rt::interp::Trap)?;
         }

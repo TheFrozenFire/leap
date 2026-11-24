@@ -397,7 +397,9 @@ impl<C: Core> Elab<C> {
         let names = &self.m.st_ref().names;
         let private = names.is_private(n);
         let shown = |me: &Self, n: Name| me.m.st_ref().names.display(n).to_string();
-        if self.m.sees_name(n) {
+        // A constant of an environment Lean code went back from is not the caller's (`Meta::branch_hides`).
+        let declared = |me: &Self, x: Name| !me.m.branch_hides(x) && me.m.sees_name(x);
+        if declared(self, n) {
             self.add_declared_info(n);
             let user = self.private_to_user_name(n);
             return err(if private {
@@ -411,11 +413,11 @@ impl<C: Core> Elab<C> {
         if self.reserved_name(user).is_some() || self.reserved_name(as_private).is_some() {
             return err(format!("`{}` is a reserved name", shown(self, n)));
         }
-        if !private && self.m.sees_name(as_private) {
+        if !private && declared(self, as_private) {
             self.add_declared_info(as_private);
             return err(format!("a private declaration `{}` has already been declared", shown(self, n)));
         }
-        if private && self.m.sees_name(user) {
+        if private && declared(self, user) {
             self.add_declared_info(user);
             return err(format!("a non-private declaration `{}` has already been declared", shown(self, user)));
         }
