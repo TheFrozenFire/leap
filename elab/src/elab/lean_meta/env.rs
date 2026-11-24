@@ -2591,27 +2591,12 @@ fn smap_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(constants_find(rt, consts, key)?.is_some() as u64)
 }
 lean_rt::prim! {
-    /// `containsOnBranch (env) (n)`: the branch's constants and the imported ones, not an imported module's
-    /// realization, which lives in its realization context (`allRealizations`); a reserved name is one, as only a
-    /// realization makes it.
+    /// `containsOnBranch (env) (n)`.
     fn is_imported[C: Core](rt: H<C>, env: Ref, name: Ref) -> u8 {
         if !engine_environment(env.raw()) {
             return Ok(rt.fallback(&[env.raw() as u64, name.raw() as u64])? as u8);
         }
-        realize::with_environment(rt, env.raw(), |rt| {
-            if contains_in(rt, env.raw(), name.raw())? == 0 {
-                return Ok(0);
-            }
-            let n = native_name(&mut rt.host, name.raw());
-            let current = rt.elab().module;
-            if rt.elab().m.module_of(n).is_some_and(|m| m != current) {
-                let f = super::fun(rt, "Lean.isReservedName");
-                if rt.call_borrowing(f, &[env.raw() as u64, name.raw() as u64])? != 0 {
-                    return Ok(0);
-                }
-            }
-            Ok(1)
-        })
+        realize::with_environment(rt, env.raw(), |rt| Ok(contains_in(rt, env.raw(), name.raw())? as u8))
     }
 }
 
