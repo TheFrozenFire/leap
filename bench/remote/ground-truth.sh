@@ -15,3 +15,4 @@ mkdir -p "$out"
 cd "$tree"
 REMOTE_TYPE=xlarge "$tree/bench/remote/remote-run" python3 -B bench/wall.py . "$out" > "$out/remote.log" 2>&1
 python3 -B bench/wall-report.py "$out" "$s/baseline-run/out"
+python3 -B "$HOME/code/leap/bench/dashboard/collect.py" || true

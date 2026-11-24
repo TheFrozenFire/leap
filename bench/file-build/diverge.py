@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-from dependencies import CORE_PACKAGES, CORE_ROOT, PACKAGES
+from dependencies import CORE_PACKAGES, PACKAGES
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -325,7 +325,7 @@ def prepare_environment(out, project, module, source, envdir, parser_export, env
                            cwd=ROOT / 'bench/term-elab/export', env=env, stdout=log,
                            stderr=subprocess.STDOUT, check=True)
         # Lean itself imports core targets. Only their parser reads the full bootstrap.
-        bootstrap = ['Lean'] if envdir == out / 'stock-inputs' and project != CORE_ROOT else []
+        bootstrap = ['Lean'] if envdir == out / 'stock-inputs' and project not in CORE_PACKAGES.values() else []
         modules = out / 'environment/modules'
         metadata = out / 'environment/meta'
         subprocess.run([str(exporter), f'--modules={modules}', *bootstrap, prefix, '--', prefix],

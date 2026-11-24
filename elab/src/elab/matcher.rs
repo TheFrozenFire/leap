@@ -1055,7 +1055,7 @@ impl<C: Core> Elab<C> {
                 xs.push(self.m.push_local(name, alpha, None, BI::Default, false));
                 let ilit = self.m.st().nat_lit(i as u64);
                 let lt = self.mk_const_app("LT.lt", &[crate::level::LevelStore::ZERO], &[nat, lt_inst, ilit, nlit]);
-                let lt_proof = self.mk_decide_proof(lt)?;
+                let lt_proof = self.decide_proof(lt)?;
                 args.push(self.mk_app_m("Array.getLit", &[a, ilit, size_eq, lt_proof])?);
             }
             let lit = self.mk_array_lit(alpha, &xs);
@@ -1317,7 +1317,7 @@ impl<C: Core> Elab<C> {
                     let nat = self.mk_const_app("Nat", &[], &[]);
                     let inst = self.mk_const_app("instLTNat", &[], &[]);
                     let lt = self.mk_const_app("LT.lt", &[crate::level::LevelStore::ZERO], &[nat, inst, ke, ne]);
-                    let h = self.mk_decide_proof(lt)?;
+                    let h = self.decide_proof(lt)?;
                     a.patterns[0] = Pattern::Ctor(self.m.n("Fin.mk"), Vec::new(), vec![ne], vec![Pattern::Val(ke), Pattern::Inaccessible(h)]);
                 }
             }
@@ -1351,19 +1351,6 @@ impl<C: Core> Elab<C> {
         let nat = self.mk_const_app("Nat", &[], &[]);
         let inst = self.mk_const_app("instOfNatNat", &[], &[lit]);
         self.mk_const_app("OfNat.ofNat", &[crate::level::LevelStore::ZERO], &[nat, lit, inst])
-    }
-
-    /// Lean's `mkDecideProof`: `of_decide_eq_true (Eq.refl true)`.
-    fn mk_decide_proof(&mut self, p: Expr) -> R<Expr> {
-        let dec = self.mk_const_app("Decidable", &[], &[p]);
-        let Some(inst) = self.m.synth_instance(dec)? else { return err("mkDecideProof: not decidable") };
-        let d = self.mk_const_app("Decidable.decide", &[], &[p, inst]);
-        let one = self.m.st().lv.one();
-        let b = self.mk_const_app("Bool", &[], &[]);
-        let t = self.mk_const_app("Bool.true", &[], &[]);
-        let rfl = self.mk_const_app("Eq.refl", &[one], &[b, t]);
-        let _ = d;
-        Ok(self.mk_const_app("of_decide_eq_true", &[], &[p, inst, rfl]))
     }
 
     /// Lean's `isExFalsoTransition`.

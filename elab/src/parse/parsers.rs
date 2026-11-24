@@ -149,6 +149,9 @@ pub trait Host: NsScope {
     fn names_mut(&mut self) -> &mut Names;
     fn ex(&self) -> &Exprs;
     fn env(&self) -> &Env;
+    /// Lean's `resolveGlobalName` in the host's scope with exporting unset (`resolveParserName (unsetExporting :=
+    /// true)`), the namespaces `opened` (an enclosing `open … in`) opened last.
+    fn resolve_global(&mut self, id: Name, opened: &[Name]) -> Vec<(Name, Vec<Name>)>;
     /// Whether parsers written in Lean run here; without it they are unsupported.
     fn runs_lean(&self) -> bool;
     /// The parser written in Lean `decl` applied to the parsers `args`: a handle to run it by and its registration
@@ -192,6 +195,13 @@ impl Host for Plain<'_> {
     }
     fn env(&self) -> &Env {
         self.env
+    }
+    /// The namespace scope's `open`s only: no aliases, `protected` names or private names.
+    fn resolve_global(&mut self, id: Name, opened: &[Name]) -> Vec<(Name, Vec<Name>)> {
+        let opens = Rc::new(self.ns.opened().into_iter().chain(opened.iter().copied()).map(|ns| crate::elab::OpenDecl::Simple(ns, Vec::new())).collect());
+        let current = self.ns.current();
+        let mut g = crate::elab::resolve::EnvNames { names: self.names, env: self.env, info: None, private_modules: Vec::new(), opens };
+        crate::elab::resolve::resolve_global_name(&mut g, current, id)
     }
     fn runs_lean(&self) -> bool {
         false
@@ -261,6 +271,10 @@ impl<'a> Src<'a> {
     /// The namespace scope names resolve in.
     pub fn ns(&self) -> &dyn NsScope {
         &*self.host
+    }
+    /// Lean's `resolveGlobalName` for a parser name ([`Host::resolve_global`]).
+    pub fn resolve_global(&mut self, id: Name, opened: &[Name]) -> Vec<(Name, Vec<Name>)> {
+        self.host.resolve_global(id, opened)
     }
     pub fn runs_lean(&self) -> bool {
         self.host.runs_lean()
