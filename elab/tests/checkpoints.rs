@@ -110,6 +110,14 @@ fn realizations_leave_with_their_matchers() {
     check_project(&[("CompPoly", include_str!("fixtures/check_matchers_realized.lean"))]);
 }
 
+/// Lean code that adds a declaration the kernel refuses, goes back to the environment from before it and adds a
+/// corrected declaration of the same name (as `to_dual` retries a translation with casts) gets the corrected one, in a
+/// command and after another declaration.
+#[test]
+fn retried_declaration_replaces_the_refused_one() {
+    check_project(&[("CompPoly", include_str!("fixtures/retried_add_decl.lean"))]);
+}
+
 /// A file that sets `Elab.async` itself runs Lean code outside the native elaborator's frames (its linters' tasks).
 #[test]
 fn file_setting_elab_async_builds() {
