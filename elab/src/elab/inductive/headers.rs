@@ -62,11 +62,10 @@ impl<C: Core> Elab<C> {
             names.display(name), list(levels), names.display(first), list(first_levels)))
     }
 
-    fn inductive_header(&mut self, view: &IndView) -> R<Header> {
-        let sig = view.d.arg(2);
-        let binders = sig.arg(0);
-        let spec = sig.arg(1);
-        let type_stx = if spec.kind() == self.k.type_spec {
+    /// The view's resulting type (`InductiveView.type?`).
+    pub(super) fn view_type_syntax(&self, view: &IndView) -> Option<crate::syntax::Syntax> {
+        let spec = view.d.arg(2).arg(1);
+        if spec.kind() == self.k.type_spec {
             Some(spec.arg(1))
         } else if spec.nargs() != 0 {
             Some(spec.arg(0).arg(1))
@@ -74,7 +73,13 @@ impl<C: Core> Elab<C> {
             view.legacy_result.clone()
         } else {
             None
-        };
+        }
+    }
+
+    fn inductive_header(&mut self, view: &IndView) -> R<Header> {
+        let sig = view.d.arg(2);
+        let binders = sig.arg(0);
+        let type_stx = self.view_type_syntax(view);
         let ((ps, mut ty), autos) = self.with_auto_bound(|me| me.elab_binders_then(binders.args(), |me, ps| {
             let ctx = me.m.lctx();
             let (mut ty, indices) = me.with_auto_bound(|me| {

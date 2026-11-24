@@ -6274,6 +6274,7 @@ mod import_tests {
         assert_eq!(unsafe { ctor_get(saved.0, 0) }, consts);
         assert_eq!(unsafe { (*(external_data(consts) as *const Constants)).materialized.get().1 }, map);
         drop(saved);
+        assert!(exts.live_epochs.borrow().is_empty());
         assert_eq!(exts.retired_objects.borrow().as_slice(), &[map]);
         assert!(exts.free_versions.is_empty());
         exts.end_declaration();
