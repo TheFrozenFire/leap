@@ -118,10 +118,10 @@ impl<'a, 'b> Formatter<'a, 'b> {
     }
 
     fn names(&self) -> &Names {
-        self.src.names
+        self.src.names()
     }
     fn n(&mut self, s: &str) -> Name {
-        self.src.names.of(s)
+        self.src.names_mut().of(s)
     }
     fn g(&self) -> &Graph {
         &self.ps.g
@@ -130,7 +130,7 @@ impl<'a, 'b> Formatter<'a, 'b> {
         &self.st.trav.cur
     }
     fn cur_kind(&self) -> String {
-        kind_of(self.src.names, &self.st.trav.cur)
+        kind_of(self.src.names(), &self.st.trav.cur)
     }
 
     fn push(&mut self, f: Format) {
@@ -506,11 +506,11 @@ impl<'a, 'b> Formatter<'a, 'b> {
         let stx = self.cur().clone();
         let Stx::Ident(info, _, id, _) = &stx else { return Err(Fail::Backtrack) };
         let s = if raw {
-            super::names::to_string_with_token(self.src.names, *id, &|_| false)
+            super::names::to_string_with_token(self.src.names(), *id, &|_| false)
         } else {
-            let id = super::names::simp_macro_scopes(self.src.names, *id);
+            let id = super::names::simp_macro_scopes(self.src.names_mut(), *id);
             let tokens = self.tokens;
-            super::names::to_string_with_token(self.src.names, id, &|s| tokens.contains(s))
+            super::names::to_string_with_token(self.src.names(), id, &|s| tokens.contains(s))
         };
         let info = *info;
         self.with_maybe_tag(Self::expr_pos(&stx), |f| f.push_token(info, &s, true))?;
