@@ -87,6 +87,7 @@ fn execute_reserved_name_action_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64])
     let core_env = unsafe { ctor_get(*cell_val(a[2] as O), 0) };
     if let Some(made) = rt.elab().realization_of(name) && super::env::hidden(rt, core_env, name) {
         super::env::replayed_constants(rt, &made, a[2] as O);
+        publish_congr_kinds(rt, a[2] as O, name)?;
         return Ok(io_ok(bx(0)) as u64);
     }
     let native = {
@@ -98,9 +99,21 @@ fn execute_reserved_name_action_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64])
         return rt.fallback(a);
     }
     match realize(rt, a[1] as O, a[2] as O, |e| e.realize_reserved(name))? {
-        Ok(()) => Ok(io_ok(bx(0)) as u64),
+        Ok(()) => {
+            publish_congr_kinds(rt, a[2] as O, name)?;
+            Ok(io_ok(bx(0)) as u64)
+        }
         Err(x) => super::boundary::ex_error(rt, x),
     }
+}
+
+/// Lean code that asks for a congruence theorem (`mkCongrSimpForConst?`, `mkHCongrWithArityForConst?`) reads its
+/// argument kinds from `congrKindsExt` next: the reserved-name action's `modifyEnv` in the caller's environment, for a
+/// theorem realized now or replayed.
+fn publish_congr_kinds<C: Core>(rt: &mut Rt<MetaHost<C>>, state: O, name: Name) -> R<()> {
+    // `congrKindsExt` holds exactly the congruence theorems' kinds: a name it has no entry for needs none published.
+    let Some(kinds) = rt.elab().m.info().congr_kinds.get(&name).cloned() else { return Ok(()) };
+    super::env::publish_congr_kinds(rt, state, name, &kinds)
 }
 
 /// Dispatch a native unfolding query in the calling environment, including the
