@@ -597,11 +597,11 @@ fn read_inds(input: &mut Input, types: Value<'_>) -> Result<Vec<Ind>> {
             d,
             params: uint(i, "numParams")?,
             indices: uint(i, "numIndices")?,
-            ctors: input.names(i.field("ctors")?)?,
+            ctors: input.constant_names(i.field("ctors")?)?,
             nested: uint(i, "numNested")?,
             recursive: flag(i, "isRec")?,
             reflexive: flag(i, "isReflexive")?,
-            all: input.names(i.field("all")?)?,
+            all: input.constant_names(i.field("all")?)?,
         });
     }
     Ok(inds)
@@ -624,7 +624,7 @@ fn read_ctors(input: &mut Input, records: Value<'_>) -> Result<Vec<Ctor>> {
         )?;
         ctors.push(Ctor {
             d: input.base_decl(c, Kind::Axiom)?,
-            induct: input.name(c.field("induct")?)?,
+            induct: input.constant_name(c.field("induct")?)?,
             index: uint(c, "cidx")?,
             params: uint(c, "numParams")?,
             fields: uint(c, "numFields")?,
@@ -792,7 +792,7 @@ fn read_rec(input: &mut Input, r: Value<'_>) -> Result<Rec> {
     for rule in r.field("rules")?.elements()? {
         exactly(rule, &["ctor", "nfields", "rhs"])?;
         rules.push(Rule {
-            ctor: input.name(rule.field("ctor")?)?,
+            ctor: input.constant_name(rule.field("ctor")?)?,
             nfields: uint(rule, "nfields")?,
             rhs: input.expr(rule.field("rhs")?)?,
         });
@@ -808,7 +808,7 @@ fn read_rec(input: &mut Input, r: Value<'_>) -> Result<Rec> {
     };
     Ok(Rec {
         d: input.base_decl(r, kind)?,
-        all: input.names(r.field("all")?)?,
+        all: input.constant_names(r.field("all")?)?,
     })
 }
 /// Reject references to the reserved names of nested auxiliaries in `e`.
