@@ -61,14 +61,15 @@ guard_inputs() {
 }
 
 # The two sides' closures of each project are measured one after the other (reference, then candidate), so that drift
-# over the job (the VM's caches, its neighbours) does not separate them.
+# over the job (the VM's caches, its neighbours) does not separate them. Each side builds with its own validate-part.sh,
+# which knows its elaborator's command line.
 measure() {
   local side=$1 checkout=$2 dest=$3 inputs=$4 project=$5
   local -a targets
   mapfile -t targets < <(awk -v p="$project" '$1 == p {print $2}' "$here/guards.txt")
   [ "${#targets[@]}" -gt 0 ] || { echo "no guards specified for $project" >&2; exit 1; }
   echo "guards: $side $project (warm-up and measurement)"
-  SCRATCH=$inputs "$tree/bench/validate-part.sh" "$checkout" "$dest" "perf-$project" "${targets[@]}"
+  SCRATCH=$inputs "$checkout/bench/validate-part.sh" "$checkout" "$dest" "perf-$project" "${targets[@]}"
 }
 
 # DEST/files keeps the measurements: each project's statuses, memory and trace.
