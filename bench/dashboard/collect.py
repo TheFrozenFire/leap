@@ -156,14 +156,14 @@ def guards(out, sha):
 
 
 def wall(out, files):
-    """Each project's full build's wall time on 8 CPUs (files-P's wall.json: its lanes, machine and the native code it
-    compiled) into FILES[P]['wall'], with stock's wall time on the same CPU model and VM type (stock-wall/MACHINE/P.json)."""
+    """Each project's full build's wall time on 8 CPUs (files-P's wall.json, with its lanes and machine) into
+    FILES[P]['wall'], with stock's wall time on the same CPU model and VM type (stock-wall/MACHINE/P.json)."""
     for p in PROJECTS:
         w = text(out / 'files' / p / 'wall.json')
         if not w:
             continue
         w = json.loads(w)
-        r = {'ours': w['wall'], 'lanes': w['lanes'], 'nativeCompiledG': w['nativeCompiledG'], 'machine': w.get('machine')}
+        r = {'ours': w['wall'], 'lanes': w['lanes'], 'machine': w.get('machine')}
         stock = text(SCRATCH / 'stock-wall' / str(w.get('machine')) / f'{p}.json')
         if stock:
             r['stock'] = json.loads(stock)['wall']
