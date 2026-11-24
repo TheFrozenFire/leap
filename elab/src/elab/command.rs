@@ -963,9 +963,14 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// The Markdown branch of Lean's `addDocString`, which later commands can look up by declaration name.
+    /// The Markdown branch of Lean's `addDocString` for the doc comment of the declaration modifiers `mods`, which
+    /// later commands can look up by declaration name.
     pub(super) fn add_markdown_doc(&mut self, name: Name, mods: &Syntax) -> R<()> {
-        let doc = mods.arg(0).arg(0);
+        self.add_markdown_doc_comment(name, mods.arg(0).arg(0))
+    }
+
+    /// The Markdown branch of Lean's `addDocString` for the doc comment `doc` (missing when the declaration has none).
+    pub(super) fn add_markdown_doc_comment(&mut self, name: Name, doc: Syntax) -> R<()> {
         if doc.arg(1).atom_val().is_none() || !super::lean_meta::in_file_build() {
             return Ok(());
         }
@@ -1985,7 +1990,7 @@ impl<C: Core> Elab<C> {
     /// local auxiliaries has the same import and namespace behavior as one published immediately.
     fn publish_decl(&mut self, c: crate::env::Const, exported: crate::modules::Exported) -> R<()> {
         let name = c.name;
-        self.retire_hidden_names(&[name])?;
+        self.supersede_hidden_names(&[name])?;
         let branch = self.branch_decls.remove(&name);
         if self.branch_realized.contains(&name) {
             self.publish_realized_const(c, exported)?;

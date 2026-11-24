@@ -1084,6 +1084,10 @@ impl Modules {
             }
         }
     }
+    /// The modules other than its owner that have constant `i` too (Lean's import merges their copies).
+    pub fn adopters(&self, i: usize) -> impl Iterator<Item = u32> + '_ {
+        self.adopted.get(&(i as u32)).into_iter().flatten().map(|&(m, _)| m)
+    }
     /// Remove module `m`'s adopted view of constant `i`, preserving the other owners' views.
     pub(crate) fn remove_adoption(&mut self, m: u32, i: usize) -> bool {
         let key = i as u32;
@@ -1297,6 +1301,34 @@ impl Modules {
             return seen;
         }
         self.seen_with_adopters(v, i, c, seen)
+    }
+
+    /// How a declaration seeing `v` sees the `i`-th constant, from its exporting modules' forms alone: whole
+    /// (`Some(true)`), as an axiom (`Some(false)`) or not at all, through its own module or an adopter, as `as_seen`
+    /// resolves it.
+    pub fn seen_form(&self, v: &ModuleSet, i: usize) -> Option<bool> {
+        let through = |m: u32, form: Exported| match v.access(m) {
+            0 => None,
+            3 => Some(true),
+            _ if !self.is_module[m as usize] => Some(true),
+            _ => match form {
+                Exported::AsIs => Some(true),
+                Exported::Axiom => Some(false),
+                Exported::Absent => None,
+            },
+        };
+        let mut seen = through(self.of_const[i], self.form[i]);
+        if seen == Some(true) {
+            return seen;
+        }
+        for &(a, f) in self.adopted.get(&(i as u32)).into_iter().flatten() {
+            match through(a, f) {
+                Some(true) => return Some(true),
+                Some(false) => seen = Some(false),
+                None => {}
+            }
+        }
+        seen
     }
 
     fn seen_with_adopters<'a>(&'a self, v: &ModuleSet, i: usize, c: &'a Const, mut seen: Option<&'a Const>) -> Option<&'a Const> {

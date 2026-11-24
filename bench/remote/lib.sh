@@ -1,6 +1,7 @@
 # Host-side functions of the Boat VM pool, sourced by remote-run and the remote validation. The pool is fixed, sized by
 # hand (the infra agent adds and deletes VMs with `boat` from the queue waits and the VMs' use), and its VMs keep
-# running. State lives in $R = ~/code/leap-scratch/remote: pool.tsv (one line per VM: id, role), lock/ID or lock/ID.SLOT
+# running. State lives in $R = ~/code/leap-scratch/remote: pool.tsv (one line per VM: id, role, and the roles it also
+# serves while no priority lease of its own role waits), lock/ID or lock/ID.SLOT
 # (held for the length of a lease), ssh/ID (the ssh_config of the VM's current machine), shared/ID (the generation of
 # the shared data last synced to it), affinity/ (the VM a checkout last ran on), failures/ID (what failed on it) and
 # leases.log.
@@ -185,8 +186,8 @@ vm_setup() {
 }
 
 # lease_min_gb ID: the disk a lease of VM ID needs free, in GB: a whole-VM job's builds and outputs (a validation
-# lane's take about 25 GB), or a light job's in a slot of a shared VM.
-lease_min_gb() { case $(awk -v id="$1" '$1 == id {print $2; exit}' "$R/pool.tsv") in shared) echo 15 ;; *) echo 35 ;; esac; }
+# lane's take about 25 GB), or a slot's on a shared VM, whose other two slots' jobs write their outputs meanwhile.
+lease_min_gb() { case $(awk -v id="$1" '$1 == id {print $2; exit}' "$R/pool.tsv") in shared) echo 25 ;; *) echo 35 ;; esac; }
 
 vm_disk_has_room() {
   local id=$1 free min
@@ -367,7 +368,7 @@ pool_keepalive() {
 }
 
 # pool ROLE: the VMs of ROLE, one per line.
-pool() { awk -v r="$1" '$2 == r {print $1}' "$R/pool.tsv"; }
+pool() { awk -v r="$1" '{for (i = 2; i <= NF; i++) if ($i == r) {print $1; next}}' "$R/pool.tsv"; }
 
 # homes ROLE: the VMs of ROLE, each after the number of keys that have it as their home, fewest first.
 homes() {
@@ -437,6 +438,12 @@ lease() {
     slots=$(role_slots "$role")
     for id in $ids; do
       if [[ $id == host-* ]] && [ -z "$mark" ] && priority_waiting_for_slot "$id"; then
+        continue
+      fi
+      # A VM serving ROLE besides its own role (a validation xlarge serving worker-xl jobs) is kept for its own role's
+      # priority leases while one waits.
+      if [ "$(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv")" != "$role" ] && [[ $id != host-* ]] &&
+        priority_waiting "$(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv")"; then
         continue
       fi
       for slot in $( [ "$slots" = 1 ] && echo 0 || seq "$slots"); do

@@ -414,14 +414,14 @@ fn forwarding_an_installation_keeps_the_inner_snapshot_and_reuse_gets_a_new_bind
     let mut exts = Exts::default();
     let name = Name(42);
     let root = State(constants_object(&exts, 0, &exts.added_at));
-    let inner_epoch = exts.enter_constants_epoch(Name(2), 0, &[name]);
+    let inner_epoch = exts.enter_constants_epoch(Name(2), 0, &[(name, None)]);
     let inner = State(constants_object(&exts, inner_epoch, &exts.added_at));
     let inner_binding = exts.added_at[&name.0].clone();
-    let outer_epoch = exts.enter_constants_epoch(Name(2), 0, &[name]);
+    let outer_epoch = exts.enter_constants_epoch(Name(2), 0, &[(name, None)]);
     let outer = State(constants_object(&exts, outer_epoch, &exts.added_at));
     let outer_binding = exts.added_at.remove(name.0).unwrap();
     assert!(std::rc::Rc::ptr_eq(&inner_binding.retired, &outer_binding.retired));
-    let reused = exts.enter_constants_epoch(Name(2), 0, &[name]);
+    let reused = exts.enter_constants_epoch(Name(2), 0, &[(name, None)]);
     assert!(exts.hidden_at(root.0, name));
     assert!(!exts.hidden_at(inner.0, name));
     assert!(!exts.hidden_at(outer.0, name));
@@ -436,9 +436,9 @@ fn discarding_realization_aliases_preserves_live_installations() {
     let (native, earlier, speculative) = (Name(10), Name(11), Name(12));
     let root = State(constants_object(&exts, 0, &exts.added_at));
     let restored = unsafe { &*(external_data(root.0) as *const Constants) };
-    let prior = exts.enter_constants_epoch(module, 0, &[earlier]);
+    let prior = exts.enter_constants_epoch(module, 0, &[(earlier, None)]);
     let fork = exts.enter_constants_epoch_with_ownership(
-        module, 0, [(native, false), (earlier, false), (speculative, true)],
+        module, 0, [(native, false, None), (earlier, false, None), (speculative, true, None)],
     );
     let branch = State(constants_object(&exts, fork, &exts.added_at));
     assert!(!exts.hidden_at(branch.0, native));
@@ -493,6 +493,7 @@ fn retracting_unseen_bindings_matches_a_full_scan() {
         } else {
             let parent = recent(&mut below);
             let names: Vec<Name> = (0..1 + below(3)).map(|_| Name(10 + below(300) as u32)).collect();
+            let names: Vec<(Name, Option<u32>)> = names.into_iter().map(|n| (n, None)).collect();
             let epoch = exts.enter_constants_epoch(module, parent, &names);
             envs.push(State(constants_object(&exts, epoch, &exts.added_at)));
         }
@@ -505,15 +506,15 @@ fn retracting_unseen_bindings_matches_a_full_scan() {
 fn restoring_a_view_keeps_the_epochs_of_the_branch_it_drops() {
     let mut exts = Exts::default();
     let module = Name(2);
-    let base = exts.enter_constants_epoch(module, 0, &[Name(10)]);
+    let base = exts.enter_constants_epoch(module, 0, &[(Name(10), None)]);
     let saved = checkpoint(&mut exts);
-    let dropped = exts.enter_constants_epoch(module, base, &[Name(11)]);
-    let dropped_tip = exts.enter_constants_epoch(module, dropped, &[Name(12)]);
+    let dropped = exts.enter_constants_epoch(module, base, &[(Name(11), None)]);
+    let dropped_tip = exts.enter_constants_epoch(module, dropped, &[(Name(12), None)]);
     restore_checkpoint(&mut exts, Some(&saved));
     assert_eq!(exts.current_epoch, base);
-    let after = exts.enter_constants_epoch(module, base, &[Name(13)]);
+    let after = exts.enter_constants_epoch(module, base, &[(Name(13), None)]);
     assert!(after > dropped_tip);
-    let resumed = exts.enter_constants_epoch(module, dropped_tip, &[Name(14)]);
+    let resumed = exts.enter_constants_epoch(module, dropped_tip, &[(Name(14), None)]);
     assert!(exts.sees_epoch(resumed, dropped) && exts.sees_epoch(resumed, base) && !exts.sees_epoch(resumed, after));
     assert!(!exts.sees_epoch(after, dropped) && exts.sees_epoch(after, base));
 }

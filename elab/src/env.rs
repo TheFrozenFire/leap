@@ -328,6 +328,13 @@ impl Env {
     pub fn repeated(&self) -> impl Iterator<Item = (Name, &[u32])> {
         self.repeated.iter().map(|(&n, is)| (n, is.as_slice()))
     }
+    /// The constants of name `n` that `keep` keeps stay the ones the name has besides the indexed one (`repeated`).
+    pub fn unlist(&mut self, n: Name, keep: impl Fn(usize) -> bool) {
+        if let Some(is) = self.repeated.get_mut(&n) {
+            is.retain(|&i| keep(i as usize));
+            if is.len() < 2 { self.repeated.remove(&n); }
+        }
+    }
     /// Make the `i`-th constant the one of its name.
     pub fn point(&mut self, i: usize) {
         let n = self.name_at(i);
