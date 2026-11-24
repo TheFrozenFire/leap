@@ -610,7 +610,10 @@ fn run_build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&s
         .env("LEAP_LEAN_PATH", format!("{}:{}", lean_path.trim(), meta.display()))
         .env("LEAP_BUILD_CACHE", run_cache())
         // One lane, unless the test asks for lanes.
-        .env("LEAP_BUILD_LANES", "1");
+        .env("LEAP_BUILD_LANES", "1")
+        // A stripe the test runs itself is a lane without its build's supervisor, which names the native record
+        // (`recovery::native_record`); a supervised build names its own.
+        .env("LEAP_NATIVE_TIER_RECORD", out.join(".native-tier"));
     for (key, value) in vars { command.env(key, value); }
     let mut running = RUNNING.lock().unwrap();
     while *running >= build_slots() { running = FINISHED.wait(running).unwrap(); }
