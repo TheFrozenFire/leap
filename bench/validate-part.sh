@@ -129,7 +129,8 @@ case $part in
         exit 1
       fi
       rm -rf "$warm/$p"
-      grep -q '^file build target LLVM: 0.000 G' "$warm/$p.log" && break
+      # Every lane (each prints its own line) compiled nothing.
+      ! grep '^file build target LLVM: ' "$warm/$p.log" | grep -qv ': 0.000 G' && break
     done
     file_build "$bin" "$p" "$dest" "$@"
     grep -q '^file build: ' "$dest.log"

@@ -154,6 +154,31 @@ impl<'a> Checker<'a> {
             certifications: 0,
         }
     }
+    /// A checker that continues the local context of an earlier checker over
+    /// the same store, with that checker's locals and binders: as one checker
+    /// spanning both would, it gives each local the value it had there. No
+    /// checker may have been made over the store in between.
+    pub(crate) fn continuing(
+        t: Terms,
+        env: &'a Environment,
+        store: Store,
+        params: Vec<Name>,
+        unsafe_: bool,
+        locals: Vec<(Expr, Option<Expr>)>,
+        local_binders: Vec<(u32, Expr)>,
+    ) -> Self {
+        let mut ck = Self {
+            en: Engine::new(t, None, None, env, store, params, unsafe_, false),
+            gadgets: None,
+            #[cfg(test)]
+            reductions: 0,
+            #[cfg(test)]
+            certifications: 0,
+        };
+        ck.en.initialize_locals(locals);
+        ck.en.local_binders = local_binders;
+        ck
+    }
     /// The term storage and the store, handed back to their owner.
     pub fn into_parts(self) -> (Terms, Store) {
         self.en.into_parts()

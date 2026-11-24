@@ -13,6 +13,11 @@ const RECOVERY: &str = "LEAP_BUILD_RECOVERY";
 /// The file in which a build's runs name the dependencies whose libraries the build compiles at its end
 /// (`lean_meta::compile_recorded`).
 const NATIVE_RECORD: &str = "LEAP_NATIVE_TIER_RECORD";
+
+/// The native record of the build whose supervisor started this worker.
+pub(crate) fn native_record() -> PathBuf {
+    std::env::var_os(NATIVE_RECORD).map(PathBuf::from).expect("a build worker runs under the build's supervisor, which names its native record")
+}
 type Failures = BTreeMap<String, Failure>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

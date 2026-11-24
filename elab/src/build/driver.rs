@@ -137,7 +137,7 @@ impl Stages {
     }
 }
 
-pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>) {
+pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>, native_record: &Path) {
     let process_tree = crate::instr::ProcessTree::start();
     let startup = crate::instr::count_with_workers();
     let recovery = Recovery::start();
@@ -485,7 +485,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pat
     }
     status.flush().expect("write status");
     drop(status);
-    crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
+    crate::elab::lean_meta::finish_run::<crate::meta::Meta>(Some(native_record));
     let target_llvm = crate::elab::lean_meta::target_llvm_instructions::<crate::meta::Meta>();
     eprintln!("file build target LLVM: {:.3} G instructions", target_llvm as f64 / 1e9);
     // A compiled program's report: the unverified externs the build's interpreted code reached.
