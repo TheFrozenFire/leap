@@ -66,10 +66,11 @@ struct Trace {
 }
 
 impl Trace {
-    fn start(out: &Path, striped: bool, startup: u64) -> Self {
+    fn start(out: &Path, striped: bool, startup: u64, startup_cycles: u64) -> Self {
         let file = std::fs::File::create(out.join("trace.jsonl")).expect("trace.jsonl");
         let mut trace = Trace { file, striped };
-        let mut unit = json!({"unit": "startup", "module": null, "stage": "startup", "instructions": startup, "after": [], "resource": null});
+        let mut unit = json!({"unit": "startup", "module": null, "stage": "startup", "instructions": startup, "cycles": startup_cycles,
+            "after": [], "resource": null});
         if striped { unit["perCore"] = json!(true); }
         trace.write(&unit);
         trace
@@ -79,17 +80,18 @@ impl Trace {
         std::io::Write::write_all(&mut self.file, format!("{unit}\n").as_bytes()).expect("write trace");
     }
 
-    fn restore(&mut self, module: &str, instructions: u64) {
-        self.write(&json!({"unit": format!("{module}/restore"), "module": module, "stage": "restore", "instructions": instructions}));
+    fn restore(&mut self, module: &str, instructions: u64, cycles: u64) {
+        self.write(&json!({"unit": format!("{module}/restore"), "module": module, "stage": "restore", "instructions": instructions, "cycles": cycles}));
     }
 
     /// The units of `module` from its status row's `instructions` and its kernel worker's: elaboration is the rest of
     /// the module's total, apart from the comparison with stock, which is not build work. Each unit also gets the
     /// user and kernel CPU time of the process that ran it ([`crate::instr::cpu_times`], in nanoseconds, as
     /// `cpuUser` and `cpuKernel`): `check` the kernel worker's, the build process's stages theirs in proportion to
-    /// their instructions, and `native`, which runs in child processes, none.
+    /// their instructions, and `native`, which runs in child processes, none. Its `cycles` are counted the same way, and
+    /// `native`'s are its compiler processes': `cycles` is the build thread's, the kernel worker's and the compilers'.
     fn module(&mut self, module: &str, imports: &[&str], instructions: &serde_json::Value, kernel: u64, main_cpu: [u64; 2],
-              kernel_cpu: [u64; 2]) {
+              kernel_cpu: [u64; 2], cycles: [u64; 3]) {
         let get = |key: &str| instructions[key].as_u64().unwrap_or(0);
         let (compile, native, write) = (get("compile"), get("targetLLVM"), get("write"));
         let elaborate = get("total").saturating_sub(kernel + compile + write + get("compare"));
@@ -113,6 +115,11 @@ impl Trace {
                 record["cpuUser"] = json!(user);
                 record["cpuKernel"] = json!(kernel);
             }
+            record["cycles"] = json!(match stage {
+                "check" => cycles[1],
+                "native" => cycles[2],
+                _ => (cycles[0] as u128 * n as u128 / (elaborate + compile + write).max(1) as u128) as u64,
+            });
             self.write(&record);
         }
     }
@@ -139,6 +146,7 @@ impl Stages {
 pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>) {
     let process_tree = crate::instr::ProcessTree::start();
     let startup = crate::instr::count_with_workers();
+    let startup_cycles = crate::instr::cycles_with_workers();
     let recovery = Recovery::start();
     std::fs::create_dir_all(out).expect("create OUT");
     let memory = super::memory::Tracker::start(out, recovery.replaying());
@@ -298,7 +306,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     }
     // Each line one write, so a build that aborts leaves whole lines.
     let mut status = std::fs::File::create(out.join("status.jsonl")).expect("status.jsonl");
-    let mut trace = Trace::start(out, stripe.is_some(), crate::instr::count_with_workers() - startup);
+    let mut trace = Trace::start(out, stripe.is_some(), crate::instr::count_with_workers() - startup,
+        crate::instr::cycles_with_workers() - startup_cycles);
     // Whether each module is in the environment (ours or its stand-in), and whether its import closure holds a stand-in.
     let mut present = vec![false; layout.names.len()];
     let mut on_stand_ins = vec![false; layout.names.len()];
@@ -316,9 +325,9 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             // A built module, or a stand-in, from its artifact.
             if blocker.is_none() && row.get("artifact").is_some() && failure.is_none_or(|f| f.restore.is_none()) {
                 recovery.enter(m, Phase::Restore);
-                let restore_start = crate::instr::count_with_workers();
+                let restore_start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
                 if stripe.as_ref().unwrap().restore(&mut cx, k, m, row) {
-                    trace.restore(m, crate::instr::count_with_workers() - restore_start);
+                    trace.restore(m, crate::instr::count_with_workers() - restore_start.0, crate::instr::cycles_with_workers() - restore_start.1);
                     present[k] = true;
                     on_stand_ins[k] = upstream || row["onStandIns"] == true || row["standIn"] == true;
                     cx.stock_parse.remove(m);
@@ -343,6 +352,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let module_start = crate::instr::count_with_workers();
         let kernel_start = crate::instr::background();
         let cpu_start = (crate::instr::cpu_times(), crate::instr::background_cpu_times());
+        let cycles_start = [crate::instr::cycles_with_threads(), crate::instr::background_cycles(),
+            crate::elab::lean_meta::target_llvm_cycles::<crate::meta::Meta>()];
         let mut stages = Stages::default();
         let start = cx.e.m.env.len();
         let prior_fault = failure.and_then(|f| f.build.as_ref().or(f.stand_in.as_ref()));
@@ -465,9 +476,12 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let imports: Vec<&str> = project_imports().map(|j| layout.names[j].as_str()).collect();
         let (main_start, kernel_cpu_start) = cpu_start;
         let (main_end, kernel_end) = (crate::instr::cpu_times(), crate::instr::background_cpu_times());
+        let cycles_end = [crate::instr::cycles_with_threads(), crate::instr::background_cycles(),
+            crate::elab::lean_meta::target_llvm_cycles::<crate::meta::Meta>()];
         trace.module(m, &imports, &line["instructions"], crate::instr::background() - kernel_start,
                      std::array::from_fn(|i| main_end[i].saturating_sub(main_start[i])),
-                     std::array::from_fn(|i| kernel_end[i].saturating_sub(kernel_cpu_start[i])));
+                     std::array::from_fn(|i| kernel_end[i].saturating_sub(kernel_cpu_start[i])),
+                     std::array::from_fn(|i| cycles_end[i].saturating_sub(cycles_start[i])));
         if let Some(stripe) = &stripe {
             if let Some(row) = cached {
                 if line["status"] != row["status"] || line["standIn"] != row["standIn"] {
@@ -498,6 +512,9 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let build_instructions = crate::instr::count_with_workers() - startup - kernel_setup;
     if let Some(stripe) = &stripe { stripe.report_restores(); }
     eprintln!("file build: {:.3} G instructions", build_instructions as f64 / 1e9);
+    if crate::instr::multiplexed() {
+        eprintln!("hardware counters were time-shared: the build's instruction and cycle counts undercount");
+    }
     if profiling {
         let (reserved, live) = lean_rt::obj::small_object_memory();
         eprintln!("runtime small objects: {reserved} bytes reserved, {live} bytes live");

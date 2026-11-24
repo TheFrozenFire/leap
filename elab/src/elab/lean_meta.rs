@@ -2205,7 +2205,7 @@ pub(crate) fn settle_record_layers<C: Core>() {
 
 /// After a build: compile the dependencies' libraries its runs recorded in the file `record`
 /// (`native_tier::compile_recorded`); each compiled library's module and instructions.
-pub fn compile_recorded(record: &std::path::Path) -> Vec<(String, u64)> {
+pub fn compile_recorded(record: &std::path::Path) -> Vec<(String, u64, u64)> {
     native_tier::compile_recorded(record)
 }
 
@@ -2392,6 +2392,10 @@ pub fn module_ir_difference<C: Core>(e: &mut Elab<C>, module: &str) -> Option<Re
 
 pub(crate) fn target_llvm_instructions<C: Core>() -> u64 {
     Meta::<C>::enter_alone().map_or(0, |meta| meta.rt.host.built_native.compile_instructions)
+}
+
+pub(crate) fn target_llvm_cycles<C: Core>() -> u64 {
+    Meta::<C>::enter_alone().map_or(0, |meta| meta.rt.host.built_native.compile_cycles)
 }
 
 /// How Lean code runs (`LEAP_NATIVE`): from native code where the environment's library has some (unset), from IR

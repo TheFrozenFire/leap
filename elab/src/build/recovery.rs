@@ -101,7 +101,7 @@ fn supervise_worker(args: &[String], out: &Path) -> i32 {
 
 /// Add to OUT's `trace.jsonl` the dependencies' libraries compiled at the build's end (`units`: their modules and
 /// instructions), each a unit after all of the build's.
-fn trace_libraries(out: &Path, units: &[(String, u64)]) {
+fn trace_libraries(out: &Path, units: &[(String, u64, u64)]) {
     if units.is_empty() { return; }
     let path = out.join("trace.jsonl");
     let text = fs::read_to_string(&path).expect("trace.jsonl");
@@ -109,9 +109,9 @@ fn trace_libraries(out: &Path, units: &[(String, u64)]) {
         let unit: serde_json::Value = serde_json::from_str(l).expect("trace unit");
         (unit["stage"] != "restore" && unit.get("perCore").is_none()).then(|| unit["unit"].clone())
     }).collect();
-    let mut add = format!("{}\n", serde_json::json!({"unit": "build", "module": null, "stage": "end", "instructions": 0, "after": all, "resource": null}));
-    for (module, instructions) in units {
-        add += &format!("{}\n", serde_json::json!({"unit": format!("{module}/library"), "module": null, "stage": "native", "instructions": instructions, "after": ["build"], "resource": null}));
+    let mut add = format!("{}\n", serde_json::json!({"unit": "build", "module": null, "stage": "end", "instructions": 0, "cycles": 0, "after": all, "resource": null}));
+    for (module, instructions, cycles) in units {
+        add += &format!("{}\n", serde_json::json!({"unit": format!("{module}/library"), "module": null, "stage": "native", "instructions": instructions, "cycles": cycles, "after": ["build"], "resource": null}));
     }
     let mut f = fs::OpenOptions::new().append(true).open(&path).expect("trace.jsonl");
     std::io::Write::write_all(&mut f, add.as_bytes()).expect("write trace.jsonl");
