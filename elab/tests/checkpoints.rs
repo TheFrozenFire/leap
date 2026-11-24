@@ -76,6 +76,19 @@ fn fresh_context_keeps_restorable_states() {
     check_project(&[("CompPoly", include_str!("fixtures/fresh_context_restore.lean"))]);
 }
 
+/// A newer metavariable context Lean code still holds comes back whole after it restored an older one: around a task,
+/// inside one, after `observing?`, after `withoutModifyingElabMetaStateWithInfo`, and back and forth between saved states.
+#[test]
+fn held_contexts_stay_restorable() {
+    check_project(&[("CompPoly", include_str!("fixtures/held_context_restore.lean"))]);
+}
+
+/// Aesop restores the goal states of its search tree: each comes back with its own branch's assignments only.
+#[test]
+fn aesop_branches_keep_their_assignments() {
+    check_project(&[("CompPoly", include_str!("fixtures/aesop_branch_restore.lean"))]);
+}
+
 /// Proofs and definitions that run within about 15% of the heartbeats stock spends on them, the first of the module
 /// to read the simp, grind and instance extensions among them.
 #[test]

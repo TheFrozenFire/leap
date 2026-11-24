@@ -1528,6 +1528,8 @@ fn typed_theorems_redeclare_by_value_fingerprint() {
     assert_eq!(i.count, count, "an identical proof is a no-op");
     let error = i.declare(theorem(other)).unwrap_err();
     assert!(error.to_string().contains("conflicting duplicate"), "{error}");
+}
+
 /// Declares
 ///
 /// ```text

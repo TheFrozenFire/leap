@@ -458,7 +458,8 @@ impl<C: Core> Elab<C> {
         input.name = self.mk_aux_decl_name("match");
         let has_eqns = input.discr_infos.iter().any(|d| d.h_name.is_some());
         let lhss = input.lhss.clone();
-        let res = self.mk_matcher(input)?;
+        let mut res = self.mk_matcher(input)?;
+        self.add_matcher(&mut res)?;
         self.m.check(res.matcher)?;
         let mut alts = Vec::new();
         for (idx, &alt) in app.alts.iter().enumerate() {

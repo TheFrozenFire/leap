@@ -87,6 +87,13 @@ fn modules_outside_each_others_closure_declare_the_same_name() {
     let (n, copy) = two_simp_lemmas(&mut b);
     assert_eq!(b.input.env.names[copy as usize].as_ref(), "forall_const._simp_2._leap_copy.#1");
     assert_eq!(b.input.display_name(copy), n);
+    assert_eq!(b.input.views.declaration_rows.len(), 0);
+    for (slot, name) in [(1, n), (2, copy)] {
+        assert_eq!(b.input.declaration_identity(name), Some(DeclarationIdentity {
+            module: ModuleIdentity::Local(slot),
+            row: name,
+        }));
+    }
     // Without a view the name is its first declaration.
     assert_eq!(b.input.visible_constant(n), n);
 }
