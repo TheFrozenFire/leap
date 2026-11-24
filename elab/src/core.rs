@@ -75,6 +75,8 @@ pub trait Core: 'static {
     fn find_revision(&self) -> (&crate::meta::Found, crate::meta::FindRevision);
     /// Whether a constant named `n` is in the current module's import closure or the module itself.
     fn sees_name(&self, n: Name) -> bool;
+    /// See `Meta::loaded_copy`.
+    fn loaded_copy(&self, n: Name) -> Option<usize>;
     /// Starts a computation whose result may be shared with later declarations, ended by `shared_end` with
     /// the mark returned (these nest).
     fn shared_begin(&mut self) -> bool;
@@ -576,6 +578,9 @@ impl Core for Meta {
     }
     fn sees_name(&self, n: Name) -> bool {
         Meta::sees_name(self, n)
+    }
+    fn loaded_copy(&self, n: Name) -> Option<usize> {
+        Meta::loaded_copy(self, n)
     }
     fn is_hidden(&self, n: Name) -> bool {
         Meta::is_hidden(self, n)
