@@ -16,6 +16,8 @@ use crate::syntax::Syntax;
 pub(super) struct MutualView {
     pub name: Name,
     pub private: bool,
+    /// An `example` (`mkDefViewOfExample`), elaborated as a definition.
+    pub example: bool,
     pub kind: DeclKind,
     short: Name,
     decl: Syntax,
@@ -113,7 +115,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// The view of the declaration command `c` of a `mutual` block, named `name`.
-    pub(super) fn mutual_view(&mut self, c: &Syntax, name: Name, private: bool) -> R<MutualView> {
+    pub(super) fn mutual_view(&mut self, c: &Syntax, name: Name, private: bool, example: bool) -> R<MutualView> {
         let mods = c.arg(0);
         let d = c.arg(1);
         let k = d.kind();
@@ -144,7 +146,7 @@ impl<C: Core> Elab<C> {
             nonrec: mods.has_atom("nonrec"),
             attrs,
         };
-        Ok(MutualView { name, private, kind, short, decl: d, sig, decl_id, val, unsafe_: modifiers.unsafe_, modifiers, termination })
+        Ok(MutualView { name, private, example, kind, short, decl: d, sig, decl_id, val, unsafe_: modifiers.unsafe_, modifiers, termination })
     }
 
     /// Lean's `elabMutualDef` on the views of a `mutual` block: the block's definitions, the first returned and the
@@ -195,9 +197,12 @@ impl<C: Core> Elab<C> {
         let scope_univs = self.level_names.clone();
         self.scope_level_names = scope_univs.clone();
         let mut first: Option<super::decl::HeaderCheck> = None;
+        // Each view's header and body as an example's or a definition's (`DefView.kind`).
+        let block_example = self.in_example;
         // `elabHeaders`' `withAutoBoundImplicitForbiddenPred`: no header binds a name of the block implicitly.
         let shorts: Vec<Name> = views.iter().map(|v| v.short).collect();
         for v in views.iter() {
+            self.in_example = v.example;
             self.level_names = scope_univs.clone();
             self.add_decl_univs(&v.decl_id)?;
             let saved = self.m.lctx();
@@ -235,10 +240,11 @@ impl<C: Core> Elab<C> {
             }
             headers.push((header, bfvars.len()));
             self.m.set_lctx(saved);
-            let checked = super::decl::HeaderCheck::new(v.kind, &v.modifiers, self.level_names.clone());
+            let checked = super::decl::HeaderCheck::new(v.kind, &v.modifiers, self.level_names.clone(), v.example);
             self.check_def_header(&header_ref, &checked, first.as_ref())?;
             first.get_or_insert(checked);
         }
+        self.in_example = block_example;
         for (v, &(header, _)) in views.iter().zip(&headers) {
             self.instance_header_reducibility(v.kind, v.name, header, &v.modifiers.attrs);
         }
@@ -271,6 +277,7 @@ impl<C: Core> Elab<C> {
             let mut values = Vec::new();
             let mut theorem_vars = Vec::new();
             for (i, (v, &(header, nb))) in views.iter().zip(&headers).enumerate() {
+                me.in_example = v.example;
                 me.m.set_lctx(funs_lctx);
                 me.decl_name = v.name;
                 me.decl_short = v.short;
@@ -316,6 +323,7 @@ impl<C: Core> Elab<C> {
             }
             Ok((values, theorem_vars))
         })();
+        self.in_example = block_example;
         let (mut values, theorem_vars) = match elaborated {
             Ok(r) => r,
             Err(ex) => {
