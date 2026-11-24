@@ -3,6 +3,22 @@ use std::process::Command;
 
 struct Project(PathBuf);
 
+/// The build cache every fixture build of this test run shares (`LEAP_BUILD_CACHE`): one dependency snapshot and one
+/// kernel image per dependency set, removed when the run exits.
+static RUN_CACHE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+fn run_cache() -> &'static std::path::Path {
+    RUN_CACHE.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("leap-fixture-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        extern "C" fn remove() {
+            if let Some(dir) = RUN_CACHE.get() { let _ = std::fs::remove_dir_all(dir); }
+        }
+        assert_eq!(unsafe { libc::atexit(remove) }, 0, "remove the run's build cache at exit");
+        dir
+    })
+}
+
 impl Drop for Project {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
@@ -385,7 +401,8 @@ fn run_build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&s
         .arg(project.0.join("parse.jsonl"))
         .arg(out)
         .arg(target)
-        .env("LEAP_LEAN_PATH", format!("{}:{}", lean_path.trim(), meta.display()));
+        .env("LEAP_LEAN_PATH", format!("{}:{}", lean_path.trim(), meta.display()))
+        .env("LEAP_BUILD_CACHE", run_cache());
     for (key, value) in vars { command.env(key, value); }
     let result = command.output().unwrap();
     let stderr = String::from_utf8_lossy(&result.stderr).into_owned();
