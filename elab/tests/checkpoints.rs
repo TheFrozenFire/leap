@@ -359,6 +359,15 @@ fn module_sees_only_its_imports_notations() {
     assert_eq!(messages, include_str!("fixtures/lean_only_notation.messages"));
 }
 
+/// A message is formatted in the environment it was logged in, the scoped notation of an `open … in` in force, though
+/// it is reported after the scope ends; a message of a branch a backtracking point drops is not reported.
+#[test]
+fn messages_format_in_their_logged_scope() {
+    let project = check_project(&[("CompPoly", include_str!("fixtures/scoped_notation_messages.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    assert_eq!(messages, include_str!("fixtures/scoped_notation_messages.messages"));
+}
+
 /// A fixture imports any module of its pinned project's environment, aggregators such as `Lean` included.
 #[test]
 fn fixture_imports_lean() {

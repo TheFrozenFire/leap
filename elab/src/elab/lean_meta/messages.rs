@@ -334,7 +334,11 @@ impl StructuredMessage {
     }
 }
 
-pub(in crate::elab) struct LeanMessage(env::State);
+/// A Lean message, with the live environment it was logged in until its text is formatted (`render_texts`).
+pub(in crate::elab) struct LeanMessage {
+    message: env::State,
+    environment: std::cell::Cell<Option<Rc<LiveEnvironment>>>,
+}
 #[derive(Clone)]
 pub(in crate::elab) struct LeanMessageLog(env::State);
 /// The snapshot tasks Lean code logged (`Core.State.snapshotTasks`, `logSnapshotTask`), reported after the messages of
@@ -582,8 +586,11 @@ pub(in crate::elab) fn has_errors<C: Core>(el: &mut Elab<C>) -> R<bool> {
     Ok(el.messages.has_errors())
 }
 
-/// Lean's message `message` (borrowed) for the native log, one Lean's log has `reported` or not.
-fn render<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O, reported: bool) -> RuntimeResult<Rc<Message>> {
+/// Lean's message `message` (borrowed), logged in `environment`, for the native log, one Lean's log has `reported` or
+/// not.
+fn render<C: Core>(
+    rt: &mut Rt<MetaHost<C>>, message: O, environment: &Rc<LiveEnvironment>, reported: bool,
+) -> RuntimeResult<Rc<Message>> {
     let parts = rt.call_borrowing(rt.host.fns.messages.parts, &[message as u64])?;
     let result = env::State(parts as O);
     // `(severity, line, column, end position?, error name?, isSilent)`.
@@ -602,18 +609,21 @@ fn render<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O, reported: bool) -> Runt
         0 => Severity::Information, 1 => Severity::Warning, 2 => Severity::Error,
         _ => return Err(Trap("invalid MessageSeverity".into())),
     };
-    let lean = Some(LeanMessage(env::State::retain(message)));
+    let lean = Some(LeanMessage { message: env::State::retain(message), environment: Some(environment.clone()).into() });
     Ok(Rc::new(Message { severity, line, column, end, name, silent, text: Default::default(), lean, reported }))
 }
 
 /// Format the texts of the native log's messages that have none yet (`Leap.messageText`), as Lean formats a logged
-/// message only when it is reported: a message a backtracking point drops is never formatted. A formatter that fails
-/// leaves its error as the text, as `messageText` does for an `IO` error.
+/// message only when it is reported: a message a backtracking point drops is never formatted. Each is formatted in the
+/// live environment it was logged in, which its environment objects read as they did then, as Lean's message keeps
+/// its environment value. A formatter that fails leaves its error as the text, as `messageText` does for an `IO` error.
 pub(super) fn render_texts<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     let unrendered: Vec<Rc<Message>> = rt.elab().messages.iter().filter(|m| m.text.get().is_none()).cloned().collect();
     for m in unrendered {
         let lean = m.lean.as_ref().expect("a message without text is Lean's");
-        let text = match rt.call_borrowing(rt.host.fns.messages.text, &[lean.0.0 as u64, bx(0) as u64]) {
+        let environment = lean.environment.take().expect("an unformatted message keeps its environment");
+        let text = environment.with(rt, |rt| rt.call_borrowing(rt.host.fns.messages.text, &[lean.message.0 as u64, bx(0) as u64]));
+        let text = match text {
             Ok(text) => { let text = env::State(text as O); unsafe { str_ref(text.0) }.to_owned() }
             Err(Trap(e)) => e,
         };
@@ -730,6 +740,7 @@ fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, log: O) -> RuntimeResult<()> {
     // A log's messages are its only parts that can hold declaration-local handles: lazy printers can close over them,
     // including through a saved metavariable context.
     let mut log = env::State::retain(log);
+    let environment = Rc::new(LiveEnvironment::capture(&mut rt.host.exts));
     for i in shared..sequence::len(log.0) {
         let message = sequence::message(log.0, i);
         let kept = env::State(env::publish_value(rt, message)?);
@@ -737,7 +748,7 @@ fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, log: O) -> RuntimeResult<()> {
             let index = env::State(lean_rt::prims::num::mk_nat_u64(i as u64));
             log = env::State(rt.call_borrowing(rt.host.fns.messages.set, &[log.0 as u64, index.0 as u64, kept.0 as u64])? as O);
         }
-        updated.push_shared(render(rt, kept.0, i < sequence::reported_len(log.0))?);
+        updated.push_shared(render(rt, kept.0, &environment, i < sequence::reported_len(log.0))?);
     }
     updated.lean = Some(LeanMessageLog(log));
     rt.elab().messages = updated;
@@ -790,7 +801,8 @@ pub(super) fn append<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> RuntimeRe
     if rt.host.message_scope.is_some() && rt.elab().messages.lean.is_none() {
         return install(rt, new.0);
     }
-    let item = render(rt, message, false)?;
+    let environment = Rc::new(LiveEnvironment::capture(&mut rt.host.exts));
+    let item = render(rt, message, &environment, false)?;
     let log = &mut rt.elab().messages;
     log.push_shared(item);
     log.lean = Some(LeanMessageLog(new));
