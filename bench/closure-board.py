@@ -24,7 +24,7 @@ def board(project, deps, validation):
     PROJECT_ROOTS = {'aeneas': ('Aeneas', 'AeneasMeta'), 'comppoly': ('CompPoly',), 'compstark': ('CompStark',)}[project]
     # Package, by a module's first name component, and the dependency part and package directory with its statuses.
     PACKAGES = {'Init': ('Init', 'core', 'init'), 'Std': ('Std', 'core', 'std'), 'Lean': ('Lean', 'lean', 'lean'),
-                'Lake': ('Lean', 'lean', 'lean'), 'Batteries': ('Batteries', 'small', 'batteries'), 'Qq': ('Qq', 'small', 'Qq'),
+                'Lake': ('Lean', 'lean', 'lake'), 'Batteries': ('Batteries', 'small', 'batteries'), 'Qq': ('Qq', 'small', 'Qq'),
                 'Aesop': ('Aesop', 'small', 'aesop'), 'Plausible': ('Plausible', 'small', 'plausible'),
                 'ProofWidgets': ('ProofWidgets', 'small', 'proofwidgets'), 'ImportGraph': ('ImportGraph', 'small', 'importGraph'),
                 'LeanSearchClient': ('LeanSearchClient', 'small', 'LeanSearchClient'), 'Mathlib': ('Mathlib', 'mathlib', 'mathlib')}
