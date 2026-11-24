@@ -1,5 +1,5 @@
 """cgroup-anon-peak.py STAT OUT: sample the anonymous memory of the cgroup whose memory.stat is STAT every 10 ms until
-SIGTERM, then write its peak in bytes to OUT.
+SIGTERM, then write to OUT its peak in bytes and when it was reached, in milliseconds after the start.
 
 Anonymous memory is charged to the cgroup that allocates it, so the peak does not depend on which earlier process read
 the files a build reads (the kernel charges cached file pages to the cgroup that read them first), and a 10 ms interval
@@ -9,7 +9,8 @@ import sys
 import time
 
 stat, out = sys.argv[1:]
-peak = 0
+peak = when = 0
+start = time.monotonic()
 
 
 def stop(*_):
@@ -24,9 +25,10 @@ try:
             for line in f.read().splitlines():
                 key, value = line.split()
                 if key == 'anon':
-                    peak = max(peak, int(value))
+                    if int(value) > peak:
+                        peak, when = int(value), round(1000 * (time.monotonic() - start))
                     break
             time.sleep(0.01)
 finally:
     with open(out, 'w') as f:
-        f.write(f'{peak}\n')
+        f.write(f'{peak} {when}\n')

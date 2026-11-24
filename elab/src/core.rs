@@ -38,11 +38,18 @@ pub trait Core: 'static {
     type Saved: Clone;
     /// The changes since a saved state, to re-establish them later.
     type Snap: Clone;
+    /// A state of the metavariable context that stays reachable while held.
+    type Point: Clone;
 
     /// Declaration-time native environment and a fresh, discarded realization context.
     fn realization_environment(&mut self, imported: bool) -> crate::meta::realize::Environment;
     fn fork_realization(&mut self, env: &crate::meta::realize::Environment) -> Self;
     fn restore_realization(&mut self, inner: Self);
+    /// The engine itself.
+    fn engine(&mut self) -> &mut Meta;
+    /// An engine of `of`'s names and known constants holding nothing else, to hold another engine's data while that
+    /// one lends it (`std::mem::swap` with [`Core::engine`]).
+    fn vacant(of: &Meta) -> Self;
     /// A persistent environment checkpoint, independent of metavariable assignments.
     fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint;
     /// Declarations and overlay records appended since a checkpoint, to resume the suspended branch.
@@ -64,12 +71,20 @@ pub trait Core: 'static {
     fn find(&self, n: Name) -> Option<&Const>;
     fn const_kind(&self, n: Name) -> Option<&Kind>;
     fn is_hidden(&self, n: Name) -> bool;
+    /// See `Meta::branch_hides`.
+    fn branch_hides(&self, n: Name) -> bool;
+    /// See `Meta::unhide_branch`.
+    fn unhide_branch(&mut self, n: Name);
+    /// See `Meta::replace_branch_hidden`.
+    fn replace_branch_hidden(&mut self, hidden: crate::meta::BranchHidden) -> crate::meta::BranchHidden;
     /// See `Meta::finds_imported`.
     fn finds_imported(&self, n: Name) -> bool;
     /// See `Meta::find_revision`.
     fn find_revision(&self) -> (&crate::meta::Found, crate::meta::FindRevision);
     /// Whether a constant named `n` is in the current module's import closure or the module itself.
     fn sees_name(&self, n: Name) -> bool;
+    /// See `Meta::loaded_copy`.
+    fn loaded_copy(&self, n: Name) -> Option<usize>;
     /// Starts a computation whose result may be shared with later declarations, ended by `shared_end` with
     /// the mark returned (these nest).
     fn shared_begin(&mut self) -> bool;
@@ -131,6 +146,11 @@ pub trait Core: 'static {
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
     /// force at once.
     fn add_entry(&mut self, r: &crate::record::Record);
+    /// Log a record for the meta layer's states of the current module, in force for Lean code from now on
+    /// (`Meta::log_entry`); `add_logged_entry` takes it up natively.
+    fn log_entry(&mut self, r: &crate::record::Record);
+    /// `add_entry` of a record `log_entry` logged.
+    fn add_logged_entry(&mut self, r: &crate::record::Record);
     /// `add_entry` of a record whose entry the meta layer's extension state already holds (Lean code made it).
     fn add_held_entry(&mut self, r: &crate::record::Record);
     /// Take records in Lean environment layer `layer` from now on (`Meta::enter_record_layer`).
@@ -320,6 +340,10 @@ pub trait Core: 'static {
     fn exit_depth(&mut self);
     fn save(&self) -> Self::Saved;
     fn restore(&mut self, s: Self::Saved);
+    /// `Meta::point`, `Meta::goto_point`, `Point::saved`.
+    fn point(&mut self) -> Self::Point;
+    fn goto_point(&mut self, p: &Self::Point) -> bool;
+    fn point_saved(p: &Self::Point) -> &Self::Saved;
     fn snapshot(&self, base: &Self::Saved) -> Self::Snap;
     fn goto(&mut self, base: &Self::Saved, snap: &Self::Snap);
     /// `Meta::origin`, `Meta::adopt_snapshot`.
@@ -522,10 +546,13 @@ pub struct MetaConfigSaved {
 impl Core for Meta {
     type Saved = Saved;
     type Snap = Snap;
+    type Point = std::rc::Rc<crate::meta::Point>;
 
     fn realization_environment(&mut self, imported: bool) -> crate::meta::realize::Environment { Meta::realization_environment(self, imported) }
     fn fork_realization(&mut self, env: &crate::meta::realize::Environment) -> Self { Meta::fork_realization(self, env) }
     fn restore_realization(&mut self, inner: Self) { Meta::restore_realization(self, inner) }
+    fn engine(&mut self) -> &mut Meta { self }
+    fn vacant(of: &Meta) -> Self { Meta::vacant(of) }
     fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint { Meta::environment_checkpoint(self) }
     fn branch_entries(&self, base: &crate::meta::realize::Checkpoint) -> crate::meta::realize::BranchEntries { Meta::branch_entries(self, base) }
     fn resume_branch_entries(&mut self, entries: &crate::meta::realize::BranchEntries) { Meta::resume_branch_entries(self, entries); }
@@ -565,8 +592,20 @@ impl Core for Meta {
     fn sees_name(&self, n: Name) -> bool {
         Meta::sees_name(self, n)
     }
+    fn loaded_copy(&self, n: Name) -> Option<usize> {
+        Meta::loaded_copy(self, n)
+    }
     fn is_hidden(&self, n: Name) -> bool {
         Meta::is_hidden(self, n)
+    }
+    fn branch_hides(&self, n: Name) -> bool {
+        Meta::branch_hides(self, n)
+    }
+    fn replace_branch_hidden(&mut self, hidden: crate::meta::BranchHidden) -> crate::meta::BranchHidden {
+        Meta::replace_branch_hidden(self, hidden)
+    }
+    fn unhide_branch(&mut self, n: Name) {
+        Meta::unhide_branch(self, n)
     }
     fn finds_imported(&self, n: Name) -> bool {
         Meta::finds_imported(self, n)
@@ -690,6 +729,12 @@ impl Core for Meta {
     }
     fn add_entry(&mut self, r: &crate::record::Record) {
         Meta::add_entry(self, r)
+    }
+    fn log_entry(&mut self, r: &crate::record::Record) {
+        Meta::log_entry(self, r)
+    }
+    fn add_logged_entry(&mut self, r: &crate::record::Record) {
+        Meta::add_logged_entry(self, r)
     }
     fn enter_record_layer(&mut self, layer: crate::record::RecordLayer) -> (crate::record::RecordLayer, bool) {
         Meta::enter_record_layer(self, layer)
@@ -1038,6 +1083,15 @@ impl Core for Meta {
     }
     fn restore(&mut self, s: Saved) {
         Meta::restore(self, s)
+    }
+    fn point(&mut self) -> std::rc::Rc<crate::meta::Point> {
+        Meta::point(self)
+    }
+    fn goto_point(&mut self, p: &std::rc::Rc<crate::meta::Point>) -> bool {
+        Meta::goto_point(self, p)
+    }
+    fn point_saved(p: &std::rc::Rc<crate::meta::Point>) -> &Saved {
+        p.saved()
     }
     fn snapshot(&self, base: &Saved) -> Snap {
         Meta::snapshot(self, base)

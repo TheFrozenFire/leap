@@ -102,7 +102,8 @@ pub enum P {
     LeadingNode { kind: Name, prec: u32, p: Pid, inner: Pid },
     /// `trailingNode kind prec lhsPrec p`: the parser `inner` it unfolds to, with what its parenthesizer reads.
     TrailingNode { kind: Name, prec: u32, lhs_prec: u32, p: Pid, inner: Pid },
-    /// A parser written in Lean ([`LeanParsers`]): its handle, its declaration, and its info.
+    /// A parser written in Lean (a `Parser` structure around a function of its own, like Mathlib's superscripts),
+    /// which the host's meta layer runs ([`Interp::lean_run`]): its handle, its declaration, and its info.
     Lean(u32, Name, Rc<PInfo>),
     /// A parser structure: its function and its info.
     Mk(Pid, Rc<PInfo>),
@@ -151,25 +152,21 @@ pub enum PpOp {
     DedentIfGrouped,
 }
 
-/// The parsers written in Lean (a `Parser` structure around a function of its own, like Mathlib's
-/// superscripts), which the meta layer runs from IR.
-pub trait LeanParsers {
-    /// The parser `decl` applied to the parsers `args`: a handle to run it by and its registration information.
-    fn eval(&self, decl: Name, args: &[Pid]) -> Result<(u32, PInfo), String>;
-    /// Run parser `h` on `input` in context `c` from state `s`; `native` runs a parser of ours the Lean code calls
-    /// (one of the arguments `eval` was given), possibly on another input.
-    fn run(&self, h: u32, input: &str, c: &Ctx, s: &mut St, native: &mut dyn FnMut(Pid, &str, &Ctx, &mut St)) -> Result<(), String>;
-}
-
 pub trait Interp {
     fn names(&self) -> &Names;
     fn names_mut(&mut self) -> &mut Names;
     fn pred(&mut self, f: &V, arg: Arg) -> Result<bool, String>;
-    /// The parser declarations (`Parser`, `TrailingParser`, `ParserDescr`, `TrailingParserDescr`) a name
-    /// resolves to in the elaborator's scope, with `opened` opened before it (`resolveGlobalName`).
+    /// Whether `n` is a parser declaration (of type `Parser`, `TrailingParser`, `ParserDescr` or
+    /// `TrailingParserDescr`).
+    fn is_parser_decl(&mut self, n: Name) -> bool;
+    /// The parser declarations a name resolves to without fields in the elaborator's scope, with `opened` opened
+    /// last (`resolveGlobalName`).
     fn resolve_parser(&mut self, id: Name, opened: &[Name]) -> Vec<Name>;
     /// `ResolveName.resolveNamespace` in the elaborator's scope, with `opened` opened before it.
     fn resolve_namespace(&mut self, id: Name, opened: &[Name]) -> Vec<Name>;
+    /// Run the parser written in Lean `h` on `input` in context `c` from state `s`; `native` runs a parser of ours
+    /// the Lean code calls, possibly on another input, with the interpreter of the host the Lean code lends it.
+    fn lean_run(&mut self, h: u32, input: &str, c: &Ctx, s: &mut St, native: &mut dyn FnMut(&mut dyn Interp, Pid, &str, &Ctx, &mut St)) -> Result<(), String>;
 }
 
 pub enum Arg<'s> {
@@ -324,9 +321,6 @@ pub struct Graph {
     pub decls: FxHashMap<Name, Pid>,
     /// The parser of each constant parser alias (`register_parser_alias`).
     pub aliases: FxHashMap<Name, Pid>,
-    /// What runs the parsers written in Lean; without it they are unsupported.
-    #[serde(skip)]
-    pub lean: Option<Rc<dyn LeanParsers>>,
     /// The parsers written in Lean, by declaration and arguments.
     pub lean_apps: FxHashMap<(Name, Vec<Pid>), Pid>,
     /// The symbols of the symbol parsers as written (the parser matches them trimmed), which the formatter emits.
@@ -1321,15 +1315,24 @@ impl<'a> Engine<'a> {
                 if n < *offset as usize + 1 {
                     return s.mk_unexpected("failed to determine parser using syntax stack, stack is too small", true);
                 }
-                let Stx::Ident(_, _, id, _) = s.stack[s.drop + n - *offset as usize - 1].clone() else {
+                let Stx::Ident(_, _, id, pre) = s.stack[s.drop + n - *offset as usize - 1].clone() else {
                     return s.mk_unexpected("failed to determine parser using syntax stack, the specified element on the stack is not an identifier", true);
                 };
-                // `resolveParserNameCore`: a category, or else the parser declarations the name resolves to.
+                // `resolveParserNameCore`: a preresolved parser declaration, a category, the parser declarations the
+                // name resolves to, and last an alias.
+                let preresolved = pre.iter().find_map(|p| match p {
+                    crate::syntax::Pre::Decl(d, fields) if fields.is_empty() && self.rt.is_parser_decl(*d) => Some(*d),
+                    _ => None,
+                });
                 let cat = self.rt.names().erase_macro_scopes(id);
-                if c.scope.cats.contains_key(&cat) {
+                if preresolved.is_none() && c.scope.cats.contains_key(&cat) {
                     self.category(cat, c, s);
                 } else {
-                    match self.rt.resolve_parser(id, &c.opened).as_slice() {
+                    let resolved = match preresolved {
+                        Some(d) => vec![d],
+                        None => self.rt.resolve_parser(id, &c.opened),
+                    };
+                    match resolved.as_slice() {
                         [] if self.g.aliases.contains_key(&cat) => {
                             let p = self.g.aliases[&cat];
                             self.run(p, c, s);
@@ -1403,12 +1406,10 @@ impl<'a> Engine<'a> {
                 s.drop = drop;
             }
             P::Lean(h, decl, _) => {
-                let lean = self.g.lean.clone().expect("a Lean parser without what runs it");
                 let (g, k, src, lines, ae) = (self.g, self.k, self.src, self.lines, self.antiquot_expr);
-                let rt: &mut dyn Interp = &mut *self.rt;
                 let (mut unsupported, mut needed): (FxHashMap<Name, u32>, Vec<Name>) = (FxHashMap::default(), Vec::new());
                 let mut lean_error = None;
-                let mut native = |id: Pid, input: &str, c: &Ctx, s: &mut St| {
+                let mut native = |rt: &mut dyn Interp, id: Pid, input: &str, c: &Ctx, s: &mut St| {
                     let own;
                     let lines: &[u32] = if input == src {
                         lines
@@ -1416,7 +1417,7 @@ impl<'a> Engine<'a> {
                         own = line_starts(input);
                         &own
                     };
-                    let mut e = Engine::new(g, &mut *rt, k, input, lines, ae);
+                    let mut e = Engine::new(g, rt, k, input, lines, ae);
                     e.run(id, c, s);
                     for (n, k) in e.unsupported {
                         *unsupported.entry(n).or_default() += k;
@@ -1424,7 +1425,7 @@ impl<'a> Engine<'a> {
                     needed.extend(e.needed);
                     if lean_error.is_none() { lean_error = e.lean_error; }
                 };
-                let r = lean.run(*h, src, c, s, &mut native);
+                let r = self.rt.lean_run(*h, src, c, s, &mut native);
                 for (n, k) in unsupported {
                     *self.unsupported.entry(n).or_default() += k;
                 }

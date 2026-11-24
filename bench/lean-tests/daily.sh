@@ -55,6 +55,7 @@ status=0
 for p in "${pids[@]}"; do wait "$p" || status=1; done
 if python3 -B bench/lean-tests/board.py "$out" --require-complete > /dev/null && [ "$status" = 0 ]; then
   touch "$out/finished"
+  python3 -B "$HOME/code/leap/bench/dashboard/collect.py" || true
   rm -rf -- "$out/checkpoints-0" "$out/checkpoints-1"
   exit 0
 fi

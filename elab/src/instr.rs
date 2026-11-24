@@ -10,6 +10,7 @@ thread_local! {
     static EXCLUDED: Cell<u64> = const { Cell::new(0) };
     static EXCLUDING: Cell<u32> = const { Cell::new(0) };
     static BACKGROUND: Cell<u64> = const { Cell::new(0) };
+    static BACKGROUND_CPU: Cell<[u64; 2]> = const { Cell::new([0; 2]) };
     static UNCHARGED: Cell<u64> = const { Cell::new(0) };
 }
 
@@ -81,6 +82,25 @@ impl Drop for ProcessTree {
         if self.0 >= 0 { unsafe { libc::close(self.0); } }
     }
 }
+
+/// The user and kernel CPU time of this process, all its threads, in nanoseconds (getrusage): diagnostics beside the
+/// instruction counts, which `trace.jsonl` records per unit and the speed number does not use. They take no hardware
+/// counter: the build's instruction counters already use most of the processor's, and an event more makes the kernel
+/// time-share them, which undercounts the instructions.
+pub fn cpu_times() -> [u64; 2] {
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    // SAFETY: getrusage writes the struct it is given.
+    if unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) } != 0 {
+        return [0; 2];
+    }
+    let nanos = |t: libc::timeval| t.tv_sec as u64 * 1_000_000_000 + t.tv_usec as u64 * 1_000;
+    [nanos(usage.ru_utime), nanos(usage.ru_stime)]
+}
+
+/// [`cpu_times`] reported by the build's checker process.
+pub fn background_cpu_times() -> [u64; 2] { BACKGROUND_CPU.get() }
+
+pub fn set_background_cpu_times(value: [u64; 2]) { BACKGROUND_CPU.set(value); }
 
 /// Instructions reported by the build's checker process, which the thread counter does not inherit.
 pub fn background() -> u64 { BACKGROUND.get() }

@@ -73,12 +73,16 @@ if is_host "$id"; then
     build=$(mktemp)
     tmps+=("$build")
     # A target per slot and checkout (KEY, the checkout's path): cargo leaves a path dependency's directory out of its
-    # identity and trusts source mtimes, so another checkout's build of lean-rt would pass for this one's. Cargo checks
-    # need metadata, not incremental codegen.
+    # identity and trusts source mtimes, so another checkout's build of lean-rt would pass for this one's. Within the
+    # target, freshness follows the sources' content (check-fresh.py): a file that changed since the target's last check
+    # is touched first, whatever its mtime. Cargo checks need metadata, not incremental codegen.
+    target=$HOME/code/leap-scratch/check-target/$id/$key
+    python3 "$REMOTE_DIR/check-fresh.py" "$top" "$target/sources.json" ||
+      { say "could not hash $top's sources for the check"; exit 1; }
     host_run "$id" bash -c '
       cd "$1/elab" && CARGO_TARGET_DIR="$2" CARGO_INCREMENTAL=0 cargo check -q &&
         cd lean-meta && lake build -q
-    ' _ "$top" "$HOME/code/leap-scratch/check-target/$id/$key" > "$build" 2>&1 ||
+    ' _ "$top" "$target" > "$build" 2>&1 ||
       { cat "$build" >&2; exit 1; }
   fi
   ran=1
@@ -162,7 +166,7 @@ if [ "$role" != kernel ]; then
   vm_ssh "$id" "rm -rf $B && mkdir -p $B && cat > $B/build.sh" <<EOF
 echo \$\$ > $B/pgid
 . /home/agent/.remote-env
-cd '$top/elab' && { $cargo && (cd lean-meta && lake build -q); } > $B/log 2>&1 || { cat $B/log >&2; false; }
+cd '$top/elab' && { $cargo && (cd lean-meta && lake build -q) && { [ ! -e native.sh ] || ./native.sh; }; } > $B/log 2>&1 || { cat $B/log >&2; false; }
 echo \$? > $B/status.tmp && mv $B/status.tmp $B/status
 EOF
   trap 'before_command="cancelled before running the command"; vm_ssh "$id" "kill -- -\$(cat $B/pgid)" 2>/dev/null || true; exit 130' INT TERM HUP
@@ -201,7 +205,7 @@ fi
 if [ -n "${REMOTE_DEPS_CHECKPOINT:-}" ]; then
   mkdir -p "$REMOTE_DEPS_CHECKPOINT"
   vm_ssh "$id" "mkdir -p $J/checkpoints"
-  vm_rsync "$id" -az --include='/[0-9]*/***' --exclude='*' "$REMOTE_DEPS_CHECKPOINT/" "$id:$J/checkpoints/"
+  vm_rsync "$id" -az --include='/[0-9]*/***' --include='/artifacts/' --include='/artifacts/*.leap' --exclude='*' "$REMOTE_DEPS_CHECKPOINT/" "$id:$J/checkpoints/"
 fi
 vm_ssh "$id" "cat > $J/wrap.sh" <<'EOF'
 J=/home/agent/.remote-jobs/current

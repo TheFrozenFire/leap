@@ -240,7 +240,7 @@ impl<C: Core> Elab<C> {
         let name: R<Name> = (|| {
             // Auto-implicit binder types may depend on the section variables in scope at the restart.
             let (locals, autos) = self.elab_section_vars(&vars, vars.len())?;
-            let locals = self.add_auto_bound(autos, locals, &mut [])?;
+            let locals = self.add_auto_bound_inferring_names(autos, locals, &mut [])?;
             let declared = &locals[locals.len() - vars.len()..];
             self.section_fvars.extend(vars.iter().map(|v| v.uid).zip(declared.iter().copied()));
             let (name, _) = self.with_auto_bound(|me| me.elab_binders_then(binders, |me, xs| {
@@ -542,7 +542,7 @@ impl<C: Core> Elab<C> {
             let class = self.m.st_ref().names.display(class);
             return err(format!("invalid default instance `{name}`, it has type `({class} ...)`, but `{class}` is not a type class"));
         }
-        self.new_entries.push(crate::record::Record::DefaultInstance { name: decl, class, priority: prio });
+        self.pend_entry(crate::record::Record::DefaultInstance { name: decl, class, priority: prio });
         self.publish_pending_entries();
         Ok(())
     }
@@ -559,7 +559,7 @@ impl<C: Core> Elab<C> {
         if kind == AttrKind::Scoped && let crate::record::Record::Instance { scope, .. } = &mut rec {
             *scope = Some(self.scope.ns);
         }
-        self.new_entries.push(rec);
+        self.pend_entry(rec);
         Ok(())
     }
 

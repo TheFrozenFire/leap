@@ -199,6 +199,8 @@ impl<C: Core> Elab<C> {
         let mut first: Option<super::decl::HeaderCheck> = None;
         // Each view's header and body as an example's or a definition's (`DefView.kind`).
         let block_example = self.in_example;
+        // `elabHeaders`' `withAutoBoundImplicitForbiddenPred`: no header binds a name of the block implicitly.
+        let shorts: Vec<Name> = views.iter().map(|v| v.short).collect();
         for v in views.iter() {
             self.in_example = v.example;
             self.level_names = scope_univs.clone();
@@ -214,7 +216,7 @@ impl<C: Core> Elab<C> {
                 None
             };
             let header_ref = self.header_ref(&v.decl);
-            let (((ids, bfvars), ty), autos) = self.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&v.modifiers.attrs, |me| me.with_aux_name_base(v.name, |me| me.with_auto_bound(|me| me.elab_binders_ex_then(&binders, |me, xs| {
+            let (((ids, bfvars), ty), autos) = self.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&v.modifiers.attrs, |me| me.with_aux_name_base(v.name, |me| me.with_auto_bound_forbidding(&shorts, |me| me.elab_binders_ex_then(&binders, |me, xs| {
                 let (ids, bfvars): (Vec<Syntax>, Vec<Expr>) = xs.into_iter().unzip();
                 let ty = match &ty_stx {
                     Some(t) => me.elab_type(t)?,
@@ -226,7 +228,7 @@ impl<C: Core> Elab<C> {
             })))))?;
             binder_ids.push(ids);
             let mut ty = ty;
-            let bfvars = self.add_auto_bound(autos, bfvars, std::slice::from_mut(&mut ty))?;
+            let bfvars = self.add_auto_bound_inferring_names(autos, bfvars, std::slice::from_mut(&mut ty))?;
             let ty = self.m.instantiate_mvars(ty);
             let header = self.m.mk_forall(&bfvars, ty)?;
             let mut header = self.m.instantiate_mvars(header);

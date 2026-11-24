@@ -180,7 +180,8 @@ pub enum UnfoldPre {
     Conditionals { use_decide: bool },
     /// `split`'s `simpMatchCore`: an application of the matcher reduced, or else rewritten by its equation.
     Match { matcher: Name, eqn: Name, arity: usize },
-    /// `WF.mkUnfoldProof` moves an extra argument into the matcher's alternatives.
+    /// `WF.mkUnfoldProof`'s `matcherPushArg`, a pre simproc of the default methods (after `rewritePre` and
+    /// `simpMatch`): an extra argument moved into the matcher's alternatives.
     MatcherPushArg,
 }
 
@@ -305,8 +306,9 @@ pub struct SimpCtx {
     /// `erased`, `unfold`, `unfold_fvars`), which `lean_thms` was made at.
     pub overlay_version: u32,
     /// The simprocs of Lean code that calls `Simp.main` that leap-elab does not implement, run from IR after
-    /// the native ones; `lean_simproc_pre`/`post` index them by their keys.
-    pub lean_simprocs: Vec<super::lean_meta::LeanSimproc>,
+    /// the native ones; `lean_simproc_pre`/`post` index them by their keys. A context shares the table of the simprocs
+    /// it took whole.
+    pub lean_simprocs: std::rc::Rc<Vec<super::lean_meta::LeanSimproc>>,
     pub lean_simproc_pre: Trie,
     pub lean_simproc_post: Trie,
     /// `WF.preprocess`'s dsimprocs `paramMatcher`, `paramProj` and `paramLet` on `wfParam` markers.
@@ -337,7 +339,7 @@ impl SimpCtx {
     pub fn add_lean_simproc(&mut self, sp: super::lean_meta::LeanSimproc) {
         let i = self.lean_simprocs.len() as u32;
         if sp.post { self.lean_simproc_post.insert(&sp.keys, i) } else { self.lean_simproc_pre.insert(&sp.keys, i) }
-        self.lean_simprocs.push(sp);
+        std::rc::Rc::make_mut(&mut self.lean_simprocs).push(sp);
     }
 
     pub fn new(sets: Vec<Name>, cfg: SimpCfg) -> SimpCtx {
@@ -373,7 +375,7 @@ impl SimpCtx {
             lean_env: None,
             lean_thms: None,
             overlay_version: 0,
-            lean_simprocs: Vec::new(),
+            lean_simprocs: Default::default(),
             lean_simproc_pre: Trie::new(),
             lean_simproc_post: Trie::new(),
             wf_param: false,
@@ -722,7 +724,8 @@ impl<C: Core> Elab<C> {
         if ctx.norm_cast.is_some() {
             return Ok(Step::Continue(None));
         }
-        if let Some(u) = ctx.unfold_pre {
+        // `matcherPushArg` is a pre simproc of the default methods, after `rewritePre` and `simpMatch`.
+        if let Some(u) = ctx.unfold_pre.filter(|u| !matches!(u, UnfoldPre::MatcherPushArg)) {
             match u {
                 UnfoldPre::Delta(c) => {
                     let mut cache = FxHashMap::default();
@@ -740,11 +743,7 @@ impl<C: Core> Elab<C> {
                     return Ok(Step::Done(SRes::same(r)));
                 }
                 UnfoldPre::Conditionals { use_decide } => return self.split_conditional_pre(ctx, e, use_decide),
-                UnfoldPre::MatcherPushArg => {
-                    let head_beta = self.m.st().head_beta(e);
-                    let result = self.push_matcher_arg_step(head_beta)?;
-                    return Ok(Step::Continue(result.map(|(expr, proof)| SRes { expr, proof: Some(proof) })));
-                }
+                UnfoldPre::MatcherPushArg => unreachable!("a pre simproc of the default methods"),
                 UnfoldPre::Matchers => {
                     let Some(app) = self.match_matcher_app(e, false) else { return Ok(Step::Continue(None)) };
                     if let crate::meta::whnf::Matcher::Reduced(r) = self.m.reduce_matcher(e) {
@@ -792,6 +791,12 @@ impl<C: Core> Elab<C> {
         }
         if let Some(r) = self.simp_match(ctx, e)? {
             return Ok(Step::Visit(r));
+        }
+        if matches!(ctx.unfold_pre, Some(UnfoldPre::MatcherPushArg)) {
+            let head_beta = self.m.st().head_beta(e);
+            if let Some((expr, proof)) = self.push_matcher_arg_step(head_beta)? {
+                return Ok(Step::Continue(Some(SRes { expr, proof: Some(proof) })));
+            }
         }
         if ctx.wf_param
             && let Some(x) = self.wf_param_pre(e)?
@@ -957,7 +962,7 @@ impl<C: Core> Elab<C> {
             return self.ac_post(ctx, e);
         }
         // `Meta.unfold` gives `Simp.main` a `pre` method only; `Methods.post` defaults to `done`.
-        if ctx.unfold_pre.is_some() {
+        if ctx.unfold_pre.is_some_and(|u| !matches!(u, UnfoldPre::MatcherPushArg)) {
             return Ok(Step::Done(SRes::same(e)));
         }
         if let Some(r) = self.rewrite(ctx, e, true, false)? {

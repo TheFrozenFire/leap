@@ -12,13 +12,26 @@
 //!   native code is reached only through a fresh lend, from the host alone (`MetaHost::elab_held`, which marks the
 //!   layer held), or outside every entry, where the outermost entry has restored the layer's own box.
 //!
-//! A fiber switch happens inside the runtime, where the layer is held or lent on every fiber alike, and native code
-//! a fiber runs is reached through a lend of its own, so the slot needs no switching.
+//! Each Lean task runs on a fiber of its own, which holds the layer and the elaborator as its own entries and lends
+//! left them ([`Hold`]): a switch between fibers happens inside the runtime and exchanges what the fibers hold, so
+//! that the guards on a fiber's stack ([`Entered`]) give back that fiber's holders, and the native code a fiber runs
+//! works for the elaborator that fiber's entries published, never one another fiber's frames published. A fiber
+//! that starts holds what the fiber that starts it holds. A realization works for an elaborator of its own
+//! ([`MetaHost::replace_elab`]) that ends with it: a fiber that holds it must not run after that.
+//!
+//! Native code that runs Lean code while it holds part of the elaborator lends that part instead of the elaborator:
+//! the engine lends itself to a custom unfolding predicate, which runs on an elaborator of its own holding the
+//! engine's data for the call; the parser runs the parsers written in Lean through its one borrow of the elaborator
+//! (`crate::parse::parsers::Host`), and a native parser Lean code calls back runs in the elaborator the calling
+//! primitive lends.
+//!
+//! This module alone holds the elaborator's address: the slot's value, published by an entry and read by a lend
+//! under the rules above, which make every dereference the only live use of the elaborator.
 use super::{Meta, MetaHost};
 use crate::elab::Elab;
 use crate::core::Core;
 use lean_rt::interp::Rt;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 
 /// The slot's value while a holder uses the layer's runtime.
@@ -30,28 +43,67 @@ thread_local! {
     static META: Cell<*mut ()> = const { Cell::new(std::ptr::null_mut()) };
     /// Whether the meta layer failed to load (no image), and native code runs without it.
     static META_OFF: Cell<bool> = const { Cell::new(false) };
+    /// The realizations' elaborators that are live, innermost last, by identity ([`MetaHost::replace_elab`]).
+    static FORKS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+    /// The identity of the last realization's elaborator.
+    static LAST_FORK: Cell<u64> = const { Cell::new(0) };
 }
 
-/// The native elaborator the runtime's primitives call back, published by the entry that runs them (`Meta::enter`).
-pub(super) struct ElabSlot<C: Core>(*mut Elab<C>);
+/// The native elaborator the runtime's primitives call back, published by the entry that runs them (`Meta::enter`),
+/// with the identity of the realization whose elaborator it is (0 outside realizations).
+pub(super) struct ElabSlot<C: Core> {
+    elab: *mut Elab<C>,
+    fork: u64,
+}
+
+impl<C: Core> Clone for ElabSlot<C> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<C: Core> Copy for ElabSlot<C> {}
 
 impl<C: Core> ElabSlot<C> {
     pub(super) fn empty() -> Self {
-        ElabSlot(std::ptr::null_mut())
+        ElabSlot { elab: std::ptr::null_mut(), fork: 0 }
     }
 }
 
 /// The elaborator a runtime worked for before `MetaHost::replace_elab`, which `MetaHost::restore_elab` takes back; the
 /// replacing elaborator stays borrowed until then.
 #[must_use]
-pub(super) struct OuterElab<'a, C: Core>(*mut Elab<C>, PhantomData<&'a mut Elab<C>>);
+pub(super) struct OuterElab<'a, C: Core>(ElabSlot<C>, PhantomData<&'a mut Elab<C>>);
+
+/// What a fiber holds of the layer and the elaborator: the slot's value and the elaborator the runtime's
+/// primitives call back. The running fiber's is in the slot and the runtime's host; a suspended fiber's is in its
+/// context, exchanged at each switch ([`Hold::exchange`]).
+pub(super) struct Hold<C: Core> {
+    meta: *mut (),
+    elab: ElabSlot<C>,
+}
+
+impl<C: Core> Hold<C> {
+    /// What the running fiber holds, for a fiber it starts.
+    pub(super) fn running(host: &MetaHost<C>) -> Self {
+        Hold { meta: META.get(), elab: host.elab }
+    }
+
+    /// Give the running fiber what this holds, the next fiber's, and keep what the running fiber held.
+    pub(super) fn exchange(&mut self, host: &mut MetaHost<C>) {
+        let fork = self.elab.fork;
+        assert!(fork == 0 || FORKS.with(|f| f.borrow().contains(&fork)), "a Lean task runs after the realization it works for ended");
+        self.meta = META.replace(self.meta);
+        std::mem::swap(&mut self.elab, &mut host.elab);
+    }
+}
 
 /// The meta layer, entered by native code (`Meta::enter`): the runtime, with the elaborator it borrows published to
 /// the runtime's primitives. Dropping it gives both back to their outer holders.
 pub(super) struct Entered<'a, C: Core> {
     meta: &'a mut Meta<C>,
     slot: *mut (),
-    outer_elab: *mut Elab<C>,
+    outer_elab: ElabSlot<C>,
     _elab: PhantomData<&'a mut Elab<C>>,
 }
 
@@ -90,23 +142,14 @@ impl<C: Core> Meta<C> {
         Self::entered(std::ptr::null_mut())
     }
 
-    /// The thread's meta layer, entered by native code that runs inside a lend and has no elaborator at hand: the
-    /// engine's custom unfolding predicate (`CanUnfold`), which the engine calls while it holds itself. The entry
-    /// keeps working for the elaborator the lending primitive reached, whose engine the predicate's Lean code then
-    /// reads while it is borrowed.
-    pub(super) fn reenter<'a>() -> Entered<'a, C> {
-        let p = Self::holder().expect("a loaded meta layer");
-        META.set(HELD);
-        let meta = unsafe { &mut *p };
-        let outer_elab = meta.rt.host.elab.0;
-        Entered { meta, slot: p as *mut (), outer_elab, _elab: PhantomData }
-    }
-
     fn entered<'a>(e: *mut Elab<C>) -> Option<Entered<'a, C>> {
         let p = Self::holder()?;
         META.set(HELD);
         let meta = unsafe { &mut *p };
-        let outer_elab = std::mem::replace(&mut meta.rt.host.elab.0, e);
+        let outer = meta.rt.host.elab;
+        // Native code that a realization's elaborator lends enters for that elaborator.
+        let fork = if std::ptr::eq(outer.elab, e) { outer.fork } else { 0 };
+        let outer_elab = std::mem::replace(&mut meta.rt.host.elab, ElabSlot { elab: e, fork });
         Some(Entered { meta, slot: p as *mut (), outer_elab, _elab: PhantomData })
     }
 
@@ -122,9 +165,10 @@ impl<C: Core> Meta<C> {
 }
 
 impl<C: Core> Entered<'_, C> {
-    /// Whether the elaborator the runtime worked for before this entry is `e`.
-    pub(super) fn entered_from(&self, e: *const Elab<C>) -> bool {
-        std::ptr::eq(self.outer_elab, e)
+    /// Whether the runtime worked for this entry's elaborator before it: native code a Lean callback of the
+    /// elaborator runs entered the layer.
+    pub(super) fn reentered(&self) -> bool {
+        std::ptr::eq(self.outer_elab.elab, self.meta.rt.host.elab.elab)
     }
 }
 
@@ -143,7 +187,7 @@ impl<C: Core> std::ops::DerefMut for Entered<'_, C> {
 
 impl<C: Core> Drop for Entered<'_, C> {
     fn drop(&mut self) {
-        self.meta.rt.host.elab.0 = self.outer_elab;
+        self.meta.rt.host.elab = self.outer_elab;
         META.set(self.slot);
     }
 }
@@ -163,7 +207,7 @@ impl<C: Core> Lend<C> for Rt<MetaHost<C>> {
     }
 
     fn elab(&mut self) -> &mut Elab<C> {
-        let e = self.host.elab.0;
+        let e = self.host.elab.elab;
         assert!(!e.is_null(), "the meta layer's runtime works for no elaborator");
         self.lend();
         unsafe { &mut *e }
@@ -174,7 +218,7 @@ impl<C: Core> MetaHost<C> {
     /// The elaborator the runtime works for, reached from the host alone: the runtime stays held, so native code it
     /// runs cannot enter the layer.
     pub fn elab_held(&mut self) -> &mut Elab<C> {
-        let e = self.elab.0;
+        let e = self.elab.elab;
         assert!(!e.is_null(), "the meta layer's runtime works for no elaborator");
         if !META.get().is_null() {
             META.set(HELD);
@@ -185,37 +229,39 @@ impl<C: Core> MetaHost<C> {
     /// The elaborator the runtime works for, read through a shared borrow of the host: nothing can run Lean code or
     /// enter the layer meanwhile.
     pub(super) fn elab_ref(&self) -> &Elab<C> {
-        let e = self.elab.0;
+        let e = self.elab.elab;
         assert!(!e.is_null(), "the meta layer's runtime works for no elaborator");
         unsafe { &*e }
     }
 
     /// Have the runtime work for `e` until the returned token restores the elaborator it worked for: a primitive that
-    /// runs Lean code for an elaborator of its own (a realization's fork), which stays borrowed meanwhile.
+    /// runs Lean code for an elaborator of its own (a realization's fork), which stays borrowed meanwhile and is live
+    /// until then.
     pub(super) fn replace_elab<'a>(&mut self, e: &'a mut Elab<C>) -> OuterElab<'a, C> {
-        OuterElab(std::mem::replace(&mut self.elab.0, e), PhantomData)
+        let fork = LAST_FORK.get() + 1;
+        LAST_FORK.set(fork);
+        FORKS.with(|f| f.borrow_mut().push(fork));
+        OuterElab(std::mem::replace(&mut self.elab, ElabSlot { elab: e, fork }), PhantomData)
     }
 
-    /// Work for the elaborator `replace_elab` replaced again.
+    /// Work for the elaborator `replace_elab` replaced again; the replacing one ends.
     pub(super) fn restore_elab(&mut self, outer: OuterElab<'_, C>) {
-        self.elab.0 = outer.0;
+        let ended = FORKS.with(|f| f.borrow_mut().pop());
+        assert_eq!(ended, Some(self.elab.fork), "a realization's elaborator ends while it works for another");
+        self.elab = outer.0;
     }
 
     /// Whether the runtime works for an elaborator (not during the runtime's initializers).
     pub(super) fn has_elab(&self) -> bool {
-        !self.elab.0.is_null()
+        !self.elab.elab.is_null()
     }
 
-    /// Whether the runtime works for `e`.
-    pub(super) fn works_for(&self, e: *const Elab<C>) -> bool {
-        std::ptr::eq(self.elab.0, e)
-    }
 }
 
 #[cfg(test)]
 impl<C: Core> MetaHost<C> {
     /// Have the runtime of a layer a test loaded work for `e`, or for none.
     pub(super) fn set_test_elab(&mut self, e: *mut Elab<C>) {
-        self.elab.0 = e;
+        self.elab = ElabSlot { elab: e, fork: 0 };
     }
 }

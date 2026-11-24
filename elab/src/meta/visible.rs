@@ -169,13 +169,13 @@ impl Meta {
             modules.push_const(m, i, &c, export);
         }
     }
-    /// Take up `c`, a constant the current module realizes, as the environment's constant of its name when another
-    /// module added an identical one (Lean merges such realizations on import), exported as `export`: whether it
-    /// did. Identical as Lean's `subsumesInfo` has it: the same universe parameters and kind, types alpha-equivalent,
-    /// and the same value but for a theorem's.
+    /// Take up `c`, a constant the current module realizes, as the environment's constant of its name when a module
+    /// its environment has added an identical one (Lean merges such realizations on import), exported as `export`:
+    /// whether it did. Identical as Lean's `subsumesInfo` has it: the same universe parameters and kind, types
+    /// alpha-equivalent, and the same value but for a theorem's.
     pub fn adopt_const(&mut self, c: &Const, export: Exported) -> bool {
-        let Some((i, k)) = self.env.get_indexed(c.name) else { return false };
-        let k = k.clone();
+        let Some(i) = self.loaded_copy(c.name) else { return false };
+        let k = self.env.at(i).clone();
         let st = &mut self.st;
         let mut persist = |e: Expr| st.persist(e).expect("the persistent segment is full");
         let same_value = match (&c.kind, &k.kind) {
@@ -193,6 +193,7 @@ impl Meta {
         let Some(modules) = &mut self.modules else { return false };
         let m = modules.current.expect("adopt_const outside a module");
         modules.adopt(m, i, &k, export);
+        self.env.point(i);
         self.environment_generation += 1;
         true
     }
@@ -200,8 +201,8 @@ impl Meta {
     /// when `c` equals it up to binder names (universe parameters, safety and kind the same; the types, and the
     /// values but a theorem's, alpha-equivalent). False when no stand-in made it or they differ.
     pub fn adopt_stand_in_realization(&mut self, c: &Const, export: Exported) -> bool {
-        let Some((i, k)) = self.env.get_indexed(c.name) else { return false };
-        let k = k.clone();
+        let Some(i) = self.loaded_copy(c.name) else { return false };
+        let k = self.env.at(i).clone();
         let Some(modules) = &self.modules else { return false };
         if !modules.is_stand_in(modules.of_const(i)) || c.lparams != k.lparams || c.unsafe_ != k.unsafe_ {
             return false;
@@ -226,6 +227,7 @@ impl Meta {
         let modules = self.modules.as_mut().expect("modules");
         let m = modules.current.expect("adopt outside a module");
         modules.adopt(m, i, &k, export);
+        self.env.point(i);
         self.environment_generation += 1;
         true
     }
@@ -233,8 +235,24 @@ impl Meta {
     /// module adds (Lean's `modifyEnv` on an extension), for the rest of the run: in force at once, with the caches
     /// built on instances dropped.
     pub fn add_entry(&mut self, r: &crate::record::Record) {
-        let module = self.modules.as_ref().and_then(|m| m.current).expect("add_entry outside a module");
-        crate::elab::lean_meta::log_record(|| self.st.names.display(self.modules.as_ref().expect("modules").name(module)).to_string(), r, self.record_layer);
+        self.log_entry(r);
+        self.add_logged_entry(r);
+    }
+    /// Log record `r` for the meta layer's states of the current module (`crate::elab::lean_meta::log_record`) in
+    /// the current layer, which has taken an entry once a Lean layer: Lean code sees its entries from now on, as
+    /// Lean's `modifyEnv` on an extension puts them in the environment it makes.
+    pub fn log_entry(&mut self, r: &crate::record::Record) {
+        let (names, modules) = (&self.st.names, self.modules.as_ref());
+        crate::elab::lean_meta::log_record(|| {
+            let modules = modules.expect("log_entry outside a module");
+            names.display(modules.name(modules.current.expect("log_entry outside a module"))).to_string()
+        }, r, self.record_layer);
+        if self.record_layer != crate::record::MODULE_LAYER {
+            self.layer_used = true;
+        }
+    }
+    /// `add_entry` of a record `log_entry` logged: in force for the rest of the run.
+    pub fn add_logged_entry(&mut self, r: &crate::record::Record) {
         if let Some(added) = self.overlay_entries.last_mut() {
             added.push((self.record_layer, r.clone()));
         }
@@ -283,6 +301,22 @@ impl Meta {
             k.base_owner(&self.st, n, ms.of_const(j)).expect("the kernel takes a base constant's module");
         }
     }
+    /// The constant named `n` the current module's environment has, of a module in its whole import closure or the
+    /// module itself (Lean's import loads them all, its realizations found there): the one it resolves `n` to when
+    /// that one, else the latest.
+    pub fn loaded_copy(&self, n: Name) -> Option<usize> {
+        let i = self.env.index_of(n)?;
+        if self.loads_const(i) {
+            return Some(i);
+        }
+        self.env.copies(n)?.iter().rev().map(|&j| j as usize).find(|&j| self.loads_const(j))
+    }
+    fn loads_const(&self, i: usize) -> bool {
+        match (&self.modules, &self.loaded) {
+            (Some(ms), Some(l)) => l.contains(ms.of_const(i)),
+            _ => true,
+        }
+    }
     /// Whether a constant named `n` is in the current module's import closure or the module itself.
     pub fn sees_name(&self, n: Name) -> bool {
         self.env.index_of(n).is_some_and(|i| self.sees_const(i))
@@ -318,6 +352,7 @@ impl Meta {
         for i in repeated {
             self.env.point(i);
         }
+        self.loaded = Some(modules.loaded(m));
         if self.visible.as_ref() == Some(&visible) {
             return;
         }

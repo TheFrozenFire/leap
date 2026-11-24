@@ -35,14 +35,25 @@ impl<C: Core> Elab<C> {
         }
         let saved_univs = std::mem::replace(&mut self.level_names, user_univs.clone());
         let scope = self.scope.clone();
-        scope.sync(&mut self.m);
+        // `axiom A.b` elaborates inside namespace `A` (`expandNamespacedDeclaration`).
+        if namespaced {
+            let pre = self.m.st().names.prefix(base);
+            for p in self.m.st().names.parts(pre) {
+                self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
+                let ns = self.scope.ns;
+                self.scope_open(ns);
+                self.register_namespace(ns)?;
+            }
+        }
+        self.scope.sync(&mut self.m);
         let lctx = self.m.lctx();
         let before = self.aux_decls.len();
         let attrs = self.elab_attr_instances(mods.arg(1).arg(0).arg(1).args())?;
-        let r = self.axiom_type(&d.arg(2), &user_univs, &attrs);
+        let r = self.axiom_type(&d.arg(2), short, &user_univs, &attrs);
         self.m.set_lctx(lctx);
         self.level_names = saved_univs;
         self.scope = scope;
+        self.scope.sync(&mut self.m);
         let (lparams, ty) = r?;
         self.commit_aux_since(before)?;
         let unsafe_ = mods.arg(5).nargs() > 0;
@@ -71,7 +82,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// The axiom's type and universe parameters from its signature `sig` (`declSig`).
-    fn axiom_type(&mut self, sig: &Syntax, user_univs: &[Name], attrs: &[Syntax]) -> R<(Vec<Name>, Expr)> {
+    /// The axiom's type, its own name `short` not bound implicitly in it (`withAutoBoundImplicitForbiddenPred`).
+    fn axiom_type(&mut self, sig: &Syntax, short: Name, user_univs: &[Name], attrs: &[Syntax]) -> R<(Vec<Name>, Expr)> {
         let vars = self.scope.vars.clone();
         let (var_fvars, var_autos) = self.with_auto_bound(|me| {
             let mut xs = Vec::new();
@@ -85,13 +97,13 @@ impl<C: Core> Elab<C> {
             me.synthesize(Postpone::No)?;
             Ok(xs)
         })?;
-        let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
+        let var_fvars = self.add_auto_bound_inferring_names(var_autos, var_fvars, &mut [])?;
         // `scopeLevelNames`: those of the scope and the section variables, not the axiom's own.
         let explicit = &user_univs[self.scope.univs.len()..];
         let scope_univs: Vec<Name> = self.level_names.iter().copied().filter(|u| !explicit.contains(u)).collect();
         let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
         let ty_stx = sig.arg(1).arg(1);
-        let ((xs, ty), autos) = self.with_deprecation_attrs(attrs, |me| me.with_auto_bound(|me| me.elab_binders_then(&binders, |me, xs| {
+        let ((xs, ty), autos) = self.with_deprecation_attrs(attrs, |me| me.with_auto_bound_forbidding(&[short], |me| me.elab_binders_then(&binders, |me, xs| {
             let ty = me.elab_type(&ty_stx)?;
             me.synthesize(Postpone::No)?;
             Ok((xs, ty))

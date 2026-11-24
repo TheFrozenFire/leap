@@ -287,8 +287,16 @@ impl<C: Core> Elab<C> {
         // outside any declaration (`declName?` none); declarations enter them (`elabDeclaration`).
         self.set_exporting(self.command_exporting);
         self.decl_name = Name::ANON;
+        let outer_records = std::mem::replace(&mut self.command_records, crate::elab::lean_meta::record_revision());
         // Each command lifts term elaboration into a fresh Meta.State, even when it declares no constants.
         self.m.reset_command_caches();
+        // A command of the file sees no auxiliary declaration of an earlier command's overlay, as a declaration starts
+        // without one (`Meta::reset`): those the module keeps are its constants, the others left with the Lean
+        // environments that had them (`#eval`'s matchers). A command Lean code runs keeps its caller's, which the
+        // caller's messages may still show.
+        if !super::lean_meta::in_forwarded_command::<C>() {
+            self.m.truncate_aux(0);
+        }
         // The section variables' locals are the declaration's (`runTermElabM`'s `sectionFVars`).
         self.section_fvars.clear();
         // `elabCommandUsing`'s `withInfoTreeContext`: the command's trees under its node, in its context.
@@ -296,6 +304,8 @@ impl<C: Core> Elab<C> {
         let el = super::info_tree::Elaborator::CommandKind(s.kind());
         let reference = s.clone();
         let outer_traces = std::mem::take(&mut self.traces);
+        let tasks = self.task_logs.len();
+        self.commands_running += 1;
         let r = self.with_info_tree_context(
             |me| me.with_ref(&reference, |me| {
                 let result = me.elab_command_core(stx).and_then(|()| {
@@ -307,8 +317,12 @@ impl<C: Core> Elab<C> {
             }),
             |_, cs| super::info_tree::Tree::Context(super::info_tree::Context::Command, Box::new(super::info_tree::Tree::Node(super::info_tree::Info::Command { elaborator: el, stx: s }, cs))),
         );
+        self.command_records = outer_records;
+        self.commands_running -= 1;
         let traces = std::mem::replace(&mut self.traces, outer_traces);
         self.flush_traces(&reference, traces)?;
+        // The command's snapshot tasks, reported after its own messages.
+        self.report_task_logs(tasks)?;
         // A command that fails, also in compiling, leaves nothing for later commands to compile or apply.
         if r.is_err() {
             self.compile_queue.clear();
@@ -378,7 +392,7 @@ impl<C: Core> Elab<C> {
     /// Publish native metadata for constants the command has committed.
     pub(super) fn publish_pending_entries(&mut self) {
         for rec in std::mem::take(&mut self.new_entries) {
-            self.m.add_entry(&rec);
+            self.m.add_logged_entry(&rec);
             self.effects.entries.push(rec);
         }
     }
@@ -507,6 +521,9 @@ impl<C: Core> Elab<C> {
         self.async_realized.clear();
         self.dropped_realized.clear();
         self.branch_only_realized.clear();
+        self.realized_by.clear();
+        self.realized_consts.clear();
+        self.held_realizations.clear();
         self.file_namespaces.clear();
         self.new_namespaces.clear();
         self.new_entries.clear();
@@ -740,6 +757,9 @@ impl<C: Core> Elab<C> {
     /// The declaration `name` that `elab_declaration` gave `el` added, with its auxiliary constants, then its
     /// attributes applied.
     pub(super) fn file_declaration_add(&mut self, commands: &[Syntax], names: &[Name], el: R<super::decl::Elaborated>) -> R<()> {
+        // The declaration enters the environment with its hints: its height is the environment's from here on, as
+        // `getMaxHeight` reads it, under the exporting rules of whatever computes a height next.
+        self.target_height = None;
         let mods = commands[0].arg(0);
         let name = names[0];
         let el = el?;
@@ -1643,7 +1663,7 @@ impl<C: Core> Elab<C> {
             let n = c.name;
             self.add_derived(c, exported, &["reducible"])?;
             let rec = crate::record::Record::NoConfusion { name: n, arity: 4, shape: crate::record::NoConfusionShape::Sides { lhs: 1, rhs: 2 } };
-            self.new_entries.push(rec);
+            self.pend_entry(rec);
         } else if large && !prop {
             let t = self.mk_no_confusion_type(ind)?;
             self.add_derived(t, exported, &["reducible", "protected"])?;
@@ -1654,12 +1674,12 @@ impl<C: Core> Elab<C> {
             let k = nparams + nindices + 1;
             let shape = crate::record::NoConfusionShape::Sides { lhs: (nparams + nindices + 1) as u32, rhs: (2 * nparams + 2 * nindices + 2) as u32 };
             let rec = crate::record::Record::NoConfusion { name: n, arity: (1 + 3 * k) as u32, shape };
-            self.new_entries.push(rec);
+            self.pend_entry(rec);
             for (c, arity, fields) in self.mk_no_confusion_ctors(ind)? {
                 let n = c.name;
                 self.add_derived(c, exported, &["reducible"])?;
                 let rec = crate::record::Record::NoConfusion { name: n, arity: arity as u32, shape: crate::record::NoConfusionShape::Fields(fields as u32) };
-                self.new_entries.push(rec);
+                self.pend_entry(rec);
             }
         }
         Ok(())
@@ -1806,7 +1826,7 @@ impl<C: Core> Elab<C> {
             return err(format!("{} has no explicit arguments", self.m.st_ref().names.display(decl)));
         };
         let rec = crate::record::Record::Coe { name: decl, ty: "coe".into(), num_args: coercee as u32 + 1, coercee: coercee as u32, scope: None };
-        self.new_entries.push(rec);
+        self.pend_entry(rec);
         Ok(())
     }
 
@@ -1949,6 +1969,7 @@ impl<C: Core> Elab<C> {
     /// local auxiliaries has the same import and namespace behavior as one published immediately.
     fn publish_decl(&mut self, c: crate::env::Const, exported: crate::modules::Exported) -> R<()> {
         let name = c.name;
+        self.retire_hidden_names(&[name])?;
         let branch = self.branch_decls.remove(&name);
         if self.branch_realized.contains(&name) {
             self.publish_realized_const(c, exported)?;
@@ -2051,7 +2072,7 @@ impl<C: Core> Elab<C> {
                 self.lean_attribute(decl, inst, &name)?;
                 for (old_arg, new_arg) in self.deprecated_args_of(decl)? {
                     if !before.contains(&(old_arg, new_arg)) {
-                        self.new_entries.push(crate::record::Record::DeprecatedArg { name: decl, old_arg, new_arg });
+                        self.pend_entry(crate::record::Record::DeprecatedArg { name: decl, old_arg, new_arg });
                     }
                 }
                 return Ok(());
@@ -2103,7 +2124,7 @@ impl<C: Core> Elab<C> {
             // Lean's `elabAsElim` tag attribute.
             "elab_as_elim" => {
                 let rec = crate::record::Record::Tag(crate::record::Tag::ElabAsElim, decl);
-                self.new_entries.push(rec);
+                self.pend_entry(rec);
                 return Ok(());
             }
             "ext" => return self.ext_attr(decl, inst),
@@ -2269,7 +2290,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn record_class(&mut self, name: Name, out_params: Vec<u32>, out_level_params: Vec<u32>) {
-        self.new_entries.push(crate::record::Record::Class { name, out_params, out_level_params });
+        self.pend_entry(crate::record::Record::Class { name, out_params, out_level_params });
         self.publish_pending_entries();
     }
 
@@ -2423,7 +2444,7 @@ impl<C: Core> Elab<C> {
             let decl = self.resolve_name_using_namespaces(&nss, id)?;
             let alias = self.m.st().names.append(curr, x);
             let rec = crate::record::Record::Alias { name: alias, target: decl };
-            self.new_entries.push(rec);
+            self.pend_entry(rec);
         }
         Ok(())
     }
@@ -2468,28 +2489,41 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Retain auxiliary registrations after a successful declaration elaboration.
+    /// A record the command makes, logged for Lean code at once (`Core::log_entry`), as Lean's `modifyEnv` on an
+    /// extension puts its entry in the environment it makes, and taken up natively when the command commits it
+    /// (`publish_pending_entries`).
+    pub(super) fn pend_entry(&mut self, rec: crate::record::Record) {
+        self.m.log_entry(&rec);
+        self.new_entries.push(rec);
+    }
+
+    /// Note an auxiliary declaration's matcher, sparse casesOn or reducibility registration, made in place (`r` holds
+    /// what it replaced): undone with the declaration, and its record logged for Lean code at once.
+    pub(super) fn note_aux_registration(&mut self, r: super::decl::AuxRestore) {
+        if let Some(rec) = self.aux_record(&r) {
+            self.m.log_entry(&rec);
+        }
+        self.aux_restore.push(r);
+    }
+
+    /// The record of the auxiliary registration `r` names, as it is now.
+    fn aux_record(&self, r: &super::decl::AuxRestore) -> Option<crate::record::Record> {
+        match *r {
+            super::decl::AuxRestore::Matcher(n, _) => self.m.info().matchers.get(&n).map(|mi| self.matcher_record(n, mi)),
+            super::decl::AuxRestore::Sparse(n, _) => self.m.info().sparse_cases_on.get(&n).map(|si| self.sparse_cases_on_record(n, si)),
+            super::decl::AuxRestore::Red(n, _) => self.m.info().red.get(&n).copied().and_then(red_status)
+                .map(|status| crate::record::Record::Reducibility { name: n, status: status.into(), scope: None }),
+        }
+    }
+
+    /// Retain auxiliary registrations after a successful declaration elaboration: their records, logged when they
+    /// were made, are the command's.
     pub(super) fn commit_aux_info(&mut self) {
         // The auxiliary metadata stays in the module and is serialized with its declarations.
         for r in std::mem::take(&mut self.aux_restore) {
-            let rec = match r {
-                super::decl::AuxRestore::Matcher(n, _) => match self.m.info().matchers.get(&n).cloned() {
-                    Some(mi) => self.matcher_record(n, &mi),
-                    None => continue,
-                },
-                super::decl::AuxRestore::Sparse(n, _) => match self.m.info().sparse_cases_on.get(&n) {
-                    Some(si) => self.sparse_cases_on_record(n, si),
-                    None => continue,
-                },
-                super::decl::AuxRestore::Red(n, _) => match self.m.info().red.get(&n).copied() {
-                    Some(r) => match red_status(r) {
-                        Some(status) => crate::record::Record::Reducibility { name: n, status: status.into(), scope: None },
-                        None => continue,
-                    },
-                    None => continue,
-                },
-            };
-            self.new_entries.push(rec);
+            if let Some(rec) = self.aux_record(&r) {
+                self.new_entries.push(rec);
+            }
         }
     }
 
@@ -2500,6 +2534,10 @@ impl<C: Core> Elab<C> {
         self.m.settle_record_layers();
         super::lean_meta::settle_record_layers::<C>();
         let mut effects = std::mem::take(&mut self.effects);
+        // The held realizations a request replayed into the module's environment are exported now.
+        if !self.held_realizations.is_empty() {
+            self.held_realizations.retain(|n, _| !effects.consts.iter().any(|c| c.name == *n));
+        }
         // `mkMapDeclarationExtension`'s export: the entries of the declarations the module's environment contains.
         if !self.branch_only_realized.is_empty() {
             let branch = &self.branch_only_realized;
