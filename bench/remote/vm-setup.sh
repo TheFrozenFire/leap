@@ -16,6 +16,10 @@ if [ ! -f /etc/ssh/sshd_config.d/90-leap.conf ]; then
   sudo systemctl reload ssh 2> /dev/null || sudo systemctl reload sshd
 fi
 echo kernel.perf_event_paranoid=1 | sudo tee /etc/sysctl.d/90-perf.conf > /dev/null
+# All of this user's processes (every job of every slot, and their ssh sessions) share one memory cap 2 GiB below the
+# VM's memory: a job that overruns it is killed inside it (the kernel takes the cgroup's largest), not the VM or sshd.
+sudo systemctl set-property --runtime "user-$(id -u).slice" \
+  MemoryMax="$(( $(awk '$1 == "MemTotal:" {print $2}' /proc/meminfo) - 2 * 1024 * 1024 ))K"
 [ -d $H ] || sudo mkdir $H
 [ "$(stat -c %U $H)" = user ] || sudo chown user:user $H
 export HOME=$H ELAN_HOME=$H/.elan CARGO_HOME=$H/.cargo RUSTUP_HOME=$H/.rustup
@@ -182,9 +186,12 @@ for wt in [l[len('worktree '):] for l in out.splitlines() if l.startswith('workt
         else:
             dirs[:] = [d for d in dirs if d != '.git']
 protect = set(os.environ['SHARED_ROOTS'].split()) | {'heavy-run'}
+CACHES = ('build-cache', 'env-cache')  # dependency snapshots, one entry per project and inputs
 for n in os.listdir(S):
     p = f'{S}/{n}'
-    if n not in protect and not os.path.islink(p):
+    if n in CACHES and os.path.isdir(p):
+        cands.extend((newest(f'{p}/{e}'), f'{p}/{e}') for e in os.listdir(p))
+    elif n not in protect and not os.path.islink(p):
         cands.append((newest(p), p))
 if os.path.isdir(f'{H}/validate'):
     for n in os.listdir(f'{H}/validate'):
@@ -198,18 +205,37 @@ for n in os.listdir('/tmp'):
             cands.append((newest(p), p))
     except OSError:
         pass
-# Entries used in the last six hours (the native environment the last job built, say) go only when the disk would
-# otherwise stay below what a lease needs (lib.sh's FREE_MIN_GB): on a VM whose shared data leaves less than TARGET
-# free, the target is out of reach, and pruning them would only make the next job build them again.
+# The candidates by what removing them costs: left-over work directories, job outputs, /tmp, ~/validate and stale
+# build targets first (tier 0), leap-elab's other cache files (1); kernel bases, dependency snapshots and native
+# objects (2) cost minutes of compute each time a job finds them gone. Tier 2 goes only when the disk would otherwise
+# stay below what a lease needs (lib.sh's FREE_MIN_GB), and only entries unused for six hours: one in active use stays,
+# and a VM that cannot keep its active ones above the floor needs a bigger disk, not rebuilds. Entries of tiers 0 and 1
+# used in the last six hours go likewise only below the floor, and never while another job runs on the VM (BUSY, a
+# shared VM's other slots), whose they may be; neither then do leap-elab's work directories, which otherwise are left
+# over.
 FLOOR, RECENT = 35, 6 * 3600
+busy = os.environ.get('BUSY') == '1'
 OBJECTS, WORK = f'{H}/leap-cache/native/objects/', f'{H}/leap-cache/native/work/'
+
+
+def tier(p):
+    if '.kernelbase' in p or p.startswith(OBJECTS) or any(p.startswith(f'{S}/{c}/') for c in CACHES):
+        return 2
+    if p.startswith(f'{H}/leap-cache/') and not p.startswith(WORK):
+        return 1
+    return 0
+
+
 before, removed, now = free(), 0, time.time()
-for target, recent in ((TARGET, False), (FLOOR, True)):
-    # leap-elab's work directories (no job runs now: they are left over) first, its native objects last.
-    for t, p in sorted(cands, key=lambda c: (not c[1].startswith(WORK), c[1].startswith(OBJECTS), c[0])):
+passes = [(TARGET, (0, 1), False), (FLOOR, (2,), False)] + ([] if busy else [(FLOOR, (0, 1), True)])
+for target, tiers, recent in passes:
+    for t, p in sorted(cands, key=lambda c: (tier(c[1]), not c[1].startswith(WORK), c[0])):
         if free() >= target:
             break
-        if ((now - t < RECENT) != recent and not p.startswith(WORK)) or not os.path.lexists(p):
+        if tier(p) not in tiers or not os.path.lexists(p):
+            continue
+        # Work directories are left over unless a job runs; otherwise an entry goes in its pass by its last use.
+        if not (p.startswith(WORK) and not busy) and (now - t < RECENT) != recent:
             continue
         if os.path.isdir(p) and not os.path.islink(p):
             shutil.rmtree(p, ignore_errors=True)

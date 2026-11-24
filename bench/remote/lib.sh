@@ -47,11 +47,12 @@ budget_check() {
 
 vm_state() { bo info "$1" | jq -r .sandbox.state; }
 
-# role_slots ROLE: the jobs a VM of ROLE runs at once. `shared` VMs (xlarge: 16 cores, 32 GB) run four light jobs
-# (focused builds, probes, samples: remote-run's default); the other roles' jobs take a whole VM, since they measure
+# role_slots ROLE: the jobs a VM of ROLE runs at once. `shared` VMs (large: 8 cores, 16 GB, cheaper per slot than an
+# xlarge) run three light jobs (focused builds, probes, samples: remote-run's default); the other roles' jobs take a
+# whole VM, since they measure
 # wall time or peak memory (remote-run's REMOTE_EXCLUSIVE=1 on a `worker`, large: 8 cores, 16 GB; REMOTE_TYPE=xlarge on
 # a `worker-xl`), or are the validation's parts (`validate`) or the kernel session's builds (`kernel`).
-role_slots() { case $1 in shared) echo 4 ;; *) echo 1 ;; esac; }
+role_slots() { case $1 in shared) echo 3 ;; *) echo 1 ;; esac; }
 
 # The host's slots in the pool (ids host-*): each runs one job in place on the host, in a slice with a memory cap, so
 # that the host's own sessions keep room: host-1 and host-2 for compile checks (role `check`, remote-run's
@@ -119,6 +120,11 @@ vm_up() {
   missing=$(vm_ssh "$id" "for f in $(seed_paths "$role" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") ||
     { say "$id: no ssh for the seed check"; return 1; }
   [ -z "$missing" ] || { say "$id is not seeded: missing $(echo $missing)"; return 1; }
+  # A build or job the slot's previous lease left running (its remote-run went away, or lost the connection) stops
+  # first: it would compete with this one, and the setup's disk trim may remove what it uses.
+  vm_ssh "$id" "for J in /home/agent/.remote-jobs/slot-${LEASE_SLOT:-0}/build /home/agent/.remote-jobs/slot-${LEASE_SLOT:-0}/current; do
+    [ ! -s \$J/pgid ] || [ -e \$J/status ] || kill -- -\$(cat \$J/pgid) 2> /dev/null || true; done" ||
+    { say "$id: no ssh to stop the slot's previous job"; return 1; }
   # A shared VM's other slots may be setting it up too.
   (flock 9 && vm_prepare_disk "$id" "$role") 9>> "$R/lock/$id.setup" || return 1
   # What a job runs must run: the toolchains' commands, and for the roles with the shared data Mathlib's builds.
@@ -166,8 +172,12 @@ vm_prepare_disk() {
 # saying so, when it has less than FREE_MIN_GB free after that.
 FREE_MIN_GB=35
 vm_setup() {
-  local id=$1
-  vm_ssh "$id" "SHARED_ROOTS='$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | tr '\n' ' ')' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
+  local id=$1 busy=0 lock
+  # On a VM of several slots, another slot's job may be running: the trim then leaves what jobs may be using.
+  for lock in "$R/lock/$id".[1-9]; do
+    [ -e "$lock" ] && [ "$lock" != "$R/lock/$id.${LEASE_SLOT:-0}" ] && ! flock -n "$lock" true && busy=1
+  done
+  vm_ssh "$id" "BUSY=$busy SHARED_ROOTS='$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | tr '\n' ' ')' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
     { say "$id: vm-setup.sh failed"; return 1; }
   vm_disk_has_room "$id"
 }
