@@ -11,7 +11,7 @@ import sys
 import time
 
 R = Path(os.environ.get('REMOTE_STATE', Path.home() / 'code/leap-scratch/remote'))
-SLOTS = {'shared': 3}
+SLOTS = {'shared': 2}
 hours = float(sys.argv[1]) if len(sys.argv) > 1 else 24
 now = time.time()
 start = now - hours * 3600

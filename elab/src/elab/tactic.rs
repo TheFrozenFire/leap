@@ -2695,24 +2695,37 @@ mod tactic_term_tests {
         let id = el.mvar_id(hole);
         el.register(id, SynthKind::Coe { e: p, expected: prop, header: String::new(), f: None, calc: None });
 
-        el.without_recover(|el| {
+        // Recovery off with `errToSorry` on, as Lean code's tactic callback sets them from its contexts.
+        el.tactic_recover = false;
+        el.run_term_elab(Postpone::No, |el| {
+            assert!(!el.err_to_sorry);
+            assert!(el.pending.contains(&id));
+            Ok(())
+        }).unwrap();
+        assert!(el.pending.is_empty());
+        assert!(!el.synth.contains_key(&id));
+        assert_eq!(el.m.assignment(id), Some(p));
+        assert!(el.err_to_sorry);
+        let result: R<()> = el.run_term_elab(Postpone::No, |el| {
+            assert!(!el.err_to_sorry);
+            Err(Ex::Abort)
+        });
+        assert!(matches!(result, Err(Ex::Abort)));
+        assert!(el.err_to_sorry);
+        el.tactic_recover = true;
+
+        // The native `withoutRecover` also turns off `errToSorry` for the terms its tactics elaborate.
+        let result: R<()> = el.without_recover(|el| {
+            assert!(!el.tactic_recover && !el.err_to_sorry);
             el.run_term_elab(Postpone::No, |el| {
                 assert!(!el.err_to_sorry);
-                assert!(el.pending.contains(&id));
                 Ok(())
-            }).unwrap();
-            assert!(el.pending.is_empty());
-            assert!(!el.synth.contains_key(&id));
-            assert_eq!(el.m.assignment(id), Some(p));
-            assert!(el.err_to_sorry);
-            let result: R<()> = el.run_term_elab(Postpone::No, |el| {
-                assert!(!el.err_to_sorry);
-                Err(Ex::Abort)
-            });
-            assert!(matches!(result, Err(Ex::Abort)));
-            assert!(el.err_to_sorry);
+            })?;
+            assert!(!el.err_to_sorry);
+            Err(Ex::Abort)
         });
-        assert!(el.tactic_recover);
+        assert!(matches!(result, Err(Ex::Abort)));
+        assert!(el.tactic_recover && el.err_to_sorry);
 
         el.err_to_sorry = false;
         el.run_term_elab(Postpone::Yes, |el| {
