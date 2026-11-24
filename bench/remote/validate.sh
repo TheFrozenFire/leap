@@ -29,7 +29,10 @@ lanes=(
   "files-aeneas files-compstark perf-aeneas perf-compstark rc-check-interp"
 )
 perf_tree=/home/agent/validate/performance
-perf_suite=$(cat "$repo/bench/file-build/guards.txt" "$repo/bench/validate-part.sh" "$repo/bench/cgroup-anon-peak.py" | sha256sum | cut -d' ' -f1)
+# Full-project file builds run in 8 lanes, the parallel build as it runs on 8 cores, and the other parts in one, as the
+# guards do: a lane count that followed the VM's free memory would make runs incomparable.
+full_lanes=8
+perf_suite=$( { cat "$repo/bench/file-build/guards.txt" "$repo/bench/validate-part.sh" "$repo/bench/cgroup-anon-peak.py"; echo "lanes $full_lanes"; } | sha256sum | cut -d' ' -f1)
 start=$(date +%s)
 # The parts, and (complete.txt) those that completed: validate-board.sh leaves out the others.
 for l in "${lanes[@]}"; do for g in $l; do printf '%s\n' ${g//+/ }; done; done > "$out/parts.txt"
@@ -49,7 +52,21 @@ up() {
   native_objects_get "$id" >> "$out/vm-$id.log" 2>&1 || return 1
   vm_ssh "$id" "touch /home/agent/validate/.native-marker" || return 1
   # The parts script and its memory sampler are the lane's, so any commit can be validated.
-  vm_rsync "$id" "$repo/bench/validate-part.sh" "$repo/bench/cgroup-anon-peak.py" "$id:/home/agent/validate/" || return 1
+  vm_rsync "$id" "$repo/bench/validate-part.sh" "$repo/bench/cgroup-anon-peak.py" "$repo/bench/stock-wall.py" "$id:/home/agent/validate/" || return 1
+}
+
+# Stock's wall time for a full build of each project, the baseline of the files parts' wall times, changes only with
+# its inputs (stock_key: the toolchain and the project's manifest) and the machine: it is measured once per CPU model
+# and VM type (a files part with STOCK_WALL=1, on the VM it runs on) and kept in $stock_store/MACHINE/P.json.
+stock_store=$HOME/code/leap-scratch/stock-wall
+declare -A stock_project=([comppoly]=$HOME/code/leap-scratch/projects/CompPoly [compstark]=$HOME/code/leap-scratch/projects/CompStark
+  [aeneas]=$HOME/code/leap-scratch/aeneas-lib/backends/lean)
+stock_key() { cat "${stock_project[$1]}/lean-toolchain" "${stock_project[$1]}/lake-manifest.json" | sha256sum | cut -c1-16; }
+# machine ID: VM ID's CPU model and type, as a directory name.
+machine() {
+  local cpu type
+  cpu=$(vm_ssh "$1" "grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-") && type=$(bo info "$1" | jq -r .sandbox.type) &&
+    echo "$cpu $type" | sed 's/^ *//; s/[^A-Za-z0-9]\+/-/g; s/-$//'
 }
 
 # lane I: lease a VM (each lane has its home VM, which keeps its caches warm) and run lane I's parts there; lane 0
@@ -160,9 +177,22 @@ lane() {
   done
   # The parts' results that validate-board.sh reads and keeps, and their logs.
   vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
-    --include='/performance/files/*/status.jsonl' --include='/performance/files/*/memory*.json*' --include='/files/*/status.jsonl' --include='/files/*/memory-samples.jsonl' --include='/files/*/memory.json' --include='/files/*/trace.jsonl' --include='/performance/files/*/trace.jsonl' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' \
+    --include='/performance/files/*/status.jsonl' --include='/performance/files/*/memory*.json*' --include='/files/*/status.jsonl' --include='/files/*/memory-samples.jsonl' --include='/files/*/memory.json' --include='/files/*/trace.jsonl' --include='/files/*/wall.json' --include='/files/*.stock-wall.json' --include='/performance/files/*/trace.jsonl' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' \
     --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*/memory*.json*' --include='/rc-check-interp/*.report' --include='/interp/*.report' --exclude='*' "$id:$out/" "$out/"
   vm_ssh "$id" "rm -rf $out"
+  # The wall times' machine, and stock's baselines measured on it, into the store.
+  local m f p
+  if m=$(machine "$id"); then
+    for f in "$out"/files/*/wall.json; do
+      [ -e "$f" ] && jq --arg m "$m" '.machine = $m' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+    done
+    for f in "$out"/files/*.stock-wall.json; do
+      [ -e "$f" ] || continue
+      p=$(basename "$f" .stock-wall.json)
+      mkdir -p "$stock_store/$m"
+      jq --arg key "$(stock_key "$p")" --arg m "$m" '.key = $key | .machine = $m' "$f" > "$stock_store/$m/$p.json"
+    done
+  fi
   native_objects_put "$id" /home/agent/validate/.native-marker
   # Incomplete parts, each again on a VM of its own.
   for rerun in $(cat "$products/rerun-$i" 2>/dev/null); do
@@ -175,13 +205,18 @@ lane() {
 # beside OUT), so that a dropped connection costs a reconnect, not the part; prints its exit status (124 when it has
 # not ended after 45 minutes, 255 when the VM cannot be reached for 10 minutes on end). Its log goes to part-PART.log.
 run_part() {
-  local id=$1 part=$2 f=$out/.part-$2 t down=0 status checkout=$tree targets=
+  local id=$1 part=$2 f=$out/.part-$2 t down=0 status checkout=$tree targets= lanes=1 stock= m
+  [[ $part = files-* ]] && lanes=$full_lanes
+  if [[ $part = files-* ]] && m=$(machine "$id") &&
+    [ "$(jq -r .key "$stock_store/$m/${part#files-}.json" 2>/dev/null)" != "$(stock_key "${part#files-}")" ]; then
+    stock="STOCK_WALL=1"
+  fi
   if [[ $part = perf-* ]]; then
     [ -s "$products/leap-elab-perf" ] || { echo 1; return; }
     checkout=$perf_tree
     targets=$(awk -v p="${part#perf-}" '$1 == p {print $2}' "$repo/bench/file-build/guards.txt" | paste -sd ' ' -)
   fi
-  vm_ssh "$id" "rm -f $f.*; setsid nohup bash -c 'echo \$\$ > $f.pgid; . /home/agent/.remote-env; grep -m1 \"model name\" /proc/cpuinfo; /usr/bin/time -f \"peak %M KB, %e s\" $partsh $checkout $out $part $targets; echo \$? > $f.status.tmp; mv $f.status.tmp $f.status' > $f.log 2>&1 < /dev/null &" || { echo 255; return; }
+  vm_ssh "$id" "rm -f $f.*; setsid nohup bash -c 'echo \$\$ > $f.pgid; . /home/agent/.remote-env; grep -m1 \"model name\" /proc/cpuinfo; /usr/bin/time -f \"peak %M KB, %e s\" env LEAP_BUILD_LANES=$lanes $stock $partsh $checkout $out $part $targets; echo \$? > $f.status.tmp; mv $f.status.tmp $f.status' > $f.log 2>&1 < /dev/null &" || { echo 255; return; }
   t=$(date +%s)
   while :; do
     sleep 15
