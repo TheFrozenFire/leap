@@ -1,10 +1,12 @@
 //! Exact source identity, without reduction or changes to checking state.
 use super::*;
 use crate::{
-    env::Identity,
-    term::{Node, Terms, Univ},
+    env::{Environment, Identity, NameKey},
+    parse::ModuleIdentity,
+    term::{Level, Node, Terms, Univ},
 };
-use rustc_hash::FxHashSet;
+use num_bigint::BigUint;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Imported compound nodes need not be hash-consed. Memoizing pairs bounds
 /// comparison by the visited DAG, including when a new term uses base children.
@@ -100,6 +102,231 @@ impl Equal {
     }
 }
 
+/// The structural fingerprint of the closed expression `e`: 128 bits folded
+/// over its nodes, with constants and projected structures by their
+/// declaration identity ([`Input::declaration_identity`]), universe parameters
+/// by their name components and everything else by structure, so that it does
+/// not depend on the handles a run interned. Expressions `Equal::expr` finds
+/// equal have equal fingerprints. A name without an identity is an error. Two
+/// different values with equal fingerprints are a 128-bit collision; then a
+/// theorem redeclared with an identical statement and a different proof is a
+/// no-op rather than a conflicting duplicate, which installs nothing.
+pub fn fingerprint_of(input: &Input, e: Expr) -> Result<u128> {
+    let mut f = Fingerprints::default();
+    f.expr(input, e)
+}
+
+/// Fingerprints by handle, each computed once per value: compound nodes need
+/// not be hash-consed, and a value's DAG can be exponentially smaller than its tree.
+#[derive(Default)]
+struct Fingerprints {
+    exprs: FxHashMap<Expr, u128>,
+    levels: FxHashMap<u32, u128>,
+    names: FxHashMap<Name, u128>,
+    constants: FxHashMap<Name, u128>,
+}
+
+const SEED: u128 = 0x243f_6a88_85a3_08d3_1319_8a2e_0370_7344;
+
+/// Fold `word` into both 64-bit lanes of `h`, each a SplitMix64 finalizer
+/// round over its own transformation of the word.
+fn absorb(h: u128, word: u64) -> u128 {
+    let high = crate::storage::mix((h >> 64) as u64, word);
+    let low = crate::storage::mix(h as u64, word.rotate_left(29) ^ 0xa409_3822_299f_31d0);
+    (high as u128) << 64 | low as u128
+}
+
+fn absorb_wide(h: u128, word: u128) -> u128 {
+    absorb(absorb(h, (word >> 64) as u64), word as u64)
+}
+
+/// Fold the bytes of `bytes`, after their length, eight at a time.
+fn absorb_bytes(mut h: u128, bytes: &[u8]) -> u128 {
+    h = absorb(h, bytes.len() as u64);
+    let mut start = 0;
+    while start < bytes.len() {
+        let width = (bytes.len() - start).min(8);
+        let end = start + width;
+        let mut word = [0u8; 8];
+        word[..width].copy_from_slice(&bytes[start..end]);
+        h = absorb(h, u64::from_le_bytes(word));
+        start = end;
+    }
+    h
+}
+
+fn absorb_nat(h: u128, value: &BigUint) -> u128 {
+    let digits = value.to_u32_digits();
+    let len = digits.len();
+    let mut h = absorb(h, (len / 2 + len % 2) as u64);
+    let mut i = 0;
+    while i < len {
+        let mut word = digits[i] as u64;
+        i += 1;
+        if i < len {
+            word |= (digits[i] as u64) << 32;
+            i += 1;
+        }
+        h = absorb(h, word);
+    }
+    h
+}
+
+#[test]
+fn fingerprint_little_endian_words() {
+    assert_eq!(
+        absorb_bytes(SEED, "leap ℕ proof".as_bytes()),
+        0x63e5_70ac_b2a1_7c83_4f0e_bd97_6eb7_7eb9,
+    );
+    assert_eq!(
+        absorb_nat(SEED, &BigUint::new(vec![])),
+        0x16c6_1bb2_27cc_4aa4_3099_9a92_e265_2748,
+    );
+    assert_eq!(
+        absorb_nat(SEED, &BigUint::new(vec![0x89ab_cdef, 0x0123_4567])),
+        0xf4b1_0b4b_f04d_0b55_19e7_3443_fd80_401f,
+    );
+    assert_eq!(
+        absorb_nat(SEED, &BigUint::new(vec![0x89ab_cdef, 0x0123_4567, 0xfedc_ba98])),
+        0x6026_ab6f_9c32_9fe8_0a4d_5aab_ea82_33cb,
+    );
+}
+
+impl Fingerprints {
+    /// A declaration's identity: its module, then its row there.
+    fn constant(&mut self, input: &Input, n: Name) -> Result<u128> {
+        if let Some(&h) = self.constants.get(&n) {
+            return Ok(h);
+        }
+        let Some(identity) = input.declaration_identity(n) else {
+            return Err(format!("'{}' has no declaration identity", input.env.names[n as usize]).into());
+        };
+        let h = match identity.module {
+            ModuleIdentity::Native(module) => absorb_bytes(absorb(SEED, 40), module.as_bytes()),
+            ModuleIdentity::Local(slot) => absorb(absorb(SEED, 41), slot as u64),
+        };
+        let h = absorb(h, identity.row as u64);
+        self.constants.insert(n, h);
+        Ok(h)
+    }
+    /// A universe parameter's name by its components.
+    fn name(&mut self, env: &Environment, root: Name) -> u128 {
+        let mut todo = vec![(root, false)];
+        while let Some((n, ready)) = todo.pop() {
+            if self.names.contains_key(&n) {
+                continue;
+            }
+            let key = env.name_key(n);
+            let prefix = match key {
+                NameKey::Root => None,
+                NameKey::Str(p, _) | NameKey::Num(p, _) => Some(*p),
+            };
+            if !ready {
+                if let Some(p) = prefix {
+                    todo.push((n, true));
+                    todo.push((p, false));
+                    continue;
+                }
+            }
+            let h = match key {
+                NameKey::Root => absorb(SEED, 30),
+                NameKey::Str(p, s) => absorb_bytes(absorb_wide(absorb(SEED, 31), self.names[p]), s.as_bytes()),
+                NameKey::Num(p, i) => absorb_nat(absorb_wide(absorb(SEED, 32), self.names[p]), i),
+            };
+            self.names.insert(n, h);
+        }
+        self.names[&root]
+    }
+    fn level(&mut self, t: &Terms, env: &Environment, root: u32) -> u128 {
+        let mut todo = vec![(root, false)];
+        while let Some((l, ready)) = todo.pop() {
+            if self.levels.contains_key(&l) {
+                continue;
+            }
+            let node = t.u.levels[l as usize];
+            let (a, b) = match node {
+                Univ::Zero | Univ::Param(_) => (None, None),
+                Univ::Succ(a) => (Some(a), None),
+                Univ::Max(a, b) | Univ::IMax(a, b) => (Some(a), Some(b)),
+            };
+            if !ready {
+                todo.push((l, true));
+                if let Some(a) = a { todo.push((a, false)); }
+                if let Some(b) = b { todo.push((b, false)); }
+                continue;
+            }
+            let h = match node {
+                Univ::Zero => absorb(SEED, 0),
+                Univ::Param(p) => absorb_wide(absorb(SEED, 1), self.name(env, p)),
+                Univ::Succ(a) => absorb_wide(absorb(SEED, 2), self.levels[&a]),
+                Univ::Max(a, b) => absorb_wide(absorb_wide(absorb(SEED, 3), self.levels[&a]), self.levels[&b]),
+                Univ::IMax(a, b) => absorb_wide(absorb_wide(absorb(SEED, 4), self.levels[&a]), self.levels[&b]),
+            };
+            self.levels.insert(l, h);
+        }
+        self.levels[&root]
+    }
+    fn constant_expr(&mut self, input: &Input, name: Name, args: &[Level]) -> Result<u128> {
+        let identity = self.constant(input, name)?;
+        let mut h = absorb(absorb_wide(absorb(SEED, 13), identity), args.len() as u64);
+        let mut i = 0;
+        while i < args.len() {
+            h = absorb_wide(h, self.level(&input.t, &input.env, args[i]));
+            i += 1;
+        }
+        Ok(h)
+    }
+    fn expr(&mut self, input: &Input, root: Expr) -> Result<u128> {
+        let (t, env) = (&input.t, &input.env);
+        let mut todo = vec![(root, false)];
+        while let Some((e, ready)) = todo.pop() {
+            if self.exprs.contains_key(&e) {
+                continue;
+            }
+            let Some(node) = t.nodes.try_get(e as usize) else {
+                return Err("unknown expression handle".into());
+            };
+            if !ready {
+                todo.push((e, true));
+                match node {
+                    Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                        todo.push((*a, false));
+                        todo.push((*b, false));
+                    }
+                    Node::Let(a, b, c) => {
+                        todo.push((*a, false));
+                        todo.push((*b, false));
+                        todo.push((*c, false));
+                    }
+                    Node::Proj(_, _, a) => todo.push((*a, false)),
+                    _ => {}
+                }
+                continue;
+            }
+            let h = match node {
+                Node::Bound(i) => absorb(absorb(SEED, 10), *i as u64),
+                Node::Free(i) => absorb(absorb(SEED, 11), *i as u64),
+                Node::Sort(l) => absorb_wide(absorb(SEED, 12), self.level(t, env, *l)),
+                Node::Const(n, us) => self.constant_expr(input, *n, us.as_slice())?,
+                Node::App(a, b) => absorb_wide(absorb_wide(absorb(SEED, 14), self.exprs[a]), self.exprs[b]),
+                Node::Lam(a, b) => absorb_wide(absorb_wide(absorb(SEED, 15), self.exprs[a]), self.exprs[b]),
+                Node::Pi(a, b) => absorb_wide(absorb_wide(absorb(SEED, 16), self.exprs[a]), self.exprs[b]),
+                Node::Let(a, b, c) => absorb_wide(
+                    absorb_wide(absorb_wide(absorb(SEED, 17), self.exprs[a]), self.exprs[b]),
+                    self.exprs[c],
+                ),
+                Node::Proj(n, i, a) => {
+                    absorb_wide(absorb(absorb_wide(absorb(SEED, 18), self.constant(input, *n)?), *i as u64), self.exprs[a])
+                }
+                Node::Nat(n) => absorb_nat(absorb(SEED, 19), n),
+                Node::Str(s) => absorb_bytes(absorb(SEED, 20), s.as_str().as_bytes()),
+            };
+            self.exprs.insert(e, h);
+        }
+        Ok(self.exprs[&root])
+    }
+}
+
 fn hints_equal(a: Hints, b: Hints) -> bool {
     match (a, b) {
         (Hints::Opaque, Hints::Opaque) | (Hints::Abbrev, Hints::Abbrev) => true,
@@ -166,6 +393,9 @@ impl Input {
                                 value: old_value,
                                 theorem: true,
                             }) => eq.expr(&self.t, *value, *old_value),
+                            Some(Identity::Theorem { fingerprint }) => {
+                                fingerprint_of(self, *value).is_ok_and(|f| f == *fingerprint)
+                            }
                             _ => false,
                         }
                 }
