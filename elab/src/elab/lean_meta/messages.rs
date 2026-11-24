@@ -580,7 +580,8 @@ pub(in crate::elab) fn has_errors<C: Core>(el: &mut Elab<C>) -> R<bool> {
     Ok(el.messages.has_errors())
 }
 
-fn render<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> RuntimeResult<Rc<Message>> {
+/// Lean's message `message` (borrowed) for the native log, one Lean's log has `reported` or not.
+fn render<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O, reported: bool) -> RuntimeResult<Rc<Message>> {
     let world = bx(0) as u64;
     let parts = rt.call_borrowing(rt.host.fns.messages.parts, &[message as u64, world])?;
     let result = env::State(parts as O);
@@ -600,7 +601,7 @@ fn render<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> RuntimeResult<Rc<Mes
         0 => Severity::Information, 1 => Severity::Warning, 2 => Severity::Error,
         _ => return Err(Trap("invalid MessageSeverity".into())),
     };
-    Ok(Rc::new(Message { severity, line, column, end, name, text, lean: Some(LeanMessage(env::State::retain(message))) }))
+    Ok(Rc::new(Message { severity, line, column, end, name, text, lean: Some(LeanMessage(env::State::retain(message))), reported }))
 }
 
 /// Lean's `MessageLog` as the native log mirrors it: `reported ++ unreported`, two `PersistentArray`s.
@@ -666,6 +667,9 @@ mod sequence {
         shared
     }
 
+    /// How many of a `MessageLog`'s (borrowed) messages are reported.
+    pub(super) fn reported_len(log: O) -> usize { unsafe { size(ctor_get(log, 0)) } }
+
     /// The length of a `MessageLog` (borrowed).
     pub(super) fn len(log: O) -> usize { unsafe { size(ctor_get(log, 0)) + size(ctor_get(log, 1)) } }
 
@@ -716,7 +720,7 @@ fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, log: O) -> RuntimeResult<()> {
             let index = env::State(lean_rt::prims::num::mk_nat_u64(i as u64));
             log = env::State(rt.call_borrowing(rt.host.fns.messages.set, &[log.0 as u64, index.0 as u64, kept.0 as u64])? as O);
         }
-        updated.push_shared(render(rt, kept.0)?);
+        updated.push_shared(render(rt, kept.0, i < sequence::reported_len(log.0))?);
     }
     updated.lean = Some(LeanMessageLog(log));
     rt.elab().messages = updated;
@@ -769,7 +773,7 @@ pub(super) fn append<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> RuntimeRe
     if rt.host.message_scope.is_some() && rt.elab().messages.lean.is_none() {
         return install(rt, new.0);
     }
-    let item = render(rt, message)?;
+    let item = render(rt, message, false)?;
     let log = &mut rt.elab().messages;
     log.push_shared(item);
     log.lean = Some(LeanMessageLog(new));

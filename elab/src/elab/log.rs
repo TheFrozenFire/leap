@@ -24,6 +24,9 @@ pub(super) struct Message {
     pub name: Option<String>,
     pub text: String,
     pub lean: Option<LeanMessage>,
+    /// Whether Lean's log has it among its reported messages (`MessageLog.reported`): another log reported it already
+    /// (a snapshot task's, which `markAllReported` gave the messages before it), so the module does not report it again.
+    pub reported: bool,
 }
 
 /// The module's message lines (`M.messages`), with the positions in them that the module's state refers to: where
@@ -226,7 +229,7 @@ impl<C: Core> Elab<C> {
     /// Messages as the module's message list has them: `line:column[-line:column]: severity[(name)]: text`,
     /// `SerialMessage.toString`'s parts.
     fn module_lines(messages: &MessageLog) -> Vec<String> {
-        messages.iter().map(|m| {
+        messages.iter().filter(|m| !m.reported).map(|m| {
             let end = m.end.map_or(String::new(), |(l, c)| format!("-{l}:{c}"));
             let name = m.name.as_ref().map_or(String::new(), |n| format!("({n})"));
             format!("{}:{}{end}: {}{name}: {}", m.line, m.column, m.severity.label(), m.text)
