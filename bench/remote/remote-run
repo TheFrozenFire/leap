@@ -158,9 +158,10 @@ fi
 if [ "$role" != kernel ]; then
   # The shared data: the generation this job pins (a regeneration's own jobs: the working copy).
   if [ -n "${REMOTE_SHARED_WRITER:-}" ]; then generation=live; else shared_pin; generation=$SHARED_PINNED; fi
-  sync_shared "$id" "$generation"
+  # A shared VM's slots sync one at a time: two rsyncs of one file collide on its temporary copy.
+  (flock 9 && sync_shared "$id" "$generation" && native_objects_get "$id") 9>> "$R/lock/$id.setup" ||
+    { say "syncing the shared data or native objects to $id failed"; false; }
   say "shared data generation $generation"
-  native_objects_get "$id"
   # The incremental build of the elaborator and the meta layer's image, as the host's tree has them: detached on the
   # VM like the job below (its own session, its log and exit status in the build directory B), and followed through
   # dropped connections by follow.py; its log comes here when it fails.
