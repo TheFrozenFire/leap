@@ -180,7 +180,8 @@ pub enum UnfoldPre {
     Conditionals { use_decide: bool },
     /// `split`'s `simpMatchCore`: an application of the matcher reduced, or else rewritten by its equation.
     Match { matcher: Name, eqn: Name, arity: usize },
-    /// `WF.mkUnfoldProof` moves an extra argument into the matcher's alternatives.
+    /// `WF.mkUnfoldProof`'s `matcherPushArg`, a pre simproc of the default methods (after `rewritePre` and
+    /// `simpMatch`): an extra argument moved into the matcher's alternatives.
     MatcherPushArg,
 }
 
@@ -723,7 +724,8 @@ impl<C: Core> Elab<C> {
         if ctx.norm_cast.is_some() {
             return Ok(Step::Continue(None));
         }
-        if let Some(u) = ctx.unfold_pre {
+        // `matcherPushArg` is a pre simproc of the default methods, after `rewritePre` and `simpMatch`.
+        if let Some(u) = ctx.unfold_pre.filter(|u| !matches!(u, UnfoldPre::MatcherPushArg)) {
             match u {
                 UnfoldPre::Delta(c) => {
                     let mut cache = FxHashMap::default();
@@ -741,11 +743,7 @@ impl<C: Core> Elab<C> {
                     return Ok(Step::Done(SRes::same(r)));
                 }
                 UnfoldPre::Conditionals { use_decide } => return self.split_conditional_pre(ctx, e, use_decide),
-                UnfoldPre::MatcherPushArg => {
-                    let head_beta = self.m.st().head_beta(e);
-                    let result = self.push_matcher_arg_step(head_beta)?;
-                    return Ok(Step::Continue(result.map(|(expr, proof)| SRes { expr, proof: Some(proof) })));
-                }
+                UnfoldPre::MatcherPushArg => unreachable!("a pre simproc of the default methods"),
                 UnfoldPre::Matchers => {
                     let Some(app) = self.match_matcher_app(e, false) else { return Ok(Step::Continue(None)) };
                     if let crate::meta::whnf::Matcher::Reduced(r) = self.m.reduce_matcher(e) {
@@ -793,6 +791,12 @@ impl<C: Core> Elab<C> {
         }
         if let Some(r) = self.simp_match(ctx, e)? {
             return Ok(Step::Visit(r));
+        }
+        if matches!(ctx.unfold_pre, Some(UnfoldPre::MatcherPushArg)) {
+            let head_beta = self.m.st().head_beta(e);
+            if let Some((expr, proof)) = self.push_matcher_arg_step(head_beta)? {
+                return Ok(Step::Continue(Some(SRes { expr, proof: Some(proof) })));
+            }
         }
         if ctx.wf_param
             && let Some(x) = self.wf_param_pre(e)?
@@ -958,7 +962,7 @@ impl<C: Core> Elab<C> {
             return self.ac_post(ctx, e);
         }
         // `Meta.unfold` gives `Simp.main` a `pre` method only; `Methods.post` defaults to `done`.
-        if ctx.unfold_pre.is_some() {
+        if ctx.unfold_pre.is_some_and(|u| !matches!(u, UnfoldPre::MatcherPushArg)) {
             return Ok(Step::Done(SRes::same(e)));
         }
         if let Some(r) = self.rewrite(ctx, e, true, false)? {
