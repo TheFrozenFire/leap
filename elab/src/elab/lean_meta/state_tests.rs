@@ -484,10 +484,10 @@ fn released_sync_contexts_are_collected_and_pinned_contexts_restore() {
         let mut current = hand_over(rt, assigned, &[other]).unwrap();
         // Cross the periodic collection boundary while Lean retains a rollback checkpoint.
         for _ in 0..4096 { current = hand_over(rt, current, &[]).unwrap(); }
-        assert!(rt.host.sync.versions[pinned].saved.is_some());
-        assert!(rt.host.sync.versions[released].saved.is_none());
+        assert!(rt.host.sync.versions[pinned].point.is_some());
+        assert!(rt.host.sync.versions[released].point.is_none());
         assert!(is_scalar(rt.host.sync.versions[released].obj));
-        assert!(rt.host.sync.versions.last().unwrap().saved.is_some());
+        assert!(rt.host.sync.versions.last().unwrap().point.is_some());
         restore_version(rt, pinned);
         assert!(elab.m.assignment(id).is_none());
         dec(current);
@@ -617,4 +617,42 @@ fn check_native_updates() {
     rt.host.sync.end_declaration();
     rt.host.hs.end_declaration();
     rt.host.set_test_elab(std::ptr::null_mut());
+}
+
+/// A newer context Lean holds comes back with the engine's state after Lean restored an earlier one, also the
+/// assignments of metavariables only the engine has, and back and forth.
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn held_contexts_restore_after_an_earlier_one() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
+        let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        let prop = elab.m.st.prop();
+        let one = elab.m.st.lv.succ(crate::level::Level(0));
+        let ty = elab.m.st.sort(one);
+        let root = elab.m.new_mvar(ty, MKind::Natural);
+        let E::MVar(id) = elab.m.st.get(root) else { unreachable!() };
+        layer.rt.host.set_test_elab(&mut elab);
+        let rt = &mut layer.rt;
+        let base = initial(rt, &[root]).unwrap();
+        inc(base);
+        elab.m.assign(id, prop);
+        let assigned = write_back(rt, base, &[root]).unwrap();
+        let hidden = elab.m.new_mvar(ty, MKind::Natural);
+        let E::MVar(hidden) = elab.m.st.get(hidden) else { unreachable!() };
+        elab.m.assign(hidden, prop);
+        let newer = hand_over(rt, assigned, &[]).unwrap();
+        for _ in 0..2 {
+            sync(rt, base).unwrap();
+            assert_eq!((elab.m.assignment(id), elab.m.assignment(hidden)), (None, None));
+            sync(rt, newer).unwrap();
+            assert_eq!((elab.m.assignment(id), elab.m.assignment(hidden)), (Some(prop), Some(prop)));
+        }
+        dec(base);
+        dec(newer);
+        rt.host.sync.end_declaration();
+        rt.host.set_test_elab(std::ptr::null_mut());
+    }).unwrap().join().unwrap();
 }

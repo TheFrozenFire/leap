@@ -96,6 +96,8 @@ pub(super) struct MatcherResult {
     pub matcher: Expr,
     pub counter_examples: Vec<Vec<Example>>,
     pub unused_alts: Vec<usize>,
+    /// The info of a new matcher, which `add_matcher` adds it with (`MatcherResult.addMatcher`).
+    pending: Option<crate::info::MatcherInfo>,
 }
 
 /// Lean's `AltParamInfo`.
@@ -1994,6 +1996,7 @@ impl<C: Core> Elab<C> {
         };
         let (s1, s2) = (self.m.st().sort(u_elim_gen), self.m.st().sort(u_elim));
         self.m.is_def_eq(s1, s2)?;
+        let mut pending = None;
         if added && !splitter {
             let mi = crate::info::MatcherInfo {
                 num_params: num_params as u32,
@@ -2026,11 +2029,20 @@ impl<C: Core> Elab<C> {
                 },
             };
             let _ = mname;
-            self.register_matcher(mi)?;
+            pending = Some(mi);
         }
         let counter_examples = st.counter_examples;
         let unused_alts = (0..input.lhss.len()).filter(|i| !st.used.contains(i)).collect();
-        Ok(MatcherResult { matcher, counter_examples, unused_alts })
+        Ok(MatcherResult { matcher, counter_examples, unused_alts, pending })
+    }
+
+    /// `MatcherResult.addMatcher`: the new matcher `mk_matcher` prepared, added with its info. Lean's `match`
+    /// elaborators add it after reporting the match's errors (`reportMatcherResultErrors`), so its `addDecl` sees them.
+    pub(super) fn add_matcher(&mut self, res: &mut MatcherResult) -> R<()> {
+        match res.pending.take() {
+            Some(mi) => self.register_matcher(mi),
+            None => Ok(()),
+        }
     }
 
     /// Lean's `withCleanLCtxFor`: the context reduced to the variables the match type and the alternatives depend
