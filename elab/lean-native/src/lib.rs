@@ -30,10 +30,10 @@ pub fn toolchain_key<S: AsRef<str>>(binary: &[u8], modules: impl IntoIterator<It
 }
 
 /// Compile the IR of the modules of `images` to the library `lib`, each function marking that it ran with `profile`
-/// (`Rt::native_ran`), the hot functions ([`HOT`]) placed together otherwise. Each module's object file is kept in
-/// `dir/objects` by the hash of its image, of this compiler, of its hot functions and of those of its functions in
-/// `indirect` (`emit::Layout::indirect`), so a module is compiled again only when one of those changes. Says on stderr
-/// what it compiled.
+/// (`Rt::native_ran`), the hot functions ([`HOT`]) placed together otherwise, the modules' calls of one another's
+/// functions direct (`emit::exported`). Each module's object file is kept in `dir/objects` by the hash of this compiler
+/// and of its LLVM IR, so a module is compiled again only when what it compiles to changes. Says on stderr what it
+/// compiled.
 pub fn build_env(images: &Images, profile: bool, indirect: rustc_hash::FxHashSet<String>, dir: &Path, lib: &Path) -> Result<(), String> {
     let objects_dir = dir.join("objects");
     let work = dir.join("work");
@@ -41,40 +41,31 @@ pub fn build_env(images: &Images, profile: bool, indirect: rustc_hash::FxHashSet
     std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
     let id = compiler_id();
     let bin = tools();
-    let layout = emit::Layout { profile, hot: if profile { Default::default() } else { HOT.lines().map(String::from).collect() }, indirect };
+    let modules: Vec<(String, O, std::path::PathBuf, (usize, usize), Vec<O>)> = images.modules.iter().filter_map(|m| {
+        let decls = Images::entries(m.ir.root, "Lean.IR.declMapExt")?;
+        let decls: Vec<O> = (0..unsafe { array_size(decls) }).map(|i| unsafe { array_get(decls, i) }).collect();
+        (!decls.is_empty()).then(|| (name_string(m.name), m.name, m.path.clone(), (m.ir.begin, m.ir.size), decls))
+    }).collect();
+    let exported = emit::exported(&modules.iter().map(|m| (m.4.clone(), m.3)).collect::<Vec<_>>(), &indirect);
+    let layout = emit::Layout { profile, hot: if profile { Default::default() } else { HOT.lines().map(String::from).collect() }, indirect, exported };
     let t = std::time::Instant::now();
     let mut objects = Vec::new();
     let mut symbols = Vec::new();
     let mut jobs = Vec::new();
-    for m in &images.modules {
-        let name = name_string(m.name);
-        let Some(decls) = Images::entries(m.ir.root, "Lean.IR.declMapExt") else { continue };
-        let decls: Vec<O> = (0..unsafe { array_size(decls) }).map(|i| unsafe { array_get(decls, i) }).collect();
-        if decls.is_empty() {
-            continue;
-        }
-        let image = lean_rt::native::image_hash(&m.path).map_err(|e| format!("{name}: {e}"))?;
+    for (name, n, path, image, decls) in &modules {
+        let image_hash = lean_rt::native::image_hash(path).map_err(|e| format!("{name}: {e}"))?;
+        // A module's object depends on the functions of the others it calls directly: it is kept by its LLVM IR.
+        let symbol = format!("leap_desc_{}", hex(&blake3::hash(name.as_bytes()).as_bytes()[..16]));
+        let ll_text = emit::emit_module(*n, &image_hash, *image, decls, &symbol, &layout);
         let mut h = blake3::Hasher::new();
         h.update(&id);
-        h.update(&image);
-        h.update(name.as_bytes());
         h.update(&[layout.profile as u8]);
-        let names: Vec<String> = decls.iter().map(|&d| name_string(unsafe { ctor_get(d, 0) })).collect();
-        for set in [&layout.hot, &layout.indirect] {
-            let mut of: Vec<&String> = names.iter().filter(|n| set.contains(*n)).collect();
-            of.sort();
-            for n in of {
-                h.update(n.as_bytes());
-                h.update(b"\n");
-            }
-            h.update(b"\0");
-        }
+        h.update(ll_text.as_bytes());
         let key = hex(&h.finalize().as_bytes()[..16]);
-        let symbol = format!("leap_desc_{key}");
         let obj = objects_dir.join(format!("{key}.o"));
         if !used(&obj) {
             let ll = work.join(format!("{key}-{}.ll", std::process::id()));
-            std::fs::write(&ll, emit::emit_module(m.name, &image, (m.ir.begin, m.ir.size), &decls, &symbol, &layout)).map_err(|e| e.to_string())?;
+            std::fs::write(&ll, ll_text).map_err(|e| e.to_string())?;
             jobs.push((name.clone(), ll, obj.clone()));
         }
         objects.push(obj);
@@ -250,7 +241,7 @@ pub fn module_library(dir: &Path, name: O, image_hash: &[u8; 32], image: (usize,
     let work = dir.join("work");
     std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
     let symbol = format!("leap_desc_{key}");
-    let layout = emit::Layout { profile: false, hot: Default::default(), indirect };
+    let layout = emit::Layout { profile: false, hot: Default::default(), indirect, exported: Default::default() };
     let ll = work.join(format!("{key}-{}.ll", std::process::id()));
     std::fs::write(&ll, emit::emit_module(name, image_hash, image, decls, &symbol, &layout)).map_err(|e| e.to_string())?;
     Ok(ModuleLibrary::Pending { bin: tools(), obj: work.join(format!("{key}-{}.o", std::process::id())), ll, symbol, lib, work, frame_pointers })
