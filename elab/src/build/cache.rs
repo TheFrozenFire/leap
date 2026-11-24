@@ -5,6 +5,9 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+/// The variable naming a run's own build cache.
+const RUN_CACHE: &str = "LEAP_BUILD_CACHE";
+
 /// A shared lease lasts for the entire file build, including accesses after the initial mapping.
 pub(crate) struct Lease {
     pub path: PathBuf,
@@ -28,7 +31,12 @@ fn process_gone(error: &std::io::Error) -> bool {
     error.kind() == std::io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
 }
 
+/// The cache of the project whose stock export is `source`; a run's own cache, `LEAP_BUILD_CACHE`, for every project
+/// when it is set (a test run's, which the run removes).
 fn project_cache(source: &Path) -> PathBuf {
+    if let Some(run) = std::env::var_os(RUN_CACHE) {
+        return PathBuf::from(run);
+    }
     let source = std::fs::canonicalize(source).expect("export path");
     let identity = blake3::hash(source.as_os_str().as_encoded_bytes());
     let name = source.parent().and_then(Path::file_name).expect("export directory").to_string_lossy();
@@ -48,8 +56,9 @@ impl Lease {
         let file = open_lock(&root.join(format!("{key}.lease"))).expect("cache lease");
         lock(&file, libc::LOCK_SH).expect("lease cache");
         file.set_modified(SystemTime::now()).expect("touch cache lease");
-        // Reserve space for this set before constructing a potentially large snapshot.
-        if !root.join(key).exists() {
+        // Reserve space for this set before constructing a potentially large snapshot. A run's own cache keeps every
+        // set until the run removes it.
+        if !root.join(key).exists() && std::env::var_os(RUN_CACHE).is_none() {
             prune(root, key, SystemTime::now()).expect("prune project cache");
         }
         Self { path: root.join(key), file, project: Some(project) }
