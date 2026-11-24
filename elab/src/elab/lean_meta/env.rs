@@ -5874,6 +5874,10 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let async_default = rt.elab().m.opts().elab_async;
         let async_check = aux.len() == 1 && super::options::bool_value(opts.0, key.0, u64::from(async_default)) != 0;
         let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
+        // Checked now: the kernel refuses a declaration whose terms have metavariables or free variables.
+        if !async_check && let Some((name, kind, e)) = aux.iter().find_map(|x| rt.elab().lean_const_term_fault(x).map(|(k, e)| (x.name, k, e))) {
+            return super::kernel_exception::decl_term_error(rt, kind, name, e, opts.0);
+        }
         let elab = rt.elab();
         // The kernel's refusal, which Lean code receives as `throwKernelException`'s error.
         let mut refused = None;

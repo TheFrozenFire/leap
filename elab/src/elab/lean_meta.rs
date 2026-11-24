@@ -4026,6 +4026,22 @@ impl<C: Core> Elab<C> {
     /// to importers as `addDeclCore` exports it (`exporting` is the environment's `isExporting`, `force` the
     /// call's `forceExpose`). Its terms keep their metadata in the environment, as Lean's do; the module writer
     /// leaves out what exports do not carry.
+    /// The kernel's check of a declaration's terms, its type and then its value: the first one with metavariables
+    /// (`declHasMVars`, kind 3) or free variables (`declHasFVars`, kind 4).
+    pub(super) fn lean_const_term_fault(&mut self, d: &super::decl::AuxDecl) -> Option<(usize, crate::expr::Expr)> {
+        for e in [d.ty, d.value] {
+            let e = self.m.instantiate_mvars(e);
+            let st = self.m.st_ref();
+            if st.has_mvar(e) {
+                return Some((3, e));
+            }
+            if st.has_fvar(e) {
+                return Some((4, e));
+            }
+        }
+        None
+    }
+
     fn prepare_lean_const(&mut self, d: super::decl::AuxDecl, exporting: bool, force: bool) -> R<(crate::env::Const, crate::modules::Exported)> {
         let (ty, value) = (self.m.instantiate_mvars(d.ty), self.m.instantiate_mvars(d.value));
         let st = self.m.st_ref();
