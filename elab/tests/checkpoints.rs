@@ -88,6 +88,12 @@ fn aesop_branches_keep_their_assignments() {
     check_project(&[("CompPoly", include_str!("fixtures/aesop_branch_restore.lean"))]);
 }
 
+/// Lean code keeps the states of sibling applications made from one restored state: each keeps its own assignments.
+#[test]
+fn sibling_branch_states_keep_their_assignments() {
+    check_project(&[("CompPoly", include_str!("fixtures/sibling_branch_states.lean"))]);
+}
+
 /// Proofs and definitions that run within about 15% of the heartbeats stock spends on them, the first of the module
 /// to read the simp, grind and instance extensions among them.
 #[test]

@@ -1151,6 +1151,35 @@ fn extension(base: O, m: O) -> Option<Added> {
     (!removed).then_some(a)
 }
 
+impl Added {
+    /// Whether it gives a metavariable the version assigns another value.
+    fn reassigns(&self) -> bool {
+        [&self.assigns, &self.delayed, &self.lassigns].iter().any(|xs| xs.iter().any(|(_, _, old)| old.is_some()))
+    }
+}
+
+/// The version `m` (borrowed) continues from, among the first `top + 1`, and what `m` adds to it. Lean's assignments
+/// only grow along a branch, and the engine's state at a version holds what follows from its assignments (assignments
+/// that `instantiateMVars` compressed, which write-back leaves out of Lean's contexts): a context that assigns a
+/// metavariable the version assigns another value is of a sibling branch, which continues from an earlier version.
+/// So the newest version after the frame's empty base that `m` extends keeping its assignments; without one, the
+/// newest that `m` extends (Lean code that assigns an assigned metavariable again, or a context made from nothing).
+fn base_of<C: Core>(rt: &Rt<MetaHost<C>>, m: O, top: usize) -> Option<(usize, Added)> {
+    let mut newest = None;
+    for i in (0..=top).rev() {
+        let base = rt.host.sync.versions[i].obj;
+        if is_scalar(base) { continue; }
+        let Some(a) = extension(base, m) else { continue };
+        if i > 0 && !a.reassigns() {
+            return Some((i, a));
+        }
+        if newest.is_none() {
+            newest = Some((i, a));
+        }
+    }
+    newest
+}
+
 /// Bring the engine in line with Lean's metavariable context `m` (borrowed).
 pub fn sync<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
     if rt.profile.is_none() { return sync_go(rt, m); }
@@ -1191,12 +1220,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         with_postponed(rt, |rt| restore_held(rt, v));
         return Ok(());
     }
-    // A context Lean made from one of the versions, the newest it extends.
-    let Some((i, added)) = (0..=top).rev().find_map(|i| {
-        let base = rt.host.sync.versions[i].obj;
-        if is_scalar(base) { return None; }
-        extension(base, m).map(|a| (i, a))
-    }) else {
+    let Some((i, added)) = base_of(rt, m, top) else {
         return trap("a metavariable context that extends none synchronized before");
     };
     // A context Lean made from nothing (an independent `MetaM` run: a realization's, LazyDiscrTree's indexer's)
