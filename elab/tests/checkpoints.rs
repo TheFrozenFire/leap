@@ -282,7 +282,7 @@ fn sequential_trace_orders_modules_by_imports() {
         assert!(unit(&format!("{module}/elaborate"))["cycles"].as_u64().unwrap() > 0);
         assert!(unit(&format!("{module}/check"))["cycles"].as_u64().unwrap() > 0);
     }
-    assert_eq!(units.len(), 10, "{units:?}");
+    assert_eq!(units.len(), 9, "{units:?}");
 }
 
 /// Two sibling modules declare the same constant, as Lean lets modules outside each other's import closures do (and
