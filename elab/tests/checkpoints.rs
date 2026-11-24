@@ -4,8 +4,16 @@ use std::process::Command;
 struct Project(PathBuf);
 
 impl Drop for Project {
+    /// Remove the project and its builds' dependency snapshot, which the build cache keeps under the project's name.
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+        let prefix = format!("{}-", self.0.file_name().unwrap().to_string_lossy());
+        let cache = scratch().join("build-cache");
+        for entry in std::fs::read_dir(&cache).into_iter().flatten().flatten() {
+            if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
     }
 }
 
