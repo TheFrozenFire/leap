@@ -346,9 +346,14 @@ impl Meta {
             self.xcands.clear();
         }
         // Each name more than one module defines: the constant this module sees, through its own module or a module
-        // that adopted it (`Modules::as_seen`), never another module's.
+        // that adopted it (`Modules::as_seen`), never another module's. A copy it sees whole goes before one it sees as
+        // an axiom, as Lean's import keeps a theorem over its axiom view (`subsumesInfo`).
         let repeated: Vec<usize> = self.env.repeated()
-            .filter_map(|(_, is)| is.iter().rev().map(|&i| i as usize).find(|&i| modules.as_seen(&visible, i, self.env.at(i)).is_some()))
+            .filter_map(|(_, is)| {
+                let seen = |i: usize| modules.as_seen(&visible, i, self.env.at(i)).map(|c| !matches!(c.kind, crate::env::Kind::Axiom));
+                let latest = |whole: bool| is.iter().rev().map(|&i| i as usize).find(|&i| seen(i).is_some_and(|w| w || !whole));
+                latest(true).or_else(|| latest(false))
+            })
             .collect();
         for i in repeated {
             self.env.point(i);
