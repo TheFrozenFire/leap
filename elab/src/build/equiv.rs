@@ -405,6 +405,8 @@ fn compare(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name)], free:
             rn.establish(a, b);
         }
         let mut pending: Vec<&Const> = s.iter().collect();
+        // Our auxiliary declarations' names up to their last macro scope, for the name-first pairing below.
+        let our_keys: FxHashMap<Name, String> = o.iter().filter(|d| auxiliary(&st.names, d.name)).filter_map(|d| Some((d.name, scope_key(&st.names, d.name)?))).collect();
         let mut one_sided = Vec::new();
         loop {
             let before = pending.len();
@@ -440,8 +442,15 @@ fn compare(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name)], free:
                 // the first unpaired auxiliary one of ours it agrees with, if any.
                 let c = pending.remove(0);
                 let same = by_name.get(&c.name).filter(|d| !paired.contains(&d.name));
+                // Of the candidates that agree, one whose name is stock's but for its last macro scope first: families of
+                // macro-generated declarations alike up to the auxiliary names they mention (one per `declare_*` call)
+                // pair by their own names, so records about them compare with their counterparts'.
+                let key = scope_key(&st.names, c.name);
+                let candidate = |d: &&Const| d.name != c.name && auxiliary(&st.names, d.name) && !paired.contains(&d.name)
+                    && std::mem::discriminant(&d.kind) == std::mem::discriminant(&c.kind);
                 let found = same.copied().filter(|d| rn.matches_candidate(c, d, &by_name)).or_else(|| {
-                    o.iter().find(|d| d.name != c.name && auxiliary(&st.names, d.name) && !paired.contains(&d.name) && std::mem::discriminant(&d.kind) == std::mem::discriminant(&c.kind) && rn.matches_candidate(c, d, &by_name))
+                    let named = key.as_ref().and_then(|k| o.iter().filter(candidate).find(|d| our_keys.get(&d.name) == Some(k) && rn.matches_candidate(c, d, &by_name)));
+                    named.or_else(|| o.iter().filter(candidate).find(|d| rn.matches_candidate(c, d, &by_name)))
                 });
                 match found {
                     Some(d) => {
@@ -682,6 +691,17 @@ fn namespaces_of(names: &crate::name::Names, n: Name) -> Vec<String> {
         &parts[..]
     };
     (1..user.len()).map(|k| canonical(&serde_json::Value::Array(user[..k].to_vec()))).collect()
+}
+
+/// A macro-scoped name without its last macro scope (`X._@.M.h._hygCtx._hyg.6` as `X._@.M.h._hygCtx._hyg`), `None` for a
+/// name without macro scopes.
+fn scope_key(names: &crate::name::Names, n: Name) -> Option<String> {
+    if !names.has_macro_scopes(n) {
+        return None;
+    }
+    let s = names.display(n).to_string();
+    let i = s.rfind("._hyg.")?;
+    Some(s[..i + 5].to_string())
 }
 
 /// Whether record `v` mentions a name of `names` (as canonical name arrays).
@@ -1166,6 +1186,46 @@ mod diagnostic_tests {
         let report = declarations(&st, &stock, &ours);
         assert!(report.differ.contains(&(a[1].name, "type")));
         assert!(!report.matched_renames.contains(&(a[1].name, x[1].name)));
+    }
+
+    /// `declare_sint_simprocs`' shape: one macro-generated definition per call, alike up to their names, ours with
+    /// other final macro scopes than stock's. Each pairs with its own counterpart, in whichever order ours come; one
+    /// whose value differs from its counterpart's still differs.
+    #[test]
+    fn macro_generated_families_pair_by_name_up_to_the_last_scope() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let def = |st: &mut Store, name: &str, value| {
+            let name = st.names.of(name);
+            Const { name, lparams: vec![], ty: prop, kind: Kind::Def { value, hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false }, unsafe_: false }
+        };
+        let t = st.names.of("True");
+        let tru = st.cnst(t, &[]);
+        let types = ["Int8", "Int16", "Int32"];
+        let stock: Vec<Const> = types.iter().enumerate().map(|(i, ty)| def(&mut st, &format!("{ty}.isValue._@.M.{i}._hygCtx._hyg.9"), tru)).collect();
+        let ours: Vec<Const> = types.iter().enumerate().rev().map(|(i, ty)| def(&mut st, &format!("{ty}.isValue._@.M.{i}._hygCtx._hyg.6"), tru)).collect();
+        let report = declarations(&st, &stock, &ours);
+        assert!(report.first_difference(&st.names).is_none());
+        for (a, b) in stock.iter().zip(ours.iter().rev()) {
+            assert!(report.renamed.contains(&(a.name, b.name)), "{} unpaired", st.names.display(a.name));
+        }
+
+        // Referenced by public declarations (as a simproc is by its registration), a changed value differs.
+        let f = st.names.of("False");
+        let fls = st.cnst(f, &[]);
+        let uses = |st: &mut Store, cs: &[Const]| -> Vec<Const> {
+            cs.iter().map(|c| {
+                let ty = st.names.display(c.name).split('.').next().unwrap().to_string();
+                let r = st.cnst(c.name, &[]);
+                def(st, &format!("{ty}.register"), r)
+            }).collect()
+        };
+        let stock = [stock.clone(), uses(&mut st, &stock)].concat();
+        let mut ours = [ours.clone(), uses(&mut st, &ours)].concat();
+        assert!(declarations(&st, &stock, &ours).first_difference(&st.names).is_none());
+        if let Kind::Def { value, .. } = &mut ours[0].kind { *value = fls; }
+        let report = declarations(&st, &stock, &ours);
+        assert!(report.first_difference(&st.names).is_some());
     }
 
     #[test]

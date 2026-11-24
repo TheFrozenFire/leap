@@ -5330,8 +5330,10 @@ fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<()> {
             }
             None => rt.fns[f as usize].head.is_none() && <H<C> as lean_rt::interp::Host>::resolve(rt, f)?,
         };
-        if loaded {
-            let uses = rt.call(rt.host.fns.ir_uses, &[borrowed_argument(rt, rt.host.fns.ir_uses, 0, env), m as u64])? as O;
+        if loaded && let Some(d) = find(rt, env, m)? {
+            let f = rt.host.fns.ir_uses;
+            let uses = rt.call(f, &[borrowed_argument(rt, f, 0, env), borrowed_argument(rt, f, 1, d)])? as O;
+            dec(d);
             mark_persistent(uses);
             todo.extend((0..unsafe { array_size(uses) }).map(|i| unsafe { array_get(uses, i) }));
         }
@@ -6282,8 +6284,8 @@ mod import_tests {
         let mut exts = Exts::default();
         let version = exts.push_version(Default::default(), 0);
         let map = mk(0, &[version], 0);
-        *exts.live_epochs.borrow_mut().entry(7).or_insert(0) += 1;
         let payload = Constants { bindings: Default::default(), epoch_scope: 7, materialized: std::cell::Cell::new((0, map)), imported: std::cell::Cell::new(std::ptr::null_mut()), async_consts: std::array::from_fn(|_| std::cell::Cell::new((0, std::ptr::null_mut()))), retired: exts.retired_objects.clone(), live: exts.live_epochs.clone(), _scope: None };
+        *exts.live_epochs.borrow_mut().entry(realize::epoch(7)).or_insert(0) += 1;
         let consts = unsafe { alloc_external_owned(K_CONSTS, Box::into_raw(Box::new(payload)) as usize, drop_constants) };
         let saved = State(mk(0, &[consts], 0));
         exts.envs.insert(0, saved.clone());
@@ -6295,6 +6297,7 @@ mod import_tests {
         assert_eq!(unsafe { ctor_get(saved.0, 0) }, consts);
         assert_eq!(unsafe { (*(external_data(consts) as *const Constants)).materialized.get().1 }, map);
         drop(saved);
+        assert!(exts.live_epochs.borrow().is_empty());
         assert_eq!(exts.retired_objects.borrow().as_slice(), &[map]);
         assert!(exts.free_versions.is_empty());
         exts.end_declaration();
