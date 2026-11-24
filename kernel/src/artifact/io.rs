@@ -3,7 +3,6 @@
 use super::{Digest, Input, Module, ModuleCheckpoint, Provenance, Section, SectionHasher};
 use crate::check::Result;
 use crate::parse::{Index, IndexMap};
-use std::io::Read;
 
 mod bootstrap;
 pub(crate) use self::bootstrap::{decode_bootstrap_registry, encode_bootstrap_registry};
@@ -26,7 +25,7 @@ impl Input {
     pub fn bootstrap_module_artifact(
         &mut self,
         module: &Module<'_>,
-        fragment: impl Read + Send,
+        fragment: &[u8],
     ) -> Result<Section> {
         let names = std::mem::replace(&mut self.names, IndexMap::from_iter([(Index::Small(0), 0)]));
         let levels = std::mem::replace(&mut self.levels, IndexMap::from_iter([(Index::Small(0), 0)]));
@@ -38,9 +37,9 @@ impl Input {
         result
     }
 
-    fn bootstrap_fragment(&mut self, module: &Module<'_>, fragment: impl Read + Send) -> Result<Section> {
+    fn bootstrap_fragment(&mut self, module: &Module<'_>, fragment: &[u8]) -> Result<Section> {
         let checkpoint = self.begin_module_artifact(module)?;
-        if let Err(error) = self.read_trusted(fragment, None) {
+        if let Err(error) = self.read_trusted_fragment(fragment) {
             self.rollback_module_artifact(checkpoint)?;
             return Err(error);
         }

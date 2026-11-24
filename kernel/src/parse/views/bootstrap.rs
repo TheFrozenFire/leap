@@ -1,11 +1,32 @@
-//! Restore the module views of a committed stock image.
+//! Set up declaration resolution for stock imports.
 
 use super::Input;
 use crate::check::Result;
 use crate::parse::artifact::Digest;
 use crate::term::Name;
+use rustc_hash::FxHashMap;
 
 impl Input {
+    /// Generated recursors are formed from their inductive's actual name.
+    pub(crate) fn plan_bootstrap_recursor(&mut self, display: Name, formers: &FxHashMap<Name, usize>) {
+        let crate::env::NameKey::Str(display_parent, suffix) = self.env.name_key(display) else { return };
+        let Some(&nested) = formers.get(display_parent) else { return };
+        let suffix = suffix.clone();
+        if suffix.as_ref() != "rec"
+            && !suffix.strip_prefix("rec_").is_some_and(|s| !s.starts_with('0')
+                && s.bytes().all(|b| b.is_ascii_digit())
+                && s.parse::<usize>().is_ok_and(|i| i <= nested))
+        {
+            return;
+        }
+        let parent = self.visible_constant(*display_parent);
+        let actual = self.env.str_name(parent, &suffix);
+        if self.views.local.get(&display) != Some(&actual) {
+            self.views.local.insert(display, actual);
+            self.views.generation += 1;
+        }
+    }
+
     pub(crate) fn bootstrap_layout_matches(&self, sections: &[(u32, Digest)]) -> bool {
         self.views.base == 0
             && self.views.current.is_none()
