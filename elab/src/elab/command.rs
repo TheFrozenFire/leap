@@ -287,6 +287,7 @@ impl<C: Core> Elab<C> {
         // outside any declaration (`declName?` none); declarations enter them (`elabDeclaration`).
         self.set_exporting(self.command_exporting);
         self.decl_name = Name::ANON;
+        let outer_records = std::mem::replace(&mut self.command_records, crate::elab::lean_meta::record_revision());
         // Each command lifts term elaboration into a fresh Meta.State, even when it declares no constants.
         self.m.reset_command_caches();
         // A command of the file sees no auxiliary declaration of an earlier command's overlay, as a declaration starts
@@ -316,6 +317,7 @@ impl<C: Core> Elab<C> {
             }),
             |_, cs| super::info_tree::Tree::Context(super::info_tree::Context::Command, Box::new(super::info_tree::Tree::Node(super::info_tree::Info::Command { elaborator: el, stx: s }, cs))),
         );
+        self.command_records = outer_records;
         self.commands_running -= 1;
         let traces = std::mem::replace(&mut self.traces, outer_traces);
         self.flush_traces(&reference, traces)?;
@@ -741,6 +743,9 @@ impl<C: Core> Elab<C> {
     /// The declaration `name` that `elab_declaration` gave `el` added, with its auxiliary constants, then its
     /// attributes applied.
     pub(super) fn file_declaration_add(&mut self, commands: &[Syntax], names: &[Name], el: R<super::decl::Elaborated>) -> R<()> {
+        // The declaration enters the environment with its hints: its height is the environment's from here on, as
+        // `getMaxHeight` reads it, under the exporting rules of whatever computes a height next.
+        self.target_height = None;
         let mods = commands[0].arg(0);
         let name = names[0];
         let el = el?;
