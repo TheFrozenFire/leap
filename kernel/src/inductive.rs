@@ -1744,7 +1744,10 @@ impl RecursorApp<'_> {
 fn whnf_fields(ck: &mut Checker<'_>, mut cty: Expr) -> Result<(Vec<Expr>, Expr)> {
     let mut fields = Vec::new();
     loop {
-        let (fs, rest) = ck.telescope(cty, |ck, _, a, binder| Ok(Some(ck.local(a, None, Some(binder)))))?;
+        let (fs, rest) = ck.telescope(cty, |ck, _, a, binder| {
+            let a = unannotated(ck, a);
+            Ok(Some(ck.local(a, None, Some(binder))))
+        })?;
         fields.extend(fs);
         cty = ck.whnf(rest)?;
         if !matches!(ck.en.t.nodes[cty as usize], Node::Pi(..)) {
