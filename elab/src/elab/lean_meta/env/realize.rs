@@ -833,7 +833,10 @@ mod tests {
         inc(kernel);
         let base = mk(0, &[kernel, kernel], 0);
         let task = unsafe { alloc_cell(TASK, kernel, bx(0)) };
-        let env = State(mk(0, &[base, retained(), task, bx(5), bx(6), bx(7), bx(8)], 0));
+        // `asyncConstsMap`: a collection Lean code made at the private level, none at the public one.
+        let collection = mk_string("collection Lean code made");
+        let async_consts = mk(0, &[collection, bx(0)], 0);
+        let env = State(mk(0, &[base, retained(), task, async_consts, bx(6), bx(7), bx(8)], 0));
         let template = environment_template(env.0);
         drop(env);
         assert_eq!(unsafe { (*state.0).rc }, 1, "the template must not retain overwritten native state");
@@ -841,7 +844,10 @@ mod tests {
             let kernel = ctor_get(ctor_get(template.0, 0), 0);
             assert_eq!([ctor_get(kernel, 1), ctor_get(kernel, 4), ctor_get(kernel, 5)], [bx(2), bx(3), bx(4)]);
             assert_eq!(*ctor_scalar(kernel, 6, 0), 1);
-            for i in 3..7 { assert_eq!(ctor_get(template.0, i), bx(i + 2)); }
+            let map = ctor_get(template.0, 3);
+            assert_eq!([ctor_get(map, 0), ctor_get(map, 1)], [collection, bx(0)]);
+            assert_eq!((*collection).rc, 1, "the template keeps the collection as the base of later views");
+            for i in 4..7 { assert_eq!(ctor_get(template.0, i), bx(i + 2)); }
         }
     }
 

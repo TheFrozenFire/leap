@@ -7,7 +7,7 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::process::ExitStatus;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const RECOVERY: &str = "LEAP_BUILD_RECOVERY";
 type Failures = BTreeMap<String, Failure>;
@@ -43,7 +43,7 @@ impl Cause {
             Self::Panic(message) => message.clone(),
             Self::Signal(sig) => format!("build worker terminated by {}", ExitStatus::from_raw(*sig)),
             Self::OutOfMemory => "build worker ran out of memory".into(),
-            Self::Timeout => format!("module exceeded {} seconds", MODULE_TIMEOUT.as_secs()),
+            Self::Timeout => format!("module exceeded {} CPU seconds", MODULE_CPU_LIMIT.as_secs()),
         }
     }
 }
@@ -93,27 +93,54 @@ impl Drop for WorkDir {
     }
 }
 
-const MODULE_TIMEOUT: Duration = Duration::from_secs(600);
+/// The CPU time the worker may spend between two module boundaries (entering or leaving a module's build, restore or
+/// stand-in), over its whole process tree: its threads and the kernel process it owns. About twice the heaviest module
+/// of the dependency lane (Mathlib's `Tactic.Inclusion.Extension.Interval`, 3 T instructions). Waiting for another
+/// lane's checkpoint takes no CPU time; a worker that computes without reaching a boundary is stopped wherever it is.
+const MODULE_CPU_LIMIT: Duration = Duration::from_secs(1800);
 
+/// Wait for the worker; whether it was stopped for exceeding [`MODULE_CPU_LIMIT`].
 fn wait_for_worker(worker: &mut Command, active: &Path) -> std::io::Result<(ExitStatus, bool)> {
-    if std::env::var_os("LEAP_BUILD_STRIPE").is_none() {
-        return Ok((worker.status()?, false));
-    }
     let mut child = worker.spawn()?;
     let mut previous = None;
-    let mut start = Instant::now();
+    let mut since = tree_cpu(child.id());
     loop {
         if let Some(status) = child.try_wait()? { return Ok((status, false)); }
         let position = fs::read(active).ok().and_then(|bytes| serde_json::from_slice::<Position>(&bytes).ok());
-        if position != previous {
+        let cpu = tree_cpu(child.id());
+        if position != previous || cpu < since {
+            // A process of the tree that exits takes its time out of the sum.
             previous = position;
-            start = Instant::now();
-        } else if previous.is_some() && start.elapsed() >= MODULE_TIMEOUT {
+            since = cpu;
+        } else if cpu - since >= MODULE_CPU_LIMIT {
             child.kill()?;
             return Ok((child.wait()?, true));
         }
         std::thread::sleep(Duration::from_secs(1));
     }
+}
+
+/// The CPU time (user and system) of process `pid` and its descendants.
+fn tree_cpu(pid: u32) -> Duration {
+    let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as u64;
+    let mut total = 0u64;
+    let mut todo = vec![pid];
+    while let Some(p) = todo.pop() {
+        // `utime` and `stime`: fields 14 and 15 of `stat`, the 12th and 13th after the parenthesized command name.
+        if let Some(stat) = fs::read_to_string(format!("/proc/{p}/stat")).ok()
+            && let Some((_, rest)) = stat.rsplit_once(')')
+        {
+            let fields: Vec<&str> = rest.split_whitespace().collect();
+            total += fields.get(11).and_then(|f| f.parse::<u64>().ok()).unwrap_or(0)
+                + fields.get(12).and_then(|f| f.parse::<u64>().ok()).unwrap_or(0);
+        }
+        for task in fs::read_dir(format!("/proc/{p}/task")).into_iter().flatten().flatten() {
+            if let Ok(children) = fs::read_to_string(task.path().join("children")) {
+                todo.extend(children.split_whitespace().filter_map(|c| c.parse::<u32>().ok()));
+            }
+        }
+    }
+    Duration::from_millis(total * 1000 / ticks)
 }
 
 fn oom_kills() -> Option<u64> {
@@ -159,7 +186,11 @@ fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
         let bytes = match fs::read(&active_file) {
             Ok(bytes) => bytes,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                eprintln!("file build worker crashed outside an active module: {}", cause.reason());
+                if timed_out {
+                    eprintln!("file build worker exceeded {} CPU seconds outside a module", MODULE_CPU_LIMIT.as_secs());
+                } else {
+                    eprintln!("file build worker crashed outside an active module: {}", cause.reason());
+                }
                 return Ok(code);
             }
             Err(err) => return Err(err),
