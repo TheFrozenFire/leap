@@ -42,9 +42,9 @@ part() {
   done
   echo "$p: exit $s, $(( $(date +%s) - t )) s" >> "$out/timing.txt"
 }
-part core &
+part core REMOTE_EXCLUSIVE=1 &
 part mathlib REMOTE_TYPE=xlarge "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib" &
-part small &
+part small REMOTE_EXCLUSIVE=1 &
 part mathlib-all REMOTE_TYPE=xlarge "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib-all" &
 part lean REMOTE_TYPE=xlarge &
 while [ -n "$(jobs -pr)" ]; do
