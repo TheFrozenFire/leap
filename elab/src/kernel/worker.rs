@@ -82,7 +82,7 @@ enum Request {
     ImportSection(NativeModule, SectionAt),
     /// Install a dependency from stock's declarations, the trusted lean4export fragment of the module
     /// (`fragment::module_fragment`), and answer its kernel section (BLAKE3, then the bytes).
-    BootstrapModule(NativeModule, Vec<u8>),
+    BootstrapModule(NativeModule, #[serde(with = "bytes")] Vec<u8>),
     /// Write the dependencies' kernel image to the path: a fresh kernel's replay of their bootstrap sections, in order.
     WriteBootstrapImage(std::path::PathBuf, Vec<(NativeModule, SectionAt)>),
     /// Take the dependencies' kernel image at the path, of their bootstrap sections `(index, hash)` in replay order, as
@@ -93,27 +93,85 @@ enum Request {
     /// Commit the entered module and answer its kernel section (BLAKE3, then the bytes).
     CommitModule(Provenance),
     RollbackModule,
-    Check(Vec<u8>),
-    Inductive(Vec<u8>),
-    Query(Vec<u8>),
+    Check(#[serde(with = "bytes")] Vec<u8>),
+    Inductive(#[serde(with = "bytes")] Vec<u8>),
+    Query(#[serde(with = "bytes")] Vec<u8>),
     /// Check a batch and keep it installed as a tentative layer: the elaborator publishes it next, or retracts it.
-    Tentative(Vec<u8>),
+    Tentative(#[serde(with = "bytes")] Vec<u8>),
     /// Roll back the tentative layers from this depth on.
     Retract(u32),
     /// Lean's `Kernel.whnf` (`true`) or `Kernel.isDefEq` (`false`): auxiliary declarations, then the query terms as
     /// definitions (one, or two to compare) closed over the given number of leading local binders.
-    KernelQuery(Vec<u8>, u32, bool),
+    KernelQuery(#[serde(with = "bytes")] Vec<u8>, u32, bool),
     Declared(WireName),
     Quit,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Response {
+    #[serde(with = "bytes::result")]
     result: Result<Vec<u8>, String>,
     report: Option<super::report::Report>,
     instructions: u64,
     /// The worker's [`crate::instr::cpu_times`].
     cpu: [u64; 2],
+}
+
+/// Byte payloads on the wire as one length and the raw bytes (serde's own `Vec<u8>` goes element by element).
+mod bytes {
+    use serde::{Deserializer, Serializer, de};
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_bytes(bytes)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        struct Bytes;
+        impl de::Visitor<'_> for Bytes {
+            type Value = Vec<u8>;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("bytes")
+            }
+            fn visit_byte_buf<E: de::Error>(self, bytes: Vec<u8>) -> Result<Vec<u8>, E> {
+                Ok(bytes)
+            }
+            fn visit_bytes<E: de::Error>(self, bytes: &[u8]) -> Result<Vec<u8>, E> {
+                Ok(bytes.to_vec())
+            }
+        }
+        d.deserialize_byte_buf(Bytes)
+    }
+
+    /// A result whose success is a byte payload.
+    pub mod result {
+        use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+        #[derive(Serialize)]
+        enum Ref<'a> {
+            Ok(#[serde(with = "super")] &'a [u8]),
+            Err(&'a str),
+        }
+
+        #[derive(Deserialize)]
+        enum Owned {
+            Ok(#[serde(with = "super")] Vec<u8>),
+            Err(String),
+        }
+
+        pub fn serialize<S: Serializer>(result: &Result<Vec<u8>, String>, s: S) -> Result<S::Ok, S::Error> {
+            match result {
+                Ok(bytes) => Ref::Ok(bytes),
+                Err(error) => Ref::Err(error),
+            }.serialize(s)
+        }
+
+        pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Result<Vec<u8>, String>, D::Error> {
+            Ok(match Owned::deserialize(d)? {
+                Owned::Ok(bytes) => Ok(bytes),
+                Owned::Err(error) => Err(error),
+            })
+        }
+    }
 }
 
 fn send<T: Serialize>(w: &mut impl Write, value: &T) -> Result<(), String> {
