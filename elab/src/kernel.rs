@@ -851,11 +851,19 @@ impl Kernel {
             let map = unsafe { memmap2::Mmap::map(&file)? };
             leap_kernel::snapshot::load_mapped(path, std::sync::Arc::new(map), threads)
         };
+        // Builds that start together (lanes, parallel tests) make a missing base once: the first under the lock, the
+        // others load what it made.
         let input = load()
-            .or_else(|e| {
-                eprintln!("kernel base of {}: {e}; making it", path.display());
-                leap_kernel::snapshot::create(path)?;
-                load()
+            .or_else(|_| {
+                let lock = std::fs::File::create(format!("{}.lock", leap_kernel::snapshot::path(path).display()))?;
+                if unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX) } != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                load().or_else(|e| {
+                    eprintln!("kernel base of {}: {e}; making it", path.display());
+                    leap_kernel::snapshot::create(path)?;
+                    load()
+                })
             })
             .map_err(|e| format!("the trusted base of {}: {e}", path.display()))?;
         Ok(Kernel { input, to: ToKernel::new() })
