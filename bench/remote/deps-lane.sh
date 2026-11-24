@@ -35,6 +35,8 @@ part() {
     (cd "$tree" && env "$@" "$REMOTE_DIR/remote-run" bench/remote/deps-part.sh "$out" "$p") >> "$out/$p.remote.log" 2>&1 || s=$?
     if jq -e '.complete' "$out/$p/summary.json" > /dev/null 2>&1 && [ "$s" != 255 ]; then
       touch "$out/$p.done"
+      # The dashboard's Aeneas end to end reads parts as they complete.
+      python3 -B "$HOME/code/leap/bench/dashboard/collect.py" > /dev/null || true
       break
     fi
   done
@@ -66,3 +68,4 @@ if [ -d "$out/checkpoints" ]; then
   rm -r "$out/checkpoints"
 fi
 touch "$out/finished"
+python3 -B "$HOME/code/leap/bench/dashboard/collect.py" || true

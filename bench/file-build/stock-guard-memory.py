@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""stock-guard-memory.py: stock Lean's peak memory on each project's landing-guard closure, the baseline of the
+validation's guard-closure memory (validate-part.sh's perf parts).
+
+  stock-guard-memory.py key P          prints the measurement's key for project P: its guard modules
+                                       (guards.txt), the project's revision, toolchain and manifest, and this
+                                       script and the memory samplers; a stored measurement with another key is stale.
+  stock-guard-memory.py measure OUT P...  measures each P on this machine into OUT/P.json.
+
+A measurement is a cold `lake build` of P's guard modules (with the project modules they import) against warm
+dependencies, as stock-memory.sh builds the whole project, measured both ways ours is (validate-part.sh's file_build):
+the peak PSS of the build's process tree, file-backed pages such as mapped .olean files included, sampled every 250 ms
+by `leap-elab measure-memory` as leap's file build samples its own (peakPss); and the peak anonymous memory of the
+build's cgroup, sampled every 10 ms by bench/cgroup-anon-peak.py (peakCgroup)."""
+import hashlib, json, os, shutil, subprocess, sys, tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SAMPLER = HERE.parent / 'cgroup-anon-peak.py'
+LEAP = HERE.parent.parent / 'elab'
+S = Path(os.environ.get('SCRATCH', Path.home() / 'code/leap-scratch'))
+CHECKOUT = {'comppoly': S / 'projects/CompPoly', 'compstark': S / 'projects/CompStark', 'aeneas': S / 'aeneas-lib/backends/lean'}
+
+
+def targets(p):
+    return [line.split()[1] for line in (HERE / 'guards.txt').read_text().splitlines()
+            if line and not line.startswith('#') and line.split()[0] == p]
+
+
+def key(p):
+    project = CHECKOUT[p]
+    revision = subprocess.run(['git', '-C', str(project), 'rev-parse', 'HEAD'], capture_output=True, text=True,
+                              check=True).stdout.strip()
+    h = hashlib.sha256()
+    for part in (' '.join(targets(p)), revision, (project / 'lean-toolchain').read_text(),
+                 (project / 'lake-manifest.json').read_text(), Path(__file__).read_text(), SAMPLER.read_text(),
+                 (LEAP / 'src/build/memory.rs').read_text()):
+        h.update(part.encode() + b'\0')
+    return h.hexdigest()
+
+
+def measure(out, p):
+    project, mods = CHECKOUT[p], targets(p)
+    with tempfile.TemporaryDirectory() as tmp:
+        build = Path(tmp) / 'project'
+        subprocess.run(['rsync', '-a', '--exclude=/.git', '--exclude=/.lake', f'{project}/', f'{build}/'], check=True)
+        (build / '.lake').mkdir()
+        (build / '.lake/packages').symlink_to(project / '.lake/packages')
+        peak, tree = Path(tmp) / 'peak', Path(tmp) / 'memory'
+        env = {k: v for k, v in os.environ.items() if k != 'LEAN_PATH'}
+        env.update(LEAN_NUM_THREADS='1', LAKE_ARTIFACT_CACHE='false', LAKE_RESTORE_ARTIFACTS='false', LAKE_NO_CACHE='true',
+                   XDG_RUNTIME_DIR=f'/run/user/{os.getuid()}', PEAK=str(peak), SAMPLER=str(SAMPLER))
+        lake = shutil.which('lake', path=env['PATH'])
+        log = out / f'{p}.log'
+        with open(log, 'w') as f:
+            status = subprocess.run(
+                ['/usr/bin/systemd-run', '--user', '--scope', '-q', '--collect', '-p', 'MemoryAccounting=yes', 'bash', '-c',
+                 'python3 -B "$SAMPLER" "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.stat" "$PEAK" & sampler=$!\n'
+                 '"$@"; status=$?; kill $sampler; wait $sampler; exit $status',
+                 '_', LEAP / 'target/release/leap-elab', 'measure-memory', tree, lake, '--old', '--no-cache', 'build', *mods], cwd=build, env=env, stdout=f, stderr=subprocess.STDOUT).returncode
+        if status != 0:
+            raise SystemExit(f'stock-guard-memory.py: the stock build of {p}\'s guard closure failed (see {log})')
+        value, millis = map(int, peak.read_text().split())
+        pss = json.loads((tree / 'memory.json').read_text())['peakPss']
+    cpu = next(l.split(':', 1)[1].strip() for l in Path('/proc/cpuinfo').read_text().splitlines() if l.startswith('model name'))
+    result = {'key': key(p), 'targets': mods, 'peakPss': pss, 'peakCgroup': value, 'peakCgroupMillis': millis,
+              'toolchain': (project / 'lean-toolchain').read_text().strip(), 'processor': cpu,
+              'memTotalKiB': int(Path('/proc/meminfo').read_text().split()[1])}
+    (out / f'{p}.json.tmp').write_text(json.dumps(result) + '\n')
+    (out / f'{p}.json.tmp').replace(out / f'{p}.json')
+    print(f'{p}: stock peak PSS {pss / 2 ** 30:.2f} GiB, peak anonymous memory {value / 2 ** 30:.2f} GiB on its guard '
+          f'closure ({len(mods)} guard modules)')
+
+
+if __name__ == '__main__':
+    if sys.argv[1] == 'key':
+        print(key(sys.argv[2]))
+    elif sys.argv[1] == 'measure':
+        out = Path(sys.argv[2])
+        out.mkdir(parents=True, exist_ok=True)
+        for p in sys.argv[3:]:
+            measure(out, p)
+    else:
+        raise SystemExit(__doc__)

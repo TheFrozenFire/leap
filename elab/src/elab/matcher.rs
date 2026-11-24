@@ -96,6 +96,8 @@ pub(super) struct MatcherResult {
     pub matcher: Expr,
     pub counter_examples: Vec<Vec<Example>>,
     pub unused_alts: Vec<usize>,
+    /// The info of a new matcher, which `add_matcher` adds it with (`MatcherResult.addMatcher`).
+    pending: Option<crate::info::MatcherInfo>,
 }
 
 /// Lean's `AltParamInfo`.
@@ -1994,6 +1996,7 @@ impl<C: Core> Elab<C> {
         };
         let (s1, s2) = (self.m.st().sort(u_elim_gen), self.m.st().sort(u_elim));
         self.m.is_def_eq(s1, s2)?;
+        let mut pending = None;
         if added && !splitter {
             let mi = crate::info::MatcherInfo {
                 num_params: num_params as u32,
@@ -2026,11 +2029,20 @@ impl<C: Core> Elab<C> {
                 },
             };
             let _ = mname;
-            self.register_matcher(mi)?;
+            pending = Some(mi);
         }
         let counter_examples = st.counter_examples;
         let unused_alts = (0..input.lhss.len()).filter(|i| !st.used.contains(i)).collect();
-        Ok(MatcherResult { matcher, counter_examples, unused_alts })
+        Ok(MatcherResult { matcher, counter_examples, unused_alts, pending })
+    }
+
+    /// `MatcherResult.addMatcher`: the new matcher `mk_matcher` prepared, added with its info. Lean's `match`
+    /// elaborators add it after reporting the match's errors (`reportMatcherResultErrors`), so its `addDecl` sees them.
+    pub(super) fn add_matcher(&mut self, res: &mut MatcherResult) -> R<()> {
+        match res.pending.take() {
+            Some(mi) => self.register_matcher(mi),
+            None => Ok(()),
+        }
     }
 
     /// Lean's `withCleanLCtxFor`: the context reduced to the variables the match type and the alternatives depend
@@ -2150,7 +2162,8 @@ impl<C: Core> Elab<C> {
     fn find_module_matcher(&self, value: Expr, private: bool, compile: bool) -> Option<Name> {
         let mut public_match = None;
         for entry in self.module_matchers.iter().rev() {
-            if !self.m.info().matchers.contains_key(&entry.name) {
+            // A matcher of an environment Lean code went back from is not the caller's (`Meta::branch_hides`).
+            if !self.m.info().matchers.contains_key(&entry.name) || self.m.branch_hides(entry.name) {
                 continue;
             }
             let is_private = self.module_file && self.m.st_ref().names.is_private(entry.name);
@@ -2203,6 +2216,7 @@ impl<C: Core> Elab<C> {
         if !cl.mvar_decls.is_empty() {
             decls.extend(cl.mvar_decls.iter().cloned());
             args.extend(cl.mvar_args.iter().copied());
+            (decls, args) = self.closure_sort_decls(decls, args)?;
         }
         let lets: Vec<ClosureDecl> = cl.let_decls.iter().rev().cloned().collect();
         let ty = self.closure_binding(false, &decls, &lets, ty2);
@@ -2432,6 +2446,57 @@ impl<C: Core> Elab<C> {
     }
 
     /// `Closure.mkBinding`: the declarations abstracted around `b`.
+    /// Lean's `Closure.sortDecls`: the variables abstracted for metavariables, which follow those abstracted for free
+    /// variables, inserted where their dependencies require, each variable after the variables its type mentions (in
+    /// the order they occur).
+    fn closure_sort_decls(&mut self, decls: Vec<ClosureDecl>, args: Vec<Expr>) -> R<(Vec<ClosureDecl>, Vec<Expr>)> {
+        let index: FxHashMap<u32, usize> = decls.iter().enumerate().map(|(i, d)| (d.id, i)).collect();
+        let mut temp = rustc_hash::FxHashSet::default();
+        let mut done = rustc_hash::FxHashSet::default();
+        let mut order = Vec::with_capacity(decls.len());
+        for d in &decls {
+            self.closure_sort_visit(d.id, &decls, &index, &mut temp, &mut done, &mut order)?;
+        }
+        let sorted_args = order.iter().map(|&i| args[i]).collect();
+        let sorted = order.iter().map(|&i| decls[i].clone()).collect();
+        Ok((sorted, sorted_args))
+    }
+
+    fn closure_sort_visit(&mut self, id: u32, decls: &[ClosureDecl], index: &FxHashMap<u32, usize>, temp: &mut rustc_hash::FxHashSet<u32>,
+        done: &mut rustc_hash::FxHashSet<u32>, order: &mut Vec<usize>) -> R<()> {
+        let Some(&i) = index.get(&id) else { return Ok(()) };
+        if done.contains(&id) {
+            return Ok(());
+        }
+        if !temp.insert(id) {
+            return crate::meta::err("cycle detected in sorting abstracted variables");
+        }
+        let mut fvars = Vec::new();
+        self.preorder_fvars(decls[i].ty, &mut rustc_hash::FxHashSet::default(), &mut fvars);
+        for x in fvars {
+            self.closure_sort_visit(x, decls, index, temp, done, order)?;
+        }
+        order.push(i);
+        done.insert(id);
+        Ok(())
+    }
+
+    /// The free variables of `e` in the order of `Expr.forEach'`: each subterm once, a node before its children,
+    /// left to right.
+    fn preorder_fvars(&self, e: Expr, seen: &mut rustc_hash::FxHashSet<Expr>, out: &mut Vec<u32>) {
+        if !self.m.st_ref().has_fvar(e) || !seen.insert(e) {
+            return;
+        }
+        match self.m.st_ref().get(e) {
+            E::FVar(x) => out.push(x),
+            E::App(f, a) => { self.preorder_fvars(f, seen, out); self.preorder_fvars(a, seen, out); }
+            E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => { self.preorder_fvars(d, seen, out); self.preorder_fvars(b, seen, out); }
+            E::Let(_, t, v, b, _) => { self.preorder_fvars(t, seen, out); self.preorder_fvars(v, seen, out); self.preorder_fvars(b, seen, out); }
+            E::MData(_, x) | E::Proj(_, _, x) => self.preorder_fvars(x, seen, out),
+            _ => {}
+        }
+    }
+
     fn closure_binding(&mut self, lambda: bool, decls: &[ClosureDecl], lets: &[ClosureDecl], b: Expr) -> Expr {
         let all: Vec<&ClosureDecl> = decls.iter().chain(lets.iter()).collect();
         let ids: Vec<u32> = all.iter().map(|d| d.id).collect();

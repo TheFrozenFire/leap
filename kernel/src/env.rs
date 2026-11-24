@@ -59,6 +59,10 @@ pub(crate) enum Identity {
         value: Expr,
         theorem: bool,
     },
+    /// A theorem's structural value fingerprint.
+    Theorem {
+        fingerprint: u128,
+    },
     Inductive {
         params: usize,
         indices: usize,

@@ -53,9 +53,9 @@ fn get_fun_induct_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
         added.extend(e.aux_decls[aux..].iter().map(|c| c.name));
         let replays: Vec<_> = { let at = replayed.min(e.replayed.len()); e.replayed.drain(at..).collect() };
         (principle, added, replays, result.is_ok() && e.m.find(principle).is_some())
-    });
+    })?;
     env::added_constants(rt, &added, a[4] as O);
-    env::replayed_constants(rt, &replays, a[4] as O)?;
+    env::replayed_constants(rt, &replays, a[4] as O);
     let result = if success {
         let name = lean_name(&mut rt.host, principle);
         inc(name);

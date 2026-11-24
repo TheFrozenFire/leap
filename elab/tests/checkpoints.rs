@@ -33,6 +33,20 @@ fn backtracking_lean_code_sees_what_it_kept() {
     check_project(&[("CompPoly", include_str!("fixtures/epoch_backtracking.lean"))]);
 }
 
+/// Lean code that restores the state from before a cached auxiliary theorem and makes it again gets one its restored
+/// environment has, in a declaration's tactic and in a command.
+#[test]
+fn restored_lean_code_remakes_cached_aux_theorem() {
+    check_project(&[("CompPoly", include_str!("fixtures/aux_theorem_restore.lean"))]);
+}
+
+/// Lean code that makes a cached auxiliary theorem, makes it again in a state from before it and returns to the later
+/// state finds the first one there, and the proof using it checks.
+#[test]
+fn returning_lean_code_finds_its_aux_theorem() {
+    check_project(&[("CompPoly", include_str!("fixtures/aux_theorem_forward.lean"))]);
+}
+
 /// A file that sets `Elab.async` itself runs Lean code outside the native elaborator's frames (its linters' tasks).
 #[test]
 fn file_setting_elab_async_builds() {
@@ -46,11 +60,84 @@ fn fresh_context_keeps_restorable_states() {
     check_project(&[("CompPoly", include_str!("fixtures/fresh_context_restore.lean"))]);
 }
 
+/// A newer metavariable context Lean code still holds comes back whole after it restored an older one: around a task,
+/// inside one, after `observing?`, after `withoutModifyingElabMetaStateWithInfo`, and back and forth between saved states.
+#[test]
+fn held_contexts_stay_restorable() {
+    check_project(&[("CompPoly", include_str!("fixtures/held_context_restore.lean"))]);
+}
+
+/// Aesop restores the goal states of its search tree: each comes back with its own branch's assignments only.
+#[test]
+fn aesop_branches_keep_their_assignments() {
+    check_project(&[("CompPoly", include_str!("fixtures/aesop_branch_restore.lean"))]);
+}
+
 /// Proofs and definitions that run within about 15% of the heartbeats stock spends on them, the first of the module
 /// to read the simp, grind and instance extensions among them.
 #[test]
 fn heartbeats_stay_within_stock_limits() {
     check_project(&[("CompPoly", include_str!("fixtures/near_heartbeat_limit.lean"))]);
+}
+
+/// Two modules whose environments do not have each other realize the same equation of an imported definition, each
+/// its own copy (Lean merges them on import), and a module importing both sees one.
+#[test]
+fn sibling_modules_realize_their_own_equation() {
+    check_project(&[
+        ("CompPoly.Fields.Goldilocks.Fast", include_str!("fixtures/sibling_realization_base.lean")),
+        ("CompPoly.Fields.Goldilocks", include_str!("fixtures/sibling_realization_a.lean")),
+        ("CompPoly.Fields.Goldilocks.Bytes", include_str!("fixtures/sibling_realization_b.lean")),
+        ("CompPoly", include_str!("fixtures/sibling_realization_importer.lean")),
+    ]);
+}
+
+/// Lean code that adds an extension entry and then runs native work adding another to the same extension, in one
+/// frame, leaves both in the module, each once: an instance, a class and a matcher.
+#[test]
+fn frame_keeps_lean_and_native_records() {
+    check_project(&[("CompPoly", include_str!("fixtures/frame_mixed_records.lean"))]);
+}
+
+/// A message keeps the environment it was logged in: `#check`'s rendering sees the matcher its elaboration made.
+#[test]
+fn check_message_sees_its_matcher() {
+    check_project(&[("CompPoly", include_str!("fixtures/check_match_message.lean"))]);
+}
+
+/// Records Lean code drops with an environment leave the module's log before later ones: those stay in the states.
+#[test]
+fn grind_attribute_after_dropped_records() {
+    check_project(&[("CompPoly", include_str!("fixtures/grind_attr_after_dropped_records.lean"))]);
+}
+
+/// A realization first made in an environment Lean code leaves, and then found memoized by a kept theorem's `simp`,
+/// is the module's: an importer finds it among the module's constants.
+#[test]
+fn replayed_realization_is_exported() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/held_realization_producer.lean")),
+        ("CompPoly", include_str!("fixtures/held_realization_importer.lean")),
+    ]);
+}
+
+/// The matcher a Lean deriving handler registers (`deriving Ord`'s `mkCasesOnSameCtor`) is the module's, for its
+/// importers, as the one a native handler makes is.
+#[test]
+fn derived_matchers_reach_importers() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/deriving_ord_producer.lean")),
+        ("CompPoly", include_str!("fixtures/deriving_ord_importer.lean")),
+    ]);
+}
+
+/// A frame's Lean and native records reach importers in the order they were made.
+#[test]
+fn frame_order_reaches_importers() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/frame_order_producer.lean")),
+        ("CompPoly", include_str!("fixtures/frame_order_importer.lean")),
+    ]);
 }
 
 #[test]
