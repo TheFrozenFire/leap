@@ -162,6 +162,12 @@ fn frame_order_reaches_importers() {
     ]);
 }
 
+/// Lean code goes on after native work that dropped an alternative in which Lean code added a declaration.
+#[test]
+fn lean_code_goes_on_after_native_backtracking_drops_its_declarations() {
+    check_project(&[("CompPoly", include_str!("fixtures/epoch_restored_branch.lean"))]);
+}
+
 #[test]
 fn declarations_compile_in_their_own_module() {
     let project = check_project(&[

@@ -193,9 +193,9 @@ pub fn load_bootstrap_mapped(
 fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
     let nodes = Arena::from_base(base(image.clone(), image.records(NODES), decode_node));
     let meta = Arena::from_base(base(image.clone(), image.records(META), decode_meta));
-    let hints = Map::from_flat(
+    let hints = Map::from_mapped_hash(
         base(image.clone(), image.records(HINTS), decode_hint),
-        image.table(HINT_TABLE),
+        crate::storage::packed::HashSlots::new(&image, HINT_TABLE),
     );
     let levels = Arena::from_base(base(
         image.clone(),
