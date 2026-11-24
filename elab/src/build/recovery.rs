@@ -10,6 +10,9 @@ use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
 const RECOVERY: &str = "LEAP_BUILD_RECOVERY";
+/// The file in which a build's runs name the dependencies whose libraries the build compiles at its end
+/// (`lean_meta::compile_recorded`).
+const NATIVE_RECORD: &str = "LEAP_NATIVE_TIER_RECORD";
 type Failures = BTreeMap<String, Failure>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,11 +68,28 @@ fn remove_if_present(path: &Path) -> std::io::Result<()> {
 pub(crate) fn supervise(args: &[String]) -> i32 {
     let out = Path::new(args.get(4).expect("build PROJECT EXPORT META PARSE OUT [MODULE…]"));
     fs::create_dir_all(out).expect("create OUT");
-    if std::env::var_os("LEAP_BUILD_STRIPE").is_none()
-        && let Some(lanes) = std::env::var("LEAP_BUILD_LANES").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&n| n > 1)
-    {
-        return lanes::run(args, out, lanes);
+    if std::env::var_os("LEAP_BUILD_STRIPE").is_some() {
+        return supervise_worker(args, out);
     }
+    // The build's runs record the dependencies to compile; their libraries compile once all runs are done.
+    let record = out.join(".native-tier");
+    remove_if_present(&record).expect("discard an earlier native record");
+    let code = match std::env::var("LEAP_BUILD_LANES").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&n| n > 1) {
+        Some(lanes) => lanes::run(args, out, lanes, &record),
+        None => {
+            // SAFETY: the build's supervisor is single-threaded here; its worker inherits the variable.
+            unsafe { std::env::set_var(NATIVE_RECORD, &record) };
+            supervise_worker(args, out)
+        }
+    };
+    let units = crate::elab::lean_meta::compile_recorded(&record);
+    remove_if_present(&record).expect("remove the native record");
+    trace_libraries(out, &units);
+    code
+}
+
+/// Build in a worker process the supervisor restarts after a crash.
+fn supervise_worker(args: &[String], out: &Path) -> i32 {
     let work = out.join(format!(".recovery-{}", std::process::id()));
     fs::create_dir(&work).expect("create build recovery directory");
     let work = WorkDir(work.canonicalize().expect("build recovery directory"));
@@ -77,6 +97,24 @@ pub(crate) fn supervise(args: &[String]) -> i32 {
         eprintln!("build recovery: {err}");
         1
     })
+}
+
+/// Add to OUT's `trace.jsonl` the dependencies' libraries compiled at the build's end (`units`: their modules and
+/// instructions), each a unit after all of the build's.
+fn trace_libraries(out: &Path, units: &[(String, u64)]) {
+    if units.is_empty() { return; }
+    let path = out.join("trace.jsonl");
+    let text = fs::read_to_string(&path).expect("trace.jsonl");
+    let all: Vec<serde_json::Value> = text.lines().filter_map(|l| {
+        let unit: serde_json::Value = serde_json::from_str(l).expect("trace unit");
+        (unit["stage"] != "restore" && unit.get("perCore").is_none()).then(|| unit["unit"].clone())
+    }).collect();
+    let mut add = format!("{}\n", serde_json::json!({"unit": "build", "module": null, "stage": "end", "instructions": 0, "after": all, "resource": null}));
+    for (module, instructions) in units {
+        add += &format!("{}\n", serde_json::json!({"unit": format!("{module}/library"), "module": null, "stage": "native", "instructions": instructions, "after": ["build"], "resource": null}));
+    }
+    let mut f = fs::OpenOptions::new().append(true).open(&path).expect("trace.jsonl");
+    std::io::Write::write_all(&mut f, add.as_bytes()).expect("write trace.jsonl");
 }
 
 struct WorkDir(PathBuf);
@@ -232,7 +270,7 @@ impl Recovery {
 mod lanes {
     use std::{fs, path::Path, process::Command};
 
-    pub(super) fn run(args: &[String], out: &Path, lanes: usize) -> i32 {
+    pub(super) fn run(args: &[String], out: &Path, lanes: usize, record: &Path) -> i32 {
         let root = out.join("lanes");
         if root.exists() { fs::remove_dir_all(&root).expect("discard earlier lanes"); }
         let checkpoints = root.join("checkpoints");
@@ -246,6 +284,7 @@ mod lanes {
             lane_args[4] = root.join(i.to_string()).to_string_lossy().into_owned();
             let child = Command::new(&exe).arg("build").args(&lane_args)
                 .env("LEAP_BUILD_STRIPE", format!("{i}/{lanes}")).env("LEAP_BUILD_CHECKPOINTS", &checkpoints)
+                .env(super::NATIVE_RECORD, record)
                 .spawn().expect("start a build lane");
             children.push(child);
         }

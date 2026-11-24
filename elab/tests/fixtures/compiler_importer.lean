@@ -1,5 +1,6 @@
 module
 import all CompPoly.Bivariate.Bytes
+import Lean.Elab.Command
 public meta import Lean.Elab.Command
 public section
 

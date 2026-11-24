@@ -54,7 +54,13 @@ fn command() {
                 traces => (None, traces),
             };
             tactic_dump::init(&build::layout::source(p(2), &args[7]), p(6), args[8].parse().expect("START"), args[9].parse().expect("END"), traces);
+            // The run's dependency libraries compile after it, as after a build (`recovery::supervise`).
+            let record = p(6).join(".native-tier");
+            // SAFETY: single-threaded here.
+            unsafe { std::env::set_var("LEAP_NATIVE_TIER_RECORD", &record) };
             build::driver::build(p(2), p(3), p(4), p(5), p(6), &args[7..8], bootstrap, None);
+            elab::lean_meta::compile_recorded(&record);
+            let _ = std::fs::remove_file(&record);
         }
         Some("measure-memory") => {
             assert!(args.len() >= 4, "measure-memory OUT PROGRAM [ARG…]");

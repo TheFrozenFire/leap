@@ -211,7 +211,7 @@ def main():
     if is_core:
         env['LEAN_PATH'] = str(LEAN.parent.parent / 'lib/lean')
         # The lean part builds Lake with Lean: projects import it (Aeneas's closure has Lake.Util.String).
-        targets = args.modules or {'core': ['Init', 'Std'], 'lean': ['Lean', 'Lake']}.get(args.project, [CORE[args.project]])
+        targets = args.modules or {'core': ['Init', 'Std'], 'lean': ['Lean', 'Lake']}.get(args.project) or [CORE[args.project]]
         stock = inputs / 'stock'
         stock.mkdir()
         export, meta = stock / 'modules', stock / 'meta'
