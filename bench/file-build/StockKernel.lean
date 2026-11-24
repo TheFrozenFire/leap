@@ -28,11 +28,12 @@ unsafe def main (args : List String) : IO UInt32 := do
     if (← pFile.pathExists) then
       fnames := fnames.push pFile
   let parts ← readModuleDataParts fnames
-  let (mod, _) := parts[0]!
+  let some (mod, _) := parts[0]? | throw <| IO.userError s!"no module data for {module}"
+  let some (last, _) := parts.back? | throw <| IO.userError s!"no module data for {module}"
   let (_, s) ← importModulesCore mod.imports |>.run
   let env ← finalizeImport s mod.imports {} 0 false false (isModule := true)
   let mut newConstants : Std.HashMap Name ConstantInfo := {}
-  for name in parts[parts.size - 1]!.1.constNames, ci in parts[parts.size - 1]!.1.constants do
+  for name in last.constNames, ci in last.constants do
     newConstants := newConstants.insert name ci
   let kernel := env.toKernelEnv
   let i₀ ← Leap.instructions
