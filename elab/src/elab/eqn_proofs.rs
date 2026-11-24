@@ -40,6 +40,7 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn add_realized_const_with_reservation(&mut self, for_const: Name, c: Const, lean_reserved: bool) -> R<()> {
         self.check_realization_owner(for_const)?;
         self.note_realized(c.name);
+        self.note_realization_owner(c.name, for_const);
         if !self.in_file {
             self.add_realized(c);
             return Ok(());

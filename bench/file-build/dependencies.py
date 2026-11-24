@@ -271,15 +271,11 @@ def main():
     (inputs / 'owners.json').write_text(json.dumps(owners) + '\n')
     (inputs / 'expected-modules.txt').write_text(''.join(m + '\n' for m in names if m in owners))
     (inputs / 'lean-path.txt').write_text(env['LEAN_PATH'] + '\n')
-    # Export only the external roots: no target or rebuilt package declaration may enter the trusted base.
-    with (inputs / 'kernel.ndjson').open('w') as f:
-        if not is_core:
-            run([exporter, '--export-unsafe', 'Lean', *external], env, stdout=f)
     run([LEAN, '--run', HERE / 'ParseExport.lean', inputs / 'parse.jsonl', *targets], env)
     env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(ROOT / 'elab/lean-meta/.lake/build/lib/lean')
     build = out / 'build'
     build_cmd = [ROOT / 'elab/target/release/leap-elab', 'build', checkout, inputs / 'modules', inputs / 'meta',
-                 inputs / 'parse.jsonl', inputs / 'kernel.ndjson', build]
+                 inputs / 'parse.jsonl', build]
     if parser_bootstrap is not None:
         build_cmd.extend(['--parser-bootstrap', parser_bootstrap])
     if not is_core:
