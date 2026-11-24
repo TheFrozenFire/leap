@@ -66,6 +66,20 @@ fn returning_lean_code_finds_its_aux_theorem() {
     check_project(&[("CompPoly", include_str!("fixtures/aux_theorem_forward.lean"))]);
 }
 
+/// `#eval` of a command action elaborating the commands it generates runs them in the environment it restored, and
+/// the next `#eval` adds its own `_eval`.
+#[test]
+fn evaluated_command_actions_elaborate_in_the_restored_environment() {
+    check_project(&[("CompPoly", include_str!("fixtures/eval_generated_commands.lean"))]);
+}
+
+/// Lean tactic code that realizes a definition's equations natively, restores the state from before it and uses them
+/// natively again finds the realization.
+#[test]
+fn restored_lean_code_finds_realized_equations() {
+    check_project(&[("CompPoly", include_str!("fixtures/equations_restore.lean"))]);
+}
+
 /// A file that sets `Elab.async` itself runs Lean code outside the native elaborator's frames (its linters' tasks).
 #[test]
 fn file_setting_elab_async_builds() {
