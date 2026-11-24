@@ -46,6 +46,7 @@ pub(crate) struct ModuleViews {
     pub(super) artifacts: Map<u32, Arc<super::artifact::Installed>>,
     /// Logical module names by ordinal. Unnamed modules use their local ordinal.
     identities: Vec<Option<Arc<str>>>,
+    /// Section-local row indices for native declarations.
     declaration_rows: Map<Name, (u32, u32)>,
     next_row: u32,
     pub(super) direct_imports: Vec<u32>,
@@ -331,8 +332,10 @@ impl ModuleViews {
     fn register(&mut self, n: Name, display: Name, env: &Environment) {
         let Some(current) = self.current else { return };
         self.owner.insert(n, current);
-        self.declaration_rows.insert(n, (current, self.next_row));
-        self.next_row += 1;
+        if self.identities[current as usize].is_some() {
+            self.declaration_rows.insert(n, (current, self.next_row));
+            self.next_row += 1;
+        }
         if display == n {
             return;
         }
@@ -445,11 +448,16 @@ impl Input {
     /// Resolve an installed declaration to the same identity throughout its lifetime.
     pub fn declaration_identity(&self, name: Name) -> Option<DeclarationIdentity<'_>> {
         if let Some(&(module, row)) = self.views.declaration_rows.get(&name) {
-            let module = match self.views.identities[module as usize].as_deref() {
-                Some(name) => ModuleIdentity::Native(name),
-                None => ModuleIdentity::Local(module.checked_add(1)?),
-            };
+            let module = ModuleIdentity::Native(self.views.identities[module as usize].as_deref()?);
             return Some(DeclarationIdentity { module, row });
+        }
+        if let Some(&ordinal) = self.views.owner.get(&name) {
+            if ordinal as usize >= self.views.base {
+                return Some(DeclarationIdentity {
+                    module: ModuleIdentity::Local(ordinal.checked_add(1)?),
+                    row: name,
+                });
+            }
         }
         if self.env.decls.contains_key(&name) {
             return Some(DeclarationIdentity { module: ModuleIdentity::Local(0), row: name });
@@ -505,7 +513,9 @@ impl Input {
         }
         let ordinal = self.views.add_module(module, name, imports)?;
         self.views.current = Some(ordinal);
-        self.views.direct_imports.extend_from_slice(imports);
+        if self.views.identities[ordinal as usize].is_some() {
+            self.views.direct_imports.extend_from_slice(imports);
+        }
         self.clear_dependencies();
         self.views.select_all(&self.t, &self.env)
     }
