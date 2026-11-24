@@ -200,7 +200,7 @@ struct Fun<'a> {
     code: &'a Code,
     /// This function's position in the module, which names its globals.
     fi: usize,
-    /// The slots of the module's functions called directly, with the callee's symbol and arity.
+    /// The slots of the functions called directly, with the callee's symbol ([`direct_symbol`]) and arity.
     direct: &'a FxHashMap<u32, (String, usize)>,
     /// This function's slot, for calls of itself.
     me: u32,
@@ -524,10 +524,9 @@ impl Fun<'_> {
 
     /// A call of slot `k` on argument words `vs`, through the table.
     fn call_slot(&mut self, k: u32, vs: &[String], tail: bool) -> String {
-        if let Some((name, nparams)) = self.direct.get(&k)
+        if let Some((sym, nparams)) = self.direct.get(&k)
             && *nparams == vs.len()
         {
-            let sym = symbol_of(name, "");
             let r = self.t();
             let args: Vec<String> = std::iter::once("ptr %ctx".to_string()).chain(vs.iter().map(|v| format!("i64 {v}"))).collect();
             self.line(&format!("{r} = {}call tailcc i64 {sym}({})", if tail { "tail " } else { "" }, args.join(", ")));
@@ -1467,6 +1466,16 @@ thread_local! {
 
 /// The LLVM symbol of a function's code (named by its Lean name, for profiles), its interpreter entry (`#entry`) or a
 /// slot's stub (`#stub`).
+/// The symbol of a function called directly: of a function the library's modules share ([`Layout::exported`]), one
+/// named by the hash of its name (a linker reads `@` in a global symbol's name as its version), else its own.
+fn direct_symbol(name: &str, layout: &Layout) -> String {
+    if layout.exported.contains_key(name) {
+        format!("@leap_fn_{}", lean_rt::native::hex(&blake3::hash(name.as_bytes()).as_bytes()[..16]))
+    } else {
+        symbol_of(name, "")
+    }
+}
+
 fn symbol_of(name: &str, suffix: &str) -> String {
     format!("@\"{}{suffix}\"", bytes_lit(name.as_bytes()))
 }
@@ -1617,7 +1626,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
         .filter(|(_, _, _, decl)| in_image(decls[*decl]))
         .filter_map(|(head, _, me, _)| {
             let n = name_string(head.name);
-            (declared[&n] == 1 && !layout.indirect.contains(&n)).then(|| (*me, (n, head.params.len())))
+            (declared[&n] == 1 && !layout.indirect.contains(&n)).then(|| (*me, (direct_symbol(&n, layout), head.params.len())))
         })
         .collect();
     // Full applications of the library's other modules' functions are direct calls of their symbols too.
@@ -1627,8 +1636,9 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
         if direct.contains_key(&k) { continue; }
         let n = name_string(s.name);
         if let Some(&arity) = layout.exported.get(&n) && s.arity == Some(arity) {
-            externs.push((n.clone(), arity));
-            direct.insert(k, (n, arity));
+            let sym = direct_symbol(&n, layout);
+            externs.push((sym.clone(), arity));
+            direct.insert(k, (sym, arity));
         }
     }
     let mut lits = Lits { items: Vec::new(), by_text: FxHashMap::default() };
@@ -1636,8 +1646,8 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
     let mut out = String::new();
     out.push_str(&PRELUDE.replace("FREE_OFF", &FREE.to_string()));
     out.push_str("@modidx = internal global i64 0\n\n");
-    for (n, arity) in &externs {
-        let _ = writeln!(out, "declare hidden tailcc i64 {}(ptr{})", symbol_of(n, ""), ", i64".repeat(*arity));
+    for (sym, arity) in &externs {
+        let _ = writeln!(out, "declare hidden tailcc i64 {sym}(ptr{})", ", i64".repeat(*arity));
     }
     let _ = writeln!(out, "define internal ptr @lean_table(ptr %ctx) alwaysinline {{\nentry:\n  %tabs.p = getelementptr i8, ptr %ctx, i64 {TABLES}\n  %tabs = load ptr, ptr %tabs.p\n  %mi = load i64, ptr @modidx\n  %tab.p = getelementptr ptr, ptr %tabs, i64 %mi\n  %tab = load ptr, ptr %tab.p\n  %none = icmp eq ptr %tab, null\n  br i1 %none, label %make, label %done, !prof !0\nmake:\n  %fp = getelementptr i8, ptr %ctx, i64 {TABLE}\n  %f = load ptr, ptr %fp\n  %made = call ptr %f(ptr %ctx, i64 %mi)\n  br label %done\ndone:\n  %r = phi ptr [ %tab, %entry ], [ %made, %make ]\n  ret ptr %r\n}}\n");
     let mut funs = Vec::new();
@@ -1661,9 +1671,10 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
         // A module's IR can hold two declarations of one name (the last one compiled wins in Lean's map): each gets
         // a symbol of its own, and the runtime installs the one it runs (by the declaration's address).
         let sym_name = if seen.insert(fname.clone()) { fname.clone() } else { format!("{fname}#{fi}") };
-        let sym = symbol_of(&sym_name, "");
         // A function the library's other modules call directly is visible to them.
-        let linkage = if sym_name == fname && layout.exported.contains_key(&fname) { "hidden" } else { "internal" };
+        let exported = sym_name == fname && layout.exported.contains_key(&fname);
+        let sym = if exported { direct_symbol(&fname, layout) } else { symbol_of(&sym_name, "") };
+        let linkage = if exported { "hidden" } else { "internal" };
         let _ = writeln!(out, "define {linkage} tailcc i64 {sym}(ptr %ctx{}{}){section} {{\nentry:", if params.is_empty() { "" } else { ", " }, params.join(", "));
         if layout.profile {
             let _ = writeln!(out, "  %hit = getelementptr i8, ptr @hits, i64 {fi}\n  store i8 1, ptr %hit");
@@ -1695,7 +1706,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
         let loads: Vec<String> = (0..nparams).map(|i| format!("  %p{i} = getelementptr i64, ptr %args, i64 {i}\n  %a{i} = load i64, ptr %p{i}")).collect();
         let _ = writeln!(out, "define internal i64 {}(ptr %ctx, ptr %args){section} {{\n{}\n  %r = call tailcc i64 {sym}(ptr %ctx{}{})\n  ret i64 %r\n}}\n", symbol_of(&sym_name, "#entry"),
             loads.join("\n"), if params.is_empty() { "" } else { ", " }, params.join(", "));
-        funs.push((sym_name, off, head.params.len()));
+        funs.push((sym_name, sym, off, head.params.len()));
     }
     // Stubs: a slot's callee through the runtime.
     for (k, s) in slots.slots.iter().enumerate() {
@@ -1731,9 +1742,9 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
     let rel = |target: &str, at: String| format!("i64 sub (i64 ptrtoint (ptr {target} to i64), i64 ptrtoint (ptr {at} to i64))");
     let nf = funs.len();
     let fty = "{ i64, i64, i64, i64 }";
-    let fun_entries: Vec<String> = funs.iter().enumerate().map(|(i, (n, decl, nparams))| {
+    let fun_entries: Vec<String> = funs.iter().enumerate().map(|(i, (n, sym, decl, nparams))| {
         let at = |f: u32| format!("getelementptr ([{nf} x {fty}], ptr @funs, i64 0, i64 {i}, i32 {f})");
-        format!("{fty} {{ i64 {decl}, {}, {}, i64 {nparams} }}", rel(&symbol_of(n, ""), at(1)), rel(&symbol_of(n, "#entry"), at(2)))
+        format!("{fty} {{ i64 {decl}, {}, {}, i64 {nparams} }}", rel(sym, at(1)), rel(&symbol_of(n, "#entry"), at(2)))
     }).collect();
     let _ = writeln!(out, "@funs = private constant [{nf} x {fty}] [{}], section \"lean_load\"", fun_entries.join(", "));
     let stubs: Vec<String> = slots.slots.iter().enumerate().map(|(k, s)| if s.arity.is_some() {
