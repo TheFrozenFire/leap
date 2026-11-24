@@ -33,6 +33,20 @@ fn backtracking_lean_code_sees_what_it_kept() {
     check_project(&[("CompPoly", include_str!("fixtures/epoch_backtracking.lean"))]);
 }
 
+/// Lean code that restores the state from before a cached auxiliary theorem and makes it again gets one its restored
+/// environment has, in a declaration's tactic and in a command.
+#[test]
+fn restored_lean_code_remakes_cached_aux_theorem() {
+    check_project(&[("CompPoly", include_str!("fixtures/aux_theorem_restore.lean"))]);
+}
+
+/// Lean code that makes a cached auxiliary theorem, makes it again in a state from before it and returns to the later
+/// state finds the first one there, and the proof using it checks.
+#[test]
+fn returning_lean_code_finds_its_aux_theorem() {
+    check_project(&[("CompPoly", include_str!("fixtures/aux_theorem_forward.lean"))]);
+}
+
 /// A file that sets `Elab.async` itself runs Lean code outside the native elaborator's frames (its linters' tasks).
 #[test]
 fn file_setting_elab_async_builds() {
@@ -97,6 +111,16 @@ fn grind_attribute_after_dropped_records() {
     check_project(&[("CompPoly", include_str!("fixtures/grind_attr_after_dropped_records.lean"))]);
 }
 
+/// A realization first made in an environment Lean code leaves, and then found memoized by a kept theorem's `simp`,
+/// is the module's: an importer finds it among the module's constants.
+#[test]
+fn replayed_realization_is_exported() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/held_realization_producer.lean")),
+        ("CompPoly", include_str!("fixtures/held_realization_importer.lean")),
+    ]);
+}
+
 /// The matcher a Lean deriving handler registers (`deriving Ord`'s `mkCasesOnSameCtor`) is the module's, for its
 /// importers, as the one a native handler makes is.
 #[test]
@@ -104,6 +128,15 @@ fn derived_matchers_reach_importers() {
     check_project(&[
         ("CompPoly.Bivariate.Bytes", include_str!("fixtures/deriving_ord_producer.lean")),
         ("CompPoly", include_str!("fixtures/deriving_ord_importer.lean")),
+    ]);
+}
+
+/// A frame's Lean and native records reach importers in the order they were made.
+#[test]
+fn frame_order_reaches_importers() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/frame_order_producer.lean")),
+        ("CompPoly", include_str!("fixtures/frame_order_importer.lean")),
     ]);
 }
 

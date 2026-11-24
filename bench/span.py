@@ -15,11 +15,6 @@ each core before its first unit, and an `elaborate` unit pays, on a core that la
 modules its module imports, directly or not, that another core built or restored. The span falls to total/CORES when
 the build parallelizes and to its critical path when it serializes.
 
-A span can also weigh units by the trace's diagnostics instead of their user instructions (METRICS: user and kernel
-instructions, or user and kernel cycles), for comparing models of the speed number with wall time; a unit without
-diagnostics (native compiles in child processes, startup, restores) counts its instructions scaled by the trace's
-diagnostics per instruction.
-
 stock_trace gives stock Lean's trace from its per-module instructions (a baseline.jsonl) on the import graph of the
 project's export (modules.txt, imports.txt): one `elaborate` unit per module, after its imports.
 
@@ -52,35 +47,22 @@ class Trace:
     per_core: int
 
 
-METRICS = {
-    'instructions': lambda r: r['instructions'],
-    'instructions with kernel': lambda r: r['instructions'] + r['instructionsKernel'],
-    'cycles': lambda r: r['cyclesUser'] + r['cyclesKernel'],
-}
+def read(path):
+    """The trace in PATH (a trace.jsonl)."""
+    return trace(json.loads(line) for line in Path(path).read_text().splitlines() if line.strip())
 
 
-def read(path, metric='instructions'):
-    """The trace in PATH (a trace.jsonl), its units weighed by METRICS[metric]."""
-    return trace([json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()], metric)
-
-
-def trace(records, metric='instructions'):
-    records = list(records)
-    weigh = METRICS[metric]
-    measured = [r for r in records if 'cyclesUser' in r]
-    assert metric == 'instructions' or measured, f'no unit of the trace has the diagnostics {metric} needs'
-    scale = sum(map(weigh, measured)) / max(1, sum(r['instructions'] for r in measured)) if metric != 'instructions' else 1
-    weight = lambda r: weigh(r) if metric == 'instructions' or 'cyclesUser' in r else round(r['instructions'] * scale)
+def trace(records):
     units, restore, per_core, charged = {}, {}, 0, set()
     for r in records:
         if r['stage'] == 'restore':
-            restore[r['module']] = weight(r)
+            restore[r['module']] = r['instructions']
         elif r.get('perCore'):
-            per_core += weight(r)
+            per_core += r['instructions']
             charged.add(r['unit'])
         else:
             assert r['unit'] not in units, f"unit {r['unit']} twice"
-            units[r['unit']] = Unit(r['unit'], r['module'], r['stage'], weight(r), list(r['after']),
+            units[r['unit']] = Unit(r['unit'], r['module'], r['stage'], r['instructions'], list(r['after']),
                                     r.get('resource'))
     for u in units.values():
         u.after = [a for a in u.after if a not in charged]
@@ -90,16 +72,16 @@ def trace(records, metric='instructions'):
     return Trace(units, restore, per_core)
 
 
-def stock_trace(baseline, export, metric='instructions'):
+def stock_trace(baseline, export):
     """Stock Lean's trace of the modules in BASELINE (baseline.jsonl) on the import graph in EXPORT (modules.txt,
-    imports.txt), its units weighed by METRICS[metric]."""
-    rows = {r['module']: r for r in map(json.loads, Path(baseline).read_text().splitlines())}
+    imports.txt)."""
+    instructions = {r['module']: r['instructions'] for r in map(json.loads, Path(baseline).read_text().splitlines())}
     names = Path(export, 'modules.txt').read_text().splitlines()
     imports = [[names[int(t.rstrip('pam'))] for t in line.split()]
                for line in Path(export, 'imports.txt').read_text().splitlines()]
-    return trace([{**{k: v for k, v in rows[m].items() if k not in ('module', 'ok')}, 'unit': f'{m}/elaborate', 'module': m,
-                   'stage': 'elaborate', 'after': [f'{i}/elaborate' for i in imported if i in rows]}
-                  for m, imported in zip(names, imports) if m in rows], metric)
+    return trace({'unit': f'{m}/elaborate', 'module': m, 'stage': 'elaborate', 'instructions': instructions[m],
+                  'after': [f'{i}/elaborate' for i in imported if i in instructions]}
+                 for m, imported in zip(names, imports) if m in instructions)
 
 
 def ranks(t):

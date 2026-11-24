@@ -333,6 +333,18 @@ impl Input {
             .copied()
             .ok_or_else(|| "unknown name index".into())
     }
+    pub(crate) fn constant_name(&self, v: Value<'_>) -> Result<Name> {
+        Ok(self.visible_constant(self.name(v)?))
+    }
+    pub(crate) fn constant_names(&self, v: Value<'_>) -> Result<Vec<Name>> {
+        let mut names = self.names(v)?;
+        let mut i = 0;
+        while i < names.len() {
+            names[i] = self.visible_constant(names[i]);
+            i += 1;
+        }
+        Ok(names)
+    }
     pub fn expr(&self, v: Value<'_>) -> Result<Expr> {
         self.exprs
             .get(&index(v)?)
@@ -351,7 +363,7 @@ impl Input {
         if has_duplicates(&ps) {
             return Err(crate::error::duplicate_universe(&self.env, &ps));
         }
-        let name = self.name(v.field("name")?)?;
+        let name = self.constant_name(v.field("name")?)?;
         let ty = self.expr(v.field("type")?)?;
         let unsafe_ = match v.get("isUnsafe") {
             Some(u) => u.as_bool().map_err(|_| "invalid isUnsafe")?,
@@ -543,6 +555,7 @@ impl Input {
                 c.literal(b"}")?;
                 let len = c.line_end()?;
                 self.exprs.fresh(id)?;
+                let n = self.visible_constant(n);
                 let e = self.t.import_node(Node::Const(n, us.into()));
                 self.exprs.dense.push(e);
                 len
@@ -654,7 +667,7 @@ impl Input {
             ExprRecord::BVar(i) => Node::Bound(i),
             ExprRecord::Sort(l) => Node::Sort(self.level_index(&l)?),
             ExprRecord::Const(n, us) => {
-                let n = self.name_index(&n)?;
+                let n = self.visible_constant(self.name_index(&n)?);
                 let mut levels = Vec::with_capacity(us.len());
                 for l in &us {
                     levels.push(self.level_index(l)?);
@@ -679,7 +692,10 @@ impl Input {
                     self.expr_index(&b)?,
                 )
             }
-            ExprRecord::Proj(n, i, e) => Node::Proj(self.name_index(&n)?, i, self.expr_index(&e)?),
+            ExprRecord::Proj(n, i, e) => {
+                let n = self.visible_constant(self.name_index(&n)?);
+                Node::Proj(n, i, self.expr_index(&e)?)
+            }
             ExprRecord::Nat(n) => Node::Nat(std::sync::Arc::new(n)),
             ExprRecord::Str(s) => Node::Str(std::sync::Arc::new(s.into())),
             ExprRecord::MData(e) => {
@@ -783,7 +799,7 @@ impl Input {
         if matches!(c, Constant::Axiom | Constant::Opaque) {
             flag(v, "isUnsafe")?;
         }
-        let all = if c == Constant::Axiom { Vec::new() } else { self.names(v.field("all")?)? };
+        let all = if c == Constant::Axiom { Vec::new() } else { self.constant_names(v.field("all")?)? };
         let mut d = self.base_decl(v, kind)?;
         if c == Constant::Definition {
             let safety = match &*v.field("safety")?.as_str()? {
@@ -1100,7 +1116,7 @@ impl Input {
             return None;
         }
         c.literal(b",\"name\":")?;
-        let name = self.names.next(c.natural()?)?;
+        let name = self.visible_constant(self.names.next(c.natural()?)?);
         if !theorem {
             c.literal(b",\"safety\":\"safe\"")?;
         }
