@@ -272,6 +272,9 @@ fn app_of_arity<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], skip_metadata: bool) -> R
     if !arity.is_scalar() { return Ok(0); }
     let mut remaining = arity.unbox();
     loop {
+        if e.is_external() {
+            return crate::elab::lean_meta::handles::app_of_arity(rt, e, name, remaining, skip_metadata).map(u64::from);
+        }
         let tag = tag_of(rt, e)?;
         if skip_metadata && tag == MDATA { e = field(rt, e, 1)?; continue; }
         if remaining == 0 {

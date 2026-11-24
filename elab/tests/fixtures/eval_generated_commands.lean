@@ -25,3 +25,10 @@ example : evalCode.Ordering .lt = 7 := rfl
 
 run_cmd do
   if (← getEnv).contains (mkPrivateName (← getEnv) `_eval) then throwError "`_eval` outlived its `#eval`"
+
+/-! Lean code that elaborates `#eval` commands in a loop: each adds its own `_eval`, in the environment the one before
+restored. -/
+
+run_cmd do
+  for i in [0:4] do
+    elabCommand (← `(#eval $(Lean.quote i) + 1))

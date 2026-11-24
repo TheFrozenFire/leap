@@ -247,7 +247,7 @@ fn enter_in_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O
     entered
 }
 
-fn enter_caller_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O, cs_ref: O, exported: bool, branch: crate::meta::BranchHidden) -> R<EnteredMeta> {
+fn enter_caller_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O, cs_ref: O, exported: bool, branch: crate::meta::BranchView) -> R<EnteredMeta> {
     sync_context(rt, meta_ctx, ms_ref)?;
     let pending = super::postponed::read_state(rt, ms_ref)?;
     let mut zeta_set = rustc_hash::FxHashSet::default();
@@ -400,7 +400,7 @@ pub(super) struct EnteredMeta {
     smart_unfolding: Option<Box<crate::meta::SmartUnfoldingSaved>>,
     view: Option<crate::meta::ViewSaved>,
     /// The engine's view of the module's constants before the call (`enter_caller`), for one that takes the caller's.
-    branch: Option<crate::meta::BranchHidden>,
+    branch: Option<crate::meta::BranchView>,
 }
 
 /// Enter a `MetaM` operation that does not use the caller's Meta configuration.
