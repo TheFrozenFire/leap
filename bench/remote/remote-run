@@ -38,6 +38,17 @@ key=$(echo "$top" | sha256sum | cut -c1-16)
 ran=
 before_command='failed before running the command'
 tmps=()
+# untracked LIST TOP: drop from the NUL-separated path list LIST the files git tracks in checkout TOP.
+untracked() {
+  python3 - "$1" "$2" <<'PY'
+import subprocess, sys
+outs, top = sys.argv[1:]
+tracked = subprocess.run(['git', '-C', top, 'ls-files', '-z'], capture_output=True, check=True).stdout.split(b'\0')
+tracked = {top.encode() + b'/' + t for t in tracked if t}
+paths = [p for p in open(outs, 'rb').read().split(b'\0') if p and p not in tracked]
+open(outs, 'wb').write(b''.join(p + b'\0' for p in paths))
+PY
+}
 # hold_until_idle VM: hand the lease to a background holder that keeps it while the slot's build or job may still run
 # on VM (its process group lives and it wrote no exit status), and releases it once neither does, or once the VM is
 # stopped or gone (six hours at most): a lease taken meanwhile would stop that work and trim the disk under it.
@@ -282,7 +293,9 @@ tmps+=("$outs")
 [ "$role" = kernel ] || native_objects_put "$id" "$J/marker"
 for delay in 0 10 30 60 120; do
   sleep $delay
-  if vm_ssh "$id" "cat $J/outputs" > "$outs" &&
+  # The checkout's tracked files are the host's (a job never rewrites them): a newer copy on the VM is another job's
+  # sync of the same checkout, which may predate a merge here since.
+  if vm_ssh "$id" "cat $J/outputs" > "$outs" && untracked "$outs" "$top" &&
     { [ ! -s "$outs" ] || vm_rsync "$id" -a --omit-dir-times --ignore-missing-args --from0 --files-from=<(tr '\0' '\n' < "$outs" | sed 's|^/||' | tr '\n' '\0') "$id:/" /; }; then
     # (On a shared VM, the list holds files other slots' jobs wrote too; those gone by now are skipped.)
     # Copied, the job's outputs under ~/code/leap-scratch go on a VM of one slot, whose disk keeps the shared data and
