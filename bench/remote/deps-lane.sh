@@ -42,11 +42,12 @@ part() {
   done
   echo "$p: exit $s, $(( $(date +%s) - t )) s" >> "$out/timing.txt"
 }
-part core REMOTE_EXCLUSIVE=1 &
+# Core and Lean build in one lane until the kernel accepts the lanes' repeated `X._leap_copy.#k` names.
+part core REMOTE_EXCLUSIVE=1 LEAP_BUILD_LANES=1 &
 part mathlib REMOTE_TYPE=xlarge "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib" &
 part small REMOTE_EXCLUSIVE=1 &
 part mathlib-all REMOTE_TYPE=xlarge "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib-all" &
-part lean REMOTE_TYPE=xlarge &
+part lean REMOTE_TYPE=xlarge LEAP_BUILD_LANES=1 &
 while [ -n "$(jobs -pr)" ]; do
   python3 -B "$board" "$out" --progress >/dev/null
   sleep 60

@@ -165,7 +165,7 @@ def full_changes(before_dir, after_dir, projects, costs):
     before, after = files(before_dir), files(after_dir)
     for project in sorted(projects & before.keys() & after.keys()):
         a, b = before[project], after[project]
-        if not a or a.keys() != b.keys():
+        if not a or a.keys() != b.keys() or lanes(before_dir, project) != lanes(after_dir, project):
             continue
         modules = list(compare(before, after, {project}))
         directory = after_dir / 'files' / project
@@ -182,6 +182,12 @@ def regression(change):
     percent, floor = LIMITS[PROJECT_METRIC.get(change.metric, change.metric)]
     increase = change.increase - change.allowed
     return increase > floor and 100 * increase > change.before * percent
+
+
+def lanes(directory, project):
+    """How many lanes built a project in a measurement directory: 0 for a one-lane build. Builds in different numbers
+    of lanes do not compare: each module's work and the peak memory depend on them."""
+    return sum(p.is_dir() for p in (directory / 'files' / project / 'lanes').glob('[0-9]*'))
 
 
 def gate_override(repo, base, head):
