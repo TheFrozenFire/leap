@@ -11,7 +11,7 @@ import sys
 import time
 
 R = Path(os.environ.get('REMOTE_STATE', Path.home() / 'code/leap-scratch/remote'))
-SLOTS = {'shared': 3}
+SLOTS = {'shared': 2}
 hours = float(sys.argv[1]) if len(sys.argv) > 1 else 24
 now = time.time()
 start = now - hours * 3600
@@ -25,6 +25,9 @@ roles = {f[0]: f[1] for f in (line.split() for line in (R / 'pool.tsv').read_tex
 leased, open_since = {}, {}
 log = R / 'leases.log'
 for line in log.read_text().splitlines() if log.is_file() else []:
+    # Each line: time, event, VM, slot (lines from before releases named their slot have no slot: skipped).
+    if len(line.split()) < 4:
+        continue
     t, event, vm, slot, *_ = line.split()
     t = float(t)
     if event == 'lease':
