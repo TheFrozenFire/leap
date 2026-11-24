@@ -54,13 +54,23 @@ mod symbolic_verification {
 }
 pub use crate::expr_ast::Node;
 
-/// Global names used by natural literal expansion and dependency validation.
-pub(crate) const NAT_LITERAL_NAMES: [&str; 3] = ["Nat", "Nat.zero", "Nat.succ"];
-/// Global names used by string literal expansion and dependency validation.
-pub(crate) const STRING_LITERAL_NAMES: [&str; 10] = [
-    "String", "String.ofList", "Char", "Char.ofNat", "List", "List.nil", "List.cons",
-    "Nat", "Nat.zero", "Nat.succ",
-];
+macro_rules! literal_support_names {
+    ([$($nat:literal),+], [$($string:literal),+]) => {
+        /// Global names used by natural literal expansion and dependency validation.
+        pub(crate) const NAT_LITERAL_NAMES: [&str; 3] = [$($nat),+];
+        /// Global names used by string literal expansion and dependency validation.
+        pub(crate) const STRING_LITERAL_NAMES: [&str; 10] = [$($string,)+ $($nat),+];
+
+        pub(crate) fn literal_support_name(name: &str) -> bool {
+            matches!(name, $($nat)|+ $(| $string)+)
+        }
+    };
+}
+
+literal_support_names!(
+    ["Nat", "Nat.zero", "Nat.succ"],
+    ["String", "String.ofList", "Char", "Char.ofNat", "List", "List.nil", "List.cons"]
+);
 
 #[derive(Default)]
 pub struct Terms {

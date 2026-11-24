@@ -14,10 +14,11 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 SCRATCH = Path(os.environ.get('SCRATCH', Path.home() / 'code/leap-scratch'))
 LEAN = Path.home() / '.elan/toolchains/leanprover--lean4---v4.35.0/bin/lean'
-CORE = {'init': 'Init', 'std': 'Std', 'lean': 'Lean'}
+CORE = {'init': 'Init', 'std': 'Std', 'lean': 'Lean', 'lake': 'Lake'}
 CORE_ROOT = SCRATCH / 'projects/lean4-core'
-# Lean's own sources are the toolchain's, the same version as the pinned Init and Std.
-CORE_PACKAGES = {**{p: CORE_ROOT for p in CORE if p != 'lean'}, 'lean': LEAN.parent.parent / 'src/lean'}
+# Lean's and Lake's own sources are the toolchain's, the same version as the pinned Init and Std.
+CORE_PACKAGES = {'init': CORE_ROOT, 'std': CORE_ROOT, 'lean': LEAN.parent.parent / 'src/lean',
+                 'lake': LEAN.parent.parent / 'src/lean/lake'}
 LIBRARIES = {'batteries': 'Batteries', 'Qq': 'Qq', 'aesop': 'Aesop', 'plausible': 'Plausible',
              'Cli': 'Cli', 'importGraph': 'ImportGraph', 'LeanSearchClient': 'LeanSearchClient',
              'proofwidgets': 'ProofWidgets', 'mathlib': 'Mathlib'}
@@ -209,7 +210,8 @@ def main():
     parser_bootstrap = None
     if is_core:
         env['LEAN_PATH'] = str(LEAN.parent.parent / 'lib/lean')
-        targets = args.modules or (['Init', 'Std'] if args.project == 'core' else [CORE[args.project]])
+        # The lean part builds Lake with Lean: projects import it (Aeneas's closure has Lake.Util.String).
+        targets = args.modules or {'core': ['Init', 'Std'], 'lean': ['Lean', 'Lake']}.get(args.project, [CORE[args.project]])
         stock = inputs / 'stock'
         stock.mkdir()
         export, meta = stock / 'modules', stock / 'meta'
