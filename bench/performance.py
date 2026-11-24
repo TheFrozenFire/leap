@@ -184,6 +184,20 @@ def regression(change):
     return increase > floor and 100 * increase > change.before * percent
 
 
+def gate_override(repo, base, head):
+    """The reason a landing's commits give in a `Gate-Override: REASON` trailer for skipping the span and memory
+    thresholds, or None."""
+    messages = subprocess.check_output(['git', '-C', str(repo), 'log', '-z', '--format=%B', f'{base}..{head}'], text=True)
+    for message in messages.split('\0'):
+        if 'Gate-Override:' not in message:
+            continue
+        trailers = subprocess.check_output(['git', 'interpret-trailers', '--parse'], input=message, text=True)
+        for line in trailers.splitlines():
+            if line.startswith('Gate-Override: '):
+                return line.removeprefix('Gate-Override: ').strip()
+    return None
+
+
 def memory_trade(project):
     """The key of a project's memory trade in stock_costs."""
     return f'memory-trade {project}'

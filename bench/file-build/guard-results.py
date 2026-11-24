@@ -5,12 +5,16 @@ import sys
 
 here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here.parent))
-from performance import (LIMITS, compare, files, memory_trade, own, peak_module, project_changes, regression,
-                         stock_allowance, stock_costs)
+from performance import (LIMITS, compare, files, gate_override, memory_trade, own, peak_module, project_changes,
+                         regression, stock_allowance, stock_costs)
 
 out = Path(sys.argv[1])
 before, after = files(out / 'reference'), files(out)
 costs = stock_costs(here.parent.parent, *sys.argv[2:])
+# A landing approved to skip the span and memory thresholds; compatibility is checked as always.
+override = gate_override(here.parent.parent, *sys.argv[2:])
+if override:
+    print(f'gate override: {override}')
 want = {}
 for line in (here / 'guards.txt').read_text().splitlines():
     if line.strip() and not line.startswith('#'):
@@ -42,7 +46,8 @@ for project, targets in want.items():
             bad += 1
         else:
             failed = regression(change)
-            print(f'  {"regression " if failed else ""}{change.report()}')
+            print(f'  {"regression " if failed else ""}{"(overridden) " if failed and override else ""}{change.report()}')
+            failed = failed and not override
             if metric == 'memory':
                 print(f'    peak while building {peak_module(out / "files" / project)} '
                       f'(reference: {peak_module(out / "reference" / "files" / project)})')

@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from performance import (Change, build_span, comparable_projects, compare, full_changes, full_projects, memory_trade,
-                         project_changes, regression, stock_costs)
+from performance import (Change, build_span, comparable_projects, compare, full_changes, full_projects, gate_override,
+                         memory_trade, project_changes, regression, stock_costs)
 
 
 def measurements(total, peak):
@@ -162,5 +162,8 @@ class PerformanceTest(unittest.TestCase):
             base = git('rev-parse', 'HEAD')
             git('commit', '--allow-empty', '-qm', 'Add a check\n\nStock-Cost: aeneas M memory 100 stock checks the new declaration')
             self.assertEqual(stock_costs(repo, base, 'HEAD'), {'memory aeneas M': (100, 'stock checks the new declaration')})
+            self.assertIsNone(gate_override(repo, base, 'HEAD'))
             git('commit', '--allow-empty', '-qm', 'Build in lanes\n\nMemory-Trade: comppoly 2000 lanes by default, 2x stock wall')
             self.assertEqual(stock_costs(repo, base, 'HEAD')[memory_trade('comppoly')], (2000, 'lanes by default, 2x stock wall'))
+            git('commit', '--allow-empty', '-qm', 'Record the native tier\n\nGate-Override: no behaviour change, noise approved')
+            self.assertEqual(gate_override(repo, base, 'HEAD'), 'no behaviour change, noise approved')
