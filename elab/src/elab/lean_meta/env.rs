@@ -1617,6 +1617,12 @@ fn env_epoch(env: O) -> usize {
 }
 
 impl Exts {
+    /// The view that hides nothing, shared: for an environment whose constants are not the engine's map, or one that
+    /// sees every binding.
+    pub(super) fn none_hidden(&self) -> crate::meta::BranchView {
+        self.added_at.none_hidden.clone()
+    }
+
     /// The newest constants epoch.
     pub fn epoch(&self) -> usize {
         self.epochs.last()
@@ -3299,6 +3305,7 @@ fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], op: crate::kernel::Op) ->
         let ctx = super::state::to_ctx(rt, a[1] as O)?;
         rt.elab().m.set_lctx(ctx);
         let terms = (0..n).map(|i| super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(a[2 + i] as O) })).collect::<R<Vec<_>>>()?;
+        let terms: Vec<_> = terms.into_iter().map(|e| super::boundary::in_context(rt, e)).collect();
         Ok(rt.elab().m.kernel_query(&terms, op))
     })();
     rt.elab().m.set_lctx(saved);
@@ -3330,6 +3337,8 @@ fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: O, lctx: O, term: O) -> R<u6
         let ctx = super::state::to_ctx(rt, lctx)?;
         rt.elab().m.set_lctx(ctx);
         let e = super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(term) })?;
+        // The term's free variable names, as the local context's declarations (`boundary::in_context`).
+        let e = super::boundary::in_context(rt, e);
         let xs = rt.elab().m.ctx_fvars(ctx);
         let mut roots = vec![e];
         let mut seen = rustc_hash::FxHashSet::default();
@@ -5937,13 +5946,13 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
 }
 
-// `Meta.realizeConst (forConst) (constName) (realize)` and the Meta and Core contexts and states: `realize` runs
-// when the branch lacks the constant (missing, or made on an earlier declaration's asynchronous branch, whose records
-// the module already has), in a fresh `Meta.Context` as stock's (the default configuration, whatever the caller's
-// transparency, and an empty local context). Stock also gives it a fresh Core and Meta state, which a single engine
-// context cannot stand beside; what it adds (through `addDecl`) is the same. As stock's, it names
-// auxiliary declarations under the constant's name (`withDeclNameForAuxNaming`, the private name under this module
-// for a private constant), and the caller's generator moves past a child (`wrapAsyncAsSnapshot`).
+// `Meta.realizeConst (forConst) (constName) (realize)` and the Meta and Core contexts and states: a memoized
+// realization is replayed into the caller's environment, whichever branch made it; otherwise `realize` runs when the
+// branch lacks the constant (missing, or taken back with the memo by a restore), in a fresh `Meta.Context` as stock's
+// (the default configuration, whatever the caller's transparency, and an empty local context). Stock also gives it a
+// fresh Core and Meta state, which a single engine context cannot stand beside; what it adds (through `addDecl`) is the
+// same. As stock's, it names auxiliary declarations under the constant's name (`withDeclNameForAuxNaming`, the private
+// name under this module for a private constant), and the caller's generator moves past a child (`wrapAsyncAsSnapshot`).
 lean_rt::prim! {
     /// `realizeConst (forConst) (constName) (realize : MetaM Unit)` and the Meta and Core contexts and state
     /// references.
@@ -5972,13 +5981,34 @@ fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u6
     r
 }
 
+/// The traces and messages a realization Lean code ran added to its caller's Core state (`Leap.realizationOutput`),
+/// lasting.
+#[derive(Clone)]
+pub(in crate::elab) struct RealizationOutput(State);
+
 fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u64> {
     let n = native_name(&mut rt.host, a[1] as O);
-    if !rt.elab().realizes(n) {
-        // The memoized realization, replayed into the caller's environment.
-        if let Some(made) = rt.elab().realized_by.get(&n).cloned() {
-            replayed_constants(rt, &made, a[6] as O);
+    // On the caller's branch already (Lean's `containsOnBranch`): nothing to realize or report.
+    let core_env = unsafe { ctor_get(*cell_val(a[6] as O), 0) };
+    if !rt.elab().realizes(n) && !hidden(rt, core_env, n) {
+        return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
+    }
+    // The memoized realization, replayed into the caller's environment: its constants and records are the ones the
+    // first request made, whichever branch asks.
+    if let Some(made) = rt.elab().memoized_realization(n) {
+        replayed_constants(rt, &made, a[6] as O);
+        // An enclosing realization's constants include them.
+        rt.elab().replayed.extend(made.iter().copied());
+        if let Some(output) = rt.elab().realized_by.get(&n).and_then(|r| r.output.clone()) {
+            let f = super::fun(rt, "Leap.replayRealizationOutput");
+            let state = unsafe { *cell_val(a[6] as O) };
+            let updated = rt.call_borrowing(f, &[a[5], state as u64, output.0.0 as u64])? as O;
+            unsafe { *cell_val(a[6] as O) = updated; }
+            dec(state);
         }
+        return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
+    }
+    if !rt.elab().realizes(n) {
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
     let for_const = native_name(&mut rt.host, a[0] as O);
@@ -6009,7 +6039,11 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
     for &state_or_context in &args[1..4] {
         inc(state_or_context);
     }
-    let (consts, aux) = (rt.elab().effects.consts.len(), rt.elab().aux_decls.len());
+    let start = rt.elab().realization_start();
+    let output_start = {
+        let f = super::fun(rt, "Leap.realizationOutputStart");
+        State(rt.call_borrowing(f, &[unsafe { *cell_val(a[6] as O) } as u64])? as O)
+    };
     // Its records are the module's, as its constants are.
     let layer = rt.elab().m.enter_record_layer(crate::record::MODULE_LAYER);
     let r = rt.apply(realize.into_raw(), &args);
@@ -6020,14 +6054,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
         Err(e) => Err(e),
     };
     rt.host.realizing.pop();
-    if matches!(r, Ok(o) if unsafe { tag(o as O) } == 0) {
-        let e = rt.elab();
-        let made: std::rc::Rc<[Name]> = e.effects.consts.get(consts..).unwrap_or_default().iter().map(|c| c.name)
-            .chain(e.aux_decls.get(aux..).unwrap_or_default().iter().map(|d| d.name)).collect();
-        e.realized_consts.extend(made.iter().copied());
-        for &m in made.iter() { e.note_realization_owner(m, for_const); }
-        e.realized_by.insert(n, made);
-    }
+    let realized = matches!(r, Ok(o) if unsafe { tag(o as O) } == 0);
     super::boundary::set_core_decl_ngen(a[6] as O, caller_gen);
     let advanced = advance_decl_ngen(a[6] as O);
     rt.elab().note_realized(n);
@@ -6078,6 +6105,17 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
     })();
     rt.elab().m.leave_record_layer(layer);
     dec(env0);
+    // The realization's constants, records (the metadata just taken among them) and output are its memo.
+    if realized {
+        rt.elab().memoize_realization(n, start);
+        let e = rt.elab();
+        let made = e.realized_by[&n].consts.clone();
+        for &m in made.iter() { e.note_realization_owner(m, for_const); }
+        let f = super::fun(rt, "Leap.realizationOutput");
+        let output = State(rt.call_borrowing(f, &[unsafe { *cell_val(a[6] as O) } as u64, output_start.0 as u64])? as O);
+        let output = RealizationOutput(State(retain_value(rt, output.0)?));
+        rt.elab().realized_by.get_mut(&n).expect("the realization just memoized").output = Some(output);
+    }
     result
 }
 
