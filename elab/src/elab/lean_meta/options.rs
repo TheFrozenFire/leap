@@ -336,8 +336,8 @@ pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, 
 }
 
 pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> R<T>) -> R<T> {
-    // What Lean code dropped with an environment the caller went back from (`SavedState.restore`) leaves before the
-    // work, which takes its records in a layer of its own and makes its constants in the caller's environment
+    // The records of what Lean code dropped with an environment the caller went back from (`SavedState.restore`) leave
+    // before the work, which takes its records in a layer of its own; the engine does not see its constants
     // (`enter_caller`).
     let env = unsafe { ctor_get(*cell_val(state), 0) };
     if env::engine_environment(env) {
@@ -369,11 +369,9 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     });
     // Inside a Lean command, the Lean code the native elaborator runs changes the caller's environment.
     let in_command = engine && rt.host.command && super::file_build();
-    let result = super::enter_caller(rt, state).and_then(|branch| {
-        let r = super::overlay::with(rt, env, |rt| if in_command { env::with_caller_extensions(rt, state, run) } else { run(rt) });
-        super::leave_caller(rt, branch);
-        r
-    });
+    let view = super::enter_caller(rt, state);
+    let result = super::overlay::with(rt, env, |rt| if in_command { env::with_caller_extensions(rt, state, run) } else { run(rt) });
+    super::leave_caller(rt, view);
     if engine {
         env::adopt_frames_epoch(rt, state);
     }

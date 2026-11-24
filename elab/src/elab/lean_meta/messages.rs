@@ -404,7 +404,7 @@ pub(super) fn run_frame<C: Core>(
         let ref_stx = syntax::to_lean(&mut rt.host, reference);
         let epoch0 = rt.host.exts.epoch();
         let spec = env::State(frame::spec(rt, frame::FrameIn { lctx, roots, ref_stx, command: false })?);
-        let out = super::in_branch(rt, epoch0, |rt| run(rt, spec.0))? as O;
+        let out = run(rt, spec.0)? as O;
         let env0 = env::State::retain(unsafe { ctor_get(spec.0, frame::SPEC_ENV) });
         let ran = frame::finish(rt, &env0, out, epoch0)?;
         match ran.result {

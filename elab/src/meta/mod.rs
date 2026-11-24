@@ -1144,6 +1144,9 @@ pub struct ViewSaved {
     qlog: Option<Box<crate::qlog::QLog>>,
 }
 
+/// Constants of the module hidden from the engine's work for a Lean environment (`Meta::replace_branch_hidden`).
+pub type BranchHidden = std::rc::Rc<rustc_hash::FxHashSet<Name>>;
+
 pub struct Meta {
     /// Use the module's exported constant view for a scoped comparison.
     exported_lookup: bool,
@@ -1234,6 +1237,9 @@ pub struct Meta {
     /// command added), and by `is_hidden`'s rule the auxiliary constants Lean makes under its name.
     pub hidden: Option<Name>,
     pub hidden_added: Vec<Name>,
+    /// The constants of the module that Lean code's environment the engine works for does not see: bound in an
+    /// environment it went back from (`SavedState.restore`), they are not found until it sees them again.
+    branch_hidden: BranchHidden,
     /// Instances instance search does not find: in a declaration replayed against its module, the instances the
     /// module declares from the declaration's position on (the corpus line's `laterInstances`).
     pub hidden_instances: rustc_hash::FxHashSet<Name>,
@@ -1439,6 +1445,7 @@ impl Meta {
             inst_trie: discr::Trie::new(),
             hidden: None,
             hidden_added: Vec::new(),
+            branch_hidden: BranchHidden::default(),
             hidden_instances: Default::default(),
             aux: aux::AuxDecls::default(),
             caches: Default::default(),
@@ -1577,6 +1584,9 @@ impl Meta {
 
     /// A constant visible to the elaborator.
     pub fn find(&self, n: Name) -> Option<&crate::env::Const> {
+        if self.branch_hides(n) {
+            return None;
+        }
         if !self.aux.is_empty()
             && let Some(entry) = self.aux.entry(n)
         {
@@ -1627,6 +1637,26 @@ impl Meta {
     pub fn hidden_names(&self) -> impl Iterator<Item = Name> + '_ {
         self.hidden.into_iter().chain(self.hidden_added.iter().copied())
     }
+    /// Whether the environment of the Lean code the engine works for does not see constant `n` of the module.
+    #[inline]
+    pub fn branch_hides(&self, n: Name) -> bool {
+        !self.branch_hidden.is_empty() && self.branch_hidden.contains(&n)
+    }
+    /// Work for Lean code whose environment does not see `hidden` from now on; the set before. What the engine found
+    /// and cached under another set is stale.
+    pub fn replace_branch_hidden(&mut self, hidden: BranchHidden) -> BranchHidden {
+        if !std::rc::Rc::ptr_eq(&hidden, &self.branch_hidden) && (!hidden.is_empty() || !self.branch_hidden.is_empty()) && hidden != self.branch_hidden {
+            self.environment_generation += 1;
+        }
+        std::mem::replace(&mut self.branch_hidden, hidden)
+    }
+    /// The view sees constant `n` again: the work added one of its name.
+    pub fn unhide_branch(&mut self, n: Name) {
+        if self.branch_hides(n) {
+            Rc::make_mut(&mut self.branch_hidden).remove(&n);
+            self.environment_generation += 1;
+        }
+    }
     pub(crate) fn set_hidden_names(&mut self, hidden: &[Name]) {
         let head = hidden.first().copied();
         let rest = hidden.get(1..).unwrap_or_default();
@@ -1640,6 +1670,9 @@ impl Meta {
     /// The auxiliary declaration of the current declaration named `n`, without `find`'s bookkeeping; a later one
     /// supersedes an earlier (the axiom a recursive function is while its definition is made).
     pub fn aux_const(&self, n: Name) -> Option<&crate::env::Const> {
+        if self.branch_hides(n) {
+            return None;
+        }
         self.aux.entry(n)?.get(self.exported_lookup)
     }
     /// Whether `n` is the declaration being elaborated or an auxiliary its elaboration creates
