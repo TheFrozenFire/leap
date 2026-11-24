@@ -867,8 +867,6 @@ impl<C: Core> Elab<C> {
         } else {
             self.m.reset();
             self.reset_generation += 1;
-            // Discarded declaration terms need no resident pages while compilation or kernel checking runs.
-            self.m.st().ex.release_unused_pages();
         }
         // A file's declaration elaborates with its scope's options.
         if self.in_file {
