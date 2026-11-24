@@ -101,11 +101,14 @@ impl<C: Core> Elab<C> {
     pub fn unfold_eqn_for(&mut self, c: Name, non_rec: bool) -> R<Option<Name>> {
         let name = self.eq_like_name(c, "eq_def");
         let realizes = self.realizes(name);
+        let start = self.realization_start();
         let r = self.in_empty_lctx(|me| me.with_exporting(false, |me| {
             me.without_tactic_hygiene(|me| me.unfold_eqn_for_core(c, non_rec))
         }))?;
         if realizes && r.is_some() {
-            self.realized_on_branch(name);
+            self.realized_on_branch(name, start);
+        } else if !realizes {
+            self.note_replay(name);
         }
         Ok(r)
     }
@@ -166,9 +169,10 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// Lean's `realizeConst` of `n` done: it is on the branch, and the caller's generator moves past a child
-    /// (`wrapAsyncAsSnapshot`).
-    pub(in crate::elab) fn realized_on_branch(&mut self, n: Name) {
+    /// Lean's `realizeConst` of `n`, begun at `start`, done: memoized, on the branch, and the caller's generator moves
+    /// past a child (`wrapAsyncAsSnapshot`).
+    pub(in crate::elab) fn realized_on_branch(&mut self, n: Name, start: crate::elab::RealizationStart) {
+        self.memoize_realization(n, start);
         self.note_realized(n);
         self.aux_name_idx += 1;
     }
@@ -496,7 +500,8 @@ impl<C: Core> Elab<C> {
         if let Some(eqs) = &r {
             if realizes {
                 for &n in eqs {
-                    self.realized_on_branch(n);
+                    self.note_realized(n);
+                    self.aux_name_idx += 1;
                 }
             }
             self.register_eqn_thms(c, eqs);
