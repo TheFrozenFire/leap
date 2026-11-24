@@ -101,7 +101,9 @@ summary { cursor: pointer; color: var(--ink-2); font-size: 12.5px; }
   <h2>Memory against stock</h2>
   <h3 style="margin:0 0 8px">Peak PSS of full project builds (GiB)</h3>
   <div class="grid small" id="memory"></div>
-  <h3 style="margin:16px 0 8px">Peak memory of the landing guard closures (GiB; anonymous memory of the build's cgroup)</h3>
+  <h3 style="margin:16px 0 8px">Peak PSS of the landing guard closures' builds (GiB; the process tree, file-backed pages such as mapped .olean files included)</h3>
+  <div class="grid small" id="guardpss"></div>
+  <h3 style="margin:16px 0 8px">Peak anonymous memory of the landing guard closures' builds (GiB; the build's cgroup, file-backed pages excluded)</h3>
   <div class="grid small" id="guardmem"></div>
 </main>
 <script>
@@ -326,13 +328,15 @@ function render() {
 
   // Ours against stock, per project, as small multiples.
   function versus(boxId, list, get, unit, opt = {}) {
+    // The latest run of each side, for the ratio, is the latest run that measured both.
     const box = document.getElementById(boxId); box.replaceChildren();
     for (const [k, n] of PROJECTS) {
       const cc = card(box, n);
       const s = [{ key: 'ours', name: 'leap', color: '--s1' }, { key: 'stock', name: 'stock', color: '--stock', dash: true }];
-      const [o, or] = latest(opt.all || list, r => get(r, k, 'ours')), [st] = latest(opt.all || list, r => get(r, k, 'stock'));
+      const [o] = latest(opt.all || list, r => get(r, k, 'ours')), [st] = latest(opt.all || list, r => get(r, k, 'stock'));
+      const [both] = latest(opt.all || list, r => get(r, k, 'ours') != null && get(r, k, 'stock') != null ? [get(r, k, 'ours'), get(r, k, 'stock')] : null);
       const items = [{ label: 'leap', color: '--s1', value: o != null ? opt.value(o) : '–' }, { label: 'stock', color: '--stock', value: st != null ? opt.value(st) : '–' }];
-      if (o != null && st != null) items.push({ label: opt.ratioLabel, value: opt.ratio(o, st) });
+      if (both) items.push({ label: opt.ratioLabel, value: opt.ratio(...both) });
       tiles(cc, items);
       lineChart(cc, list.map(r => row(r, { ours: get(r, k, 'ours'), stock: get(r, k, 'stock') }, { ours: opt.note ? opt.note(r) : '', stock: '' })), s, { value: opt.value, height: 150, zero: true });
     }
@@ -373,6 +377,8 @@ function render() {
     }
   }
 
+  versus('guardpss', V, (r, k, side) => r.guards[k] ? r.guards[k][side === 'ours' ? 'peakPss' : 'stockPeakPss'] / 2 ** 30 || null : null, 'GiB',
+    { all: DATA.validate, value: v => fmt(v, 2), ratioLabel: 'leap ÷ stock', ratio: (o, s) => `${fmt(o / s, 2)}×` });
   versus('guardmem', V, (r, k, side) => r.guards[k] ? r.guards[k][side === 'ours' ? 'peakCgroup' : 'stockPeakCgroup'] / 2 ** 30 || null : null, 'GiB',
     { all: DATA.validate, value: v => fmt(v, 2), ratioLabel: 'leap ÷ stock', ratio: (o, s) => `${fmt(o / s, 2)}×` });
 }

@@ -666,6 +666,8 @@ pub(crate) fn canonical_string_package(t: &Terms, env: &Environment) -> bool {
     string_schema::supported(t, env, Known::new(env))
 }
 
+const EAGER_REDUCE_NAME: &str = "eagerReduce";
+
 /// Names the engine treats specially, resolved once per engine.
 #[derive(Clone, Copy)]
 struct Known {
@@ -700,7 +702,7 @@ impl Known {
             list_cons: name("List.cons"),
             bool_true: name("Bool.true"),
             bool_false: name("Bool.false"),
-            eager_reduce: name("eagerReduce"),
+            eager_reduce: name(EAGER_REDUCE_NAME),
         }
     }
 }
@@ -715,6 +717,16 @@ pub(crate) fn recursor_dependency_names(env: &Environment) -> (
         [known.nat, known.nat_zero, known.nat_succ, known.bool_true, known.bool_false],
         [known.string_of_list, known.list_nil, known.char_],
         [known.list_cons, known.char_of_nat],
+    )
+}
+
+/// Resolve the dependency slots for natural and string literals.
+pub(crate) fn literal_dependency_names(env: &Environment) -> ([Option<Name>; 3], [Option<Name>; 10]) {
+    let known = Known::new(env);
+    (
+        [known.nat, known.nat_zero, known.nat_succ],
+        [known.string, known.string_of_list, known.char_, known.char_of_nat,
+            known.list, known.list_nil, known.list_cons, known.nat, known.nat_zero, known.nat_succ],
     )
 }
 
@@ -757,6 +769,10 @@ fn nat_op(name: &str) -> Option<NatOp> {
         "shiftRight" => NatOp::ShiftRight,
         _ => return None,
     })
+}
+
+pub(crate) fn named_reduction(name: &str) -> bool {
+    name == EAGER_REDUCE_NAME || nat_op(name).is_some()
 }
 
 /// Lean's default bound, in bytes, on the numerals its kernel computes by
