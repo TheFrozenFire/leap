@@ -1079,8 +1079,7 @@ fn set_mctx(ms_ref: O, m: O) {
 /// `callback` for a simproc a native simp tactic uses: in a `SimpM` context made for the call (`Leap.simpCallbackEnv`)
 /// over the engine's state, the run's own synchronized versions set aside meanwhile.
 fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Expr) -> R<Result<O, String>> {
-    let outer = std::mem::take(&mut rt.host.sync.versions);
-    let outer_depth = std::mem::replace(&mut rt.host.sync.depth, 0);
+    let outer = rt.host.sync.suspend();
     let r = (|| -> R<Result<O, String>> {
         let ctx = unsafe { &mut *ctx };
         let mut roots = vec![root];
@@ -1146,11 +1145,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
         super::messages::finish_core(rt, initial_messages, objs[6])?;
         result
     })();
-    for v in rt.host.sync.versions.drain(..) {
-        dec(v.obj);
-    }
-    rt.host.sync.versions = outer;
-    rt.host.sync.depth = outer_depth;
+    rt.host.sync.resume(outer);
     r
 }
 

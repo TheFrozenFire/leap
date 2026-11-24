@@ -353,7 +353,7 @@ struct TaskContext<C: Core> {
 struct TaskElaboration<C: Core> {
     term: crate::elab::app::TaskTerm,
     registers: crate::meta::TaskRegisters,
-    renamed: Vec<(O, Option<u32>, bool)>,
+    renamed: handles::Renames,
     lmvar_log: Vec<u32>,
     lmvar_logged: rustc_hash::FxHashSet<u32>,
     sync: state::Sync<C>,
@@ -364,7 +364,7 @@ impl<C: Core> TaskElaboration<C> {
     fn fork(rt: &Rt<MetaHost<C>>) -> Self {
         let h = &rt.host;
         let el = h.elab_ref();
-        TaskElaboration { term: el.new_task_term(), registers: el.m.new_task_registers(), renamed: Vec::new(),
+        TaskElaboration { term: el.new_task_term(), registers: el.m.new_task_registers(), renamed: Default::default(),
             lmvar_log: Vec::new(), lmvar_logged: Default::default(), sync: h.sync.fork() }
     }
 }
@@ -1666,12 +1666,10 @@ impl<C: Core> Meta<C> {
         rt.host.command = false;
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()));
         if rt.elab().reset_generation == generation {
-            state::restore_version(rt, 0);
+            state::restore_base(rt);
             rt.elab().m.set_lctx(lctx);
         }
-        for v in rt.host.sync.versions.drain(..) {
-            dec(v.obj);
-        }
+        rt.host.sync.clear();
         // The constants Lean code added that the command's environment does not keep, and the extension states of
         // the commands it elaborated natively that it does not keep: the environment of a command that declines or
         // traps is discarded (the one it started from is kept), and the one a command leaves, with or without errors,
@@ -2673,8 +2671,7 @@ impl<C: Core> Meta<C> {
     fn lean_meta_term_run(&mut self, kind: &str, stx: &Stx, expected: Option<crate::expr::Expr>, fs: &[u32]) -> Option<R<crate::expr::Expr>> {
         // A term the native elaborator elaborates on behalf of Lean code: that run's metavariable contexts wait, and
         // this one takes macro scopes from where the Lean code is.
-        let outer = std::mem::take(&mut self.rt.host.sync.versions);
-        let outer_depth = std::mem::replace(&mut self.rt.host.sync.depth, 0);
+        let outer = self.rt.host.sync.suspend();
         let core_state = self.rt.host.core_state.get();
         if let Some(s) = core_state {
             frame::take_macro_scope(s);
@@ -2689,16 +2686,14 @@ impl<C: Core> Meta<C> {
             if !matches!(r, Ok(TermOut::Term(_) | TermOut::AbortTactic)) {
                 // Initializing the empty Lean context can fail before creating a version.
                 if !self.rt.host.sync.versions.is_empty() {
-                    state::restore_version(&mut self.rt, 0);
+                    state::restore_base(&mut self.rt);
                 }
                 self.rt.elab().m.set_transparency(transparency);
             }
             // The local context is `TermElabM`'s reader: whatever the elaborator ran under (`withLocalDecl`), its
             // caller continues in its own.
             self.rt.elab().m.set_lctx(lctx);
-            for v in self.rt.host.sync.versions.drain(..) {
-                dec(v.obj);
-            }
+            self.rt.host.sync.clear();
             match r {
                 Ok(TermOut::Unsupported) => continue,
                 Ok(TermOut::Term(e)) => out = Some(Ok(e)),
@@ -2717,8 +2712,7 @@ impl<C: Core> Meta<C> {
         }
         // The run's `MetaM` transparency is its own: the engine's is the caller's again.
         self.rt.elab().m.set_transparency(transparency);
-        self.rt.host.sync.versions = outer;
-        self.rt.host.sync.depth = outer_depth;
+        self.rt.host.sync.resume(outer);
         if let Some(s) = core_state {
             frame::give_macro_scope(s);
         }
