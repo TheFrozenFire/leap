@@ -168,6 +168,9 @@ if [ "$role" != kernel ]; then
   vm_ssh "$id" "rm -rf $B && mkdir -p $B && cat > $B/build.sh" <<EOF
 echo \$\$ > $B/pgid
 . /home/agent/.remote-env
+# One build at a time on the VM: a shared VM's slots would otherwise link leap-elab (fat LTO, several GB) at once.
+exec 9> /home/agent/.remote-jobs/build.lock
+flock 9
 cd '$top/elab' && { $cargo && (cd lean-meta && lake build -q) && { [ ! -e native.sh ] || ./native.sh; }; } > $B/log 2>&1 || { cat $B/log >&2; false; }
 echo \$? > $B/status.tmp && mv $B/status.tmp $B/status
 EOF
