@@ -290,7 +290,7 @@ fn reset_releases_auxiliary_constant_objects_and_keeps_imported_constant_version
     let imported = mk_string("imported constant");
     let mut exts = Exts::default();
     inc(local);
-    exts.consts.insert(1, local);
+    exts.consts.insert(1, (ConstVersion { kind: 2, ty: crate::expr::Expr(0), value: None }, local));
     exts.imported_consts.insert((2, false), imported);
     exts.forget_terms();
     assert!(exts.consts.is_empty());
