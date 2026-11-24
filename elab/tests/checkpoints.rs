@@ -441,6 +441,16 @@ fn messages_format_in_their_logged_scope() {
     assert_eq!(messages, include_str!("fixtures/scoped_notation_messages.messages"));
 }
 
+/// Lean's `grind norm` handler and the native `simp` attribute make a preprocessed or inverted statement's auxiliary
+/// lemma as stock does: Lean code's lemmas are the module's, the two share the lemma cache, and each names its new
+/// lemmas past those the other made.
+#[test]
+fn grind_and_simp_share_aux_lemmas() {
+    let project = check_project(&[("CompPoly", include_str!("fixtures/inverted_aux_lemmas.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    assert_eq!(messages, include_str!("fixtures/inverted_aux_lemmas.messages"));
+}
+
 /// A fixture imports any module of its pinned project's environment, aggregators such as `Lean` included.
 #[test]
 fn fixture_imports_lean() {
