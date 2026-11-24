@@ -773,6 +773,18 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `addConstInfo`: the constant `c` at its level parameters, elaborated at `stx`.
+    pub(super) fn add_const_info(&mut self, stx: &Syntax, c: Name) {
+        if !self.info.enabled {
+            return;
+        }
+        let Some(k) = self.m.find(c) else { return };
+        let lparams = k.lparams.clone();
+        let us: Vec<_> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+        let e = self.m.st().cnst(c, &us);
+        self.add_term_info(stx, e, None, None, super::info_tree::Elaborator::Anonymous, false);
+    }
+
     /// `elabAttr`'s declaration of the identifier `ident`: `realizeGlobalConstWithInfos` (its preresolved
     /// constants, else the global constants it resolves to without field projections), else a builtin simproc of
     /// that name (so that `attribute [-simp]` can disable one), else `throwUnknownConstantAt`; then
@@ -789,6 +801,10 @@ impl<C: Core> Elab<C> {
             pre
         };
         let decls = if !decls.is_empty() {
+            // `realizeGlobalConstWithInfos`' `addConstInfo` for each.
+            for &d in &decls {
+                self.add_const_info(ident, d);
+            }
             decls
         } else {
             let name = self.m.st().names.erase_macro_scopes(n);
