@@ -1866,13 +1866,13 @@ mod prefix_tests {
             let c3 = to_ctx(rt, copy).unwrap();
             assert_eq!(rt.elab().m.ctx_fvars(c3), rt.elab().m.ctx_fvars(c2));
             assert_eq!(rt.elab().m.ctx_named(c3), rt.elab().m.ctx_named(c2));
-            // A context that renames an earlier declaration keeps the last slot, not the prefix.
+            // A context that renames an earlier declaration keeps the last slot, and only the prefix before it.
             let rename = rt.find(lean_rt::images::mk_name("Lean.LocalContext.setUserName")).unwrap();
             let w = lean_rt::images::mk_name("w");
             mark_persistent(w);
             inc(l2);
             let renamed = call(rt, rename, &[l2 as u64, ids[0] as u64, w as u64]).unwrap();
-            assert_eq!(rt.host.sync.converted_prefix(&slots(renamed)), None);
+            assert_eq!(rt.host.sync.converted_prefix(&slots(renamed)), Some((40, c0)));
             let c4 = to_ctx(rt, renamed).unwrap();
             let named = rt.elab().m.ctx_named(c4);
             assert_eq!(named[40], (ys[0], rt.elab().m.n("w")));
