@@ -310,7 +310,7 @@ impl<C: Core> Elab<C> {
         // The realization's additions to the module-local caches (`matcherExt`, `sparseCasesOnCacheExt`,
         // `auxLemmasExt`: `asyncMode := .local`) stay in its environment branch.
         let (matchers, aux_lemmas) = (self.module_matchers.len(), self.module_aux_lemmas.len());
-        let (consts, aux) = (self.effects.consts.len(), self.aux_decls.len());
+        let start = self.realization_start();
         // Its records are the module's, as its constants are: in the engine and among the command's effects.
         let layer = self.m.enter_record_layer(crate::record::MODULE_LAYER);
         let entries_layer = self.effects.entries.enter_layer(crate::record::MODULE_LAYER);
@@ -321,16 +321,14 @@ impl<C: Core> Elab<C> {
         self.effects.entries.leave_layer(entries_layer);
         self.m.leave_record_layer(layer);
         if fresh && r.is_ok() {
-            let made: std::rc::Rc<[Name]> = self.effects.consts.get(consts..).unwrap_or_default().iter().map(|c| c.name)
-                .chain(self.aux_decls.get(aux..).unwrap_or_default().iter().map(|d| d.name)).collect();
-            self.realized_consts.extend(made.iter().copied());
+            self.memoize_realization(key, start);
             // What the realization made lives in the context its key was realized for.
             if let Some(&owner) = self.realized_for.get(&key) {
+                let made = self.realized_by[&key].consts.clone();
                 for &n in made.iter() { self.note_realization_owner(n, owner); }
             }
-            self.realized_by.insert(key, made);
         }
-        let replayed = if fresh { None } else { self.realized_by.get(&key).cloned() };
+        let replayed = if fresh { None } else { self.realized_by.get(&key).map(|r| r.consts.clone()) };
         if let Some(made) = &replayed {
             self.replayed.extend(made.iter().copied());
         }

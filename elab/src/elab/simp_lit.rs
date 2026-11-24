@@ -138,8 +138,8 @@ impl<C: Core> Elab<C> {
                     "Div" => if y.is_zero() { y } else { x / y },
                     "Mod" => if y.is_zero() { x } else { x % y },
                     "Pow" => {
-                        let m = y.to_u64().filter(|&m| m <= self.m.opts().exponentiation_threshold)?;
-                        num_traits::pow(x, m as usize)
+                        if !self.m.check_exponent(&y, ctx.cfg.warn_exponents) { return None; }
+                        num_traits::pow(x, y.to_usize()?)
                     }
                     "And" => x & y,
                     "Or" => x | y,
@@ -153,8 +153,9 @@ impl<C: Core> Elab<C> {
             if op == "Pow" {
                 if self.typed(&a, &[0, 2], int) && self.typed(&a, &[1], nat) && self.simproc_on(ctx, "Int.reducePow") {
                     let x = self.lit_int(a[4])?;
-                    let m = self.lit_nat(a[5])?.to_u64().filter(|&m| m <= self.m.opts().exponentiation_threshold)?;
-                    return Some(self.int_lit_expr(num_traits::pow(x, m as usize)));
+                    let m = self.lit_nat(a[5])?;
+                    if !self.m.check_exponent(&m, ctx.cfg.warn_exponents) { return None; }
+                    return Some(self.int_lit_expr(num_traits::pow(x, m.to_usize()?)));
                 }
                 return None;
             }

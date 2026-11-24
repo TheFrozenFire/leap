@@ -524,6 +524,7 @@ impl<C: Core> Elab<C> {
         self.realized_by.clear();
         self.realized_consts.clear();
         self.held_realizations.clear();
+        self.held_records.clear();
         self.file_namespaces.clear();
         self.new_namespaces.clear();
         self.new_entries.clear();
@@ -1234,8 +1235,17 @@ impl<C: Core> Elab<C> {
         let view_ref = views[0].d.clone();
         self.warn_if_uses_sorry(&view_ref, &block.iter().collect::<Vec<_>>())?;
         if let Err(e) = self.m.declare_inductive(&block) {
+            // `addDecl` throws the kernel's exception (`KernelException.toMessageData`), from its report in a file
+            // build.
+            let report = self.m.take_kernel_report();
             self.add_block_as_axiom(&block);
-            return Err(Ex::Error(e.into()));
+            return match report {
+                Some(rep) if super::lean_meta::in_file_build() => {
+                    super::lean_meta::log_kernel_refusal(self, &view_ref, &rep)?;
+                    Err(Ex::Abort)
+                }
+                _ => Err(Ex::Error(e.into())),
+            };
         }
         // `elabInductiveViews` compiles the types before their constructions; a `meta` type and its constructors are
         // `meta` (`inductiveSyntaxToView`, `structureSyntaxToView`).
