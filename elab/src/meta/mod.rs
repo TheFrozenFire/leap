@@ -1240,6 +1240,8 @@ pub struct Meta {
     /// The constants of the module that Lean code's environment the engine works for does not see: bound in an
     /// environment it went back from (`SavedState.restore`), they are not found until it sees them again.
     branch_hidden: BranchHidden,
+    /// Whether `branch_hidden` hides any constant, read by every lookup.
+    branch_hiding: bool,
     /// Instances instance search does not find: in a declaration replayed against its module, the instances the
     /// module declares from the declaration's position on (the corpus line's `laterInstances`).
     pub hidden_instances: rustc_hash::FxHashSet<Name>,
@@ -1448,6 +1450,7 @@ impl Meta {
             hidden: None,
             hidden_added: Vec::new(),
             branch_hidden: BranchHidden::default(),
+            branch_hiding: false,
             hidden_instances: Default::default(),
             aux: aux::AuxDecls::default(),
             caches: Default::default(),
@@ -1643,7 +1646,7 @@ impl Meta {
     /// Whether the environment of the Lean code the engine works for does not see constant `n` of the module.
     #[inline]
     pub fn branch_hides(&self, n: Name) -> bool {
-        !self.branch_hidden.is_empty() && self.branch_hidden.contains(&n)
+        self.branch_hiding && self.branch_hidden.contains(&n)
     }
     /// Work for Lean code whose environment does not see `hidden` from now on; the set before. What the engine found
     /// and cached under another set is stale.
@@ -1651,12 +1654,14 @@ impl Meta {
         if !std::rc::Rc::ptr_eq(&hidden, &self.branch_hidden) && (!hidden.is_empty() || !self.branch_hidden.is_empty()) && hidden != self.branch_hidden {
             self.environment_generation += 1;
         }
+        self.branch_hiding = !hidden.is_empty();
         std::mem::replace(&mut self.branch_hidden, hidden)
     }
     /// The view sees constant `n` again: the work added one of its name.
     pub fn unhide_branch(&mut self, n: Name) {
         if self.branch_hides(n) {
             Rc::make_mut(&mut self.branch_hidden).remove(&n);
+            self.branch_hiding = !self.branch_hidden.is_empty();
             self.environment_generation += 1;
         }
     }
