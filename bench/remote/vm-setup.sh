@@ -144,7 +144,10 @@ def free():
 
 
 def newest(p):
-    t = os.lstat(p).st_mtime
+    try:
+        t = os.lstat(p).st_mtime
+    except FileNotFoundError:
+        return 0
     for root, dirs, files in os.walk(p):
         for n in dirs + files:
             try:
@@ -155,18 +158,25 @@ def newest(p):
 
 
 cands = []  # (last use, path)
+
+
+def add(p):
+    # Other slots' jobs write and rename files while this runs: one gone by now is no candidate.
+    try:
+        st = os.lstat(p)
+    except FileNotFoundError:
+        return
+    cands.append((max(st.st_atime, st.st_mtime), p))
+
+
 for root, dirs, files in os.walk(f'{H}/leap-cache'):
     for f in files:
-        p = os.path.join(root, f)
-        st = os.lstat(p)
-        cands.append((max(st.st_atime, st.st_mtime), p))
+        add(os.path.join(root, f))
 for root, dirs, files in os.walk(S):
     dirs[:] = [d for d in dirs if d not in ('.lake', '.git', 'target')]
     for f in files:
         if '.kernelbase' in f:
-            p = os.path.join(root, f)
-            st = os.lstat(p)
-            cands.append((max(st.st_atime, st.st_mtime), p))
+            add(os.path.join(root, f))
 worktrees, builds = [], {}  # a worktree's build directories: path -> its worktree
 out = subprocess.run(['git', '-C', f'{H}/code/leap', 'worktree', 'list', '--porcelain'], capture_output=True, text=True).stdout
 for wt in [l[len('worktree '):] for l in out.splitlines() if l.startswith('worktree ')][1:]:
