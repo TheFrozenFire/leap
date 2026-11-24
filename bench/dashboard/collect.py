@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """collect.py: the progress dashboard's collector. Scans the finished runs of the validation lane
 (~/code/leap-scratch/validate, with its full builds' wall times against stock's in stock-wall), the dependency lane
-(validate-deps), the Lean test suite (lean-tests/runs) and the 8-CPU wall-time ground truth (ground-truth), appends one record per run not yet collected to the append-only history
+(validate-deps) and the Lean test suite (lean-tests/runs), appends one record per run not yet collected to the append-only history
 ~/sites/leap/data/history.ndjson, and regenerates the page from the whole history into the web root
 ~/sites/leap/current (index.html beside this script, and data.json). Every lane runs it at its end; a first run
 backfills every finished run on disk. Reads nothing but those directories' boards and outputs."""
@@ -214,30 +214,6 @@ def lean_tests(out):
             'commitTime': commit_time(sha), 'dirs': dirs}
 
 
-def ground_truth(out):
-    sha_short = out.name.split('-')[1]
-    sha = subprocess.run(['git', '-C', str(REPO), 'rev-parse', '--verify', '-q', f'{sha_short}^{{commit}}'],
-                         capture_output=True, text=True).stdout.strip() or sha_short
-    rows = [json.loads(l) for l in text(out / 'wall.jsonl').splitlines()]
-    spans = {}
-    for line in text(out / 'report.txt').splitlines():
-        cells = [c.strip() for c in line.strip().strip('|').split('|')]
-        if len(cells) >= 5 and cells[1] in ('ours', 'stock') and number(cells[4]) is not None:
-            spans[(cells[0], cells[1])] = number(cells[4])
-    projects = {}
-    for p in dict.fromkeys(r['project'] for r in rows):
-        r = {}
-        for side in ('ours', 'stock'):
-            walls = [x['wall'] for x in rows if x['project'] == p and x['side'] == side and x['status'] == 0]
-            if walls:
-                r[f'{side}Wall'] = statistics.median(walls)
-            if (p, side) in spans:
-                r[f'{side}Span'] = spans[(p, side)]
-        projects[p] = r
-    return {'source': 'wall', 'run': out.name, 'time': iso(out / 'report.txt'), 'revision': sha,
-            'commitTime': commit_time(sha), 'projects': projects}
-
-
 def finished_runs():
     """(source, directory, reader) of every finished run on disk."""
     now = time.time()
@@ -255,9 +231,6 @@ def finished_runs():
         if RUN.match(d.name) and board.is_file() and \
                 ((d / 'finished').exists() or now - board.stat().st_mtime > DAILY_DONE):
             yield 'tests', d, lean_tests
-    for d in sorted((SCRATCH / 'ground-truth').iterdir()):
-        if re.match(r'^\d{4}-[0-9a-f]{9}$', d.name) and (d / 'report.txt').is_file():
-            yield 'wall', d, ground_truth
 
 
 def atomic_write(path, content):

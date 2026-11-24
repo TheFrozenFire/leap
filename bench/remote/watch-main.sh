@@ -6,14 +6,31 @@
 # temporary worktree at the head, as systemd user unit validate-lane-SHORT) into
 # ~/code/leap-scratch/validate/MMDD-HHMM-SHORT. Every five minutes it fast-forwards the shared checkout ~/code/leap,
 # whose bench/remote scripts the workers run, to origin/main. Every ten minutes it keeps the host's disk above 350 GB
-# free (host-disk.sh) and warns when the plan's compute runs low (budget_warn); every minute it keeps the pool's VMs'
-# lifetimes long (pool_keepalive). Runs as the user service validate-watch.
+# free (host-disk.sh), warns when the plan's compute runs low (budget_warn) and measures stock's guard-closure memory
+# again when stale (stock_guard_memory); every minute it keeps the pool's VMs' lifetimes long (pool_keepalive). Runs as
+# the user service validate-watch.
+# stock_guard_memory: stock's peak memory on each project's guard closure (the baseline of validation's guard-closure
+# memory, ~/code/leap-scratch/baseline-run/guard-memory) measured again on a worker VM, in the user unit
+# stock-guard-memory, for the projects whose stored measurement is stale (its key differs: the guards, the project's
+# pins, the samplers changed).
+stock_guard_memory() {
+  local repo=$HOME/code/leap s=$HOME/code/leap-scratch p stale=()
+  systemctl --user is-active -q stock-guard-memory && return 0
+  for p in aeneas comppoly compstark; do
+    [ "$(python3 -B "$repo/bench/file-build/stock-guard-memory.py" key "$p")" = "$(jq -r .key "$s/baseline-run/guard-memory/$p.json" 2> /dev/null)" ] ||
+      stale+=("$p")
+  done
+  [ "${#stale[@]}" = 0 ] || systemd-run --user --unit=stock-guard-memory -q -E PATH="$PATH" -E HOME="$HOME" -p WorkingDirectory="$repo" \
+    bash -c '"$0" python3 -B bench/file-build/stock-guard-memory.py measure "$1" "${@:2}" > "$1.log" 2>&1' \
+    "$repo/bench/remote/remote-run" "$s/baseline-run/guard-memory" "${stale[@]}" || true
+}
+
 main() {
   local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate head short running out runs boards n=0 ff_said= err mismatch why inputs_said=
   source "$repo/bench/remote/lib.sh"
   while :; do
     n=$((n + 1))
-    [ $((n % 10)) != 1 ] || { budget_warn; "$REMOTE_DIR/host-disk.sh" || true; }
+    [ $((n % 10)) != 1 ] || { budget_warn; "$REMOTE_DIR/host-disk.sh" || true; stock_guard_memory; }
     pool_keepalive
     git -C "$repo" fetch -q origin || true
     # Workers run remote-run and land from this checkout: every five minutes it is fast-forwarded to origin/main when it
