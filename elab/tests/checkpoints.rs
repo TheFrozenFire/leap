@@ -105,6 +105,16 @@ fn grind_attribute_after_dropped_records() {
     check_project(&[("CompPoly", include_str!("fixtures/grind_attr_after_dropped_records.lean"))]);
 }
 
+/// The matcher a Lean deriving handler registers (`deriving Ord`'s `mkCasesOnSameCtor`) is the module's, for its
+/// importers, as the one a native handler makes is.
+#[test]
+fn derived_matchers_reach_importers() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/deriving_ord_producer.lean")),
+        ("CompPoly", include_str!("fixtures/deriving_ord_importer.lean")),
+    ]);
+}
+
 /// A project module that imports only Lean sees Lean's notations alone, as stock does, though modules of its project
 /// import Mathlib.
 #[test]
