@@ -502,7 +502,7 @@ pub struct Exts {
     added_at: BoundConstants,
     /// The highest constants epoch the environments of the Lean frames that finished during the running native call
     /// ended at (`Out.env`): what Lean code the native elaborator ran for its Lean caller added and kept. Each
-    /// native callback and each Lean command counts afresh.
+    /// native callback and each Lean command counts afresh, and restoring an extension view brings back the view's.
     pub frames_epoch: usize,
     /// `ConstantInfo`s by constant name.
     pub consts: FxHashMap<u32, O>,
