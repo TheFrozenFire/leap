@@ -24,6 +24,7 @@ ln -s "$s/validate-target" "$wt/elab/target"
 echo "$sha" > "$out/revision"
 "$wt/elab/build.sh" > "$out/build.log" 2>&1
 (cd "$wt/elab/lean-meta" && lake build -q) >> "$out/build.log" 2>&1
+"$wt/elab/native.sh" >> "$out/build.log" 2>&1
 for part in term verification-comppoly verification-compstark verification-aeneas files-comppoly files-compstark files-aeneas rc-check; do
   "$repo/bench/validate-part.sh" "$wt" "$out" "$part"
 done

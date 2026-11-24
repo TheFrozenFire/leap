@@ -18,6 +18,7 @@ shift
 projects=${*:-comppoly compstark aeneas}
 (cd "$elab" && cargo build --release -q)
 (cd "$elab/lean-meta" && lake build -q)
+"$elab/native.sh"
 declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/CompStark [aeneas]=$s/aeneas-lib/backends/lean)
 for p in $projects; do
   export LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$elab/lean-meta/.lake/build/lib/lean"

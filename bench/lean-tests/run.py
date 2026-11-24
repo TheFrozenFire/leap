@@ -312,23 +312,6 @@ def shard_targets(prep, shard, shards, files=()):
     return targets[shard::shards]
 
 
-def prune_native_environments(cache):
-    """Trim linked environment libraries between batches on the daily shard's leased VM."""
-    for path in cache.glob('*.so.tmp*'):
-        path.unlink()
-    libraries = [(p.stat(), p) for p in cache.glob('*.so')]
-    used = sum(st.st_size for st, _ in libraries)
-    free = shutil.disk_usage(Path.home()).free
-    for st, path in sorted(libraries, key=lambda entry: entry[0].st_mtime_ns):
-        if used <= 8 << 30 and free >= 12 << 30:
-            break
-        path.unlink()
-        used -= st.st_size
-        free += st.st_blocks * 512
-    if shutil.disk_usage(Path.home()).free < 12 << 30:
-        raise OSError(errno.ENOSPC, 'No space left on device for the daily shard')
-
-
 def save_result(checkpoints, i, row):
     # remote-run copies immutable numeric directories. The staging name stays outside its filter.
     dest = checkpoints / str(i)
@@ -485,15 +468,11 @@ def build_shard(work, targets, checkpoints, results):
 
     pending = [i for i in range(len(targets)) if i not in results]
     # Three concurrent builds leave room for their native linkers and kernel checkers.
-    # Each batch ends before the next eviction, so active builds keep their libraries.
     # An OOM retry isolates tests so the VM's OOM counter identifies the affected test.
     workers = (1 if oom_retry else 3) if checkpoints else BUILDS
     batch = 2 * workers if checkpoints else max(1, len(pending))
-    cache = Path.home() / '.cache/leap/native/env'
     with ThreadPoolExecutor(workers) as ex:
         for start in range(0, len(pending), batch):
-            if checkpoints:
-                prune_native_environments(cache)
             error = None
             futures = {ex.submit(build_one, i): i for i in pending[start:start + batch]}
             for future in as_completed(futures):
@@ -513,8 +492,6 @@ def build_shard(work, targets, checkpoints, results):
                     print(f'{len(results)} of {len(targets)} tests built', flush=True)
             if error:
                 raise error
-    if checkpoints:
-        prune_native_environments(cache)
 
 
 if __name__ == '__main__':
