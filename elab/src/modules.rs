@@ -608,6 +608,35 @@ mod tests {
         assert_eq!(meta.env.index_of(name), Some(second_copy));
     }
 
+    /// A module whose environment has another's realization only through a private import of its import (Lean's
+    /// import loads it, though names do not resolve to it) adopts that realization rather than declaring its own.
+    #[test]
+    fn realizations_behind_private_imports_are_adopted() {
+        let mut meta = crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let first = meta.st.names.of("First");
+        let middle = meta.st.names.of("Middle");
+        let current = meta.st.names.of("Current");
+        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(),
+            by_name: FxHashMap::default().into(), imports: vec![].into(), is_module: vec![].into(),
+            of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+        let f = modules.add_module(first, &[], true);
+        let m = modules.add_module(middle, &[(f, false, false, false)], true);
+        modules.add_module(current, &[(m, true, false, false)], true);
+        meta.modules = Some(modules);
+        let name = meta.st.names.of("realized");
+        let declaration = Const { name, lparams: vec![], ty: meta.st.prop(), kind: Kind::Axiom, unsafe_: false };
+
+        meta.enter_module(first);
+        meta.add_const(declaration.clone(), Exported::AsIs);
+        let original = meta.env.index_of(name).unwrap();
+        meta.enter_module(current);
+        assert!(!meta.sees_name(name));
+        assert_eq!(meta.loaded_copy(name), Some(original));
+        assert!(meta.adopt_const(&declaration, Exported::AsIs));
+        assert_eq!(meta.env.index_of(name), Some(original));
+        assert!(!meta.env.is_repeated(name));
+    }
+
     #[test]
     fn exposed_body_uses_public_paths_and_all_realizing_owners() {
         let mut st = Store::empty();
@@ -1305,6 +1334,11 @@ impl Modules {
     pub fn visible(&self, m: u32) -> ModuleSet {
         let access = if self.is_module(m) { ImportAccess::All } else { ImportAccess::Legacy };
         self.import_closure(m, access, true)
+    }
+    /// The modules `m`'s environment has: its whole import closure, which Lean's import loads whatever each import's
+    /// visibility, as the kernel's view of `m` does.
+    pub fn loaded(&self, m: u32) -> ModuleSet {
+        self.import_closure(m, ImportAccess::Legacy, false)
     }
     fn import_closure(&self, m: u32, level: ImportAccess, exported: bool) -> ModuleSet {
         let key = (m, level, exported);

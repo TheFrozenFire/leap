@@ -1059,7 +1059,7 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     let own: rustc_hash::FxHashSet<crate::name::Name> = consts.iter().map(|c| c.name).collect();
     for n in mentioned(&cx.e.m.st, &consts) {
         let names = &cx.e.m.st.names;
-        if own.contains(&n) || cx.e.m.sees_name(n) || names.last_str(n) != Some("else_eq") {
+        if own.contains(&n) || cx.e.m.loaded_copy(n).is_some() || names.last_str(n) != Some("else_eq") {
             continue;
         }
         let s = names.prefix(n);
@@ -1072,9 +1072,9 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     let mut adopted = Vec::new();
     for c in consts {
         let f = form.get(&c.name).copied().unwrap_or(Exported::AsIs);
-        // A visible realization can also belong to the stand-in, as Lean's import merges them.
-        if meta.sees_name(c.name)
-            && let Some((i, k)) = meta.env.get_indexed(c.name).map(|(i, k)| (i, k.clone()))
+        // A realization the module's environment has can also belong to the stand-in, as Lean's import merges them.
+        if let Some(i) = meta.loaded_copy(c.name)
+            && let k = meta.env.at(i).clone()
         {
             let modules = meta.modules.as_mut().expect("the build's modules");
             let m = modules.current.expect("the stand-in module");

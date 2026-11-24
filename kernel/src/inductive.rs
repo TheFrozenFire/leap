@@ -1207,6 +1207,13 @@ fn check_ctor(
         if count < np {
             let p = params[count];
             let pt = ck.annotation(p);
+            // A domain that differs from the former's parameter type must be
+            // a type at the former's parameters, not only convertible to it.
+            // Lean's kernel compares the two by conversion alone, so it also
+            // accepts domains that are ill-typed there and convert by δ.
+            if a != pt {
+                ck.infer_sort(a, true)?;
+            }
             if !ck.defeq(a, pt)? {
                 return Err(format!("arg #{} of '{}' does not match inductive datatypes parameters'",
                     count + 1, ck.en.env.names[c.d.name as usize]).into());
@@ -1308,6 +1315,9 @@ fn type_former_telescope(
             } else {
                 let p = params[count];
                 let pt = ck.annotation(p);
+                if a != pt {
+                    ck.infer_sort(a, true)?;
+                }
                 if !ck.defeq(a, pt)? {
                     return Err("parameters of all inductive datatypes must match".into());
                 }
