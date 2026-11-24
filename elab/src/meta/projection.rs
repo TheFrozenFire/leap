@@ -166,7 +166,7 @@ impl super::Meta {
     pub(crate) fn message_from_parts(&mut self, parts: Vec<super::msg_data::MsgData>) -> super::ErrMsg {
         let data = super::msg_data::MsgData::Compose(parts);
         let mut text = String::new();
-        data.render(&mut |e| crate::pp::pp(&*self, e, 8), &self.st.names, &mut text);
+        data.render(&mut |e| crate::pp::pp(&*self, e, 8), &self.st, &mut text);
         let msg = super::Msg::Data { data: std::rc::Rc::new(data) };
         let ctx = DiagnosticReader::capture(self);
         let data = crate::elab::lean_meta::StructuredMessage::native(ctx, msg);

@@ -47,6 +47,11 @@ class PerformanceTest(unittest.TestCase):
                                                                   'instructions': n, 'after': [], 'resource': 'main'}) + '\n'
                                                       for m, n in [('M', 300), ('N', 500)]))
             self.assertEqual(build_span(data), 500)
+            # Counts from time-shared counters compare with nothing.
+            (data / 'memory.json').write_text(json.dumps({'countersTimeShared': True}))
+            self.assertIsNone(build_span(data))
+            (data / 'memory.json').write_text(json.dumps({'countersTimeShared': False}))
+            self.assertEqual(build_span(data), 500)
 
     def test_the_closure_span_is_charged_once(self):
         mib = 1 << 20

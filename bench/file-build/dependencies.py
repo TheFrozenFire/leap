@@ -119,6 +119,11 @@ def parallel_build(cmd, env, build, names, owners):
     build.mkdir()
     start = time.monotonic()
     while True:
+        # A lane takes back only the claims of its own index: the claims of a set of lanes that stopped would hold
+        # their unpublished modules from the next set forever.
+        for entry in checkpoints.iterdir():
+            if entry.name.startswith('claim-'):
+                entry.unlink()
         print(f'Building {len(modules)} modules with {workers} workers', flush=True)
         jobs = []
         restarted = set()
@@ -128,7 +133,7 @@ def parallel_build(cmd, env, build, names, owners):
 
         def launch(index):
             command = list(map(str, cmd))
-            command[7] = str(build / f'worker-{index}')
+            command[cmd.index(build)] = str(build / f'worker-{index}')
             return subprocess.Popen(command, env=dict(env, LEAP_BUILD_STRIPE=f'{index}/{workers}'))
 
         try:
