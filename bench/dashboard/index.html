@@ -119,6 +119,7 @@ const times = v => v == null ? '–' : `${fmt(v, 2)}×`;
 const inRange = t => !RANGE || t >= Date.now() - RANGE * DAY;
 const geomean = xs => xs.length ? Math.exp(xs.reduce((a, x) => a + Math.log(x), 0) / xs.length) : null;
 const share = f => f && f[1] ? 100 * f[0] / f[1] : null;
+const median = xs => { const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
 function niceTicks(lo, hi, n) {
   const span = hi - lo || Math.abs(hi) || 1, mag = 10 ** Math.floor(Math.log10(span / n));
@@ -360,6 +361,21 @@ function render() {
   lineChart(c, S.wallRows.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, S.wallOf(r, s.key) || null])),
     note: Object.fromEntries(PS.map(s => [s.key, S.wallNote(r, s.key)])) })), PS, ratio);
 
+  more(sp, '8-core span in instructions and cycles', d => {
+    const g = el('div', { class: 'grid' }, d);
+    for (const s of PS) {
+      const c = card(g, s.name, 'Leap\'s 8-core span in G instructions and in G cycles (user plus kernel, the median of the last five runs), and stock\'s; cycles: noisy on shared VMs.');
+      const recent = [];
+      const rows = DATA.validate.filter(r => r.files[s.key]).map(r => {
+        const f = r.files[s.key];
+        if (f.spanCycles != null) recent.push(f.spanCycles);
+        return { ...at(r), values: { ins: f.span, cyc: f.spanCycles != null ? median(recent.slice(-5)) : null, stockCyc: f.stockSpanCycles } };
+      });
+      const stock = [...DATA.validate].reverse().map(r => r.files[s.key] && r.files[s.key].stockSpan).find(v => v != null);
+      lineChart(c, rows, [{ key: 'ins', name: 'instructions', color: '--s1' }, { key: 'cyc', name: 'cycles', color: '--s2' }, { key: 'stockCyc', name: 'stock cycles', color: '--s3' }],
+        { min: 0, ref: stock != null ? { value: stock, label: 'stock instructions' } : undefined, height: 180 });
+    }
+  });
   more(sp, 'Landing guard modules', guards => {
   const c = card(guards, 'Instructions, stock ÷ leap', 'Geometric mean over each project\'s guard modules (bench/file-build/guards.txt).');
   const geo = mods => geomean(Object.values(mods || {}).map(([o, s]) => s / o));

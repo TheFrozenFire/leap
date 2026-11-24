@@ -88,7 +88,25 @@ def files_board(out):
             'stockPeakPss': number(memory.get('stock lake build peak PSS', {}).get(p, '')),
         }
         result[p] = {k: v for k, v in r.items() if v is not None}
+    cycles(out, result)
     return result
+
+
+def cycles(out, files):
+    """Each project's 8-core span in cycles (user plus kernel), leap's build in lanes from its trace.jsonl and stock's
+    from its baseline rows, into FILES[P]['spanCycles'] and ['stockSpanCycles'] (G), each where every unit has cycles
+    and, for leap, the build's counters were not time-shared (memory.json's countersTimeShared)."""
+    for p in PROJECTS:
+        d = out / 'files' / p
+        records = [json.loads(line) for line in text(d / 'trace.jsonl').splitlines() if line.strip()]
+        if records and all(span.CYCLES(r) is not None for r in records) \
+                and not json.loads(text(d / 'memory.json') or '{}').get('countersTimeShared'):
+            files.setdefault(p, {})['spanCycles'] = span.span(span.in_lanes(span.trace(records, span.CYCLES))) / 1e9
+        baseline = SCRATCH / 'baseline-run/out' / p / 'baseline.jsonl'
+        rows = [json.loads(line) for line in text(baseline).splitlines()]
+        if rows and all(span.CYCLES(r) is not None for r in rows):
+            files.setdefault(p, {})['stockSpanCycles'] = span.span(span.stock_trace(
+                baseline, SCRATCH / f'verif-elab/{p}-env/modules', span.CYCLES)) / 1e9
 
 
 def kernel_check(out):
