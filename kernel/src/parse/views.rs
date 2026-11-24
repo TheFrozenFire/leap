@@ -11,13 +11,16 @@
 //! Base declarations have no module unless [`Input::base_owner`] names one, and every module sees them. The NDJSON
 //! reader never enters a module: without a view, resolution is the identity, so a repeated name stays a duplicate
 //! declaration. Checkpoints journal the views; a view lasts until the checkpoint that entered it closes.
-use super::Input;
+use super::{DeclarationIdentity, Input, ModuleIdentity};
 use crate::check::Result;
 use crate::env::{Decl, Environment, Identity, Kind, NameKey};
 use crate::expr_ast::Node;
 use crate::storage::Map;
 use crate::term::{Expr, Name, Terms};
 use std::sync::Arc;
+
+#[path = "views/bootstrap.rs"]
+mod bootstrap;
 
 /// The name component of copies.
 pub(crate) const COPY: &str = "_leap_copy";
@@ -36,6 +39,18 @@ pub(crate) struct ModuleViews {
     base: usize,
     /// The module of each declaration installed in a module, and of the base declarations given one.
     owner: Map<Name, u32>,
+    /// Native identities supplied for caller module indices, before entering them.
+    native_modules: Map<u32, Arc<str>>,
+    native_indices: Map<Arc<str>, u32>,
+    /// Committed kernel sections by caller module index.
+    pub(super) artifacts: Map<u32, Arc<super::artifact::Installed>>,
+    /// Logical module names by ordinal. Unnamed modules use their local ordinal.
+    identities: Vec<Option<Arc<str>>>,
+    /// Section-local row indices for native declarations.
+    declaration_rows: Map<Name, (u32, u32)>,
+    next_row: u32,
+    pub(super) direct_imports: Vec<u32>,
+    pub(super) installed_blocks: Vec<Vec<Name>>,
     /// Every installed declaration of each display name that has copies, in installation order.
     copies: Map<Name, Vec<Name>>,
     /// The display name of each installed copy.
@@ -56,42 +71,68 @@ pub(crate) struct ModuleViews {
 /// Where the views stand at a checkpoint.
 pub(crate) struct ViewsMark {
     closures: usize,
+    base: usize,
     repeated: usize,
     pub(super) current: Option<u32>,
+    next_row: u32,
+    blocks: usize,
 }
 
 impl ModuleViews {
     pub(crate) fn begin(&mut self) -> ViewsMark {
         self.modules.begin();
         self.ordinals_by_name.begin();
+        self.artifacts.begin();
         self.owner.begin();
+        self.declaration_rows.begin();
         self.copies.begin();
         self.copy_of.begin();
-        ViewsMark { closures: self.closures.len(), repeated: self.repeated.len(), current: self.current }
+        ViewsMark {
+            closures: self.closures.len(),
+            base: self.base,
+            repeated: self.repeated.len(),
+            current: self.current,
+            next_row: self.next_row,
+            blocks: self.installed_blocks.len(),
+        }
     }
     /// Keep the changes since `mark`; the view ends with the checkpoint that entered it.
     pub(crate) fn commit(&mut self, mark: &ViewsMark) {
         self.modules.commit();
         self.ordinals_by_name.commit();
+        self.artifacts.commit();
         self.owner.commit();
+        self.declaration_rows.commit();
         self.copies.commit();
         self.copy_of.commit();
         if mark.current.is_none() && self.current.is_some() {
             self.current = None;
+            self.next_row = 0;
+            self.direct_imports.clear();
+            self.installed_blocks.clear();
             self.clear_view();
         }
     }
     pub(crate) fn rollback(&mut self, t: &Terms, env: &Environment, mark: ViewsMark) {
         self.modules.rollback();
         self.ordinals_by_name.rollback();
+        self.artifacts.rollback();
         self.owner.rollback();
+        self.declaration_rows.rollback();
         self.copies.rollback();
         self.copy_of.rollback();
         self.closures.truncate(mark.closures);
+        self.identities.truncate(mark.closures);
         self.names.truncate(mark.closures);
         self.parents.truncate(mark.closures);
         self.repeated.truncate(mark.repeated);
+        self.base = mark.base;
         self.current = mark.current;
+        self.next_row = mark.next_row;
+        self.installed_blocks.truncate(mark.blocks);
+        if self.current.is_none() {
+            self.direct_imports.clear();
+        }
         self.clear_view();
         if self.current.is_some() {
             self.select_all(t, env).expect("a rollback removes copies only");
@@ -123,6 +164,7 @@ impl ModuleViews {
             i += 1;
         }
         self.closures.push(closure);
+        self.identities.push(self.native_modules.get(&module).cloned());
         self.modules.insert(module, ordinal);
         let name: Arc<str> = Arc::from(name);
         self.ordinals_by_name.insert(name.clone(), ordinal);
@@ -290,6 +332,10 @@ impl ModuleViews {
     fn register(&mut self, n: Name, display: Name, env: &Environment) {
         let Some(current) = self.current else { return };
         self.owner.insert(n, current);
+        if self.identities[current as usize].is_some() {
+            self.declaration_rows.insert(n, (current, self.next_row));
+            self.next_row += 1;
+        }
         if display == n {
             return;
         }
@@ -334,7 +380,8 @@ fn subsumes(t: &Terms, env: &Environment, a: Name, b: Name) -> bool {
         return false;
     }
     let theorem = |d: &crate::env::Decl| {
-        matches!(d.kind, Kind::Opaque) && matches!(d.identity.as_deref(), Some(Identity::Body { theorem: true, .. }))
+        matches!(d.kind, Kind::Opaque)
+            && matches!(d.identity.as_deref(), Some(Identity::Body { theorem: true, .. } | Identity::Theorem { .. }))
     };
     if theorem(a) {
         return theorem(b) || (matches!(b.kind, Kind::Axiom) && !b.unsafe_);
@@ -381,6 +428,43 @@ fn has_copy_component(env: &Environment, mut n: Name) -> bool {
 }
 
 impl Input {
+    /// Associate a native module's logical name with its caller index before entering it.
+    pub fn name_native_module(&mut self, module: u32, name: &str) -> Result<()> {
+        if self.transaction.is_some() || name.is_empty() {
+            return Err("native module identities require a name and no active checkpoint".into());
+        }
+        if self.views.modules.contains_key(&module)
+            || self.views.native_modules.contains_key(&module)
+            || self.views.native_indices.contains_key(name)
+        {
+            return Err("native module identity is already registered".into());
+        }
+        let name: Arc<str> = Arc::from(name);
+        self.views.native_modules.insert(module, name.clone());
+        self.views.native_indices.insert(name, module);
+        Ok(())
+    }
+
+    /// Resolve an installed declaration to the same identity throughout its lifetime.
+    pub fn declaration_identity(&self, name: Name) -> Option<DeclarationIdentity<'_>> {
+        if let Some(&(module, row)) = self.views.declaration_rows.get(&name) {
+            let module = ModuleIdentity::Native(self.views.identities[module as usize].as_deref()?);
+            return Some(DeclarationIdentity { module, row });
+        }
+        if let Some(&ordinal) = self.views.owner.get(&name) {
+            if ordinal as usize >= self.views.base {
+                return Some(DeclarationIdentity {
+                    module: ModuleIdentity::Local(ordinal.checked_add(1)?),
+                    row: name,
+                });
+            }
+        }
+        if self.env.decls.contains_key(&name) {
+            return Some(DeclarationIdentity { module: ModuleIdentity::Local(0), row: name });
+        }
+        None
+    }
+
     /// Enter the named dependencies' modules once, before any other: each entry imports modules entered
     /// before it. Base declarations stay visible everywhere unless [`Input::base_owner`] gives them a module.
     pub fn base_modules(&mut self, modules: &[(String, Vec<u32>)]) -> Result<()> {
@@ -424,8 +508,14 @@ impl Input {
         if self.views.current.is_some() {
             return Err("a module is entered already".into());
         }
+        if self.native_module_name(module).is_some_and(|expected| expected != name) {
+            return Err("module name differs from its registered artifact identity".into());
+        }
         let ordinal = self.views.add_module(module, name, imports)?;
         self.views.current = Some(ordinal);
+        if self.views.identities[ordinal as usize].is_some() {
+            self.views.direct_imports.extend_from_slice(imports);
+        }
         self.clear_dependencies();
         self.views.select_all(&self.t, &self.env)
     }
@@ -537,6 +627,24 @@ impl Input {
     pub(crate) fn in_module(&self) -> bool {
         self.views.current.is_some()
     }
+    pub(super) fn native_module_name(&self, module: u32) -> Option<&str> {
+        self.views.native_modules.get(&module).map(Arc::as_ref)
+    }
+    pub(super) fn has_unowned_declarations(&self) -> bool {
+        self.env.decls.len() != self.views.owner.len()
+    }
+    pub(super) fn current_module_is(&self, module: u32) -> bool {
+        self.views.current.is_some_and(|ordinal| self.views.modules.get(&module) == Some(&ordinal))
+    }
+    pub(super) fn committed_display_name(&self, name: Name) -> Name {
+        self.views.copy_of.get(&name).copied().unwrap_or(name)
+    }
+    pub(super) fn artifact_has_copy_component(&self, name: Name) -> bool {
+        has_copy_component(&self.env, name)
+    }
+    pub(super) fn register_artifact_declaration(&mut self, name: Name, display: Name) {
+        self.views.register(name, display, &self.env);
+    }
     /// Resolve an already elaborated declaration identity in the current view.
     pub(crate) fn get_dependency(&self, name: Name) -> Result<&Decl> {
         self.check_dependency_visibility(name)?;
@@ -576,6 +684,9 @@ impl Input {
             i += 1;
             let display = self.display_name(n);
             self.views.register(n, display, &self.env);
+        }
+        if self.views.current.is_some_and(|module| self.views.identities[module as usize].is_some()) {
+            self.views.installed_blocks.push(installed);
         }
     }
 }
