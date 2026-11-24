@@ -302,11 +302,6 @@ fn fvar_hashmap_find<'a>(map: Ref<'a>, key: Ref<'_>) -> Option<Ref<'a>> {
     None
 }
 
-fn fvar_hashmap_get<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (map, key) = unsafe { (arg(a, 0), arg(a, 1)) };
-    Ok(fvar_hashmap_find(map, key).map_or(bx(0), |value| some(value).into_raw()) as u64)
-}
-
 lean_rt::prim! {
     /// `Raw₀.Const.getD` on the abstract interpreter's variable assignments.
     fn fvar_hashmap_get_default[C: Core](_rt: H<C>, map: Ref, key: Ref, default: Ref) -> Obj {
@@ -315,7 +310,6 @@ lean_rt::prim! {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over("Std.DHashMap.Internal.Raw₀.Const.get?._at_.Lean.Compiler.LCNF.getType.spec_0._redArg", fvar_hashmap_get, Own::Borrow);
     rt.over_typed("Std.DHashMap.Internal.Raw₀.Const.getD._at_.Lean.Compiler.LCNF.UnreachableBranches.findVarValue.spec_0._redArg",
         fvar_hashmap_get_default::<C>());
     rt.over("Lean.Expr.isAppOfArity", |rt, a| app_of_arity(rt, a, false), Own::Borrow);
@@ -400,7 +394,8 @@ mod tests {
                         };
                         let args = [map as u64, query as u64];
                         let expected = rt.call_ir(f, &args).unwrap() as O;
-                        let actual = fvar_hashmap_get(rt, &args).unwrap() as O;
+                        let actual = fvar_hashmap_find(Ref::from_raw(map), Ref::from_raw(query))
+                            .map_or(bx(0), |value| some(value).into_raw());
                         assert_eq!(is_scalar(actual), is_scalar(expected), "bucket count {n}, key {i}");
                         assert_eq!(is_scalar(actual), i >= 128);
                         if i < 128 {
