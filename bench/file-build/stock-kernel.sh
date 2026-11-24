@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # stock-kernel.sh OUT P...: stock Lean's kernel on every module of each built project P (comppoly, compstark, aeneas),
-# StockKernel.lean per module (four at a time): OUT/P.jsonl, one line per module of baseline-run/out/P/modules.txt with
+# StockKernel.lean per module (four at a time): OUT/P.jsonl, one line per module of stock's baseline
+# (baseline-run/out/P/baseline.jsonl) with
 # the instructions of its replay, and OUT/P.key, the measurement's key (`stock-kernel.sh key P`: the project's
 # revision, toolchain and manifest, and this script and StockKernel.lean), which says when it is stale.
 set -euo pipefail
@@ -24,13 +25,14 @@ for p in "$@"; do
   rm -rf "$stat"
   mkdir -p "$stat"
   export LEAN_PATH=$(cd "${checkout[$p]}" && lake env printenv LEAN_PATH) lean lib stat here
+  jq -r .module "$s/baseline-run/out/$p/baseline.jsonl" > "$out/$p.modules"
   xargs -P4 -I{} bash -c '"$lean" --load-dynlib="$lib/libinstructions.so" --run "$here/StockKernel.lean" "$1" "$stat/$1.json" \
     > "$stat/$1.log" 2>&1 || echo "{\"module\": \"$1\", \"ok\": false, \"constants\": 0, \"instructions\": 0}" > "$stat/$1.json"' _ {} \
-    < "$s/baseline-run/out/$p/modules.txt"
-  while read -r m; do cat "$stat/$m.json"; done < "$s/baseline-run/out/$p/modules.txt" > "$out/$p.jsonl.tmp"
+    < "$out/$p.modules"
+  while read -r m; do cat "$stat/$m.json"; done < "$out/$p.modules" > "$out/$p.jsonl.tmp"
   mv "$out/$p.jsonl.tmp" "$out/$p.jsonl"
   key "$p" > "$out/$p.key"
-  rm -rf "$stat"
+  rm -rf "$stat" "$out/$p.modules"
   python3 - "$out/$p.jsonl" <<'PY'
 import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1])]
