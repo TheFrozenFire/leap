@@ -14,7 +14,15 @@ const RECOVERY: &str = "LEAP_BUILD_RECOVERY";
 /// the build compiles at its end (`lean_meta::compile_recorded`). A striped build's stripes share their checkpoint
 /// directory's (`checkpoint::Stripe`); a build of one process has its OUT's.
 pub(crate) fn native_record(out: &Path) -> PathBuf {
-    super::checkpoint::Stripe::checkpoint_dir().unwrap_or_else(|| out.to_path_buf()).join(".native-tier")
+    match super::checkpoint::Stripe::checkpoint_dir() {
+        Some(dir) => striped_record(&dir),
+        None => out.join(".native-tier"),
+    }
+}
+
+/// The native record of the striped build whose stripes share the checkpoint directory `checkpoints`.
+pub(crate) fn striped_record(checkpoints: &Path) -> PathBuf {
+    checkpoints.join(".native-tier")
 }
 type Failures = BTreeMap<String, Failure>;
 
@@ -335,7 +343,7 @@ mod lanes {
         }
         merge_traces(&root, out, lanes);
         drop(memory);
-        (code, checkpoints.join(".native-tier"))
+        (code, super::striped_record(&checkpoints))
     }
 
     /// The lanes' `trace.jsonl` as one: the largest lane startup, charged per core; each module's units from the lane
