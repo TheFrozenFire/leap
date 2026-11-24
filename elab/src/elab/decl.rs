@@ -85,6 +85,9 @@ pub struct PreDefGroup {
     pub recursive: bool,
     /// The separate packed fixed point, when the source definitions wrap one.
     pub packed: Option<Name>,
+    /// The length of the compile queue once the clique is added: the definitions compiled before the next clique's
+    /// attributes apply (`addAndCompileNonRec` compiles each clique as it adds it).
+    pub compile_end: usize,
 }
 
 /// Operations on a predefinition's equation options and saved environment, in publication order.

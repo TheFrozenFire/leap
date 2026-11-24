@@ -826,7 +826,9 @@ impl<C: Core> Elab<C> {
         let source = |name: Name| names.iter().position(|&n| n == name).map(|i| &commands[i]);
         let previous = std::mem::replace(&mut self.decl_attrs, true);
         let result = (|| {
-            for group in el.groups {
+            let cliques = el.groups.len();
+            let mut compiled = 0;
+            for (i, group) in el.groups.into_iter().enumerate() {
                 self.begin_predef_group(&group)?;
                 for (name, attrs) in &group.members {
                     if let Some(cmd) = source(*name) {
@@ -840,6 +842,12 @@ impl<C: Core> Elab<C> {
                     }
                 }
                 self.finish_predef_realizations(&group.realizations)?;
+                // `addAndCompileNonRec` compiles a clique before the next one's attributes apply; the command's last
+                // is compiled when it ends.
+                if i + 1 < cliques {
+                    self.compile_queued(group.compile_end - compiled)?;
+                    compiled = group.compile_end;
+                }
                 for (name, attrs) in &group.members {
                     if let Some(cmd) = source(*name) {
                         self.add_markdown_doc(*name, &cmd.arg(0))?;
