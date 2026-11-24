@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # remote-run CMD...: run CMD on a slot of the pool (one of the host's, or a Boat VM), as heavy-run would run it here.
 # See bench/remote/README.md.
+# The whole script is one compound command, which bash reads in full before running it: an update of this file
+# (a pull, a merge) then cannot change what a running copy executes next.
+{
 set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
 [ $# -gt 0 ] || { echo "usage: remote-run CMD..." >&2; exit 2; }
@@ -272,3 +275,5 @@ for delay in 0 10 30 60 120; do
 done
 say "could not copy the outputs back from $id; they are on the VM (listed in $J/outputs)"
 exit 255
+exit
+}

@@ -259,8 +259,14 @@ impl<C: Core> Elab<C> {
     /// The cbv simproc `name` on `e`.
     fn cbv_simproc(&mut self, cbv: &Cbv, cx: &mut SimpCx<'_, C>, name: Name, e: Expr) -> R<SymRes> {
         let Some(&b) = cbv.builtins.get(&name) else {
-            let n = self.m.st_ref().names.display(name);
-            return err(format!("cbv: the cbv simproc `{n}` (Lean code) is not supported natively yet"));
+            let (step, done, cd) = self.lean_cbv_simproc(name, e, cx.cfg.max_steps)?;
+            return Ok(match step {
+                None => SymRes::Rfl { done, cd },
+                Some((e2, h)) => {
+                    let e2 = self.sym_share_inc(cx.sym, e2)?;
+                    SymRes::Step { e: e2, proof: h, done, cd }
+                }
+            });
         };
         match b {
             Builtin::Ite => self.cbv_simp_ite(cbv, cx, e),
