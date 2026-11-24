@@ -6,6 +6,7 @@
 //! file listing the project's modules (`imports.txt` of a verification corpus). Without them the layer is off
 //! and every kind stays unsupported.
 mod boundary;
+mod cbv;
 mod diagnostics;
 mod do_handlers;
 mod env;
@@ -3606,6 +3607,34 @@ impl<C: Core> Elab<C> {
             let replacement = handles::expr(&mut rt.host, replacement);
             let f = fun(rt, "Leap.nativeTermSuggestion");
             rt.call_borrowing(f, &[spec as u64, original.0 as u64, replacement.borrow().raw() as u64, bx(0) as u64])
+        });
+        drop(meta);
+        result.map(drop).map_err(|Trap(text)| crate::meta::Ex::error(text))
+    }
+
+    /// Lean's `GuessLex.reportTerminationMeasures` (measure `fn_`) and `Structural.reportTermMeasure` (structural
+    /// argument `rec_arg`) for the predefinition at `pre_ref` with value `value`.
+    pub(super) fn report_termination_measure(
+        &mut self, pre_ref: &Stx, by_q: Option<&Stx>, value: crate::expr::Expr, fn_: crate::expr::Expr, rec_arg: Option<usize>, extra_params: usize,
+    ) -> R<()> {
+        let lctx = self.m.lctx();
+        let Some(mut meta) = Meta::enter(self) else { return err("termination measure reports require the Lean meta layer") };
+        let rt = &mut meta.rt;
+        let result = messages::run_frame(rt, pre_ref, lctx, &[value, fn_], |rt, spec| {
+            let pre_ref = env::State(syntax::to_lean(&mut rt.host, pre_ref));
+            let by_q = env::State(match by_q {
+                Some(r) => { let r = syntax::to_lean(&mut rt.host, r); unsafe { let o = alloc_ctor(1, 1, 0); ctor_set(o, 0, r); o } }
+                None => bx(0),
+            });
+            let value = handles::expr(&mut rt.host, value);
+            let fn_ = handles::expr(&mut rt.host, fn_);
+            let rec_arg = env::State(match rec_arg {
+                Some(i) => unsafe { let o = alloc_ctor(1, 1, 0); ctor_set(o, 0, bx(i)); o },
+                None => bx(0),
+            });
+            let f = fun(rt, "Leap.reportTerminationMeasure");
+            rt.call_borrowing(f, &[spec as u64, pre_ref.0 as u64, by_q.0 as u64, value.borrow().raw() as u64, fn_.borrow().raw() as u64,
+                rec_arg.0 as u64, bx(extra_params) as u64, bx(0) as u64])
         });
         drop(meta);
         result.map(drop).map_err(|Trap(text)| crate::meta::Ex::error(text))

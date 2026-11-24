@@ -15,6 +15,7 @@ public import Lean.Compiler.LCNF.Internalize
 public import Lean.Compiler.Options
 public import Lean.Elab.PreDefinition.Structural.Eqns
 public import Lean.Meta.Tactic.Cbv.CbvSimproc
+import all Lean.Meta.Tactic.Cbv.Main
 public import Lean.Meta.Tactic.Cbv.Opaque
 public import Lean.Meta.Tactic.Cbv.CbvEvalExt
 
@@ -616,6 +617,7 @@ inductive NativeMsg where
   | syntaxValue (stx : Syntax)
   | autoImplicitFailure (name : Name) (expected : String)
   | inlineExprTrailing (e : Expr)
+  | level (l : Level)
 
 private def mkAutoImplicitFailureHint (name : Name) (expected : String) : MetaM MessageData := do
   let message := m!"The identifier `{.ofName name}` is unknown, \
@@ -653,6 +655,7 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .syntaxValue stx => pure (Lean.toMessageData stx)
   | .autoImplicitFailure id expected => mkAutoImplicitFailureHint id expected
   | .inlineExprTrailing e => pure (Lean.inlineExprTrailing e)
+  | .level l => pure (.ofLevel l)
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=
@@ -1303,6 +1306,25 @@ def nativeTermSuggestion (s : FrameSpec) (original : Syntax) (replacement : Expr
   runFrame s do
     Meta.Tactic.TryThis.addTermSuggestion (← getRef) replacement (origSpan? := original)
 
+/-- `GuessLex.reportTerminationMeasures` for one predefinition of value `value` and measure `fn`, or with `recArg?`
+`Structural.reportTermMeasure` for its structural argument: the measure as `termination_by` syntax, logged when
+`showInferredTerminationBy` and suggested at `termination_by?` (`byQ`). -/
+def reportTerminationMeasure (s : FrameSpec) (preDefRef : Syntax) (byQ : Option Syntax) (value fn : Expr)
+    (recArg? : Option Nat) (extraParams : Nat) : IO (Out Unit) :=
+  runFrame s do
+    let measure : Elab.TerminationMeasure ← match recArg? with
+      | some i => do
+        let fn ← lambdaTelescope value fun xs _ => mkLambdaFVars xs xs[i]!
+        pure { ref := .missing, structural := true, fn }
+      | none => pure { ref := .missing, structural := false, fn }
+    let stx := do
+      let arity ← lambdaTelescope value fun xs _ => pure xs.size
+      measure.delab arity (extraParams := extraParams)
+    if recArg?.isNone && Elab.WF.GuessLex.showInferredTerminationBy.get (← getOptions) then
+      logInfoAt preDefRef m!"Inferred termination measure:\n{← stx}"
+    if let some ref := byQ then
+      Meta.Tactic.TryThis.addSuggestion ref (← stx)
+
 /-- Terms from native instance registration, in the telescope where the diagnostic arose. -/
 inductive InstanceDiagnostic where
   | nonClass (inst : Name) (target : Expr)
@@ -1760,6 +1782,21 @@ def runLegacyDo (s : FrameSpec) (expected : Option Expr) : IO (Out Expr) :=
     markTermStateRoot
     catchInternalId unsupportedSyntaxExceptionId (Term.Do.elabDo s.ref expected) fun _ =>
       throwError "unexpected syntax{indentD s.ref}"
+
+/-- The cbv simproc `declName` on `e`, as `cbvCore`'s `SimpM` calls it (`cbvSimprocDispatch`), with `maxSteps`: `none` for
+`.rfl`, else the new term and its proof; and whether the result is done and whether it is context dependent. -/
+def runCbvSimproc (s : FrameSpec) (declName : Name) (e : Expr) (maxSteps : Nat) :
+    IO (Out (Option (Expr × Expr) × Bool × Bool)) :=
+  runFrame s do
+    let simprocs ← Tactic.Cbv.getCbvSimprocs
+    let entries := simprocs.pre.values ++ simprocs.eval.values ++ simprocs.post.values
+    let some entry := entries.find? (·.declName == declName)
+      | throwError "unknown cbv simproc `{declName}`"
+    Sym.SymM.run do Sym.withoutShareCommonChecks do
+      let e ← Sym.shareCommon e
+      match ← Sym.Simp.SimpM.run' (entry.proc e) (methods := Tactic.Cbv.mkCbvMethods simprocs) (config := { maxSteps }) with
+      | .rfl done cd => return (none, done, cd)
+      | .step e' h done cd => return (some (e', h), done, cd)
 
 /-! Simprocs of a native simp run: the sets a `simp` call uses, and what a simproc it calls back runs in. -/
 

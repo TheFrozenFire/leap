@@ -175,6 +175,8 @@ impl Recorder {
     pub(super) fn save(&self, command: Option<(&[String], ExitStatus)>) {
         let mut data = serde_json::to_value(&self.peaks).expect("memory peaks");
         data["sampleIntervalMillis"] = (SAMPLE_INTERVAL.as_millis() as u64).into();
+        // Counts from hardware counters the kernel time-shared undercount; a comparison of builds refuses them.
+        data["countersTimeShared"] = crate::instr::multiplexed().into();
         if let Some((args, status)) = command {
             data["command"] = serde_json::json!(args);
             data["exitCode"] = serde_json::json!(code(status));
