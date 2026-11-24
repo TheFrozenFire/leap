@@ -2097,7 +2097,11 @@ pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, en
 
 /// `forget_unseen`'s constants, with their auxiliary declarations.
 pub(super) fn forget_unseen_constants<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
-    let dropped = env::dropped_constants(rt, epoch0, env).map_err(|Trap(t)| t)?;
+    let (dropped, held) = env::dropped_constants(rt, epoch0, env).map_err(|Trap(t)| t)?;
+    // The realizations the environment left are not the module's unless a request replays them into it.
+    for n in held {
+        rt.elab().hold_realization(n);
+    }
     rt.elab().m.forget_consts(&dropped)?;
     for n in dropped {
         let e = rt.elab();
