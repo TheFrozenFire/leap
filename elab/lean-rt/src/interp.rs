@@ -2241,37 +2241,39 @@ pub fn unbox_scalar(ty: &Ty, o: O) -> u64 {
     }
 }
 
-static mut SEGV_RT: *const () = std::ptr::null();
-static mut SEGV_NAMES: Option<fn(*const ()) -> String> = None;
+thread_local! {
+    /// The runtime of this thread a segmentation fault names the frames of (the handler runs on the faulting thread),
+    /// with the function that names them.
+    static SEGV_RT: std::cell::Cell<(*const (), Option<fn(*const ()) -> String>)> = const { std::cell::Cell::new((std::ptr::null(), None)) };
+}
+
+fn segv_frames() -> String {
+    let (rt, names) = SEGV_RT.get();
+    names.map(|f| f(rt)).unwrap_or_default()
+}
 
 impl<H: Host> Rt<H> {
-    /// Print a backtrace and the running IR functions on a segmentation fault (debugging); `self` must stay
-    /// in place.
+    /// Print a backtrace and the running IR functions of the faulting thread's runtime on a segmentation fault
+    /// (debugging); `self` must stay in place.
     pub fn install_segv_backtrace(&self) {
         fn names<H: Host>(p: *const ()) -> String {
             let rt = unsafe { &*(p as *const Rt<H>) };
             rt.frames.iter().rev().take(12).map(|&f| rt.name_of(f)).collect::<Vec<_>>().join(" < ")
         }
         extern "C" fn handler(_: libc::c_int) {
-            let frames = unsafe { SEGV_NAMES.map(|f| f(SEGV_RT)).unwrap_or_default() };
+            let frames = segv_frames();
             eprintln!("segmentation fault in the meta layer, in {frames}:\n{}", std::backtrace::Backtrace::force_capture());
             unsafe { libc::_exit(139) };
         }
-        fn now<H: Host>() -> String {
-            unsafe { SEGV_NAMES.map(|f| f(SEGV_RT)).unwrap_or_default() }
-        }
         #[cfg(feature = "rc-check")]
         unsafe {
-            WATCH_FRAMES = Some(now::<H>);
+            WATCH_FRAMES = Some(segv_frames);
             if let Ok(w) = std::env::var("LEAN_RT_WATCH") {
                 WATCH.store(usize::from_str_radix(w.trim_start_matches("0x"), 16).unwrap(), std::sync::atomic::Ordering::Relaxed);
             }
         }
-        #[cfg(not(feature = "rc-check"))]
-        let _ = now::<H>;
+        SEGV_RT.set((self as *const Self as *const (), Some(names::<H>)));
         unsafe {
-            SEGV_RT = self as *const Self as *const ();
-            SEGV_NAMES = Some(names::<H>);
             libc::signal(libc::SIGSEGV, handler as *const () as libc::sighandler_t);
         }
     }
