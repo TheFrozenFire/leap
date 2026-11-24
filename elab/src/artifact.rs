@@ -16,6 +16,16 @@ const PAGE: usize = 4096;
 
 pub type Hash = [u8; 32];
 
+/// The toolchain identity every kernel section of the build names: the Lean version the stack implements and the
+/// container's format.
+pub fn toolchain() -> Hash {
+    let mut h = blake3::Hasher::new();
+    h.update(b"leap module artifacts");
+    h.update(LEAN);
+    h.update(&VERSION.to_le_bytes());
+    *h.finalize().as_bytes()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u32)]
 pub enum Section {
@@ -27,9 +37,11 @@ pub enum Section {
     Entries = 3,
     /// The module's parser entries, visibility, auxiliary renaming and recursion metadata.
     Module = 4,
+    /// The kernel's section: the module's committed declarations, which leap-kernel writes and reads.
+    Kernel = 5,
 }
 
-const SECTIONS: [Section; 4] = [Section::Constants, Section::Records, Section::Entries, Section::Module];
+const SECTIONS: [Section; 5] = [Section::Constants, Section::Records, Section::Entries, Section::Module, Section::Kernel];
 
 impl Section {
     fn of(code: u32) -> Option<Section> {
@@ -49,6 +61,8 @@ pub enum Origin {
     /// Stock's declarations, records and extension entries, standing in for a module the stack failed to build; the
     /// kernel checked the declarations.
     StandIn = 1,
+    /// Stock's declarations of a dependency the build does not make, which the kernel took as trusted.
+    Bootstrap = 2,
 }
 
 /// An import in a module's closure.
@@ -270,6 +284,7 @@ impl Artifact {
         let origin = match r.take(8)?[0] {
             0 => Origin::Built,
             1 => Origin::StandIn,
+            2 => Origin::Bootstrap,
             o => return Err(format!("artifact origin {o}")),
         };
         let base = r.hash()?;
