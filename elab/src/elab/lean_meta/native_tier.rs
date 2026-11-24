@@ -280,10 +280,8 @@ fn compiled_elsewhere(im: &TierImage, decls: &[O]) -> Option<Library> {
     })
 }
 
-/// At the end of a run: record, in each dependency's profile, its functions that ran from their IR without native code,
-/// and name the module in the build's record (`LEAP_NATIVE_TIER_RECORD`) for [`compile_recorded`], also when its code
-/// is in several libraries. Libraries still compiling for the run are kept.
-pub(super) fn record<C: Core>(rt: &mut Rt<MetaHost<C>>) {
+/// At the end of a run: keep the libraries still compiling for it.
+pub(super) fn finish_in_flight<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     for f in std::mem::take(&mut rt.host.built_native.in_flight) {
         let (lib, instructions) = f.job.join().expect("a native compile thread").unwrap_or_else(|e| panic!("native code: {e}"));
         rt.host.built_native.compiled += 1;
@@ -291,6 +289,12 @@ pub(super) fn record<C: Core>(rt: &mut Rt<MetaHost<C>>) {
         let module = rt.host.built_native.images[&f.begin].module.clone();
         keep(&module, f.content, library_entry(&lib, f.hash, f.begin, &f.decls));
     }
+}
+
+/// At the end of a file build's run: record, in each dependency's profile, its functions that ran from their IR without
+/// native code, and name the module in the build's record `record` for [`compile_recorded`], also when its code is in
+/// several libraries.
+pub(super) fn record<C: Core>(rt: &mut Rt<MetaHost<C>>, record: &Path) {
     let ran: Vec<O> = rt.ran_from_ir().into_iter().filter(|r| !r.2).map(|(_, decl, _)| decl as O).filter(|&d| !d.is_null()).collect();
     let mut ran = by_image(rt, ran);
     let mut recorded = String::new();
@@ -307,9 +311,8 @@ pub(super) fn record<C: Core>(rt: &mut Rt<MetaHost<C>>) {
         recorded.push('\n');
     }
     if recorded.is_empty() { return; }
-    let file = std::env::var_os("LEAP_NATIVE_TIER_RECORD").expect("LEAP_NATIVE_TIER_RECORD: the build's record of the modules to compile");
-    let mut f = std::fs::OpenOptions::new().append(true).create(true).open(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
-    std::io::Write::write_all(&mut f, recorded.as_bytes()).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    let mut f = std::fs::OpenOptions::new().append(true).create(true).open(record).unwrap_or_else(|e| panic!("{}: {e}", record.display()));
+    std::io::Write::write_all(&mut f, recorded.as_bytes()).unwrap_or_else(|e| panic!("{}: {e}", record.display()));
 }
 
 /// After a build whose runs recorded the modules in the file `record` ([`record`]), for later runs: keep each module's

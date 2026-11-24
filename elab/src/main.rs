@@ -56,9 +56,7 @@ fn command() {
             tactic_dump::init(&build::layout::source(p(2), &args[7]), p(6), args[8].parse().expect("START"), args[9].parse().expect("END"), traces);
             // The run's dependency libraries compile after it, as after a build (`recovery::supervise`).
             let record = p(6).join(".native-tier");
-            // SAFETY: single-threaded here.
-            unsafe { std::env::set_var("LEAP_NATIVE_TIER_RECORD", &record) };
-            build::driver::build(p(2), p(3), p(4), p(5), std::path::Path::new(""), p(6), &args[7..8], bootstrap, None);
+            build::driver::build(p(2), p(3), p(4), p(5), std::path::Path::new(""), p(6), &args[7..8], bootstrap, None, &record);
             elab::lean_meta::compile_recorded(&record);
             let _ = std::fs::remove_file(&record);
         }
@@ -82,7 +80,7 @@ fn command() {
             // the project checked out at PROJECT, or the named ones and the project modules they import (build/driver.rs).
             let p = |i: usize| std::path::Path::new(&args[i]);
             let t = build::targets(&args[8..]);
-            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7), &t.only, t.parser_bootstrap, t.lake_workspace);
+            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7), &t.only, t.parser_bootstrap, t.lake_workspace, &build::recovery::native_record());
         }
         Some("equiv") => {
             // equiv STOCK.bin OURS.bin [STOCK.jsonl OURS.jsonl]
