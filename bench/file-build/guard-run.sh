@@ -85,7 +85,7 @@ git worktree add -q --detach "$work/base" "$base"
 mkdir -p "$HOME/.cache/leap/guard-target"
 ln -s "$HOME/.cache/leap/guard-target" "$work/base/elab/target"
 echo "guards: building reference ${base:0:12} on $cpu"
-(cd "$work/base/elab" && cargo build --release -q && cd lean-meta && lake build -q) > "$out/reference-build.log" 2>&1
+(cd "$work/base/elab" && cargo build --release -q && (cd lean-meta && lake build -q) && { [ ! -e native.sh ] || ./native.sh; }) > "$out/reference-build.log" 2>&1
 reference_inputs=$(guard_inputs "$work/base" reference)
 candidate_inputs=$(guard_inputs "$tree" candidate)
 for project in comppoly compstark aeneas; do

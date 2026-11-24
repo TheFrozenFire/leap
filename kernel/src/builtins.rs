@@ -47,6 +47,18 @@ enum Shape {
     Axiom,
 }
 
+fn quotient_name(name: &str) -> bool {
+    matches!(name, "Quot" | "Quot.mk" | "Quot.lift" | "Quot.ind")
+}
+
+/// Whether a declaration name must stay fixed during artifact relocation.
+pub(crate) fn fixed_artifact_name(name: &str) -> bool {
+    reserved_shape(name).is_some()
+        || quotient_name(name)
+        || crate::term::literal_support_name(name)
+        || crate::nbe::named_reduction(name)
+}
+
 /// Check a declaration with a reserved name: it is safe, of the reserved kind,
 /// and its signature is canonical (up to universe parameter names). Every
 /// installation path runs this check on every declaration, whatever its kind
@@ -55,7 +67,7 @@ enum Shape {
 /// and recursor rules.
 pub fn validate(t: &mut Terms, env: &Environment, d: &Decl) -> Result<()> {
     let name = env.names[d.name as usize].as_ref();
-    let quotient = matches!(name, "Quot" | "Quot.mk" | "Quot.lift" | "Quot.ind");
+    let quotient = quotient_name(name);
     let shape = reserved_shape(name);
     if !quotient && matches!(shape, None) {
         return Ok(());
