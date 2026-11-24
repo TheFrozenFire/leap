@@ -5,7 +5,7 @@ use std::rc::{Rc, Weak};
 pub(super) const K_MODULES: usize = 15;
 const SCOPE_BITS: usize = 32;
 const EPOCH_MASK: usize = (1 << SCOPE_BITS) - 1;
-const FROZEN: usize = 1 << 63;
+pub(super) const FROZEN: usize = 1 << 63;
 const BOOTSTRAP_CONTEXT: usize = ESCAPED_CONTEXT - 1;
 
 #[derive(Default)]
@@ -556,6 +556,13 @@ fn frozen_environment<C: Core>(rt: &mut Rt<H<C>>, id: usize, env: O, epoch: usiz
     frozen
 }
 
+/// The ids of module `module`'s records logged after revision `since` that context `id`'s log held when it was frozen.
+pub(super) fn context_record_ids<C: Core>(rt: &Rt<H<C>>, id: usize, module: &str, since: usize) -> rustc_hash::FxHashSet<u64> {
+    let ctx = rt.host.exts.realizations.context(id);
+    ctx.records.get(module).map(|log| log.entries.iter().rev().take_while(|l| l.id as usize > since).map(|l| l.id).collect())
+        .unwrap_or_default()
+}
+
 pub(super) fn with_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
     if id == 0 || rt.host.exts.realizations.active == id { return f(rt); }
     isolated_scope(rt, id, f)
@@ -570,6 +577,8 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut 
     elab.module = ctx.module;
     elab.module_file = ctx.module_file;
     elab.realization_barriers.clone_from(&ctx.realization_barriers);
+    // The realization's work is a command of its own: the records logged from now on are its.
+    elab.begin_command_records();
     let outer = rt.host.replace_elab(&mut elab);
     let mut view = ctx.view.clone();
     view.swap(&mut rt.host.exts);

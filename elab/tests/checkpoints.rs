@@ -172,6 +172,20 @@ fn lean_code_goes_on_after_native_backtracking_drops_its_declarations() {
     check_project(&[("CompPoly", include_str!("fixtures/epoch_restored_branch.lean"))]);
 }
 
+/// A failing structure command's handlers take up the records logged since it began, not its predecessors': the
+/// module fails with the command's own error.
+#[test]
+fn structure_handlers_take_their_command_records() {
+    let project = fixture(&[("CompPoly", include_str!("fixtures/structure_handler_records.lean"))]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, &[]);
+    let status = std::fs::read_to_string(out.join("status.jsonl")).unwrap();
+    let row: serde_json::Value = serde_json::from_str(status.lines().next().unwrap()).unwrap();
+    assert_eq!(row["status"], "failed", "{status}\n{stderr}");
+    let reason = row["reason"].as_str().unwrap();
+    assert!(reason.starts_with("Type mismatch") && !reason.contains("meta layer"), "{reason}");
+}
+
 #[test]
 fn declarations_compile_in_their_own_module() {
     let project = check_project(&[

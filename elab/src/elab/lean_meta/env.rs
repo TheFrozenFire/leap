@@ -709,10 +709,14 @@ impl Exts {
 
     /// A version of `states`, those of the extensions `held` held for native work's records (`hold_records`).
     fn push_version_holding(&mut self, states: im::HashMap<usize, State>, scope: usize, held: im::HashSet<usize>) -> O {
+        // The states come from versions read (`sync_version`) or from the module's: they hold its records so far.
+        self.push_version_through(states, scope, held, super::record_revision())
+    }
+
+    /// A version of `states`, which hold the module's records through revision `records` (`sync_version`).
+    fn push_version_through(&mut self, states: im::HashMap<usize, State>, scope: usize, held: im::HashSet<usize>, records: usize) -> O {
         let collect = self.dead_versions.borrow().len() >= 64;
         if collect { self.collect_versions(); }
-        // The states come from versions read (`sync_version`) or from the module's: they hold its records so far.
-        let records = super::record_revision();
         let index = if let Some(index) = self.free_versions.pop() {
             self.versions[index - 1] = states;
             self.version_scopes[index - 1] = scope;
@@ -869,11 +873,13 @@ pub(super) struct DiagnosticEnvironmentInput {
     base: Option<PinnedStates>,
 }
 
-/// The module's states a deferred diagnostic pins, with the length of the scope log then and how much of it each
-/// state had applied: the scope changes a state had not had applied are its too.
+/// The module's states a deferred diagnostic pins, which hold the module's records through revision `records`, with
+/// the length of the scope log then and how much of it each state had applied: the scope changes a state had not had
+/// applied are its too.
 #[derive(Clone)]
 struct PinnedStates {
     states: ExtensionStates,
+    records: usize,
     scope_log: usize,
     scope_seen: Shared<FxHashMap<usize, usize>>,
 }
@@ -887,9 +893,21 @@ struct DiagnosticEnvironment {
 
 pub(super) fn capture_diagnostic_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<DiagnosticEnvironmentInput> {
     let env = environment(rt, module)?;
+    let pinned = exts_version(env_exts(env.0)?)? == 0 && !rt.host.exts.base.is_empty();
+    if pinned {
+        // The states take the records logged so far, as the module's states when read: the version made of them holds
+        // the records through now (`own_diagnostic_environment`).
+        let idxs: Vec<usize> = rt.host.exts.base.keys().copied().collect();
+        for i in idxs {
+            if pending_records(rt, i) {
+                let s = rt.host.exts.base[&i].clone();
+                catch_up(rt, i, s.0)?;
+            }
+        }
+    }
     let exts = &rt.host.exts;
-    let base = (exts_version(env_exts(env.0)?)? == 0 && !exts.base.is_empty())
-        .then(|| PinnedStates { states: exts.base.clone(), scope_log: exts.scope_log.len(), scope_seen: exts.scope_seen.clone() });
+    let base = pinned.then(|| PinnedStates { states: exts.base.clone(), records: super::record_revision(),
+        scope_log: exts.scope_log.len(), scope_seen: exts.scope_seen.clone() });
     Ok(DiagnosticEnvironmentInput { env, base })
 }
 
@@ -966,7 +984,7 @@ pub(super) fn own_diagnostic_environment<C: Core>(
                 // Replacing the extension version changes only the wrapper. Start
                 // from the owned base so unchanged fields witness the delta.
                 let caught_up = caught_up_pins(rt, &pinned)?;
-                let extensions = rt.host.exts.push_version(caught_up, 0);
+                let extensions = rt.host.exts.push_version_through(caught_up, 0, im::HashSet::new(), pinned.records);
                 let environment = State(with_env_kernel(&mut rt.host.exts, base.0, |kernel| replace_field(kernel, 3, extensions)));
                 let environment = State(realize::updated_state(rt, environment.0, base.0)?.0);
                 rt.host.exts.diagnostic_env.as_mut().expect("owned diagnostic base").extensions = Some((states, environment.clone()));
@@ -2119,6 +2137,8 @@ pub(super) fn hold_records<C: Core>(rt: &mut Rt<H<C>>, state_ref: O, revision: u
     let env = unsafe { ctor_get(*cell_val(state_ref), 0) };
     let v = exts_version(env_exts(env)?)?;
     if v & (1 << 63) != 0 { return Ok(()); }
+    // The version's states, which the held version copies, with the records logged so far.
+    sync_version(rt, v)?;
     let env_root = environment(rt, module)?;
     // The extensions the records hold entries of, by name.
     let entries: Vec<State> = recs.iter().map(|rec| record_entries(rt, env_root.0, rec).map(State)).collect::<R<_>>()?;
@@ -3435,22 +3455,46 @@ pub(super) fn hold_logged<C: Core>(rt: &mut Rt<H<C>>, versions: &[usize]) {
 }
 
 /// The `RecordEntry`s of the current module's records logged after revision `since`, in order.
-pub(super) fn recent_entries<C: Core>(rt: &mut Rt<H<C>>, since: usize) -> R<State> {
+/// The `RecordEntry`s of the current module's records logged after revision `since`, in order, and those of them
+/// whose records environment `env` (borrowed) holds (`holds_records`).
+pub(super) fn recent_entries<C: Core>(rt: &mut Rt<H<C>>, since: usize, env: O) -> R<(State, State)> {
     let module = rt.elab().module;
-    let recs = super::records_after(&rt.elab().m.st_ref().names.display(module), since);
-    let mut out = Vec::new();
+    let name = rt.elab().m.st_ref().names.display(module).to_string();
+    let recs = super::records_after(&name, since);
+    let (mut all, mut held) = (Vec::new(), Vec::new());
     if !recs.is_empty() {
+        let holds = holds_records(rt, env, &name, since)?;
         let env_root = environment(rt, module)?;
         for rec in &recs {
             let es = State(record_entries(rt, env_root.0, rec)?);
+            let in_env = holds(rec.id);
             for k in 0..unsafe { array_size(es.0) } {
                 let e = unsafe { array_get(es.0, k) };
                 inc(e);
-                out.push(e);
+                all.push(e);
+                if in_env {
+                    inc(e);
+                    held.push(e);
+                }
             }
         }
     }
-    Ok(State(lean_rt::prims::array::mk_array(&out)))
+    let array = lean_rt::prims::array::mk_array;
+    Ok((State(array(&all)), State(array(&held))))
+}
+
+/// Which of module `module`'s records logged after revision `since` environment `env` (borrowed) holds, by id: a
+/// version of the running context holds those through its revision (`sync_version`), and a frozen environment of
+/// another context (a message's, a saved branch's) those of that context's log when it was frozen.
+fn holds_records<C: Core>(rt: &mut Rt<H<C>>, env: O, module: &str, since: usize) -> R<impl Fn(u64) -> bool + use<C>> {
+    let v = exts_version(env_exts(env)?)?;
+    let frozen = v & realize::FROZEN != 0 && v & !realize::FROZEN != rt.host.exts.realizations.active();
+    let ids: Option<rustc_hash::FxHashSet<u64>> = frozen.then(|| realize::context_record_ids(rt, v & !realize::FROZEN, module, since));
+    let through = if v == 0 || v & realize::FROZEN != 0 { usize::MAX } else {
+        sync_version(rt, v)?;
+        rt.host.exts.version_records[v - 1]
+    };
+    Ok(move |id: u64| match &ids { Some(ids) => ids.contains(&id), None => id as usize <= through })
 }
 
 /// A saved journal owns the Lean objects that cannot be reconstructed from a native record.

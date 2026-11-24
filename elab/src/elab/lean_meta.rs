@@ -885,11 +885,11 @@ fn new_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State, env1: 
         o
     }).collect::<Vec<_>>()));
     let since = rt.elab().command_records;
-    let recent = env::recent_entries(rt, since)?;
+    let (recent, held) = env::recent_entries(rt, since, env1)?;
     inc(env1);
     let f = rt.host.fns.new_records;
     let out = env::State(rt.call(f, &[env0_root.argument(rt, f, 0), env1 as u64, names.argument(rt, f, 2),
-        recent.argument(rt, f, 3), bx(0) as u64])? as O);
+        recent.argument(rt, f, 3), held.argument(rt, f, 4), bx(0) as u64])? as O);
     let arr = unsafe { ctor_get(out.0, 0) };
     inc(arr);
     Ok(env::State(arr))

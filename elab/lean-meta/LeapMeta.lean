@@ -2882,39 +2882,42 @@ def matcherRecord (n : Name) (m : Meta.MatcherInfo) : String :=
 
 /-- The records of the entries Lean code added to extension `ext` from environment `env₀` to `env`, whose current
 module's entries are `e₀` and `e` (`records` makes the records of entries, oldest first). `recent` holds the entries of
-the records logged since the command began, native work's and those earlier frames took up: both environments hold
-them, `env₀` after all its others, and `env` holds them interleaved with Lean code's, in the order they were made.
-Lean code's entries are `env`'s beyond `env₀`'s others, without one entry of the same record for each recent one. -/
-unsafe def addedRecords {α} (recent : Array RecordEntry) (ext : Name) (e₀ e : ModuleEntries α)
+the records logged since the command began, native work's and those earlier frames took up: `env₀` holds them after
+all its others. `held` holds those of them whose records `env` holds (an environment Lean code kept from before some
+were logged, a message's, holds fewer), interleaved with Lean code's entries in the order they were made, after the
+others `env₀` has. Lean code's entries are `env`'s beyond those others, without one entry of the same record for each
+held one. -/
+unsafe def addedRecords {α} (recent held : Array RecordEntry) (ext : Name) (e₀ e : ModuleEntries α)
     (records : List α → IO (Array (String × Array RecordEntry))) : IO (Array (String × Array RecordEntry)) := do
-  let recent : List α := recent.toList.filterMap fun r => if r.ext == ext then some (unsafeCast r.entry) else none
+  let ofExt (rs : Array RecordEntry) : List α :=
+    rs.toList.filterMap fun r => if r.ext == ext then some (unsafeCast r.entry) else none
+  let (recent, held) := (ofExt recent, ofExt held)
   let n := recent.length
   let mut out ← records (e.top (e.size + n - e₀.size))
   if n == 0 then return out
-  let logged ← records recent
   let sorted (rs : Array (String × Array RecordEntry)) := (rs.map (·.1)).qsort (· < ·)
-  unless e₀.size ≥ n && sorted (← records (e₀.top n)) == sorted logged do
+  unless e₀.size ≥ n && sorted (← records (e₀.top n)) == sorted (← records recent) do
     throw <| IO.userError s!"meta layer: extension {ext}'s entries in the environment a frame began with do not end with those of the records logged since its command began"
-  for (r, _) in logged do
+  for (r, _) in ← records held do
     let some i := out.findIdx? (·.1 == r)
-      | throw <| IO.userError s!"meta layer: extension {ext}'s entries in a frame's environment lack a record logged since its command began: {r}"
+      | throw <| IO.userError s!"meta layer: extension {ext}'s entries in a frame's environment lack a record it holds: {r}"
     out := out.eraseIdx! i
   return out
 
 /-- The records of what `env` adds beyond `env₀` to the extensions named `changed`, each with the entries it holds of
 the extensions whose module states take the module's records (`decodedExtensions`); `recent` are the entries of the
-records logged since the command began (`addedRecords`). -/
-unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent : Array RecordEntry) :
+records logged since the command began and `held` those of them `env` holds (`addedRecords`). -/
+unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent held : Array RecordEntry) :
     IO (Array (String × Array RecordEntry)) := do
   if changed.isEmpty then return #[]
   let mut out := #[]
   -- The records Lean code added to scoped extension `ext` and to the persistent extension named `n`.
   let scopedRecords {α β σ} [Inhabited σ] (ext : ScopedEnvExtension α β σ)
       (records : List (ScopedEnvExtension.Entry α) → IO (Array (String × Array RecordEntry))) :=
-    addedRecords recent ext.ext.name (scopedEntries ext env₀) (scopedEntries ext env) records
+    addedRecords recent held ext.ext.name (scopedEntries ext env₀) (scopedEntries ext env) records
   let persistentRecords (n : Name) (records : List EnvExtensionEntry → IO (Array (String × Array RecordEntry))) := do
     let (e₀, e) ← persistentEntries env₀ env n
-    addedRecords recent n e₀ e records
+    addedRecords recent held n e₀ e records
   for (attr, ext) in ← simpSets do
     unless changed.contains ext.ext.name do continue
     out := out ++ (← scopedRecords ext fun es => return es.toArray.map fun entry =>
@@ -2931,7 +2934,7 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
       return (record [("simproc", nameToJson e.declName), ("set", nameToJson attr), ("post", toJson e.post),
         ("keys", toJson (e.keys.map keyToString)), ("scope", scope)], #[⟨ext.ext.name, unsafeCast added⟩]))
   if changed.contains classExtension.name then
-    out := out ++ (← addedRecords recent classExtension.name (.ofList (classExtension.getEntries env₀))
+    out := out ++ (← addedRecords recent held classExtension.name (.ofList (classExtension.getEntries env₀))
       (.ofList (classExtension.getEntries env)) fun es => return es.toArray.map fun entry =>
         (record [("class", nameToJson entry.name), ("outParams", toJson entry.outParams),
           ("outLevelParams", toJson entry.outLevelParams)], #[recordEntry classExtension.name entry]))
@@ -3144,13 +3147,13 @@ unsafe def unificationHintScopeViews (env₀ env : Environment) : Array (Nat × 
 
 /-- What the environment `env` of Lean code has beyond the module's `env₀` that the native elaborator takes up for a
 run the Lean code calls: the records of the entries `newRecords` finds in the extensions named `changed` (but the simp
-sets'), with the entries `recent` of the records logged since the command began; the records of every theorem and declaration to unfold a simp set's state in `env` has beyond its state in
+sets'), with the entries `recent` of the records logged since the command began and `held` those `env` holds; the records of every theorem and declaration to unfold a simp set's state in `env` has beyond its state in
 `env₀`, local, scoped and activated ones too; and the namespaces whose scoped entries `env` activated beyond `env₀`'s
 (`activateScoped`, as `open … in` does). -/
-unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) (recent : Array RecordEntry) : IO (Array String) := do
+unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) (recent held : Array RecordEntry) : IO (Array String) := do
   let sets ← simpSets
   let changed := changed.filter fun n => !sets.any (·.2.ext.name == n)
-  let mut out := (← newRecords env₀ env changed recent).map (·.1)
+  let mut out := (← newRecords env₀ env changed recent held).map (·.1)
   for (attr, ext) in sets do
     let s₀ := ext.getState env₀
     let s := ext.getState env
