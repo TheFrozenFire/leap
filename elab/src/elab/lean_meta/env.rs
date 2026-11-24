@@ -5435,9 +5435,10 @@ lean_rt::prim! {
 }
 
 /// Lean's `warnIfUsesSorry (decl)` of `addDecl (decl) (forceExpose)` in the caller's Core context and state (`a`,
-/// borrowed): the exception's result when it throws.
+/// borrowed), in a snapshot task where `addDecl` checks in a task (`Leap.addDeclWarnIfUsesSorry`): the exception's
+/// result when it throws.
 fn warn_if_uses_sorry<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<Option<u64>> {
-    let f = super::fun(rt, "Lean.warnIfUsesSorry");
+    let f = super::fun(rt, "Leap.addDeclWarnIfUsesSorry");
     let r = rt.call_borrowing(f, &[a[0], a[2], a[3], bx(0) as u64])? as O;
     if unsafe { tag(r) } != 0 {
         return Ok(Some(r as u64));
@@ -5472,12 +5473,12 @@ fn fork_on_async<C: Core>(rt: &mut Rt<H<C>>, ctx: O, state: O) -> R<()> {
     Ok(())
 }
 
-/// `compileDecls (decls) (logErrors)` in `CoreM`: under `Elab.async` Lean compiles in a task
-/// (`Core.wrapAsyncAsSnapshot`), forking the caller's declaration name generator; then Lean's code.
+/// `compileDecls (decls) (logErrors)` in `CoreM` (all borrowed), run where it is called: under `Elab.async` Lean
+/// compiles in a task (`Core.wrapAsyncAsSnapshot`), whose generator forks and snapshot task
+/// `Leap.compileDeclsInPlace` makes.
 fn compile_decls<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let n = a.len();
-    fork_on_async(rt, a[n - 3] as O, a[n - 2] as O)?;
-    rt.fallback(a)
+    // `decls`, `logErrors`, the Core context and state and the world, after any erased arguments.
+    rt.call_borrowing(rt.host.fns.compile_decls_in_place, &a[a.len() - 5..])
 }
 
 /// The constants of a definition, theorem, axiom, opaque or mutual-definition `Declaration` (borrowed), as auxiliary
@@ -5693,6 +5694,14 @@ lean_rt::prim! {
     }
 }
 
+/// Put `value` (owned) in the reference cell `cell`, releasing what it held.
+fn replace_cell(cell: O, value: O) {
+    unsafe {
+        let old = std::mem::replace(&mut *cell_val(cell), value);
+        dec(old);
+    }
+}
+
 /// `realizeConst` with the arguments `a` (borrowed) but `realize`.
 fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u64> {
     let view = super::enter_caller(rt, a[6] as O);
@@ -5727,6 +5736,11 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
         if e.m.st_ref().names.is_private(n) { e.mk_private_name(n) } else { n }
     };
     let prefix = super::syntax::lean_name(&mut rt.host, prefix);
+    // The realization logs in a state of its own, reported as a snapshot task of the caller's (`realizeAndReport`).
+    let state = a[6] as O;
+    let outer = State::retain(unsafe { *cell_val(state) });
+    let [begin, end] = rt.host.fns.realization_state;
+    replace_cell(state, rt.call_borrowing(begin, &[outer.0 as u64])? as O);
     super::boundary::set_core_decl_ngen(a[6] as O, mk(0, &[prefix, bx(1), bx(0)], 0));
     rt.host.realizing.push(older.then_some(for_const));
     let args = [meta_ctx, a[4] as O, a[5] as O, a[6] as O, a[7] as O];
@@ -5737,6 +5751,12 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
     // Its records are the module's, as its constants are.
     let layer = rt.elab().m.enter_record_layer(crate::record::MODULE_LAYER);
     let r = rt.apply(realize.into_raw(), &args);
+    let inner = unsafe { *cell_val(state) };
+    let ended = rt.call_borrowing(end, &[outer.0 as u64, inner as u64, a[5], bx(0) as u64]);
+    let r = match ended {
+        Ok(s) => { replace_cell(state, s as O); r }
+        Err(e) => Err(e),
+    };
     rt.host.realizing.pop();
     if matches!(r, Ok(o) if unsafe { tag(o as O) } == 0) {
         let e = rt.elab();

@@ -83,9 +83,10 @@ def stock_allowance(change, costs):
 
 
 def build_span(directory):
-    """A build's 8-core span, from its trace.jsonl."""
+    """A build's 8-core span in lanes, from its trace.jsonl: a one-lane build's trace has the same units as a lanes
+    build's, in one order whatever runs together."""
     path = directory / 'trace.jsonl'
-    return span.span(span.read(path)) if path.is_file() else None
+    return span.span(span.in_lanes(span.read(path))) if path.is_file() else None
 
 
 def peak(directory):
@@ -181,6 +182,20 @@ def regression(change):
     percent, floor = LIMITS[PROJECT_METRIC.get(change.metric, change.metric)]
     increase = change.increase - change.allowed
     return increase > floor and 100 * increase > change.before * percent
+
+
+def gate_override(repo, base, head):
+    """The reason a landing's commits give in a `Gate-Override: REASON` trailer for skipping the span and memory
+    thresholds, or None."""
+    messages = subprocess.check_output(['git', '-C', str(repo), 'log', '-z', '--format=%B', f'{base}..{head}'], text=True)
+    for message in messages.split('\0'):
+        if 'Gate-Override:' not in message:
+            continue
+        trailers = subprocess.check_output(['git', 'interpret-trailers', '--parse'], input=message, text=True)
+        for line in trailers.splitlines():
+            if line.startswith('Gate-Override: '):
+                return line.removeprefix('Gate-Override: ').strip()
+    return None
 
 
 def memory_trade(project):

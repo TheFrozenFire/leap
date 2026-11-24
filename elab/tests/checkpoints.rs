@@ -86,6 +86,13 @@ fn file_setting_elab_async_builds() {
     check_project(&[("CompPoly", include_str!("fixtures/elab_async_option.lean"))]);
 }
 
+/// Under `Elab.async` the messages of the steps Lean runs in tasks (a theorem's body, a definition's `addDecl`) follow
+/// the command's own, attribute errors included; `#guard_msgs` checks the order.
+#[test]
+fn async_steps_report_after_their_command() {
+    check_project(&[("CompPoly", include_str!("fixtures/elab_async_snapshots.lean"))]);
+}
+
 /// A goal a task closes stays closed when Lean code runs a `MetaM` on a fresh metavariable context before or after
 /// the task and then restores the task's state (`try?` with `exact?` indexing the module's constants).
 #[test]
@@ -149,6 +156,13 @@ fn check_message_sees_its_matcher() {
 #[test]
 fn grind_attribute_after_dropped_records() {
     check_project(&[("CompPoly", include_str!("fixtures/grind_attr_after_dropped_records.lean"))]);
+}
+
+/// Records Lean code drops with an environment leave the module's log after a state took them up: the state takes up
+/// the records logged after the latest it holds, wherever they are in the log.
+#[test]
+fn simp_lemma_after_dropped_records() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_lemma_after_dropped_records.lean"))]);
 }
 
 /// A realization first made in an environment Lean code leaves, and then found memoized by a kept theorem's `simp`,

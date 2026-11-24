@@ -429,9 +429,14 @@ pub trait Host: Sized {
     fn ext_sproj(rt: &mut Rt<Self>, o: O, n: usize, off: usize) -> R<u64>;
     /// The plain Lean value (owned) external object `o` stands for, as a compacted region stores it.
     fn ext_value(_: &mut Rt<Self>, _o: O) -> R<O> { trap("an external object has no plain value") }
+    /// The host's state of a task the running one creates now, which runs later on a fiber of its own and starts
+    /// from this state ([`Host::switch_task`]'s `into` when it first runs), as its Lean closure starts from what its
+    /// creator gave it.
+    fn task_context(_: &mut Rt<Self>) -> crate::tasks::HostState { crate::tasks::HostState::default() }
     /// Switch from the running task to the next: the host's state of the running task goes to `out` (unless it
-    /// `finished`), and that of the next comes from `into` (empty for a task that has not run, which starts from the
-    /// running task's). The next runs on the stack whose highest address is `stack_top` (`None`: the thread's own).
+    /// `finished`), and that of the next comes from `into` (for a task that has not run, what
+    /// [`Host::task_context`] gave it when it was created). The next runs on the stack whose highest address is
+    /// `stack_top` (`None`: the thread's own).
     fn switch_task(_: &mut Rt<Self>, _out: &mut crate::tasks::HostState, _into: &mut crate::tasks::HostState, _finished: bool, _stack_top: Option<usize>) {}
     /// The IR of function `f`, which the runtime does not have, added with [`Rt::add_decl`]: whether it was.
     fn resolve(_: &mut Rt<Self>, _f: u32) -> R<bool> {
