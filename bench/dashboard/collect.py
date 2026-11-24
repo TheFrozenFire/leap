@@ -34,6 +34,10 @@ def text(path):
     return path.read_text() if path.is_file() else ''
 
 
+def git(*args):
+    return subprocess.run(['git', '-C', str(REPO), *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
 def commit_time(sha):
     r = subprocess.run(['git', '-C', str(REPO), 'show', '-s', '--format=%cI', sha], capture_output=True, text=True)
     return r.stdout.strip() or None
@@ -390,6 +394,12 @@ def main():
                 {'validation': v['run'], 'revision': v['revision'], 'sources': sources, 'roots': roots}, indent=1) + '\n')
         records.sort(key=lambda r: (r['time'], r['source'], r['run']))
         data = {s: [r for r in records if r['source'] == s] for s in ('validate', 'deps', 'tests', 'wall', 'e2e')}
+        # How far each source of the latest Aeneas end to end is behind main, so that a source that predates fixes on
+        # main reads as such.
+        head = git('rev-parse', 'origin/main')
+        data['main'] = {'revision': head, 'commitTime': commit_time(head)}
+        data['behind'] = {s['revision']: int(git('rev-list', '--count', f'{s["revision"]}..{head}'))
+                          for r in data['e2e'][-1:] for s in r['sources'].values()}
         atomic_write(WEBROOT / 'data.json', json.dumps(data, sort_keys=True, separators=(',', ':')))
         atomic_write(WEBROOT / 'index.html', (HERE / 'index.html').read_text())
 
