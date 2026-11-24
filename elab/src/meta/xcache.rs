@@ -10,7 +10,9 @@
 //! search consulted directly or through the declaration's own caches, and a declaration whose target is among
 //! them does not read it: a search elsewhere depends on an instance only by trying it, which looks it up. A
 //! search that tried to look up its own declaration's target is not stored, nor one that had a hidden instance
-//! among its candidates, which elsewhere it would have had.
+//! among its candidates, which elsewhere it would have had. Nor is a search that started others inside it
+//! (`synthPending` while unifying): those read and filled the declaration's own cache, whose answers Lean reuses
+//! for later goals equal up to binder names, binder names included, which an answer replayed elsewhere would skip.
 //!
 //! The key assumes a fixed environment, as in the benchmark, where every declaration is elaborated against the
 //! same snapshot. Where the environment grows, as when a file declares instances or changes reducibility,
