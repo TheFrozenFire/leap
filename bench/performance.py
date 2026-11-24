@@ -218,9 +218,10 @@ def comparable_projects(before, after):
 
 
 def full_projects(before, after):
-    """Complete full-project parts and whether they used the same CPU model and VM size."""
+    """Complete full-project parts and whether they used the same CPU model and VM size, of two runs that measured the
+    same way (the same performance suite: validate-part.sh and its memory sampler)."""
     a, b = cpu_settings(before), cpu_settings(after)
-    if any(not a.get(field) or a[field] != b.get(field) for field in ('target', 'native')):
+    if any(not a.get(field) or a[field] != b.get(field) for field in ('target', 'native', 'performance-suite')):
         return {}
     completed = []
     for run in (before, after):

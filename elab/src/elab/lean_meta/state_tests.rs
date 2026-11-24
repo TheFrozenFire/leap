@@ -261,20 +261,22 @@ fn check_binding_context() {
 }
 
 #[test]
-fn skipped_ranges_share_words_and_restore_membership() {
-    let mut bitmap = Skipped::default();
+fn id_set_ranges_share_words_and_restore_membership() {
+    let mut bitmap = IdSet::default();
     let mut expected = FxHashSet::default();
     for (start, end) in [(0, 0), (0, 63), (63, 64), (64, 65), (127, 257), (1023, 5000)] {
         bitmap.insert_range(start, end);
         expected.extend(start..end);
+        assert_eq!(bitmap.len(), expected.len());
         let saved = bitmap.clone();
         for id in (0..5100).step_by(3) {
-            bitmap.remove(&id);
+            assert_eq!(bitmap.remove(&id), expected.contains(&id));
         }
         for id in 0..5100 {
             assert_eq!(bitmap.contains(&id), expected.contains(&id) && id % 3 != 0);
             assert_eq!(saved.contains(&id), expected.contains(&id));
         }
+        assert_eq!(bitmap.len(), expected.iter().filter(|&&id| id % 3 != 0).count());
         bitmap = saved;
     }
     let saved = bitmap.clone();
@@ -284,6 +286,29 @@ fn skipped_ranges_share_words_and_restore_membership() {
         assert_eq!(saved.contains(&id), expected.contains(&id));
     }
     assert!(!bitmap.contains(&65537));
+    assert_eq!(bitmap.len(), 65537);
+    assert_eq!(saved.len(), expected.len());
+}
+
+#[test]
+fn id_set_inserts_and_iterates_in_order() {
+    let mut set = IdSet::default();
+    let ids = [5000u32, 3, 64, 0, 63, 129, 4999, 3];
+    for &id in &ids {
+        let fresh = !set.contains(&id);
+        assert_eq!(set.insert(id), fresh);
+    }
+    let saved = set.clone();
+    assert_eq!(set.iter().collect::<Vec<_>>(), vec![0, 3, 63, 64, 129, 4999, 5000]);
+    assert_eq!(set.len(), 7);
+    assert!(set.remove(&64));
+    assert!(!set.remove(&64));
+    assert!(!set.remove(&70000));
+    assert!(set.insert(70000));
+    assert_eq!(set.iter().collect::<Vec<_>>(), vec![0, 3, 63, 129, 4999, 5000, 70000]);
+    assert_eq!(set.len(), 7);
+    assert_eq!(saved.iter().collect::<Vec<_>>(), vec![0, 3, 63, 64, 129, 4999, 5000]);
+    assert_eq!(IdSet::default().iter().count(), 0);
 }
 
 #[test]
@@ -459,10 +484,10 @@ fn released_sync_contexts_are_collected_and_pinned_contexts_restore() {
         let mut current = hand_over(rt, assigned, &[other]).unwrap();
         // Cross the periodic collection boundary while Lean retains a rollback checkpoint.
         for _ in 0..4096 { current = hand_over(rt, current, &[]).unwrap(); }
-        assert!(rt.host.sync.versions[pinned].saved.is_some());
-        assert!(rt.host.sync.versions[released].saved.is_none());
+        assert!(rt.host.sync.versions[pinned].point.is_some());
+        assert!(rt.host.sync.versions[released].point.is_none());
         assert!(is_scalar(rt.host.sync.versions[released].obj));
-        assert!(rt.host.sync.versions.last().unwrap().saved.is_some());
+        assert!(rt.host.sync.versions.last().unwrap().point.is_some());
         restore_version(rt, pinned);
         assert!(elab.m.assignment(id).is_none());
         dec(current);
@@ -592,4 +617,42 @@ fn check_native_updates() {
     rt.host.sync.end_declaration();
     rt.host.hs.end_declaration();
     rt.host.set_test_elab(std::ptr::null_mut());
+}
+
+/// A newer context Lean holds comes back with the engine's state after Lean restored an earlier one, also the
+/// assignments of metavariables only the engine has, and back and forth.
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn held_contexts_restore_after_an_earlier_one() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
+        let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        let prop = elab.m.st.prop();
+        let one = elab.m.st.lv.succ(crate::level::Level(0));
+        let ty = elab.m.st.sort(one);
+        let root = elab.m.new_mvar(ty, MKind::Natural);
+        let E::MVar(id) = elab.m.st.get(root) else { unreachable!() };
+        layer.rt.host.set_test_elab(&mut elab);
+        let rt = &mut layer.rt;
+        let base = initial(rt, &[root]).unwrap();
+        inc(base);
+        elab.m.assign(id, prop);
+        let assigned = write_back(rt, base, &[root]).unwrap();
+        let hidden = elab.m.new_mvar(ty, MKind::Natural);
+        let E::MVar(hidden) = elab.m.st.get(hidden) else { unreachable!() };
+        elab.m.assign(hidden, prop);
+        let newer = hand_over(rt, assigned, &[]).unwrap();
+        for _ in 0..2 {
+            sync(rt, base).unwrap();
+            assert_eq!((elab.m.assignment(id), elab.m.assignment(hidden)), (None, None));
+            sync(rt, newer).unwrap();
+            assert_eq!((elab.m.assignment(id), elab.m.assignment(hidden)), (Some(prop), Some(prop)));
+        }
+        dec(base);
+        dec(newer);
+        rt.host.sync.end_declaration();
+        rt.host.set_test_elab(std::ptr::null_mut());
+    }).unwrap().join().unwrap();
 }

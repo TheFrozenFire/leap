@@ -101,6 +101,21 @@ impl<C: Core> Elab<C> {
         Ok(Const { name, lparams: rec.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: rec.unsafe_ })
     }
 
+    /// The C++ constructions' `local_ctx::mk_pi`/`mk_lambda` over local declarations `xs`: binder types abstracted as
+    /// they are, where `mkBinding` (`mk_lambda`, `mk_forall`) head-beta-reduces them.
+    fn lctx_binding(&mut self, lambda: bool, xs: &[Expr], e: Expr) -> Expr {
+        let ids: Vec<u32> = xs.iter().map(|&x| self.m.fvar_id(x)).collect();
+        let lctx = self.m.lctx();
+        let mut r = self.m.st().abstract_fvars(e, &ids);
+        for i in (0..ids.len()).rev() {
+            let ty = self.m.fdecl(ids[i]).ty;
+            let (name, bi) = (self.m.local_name(lctx, ids[i]), self.m.local_bi(lctx, ids[i]));
+            let t = self.m.st().abstract_fvars(ty, &ids[..i]);
+            r = if lambda { self.m.st().lam(name, bi, t, r) } else { self.m.st().pi(name, bi, t, r) };
+        }
+        r
+    }
+
     /// Lean's `mkCasesOn`: `I.casesOn`, the recursor of `ind` on one motive with its minor premises' inductive
     /// hypotheses dropped, its indices and major premise before the minor premises.
     pub fn mk_cases_on(&mut self, ind: Name) -> R<Const> {
@@ -139,7 +154,7 @@ impl<C: Core> Elab<C> {
                 let mt = self.m.fdecl(self.m.fvar_id(m)).ty;
                 let inner = self.m.lctx();
                 let (ys, _) = self.telescope_locals(mt);
-                let lam = self.m.mk_lambda(&ys, punit)?;
+                let lam = self.lctx_binding(true, &ys, punit);
                 self.m.set_lctx(inner);
                 others.push((self.m.fvar_id(m), lam));
             }
@@ -155,7 +170,7 @@ impl<C: Core> Elab<C> {
             let inner = self.m.lctx();
             let (ys, mbody) = self.telescope_locals(mt);
             if self.m.st().app_args(mbody).0 != motive {
-                let lam = self.m.mk_lambda(&ys, unit)?;
+                let lam = self.lctx_binding(true, &ys, unit);
                 self.m.set_lctx(inner);
                 rec_minors.push(lam);
                 continue;
@@ -166,7 +181,7 @@ impl<C: Core> Elab<C> {
             };
             cidx += 1;
             // The minor premise without its inductive hypotheses.
-            let ty = self.m.mk_forall(&ys[..nfields], mbody)?;
+            let ty = self.lctx_binding(false, &ys[..nfields], mbody);
             self.m.set_lctx(inner);
             let nm = self.m.push_local(mname, ty, None, mbi, false);
             new_minors.push(nm);
@@ -174,7 +189,7 @@ impl<C: Core> Elab<C> {
             let inner = self.m.lctx();
             let (ys, _) = self.telescope_locals(mt);
             let app = self.m.st().apps(nm, &ys[..nfields]);
-            let lam = self.m.mk_lambda(&ys, app)?;
+            let lam = self.lctx_binding(true, &ys, app);
             self.m.set_lctx(inner);
             rec_minors.push(lam);
         }
@@ -198,8 +213,8 @@ impl<C: Core> Elab<C> {
         bs.extend(&indices);
         bs.push(major);
         bs.extend(&new_minors);
-        let ty = self.m.mk_forall(&bs, body)?;
-        let value = self.m.mk_lambda(&bs, value)?;
+        let ty = self.lctx_binding(false, &bs, body);
+        let value = self.lctx_binding(true, &bs, value);
         self.m.set_lctx(lctx);
         let name = self.m.st().names.str(ind, "casesOn");
         Ok(Const { name, lparams: rec.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: rec.unsafe_ })

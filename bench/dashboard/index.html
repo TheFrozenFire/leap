@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>leap progress</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
+  --grid: #e1e0d9; --axis: #c3c2b7; --ring: rgba(11,11,11,0.10);
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --stock: #898781;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --axis: #383835; --ring: rgba(255,255,255,0.10);
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --stock: #898781;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+  --grid: #2c2c2a; --axis: #383835; --ring: rgba(255,255,255,0.10);
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --stock: #898781;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1180px; margin: 0 auto; padding: 24px 16px 64px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 24px; margin-bottom: 8px; }
+h1 { font-size: 22px; margin: 0; font-weight: 600; }
+h2 { font-size: 17px; margin: 36px 0 12px; font-weight: 600; }
+h3 { font-size: 14px; margin: 0 0 2px; font-weight: 600; }
+.sub { color: var(--ink-2); font-size: 12.5px; margin: 0 0 8px; }
+.meta { color: var(--ink-2); font-size: 12.5px; }
+.filters { display: flex; gap: 4px; margin: 12px 0 0; flex-wrap: wrap; }
+.filters button { font: inherit; font-size: 13px; border: 1px solid var(--ring); background: var(--surface); color: var(--ink-2); padding: 4px 12px; border-radius: 6px; cursor: pointer; }
+.filters button[aria-pressed="true"] { color: var(--ink); font-weight: 600; border-color: var(--axis); }
+.grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); }
+.grid.two { grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr)); }
+.grid.small { grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); }
+.card { background: var(--surface); border: 1px solid var(--ring); border-radius: 10px; padding: 14px 16px 10px; min-width: 0; }
+.card.wide { grid-column: 1 / -1; }
+.tiles { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 6px 0 4px; }
+.tile .v { font-size: 20px; font-weight: 600; }
+.tile .v small { font-size: 13px; color: var(--ink-2); font-weight: 400; }
+.tile .l { font-size: 12px; color: var(--ink-2); display: flex; align-items: center; gap: 6px; }
+.key { display: inline-block; width: 14px; height: 2px; border-radius: 1px; }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; overflow: visible; }
+.chart text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart .end { fill: var(--ink-2); font-size: 11px; font-weight: 600; }
+.tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--ring); border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.12); white-space: nowrap; z-index: 2; display: none; }
+.tip .t { color: var(--ink-2); margin-bottom: 4px; }
+.tip .row { display: flex; align-items: center; gap: 8px; }
+.tip .row b { font-variant-numeric: tabular-nums; min-width: 56px; }
+.tip .row span:last-child { color: var(--ink-2); }
+.empty { color: var(--muted); font-size: 12.5px; padding: 24px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+.card details { overflow-x: auto; }
+a { color: var(--ink); }
+th, td { text-align: left; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--grid); }
+th { color: var(--ink-2); font-weight: 500; }
+td.n { text-align: right; font-variant-numeric: tabular-nums; }
+th.n { text-align: right; }
+.bar { height: 8px; background: var(--s1); border-radius: 0 4px 4px 0; }
+.barcell { width: 32%; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+details { margin-top: 8px; }
+summary { cursor: pointer; color: var(--ink-2); font-size: 12.5px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>leap progress</h1>
+    <span class="meta" id="updated"></span>
+  </header>
+  <div class="filters" role="group" aria-label="Time range" id="range"></div>
+
+  <h2>Coverage</h2>
+  <div class="grid two">
+    <div class="card wide" id="e2e"></div>
+    <div class="card wide" id="projects"></div>
+    <div class="card" id="tests"></div>
+    <div class="card" id="boards"></div>
+  </div>
+  <h3 style="margin:16px 0 8px">Dependency lane: modules compatible on own imports, per package</h3>
+  <div class="grid small" id="deps"></div>
+
+  <h2>Speed against stock</h2>
+  <h3 style="margin:0 0 8px">8-core span (simulated makespan on 8 cores, G instructions; lower is faster)</h3>
+  <div class="grid small" id="span"></div>
+  <h3 style="margin:16px 0 8px">Wall time of full project builds on 8 CPUs (s, median of the daily runs)</h3>
+  <div class="grid small" id="wall"></div>
+  <div class="grid" style="margin-top:12px">
+    <div class="card wide" id="guards"></div>
+  </div>
+
+  <h2>Memory against stock</h2>
+  <h3 style="margin:0 0 8px">Peak PSS of full project builds (GiB)</h3>
+  <div class="grid small" id="memory"></div>
+  <h3 style="margin:16px 0 8px">Peak PSS of the landing guard closures' builds (GiB; the process tree, file-backed pages such as mapped .olean files included)</h3>
+  <div class="grid small" id="guardpss"></div>
+  <h3 style="margin:16px 0 8px">Peak anonymous memory of the landing guard closures' builds (GiB; the build's cgroup, file-backed pages excluded)</h3>
+  <div class="grid small" id="guardmem"></div>
+</main>
+<script>
+'use strict';
+const PROJECTS = [['aeneas', 'Aeneas'], ['comppoly', 'CompPoly'], ['compstark', 'CompStark']];
+const PALETTE = ['--s1', '--s2', '--s3', '--s4'];
+const DAY = 864e5;
+const NS = 'http://www.w3.org/2000/svg';
+let DATA, RANGE = 0;
+try { RANGE = +(localStorage.getItem('leap-range') || 0); } catch (e) {}
+
+function el(tag, attrs, parent, text) {
+  const e = tag.startsWith('svg:') ? document.createElementNS(NS, tag.slice(4)) : document.createElement(tag);
+  for (const k in attrs || {}) e.setAttribute(k, attrs[k]);
+  if (text != null) e.textContent = text;
+  if (parent) parent.appendChild(e);
+  return e;
+}
+const css = v => `var(${v})`;
+const fmtDate = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+const fmtTime = t => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const fmt = (v, d = 0) => v == null ? '–' : v.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
+const pct = v => v == null ? '–' : `${fmt(v, v >= 99.95 || v < 10 ? 1 : 1)}%`;
+const inRange = r => !RANGE || Date.parse(r.time) >= Date.now() - RANGE * DAY;
+
+function niceTicks(lo, hi, n) {
+  const span = hi - lo || Math.abs(hi) || 1, step0 = span / n, mag = 10 ** Math.floor(Math.log10(step0));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => span / s <= n) || 10 * mag;
+  const ticks = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) ticks.push(+v.toFixed(10));
+  return ticks;
+}
+
+// rows: [{t, label, values: {key: number}, note: {key: string}}]; series: [{key, name, color}]
+function lineChart(parent, rows, series, opt = {}) {
+  const box = el('div', { class: 'chart' }, parent);
+  rows = rows.filter(r => series.some(s => r.values[s.key] != null)).sort((a, b) => a.t - b.t);
+  if (!rows.length) { el('div', { class: 'empty' }, box, 'No runs in this range.'); return; }
+  const W = Math.max(240, box.clientWidth), H = opt.height || 200, m = { l: 44, r: 52, t: 10, b: 22 };
+  const vals = rows.flatMap(r => series.map(s => r.values[s.key])).filter(v => v != null);
+  let lo = opt.min != null ? Math.min(opt.min, ...vals) : Math.min(...vals), hi = opt.max != null ? opt.max : Math.max(...vals);
+  if (opt.min == null) { const pad = (hi - lo) * 0.1 || Math.abs(hi) * 0.05 || 1; lo -= pad; hi += pad; }
+  if (opt.zero) lo = Math.min(0, lo);
+  const yt = niceTicks(lo, hi, 4); lo = Math.min(lo, yt[0]); hi = Math.max(hi, yt[yt.length - 1]);
+  let t0 = rows[0].t, t1 = rows[rows.length - 1].t;
+  if (t1 - t0 < DAY) { t0 -= DAY / 2; t1 += DAY / 2; }
+  const x = t => m.l + (t - t0) / (t1 - t0) * (W - m.l - m.r), y = v => m.t + (hi - v) / (hi - lo || 1) * (H - m.t - m.b);
+  const svg = el('svg:svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img', 'aria-label': opt.label || '' }, box);
+  const yf = opt.tick || (v => fmt(v, Math.abs(yt[1] - yt[0]) < 1 ? 1 : 0));
+  for (const v of yt) {
+    el('svg:line', { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: css('--grid'), 'stroke-width': 1 }, svg);
+    el('svg:text', { x: m.l - 6, y: y(v) + 4, 'text-anchor': 'end' }, svg, yf(v));
+  }
+  el('svg:line', { x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, stroke: css('--axis'), 'stroke-width': 1 }, svg);
+  const days = Math.max(1, Math.round((t1 - t0) / DAY)), every = Math.ceil(days / Math.max(2, Math.floor((W - m.l - m.r) / 64)));
+  const first = new Date(t0); first.setHours(0, 0, 0, 0);
+  for (let d = first.getTime() + DAY, i = 0; d <= t1; d += DAY, i++) {
+    if (i % every) continue;
+    el('svg:text', { x: x(d), y: H - 6, 'text-anchor': 'middle' }, svg, fmtDate(d));
+  }
+  const ends = [];
+  for (const s of series) {
+    const pts = rows.filter(r => r.values[s.key] != null);
+    if (!pts.length) continue;
+    const dash = s.dash ? { 'stroke-dasharray': '5 4' } : {};
+    el('svg:path', Object.assign({ d: pts.map((r, i) => `${i ? 'L' : 'M'}${x(r.t).toFixed(1)},${y(r.values[s.key]).toFixed(1)}`).join(''),
+      fill: 'none', stroke: css(s.color), 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, dash), svg);
+    if (pts.length < 3) for (const r of pts)
+      el('svg:circle', { cx: x(r.t), cy: y(r.values[s.key]), r: 3, fill: css(s.color) }, svg);
+    const last = pts[pts.length - 1];
+    el('svg:circle', { cx: x(last.t), cy: y(last.values[s.key]), r: 4, fill: css(s.color), stroke: css('--surface'), 'stroke-width': 2 }, svg);
+    ends.push({ y: y(last.values[s.key]), x: x(last.t), v: last.values[s.key] });
+  }
+  // End labels for the latest values, nudged apart only when they would overlap.
+  ends.sort((a, b) => a.y - b.y);
+  ends.forEach((e, i) => { e.ly = i && e.y - ends[i - 1].ly < 12 ? ends[i - 1].ly + 12 : e.y; });
+  for (const e of ends) el('svg:text', { class: 'end', x: e.x + 8, y: e.ly + 4 }, svg, (opt.value || fmt)(e.v));
+  // Crosshair and tooltip, snapping to the nearest run.
+  const cross = el('svg:line', { y1: m.t, y2: H - m.b, stroke: css('--axis'), 'stroke-width': 1, visibility: 'hidden' }, svg);
+  const tip = el('div', { class: 'tip' }, box);
+  const hit = el('svg:rect', { x: m.l, y: 0, width: W - m.l - m.r + 10, height: H, fill: 'transparent', tabindex: 0 }, svg);
+  let focus = rows.length - 1;
+  function show(i) {
+    const r = rows[i], px = x(r.t);
+    cross.setAttribute('x1', px); cross.setAttribute('x2', px); cross.setAttribute('visibility', 'visible');
+    tip.replaceChildren();
+    el('div', { class: 't' }, tip, `${fmtTime(r.t)} · ${r.label}`);
+    for (const s of series) {
+      if (r.values[s.key] == null) continue;
+      const row = el('div', { class: 'row' }, tip);
+      el('span', { class: 'key', style: `background:${css(s.color)}` }, row);
+      el('b', {}, row, (opt.value || fmt)(r.values[s.key]));
+      el('span', {}, row, s.name + (r.note && r.note[s.key] ? ` (${r.note[s.key]})` : ''));
+    }
+    tip.style.display = 'block';
+    const bw = box.clientWidth, left = px;
+    tip.style.left = Math.min(Math.max(0, left + 12), bw - tip.offsetWidth) + 'px';
+    if (left + 12 + tip.offsetWidth > bw) tip.style.left = Math.max(0, left - 12 - tip.offsetWidth) + 'px';
+    tip.style.top = '4px';
+  }
+  function hide() { cross.setAttribute('visibility', 'hidden'); tip.style.display = 'none'; }
+  hit.addEventListener('pointermove', e => {
+    const b = svg.getBoundingClientRect(), t = t0 + ((e.clientX - b.left) / b.width * W - m.l) / (W - m.l - m.r) * (t1 - t0);
+    let best = 0;
+    rows.forEach((r, i) => { if (Math.abs(r.t - t) < Math.abs(rows[best].t - t)) best = i; });
+    focus = best; show(best);
+  });
+  hit.addEventListener('pointerleave', hide);
+  hit.addEventListener('focus', () => show(focus));
+  hit.addEventListener('blur', hide);
+  hit.addEventListener('keydown', e => {
+    if (e.key === 'ArrowLeft') focus = Math.max(0, focus - 1); else if (e.key === 'ArrowRight') focus = Math.min(rows.length - 1, focus + 1); else return;
+    e.preventDefault(); show(focus);
+  });
+}
+
+function tiles(parent, items) {
+  const t = el('div', { class: 'tiles' }, parent);
+  for (const it of items) {
+    const d = el('div', { class: 'tile' }, t);
+    const v = el('div', { class: 'v' }, d, it.value);
+    if (it.of) el('small', {}, v, ` / ${it.of}`);
+    const l = el('div', { class: 'l' }, d);
+    if (it.color) el('span', { class: 'key', style: `background:${css(it.color)}` }, l);
+    l.append(it.label);
+  }
+}
+
+function card(parent, title, sub) {
+  const c = parent.classList.contains('card') ? parent : el('div', { class: 'card' }, parent);
+  c.replaceChildren();
+  el('h3', {}, c, title);
+  if (sub) el('p', { class: 'sub' }, c, sub);
+  return c;
+}
+
+const short = r => `${(r.revision || '').slice(0, 9)}`;
+// A result's sources ('validate/RUN' or 'RUN/PART', with each one's revision and completion time), as 'REV, DATE (PART)'.
+const sourceText = (r, used) => Object.keys(used || {}).sort().map(k => {
+  const s = r.sources[k], part = k.startsWith('validate/') ? 'validation' : `${k.split('/')[1]} part`;
+  return `${s.revision.slice(0, 9)}, ${fmtDate(Date.parse(s.time))} (${part})`;
+}).join('; ');
+const row = (r, values, note) => ({ t: Date.parse(r.time), label: short(r), values, note });
+const latest = (list, f) => { for (let i = list.length - 1; i >= 0; i--) { const v = f(list[i]); if (v != null) return [v, list[i]]; } return [null, null]; };
+const share = f => f ? 100 * f[0] / f[1] : null;
+
+function render() {
+  const V = DATA.validate.filter(inRange), D = DATA.deps.filter(inRange), T = DATA.tests.filter(r => Object.keys(r.dirs).length).filter(inRange), G = DATA.wall.filter(inRange);
+  const lastRun = [...DATA.validate, ...DATA.deps, ...DATA.tests, ...DATA.wall].map(r => r.time).sort().pop();
+  document.getElementById('updated').textContent = lastRun ? `latest run ${fmtTime(Date.parse(lastRun))}` : '';
+
+  // Aeneas end to end: Aeneas's whole import closure.
+  let c = card(document.getElementById('e2e'), 'Aeneas end to end',
+    'Modules of Aeneas\'s import closure (Aeneas and every package it imports) whose own build and every import\'s, all the way down, are ours and compatible with stock: Aeneas\'s modules from the validation lane, the dependencies\' from the dependency lane.');
+  const E = (DATA.e2e || []).filter(inRange);
+  const sum = (r, k) => Object.values(r.packages).reduce((a, x) => a + x[k], 0);
+  const es = [{ key: 'all', name: 'whole closure', color: '--s1' }, { key: 'aeneas', name: 'Aeneas\'s own modules', color: '--s2' }];
+  const eGet = (r, k) => k === 'all' ? [sum(r, 'e2e'), sum(r, 'total')] : r.packages.aeneas && [r.packages.aeneas.e2e, r.packages.aeneas.total];
+  const le = (DATA.e2e || [])[(DATA.e2e || []).length - 1];
+  tiles(c, es.map(s => { const f = le && eGet(le, s.key); return { label: s.name, color: s.color, value: f ? fmt(f[0]) : '–', of: f ? fmt(f[1]) : null }; }));
+  lineChart(c, E.map(r => row(r, Object.fromEntries(es.map(s => [s.key, share(eGet(r, s.key))])), Object.fromEntries(es.map(s => [s.key, (eGet(r, s.key) || []).join('/')])))),
+    es, { min: 0, value: pct, tick: v => v + '%', height: 180 });
+  if (le) {
+    const det = el('details', { open: '' }, c);
+    el('summary', {}, det, 'Per package, each from its most recent result');
+    const tb = el('table', {}, det), hr = el('tr', {}, el('thead', {}, tb));
+    for (const [h, n] of [['package', 0], ['modules', 1], ['built on own imports', 1], ['compatible', 1], ['ours end to end', 1], ['data from', 0]]) el('th', n ? { class: 'n' } : {}, hr, h);
+    const body = el('tbody', {}, tb);
+    for (const [k, x] of Object.entries(le.packages).sort((a, b) => b[1].total - a[1].total)) {
+      const tr = el('tr', {}, body);
+      el('td', {}, tr, k);
+      for (const f of ['total', 'built', 'compatible', 'e2e']) el('td', { class: 'n' }, tr, fmt(x[f]));
+      el('td', {}, tr, sourceText(le, x.sources));
+    }
+    const roots = el('details', {}, c);
+    el('summary', {}, roots, 'Blocking roots, by closure modules blocked');
+    const box = el('div', {}, roots);
+    fetch('aeneas-e2e.json', { cache: 'no-cache' }).then(r => r.json()).then(b => {
+      const t = el('table', {}, box), h2 = el('tr', {}, el('thead', {}, t));
+      for (const [h, n] of [['module', 0], ['package', 0], ['blocks', 1], ['ready', 0], ['status', 0], ['reason', 0], ['data from', 0]]) el('th', n ? { class: 'n' } : {}, h2, h);
+      const tbody = el('tbody', {}, t);
+      for (const x of b.roots.slice(0, 25)) {
+        const tr = el('tr', {}, tbody);
+        el('td', { class: 'mono' }, tr, x.module); el('td', {}, tr, x.package); el('td', { class: 'n' }, tr, fmt(x.blocks));
+        el('td', {}, tr, x.ready ? 'yes' : ''); el('td', {}, tr, x.status + (x.stage ? ` (${x.stage})` : '')); el('td', { title: x.reason || '' }, tr, (x.reason || '').length > 100 ? x.reason.slice(0, 100) + '…' : x.reason || '');
+        el('td', { style: 'white-space:nowrap' }, tr, x.source ? sourceText(b, { [x.source]: 1 }) : '');
+      }
+      el('a', { href: 'aeneas-e2e.json' }, el('p', { class: 'sub' }, box), `All ${b.roots.length} roots (aeneas-e2e.json)`);
+    });
+  }
+
+  // Projects: modules built on own imports and compatible with stock.
+  c = card(document.getElementById('projects'), 'Modules built on own imports and compatible with stock', 'Validation lane, per main head; share of each project\'s modules.');
+  const ps = PROJECTS.map(([k, n], i) => ({ key: k, name: n, color: PALETTE[i] }));
+  tiles(c, ps.map(s => { const [f] = latest(DATA.validate, r => r.files[s.key] && r.files[s.key].compatible != null ? r.files[s.key] : null); return { label: s.name, color: s.color, value: f ? fmt(f.compatible) : '–', of: f ? fmt(f.all) : null }; }));
+  lineChart(c, V.map(r => row(r, Object.fromEntries(ps.map(s => { const f = r.files[s.key]; return [s.key, f && f.all ? 100 * f.compatible / f.all : null]; })),
+    Object.fromEntries(ps.map(s => { const f = r.files[s.key]; return [s.key, f && f.all ? `${f.compatible}/${f.all}` : '']; })))), ps, { min: 0, max: 100, value: pct, tick: v => v + '%', height: 220 });
+
+  // Lean test suite.
+  c = card(document.getElementById('tests'), 'Lean test suite', 'Daily run; tests passing, of those stock passes.');
+  const ts = [{ key: 'elab', name: 'elab', color: '--s1' }, { key: 'elab_fail', name: 'elab_fail', color: '--s2' }];
+  tiles(c, ts.map(s => { const [d] = latest(DATA.tests, r => r.dirs[s.key]); return { label: s.name, color: s.color, value: d ? fmt(d.pass[0]) : '–', of: d ? fmt(d.pass[1]) : null }; }));
+  lineChart(c, T.map(r => row(r, Object.fromEntries(ts.map(s => [s.key, share(r.dirs[s.key] && r.dirs[s.key].pass)])),
+    Object.fromEntries(ts.map(s => [s.key, r.dirs[s.key] ? r.dirs[s.key].pass.join('/') : ''])))), ts, { min: 0, max: 100, value: pct, tick: v => v + '%' });
+
+  // Term and verification boards.
+  c = card(document.getElementById('boards'), 'Declaration boards', 'Term-elab board and verification board per project; lines passing.');
+  const bs = [{ key: 'term', name: 'term-elab', color: '--s4' }, ...ps.map(s => ({ ...s, name: `verification ${s.name}` }))];
+  const pick = (r, k) => k === 'term' ? r.term.pass : r.verification[k] && r.verification[k].pass;
+  tiles(c, bs.map(s => { const [f] = latest(DATA.validate, r => pick(r, s.key)); return { label: s.name, color: s.color, value: f ? fmt(f[0]) : '–', of: f ? fmt(f[1]) : null }; }));
+  lineChart(c, V.map(r => row(r, Object.fromEntries(bs.map(s => [s.key, share(pick(r, s.key))])),
+    Object.fromEntries(bs.map(s => [s.key, (pick(r, s.key) || []).join('/')])))), bs, { value: pct, tick: v => v + '%', max: 100 });
+
+  // Dependency lane, per package: Init, Std and Lean from the lean part, Mathlib from mathlib-all, the rest from small.
+  const depsBox = document.getElementById('deps'); depsBox.replaceChildren();
+  const sources = { init: 'lean', std: 'lean', lean: 'lean', mathlib: 'mathlib-all' };
+  const names = new Set(DATA.deps.flatMap(r => Object.values(r.parts).flatMap(p => Object.keys(p.packages))));
+  const order = ['init', 'std', 'lean', 'batteries', 'aesop', 'Qq', 'proofwidgets', 'plausible', 'importGraph', 'LeanSearchClient', 'Cli', 'mathlib'];
+  const pkgs = [...order.filter(n => names.has(n)), ...[...names].filter(n => !order.includes(n)).sort()];
+  const depOf = (r, n) => { const p = r.parts[sources[n] || 'small']; return p && p.packages[n]; };
+  for (const n of pkgs) {
+    const label = { init: 'Init', std: 'Std', lean: 'Lean', mathlib: 'Mathlib', batteries: 'Batteries', aesop: 'Aesop', plausible: 'Plausible', proofwidgets: 'ProofWidgets', importGraph: 'ImportGraph' }[n] || n;
+    const cc = card(depsBox, label);
+    const [f] = latest(DATA.deps, r => depOf(r, n));
+    tiles(cc, [{ label: `${sources[n] || 'small'} part`, value: f ? fmt(f[0]) : '–', of: f ? fmt(f[1]) : null }]);
+    lineChart(cc, D.map(r => row(r, { v: share(depOf(r, n)) }, { v: (depOf(r, n) || []).join('/') })), [{ key: 'v', name: label, color: '--s1' }],
+      { min: 0, max: 100, value: pct, tick: v => v + '%', height: 120 });
+  }
+
+  // Ours against stock, per project, as small multiples.
+  function versus(boxId, list, get, unit, opt = {}) {
+    // The latest run of each side, for the ratio, is the latest run that measured both.
+    const box = document.getElementById(boxId); box.replaceChildren();
+    for (const [k, n] of PROJECTS) {
+      const cc = card(box, n);
+      const s = [{ key: 'ours', name: 'leap', color: '--s1' }, { key: 'stock', name: 'stock', color: '--stock', dash: true }];
+      const [o] = latest(opt.all || list, r => get(r, k, 'ours')), [st] = latest(opt.all || list, r => get(r, k, 'stock'));
+      const [both] = latest(opt.all || list, r => get(r, k, 'ours') != null && get(r, k, 'stock') != null ? [get(r, k, 'ours'), get(r, k, 'stock')] : null);
+      const items = [{ label: 'leap', color: '--s1', value: o != null ? opt.value(o) : '–' }, { label: 'stock', color: '--stock', value: st != null ? opt.value(st) : '–' }];
+      if (both) items.push({ label: opt.ratioLabel, value: opt.ratio(...both) });
+      tiles(cc, items);
+      lineChart(cc, list.map(r => row(r, { ours: get(r, k, 'ours'), stock: get(r, k, 'stock') }, { ours: opt.note ? opt.note(r) : '', stock: '' })), s, { value: opt.value, height: 150, zero: true });
+    }
+  }
+  const spanRows = [...DATA.validate, ...DATA.wall].sort((a, b) => a.time < b.time ? -1 : 1);
+  const spanGet = (r, k, side) => r.source === 'validate'
+    ? (r.files[k] ? r.files[k][side === 'ours' ? 'span' : 'stockSpan'] : null)
+    : (r.projects[k] ? r.projects[k][side + 'Span'] : null);
+  versus('span', spanRows.filter(inRange), spanGet, 'G', { all: spanRows, value: v => fmt(v), ratioLabel: 'stock ÷ leap', ratio: (o, s) => `${fmt(s / o, 2)}×`,
+    note: r => r.source === 'wall' ? 'daily 8-CPU run' : 'validation' });
+  versus('wall', G, (r, k, side) => r.projects[k] ? r.projects[k][side + 'Wall'] : null, 's', { all: DATA.wall, value: v => fmt(v), ratioLabel: 'stock ÷ leap', ratio: (o, s) => `${fmt(s / o, 2)}×` });
+  versus('memory', V, (r, k, side) => r.files[k] ? r.files[k][side === 'ours' ? 'peakPss' : 'stockPeakPss'] : null, 'GiB',
+    { all: DATA.validate, value: v => fmt(v, 2), ratioLabel: 'leap ÷ stock', ratio: (o, s) => `${fmt(o / s, 2)}×` });
+
+  // Guard set: per-module instructions against stock.
+  c = card(document.getElementById('guards'), 'Landing guard modules: instructions, stock ÷ leap',
+    'The guard modules (bench/file-build/guards.txt) built on own imports in the validation lane\'s performance parts; geometric mean per project of stock\'s instructions over ours.');
+  const geo = mods => { const v = Object.values(mods || {}); return v.length ? Math.exp(v.reduce((a, [o, s]) => a + Math.log(s / o), 0) / v.length) : null; };
+  tiles(c, ps.map(s => { const [g] = latest(DATA.validate, r => r.guards[s.key] ? geo(r.guards[s.key].modules) : null); return { label: s.name, color: s.color, value: g ? `${fmt(g, 2)}×` : '–' }; }));
+  lineChart(c, V.map(r => row(r, Object.fromEntries(ps.map(s => [s.key, r.guards[s.key] ? geo(r.guards[s.key].modules) : null])),
+    Object.fromEntries(ps.map(s => [s.key, r.guards[s.key] ? `${Object.keys(r.guards[s.key].modules).length} modules` : ''])))), ps, { value: v => `${fmt(v, 2)}×`, height: 200 });
+  const [lr] = latest(DATA.validate, r => Object.keys(r.guards).length ? r : null);
+  if (lr) {
+    const det = el('details', {}, c);
+    el('summary', {}, det, `Per module at ${short(lr)} (${fmtTime(Date.parse(lr.time))})`);
+    const tb = el('table', {}, det), hr = el('tr', {}, el('thead', {}, tb));
+    for (const [h, n] of [['module', 0], ['leap (G)', 1], ['stock (G)', 1], ['stock ÷ leap', 1], ['', 0]]) el('th', n ? { class: 'n' } : {}, hr, h);
+    const body = el('tbody', {}, tb);
+    const mods = Object.entries(lr.guards).flatMap(([p, g]) => Object.entries(g.modules).map(([m, [o, s]]) => ({ m, o, s, r: s / o }))).sort((a, b) => a.r - b.r);
+    const maxR = Math.max(...mods.map(x => x.r));
+    for (const x of mods) {
+      const tr = el('tr', {}, body);
+      el('td', { class: 'mono' }, tr, x.m);
+      el('td', { class: 'n' }, tr, fmt(x.o / 1e9, 2));
+      el('td', { class: 'n' }, tr, fmt(x.s / 1e9, 2));
+      el('td', { class: 'n' }, tr, `${fmt(x.r, 2)}×`);
+      el('div', { class: 'bar', style: `width:${(100 * x.r / maxR).toFixed(1)}%` }, el('td', { class: 'barcell' }, tr));
+    }
+  }
+
+  versus('guardpss', V, (r, k, side) => r.guards[k] ? r.guards[k][side === 'ours' ? 'peakPss' : 'stockPeakPss'] / 2 ** 30 || null : null, 'GiB',
+    { all: DATA.validate, value: v => fmt(v, 2), ratioLabel: 'leap ÷ stock', ratio: (o, s) => `${fmt(o / s, 2)}×` });
+  versus('guardmem', V, (r, k, side) => r.guards[k] ? r.guards[k][side === 'ours' ? 'peakCgroup' : 'stockPeakCgroup'] / 2 ** 30 || null : null, 'GiB',
+    { all: DATA.validate, value: v => fmt(v, 2), ratioLabel: 'leap ÷ stock', ratio: (o, s) => `${fmt(o / s, 2)}×` });
+}
+
+function rangeButtons() {
+  const box = document.getElementById('range'); box.replaceChildren();
+  for (const [d, n] of [[7, 'Last 7 days'], [14, 'Last 14 days'], [30, 'Last 30 days'], [0, 'All']]) {
+    const b = el('button', { 'aria-pressed': String(RANGE === d) }, box, n);
+    b.onclick = () => { RANGE = d; try { localStorage.setItem('leap-range', d); } catch (e) {} rangeButtons(); render(); };
+  }
+}
+
+fetch('data.json', { cache: 'no-cache' }).then(r => r.json()).then(d => { DATA = d; rangeButtons(); render(); });
+let resize;
+addEventListener('resize', () => { clearTimeout(resize); resize = setTimeout(() => DATA && render(), 200); });
+</script>
+</body>
+</html>
