@@ -1351,16 +1351,31 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `matchNot?`: `p` of `¬p` or `p → False`.
     pub(super) fn match_not(&mut self, t: Expr) -> Option<Expr> {
-        let t = self.m.whnf_r(t);
+        // `matchHelper?`: the term itself, else its weak head normal form.
+        if let Some(p) = self.not_or_arrow_false(t) {
+            return Some(p);
+        }
+        let w = self.m.whnf(t);
+        self.not_or_arrow_false(w)
+    }
+
+    /// `matchNot?`'s test: `Not p`, or `p → b` with `b` `False` (`matchFalse`, itself or in weak head normal form).
+    fn not_or_arrow_false(&mut self, t: Expr) -> Option<Expr> {
         let (f, args) = self.m.st_ref().app_args(t);
         if self.m.st_ref().const_name(f) == Some(self.m.n("Not")) && args.len() == 1 {
             return Some(args[0]);
         }
         if let E::Pi(_, _, d, b) = self.m.st_ref().get(t)
             && self.m.st_ref().ex.lbr(b) == 0
-            && self.m.st_ref().const_name(b) == Some(self.m.n("False"))
         {
-            return Some(d);
+            let false_ = self.m.n("False");
+            if self.m.st_ref().const_name(b) == Some(false_) {
+                return Some(d);
+            }
+            let bw = self.m.whnf(b);
+            if self.m.st_ref().const_name(bw) == Some(false_) {
+                return Some(d);
+            }
         }
         None
     }
