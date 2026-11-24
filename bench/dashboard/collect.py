@@ -189,14 +189,31 @@ def guards(out, sha):
     return result
 
 
+def wall(out, files):
+    """Each project's full build's wall time on 8 CPUs (files-P's wall.json, with its lanes and machine) into
+    FILES[P]['wall'], with stock's wall time on the same CPU model and VM type (stock-wall/MACHINE/P.json)."""
+    for p in PROJECTS:
+        w = text(out / 'files' / p / 'wall.json')
+        if not w:
+            continue
+        w = json.loads(w)
+        r = {'ours': w['wall'], 'lanes': w['lanes'], 'machine': w.get('machine')}
+        stock = text(SCRATCH / 'stock-wall' / str(w.get('machine')) / f'{p}.json')
+        if stock:
+            r['stock'] = json.loads(stock)['wall']
+        files.setdefault(p, {})['wall'] = r
+
+
 def validation(out):
     sha = text(out / 'revision').strip()
     complete = set(text(out / 'complete.txt').split())
     parts = set(text(out / 'parts.txt').split())
+    files = files_board(out)
+    wall(out, files)
     return {
         'source': 'validate', 'run': out.name, 'time': iso(out / 'passes.txt'), 'revision': sha,
         'commitTime': commit_time(sha), 'incomplete': sorted(parts - complete) if parts and complete else [],
-        'files': files_board(out), 'kernel': kernel_check(out), 'term': term_board(out), 'verification': verif_board(out), 'guards': guards(out, sha),
+        'files': files, 'kernel': kernel_check(out), 'term': term_board(out), 'verification': verif_board(out), 'guards': guards(out, sha),
     }
 
 
@@ -252,30 +269,6 @@ def ground_truth(out):
                 r[f'{side}Span'] = spans[(p, side)]
         projects[p] = r
     return {'source': 'wall', 'run': out.name, 'time': iso(out / 'report.txt'), 'revision': sha,
-            'commitTime': commit_time(sha), 'projects': projects}
-
-
-def validation_wall(out):
-    """A validation's full-project builds on 8 CPUs (files-P's wall.json, with its lanes, machine and the native code it
-    compiled), against
-    stock's wall time on the same CPU model and VM type (stock-wall/MACHINE/P.json), with both 8-core spans."""
-    sha = text(out / 'revision').strip()
-    board = files_board(out)
-    projects = {}
-    for p in PROJECTS:
-        wall = text(out / 'files' / p / 'wall.json')
-        if not wall:
-            continue
-        w = json.loads(wall)
-        r = {'oursWall': w['wall'], 'lanes': w['lanes'], 'nativeCompiledG': w['nativeCompiledG'], 'machine': w.get('machine')}
-        stock = text(SCRATCH / 'stock-wall' / str(w.get('machine')) / f'{p}.json')
-        if stock:
-            r['stockWall'] = json.loads(stock)['wall']
-        for key, field in (('oursSpan', 'span'), ('stockSpan', 'stockSpan')):
-            if field in board.get(p, {}):
-                r[key] = board[p][field]
-        projects[p] = r
-    return {'source': 'wall', 'run': out.name, 'time': iso(out / 'passes.txt'), 'revision': sha,
             'commitTime': commit_time(sha), 'projects': projects}
 
 
@@ -346,8 +339,6 @@ def finished_runs():
     for d in sorted((SCRATCH / 'validate').iterdir()):
         if RUN.match(d.name) and (d / 'passes.txt').is_file() and (d / 'revision').is_file():
             yield 'validate', d, validation
-            if any((d / 'files').glob('*/wall.json')):
-                yield 'wall', d, validation_wall
     pending = text(SCRATCH / 'remote/deps-pending').strip()
     for d in sorted((SCRATCH / 'validate-deps').iterdir()):
         board = d / 'board.txt'
