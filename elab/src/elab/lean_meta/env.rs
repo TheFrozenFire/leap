@@ -522,7 +522,7 @@ pub struct Exts {
     /// `ConstantInfo`s by constant name.
     pub consts: FxHashMap<u32, O>,
     /// The last view `hidden_constants` gave: of which hidden constants, with how many realizations then.
-    realized_view: Option<(crate::meta::BranchHidden, usize, crate::meta::BranchHidden)>,
+    realized_view: Option<(crate::meta::BranchHidden, (usize, usize, usize), crate::meta::BranchHidden)>,
     /// `lookup_constant`'s answers for constants of imported modules in the current declaration.
     find_memo: FindMemo,
     /// Constant versions in the native environment, separately for original and axiom export forms.
@@ -1905,14 +1905,19 @@ pub(super) fn hidden_constants<C: Core>(rt: &mut Rt<H<C>>, env: O) -> crate::met
         return hidden;
     }
     // A realization is the module's whichever branch made it: Lean memoizes it for every branch, and a request replays
-    // it into the caller's environment (`realize_const_in`).
-    let realized = rt.elab().realized_consts.len();
+    // it into the caller's environment (`realize_const_in`). What the realization paths register (equations, splitters,
+    // unfolding theorems) is found under every view, as the realizations themselves run without one.
+    let realized = {
+        let e = rt.elab();
+        (e.realized_consts.len(), e.branch_realized.len(), e.async_realized.len())
+    };
     if let Some((of, count, view)) = &rt.host.exts.realized_view && std::rc::Rc::ptr_eq(of, &hidden) && *count == realized {
         return view.clone();
     }
-    let made = &rt.elab().realized_consts;
-    let view = if hidden.iter().any(|n| made.contains(n)) {
-        crate::meta::BranchHidden::new(hidden.iter().copied().filter(|n| !made.contains(n)).collect())
+    let e = rt.elab();
+    let realization = |n: &Name| e.realized_consts.contains(n) || e.branch_realized.contains(n) || e.async_realized.contains(n);
+    let view = if hidden.iter().any(realization) {
+        crate::meta::BranchHidden::new(hidden.iter().copied().filter(|n| !realization(n)).collect())
     } else {
         hidden.clone()
     };
@@ -5547,9 +5552,10 @@ lean_rt::prim! {
 }
 
 /// Lean's `warnIfUsesSorry (decl)` of `addDecl (decl) (forceExpose)` in the caller's Core context and state (`a`,
-/// borrowed): the exception's result when it throws.
+/// borrowed), in a snapshot task where `addDecl` checks in a task (`Leap.addDeclWarnIfUsesSorry`): the exception's
+/// result when it throws.
 fn warn_if_uses_sorry<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<Option<u64>> {
-    let f = super::fun(rt, "Lean.warnIfUsesSorry");
+    let f = super::fun(rt, "Leap.addDeclWarnIfUsesSorry");
     let r = rt.call_borrowing(f, &[a[0], a[2], a[3], bx(0) as u64])? as O;
     if unsafe { tag(r) } != 0 {
         return Ok(Some(r as u64));
@@ -5584,12 +5590,12 @@ fn fork_on_async<C: Core>(rt: &mut Rt<H<C>>, ctx: O, state: O) -> R<()> {
     Ok(())
 }
 
-/// `compileDecls (decls) (logErrors)` in `CoreM`: under `Elab.async` Lean compiles in a task
-/// (`Core.wrapAsyncAsSnapshot`), forking the caller's declaration name generator; then Lean's code.
+/// `compileDecls (decls) (logErrors)` in `CoreM` (all borrowed), run where it is called: under `Elab.async` Lean
+/// compiles in a task (`Core.wrapAsyncAsSnapshot`), whose generator forks and snapshot task
+/// `Leap.compileDeclsInPlace` makes.
 fn compile_decls<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let n = a.len();
-    fork_on_async(rt, a[n - 3] as O, a[n - 2] as O)?;
-    rt.fallback(a)
+    // `decls`, `logErrors`, the Core context and state and the world, after any erased arguments.
+    rt.call_borrowing(rt.host.fns.compile_decls_in_place, &a[a.len() - 5..])
 }
 
 /// The constants of a definition, theorem, axiom, opaque or mutual-definition `Declaration` (borrowed), as auxiliary
@@ -5692,8 +5698,10 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if rt.host.command && rt.host.realizing.is_empty() {
         let state = a[3] as O;
         let env = unsafe { ctor_get(*cell_val(state), 0) };
-        // A command can restore its Lean environment and retry before the enclosing frame returns: the records of
-        // what it went back from leave with them, as its constants did (`enter_caller`).
+        // The constants it adds are in that environment's epochs. A command can restore its Lean environment and retry
+        // before the enclosing frame returns: the records of what it went back from leave with them, and the engine
+        // does not see its constants (`enter_caller`).
+        select_constants_epoch(rt, env);
         if env_epoch(env) != rt.host.exts.epoch() {
             super::layers::drop_unseen(rt, 0, env).map_err(lean_rt::interp::Trap)?;
         }
@@ -5803,6 +5811,14 @@ lean_rt::prim! {
     }
 }
 
+/// Put `value` (owned) in the reference cell `cell`, releasing what it held.
+fn replace_cell(cell: O, value: O) {
+    unsafe {
+        let old = std::mem::replace(&mut *cell_val(cell), value);
+        dec(old);
+    }
+}
+
 /// `realizeConst` with the arguments `a` (borrowed) but `realize`.
 fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u64> {
     let view = super::enter_caller(rt, a[6] as O);
@@ -5837,6 +5853,11 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
         if e.m.st_ref().names.is_private(n) { e.mk_private_name(n) } else { n }
     };
     let prefix = super::syntax::lean_name(&mut rt.host, prefix);
+    // The realization logs in a state of its own, reported as a snapshot task of the caller's (`realizeAndReport`).
+    let state = a[6] as O;
+    let outer = State::retain(unsafe { *cell_val(state) });
+    let [begin, end] = rt.host.fns.realization_state;
+    replace_cell(state, rt.call_borrowing(begin, &[outer.0 as u64])? as O);
     super::boundary::set_core_decl_ngen(a[6] as O, mk(0, &[prefix, bx(1), bx(0)], 0));
     rt.host.realizing.push(older.then_some(for_const));
     let args = [meta_ctx, a[4] as O, a[5] as O, a[6] as O, a[7] as O];
@@ -5847,6 +5868,12 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
     // Its records are the module's, as its constants are.
     let layer = rt.elab().m.enter_record_layer(crate::record::MODULE_LAYER);
     let r = rt.apply(realize.into_raw(), &args);
+    let inner = unsafe { *cell_val(state) };
+    let ended = rt.call_borrowing(end, &[outer.0 as u64, inner as u64, a[5], bx(0) as u64]);
+    let r = match ended {
+        Ok(s) => { replace_cell(state, s as O); r }
+        Err(e) => Err(e),
+    };
     rt.host.realizing.pop();
     if matches!(r, Ok(o) if unsafe { tag(o as O) } == 0) {
         let e = rt.elab();
