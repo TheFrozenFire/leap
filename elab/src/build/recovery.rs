@@ -13,6 +13,11 @@ const RECOVERY: &str = "LEAP_BUILD_RECOVERY";
 /// The file in which a build's runs name the dependencies whose libraries the build compiles at its end
 /// (`lean_meta::compile_recorded`).
 const NATIVE_RECORD: &str = "LEAP_NATIVE_TIER_RECORD";
+
+/// The native record of the build whose supervisor started this worker.
+pub(crate) fn native_record() -> PathBuf {
+    std::env::var_os(NATIVE_RECORD).map(PathBuf::from).expect("a build worker runs under the build's supervisor, which names its native record")
+}
 type Failures = BTreeMap<String, Failure>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,13 +79,13 @@ pub(crate) fn supervise(args: &[String]) -> i32 {
     // The build's runs record the dependencies to compile; their libraries compile once all runs are done.
     let record = out.join(".native-tier");
     remove_if_present(&record).expect("discard an earlier native record");
-    let code = match std::env::var("LEAP_BUILD_LANES").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&n| n > 1) {
-        Some(lanes) => lanes::run(args, out, lanes, &record),
-        None => {
-            // SAFETY: the build's supervisor is single-threaded here; its worker inherits the variable.
-            unsafe { std::env::set_var(NATIVE_RECORD, &record) };
-            supervise_worker(args, out)
-        }
+    let lanes = lanes::count(args);
+    let code = if lanes > 1 {
+        lanes::run(args, out, lanes, &record)
+    } else {
+        // SAFETY: the build's supervisor is single-threaded here; its worker inherits the variable.
+        unsafe { std::env::set_var(NATIVE_RECORD, &record) };
+        supervise_worker(args, out)
     };
     let units = crate::elab::lean_meta::compile_recorded(&record);
     remove_if_present(&record).expect("remove the native record");
@@ -270,7 +275,28 @@ impl Recovery {
 mod lanes {
     use std::{fs, path::Path, process::Command};
 
+    const MAX_LANES: usize = 8;
+    /// The memory a lane needs: the largest of the three projects' full builds at 8 lanes, CompStark's, takes 21.3 GiB
+    /// of the machine's memory at its peak, 2.7 GiB a lane.
+    const LANE_MEMORY: u64 = 2765 << 20;
+
+    /// How many lanes build: `LEAP_BUILD_LANES` when set, otherwise as many as the cores, the available memory and the
+    /// modules to build allow, up to [`MAX_LANES`].
+    pub(super) fn count(args: &[String]) -> usize {
+        if let Ok(lanes) = std::env::var("LEAP_BUILD_LANES") {
+            return lanes.parse().expect("LEAP_BUILD_LANES: a number of lanes");
+        }
+        let layout = super::super::layout::Layout::new(Path::new(&args[1]), Path::new(&args[0]));
+        let modules = layout.closure(&super::super::targets(&args[6..]).only).into_iter().filter(|&taken| taken).count();
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let meminfo = fs::read_to_string("/proc/meminfo").expect("read /proc/meminfo");
+        let available = meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.split_whitespace().next()?.parse::<u64>().ok())
+            .expect("MemAvailable") * 1024;
+        MAX_LANES.min(cores).min((available / LANE_MEMORY) as usize).min(modules).max(1)
+    }
+
     pub(super) fn run(args: &[String], out: &Path, lanes: usize, record: &Path) -> i32 {
+        let memory = super::super::memory::Tracker::start(out, false);
         let root = out.join("lanes");
         if root.exists() { fs::remove_dir_all(&root).expect("discard earlier lanes"); }
         let checkpoints = root.join("checkpoints");
@@ -312,6 +338,7 @@ mod lanes {
             }
         }
         merge_traces(&root, out, lanes);
+        drop(memory);
         code
     }
 

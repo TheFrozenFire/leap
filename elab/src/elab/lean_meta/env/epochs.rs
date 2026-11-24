@@ -9,8 +9,9 @@
 //! holds a constant number of them. Each epoch maps to its segment.
 //!
 //! Invariant: the tree numbers epochs itself, each after every existing one, and a parent epoch is older than its
-//! child (`parent < epoch`), so the tree is acyclic and its existing segments never change. The tree is a persistent
-//! value: a saved extension view shares it with the current one, and each extends its own copy.
+//! child (`parent < epoch`), so the tree is acyclic and its existing segments never change. The engine has one tree,
+//! which no extension view holds: restoring a view selects an earlier epoch and leaves the tree as it is, so every
+//! epoch an environment carries, a dropped branch's included, stays an epoch of the tree.
 
 use std::rc::Rc;
 
@@ -28,23 +29,20 @@ struct Link {
     entry: usize,
 }
 
-#[derive(Clone)]
 pub(super) struct EpochTree {
     /// The segment of each epoch, by epoch.
-    by_epoch: im::Vector<Rc<Segment>>,
+    by_epoch: Vec<Rc<Segment>>,
 }
 
 impl Default for EpochTree {
     fn default() -> Self {
-        Self { by_epoch: im::Vector::unit(Rc::new(Segment { depth: 0, parent: None, jump: None })) }
+        Self { by_epoch: vec![Rc::new(Segment { depth: 0, parent: None, jump: None })] }
     }
 }
 
 impl EpochTree {
-    /// The segment of `epoch`. An epoch past the newest, which an environment of a branch a restored view dropped
-    /// can carry, is read as on the newest epoch's segment.
     fn segment(&self, epoch: usize) -> &Rc<Segment> {
-        &self.by_epoch[epoch.min(self.last())]
+        &self.by_epoch[epoch]
     }
 
     /// The newest epoch.
@@ -65,7 +63,7 @@ impl EpochTree {
             };
             Rc::new(Segment { depth: p.depth + 1, parent: Some(up), jump: Some(jump) })
         };
-        self.by_epoch.push_back(segment);
+        self.by_epoch.push(segment);
         last + 1
     }
 
@@ -105,7 +103,7 @@ mod tests {
     use super::EpochTree;
 
     /// The ancestry as a map from each fork's first epoch to its parent, walked one segment at a time.
-    #[derive(Clone, Default)]
+    #[derive(Default)]
     struct Walk {
         forks: std::collections::BTreeMap<usize, usize>,
         last: usize,
@@ -152,8 +150,8 @@ mod tests {
     fn agree(tree: &EpochTree, walk: &Walk, rng: &mut Rng, queries: usize) {
         let last = walk.last;
         if last < 64 {
-            for seen in 0..=last + 1 {
-                for added in 0..=last + 1 {
+            for seen in 0..=last {
+                for added in 0..=last {
                     assert_eq!(tree.sees(seen, added), walk.sees(seen, added), "seen {seen}, added {added}");
                 }
             }
@@ -185,28 +183,6 @@ mod tests {
                 }
                 agree(&tree, &walk, &mut rng, 2000);
             }
-        }
-    }
-
-    #[test]
-    fn saved_trees_extend_independently() {
-        let mut rng = Rng(0x2545_f491_4f6c_dd1d);
-        let (mut tree, mut walk) = (EpochTree::default(), Walk::default());
-        let mut saved = Vec::new();
-        for _ in 0..3000 {
-            if rng.below(50) == 0 {
-                saved.push((tree.clone(), walk.clone()));
-            }
-            if rng.below(100) == 0 && !saved.is_empty() {
-                // A restored view: epochs after the save are numbered again.
-                (tree, walk) = saved.swap_remove(rng.below(saved.len()));
-            }
-            let p = parent(&mut rng, walk.last);
-            assert_eq!(tree.enter(p), walk.enter(p));
-        }
-        agree(&tree, &walk, &mut rng, 5000);
-        for (tree, walk) in &saved {
-            agree(tree, walk, &mut rng, 1000);
         }
     }
 
