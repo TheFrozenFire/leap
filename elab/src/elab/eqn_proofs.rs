@@ -81,9 +81,17 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `realizeConst` keyed on `n` realizes, rather than finding `n` on the branch, when `n` is missing or was
-    /// realized only on an earlier declaration's asynchronous proof branch.
+    /// realized only on an earlier declaration's asynchronous proof branch. Finding it replays the memoized
+    /// realization: one a branch the environment left made is the module's again.
     pub(in crate::elab) fn realizes(&mut self, n: Name) -> bool {
-        self.m.find(n).is_none() || self.dropped_realized.contains(&n) || (self.async_realized.contains(&n) && !self.branch_realized.contains(&n))
+        let realizes = self.m.find(n).is_none() || self.dropped_realized.contains(&n)
+            || (self.async_realized.contains(&n) && !self.branch_realized.contains(&n));
+        if !realizes && !self.held_realizations.is_empty() && let Some(made) = self.realization_of(n) {
+            for &c in made.iter() {
+                self.restore_realization(c);
+            }
+        }
+        realizes
     }
 
     /// `n` realized on the current branch.

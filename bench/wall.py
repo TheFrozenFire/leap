@@ -2,7 +2,7 @@
 """wall.py TREE OUT: the ground truth of the 8-core span (span.py): full builds of each project, ours (validate-part.sh's
 files-P with TREE's build) and stock's (a cold `lake build` against the pinned project's built dependencies, as
 stock-memory.sh does it), three each, alternating, on CPUs 0-7 of the machine. Each run's wall time, and its
-user and kernel instructions and cycles and CPU time (perf stat over the build's processes), go to OUT/wall.jsonl; of our runs' outputs,
+instructions and CPU time (perf stat over the build's processes), go to OUT/wall.jsonl; of our runs' outputs,
 OUT/ours-P-N/files/P keeps the trace, statuses and memory. Runs on a pool VM through remote-run, which has it to itself."""
 import json
 import os
@@ -23,12 +23,11 @@ projects = {'comppoly': scratch / 'projects/CompPoly', 'compstark': scratch / 'p
 
 
 def measured(command, cwd, env, log):
-    """Run COMMAND on CPUS under perf stat: its exit status, wall seconds, CPU seconds and counts."""
+    """Run COMMAND on CPUS under perf stat: (exit status, wall seconds, instructions, CPU seconds)."""
     stat = log.with_suffix('.perf')
     start = time.monotonic()
     with open(log, 'w') as f:
-        status = subprocess.run(['taskset', '-c', CPUS, 'perf', 'stat', '-x,', '-e',
-                                 'instructions:u,instructions:k,cycles:u,cycles:k,task-clock',
+        status = subprocess.run(['taskset', '-c', CPUS, 'perf', 'stat', '-x,', '-e', 'instructions:u,task-clock',
                                  '-o', str(stat), *command], cwd=cwd, env=env, stdout=f, stderr=subprocess.STDOUT).returncode
     wall = time.monotonic() - start
     counts = {}
@@ -36,9 +35,7 @@ def measured(command, cwd, env, log):
         fields = line.split(',')
         if len(fields) > 2 and fields[0].replace('.', '').isdigit():
             counts[fields[2]] = float(fields[0])
-    return dict(status=status, wall=wall, cpu=counts['task-clock'] / 1000, instructions=int(counts['instructions:u']),
-                instructionsKernel=int(counts['instructions:k']), cyclesUser=int(counts['cycles:u']),
-                cyclesKernel=int(counts['cycles:k']))
+    return status, wall, int(counts['instructions:u']), counts['task-clock'] / 1000
 
 
 def ours(p, n):
@@ -71,7 +68,8 @@ with open(out / 'wall.jsonl', 'w') as rows:
     for p in projects:
         for n in range(RUNS):
             for side, run in (('ours', ours), ('stock', stock)):
-                row = dict(project=p, side=side, run=n, **run(p, n))
+                status, wall, instructions, cpu = run(p, n)
+                row = dict(project=p, side=side, run=n, status=status, wall=wall, instructions=instructions, cpu=cpu)
                 rows.write(json.dumps(row) + '\n')
                 rows.flush()
                 print(json.dumps(row), flush=True)

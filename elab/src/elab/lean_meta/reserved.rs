@@ -59,7 +59,7 @@ pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f:
     super::env::added_constants(rt, &added, state);
     // What the realizations found made already, in the caller's environment too (`realizeConst`'s replay).
     let replays: Vec<Name> = { let e = rt.elab(); let at = replayed.min(e.replayed.len()); e.replayed.drain(at..).collect() };
-    super::env::replayed_constants(rt, &replays, state)?;
+    super::env::replayed_constants(rt, &replays, state);
     Ok(r)
 }
 
@@ -86,7 +86,7 @@ fn execute_reserved_name_action_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64])
     let name = native_name(&mut rt.host, a[0] as O);
     let core_env = unsafe { ctor_get(*cell_val(a[2] as O), 0) };
     if let Some(made) = rt.elab().realization_of(name) && super::env::hidden(rt, core_env, name) {
-        super::env::replayed_constants(rt, &made, a[2] as O)?;
+        super::env::replayed_constants(rt, &made, a[2] as O);
         return Ok(io_ok(bx(0)) as u64);
     }
     let native = {

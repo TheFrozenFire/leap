@@ -119,6 +119,16 @@ fn grind_attribute_after_dropped_records() {
     check_project(&[("CompPoly", include_str!("fixtures/grind_attr_after_dropped_records.lean"))]);
 }
 
+/// A realization first made in an environment Lean code leaves, and then found memoized by a kept theorem's `simp`,
+/// is the module's: an importer finds it among the module's constants.
+#[test]
+fn replayed_realization_is_exported() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/held_realization_producer.lean")),
+        ("CompPoly", include_str!("fixtures/held_realization_importer.lean")),
+    ]);
+}
+
 /// The matcher a Lean deriving handler registers (`deriving Ord`'s `mkCasesOnSameCtor`) is the module's, for its
 /// importers, as the one a native handler makes is.
 #[test]
