@@ -1,7 +1,7 @@
 module
 
-public import CompPoly.Data.List.Lemmas
-import CompPoly.Data.Array.Lemmas
+public import CompPoly.Bivariate.Bytes
+import CompPoly.Bivariate.CMvEquiv
 
 public section
 

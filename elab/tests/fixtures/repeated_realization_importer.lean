@@ -1,6 +1,6 @@
 module
 
-public import CompPoly.Univariate.Raw.Core
+public import CompPoly.Bivariate.GuruswamiSudan
 
 public section
 

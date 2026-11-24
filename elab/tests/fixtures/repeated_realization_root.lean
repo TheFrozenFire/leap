@@ -1,4 +1,4 @@
 module
 
-public import CompPoly.Univariate.Raw.Division
-public import CompPoly.Univariate.Raw.Ops
+public import CompPoly.Bivariate.Kronecker
+public import CompPoly.Bivariate.GuruswamiSudan.Interpolation

@@ -1,6 +1,6 @@
 module
 
-public import CompPoly.Data.List.Lemmas
+public import CompPoly.Bivariate.Bytes
 
 public section
 

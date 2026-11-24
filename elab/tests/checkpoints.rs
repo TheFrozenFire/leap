@@ -227,11 +227,11 @@ fn restored_module_keeps_its_own_copy_of_a_sibling_constant() {
 #[test]
 fn repeated_realization_resolves_to_the_loaded_copy() {
     let project = fixture(&[
-        ("CompPoly.Data.List.Lemmas", include_str!("fixtures/repeated_realization_base.lean")),
-        ("CompPoly.Data.Array.Lemmas", include_str!("fixtures/repeated_realization_producer1.lean")),
-        ("CompPoly.Univariate.Raw.Core", include_str!("fixtures/repeated_realization_middle.lean")),
-        ("CompPoly.Univariate.Raw.Ops", include_str!("fixtures/repeated_realization_producer2.lean")),
-        ("CompPoly.Univariate.Raw.Division", include_str!("fixtures/repeated_realization_importer.lean")),
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/repeated_realization_base.lean")),
+        ("CompPoly.Bivariate.CMvEquiv", include_str!("fixtures/repeated_realization_producer1.lean")),
+        ("CompPoly.Bivariate.GuruswamiSudan", include_str!("fixtures/repeated_realization_middle.lean")),
+        ("CompPoly.Bivariate.GuruswamiSudan.Interpolation", include_str!("fixtures/repeated_realization_producer2.lean")),
+        ("CompPoly.Bivariate.Kronecker", include_str!("fixtures/repeated_realization_importer.lean")),
         ("CompPoly", include_str!("fixtures/repeated_realization_root.lean")),
     ]);
     let out = project.0.join("out");
