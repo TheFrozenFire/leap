@@ -1163,8 +1163,10 @@ pub struct ViewSaved {
     qlog: Option<Box<crate::qlog::QLog>>,
 }
 
-/// Constants of the module hidden from the engine's work for a Lean environment (`Meta::replace_branch_hidden`).
-pub type BranchHidden = std::rc::Rc<rustc_hash::FxHashSet<Name>>;
+/// How the engine's work for a Lean environment sees constants of the module that environment does not see as the
+/// constant index has them (`Meta::replace_branch_view`): hidden (`None`), or as the earlier constant of the name at
+/// its index position.
+pub type BranchView = std::rc::Rc<rustc_hash::FxHashMap<Name, Option<u32>>>;
 
 pub struct Meta {
     /// Use the module's exported constant view for a scoped comparison.
@@ -1256,11 +1258,12 @@ pub struct Meta {
     /// command added), and by `is_hidden`'s rule the auxiliary constants Lean makes under its name.
     pub hidden: Option<Name>,
     pub hidden_added: Vec<Name>,
-    /// The constants of the module that Lean code's environment the engine works for does not see: bound in an
-    /// environment it went back from (`SavedState.restore`), they are not found until it sees them again.
-    branch_hidden: BranchHidden,
-    /// Whether `branch_hidden` hides any constant, read by every lookup.
-    branch_hiding: bool,
+    /// The constants of the module that Lean code's environment the engine works for does not see as the constant
+    /// index has them: bound in an environment it went back from (`SavedState.restore`), they are not found, or found
+    /// as the earlier constant of the name that environment has, until it sees them again.
+    branch_view: BranchView,
+    /// Whether `branch_view` has any entry, read by every lookup.
+    branch_viewing: bool,
     /// Instances instance search does not find: in a declaration replayed against its module, the instances the
     /// module declares from the declaration's position on (the corpus line's `laterInstances`).
     pub hidden_instances: rustc_hash::FxHashSet<Name>,
@@ -1470,8 +1473,8 @@ impl Meta {
             inst_trie: discr::Trie::new(),
             hidden: None,
             hidden_added: Vec::new(),
-            branch_hidden: BranchHidden::default(),
-            branch_hiding: false,
+            branch_view: BranchView::default(),
+            branch_viewing: false,
             hidden_instances: Default::default(),
             aux: aux::AuxDecls::default(),
             caches: Default::default(),
@@ -1613,8 +1616,8 @@ impl Meta {
 
     /// A constant visible to the elaborator.
     pub fn find(&self, n: Name) -> Option<&crate::env::Const> {
-        if self.branch_hides(n) {
-            return None;
+        if self.branch_viewing && let Some(&seen) = self.branch_view.get(&n) {
+            return seen.map(|i| self.env.at(i as usize));
         }
         if !self.aux.is_empty()
             && let Some(entry) = self.aux.entry(n)
@@ -1666,25 +1669,33 @@ impl Meta {
     pub fn hidden_names(&self) -> impl Iterator<Item = Name> + '_ {
         self.hidden.into_iter().chain(self.hidden_added.iter().copied())
     }
-    /// Whether the environment of the Lean code the engine works for does not see constant `n` of the module.
+    /// Whether the environment of the Lean code the engine works for does not see the module's constant `n` as the
+    /// constant index has it (it sees none of the name, or an earlier one).
     #[inline]
     pub fn branch_hides(&self, n: Name) -> bool {
-        self.branch_hiding && self.branch_hidden.contains(&n)
+        self.branch_viewing && self.branch_view.contains_key(&n)
     }
-    /// Work for Lean code whose environment does not see `hidden` from now on; the set before. What the engine found
-    /// and cached under another set is stale.
-    pub fn replace_branch_hidden(&mut self, hidden: BranchHidden) -> BranchHidden {
-        if !std::rc::Rc::ptr_eq(&hidden, &self.branch_hidden) && (!hidden.is_empty() || !self.branch_hidden.is_empty()) && hidden != self.branch_hidden {
+    /// `sees_name` in the view of the Lean code the engine works for (`branch_view`).
+    pub fn sees_name_in_view(&self, n: Name) -> bool {
+        match self.branch_view.get(&n) {
+            Some(seen) if self.branch_viewing => seen.is_some(),
+            _ => self.sees_name(n),
+        }
+    }
+    /// Work for Lean code with view `view` from now on; the view before. What the engine found and cached under
+    /// another view is stale.
+    pub fn replace_branch_view(&mut self, view: BranchView) -> BranchView {
+        if !std::rc::Rc::ptr_eq(&view, &self.branch_view) && (!view.is_empty() || !self.branch_view.is_empty()) && view != self.branch_view {
             self.environment_generation += 1;
         }
-        self.branch_hiding = !hidden.is_empty();
-        std::mem::replace(&mut self.branch_hidden, hidden)
+        self.branch_viewing = !view.is_empty();
+        std::mem::replace(&mut self.branch_view, view)
     }
-    /// The view sees constant `n` again: the work added one of its name.
-    pub fn unhide_branch(&mut self, n: Name) {
+    /// The view sees the constant index's constant `n`: the work added it.
+    pub fn branch_take_up(&mut self, n: Name) {
         if self.branch_hides(n) {
-            Rc::make_mut(&mut self.branch_hidden).remove(&n);
-            self.branch_hiding = !self.branch_hidden.is_empty();
+            Rc::make_mut(&mut self.branch_view).remove(&n);
+            self.branch_viewing = !self.branch_view.is_empty();
             self.environment_generation += 1;
         }
     }
