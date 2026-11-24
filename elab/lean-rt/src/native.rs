@@ -154,6 +154,23 @@ impl HashCache {
         Ok(h)
     }
 
+    /// The hash of the content of the file at `path`, such as an executable's.
+    pub fn file(&mut self, path: &std::path::Path) -> std::io::Result<[u8; 32]> {
+        let id = hex(&crate::region::file_identity(&std::fs::metadata(path)?));
+        let key = path.display().to_string();
+        if let Some((known, h)) = self.known.get(&key)
+            && *known == id
+        {
+            return Ok(*h);
+        }
+        let mut h = blake3::Hasher::new();
+        h.update_reader(std::fs::File::open(path)?)?;
+        let h = *h.finalize().as_bytes();
+        self.known.insert(key, (id, h));
+        self.added = true;
+        Ok(h)
+    }
+
     /// Write the hashes computed, replacing the file.
     pub fn save(&self) {
         if !self.added { return; }

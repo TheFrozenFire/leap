@@ -47,6 +47,24 @@ impl Host for Elab<Meta> {
     fn env(&self) -> &Env {
         &self.m.env
     }
+    /// The elaborator's `resolveGlobalName` (aliases, `protected` names, `open`s), with the private names of the
+    /// module and its effective `import all` modules whatever the exporting state.
+    fn resolve_global(&mut self, id: Name, opened: &[Name]) -> Vec<(Name, Vec<Name>)> {
+        let mut private_modules = vec![self.module];
+        if self.module_file {
+            private_modules.extend(self.m.import_all_modules.iter().copied());
+        }
+        let opens = if opened.is_empty() {
+            self.scope.opens.clone()
+        } else {
+            let mut opens = (*self.scope.opens).clone();
+            opens.extend(opened.iter().map(|&ns| crate::elab::OpenDecl::Simple(ns, Vec::new())));
+            std::rc::Rc::new(opens)
+        };
+        let ns = self.scope.ns;
+        let mut g = crate::elab::resolve::EnvNames { names: &mut self.m.st.names, env: &self.m.env, info: Some(&self.m.info), private_modules, opens };
+        crate::elab::resolve::resolve_global_name(&mut g, ns, id)
+    }
     fn runs_lean(&self) -> bool {
         true
     }

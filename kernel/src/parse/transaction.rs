@@ -451,7 +451,7 @@ impl Input {
         })
     }
 
-    fn owns_checkpoint(&self, checkpoint: &Checkpoint) -> Result<()> {
+    pub(super) fn owns_checkpoint(&self, checkpoint: &Checkpoint) -> Result<()> {
         if self
             .transaction
             .as_ref()

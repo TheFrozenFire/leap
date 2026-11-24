@@ -7,7 +7,10 @@ use crate::{
     arena::{Arena, Interner},
     env::{Decl, Environment, Hints, Identity, Kind, NameKey, Rule},
     flat::{self, Data, Image, *},
-    parse::Input,
+    parse::{
+        Input,
+        artifact::{Digest, decode_bootstrap_registry, encode_bootstrap_registry},
+    },
     scope_backend::{Meta, Storage, TermHints},
     storage::{Base, Map, StableHash, table},
     term::{Node, Terms, Univ, Universes, level_record},
@@ -91,6 +94,21 @@ pub fn write(input: &Input, export: &Path) -> io::Result<()> {
     let source = flat::identity(export)?;
     let image = encode(input);
     let destination = path(export);
+    write_image(&image, &destination, source, || {
+        if flat::identity(export)? != source {
+            return Err(io::Error::other("export changed while snapshotting"));
+        }
+        Ok(())
+    })?;
+    prune_bases(export)
+}
+
+fn write_image(
+    image: &Image,
+    destination: &Path,
+    source: (u64, u64),
+    before_rename: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     let mut temp = destination.as_os_str().to_os_string();
     temp.push(format!(".{}.tmp", std::process::id()));
     let temp = PathBuf::from(temp);
@@ -105,16 +123,13 @@ pub fn write(input: &Input, export: &Path) -> io::Result<()> {
             .into_inner()
             .map_err(|e| e.into_error())?
             .sync_all()?;
-        if flat::identity(export)? != source {
-            return Err(io::Error::other("export changed while snapshotting"));
-        }
-        fs::rename(&temp, &destination)
+        before_rename()?;
+        fs::rename(&temp, destination)
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temp);
     }
-    result?;
-    prune_bases(export)
+    result
 }
 
 /// The bytes of a base file, for [`load_mapped`]: an 8-byte aligned mapping
@@ -125,14 +140,54 @@ pub type Backing = flat::Backing;
 /// zero universe are predefined). This never reads or parses the export body.
 /// The base file is copied into the heap; see [`load_mapped`].
 pub fn load(export: &Path, threads: NonZeroUsize) -> io::Result<Input> {
-    from_image(Image::read(&path(export), flat::identity(export)?)?, threads)
+    from_export_image(Image::read(&path(export), flat::identity(export)?)?, threads)
 }
 
 /// [`load`] from the caller's mapping of the base file at [`path`]: the term,
 /// level, name and declaration records stay in the mapping and are decoded
 /// when touched. The display-name index shares the same backing.
 pub fn load_mapped(export: &Path, backing: Backing, threads: NonZeroUsize) -> io::Result<Input> {
-    from_image(Image::load(backing, flat::identity(export)?)?, threads)
+    from_export_image(Image::load(backing, flat::identity(export)?)?, threads)
+}
+
+fn from_export_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
+    if !image.bootstrap().is_empty() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "expected an export base"));
+    }
+    from_image(image, threads)
+}
+
+const BOOTSTRAP_SOURCE: (u64, u64) = (0, 0);
+
+/// Save the committed stock bootstrap replay at `destination`.
+/// `sections` is the ordered list of caller module indices and section hashes.
+pub fn write_bootstrap(
+    input: &Input,
+    destination: &Path,
+    sections: &[(u32, Digest)],
+    toolchain: Digest,
+) -> io::Result<()> {
+    input.ensure_quiescent()?;
+    let registry = encode_bootstrap_registry(input, sections, toolchain)
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    let mut image = encode(input);
+    image.sections[BOOTSTRAP - 1] = Data::Bytes(Arc::new(registry));
+    write_image(&image, destination, BOOTSTRAP_SOURCE, || Ok(()))
+}
+
+/// Load a stock bootstrap image from its immutable mapping and check its
+/// registry against the expected ordered replay and toolchain.
+pub fn load_bootstrap_mapped(
+    backing: Backing,
+    sections: &[(u32, Digest)],
+    toolchain: Digest,
+    threads: NonZeroUsize,
+) -> io::Result<Input> {
+    let image = Image::load(backing, BOOTSTRAP_SOURCE)?;
+    let mut input = from_image(image.clone(), threads)?;
+    decode_bootstrap_registry(&mut input, &image, sections, toolchain)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+    Ok(input)
 }
 
 fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
@@ -358,6 +413,9 @@ fn decode_decl_entry(image: &Image, i: usize) -> (u32, Arc<Decl>) {
     let identity = match identity[0] {
         0 => None,
         1 | 2 => Some(Arc::new(Identity::Body { value: identity[1], theorem: identity[0] == 2 })),
+        5 => Some(Arc::new(Identity::Theorem {
+            fingerprint: identity[1..5].iter().fold(0u128, |f, &w| f << 32 | w as u128),
+        })),
         3 => Some(Arc::new(Identity::Inductive {
             params: identity[1] as usize, indices: identity[2] as usize,
             nested: identity[3] as usize, recursive: identity[4] != 0, reflexive: identity[5] != 0,
@@ -569,6 +627,9 @@ fn encode(input: &Input) -> Image {
         match d.identity.as_deref() {
             None => payload.push(0),
             Some(Identity::Body { value, theorem }) => payload.extend_from_slice(&[if *theorem { 2 } else { 1 }, *value]),
+            Some(Identity::Theorem { fingerprint }) => payload.extend_from_slice(&[
+                5, (fingerprint >> 96) as u32, (fingerprint >> 64) as u32, (fingerprint >> 32) as u32, *fingerprint as u32,
+            ]),
             Some(Identity::Inductive { params, indices, ctors, all, nested, recursive, reflexive, unsafe_ }) => {
                 let (cs, ncs) = pool.words(ctors);
                 let (all, nall) = pool.words(all);
@@ -646,6 +707,7 @@ fn encode(input: &Input) -> Image {
             u64s(table(&display_hashes)),
             u32s(decl_index),
             u32s(free_names),
+            Data::Bytes(Arc::default()),
         ],
     }
 }

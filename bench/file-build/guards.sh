@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Measure the named guard modules and their import closures against origin/main on one VM.
+# guards.sh [BASE]: measure the named guard modules and their import closures against BASE on one VM. BASE is by default
+# the main this checkout last merged (its merge base with origin/main), so that the comparison is of the checkout's own
+# changes, as land's is (land passes the main it merged): main's landings since would show as the checkout's.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 top=$(git -C "$here" rev-parse --show-toplevel)
 cd "$top"
 source "$top/bench/remote/lib.sh"
-if [ "$#" = 0 ]; then git fetch -q origin; fi
-base=$(git rev-parse --verify "${1:-origin/main}^{commit}")
+base=$(git rev-parse --verify "${1:-$(git merge-base HEAD origin/main)}^{commit}")
 head=$(git rev-parse HEAD)
 unset REMOTE_SHARED_GENERATION
 shared_pin
@@ -35,7 +36,7 @@ else
   trap 'rm -rf "$stage"; shared_unpin' EXIT
   status=0
   env -u REMOTE_SHARED_WRITER -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS \
-    RUSTFLAGS=-Ctarget-cpu=x86-64-v3 REMOTE_BUILD=release "$top/bench/remote/remote-run" "$here/guard-run.sh" "$stage" "$base" "$clean" 8>&- || status=$?
+    RUSTFLAGS=-Ctarget-cpu=x86-64-v3 REMOTE_BUILD=release "$top/bench/remote/remote-run" "$here/guard-run.sh" "$stage" "$base" 8>&- || status=$?
   if [ "$status" = 0 ] && [ "$clean" = true ]; then printf '%s\n' "$key" > "$stage/key"; fi
   rm -rf "$out"
   mv "$stage" "$out"

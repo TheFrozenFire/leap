@@ -188,14 +188,17 @@ def initRuntime (initializedModules : Array Name) : IO Unit := do
 
 /-- A logged message's severity (0 information, 1 warning, 2 error), line, column, end position, error name
 (`errorNameOfKind?`) and text with its caption, as `SerialMessage.toString` prints them. -/
-def messageParts (m : Message) : BaseIO (Nat × Nat × Nat × Option (Nat × Nat) × Option String × String) := do
+def messageParts (m : Message) : Nat × Nat × Nat × Option (Nat × Nat) × Option String :=
   let sev := match m.severity with | .information => 0 | .warning => 1 | .error => 2
+  (sev, m.pos.line, m.pos.column, m.endPos.map (fun p => (p.line, p.column)), (errorNameOfKind? m.kind).map toString)
+
+/-- A message's text as `SerialMessage` has it, formatted when the message is reported. -/
+def messageText (m : Message) : BaseIO String := do
   let r : Except IO.Error String ← EIO.toBaseIO (MessageData.toString m.data)
   let text := match r with
     | .ok t => t
     | .error e => toString e
-  let text := if m.caption == "" then text else m.caption ++ ":\n" ++ text
-  return (sev, m.pos.line, m.pos.column, m.endPos.map (fun p => (p.line, p.column)), (errorNameOfKind? m.kind).map toString, text)
+  return if m.caption == "" then text else m.caption ++ ":\n" ++ text
 
 private def messageSeverity (n : Nat) : MessageSeverity :=
   match n with | 0 => .information | 1 => .warning | _ => .error
@@ -2079,12 +2082,22 @@ def reducibilityOfString : String → Except String ReducibilityStatus
 def record (fields : List (String × Json)) : String :=
   "{" ++ ",".intercalate (fields.map fun (k, v) => s!"{(Json.str k).compress}:{v.compress}") ++ "}"
 
-/-- The entries `env` adds to scoped extension `ext` beyond those of `env₀`, oldest first. -/
-def newEntries {α β σ} [Inhabited σ] (ext : ScopedEnvExtension α β σ) (env₀ env : Environment) :
-    List (ScopedEnvExtension.Entry α) :=
-  let n₀ := (ext.ext.getState env₀).newEntries.length
-  let l := (ext.ext.getState env).newEntries
-  (l.take (l.length - n₀)).reverse
+/-- An extension's entries of the current module in an environment: how many, and the newest `k` of them, oldest
+first. -/
+structure ModuleEntries (α : Type) where
+  size : Nat
+  top : Nat → List α
+
+/-- The entries `l`, newest first. -/
+def ModuleEntries.ofList {α} (l : List α) : ModuleEntries α := ⟨l.length, fun k => (l.take k).reverse⟩
+
+/-- The entries `es`, oldest first. -/
+def ModuleEntries.ofArray {α} (es : Array α) : ModuleEntries α := ⟨es.size, fun k => (es.extract (es.size - k) es.size).toList⟩
+
+/-- Scoped extension `ext`'s entries of the current module in `env`. -/
+def scopedEntries {α β σ} [Inhabited σ] (ext : ScopedEnvExtension α β σ) (env : Environment) :
+    ModuleEntries (ScopedEnvExtension.Entry α) :=
+  .ofList (ext.ext.getState env).newEntries
 
 /-- The simp sets, `norm_cast`'s three simp sets among them. -/
 def simpSets : IO (Array (Name × SimpExtension)) := do
@@ -2264,11 +2277,11 @@ unsafe def eqnsEntryUnsafe (e : EnvExtensionEntry) : Name × Array Name := unsaf
 @[implemented_by eqnsEntryUnsafe]
 opaque eqnsEntry (e : EnvExtensionEntry) : Name × Array Name
 
-/-- The entries `env` adds beyond `env₀` to the current module's entries of the persistent extension named `n`. -/
-def newModuleEntries (env₀ env : Environment) (n : Name) : IO (Array EnvExtensionEntry) := do
-  let some ext := (← persistentEnvExtensionsRef.get).find? (·.name == n) | return #[]
-  let es := moduleEntries env ext
-  return es.extract (moduleEntries env₀ ext).size es.size
+/-- The current module's entries of the persistent extension named `n` in `env₀` and `env`. -/
+def persistentEntries (env₀ env : Environment) (n : Name) :
+    IO (ModuleEntries EnvExtensionEntry × ModuleEntries EnvExtensionEntry) := do
+  let some ext := (← persistentEnvExtensionsRef.get).find? (·.name == n) | return (.ofArray #[], .ofArray #[])
+  return (.ofArray (moduleEntries env₀ ext), .ofArray (moduleEntries env ext))
 
 /-- The name of `grind`'s private `symbolPrioExt` (in `Lean.Meta.Tactic.Grind.EMatchTheorem`). -/
 def grindSymbolPrioExtName : Name :=
@@ -2823,7 +2836,8 @@ def recordExtensions : IO (Array Name) := do
       Elab.Term.elabAsElim.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, Meta.Match.Extension.extension.name,
       sparseCasesOnInfoExtName,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
-      defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, declRangeExt.name] ++
+      defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, auxRecExt.name, Meta.matcherLikeExt.name,
+      Structural.eqnInfoExt.name, declRangeExt.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
@@ -2866,54 +2880,82 @@ def matcherRecord (n : Name) (m : Meta.MatcherInfo) : String :=
     ("discrInfos", Json.arr (m.discrInfos.map fun d => Json.mkObj [("hName", hName d.hName?)])),
     ("overlaps", Json.arr overlaps)]
 
+/-- The records of the entries Lean code added to extension `ext` from environment `env₀` to `env`, whose current
+module's entries are `e₀` and `e` (`records` makes the records of entries, oldest first). `recent` holds the entries of
+the records logged since the command began, native work's and those earlier frames took up: both environments hold
+them, `env₀` after all its others, and `env` holds them interleaved with Lean code's, in the order they were made.
+Lean code's entries are `env`'s beyond `env₀`'s others, without one entry of the same record for each recent one. -/
+unsafe def addedRecords {α} (recent : Array RecordEntry) (ext : Name) (e₀ e : ModuleEntries α)
+    (records : List α → IO (Array (String × Array RecordEntry))) : IO (Array (String × Array RecordEntry)) := do
+  let recent : List α := recent.toList.filterMap fun r => if r.ext == ext then some (unsafeCast r.entry) else none
+  let n := recent.length
+  let mut out ← records (e.top (e.size + n - e₀.size))
+  if n == 0 then return out
+  let logged ← records recent
+  let sorted (rs : Array (String × Array RecordEntry)) := (rs.map (·.1)).qsort (· < ·)
+  unless e₀.size ≥ n && sorted (← records (e₀.top n)) == sorted logged do
+    throw <| IO.userError s!"meta layer: extension {ext}'s entries in the environment a frame began with do not end with those of the records logged since its command began"
+  for (r, _) in logged do
+    let some i := out.findIdx? (·.1 == r)
+      | throw <| IO.userError s!"meta layer: extension {ext}'s entries in a frame's environment lack a record logged since its command began: {r}"
+    out := out.eraseIdx! i
+  return out
+
 /-- The records of what `env` adds beyond `env₀` to the extensions named `changed`, each with the entries it holds of
-the extensions whose module states take the module's records (`decodedExtensions`). -/
-unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array (String × Array RecordEntry)) := do
+the extensions whose module states take the module's records (`decodedExtensions`); `recent` are the entries of the
+records logged since the command began (`addedRecords`). -/
+unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent : Array RecordEntry) :
+    IO (Array (String × Array RecordEntry)) := do
   if changed.isEmpty then return #[]
   let mut out := #[]
+  -- The records Lean code added to scoped extension `ext` and to the persistent extension named `n`.
+  let scopedRecords {α β σ} [Inhabited σ] (ext : ScopedEnvExtension α β σ)
+      (records : List (ScopedEnvExtension.Entry α) → IO (Array (String × Array RecordEntry))) :=
+    addedRecords recent ext.ext.name (scopedEntries ext env₀) (scopedEntries ext env) records
+  let persistentRecords (n : Name) (records : List EnvExtensionEntry → IO (Array (String × Array RecordEntry))) := do
+    let (e₀, e) ← persistentEntries env₀ env n
+    addedRecords recent n e₀ e records
   for (attr, ext) in ← simpSets do
     unless changed.contains ext.ext.name do continue
-    for entry in newEntries ext env₀ env do
-      let es := #[recordEntry ext.ext.name entry]
+    out := out ++ (← scopedRecords ext fun es => return es.toArray.map fun entry =>
       let (scope, e) := scopeOf entry
-      out := out.push (simpRecord attr scope e, es)
+      (simpRecord attr scope e, #[recordEntry ext.ext.name entry]))
   for (attr, ext) in (← Simp.simprocExtensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1) do
     unless changed.contains ext.ext.name do continue
-    for entry in newEntries ext env₀ env do
+    out := out ++ (← scopedRecords ext fun es => es.toArray.mapM fun entry => do
       let (scope, e) := scopeOf entry
       let proc ← (Simp.toSimprocEntry e).run { env, opts := {} }
       let added : ScopedEnvExtension.Entry Simp.SimprocEntry := match entry with
         | .global _ => .global proc
         | .scoped ns _ => .scoped ns proc
-      out := out.push (record [("simproc", nameToJson e.declName), ("set", nameToJson attr), ("post", toJson e.post),
-        ("keys", toJson (e.keys.map keyToString)), ("scope", scope)], #[⟨ext.ext.name, unsafeCast added⟩])
+      return (record [("simproc", nameToJson e.declName), ("set", nameToJson attr), ("post", toJson e.post),
+        ("keys", toJson (e.keys.map keyToString)), ("scope", scope)], #[⟨ext.ext.name, unsafeCast added⟩]))
   if changed.contains classExtension.name then
-    let oldCount := (classExtension.getEntries env₀).length
-    let entries := classExtension.getEntries env
-    for entry in (entries.take (entries.length - oldCount)).reverse do
-      out := out.push (record [("class", nameToJson entry.name), ("outParams", toJson entry.outParams),
-        ("outLevelParams", toJson entry.outLevelParams)], #[recordEntry classExtension.name entry])
+    out := out ++ (← addedRecords recent classExtension.name (.ofList (classExtension.getEntries env₀))
+      (.ofList (classExtension.getEntries env)) fun es => return es.toArray.map fun entry =>
+        (record [("class", nameToJson entry.name), ("outParams", toJson entry.outParams),
+          ("outLevelParams", toJson entry.outLevelParams)], #[recordEntry classExtension.name entry]))
   if changed.contains Rfl.reflExt.ext.name then
-    for entry in newEntries Rfl.reflExt env₀ env do
+    out := out ++ (← scopedRecords Rfl.reflExt fun es => return es.toArray.map fun entry =>
       let (scope, (n, keys)) := scopeOf entry
-      out := out.push (record [("refl", nameToJson n), ("keys", toJson (keys.map keyToString)),
-        ("scope", scope)], #[recordEntry Rfl.reflExt.ext.name entry])
+      (record [("refl", nameToJson n), ("keys", toJson (keys.map keyToString)),
+        ("scope", scope)], #[recordEntry Rfl.reflExt.ext.name entry]))
   if changed.contains Monotonicity.monotoneExt.ext.name then
-    for entry in newEntries Monotonicity.monotoneExt env₀ env do
+    out := out ++ (← scopedRecords Monotonicity.monotoneExt fun es => return es.toArray.map fun entry =>
       let (scope, (n, keys)) := scopeOf entry
-      out := out.push (record [("partialFixpointMonotone", nameToJson n), ("keys", toJson (keys.map keyToString)),
-        ("scope", scope)], #[recordEntry Monotonicity.monotoneExt.ext.name entry])
+      (record [("partialFixpointMonotone", nameToJson n), ("keys", toJson (keys.map keyToString)),
+        ("scope", scope)], #[recordEntry Monotonicity.monotoneExt.ext.name entry]))
   if changed.contains congrExtension.ext.name then
-    for entry in newEntries congrExtension env₀ env do
+    out := out ++ (← scopedRecords congrExtension fun es => return es.toArray.map fun entry =>
       let (scope, e) := scopeOf entry
-      out := out.push (record [("congr", nameToJson e.theoremName), ("fun", nameToJson e.funName),
+      (record [("congr", nameToJson e.theoremName), ("fun", nameToJson e.funName),
         ("hyps", toJson e.hypothesesPos), ("priority", e.priority), ("scope", scope)],
-        #[recordEntry congrExtension.ext.name entry])
+        #[recordEntry congrExtension.ext.name entry]))
   if changed.contains defaultInstanceExtension.name then
-    for entry in ← newModuleEntries env₀ env defaultInstanceExtension.name do
+    out := out ++ (← persistentRecords defaultInstanceExtension.name fun es => return es.toArray.map fun entry =>
       let e : DefaultInstanceEntry := unsafeCast entry
-      out := out.push (record [("defaultInstance", nameToJson e.instanceName), ("class", nameToJson e.className),
-        ("priority", e.priority)], #[⟨defaultInstanceExtension.name, entry⟩])
+      (record [("defaultInstance", nameToJson e.instanceName), ("class", nameToJson e.className),
+        ("priority", e.priority)], #[⟨defaultInstanceExtension.name, entry⟩]))
   if changed.contains Structural.eqnInfoExt.name then
     let old := Structural.eqnInfoExt.getState env₀
     for (n, info) in (Structural.eqnInfoExt.getState env).toList do
@@ -2930,47 +2972,53 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
         out := out.push (record [("declRanges", nameToJson n), ("range", rangeJson r.range),
           ("selection", rangeJson r.selectionRange)], #[recordEntry declRangeExt.name (n, r)])
   if changed.contains aliasExtension.name then
-    for entry in ← newModuleEntries env₀ env aliasExtension.name do
+    out := out ++ (← persistentRecords aliasExtension.name fun es => return es.toArray.map fun entry =>
       let (a, t) : AliasEntry := unsafeCast entry
-      out := out.push (record [("alias", nameToJson a), ("target", nameToJson t)], #[⟨aliasExtension.name, entry⟩])
+      (record [("alias", nameToJson a), ("target", nameToJson t)], #[⟨aliasExtension.name, entry⟩]))
   if changed.contains instanceExtension.ext.name then
-    for entry in newEntries instanceExtension env₀ env do
-      let (scope, e) := scopeOf entry
-      let some n := e.globalName? | continue
-      let cls := match (e.keys[0]? : Option DiscrTree.Key) with | some (.const c _) => nameToJson c | _ => Json.null
-      out := out.push (record [("instance", nameToJson n), ("class", cls), ("priority", e.priority),
-        ("synthOrder", toJson e.synthOrder), ("scope", scope), ("keys", toJson (e.keys.map keyToString))],
-        #[recordEntry instanceExtension.ext.name entry])
+    out := out ++ (← scopedRecords instanceExtension fun es => do
+      let mut rs := #[]
+      for entry in es do
+        let (scope, e) := scopeOf entry
+        let some n := e.globalName? | continue
+        let cls := match (e.keys[0]? : Option DiscrTree.Key) with | some (.const c _) => nameToJson c | _ => Json.null
+        rs := rs.push (record [("instance", nameToJson n), ("class", cls), ("priority", e.priority),
+          ("synthOrder", toJson e.synthOrder), ("scope", scope), ("keys", toJson (e.keys.map keyToString))],
+          #[recordEntry instanceExtension.ext.name entry])
+      return rs)
   if changed.contains customEliminatorExt.ext.name then
-    for entry in newEntries customEliminatorExt env₀ env do
+    out := out ++ (← scopedRecords customEliminatorExt fun es => return es.toArray.map fun entry =>
       let (scope, e) := scopeOf entry
-      out := out.push (record [("customEliminator", nameToJson e.elimName), ("induction", toJson e.induction),
-        ("typeNames", Json.arr (e.typeNames.map nameToJson)), ("scope", scope)], #[recordEntry customEliminatorExt.ext.name entry])
+      (record [("customEliminator", nameToJson e.elimName), ("induction", toJson e.induction),
+        ("typeNames", Json.arr (e.typeNames.map nameToJson)), ("scope", scope)], #[recordEntry customEliminatorExt.ext.name entry]))
   if changed.contains Ext.extExtension.ext.name then
-    for entry in newEntries Ext.extExtension env₀ env do
+    out := out ++ (← scopedRecords Ext.extExtension fun es => return es.toArray.map fun entry =>
       let (scope, e) := scopeOf entry
-      out := out.push (record [("ext", nameToJson e.declName), ("priority", e.priority),
-        ("keys", toJson (e.keys.map keyToString)), ("scope", scope)], #[recordEntry Ext.extExtension.ext.name entry])
+      (record [("ext", nameToJson e.declName), ("priority", e.priority),
+        ("keys", toJson (e.keys.map keyToString)), ("scope", scope)], #[recordEntry Ext.extExtension.ext.name entry]))
   if changed.contains unificationHintExtension.ext.name then
-    for entry in newEntries unificationHintExtension env₀ env do
+    out := out ++ (← scopedRecords unificationHintExtension fun es => return es.toArray.map fun entry =>
       let (scope, e) := scopeOf entry
-      out := out.push (record [("unificationHint", nameToJson e.val), ("scope", scope),
-        ("keys", toJson (e.keys.map keyToString))], #[recordEntry unificationHintExtension.ext.name entry])
+      (record [("unificationHint", nameToJson e.val), ("scope", scope),
+        ("keys", toJson (e.keys.map keyToString))], #[recordEntry unificationHintExtension.ext.name entry]))
   if changed.contains Term.termElabAttribute.ext.ext.name then
-    for e in newEntries Term.termElabAttribute.ext env₀ env do
+    out := out ++ (← scopedRecords Term.termElabAttribute.ext fun es => return es.toArray.map fun e =>
       let (scope, e) := scopeOf e
-      out := out.push (record [("termElab", nameToJson e.key), ("decl", nameToJson e.declName), ("scope", scope)], #[])
+      (record [("termElab", nameToJson e.key), ("decl", nameToJson e.declName), ("scope", scope)], #[]))
   if changed.contains macroAttribute.ext.ext.name then
-    for e in newEntries macroAttribute.ext env₀ env do
+    out := out ++ (← scopedRecords macroAttribute.ext fun es => return es.toArray.map fun e =>
       let (scope, e) := scopeOf e
-      out := out.push (record [("macro", nameToJson e.key), ("decl", nameToJson e.declName), ("scope", scope)], #[])
+      (record [("macro", nameToJson e.key), ("decl", nameToJson e.declName), ("scope", scope)], #[]))
   if changed.contains reducibilityExtraExt.ext.name then
-    for entry in newEntries reducibilityExtraExt env₀ env do
-      let (scope, (n, status)) := scopeOf entry
-      -- Setting the status a constant already has by default changes nothing stock records.
-      unless status matches .semireducible && getReducibilityStatusCore env₀ n matches .semireducible do
-        out := out.push (record [("reducibility", nameToJson n), ("status", reducibilityToString status), ("scope", scope)],
-          #[recordEntry reducibilityExtraExt.ext.name entry])
+    out := out ++ (← scopedRecords reducibilityExtraExt fun es => do
+      let mut rs := #[]
+      for entry in es do
+        let (scope, (n, status)) := scopeOf entry
+        -- Setting the status a constant already has by default changes nothing stock records.
+        unless status matches .semireducible && getReducibilityStatusCore env₀ n matches .semireducible do
+          rs := rs.push (record [("reducibility", nameToJson n), ("status", reducibilityToString status), ("scope", scope)],
+            #[recordEntry reducibilityExtraExt.ext.name entry])
+      return rs)
   if changed.contains reducibilityCoreExt.name then
     let old := reducibilityCoreExt.getState env₀
     for (n, status) in (reducibilityCoreExt.getState env).toList do
@@ -2987,14 +3035,13 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
           out := out.push (record [("eqns", nameToJson n), ("thms", Json.arr (thms.map nameToJson))], #[⟨`eqnsAttribute, e⟩])
   for (attr, ext) in ← grindExtensions do
     unless changed.contains ext.ext.name do continue
-    for entry in newEntries ext env₀ env do
+    out := out ++ (← scopedRecords ext fun es => return es.toArray.map fun entry =>
       let (scope, e) := scopeOf entry
-      out := out.push (grindRecord attr scope e, #[recordEntry ext.ext.name entry])
+      (grindRecord attr scope e, #[recordEntry ext.ext.name entry]))
   if changed.contains grindSymbolPrioExtName then
-    for e in ← newModuleEntries env₀ env grindSymbolPrioExtName do
+    out := out ++ (← persistentRecords grindSymbolPrioExtName fun es => return es.toArray.map fun e =>
       let (scope, n, prio) := grindSymbolPrio e
-      out := out.push (record [("grindSymbolPrio", nameToJson n), ("prio", prio), ("scope", scope)],
-        #[⟨grindSymbolPrioExtName, e⟩])
+      (record [("grindSymbolPrio", nameToJson n), ("prio", prio), ("scope", scope)], #[⟨grindSymbolPrioExtName, e⟩]))
   if changed.contains namespacesExtName then
     for n in env.getNamespaces do
       unless env₀.isNamespace n do
@@ -3037,9 +3084,9 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
       unless old.contains n do
         out := out.push (record [("matchPattern", nameToJson n)], #[recordEntry matchPatternAttr.ext.name n])
   if changed.contains Meta.Match.Extension.extension.name then
-    for e in ← newModuleEntries env₀ env Meta.Match.Extension.extension.name do
+    out := out ++ (← persistentRecords Meta.Match.Extension.extension.name fun es => return es.toArray.map fun e =>
       let m : Meta.Match.Extension.Entry := unsafeCast e
-      out := out.push (matcherRecord m.name m.info, #[⟨Meta.Match.Extension.extension.name, e⟩])
+      (matcherRecord m.name m.info, #[⟨Meta.Match.Extension.extension.name, e⟩]))
   if changed.contains sparseCasesOnInfoExtName then
     let some ext := (← persistentEnvExtensionsRef.get).find? (·.name == sparseCasesOnInfoExtName)
       | throw <| IO.userError s!"no extension {sparseCasesOnInfoExtName}"
@@ -3058,7 +3105,8 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
       for n in (ext.getState env).toList do
         unless old.contains n do
           out := out.push (record [(key, nameToJson n)], #[recordEntry ext.name n])
-  for (ext, key) in [(metaExtName, "meta"), (noncomputableExt.name, "noncomputable"), (Meta.recExt.name, "recursive")] do
+  for (ext, key) in [(metaExtName, "meta"), (noncomputableExt.name, "noncomputable"), (Meta.recExt.name, "recursive"),
+      (auxRecExt.name, "auxRecursor"), (Meta.matcherLikeExt.name, "matcherLike")] do
     if changed.contains ext then
       let old ← tagState ext env₀
       for n in (← tagState ext env).toList do
@@ -3096,13 +3144,13 @@ unsafe def unificationHintScopeViews (env₀ env : Environment) : Array (Nat × 
 
 /-- What the environment `env` of Lean code has beyond the module's `env₀` that the native elaborator takes up for a
 run the Lean code calls: the records of the entries `newRecords` finds in the extensions named `changed` (but the simp
-sets'); the records of every theorem and declaration to unfold a simp set's state in `env` has beyond its state in
+sets'), with the entries `recent` of the records logged since the command began; the records of every theorem and declaration to unfold a simp set's state in `env` has beyond its state in
 `env₀`, local, scoped and activated ones too; and the namespaces whose scoped entries `env` activated beyond `env₀`'s
 (`activateScoped`, as `open … in` does). -/
-unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) : IO (Array String) := do
+unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) (recent : Array RecordEntry) : IO (Array String) := do
   let sets ← simpSets
   let changed := changed.filter fun n => !sets.any (·.2.ext.name == n)
-  let mut out := (← newRecords env₀ env changed).map (·.1)
+  let mut out := (← newRecords env₀ env changed recent).map (·.1)
   for (attr, ext) in sets do
     let s₀ := ext.getState env₀
     let s := ext.getState env

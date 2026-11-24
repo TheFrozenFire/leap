@@ -191,7 +191,7 @@ impl<C: Core> Elab<C> {
             return self.do_match_expr_no_meta(ctx, &info, discr, alts, dec);
         }
         let x = self.fresh_user_name("__x");
-        let f = self.do_global("Lean.Meta.instantiateMVarsIfMVarApp");
+        let f = self.quoted_global("Lean.Meta.instantiateMVarsIfMVarApp");
         let rhs = Syntax::node(self.k.do_expr, vec![Syntax::node(self.k.app, vec![f, self.null(vec![discr])])]);
         let k: super::DoK<C> = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>| me.do_match_expr_no_meta(ctx, &info, Syntax::ident(x), alts.clone(), dec.clone()));
         self.elab_do_id_decl(ctx, Syntax::ident(x), None, &rhs, k, false)
@@ -270,7 +270,7 @@ impl<C: Core> Elab<C> {
         let (discrs, mt, lhss, rhss) = r?;
         let mt = self.m.instantiate_mvars(mt);
         let name = self.mk_aux_decl_name("match");
-        let res = self.mk_matcher(MkMatcherInput {
+        let mut res = self.mk_matcher(MkMatcherInput {
             name,
             match_type: mt,
             discr_infos: discrs.iter().map(|d| DiscrInfo { h_name: d.h }).collect(),
@@ -278,6 +278,7 @@ impl<C: Core> Elab<C> {
             is_splitter: None,
         })?;
         self.report_matcher_result_errors(&lhss, &res)?;
+        self.add_matcher(&mut res)?;
         let saved = self.m.lctx();
         let mut t = mt;
         let mut xs = Vec::new();
