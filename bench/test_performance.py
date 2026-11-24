@@ -138,6 +138,13 @@ class PerformanceTest(unittest.TestCase):
             self.assertTrue(regression(change))
             self.assertEqual(change.increase, 50*mib)
             self.assertEqual(list(project_changes(before, after, {'comppoly'}, {})), [])
+            # Builds in different numbers of lanes do not compare.
+            for i in range(8):
+                (after / 'files/comppoly/lanes' / str(i)).mkdir(parents=True)
+            self.assertEqual(list(full_changes(before, after, {'comppoly'}, {})), [])
+            for i in range(8):
+                (before / 'files/comppoly/lanes' / str(i)).mkdir(parents=True)
+            self.assertEqual(len(list(full_changes(before, after, {'comppoly'}, {}))), 2)
             result(after, {'M': rows['M']}, [('M', 280*mib)])
             self.assertEqual(list(full_changes(before, after, {'comppoly'}, {})), [])
 

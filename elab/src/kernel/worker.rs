@@ -9,7 +9,6 @@ use crate::name::{Name, Part};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 use std::io::{BufReader, BufWriter, Read, Write};
-use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 #[derive(Serialize, Deserialize, PartialEq)]
@@ -30,32 +29,87 @@ fn intern(st: &mut Store, n: WireName) -> Name {
     })
 }
 
+/// A module as the kernel's artifact sections name it: the build's index of the module and its name, and its direct
+/// imports in source order, repeats included (each import's index and the BLAKE3 of its kernel section).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct NativeModule {
+    pub index: u32,
+    pub name: String,
+    pub imports: Vec<(u32, crate::artifact::Hash)>,
+}
+
+impl NativeModule {
+    fn with_kernel<T>(&self, f: impl FnOnce(&leap_kernel::parse::artifact::Module<'_>) -> T) -> T {
+        let imports: Vec<leap_kernel::parse::artifact::Import> = self.imports.iter()
+            .map(|&(module, hash)| leap_kernel::parse::artifact::Import { module, hash }).collect();
+        f(&leap_kernel::parse::artifact::Module { index: self.index, name: &self.name, toolchain: crate::artifact::toolchain(),
+            imports: &imports })
+    }
+}
+
+/// How a module's kernel section came to be.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Provenance {
+    /// Elaborated from source.
+    Source,
+    /// Stock's declarations standing in for a module the stack did not build, checked.
+    StandIn,
+}
+
+impl Provenance {
+    fn kernel(self) -> leap_kernel::parse::artifact::Provenance {
+        match self {
+            Provenance::Source => leap_kernel::parse::artifact::Provenance::Source,
+            Provenance::StandIn => leap_kernel::parse::artifact::Provenance::StandIn,
+        }
+    }
+}
+
+/// A kernel section of a module artifact: its file, where it lies, and its BLAKE3.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct SectionAt {
+    pub path: std::path::PathBuf,
+    pub offset: u64,
+    pub len: u64,
+    pub hash: crate::artifact::Hash,
+}
+
 #[derive(Serialize, Deserialize)]
 enum Request {
-    /// The dependencies' modules, module `i` importing `imports[i]`: once, before any module.
-    BaseModules(Vec<(String, Vec<u32>)>),
-    /// A dependency's constant belongs to that base module: only its importers see it.
-    BaseOwner(WireName, u32),
-    /// Enter module `module` (the elaborator's index), whose direct imports are `imports`.
-    BeginModule { module: u32, name: String, imports: Vec<u32> },
-    CommitModule,
+    /// The build's module `index` is `name`, for every section that names it: once per module, outside any module.
+    RegisterModule { index: u32, name: String },
+    /// Install a module from its kernel section, over its imports already installed.
+    ImportSection(NativeModule, SectionAt),
+    /// Install a dependency from stock's declarations, the trusted lean4export fragment of the module
+    /// (`fragment::module_fragment`), and answer its kernel section (BLAKE3, then the bytes).
+    BootstrapModule(NativeModule, #[serde(with = "bytes")] Vec<u8>),
+    /// Write the dependencies' kernel image to the path: a fresh kernel's replay of their bootstrap sections, in order.
+    WriteBootstrapImage(std::path::PathBuf, Vec<(NativeModule, SectionAt)>),
+    /// Take the dependencies' kernel image at the path, of their bootstrap sections `(index, hash)` in replay order, as
+    /// the kernel: before any other module.
+    LoadBootstrapImage(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>),
+    /// Enter a module over its imports' sections.
+    BeginModule(NativeModule),
+    /// Commit the entered module and answer its kernel section (BLAKE3, then the bytes).
+    CommitModule(Provenance),
     RollbackModule,
-    Check(Vec<u8>),
-    Inductive(Vec<u8>),
-    Query(Vec<u8>),
+    Check(#[serde(with = "bytes")] Vec<u8>),
+    Inductive(#[serde(with = "bytes")] Vec<u8>),
+    Query(#[serde(with = "bytes")] Vec<u8>),
     /// Check a batch and keep it installed as a tentative layer: the elaborator publishes it next, or retracts it.
-    Tentative(Vec<u8>),
+    Tentative(#[serde(with = "bytes")] Vec<u8>),
     /// Roll back the tentative layers from this depth on.
     Retract(u32),
     /// Lean's `Kernel.whnf` (`true`) or `Kernel.isDefEq` (`false`): auxiliary declarations, then the query terms as
     /// definitions (one, or two to compare) closed over the given number of leading local binders.
-    KernelQuery(Vec<u8>, u32, bool),
+    KernelQuery(#[serde(with = "bytes")] Vec<u8>, u32, bool),
     Declared(WireName),
     Quit,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Response {
+    #[serde(with = "bytes::result")]
     result: Result<Vec<u8>, String>,
     report: Option<super::report::Report>,
     instructions: u64,
@@ -63,6 +117,63 @@ struct Response {
     cpu: [u64; 2],
     /// The worker's cycles since it started.
     cycles: u64,
+}
+
+/// Byte payloads on the wire as one length and the raw bytes (serde's own `Vec<u8>` goes element by element).
+mod bytes {
+    use serde::{Deserializer, Serializer, de};
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_bytes(bytes)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        struct Bytes;
+        impl de::Visitor<'_> for Bytes {
+            type Value = Vec<u8>;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("bytes")
+            }
+            fn visit_byte_buf<E: de::Error>(self, bytes: Vec<u8>) -> Result<Vec<u8>, E> {
+                Ok(bytes)
+            }
+            fn visit_bytes<E: de::Error>(self, bytes: &[u8]) -> Result<Vec<u8>, E> {
+                Ok(bytes.to_vec())
+            }
+        }
+        d.deserialize_byte_buf(Bytes)
+    }
+
+    /// A result whose success is a byte payload.
+    pub mod result {
+        use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+        #[derive(Serialize)]
+        enum Ref<'a> {
+            Ok(#[serde(with = "super")] &'a [u8]),
+            Err(&'a str),
+        }
+
+        #[derive(Deserialize)]
+        enum Owned {
+            Ok(#[serde(with = "super")] Vec<u8>),
+            Err(String),
+        }
+
+        pub fn serialize<S: Serializer>(result: &Result<Vec<u8>, String>, s: S) -> Result<S::Ok, S::Error> {
+            match result {
+                Ok(bytes) => Ref::Ok(bytes),
+                Err(error) => Ref::Err(error),
+            }.serialize(s)
+        }
+
+        pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Result<Vec<u8>, String>, D::Error> {
+            Ok(match Owned::deserialize(d)? {
+                Owned::Ok(bytes) => Ok(bytes),
+                Owned::Err(error) => Err(error),
+            })
+        }
+    }
 }
 
 fn send<T: Serialize>(w: &mut impl Write, value: &T) -> Result<(), String> {
@@ -81,11 +192,11 @@ pub enum BuildKernel {
 }
 
 impl BuildKernel {
-    pub fn start(path: &Path) -> Result<Self, String> {
+    pub fn start() -> Result<Self, String> {
         use std::os::unix::process::CommandExt;
         let parent = unsafe { libc::getpid() };
         let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
-        command.arg("kernel-worker").arg(path).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+        command.arg("kernel-worker").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
         // The child stays in the caller's cgroup and cannot outlive the thread that owns its pipe.
         unsafe { command.pre_exec(move || {
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 { return Err(std::io::Error::last_os_error()) }
@@ -228,12 +339,12 @@ impl BuildKernel {
         }
     }
 
-    /// The dependencies' import graph, before the first module: module `i` imports `imports[i]`.
-    pub fn base_modules(&mut self, modules: Vec<(String, Vec<u32>)>) -> Result<(), String> {
+    /// Name the build's module `index` `name` for the kernel's sections: once, before its first section.
+    pub fn register_module(&mut self, index: u32, name: &str) -> Result<(), String> {
         match self {
             Self::Background(w) => {
                 w.finish()?;
-                w.request(&Request::BaseModules(modules));
+                w.request(&Request::RegisterModule { index, name: name.into() });
                 w.done().map(|_| ())
             }
             #[cfg(test)]
@@ -241,12 +352,12 @@ impl BuildKernel {
         }
     }
 
-    /// The dependency constant `n` belongs to base module `module`, before a module declares its own `n`.
-    pub fn base_owner(&mut self, st: &Store, n: Name, module: u32) -> Result<(), String> {
+    /// Install `module` from its kernel section `section`, without checking it again.
+    pub fn import_section(&mut self, module: NativeModule, section: SectionAt) -> Result<(), String> {
         match self {
             Self::Background(w) => {
                 w.finish()?;
-                w.request(&Request::BaseOwner(name(st, n), module));
+                w.request(&Request::ImportSection(module, section));
                 w.done().map(|_| ())
             }
             #[cfg(test)]
@@ -254,11 +365,52 @@ impl BuildKernel {
         }
     }
 
-    pub fn begin_module(&mut self, module: u32, name: &str, imports: Vec<u32>) -> Result<(), String> {
+    /// Install the dependency `module` from stock's declarations, its `fragment`: its kernel section's BLAKE3 and bytes.
+    pub fn bootstrap_module(&mut self, module: NativeModule, fragment: Vec<u8>) -> Result<(crate::artifact::Hash, Vec<u8>), String> {
         match self {
             Self::Background(w) => {
                 w.finish()?;
-                w.request(&Request::BeginModule { module, name: name.into(), imports });
+                w.request(&Request::BootstrapModule(module, fragment));
+                let mut bytes = w.done()?;
+                let section = bytes.split_off(32);
+                Ok((bytes.try_into().expect("a section hash"), section))
+            }
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
+    /// Write the dependencies' kernel image to `path` from their bootstrap sections, in replay order.
+    pub fn write_bootstrap_image(&mut self, path: &std::path::Path, sections: Vec<(NativeModule, SectionAt)>) -> Result<(), String> {
+        match self {
+            Self::Background(w) => {
+                w.finish()?;
+                w.request(&Request::WriteBootstrapImage(path.to_path_buf(), sections));
+                w.done().map(|_| ())
+            }
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
+    /// Take the dependencies' kernel image at `path`, of their bootstrap sections in replay order, as the kernel.
+    pub fn load_bootstrap_image(&mut self, path: &std::path::Path, sections: Vec<(u32, crate::artifact::Hash)>) -> Result<(), String> {
+        match self {
+            Self::Background(w) => {
+                w.finish()?;
+                w.request(&Request::LoadBootstrapImage(path.to_path_buf(), sections));
+                w.done().map(|_| ())
+            }
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
+    pub fn begin_module(&mut self, module: NativeModule) -> Result<(), String> {
+        match self {
+            Self::Background(w) => {
+                w.finish()?;
+                w.request(&Request::BeginModule(module));
                 w.done()?;
                 w.kept.begin_module();
                 Ok(())
@@ -268,14 +420,16 @@ impl BuildKernel {
         }
     }
 
-    pub fn commit_module(&mut self) -> Result<(), String> {
+    /// Commit the entered module: its kernel section's BLAKE3 and bytes.
+    pub fn commit_module(&mut self, provenance: Provenance) -> Result<(crate::artifact::Hash, Vec<u8>), String> {
         match self {
             Self::Background(w) => {
                 w.finish()?;
-                w.request(&Request::CommitModule);
-                w.done()?;
+                w.request(&Request::CommitModule(provenance));
+                let mut bytes = w.done()?;
                 w.kept.commit_module();
-                Ok(())
+                let section = bytes.split_off(32);
+                Ok((bytes.try_into().expect("a section hash"), section))
             }
             #[cfg(test)]
             Self::Local(_) => unreachable!("file builds use the kernel process"),
@@ -534,7 +688,7 @@ impl Kept {
 
 /// Whether the worker makes its open layers part of the module before `request`: at the module's boundaries.
 fn settles(request: &Request) -> bool {
-    matches!(request, Request::BaseModules(_) | Request::BaseOwner(..) | Request::BeginModule { .. } | Request::CommitModule | Request::RollbackModule | Request::Quit)
+    matches!(request, Request::RegisterModule { .. } | Request::ImportSection(..) | Request::BootstrapModule(..) | Request::WriteBootstrapImage(..) | Request::LoadBootstrapImage(..) | Request::BeginModule(_) | Request::CommitModule(_) | Request::RollbackModule | Request::Quit)
 }
 
 /// Keep unconfirmed declarations, retaining a whole inductive block when any of its members is needed by the
@@ -576,11 +730,12 @@ fn decode(st: &mut Option<Store>, bytes: &[u8]) -> Vec<Const> {
     cs
 }
 
-fn run(path: &Path, input: &mut impl Read, output: &mut impl Write) -> Result<(), String> {
-    // The cycle counter starts with the worker, its base's load included.
+fn run(input: &mut impl Read, output: &mut impl Write) -> Result<(), String> {
+    // The cycle counter starts with the worker.
     crate::instr::cycles_with_threads();
     let start = crate::instr::count_with_threads();
-    let mut kernel = Kernel::load(path, std::num::NonZeroUsize::MIN)?;
+    // Every module the build imports arrives as a section, its dependencies' as their bootstrap sections.
+    let mut kernel = Kernel::empty(std::num::NonZeroUsize::MIN);
     // Retain declarations and handles beside the elaborator, without bootstrap value caches or freed pages.
     kernel.input.flush().map_err(|e| e.to_string())?;
     release_checking_memory(&mut kernel)?;
@@ -601,24 +756,20 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
         let request = receive(input)?;
         if settles(&request) { tentative.settle(kernel)?; }
         let result = match request {
-            Request::BaseModules(imports) => kernel.input.base_modules(&imports).map(|()| Vec::new()).map_err(|e| e.to_string()),
-            Request::BaseOwner(n, m) => {
-                let st = store.as_mut().unwrap();
-                let n = intern(st, n);
-                let h = kernel.to.name(st, &mut kernel.input, n);
-                kernel.input.base_owner(h, m).map(|()| Vec::new()).map_err(|e| e.to_string())
-            }
+            Request::RegisterModule { index, name } => kernel.input.name_native_module(index, &name).map(|()| Vec::new()).map_err(|e| e.to_string()),
+            Request::ImportSection(m, at) => import_section(kernel, &m, &at).map(|()| Vec::new()),
+            Request::WriteBootstrapImage(path, sections) => write_bootstrap_image(&path, &sections).map(|()| Vec::new()),
+            Request::LoadBootstrapImage(path, sections) => load_bootstrap_image(&path, &sections)
+                .map(|input| { *kernel = Kernel { input, to: super::ToKernel::new() }; Vec::new() }),
+            Request::BootstrapModule(m, fragment) => m.with_kernel(|module| kernel.input.bootstrap_module_artifact(module, fragment.as_slice()))
+                .map(|section| { let mut bytes = section.hash.to_vec(); bytes.extend(section.bytes); bytes })
+                .map_err(|e| e.to_string()),
             // A module the kernel cannot enter (an import clash) leaves no transaction behind.
-            Request::BeginModule { module: m, name, imports } => module.begin(kernel).and_then(|()| {
-                match kernel.input.enter_module(m, &name, &imports) {
-                    Ok(()) => Ok(Vec::new()),
-                    Err(e) => {
-                        module.rollback(kernel)?;
-                        Err(e.to_string())
-                    }
-                }
+            Request::BeginModule(m) => module.begin(kernel, m).map(|()| Vec::new()),
+            Request::CommitModule(provenance) => module.commit(kernel, provenance).map(|(hash, mut bytes)| {
+                bytes.splice(0..0, hash);
+                bytes
             }),
-            Request::CommitModule => module.commit(kernel).map(|()| Vec::new()),
             Request::RollbackModule => module.rollback(kernel).map(|()| Vec::new()),
             Request::Check(bytes) => {
                 let cs = decode(&mut store, &bytes);
@@ -851,28 +1002,64 @@ impl Tentative {
     }
 }
 
-/// The transaction of the module being built: its declarations are accepted together at its end, or discarded
-/// before stock's stand-in replaces a failed build. Each request's own transactions (declarations accepted or refused
-/// together, a query's temporary declarations) nest inside it.
-struct ModuleTransaction(Option<ModuleCheckpoint>);
+/// The transaction of the module being built: its declarations are accepted together at its end, and written as its
+/// kernel section, or discarded before stock's stand-in replaces a failed build. Each request's own transactions
+/// (declarations accepted or refused together, a query's temporary declarations) nest inside it.
+struct ModuleTransaction(Option<(NativeModule, leap_kernel::parse::artifact::ModuleCheckpoint, super::Checkpoint)>);
 
 impl ModuleTransaction {
-    fn begin(&mut self, kernel: &mut Kernel) -> Result<(), String> {
+    fn begin(&mut self, kernel: &mut Kernel, module: NativeModule) -> Result<(), String> {
         assert!(self.0.is_none(), "a module transaction is active");
-        self.0 = Some(ModuleCheckpoint::new(kernel)?);
+        let checkpoint = module.with_kernel(|m| kernel.input.begin_module_artifact(m)).map_err(|e| e.to_string())?;
+        self.0 = Some((module, checkpoint, kernel.to.checkpoint()));
         Ok(())
     }
-    fn commit(&mut self, kernel: &mut Kernel) -> Result<(), String> {
-        let checkpoint = self.0.take().expect("active module");
-        kernel.input.commit_checkpoint(&checkpoint.input).map_err(|e| e.to_string())?;
-        release_checking_memory(kernel)
+    fn commit(&mut self, kernel: &mut Kernel, provenance: Provenance) -> Result<(crate::artifact::Hash, Vec<u8>), String> {
+        let (module, checkpoint, _) = self.0.take().expect("active module");
+        let section = module.with_kernel(|m| kernel.input.commit_module_artifact(checkpoint, m, provenance.kernel())).map_err(|e| e.to_string())?;
+        release_checking_memory(kernel)?;
+        Ok((section.hash, section.bytes))
     }
     fn rollback(&mut self, kernel: &mut Kernel) -> Result<(), String> {
-        let checkpoint = self.0.take().expect("active module");
-        kernel.input.rollback(checkpoint.input).map_err(|e| e.to_string())?;
-        kernel.to.rollback(checkpoint.memo);
+        let (_, checkpoint, memo) = self.0.take().expect("active module");
+        kernel.input.rollback_module_artifact(checkpoint).map_err(|e| e.to_string())?;
+        kernel.to.rollback(memo);
         release_checking_memory(kernel)
     }
+}
+
+/// A fresh kernel's replay of the dependencies' bootstrap sections, written to `path` as their kernel image.
+fn write_bootstrap_image(path: &std::path::Path, sections: &[(NativeModule, SectionAt)]) -> Result<(), String> {
+    let mut fresh = Kernel::empty(std::num::NonZeroUsize::MIN);
+    for (m, _) in sections {
+        fresh.input.name_native_module(m.index, &m.name).map_err(|e| e.to_string())?;
+    }
+    for (m, at) in sections {
+        import_section(&mut fresh, m, at)?;
+    }
+    let order: Vec<(u32, crate::artifact::Hash)> = sections.iter().map(|(m, at)| (m.index, at.hash)).collect();
+    leap_kernel::snapshot::write_bootstrap(&fresh.input, path, &order, crate::artifact::toolchain()).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The dependencies' kernel image at `path`, mapped.
+fn load_bootstrap_image(path: &std::path::Path, sections: &[(u32, crate::artifact::Hash)]) -> Result<leap_kernel::parse::Input, String> {
+    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    // SAFETY: cache entries are replaced only by rename, never written in place.
+    let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|e| format!("{}: {e}", path.display()))?;
+    leap_kernel::snapshot::load_bootstrap_mapped(std::sync::Arc::new(map), sections, crate::artifact::toolchain(), std::num::NonZeroUsize::MIN)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Install `module` from the kernel section at `at`. The mapping is the trusted boundary: the kernel validates and
+/// replays the bytes it is handed.
+fn import_section(kernel: &mut Kernel, module: &NativeModule, at: &SectionAt) -> Result<(), String> {
+    let file = std::fs::File::open(&at.path).map_err(|e| format!("{}: {e}", at.path.display()))?;
+    // SAFETY: artifacts are replaced only by rename, never written in place.
+    let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|e| format!("{}: {e}", at.path.display()))?;
+    let bytes = usize::try_from(at.offset).ok().zip(usize::try_from(at.len).ok())
+        .and_then(|(o, l)| map.get(o..o.checked_add(l)?))
+        .ok_or_else(|| format!("{}: the kernel section lies outside the file", at.path.display()))?;
+    module.with_kernel(|m| kernel.input.import_module_artifact(m, bytes, at.hash)).map(|_| ()).map_err(|e| e.to_string())
 }
 
 fn release_checking_memory(kernel: &mut Kernel) -> Result<(), String> {
@@ -895,8 +1082,8 @@ fn reset_request_terms(kernel: &mut Kernel, store: &mut Store) {
     store.lv.rewind();
 }
 
-pub fn serve(path: &Path) {
-    let result = run(path, &mut BufReader::new(std::io::stdin().lock()), &mut BufWriter::new(std::io::stdout().lock()));
+pub fn serve() {
+    let result = run(&mut BufReader::new(std::io::stdin().lock()), &mut BufWriter::new(std::io::stdout().lock()));
     if let Err(e) = result { eprintln!("{e}"); std::process::exit(1); }
 }
 
@@ -904,6 +1091,73 @@ pub fn serve(path: &Path) {
 mod tests {
     use super::*;
     use crate::expr::BI;
+
+    fn register(index: u32) -> Request {
+        Request::RegisterModule { index, name: format!("Module{index}") }
+    }
+
+    /// Module `index` without imports.
+    fn native(index: u32) -> NativeModule {
+        NativeModule { index, name: format!("Module{index}"), imports: Vec::new() }
+    }
+
+    /// A dependency installed from stock's declarations, a module checked over it, and both installed again by a fresh
+    /// kernel from their sections alone.
+    #[test]
+    fn sections_install_what_their_modules_committed() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let a = Const { name: st.names.of("A"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let a_ref = st.cnst(a.name, &[]);
+        let b = Const { name: st.names.of("b"), lparams: vec![], ty: prop, kind: Kind::Def { value: a_ref, hints: Hints::Regular(1), all: Block::Alone, partial: false }, unsafe_: false };
+        let fragment = super::super::fragment::module_fragment(&st, &[&a]);
+        let mut first = Vec::new();
+        for request in [register(0), register(1), Request::BootstrapModule(native(0), fragment)] {
+            send(&mut first, &request).unwrap();
+        }
+        let new_kernel = || Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let section = |result: Result<Vec<u8>, String>| { let mut bytes = result.unwrap(); let rest = bytes.split_off(32); (<[u8; 32]>::try_from(bytes).unwrap(), rest) };
+        // The dependency's section first: module 1 names its hash.
+        let mut kernel = new_kernel();
+        let mut output = Vec::new();
+        send(&mut first, &Request::Quit).unwrap();
+        requests(&mut kernel, &mut first.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
+        let mut output = output.as_slice();
+        for _ in 0..2 { receive::<Response>(&mut output).unwrap().result.unwrap(); }
+        let dependency = section(receive::<Response>(&mut output).unwrap().result);
+        let module1 = NativeModule { index: 1, name: "Module1".into(), imports: vec![(0, dependency.0)] };
+        let mut second = Vec::new();
+        for request in [Request::BeginModule(module1.clone()), Request::Check(Writer::transport(&st, &[&b])), Request::CommitModule(Provenance::Source), Request::Quit] {
+            send(&mut second, &request).unwrap();
+        }
+        let mut output = Vec::new();
+        requests(&mut kernel, &mut second.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
+        let mut output = output.as_slice();
+        for _ in 0..2 { receive::<Response>(&mut output).unwrap().result.unwrap(); }
+        let built = section(receive::<Response>(&mut output).unwrap().result);
+        // A fresh kernel installs both from their sections, written where an artifact would hold them.
+        let dir = std::env::temp_dir().join(format!("leap-sections-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = |name: &str, (hash, bytes): &([u8; 32], Vec<u8>)| {
+            let path = dir.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            SectionAt { path, offset: 0, len: bytes.len() as u64, hash: *hash }
+        };
+        let mut third = Vec::new();
+        for request in [register(0), register(1), Request::ImportSection(native(0), at("0", &dependency)), Request::ImportSection(module1, at("1", &built)),
+            Request::Declared(name(&st, a.name)), Request::Declared(name(&st, b.name)), Request::Quit] {
+            send(&mut third, &request).unwrap();
+        }
+        let mut kernel = new_kernel();
+        let mut output = Vec::new();
+        requests(&mut kernel, &mut third.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
+        let mut output = output.as_slice();
+        for _ in 0..4 { receive::<Response>(&mut output).unwrap().result.unwrap(); }
+        for expected in [vec![1], vec![1]] {
+            assert_eq!(receive::<Response>(&mut output).unwrap().result.unwrap(), expected);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn module_rollback_discards_checked_commands_before_a_standin() {
@@ -920,10 +1174,11 @@ mod tests {
         let bad = Const { name: st.names.of("bad"), ty: nope, kind: Kind::Def { value: nope, hints: Hints::Opaque, all: Block::Alone, partial: false }, ..kept.clone() };
         let mut input = Vec::new();
         let packet = |c: &Const| Writer::transport(&st, &[c]);
-        for request in [Request::Check(packet(&kept)), Request::BeginModule { module: 1, name: "Module1".into(), imports: Vec::new() }, Request::Check(packet(&pending)),
-            Request::Check(packet(&bad)), Request::RollbackModule,
+        // Module 1's build fails and is rolled back; it is entered again for its stand-in.
+        for request in [register(0), register(1), Request::BeginModule(native(0)), Request::Check(packet(&kept)), Request::CommitModule(Provenance::Source),
+            Request::BeginModule(native(1)), Request::Check(packet(&pending)), Request::Check(packet(&bad)), Request::RollbackModule,
             Request::Declared(name(&st, kept.name)), Request::Declared(name(&st, pending.name)), Request::Declared(name(&st, bad.name)),
-            Request::BeginModule { module: 2, name: "Module2".into(), imports: Vec::new() }, Request::Check(packet(&standin)), Request::CommitModule,
+            Request::BeginModule(native(1)), Request::Check(packet(&standin)), Request::CommitModule(Provenance::StandIn),
             Request::Declared(name(&st, pending.name)), Request::Quit] {
             send(&mut input, &request).unwrap();
         }
@@ -931,9 +1186,9 @@ mod tests {
         let mut output = Vec::new();
         requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
         let mut output = output.as_slice();
-        for success in [true, true, true, true, true] {
+        for _ in 0..9 {
             let Response { result, .. } = receive(&mut output).unwrap();
-            assert_eq!(result.is_ok(), success, "{result:?}");
+            result.unwrap();
         }
         for expected in [vec![1], vec![0], vec![0]] {
             let Response { result, .. } = receive(&mut output).unwrap();
@@ -958,7 +1213,7 @@ mod tests {
         let aux = Const { name: st.names.of("aux"), ..prefix.clone() };
         let value = st.cnst(aux.name, &[]);
         let mut input = Vec::new();
-        for request in [Request::BeginModule { module: 3, name: "Module3".into(), imports: Vec::new() }, Request::Check(Writer::transport(&st, &[&prefix])),
+        for request in [register(3), Request::BeginModule(native(3)), Request::Check(Writer::transport(&st, &[&prefix])),
             Request::Query(Writer::transport(&st, &[&aux, &Const { name: Name::ANON, kind: Kind::Def { value, hints: Hints::Opaque, all: Block::Alone, partial: false }, ..prefix.clone() }])),
             Request::Query(Writer::transport(&st, &[&aux, &Const { name: Name::ANON, kind: Kind::Def { value: prop, hints: Hints::Opaque, all: Block::Alone, partial: false }, ..prefix.clone() }])),
             Request::Check(Writer::transport(&st, &[&suffix])), Request::RollbackModule,
@@ -970,7 +1225,7 @@ mod tests {
         let mut output = Vec::new();
         requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
         let mut output = output.as_slice();
-        for success in [true, true, true, false, true, true] {
+        for success in [true, true, true, true, false, true, true] {
             let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.is_ok(), success, "{result:?}");
         }
@@ -1026,22 +1281,27 @@ mod tests {
         let packet = |c: &Const| Writer::transport(&st, &[c]);
         let declared = |c: &Const| Request::Declared(name(&st, c.name));
         let mut input = Vec::new();
-        for request in [Request::BeginModule { module: 1, name: "Module1".into(), imports: Vec::new() }, Request::Tentative(packet(&bad)), Request::Tentative(packet(&good)),
+        for request in [register(1), Request::BeginModule(native(1)), Request::Tentative(packet(&bad)), Request::Tentative(packet(&good)),
             Request::Retract(0), declared(&good), Request::Tentative(packet(&good)), Request::Tentative(packet(&other)),
             // A checked batch is a layer too: retracting it keeps the earlier ones.
             Request::Retract(1), declared(&other), declared(&good), Request::Check(packet(&after)), Request::Retract(1),
-            Request::CommitModule, declared(&good), declared(&other), declared(&after), Request::Quit] {
+            Request::CommitModule(Provenance::Source), declared(&good), declared(&other), declared(&after), Request::Quit] {
             send(&mut input, &request).unwrap();
         }
         let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
         let mut output = Vec::new();
         requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
         let mut output = output.as_slice();
-        let expected: [Result<Vec<u8>, ()>; 16] = [Ok(vec![]), Err(()), Ok(vec![]), Ok(vec![]), Ok(vec![0]), Ok(vec![]), Ok(vec![]),
-            Ok(vec![]), Ok(vec![0]), Ok(vec![1]), Ok(vec![]), Ok(vec![]), Ok(vec![]), Ok(vec![1]), Ok(vec![0]), Ok(vec![0])];
+        // `None`: an accepted request whose answer is the module's section.
+        let expected: [Option<Result<Vec<u8>, ()>>; 17] = [Some(Ok(vec![])), Some(Ok(vec![])), Some(Err(())), Some(Ok(vec![])), Some(Ok(vec![])),
+            Some(Ok(vec![0])), Some(Ok(vec![])), Some(Ok(vec![])), Some(Ok(vec![])), Some(Ok(vec![0])), Some(Ok(vec![1])), Some(Ok(vec![])),
+            Some(Ok(vec![])), None, Some(Ok(vec![1])), Some(Ok(vec![0])), Some(Ok(vec![0]))];
         for (i, e) in expected.into_iter().enumerate() {
             let Response { result, .. } = receive(&mut output).unwrap();
-            assert_eq!(result.map_err(|_| ()), e, "response {i}");
+            match e {
+                Some(e) => assert_eq!(result.map_err(|_| ()), e, "response {i}"),
+                None => { result.unwrap(); }
+            }
         }
         assert!(output.is_empty());
         assert_eq!(kernel.input.count(), 1);
@@ -1061,16 +1321,18 @@ mod tests {
         let after = Const { name: st.names.of("after"), ..first.clone() };
         let declared = |c: &Const| Request::Declared(name(&st, c.name));
         let mut input = Vec::new();
-        for request in [Request::BeginModule { module: 1, name: "Module1".into(), imports: Vec::new() }, Request::Check(Writer::transport(&st, &[&first, &bad_thm, &bad_def, &after])),
-            Request::CommitModule, declared(&first), declared(&bad_thm), declared(&bad_def), declared(&after), Request::Quit] {
+        for request in [register(1), Request::BeginModule(native(1)), Request::Check(Writer::transport(&st, &[&first, &bad_thm, &bad_def, &after])),
+            Request::CommitModule(Provenance::Source), declared(&first), declared(&bad_thm), declared(&bad_def), declared(&after), Request::Quit] {
             send(&mut input, &request).unwrap();
         }
         let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
         let mut output = Vec::new();
         requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
         let mut output = output.as_slice();
-        let Response { result, .. } = receive(&mut output).unwrap();
-        result.unwrap();
+        for _ in 0..2 {
+            let Response { result, .. } = receive(&mut output).unwrap();
+            result.unwrap();
+        }
         let Response { result, .. } = receive(&mut output).unwrap();
         let refused: Vec<Refusal> = bincode::deserialize(&result.unwrap()).unwrap();
         let got: Vec<(Name, Fallback)> = refused.iter().map(|r| (r.name(&mut st), r.fallback)).collect();
@@ -1092,8 +1354,8 @@ mod tests {
         let nope = st.cnst(nope, &[]);
         let bad = Const { name: st.names.of("bad"), ty: nope, kind: Kind::Def { value: nope, hints: Hints::Opaque, all: Block::Alone, partial: false }, ..good.clone() };
         let mut input = Vec::new();
-        for request in [Request::BeginModule { module: 4, name: "Module4".into(), imports: Vec::new() }, Request::Check(Writer::transport(&st, &[&bad])),
-            Request::Check(Writer::transport(&st, &[&good])), Request::CommitModule,
+        for request in [register(4), Request::BeginModule(native(4)), Request::Check(Writer::transport(&st, &[&bad])),
+            Request::Check(Writer::transport(&st, &[&good])), Request::CommitModule(Provenance::Source),
             Request::Declared(name(&st, good.name)), Request::Declared(name(&st, bad.name)), Request::Quit] {
             send(&mut input, &request).unwrap();
         }
@@ -1101,7 +1363,7 @@ mod tests {
         let mut output = Vec::new();
         requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
         let mut output = output.as_slice();
-        for success in [true, true, true, true] {
+        for success in [true, true, true, true, true] {
             let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.is_ok(), success, "{result:?}");
         }
@@ -1128,7 +1390,7 @@ mod tests {
         let constructor = Const { name: ctor, ty: unit,
             kind: Kind::Ctor { induct: root, cidx: 0, nparams: 0, nfields: 0 }, ..prefix.clone() };
         let mut input = Vec::new();
-        for request in [Request::BeginModule { module: 5, name: "Module5".into(), imports: Vec::new() }, Request::Check(Writer::transport(&st, &[&prefix])),
+        for request in [register(5), Request::BeginModule(native(5)), Request::Check(Writer::transport(&st, &[&prefix])),
             Request::Inductive(Writer::transport(&st, &[&block, &constructor])),
             Request::Check(Writer::transport(&st, &[&suffix])), Request::RollbackModule,
             Request::Declared(name(&st, prefix.name)), Request::Declared(name(&st, root)),
@@ -1139,7 +1401,7 @@ mod tests {
         let mut output = Vec::new();
         requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
         let mut output = output.as_slice();
-        for _ in 0..5 {
+        for _ in 0..6 {
             let Response { result, .. } = receive(&mut output).unwrap();
             result.unwrap();
         }

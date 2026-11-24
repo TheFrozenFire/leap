@@ -43,7 +43,7 @@ guard_inputs() {
   local view=$work/$side-inputs exporter=$checkout/bench/term-elab/export paths
   local -a roots
   mkdir -p "$view/verif-elab"
-  for paths in projects aeneas-lib parse kernel-deps heavy-run; do ln -s "$scratch/$paths" "$view/"; done
+  for paths in projects aeneas-lib parse heavy-run; do ln -s "$scratch/$paths" "$view/"; done
   if [ "${want%/*}" != "${have%/*}" ]; then (cd "$exporter" && lake build -q leapexport) >&2; fi
   for project in comppoly compstark aeneas; do
     envdir=$view/verif-elab/$project-env
@@ -68,14 +68,15 @@ guard_inputs() {
 }
 
 # The two sides' closures of each project are measured one after the other (reference, then candidate), so that drift
-# over the job (the VM's caches, its neighbours) does not separate them.
+# over the job (the VM's caches, its neighbours) does not separate them. Each side builds with its own validate-part.sh,
+# which knows its elaborator's command line.
 measure() {
   local side=$1 checkout=$2 dest=$3 inputs=$4 project=$5
   local -a targets
   mapfile -t targets < <(awk -v p="$project" '$1 == p {print $2}' "$here/guards.txt")
   [ "${#targets[@]}" -gt 0 ] || { echo "no guards specified for $project" >&2; exit 1; }
   echo "guards: $side $project (warm-up and measurement)"
-  SCRATCH=$inputs "$tree/bench/validate-part.sh" "$checkout" "$dest" "perf-$project" "${targets[@]}"
+  SCRATCH=$inputs "$checkout/bench/validate-part.sh" "$checkout" "$dest" "perf-$project" "${targets[@]}"
 }
 
 # DEST/files keeps the measurements: each project's statuses, memory and trace.
