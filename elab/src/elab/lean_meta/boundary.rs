@@ -1935,7 +1935,8 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     let state = super::env::State::retain(unsafe { *cell_val(s_ref) });
     // The command elaborates in the caller's environment: what Lean code added that it no longer sees is gone
     // (`#eval` runs its action after dropping its `_eval`; the engine does not see its constants, `enter_caller`), and
-    // the command's later epoch does not bring it back.
+    // the command's epochs descend from that environment's, so that none of them brings it back.
+    super::env::select_constants_epoch(rt, unsafe { ctor_get(state.0, 0) });
     super::layers::drop_unseen(rt, 0, unsafe { ctor_get(state.0, 0) }).map_err(lean_rt::interp::Trap)?;
     // In the caller's scopes (`Command.State.scopes`), which Lean code may have changed (`withWeakNamespace`,
     // `withScope`, `modifyScope`, the commands it ran).
