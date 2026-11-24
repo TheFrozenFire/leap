@@ -27,7 +27,6 @@ mod lend;
 use lend::Lend;
 pub(in crate::elab) use kernel_exception::log_refusal as log_kernel_refusal;
 mod meters;
-mod native_tier;
 mod match_message;
 mod messages;
 pub(super) mod traces;
@@ -298,7 +297,6 @@ pub struct MetaHost<C: Core> {
     file_setup: Option<(String, env::State)>,
     /// The options of the project and a source scope's options (`options::memoized`), owned.
     options_memo: FxHashMap<(Vec<(String, String)>, Vec<(String, String)>), O>,
-    built_native: native_tier::Tier,
     /// The environment's native library, when Lean code runs from native code (`native_mode`).
     native_lib: Option<std::path::PathBuf>,
     /// The modules the environment's library has code for but of another image (`LEAP_NATIVE_REPORT`).
@@ -1261,7 +1259,6 @@ fn load_rt<C: Core>(path: &str, mut names: Vec<String>) -> (Rt<MetaHost<C>>, Ima
         forwarded_parser_entries: Vec::new(),
         file_setup: None,
         options_memo: FxHashMap::default(),
-        built_native: Default::default(),
         native_lib: None,
         native_stale: Vec::new(),
         frame_options: Vec::new(),
@@ -1328,7 +1325,7 @@ impl<C: Core> Meta<C> {
         let mode = native_mode();
         if mode != NativeMode::Off {
             // The toolchain's library compiles Lean's own modules and the meta layer's, as stock ships its own compiled;
-            // the dependencies' code runs interpreted, as in stock, its functions that run often promoted (`native_tier`).
+            // the dependencies' code and the build's own run interpreted, as in stock.
             let lib = crate::instr::uncharged(|| toolchain_library(&path, &mut hashes, mode == NativeMode::Profile));
             hashes.save();
             let images: FxHashMap<NameKey, lean_rt::native::Image> = im.modules.iter().zip(&prepared).map(|(m, p)| {
@@ -1343,11 +1340,6 @@ impl<C: Core> Meta<C> {
             }
             rt.host.native_lib = Some(lib);
             rt.host.native_stale = loaded.stale;
-            for (m, p) in im.modules.iter().zip(&prepared) {
-                if !toolchain_module(&p.name) && m.ir.size > 0 {
-                    native_tier::remember_dependency(&mut rt, &p.name, p.begin, p.size, p.hash);
-                }
-            }
         }
         rt.open_prepared(cache.join("prepared"), prepared);
         rt.host.macros = keyed_entries(&mut rt, &mut im, "Lean.Elab.macroAttribute");
@@ -2160,19 +2152,13 @@ pub fn plan_imports(e: &Elab<crate::meta::Meta>, targets: impl IntoIterator<Item
 }
 
 /// With native code and `LEAP_NATIVE_REPORT`, the functions that ran from their IR (`Rt::ran_from_ir`), by why they had
-/// no native code: where their declaration is (an image the environment's library compiled, one it compiled from
-/// another image, a module the build made, or no image) or that they ran before their library loaded, with up to 40
-/// names each.
+/// no native code: where their declaration is (an image the toolchain's library compiled, one it compiled from another
+/// image, a dependency's or no image) or that they ran before their library loaded, with up to 40 names each.
 fn interpreted_report<C: Core>(rt: &Rt<MetaHost<C>>) {
-    #[derive(Clone, Copy, PartialEq)]
-    enum Place { Env, Built }
-    let mut regions: Vec<(usize, usize, &str, Place)> = rt.host.im.modules.iter()
-        .map(|m| (m.ir.begin, m.ir.begin + m.ir.size, "", Place::Env)).collect();
+    let mut regions: Vec<(usize, usize, &str)> = rt.host.im.modules.iter()
+        .map(|m| (m.ir.begin, m.ir.begin + m.ir.size, "")).collect();
     let names: Vec<String> = rt.host.im.modules.iter().map(|m| name_string(m.name)).collect();
     for (r, n) in regions.iter_mut().zip(&names) { r.2 = n.as_str(); }
-    regions.extend(rt.host.built_native.images.values().map(|im| {
-        (im.begin, im.begin + im.size, im.module.as_str(), Place::Built)
-    }));
     regions.sort_unstable_by_key(|r| r.0);
     let stale: rustc_hash::FxHashSet<&str> = rt.host.native_stale.iter().map(String::as_str).collect();
     let mut by: std::collections::BTreeMap<&str, Vec<String>> = Default::default();
@@ -2181,10 +2167,9 @@ fn interpreted_report<C: Core>(rt: &Rt<MetaHost<C>>) {
         let why = match at {
             _ if native => "ran before its native code was loaded",
             None => "declared in memory (no image)",
-            Some((_, _, m, Place::Env)) if stale.contains(m) => "the library compiled another image of its module",
-            Some((_, _, _, Place::Env)) => "its module is compiled, it has no native code",
-            Some((_, _, m, Place::Built)) if rt.host.built_native.libraries.contains(m) => "its built module's library has no native code for it",
-            Some((_, _, _, Place::Built)) => "its built module's library is not loaded",
+            Some((_, _, m)) if stale.contains(m) => "the library compiled another image of its module",
+            Some((_, _, m)) if toolchain_module(m) => "its module is compiled, it has no native code",
+            Some(_) => "a dependency's, which runs interpreted",
         };
         by.entry(why).or_default().push(name);
     }
@@ -2281,26 +2266,10 @@ pub(crate) fn settle_record_layers<C: Core>() {
     }
 }
 
-/// After a build: compile the dependencies' libraries its runs recorded in the file `record`
-/// (`native_tier::compile_recorded`); each compiled library's module and instructions.
-pub fn compile_recorded(record: &std::path::Path) -> Vec<(String, u64, u64)> {
-    native_tier::compile_recorded(record)
-}
-
-/// The end of a run: in a file build, record the dependencies' functions that ran from their IR in the build's native
-/// record (`native_tier::record`), which the build compiles after its runs; write the interpreter's code prepared in it
-/// to the prepared-code store (`cache_dir`), and with `LEAP_NATIVE_REPORT` say how much of the native library is
-/// resident.
-pub fn finish_run<C: Core>(native_record: Option<&std::path::Path>) {
+/// The end of a run: write the interpreter's code prepared in it to the prepared-code store (`cache_dir`), and with
+/// `LEAP_NATIVE_REPORT` say how much of the native library is resident.
+pub fn finish_run<C: Core>() {
     let Some(mut meta) = Meta::<C>::enter_alone() else { return };
-    native_tier::promote(&mut meta.rt);
-    native_tier::finish_in_flight(&mut meta.rt);
-    if let Some(record) = native_record {
-        native_tier::record(&mut meta.rt, record);
-    }
-    if meta.rt.host.built_native.compiled != 0 {
-        crate::instr::uncharged(|| lean_native::prune(&cache_dir().join("native")));
-    }
     // Kept for later runs, which skip preparing the code: uncharged, as compiling native code is.
     crate::instr::uncharged(|| meta.rt.save_prepared());
     crate::instr::uncharged(|| meta.rt.save_resolved_slots());
@@ -2315,9 +2284,6 @@ pub fn finish_run<C: Core>(native_record: Option<&std::path::Path>) {
     if std::env::var_os("LEAP_NATIVE_REPORT").is_none() { return; }
     if let Some(lib) = &meta.rt.host.native_lib {
         eprintln!("[native] library resident at the end: {} MB", lean_rt::native::mapped_resident(lib) >> 20);
-        let (modules, functions, load) = meta.rt.host.built_native.loaded;
-        let late = meta.rt.native_installed_late();
-        eprintln!("[native] the build's modules: {modules} libraries loaded, {functions} functions at load, {late} when added; loading {:.3} G instructions", load as f64 / 1e9);
         interpreted_report(&meta.rt);
     }
     if let Some((hits, recorded)) = meta.rt.prepared_counts() {
@@ -2452,7 +2418,6 @@ pub(crate) fn install_module_entries<C: Core>(e: &mut Elab<C>, module: &str, art
     let rt = &mut meta.rt;
     if immutable { rt.host.hs.register_export(region); }
     env::add_module_entries(rt, module, region.root);
-    native_tier::promote(rt);
     Ok(())
 }
 
@@ -2472,14 +2437,6 @@ pub fn module_ir_difference<C: Core>(e: &mut Elab<C>, module: &str) -> Option<Re
         return None;
     }
     Some(env::ir_difference(&mut meta.rt, module))
-}
-
-pub(crate) fn target_llvm_instructions<C: Core>() -> u64 {
-    Meta::<C>::enter_alone().map_or(0, |meta| meta.rt.host.built_native.compile_instructions)
-}
-
-pub(crate) fn target_llvm_cycles<C: Core>() -> u64 {
-    Meta::<C>::enter_alone().map_or(0, |meta| meta.rt.host.built_native.compile_cycles)
 }
 
 /// How Lean code runs (`LEAP_NATIVE`): from native code where the environment's library has some (unset), from IR

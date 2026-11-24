@@ -96,8 +96,7 @@ pub fn build_env(images: &Images, profile: bool, indirect: rustc_hash::FxHashSet
 }
 
 /// What the compiled code depends on besides a module's IR: this compiler and the runtime's native interface.
-/// What the native cache (`dir` of [`build_env`]: the build's module libraries, the object files and the compiler's work
-/// files) may hold, in bytes.
+/// What the native cache (`dir` of [`build_env`]: the object files and the compiler's work files) may hold, in bytes.
 const CACHE_BYTES: u64 = 12 << 30;
 
 /// How long after its last use an entry is kept whatever the cache's size: a process that found a library or an object
@@ -116,7 +115,7 @@ pub fn used(path: &Path) -> bool {
 /// [`KEEP_USED`]. Several processes may prune at once; a file another one removed first is skipped.
 pub fn prune(dir: &Path) {
     let mut entries = Vec::new();
-    for sub in ["built", "objects", "work"] {
+    for sub in ["objects", "work"] {
         let Ok(rd) = std::fs::read_dir(dir.join(sub)) else { continue };
         for e in rd.flatten() {
             let Ok(m) = e.metadata() else { continue };
@@ -208,56 +207,3 @@ pub fn link(bin: &Path, work: &Path, symbols: &[String], objects: &[PathBuf], li
     Ok(())
 }
 
-/// A module's library as a build makes it, for the module's importers: its key, by which `dir` caches it, and what
-/// is left to do when it is not cached yet.
-pub enum ModuleLibrary {
-    Cached(PathBuf),
-    /// The module's LLVM IR, written: compiling and linking it, which [`ModuleLibrary::finish`] does, need no Lean
-    /// object and may run on another thread.
-    Pending { bin: PathBuf, ll: PathBuf, obj: PathBuf, symbol: String, lib: PathBuf, work: PathBuf, frame_pointers: bool },
-}
-
-/// The library of a module the build made, whose IR `decls` are objects of the region at `image` (where they and
-/// their literals are), `image_hash` its content, `indirect` those of its functions the runtime does not run from their
-/// IR (`emit::Layout::indirect`), keeping frame pointers with `frame_pointers` (as a profiling environment library
-/// does): in `dir`, by the hash of the content, of `indirect`, of `frame_pointers` and of this compiler.
-pub fn module_library(dir: &Path, name: O, image_hash: &[u8; 32], image: (usize, usize), decls: &[O], indirect: rustc_hash::FxHashSet<String>, frame_pointers: bool) -> Result<ModuleLibrary, String> {
-    let mut h = blake3::Hasher::new();
-    h.update(&compiler_id());
-    h.update(&[frame_pointers as u8]);
-    h.update(image_hash);
-    h.update(lean_rt::name::name_string(name).as_bytes());
-    let mut of: Vec<&String> = indirect.iter().collect();
-    of.sort();
-    for n in of {
-        h.update(n.as_bytes());
-        h.update(b"\n");
-    }
-    let key = hex(&h.finalize().as_bytes()[..16]);
-    let lib = dir.join(format!("{key}.so"));
-    if used(&lib) {
-        return Ok(ModuleLibrary::Cached(lib));
-    }
-    let work = dir.join("work");
-    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
-    let symbol = format!("leap_desc_{key}");
-    let layout = emit::Layout { profile: false, hot: Default::default(), indirect, exported: Default::default() };
-    let ll = work.join(format!("{key}-{}.ll", std::process::id()));
-    std::fs::write(&ll, emit::emit_module(name, image_hash, image, decls, &symbol, &layout)).map_err(|e| e.to_string())?;
-    Ok(ModuleLibrary::Pending { bin: tools(), obj: work.join(format!("{key}-{}.o", std::process::id())), ll, symbol, lib, work, frame_pointers })
-}
-
-impl ModuleLibrary {
-    /// The library, compiled and linked if it was not cached.
-    pub fn finish(self) -> Result<PathBuf, String> {
-        match self {
-            ModuleLibrary::Cached(lib) => Ok(lib),
-            ModuleLibrary::Pending { bin, ll, obj, symbol, lib, work, frame_pointers } => {
-                compile(&bin, &ll, &obj, frame_pointers)?;
-                link(&bin, &work, &[symbol], std::slice::from_ref(&obj), &lib)?;
-                let _ = std::fs::remove_file(&obj);
-                Ok(lib)
-            }
-        }
-    }
-}
