@@ -246,6 +246,36 @@ def Kernel.storage.packed.Pages.get {T : Type _}
   | some value => ok value
   | none => fail .panic
 
+@[rust_fun "leap_kernel::storage::packed::{leap_kernel::storage::packed::MappedArtifactRows}::name"]
+def Kernel.storage.packed.MappedArtifactRows.name
+    (rows : Kernel.storage.packed.MappedArtifactRows) (i : Std.Usize) :
+    Result (Option Std.U32) :=
+  ok (rows.names[i.val]?.getD none)
+
+@[rust_fun "leap_kernel::storage::packed::{leap_kernel::storage::packed::MappedArtifactRows}::level"]
+def Kernel.storage.packed.MappedArtifactRows.level
+    (rows : Kernel.storage.packed.MappedArtifactRows) (i : Std.Usize) :
+    Result (Option (Std.U32 × Bool)) :=
+  ok (rows.levels[i.val]?.getD none)
+
+@[rust_fun "leap_kernel::storage::packed::{leap_kernel::storage::packed::MappedArtifactRows}::term"]
+def Kernel.storage.packed.MappedArtifactRows.term
+    (rows : Kernel.storage.packed.MappedArtifactRows) (i : Std.Usize) :
+    Result (Option Std.U32) :=
+  ok (rows.terms[i.val]?.getD none)
+
+@[rust_fun "leap_kernel::storage::packed::{leap_kernel::storage::packed::MappedArtifactRows}::declaration"]
+def Kernel.storage.packed.MappedArtifactRows.declaration
+    (rows : Kernel.storage.packed.MappedArtifactRows) (i : Std.Usize) :
+    Result (Option Std.U32) :=
+  ok (rows.declarations[i.val]?.map Prod.fst)
+
+@[rust_fun "leap_kernel::storage::packed::{leap_kernel::storage::packed::MappedArtifactRows}::address"]
+def Kernel.storage.packed.MappedArtifactRows.address
+    (rows : Kernel.storage.packed.MappedArtifactRows) (i : Std.Usize) :
+    Result (Option (Array Std.U8 32#usize × Std.U32)) :=
+  ok (rows.declarations[i.val]?.map Prod.snd)
+
 /-- Whole-map enumeration belongs to trusted snapshot production. It returns
 all visible entries, with local values shadowing base values and removed keys
 absent. No declaration-checking function calls this operation. -/
