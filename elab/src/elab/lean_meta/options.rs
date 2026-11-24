@@ -381,15 +381,17 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     if engine {
         env::adopt_frames_epoch(rt, state);
     }
-    if let Some(layer) = layer {
-        super::layers::leave_into(rt, layer, state);
-    }
+    let bound = match layer {
+        Some(layer) => super::layers::leave_into(rt, layer, state),
+        None => Ok(()),
+    };
     rt.host.exts.frames_epoch = outer_frames;
     let messages = scope.map(|s| super::messages::leave(rt, s)).transpose();
     rt.elab().set_exporting(exporting);
     super::boundary::decl_ngen_to_core(&mut rt.host, state);
     super::frame::give_macro_scope(state);
     rt.host.core_state.set(outer);
+    bound?;
     messages?;
     result?
 }
