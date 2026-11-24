@@ -37,13 +37,10 @@ pub(super) mod mctx {
 
 /// A set of native (universe) metavariable IDs, as bits of words that the versions holding it share: a version's
 /// copy writes one word per ID it adds or removes, and extending the ID range writes one word per 64 IDs, instead of
-/// a path of a persistent hash trie per ID. The words start at the first one with an ID (`offset`, in words), so that
-/// a set of recent IDs (a Lean callback's base version declares only what its terms reach) costs what it holds, not
-/// every ID before them.
+/// a path of a persistent hash trie per ID.
 #[derive(Clone, Default)]
 pub struct IdSet {
     words: im::Vector<u64>,
-    offset: usize,
     len: usize,
 }
 
@@ -53,29 +50,18 @@ impl IdSet {
     }
 
     pub fn contains(&self, id: &u32) -> bool {
-        (*id as usize / 64).checked_sub(self.offset)
-            .and_then(|i| self.words.get(i)).is_some_and(|word| word & (1 << (id % 64)) != 0)
-    }
-
-    /// Words cover word indices `first..=last`; the position of word index `first`.
-    fn cover(&mut self, first: usize, last: usize) -> usize {
-        if self.words.is_empty() {
-            self.offset = first;
-        }
-        while first < self.offset {
-            self.words.push_front(0);
-            self.offset -= 1;
-        }
-        while self.offset + self.words.len() <= last {
-            self.words.push_back(0);
-        }
-        first - self.offset
+        self.words.get(*id as usize / 64).is_some_and(|word| word & (1 << (id % 64)) != 0)
     }
 
     /// Add `id`; whether the set lacked it.
     pub fn insert(&mut self, id: u32) -> bool {
         let (i, bit) = (id as usize / 64, 1u64 << (id % 64));
-        let i = self.cover(i, i);
+        if i >= self.words.len() {
+            while self.words.len() < i { self.words.push_back(0); }
+            self.words.push_back(bit);
+            self.len += 1;
+            return true;
+        }
         let word = self.words[i];
         if word & bit != 0 { return false; }
         self.words.set(i, word | bit);
@@ -88,23 +74,27 @@ impl IdSet {
         if start >= end { return }
         let first = start as usize / 64;
         let last = (end as usize - 1) / 64;
-        let at = self.cover(first, last);
         for i in first..=last {
             let low = if i == first { start % 64 } else { 0 };
             let high = if i == last { (end - 1) % 64 + 1 } else { 64 };
             let mask = (u64::MAX << low) & (u64::MAX >> (64 - high));
-            let k = at + (i - first);
-            let word = self.words[k];
+            if i >= self.words.len() {
+                while self.words.len() < i { self.words.push_back(0); }
+                self.words.push_back(mask);
+                self.len += mask.count_ones() as usize;
+                continue;
+            }
+            let word = self.words[i];
             if word | mask != word {
                 self.len += (mask & !word).count_ones() as usize;
-                self.words.set(k, word | mask);
+                self.words.set(i, word | mask);
             }
         }
     }
 
     /// Remove `id`; whether the set had it.
     pub fn remove(&mut self, id: &u32) -> bool {
-        let Some(i) = (*id as usize / 64).checked_sub(self.offset) else { return false };
+        let i = *id as usize / 64;
         let Some(&word) = self.words.get(i) else { return false };
         let value = word & !(1 << (id % 64));
         if value == word { return false; }
@@ -116,13 +106,12 @@ impl IdSet {
     /// The IDs in ascending order.
     pub fn iter(&self) -> impl Iterator<Item = u32> + '_ {
         self.words.iter().enumerate().flat_map(|(i, &word)| {
-            let base = (self.offset + i) as u32 * 64;
             let mut rest = word;
             std::iter::from_fn(move || {
                 if rest == 0 { return None; }
                 let bit = rest.trailing_zeros();
                 rest &= rest - 1;
-                Some(base + bit)
+                Some(i as u32 * 64 + bit)
             })
         })
     }

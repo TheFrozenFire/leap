@@ -700,19 +700,3 @@ fn declared_metavariables_stand_for_the_skipped_ones() {
         assert!((0..mvars as u32 + 64).all(|j| skipped(mvars, &declared, j) == skipped_ids.contains(&j)), "step {step}");
     }
 }
-
-/// A set of recent IDs holds words from its first ID on, and grows down as well as up.
-#[test]
-fn id_set_words_start_at_its_first_id() {
-    let mut set = IdSet::default();
-    assert!(set.insert(1_000_000));
-    assert_eq!(set.words.len(), 1);
-    set.insert_range(999_900, 1_000_100);
-    assert!(set.insert(640));
-    assert!(!set.contains(&639) && set.contains(&640) && set.contains(&999_950) && !set.contains(&1_000_100));
-    assert_eq!(set.len(), 201);
-    assert_eq!(set.iter().next(), Some(640));
-    assert_eq!(set.iter().last(), Some(1_000_099));
-    assert!(set.remove(&640) && !set.remove(&5));
-    assert_eq!(set.len(), 200);
-}
