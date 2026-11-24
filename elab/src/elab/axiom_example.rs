@@ -127,7 +127,8 @@ impl<C: Core> Elab<C> {
     /// it adds kept (Lean elaborates it without modifying the environment) (hook in `file_declaration`).
     pub(super) fn file_example(&mut self, c: &Syntax) -> R<()> {
         let c = self.example_as_def(c);
-        let name = self.m.st().names.append(self.scope.ns, self.m.n("_example"));
+        let ex = self.m.n("_example");
+        let name = self.m.st().names.append(self.scope.ns, ex);
         self.reset();
         self.m.set_hidden(&[]);
         self.decl_name = name;
