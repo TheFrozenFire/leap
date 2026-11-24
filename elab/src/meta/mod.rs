@@ -1039,6 +1039,25 @@ pub struct Saved {
     undo: u64,
 }
 
+/// A state of the assignments that stays reachable while held, wherever the trail goes: a save point while the trail
+/// keeps it, and once the trail leaves it, the entries since the state it extends (`Meta::goto_point`).
+pub struct Point {
+    saved: Saved,
+    branch: std::cell::OnceCell<Branch>,
+}
+
+/// A point's state as the state of `base` and the trail entries since, with the values they had at the point.
+struct Branch {
+    base: Rc<Point>,
+    entries: Box<[SnapEntry]>,
+}
+
+impl Point {
+    pub fn saved(&self) -> &Saved {
+        &self.saved
+    }
+}
+
 pub struct DepthScope {
     saved: Saved,
     allow_level_assign: bool,
@@ -1144,6 +1163,9 @@ pub struct ViewSaved {
     qlog: Option<Box<crate::qlog::QLog>>,
 }
 
+/// Constants of the module hidden from the engine's work for a Lean environment (`Meta::replace_branch_hidden`).
+pub type BranchHidden = std::rc::Rc<rustc_hash::FxHashSet<Name>>;
+
 pub struct Meta {
     /// Use the module's exported constant view for a scoped comparison.
     exported_lookup: bool,
@@ -1234,6 +1256,11 @@ pub struct Meta {
     /// command added), and by `is_hidden`'s rule the auxiliary constants Lean makes under its name.
     pub hidden: Option<Name>,
     pub hidden_added: Vec<Name>,
+    /// The constants of the module that Lean code's environment the engine works for does not see: bound in an
+    /// environment it went back from (`SavedState.restore`), they are not found until it sees them again.
+    branch_hidden: BranchHidden,
+    /// Whether `branch_hidden` hides any constant, read by every lookup.
+    branch_hiding: bool,
     /// Instances instance search does not find: in a declaration replayed against its module, the instances the
     /// module declares from the declaration's position on (the corpus line's `laterInstances`).
     pub hidden_instances: rustc_hash::FxHashSet<Name>,
@@ -1258,6 +1285,8 @@ pub struct Meta {
     /// `goto` replayed them or `adopt_snapshot` took them), each with the trail length right after it; levels are
     /// dropped when the trail is restored below them.
     snap_path: (usize, Vec<(Rc<Snap>, usize)>),
+    /// The held points the trail keeps, by their trail length: when a restore leaves one, it becomes a branch.
+    points: Vec<(usize, std::rc::Weak<Point>)>,
     /// Changes whenever an assignment is made or undone (not when one is replaced by an equivalent one).
     assign_epoch: u64,
     /// Results of `instantiate_mvars` by term, with the assignment and undo epochs they were computed in.
@@ -1309,6 +1338,8 @@ pub struct Meta {
     pub entry_journals: crate::shared::Shared<Vec<layers::EntryJournal>>,
     /// The modules the current declaration sees, all when none.
     pub visible: Option<crate::modules::ModuleSet>,
+    /// The modules the current module's environment has, all when none (`Modules::loaded`).
+    pub loaded: Option<crate::modules::ModuleSet>,
     /// Effective `import all` modules, in environment order, excluding the current module.
     pub import_all_modules: Vec<Name>,
     /// Lean's `env.isExporting`: elaboration in the public scope of a `module` file sees the public environment
@@ -1439,6 +1470,8 @@ impl Meta {
             inst_trie: discr::Trie::new(),
             hidden: None,
             hidden_added: Vec::new(),
+            branch_hidden: BranchHidden::default(),
+            branch_hiding: false,
             hidden_instances: Default::default(),
             aux: aux::AuxDecls::default(),
             caches: Default::default(),
@@ -1454,6 +1487,7 @@ impl Meta {
             erased_insts: Vec::new(),
             fresh: 0,
             snap_path: (0, Vec::new()),
+            points: Vec::new(),
             assign_epoch: 1,
             // These integer tables also use epoch zero for empty entries.
             imv_memo: unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() },
@@ -1484,6 +1518,7 @@ impl Meta {
             layer_used: false,
             entry_journals: Default::default(),
             visible: None,
+            loaded: None,
             import_all_modules: Vec::new(),
             exporting: true,
             import_rank: Rc::from([]),
@@ -1528,6 +1563,7 @@ impl Meta {
         crate::shared::clear_vec(&mut self.lassign);
         crate::shared::clear_vec(&mut self.trail);
         self.diagnostic_versions = Default::default();
+        self.points.clear();
         self.snap_path.1.clear();
         self.assign_epoch += 1;
         self.undo_epoch += 1;
@@ -1577,6 +1613,9 @@ impl Meta {
 
     /// A constant visible to the elaborator.
     pub fn find(&self, n: Name) -> Option<&crate::env::Const> {
+        if self.branch_hides(n) {
+            return None;
+        }
         if !self.aux.is_empty()
             && let Some(entry) = self.aux.entry(n)
         {
@@ -1627,6 +1666,28 @@ impl Meta {
     pub fn hidden_names(&self) -> impl Iterator<Item = Name> + '_ {
         self.hidden.into_iter().chain(self.hidden_added.iter().copied())
     }
+    /// Whether the environment of the Lean code the engine works for does not see constant `n` of the module.
+    #[inline]
+    pub fn branch_hides(&self, n: Name) -> bool {
+        self.branch_hiding && self.branch_hidden.contains(&n)
+    }
+    /// Work for Lean code whose environment does not see `hidden` from now on; the set before. What the engine found
+    /// and cached under another set is stale.
+    pub fn replace_branch_hidden(&mut self, hidden: BranchHidden) -> BranchHidden {
+        if !std::rc::Rc::ptr_eq(&hidden, &self.branch_hidden) && (!hidden.is_empty() || !self.branch_hidden.is_empty()) && hidden != self.branch_hidden {
+            self.environment_generation += 1;
+        }
+        self.branch_hiding = !hidden.is_empty();
+        std::mem::replace(&mut self.branch_hidden, hidden)
+    }
+    /// The view sees constant `n` again: the work added one of its name.
+    pub fn unhide_branch(&mut self, n: Name) {
+        if self.branch_hides(n) {
+            Rc::make_mut(&mut self.branch_hidden).remove(&n);
+            self.branch_hiding = !self.branch_hidden.is_empty();
+            self.environment_generation += 1;
+        }
+    }
     pub(crate) fn set_hidden_names(&mut self, hidden: &[Name]) {
         let head = hidden.first().copied();
         let rest = hidden.get(1..).unwrap_or_default();
@@ -1640,6 +1701,9 @@ impl Meta {
     /// The auxiliary declaration of the current declaration named `n`, without `find`'s bookkeeping; a later one
     /// supersedes an earlier (the axiom a recursive function is while its definition is made).
     pub fn aux_const(&self, n: Name) -> Option<&crate::env::Const> {
+        if self.branch_hides(n) {
+            return None;
+        }
         self.aux.entry(n)?.get(self.exported_lookup)
     }
     /// Whether `n` is the declaration being elaborated or an auxiliary its elaboration creates
@@ -2266,7 +2330,65 @@ impl Meta {
         let first = self.undo_floors.partition_point(|&(e, _)| e <= s.undo);
         self.undo_floors.get(first).map_or(s.trail, |&(_, t)| t.min(s.trail)).min(self.trail.len())
     }
+    /// The current state as a point.
+    pub fn point(&mut self) -> Rc<Point> {
+        let p = Rc::new(Point { saved: self.save(), branch: std::cell::OnceCell::new() });
+        if self.points.len() == self.points.capacity() {
+            self.points.retain(|(_, w)| w.strong_count() > 0);
+        }
+        self.points.push((self.trail.len(), Rc::downgrade(&p)));
+        p
+    }
+    /// Return to the state of `p`: restore the point it extends that the trail keeps and replay the entries since.
+    /// Whether it replayed any: the trail then keeps the state, but not `p` itself.
+    pub fn goto_point(&mut self, p: &Rc<Point>) -> bool {
+        let mut chain: smallvec::SmallVec<[&Branch; 8]> = smallvec::SmallVec::new();
+        let mut kept = p;
+        while let Some(b) = kept.branch.get() {
+            chain.push(b);
+            kept = &b.base;
+        }
+        self.restore(kept.saved.clone());
+        if chain.is_empty() { return false; }
+        for b in chain.into_iter().rev() {
+            for e in b.entries.iter() {
+                self.replay(e);
+            }
+        }
+        self.postponed = p.saved.postponed.clone();
+        self.user_names = p.saved.user_names.clone();
+        true
+    }
+    /// The held points above the trail length `s` restores to become branches, before the trail leaves them: each the
+    /// entries since the point below it, the lowest since a point of `s`.
+    fn branch_points(&mut self, s: &Saved) {
+        let first = self.points.partition_point(|&(t, _)| t <= s.trail);
+        let above: Vec<Rc<Point>> = self.points.drain(first..).filter_map(|(_, w)| w.upgrade()).collect();
+        if above.is_empty() { return; }
+        let kept = match self.points.last() {
+            Some((t, w)) if *t == s.trail => w.upgrade(),
+            _ => None,
+        };
+        let below = kept.unwrap_or_else(|| {
+            let q = Rc::new(Point { saved: s.clone(), branch: std::cell::OnceCell::new() });
+            self.points.push((s.trail, Rc::downgrade(&q)));
+            q
+        });
+        for k in (0..above.len()).rev() {
+            let p = &above[k];
+            self.restore_trail(p.saved.clone());
+            let base = if k == 0 { below.clone() } else { above[k - 1].clone() };
+            let entries = self.snap_entries(base.saved.trail).into_boxed_slice();
+            let _ = p.branch.set(Branch { base, entries });
+        }
+    }
     pub fn restore(&mut self, s: Saved) {
+        if self.points.last().is_some_and(|&(t, _)| t > s.trail) {
+            self.branch_points(&s);
+        }
+        self.restore_trail(s);
+    }
+    fn restore_trail(&mut self, s: Saved) {
         if self.snap_path.0 > s.trail {
             self.snap_path.1.clear();
         } else {

@@ -390,7 +390,7 @@ impl<C: Core> Elab<C> {
         }
         let num_discrs = discrs.len();
         let name = self.mk_aux_decl_name("match");
-        let res = self.mk_matcher(MkMatcherInput {
+        let mut res = self.mk_matcher(MkMatcherInput {
             name,
             match_type,
             discr_infos: discrs.iter().map(|d| DiscrInfo { h_name: d.h }).collect(),
@@ -398,6 +398,7 @@ impl<C: Core> Elab<C> {
             is_splitter: None,
         })?;
         self.report_matcher_result_errors(&lhss, &res)?;
+        self.add_matcher(&mut res)?;
         let saved = self.m.lctx();
         let mut t = match_type;
         let mut xs = Vec::new();
@@ -1388,7 +1389,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `setMVarUserNamesAt`: a pattern variable left as an unnamed metavariable, an argument of an
     /// application `f … ?m`, takes the name of `f`'s parameter there (with a fresh macro scope), the first such
     /// application found naming it.
-    fn set_mvar_user_names_at(&mut self, e: Expr, targets: &[Expr], names: &mut Vec<(Expr, Name)>, seen: &mut std::collections::HashSet<Expr>) -> R<()> {
+    pub(super) fn set_mvar_user_names_at(&mut self, e: Expr, targets: &[Expr], names: &mut Vec<(Expr, Name)>, seen: &mut std::collections::HashSet<Expr>) -> R<()> {
         let e = self.m.instantiate_mvars(e);
         if !seen.insert(e) {
             return Ok(());

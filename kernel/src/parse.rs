@@ -167,6 +167,22 @@ enum Constant {
     Theorem,
 }
 
+/// The module namespace of a declaration identity.
+#[derive(Clone, Copy, Eq, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
+pub enum ModuleIdentity<'a> {
+    Native(&'a str),
+    Local(u32),
+}
+
+/// A declaration's position in its original module, independent of replay handles.
+#[derive(Clone, Copy, Eq, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
+pub struct DeclarationIdentity<'a> {
+    pub module: ModuleIdentity<'a>,
+    pub row: u32,
+}
+
 pub struct Input {
     pub(crate) t: Terms,
     pub(crate) env: Environment,
@@ -317,6 +333,18 @@ impl Input {
             .copied()
             .ok_or_else(|| "unknown name index".into())
     }
+    pub(crate) fn constant_name(&self, v: Value<'_>) -> Result<Name> {
+        Ok(self.visible_constant(self.name(v)?))
+    }
+    pub(crate) fn constant_names(&self, v: Value<'_>) -> Result<Vec<Name>> {
+        let mut names = self.names(v)?;
+        let mut i = 0;
+        while i < names.len() {
+            names[i] = self.visible_constant(names[i]);
+            i += 1;
+        }
+        Ok(names)
+    }
     pub fn expr(&self, v: Value<'_>) -> Result<Expr> {
         self.exprs
             .get(&index(v)?)
@@ -335,7 +363,7 @@ impl Input {
         if has_duplicates(&ps) {
             return Err(crate::error::duplicate_universe(&self.env, &ps));
         }
-        let name = self.name(v.field("name")?)?;
+        let name = self.constant_name(v.field("name")?)?;
         let ty = self.expr(v.field("type")?)?;
         let unsafe_ = match v.get("isUnsafe") {
             Some(u) => u.as_bool().map_err(|_| "invalid isUnsafe")?,
@@ -527,6 +555,7 @@ impl Input {
                 c.literal(b"}")?;
                 let len = c.line_end()?;
                 self.exprs.fresh(id)?;
+                let n = self.visible_constant(n);
                 let e = self.t.import_node(Node::Const(n, us.into()));
                 self.exprs.dense.push(e);
                 len
@@ -638,7 +667,7 @@ impl Input {
             ExprRecord::BVar(i) => Node::Bound(i),
             ExprRecord::Sort(l) => Node::Sort(self.level_index(&l)?),
             ExprRecord::Const(n, us) => {
-                let n = self.name_index(&n)?;
+                let n = self.visible_constant(self.name_index(&n)?);
                 let mut levels = Vec::with_capacity(us.len());
                 for l in &us {
                     levels.push(self.level_index(l)?);
@@ -663,7 +692,10 @@ impl Input {
                     self.expr_index(&b)?,
                 )
             }
-            ExprRecord::Proj(n, i, e) => Node::Proj(self.name_index(&n)?, i, self.expr_index(&e)?),
+            ExprRecord::Proj(n, i, e) => {
+                let n = self.visible_constant(self.name_index(&n)?);
+                Node::Proj(n, i, self.expr_index(&e)?)
+            }
             ExprRecord::Nat(n) => Node::Nat(std::sync::Arc::new(n)),
             ExprRecord::Str(s) => Node::Str(std::sync::Arc::new(s.into())),
             ExprRecord::MData(e) => {
@@ -767,7 +799,7 @@ impl Input {
         if matches!(c, Constant::Axiom | Constant::Opaque) {
             flag(v, "isUnsafe")?;
         }
-        let all = if c == Constant::Axiom { Vec::new() } else { self.names(v.field("all")?)? };
+        let all = if c == Constant::Axiom { Vec::new() } else { self.constant_names(v.field("all")?)? };
         let mut d = self.base_decl(v, kind)?;
         if c == Constant::Definition {
             let safety = match &*v.field("safety")?.as_str()? {
@@ -836,11 +868,20 @@ impl Input {
     /// Install a plain declaration. Safe entries are queued for typing;
     /// unsafe and partial entries, which reserved names reject, receive structural checks and remain
     /// uninterpreted, with their flags retained for the evaluator's use guard.
-    pub(crate) fn declaration(
+    pub(crate) fn declaration(&mut self, d: Decl, value: Option<Expr>, theorem: bool) -> Result<()> {
+        self.install(d, value, theorem, false)
+    }
+    /// Install a theorem declared through the typed interface: its value's
+    /// fingerprint stands for the value in redeclaration checks.
+    pub(crate) fn typed_theorem(&mut self, d: Decl, value: Expr) -> Result<()> {
+        self.install(d, Some(value), true, true)
+    }
+    fn install(
         &mut self,
         mut d: Decl,
         value: Option<Expr>,
         theorem: bool,
+        fingerprinted: bool,
     ) -> Result<()> {
         self.reject_copy_name(d.name)?;
         if self.env.decls.contains_key(&d.name) {
@@ -876,9 +917,11 @@ impl Input {
             }
         }
         if matches!(d.kind, Kind::Opaque) && d.identity.is_none() {
-            d.identity = Some(std::sync::Arc::new(crate::env::Identity::Body {
-                value: value.expect("opaque body"),
-                theorem,
+            let value = value.expect("opaque body");
+            d.identity = Some(std::sync::Arc::new(if fingerprinted {
+                crate::env::Identity::Theorem { fingerprint: crate::declaration::fingerprint_of(self, value)? }
+            } else {
+                crate::env::Identity::Body { value, theorem }
             }));
         }
         if uninterpreted {
@@ -1073,7 +1116,7 @@ impl Input {
             return None;
         }
         c.literal(b",\"name\":")?;
-        let name = self.names.next(c.natural()?)?;
+        let name = self.visible_constant(self.names.next(c.natural()?)?);
         if !theorem {
             c.literal(b",\"safety\":\"safe\"")?;
         }
@@ -2023,6 +2066,8 @@ mod tests {
 pub mod trusted;
 #[path = "parse/transaction.rs"]
 mod transaction;
+#[path = "artifact/mod.rs"]
+pub mod artifact;
 #[path = "parse/views.rs"]
 mod views;
 #[path = "parse/query.rs"]

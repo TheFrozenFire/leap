@@ -64,13 +64,13 @@ impl<C: Core> Elab<C> {
         self.publish_realized_const(c, exported)
     }
 
-    /// Publish a realization once its dependencies are in the environment, adopting a visible equivalent
-    /// realization where available.
+    /// Publish a realization once its dependencies are in the environment, adopting an equivalent realization the
+    /// module's environment has where available.
     pub(super) fn publish_realized_const(&mut self, c: Const, exported: Exported) -> R<()> {
         let name = c.name;
         // Our own modules' realizations are identical; a stock stand-in's is taken when ours equals it up to
         // binder names (a measurement on stand-ins).
-        if !self.m.sees_name(name) {
+        if self.m.loaded_copy(name).is_none() {
             self.m.add_const(c, exported);
         } else if !self.m.adopt_const(&c, exported) && !self.m.adopt_stand_in_realization(&c, exported) {
             return err(format!("{} differs from the one another module realized", self.m.st_ref().names.display(name)));
@@ -81,9 +81,17 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `realizeConst` keyed on `n` realizes, rather than finding `n` on the branch, when `n` is missing or was
-    /// realized only on an earlier declaration's asynchronous proof branch.
+    /// realized only on an earlier declaration's asynchronous proof branch. Finding it replays the memoized
+    /// realization: one a branch the environment left made is the module's again.
     pub(in crate::elab) fn realizes(&mut self, n: Name) -> bool {
-        self.m.find(n).is_none() || self.dropped_realized.contains(&n) || (self.async_realized.contains(&n) && !self.branch_realized.contains(&n))
+        let realizes = self.m.find(n).is_none() || self.dropped_realized.contains(&n)
+            || (self.async_realized.contains(&n) && !self.branch_realized.contains(&n));
+        if !realizes && !self.held_realizations.is_empty() && let Some(made) = self.realization_of(n) {
+            for &c in made.iter() {
+                self.restore_realization(c);
+            }
+        }
+        realizes
     }
 
     /// `n` realized on the current branch.
