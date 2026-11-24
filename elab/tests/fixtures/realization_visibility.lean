@@ -3,7 +3,7 @@ module
 public meta import Lean.Elab.Command
 public meta import Lean.Meta.Eqns
 
-public section
+@[expose] public section
 
 /-! A natively realized equation lemma is visible to Lean code's lookups exactly where Lean's `realizeConst` makes it
 visible: not after the command that realized it left its environment (`#check`), and in the caller's environment, and
