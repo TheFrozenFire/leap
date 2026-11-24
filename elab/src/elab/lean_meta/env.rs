@@ -2217,9 +2217,9 @@ pub(super) fn enter_branch<C: Core>(rt: &mut Rt<H<C>>) -> usize {
     rt.host.exts.enter_constants_epoch(module, current, &[])
 }
 
-/// The records `removed` that left the module's log as the native elaborator went back to a checkpoint, at constants
-/// epoch `restored`: the environments at the epoch a record was taken at keep it, unless an environment at `restored`
-/// sees that epoch (it was taken before the epoch changed, where no environment tells the branches apart).
+/// The records `removed` that left the module's log as the native elaborator went back to a checkpoint, whose constants
+/// epoch is the current one again: the environments at the epoch a record was taken at keep it, unless the current
+/// epoch sees that epoch (it was taken before the epoch changed, where no environment tells the branches apart).
 pub(super) fn retire_rolled_back(exts: &mut Exts, removed: Vec<std::rc::Rc<super::Logged>>) {
     let restored = exts.current_epoch;
     let retired: Vec<_> = removed.into_iter().map(|r| {
@@ -2230,7 +2230,7 @@ pub(super) fn retire_rolled_back(exts: &mut Exts, removed: Vec<std::rc::Rc<super
 }
 
 impl Exts {
-    /// Release the retired records no live constants object sees.
+    /// Release the retired records and discarded constants no live constants object sees.
     fn purge_retired(&mut self) {
         if self.retired.is_empty() && self.discarded.is_empty() { return; }
         let live: Vec<usize> = self.live_epochs.borrow().keys().copied().collect();
