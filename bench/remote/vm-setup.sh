@@ -16,6 +16,10 @@ if [ ! -f /etc/ssh/sshd_config.d/90-leap.conf ]; then
   sudo systemctl reload ssh 2> /dev/null || sudo systemctl reload sshd
 fi
 echo kernel.perf_event_paranoid=1 | sudo tee /etc/sysctl.d/90-perf.conf > /dev/null
+# All of this user's processes (every job of every slot, and their ssh sessions) share one memory cap 2 GiB below the
+# VM's memory: a job that overruns it is killed inside it (the kernel takes the cgroup's largest), not the VM or sshd.
+sudo systemctl set-property --runtime "user-$(id -u).slice" \
+  MemoryMax="$(( $(awk '$1 == "MemTotal:" {print $2}' /proc/meminfo) - 2 * 1024 * 1024 ))K"
 [ -d $H ] || sudo mkdir $H
 [ "$(stat -c %U $H)" = user ] || sudo chown user:user $H
 export HOME=$H ELAN_HOME=$H/.elan CARGO_HOME=$H/.cargo RUSTUP_HOME=$H/.rustup
