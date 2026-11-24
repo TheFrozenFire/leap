@@ -5600,6 +5600,14 @@ fn fork_on_async<C: Core>(rt: &mut Rt<H<C>>, ctx: O, state: O) -> R<()> {
 /// `Leap.compileDeclsInPlace` makes.
 fn compile_decls<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // `decls`, `logErrors`, the Core context and state and the world, after any erased arguments.
+    if let Some(path) = std::env::var_os("LEAP_DEBUG_COMPILE") {
+        use std::io::Write as _;
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+        let decls = a[a.len() - 5] as O;
+        for i in 0..unsafe { array_size(decls) } {
+            writeln!(f, "{}", lean_rt::name::name_string(unsafe { array_get(decls, i) })).unwrap();
+        }
+    }
     rt.call_borrowing(rt.host.fns.compile_decls_in_place, &a[a.len() - 5..])
 }
 

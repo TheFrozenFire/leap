@@ -1065,6 +1065,16 @@ impl Point {
 #[derive(Clone, Default, Debug)]
 pub struct Undone(Vec<(u32, u32)>);
 
+/// TEMP probe.
+pub fn dbg_probe(f: impl FnOnce() -> String) {
+    thread_local!(static PATH: Option<std::ffi::OsString> = std::env::var_os("LEAP_DEBUG_INDICES"));
+    PATH.with(|p| if let Some(p) = p {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(p).unwrap();
+        writeln!(file, "{}", f()).unwrap();
+    });
+}
+
 impl Undone {
     /// The IDs from `from` to `to`, the newest ones, were undone.
     fn undo(&mut self, from: u32, to: u32) {
@@ -1076,6 +1086,14 @@ impl Undone {
             self.0.pop();
         }
         self.0.push((start, to));
+    }
+    /// The IDs from `from` on are made anew (the metavariables are dropped): none of them was undone.
+    pub fn forget_from(&mut self, from: u32) {
+        while let Some(last) = self.0.last_mut() {
+            if last.1 <= from { break; }
+            if last.0 < from { last.1 = from; break; }
+            self.0.pop();
+        }
     }
     /// Whether ID `id` was undone.
     pub fn contains(&self, id: u32) -> bool {
@@ -2434,6 +2452,7 @@ impl Meta {
     }
     /// Undo what happened since `s` was saved, the metavariables made since included (`undone`).
     pub fn restore(&mut self, s: Saved) {
+        dbg_probe(|| format!("undo {}..{} levels {}..{}", s.mvars, self.mvars.len(), s.lmvars, self.lmvars.len()));
         self.undone.0.undo(s.mvars, self.mvars.len() as u32);
         self.undone.1.undo(s.lmvars, self.lmvars.len() as u32);
         self.go_to_trail(s);

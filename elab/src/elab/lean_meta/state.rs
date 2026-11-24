@@ -187,7 +187,10 @@ pub struct Sync<C: Core> {
 /// follows them. Declarations arriving from Lean keep their index.
 #[derive(Clone, Default)]
 struct DeclarationIndices {
-    by_native_id: Vec<Option<usize>>,
+    /// Indices given one native ID at a time: by a step's write-back, or by Lean's declaration.
+    single: FxHashMap<u32, usize>,
+    /// Native IDs `start..end` numbered together from `index` (a frame's base context), in order.
+    ranges: Vec<(u32, u32, usize)>,
     /// Every native ID below has an index.
     reserved: usize,
     next: usize,
@@ -195,22 +198,33 @@ struct DeclarationIndices {
 
 impl DeclarationIndices {
     fn get(&self, id: u32) -> Option<usize> {
-        self.by_native_id.get(id as usize).copied().flatten()
+        if let Some(&index) = self.single.get(&id) { return Some(index); }
+        let k = self.ranges.partition_point(|&(_, end, _)| end <= id);
+        self.ranges.get(k).filter(|&&(start, _, _)| start <= id).map(|&(start, _, index)| index + (id - start) as usize)
+    }
+
+    /// Number the native IDs below `count` that have no index together, after every index given before: the counter
+    /// after them.
+    fn reserve_base(&mut self, count: usize) -> usize {
+        if count > self.reserved {
+            self.ranges.push((self.reserved as u32, count as u32, self.next));
+            self.next += count - self.reserved;
+            self.reserved = count;
+        }
+        self.next
     }
 
     /// Give the native IDs below `count` that have no index one, in order, from `counter`, which moves past those a
     /// restore did not undo (those take the index before it): the counter after them.
-    fn reserve_native(&mut self, count: usize, mut counter: usize, undone: impl Fn(u32) -> bool) -> usize {
-        if self.by_native_id.len() < count { self.by_native_id.resize(count, None); }
-        let start = self.reserved.min(count);
-        for (id, slot) in self.by_native_id[start..count].iter_mut().enumerate() {
-            if slot.is_none() {
-                if undone((start + id) as u32) {
-                    *slot = Some(counter.saturating_sub(1));
-                } else {
-                    *slot = Some(counter);
-                    counter += 1;
-                }
+    fn reserve_step(&mut self, count: usize, mut counter: usize, undone: impl Fn(u32) -> bool) -> usize {
+        for id in self.reserved.min(count) as u32..count as u32 {
+            if self.single.contains_key(&id) { continue; }
+            if undone(id) {
+                crate::meta::dbg_probe(|| format!("undone-index {id} -> {}", counter.saturating_sub(1)));
+                self.single.insert(id, counter.saturating_sub(1));
+            } else {
+                self.single.insert(id, counter);
+                counter += 1;
             }
         }
         self.reserved = self.reserved.max(count);
@@ -219,9 +233,7 @@ impl DeclarationIndices {
     }
 
     fn set(&mut self, id: u32, index: usize) {
-        let slot = id as usize;
-        if self.by_native_id.len() <= slot { self.by_native_id.resize(slot + 1, None); }
-        self.by_native_id[slot] = Some(index);
+        self.single.insert(id, index);
         self.next = self.next.max(index + 1);
     }
 
@@ -778,9 +790,8 @@ fn projection_counters<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (usize, usize) {
         let m = &rt.elab().m;
         (m.num_mvars(), m.num_lmvars())
     };
-    let (el, sync) = rt.host.elab_and_sync();
-    (sync.expr_indices.reserve_native(exprs, sync.expr_indices.next, |i| el.m.undone_mvar(i)),
-        sync.level_indices.reserve_native(levels, sync.level_indices.next, |i| el.m.undone_lmvar(i)))
+    let sync = &mut rt.host.sync;
+    (sync.expr_indices.reserve_base(exprs), sync.level_indices.reserve_base(levels))
 }
 
 /// An empty projection at the native depth, with the next indices available to Lean.
@@ -1305,6 +1316,16 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
     for (k, d, old) in decls {
         let before = rt.host.hs.mvar_of.get(&NameKey(k)).copied();
         let undeclared = before.is_some_and(|j| !rt.elab().m.mdecl(j).declared());
+        if let (Some(path), Some(j)) = (std::env::var_os("LEAP_DEBUG_INDICES"), before) {
+            use std::io::Write as _;
+            let lean_index = unbx(unsafe { ctor_get(d, 6) });
+            let old_index = old.map(|o| unbx(unsafe { ctor_get(o, 6) }));
+            if redeclared(old, d, 6) || rt.host.sync.expr_indices.get(j) != Some(lean_index) {
+                let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+                writeln!(f, "sync {} j {j} engine-index {:?} lean-index {lean_index} old-index {old_index:?} undeclared {undeclared}",
+                    name_string(k), rt.host.sync.expr_indices.get(j)).unwrap();
+            }
+        }
         if let Some(j) = before
             && !undeclared
             && !redeclared(old, d, 6)
@@ -1515,9 +1536,22 @@ pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<
             unbx(ctor_get(m, mctx::LMVAR_COUNTER)).max(unbx(ctor_get(last, mctx::LMVAR_COUNTER))))
     };
     let (el, sync) = rt.host.elab_and_sync();
-    let m = with_counters(m, sync.expr_indices.reserve_native(exprs, counter, |i| el.m.undone_mvar(i)),
-        sync.level_indices.reserve_native(levels, lcounter, |i| el.m.undone_lmvar(i)));
+    let m = with_counters(m, sync.expr_indices.reserve_step(exprs, counter, |i| el.m.undone_mvar(i)),
+        sync.level_indices.reserve_step(levels, lcounter, |i| el.m.undone_lmvar(i)));
     let r = write_back_go(rt, m, roots)?;
+    if let Some(path) = std::env::var_os("LEAP_DEBUG_INDICES") {
+        use std::io::Write as _;
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+        let (mut entries, mut removed) = (Vec::new(), false);
+        unsafe { super::phm::phm_diff(None, ctor_get(r, mctx::DECLS), &|x, y| lean_rt::name::name_eq(Ref::from_raw(x), Ref::from_raw(y)), &mut entries, &mut removed) };
+        let counter = unsafe { unbx(ctor_get(r, mctx::MVAR_COUNTER)) };
+        let mut seen: FxHashMap<usize, O> = FxHashMap::default();
+        for (k, d, _) in entries {
+            let index = unbx(unsafe { ctor_get(d, 6) });
+            if index >= counter { writeln!(f, "above-counter {} index {index} counter {counter}", name_string(k)).unwrap(); }
+            if let Some(o) = seen.insert(index, k) { writeln!(f, "dup index {index} {} {} counter {counter}", name_string(o), name_string(k)).unwrap(); }
+        }
+    }
     if rt.host.sync.versions.last().expect("synchronized context").obj != r { record_now(rt, r); }
     if let Some(t) = t { rt.host.sync_instr += crate::instr::count() - t; }
     Ok(r)
@@ -1596,6 +1630,8 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     let (mut counter, mut lcounter) = unsafe { (unbx(ctor_get(m, mctx::MVAR_COUNTER)), unbx(ctor_get(m, mctx::LMVAR_COUNTER))) };
     for &i in &decls {
         let index = rt.host.sync.expr_indices.declare(i, &mut counter);
+        let u = rt.elab().m.undone_mvar(i);
+        crate::meta::dbg_probe(|| format!("write {i} index {index} undone {u}"));
         m = add_decl(rt, m, i, index)?;
     }
     for &i in &decls {

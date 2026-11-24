@@ -3953,6 +3953,21 @@ impl<C: Core> Elab<C> {
     /// leaves out what exports do not carry.
     fn prepare_lean_const(&mut self, d: super::decl::AuxDecl, exporting: bool, force: bool) -> R<(crate::env::Const, crate::modules::Exported)> {
         let (ty, value) = (self.m.instantiate_mvars(d.ty), self.m.instantiate_mvars(d.value));
+        if let Some(path) = std::env::var_os("LEAP_DEBUG_INDICES") {
+            let bad = [ty, value].iter().any(|&e| self.m.st_ref().has_fvar(e) || self.m.st_ref().has_mvar(e));
+            if bad {
+                use std::io::Write as _;
+                let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+                for (what, e) in [("type", ty), ("value", value)] {
+                    let st = self.m.st_ref();
+                    writeln!(f, "addDecl {} {what}: fvar {} mvar {} : {}", st.names.display(d.name), st.has_fvar(e), st.has_mvar(e), crate::build::equiv::show_expr(st, e, 40)).unwrap();
+                    for mv in self.m.collect_mvars(e) {
+                        let decl = self.m.mdecl(mv).clone();
+                        writeln!(f, "  mvar {mv} assigned {} delayed {} declared {} depth {} kind {:?}", self.m.assignment(mv).is_some(), self.m.delayed(mv).is_some(), decl.declared(), decl.depth, decl.kind).unwrap();
+                    }
+                }
+            }
+        }
         let st = self.m.st_ref();
         if [ty, value].iter().any(|&e| st.has_fvar(e) || st.has_mvar(e)) {
             return err(format!("addDecl from Lean code: {} has free variables or metavariables", st.names.display(d.name)));
