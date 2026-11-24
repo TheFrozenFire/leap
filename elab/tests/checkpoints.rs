@@ -80,6 +80,13 @@ fn restored_lean_code_finds_realized_equations() {
     check_project(&[("CompPoly", include_str!("fixtures/equations_restore.lean"))]);
 }
 
+/// The equations and splitters `grind` realizes for the matchers of a `#check` term leave with those matchers, as the
+/// `#check`'s environment does, and a later `grind` in the file checks.
+#[test]
+fn realizations_leave_with_their_matchers() {
+    check_project(&[("CompPoly", include_str!("fixtures/check_matchers_realized.lean"))]);
+}
+
 /// A file that sets `Elab.async` itself runs Lean code outside the native elaborator's frames (its linters' tasks).
 #[test]
 fn file_setting_elab_async_builds() {
