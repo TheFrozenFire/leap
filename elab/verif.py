@@ -8,9 +8,10 @@ declaration passes when it elaborates and the gate accepts it; the rest fail ela
 exceed the gate's per-declaration budget (timeouts), or have no elaboration result because the run died before them
 (crashed). Instructions
 are ours over every declaration and over the passing ones, stock's over the passing ones, and the geometric mean
-of stock/ours over the passing ones. Lean's own tactics that ran interpreted in the meta layer (`coreTactics`) are
-counted apart: the declarations that ran one and their share of our instructions, and after the table the tactics
-by instructions."""
+of stock/ours over the passing ones. Lean core elaborators on the meta layer (`coreTactics`: the outermost runs of Lean's own
+elaborators, tactics and commands, each with every instruction of its run, nested work included) are counted apart:
+the declarations that ran one and their share of our instructions, and after the table the elaborators by
+instructions."""
 import json, math, os, sys
 
 out, baseline = sys.argv[1], sys.argv[2]
@@ -75,7 +76,7 @@ def line(name, r):
     print(f"| {name} | {r['pass']}/{r['n']} ({pct:.1f}%) | {r['elab']} | {r['gate']} | {r['timeout']} | {r['crashed']} | {r['ours'] / 1e9:.2f} G | {r['ours_pass'] / 1e9:.2f} G | {r['stock_pass'] / 1e9:.2f} G | {gm:.1f}x | {r['core']} ({share:.1f}%) |")
 
 
-print('| | pass | elab fail | gate fail | gate timeout | crashed | ours (all) | ours (passing) | stock (passing) | geomean | interpreted core tactics (decls, instructions) |')
+print('| | pass | elab fail | gate fail | gate timeout | crashed | ours (all) | ours (passing) | stock (passing) | geomean | Lean core elaborators on the meta layer, inclusive (decls, instructions) |')
 print('| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |')
 for p, r in rows.items():
     line(p, r)
@@ -87,7 +88,7 @@ for part, r in parts.items():
 line('total', total)
 if core_kinds:
     print()
-    print('| interpreted core tactic | declarations | runs | instructions |')
+    print('| Lean core elaborator on the meta layer | declarations | runs | instructions (inclusive) |')
     print('| --- | ---: | ---: | ---: |')
     for k, (d, runs, ins) in sorted(core_kinds.items(), key=lambda x: -x[1][2]):
         print(f"| {k} | {d} | {runs} | {ins / 1e9:.2f} G |")
