@@ -46,6 +46,7 @@ pub enum DeclKind {
 /// What Lean's `check` reads of an elaborated definition header.
 pub(super) struct HeaderCheck {
     theorem: bool,
+    example: bool,
     unsafe_: bool,
     partial: bool,
     compute: super::predef::ComputeKind,
@@ -54,8 +55,8 @@ pub(super) struct HeaderCheck {
 }
 
 impl HeaderCheck {
-    pub(super) fn new(kind: DeclKind, modifiers: &super::predef::Modifiers, levels: Vec<Name>) -> Self {
-        HeaderCheck { theorem: kind == DeclKind::Theorem, unsafe_: modifiers.unsafe_, partial: modifiers.partial, compute: modifiers.compute_kind, levels }
+    pub(super) fn new(kind: DeclKind, modifiers: &super::predef::Modifiers, levels: Vec<Name>, example: bool) -> Self {
+        HeaderCheck { theorem: kind == DeclKind::Theorem, example, unsafe_: modifiers.unsafe_, partial: modifiers.partial, compute: modifiers.compute_kind, levels }
     }
 }
 
@@ -1251,6 +1252,8 @@ impl<C: Core> Elab<C> {
                 "cannot mix computable and non-computable definitions"
             } else if new.partial != first.partial {
                 "cannot mix partial and non-partial definitions"
+            } else if new.example != first.example {
+                "cannot mix examples and definitions"
             } else if new.theorem != first.theorem {
                 "cannot mix theorems and definitions"
             } else {
@@ -1404,7 +1407,7 @@ impl<C: Core> Elab<C> {
         if ty_stx.is_some() {
             self.log_header_errors(header, kind == DeclKind::Theorem, kind == DeclKind::Opaque, &binders)?;
         }
-        let checked = HeaderCheck::new(kind, &modifiers, self.level_names.clone());
+        let checked = HeaderCheck::new(kind, &modifiers, self.level_names.clone(), self.in_example);
         self.check_def_header(&header_ref, &checked, None)?;
         self.instance_header_reducibility(kind, decl_name, header, &modifiers.attrs);
         // Lean's `allUserLevelNames`: the universe names once the header is elaborated.
