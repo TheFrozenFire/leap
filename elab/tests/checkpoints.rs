@@ -82,6 +82,12 @@ fn section_instances_check_with_kernel() {
     check_project(&[("CompPoly", include_str!("fixtures/section_instance_kernel_check.lean"))]);
 }
 
+/// A fresh `MetaM` names its metavariables from its own context's counters, as stock's does (`#eval`, `run_meta`).
+#[test]
+fn fresh_contexts_name_metavariables_from_their_counters() {
+    check_project(&[("CompPoly", include_str!("fixtures/fresh_context_names.lean"))]);
+}
+
 /// Aesop restores the goal states of its search tree: each comes back with its own branch's assignments only.
 #[test]
 fn aesop_branches_keep_their_assignments() {
