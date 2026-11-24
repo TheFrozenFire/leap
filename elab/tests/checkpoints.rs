@@ -244,7 +244,7 @@ fn restored_module_keeps_its_own_copy_of_a_sibling_constant() {
 /// build of its own closure makes, and the theorem it proves with the congruence depends on no axiom of it.
 #[test]
 fn repeated_realization_resolves_to_the_seen_theorem() {
-    let importer = "CompPoly.Bivariate.GuruswamiSudan.Interpolation.WitnessDivisibilityCorrectness";
+    let importer = "CompPoly.Bivariate.Kronecker";
     let project = fixture(&[
         ("CompPoly.Bivariate.Bytes", include_str!("fixtures/repeated_realization_base.lean")),
         ("CompPoly.Bivariate.CMvEquiv", include_str!("fixtures/repeated_realization_producer1.lean")),
