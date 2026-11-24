@@ -18,6 +18,12 @@ pub(super) struct Stripe {
 }
 
 impl Stripe {
+    /// The checkpoint directory of the striped build this process is a stripe of.
+    pub(super) fn checkpoint_dir() -> Option<PathBuf> {
+        std::env::var_os("LEAP_BUILD_STRIPE")?;
+        Some(std::env::var_os("LEAP_BUILD_CHECKPOINTS").expect("shared module checkpoint directory").into())
+    }
+
     pub(super) fn from_env() -> Option<Self> {
         let text = std::env::var("LEAP_BUILD_STRIPE").ok()?;
         let (index, count) = text.split_once('/').expect("stripe INDEX/COUNT");
@@ -82,9 +88,7 @@ impl Stripe {
         super::driver::enter_module(cx, module);
         crate::elab::lean_meta::restore_module_entries(&mut cx.e, module, &artifact).expect("read module entries");
         let meta = &mut cx.e.m;
-        let ms = meta.modules.as_ref().expect("the build's modules");
-        let index = ms.current.expect("the module entered");
-        let imports = ms.import_indices(index);
+        let index = meta.modules.as_ref().expect("the build's modules").current.expect("the module entered");
         let st = std::mem::replace(&mut meta.st, crate::env::Store::empty());
         let (st, consts, wf, structural) = crate::ingest::read_module_rec(st, index, section(Section::Constants), FxHashMap::default());
         meta.st = st;
@@ -112,26 +116,13 @@ impl Stripe {
             }
         }
         let t1 = crate::instr::count_with_workers();
-        // The lane that built the module checked its proofs. The kernel never unfolds a theorem, so this lane's kernel
-        // takes each theorem at its type.
-        let stated: Vec<crate::env::Const> = meta.env.since(first).map(|c| match c.kind {
-            crate::env::Kind::Thm { .. } => crate::env::Const { kind: crate::env::Kind::Axiom, ..c.clone() },
-            _ => c.clone(),
-        }).collect();
-        let (mut checked, unsafe_defs): (Vec<_>, Vec<_>) = stated.iter().partition(|c| !c.unsafe_);
-        checked.extend(unsafe_defs);
-        let kernel = meta.kernel.as_mut().expect("checkpoint imports use the kernel");
-        kernel.begin_module(index, module, imports).expect("enter checkpoint module in kernel");
-        kernel.check(&meta.st, &meta.env, &checked).expect("check checkpoint module");
-        let refusals = kernel.take_refusals();
-        if !refusals.is_empty() {
-            let refused: Vec<String> = refusals.iter().map(|r| {
-                let name = r.name(&mut meta.st);
-                format!("{}: {}", meta.st.names.display(name), r.message)
-            }).collect();
-            panic!("{module}: kernel refused {} checkpoint declarations:\n{}", refused.len(), refused.join("\n"));
-        }
-        kernel.commit_module().expect("commit checkpoint module");
+        // The kernel installs the module from its section, as the lane that built it committed it.
+        let (offset, len, kernel_hash) = artifact.place(Section::Kernel).unwrap_or_else(|e| panic!("{module}: {e}"));
+        let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash: kernel_hash };
+        meta.kernel.as_mut().expect("checkpoint imports use the kernel").import_section(cx.artifacts.native(k), at)
+            .unwrap_or_else(|e| panic!("{module}: installing its kernel section: {e}"));
+        cx.artifacts.set_kernel(k, kernel_hash);
+        let meta = &mut cx.e.m;
         meta.kernel_pending.clear();
         let t2 = crate::instr::count_with_workers();
         cx.e.restore_recursion(&output.recursion);

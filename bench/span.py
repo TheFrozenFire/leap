@@ -56,8 +56,20 @@ def INSTRUCTIONS(r):
     return r['instructions']
 
 
+def CYCLES(r):
+    """A unit's user and kernel cycles, its threads' and child processes' included."""
+    return r.get('cycles')
+
+
 def CPU_TIME(r):
     return r['cpuUser'] + r['cpuKernel'] if 'cpuUser' in r else None
+
+
+def in_lanes(t):
+    """T as lanes build it: each lane has its own main thread and kernel worker, so no unit waits for a resource."""
+    for u in t.units.values():
+        u.resource = None
+    return t
 
 
 def read(path, weigh=INSTRUCTIONS):

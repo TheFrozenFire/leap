@@ -193,6 +193,7 @@ impl View {
             main_module, order, scoped_dependency_layer, scoped_entries_layer, scope_log, scope_seen, initial,
             replay_local, record_module, visible, module_error, project, carried,
             entries_layer, applied, found, checked_env, record_layers, layered_bases);
+        super::super::set_log_epoch(exts.current_epoch);
     }
     /// The current view, its derived lookups left out: they start empty in an isolated realization or a
     /// restored view, and the caller keeps its warmed caches.
@@ -857,7 +858,7 @@ mod tests {
     fn captured_views_share_history_and_leave_derived_caches_with_the_caller() {
         let mut exts = Exts::default();
         for _ in 0..7 { exts.enter_constants_epoch(Name(2), exts.epoch(), &[]); }
-        exts.added_at.insert(10, Binding::new(Name(2), 3), 7);
+        exts.added_at.insert(10, Binding::new(Name(2), 3, None), 7);
         exts.envs.insert(1, State(bx(11)));
         exts.consts.insert(2, bx(12));
         let found = lean_rt::name::mk_name_str(bx(0), "found");
@@ -889,8 +890,8 @@ mod tests {
         exts.base.insert(4, State(bx(14)));
         assert!(again.base.is_empty());
         assert!(!again.is_current(&exts));
-        exts.added_at.insert(10, Binding::new(Name(2), 8), 8);
-        exts.added_at.insert(20, Binding::new(Name(2), 9), 9);
+        exts.added_at.insert(10, Binding::new(Name(2), 8, None), 8);
+        exts.added_at.insert(20, Binding::new(Name(2), 9, None), 9);
         assert_eq!(captured.added_at.get(&10).map(|b| b.epoch), Some(3));
         assert!(!captured.added_at.contains_key(&20));
         exts.forget_terms();

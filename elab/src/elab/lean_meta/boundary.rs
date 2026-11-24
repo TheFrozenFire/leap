@@ -185,7 +185,7 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: O, core_r
     let layer = super::layers::leave(rt, layer);
     let epoch = super::env::added_constants(rt, &names, core_ref).expect("an epoch for the auxiliary declarations");
     if let Some(layer) = layer {
-        super::layers::bind(rt, layer, epoch, core_ref)?;
+        super::env::bind_record_layer_at(rt, layer, epoch);
     }
     if !super::file_build() { return Ok(Ok(())); }
     // A Lean caller can compile code using these constants before the command ends.
@@ -247,7 +247,7 @@ fn enter_in_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O
     entered
 }
 
-fn enter_caller_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O, cs_ref: O, exported: bool, branch: crate::meta::BranchHidden) -> R<EnteredMeta> {
+fn enter_caller_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O, cs_ref: O, exported: bool, branch: crate::meta::BranchView) -> R<EnteredMeta> {
     sync_context(rt, meta_ctx, ms_ref)?;
     let pending = super::postponed::read_state(rt, ms_ref)?;
     let mut zeta_set = rustc_hash::FxHashSet::default();
@@ -400,7 +400,7 @@ pub(super) struct EnteredMeta {
     smart_unfolding: Option<Box<crate::meta::SmartUnfoldingSaved>>,
     view: Option<crate::meta::ViewSaved>,
     /// The engine's view of the module's constants before the call (`enter_caller`), for one that takes the caller's.
-    branch: Option<crate::meta::BranchHidden>,
+    branch: Option<crate::meta::BranchView>,
 }
 
 /// Enter a `MetaM` operation that does not use the caller's Meta configuration.
@@ -1935,7 +1935,8 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     let state = super::env::State::retain(unsafe { *cell_val(s_ref) });
     // The command elaborates in the caller's environment: what Lean code added that it no longer sees is gone
     // (`#eval` runs its action after dropping its `_eval`; the engine does not see its constants, `enter_caller`), and
-    // the command's later epoch does not bring it back.
+    // the command's epochs descend from that environment's, so that none of them brings it back.
+    super::env::select_constants_epoch(rt, unsafe { ctor_get(state.0, 0) });
     super::layers::drop_unseen(rt, 0, unsafe { ctor_get(state.0, 0) }).map_err(lean_rt::interp::Trap)?;
     // In the caller's scopes (`Command.State.scopes`), which Lean code may have changed (`withWeakNamespace`,
     // `withScope`, `modifyScope`, the commands it ran).
@@ -2002,7 +2003,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     let added: Vec<crate::name::Name> = rt.elab().effects.consts[consts0..].iter().map(|c| c.name).collect();
     let epoch = super::env::forwarded_effects(rt, before, &added, states, s_ref);
     if let Some(layer) = layer {
-        super::layers::bind(rt, layer, epoch, s_ref)?;
+        super::env::bind_record_layer_at(rt, layer, epoch);
     }
     if !rt.host.forwarded_parser_entries.is_empty() {
         let entries = rt.host.forwarded_parser_entries.clone();
@@ -3059,6 +3060,8 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Leap.setAuxDeclNGen", set_aux_decl_ngen::<C>()),
         ("Leap.currentMessages", super::messages::current_prim::<C>()),
         ("Leap.commitMessages", super::messages::commit_prim::<C>()),
+        ("Leap.currentSnapshotTasks", super::messages::current_snapshot_tasks_prim::<C>()),
+        ("Leap.commitSnapshotTasks", super::messages::commit_snapshot_tasks_prim::<C>()),
         ("Leap.renderCapturedMessage", super::messages::render_captured_prim::<C>()),
         ("_private.Lean.Meta.InferType.0.Lean.Meta.inferConstType", infer_const_type::<C>()),
         ("Lean.Meta.synthInstance?", synth_instance::<C>()),

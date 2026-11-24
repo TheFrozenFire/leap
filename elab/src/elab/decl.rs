@@ -46,6 +46,7 @@ pub enum DeclKind {
 /// What Lean's `check` reads of an elaborated definition header.
 pub(super) struct HeaderCheck {
     theorem: bool,
+    example: bool,
     unsafe_: bool,
     partial: bool,
     compute: super::predef::ComputeKind,
@@ -54,8 +55,8 @@ pub(super) struct HeaderCheck {
 }
 
 impl HeaderCheck {
-    pub(super) fn new(kind: DeclKind, modifiers: &super::predef::Modifiers, levels: Vec<Name>) -> Self {
-        HeaderCheck { theorem: kind == DeclKind::Theorem, unsafe_: modifiers.unsafe_, partial: modifiers.partial, compute: modifiers.compute_kind, levels }
+    pub(super) fn new(kind: DeclKind, modifiers: &super::predef::Modifiers, levels: Vec<Name>, example: bool) -> Self {
+        HeaderCheck { theorem: kind == DeclKind::Theorem, example, unsafe_: modifiers.unsafe_, partial: modifiers.partial, compute: modifiers.compute_kind, levels }
     }
 }
 
@@ -84,6 +85,9 @@ pub struct PreDefGroup {
     pub recursive: bool,
     /// The separate packed fixed point, when the source definitions wrap one.
     pub packed: Option<Name>,
+    /// The length of the compile queue once the clique is added: the definitions compiled before the next clique's
+    /// attributes apply (`addAndCompileNonRec` compiles each clique as it adds it).
+    pub compile_end: usize,
 }
 
 /// Operations on a predefinition's equation options and saved environment, in publication order.
@@ -295,7 +299,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `realizeConst` keyed on `key`: `realize` runs with a declaration name generator of its own under `key`
     /// (`withDeclNameForAuxNaming`) and the context's options; unless the branch has `key` already (`realizes`), it
     /// runs on a branch (`wrapAsyncAsSnapshot`), which forks the caller's generator (`mkChild`), its index moving past
-    /// one.
+    /// one. What it logs is reported in a snapshot task of the command's (`realizeAndReport`).
     pub(in crate::elab) fn realize_const<T>(&mut self, key: Name, realize: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let fresh = self.realizes(key);
         // A realization starts outside the enclosing equation generator's local override.
@@ -311,15 +315,19 @@ impl<C: Core> Elab<C> {
         let layer = self.m.enter_record_layer(crate::record::MODULE_LAYER);
         let entries_layer = self.effects.entries.enter_layer(crate::record::MODULE_LAYER);
         // It sees what its declaration's environment has, whichever branch of Lean code asks (`Meta::branch_hides`).
-        let view = self.m.replace_branch_hidden(Default::default());
-        let r = self.with_realization_quot_context(|me| me.with_aux_name_base(key, realize));
-        self.m.replace_branch_hidden(view);
+        let view = self.m.replace_branch_view(Default::default());
+        let r = self.in_task_log(|me| me.with_realization_quot_context(|me| me.with_aux_name_base(key, realize)));
+        self.m.replace_branch_view(view);
         self.effects.entries.leave_layer(entries_layer);
         self.m.leave_record_layer(layer);
         if fresh && r.is_ok() {
             let made: std::rc::Rc<[Name]> = self.effects.consts.get(consts..).unwrap_or_default().iter().map(|c| c.name)
                 .chain(self.aux_decls.get(aux..).unwrap_or_default().iter().map(|d| d.name)).collect();
             self.realized_consts.extend(made.iter().copied());
+            // What the realization made lives in the context its key was realized for.
+            if let Some(&owner) = self.realized_for.get(&key) {
+                for &n in made.iter() { self.note_realization_owner(n, owner); }
+            }
             self.realized_by.insert(key, made);
         }
         let replayed = if fresh { None } else { self.realized_by.get(&key).cloned() };
@@ -397,7 +405,9 @@ impl<C: Core> Elab<C> {
         let names = &self.m.st_ref().names;
         let private = names.is_private(n);
         let shown = |me: &Self, n: Name| me.m.st_ref().names.display(n).to_string();
-        if self.m.sees_name(n) {
+        // As the caller's environment has the module's constants (`Meta::sees_name_in_view`).
+        let declared = |me: &Self, x: Name| me.m.sees_name_in_view(x);
+        if declared(self, n) {
             self.add_declared_info(n);
             let user = self.private_to_user_name(n);
             return err(if private {
@@ -411,11 +421,11 @@ impl<C: Core> Elab<C> {
         if self.reserved_name(user).is_some() || self.reserved_name(as_private).is_some() {
             return err(format!("`{}` is a reserved name", shown(self, n)));
         }
-        if !private && self.m.sees_name(as_private) {
+        if !private && declared(self, as_private) {
             self.add_declared_info(as_private);
             return err(format!("a private declaration `{}` has already been declared", shown(self, n)));
         }
-        if private && self.m.sees_name(user) {
+        if private && declared(self, user) {
             self.add_declared_info(user);
             return err(format!("a non-private declaration `{}` has already been declared", shown(self, user)));
         }
@@ -773,6 +783,18 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `addConstInfo`: the constant `c` at its level parameters, elaborated at `stx`.
+    pub(super) fn add_const_info(&mut self, stx: &Syntax, c: Name) {
+        if !self.info.enabled {
+            return;
+        }
+        let Some(k) = self.m.find(c) else { return };
+        let lparams = k.lparams.clone();
+        let us: Vec<_> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+        let e = self.m.st().cnst(c, &us);
+        self.add_term_info(stx, e, None, None, super::info_tree::Elaborator::Anonymous, false);
+    }
+
     /// `elabAttr`'s declaration of the identifier `ident`: `realizeGlobalConstWithInfos` (its preresolved
     /// constants, else the global constants it resolves to without field projections), else a builtin simproc of
     /// that name (so that `attribute [-simp]` can disable one), else `throwUnknownConstantAt`; then
@@ -789,6 +811,10 @@ impl<C: Core> Elab<C> {
             pre
         };
         let decls = if !decls.is_empty() {
+            // `realizeGlobalConstWithInfos`' `addConstInfo` for each.
+            for &d in &decls {
+                self.add_const_info(ident, d);
+            }
             decls
         } else {
             let name = self.m.st().names.erase_macro_scopes(n);
@@ -1246,6 +1272,8 @@ impl<C: Core> Elab<C> {
                 "cannot mix computable and non-computable definitions"
             } else if new.partial != first.partial {
                 "cannot mix partial and non-partial definitions"
+            } else if new.example != first.example {
+                "cannot mix examples and definitions"
             } else if new.theorem != first.theorem {
                 "cannot mix theorems and definitions"
             } else {
@@ -1399,7 +1427,7 @@ impl<C: Core> Elab<C> {
         if ty_stx.is_some() {
             self.log_header_errors(header, kind == DeclKind::Theorem, kind == DeclKind::Opaque, &binders)?;
         }
-        let checked = HeaderCheck::new(kind, &modifiers, self.level_names.clone());
+        let checked = HeaderCheck::new(kind, &modifiers, self.level_names.clone(), self.in_example);
         self.check_def_header(&header_ref, &checked, None)?;
         self.instance_header_reducibility(kind, decl_name, header, &modifiers.attrs);
         // Lean's `allUserLevelNames`: the universe names once the header is elaborated.
@@ -1458,112 +1486,125 @@ impl<C: Core> Elab<C> {
             bfvars = xs;
             f
         };
-        // The branch's additions to `auxLemmasExt` and `matcherExt` (`asyncMode := .local`) are discarded with the
-        // branch.
-        // The body under `withDeclName`: a fresh name generator, whose child the branch takes (`mkChild` of index 1).
-        let aux_lemmas = self.module_aux_lemmas.len();
-        let matchers = self.module_matchers.len();
-        if fork {
-            self.proof_branch_starts.insert(decl_name, self.effects.consts.len());
-        }
-        let body = self.with_aux_name_base(decl_name, |me| me.with_fresh_aux_names(if fork { vec![1] } else { Vec::new() }, |me| {
-            let saved = (me.async_branch, me.async_proof);
-            me.async_branch |= fork;
-            me.async_proof |= fork;
-            // `wrapAsync`'s `withCurrHeartbeats`: the proof's own budget.
+        // Under `Elab.async` the theorem's body is elaborated and added in a task (`elabAsync`), whose messages the
+        // command reports after its own (attributes are applied on the main branch). The task's exception is among
+        // them (`wrapAsyncAsSnapshot` logs it), and the declaration ends with it.
+        let rest = move |this: &mut Self| -> R<Elaborated> {
+            // The branch's additions to `auxLemmasExt` and `matcherExt` (`asyncMode := .local`) are discarded with the
+            // branch.
+            // The body under `withDeclName`: a fresh name generator, whose child the branch takes (`mkChild` of index 1).
+            let aux_lemmas = this.module_aux_lemmas.len();
+            let matchers = this.module_matchers.len();
             if fork {
-                me.m.begin_heartbeats();
+                this.proof_branch_starts.insert(decl_name, this.effects.consts.len());
             }
-            let r = me.with_reuse_context(val, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| {
-                let ty = me.m.instantiate_mvars(ty);
-                // `declValToTerm`, as the value is elaborated (its scopes after the header's).
-                let body_stx = me.decl_value_term(kind, val, unsafe_, header)?;
-                // The body, instantiated, in the info trees for the unused variables linter (`mkBodyInfo`).
-                me.with_incremental_body(val, |me| me.with_body_info(&body_stx, |me| {
-                    let v = me.elab_ensuring(&body_stx, Some(ty))?;
-                    me.synthesize(Postpone::No)?;
-                    Ok(me.m.instantiate_mvars(v))
-                }))
+            let body = this.with_aux_name_base(decl_name, |me| me.with_fresh_aux_names(if fork { vec![1] } else { Vec::new() }, |me| {
+                let saved = (me.async_branch, me.async_proof);
+                me.async_branch |= fork;
+                me.async_proof |= fork;
+                // `wrapAsync`'s `withCurrHeartbeats`: the proof's own budget.
+                if fork {
+                    me.m.begin_heartbeats();
+                }
+                let r = me.with_reuse_context(val, |me| me.with_deprecation_attrs(&modifiers.attrs, |me| {
+                    let ty = me.m.instantiate_mvars(ty);
+                    // `declValToTerm`, as the value is elaborated (its scopes after the header's).
+                    let body_stx = me.decl_value_term(kind, val, unsafe_, header)?;
+                    // The body, instantiated, in the info trees for the unused variables linter (`mkBodyInfo`).
+                    me.with_incremental_body(val, |me| me.with_body_info(&body_stx, |me| {
+                        let v = me.elab_ensuring(&body_stx, Some(ty))?;
+                        me.synthesize(Postpone::No)?;
+                        Ok(me.m.instantiate_mvars(v))
+                    }))
+                }));
+                (me.async_branch, me.async_proof) = saved;
+                (r, me.aux_name_idx)
             }));
-            (me.async_branch, me.async_proof) = saved;
-            (r, me.aux_name_idx)
-        }));
-        // The branch's name generator, which its pre-definitions continue (`addPreDefinitions` runs on the branch).
-        let (body, branch_idx) = body;
-        let branch = fork.then_some(branch_idx);
+            // The branch's name generator, which its pre-definitions continue (`addPreDefinitions` runs on the branch).
+            let (body, branch_idx) = body;
+            let branch = fork.then_some(branch_idx);
+            if fork {
+                this.module_aux_lemmas.truncate(aux_lemmas);
+                this.module_matchers.truncate(matchers);
+            }
+            this.m.set_lctx(saved);
+            let header = this.m.instantiate_mvars(header);
+            let value = match body {
+                Ok(body) => this.m.mk_lambda(&bfvars, body)?,
+                Err(ex) => {
+                    this.log_fun_values_failure(ex)?;
+                    this.with_ref(decl_id, |me| me.mk_labeled_sorry(header, true, true))?
+                }
+            };
+            if let Some(included) = &used_for_thm {
+                this.warn_unused_section_vars(decl, this.decl_name, header, value, &var_ids, included)?;
+            }
+            let value = this.fill_holes_from_where_finally(this.decl_name, value, val)?;
+            let recursive = fun_local.is_some_and(|f| this.depends_on(value, f));
+            let mut termination = termination;
+            termination.extra_params = {
+                let (mut n, mut e) = (0, value);
+                while let E::Lam(_, _, _, b) = this.m.st_ref().get(e) {
+                    n += 1;
+                    e = b;
+                }
+                n - bfvars.len()
+            };
+            // `let rec`s and `where` declarations: `MutualClosure.main` and `addPreDefinitions` on all the definitions.
+            if !this.let_recs_to_lift.is_empty() {
+                let main = super::let_rec::MainDef { ref_: this.pre_def_ref(decl), declaration: decl.clone(), name: this.decl_name, kind, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
+                return this.add_on_branch(branch, |me| me.let_rec_closure(vec![main]));
+            }
+            let used: Vec<u32> = match used_for_thm {
+                Some(u) => u,
+                None => this.used_vars(&var_ids, &[header, value]),
+            };
+            let used_ordered: Vec<u32> = var_ids.iter().copied().filter(|x| used.contains(x)).collect();
+            let fty = this.m.mk_binding(false, &used_ordered, header, false)?;
+            this.check_theorem_type(kind, this.decl_name, fty, decl)?;
+            let fval = this.m.mk_binding(true, &used_ordered, value, false)?;
+            let fty = this.level_mvar_to_param(fty, false);
+            let fty = this.m.instantiate_mvars(fty);
+            let fval = this.m.instantiate_mvars(fval);
+            let scope_univs = this.scope_level_names.clone();
+            let lparams = this.sort_level_params(&scope_univs, &user_univs, &[fty, fval])?;
+            // Lean's `MutualClosure`: the function's local replaced by its constant, applied to the section
+            // variables the declaration takes.
+            let fval = match fun_local.filter(|_| recursive) {
+                Some(f) => {
+                    let us: Vec<Level> = lparams.iter().map(|&p| this.m.st().lv.param(p)).collect();
+                    let c = this.m.st().cnst(this.decl_name, &us);
+                    let used_args: Vec<Expr> = used_ordered.iter().map(|&x| this.m.st().fvar(x)).collect();
+                    let c = this.m.st().apps(c, &used_args);
+                    let value = this.replace_fvar(value, f, c);
+                    let fval = this.m.mk_binding(true, &used_ordered, value, false)?;
+                    this.m.instantiate_mvars(fval)
+                }
+                None => fval,
+            };
+            // The pre-definition added (`addNonRec`, or structural or well-founded recursion).
+            let pd = super::predef::PreDef {
+                ref_: this.pre_def_ref(decl),
+                kind,
+                lparams,
+                modifiers,
+                name: this.decl_name,
+                binders: Syntax::missing(),
+                num_section_vars: used_ordered.len(),
+                ty: fty,
+                value: fval,
+                termination,
+            };
+            this.add_on_branch(branch, |me| me.add_pre_definitions(vec![pd]))
+        };
         if fork {
-            self.module_aux_lemmas.truncate(aux_lemmas);
-            self.module_matchers.truncate(matchers);
+            self.in_task_log(|me| rest(me).or_else(|ex| {
+                me.log_exception(&ex)?;
+                Err(Ex::Abort)
+            }))
+        } else {
+            rest(self)
         }
-        self.m.set_lctx(saved);
-        let header = self.m.instantiate_mvars(header);
-        let value = match body {
-            Ok(body) => self.m.mk_lambda(&bfvars, body)?,
-            Err(ex) => {
-                self.log_fun_values_failure(ex)?;
-                self.with_ref(decl_id, |me| me.mk_labeled_sorry(header, true, true))?
-            }
-        };
-        if let Some(included) = &used_for_thm {
-            self.warn_unused_section_vars(decl, self.decl_name, header, value, &var_ids, included)?;
-        }
-        let value = self.fill_holes_from_where_finally(self.decl_name, value, val)?;
-        let recursive = fun_local.is_some_and(|f| self.depends_on(value, f));
-        let mut termination = termination;
-        termination.extra_params = {
-            let (mut n, mut e) = (0, value);
-            while let E::Lam(_, _, _, b) = self.m.st_ref().get(e) {
-                n += 1;
-                e = b;
-            }
-            n - bfvars.len()
-        };
-        // `let rec`s and `where` declarations: `MutualClosure.main` and `addPreDefinitions` on all the definitions.
-        if !self.let_recs_to_lift.is_empty() {
-            let main = super::let_rec::MainDef { ref_: self.pre_def_ref(decl), declaration: decl.clone(), name: self.decl_name, kind, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
-            return self.add_on_branch(branch, |me| me.let_rec_closure(vec![main]));
-        }
-        let used: Vec<u32> = match used_for_thm {
-            Some(u) => u,
-            None => self.used_vars(&var_ids, &[header, value]),
-        };
-        let used_ordered: Vec<u32> = var_ids.iter().copied().filter(|x| used.contains(x)).collect();
-        let fty = self.m.mk_binding(false, &used_ordered, header, false)?;
-        self.check_theorem_type(kind, self.decl_name, fty, decl)?;
-        let fval = self.m.mk_binding(true, &used_ordered, value, false)?;
-        let fty = self.level_mvar_to_param(fty, false);
-        let fty = self.m.instantiate_mvars(fty);
-        let fval = self.m.instantiate_mvars(fval);
-        let scope_univs = self.scope_level_names.clone();
-        let lparams = self.sort_level_params(&scope_univs, &user_univs, &[fty, fval])?;
-        // Lean's `MutualClosure`: the function's local replaced by its constant, applied to the section
-        // variables the declaration takes.
-        let fval = match fun_local.filter(|_| recursive) {
-            Some(f) => {
-                let us: Vec<Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
-                let c = self.m.st().cnst(self.decl_name, &us);
-                let used_args: Vec<Expr> = used_ordered.iter().map(|&x| self.m.st().fvar(x)).collect();
-                let c = self.m.st().apps(c, &used_args);
-                let value = self.replace_fvar(value, f, c);
-                let fval = self.m.mk_binding(true, &used_ordered, value, false)?;
-                self.m.instantiate_mvars(fval)
-            }
-            None => fval,
-        };
-        // The pre-definition added (`addNonRec`, or structural or well-founded recursion).
-        let pd = super::predef::PreDef {
-            ref_: self.pre_def_ref(decl),
-            kind,
-            lparams,
-            modifiers,
-            name: self.decl_name,
-            binders: Syntax::missing(),
-            num_section_vars: used_ordered.len(),
-            ty: fty,
-            value: fval,
-            termination,
-        };
-        self.add_on_branch(branch, |me| me.add_pre_definitions(vec![pd]))
     }
 
     /// `pushMain` checks a theorem's type once its body and section variables have been elaborated.
