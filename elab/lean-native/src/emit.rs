@@ -1499,14 +1499,14 @@ obj:
   %p = inttoptr i64 %o to ptr
   %rc = load i32, ptr %p
   %live = icmp sgt i32 %rc, 0
-  br i1 %live, label %bump, label %shared
+  br i1 %live, label %bump, label %shared, !prof !2
 bump:
   %rc1 = add i32 %rc, %n
   store i32 %rc1, ptr %p
   br label %done
 shared:
   %mt = icmp slt i32 %rc, 0
-  br i1 %mt, label %atomic, label %done
+  br i1 %mt, label %atomic, label %done, !prof !0
 atomic:
   %old = atomicrmw sub ptr %p, i32 %n monotonic
   br label %done
@@ -1532,7 +1532,7 @@ last:
   br i1 %one, label %free, label %shared
 shared:
   %mt = icmp slt i32 %rc, 0
-  br i1 %mt, label %free, label %done
+  br i1 %mt, label %free, label %done, !prof !0
 free:
   %fp = getelementptr i8, ptr %ctx, i64 FREE_OFF
   %f = load ptr, ptr %fp
