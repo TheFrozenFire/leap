@@ -5330,8 +5330,10 @@ fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<()> {
             }
             None => rt.fns[f as usize].head.is_none() && <H<C> as lean_rt::interp::Host>::resolve(rt, f)?,
         };
-        if loaded {
-            let uses = rt.call(rt.host.fns.ir_uses, &[borrowed_argument(rt, rt.host.fns.ir_uses, 0, env), m as u64])? as O;
+        if loaded && let Some(d) = find(rt, env, m)? {
+            let f = rt.host.fns.ir_uses;
+            let uses = rt.call(f, &[borrowed_argument(rt, f, 0, env), borrowed_argument(rt, f, 1, d)])? as O;
+            dec(d);
             mark_persistent(uses);
             todo.extend((0..unsafe { array_size(uses) }).map(|i| unsafe { array_get(uses, i) }));
         }

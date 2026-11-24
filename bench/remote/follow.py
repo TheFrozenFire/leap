@@ -58,8 +58,10 @@ def finish_checkpoints():
 def state():
     r = subprocess.run(['boat', 'info', vm, '--json'], capture_output=True, text=True)
     try:
-        return json.loads(r.stdout)['sandbox']['state']
-    except (ValueError, KeyError, TypeError):
+        info = json.loads(r.stdout)
+        # A deleted VM: Boat no longer knows it.
+        return 'deleted' if info.get('status') == 404 else info['sandbox']['state']
+    except (ValueError, KeyError, TypeError, AttributeError):
         return None
 sep = b'\0remote-run-follow\0'
 offsets = [0, 0]
@@ -89,7 +91,7 @@ while True:
         err = r.stderr.decode(errors='replace')
         # A VM stopped mid-job has lost the job; one on another machine needs its ssh_config derived again.
         st = state()
-        if st in ('stopping', 'stopped', 'archived', 'archiving', 'error'):
+        if st in ('stopping', 'stopped', 'archived', 'archiving', 'error', 'deleted'):
             print(f'remote: {vm} is {st}: it was stopped or broke during the job, which is lost (its state was in {jobdir})',
                   file=sys.stderr, flush=True)
             sys.exit(254)
