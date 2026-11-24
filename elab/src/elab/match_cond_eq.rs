@@ -78,9 +78,15 @@ impl<C: Core> Elab<C> {
         { return Ok(gs); }
         let ite = self.m.k().ite;
         let dite = self.m.k().dite;
-        if self.mentions_any(target, &[ite, dite])
-            && self.backtracking(&mut gs, |me, gs| me.lean_builtin_tactic("Leap.simplifyOrSplitMatcherIf", gs)).is_ok()
-        { return Ok(gs); }
+        if self.mentions_any(target, &[ite, dite]) {
+            if self.backtracking(&mut gs, |me, gs| me.lean_builtin_tactic("Leap.simplifyOrSplitMatcherIf", gs)).is_ok() {
+                return Ok(gs);
+            }
+        } else {
+            // `simpIfTarget` without a conditional rewrites nothing, but its simp pass realizes the congruence
+            // theorems it visits.
+            self.realize_simp_congrs(target, super::congr_simp::MatcherStop::None)?;
+        }
         self.goal_type(g);
         for h in self.m.ctx_fvars(self.m.lctx()) {
             let ty = self.m.fdecl(h).ty;

@@ -3,7 +3,8 @@
 
 A build trace (`trace.jsonl` in a file build's output directory) lists the build's units of work, one JSON object per
 line: `{"unit", "module", "stage", "instructions", "after": [unit...], "resource": null|name}`, plus optional
-`"perCore": true`. Stages: `startup`, `elaborate`, `check`, `compile`, `write` are units of the dependency graph;
+`"perCore": true`. Stages: `startup`, `elaborate`, `check`, `compile`, `native`, `write` and the build's `end` (after
+which the dependencies' native libraries compile, stage `native` without a module) are units of the dependency graph;
 `restore` records are not units but the cost of installing MODULE in a process that did not build it.
 
 The span is the makespan in instructions of a deterministic list schedule of the trace on CORES cores: whenever a core
@@ -123,6 +124,8 @@ def module_imports(t):
     """Each module's imports, directly or not, from its elaborate unit's dependencies on other modules' units."""
     direct = {}
     for u in t.units.values():
+        if u.stage != 'elaborate':
+            continue
         direct.setdefault(u.module, set()).update(t.units[a].module for a in u.after if t.units[a].module != u.module)
     closure = {}
 
