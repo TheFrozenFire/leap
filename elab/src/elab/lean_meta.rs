@@ -2434,7 +2434,6 @@ pub(crate) fn install_module_entries<C: Core>(e: &mut Elab<C>, module: &str, art
     let rt = &mut meta.rt;
     if immutable { rt.host.hs.register_export(region); }
     env::add_module_entries(rt, module, region.root);
-    native_tier::remember(rt, module, region, artifact.place(crate::artifact::Section::Entries)?.2);
     native_tier::promote(rt);
     Ok(())
 }
@@ -2444,7 +2443,6 @@ pub(crate) fn restore_module_entries<C: Core>(e: &mut Elab<C>, module: &str, art
     let Some(mut meta) = Meta::enter(e) else { return Ok(()); };
     let region = map_entries(module, artifact)?;
     env::add_module_entries(&mut meta.rt, module, region.root);
-    native_tier::remember(&mut meta.rt, module, region, artifact.place(crate::artifact::Section::Entries)?.2);
     Ok(())
 }
 
