@@ -83,9 +83,10 @@ def stock_allowance(change, costs):
 
 
 def build_span(directory):
-    """A build's 8-core span, from its trace.jsonl."""
+    """A build's 8-core span in lanes, from its trace.jsonl: a one-lane build's trace has the same units as a lanes
+    build's, in one order whatever runs together."""
     path = directory / 'trace.jsonl'
-    return span.span(span.read(path)) if path.is_file() else None
+    return span.span(span.in_lanes(span.read(path))) if path.is_file() else None
 
 
 def peak(directory):
