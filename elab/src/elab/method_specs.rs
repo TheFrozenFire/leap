@@ -286,6 +286,7 @@ impl<C: Core> Elab<C> {
         let us: Vec<_> = (0..n).map(|_| self.m.new_lmvar()).collect();
         let c = self.m.st().cnst(thm, &us);
         let Some((_, perm)) = self.thm_keys(c, ctx.cfg, ctx.index_zeta_set.clone())? else { return Ok(None) };
-        self.try_theorem_pub(ctx, e, LocalProof::Const(thm), perm)
+        let label = super::simp::ThmLabel { origin: super::simp_stats::Origin::decl(thm), prio: 1000 };
+        self.try_theorem_pub(ctx, e, LocalProof::Const(thm), perm, &label)
     }
 }
