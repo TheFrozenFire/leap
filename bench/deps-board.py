@@ -102,4 +102,17 @@ if runs:
     board.append(f'against {prev.name} ({(prev / "revision").read_text().strip()[:12]}), parts {" ".join(sorted(both))}: '
                  f'{len(before - now)} newly failing, {len(now - before)} newly passing')
     board += [f'  newly failing: {i}' for i in sorted(before - now)[:50]]
+# Aeneas end to end (closure-board.py): its whole closure, from the parts that build its dependencies and the validation
+# run at the closest ancestor of this revision whose Aeneas file build completed.
+if {'core', 'lean', 'small', 'mathlib'} <= completed:
+    validate = out.parent.parent / 'validate'
+    candidates = [(d, p) for p in validate.iterdir() if (p / 'revision').is_file() and (p / 'passes.txt').is_file()
+                  and 'files-aeneas' in lines(p / 'complete.txt') and (p / 'files/aeneas/status.jsonl').is_file()
+                  for d in [depth(p)] if d is not None] if validate.is_dir() else []
+    if candidates:
+        sys.path.insert(0, str(repo / 'bench'))
+        from importlib import import_module
+        board += import_module('closure-board').board('aeneas', out, max(candidates, key=lambda x: x[0])[1])
+    else:
+        board.append('Aeneas end to end: no validation run of Aeneas at or before this revision')
 write_board()
