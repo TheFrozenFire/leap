@@ -14,6 +14,7 @@ use leap_kernel::parse::Input;
 use leap_kernel::term::{self as kt, Node, Univ};
 use rustc_hash::FxHashMap;
 
+pub mod fragment;
 pub mod report;
 pub mod worker;
 
@@ -840,6 +841,10 @@ pub struct Kernel {
 }
 
 impl Kernel {
+    /// A kernel without declarations.
+    pub fn empty(threads: std::num::NonZeroUsize) -> Kernel {
+        Kernel { input: Input::new(threads), to: ToKernel::new() }
+    }
     /// The kernel's snapshot of the export `path` (its trusted base), made when there is none for this kernel.
     pub fn load(path: &std::path::Path, threads: std::num::NonZeroUsize) -> Result<Kernel, String> {
         if std::fs::metadata(path).is_ok_and(|m| m.len() == 0) {

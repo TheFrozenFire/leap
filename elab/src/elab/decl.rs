@@ -315,15 +315,19 @@ impl<C: Core> Elab<C> {
         let layer = self.m.enter_record_layer(crate::record::MODULE_LAYER);
         let entries_layer = self.effects.entries.enter_layer(crate::record::MODULE_LAYER);
         // It sees what its declaration's environment has, whichever branch of Lean code asks (`Meta::branch_hides`).
-        let view = self.m.replace_branch_hidden(Default::default());
+        let view = self.m.replace_branch_view(Default::default());
         let r = self.in_task_log(|me| me.with_realization_quot_context(|me| me.with_aux_name_base(key, realize)));
-        self.m.replace_branch_hidden(view);
+        self.m.replace_branch_view(view);
         self.effects.entries.leave_layer(entries_layer);
         self.m.leave_record_layer(layer);
         if fresh && r.is_ok() {
             let made: std::rc::Rc<[Name]> = self.effects.consts.get(consts..).unwrap_or_default().iter().map(|c| c.name)
                 .chain(self.aux_decls.get(aux..).unwrap_or_default().iter().map(|d| d.name)).collect();
             self.realized_consts.extend(made.iter().copied());
+            // What the realization made lives in the context its key was realized for.
+            if let Some(&owner) = self.realized_for.get(&key) {
+                for &n in made.iter() { self.note_realization_owner(n, owner); }
+            }
             self.realized_by.insert(key, made);
         }
         let replayed = if fresh { None } else { self.realized_by.get(&key).cloned() };
@@ -401,8 +405,8 @@ impl<C: Core> Elab<C> {
         let names = &self.m.st_ref().names;
         let private = names.is_private(n);
         let shown = |me: &Self, n: Name| me.m.st_ref().names.display(n).to_string();
-        // A constant of an environment Lean code went back from is not the caller's (`Meta::branch_hides`).
-        let declared = |me: &Self, x: Name| !me.m.branch_hides(x) && me.m.sees_name(x);
+        // As the caller's environment has the module's constants (`Meta::sees_name_in_view`).
+        let declared = |me: &Self, x: Name| me.m.sees_name_in_view(x);
         if declared(self, n) {
             self.add_declared_info(n);
             let user = self.private_to_user_name(n);

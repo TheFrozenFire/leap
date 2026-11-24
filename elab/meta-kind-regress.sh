@@ -10,7 +10,7 @@ s=${SCRATCH:-$HOME/code/leap-scratch}
 export LEAP_LEAN_PATH="$(cat "$corpus/comppoly-env/lean-path.txt"):$here/lean-meta/.lake/build/lib/lean"
 "$s/heavy-run" timeout 120 systemd-run --user --slice=leap.slice --scope -q -p MemoryMax=16G -E LEAP_LEAN_PATH \
   "$bin" build "$here/meta-kind-regress" "$corpus/comppoly-env/modules" "$corpus/comppoly-env/meta" \
-  "$s/parse/stock/comppoly/export.jsonl" "$s/kernel-deps/comppoly.ndjson" "$out/build" \
+  "$s/parse/stock/comppoly/export.jsonl" "$out/build" \
   CompPoly > "$out/run.log" 2>&1
 python3 - "$out" <<'PY'
 import json, sys
