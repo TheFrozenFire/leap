@@ -1353,9 +1353,10 @@ impl<C: Core> Elab<C> {
         let mut bis = Vec::new();
         let mut lists = Vec::new();
         while ms.len() < n {
-            let E::Pi(_, bi, d, b) = self.m.st_ref().get(t) else { break };
+            let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) else { break };
             let d = self.m.st().instantiate_rev_lparams_with(d, &ms, ps, us, &mut lists);
-            let mv = self.m.new_mvar(d, MKind::Natural);
+            let kind = if bi == BI::Inst { MKind::Synthetic } else { MKind::Natural };
+            let mv = self.m.new_mvar_named(d, kind, x);
             ms.push(mv);
             bis.push(bi);
             t = b;
