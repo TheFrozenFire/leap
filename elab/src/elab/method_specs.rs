@@ -220,7 +220,7 @@ impl<C: Core> Elab<C> {
         let ps: Vec<_> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let ps = self.m.st().lv.list(&ps);
         let prio = super::simp::DEFAULT_PRIO;
-        let thm = LocalThm { proof: LocalProof::Term(proof, ps), post: true, perm, rfl: true, origin: crate::elab::simp_stats::Origin::decl(impl_name), keys, prio };
+        let thm = LocalThm { proof: LocalProof::Term(proof, ps), post: true, perm, rfl: true, backward_rfl: false, origin: crate::elab::simp_stats::Origin::decl(impl_name), keys, prio };
         self.apply_simp_entry(ctx, super::simp_args::SimpEntry::Thm(thm));
         Ok(())
     }

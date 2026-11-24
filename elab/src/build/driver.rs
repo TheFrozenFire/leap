@@ -136,7 +136,7 @@ impl Stages {
     }
 }
 
-pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>) {
+pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>, native_record: &Path) {
     let process_tree = crate::instr::ProcessTree::start();
     let startup = crate::instr::count_with_workers();
     let recovery = Recovery::start();
@@ -405,6 +405,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let kernel0 = crate::instr::background();
         let i0 = crate::instr::raw();
         cx.e.reset();
+        // The module's discarded terms: their pages, reused by each declaration of the module, go back at its end.
+        cx.e.m.st.ex.release_unused_pages();
         cx.e.m.st.ex.release_file_pages();
         // Module exports own their live allocations; return the completed command's free pages.
         unsafe extern "C" { fn mi_collect(force: bool); }
@@ -482,7 +484,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     }
     status.flush().expect("write status");
     drop(status);
-    crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
+    crate::elab::lean_meta::finish_run::<crate::meta::Meta>(Some(native_record));
     let target_llvm = crate::elab::lean_meta::target_llvm_instructions::<crate::meta::Meta>();
     eprintln!("file build target LLVM: {:.3} G instructions", target_llvm as f64 / 1e9);
     // A compiled program's report: the unverified externs the build's interpreted code reached.

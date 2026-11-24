@@ -1,4 +1,8 @@
-//! Simultaneous proportional set size of a build and its descendants, in bytes.
+//! Simultaneous proportional set size of a build and its descendants, in bytes. A process's anonymous memory is its
+//! own, so its share is the kernel's resident anonymous count, read at every sample. Its share of file-backed and
+//! shared memory comes from `smaps_rollup`, a walk of its page tables that slows the process it reads, so each
+//! process's is reread at most every [`FILE_PSS_INTERVAL`].
+use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -9,6 +13,10 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
+const FILE_PSS_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Each process's file-backed and shared PSS in bytes, and when it was read.
+type FilePss = FxHashMap<u32, (u64, Instant)>;
 
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,7 +39,7 @@ struct Process {
     shared_vm_with: Option<u32>,
 }
 
-fn process(pid: u32, parent: Option<u32>) -> io::Result<Process> {
+fn process(pid: u32, parent: Option<u32>, file_pss: &mut FilePss) -> io::Result<Process> {
     let path = PathBuf::from(format!("/proc/{pid}"));
     let stat = fs::read_to_string(path.join("stat"))?;
     let (pid_comm, fields) = stat.rsplit_once(") ").expect("proc stat command");
@@ -57,12 +65,22 @@ fn process(pid: u32, parent: Option<u32>) -> io::Result<Process> {
             return Ok(row);
         }
     }
-    let values = fs::read_to_string(path.join("smaps_rollup"))?;
-    row.pss = values.lines().find_map(|l| l.strip_prefix("Pss:")?.split_whitespace().next()?.parse::<u64>().ok()).map(|kib| kib * 1024);
+    let kib = |text: &str, key: &str| text.lines().find_map(|l| l.strip_prefix(key)?.split_whitespace().next()?.parse::<u64>().ok()).map(|kib| kib * 1024);
+    let anon = kib(&fs::read_to_string(path.join("status"))?, "RssAnon:");
+    let file = match file_pss.get(&pid) {
+        Some(&(bytes, at)) if at.elapsed() < FILE_PSS_INTERVAL => Some(bytes),
+        _ => {
+            let rollup = fs::read_to_string(path.join("smaps_rollup"))?;
+            let bytes = kib(&rollup, "Pss_File:").zip(kib(&rollup, "Pss_Shmem:")).map(|(f, s)| f + s);
+            if let Some(bytes) = bytes { file_pss.insert(pid, (bytes, Instant::now())); }
+            bytes
+        }
+    };
+    row.pss = anon.zip(file).map(|(a, f)| a + f);
     Ok(row)
 }
 
-fn capture(root: u32) -> (Memory, Vec<Process>) {
+fn capture(root: u32, file_pss: &mut FilePss) -> (Memory, Vec<Process>) {
     let mut seen = BTreeSet::from([root]);
     let mut todo = vec![(root, None)];
     let mut processes = Vec::new();
@@ -76,12 +94,13 @@ fn capture(root: u32) -> (Memory, Vec<Process>) {
                 }
             }
         }
-        match process(pid, parent) {
+        match process(pid, parent, file_pss) {
             Ok(row) => processes.push(row),
             Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ESRCH)) => (),
             Err(e) => processes.push(Process { pid, name: e.to_string(), pss: None, shared_vm_with: None }),
         }
     }
+    file_pss.retain(|pid, _| seen.contains(pid));
     let pss = processes.iter().find(|p| p.pid == root).and_then(|p| p.pss);
     let workers_pss = processes.iter().filter(|p| p.pid != root).map(|p| p.pss).sum();
     (Memory { pss, workers_pss }, processes)
@@ -121,6 +140,7 @@ struct Recorder {
     trace: File,
     start: Instant,
     sequence: u64,
+    file_pss: FilePss,
 }
 
 impl Recorder {
@@ -131,13 +151,13 @@ impl Recorder {
         } else { Peaks::default() };
         let trace = File::options().create(true).write(true).append(replay).truncate(!replay)
             .open(out.join("memory-samples.jsonl")).expect("create memory sample log");
-        let recorder = Self { peaks, module: None, module_peak: None, path, trace, start: Instant::now(), sequence: 0 };
+        let recorder = Self { peaks, module: None, module_peak: None, path, trace, start: Instant::now(), sequence: 0, file_pss: FilePss::default() };
         recorder.save(None);
         recorder
     }
 
     fn sample(&mut self, pid: u32) -> Memory {
-        let (memory, processes) = capture(pid);
+        let (memory, processes) = capture(pid, &mut self.file_pss);
         self.sequence += 1;
         let sample = self.sequence;
         let row = serde_json::json!({"sample":sample,"elapsedMillis":self.start.elapsed().as_millis(),"module":self.module,
@@ -265,7 +285,7 @@ mod tests {
             let top = unsafe { stack.as_mut_ptr().add(stack.len()) };
             let pid = unsafe { libc::clone(wait_for_parent, top.cast(), flags | libc::SIGCHLD, pipe[0] as *mut c_void) };
             assert!(pid > 0);
-            let row = process(pid as u32, Some(parent));
+            let row = process(pid as u32, Some(parent), &mut FilePss::default());
             unsafe {
                 libc::write(pipe[1], b"x".as_ptr().cast(), 1);
                 libc::waitpid(pid, std::ptr::null_mut(), 0);
