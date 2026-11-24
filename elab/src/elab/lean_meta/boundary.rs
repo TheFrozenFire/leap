@@ -173,19 +173,19 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: O, core_r
     if let Err(x) = e.commit_aux_since(mark) {
         return Ok(Err(x));
     }
-    // Their records (`Match.Extension`, the sparse `casesOn` extensions, reducibility) in force at once, in the layer
-    // of the constants' epoch.
+    // Their records (`Match.Extension`, the sparse `casesOn` extensions, reducibility), logged when they were made, in
+    // force at once, in the layer of the constants' epoch.
     let recs = e.new_entries.split_off(queued);
     let layer = super::layers::enter(rt);
     let e = rt.elab();
     for rec in recs {
-        e.m.add_entry(&rec);
+        e.m.add_logged_entry(&rec);
         e.effects.entries.push(rec);
     }
     let layer = super::layers::leave(rt, layer);
     let epoch = super::env::added_constants(rt, &names, core_ref).expect("an epoch for the auxiliary declarations");
     if let Some(layer) = layer {
-        super::env::bind_record_layer_at(rt, layer, epoch);
+        super::layers::bind(rt, layer, epoch, core_ref)?;
     }
     if !super::file_build() { return Ok(Ok(())); }
     // A Lean caller can compile code using these constants before the command ends.
@@ -1864,9 +1864,7 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     crate::elab::hygiene::advance_next_scope(next as u64);
     // The Lean caller's state, which it goes on with whatever the command does (its declarations keep the engine's
     // terms: `Elab::reset` defers to the command the Lean code runs in).
-    let outer = std::mem::take(&mut rt.host.sync.versions);
-    let outer_depth = std::mem::replace(&mut rt.host.sync.depth, 0);
-    rt.host.sync.scanned_revision = None;
+    let outer = rt.host.sync.suspend();
     let command = std::mem::replace(&mut rt.host.command, false);
     // The caller's `suppressElabErrors` (`Command.Context`) is the command's.
     let f = rt.find_str("Leap.commandSuppressElabErrors").expect("Leap.commandSuppressElabErrors");
@@ -1881,12 +1879,7 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     rt.host.forward_depth = forward_depth;
     rt.host.command = command;
     rt.elab().suppress_elab_errors = outer_suppress;
-    for v in rt.host.sync.versions.drain(..) {
-        dec(v.obj);
-    }
-    rt.host.sync.versions = outer;
-    rt.host.sync.depth = outer_depth;
-    rt.host.sync.scanned_revision = None;
+    rt.host.sync.resume(outer);
     // The parser entries of the command: also those of a command Lean code runs this one in.
     let entries = std::mem::replace(&mut rt.host.forwarded_parser_entries, outer_parser_entries);
     if forward_depth > 0 {
@@ -1995,7 +1988,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     let added: Vec<crate::name::Name> = rt.elab().effects.consts[consts0..].iter().map(|c| c.name).collect();
     let epoch = super::env::forwarded_effects(rt, before, &added, states, s_ref);
     if let Some(layer) = layer {
-        super::env::bind_record_layer_at(rt, layer, epoch);
+        super::layers::bind(rt, layer, epoch, s_ref)?;
     }
     if !rt.host.forwarded_parser_entries.is_empty() {
         let entries = rt.host.forwarded_parser_entries.clone();

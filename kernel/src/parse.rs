@@ -167,6 +167,22 @@ enum Constant {
     Theorem,
 }
 
+/// The module namespace of a declaration identity.
+#[derive(Clone, Copy, Eq, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
+pub enum ModuleIdentity<'a> {
+    Native(&'a str),
+    Local(u32),
+}
+
+/// A declaration's position in its original module, independent of replay handles.
+#[derive(Clone, Copy, Eq, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
+pub struct DeclarationIdentity<'a> {
+    pub module: ModuleIdentity<'a>,
+    pub row: u32,
+}
+
 pub struct Input {
     pub(crate) t: Terms,
     pub(crate) env: Environment,
@@ -836,11 +852,20 @@ impl Input {
     /// Install a plain declaration. Safe entries are queued for typing;
     /// unsafe and partial entries, which reserved names reject, receive structural checks and remain
     /// uninterpreted, with their flags retained for the evaluator's use guard.
-    pub(crate) fn declaration(
+    pub(crate) fn declaration(&mut self, d: Decl, value: Option<Expr>, theorem: bool) -> Result<()> {
+        self.install(d, value, theorem, false)
+    }
+    /// Install a theorem declared through the typed interface: its value's
+    /// fingerprint stands for the value in redeclaration checks.
+    pub(crate) fn typed_theorem(&mut self, d: Decl, value: Expr) -> Result<()> {
+        self.install(d, Some(value), true, true)
+    }
+    fn install(
         &mut self,
         mut d: Decl,
         value: Option<Expr>,
         theorem: bool,
+        fingerprinted: bool,
     ) -> Result<()> {
         self.reject_copy_name(d.name)?;
         if self.env.decls.contains_key(&d.name) {
@@ -876,9 +901,11 @@ impl Input {
             }
         }
         if matches!(d.kind, Kind::Opaque) && d.identity.is_none() {
-            d.identity = Some(std::sync::Arc::new(crate::env::Identity::Body {
-                value: value.expect("opaque body"),
-                theorem,
+            let value = value.expect("opaque body");
+            d.identity = Some(std::sync::Arc::new(if fingerprinted {
+                crate::env::Identity::Theorem { fingerprint: crate::declaration::fingerprint_of(self, value)? }
+            } else {
+                crate::env::Identity::Body { value, theorem }
             }));
         }
         if uninterpreted {
@@ -2023,6 +2050,8 @@ mod tests {
 pub mod trusted;
 #[path = "parse/transaction.rs"]
 mod transaction;
+#[path = "artifact/mod.rs"]
+pub mod artifact;
 #[path = "parse/views.rs"]
 mod views;
 #[path = "parse/query.rs"]

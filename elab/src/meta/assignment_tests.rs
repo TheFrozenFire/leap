@@ -266,3 +266,45 @@ fn captured_universe_binding_replays_before_and_after_assignment() {
     m.restore(assigned);
     assert_eq!(m.instantiate_mvars(sort), ty);
 }
+
+/// A held point comes back after the trail left it, however often and from whichever branch: from an earlier state, a
+/// later one on another branch, and its own descendant; a dropped one is not kept.
+#[test]
+fn held_points_return_after_the_trail_leaves_them() {
+    let (mut m, id, mv, [p, q, r]) = setup();
+    let prop = m.st.prop();
+    let other = m.new_mvar(prop, MKind::Natural);
+    let E::MVar(other) = m.st.get(other) else { unreachable!() };
+    let start = m.point();
+    m.assign(id, p);
+    let first = m.point();
+    m.assign(other, q);
+    let second = m.point();
+    let dropped = m.point();
+    drop(dropped);
+    // Back to the start: the later points become branches.
+    assert!(!m.goto_point(&start));
+    assert_eq!((m.assignment(id), m.assignment(other)), (None, None));
+    assert_eq!(m.points.len(), 1);
+    m.set_assignment(id, r);
+    let third = m.point();
+    assert!(m.goto_point(&second));
+    assert_eq!((m.assignment(id), m.assignment(other)), (Some(p), Some(q)));
+    assert_eq!(m.instantiate_mvars(mv), p);
+    // The branch the trail left for `second` comes back too.
+    assert!(m.goto_point(&third));
+    assert_eq!((m.assignment(id), m.assignment(other)), (Some(r), None));
+    assert!(m.goto_point(&first));
+    assert_eq!((m.assignment(id), m.assignment(other)), (Some(p), None));
+    // A state the trail holds again restores by a save point.
+    let again = m.point();
+    m.assign(other, r);
+    assert!(!m.goto_point(&again));
+    assert_eq!((m.assignment(id), m.assignment(other)), (Some(p), None));
+    assert!(m.goto_point(&second));
+    assert_eq!((m.assignment(id), m.assignment(other)), (Some(p), Some(q)));
+    let origin = m.origin();
+    m.restore(origin);
+    assert!(m.goto_point(&third));
+    assert_eq!(m.assignment(id), Some(r));
+}

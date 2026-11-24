@@ -14,18 +14,13 @@ use lean_rt::native::hex;
 /// that ran in the workloads leap is measured on, as `LEAP_NATIVE=profile` reports them (`profile-env.sh`).
 pub const HOT: &str = include_str!("../hot.txt");
 
-/// The key of the library of an environment, the modules `modules` (names and image hashes, in load order): this
-/// compiler, the hot functions, whether the library profiles, the functions the runtime does not run from their IR
-/// (`emit::Layout::indirect`, sorted), and the modules.
-pub fn env_key<S: AsRef<str>>(modules: impl IntoIterator<Item = (S, [u8; 32])>, profile: bool, indirect: &[String]) -> String {
+/// The key of the toolchain's library for one binary (`binary`, the hash of its content, which includes this compiler,
+/// the hot functions and the functions the runtime does not run from their IR), the modules `modules` (names and image
+/// hashes) and whether the library profiles.
+pub fn toolchain_key<S: AsRef<str>>(binary: &[u8], modules: impl IntoIterator<Item = (S, [u8; 32])>, profile: bool) -> String {
     let mut h = blake3::Hasher::new();
-    h.update(&compiler_id());
-    h.update(blake3::hash(HOT.as_bytes()).as_bytes());
+    h.update(binary);
     h.update(&[profile as u8]);
-    for n in indirect {
-        h.update(n.as_bytes());
-        h.update(b"\n");
-    }
     for (name, image) in modules {
         h.update(name.as_ref().as_bytes());
         h.update(b"\n");
@@ -110,8 +105,8 @@ pub fn build_env(images: &Images, profile: bool, indirect: rustc_hash::FxHashSet
 }
 
 /// What the compiled code depends on besides a module's IR: this compiler and the runtime's native interface.
-/// What the native cache (`dir` of [`build_env`]: the environment libraries, the build's module libraries, the
-/// object files and the compiler's work files) may hold, in bytes.
+/// What the native cache (`dir` of [`build_env`]: the build's module libraries, the object files and the compiler's work
+/// files) may hold, in bytes.
 const CACHE_BYTES: u64 = 12 << 30;
 
 /// How long after its last use an entry is kept whatever the cache's size: a process that found a library or an object
@@ -130,7 +125,7 @@ pub fn used(path: &Path) -> bool {
 /// [`KEEP_USED`]. Several processes may prune at once; a file another one removed first is skipped.
 pub fn prune(dir: &Path) {
     let mut entries = Vec::new();
-    for sub in ["env", "built", "objects", "work"] {
+    for sub in ["built", "objects", "work"] {
         let Ok(rd) = std::fs::read_dir(dir.join(sub)) else { continue };
         for e in rd.flatten() {
             let Ok(m) = e.metadata() else { continue };
@@ -146,6 +141,18 @@ pub fn prune(dir: &Path) {
     for (t, size, path) in entries {
         if total <= CACHE_BYTES || now.duration_since(t).is_ok_and(|age| age < KEEP_USED) { break; }
         if std::fs::remove_file(&path).is_ok() { total -= size; }
+    }
+}
+
+/// Remove the files in `dir` (libraries and what goes with them) unused for `age`, as [`used`] marks them: the libraries a
+/// binary has built for toolchains it no longer runs with.
+pub fn prune_libraries(dir: &Path, age: std::time::Duration) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let now = std::time::SystemTime::now();
+    for e in rd.flatten() {
+        if let Ok(m) = e.metadata() && m.is_file() && m.modified().is_ok_and(|t| now.duration_since(t).is_ok_and(|a| a > age)) {
+            let _ = std::fs::remove_file(e.path());
+        }
     }
 }
 
