@@ -3,8 +3,8 @@
 //! project's dependencies are interpreted). A function that runs often is compiled during the run ([`promote`]), or
 //! loaded from the library another process of the build compiled of it. A run's end records the functions of each
 //! dependency that ran from its IR ([`record`]); once all its processes are done, the build compiles, for each module
-//! they recorded, one library of those and of the ones compiled before ([`compile_recorded`]), which later runs load
-//! before they execute.
+//! they recorded, a library of those, and for a module whose runs ran nothing new, one library in place of its several
+//! ([`compile_recorded`]), which later runs load before they execute.
 use super::{MetaHost, NativeMode, cache_dir, env, native_mode};
 use crate::core::Core;
 use lean_rt::images::{Images, mk_name};
@@ -312,9 +312,11 @@ pub(super) fn record<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     std::io::Write::write_all(&mut f, recorded.as_bytes()).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
 }
 
-/// After a build whose runs recorded the modules in the file `record` ([`record`]): give each one library of the
-/// functions its profile has, those compiled before and those that ran, in place of its libraries so far, for later
-/// runs. The libraries compile in parallel. Returns each compiled library's module and the instructions it took.
+/// After a build whose runs recorded the modules in the file `record` ([`record`]), for later runs: give each module
+/// whose functions ran without native code a library of those, beside its libraries so far; and each other one whose
+/// code is in several libraries one library of it all, in their place: a module's library is compiled again only once
+/// its runs ran nothing new. The libraries compile in parallel. Returns each compiled library's module and the
+/// instructions it took.
 pub(crate) fn compile_recorded(record: &Path) -> Vec<(String, u64)> {
     let Ok(text) = std::fs::read_to_string(record) else { return Vec::new() };
     let modules: BTreeSet<&str> = text.lines().filter(|l| !l.is_empty()).collect();
@@ -330,8 +332,10 @@ pub(crate) fn compile_recorded(record: &Path) -> Vec<(String, u64)> {
         let content = hashes.hash(&m.path).unwrap_or_else(|e| panic!("{}: {e}", m.path.display()));
         if profile.content != content || profile.ran.is_empty() && profile.libraries.len() <= 1 { continue; }
         let begin = m.ir.begin;
-        let mut all: BTreeSet<u64> = profile.libraries.iter().flat_map(|l| l.decls.iter().copied()).collect();
-        all.extend(&profile.ran);
+        let compiled: BTreeSet<u64> = profile.libraries.iter().flat_map(|l| l.decls.iter().copied()).collect();
+        let new: BTreeSet<u64> = profile.ran.difference(&compiled).copied().collect();
+        if new.is_empty() && profile.libraries.len() <= 1 { continue; }
+        let all = if new.is_empty() { compiled } else { new };
         let decls: Vec<O> = all.iter().map(|&o| (begin + o as usize) as O).collect();
         let (library, hash) = tier_library(&module, begin, m.ir.size, content, &decls);
         jobs.push((module, content, hash, all, library));
@@ -353,7 +357,7 @@ pub(crate) fn compile_recorded(record: &Path) -> Vec<(String, u64)> {
     for (module, content, hash, all, lib, instructions) in finished.into_inner().unwrap() {
         let file = lib.file_name().and_then(|f| f.to_str()).expect("a native cache file name").to_string();
         if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
-            eprintln!("[native] {module}: one library of {} functions for later runs", all.len());
+            eprintln!("[native] {module}: a library of {} functions for later runs", all.len());
         }
         let _ = update_profile(&profile_path(&built_dir(), &module), &module, content, |p| {
             // Libraries other processes added since are kept unless this one has their functions.
