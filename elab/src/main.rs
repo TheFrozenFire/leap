@@ -69,11 +69,7 @@ fn command() {
             std::process::exit(code);
         }
         Some("build") => {
-            let counter = instr::ProcessTree::start();
             let status = build::recovery::supervise(&args[2..]);
-            if let Some(total) = counter.count() {
-                eprintln!("file build process tree: {:.3} G instructions", total as f64 / 1e9);
-            }
             std::process::exit(status);
         }
         Some("build-worker") => {

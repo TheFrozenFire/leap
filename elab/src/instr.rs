@@ -14,7 +14,6 @@ thread_local! {
     static BACKGROUND: Cell<u64> = const { Cell::new(0) };
     static BACKGROUND_CPU: Cell<[u64; 2]> = const { Cell::new([0; 2]) };
     static UNCHARGED: Cell<u64> = const { Cell::new(0) };
-    static CYCLES: Cell<i32> = const { Cell::new(-2) };
     static CYCLES_THREADS: Cell<i32> = const { Cell::new(-2) };
     static BACKGROUND_CYCLES: Cell<u64> = const { Cell::new(0) };
 }
@@ -99,16 +98,6 @@ pub fn cycles_with_threads() -> u64 {
     }))
 }
 
-/// User and kernel cycles of this thread alone.
-pub fn cycles() -> u64 {
-    read(CYCLES.with(|f| {
-        if f.get() == -2 {
-            f.set(open_event(Scope::Thread, Event::Cycles));
-        }
-        f.get()
-    }))
-}
-
 /// Cycles reported by the build's checker process.
 pub fn background_cycles() -> u64 { BACKGROUND_CYCLES.get() }
 
@@ -118,7 +107,8 @@ pub fn set_background_cycles(value: u64) { BACKGROUND_CYCLES.set(value); }
 pub fn cycles_with_workers() -> u64 { cycles_with_threads() + background_cycles() }
 
 /// Inherited instruction and cycle counters, including children that exec. Open them before starting any workers.
-/// Sampling after joining them includes work performed by all of their descendants.
+/// Sampling after joining them includes work performed by all of their descendants. Each takes one of the processor's
+/// few counters in every thread it is inherited by, so only short-lived trees (a native compiler's) count this way.
 pub struct ProcessTree(i32, i32);
 
 impl ProcessTree {
