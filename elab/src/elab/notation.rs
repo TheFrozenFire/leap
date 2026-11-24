@@ -1013,7 +1013,12 @@ impl<C: Core> Elab<C> {
         let ofnat = self.m.k().of_nat_class;
         let c = self.m.st().cnst(ofnat, &[u]);
         let ity = self.m.st().apps(c, &[ty, lit]);
-        let inst = self.mk_inst_mvar(ity)?;
+        let val = match self.m.st_ref().get(lit) {
+            E::Nat(n) => n.to_string(),
+            E::BigNat(i) => self.m.st_ref().ex.bignats[i as usize].to_string(),
+            _ => unreachable!("a numeral's literal"),
+        };
+        let inst = self.mk_inst_mvar_with_note(ity, Some(crate::meta::InstanceNote::Numeral(val, ty)))?;
         let f = self.m.k().of_nat;
         let f = self.m.st().cnst(f, &[u]);
         let app = self.m.st().apps(f, &[ty, lit, inst]);
