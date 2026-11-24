@@ -204,6 +204,9 @@ fn sequential_trace_orders_modules_by_imports() {
         assert_eq!(unit(&format!("{module}/check"))["resource"], "kernel");
         assert!(unit(&format!("{module}/elaborate"))["instructions"].as_u64().unwrap() > 0);
         assert!(unit(&format!("{module}/check"))["instructions"].as_u64().unwrap() > 0);
+        // Each unit also weighs its user and kernel cycles, the speed number's weight.
+        assert!(unit(&format!("{module}/elaborate"))["cycles"].as_u64().unwrap() > 0);
+        assert!(unit(&format!("{module}/check"))["cycles"].as_u64().unwrap() > 0);
     }
     assert_eq!(units.len(), 11, "{units:?}");
 }
