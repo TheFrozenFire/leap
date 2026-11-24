@@ -1,11 +1,12 @@
-use super::Installed;
+use super::{Input, Installed, Module};
 use super::wire::{MAGIC, Reader, VERSION, Writer};
 use crate::check::Result;
+use rustc_hash::FxHashSet;
 use std::sync::Arc;
 
 pub type Digest = [u8; 32];
 
-/// An exact import in the section's topologically ordered closure.
+/// An exact direct import of a section.
 #[derive(Clone, Copy)]
 pub struct Import {
     pub module: u32,
@@ -26,8 +27,8 @@ pub(super) fn write(
     name: &str,
     toolchain: &Digest,
     provenance: Provenance,
-    imports: &[Arc<Installed>],
-    direct_slots: &[u32],
+    direct: &[Arc<Installed>],
+    referenced: &[Arc<Installed>],
 ) -> Result<()> {
     writer.bytes.extend_from_slice(MAGIC);
     writer.u32(VERSION);
@@ -38,38 +39,31 @@ pub(super) fn write(
         Provenance::StockBootstrap => 2,
     });
     writer.blob(name.as_bytes())?;
+    write_imports(writer, direct)?;
+    write_imports(writer, referenced)
+}
+
+fn write_imports(writer: &mut Writer, imports: &[Arc<Installed>]) -> Result<()> {
     writer.count(imports.len())?;
     let mut i = 0;
     while i < imports.len() {
-        write_import(writer, imports[i].as_ref())?;
+        let import = imports[i].as_ref();
+        writer.blob(import.name.as_bytes())?;
+        writer.bytes.extend_from_slice(&import.hash);
         i += 1;
     }
-    writer.count(direct_slots.len())?;
-    i = 0;
-    while i < direct_slots.len() {
-        writer.u32(direct_slots[i]);
-        i += 1;
-    }
-    Ok(())
-}
-
-fn write_import(writer: &mut Writer, import: &Installed) -> Result<()> {
-    writer.blob(import.name.as_bytes())?;
-    writer.bytes.extend_from_slice(&import.hash);
     Ok(())
 }
 
 pub(super) fn read(
     reader: &mut Reader<'_>,
-    name: &str,
-    toolchain: &Digest,
-    imports: &[Arc<Installed>],
-    direct_slots: &[u32],
+    module: &Module<'_>,
+    direct: &[Arc<Installed>],
 ) -> Result<Provenance> {
     if reader.bytes(MAGIC.len())? != MAGIC || reader.u32()? != VERSION {
         return Err("unrecognized kernel artifact version".into());
     }
-    if reader.bytes(32)? != toolchain.as_slice() {
+    if reader.bytes(32)? != module.toolchain.as_slice() {
         return Err("kernel artifact toolchain mismatch".into());
     }
     let provenance = match reader.byte()? {
@@ -78,35 +72,52 @@ pub(super) fn read(
         2 => Provenance::StockBootstrap,
         _ => return Err("invalid kernel artifact provenance".into()),
     };
-    if reader.text()? != name {
+    if reader.text()? != module.name {
         return Err("kernel artifact module name mismatch".into());
     }
-    if reader.count(36)? != imports.len() {
-        return Err("kernel artifact manifest length mismatch".into());
-    }
-    let mut i = 0;
-    while i < imports.len() {
-        read_import(reader, imports[i].as_ref())?;
-        i += 1;
-    }
-    if reader.count(4)? != direct_slots.len() {
+    if reader.count(36)? != direct.len() {
         return Err("kernel artifact direct import count mismatch".into());
     }
-    i = 0;
-    while i < direct_slots.len() {
-        if reader.u32()? != direct_slots[i] {
-            return Err("kernel artifact direct import order mismatch".into());
+    let mut i = 0;
+    while i < direct.len() {
+        let import = direct[i].as_ref();
+        if reader.text()? != import.name.as_ref() || reader.bytes(32)? != import.hash.as_slice() {
+            return Err("kernel artifact direct import identity or order mismatch".into());
         }
         i += 1;
     }
     Ok(provenance)
 }
 
-fn read_import(reader: &mut Reader<'_>, import: &Installed) -> Result<()> {
-    let name = reader.text()?;
-    let hash = reader.bytes(32)?;
-    if name != import.name.as_ref() || hash != import.hash.as_slice() {
-        return Err("kernel artifact import manifest mismatch".into());
+/// Resolve the section's sparse slots to the committed rows selected by its
+/// direct imports. A direct digest binds that section's direct digests in turn.
+pub(super) fn read_references(
+    reader: &mut Reader<'_>,
+    input: &Input,
+    module: &Module<'_>,
+) -> Result<Vec<Arc<Installed>>> {
+    let count = reader.count(36)?;
+    let mut references = Vec::with_capacity(count);
+    let mut seen = FxHashSet::default();
+    let mut i = 0;
+    while i < count {
+        let name = reader.text()?;
+        let hash = reader.bytes(32)?;
+        let dependency = input.native_module_index(name)
+            .ok_or("kernel artifact reference module is not registered")?;
+        if !input.artifact_imports(module.index, dependency) {
+            return Err("kernel artifact reference module is outside its imports".into());
+        }
+        if !seen.insert(dependency) {
+            return Err("kernel artifact reference module is repeated".into());
+        }
+        let artifact = input.views.artifacts.get(&dependency)
+            .ok_or("kernel artifact reference module is not installed")?;
+        if artifact.toolchain != module.toolchain || hash != artifact.hash.as_slice() {
+            return Err("kernel artifact reference import identity mismatch".into());
+        }
+        references.push(artifact.clone());
+        i += 1;
     }
-    Ok(())
+    Ok(references)
 }

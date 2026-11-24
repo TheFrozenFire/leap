@@ -1,8 +1,10 @@
 //! Registry accompanying the mapped stores of a stock bootstrap image.
 
-use super::super::{Digest, Input, Installed, Provenance, Reader, Rows, Writer, index32};
+use super::super::{Digest, Input, Installed, InstalledRows, Provenance, Reader, Writer, index32};
 use crate::check::Result;
-use crate::flat::{DECL_INDEX, DECLS, Image, LEVELS, NAMES, NODES};
+use crate::flat::{BOOTSTRAP, DECL_INDEX, DECLS, Image, LEVELS, NAMES, NODES};
+use crate::storage::packed::MappedArtifactRows;
+use std::ops::Range;
 use std::sync::Arc;
 
 const MAGIC: &[u8] = b"leap-stock-bootstrap";
@@ -38,20 +40,24 @@ pub(crate) fn encode_bootstrap_registry(
         let installed = &input.views.artifacts[&module];
         writer.blob(installed.name.as_bytes())?;
         write_ids(&mut writer, &installed.direct)?;
-        let rows = &installed.rows;
-        write_ids(&mut writer, &rows.names)?;
-        writer.count(rows.levels.len())?;
-        for (&level, &has_param) in rows.levels.iter().zip(&rows.level_parameters) {
-            writer.u32(level);
-            writer.flag(has_param);
-        }
-        write_ids(&mut writer, &rows.terms)?;
-        writer.count(rows.declarations.len())?;
-        for (&name, (address, member)) in rows.declarations.iter().zip(&installed.addresses) {
-            writer.u32(name);
-            writer.u32(input.committed_display_name(name));
-            writer.bytes.extend_from_slice(address);
-            writer.u32(*member);
+        match &installed.rows {
+            InstalledRows::Owned { rows, addresses } => {
+                write_ids(&mut writer, &rows.names)?;
+                writer.count(rows.levels.len())?;
+                for (&level, &has_param) in rows.levels.iter().zip(&rows.level_parameters) {
+                    writer.u32(level);
+                    writer.flag(has_param);
+                }
+                write_ids(&mut writer, &rows.terms)?;
+                writer.count(rows.declarations.len())?;
+                for (&name, (address, member)) in rows.declarations.iter().zip(addresses) {
+                    writer.u32(name);
+                    writer.u32(input.committed_display_name(name));
+                    writer.bytes.extend_from_slice(address);
+                    writer.u32(*member);
+                }
+            }
+            InstalledRows::Mapped(rows) => writer.bytes.extend_from_slice(rows.encoded_tables()),
         }
     }
     Ok(writer.bytes)
@@ -65,13 +71,11 @@ fn write_ids(writer: &mut Writer, ids: &[u32]) -> Result<()> {
     Ok(())
 }
 
-fn read_ids(reader: &mut Reader<'_>, bound: usize) -> Result<Vec<u32>> {
-    let count = reader.count(4)?;
-    let mut ids = Vec::with_capacity(count);
-    for _ in 0..count {
-        ids.push(read_id(reader, bound)?);
-    }
-    Ok(ids)
+fn table_range(reader: &mut Reader<'_>, length: usize, width: usize) -> Result<Range<usize>> {
+    let count = reader.count(width)?;
+    let start = length - reader.remaining_len();
+    let bytes = reader.bytes(count * width)?;
+    Ok(start..start + bytes.len())
 }
 
 fn read_id(reader: &mut Reader<'_>, bound: usize) -> Result<u32> {
@@ -128,19 +132,13 @@ fn read_module(
         direct.push(reader.u32()?);
     }
     let ordinal = input.restore_bootstrap_module(module, &name, &direct)?;
+    let length = image.bootstrap().len();
+    let names = table_range(reader, length, 4)?;
+    let levels = table_range(reader, length, 5)?;
+    let terms = table_range(reader, length, 4)?;
     let name_bound = image.records(NAMES);
-    let names = read_ids(reader, name_bound)?;
-    let count = reader.count(5)?;
-    let mut levels = Vec::with_capacity(count);
-    let mut level_parameters = Vec::with_capacity(count);
-    for _ in 0..count {
-        levels.push(read_id(reader, image.records(LEVELS))?);
-        level_parameters.push(reader.flag()?);
-    }
-    let terms = read_ids(reader, image.records(NODES))?;
     let count = reader.count(44)?;
-    let mut declarations = Vec::with_capacity(count);
-    let mut addresses = Vec::with_capacity(count);
+    let start = length - reader.remaining_len();
     let declaration_index = image.u32s(DECL_INDEX);
     let declaration_records = image.u32s(DECLS).chunks_exact(8);
     for row in 0..count {
@@ -155,10 +153,7 @@ fn read_module(
             return Err("kernel bootstrap image row has no declaration".into());
         }
         input.restore_bootstrap_declaration(ordinal, index32(row)?, name, display)?;
-        declarations.push(name);
-        let mut address = [0; 32];
-        address.copy_from_slice(reader.bytes(32)?);
-        addresses.push((address, reader.u32()?));
+        reader.bytes(36)?;
     }
     Ok(Installed {
         name,
@@ -166,13 +161,15 @@ fn read_module(
         toolchain,
         provenance: Provenance::StockBootstrap,
         direct,
-        rows: Rows {
+        rows: InstalledRows::Mapped(MappedArtifactRows {
+            data: image.section(BOOTSTRAP),
             names,
             levels,
-            level_parameters,
             terms,
-            declarations,
-        },
-        addresses,
+            declarations: start..length - reader.remaining_len(),
+            name_bound,
+            level_bound: image.records(LEVELS),
+            term_bound: image.records(NODES),
+        }),
     })
 }

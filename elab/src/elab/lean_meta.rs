@@ -180,6 +180,9 @@ pub struct MetaHost<C: Core> {
     /// by Lean's cached hash.
     persistent_name_memo: Box<[(usize, crate::name::Name)]>,
     name_memo: Box<[(u64, crate::name::Name)]>,
+    /// The `rawVal`s of identifiers without source made latest (`syntax::ident_raw`), by native name (one reference
+    /// held each).
+    ident_raws: Box<[(u32, O)]>,
     /// The current module's text (a persistent Lean string), which source information spans.
     source: O,
     diagnostic_file: env::State,
@@ -1149,6 +1152,7 @@ fn load_rt<C: Core>(path: &str, mut names: Vec<String>) -> (Rt<MetaHost<C>>, Ima
         native_names: FxHashMap::default(),
         persistent_name_memo: vec![(0, crate::name::Name::ANON); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
         name_memo: vec![(0, crate::name::Name::ANON); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
+        ident_raws: vec![(0, std::ptr::null_mut()); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
         source: { let s = mk_string(""); mark_persistent(s); s },
         diagnostic_file: env::State(bx(0)),
         info_fns: info::Fns::default(),

@@ -7,12 +7,13 @@ mod io;
 mod manifest;
 mod wire;
 
-use self::arena::{Encoder, Rows};
+use self::arena::{Encoder, Rows, Table};
 pub(crate) use self::io::{decode_bootstrap_registry, encode_bootstrap_registry};
 pub use self::manifest::{Digest, Import, Provenance};
 use self::wire::{Reader, Row, Writer, index32};
 use super::{Checkpoint, Input, ModuleIdentity};
 use crate::check::Result;
+use crate::storage::packed::MappedArtifactRows;
 use crate::term::Name;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
@@ -29,21 +30,13 @@ pub struct Module<'a> {
     pub index: u32,
     pub name: &'a str,
     pub toolchain: Digest,
-    /// The exact import closure in canonical topological order.
+    /// Direct imports in source order, including repeated occurrences.
     pub imports: &'a [Import],
-    /// Caller module indices in source import order, repeats included.
-    pub direct_imports: &'a [u32],
 }
 
 impl Module<'_> {
     fn resolve_imports(&self, input: &Input) -> Result<ResolvedImports> {
-        ResolvedImports::new(
-            input,
-            self.index,
-            self.toolchain,
-            self.imports,
-            self.direct_imports,
-        )
+        ResolvedImports::new(input, self.index, self.toolchain, self.imports)
     }
 }
 
@@ -65,15 +58,45 @@ pub(super) struct Installed {
     toolchain: Digest,
     provenance: Provenance,
     direct: Vec<u32>,
-    rows: Rows,
-    addresses: Vec<(Digest, u32)>,
+    rows: InstalledRows,
+}
+
+enum InstalledRows {
+    Owned { rows: Rows, addresses: Vec<Address> },
+    Mapped(MappedArtifactRows),
+}
+
+impl InstalledRows {
+    fn get(&self, table: Table, index: usize) -> Option<u32> {
+        match self {
+            Self::Owned { rows, .. } => rows.table(table).get(index).copied(),
+            Self::Mapped(rows) => match table {
+                Table::Names => rows.name(index),
+                Table::Levels => rows.level(index).map(|(level, _)| level),
+                Table::Terms => rows.term(index),
+                Table::Declarations => rows.declaration(index),
+            },
+        }
+    }
+
+    fn level(&self, index: usize) -> Option<(u32, bool)> {
+        match self {
+            Self::Owned { rows, .. } => rows.level(index),
+            Self::Mapped(rows) => rows.level(index),
+        }
+    }
+
+    fn address(&self, index: usize) -> Option<Address> {
+        match self {
+            Self::Owned { addresses, .. } => addresses.get(index).copied(),
+            Self::Mapped(rows) => rows.address(index),
+        }
+    }
 }
 
 struct ResolvedImports {
     modules: Vec<Arc<Installed>>,
     direct: Vec<u32>,
-    direct_slots: Vec<u32>,
-    by_name: FxHashMap<Arc<str>, u32>,
 }
 
 impl ResolvedImports {
@@ -82,64 +105,42 @@ impl ResolvedImports {
         module: u32,
         toolchain: Digest,
         entries: &[Import],
-        direct: &[u32],
     ) -> Result<Self> {
-        let mut modules = Vec::new();
-        let mut slots = FxHashMap::default();
-        let mut by_name = FxHashMap::default();
-        let mut required = vec![false; entries.len()];
-        let mut slot = 0;
-        while slot < entries.len() {
-            let entry = entries[slot];
-            if slots.insert(entry.module, slot).is_some() || entry.module == module {
-                return Err("kernel artifact manifest repeats a module".into());
-            }
-            let artifact = installed_import(input, entry, toolchain)?;
-            by_name.insert(artifact.name.clone(), index32(slot)?);
-            modules.push(artifact);
-            slot += 1;
-        }
-        let mut direct_slots = Vec::with_capacity(direct.len());
+        let mut modules = Vec::with_capacity(entries.len());
+        let mut direct = Vec::with_capacity(entries.len());
         let mut i = 0;
-        while i < direct.len() {
-            let &slot = slots
-                .get(&direct[i])
-                .ok_or("kernel artifact manifest omits a direct import")?;
-            required[slot] = true;
-            direct_slots.push(index32(slot)?);
+        while i < entries.len() {
+            let entry = entries[i];
+            if entry.module == module {
+                return Err("kernel artifact manifest imports its own module".into());
+            }
+            modules.push(installed_import(input, entry, toolchain)?);
+            direct.push(entry.module);
             i += 1;
         }
-        while slot != 0 {
-            slot -= 1;
-            if !required[slot] {
-                return Err("kernel artifact manifest contains an unrelated import".into());
-            }
-            require_imports(&modules[slot].direct, slot, &slots, &mut required)?;
-        }
-        Ok(Self {
-            modules,
-            direct: direct.to_vec(),
-            direct_slots,
-            by_name,
-        })
+        Ok(Self { modules, direct })
     }
+}
 
-    fn declaration(&self, input: &Input, name: Name) -> Option<(Row, Address)> {
-        let identity = input.declaration_identity(name)?;
-        let ModuleIdentity::Native(module) = identity.module else {
-            return None;
-        };
-        let &slot = self.by_name.get(module)?;
-        let artifact = &self.modules[slot as usize];
-        let index = identity.row;
-        if artifact.rows.declarations.get(index as usize) != Some(&name) {
-            return None;
-        }
-        Some((
-            Row { slot, index },
-            *artifact.addresses.get(index as usize)?,
-        ))
+fn imported_declaration(
+    input: &Input,
+    importing: u32,
+    name: Name,
+) -> Option<(u32, u32, &Arc<Installed>)> {
+    let identity = input.declaration_identity(name)?;
+    let ModuleIdentity::Native(name_of_module) = identity.module else {
+        return None;
+    };
+    let module = input.native_module_index(name_of_module)?;
+    if !input.artifact_imports(importing, module) {
+        return None;
     }
+    let installed = input.views.artifacts.get(&module)?;
+    let row = identity.row;
+    if installed.rows.get(Table::Declarations, row as usize) != Some(name) {
+        return None;
+    }
+    Some((module, row, installed))
 }
 
 fn installed_import(input: &Input, entry: Import, toolchain: Digest) -> Result<Arc<Installed>> {
@@ -152,26 +153,6 @@ fn installed_import(input: &Input, entry: Import, toolchain: Digest) -> Result<A
         return Err("kernel artifact import identity mismatch".into());
     }
     Ok(artifact.clone())
-}
-
-fn require_imports(
-    direct: &[u32],
-    slot: usize,
-    slots: &FxHashMap<u32, usize>,
-    required: &mut [bool],
-) -> Result<()> {
-    let mut i = 0;
-    while i < direct.len() {
-        let imported = *slots
-            .get(&direct[i])
-            .ok_or("kernel artifact manifest omits a transitive import")?;
-        if imported >= slot {
-            return Err("kernel artifact manifest is not topological".into());
-        }
-        required[imported] = true;
-        i += 1;
-    }
-    Ok(())
 }
 
 impl Input {
@@ -265,8 +246,7 @@ impl Input {
                 toolchain: module.toolchain,
                 provenance,
                 direct: imports.direct,
-                rows,
-                addresses,
+                rows: InstalledRows::Owned { rows, addresses },
             }),
         );
         self.commit_artifact_checkpoint(checkpoint.publication)?;
@@ -298,15 +278,9 @@ impl Input {
         }
         let imports = module.resolve_imports(self)?;
         let mut reader = Reader::new(bytes);
-        let provenance = manifest::read(
-            &mut reader,
-            module.name,
-            &module.toolchain,
-            &imports.modules,
-            &imports.direct_slots,
-        )?;
+        let provenance = manifest::read(&mut reader, module, &imports.modules)?;
         let checkpoint = self.open_module_artifact(module, &imports)?;
-        let result = replay(self, reader, &imports, provenance);
+        let result = replay(self, reader, module, provenance);
         let (rows, addresses) = match result {
             Ok(result) => result,
             Err(error) => {
@@ -326,8 +300,7 @@ impl Input {
                 toolchain: module.toolchain,
                 provenance,
                 direct: imports.direct,
-                rows,
-                addresses,
+                rows: InstalledRows::Owned { rows, addresses },
             }),
         );
         self.commit_artifact_checkpoint(checkpoint.publication)?;
@@ -384,7 +357,7 @@ fn encode<H: SectionHasher>(
         append_references(&blocks[i], &mut references, &mut names)?;
         i += 1;
     }
-    let mut encoder = Encoder::new(input, references, imports);
+    let mut encoder = Encoder::new(input, references, module.index);
     let mut directory = Writer::default();
     let mut payload = Writer::default();
     let mut addresses = Vec::new();
@@ -394,9 +367,8 @@ fn encode<H: SectionHasher>(
         let block = &blocks[i];
         let address = block_address(
             input,
-            &module.toolchain,
+            module,
             block,
-            imports,
             &known_addresses,
             hasher,
         )?;
@@ -418,7 +390,7 @@ fn encode<H: SectionHasher>(
         &module.toolchain,
         provenance,
         &imports.modules,
-        &imports.direct_slots,
+        &encoder.imported,
     )?;
     encoder.write_tables(&mut writer)?;
     writer.bytes.extend_from_slice(&directory.bytes);
@@ -438,9 +410,8 @@ fn encode<H: SectionHasher>(
 
 fn block_address<H: SectionHasher>(
     input: &Input,
-    toolchain: &Digest,
+    module: &Module<'_>,
     block: &[Name],
-    imports: &ResolvedImports,
     known: &FxHashMap<Name, Address>,
     hasher: &H,
 ) -> Result<Digest> {
@@ -450,7 +421,7 @@ fn block_address<H: SectionHasher>(
         members.insert(block[row], Row::local(row)?);
         row += 1;
     }
-    let mut encoder = Encoder::for_address(input, members, imports, known);
+    let mut encoder = Encoder::for_address(input, members, module.index, known);
     let mut declarations = Writer::default();
     declarations.count(block.len())?;
     row = 0;
@@ -464,7 +435,7 @@ fn block_address<H: SectionHasher>(
     content
         .bytes
         .extend_from_slice(b"leap kernel declaration block v1");
-    content.bytes.extend_from_slice(toolchain);
+    content.bytes.extend_from_slice(&module.toolchain);
     content.count(encoder.referenced_addresses.len())?;
     row = 0;
     while row < encoder.referenced_addresses.len() {
@@ -482,13 +453,14 @@ fn block_address<H: SectionHasher>(
 fn replay(
     input: &mut Input,
     mut reader: Reader<'_>,
-    imports: &ResolvedImports,
+    module: &Module<'_>,
     provenance: Provenance,
 ) -> Result<(Rows, Vec<Address>)> {
-    let mut imported = Vec::with_capacity(imports.modules.len());
+    let imports = manifest::read_references(&mut reader, input, module)?;
+    let mut imported = Vec::with_capacity(imports.len());
     let mut i = 0;
-    while i < imports.modules.len() {
-        imported.push(&imports.modules[i].rows);
+    while i < imports.len() {
+        imported.push(&imports[i].rows);
         i += 1;
     }
     let mut rows = Rows::default();
