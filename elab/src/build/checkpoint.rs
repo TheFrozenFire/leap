@@ -18,6 +18,12 @@ pub(super) struct Stripe {
 }
 
 impl Stripe {
+    /// The checkpoint directory of the striped build this process is a stripe of.
+    pub(super) fn checkpoint_dir() -> Option<PathBuf> {
+        std::env::var_os("LEAP_BUILD_STRIPE")?;
+        Some(std::env::var_os("LEAP_BUILD_CHECKPOINTS").expect("shared module checkpoint directory").into())
+    }
+
     pub(super) fn from_env() -> Option<Self> {
         let text = std::env::var("LEAP_BUILD_STRIPE").ok()?;
         let (index, count) = text.split_once('/').expect("stripe INDEX/COUNT");
