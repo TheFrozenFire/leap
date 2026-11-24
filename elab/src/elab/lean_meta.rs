@@ -2982,7 +2982,14 @@ impl<C: Core> Elab<C> {
     /// Lean's `compileDecls` on the definitions the command compiles (`compile_queue`), now in the environment: in a
     /// file build, which runs their code; a corpus run gates declarations without it.
     pub(super) fn lean_meta_compile(&mut self) -> R<()> {
-        let mut groups = std::mem::take(&mut self.compile_queue);
+        self.compile_queued(self.compile_queue.len())
+    }
+
+    /// Lean's `compileDecls` on the first `n` definitions of the compile queue, with the code generation hints applied
+    /// so far.
+    pub(super) fn compile_queued(&mut self, n: usize) -> R<()> {
+        let rest = self.compile_queue.split_off(n);
+        let mut groups = std::mem::replace(&mut self.compile_queue, rest);
         // Lean's `compileDecls` compiles nothing unless every name is in the environment (one an elaboration
         // attempt added and then rolled back is not).
         groups.retain(|(g, _)| g.iter().all(|&n| self.m.env().get(n).is_some()));

@@ -259,6 +259,7 @@ impl<C: Core> Elab<C> {
                 };
                 if result.is_some() { out = result; }
             }
+            group.compile_end = self.compile_queue.len();
             groups.push(group);
         }
         match out {
