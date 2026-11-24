@@ -241,6 +241,11 @@ function card(parent, title, sub) {
 }
 
 const short = r => `${(r.revision || '').slice(0, 9)}`;
+// A result's sources ('validate/RUN' or 'RUN/PART', with each one's revision and completion time), as 'REV, DATE (PART)'.
+const sourceText = (r, used) => Object.keys(used || {}).sort().map(k => {
+  const s = r.sources[k], part = k.startsWith('validate/') ? 'validation' : `${k.split('/')[1]} part`;
+  return `${s.revision.slice(0, 9)}, ${fmtDate(Date.parse(s.time))} (${part})`;
+}).join('; ');
 const row = (r, values, note) => ({ t: Date.parse(r.time), label: short(r), values, note });
 const latest = (list, f) => { for (let i = list.length - 1; i >= 0; i--) { const v = f(list[i]); if (v != null) return [v, list[i]]; } return [null, null]; };
 const share = f => f ? 100 * f[0] / f[1] : null;
@@ -263,26 +268,28 @@ function render() {
     es, { min: 0, value: pct, tick: v => v + '%', height: 180 });
   if (le) {
     const det = el('details', { open: '' }, c);
-    el('summary', {}, det, `Per package at ${short(le)} with dependency run ${le.deps}`);
+    el('summary', {}, det, 'Per package, each from its most recent result');
     const tb = el('table', {}, det), hr = el('tr', {}, el('thead', {}, tb));
-    for (const [h, n] of [['package', 0], ['modules', 1], ['built on own imports', 1], ['compatible', 1], ['ours end to end', 1]]) el('th', n ? { class: 'n' } : {}, hr, h);
+    for (const [h, n] of [['package', 0], ['modules', 1], ['built on own imports', 1], ['compatible', 1], ['ours end to end', 1], ['data from', 0]]) el('th', n ? { class: 'n' } : {}, hr, h);
     const body = el('tbody', {}, tb);
     for (const [k, x] of Object.entries(le.packages).sort((a, b) => b[1].total - a[1].total)) {
       const tr = el('tr', {}, body);
       el('td', {}, tr, k);
       for (const f of ['total', 'built', 'compatible', 'e2e']) el('td', { class: 'n' }, tr, fmt(x[f]));
+      el('td', {}, tr, sourceText(le, x.sources));
     }
     const roots = el('details', {}, c);
     el('summary', {}, roots, 'Blocking roots, by closure modules blocked');
     const box = el('div', {}, roots);
     fetch('aeneas-e2e.json', { cache: 'no-cache' }).then(r => r.json()).then(b => {
       const t = el('table', {}, box), h2 = el('tr', {}, el('thead', {}, t));
-      for (const [h, n] of [['module', 0], ['package', 0], ['blocks', 1], ['ready', 0], ['status', 0], ['reason', 0]]) el('th', n ? { class: 'n' } : {}, h2, h);
+      for (const [h, n] of [['module', 0], ['package', 0], ['blocks', 1], ['ready', 0], ['status', 0], ['reason', 0], ['data from', 0]]) el('th', n ? { class: 'n' } : {}, h2, h);
       const tbody = el('tbody', {}, t);
       for (const x of b.roots.slice(0, 25)) {
         const tr = el('tr', {}, tbody);
         el('td', { class: 'mono' }, tr, x.module); el('td', {}, tr, x.package); el('td', { class: 'n' }, tr, fmt(x.blocks));
         el('td', {}, tr, x.ready ? 'yes' : ''); el('td', {}, tr, x.status + (x.stage ? ` (${x.stage})` : '')); el('td', { title: x.reason || '' }, tr, (x.reason || '').length > 100 ? x.reason.slice(0, 100) + '…' : x.reason || '');
+        el('td', { style: 'white-space:nowrap' }, tr, x.source ? sourceText(b, { [x.source]: 1 }) : '');
       }
       el('a', { href: 'aeneas-e2e.json' }, el('p', { class: 'sub' }, box), `All ${b.roots.length} roots (aeneas-e2e.json)`);
     });
