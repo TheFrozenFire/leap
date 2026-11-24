@@ -1235,7 +1235,7 @@ impl<H: Host> Rt<H> {
         if let Some(h) = &self.fns[f as usize].head {
             for (p, &a) in h.params.iter().zip(args) {
                 if p.borrow && p.ty.is_obj() {
-                    if !is_scalar(a as O) && unsafe { (*(a as O)).rc } < 0 {
+                    if is_freed(a as O) {
                         eprintln!("rc-check: {what} of {}", self.name_of(f));
                     }
                     check_live(a as O, what);
