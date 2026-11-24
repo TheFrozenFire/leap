@@ -745,14 +745,10 @@ impl Exts {
     }
 
     fn push_version(&mut self, states: im::HashMap<usize, State>, scope: usize) -> O {
-        // The states come from versions read (`sync_version`) or from the module's: they hold its records so far.
-        self.push_version_through(states, scope, super::record_revision())
-    }
-
-    /// A version of `states`, which hold the module's records through revision `records` (`sync_version`).
-    fn push_version_through(&mut self, states: im::HashMap<usize, State>, scope: usize, records: usize) -> O {
         let collect = self.dead_versions.borrow().len() >= 64;
         if collect { self.collect_versions(); }
+        // The states come from versions read (`sync_version`) or from the module's: they hold its records so far.
+        let records = super::record_revision();
         let index = if let Some(index) = self.free_versions.pop() {
             self.versions[index - 1] = states;
             self.version_scopes[index - 1] = scope;
@@ -907,13 +903,11 @@ pub(super) struct DiagnosticEnvironmentInput {
     base: Option<PinnedStates>,
 }
 
-/// The module's states a deferred diagnostic pins, which hold the module's records through revision `records`, with
-/// the length of the scope log then and how much of it each state had applied: the scope changes a state had not had
-/// applied are its too.
+/// The module's states a deferred diagnostic pins, with the length of the scope log then and how much of it each
+/// state had applied: the scope changes a state had not had applied are its too.
 #[derive(Clone)]
 struct PinnedStates {
     states: ExtensionStates,
-    records: usize,
     scope_log: usize,
     scope_seen: Shared<FxHashMap<usize, usize>>,
 }
@@ -927,21 +921,9 @@ struct DiagnosticEnvironment {
 
 pub(super) fn capture_diagnostic_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<DiagnosticEnvironmentInput> {
     let env = environment(rt, module)?;
-    let pinned = exts_version(env_exts(env.0)?)? == 0 && !rt.host.exts.base.is_empty();
-    if pinned {
-        // The states take the records logged so far, as the module's states when read: the version made of them holds
-        // the records through now (`own_diagnostic_environment`).
-        let idxs: Vec<usize> = rt.host.exts.base.keys().copied().collect();
-        for i in idxs {
-            if pending_records(rt, i) {
-                let s = rt.host.exts.base[&i].clone();
-                catch_up(rt, i, s.0)?;
-            }
-        }
-    }
     let exts = &rt.host.exts;
-    let base = pinned.then(|| PinnedStates { states: exts.base.clone(), records: super::record_revision(),
-        scope_log: exts.scope_log.len(), scope_seen: exts.scope_seen.clone() });
+    let base = (exts_version(env_exts(env.0)?)? == 0 && !exts.base.is_empty())
+        .then(|| PinnedStates { states: exts.base.clone(), scope_log: exts.scope_log.len(), scope_seen: exts.scope_seen.clone() });
     Ok(DiagnosticEnvironmentInput { env, base })
 }
 
@@ -1018,7 +1000,7 @@ pub(super) fn own_diagnostic_environment<C: Core>(
                 // Replacing the extension version changes only the wrapper. Start
                 // from the owned base so unchanged fields witness the delta.
                 let caught_up = caught_up_pins(rt, &pinned)?;
-                let extensions = rt.host.exts.push_version_through(caught_up, 0, pinned.records);
+                let extensions = rt.host.exts.push_version(caught_up, 0);
                 let environment = State(with_env_kernel(&mut rt.host.exts, base.0, |kernel| replace_field(kernel, 3, extensions)));
                 let environment = State(realize::updated_state(rt, environment.0, base.0)?.0);
                 rt.host.exts.diagnostic_env.as_mut().expect("owned diagnostic base").extensions = Some((states, environment.clone()));
@@ -3642,17 +3624,12 @@ fn sync_version<C: Core>(rt: &mut Rt<H<C>>, v: usize) -> R<()> {
     if since >= now || rt.host.exts.version_scopes[v - 1] != rt.host.exts.realizations.active() { return Ok(()); }
     // The entries' constructors may read this version again.
     rt.host.exts.version_records[v - 1] = now;
+    let held: Vec<(usize, O, String)> = rt.host.exts.versions[v - 1].keys().filter_map(|i| rt.host.exts.applied.get(i)
+        .map(|&(p, _)| (*i, p, lean_rt::name::name_string(unsafe { ctor_get(p, 1) })))).collect();
+    if held.is_empty() { return Ok(()); }
     let module = rt.elab().module;
     let recs = super::records_after(&rt.elab().m.st_ref().names.display(module), since);
     if recs.is_empty() { return Ok(()); }
-    // Every persistent extension the version holds a state of takes them, whether or not the module's state of it is
-    // built, as the version's revision says it holds them.
-    let indices: Vec<usize> = rt.host.exts.versions[v - 1].keys().copied().collect();
-    let mut held: Vec<(usize, O, String)> = Vec::new();
-    for i in indices {
-        let p = match rt.host.exts.applied.get(&i) { Some(&(p, _)) => Some(p), None => persistent_ext(rt, i)? };
-        if let Some(p) = p { held.push((i, p, lean_rt::name::name_string(unsafe { ctor_get(p, 1) }))); }
-    }
     let env_root = environment(rt, module)?;
     for rec in &recs {
         let es = State(record_entries(rt, env_root.0, rec)?);
