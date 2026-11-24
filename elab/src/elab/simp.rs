@@ -1963,7 +1963,6 @@ impl<C: Core> Elab<C> {
         if arg_zero {
             for &a in rest {
                 proof = self.mk_congr_fun(proof, a)?;
-                e_new = self.m.st().app(e_new, a);
             }
         } else if !rest.is_empty() {
             if kinds.is_empty() {
@@ -1975,11 +1974,15 @@ impl<C: Core> Elab<C> {
             }
             let p2 = r.proof.expect("a congruence step has a proof");
             proof = self.mk_eq_trans(proof, p2)?;
-            e_new = r.expr;
             goals.extend(more);
         }
         goals.extend(insts);
-        Ok((SRes { expr: e_new, proof: Some(proof) }, goals))
+        // `resolveRhsFromProof`: the right-hand side of the step's type (a cast argument keeps its old value in
+        // the applied function, not in the theorem's right-hand side).
+        let ty = self.m.infer(proof)?;
+        let ty = self.m.whnf(ty);
+        let Some((_, _, rhs)) = self.match_eq(ty) else { return err("conv: equality expected") };
+        Ok((SRes { expr: rhs, proof: Some(proof) }, goals))
     }
 
     /// Lean's `mkConvGoalFor arg tag`: a new `?r` of `arg`'s type and the goal `?g : arg = ?r` (annotated as a
