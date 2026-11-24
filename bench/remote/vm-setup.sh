@@ -132,7 +132,7 @@ if [ "$(free_gb)" -lt 45 ] && [ -d $H/rk-lake/artifacts ]; then
   ) || true
 fi
 [ "$(free_gb)" -ge 45 ] || SHARED_ROOTS=${SHARED_ROOTS:-} python3 - <<'EOF' || true
-import os, shutil, subprocess, time
+import glob, os, shutil, subprocess, time
 H = '/home/agent'
 S = f'{H}/code/leap-scratch'
 TARGET = 45
@@ -225,11 +225,22 @@ for n in os.listdir('/tmp'):
 # used first, and only while no other job runs on the VM (a lease refused for want of disk costs more than the next job
 # making one again). Entries of tiers 0 and 1 used in the last six hours go likewise only below the floor; while
 # another job runs on the VM (BUSY, a shared VM's other slots), whose they may be, of these only the build directories
-# of worktrees in which no process runs (its working directory or executable there) and leap-elab's cache files no
-# process has open or mapped go: a shared VM serves dozens of checkouts a day, each with its own build and caches.
+# of worktrees and leap-elab's cache files go that were last used before every other slot's lease began (its mark) and
+# that no process uses now (runs in, has open or mapped), and never a leased checkout's: a shared VM serves dozens of
+# checkouts a day, each with its own build and caches.
 # Leap-elab's work directories stay while BUSY, and otherwise are left over.
 FLOOR, RECENT = int(os.environ.get('FLOOR', 35)), 6 * 3600
 busy = os.environ.get('BUSY') == '1'
+# The other slots' lease marks (remote-run's): their checkouts, and since when they lease.
+marks = [m for m in glob.glob(f'{H}/.remote-jobs/slot-*/lease') if not m.startswith(f"{H}/.remote-jobs/slot-{os.environ.get('SLOT', '0')}/")]
+# A busy VM without marks (leases older than them) keeps everything recent.
+leased_tops, since = set(), (time.time() if marks else 0)
+for m in marks:
+    try:
+        leased_tops.add(open(m).read().strip())
+        since = min(since, os.stat(m).st_mtime)
+    except OSError:
+        pass
 running, open_files = set(), set()
 for pid in filter(str.isdigit, os.listdir('/proc')):
     for link in ('cwd', 'exe'):
@@ -266,8 +277,8 @@ for target, tiers, recent in passes:
         # While other jobs run, of what they may be using only the builds of worktrees no process runs in go, and
         # leap-elab's cache files (the term index, prepared code; one set per binary, which dozens of checkouts a day
         # multiply) that no process has open or mapped.
-        if busy and recent and not (p in builds and builds[p] not in running) and \
-                not (tier(p) == 1 and p not in open_files):
+        if busy and recent and not (t < since and p not in open_files and builds.get(p) not in leased_tops and
+                                    builds.get(p) not in running and (p in builds or tier(p) == 1)):
             continue
         # Work directories are left over unless a job runs; otherwise an entry goes in its pass by its last use.
         if not (p.startswith(WORK) and not busy) and (now - t < RECENT) != recent:
