@@ -101,6 +101,114 @@ fn bootstrap_fragments_use_local_indices_and_exact_imports() {
 }
 
 #[test]
+fn bootstrap_scopes_independent_realizations() {
+    let realization = br#"{"meta":{"format":{"version":"3.1.0"}}}
+{"in":1,"str":{"pre":0,"str":"Claim"}}
+{"in":2,"str":{"pre":1,"str":"realization"}}
+{"const":{"name":1,"us":[]},"ie":0}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":2,"type":0}}
+"#;
+    let use_realization = br#"{"meta":{"format":{"version":"3.1.0"}}}
+{"in":1,"str":{"pre":0,"str":"Claim"}}
+{"in":2,"str":{"pre":1,"str":"realization"}}
+{"in":3,"str":{"pre":1,"str":"useRealization"}}
+{"const":{"name":1,"us":[]},"ie":0}
+{"const":{"name":2,"us":[]},"ie":1}
+{"def":{"all":[3],"hints":"abbrev","levelParams":[],"name":3,"safety":"safe","type":0,"value":1}}
+"#;
+    let mut producer = input();
+    let mut bootstrap = |module: &Module<'_>, fragment| {
+        producer.name_native_module(module.index, module.name).unwrap();
+        producer.bootstrap_module_artifact(module, fragment).unwrap()
+    };
+    let foundation = module(1, "Foundation", &[], &[]);
+    let base = bootstrap(&foundation, BOOTSTRAP_FOUNDATION.as_bytes());
+    let base_import = Import { module: 1, hash: base.hash };
+    let left = module(2, "Left", std::slice::from_ref(&base_import), &[1]);
+    let right = module(3, "Right", std::slice::from_ref(&base_import), &[1]);
+    let a = bootstrap(&left, realization);
+    let b = bootstrap(&right, realization);
+    let imports = [
+        base_import,
+        Import { module: 2, hash: a.hash },
+        Import { module: 3, hash: b.hash },
+    ];
+    let joined = module(4, "Joined", &imports, &[2, 3]);
+    let c = bootstrap(&joined, use_realization);
+    let mut transitive = imports.to_vec();
+    transitive.push(Import { module: 4, hash: c.hash });
+    let downstream = module(5, "Downstream", &transitive, &[4]);
+    let downstream_fragment = std::str::from_utf8(use_realization)
+        .unwrap()
+        .replace("useRealization", "useTransitiveRealization");
+    let d = bootstrap(&downstream, downstream_fragment.as_bytes());
+
+    let mut lane = input();
+    for (module, section) in [(&foundation, &base), (&left, &a), (&right, &b), (&joined, &c), (&downstream, &d)] {
+        lane.name_native_module(module.index, module.name).unwrap();
+        lane.import_module_artifact(module, &section.bytes, section.hash).unwrap();
+    }
+    for input in [&producer, &lane] {
+        let name = input.env.name_map["Claim.realization"];
+        let copy = input.env.name_map["Claim.realization._leap_copy.#1"];
+        assert_eq!(input.declaration_identity(name).unwrap().module, crate::parse::ModuleIdentity::Native("Left"));
+        assert_eq!(input.declaration_identity(copy).unwrap().module, crate::parse::ModuleIdentity::Native("Right"));
+        for consumer in ["Claim.useRealization", "Claim.useTransitiveRealization"] {
+            let use_name = input.env.name_map[consumer];
+            let Kind::Definition { value, .. } = input.env.get(use_name).unwrap().kind else {
+                panic!("expected realization consumer");
+            };
+            assert!(matches!(input.t.nodes[value as usize], Node::Const(n, _) if n == copy), "{consumer}");
+        }
+    }
+}
+
+#[test]
+fn bootstrap_resolves_terms_and_members_of_copied_packages() {
+    // This package includes a forward reference from one definition to a sibling.
+    let stock = include_bytes!("../../tests/mutual-definitions/unsafe-clique.ndjson");
+    let mut producer = input();
+    let mut lane = input();
+    for (index, label) in [(1, "First"), (2, "Second")] {
+        let module = module(index, label, &[], &[]);
+        for input in [&mut producer, &mut lane] {
+            input.name_native_module(index, label).unwrap();
+        }
+        let section = producer.bootstrap_module_artifact(&module, &stock[..]).unwrap();
+        lane.import_module_artifact(&module, &section.bytes, section.hash).unwrap();
+    }
+    for input in [&producer, &lane] {
+        let first = input.env.name_map["loop._unsafe_rec"];
+        let copied = input.env.name_map["loop._unsafe_rec._leap_copy.#1"];
+        assert_eq!(input.declaration_identity(first).unwrap().module, crate::parse::ModuleIdentity::Native("First"));
+        assert_eq!(input.declaration_identity(copied).unwrap().module, crate::parse::ModuleIdentity::Native("Second"));
+    }
+}
+
+#[test]
+fn bootstrap_recursors_follow_their_copied_former() {
+    let stock = include_str!("../../tests/api/quotient.ndjson");
+    let end = stock.find("{\"inductive\":").unwrap();
+    let end = end + stock[end..].find('\n').unwrap();
+    let fragment = stock[..end].replace(r#""str":"Eq""#, r#""str":"SampleEq""#);
+    let mut producer = input();
+    let mut lane = input();
+    for (index, label) in [(1, "First"), (2, "Second")] {
+        let module = module(index, label, &[], &[]);
+        for input in [&mut producer, &mut lane] {
+            input.name_native_module(index, label).unwrap();
+        }
+        let section = producer.bootstrap_module_artifact(&module, fragment.as_bytes()).unwrap();
+        lane.import_module_artifact(&module, &section.bytes, section.hash).unwrap();
+    }
+    for input in [&producer, &lane] {
+        let former = input.env.name_map["SampleEq._leap_copy.#1"];
+        let recursor = input.env.name_map["SampleEq._leap_copy.#1.rec"];
+        assert!(matches!(input.env.get(recursor).unwrap().kind, Kind::Recursor { induct, .. } if induct == former));
+    }
+}
+
+#[test]
 fn bootstrap_unsafe_inductives_replay_as_unsafe_axioms() {
     let mut producer = input();
     let module = module(1, "Unsafe", &[], &[]);
