@@ -1834,11 +1834,18 @@ pub(super) fn select_constants_epoch<C: Core>(rt: &mut Rt<H<C>>, env: O) -> usiz
     seen
 }
 
-/// The constants of the module that environment `env` (borrowed) does not see: bound in environments Lean code went
-/// back from, or in other branches.
+/// The constants of the module that environment `env` (borrowed) does not see, but realizations: bound in
+/// environments Lean code went back from, or in other branches.
 pub(super) fn hidden_constants<C: Core>(rt: &mut Rt<H<C>>, env: O) -> crate::meta::BranchHidden {
     let seen = env_epoch(env);
-    rt.host.exts.hidden_from(seen)
+    let hidden = rt.host.exts.hidden_from(seen);
+    // A realization is the module's whichever branch made it: Lean memoizes it for every branch, and a request replays
+    // it into the caller's environment (`realize_const_in`).
+    let realized = &rt.elab().realized_consts;
+    if !hidden.iter().any(|n| realized.contains(n)) {
+        return hidden;
+    }
+    crate::meta::BranchHidden::new(hidden.iter().copied().filter(|n| !realized.contains(n)).collect())
 }
 
 /// The bindings of `names`, which constants of the same names replace: they leave the meta layer's caches,

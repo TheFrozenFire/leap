@@ -310,7 +310,10 @@ impl<C: Core> Elab<C> {
         // Its records are the module's, as its constants are: in the engine and among the command's effects.
         let layer = self.m.enter_record_layer(crate::record::MODULE_LAYER);
         let entries_layer = self.effects.entries.enter_layer(crate::record::MODULE_LAYER);
+        // It sees what its declaration's environment has, whichever branch of Lean code asks (`Meta::branch_hides`).
+        let view = self.m.replace_branch_hidden(Default::default());
         let r = self.with_realization_quot_context(|me| me.with_aux_name_base(key, realize));
+        self.m.replace_branch_hidden(view);
         self.effects.entries.leave_layer(entries_layer);
         self.m.leave_record_layer(layer);
         if fresh && r.is_ok() {
