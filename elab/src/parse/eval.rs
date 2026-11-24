@@ -3,10 +3,11 @@
 //! combinators, which become nodes of the engine's [`Graph`]. Any parser built by composing combinators is
 //! read this way; a parser with its own `ParserFn` that is not one of the combinators becomes
 //! [`P::Unsupported`].
-use super::engine::{Antiquot, Arg, First, Graph, Interp, Kinds, P, PInfo, Pid};
+use super::engine::{Antiquot, Arg, Ctx, First, Graph, Interp, Kinds, P, PInfo, Pid, St};
+use super::parsers::Src;
 use super::stx::{Info, Stx};
-use crate::env::{Env, Kind};
-use crate::expr::{E, Expr, Exprs};
+use crate::env::Kind;
+use crate::expr::{E, Expr};
 use crate::name::{Name, Names, Part};
 use rustc_hash::FxHashMap;
 use std::cell::{OnceCell, RefCell};
@@ -313,17 +314,15 @@ struct Known {
     antiquot: Antiquot,
 }
 
-pub struct Eval<'a> {
-    pub names: &'a mut Names,
-    pub ex: &'a Exprs,
-    pub env: &'a Env,
+pub struct Eval<'a, 'b> {
+    pub src: &'a mut Src<'b>,
     pub g: &'a mut Graph,
     pub k: &'a Kinds,
     prims: &'a FxHashMap<Name, (Prim, usize)>,
     kn: &'a Known,
     consts: &'a mut FxHashMap<Name, V>,
     /// The file's text, for the substrings of syntax values.
-    pub src: Rc<str>,
+    pub text: Rc<str>,
     /// The parser declarations being evaluated, innermost last.
     stack: Vec<Name>,
     /// The other declarations being unfolded, innermost last.
@@ -373,10 +372,10 @@ impl Memo {
     }
 }
 
-impl<'a> Eval<'a> {
-    pub fn new(names: &'a mut Names, ex: &'a Exprs, env: &'a Env, g: &'a mut Graph, k: &'a Kinds, memo: &'a mut Memo) -> Eval<'a> {
-        let builtins = memo.builtins.get_or_init(|| Builtins::new(names));
-        Eval { names, ex, env, g, k, prims: &builtins.prims, kn: &builtins.known, consts: &mut memo.consts, stack: Vec::new(), trail: Vec::new(), failures: Vec::new(), src: "".into() }
+impl<'a, 'b> Eval<'a, 'b> {
+    pub fn new(src: &'a mut Src<'b>, g: &'a mut Graph, k: &'a Kinds, memo: &'a mut Memo) -> Eval<'a, 'b> {
+        let builtins = memo.builtins.get_or_init(|| Builtins::new(src.names_mut()));
+        Eval { src, g, k, prims: &builtins.prims, kn: &builtins.known, consts: &mut memo.consts, stack: Vec::new(), trail: Vec::new(), failures: Vec::new(), text: "".into() }
     }
 
     fn val(v: V) -> Th {
@@ -398,7 +397,7 @@ impl<'a> Eval<'a> {
     }
 
     pub fn eval(&mut self, env: &Rc<Vec<Th>>, e: Expr) -> R<V> {
-        match self.ex.get(e) {
+        match self.src.ex().get(e) {
             E::BVar(i) => {
                 let t = env.get(env.len().wrapping_sub(1 + i as usize)).ok_or("loose bound variable")?.clone();
                 self.force(&t)
@@ -407,7 +406,7 @@ impl<'a> Eval<'a> {
             E::App(..) => {
                 let mut args = Vec::new();
                 let mut f = e;
-                while let E::App(g, a) = self.ex.get(f) {
+                while let E::App(g, a) = self.src.ex().get(f) {
                     args.push(a);
                     f = g;
                 }
@@ -415,8 +414,8 @@ impl<'a> Eval<'a> {
                 // A function of parsers (not one of the combinators we have) whose parser we cannot read, its
                 // function being one of its own or its definition beyond our evaluator, runs in Lean; with other
                 // arguments, an application around it does.
-                if self.g.lean.is_some()
-                    && let E::Const(c, _) = self.ex.get(f)
+                if self.src.runs_lean()
+                    && let E::Const(c, _) = self.src.ex().get(f)
                     && !self.prims.contains_key(&c)
                     && self.parser_fn_arity(c) == Some(args.len())
                 {
@@ -440,7 +439,7 @@ impl<'a> Eval<'a> {
             }
             E::Nat(k) => Ok(V::Nat(k)),
             E::BigNat(_) => Err("big literal".into()),
-            E::Str(i) => Ok(V::Str(self.ex.strs[i as usize].to_string().into())),
+            E::Str(i) => Ok(V::Str(self.src.ex().strs[i as usize].to_string().into())),
             E::Proj(_, i, s) => {
                 let v = self.eval(env, s)?;
                 self.proj(v, i)
@@ -461,17 +460,17 @@ impl<'a> Eval<'a> {
 
     /// The number of arguments of `c` when it is a function to parsers.
     fn parser_fn_arity(&self, c: Name) -> Option<usize> {
-        let ci = self.env.get(c)?;
+        let ci = self.src.env().get(c)?;
         if !matches!(ci.kind, Kind::Def { .. }) {
             return None;
         }
         let mut t = ci.ty;
         let mut n = 0;
-        while let E::Pi(_, _, _, b) = self.ex.get(t) {
+        while let E::Pi(_, _, _, b) = self.src.ex().get(t) {
             t = b;
             n += 1;
         }
-        match self.ex.get(t) {
+        match self.src.ex().get(t) {
             E::Const(r, _) if n > 0 && (r == self.kn.parser || r == self.kn.trailing_parser) => Some(n),
             _ => None,
         }
@@ -503,8 +502,7 @@ impl<'a> Eval<'a> {
         if let Some(&p) = self.g.lean_apps.get(&(c, ps.clone())) {
             return Ok(p);
         }
-        let lean = self.g.lean.clone().expect("a Lean parser without what runs it");
-        let (h, info) = lean.eval(c, &ps).map_err(|e| format!("Lean parser {}: {e}", self.names.display(c)))?;
+        let (h, info) = self.src.lean_eval(c, &ps).map_err(|e| format!("Lean parser {}: {e}", self.src.names().display(c)))?;
         let p = self.g.add(P::Lean(h, c, Rc::new(info)));
         self.g.lean_apps.insert((c, ps), p);
         Ok(p)
@@ -513,9 +511,9 @@ impl<'a> Eval<'a> {
     fn proj(&mut self, v: V, i: u32) -> R<V> {
         match v {
             V::App(Head::Ctor(c), args) => {
-                let np = match &self.env.get(c).ok_or("unknown constructor")?.kind {
+                let np = match &self.src.env().get(c).ok_or("unknown constructor")?.kind {
                     Kind::Ctor { nparams, .. } => *nparams as usize,
-                    _ => return Err(format!("projection {i} of {} (under {:?})", self.names.display(c), self.trail.iter().rev().take(4).map(|n| self.names.display(*n)).collect::<Vec<_>>())),
+                    _ => return Err(format!("projection {i} of {} (under {:?})", self.src.names().display(c), self.trail.iter().rev().take(4).map(|n| self.src.names().display(*n)).collect::<Vec<_>>())),
                 };
                 let t = args.get(np + i as usize).ok_or("projection of a partial constructor")?.clone();
                 self.force(&t)
@@ -537,34 +535,46 @@ impl<'a> Eval<'a> {
         if n == self.kn.anon {
             return Ok(V::Name(Name::ANON));
         }
-        let c = self.env.get(n).ok_or_else(|| format!("unknown constant {}", self.names.display(n)))?;
-        let v = match &c.kind {
-            Kind::Ctor { .. } => {
+        enum Of {
+            Ctor,
+            Rec,
+            Erased,
+            Def(Expr, bool),
+            Opaque,
+        }
+        let c = self.src.env().get(n).ok_or_else(|| format!("unknown constant {}", self.src.names().display(n)))?;
+        let of = match &c.kind {
+            Kind::Ctor { .. } => Of::Ctor,
+            Kind::Rec { .. } => Of::Rec,
+            Kind::Induct { .. } | Kind::Thm { .. } | Kind::Axiom | Kind::Quot(_) => Of::Erased,
+            Kind::Def { value, .. } => Of::Def(*value, matches!(self.src.ex().get(c.ty), E::Const(t, _) if t == self.kn.parser || t == self.kn.trailing_parser)),
+            Kind::Opaque { .. } => Of::Opaque,
+        };
+        let v = match of {
+            Of::Ctor => {
                 if n == self.kn.nat_zero {
                     V::Nat(0)
                 } else {
                     V::App(Head::Ctor(n), Rc::new(Vec::new()))
                 }
             }
-            Kind::Rec { .. } => V::App(Head::Rec(n), Rc::new(Vec::new())),
-            Kind::Induct { .. } | Kind::Thm { .. } | Kind::Axiom | Kind::Quot(_) => V::Erased,
-            Kind::Def { value, .. } => {
-                let value = *value;
-                let is_parser = matches!(self.ex.get(c.ty), E::Const(t, _) if t == self.kn.parser || t == self.kn.trailing_parser);
+            Of::Rec => V::App(Head::Rec(n), Rc::new(Vec::new())),
+            Of::Erased => V::Erased,
+            Of::Def(value, is_parser) => {
                 if is_parser {
                     return self.parser_const(n, value);
                 }
                 self.trail.push(n);
                 let v = self.eval(&Rc::new(Vec::new()), value);
                 self.trail.pop();
-                v.map_err(|e| if e.contains(" in ") { e } else { format!("{e} in {}", self.names.display(n)) })?
+                v.map_err(|e| if e.contains(" in ") { e } else { format!("{e} in {}", self.src.names().display(n)) })?
             }
-            Kind::Opaque { .. } => {
+            Of::Opaque => {
                 // A `partial def`'s implementation is its `_unsafe_rec` declaration.
-                let imp = self.names.mk(n, Part::Str(self.kn.unsafe_rec));
-                match self.env.get(imp).and_then(|c| c.value()) {
+                let imp = self.src.names_mut().mk(n, Part::Str(self.kn.unsafe_rec));
+                match self.src.env().get(imp).and_then(|c| c.value()) {
                     Some(v) => self.eval(&Rc::new(Vec::new()), v)?,
-                    None => return Err(format!("opaque {}", self.names.display(n))),
+                    None => return Err(format!("opaque {}", self.src.names().display(n))),
                 }
             }
         };
@@ -583,7 +593,7 @@ impl<'a> Eval<'a> {
         // A parser we cannot read, its function being one of its own or its definition beyond our evaluator,
         // runs in Lean.
         let r = match r {
-            Err(e) if self.g.lean.is_some() => self.lean_parser(n, Vec::new()).map_err(|l| format!("{e}; in Lean: {l}")),
+            Err(e) if self.src.runs_lean() => self.lean_parser(n, Vec::new()).map_err(|l| format!("{e}; in Lean: {l}")),
             r => r,
         };
         match r {
@@ -599,7 +609,7 @@ impl<'a> Eval<'a> {
     pub fn apply(&mut self, f: V, a: Th) -> R<V> {
         match f {
             V::Clo(env, lam) => {
-                let E::Lam(_, _, _, body) = self.ex.get(lam) else { unreachable!() };
+                let E::Lam(_, _, _, body) = self.src.ex().get(lam) else { unreachable!() };
                 let mut env2 = (*env).clone();
                 env2.push(a);
                 self.eval(&Rc::new(env2), body)
@@ -621,7 +631,7 @@ impl<'a> Eval<'a> {
     }
 
     fn recursor(&mut self, r: Name, args: Vec<Th>) -> R<V> {
-        let Kind::Rec { nparams, nindices, nmotives, nminors, rules, k, .. } = &self.env.get(r).unwrap().kind else { unreachable!() };
+        let Kind::Rec { nparams, nindices, nmotives, nminors, rules, k, .. } = &self.src.env().get(r).unwrap().kind else { unreachable!() };
         let (np, nmot, nmin) = (*nparams as usize, *nmotives as usize, *nminors as usize);
         let major = np + nmot + nmin + *nindices as usize;
         if args.len() <= major {
@@ -633,7 +643,7 @@ impl<'a> Eval<'a> {
         // Transport through an erased proof uses its rule without inspecting the proof.
         let (ctor, fields) = match (value, rules.as_slice()) {
             (V::Erased, [rule]) if k && rule.nfields == 0 => (rule.ctor, Vec::new()),
-            (value, _) => self.ctor_view(value).map_err(|e| format!("{e} in {}", self.names.display(r)))?,
+            (value, _) => self.ctor_view(value).map_err(|e| format!("{e} in {}", self.src.names().display(r)))?,
         };
         let rule = rules.iter().find(|rl| rl.ctor == ctor).ok_or("no recursor rule")?;
         let mut v = self.eval(&Rc::new(Vec::new()), rule.rhs)?;
@@ -660,13 +670,13 @@ impl<'a> Eval<'a> {
                 if n.is_anon() {
                     Ok((self.kn.anon, Vec::new()))
                 } else {
-                    let pre = Self::val(V::Name(self.names.prefix(n)));
-                    match self.names.part(n) {
+                    let pre = Self::val(V::Name(self.src.names().prefix(n)));
+                    match self.src.names().part(n) {
                         Part::Str(s) => {
-                            let s = self.names.sym_str(s).to_string();
-                            Ok((self.names.of("Lean.Name.str"), vec![pre, Self::val(V::Str(s.into()))]))
+                            let s = self.src.names().sym_str(s).to_string();
+                            Ok((self.src.names_mut().of("Lean.Name.str"), vec![pre, Self::val(V::Str(s.into()))]))
                         }
-                        Part::Num(k) => Ok((self.names.of("Lean.Name.num"), vec![pre, Self::val(V::Nat(k))])),
+                        Part::Num(k) => Ok((self.src.names_mut().of("Lean.Name.num"), vec![pre, Self::val(V::Nat(k))])),
                     }
                 }
             }
@@ -677,8 +687,8 @@ impl<'a> Eval<'a> {
 
     /// A syntax tree as a `Syntax` constructor application.
     fn stx_view(&mut self, x: &Stx) -> (Name, Vec<Th>) {
-        let src = self.src.clone();
-        let ctor = |e: &mut Self, n: &str, args: Vec<V>| -> V { V::App(Head::Ctor(e.names.of(n)), Rc::new(args.into_iter().map(Self::val).collect())) };
+        let src = self.text.clone();
+        let ctor = |e: &mut Self, n: &str, args: Vec<V>| -> V { V::App(Head::Ctor(e.src.names_mut().of(n)), Rc::new(args.into_iter().map(Self::val).collect())) };
         let pos = |e: &mut Self, p: u32| ctor(e, "String.Pos.Raw.mk", vec![V::Nat(p as u64)]);
         let substr = |e: &mut Self, a: u32, b: u32| {
             let (pa, pb) = (pos(e, a), pos(e, b));
@@ -724,7 +734,7 @@ impl<'a> Eval<'a> {
                 ("Lean.Syntax.node", vec![info(self, *i), V::Name(*k), arr])
             }
         };
-        (self.names.of(n), args.into_iter().map(Self::val).collect())
+        (self.src.names_mut().of(n), args.into_iter().map(Self::val).collect())
     }
 
     pub fn nat(&mut self, t: &Th) -> R<u64> {
@@ -736,7 +746,7 @@ impl<'a> Eval<'a> {
     pub fn str(&mut self, t: &Th) -> R<Rc<str>> {
         match self.force(t)? {
             V::Str(s) => Ok(s),
-            v => Err(format!("expected a string, got {} (under {:?})", self.show(&v), self.trail.iter().rev().take(4).map(|n| self.names.display(*n)).collect::<Vec<_>>())),
+            v => Err(format!("expected a string, got {} (under {:?})", self.show(&v), self.trail.iter().rev().take(4).map(|n| self.src.names().display(*n)).collect::<Vec<_>>())),
         }
     }
     pub fn name(&mut self, t: &Th) -> R<Name> {
@@ -790,7 +800,7 @@ impl<'a> Eval<'a> {
             V::App(Head::Ctor(c), args) if c == self.kn.parser_mk && args.len() == 2 => {
                 let f = match self.force(&args[1])? {
                     V::Fn(p) => p,
-                    f => return Err(format!("{OWN_FN} ({}{})", self.show(&f), self.trail.last().map_or(String::new(), |n| format!(", under {}", self.names.display(*n))))),
+                    f => return Err(format!("{OWN_FN} ({}{})", self.show(&f), self.trail.last().map_or(String::new(), |n| format!(", under {}", self.src.names().display(*n))))),
                 };
                 let info = match self.force(&args[0])? {
                     V::PInfo(q) if q == f => return Ok(f),
@@ -804,7 +814,7 @@ impl<'a> Eval<'a> {
                         let first = match self.force(&ia[2])? {
                             V::App(Head::Ctor(fc), fa) => {
                                 let tks = |e: &mut Self, i: usize| -> R<Vec<Rc<str>>> { e.list(&fa[i])?.iter().map(|t| e.str(t)).collect() };
-                                match self.names.last_str(fc) {
+                                match self.src.names().last_str(fc) {
                                     Some("epsilon") => First::Epsilon,
                                     Some("unknown") => First::Unknown,
                                     Some("tokens") => First::Tokens(tks(self, 0)?),
@@ -833,8 +843,8 @@ impl<'a> Eval<'a> {
 
     /// The parser the definition of combinator `c` applied to `args` unfolds to.
     fn unfold(&mut self, c: &str, args: &[Th]) -> R<Pid> {
-        let n = self.names.of(c);
-        let body = self.env.get(n).and_then(|c| c.value()).ok_or_else(|| format!("the definition of {c}"))?;
+        let n = self.src.names_mut().of(c);
+        let body = self.src.env().get(n).and_then(|c| c.value()).ok_or_else(|| format!("the definition of {c}"))?;
         let mut f = self.eval(&Rc::new(Vec::new()), body)?;
         for x in args {
             f = self.apply(f, x.clone())?;
@@ -948,7 +958,7 @@ impl<'a> Eval<'a> {
                 return self.add(P::IdentEq(n));
             }
             HygieneInfoNoAntiquot => {
-                let k = self.names.str(Name::ANON, "hygieneInfo");
+                let k = self.src.names_mut().str(Name::ANON, "hygieneInfo");
                 return self.add(P::HygieneInfoNoAntiquot(k));
             }
             CheckWsBefore | CheckNoWsBefore | CheckLinebreakBefore | CheckColEq | CheckColGe | CheckColGt | CheckLineEq => {
@@ -1079,19 +1089,19 @@ impl<'a> Eval<'a> {
             }
             NameStr => {
                 let (pre, s) = (self.name(&a[0])?, self.str(&a[1])?);
-                V::Name(self.names.str(pre, &s))
+                V::Name(self.src.names_mut().str(pre, &s))
             }
             NameNum => {
                 let (pre, i) = (self.name(&a[0])?, self.nat(&a[1])?);
-                V::Name(self.names.num(pre, i))
+                V::Name(self.src.names_mut().num(pre, i))
             }
             NameAppend => {
                 let (x, y) = (self.name(&a[0])?, self.name(&a[1])?);
-                V::Name(self.names.append(x, y))
+                V::Name(self.src.names_mut().append(x, y))
             }
             NameToString => {
                 let n = self.name(&a[0])?;
-                V::Str(self.names.display(n).into())
+                V::Str(self.src.names().display(n).into())
             }
             NameBeq => {
                 let (x, y) = (self.name(&a[0])?, self.name(&a[1])?);
@@ -1141,14 +1151,14 @@ impl<'a> Eval<'a> {
         match v {
             V::Nat(k) => format!("{k}"),
             V::Str(s) => format!("{s:?}"),
-            V::Name(n) => format!("`{}", self.names.display(*n)),
+            V::Name(n) => format!("`{}", self.src.names().display(*n)),
             V::P(_) => "a parser".into(),
             V::Fn(_) => "a parser function".into(),
             V::PInfo(_) => "a parser info".into(),
             V::Stx(_) => "syntax".into(),
             V::Clo(..) => "a function".into(),
-            V::App(Head::Ctor(c), a) => format!("{} applied to {}", self.names.display(*c), a.len()),
-            V::App(Head::Rec(c), a) => format!("{} applied to {}", self.names.display(*c), a.len()),
+            V::App(Head::Ctor(c), a) => format!("{} applied to {}", self.src.names().display(*c), a.len()),
+            V::App(Head::Rec(c), a) => format!("{} applied to {}", self.src.names().display(*c), a.len()),
             V::App(Head::Prim(p, _), a) => format!("{p:?} applied to {}", a.len()),
             V::Erased => "erased".into(),
         }
@@ -1164,18 +1174,26 @@ impl<'a> Eval<'a> {
     }
 }
 
-/// Runs the Lean predicates parsers take, with an evaluator of its own.
-pub struct Rt<'a> {
-    pub names: &'a mut Names,
-    pub ex: &'a Exprs,
-    pub env: &'a Env,
-    pub boot: Option<(&'a Exprs, &'a Env)>,
-    pub k: &'a Kinds,
-    pub src: Rc<str>,
-    /// The elaborator's scope, for resolving namespaces.
-    pub ns: &'a dyn NsScope,
+/// What the Lean predicates parsers take keep while a parse runs: their own evaluator's graph and constants.
+pub struct Preds {
     g: Graph,
     memo: Memo,
+}
+
+impl Preds {
+    pub fn new(memo: Memo) -> Preds {
+        Preds { g: Graph::default(), memo }
+    }
+}
+
+/// Runs the Lean predicates parsers take, with an evaluator of its own, and the parsers written in Lean, in the
+/// source's host.
+pub struct Rt<'a, 'b> {
+    src: &'a mut Src<'b>,
+    k: &'a Kinds,
+    /// The file's text.
+    text: Rc<str>,
+    preds: &'a mut Preds,
 }
 
 /// The namespace scope `open` resolves in: the current namespace, the open namespaces, and which names
@@ -1186,86 +1204,71 @@ pub trait NsScope {
     fn is_namespace(&self, n: Name) -> bool;
 }
 
-impl<'a> Rt<'a> {
-    pub fn new(names: &'a mut Names, ex: &'a Exprs, env: &'a Env, boot: Option<(&'a Exprs, &'a Env)>, k: &'a Kinds, src: Rc<str>, ns: &'a dyn NsScope, memo: Memo) -> Rt<'a> {
-        Rt { names, ex, env, boot, k, src, ns, g: Graph::default(), memo }
+impl<'a, 'b> Rt<'a, 'b> {
+    pub fn new(src: &'a mut Src<'b>, k: &'a Kinds, text: Rc<str>, preds: &'a mut Preds) -> Rt<'a, 'b> {
+        Rt { src, k, text, preds }
     }
 }
 
-impl Interp for Rt<'_> {
+impl Interp for Rt<'_, '_> {
     fn names(&self) -> &Names {
-        self.names
+        self.src.names()
     }
     fn names_mut(&mut self) -> &mut Names {
-        self.names
+        self.src.names_mut()
     }
     fn pred(&mut self, f: &V, arg: Arg) -> Result<bool, String> {
-        let (ex, env) = self.boot.unwrap_or((self.ex, self.env));
-        let mut e = Eval::new(self.names, ex, env, &mut self.g, self.k, &mut self.memo);
-        e.src = self.src.clone();
+        let mut src = self.src.builtin();
+        let mut e = Eval::new(&mut src, &mut self.preds.g, self.k, &mut self.preds.memo);
+        e.text = self.text.clone();
         let a = match arg {
             Arg::Char(c) => V::Nat(c as u64),
             Arg::Stx(x) => V::Stx(x.clone()),
         };
         e.apply(f.clone(), Eval::thunk(a)).and_then(|v| e.bool(&Eval::thunk(v)))
     }
+    fn is_parser_decl(&mut self, n: Name) -> bool {
+        let parser_types: Vec<Name> = ["Lean.Parser.Parser", "Lean.Parser.TrailingParser", "Lean.ParserDescr", "Lean.TrailingParserDescr"].iter().map(|t| self.src.names_mut().of(t)).collect();
+        self.src.env().get(n).is_some_and(|c| matches!(self.src.ex().get(c.ty), crate::expr::E::Const(t, _) if parser_types.contains(&t)))
+    }
     fn resolve_parser(&mut self, id: Name, opened: &[Name]) -> Vec<Name> {
-        let ns = self.ns;
-        let parser_types: Vec<Name> = ["Lean.Parser.Parser", "Lean.Parser.TrailingParser", "Lean.ParserDescr", "Lean.TrailingParserDescr"].iter().map(|t| self.names.of(t)).collect();
-        let is_parser = |n: Name| self.env.get(n).is_some_and(|c| matches!(self.ex.get(c.ty), crate::expr::E::Const(t, _) if parser_types.contains(&t)));
-        // `resolveGlobalName`: the name in the innermost enclosing namespace that has it, and in the open ones.
+        let resolved = self.src.resolve_global(id, opened);
+        resolved.into_iter().filter(|(n, fields)| fields.is_empty() && self.is_parser_decl(*n)).map(|(n, _)| n).collect()
+    }
+    fn resolve_namespace(&mut self, id: Name, opened: &[Name]) -> Vec<Name> {
         let mut out = Vec::new();
-        let mut cur = ns.current();
+        // `resolveNamespaceUsingScope?`: the innermost enclosing namespace in which `id` is a namespace.
+        let mut cur = self.src.ns().current();
         loop {
-            let n = self.names.append(cur, id);
-            if is_parser(n) {
+            let n = self.src.names_mut().append(cur, id);
+            if self.src.ns().is_namespace(n) {
                 out.push(n);
                 break;
             }
             if cur.is_anon() {
                 break;
             }
-            cur = self.names.prefix(cur);
+            cur = self.src.names().prefix(cur);
         }
-        for o in opened.iter().copied().chain(ns.opened()) {
-            let n = self.names.append(o, id);
-            if is_parser(n) && !out.contains(&n) {
+        // `resolveNamespaceUsingOpenDecls`.
+        for o in opened.iter().copied().chain(self.src.ns().opened()) {
+            let n = self.src.names_mut().append(o, id);
+            if self.src.ns().is_namespace(n) {
                 out.push(n);
             }
         }
         out
     }
-    fn resolve_namespace(&mut self, id: Name, opened: &[Name]) -> Vec<Name> {
-        let ns = self.ns;
-        let mut out = Vec::new();
-        // `resolveNamespaceUsingScope?`: the innermost enclosing namespace in which `id` is a namespace.
-        let mut cur = ns.current();
-        loop {
-            let n = self.names.append(cur, id);
-            if ns.is_namespace(n) {
-                out.push(n);
-                break;
-            }
-            if cur.is_anon() {
-                break;
-            }
-            cur = self.names.prefix(cur);
-        }
-        // `resolveNamespaceUsingOpenDecls`.
-        for o in opened.iter().copied().chain(ns.opened()) {
-            let n = self.names.append(o, id);
-            if ns.is_namespace(n) {
-                out.push(n);
-            }
-        }
-        out
+    fn lean_run(&mut self, h: u32, input: &str, c: &Ctx, s: &mut St, native: &mut dyn FnMut(&mut dyn Interp, Pid, &str, &Ctx, &mut St)) -> Result<(), String> {
+        let Rt { src, k, text, preds } = self;
+        src.lean_run(h, input, c, s, &mut |src, id, input, c, s| native(&mut Rt { src, k: *k, text: text.clone(), preds: &mut **preds }, id, input, c, s))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::env::{Const, Hints, Store};
+    use crate::env::{Const, Env, Hints, Store};
 
     #[test]
     fn command_predicates_read_the_current_environment() {
@@ -1279,10 +1282,15 @@ mod tests {
         let mut env = Env::new(vec![constant(first)]);
         let mut g = Graph::default();
         let mut memo = Memo::default();
-        assert!(matches!(Eval::new(&mut st.names, &st.ex, &env, &mut g, &k, &mut memo).constant(n).unwrap(), V::Nat(1)));
+        let read = |st: &mut Store, env: &Env, g: &mut Graph, memo: &mut Memo| {
+            let mut host = super::super::parsers::Plain { names: &mut st.names, ex: &st.ex, env, ns: &super::super::parsers::TopScope };
+            let mut src = Src::new(&mut host, None);
+            Eval::new(&mut src, g, &k, memo).constant(n).unwrap()
+        };
+        assert!(matches!(read(&mut st, &env, &mut g, &mut memo), V::Nat(1)));
         env.forget(n);
         env.push(constant(second));
         let mut next = memo.fresh();
-        assert!(matches!(Eval::new(&mut st.names, &st.ex, &env, &mut g, &k, &mut next).constant(n).unwrap(), V::Nat(2)));
+        assert!(matches!(read(&mut st, &env, &mut g, &mut next), V::Nat(2)));
     }
 }

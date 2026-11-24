@@ -188,14 +188,17 @@ def initRuntime (initializedModules : Array Name) : IO Unit := do
 
 /-- A logged message's severity (0 information, 1 warning, 2 error), line, column, end position, error name
 (`errorNameOfKind?`) and text with its caption, as `SerialMessage.toString` prints them. -/
-def messageParts (m : Message) : BaseIO (Nat × Nat × Nat × Option (Nat × Nat) × Option String × String) := do
+def messageParts (m : Message) : Nat × Nat × Nat × Option (Nat × Nat) × Option String :=
   let sev := match m.severity with | .information => 0 | .warning => 1 | .error => 2
+  (sev, m.pos.line, m.pos.column, m.endPos.map (fun p => (p.line, p.column)), (errorNameOfKind? m.kind).map toString)
+
+/-- A message's text as `SerialMessage` has it, formatted when the message is reported. -/
+def messageText (m : Message) : BaseIO String := do
   let r : Except IO.Error String ← EIO.toBaseIO (MessageData.toString m.data)
   let text := match r with
     | .ok t => t
     | .error e => toString e
-  let text := if m.caption == "" then text else m.caption ++ ":\n" ++ text
-  return (sev, m.pos.line, m.pos.column, m.endPos.map (fun p => (p.line, p.column)), (errorNameOfKind? m.kind).map toString, text)
+  return if m.caption == "" then text else m.caption ++ ":\n" ++ text
 
 private def messageSeverity (n : Nat) : MessageSeverity :=
   match n with | 0 => .information | 1 => .warning | _ => .error
@@ -1946,12 +1949,18 @@ def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
   let (ctx, st) ← s.command
   let scopes0 := st.scopes
   let initial := st.messages
-  -- `elabCommand`'s `addTraceAsMessages`: the command's traces become its messages, whatever it throws.
-  let run : Command.CommandElabM Bool := try (try cmd stx finally addTraceAsMessages); pure true catch ex =>
-    if let .internal id _ := ex then
-      if id == unsupportedSyntaxExceptionId then return false
-    logException ex
-    pure true
+  -- `elabCommand`: the command's exception logged (`withLogging`), then its traces become its messages
+  -- (`addTraceAsMessages`), whatever it throws.
+  let body : Command.CommandElabM Bool := do
+    try
+      cmd stx
+      pure true
+    catch ex =>
+      if let .internal id _ := ex then
+        if id == unsupportedSyntaxExceptionId then return false
+      logException ex
+      pure true
+  let run : Command.CommandElabM Bool := tryFinally body addTraceAsMessages
   match ← (run.run ctx |>.run st).toBaseIO with
   | .ok (false, _) => return none
   | .ok (true, st) =>
@@ -2817,7 +2826,8 @@ def recordExtensions : IO (Array Name) := do
       Elab.Term.elabAsElim.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, Meta.Match.Extension.extension.name,
       sparseCasesOnInfoExtName,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
-      defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, declRangeExt.name] ++
+      defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, auxRecExt.name, Meta.matcherLikeExt.name,
+      Structural.eqnInfoExt.name, declRangeExt.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
@@ -3052,7 +3062,8 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
       for n in (ext.getState env).toList do
         unless old.contains n do
           out := out.push (record [(key, nameToJson n)], #[recordEntry ext.name n])
-  for (ext, key) in [(metaExtName, "meta"), (noncomputableExt.name, "noncomputable"), (Meta.recExt.name, "recursive")] do
+  for (ext, key) in [(metaExtName, "meta"), (noncomputableExt.name, "noncomputable"), (Meta.recExt.name, "recursive"),
+      (auxRecExt.name, "auxRecursor"), (Meta.matcherLikeExt.name, "matcherLike")] do
     if changed.contains ext then
       let old ← tagState ext env₀
       for n in (← tagState ext env).toList do

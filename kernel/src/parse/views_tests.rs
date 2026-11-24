@@ -36,7 +36,7 @@ fn theorem(input: &mut Input, name: Name, ty: Expr, value: Expr) -> Result<()> {
 /// Build module `module` importing `imports`, committed when `body` succeeds and rolled back otherwise.
 fn module(input: &mut Input, module: u32, imports: &[u32], body: impl FnOnce(&mut Input) -> Result<()>) -> Result<()> {
     let cp = input.checkpoint().unwrap();
-    let result = input.enter_module(module, imports).and_then(|()| body(input));
+    let result = input.enter_module(module, &format!("Module{module:010}"), imports).and_then(|()| body(input));
     match result {
         Ok(()) => input.commit_checkpoint(&cp),
         Err(e) => {
@@ -145,6 +145,26 @@ fn subsumed_copies_are_one_declaration() {
 }
 
 #[test]
+fn equivalent_copies_follow_the_canonical_import_order() {
+    for order in [[1, 2], [2, 1]] {
+        let mut b = base();
+        let claim = b.input.env.name("realized");
+        module(&mut b.input, 9, &[], |_| Ok(())).unwrap();
+        let mut expected = 0;
+        for owner in order {
+            let parents: &[u32] = if owner == 1 { &[9] } else { &[] };
+            module(&mut b.input, owner, parents, |input| {
+                let name = input.declaration_name(claim);
+                if owner == 1 { expected = name; }
+                theorem(input, name, b.p, b.hp)
+            }).unwrap();
+        }
+        // Module 2 is ready first. Module 1 is ready after its parent 9.
+        assert_eq!(resolved(&mut b.input, 10, &[1, 2], claim), expected);
+    }
+}
+
+#[test]
 fn a_rolled_back_module_is_forgotten() {
     let mut b = base();
     let n = b.input.env.name("forall_const._simp_2");
@@ -236,7 +256,7 @@ fn subsumption_compares_statements_by_structure() {
 fn base_declarations_belong_to_the_base_module_given() {
     let mut b = base();
     let n = b.input.env.name("hp");
-    b.input.base_modules(&[vec![], vec![]]).unwrap();
+    b.input.base_modules(&[("Base0".into(), vec![]), ("Base1".into(), vec![])]).unwrap();
     b.input.base_owner(n, 1).unwrap();
     let (q, hq) = (b.q, b.hq);
     let mut copy = 0;
@@ -256,7 +276,7 @@ fn base_declarations_belong_to_the_base_module_given() {
 fn giving_a_base_owner_again_does_nothing() {
     let mut b = base();
     let n = b.input.env.name("hp");
-    b.input.base_modules(&[vec![], vec![]]).unwrap();
+    b.input.base_modules(&[("Base0".into(), vec![]), ("Base1".into(), vec![])]).unwrap();
     b.input.base_owner(n, 1).unwrap();
     b.input.base_owner(n, 1).unwrap();
     assert!(b.input.base_owner(n, 0).is_err());
@@ -280,6 +300,64 @@ fn an_identical_redeclaration_keeps_a_base_declaration_unowned() {
         Ok(())
     })
     .unwrap();
+}
+
+#[test]
+fn declaration_dependencies_are_checked_in_each_import_closure() {
+    let mut b = base();
+    let mut proof = 0;
+    module(&mut b.input, 0, &[], |input| {
+        proof = axiom(input, "module_proof", b.p);
+        Ok(())
+    }).unwrap();
+    module(&mut b.input, 1, &[0], |_| Ok(())).unwrap();
+    module(&mut b.input, 2, &[1], |input| {
+        let name = input.env.name("uses_transitive_import");
+        theorem(input, name, b.p, proof)
+    }).unwrap();
+
+    let error = module(&mut b.input, 3, &[], |input| {
+        let name = input.env.name("uses_invisible_proof");
+        theorem(input, name, b.p, proof)
+    }).unwrap_err();
+    assert!(error.to_string().contains("unknown constant module_proof"), "{error}");
+}
+
+#[test]
+fn unchecked_definition_bodies_cannot_use_an_unimported_constant() {
+    use crate::declaration::Safety;
+
+    let mut b = base();
+    let mut proof = 0;
+    module(&mut b.input, 0, &[], |input| {
+        proof = axiom(input, "module_proof", b.p);
+        Ok(())
+    }).unwrap();
+    let error = module(&mut b.input, 1, &[], |input| {
+        let name = input.env.name("unsafe_definition");
+        input.declare(Declaration::Definition {
+            signature: Signature { name, params: vec![], ty: b.p },
+            value: proof,
+            hints: crate::env::Hints::Opaque,
+            safety: Safety::Unsafe,
+        })
+    }).unwrap_err();
+    assert!(error.to_string().contains("unknown constant module_proof"), "{error}");
+}
+
+#[test]
+fn an_identical_redeclaration_requires_a_visible_original() {
+    let mut b = base();
+    let name = b.input.env.name("module_axiom");
+    let declaration = || Declaration::Axiom {
+        signature: Signature { name, params: vec![], ty: b.p },
+        unsafe_: false,
+    };
+    module(&mut b.input, 0, &[], |input| input.declare(declaration())).unwrap();
+    module(&mut b.input, 1, &[0], |input| input.declare(declaration())).unwrap();
+
+    let error = module(&mut b.input, 2, &[], |input| input.declare(declaration())).unwrap_err();
+    assert!(error.to_string().contains("unknown constant module_axiom"), "{error}");
 }
 
 #[test]

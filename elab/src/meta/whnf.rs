@@ -23,14 +23,24 @@ impl Meta {
 
     /// Lean's `canUnfold`: whether a constant may be unfolded at the current transparency. Match reduction
     /// (`withCanUnfoldAtMatcherPred`) uses `canUnfoldAtMatcher` in place of any custom predicate.
-    pub fn can_unfold_name(&self, n: Name) -> bool {
+    pub fn can_unfold_name(&mut self, n: Name) -> bool {
+        match self.can_unfold_settled(n) {
+            Some(b) => b,
+            None => {
+                let p = self.can_unfold_custom.clone().expect("a custom unfolding predicate");
+                p(self, n)
+            }
+        }
+    }
+    /// `can_unfold_name` when the settings decide it, `None` when the custom predicate does.
+    fn can_unfold_settled(&self, n: Name) -> Option<bool> {
         if self.at_matcher {
-            return self.can_unfold_default(n) || self.can_unfold_at_matcher(n);
+            return Some(self.can_unfold_default(n) || self.can_unfold_at_matcher(n));
         }
-        if let Some(p) = &self.can_unfold_custom {
-            return p(n);
+        if self.can_unfold_custom.is_some() {
+            return None;
         }
-        self.can_unfold_default(n)
+        Some(self.can_unfold_default(n))
     }
     /// Lean's `canUnfoldDefault`.
     fn can_unfold_default(&self, n: Name) -> bool {
@@ -59,10 +69,19 @@ impl Meta {
     }
     /// Lean's `getUnfoldableConst?`: the value of a definition that unfolds at the current settings. Theorems never
     /// do, whatever the transparency.
-    pub fn unfoldable_value(&self, n: Name) -> Option<(Expr, &[Name])> {
+    pub fn unfoldable_value(&mut self, n: Name) -> Option<(Expr, &[Name])> {
+        match self.can_unfold_settled(n) {
+            Some(false) => return None,
+            Some(true) => {}
+            None => {
+                if !matches!(self.find(n)?.kind, Kind::Def { .. }) || !self.can_unfold_name(n) {
+                    return None;
+                }
+            }
+        }
         let c = self.find(n)?;
         match c.kind {
-            Kind::Def { value, .. } if self.can_unfold_name(n) => Some((value, &c.lparams)),
+            Kind::Def { value, .. } => Some((value, &c.lparams)),
             _ => None,
         }
     }
@@ -855,7 +874,7 @@ impl Meta {
 
     fn unfold_definition_core(&mut self, e: Expr, ignore_transparency: bool) -> Option<Expr> {
         // With `ignoreTransparency`, any definition or theorem (Lean's `env.find?` and `hasValue`).
-        let unfoldable = |me: &Self, c: Name| if ignore_transparency { matches!(me.find(c).map(|k| &k.kind), Some(Kind::Def { .. } | Kind::Thm { .. })) } else { me.unfoldable_value(c).is_some() };
+        let unfoldable = |me: &mut Self, c: Name| if ignore_transparency { matches!(me.find(c).map(|k| &k.kind), Some(Kind::Def { .. } | Kind::Thm { .. })) } else { me.unfoldable_value(c).is_some() };
         match self.st.get(e) {
             E::App(..) => {
                 let f = self.st.app_fn(e);

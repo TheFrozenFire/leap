@@ -12,10 +12,6 @@ impl<C: Core> Elab<C> {
     pub fn exists(&mut self, n: Name) -> bool {
         self.m.find(n).is_some() || self.reserved_name(n).is_some()
     }
-    fn is_protected(&self, n: Name) -> bool {
-        self.m.info().protected.contains(&n)
-    }
-
     /// Lean's `checkPrivateInPublic` after resolving a private name in an exporting scope.
     fn warn_private_in_public(&mut self, name: Name) -> R<()> {
         if self.scope_option("backward.privateInPublic.warn").as_deref() != Some("false") {
@@ -41,104 +37,6 @@ impl<C: Core> Elab<C> {
             !self.module_file || !self.m.import_all_modules().contains(&module)))
     }
 
-    /// A private name in the current module, then the effective `import all` modules (Lean's `resolvePrivateName`).
-    fn private_name(&mut self, n: Name) -> Option<Name> {
-        if self.module_file && self.exporting() && !self.m.opts().private_in_public {
-            return None;
-        }
-        let p = self.m.k().private_prefix;
-        let p = self.m.st().names.append(p, self.module);
-        let p = self.m.st().names.num(p, 0);
-        let r = self.m.st().names.append(p, n);
-        if self.exists(r) {
-            return Some(r);
-        }
-        if self.module_file {
-            for i in 0..self.m.import_all_modules().len() {
-                let module = self.m.import_all_modules()[i];
-                let p = self.m.k().private_prefix;
-                let p = self.m.st().names.append(p, module);
-                let p = self.m.st().names.num(p, 0);
-                let r = self.m.st().names.append(p, n);
-                if self.exists(r) {
-                    return Some(r);
-                }
-            }
-        }
-        None
-    }
-    fn aliases(&self, n: Name, skip_protected: bool) -> Vec<Name> {
-        match self.m.info().aliases.get(&n) {
-            Some(ts) => ts.iter().copied().filter(|&t| !(skip_protected && self.is_protected(t)) && self.m.find(t).is_some()).collect(),
-            None => Vec::new(),
-        }
-    }
-    fn is_atomic(&self, n: Name) -> bool {
-        self.m.st_ref().names.prefix(n).is_anon()
-    }
-    fn resolve_qualified(&mut self, ns: Name, id: Name) -> Vec<Name> {
-        let r = self.m.st().names.append(ns, id);
-        let atomic = self.is_atomic(id);
-        let mut out = self.aliases(r, atomic);
-        if !atomic || !self.is_protected(r) {
-            if self.exists(r) {
-                out.insert(0, r);
-            } else if let Some(p) = self.private_name(r) {
-                out.insert(0, p);
-            }
-        }
-        out
-    }
-    fn resolve_using_namespace(&mut self, id: Name, mut ns: Name) -> Vec<Name> {
-        while !ns.is_anon() {
-            let r = self.resolve_qualified(ns, id);
-            if !r.is_empty() {
-                return r;
-            }
-            ns = self.m.st().names.prefix(ns);
-        }
-        Vec::new()
-    }
-    fn resolve_exact(&mut self, id: Name) -> Option<Name> {
-        if self.is_atomic(id) {
-            return None;
-        }
-        let root = self.m.k().root_prefix;
-        let r = self.m.st().names.strip_prefix(root, id).unwrap_or(id);
-        if self.exists(r) {
-            return Some(r);
-        }
-        self.private_name(r)
-    }
-    fn resolve_open_decls(&mut self, id: Name, mut acc: Vec<Name>) -> Vec<Name> {
-        // Lean's `openDecls`, most recent first.
-        let opens = self.scope.opens.clone();
-        for o in opens.iter().rev() {
-            match o {
-                OpenDecl::Simple(ns, exs) => {
-                    if exs.contains(&id) {
-                        continue;
-                    }
-                    let mut r = self.resolve_qualified(*ns, id);
-                    r.append(&mut acc);
-                    acc = r;
-                }
-                OpenDecl::Explicit(opened, resolved) => {
-                    if *opened == id {
-                        acc.insert(0, *resolved);
-                    } else if self.m.st().names.is_prefix_of(*opened, id) {
-                        let rest = self.m.st().names.strip_prefix(*opened, id).unwrap();
-                        let cand = self.m.st().names.append(*resolved, rest);
-                        if self.exists(cand) {
-                            acc.insert(0, cand);
-                        }
-                    }
-                }
-            }
-        }
-        acc
-    }
-
     /// `resolveGlobalName`: candidate constants with trailing field names.
     pub fn resolve_global(&mut self, id: Name) -> Vec<(Name, Vec<Name>)> {
         let ns = self.scope.ns;
@@ -157,43 +55,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub fn resolve_global_in(&mut self, ns: Name, id: Name) -> Vec<(Name, Vec<Name>)> {
-        let (base, scopes) = self.split_macro_scopes(id);
-        let mut projs: Vec<Name> = Vec::new();
-        let mut cur = base;
-        loop {
-            let Part::Str(s) = self.m.st().names.part(cur) else { return Vec::new() };
-            if cur.is_anon() {
-                return Vec::new();
-            }
-            let idv = self.review(cur, scopes);
-            let r = self.resolve_using_namespace(idv, ns);
-            if !r.is_empty() {
-                return dedup(r).into_iter().map(|n| (n, projs.clone())).collect();
-            }
-            if let Some(n) = self.resolve_exact(idv) {
-                return vec![(n, projs)];
-            }
-            let mut r = Vec::new();
-            if self.exists(idv) {
-                r.push(idv);
-            }
-            if let Some(p) = self.private_name(idv) {
-                r.insert(0, p);
-            }
-            let mut r = self.resolve_open_decls(idv, r);
-            let atomic = self.is_atomic(idv);
-            let mut al = self.aliases(idv, atomic);
-            al.append(&mut r);
-            if !al.is_empty() {
-                return dedup(al).into_iter().map(|n| (n, projs.clone())).collect();
-            }
-            let field = self.m.st().names.mk(Name::ANON, Part::Str(s));
-            projs.insert(0, field);
-            cur = self.m.st().names.prefix(cur);
-            if cur.is_anon() {
-                return Vec::new();
-            }
-        }
+        resolve_global_name(self, ns, id)
     }
 
     /// Lean's `unresolveNameGlobal?`: the shortest name that resolves to `n0` alone (`resolveGlobalName`) and satisfies
@@ -560,6 +422,238 @@ impl<C: Core> Elab<C> {
             return err(format!("unknown namespace {}", self.m.st().names.display(x)));
         }
         Ok(out)
+    }
+}
+
+/// What Lean's `resolveGlobalName` reads: the declarations, `protected` names, `export` aliases, the modules whose
+/// private names resolve, and the `open` declarations. The elaborator and the parser (`parserOfStack`) resolve
+/// through the same `resolve_global_name`.
+pub(crate) trait GlobalNames {
+    fn names(&mut self) -> &mut crate::name::Names;
+    /// `containsDeclOrReserved`.
+    fn contains(&mut self, n: Name) -> bool;
+    /// A declaration of the environment (`env.contains`).
+    fn has_decl(&self, n: Name) -> bool;
+    fn is_protected(&self, n: Name) -> bool;
+    /// The `export` alias targets of `n` (`aliasExtension`).
+    fn alias_targets(&self, n: Name) -> Vec<Name>;
+    /// `resolvePrivateName`'s modules: the current one, then the effective `import all` ones; none when the scope
+    /// does not see private names.
+    fn private_modules(&self) -> Vec<Name>;
+    /// The `open` declarations, oldest first.
+    fn open_decls(&self) -> std::rc::Rc<Vec<OpenDecl>>;
+}
+
+impl<C: Core> GlobalNames for Elab<C> {
+    fn names(&mut self) -> &mut crate::name::Names {
+        &mut self.m.st().names
+    }
+    fn contains(&mut self, n: Name) -> bool {
+        self.exists(n)
+    }
+    fn has_decl(&self, n: Name) -> bool {
+        self.m.find(n).is_some()
+    }
+    fn is_protected(&self, n: Name) -> bool {
+        self.m.info().protected.contains(&n)
+    }
+    fn alias_targets(&self, n: Name) -> Vec<Name> {
+        self.m.info().aliases.get(&n).cloned().unwrap_or_default()
+    }
+    fn private_modules(&self) -> Vec<Name> {
+        if self.module_file && self.exporting() && !self.m.opts().private_in_public {
+            return Vec::new();
+        }
+        let mut ms = vec![self.module];
+        if self.module_file {
+            ms.extend(self.m.import_all_modules().iter().copied());
+        }
+        ms
+    }
+    fn open_decls(&self) -> std::rc::Rc<Vec<OpenDecl>> {
+        self.scope.opens.clone()
+    }
+}
+
+/// `resolveGlobalName`'s inputs outside the elaborator, for the parser (`parserOfStack`): an environment, its
+/// `protected` names and aliases when known, the modules whose private names resolve, and the `open` declarations.
+/// The environment's declarations are what resolves: no reserved name (an equation lemma, a congruence theorem, …)
+/// is a parser declaration.
+pub(crate) struct EnvNames<'a> {
+    pub names: &'a mut crate::name::Names,
+    pub env: &'a crate::env::Env,
+    pub info: Option<&'a crate::info::Info>,
+    pub private_modules: Vec<Name>,
+    pub opens: std::rc::Rc<Vec<OpenDecl>>,
+}
+
+impl GlobalNames for EnvNames<'_> {
+    fn names(&mut self) -> &mut crate::name::Names {
+        self.names
+    }
+    fn contains(&mut self, n: Name) -> bool {
+        self.env.get(n).is_some()
+    }
+    fn has_decl(&self, n: Name) -> bool {
+        self.env.get(n).is_some()
+    }
+    fn is_protected(&self, n: Name) -> bool {
+        self.info.is_some_and(|i| i.protected.contains(&n))
+    }
+    fn alias_targets(&self, n: Name) -> Vec<Name> {
+        self.info.and_then(|i| i.aliases.get(&n).cloned()).unwrap_or_default()
+    }
+    fn private_modules(&self) -> Vec<Name> {
+        self.private_modules.clone()
+    }
+    fn open_decls(&self) -> std::rc::Rc<Vec<OpenDecl>> {
+        self.opens.clone()
+    }
+}
+
+/// A private name of `n` in `resolvePrivateName`'s modules.
+fn private_name(g: &mut impl GlobalNames, n: Name) -> Option<Name> {
+    for module in g.private_modules() {
+        let names = g.names();
+        let p = names.of("_private");
+        let p = names.append(p, module);
+        let p = names.num(p, 0);
+        let r = names.append(p, n);
+        if g.contains(r) {
+            return Some(r);
+        }
+    }
+    None
+}
+
+/// `getAliases`: the alias targets that are declarations, protected ones dropped when `skip_protected`.
+fn aliases(g: &mut impl GlobalNames, n: Name, skip_protected: bool) -> Vec<Name> {
+    g.alias_targets(n).into_iter().filter(|&t| !(skip_protected && g.is_protected(t)) && g.has_decl(t)).collect()
+}
+
+fn is_atomic(g: &mut impl GlobalNames, n: Name) -> bool {
+    g.names().prefix(n).is_anon()
+}
+
+/// `resolveQualifiedName`.
+fn resolve_qualified(g: &mut impl GlobalNames, ns: Name, id: Name) -> Vec<Name> {
+    let r = g.names().append(ns, id);
+    let atomic = is_atomic(g, id);
+    let mut out = aliases(g, r, atomic);
+    if !atomic || !g.is_protected(r) {
+        if g.contains(r) {
+            out.insert(0, r);
+        } else if let Some(p) = private_name(g, r) {
+            out.insert(0, p);
+        }
+    }
+    out
+}
+
+/// `resolveUsingNamespace`: the innermost enclosing namespace of `ns` in which `id` resolves.
+fn resolve_using_namespace(g: &mut impl GlobalNames, id: Name, mut ns: Name) -> Vec<Name> {
+    while !ns.is_anon() {
+        let r = resolve_qualified(g, ns, id);
+        if !r.is_empty() {
+            return r;
+        }
+        ns = g.names().prefix(ns);
+    }
+    Vec::new()
+}
+
+/// `resolveExact`: a qualified name taken as is (`_root_` dropped).
+fn resolve_exact(g: &mut impl GlobalNames, id: Name) -> Option<Name> {
+    if is_atomic(g, id) {
+        return None;
+    }
+    let names = g.names();
+    let root = names.of("_root_");
+    let r = names.strip_prefix(root, id).unwrap_or(id);
+    if g.contains(r) {
+        return Some(r);
+    }
+    private_name(g, r)
+}
+
+/// `resolveOpenDecls`, most recent first.
+fn resolve_open_decls(g: &mut impl GlobalNames, id: Name, mut acc: Vec<Name>) -> Vec<Name> {
+    for o in g.open_decls().iter().rev() {
+        match o {
+            OpenDecl::Simple(ns, exs) => {
+                if exs.contains(&id) {
+                    continue;
+                }
+                let mut r = resolve_qualified(g, *ns, id);
+                r.append(&mut acc);
+                acc = r;
+            }
+            OpenDecl::Explicit(opened, resolved) => {
+                if *opened == id {
+                    acc.insert(0, *resolved);
+                } else if g.names().is_prefix_of(*opened, id) {
+                    let names = g.names();
+                    let rest = names.strip_prefix(*opened, id).unwrap();
+                    let cand = names.append(*resolved, rest);
+                    if g.contains(cand) {
+                        acc.insert(0, cand);
+                    }
+                }
+            }
+        }
+    }
+    acc
+}
+
+/// Lean's `resolveGlobalName` in namespace `ns`: candidate constants with trailing field names.
+pub(crate) fn resolve_global_name(g: &mut impl GlobalNames, ns: Name, id: Name) -> Vec<(Name, Vec<Name>)> {
+    let (base, scopes) = {
+        let names = g.names();
+        if names.has_macro_scopes(id) {
+            let base = names.erase_macro_scopes(id);
+            (base, names.strip_prefix(base, id))
+        } else {
+            (id, None)
+        }
+    };
+    let mut projs: Vec<Name> = Vec::new();
+    let mut cur = base;
+    loop {
+        let Part::Str(s) = g.names().part(cur) else { return Vec::new() };
+        if cur.is_anon() {
+            return Vec::new();
+        }
+        let idv = match scopes {
+            None => cur,
+            Some(sc) => g.names().append(cur, sc),
+        };
+        let r = resolve_using_namespace(g, idv, ns);
+        if !r.is_empty() {
+            return dedup(r).into_iter().map(|n| (n, projs.clone())).collect();
+        }
+        if let Some(n) = resolve_exact(g, idv) {
+            return vec![(n, projs)];
+        }
+        let mut r = Vec::new();
+        if g.contains(idv) {
+            r.push(idv);
+        }
+        if let Some(p) = private_name(g, idv) {
+            r.insert(0, p);
+        }
+        let mut r = resolve_open_decls(g, idv, r);
+        let atomic = is_atomic(g, idv);
+        let mut al = aliases(g, idv, atomic);
+        al.append(&mut r);
+        if !al.is_empty() {
+            return dedup(al).into_iter().map(|n| (n, projs.clone())).collect();
+        }
+        let field = g.names().mk(Name::ANON, Part::Str(s));
+        projs.insert(0, field);
+        cur = g.names().prefix(cur);
+        if cur.is_anon() {
+            return Vec::new();
+        }
     }
 }
 

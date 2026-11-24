@@ -1566,20 +1566,21 @@ impl Exts {
         epoch
     }
 
-    /// Discard the bindings after epoch `epoch0` that environments at `seen`, with constants `restored`, do not see:
-    /// the installations that leave with them, by name.
-    fn retract_unseen(&mut self, epoch0: usize, seen: usize, restored: &Constants, keep: &dyn Fn(u32) -> bool) -> Vec<(u32, Binding)> {
+    /// Discard the bindings after epoch `epoch0` that environments at `seen`, with constants `restored`, do not see,
+    /// except those `keep` keeps: the installations that leave with them, by name, and the names kept.
+    fn retract_unseen(&mut self, epoch0: usize, seen: usize, restored: &Constants, keep: &dyn Fn(u32) -> bool) -> (Vec<(u32, Binding)>, Vec<u32>) {
         let (changed, all_seen) = self.added_at.unseen(&self.epochs, epoch0, seen);
         if !changed.is_empty() {
             self.envs.clear();
         }
-        let retracted = changed.iter().filter(|&&n| !keep(n))
-            .filter_map(|&n| self.retract_binding(n, epoch0, restored).map(|b| (n, b))).collect();
+        let (kept, retract): (Vec<u32>, Vec<u32>) = changed.iter().partition(|&&n| keep(n));
+        let retracted = retract.into_iter()
+            .filter_map(|n| self.retract_binding(n, epoch0, restored).map(|b| (n, b))).collect();
         // A retracted binding gives way to the earlier one the environment has, or to one from `epoch0` or before.
         if all_seen && changed.iter().all(|n| self.added_at.get(n).is_none_or(|b| self.sees_epoch(seen, b.epoch))) {
             self.added_at.seen_by = (seen, self.added_at.log.len());
         }
-        retracted
+        (retracted, kept)
     }
 
     /// Discard the binding introduced in this frame. Return the installation only when no
@@ -1663,8 +1664,13 @@ pub fn added_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O)
 
 /// Lean code's state reference `state_ref` sees the constants `names` a memoized realization made (`realizeConst`'s
 /// replay): leaving that environment does not take them out of the module.
-pub fn replayed_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O) -> Option<usize> {
-    bind_constants(rt, names.iter().copied().map(|name| (name, false)), state_ref)
+pub fn replayed_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O) -> R<Option<usize>> {
+    let epoch = bind_constants(rt, names.iter().copied().map(|name| (name, false)), state_ref);
+    // Realizations a left branch made are the module's again.
+    for &n in names {
+        rt.elab().restore_realization(n).map_err(|x| lean_rt::interp::Trap(format!("{x:?}")))?;
+    }
+    Ok(epoch)
 }
 
 fn bind_constants<C: Core>(rt: &mut Rt<H<C>>, names: impl ExactSizeIterator<Item = (Name, bool)>, state_ref: O) -> Option<usize> {
@@ -1767,16 +1773,16 @@ pub(super) fn select_constants_epoch<C: Core>(rt: &mut Rt<H<C>>, env: O) -> usiz
 
 /// The constants Lean code added after constants epoch `epoch0` that environment `env` (borrowed), the one a command
 /// ends with, does not see: the command dropped them with the environment it added them to (`withoutModifyingEnv`,
-/// as `#eval` does with its `_eval`). They leave the meta layer's caches.
-pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R<Vec<Name>> {
+/// as `#eval` does with its `_eval`). They leave the meta layer's caches. Also the realizations among them, which
+/// stay: Lean memoizes a realization for every branch, which replays it on demand.
+pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R<(Vec<Name>, Vec<Name>)> {
     let seen = select_constants_epoch(rt, env);
     if rt.host.exts.epoch() == epoch0 {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     let restored = unsafe { &*(external_data(env_constants(env)) as *const Constants) };
-    // A realization stays the module's: Lean memoizes it for every branch, which replays it on demand.
     let realized = std::mem::take(&mut rt.elab().realized_consts);
-    let retracted = rt.host.exts.retract_unseen(epoch0, seen, restored, &|n| realized.contains(&Name(n)));
+    let (retracted, held) = rt.host.exts.retract_unseen(epoch0, seen, restored, &|n| realized.contains(&Name(n)));
     rt.elab().realized_consts = realized;
     let mut dropped = Vec::new();
     for (n, binding) in retracted {
@@ -1798,7 +1804,7 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R
         let names = &rt.elab().m.st_ref().names;
         eprintln!("[env] dropped (epochs {epoch0}..{epoch} seen {seen}): {:?}", dropped.iter().map(|&n| names.display(Name(n))).collect::<Vec<_>>());
     }
-    Ok(dropped.into_iter().map(Name).collect())
+    Ok((dropped.into_iter().map(Name).collect(), held.into_iter().map(Name).collect()))
 }
 
 /// A nested native command shares its declaration environment with every Lean frame it enters.
@@ -4156,20 +4162,28 @@ fn module_ir_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, name: &str) -> Op
     rt.host.exts.module_ir_entries.get(module).and_then(|m| m.get(name)).copied()
 }
 
-/// Take what stock's build of `module`, standing in for ours, exports: the entries of its `.olean` parts.
-pub fn add_stand_in_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<(), String> {
-    forget_record_entries(rt);
+/// The entries stock's build of `module`, standing in for ours, exports (its `.olean` parts' entries and its IR's), laid
+/// out as [`module_export`] lays out a built module's, for the stand-in's artifact.
+pub fn stand_in_export<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<O, String> {
     let parts = rt.host.im.find_olean(module).map_err(|e| format!("{e}"))?
         .ok_or_else(|| format!("stock's .olean of {module} is not on the search path"))?;
-    let entries = parts.map(|r| Images::index_entries(unsafe { ctor_get(r.root, lean_rt::region::module_data::ENTRIES) }));
-    rt.host.exts.module_entries.insert(module.to_string(), entries);
     // A module outside the module system has its IR in its only `.olean`.
     let ir = match rt.host.im.find_ir(module).map_err(|e| format!("{e}"))? {
         Some(ir) => ir.root,
         None => parts[2].root,
     };
-    add_module_ir(rt, module, Images::index_entries(unsafe { ctor_get(ir, lean_rt::region::module_data::ENTRIES) }));
-    Ok(())
+    let fields = [parts[0].root, parts[1].root, parts[2].root, ir].map(|r| {
+        let entries = unsafe { ctor_get(r, lean_rt::region::module_data::ENTRIES) };
+        inc(entries);
+        entries
+    });
+    Ok(mk(0, &fields, 0))
+}
+
+/// Take a stand-in's entries, the region [`stand_in_export`] laid out, mapped from its artifact.
+pub fn add_stand_in_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) {
+    forget_record_entries(rt);
+    index_module_entries(rt, module, root);
 }
 
 /// Build module `module`'s IR entries (by extension) for its importers. Its IR declarations are also found by name,
@@ -5431,7 +5445,7 @@ fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u6
     if !rt.elab().realizes(n) {
         // The memoized realization, replayed into the caller's environment.
         if let Some(made) = rt.elab().realized_by.get(&n).cloned() {
-            replayed_constants(rt, &made, a[6] as O);
+            replayed_constants(rt, &made, a[6] as O)?;
         }
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }

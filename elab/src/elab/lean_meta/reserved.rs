@@ -34,11 +34,10 @@ impl<C: Core> crate::elab::Elab<C> {
 
 /// `f` in the caller's Core context and state, the constants it adds published to Lean's environment.
 pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f: impl FnOnce(&mut crate::elab::Elab<C>) -> crate::meta::R<T>) -> R<crate::meta::R<T>> {
-    let (consts, aux, replayed) = {
-        let e = rt.elab();
-        (e.effects.consts.len(), e.aux_decls.len(), e.replayed.len())
-    };
+    // Marked in the caller's environment, after what it went back from left (`with_core`).
+    let mut marks = (0, 0, 0);
     let r = super::options::with_core(rt, ctx, state, |e| {
+        marks = (e.effects.consts.len(), e.aux_decls.len(), e.replayed.len());
         let saved_ctx = e.m.lctx();
         let saved_transparency = e.m.transparency();
         e.m.set_lctx(crate::meta::Ctx(0));
@@ -50,6 +49,7 @@ pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f:
         e.m.set_transparency(saved_transparency);
         r
     })?;
+    let (consts, aux, replayed) = marks;
     let added: Vec<Name> = {
         let e = rt.elab();
         let mut added: Vec<Name> = e.effects.consts[consts..].iter().map(|c| c.name).collect();
@@ -59,7 +59,7 @@ pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f:
     super::env::added_constants(rt, &added, state);
     // What the realizations found made already, in the caller's environment too (`realizeConst`'s replay).
     let replays: Vec<Name> = { let e = rt.elab(); let at = replayed.min(e.replayed.len()); e.replayed.drain(at..).collect() };
-    super::env::replayed_constants(rt, &replays, state);
+    super::env::replayed_constants(rt, &replays, state)?;
     Ok(r)
 }
 
@@ -80,10 +80,15 @@ fn some_name<C: Core>(rt: &mut Rt<MetaHost<C>>, n: Option<Name>) -> O {
 }
 
 // `executeReservedNameAction (name)` and the Core context, state reference and world: the native realization of a
-// name the native elaborator reserves, Lean's registered actions for any other.
+// name the native elaborator reserves, Lean's registered actions for any other. A realization a branch the caller's
+// environment left made is replayed into it, as `realizeConst` replays its memo.
 fn execute_reserved_name_action_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     let name = native_name(&mut rt.host, a[0] as O);
     let core_env = unsafe { ctor_get(*cell_val(a[2] as O), 0) };
+    if let Some(made) = rt.elab().realization_of(name) && super::env::hidden(rt, core_env, name) {
+        super::env::replayed_constants(rt, &made, a[2] as O)?;
+        return Ok(io_ok(bx(0)) as u64);
+    }
     let native = {
         let e = rt.elab();
         e.m.find(name).is_none() && e.reserved_name(name).is_some()

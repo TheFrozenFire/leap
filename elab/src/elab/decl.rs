@@ -307,9 +307,11 @@ impl<C: Core> Elab<C> {
         // `auxLemmasExt`: `asyncMode := .local`) stay in its environment branch.
         let (matchers, aux_lemmas) = (self.module_matchers.len(), self.module_aux_lemmas.len());
         let (consts, aux) = (self.effects.consts.len(), self.aux_decls.len());
-        // Its records are the module's, as its constants are.
+        // Its records are the module's, as its constants are: in the engine and among the command's effects.
         let layer = self.m.enter_record_layer(crate::record::MODULE_LAYER);
+        let entries_layer = self.effects.entries.enter_layer(crate::record::MODULE_LAYER);
         let r = self.with_realization_quot_context(|me| me.with_aux_name_base(key, realize));
+        self.effects.entries.leave_layer(entries_layer);
         self.m.leave_record_layer(layer);
         if fresh && r.is_ok() {
             let made: std::rc::Rc<[Name]> = self.effects.consts.get(consts..).unwrap_or_default().iter().map(|c| c.name)
