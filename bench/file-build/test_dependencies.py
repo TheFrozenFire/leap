@@ -57,3 +57,6 @@ class Inputs(unittest.TestCase):
             self.assertFalse(owns('std', src, 'Init.Prelude'))
             self.assertTrue(owns('std', src, 'Std.Data'))
             self.assertFalse(owns('init', src, 'Std.Data'))
+            (src / 'LakeMain.lean').write_text('')
+            self.assertTrue(owns('lake', src, 'LakeMain'))
+            self.assertFalse(owns('lean', src, 'LakeMain'))
