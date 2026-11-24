@@ -3299,6 +3299,7 @@ fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], op: crate::kernel::Op) ->
         let ctx = super::state::to_ctx(rt, a[1] as O)?;
         rt.elab().m.set_lctx(ctx);
         let terms = (0..n).map(|i| super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(a[2 + i] as O) })).collect::<R<Vec<_>>>()?;
+        let terms: Vec<_> = terms.into_iter().map(|e| super::boundary::in_context(rt, e)).collect();
         Ok(rt.elab().m.kernel_query(&terms, op))
     })();
     rt.elab().m.set_lctx(saved);
@@ -3330,6 +3331,8 @@ fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: O, lctx: O, term: O) -> R<u6
         let ctx = super::state::to_ctx(rt, lctx)?;
         rt.elab().m.set_lctx(ctx);
         let e = super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(term) })?;
+        // The term's free variable names, as the local context's declarations (`boundary::in_context`).
+        let e = super::boundary::in_context(rt, e);
         let xs = rt.elab().m.ctx_fvars(ctx);
         let mut roots = vec![e];
         let mut seen = rustc_hash::FxHashSet::default();
