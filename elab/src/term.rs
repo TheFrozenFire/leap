@@ -1,6 +1,6 @@
 //! Term construction and the substitution operations on the store.
 use crate::env::{Store, TCache};
-use crate::expr::{E, Expr, KVal, KV, Node, BI, F_FVAR, F_LPARAM, F_MDATA, F_MVAR, T_APP, T_BVAR, T_LAM, T_LET, T_MDATA, T_PI, T_PROJ};
+use crate::expr::{E, Expr, KVal, KV, Node, BI, F_FVAR, F_LPARAM, F_MDATA, F_MVAR, T_APP, T_BVAR, T_FVAR, T_LAM, T_LET, T_MDATA, T_PI, T_PROJ};
 use crate::level::{Level, Levels};
 use crate::name::Name;
 use num_traits::ToPrimitive;
@@ -677,26 +677,49 @@ impl Store {
         result
     }
 
+    #[inline(always)]
     pub(crate) fn remap_fvars_in(&mut self, e: Expr, locals: &FxHashMap<u32, u32>, context: u32, cache: &mut TCache) -> Expr {
-        if !self.has_fvar(e) {
+        if !self.ex.has_fvar(e) {
             return e;
         }
+        self.remap_fvars_open(e, locals, context, cache)
+    }
+
+    fn remap_fvars_open(&mut self, e: Expr, locals: &FxHashMap<u32, u32>, context: u32, cache: &mut TCache) -> Expr {
         if let Some(result) = cache.get(e, context) {
             return result;
         }
-        let node = self.get(e);
-        let mut visit = |child| self.remap_fvars_in(child, locals, context, cache);
-        let updated = match node {
-            E::FVar(x) => E::FVar(locals.get(&self.fvar_root(x)).copied().unwrap_or(x)),
-            E::App(f, a) => E::App(visit(f), visit(a)),
-            E::Lam(n, bi, t, b) => E::Lam(n, bi, visit(t), visit(b)),
-            E::Pi(n, bi, t, b) => E::Pi(n, bi, visit(t), visit(b)),
-            E::Let(n, t, v, b, nd) => E::Let(n, visit(t), visit(v), visit(b), nd),
-            E::Proj(n, i, a) => E::Proj(n, i, visit(a)),
-            E::MData(kv, a) => E::MData(kv, visit(a)),
-            _ => node,
+        let node = self.ex.node(e);
+        let mut updated = node;
+        let mut visit = |child| self.remap_fvars_in(Expr(child), locals, context, cache).0;
+        match node.tag & 0xff {
+            T_FVAR => updated.a = locals.get(&self.fvar_root(node.a)).copied().unwrap_or(node.a),
+            T_APP => {
+                updated.a = visit(node.a);
+                updated.b = visit(node.b);
+            }
+            T_LAM | T_PI => {
+                updated.b = visit(node.b);
+                updated.c = visit(node.c);
+            }
+            T_LET => {
+                updated.b = visit(node.b);
+                updated.c = visit(node.c);
+                updated.d = visit(node.d);
+            }
+            T_PROJ => updated.c = visit(node.c),
+            T_MDATA => updated.b = visit(node.b),
+            _ => unreachable!("a term containing a free variable"),
+        }
+        let result = if updated == node {
+            e
+        } else {
+            if node.tag == T_APP {
+                updated.c = 0;
+                updated.d = 0;
+            }
+            self.ex.intern(&self.lv, updated)
         };
-        let result = if updated == node { e } else { self.mk(updated) };
         cache.put(e, context, result);
         result
     }
