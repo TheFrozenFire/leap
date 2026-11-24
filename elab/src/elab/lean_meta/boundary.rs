@@ -1577,24 +1577,15 @@ fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// The info trees the native elaborator recorded for the Lean caller since it had `trees0`: the caller's (its
 /// `Core.State` in `core_ref`, its metavariable context in `Meta.State` in `ms_ref`), where Lean's own elaborator
 /// would have recorded them.
-type HandedMVarErrors = (Vec<(u32, crate::syntax::Syntax, crate::elab::mvar_errors::ExportedKind)>, Vec<(u32, crate::name::Name)>);
-
-/// The native elaborator's metavariable error registrations made since `mark` whose metavariables its context still
-/// declares (a backtracking point can drop one after its registration), with those metavariables: roots the caller's
-/// metavariable context takes when the call leaves, so that Lean code can look them up.
-fn mvar_errors_since<C: Core>(rt: &mut Rt<H<C>>, mark: &crate::elab::mvar_errors::MVarErrorsMark) -> (HandedMVarErrors, Vec<Expr>) {
+/// The native elaborator's metavariable error registrations made since `mark`, into the Lean caller's term state (the
+/// reference `term_ref`), where Lean's `logUnassignedUsingErrorInfos` reads them.
+fn hand_mvar_errors<C: Core>(rt: &mut Rt<H<C>>, mark: &crate::elab::mvar_errors::MVarErrorsMark, term_ref: O) -> R<()> {
+    use crate::elab::mvar_errors::ExportedKind;
     let (infos, names) = rt.elab().mvar_errors.since(mark);
+    // Only metavariables the caller's context still declares: a backtracking point can drop one after its registration.
     let declared = |rt: &mut Rt<H<C>>, id: u32| rt.elab().m.mdecl(id).declared();
     let infos: Vec<_> = infos.into_iter().filter(|(id, _, _)| declared(rt, *id)).collect();
     let names: Vec<_> = names.into_iter().filter(|(id, _)| declared(rt, *id)).collect();
-    let roots = infos.iter().map(|(id, _, _)| *id).chain(names.iter().map(|(id, _)| *id)).map(|id| rt.elab().m.st().mvar(id)).collect();
-    ((infos, names), roots)
-}
-
-/// The registrations `mvar_errors_since` collected, into the Lean caller's term state (the reference `term_ref`),
-/// where Lean's `logUnassignedUsingErrorInfos` reads them.
-fn hand_mvar_errors<C: Core>(rt: &mut Rt<H<C>>, (infos, names): HandedMVarErrors, term_ref: O) -> R<()> {
-    use crate::elab::mvar_errors::ExportedKind;
     if infos.is_empty() && names.is_empty() {
         return Ok(());
     }
@@ -2212,11 +2203,9 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         };
         eprintln!("[meta] elabTerm `{}`: {}", e.text(&stx).chars().take(200).collect::<String>(), shown.chars().take(600).collect::<String>());
     }
-    let (handed, mut roots) = mvar_errors_since(rt, &errors0);
-    roots.extend(r.as_ref().ok().copied());
-    leave(rt, ms_ref, old, &roots)?;
+    leave(rt, ms_ref, old, r.as_ref().ok().copied().as_slice())?;
     hand_info_trees(rt, trees0, a[9] as O, ms_ref)?;
-    hand_mvar_errors(rt, handed, a[5] as O)?;
+    hand_mvar_errors(rt, &errors0, a[5] as O)?;
     match r {
         Ok(e) => ok(expr(&mut rt.host, e).into_raw()),
         Err(e) => ex_error(rt, e),
@@ -2263,11 +2252,9 @@ fn term_callback_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64],
     rt.elab().may_postpone = outer;
     rt.elab().auto_bound = outer_auto;
     let r = entered_try!(rt, ms_ref, old, r);
-    let (handed, mut roots) = mvar_errors_since(rt, &errors0);
-    roots.extend(r.as_ref().ok().copied());
-    leave(rt, ms_ref, old, &roots)?;
+    leave(rt, ms_ref, old, r.as_ref().ok().copied().as_slice())?;
     hand_info_trees(rt, trees0, a[7] as O, ms_ref)?;
-    hand_mvar_errors(rt, handed, a[3] as O)?;
+    hand_mvar_errors(rt, &errors0, a[3] as O)?;
     match r {
         Ok(e) => ok(expr(&mut rt.host, e).into_raw()),
         Err(e) => ex_error(rt, e),
