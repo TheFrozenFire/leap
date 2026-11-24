@@ -58,6 +58,8 @@ h3 { font-size: 14px; margin: 0 0 2px; font-weight: 600; }
 .tip .row span:last-child { color: var(--ink-2); }
 .empty { color: var(--muted); font-size: 12.5px; padding: 24px 0; }
 table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+.card details { overflow-x: auto; }
+a { color: var(--ink); }
 th, td { text-align: left; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--grid); }
 th { color: var(--ink-2); font-weight: 500; }
 td.n { text-align: right; font-variant-numeric: tabular-nums; }
@@ -79,6 +81,7 @@ summary { cursor: pointer; color: var(--ink-2); font-size: 12.5px; }
 
   <h2>Coverage</h2>
   <div class="grid two">
+    <div class="card wide" id="e2e"></div>
     <div class="card wide" id="projects"></div>
     <div class="card" id="tests"></div>
     <div class="card" id="boards"></div>
@@ -98,9 +101,8 @@ summary { cursor: pointer; color: var(--ink-2); font-size: 12.5px; }
   <h2>Memory against stock</h2>
   <h3 style="margin:0 0 8px">Peak PSS of full project builds (GiB)</h3>
   <div class="grid small" id="memory"></div>
-  <div class="grid" style="margin-top:12px">
-    <div class="card wide" id="guardmem"></div>
-  </div>
+  <h3 style="margin:16px 0 8px">Peak memory of the landing guard closures (GiB; anonymous memory of the build's cgroup)</h3>
+  <div class="grid small" id="guardmem"></div>
 </main>
 <script>
 'use strict';
@@ -246,8 +248,46 @@ function render() {
   const lastRun = [...DATA.validate, ...DATA.deps, ...DATA.tests, ...DATA.wall].map(r => r.time).sort().pop();
   document.getElementById('updated').textContent = lastRun ? `latest run ${fmtTime(Date.parse(lastRun))}` : '';
 
+  // Aeneas end to end: Aeneas's whole import closure.
+  let c = card(document.getElementById('e2e'), 'Aeneas end to end',
+    'Modules of Aeneas\'s import closure (Aeneas and every package it imports) whose own build and every import\'s, all the way down, are ours and compatible with stock: Aeneas\'s modules from the validation lane, the dependencies\' from the dependency lane.');
+  const E = (DATA.e2e || []).filter(inRange);
+  const sum = (r, k) => Object.values(r.packages).reduce((a, x) => a + x[k], 0);
+  const es = [{ key: 'all', name: 'whole closure', color: '--s1' }, { key: 'aeneas', name: 'Aeneas\'s own modules', color: '--s2' }];
+  const eGet = (r, k) => k === 'all' ? [sum(r, 'e2e'), sum(r, 'total')] : r.packages.aeneas && [r.packages.aeneas.e2e, r.packages.aeneas.total];
+  const le = (DATA.e2e || [])[(DATA.e2e || []).length - 1];
+  tiles(c, es.map(s => { const f = le && eGet(le, s.key); return { label: s.name, color: s.color, value: f ? fmt(f[0]) : '–', of: f ? fmt(f[1]) : null }; }));
+  lineChart(c, E.map(r => row(r, Object.fromEntries(es.map(s => [s.key, share(eGet(r, s.key))])), Object.fromEntries(es.map(s => [s.key, (eGet(r, s.key) || []).join('/')])))),
+    es, { min: 0, value: pct, tick: v => v + '%', height: 180 });
+  if (le) {
+    const det = el('details', { open: '' }, c);
+    el('summary', {}, det, `Per package at ${short(le)} with dependency run ${le.deps}`);
+    const tb = el('table', {}, det), hr = el('tr', {}, el('thead', {}, tb));
+    for (const [h, n] of [['package', 0], ['modules', 1], ['built on own imports', 1], ['compatible', 1], ['ours end to end', 1]]) el('th', n ? { class: 'n' } : {}, hr, h);
+    const body = el('tbody', {}, tb);
+    for (const [k, x] of Object.entries(le.packages).sort((a, b) => b[1].total - a[1].total)) {
+      const tr = el('tr', {}, body);
+      el('td', {}, tr, k);
+      for (const f of ['total', 'built', 'compatible', 'e2e']) el('td', { class: 'n' }, tr, fmt(x[f]));
+    }
+    const roots = el('details', {}, c);
+    el('summary', {}, roots, 'Blocking roots, by closure modules blocked');
+    const box = el('div', {}, roots);
+    fetch('aeneas-e2e.json', { cache: 'no-cache' }).then(r => r.json()).then(b => {
+      const t = el('table', {}, box), h2 = el('tr', {}, el('thead', {}, t));
+      for (const [h, n] of [['module', 0], ['package', 0], ['blocks', 1], ['ready', 0], ['status', 0], ['reason', 0]]) el('th', n ? { class: 'n' } : {}, h2, h);
+      const tbody = el('tbody', {}, t);
+      for (const x of b.roots.slice(0, 25)) {
+        const tr = el('tr', {}, tbody);
+        el('td', { class: 'mono' }, tr, x.module); el('td', {}, tr, x.package); el('td', { class: 'n' }, tr, fmt(x.blocks));
+        el('td', {}, tr, x.ready ? 'yes' : ''); el('td', {}, tr, x.status + (x.stage ? ` (${x.stage})` : '')); el('td', { title: x.reason || '' }, tr, (x.reason || '').length > 100 ? x.reason.slice(0, 100) + '…' : x.reason || '');
+      }
+      el('a', { href: 'aeneas-e2e.json' }, el('p', { class: 'sub' }, box), `All ${b.roots.length} roots (aeneas-e2e.json)`);
+    });
+  }
+
   // Projects: modules built on own imports and compatible with stock.
-  let c = card(document.getElementById('projects'), 'Modules built on own imports and compatible with stock', 'Validation lane, per main head; share of each project\'s modules.');
+  c = card(document.getElementById('projects'), 'Modules built on own imports and compatible with stock', 'Validation lane, per main head; share of each project\'s modules.');
   const ps = PROJECTS.map(([k, n], i) => ({ key: k, name: n, color: PALETTE[i] }));
   tiles(c, ps.map(s => { const [f] = latest(DATA.validate, r => r.files[s.key] && r.files[s.key].compatible != null ? r.files[s.key] : null); return { label: s.name, color: s.color, value: f ? fmt(f.compatible) : '–', of: f ? fmt(f.all) : null }; }));
   lineChart(c, V.map(r => row(r, Object.fromEntries(ps.map(s => { const f = r.files[s.key]; return [s.key, f && f.all ? 100 * f.compatible / f.all : null]; })),
@@ -333,10 +373,8 @@ function render() {
     }
   }
 
-  c = card(document.getElementById('guardmem'), 'Landing guard closures: leap peak memory (GiB)',
-    'Peak anonymous memory of each project\'s guard-closure build cgroup in the validation lane\'s performance parts. Stock has no measurement of these closures.');
-  tiles(c, ps.map(s => { const [g] = latest(DATA.validate, r => r.guards[s.key] && r.guards[s.key].peakCgroup); return { label: s.name, color: s.color, value: g ? fmt(g / 2 ** 30, 2) : '–' }; }));
-  lineChart(c, V.map(r => row(r, Object.fromEntries(ps.map(s => [s.key, r.guards[s.key] && r.guards[s.key].peakCgroup ? r.guards[s.key].peakCgroup / 2 ** 30 : null])))), ps, { value: v => fmt(v, 2), zero: true });
+  versus('guardmem', V, (r, k, side) => r.guards[k] ? r.guards[k][side === 'ours' ? 'peakCgroup' : 'stockPeakCgroup'] / 2 ** 30 || null : null, 'GiB',
+    { all: DATA.validate, value: v => fmt(v, 2), ratioLabel: 'leap ÷ stock', ratio: (o, s) => `${fmt(o / s, 2)}×` });
 }
 
 function rangeButtons() {

@@ -1039,6 +1039,25 @@ pub struct Saved {
     undo: u64,
 }
 
+/// A state of the assignments that stays reachable while held, wherever the trail goes: a save point while the trail
+/// keeps it, and once the trail leaves it, the entries since the state it extends (`Meta::goto_point`).
+pub struct Point {
+    saved: Saved,
+    branch: std::cell::OnceCell<Branch>,
+}
+
+/// A point's state as the state of `base` and the trail entries since, with the values they had at the point.
+struct Branch {
+    base: Rc<Point>,
+    entries: Box<[SnapEntry]>,
+}
+
+impl Point {
+    pub fn saved(&self) -> &Saved {
+        &self.saved
+    }
+}
+
 pub struct DepthScope {
     saved: Saved,
     allow_level_assign: bool,
@@ -1258,6 +1277,8 @@ pub struct Meta {
     /// `goto` replayed them or `adopt_snapshot` took them), each with the trail length right after it; levels are
     /// dropped when the trail is restored below them.
     snap_path: (usize, Vec<(Rc<Snap>, usize)>),
+    /// The held points the trail keeps, by their trail length: when a restore leaves one, it becomes a branch.
+    points: Vec<(usize, std::rc::Weak<Point>)>,
     /// Changes whenever an assignment is made or undone (not when one is replaced by an equivalent one).
     assign_epoch: u64,
     /// Results of `instantiate_mvars` by term, with the assignment and undo epochs they were computed in.
@@ -1309,6 +1330,8 @@ pub struct Meta {
     pub entry_journals: crate::shared::Shared<Vec<layers::EntryJournal>>,
     /// The modules the current declaration sees, all when none.
     pub visible: Option<crate::modules::ModuleSet>,
+    /// The modules the current module's environment has, all when none (`Modules::loaded`).
+    pub loaded: Option<crate::modules::ModuleSet>,
     /// Effective `import all` modules, in environment order, excluding the current module.
     pub import_all_modules: Vec<Name>,
     /// Lean's `env.isExporting`: elaboration in the public scope of a `module` file sees the public environment
@@ -1454,6 +1477,7 @@ impl Meta {
             erased_insts: Vec::new(),
             fresh: 0,
             snap_path: (0, Vec::new()),
+            points: Vec::new(),
             assign_epoch: 1,
             // These integer tables also use epoch zero for empty entries.
             imv_memo: unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() },
@@ -1484,6 +1508,7 @@ impl Meta {
             layer_used: false,
             entry_journals: Default::default(),
             visible: None,
+            loaded: None,
             import_all_modules: Vec::new(),
             exporting: true,
             import_rank: Rc::from([]),
@@ -1528,6 +1553,7 @@ impl Meta {
         crate::shared::clear_vec(&mut self.lassign);
         crate::shared::clear_vec(&mut self.trail);
         self.diagnostic_versions = Default::default();
+        self.points.clear();
         self.snap_path.1.clear();
         self.assign_epoch += 1;
         self.undo_epoch += 1;
@@ -2266,7 +2292,65 @@ impl Meta {
         let first = self.undo_floors.partition_point(|&(e, _)| e <= s.undo);
         self.undo_floors.get(first).map_or(s.trail, |&(_, t)| t.min(s.trail)).min(self.trail.len())
     }
+    /// The current state as a point.
+    pub fn point(&mut self) -> Rc<Point> {
+        let p = Rc::new(Point { saved: self.save(), branch: std::cell::OnceCell::new() });
+        if self.points.len() == self.points.capacity() {
+            self.points.retain(|(_, w)| w.strong_count() > 0);
+        }
+        self.points.push((self.trail.len(), Rc::downgrade(&p)));
+        p
+    }
+    /// Return to the state of `p`: restore the point it extends that the trail keeps and replay the entries since.
+    /// Whether it replayed any: the trail then keeps the state, but not `p` itself.
+    pub fn goto_point(&mut self, p: &Rc<Point>) -> bool {
+        let mut chain: smallvec::SmallVec<[&Branch; 8]> = smallvec::SmallVec::new();
+        let mut kept = p;
+        while let Some(b) = kept.branch.get() {
+            chain.push(b);
+            kept = &b.base;
+        }
+        self.restore(kept.saved.clone());
+        if chain.is_empty() { return false; }
+        for b in chain.into_iter().rev() {
+            for e in b.entries.iter() {
+                self.replay(e);
+            }
+        }
+        self.postponed = p.saved.postponed.clone();
+        self.user_names = p.saved.user_names.clone();
+        true
+    }
+    /// The held points above the trail length `s` restores to become branches, before the trail leaves them: each the
+    /// entries since the point below it, the lowest since a point of `s`.
+    fn branch_points(&mut self, s: &Saved) {
+        let first = self.points.partition_point(|&(t, _)| t <= s.trail);
+        let above: Vec<Rc<Point>> = self.points.drain(first..).filter_map(|(_, w)| w.upgrade()).collect();
+        if above.is_empty() { return; }
+        let kept = match self.points.last() {
+            Some((t, w)) if *t == s.trail => w.upgrade(),
+            _ => None,
+        };
+        let below = kept.unwrap_or_else(|| {
+            let q = Rc::new(Point { saved: s.clone(), branch: std::cell::OnceCell::new() });
+            self.points.push((s.trail, Rc::downgrade(&q)));
+            q
+        });
+        for k in (0..above.len()).rev() {
+            let p = &above[k];
+            self.restore_trail(p.saved.clone());
+            let base = if k == 0 { below.clone() } else { above[k - 1].clone() };
+            let entries = self.snap_entries(base.saved.trail).into_boxed_slice();
+            let _ = p.branch.set(Branch { base, entries });
+        }
+    }
     pub fn restore(&mut self, s: Saved) {
+        if self.points.last().is_some_and(|&(t, _)| t > s.trail) {
+            self.branch_points(&s);
+        }
+        self.restore_trail(s);
+    }
+    fn restore_trail(&mut self, s: Saved) {
         if self.snap_path.0 > s.trail {
             self.snap_path.1.clear();
         } else {

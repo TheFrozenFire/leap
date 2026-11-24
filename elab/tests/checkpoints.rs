@@ -54,6 +54,19 @@ fn fresh_context_keeps_restorable_states() {
     check_project(&[("CompPoly", include_str!("fixtures/fresh_context_restore.lean"))]);
 }
 
+/// A newer metavariable context Lean code still holds comes back whole after it restored an older one: around a task,
+/// inside one, after `observing?`, after `withoutModifyingElabMetaStateWithInfo`, and back and forth between saved states.
+#[test]
+fn held_contexts_stay_restorable() {
+    check_project(&[("CompPoly", include_str!("fixtures/held_context_restore.lean"))]);
+}
+
+/// Aesop restores the goal states of its search tree: each comes back with its own branch's assignments only.
+#[test]
+fn aesop_branches_keep_their_assignments() {
+    check_project(&[("CompPoly", include_str!("fixtures/aesop_branch_restore.lean"))]);
+}
+
 /// Proofs and definitions that run within about 15% of the heartbeats stock spends on them, the first of the module
 /// to read the simp, grind and instance extensions among them.
 #[test]
@@ -61,11 +74,35 @@ fn heartbeats_stay_within_stock_limits() {
     check_project(&[("CompPoly", include_str!("fixtures/near_heartbeat_limit.lean"))]);
 }
 
+/// Two modules whose environments do not have each other realize the same equation of an imported definition, each
+/// its own copy (Lean merges them on import), and a module importing both sees one.
+#[test]
+fn sibling_modules_realize_their_own_equation() {
+    check_project(&[
+        ("CompPoly.Fields.Goldilocks.Fast", include_str!("fixtures/sibling_realization_base.lean")),
+        ("CompPoly.Fields.Goldilocks", include_str!("fixtures/sibling_realization_a.lean")),
+        ("CompPoly.Fields.Goldilocks.Bytes", include_str!("fixtures/sibling_realization_b.lean")),
+        ("CompPoly", include_str!("fixtures/sibling_realization_importer.lean")),
+    ]);
+}
+
 /// Lean code that adds an extension entry and then runs native work adding another to the same extension, in one
 /// frame, leaves both in the module, each once: an instance, a class and a matcher.
 #[test]
 fn frame_keeps_lean_and_native_records() {
     check_project(&[("CompPoly", include_str!("fixtures/frame_mixed_records.lean"))]);
+}
+
+/// A message keeps the environment it was logged in: `#check`'s rendering sees the matcher its elaboration made.
+#[test]
+fn check_message_sees_its_matcher() {
+    check_project(&[("CompPoly", include_str!("fixtures/check_match_message.lean"))]);
+}
+
+/// Records Lean code drops with an environment leave the module's log before later ones: those stay in the states.
+#[test]
+fn grind_attribute_after_dropped_records() {
+    check_project(&[("CompPoly", include_str!("fixtures/grind_attr_after_dropped_records.lean"))]);
 }
 
 /// A project module that imports only Lean sees Lean's notations alone, as stock does, though modules of its project
