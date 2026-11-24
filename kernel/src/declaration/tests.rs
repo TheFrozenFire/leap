@@ -1529,3 +1529,151 @@ fn typed_theorems_redeclare_by_value_fingerprint() {
     let error = i.declare(theorem(other)).unwrap_err();
     assert!(error.to_string().contains("conflicting duplicate"), "{error}");
 }
+
+/// Declares
+///
+/// ```text
+/// inductive U : Type | u
+/// inductive Q : U → Prop | mk (n : U) : Q n
+/// def G (q : Q U.u) : Type 1 := Q.rec (fun _ _ => Type 1) (fun _ => Type → Type) U.u q
+/// def K (_ : Type) : Type := U
+/// inductive Cell (A : Type) : Type | mk : A → Cell A
+/// inductive Tree (q : Q U.u) (x : G q) (y : U) : Type
+/// | mk : (q : Q U.u) → (x : G (Q.mk U.u)) → (y : K third) → [Cell (Tree q x y) →] Tree q x y
+/// ```
+///
+/// and returns the verdict on `Tree`, whose constructor takes the `Cell` field
+/// when `nested`. `third` is `x U` when `applied`, and `U` otherwise.
+///
+/// The constructor's second parameter type converts with the former's by
+/// proof irrelevance, but only the constructor's reduces to a function type:
+/// `Q.rec` has no rule for the local `q`, and `Q` has an index and a field,
+/// so neither K nor structure eta gives it one. `x U` is therefore typed at
+/// the constructor's own second parameter and not at the former's.
+fn tree_over_stuck_parameter(nested: bool, applied: bool) -> (i32, String) {
+    let mut input = input();
+    let one = input.t.succ(0);
+    let two = input.t.succ(one);
+    let three = input.t.succ(two);
+    let prop = input.t.node(Node::Sort(0));
+    let ty = input.t.node(Node::Sort(one));
+    let ty1 = input.t.node(Node::Sort(two));
+    let b0 = input.t.node(Node::Bound(0));
+    let b1 = input.t.node(Node::Bound(1));
+    let b2 = input.t.node(Node::Bound(2));
+    let b3 = input.t.node(Node::Bound(3));
+    let block = |params, types| Declaration::Inductive(InductiveBlock { params, types });
+
+    let u = input.env.name("U");
+    let u_mk = input.env.str_name(u, "u");
+    let ut = input.t.constant(u, &[]);
+    input
+        .declare(block(0, vec![ind(sig(u, &[], ty), vec![ctor(u_mk, &[], ut, 0)])]))
+        .unwrap();
+    let u_mk = input.t.constant(u_mk, &[]);
+
+    let q = input.env.name("Q");
+    let q_mk = input.env.str_name(q, "mk");
+    let qt = input.t.constant(q, &[]);
+    let q_ty = input.t.node(Node::Pi(ut, prop));
+    let q_n = input.t.app(qt, b0);
+    let q_mk_ty = input.t.node(Node::Pi(ut, q_n));
+    let mut q_ind = ind(sig(q, &[], q_ty), vec![ctor(q_mk, &[], q_mk_ty, 1)]);
+    q_ind.indices = 1;
+    input.declare(block(0, vec![q_ind])).unwrap();
+    input.flush().unwrap();
+    let q_rec = input.env.str_name(q, "rec");
+    assert!(matches!(
+        input.env.get(q_rec).unwrap().kind,
+        Kind::Recursor { k: false, .. }
+    ));
+    let q_rec = input.t.constant(q_rec, &[three]);
+    let q_mk = input.t.constant(q_mk, &[]);
+    let q_u = input.t.app(qt, u_mk);
+    let proof = input.t.app(q_mk, u_mk);
+
+    let motive = input.t.node(Node::Lam(q_n, ty1));
+    let motive = input.t.node(Node::Lam(ut, motive));
+    let arrow = input.t.node(Node::Pi(ty, ty));
+    let minor = input.t.node(Node::Lam(ut, arrow));
+    let g_value = input.t.apps(q_rec, &[motive, minor, u_mk, b0]);
+    let g_value = input.t.node(Node::Lam(q_u, g_value));
+    let g_ty = input.t.node(Node::Pi(q_u, ty1));
+    let g = input.env.name("G");
+    let k_value = input.t.node(Node::Lam(ty, ut));
+    let k = input.env.name("K");
+    for (name, ty, value) in [(g, g_ty, g_value), (k, arrow, k_value)] {
+        input
+            .declare(Declaration::Definition {
+                signature: sig(name, &[], ty),
+                value,
+                hints: Hints::Regular(1),
+                safety: Safety::Safe,
+            })
+            .unwrap();
+    }
+    let g = input.t.constant(g, &[]);
+    let k = input.t.constant(k, &[]);
+
+    let cell = input.env.name("Cell");
+    let cell_mk = input.env.str_name(cell, "mk");
+    let ct = input.t.constant(cell, &[]);
+    let cell_mk_ty = input.t.app(ct, b1);
+    let cell_mk_ty = input.t.node(Node::Pi(b0, cell_mk_ty));
+    let cell_mk_ty = input.t.node(Node::Pi(ty, cell_mk_ty));
+    input
+        .declare(block(1, vec![ind(sig(cell, &[], arrow), vec![ctor(cell_mk, &[], cell_mk_ty, 1)])]))
+        .unwrap();
+    input.flush().unwrap();
+
+    let tree = input.env.name("Tree");
+    let tree_mk = input.env.str_name(tree, "mk");
+    let tt = input.t.constant(tree, &[]);
+    let g_q = input.t.app(g, b0);
+    let tree_ty = input.t.node(Node::Pi(ut, ty));
+    let tree_ty = input.t.node(Node::Pi(g_q, tree_ty));
+    let tree_ty = input.t.node(Node::Pi(q_u, tree_ty));
+    let result = if nested {
+        let own = input.t.apps(tt, &[b2, b1, b0]);
+        let children = input.t.app(ct, own);
+        let result = input.t.apps(tt, &[b3, b2, b1]);
+        input.t.node(Node::Pi(children, result))
+    } else {
+        input.t.apps(tt, &[b2, b1, b0])
+    };
+    let third = if applied { input.t.app(b0, ut) } else { ut };
+    let third = input.t.app(k, third);
+    let second = input.t.app(g, proof);
+    let mk_ty = input.t.node(Node::Pi(third, result));
+    let mk_ty = input.t.node(Node::Pi(second, mk_ty));
+    let mk_ty = input.t.node(Node::Pi(q_u, mk_ty));
+    let declared = input.declare(block(
+        3,
+        vec![ind(
+            sig(tree, &[], tree_ty),
+            vec![ctor(tree_mk, &[], mk_ty, u32::from(nested))],
+        )],
+    ));
+    verdict(&mut input, declared)
+}
+
+#[test]
+fn constructor_parameter_domains_are_typed_at_the_former_parameters() {
+    for nested in [false, true] {
+        // The first two parameter comparisons pass, the second one between
+        // different terms, and so does a third whose domain `K U` is a type
+        // at the former's parameters.
+        assert_eq!(
+            tree_over_stuck_parameter(nested, false),
+            (0, String::new()),
+            "nested: {nested}"
+        );
+        // `K (x U)` converts with `U`, but `x U` has no type at `x : G q`.
+        let (code, message) = tree_over_stuck_parameter(nested, true);
+        assert_ne!(code, 0, "nested: {nested}");
+        assert!(
+            message.contains("function type expected"),
+            "nested: {nested}: {message}"
+        );
+    }
+}
