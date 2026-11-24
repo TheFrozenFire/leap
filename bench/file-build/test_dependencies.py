@@ -60,3 +60,6 @@ class Inputs(unittest.TestCase):
             (src / 'LakeMain.lean').write_text('')
             self.assertTrue(owns('lake', src, 'LakeMain'))
             self.assertFalse(owns('lean', src, 'LakeMain'))
+            (src / 'LeanExport').mkdir()
+            (src / 'LeanExport/Parse.lean').write_text('')
+            self.assertTrue(owns('lean', src, 'LeanExport.Parse'))

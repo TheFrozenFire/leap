@@ -15,8 +15,9 @@ ROOT = HERE.parent.parent
 SCRATCH = Path(os.environ.get('SCRATCH', Path.home() / 'code/leap-scratch'))
 LEAN = Path.home() / '.elan/toolchains/leanprover--lean4---v4.35.0/bin/lean'
 CORE = {'init': 'Init', 'std': 'Std', 'lean': 'Lean', 'lake': 'Lake'}
-# The first name components of each core package's modules: Lake's executable's root module is `LakeMain`.
-CORE_ROOTS = {'init': {'Init'}, 'std': {'Std'}, 'lean': {'Lean'}, 'lake': {'Lake', 'LakeMain'}}
+# The first name components of each core package's modules: Lean's include the `LeanExport` library (which Lake's CLI
+# uses), and Lake's its executable's root module `LakeMain`.
+CORE_ROOTS = {'init': {'Init'}, 'std': {'Std'}, 'lean': {'Lean', 'LeanExport'}, 'lake': {'Lake', 'LakeMain'}}
 CORE_MODULE_ROOTS = set().union(*CORE_ROOTS.values())
 CORE_ROOT = SCRATCH / 'projects/lean4-core'
 # Lean's and Lake's own sources are the toolchain's, the same version as the pinned Init and Std.
