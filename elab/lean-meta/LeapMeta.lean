@@ -2812,6 +2812,11 @@ unsafe def congrKindsEntries (env : Environment) (n : Name) (kinds : Array Strin
   let kinds ← IO.ofExcept (kinds.mapM congrKindOfString)
   return #[recordEntry congrKindsExt.name (n, kinds)]
 
+/-- `congrKindsExt.insert` of a congruence theorem the native elaborator realized for Lean code, as the reserved-name
+action's `modifyEnv` does. -/
+def publishCongrKinds (env : Environment) (n : Name) (kinds : Array String) : IO Environment := do
+  return congrKindsExt.insert env n (← IO.ofExcept (kinds.mapM congrKindOfString))
+
 /-- A functional induction principle's correspondence with its function. None for a principle `env` lacks. -/
 unsafe def funIndInfoEntries (env : Environment) (n funName : Name) (levelMask : Array Bool) (params : Array String) :
     IO (Array RecordEntry) := do
