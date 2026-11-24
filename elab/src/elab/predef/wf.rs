@@ -12,6 +12,7 @@ use crate::core::Core;
 use crate::env::{Const, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
+use crate::meta::msg_data::MsgData;
 use crate::meta::{MKind, R, Transparency, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
@@ -214,19 +215,25 @@ impl<C: Core> Elab<C> {
             let r = (|| {
                 let (xs, codomain) = self.forall_bounded(mt, arities[i]);
                 if xs.iter().any(|&x| self.has_local(codomain, x)) {
-                    return err(format!(
-                        "The termination measure's type must not depend on the function's varying parameters, but {}'s termination measure does",
-                        self.m.st_ref().names.display(names[i])
-                    ));
+                    return self.with_ref(&m.ref_, |me| me.throw_msg(crate::md![
+                        "The termination measure's type must not depend on the function's varying parameters, but ",
+                        MsgData::Name(names[i]), "'s termination measure does:", MsgData::indent_expr(mt),
+                        "\nTry using `sizeOf` explicitly",
+                    ]));
                 }
                 Ok(codomain)
             })();
             self.m.set_lctx(saved);
             codomains.push(r?);
         }
-        for &c in &codomains[1..] {
-            if !self.is_def_eq_guarded(codomains[0], c) {
-                return err("The termination measures of mutually recursive functions must have the same return type");
+        for i in 1..codomains.len() {
+            if !self.is_def_eq_guarded(codomains[0], codomains[i]) {
+                return self.with_ref(&measures[i].ref_, |me| me.throw_msg(crate::md![
+                    "The termination measures of mutually recursive functions must have the same return type, but the termination measure of ",
+                    MsgData::Name(names[0]), " has type", MsgData::indent_expr(codomains[0]),
+                    "\nwhile the termination measure of ", MsgData::Name(names[i]), " has type", MsgData::indent_expr(codomains[i]),
+                    "\nTry using `sizeOf` explicitly",
+                ]));
             }
         }
         Ok(codomains[0])

@@ -405,6 +405,12 @@ impl<C: Core> Elab<C> {
     fn structural_recursion(&mut self, clique: &[PreDef], measures: &[Option<termination::TerminationMeasure>], target: Name, group: &mut PreDefGroup) -> R<Option<Elaborated>> {
         let mut out = None;
         let nr = self.structural_non_rec(clique, measures)?;
+        // `reportTermMeasure`.
+        for (p, &pos) in clique.iter().zip(&nr.rec_arg_pos) {
+            if let Some(by_q) = &p.termination.by_q {
+                self.report_termination_measure(&p.ref_, Some(by_q), p.value, p.value, Some(pos), p.termination.extra_params)?;
+            }
+        }
         let names: Vec<Name> = clique.iter().map(|p| p.name).collect();
         let info = std::rc::Rc::new(fun_ind::RecEqnInfo::Structural { decl_names: names.clone(), rec_arg_pos: nr.rec_arg_pos.clone(), perms: nr.perms.clone() });
         let all = Block::of(names[0], names.clone());

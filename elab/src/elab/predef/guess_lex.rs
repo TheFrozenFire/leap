@@ -647,7 +647,9 @@ impl<C: Core> Elab<C> {
         }).collect();
         let mutual = self.generate_measures(&measuress.iter().map(|m| m.len()).collect::<Vec<_>>())?;
         if mutual.len() == 1 {
-            return self.to_termination_measures(preds, perms, &param_names, &measuress, &mutual);
+            let measures = self.to_termination_measures(preds, perms, &param_names, &measuress, &mutual)?;
+            self.report_termination_measures(preds, &measures)?;
+            return Ok(measures);
         }
         let decr: Vec<Option<Syntax>> = preds.iter().map(|p| p.termination.decreasing_by.as_ref().map(|ref_| ref_.arg(1))).collect();
         let mut cache: Vec<rustc_hash::FxHashMap<(usize, usize), Rel>> = (0..rcs.len()).map(|_| Default::default()).collect();
@@ -707,7 +709,19 @@ impl<C: Core> Elab<C> {
             acc.push(measures.remove(mi));
             todo = rest;
         }
-        self.to_termination_measures(preds, perms, &param_names, &measuress, &acc)
+        let measures = self.to_termination_measures(preds, perms, &param_names, &measuress, &acc)?;
+        self.report_termination_measures(preds, &measures)?;
+        Ok(measures)
+    }
+
+    /// Lean's `reportTerminationMeasures`.
+    fn report_termination_measures(&mut self, preds: &[PreDef], measures: &[TerminationMeasure]) -> R<()> {
+        for (p, m) in preds.iter().zip(measures) {
+            if p.termination.by_q.is_some() || self.m.opts().show_inferred_termination_by {
+                self.report_termination_measure(&p.ref_, p.termination.by_q.as_ref(), p.value, m.fn_, None, p.termination.extra_params)?;
+            }
+        }
+        Ok(())
     }
 }
 
