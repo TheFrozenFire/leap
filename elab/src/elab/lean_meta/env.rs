@@ -40,6 +40,7 @@ impl ImageEntryTable {
 #[path = "env/realize.rs"]
 mod realize;
 
+#[derive(Clone)]
 pub(super) struct Checkpoint(realize::View);
 
 pub(super) fn checkpoint(exts: &mut Exts) -> Checkpoint {
@@ -54,6 +55,11 @@ pub(super) fn checkpoint_is_current(exts: &Exts, saved: &Checkpoint) -> bool {
 pub(super) fn restore_checkpoint(exts: &mut Exts, saved: Option<&Checkpoint>) {
     let mut view = saved.map_or_else(realize::View::default, |s| s.0.clone());
     view.swap(exts);
+}
+
+/// Make `saved`'s view the current one and keep the current one in `saved`: swapping again goes back.
+pub(super) fn swap_checkpoint(exts: &mut Exts, saved: &mut Checkpoint) {
+    saved.0.swap(exts);
 }
 mod async_consts;
 mod compiler;
