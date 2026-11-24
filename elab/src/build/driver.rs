@@ -84,8 +84,12 @@ impl Trace {
     }
 
     /// The units of `module` from its status row's `instructions` and its kernel worker's: elaboration is the rest of
-    /// the module's total, apart from the comparison with stock, which is not build work.
-    fn module(&mut self, module: &str, imports: &[&str], instructions: &serde_json::Value, kernel: u64) {
+    /// the module's total, apart from the comparison with stock, which is not build work. Each unit also gets the
+    /// diagnostics of the thread or process that ran it ([`crate::instr::diagnostics`]: user and kernel cycles, kernel
+    /// instructions): `check` the kernel worker's, the main thread's stages theirs in proportion to their
+    /// instructions, and `native`, which runs in child processes, none.
+    fn module(&mut self, module: &str, imports: &[&str], instructions: &serde_json::Value, kernel: u64, main_diagnostics: [u64; 3],
+              kernel_diagnostics: [u64; 3]) {
         let get = |key: &str| instructions[key].as_u64().unwrap_or(0);
         let (compile, native, write) = (get("compile"), get("targetLLVM"), get("write"));
         let elaborate = get("total").saturating_sub(kernel + compile + write + get("compare"));
@@ -99,7 +103,18 @@ impl Trace {
             ("native", native, vec![unit("elaborate")], &json!(null)),
             ("write", write, vec![unit("elaborate"), unit("check"), unit("compile"), unit("native")], &main),
         ] {
-            self.write(&json!({"unit": unit(stage), "module": module, "stage": stage, "instructions": n, "after": after, "resource": resource}));
+            let mut record = json!({"unit": unit(stage), "module": module, "stage": stage, "instructions": n, "after": after, "resource": resource});
+            let diagnostics = match stage {
+                "check" => Some(kernel_diagnostics),
+                "native" => None,
+                _ => Some(main_diagnostics.map(|d| (d as u128 * n as u128 / (elaborate + compile + write).max(1) as u128) as u64)),
+            };
+            if let Some([cycles_user, cycles_kernel, instructions_kernel]) = diagnostics {
+                record["cyclesUser"] = json!(cycles_user);
+                record["cyclesKernel"] = json!(cycles_kernel);
+                record["instructionsKernel"] = json!(instructions_kernel);
+            }
+            self.write(&record);
         }
     }
 }
@@ -328,6 +343,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let llvm_start = crate::elab::lean_meta::target_llvm_instructions::<crate::meta::Meta>();
         let module_start = crate::instr::count_with_workers();
         let kernel_start = crate::instr::background();
+        let diagnostics_start = (crate::instr::diagnostics(), crate::instr::background_diagnostics());
         let mut stages = Stages::default();
         let start = cx.e.m.env.len();
         let prior_fault = failure.and_then(|f| f.build.as_ref().or(f.stand_in.as_ref()));
@@ -445,7 +461,11 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         }
         std::io::Write::write_all(&mut status, format!("{line}\n").as_bytes()).expect("write status");
         let imports: Vec<&str> = project_imports().map(|j| layout.names[j].as_str()).collect();
-        trace.module(m, &imports, &line["instructions"], crate::instr::background() - kernel_start);
+        let (main_start, kernel_diagnostics_start) = diagnostics_start;
+        let (main_end, kernel_end) = (crate::instr::diagnostics(), crate::instr::background_diagnostics());
+        trace.module(m, &imports, &line["instructions"], crate::instr::background() - kernel_start,
+                     std::array::from_fn(|i| main_end[i].saturating_sub(main_start[i])),
+                     std::array::from_fn(|i| kernel_end[i].saturating_sub(kernel_diagnostics_start[i])));
         if let Some(stripe) = &stripe {
             if let Some(row) = cached {
                 if line["status"] != row["status"] || line["standIn"] != row["standIn"] {

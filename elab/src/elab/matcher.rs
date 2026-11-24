@@ -2215,6 +2215,7 @@ impl<C: Core> Elab<C> {
         if !cl.mvar_decls.is_empty() {
             decls.extend(cl.mvar_decls.iter().cloned());
             args.extend(cl.mvar_args.iter().copied());
+            (decls, args) = self.closure_sort_decls(decls, args)?;
         }
         let lets: Vec<ClosureDecl> = cl.let_decls.iter().rev().cloned().collect();
         let ty = self.closure_binding(false, &decls, &lets, ty2);
@@ -2444,6 +2445,57 @@ impl<C: Core> Elab<C> {
     }
 
     /// `Closure.mkBinding`: the declarations abstracted around `b`.
+    /// Lean's `Closure.sortDecls`: the variables abstracted for metavariables, which follow those abstracted for free
+    /// variables, inserted where their dependencies require, each variable after the variables its type mentions (in
+    /// the order they occur).
+    fn closure_sort_decls(&mut self, decls: Vec<ClosureDecl>, args: Vec<Expr>) -> R<(Vec<ClosureDecl>, Vec<Expr>)> {
+        let index: FxHashMap<u32, usize> = decls.iter().enumerate().map(|(i, d)| (d.id, i)).collect();
+        let mut temp = rustc_hash::FxHashSet::default();
+        let mut done = rustc_hash::FxHashSet::default();
+        let mut order = Vec::with_capacity(decls.len());
+        for d in &decls {
+            self.closure_sort_visit(d.id, &decls, &index, &mut temp, &mut done, &mut order)?;
+        }
+        let sorted_args = order.iter().map(|&i| args[i]).collect();
+        let sorted = order.iter().map(|&i| decls[i].clone()).collect();
+        Ok((sorted, sorted_args))
+    }
+
+    fn closure_sort_visit(&mut self, id: u32, decls: &[ClosureDecl], index: &FxHashMap<u32, usize>, temp: &mut rustc_hash::FxHashSet<u32>,
+        done: &mut rustc_hash::FxHashSet<u32>, order: &mut Vec<usize>) -> R<()> {
+        let Some(&i) = index.get(&id) else { return Ok(()) };
+        if done.contains(&id) {
+            return Ok(());
+        }
+        if !temp.insert(id) {
+            return crate::meta::err("cycle detected in sorting abstracted variables");
+        }
+        let mut fvars = Vec::new();
+        self.preorder_fvars(decls[i].ty, &mut rustc_hash::FxHashSet::default(), &mut fvars);
+        for x in fvars {
+            self.closure_sort_visit(x, decls, index, temp, done, order)?;
+        }
+        order.push(i);
+        done.insert(id);
+        Ok(())
+    }
+
+    /// The free variables of `e` in the order of `Expr.forEach'`: each subterm once, a node before its children,
+    /// left to right.
+    fn preorder_fvars(&self, e: Expr, seen: &mut rustc_hash::FxHashSet<Expr>, out: &mut Vec<u32>) {
+        if !self.m.st_ref().has_fvar(e) || !seen.insert(e) {
+            return;
+        }
+        match self.m.st_ref().get(e) {
+            E::FVar(x) => out.push(x),
+            E::App(f, a) => { self.preorder_fvars(f, seen, out); self.preorder_fvars(a, seen, out); }
+            E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => { self.preorder_fvars(d, seen, out); self.preorder_fvars(b, seen, out); }
+            E::Let(_, t, v, b, _) => { self.preorder_fvars(t, seen, out); self.preorder_fvars(v, seen, out); self.preorder_fvars(b, seen, out); }
+            E::MData(_, x) | E::Proj(_, _, x) => self.preorder_fvars(x, seen, out),
+            _ => {}
+        }
+    }
+
     fn closure_binding(&mut self, lambda: bool, decls: &[ClosureDecl], lets: &[ClosureDecl], b: Expr) -> Expr {
         let all: Vec<&ClosureDecl> = decls.iter().chain(lets.iter()).collect();
         let ids: Vec<u32> = all.iter().map(|d| d.id).collect();
