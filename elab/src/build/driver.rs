@@ -101,7 +101,8 @@ impl Trace {
             ("check", kernel, ready, &checker),
             ("compile", compile, vec![unit("elaborate")], &main),
             ("native", native, vec![unit("elaborate")], &json!(null)),
-            ("write", write, vec![unit("elaborate"), unit("check"), unit("compile"), unit("native")], &main),
+            // The native code compiles on other threads, which the module's write does not wait for.
+            ("write", write, vec![unit("elaborate"), unit("check"), unit("compile")], &main),
         ] {
             let mut record = json!({"unit": unit(stage), "module": module, "stage": stage, "instructions": n, "after": after, "resource": resource});
             let cpu = match stage {
