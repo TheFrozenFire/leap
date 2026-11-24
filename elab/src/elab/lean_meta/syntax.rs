@@ -105,7 +105,7 @@ pub fn native_name<C: Core>(h: &mut MetaHost<C>, o: O) -> Name {
 }
 
 /// Whether native name `n` has the components of the Lean name `o` (borrowed), as `native_name` makes them.
-fn same_name(names: &crate::name::Names, mut n: Name, mut o: O) -> bool {
+pub(super) fn same_name(names: &crate::name::Names, mut n: Name, mut o: O) -> bool {
     loop {
         if is_scalar(o) || n.is_anon() {
             return is_scalar(o) && n.is_anon();
