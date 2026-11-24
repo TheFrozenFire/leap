@@ -5,7 +5,8 @@ import sys
 
 here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here.parent))
-from performance import LIMITS, compare, files, own, peak_module, project_changes, regression, stock_allowance, stock_costs
+from performance import (LIMITS, compare, files, memory_trade, own, peak_module, project_changes, regression,
+                         stock_allowance, stock_costs)
 
 out = Path(sys.argv[1])
 before, after = files(out / 'reference'), files(out)
@@ -45,6 +46,8 @@ for project, targets in want.items():
             if metric == 'memory':
                 print(f'    peak while building {peak_module(out / "files" / project)} '
                       f'(reference: {peak_module(out / "reference" / "files" / project)})')
+                if trade := costs.get(memory_trade(project)):
+                    print(f'    memory trade: peak up to {trade[0]:,} bytes accepted. {trade[1]}')
             bad += failed
 
     deltas = list(compare(before, after, {project}))

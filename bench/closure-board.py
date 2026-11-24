@@ -4,9 +4,10 @@ dependencies included, built end to end on our stack, from the newest results on
 
 Each module's own build comes from the newest result that built it: the project's own modules from the newest
 validation whose file build of the project completed (validate/RUN/files/PROJECT/status.jsonl), and every dependency
-module from the most recently completed dependency part whose plan owns it (core: Init and Std; lean: Init, Std, Lean
-and Lake; small: the libraries below Mathlib; mathlib: Mathlib's import closure of the projects), in any run under
-validate-deps named MMDD-HHMM-SHA with the lane's layout (RUN/revision, RUN/PART from deps-part.sh, RUN/PART.done).
+module from the newest completed dependency part whose plan owns it (core: Init and Std; lean: Init, Std, Lean and
+Lake; small: the libraries below Mathlib; mathlib: Mathlib's import closure of the projects), in any run under
+validate-deps named MMDD-HHMM-SHA with the lane's layout (RUN/revision, RUN/PART from deps-part.sh, RUN/PART.done):
+the part built at the newest revision (by its commit time), and among parts of one revision the last to complete.
 A part builds on stock's outputs below its own layer, so a module is ours when its own build is built and compatible
 with stock, and ours end to end when every module of its import closure is ours too. Per package: the closure's
 modules, those built on own imports, compatible on own imports and ours end to end, and the results they came from
@@ -20,9 +21,11 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 SCRATCH = Path(os.environ.get('SCRATCH', Path.home() / 'code/leap-scratch'))
+REPO = Path(__file__).resolve().parent.parent
 PARTS = ('core', 'lean', 'mathlib', 'small')
 RUN = re.compile(r'^\d{4}-\d{4}-[0-9a-f]{7,}$')
 
@@ -65,6 +68,13 @@ def validations(project):
     return sorted(result)
 
 
+def commit_time(revision, times={}):
+    if revision not in times:
+        times[revision] = int(subprocess.run(['git', '-C', str(REPO), 'show', '-s', '--format=%ct', revision],
+                                             capture_output=True, text=True, check=True).stdout)
+    return times[revision]
+
+
 def part_modules(run, part):
     """Module -> (package, status row) of one dependency part, by its plan's owners.json."""
     d = SCRATCH / 'validate-deps' / run / part
@@ -85,7 +95,7 @@ def closure(project, validation, parts, cache):
     own = f'validate/{run}'
     sources = {own: {'revision': revision, 'time': when}}
     module = {m: (project, r, own) for m, r in statuses(SCRATCH / 'validate' / run / 'files' / project / 'status.jsonl').items()}
-    for when, run, part, revision in sorted(parts, reverse=True):
+    for when, run, part, revision in sorted(parts, key=lambda p: (commit_time(p[3]), p[0], p[1], p[2]), reverse=True):
         key = f'{run}/{part}'
         if key not in cache:
             cache[key] = part_modules(run, part)

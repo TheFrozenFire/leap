@@ -43,9 +43,8 @@ def measured(command, cwd, env, log):
 def ours(p, n):
     d = out / f'ours-{p}-{n}'
     shutil.rmtree(d, ignore_errors=True)
-    # The build's lane count (module-level parallelism) at 8 cores.
-    env = dict(os.environ, LEAP_BUILD_LANES='8')
-    result = measured(['bash', str(here / 'validate-part.sh'), str(tree), str(d), f'files-{p}'], tree, env, d.with_suffix('.log'))
+    # The build's own lane rule: on the 8 CPUs it runs on, 8 lanes.
+    result = measured(['bash', str(here / 'validate-part.sh'), str(tree), str(d), f'files-{p}'], tree, dict(os.environ), d.with_suffix('.log'))
     files = d / 'files' / p
     for f in files.iterdir():
         if f.name not in ('trace.jsonl', 'status.jsonl', 'memory.json'):

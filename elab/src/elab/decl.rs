@@ -1115,7 +1115,8 @@ impl<C: Core> Elab<C> {
                     // `namespace A` registers it (`addNamespace`).
                     self.register_namespace(ns)?;
                 }
-                self.m.set_unification_hint_scope(self.scope.unification_hint_scope.shared());
+                // The namespace's scoped instances and unification hints, in force for the declaration.
+                self.scope.sync(&mut self.m);
             }
             self.decl_short = self.short_decl_name(&decl_id, id, namespaced, stx.arg(0).arg(3).has_atom("protected"))?;
         }
