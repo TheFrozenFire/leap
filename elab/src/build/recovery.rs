@@ -143,41 +143,165 @@ fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
         fs::write(work.join("skips.json"), serde_json::to_vec(&failures)?)?;
         let oom_before = if striped { oom_kills() } else { None };
         let (result, timed_out) = wait_for_worker(&mut worker, &active_file)?;
-        let code = result.code().unwrap_or_else(|| 128 + result.signal().unwrap_or(0));
-        // The runtime's diagnostic SIGSEGV handler exits with 128 + SIGSEGV.
-        // A cancellation or an external kill still terminates the entire build.
-        let cause = if timed_out { Cause::Timeout } else { match (result.signal(), result.code()) {
-            (Some(libc::SIGKILL), _) if oom_before.zip(oom_kills()).is_some_and(|(a, b)| b > a) => Cause::OutOfMemory,
-            (Some(libc::SIGABRT), _) | (None, Some(101)) if panic_file.exists() => Cause::Panic(fs::read_to_string(&panic_file)?),
-            (Some(sig @ (libc::SIGSEGV | libc::SIGBUS | libc::SIGABRT | libc::SIGFPE | libc::SIGILL)), _) => Cause::Signal(sig),
-            (None, Some(n)) if n == 128 + libc::SIGSEGV => Cause::Signal(libc::SIGSEGV),
-            _ => {
-                if !result.success() { eprintln!("file build worker terminated: {result}"); }
-                return Ok(code);
-            }
-        }};
-        let bytes = match fs::read(&active_file) {
-            Ok(bytes) => bytes,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                eprintln!("file build worker crashed outside an active module: {}", cause.reason());
-                return Ok(code);
-            }
-            Err(err) => return Err(err),
-        };
-        let Position { module, phase } = serde_json::from_slice(&bytes)?;
-        let failure = failures.entry(module.clone()).or_default();
-        let (slot, stage) = match phase {
-            Phase::Build => (&mut failure.build, "build"),
-            Phase::Restore => (&mut failure.restore, "checkpoint restore"),
-            Phase::StandIn => (&mut failure.stand_in, "stand-in"),
-        };
-        if slot.is_some() {
-            eprintln!("module {module}: repeated fault during {stage}: {}", cause.reason());
+        if let Some(code) = replay_after(result, timed_out, oom_before, &panic_file, &active_file, &mut failures, out)? {
             return Ok(code);
         }
-        eprintln!("module {module}: {} during {stage}, replaying file build: {}", cause.stage(), cause.reason());
-        *slot = Some(cause);
-        remove_outputs(out, &module)?;
+    }
+}
+
+/// After a build process ended: its exit code when the build ends with it, or none when the module it faulted in is
+/// recorded and the build replays without it.
+fn replay_after(result: ExitStatus, timed_out: bool, oom_before: Option<u64>, panic_file: &Path, active_file: &Path,
+    failures: &mut Failures, out: &Path) -> std::io::Result<Option<i32>> {
+    let code = result.code().unwrap_or_else(|| 128 + result.signal().unwrap_or(0));
+    // The runtime's diagnostic SIGSEGV handler exits with 128 + SIGSEGV.
+    // A cancellation or an external kill still terminates the entire build.
+    let cause = if timed_out { Cause::Timeout } else { match (result.signal(), result.code()) {
+        (Some(libc::SIGKILL), _) if oom_before.zip(oom_kills()).is_some_and(|(a, b)| b > a) => Cause::OutOfMemory,
+        (Some(libc::SIGABRT), _) | (None, Some(101)) if panic_file.exists() => Cause::Panic(fs::read_to_string(panic_file)?),
+        (Some(sig @ (libc::SIGSEGV | libc::SIGBUS | libc::SIGABRT | libc::SIGFPE | libc::SIGILL)), _) => Cause::Signal(sig),
+        (None, Some(n)) if n == 128 + libc::SIGSEGV => Cause::Signal(libc::SIGSEGV),
+        _ => {
+            if !result.success() { eprintln!("file build worker terminated: {result}"); }
+            return Ok(Some(code));
+        }
+    }};
+    let bytes = match fs::read(active_file) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("file build worker crashed outside an active module: {}", cause.reason());
+            return Ok(Some(code));
+        }
+        Err(err) => return Err(err),
+    };
+    let Position { module, phase } = serde_json::from_slice(&bytes)?;
+    let failure = failures.entry(module.clone()).or_default();
+    let (slot, stage) = match phase {
+        Phase::Build => (&mut failure.build, "build"),
+        Phase::Restore => (&mut failure.restore, "checkpoint restore"),
+        Phase::StandIn => (&mut failure.stand_in, "stand-in"),
+    };
+    if slot.is_some() {
+        eprintln!("module {module}: repeated fault during {stage}: {}", cause.reason());
+        return Ok(Some(code));
+    }
+    eprintln!("module {module}: {} during {stage}, replaying file build: {}", cause.stage(), cause.reason());
+    *slot = Some(cause);
+    remove_outputs(out, &module)?;
+    Ok(None)
+}
+
+/// A build's lanes: their number, the directory of their outputs, and the checkpoints they share.
+pub(super) struct Lanes {
+    pub count: usize,
+    pub root: PathBuf,
+    pub checkpoints: PathBuf,
+}
+
+pub(super) enum Fork {
+    /// The lanes' parent, once every lane ended: the build's exit code.
+    Parent(i32),
+    /// A lane process, with its index.
+    Lane(usize),
+}
+
+static IN_LANE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether this process is a lane forked by [`fork_lanes`].
+pub(super) fn in_lane() -> bool { IN_LANE.load(std::sync::atomic::Ordering::Relaxed) }
+
+/// Fork the lanes from this process, which holds the loaded dependencies they share, and supervise them: a lane that
+/// faults in a module is forked afresh to replay without it. The parent stays single-threaded and samples the memory
+/// of the whole build into OUT. `startup` is the shared load's instructions and cycles, the build's first unit.
+pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64)) -> Fork {
+    // fork() copies only the calling thread, so no other may run: the process's main thread waits for this one (the
+    // stack thread, `crate::stack::run`) to end and holds no lock meanwhile, and the event loop of Lean's tasks,
+    // whose file descriptors the lanes would share, does not exist yet.
+    let me = unsafe { libc::gettid() };
+    let main = std::process::id() as libc::pid_t;
+    let threads: Vec<libc::pid_t> = fs::read_dir("/proc/self/task").expect("this process's threads").flatten()
+        .filter_map(|t| t.file_name().to_str()?.parse().ok()).collect();
+    assert!(threads.iter().all(|&t| t == me || t == main), "threads besides the main one before forking lanes: {threads:?}");
+    assert!(!lean_rt::prims::uv::used(), "the event loop exists before forking lanes");
+    let unit = serde_json::json!({"unit": "startup", "module": null, "stage": "startup", "instructions": startup.0,
+        "cycles": startup.1, "after": [], "resource": null});
+    fs::write(lanes.root.join("startup.jsonl"), format!("{unit}\n")).expect("write the lanes' startup unit");
+    let mut recorder = super::memory::Recorder::new(out, false);
+    let works: Vec<PathBuf> = (0..lanes.count).map(|i| {
+        let work = lanes.root.join(format!(".recovery-{i}"));
+        fs::create_dir_all(&work).expect("create a lane's recovery directory");
+        work
+    }).collect();
+    let mut failures: Vec<Failures> = (0..lanes.count).map(|_| Failures::new()).collect();
+    let mut running: rustc_hash::FxHashMap<libc::pid_t, usize> = Default::default();
+    // Each lane's module in progress, since when, and the kernel's OOM kills when it was forked.
+    let mut watch: Vec<(Option<Position>, Instant, Option<u64>)> = (0..lanes.count).map(|_| (None, Instant::now(), None)).collect();
+    let mut codes = vec![None; lanes.count];
+    // In the lane: its index; in the parent: none, with the lane running.
+    let fork = |i: usize, failures: &Failures, running: &mut rustc_hash::FxHashMap<libc::pid_t, usize>,
+                watch: &mut (Option<Position>, Instant, Option<u64>)| -> Option<usize> {
+        let work = &works[i];
+        for f in ["active.json", "panic.txt"] { remove_if_present(&work.join(f)).expect("clear a lane's position"); }
+        fs::write(work.join("skips.json"), serde_json::to_vec(failures).expect("serialize skips")).expect("write a lane's skips");
+        *watch = (None, Instant::now(), oom_kills());
+        match unsafe { libc::fork() } {
+            -1 => panic!("fork a lane: {}", std::io::Error::last_os_error()),
+            0 => {
+                // A lane must not outlive the build.
+                if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } != 0 || unsafe { libc::getppid() } != main {
+                    unsafe { libc::_exit(1) };
+                }
+                IN_LANE.store(true, std::sync::atomic::Ordering::Relaxed);
+                // Each lane writes its own log, which the build's log takes whole once the lanes end: lanes writing to
+                // one log interleave within lines.
+                let log = fs::File::options().create(true).append(true).open(lanes.root.join(format!("{i}.log"))).expect("open a lane's log");
+                if unsafe { libc::dup2(std::os::fd::AsRawFd::as_raw_fd(&log), libc::STDERR_FILENO) } < 0 {
+                    panic!("redirect a lane's log: {}", std::io::Error::last_os_error());
+                }
+                // SAFETY: the lane is single-threaded.
+                unsafe {
+                    std::env::set_var("LEAP_BUILD_STRIPE", format!("{i}/{}", lanes.count));
+                    std::env::set_var("LEAP_BUILD_CHECKPOINTS", &lanes.checkpoints);
+                    std::env::set_var(RECOVERY, work);
+                }
+                Some(i)
+            }
+            pid => { running.insert(pid, i); None }
+        }
+    };
+    for i in 0..lanes.count {
+        if let Some(i) = fork(i, &failures[i], &mut running, &mut watch[i]) { return Fork::Lane(i); }
+    }
+    loop {
+        recorder.sample(main as u32);
+        let mut status = 0;
+        let pid = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
+        if pid < 0 { panic!("wait for the lanes: {}", std::io::Error::last_os_error()); }
+        if pid == 0 {
+            // A lane whose module makes no progress is stopped and replays without it.
+            for (&pid, &i) in &running {
+                let active = fs::read(works[i].join("active.json")).ok().and_then(|bytes| serde_json::from_slice::<Position>(&bytes).ok());
+                let (position, since, _) = &mut watch[i];
+                if active != *position { *position = active; *since = Instant::now(); }
+                else if position.is_some() && since.elapsed() >= MODULE_TIMEOUT { unsafe { libc::kill(pid, libc::SIGKILL) }; }
+            }
+            std::thread::sleep(super::memory::SAMPLE_INTERVAL);
+            continue;
+        }
+        let i = running.remove(&pid).expect("a lane process");
+        let (position, since, oom_before) = &watch[i];
+        let timed_out = position.is_some() && since.elapsed() >= MODULE_TIMEOUT;
+        let result = <ExitStatus as ExitStatusExt>::from_raw(status);
+        let replay = replay_after(result, timed_out, *oom_before, &works[i].join("panic.txt"), &works[i].join("active.json"),
+            &mut failures[i], &lanes.root.join(i.to_string())).expect("supervise a lane");
+        match replay {
+            Some(code) => codes[i] = Some(code),
+            None => if let Some(i) = fork(i, &failures[i], &mut running, &mut watch[i]) { return Fork::Lane(i); },
+        }
+        if codes.iter().all(Option::is_some) {
+            recorder.save(None);
+            return Fork::Parent(codes.into_iter().flatten().find(|&c| c != 0).unwrap_or(0));
+        }
     }
 }
 

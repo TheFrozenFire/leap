@@ -12,7 +12,7 @@ use std::process::{Command, ExitStatus};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
+pub(super) const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
 const FILE_PSS_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Each process's file-backed and shared PSS in bytes, and when it was read.
@@ -132,7 +132,7 @@ impl Peaks {
     }
 }
 
-struct Recorder {
+pub(super) struct Recorder {
     peaks: Peaks,
     module: Option<String>,
     module_peak: Option<u64>,
@@ -144,7 +144,7 @@ struct Recorder {
 }
 
 impl Recorder {
-    fn new(out: &Path, replay: bool) -> Self {
+    pub(super) fn new(out: &Path, replay: bool) -> Self {
         let path = out.join("memory.json");
         let peaks = if replay && path.exists() {
             serde_json::from_slice(&fs::read(&path).expect("previous memory peak")).expect("memory summary")
@@ -156,7 +156,7 @@ impl Recorder {
         recorder
     }
 
-    fn sample(&mut self, pid: u32) -> Memory {
+    pub(super) fn sample(&mut self, pid: u32) -> Memory {
         let (memory, processes) = capture(pid, &mut self.file_pss);
         self.sequence += 1;
         let sample = self.sequence;
@@ -172,7 +172,7 @@ impl Recorder {
         memory
     }
 
-    fn save(&self, command: Option<(&[String], ExitStatus)>) {
+    pub(super) fn save(&self, command: Option<(&[String], ExitStatus)>) {
         let mut data = serde_json::to_value(&self.peaks).expect("memory peaks");
         data["sampleIntervalMillis"] = (SAMPLE_INTERVAL.as_millis() as u64).into();
         if let Some((args, status)) = command {
