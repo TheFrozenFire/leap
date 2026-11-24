@@ -240,6 +240,8 @@ struct BoundConstants {
     /// Recent answers of `Exts::hidden_from`: an epoch, the log's length then, and the bound names its environments do
     /// not see.
     hidden: Vec<(usize, usize, crate::meta::BranchHidden)>,
+    /// The answer that hides nothing, shared.
+    none_hidden: crate::meta::BranchHidden,
 }
 
 impl std::ops::Deref for BoundConstants {
@@ -1563,11 +1565,16 @@ impl Exts {
     fn hidden_from(&mut self, seen: usize) -> crate::meta::BranchHidden {
         const KEPT: usize = 8;
         let len = self.added_at.log.len();
+        let (by, made) = self.added_at.seen_by;
+        let sees_all_by = self.epochs.sees(seen, by);
+        // Environments that see every binding: most of them, Lean code going on from where it was.
+        if sees_all_by && made == len {
+            return self.added_at.none_hidden.clone();
+        }
         if let Some(h) = self.added_at.hidden.iter().find(|h| h.0 == seen && h.1 == len) {
             return h.2.clone();
         }
-        let (by, made) = self.added_at.seen_by;
-        let mut base = self.epochs.sees(seen, by).then(|| (made, crate::meta::BranchHidden::default()));
+        let mut base = sees_all_by.then(|| (made, self.added_at.none_hidden.clone()));
         for h in &self.added_at.hidden {
             if h.1 <= len && base.as_ref().is_none_or(|b| h.1 > b.0) && self.epochs.sees(seen, h.0) {
                 base = Some((h.1, h.2.clone()));
@@ -1585,11 +1592,13 @@ impl Exts {
                 len
             }
         };
-        for &(_, n) in self.added_at.log.skip(from).iter() {
+        for i in from..len {
+            let n = self.added_at.log[i].1;
             if unseen(n, self) { hidden.insert(Name(n)); }
         }
         if hidden.is_empty() {
             self.added_at.seen_by = (seen, len);
+            return self.added_at.none_hidden.clone();
         }
         let hidden = crate::meta::BranchHidden::new(hidden);
         if self.added_at.hidden.len() == KEPT { self.added_at.hidden.remove(0); }
