@@ -1508,8 +1508,11 @@ impl crate::meta::Meta {
         let (xs, params, aux, inferred) = self.kernel_inputs(&[e], Some(e))?;
         // Keep let values rather than turning them into arbitrary assumptions.
         let ty = inferred.expect("inferred after validating the input");
+        // The locals' types may mention assigned metavariables, as the context's declarations are modulo assignments.
         let closed = self.mk_binding_ext(true, &xs, e, false, true, false)?;
+        let closed = self.instantiate_mvars(closed);
         let closed_ty = self.mk_binding_ext(false, &xs, ty, false, true, false)?;
+        let closed_ty = self.instantiate_mvars(closed_ty);
         let closed = self.st.strip_mdata(closed);
         let closed_ty = self.st.strip_mdata(closed_ty);
         if [closed, closed_ty].into_iter().any(|x| self.st.ex.has_fvar(x) || self.st.ex.has_any_mvar(x)) {
