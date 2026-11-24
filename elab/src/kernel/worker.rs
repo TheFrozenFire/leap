@@ -59,8 +59,8 @@ struct Response {
     result: Result<Vec<u8>, String>,
     report: Option<super::report::Report>,
     instructions: u64,
-    /// The worker's [`crate::instr::diagnostics`] since it started.
-    diagnostics: [u64; 3],
+    /// The worker's [`crate::instr::cpu_times`].
+    cpu: [u64; 2],
 }
 
 fn send<T: Serialize>(w: &mut impl Write, value: &T) -> Result<(), String> {
@@ -406,9 +406,9 @@ impl Worker {
 
     /// The outer result covers the protocol. The inner result is the kernel's check.
     fn read_done(&mut self) -> Result<Result<Vec<u8>, String>, String> {
-        let Response { result, report, instructions, diagnostics } = receive(&mut self.output)?;
+        let Response { result, report, instructions, cpu } = receive(&mut self.output)?;
         crate::instr::set_background(instructions);
-        crate::instr::set_background_diagnostics(diagnostics);
+        crate::instr::set_background_cpu_times(cpu);
         // The last refusal's exception stays until it is taken: an `addAsAxiom` checked after the refusal does not
         // clear it.
         if report.is_some() { self.report = report; }
@@ -575,15 +575,14 @@ fn decode(st: &mut Option<Store>, bytes: &[u8]) -> Vec<Const> {
 
 fn run(path: &Path, input: &mut impl Read, output: &mut impl Write) -> Result<(), String> {
     let start = crate::instr::count_with_threads();
-    crate::instr::diagnostics(); // Opens the diagnostic counters, which count from here.
     let mut kernel = Kernel::load(path, std::num::NonZeroUsize::MIN)?;
     // Retain declarations and handles beside the elaborator, without bootstrap value caches or freed pages.
     kernel.input.flush().map_err(|e| e.to_string())?;
     release_checking_memory(&mut kernel)?;
-    send(output, &Response { result: Ok(Vec::new()), report: None, instructions: crate::instr::count_with_threads() - start, diagnostics: crate::instr::diagnostics() })?;
+    send(output, &Response { result: Ok(Vec::new()), report: None, instructions: crate::instr::count_with_threads() - start, cpu: crate::instr::cpu_times() })?;
     requests(&mut kernel, input, output, start)?;
     drop(kernel);
-    send(output, &Response { result: Ok(Vec::new()), report: None, instructions: crate::instr::count_with_threads() - start, diagnostics: crate::instr::diagnostics() })
+    send(output, &Response { result: Ok(Vec::new()), report: None, instructions: crate::instr::count_with_threads() - start, cpu: crate::instr::cpu_times() })
 }
 
 fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write, start: u64) -> Result<(), String> {
@@ -673,7 +672,7 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
         if kernel.input.take_large_checking_release() {
             collect_pages();
         }
-        send(output, &Response { result, report, instructions: crate::instr::count_with_threads() - start, diagnostics: crate::instr::diagnostics() })?;
+        send(output, &Response { result, report, instructions: crate::instr::count_with_threads() - start, cpu: crate::instr::cpu_times() })?;
     }
 }
 

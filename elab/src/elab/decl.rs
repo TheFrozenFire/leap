@@ -322,7 +322,8 @@ impl<C: Core> Elab<C> {
             self.realized_consts.extend(made.iter().copied());
             self.realized_by.insert(key, made);
         }
-        if !fresh && let Some(made) = self.realized_by.get(&key) {
+        let replayed = if fresh { None } else { self.realized_by.get(&key).cloned() };
+        if let Some(made) = &replayed {
             self.replayed.extend(made.iter().copied());
         }
         self.module_matchers.truncate(matchers);
@@ -332,6 +333,11 @@ impl<C: Core> Elab<C> {
         if fresh {
             self.note_realized(key);
             self.aux_name_idx += 1;
+        }
+        // The memoized realization replayed here: one a branch the environment left made is the module's again,
+        // whether a Lean caller or the native elaborator asked.
+        for &n in replayed.iter().flat_map(|made| made.iter()) {
+            self.restore_realization(n);
         }
         r
     }
@@ -1273,8 +1279,9 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `DefView.headerRef`: the keyword, name and signature of the declaration `d`.
     pub(super) fn header_ref(&self, d: &Syntax) -> Syntax {
+        // `stx.getArgs[*...n]`, as many as a partial (error-recovered) declaration has.
         let n = if d.kind() == self.k.instance { 5 } else if d.kind() == self.k.example { 2 } else { 3 };
-        Syntax::node(self.k.null, d.args()[..n].to_vec())
+        Syntax::node(self.k.null, d.args()[..n.min(d.nargs())].to_vec())
     }
 
     /// Lean's `cleanupOfNat` on an instance's type: `OfNat T (OfNat.ofNat Nat n _)` as `OfNat T n`.

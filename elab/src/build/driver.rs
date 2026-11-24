@@ -55,10 +55,11 @@ struct Stages {
 }
 
 /// `trace.jsonl`: the build's work units for the span simulator (`bench/span.py`). Each module's `elaborate`,
-/// `check`, `compile`, `native` (the target code its hot functions were compiled to, in child processes the build waits
-/// for) and `write`, with their instructions and the units they wait for; a `startup` unit; and, in a striped build,
-/// the instructions each restored module cost to install. A sequential build runs elaboration, compilation, native
-/// compilation and writing on its main thread and checks on its one kernel worker, the units' serial resources.
+/// `check`, `compile`, `native` (the native code of hot functions installed while it was built, compiled on other
+/// threads and their child processes) and `write`, with their instructions and the units they wait for; a `startup`
+/// unit; and, in a striped build, the instructions each restored module cost to install. A sequential build runs
+/// elaboration, compilation and writing on its main thread and checks on its one kernel worker, the units' serial
+/// resources. The supervisor adds the dependencies' libraries compiled at the build's end (`recovery::supervise`).
 struct Trace {
     file: std::fs::File,
     striped: bool,
@@ -84,11 +85,11 @@ impl Trace {
 
     /// The units of `module` from its status row's `instructions` and its kernel worker's: elaboration is the rest of
     /// the module's total, apart from the comparison with stock, which is not build work. Each unit also gets the
-    /// diagnostics of the thread or process that ran it ([`crate::instr::diagnostics`]: user and kernel cycles, kernel
-    /// instructions): `check` the kernel worker's, the main thread's stages theirs in proportion to their
-    /// instructions, and `native`, which runs in child processes, none.
-    fn module(&mut self, module: &str, imports: &[&str], instructions: &serde_json::Value, kernel: u64, main_diagnostics: [u64; 3],
-              kernel_diagnostics: [u64; 3]) {
+    /// user and kernel CPU time of the process that ran it ([`crate::instr::cpu_times`], in nanoseconds, as
+    /// `cpuUser` and `cpuKernel`): `check` the kernel worker's, the build process's stages theirs in proportion to
+    /// their instructions, and `native`, which runs in child processes, none.
+    fn module(&mut self, module: &str, imports: &[&str], instructions: &serde_json::Value, kernel: u64, main_cpu: [u64; 2],
+              kernel_cpu: [u64; 2]) {
         let get = |key: &str| instructions[key].as_u64().unwrap_or(0);
         let (compile, native, write) = (get("compile"), get("targetLLVM"), get("write"));
         let elaborate = get("total").saturating_sub(kernel + compile + write + get("compare"));
@@ -99,19 +100,18 @@ impl Trace {
             ("elaborate", elaborate, ready.clone(), &main),
             ("check", kernel, ready, &checker),
             ("compile", compile, vec![unit("elaborate")], &main),
-            ("native", native, vec![unit("elaborate")], &main),
+            ("native", native, vec![unit("elaborate")], &json!(null)),
             ("write", write, vec![unit("elaborate"), unit("check"), unit("compile"), unit("native")], &main),
         ] {
             let mut record = json!({"unit": unit(stage), "module": module, "stage": stage, "instructions": n, "after": after, "resource": resource});
-            let diagnostics = match stage {
-                "check" => Some(kernel_diagnostics),
+            let cpu = match stage {
+                "check" => Some(kernel_cpu),
                 "native" => None,
-                _ => Some(main_diagnostics.map(|d| (d as u128 * n as u128 / (elaborate + compile + write).max(1) as u128) as u64)),
+                _ => Some(main_cpu.map(|t| (t as u128 * n as u128 / (elaborate + compile + write).max(1) as u128) as u64)),
             };
-            if let Some([cycles_user, cycles_kernel, instructions_kernel]) = diagnostics {
-                record["cyclesUser"] = json!(cycles_user);
-                record["cyclesKernel"] = json!(cycles_kernel);
-                record["instructionsKernel"] = json!(instructions_kernel);
+            if let Some([user, kernel]) = cpu {
+                record["cpuUser"] = json!(user);
+                record["cpuKernel"] = json!(kernel);
             }
             self.write(&record);
         }
@@ -342,7 +342,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let llvm_start = crate::elab::lean_meta::target_llvm_instructions::<crate::meta::Meta>();
         let module_start = crate::instr::count_with_workers();
         let kernel_start = crate::instr::background();
-        let diagnostics_start = (crate::instr::diagnostics(), crate::instr::background_diagnostics());
+        let cpu_start = (crate::instr::cpu_times(), crate::instr::background_cpu_times());
         let mut stages = Stages::default();
         let start = cx.e.m.env.len();
         let prior_fault = failure.and_then(|f| f.build.as_ref().or(f.stand_in.as_ref()));
@@ -460,11 +460,11 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         }
         std::io::Write::write_all(&mut status, format!("{line}\n").as_bytes()).expect("write status");
         let imports: Vec<&str> = project_imports().map(|j| layout.names[j].as_str()).collect();
-        let (main_start, kernel_diagnostics_start) = diagnostics_start;
-        let (main_end, kernel_end) = (crate::instr::diagnostics(), crate::instr::background_diagnostics());
+        let (main_start, kernel_cpu_start) = cpu_start;
+        let (main_end, kernel_end) = (crate::instr::cpu_times(), crate::instr::background_cpu_times());
         trace.module(m, &imports, &line["instructions"], crate::instr::background() - kernel_start,
                      std::array::from_fn(|i| main_end[i].saturating_sub(main_start[i])),
-                     std::array::from_fn(|i| kernel_end[i].saturating_sub(kernel_diagnostics_start[i])));
+                     std::array::from_fn(|i| kernel_end[i].saturating_sub(kernel_cpu_start[i])));
         if let Some(stripe) = &stripe {
             if let Some(row) = cached {
                 if line["status"] != row["status"] || line["standIn"] != row["standIn"] {
