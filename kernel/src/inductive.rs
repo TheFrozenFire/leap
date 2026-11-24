@@ -2304,9 +2304,9 @@ impl Nested {
             self.ps.clone(),
             self.unsafe_,
         );
-        ck.en.initialize_locals(self.locals.clone());
-        ck.en.local_binders = self.local_binders.clone();
-        let checked = check_ctors(&mut ck, ctors, inds, &self.params, &self.levels, result, &names, Fields::Restored);
+        let checked = param_locals(&mut ck, inds[0].d.ty, self.np).and_then(|params| {
+            check_ctors(&mut ck, ctors, inds, &params, &self.levels, result, &names, Fields::Restored)
+        });
         (input.t, input.checks) = ck.into_parts();
         checked.map(|_| ())
     }
