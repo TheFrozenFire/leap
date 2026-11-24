@@ -1309,6 +1309,8 @@ pub struct Meta {
     pub entry_journals: crate::shared::Shared<Vec<layers::EntryJournal>>,
     /// The modules the current declaration sees, all when none.
     pub visible: Option<crate::modules::ModuleSet>,
+    /// The modules the current module's environment has, all when none (`Modules::loaded`).
+    pub loaded: Option<crate::modules::ModuleSet>,
     /// Effective `import all` modules, in environment order, excluding the current module.
     pub import_all_modules: Vec<Name>,
     /// Lean's `env.isExporting`: elaboration in the public scope of a `module` file sees the public environment
@@ -1484,6 +1486,7 @@ impl Meta {
             layer_used: false,
             entry_journals: Default::default(),
             visible: None,
+            loaded: None,
             import_all_modules: Vec::new(),
             exporting: true,
             import_rank: Rc::from([]),
