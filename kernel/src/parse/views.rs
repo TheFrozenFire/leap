@@ -175,6 +175,9 @@ impl ModuleViews {
     fn visible(&self, n: Name) -> bool {
         let Some(current) = self.current else { return true };
         let Some(&owner) = self.owner.get(&n) else { return true };
+        self.includes(current, owner)
+    }
+    fn includes(&self, current: u32, owner: u32) -> bool {
         let closure = &self.closures[current as usize];
         closure.get(owner as usize / 64).is_some_and(|w| w & (1 << (owner % 64)) != 0)
     }
@@ -629,6 +632,14 @@ impl Input {
     }
     pub(super) fn native_module_name(&self, module: u32) -> Option<&str> {
         self.views.native_modules.get(&module).map(Arc::as_ref)
+    }
+    pub(super) fn native_module_index(&self, name: &str) -> Option<u32> {
+        self.views.native_indices.get(name).copied()
+    }
+    pub(super) fn artifact_imports(&self, module: u32, dependency: u32) -> bool {
+        let Some(&module) = self.views.modules.get(&module) else { return false };
+        let Some(&dependency) = self.views.modules.get(&dependency) else { return false };
+        module != dependency && self.views.includes(module, dependency)
     }
     pub(super) fn has_unowned_declarations(&self) -> bool {
         self.env.decls.len() != self.views.owner.len()
