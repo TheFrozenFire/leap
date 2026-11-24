@@ -142,13 +142,14 @@ def guards(out, sha):
                 modules[m] = [sum(row['instructions'][k] for k in STAGES), stock[m]]
         r = {'modules': modules}
         memory = json.loads(text(d / 'memory.json') or '{}')
-        if type(memory.get('peakCgroup')) is int:
-            r['peakCgroup'] = memory['peakCgroup']
+        for k in ('peakCgroup', 'peakPss'):
+            if type(memory.get(k)) is int:
+                r[k] = memory[k]
         if (d / 'trace.jsonl').is_file():
             r['span'] = span.span(span.read(d / 'trace.jsonl'))
         stock_memory = json.loads(text(SCRATCH / 'baseline-run/guard-memory' / f'{p}.json') or '{}')
         if sorted(stock_memory.get('targets', [])) == sorted(targets.get(p, ())):
-            r['stockPeakCgroup'] = stock_memory['peakCgroup']
+            r.update((f'stock{k[0].upper()}{k[1:]}', stock_memory[k]) for k in ('peakCgroup', 'peakPss') if k in stock_memory)
         result[p] = r
     return result
 
@@ -223,13 +224,14 @@ def statuses(path):
     return {r['module']: r for line in text(path).splitlines() for r in (json.loads(line),)}
 
 
-# The dependency lane's parts whose per-module statuses stand for each package of Aeneas's closure: Init, Std and Lean
-# from the lean part, the other packages from mathlib-all (which builds them on own imports, core from stock's).
-E2E_PARTS = ('lean', 'mathlib-all')
+# The dependency lane's parts whose per-module statuses stand for each package of Aeneas's closure, in this order: Init,
+# Std and Lean from the lean part, Mathlib and the packages it imports from the mathlib part (Mathlib's import closure
+# of the projects, which builds them on own imports, core from stock's), and the rest of Batteries from the small part.
+E2E_PARTS = ('lean', 'mathlib', 'small')
 
 
 def deps_modules(d):
-    """Module -> (package, status row) of dependency run D's E2E_PARTS, the lean part's packages first."""
+    """Module -> (package, status row) of dependency run D's E2E_PARTS, each module from the first part that has it."""
     result = {}
     for part in E2E_PARTS:
         owners = json.loads(text(d / part / 'owners.json') or '{}')
@@ -287,6 +289,14 @@ def aeneas_e2e(v, d, deps_index):
     return packages, roots
 
 
+def e2e_ready(d):
+    """When dependency run D's E2E_PARTS all completed (each part's summary.json once its part is done), or None."""
+    done = set(text(d / 'complete.txt').split()) | {p.stem for p in d.glob('*.done')}
+    if not all(p in done and json.loads(text(d / p / 'summary.json') or '{}').get('complete') for p in E2E_PARTS):
+        return None
+    return max(iso(d / p / 'summary.json') for p in E2E_PARTS)
+
+
 def finished_runs():
     """(source, directory, reader) of every finished run on disk."""
     now = time.time()
@@ -331,14 +341,18 @@ def main():
                 records.append(record)
                 print(f'collected {source} {d.name}')
         records.sort(key=lambda r: (r['time'], r['source'], r['run']))
-        # Aeneas end to end, for each pair of the latest validation and the latest dependency run with the e2e parts
-        # complete, as either arrives.
+        # Aeneas end to end, for each pair of the latest validation and the latest dependency run whose E2E_PARTS
+        # completed (while its other parts may still run), as either arrives.
         seen = {(r['source'], r['run']) for r in records}
+        events = [(r['time'], r) for r in records if r['source'] == 'validate']
+        for d in (SCRATCH / 'validate-deps').iterdir():
+            if RUN.match(d.name) and (ready := e2e_ready(d)):
+                events.append((ready, {'source': 'deps', 'run': d.name, 'time': ready, 'revision': text(d / 'revision').strip()}))
+        events.sort(key=lambda e: (e[0], e[1]['source'], e[1]['run']))
         indexes, pair, latest = {}, {}, None
         with open(HISTORY, 'a') as history:
-            for r in list(records):
-                if r['source'] == 'validate' or (r['source'] == 'deps' and all(p in r['parts'] for p in E2E_PARTS)):
-                    pair[r['source']] = r
+            for _, r in events:
+                pair[r['source']] = r
                 if len(pair) < 2:
                     continue
                 v, d = pair['validate'], pair['deps']
@@ -351,6 +365,7 @@ def main():
                 packages, _ = aeneas_e2e(SCRATCH / 'validate' / v['run'], SCRATCH / 'validate-deps' / d['run'], indexes[d['run']])
                 record = {'source': 'e2e', 'run': run, 'time': max(v['time'], d['time']), 'validation': v['run'],
                           'deps': d['run'], 'revision': v['revision'], 'depsRevision': d['revision'], 'packages': packages}
+                print(f'collected e2e {run}')
                 history.write(json.dumps(record, sort_keys=True) + '\n')
                 records.append(record)
                 seen.add(('e2e', run))
