@@ -368,6 +368,14 @@ fn lanes_build_each_module_once() {
     ]);
     let out = project.0.join("out");
     let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "2".into())]);
+    // Each lane's log reaches the build's whole: no line of one lane runs into another's.
+    let loaded: Vec<&str> = stderr.lines().filter(|l| l.contains("dependencies loaded:")).collect();
+    assert_eq!(loaded.len(), 2, "{stderr}");
+    for line in loaded {
+        let rest = line.strip_prefix("dependencies loaded: ").unwrap_or_else(|| panic!("an interleaved line: {line}"));
+        let (constants, instructions) = rest.split_once(" constants, ").unwrap_or_else(|| panic!("an interleaved line: {line}"));
+        assert!(constants.parse::<u64>().is_ok() && instructions.strip_suffix(" G instructions").is_some_and(|g| g.parse::<f64>().is_ok()), "{line}");
+    }
     let mut built = statuses(&out, &stderr);
     built.sort();
     assert_eq!(built, ["CompPoly", "CompPoly.Data.Bytes.Bias", "CompPoly.Data.Classes.LawfulBEq"]);

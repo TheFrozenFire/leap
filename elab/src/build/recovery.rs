@@ -304,13 +304,17 @@ mod lanes {
         fs::create_dir_all(out.join("artifacts")).expect("create the build's artifact store");
         std::os::unix::fs::symlink("../../artifacts", checkpoints.join("artifacts")).expect("link the lanes' artifact store");
         let exe = std::env::current_exe().expect("this executable");
+        // Each lane writes its own log, which the build's log takes whole once the lanes end: lanes writing to one log
+        // interleave within lines.
+        let logs: Vec<std::path::PathBuf> = (0..lanes).map(|i| root.join(format!("{i}.log"))).collect();
         let mut children = Vec::new();
-        for i in 0..lanes {
+        for (i, log) in logs.iter().enumerate() {
             let mut lane_args = args.to_vec();
             lane_args[5] = root.join(i.to_string()).to_string_lossy().into_owned();
             let child = Command::new(&exe).arg("build").args(&lane_args)
                 .env("LEAP_BUILD_STRIPE", format!("{i}/{lanes}")).env("LEAP_BUILD_CHECKPOINTS", &checkpoints)
                 .env(super::NATIVE_RECORD, record)
+                .stderr(fs::File::create(log).expect("create a lane's log"))
                 .spawn().expect("start a build lane");
             children.push(child);
         }
@@ -319,6 +323,11 @@ mod lanes {
             let status = c.wait().expect("wait for a build lane");
             if !status.success() { code = status.code().unwrap_or(1); }
         }
+        let mut stderr = std::io::stderr().lock();
+        for log in &logs {
+            std::io::copy(&mut fs::File::open(log).expect("a lane's log"), &mut stderr).expect("copy a lane's log");
+        }
+        drop(stderr);
         // Status rows in build order, from the checkpoints every lane published.
         let mut rows: Vec<(usize, String)> = fs::read_dir(&checkpoints).expect("lane checkpoints").filter_map(|e| {
             let e = e.ok()?;
