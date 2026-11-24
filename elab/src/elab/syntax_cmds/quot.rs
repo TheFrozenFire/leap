@@ -263,8 +263,12 @@ impl<'a, H: Host> Q<'a, H> {
             Stx::Ident(i, _, n, pre) => Ok(Syntax::with_info(Node::Ident(*n, pre.clone()), *i)),
             Stx::Node(i, k, args) => {
                 let kind = self.kind(stx);
-                // Quotation prechecking and nested-action lifting inspect the original syntax.
-                if matches!(kind.as_str(), "Lean.Parser.Term.precheckedQuot" | "Lean.Parser.Term.doSeqIndent" | "Lean.Parser.Term.doSeqBracketed") {
+                // Quotation prechecking and nested-action lifting inspect the original syntax: the latter's
+                // delimiters (`liftNestedActionDelimiter`), whose contents the do elaborator lifts from, `return`,
+                // `unless`, `try` and `for` included as the terms that become `do` blocks.
+                if matches!(kind.as_str(), "Lean.Parser.Term.precheckedQuot" | "Lean.Parser.Term.do" | "Lean.Parser.Term.doSeqIndent"
+                    | "Lean.Parser.Term.doSeqBracketed" | "Lean.Parser.Term.termReturn" | "Lean.Parser.Term.termUnless"
+                    | "Lean.Parser.Term.termTry" | "Lean.Parser.Term.termFor") {
                     return Ok(stx.to_syntax());
                 }
                 if self.is_quot(stx) || kind == "Lean.Parser.Tactic.quotSeq" {
