@@ -173,19 +173,19 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: O, core_r
     if let Err(x) = e.commit_aux_since(mark) {
         return Ok(Err(x));
     }
-    // Their records (`Match.Extension`, the sparse `casesOn` extensions, reducibility) in force at once, in the layer
-    // of the constants' epoch.
+    // Their records (`Match.Extension`, the sparse `casesOn` extensions, reducibility), logged when they were made, in
+    // force at once, in the layer of the constants' epoch.
     let recs = e.new_entries.split_off(queued);
     let layer = super::layers::enter(rt);
     let e = rt.elab();
     for rec in recs {
-        e.m.add_entry(&rec);
+        e.m.add_logged_entry(&rec);
         e.effects.entries.push(rec);
     }
     let layer = super::layers::leave(rt, layer);
     let epoch = super::env::added_constants(rt, &names, core_ref).expect("an epoch for the auxiliary declarations");
     if let Some(layer) = layer {
-        super::env::bind_record_layer_at(rt, layer, epoch);
+        super::layers::bind(rt, layer, epoch, core_ref)?;
     }
     if !super::file_build() { return Ok(Ok(())); }
     // A Lean caller can compile code using these constants before the command ends.
@@ -1988,7 +1988,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     let added: Vec<crate::name::Name> = rt.elab().effects.consts[consts0..].iter().map(|c| c.name).collect();
     let epoch = super::env::forwarded_effects(rt, before, &added, states, s_ref);
     if let Some(layer) = layer {
-        super::env::bind_record_layer_at(rt, layer, epoch);
+        super::layers::bind(rt, layer, epoch, s_ref)?;
     }
     if !rt.host.forwarded_parser_entries.is_empty() {
         let entries = rt.host.forwarded_parser_entries.clone();
