@@ -1861,6 +1861,29 @@ pub fn replayed_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref:
     epoch
 }
 
+/// The constants `names` of a memoized realization a native request found, in the Lean environment the native
+/// elaborator works in: the Core state of the Lean code it runs for, else its current constants epoch, which a child
+/// epoch binding the ones it does not see extends, as `realizeConst`'s replay binds them in its caller's.
+pub(super) fn replayed_natively<C: Core>(rt: &mut Rt<H<C>>, names: &[Name]) {
+    if let Some(state) = rt.host.core_state.get() {
+        replayed_constants(rt, names, state);
+        return;
+    }
+    let epoch = rt.host.exts.epoch();
+    let exts = &rt.host.exts;
+    let unseen: Vec<Name> = names.iter().copied()
+        .filter(|n| exts.added_at.get(&n.0).is_some_and(|b| !exts.sees_epoch(epoch, b.epoch))).collect();
+    for &n in names {
+        rt.elab().restore_realization(n);
+    }
+    if unseen.is_empty() {
+        return;
+    }
+    let module = rt.elab().module;
+    let installations = installed(rt, unseen);
+    rt.host.exts.enter_constants_epoch_with_ownership(module, epoch, installations.into_iter().map(|(n, at)| (n, false, at)));
+}
+
 fn bind_constants<C: Core>(rt: &mut Rt<H<C>>, names: impl ExactSizeIterator<Item = (Name, bool)>, state_ref: O) -> Option<usize> {
     if names.len() == 0 {
         return None;

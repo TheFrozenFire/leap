@@ -3008,6 +3008,14 @@ impl<C: Core> Meta<C> {
 }
 
 impl<C: Core> Elab<C> {
+    /// A native request found `n` made: the memoized realization that made it is replayed into the Lean environment
+    /// the native elaborator works in, as Lean's `realizeConst` replays it into its caller's.
+    pub(in crate::elab) fn replay_realization_of(&mut self, n: crate::name::Name) {
+        let Some(made) = self.realization_of(n) else { return };
+        let Some(mut meta) = Meta::enter(self) else { return };
+        env::replayed_natively(&mut meta.rt, &made);
+    }
+
     /// Lean's `compileDecls` on the definitions the command compiles (`compile_queue`), now in the environment: in a
     /// file build, which runs their code; a corpus run gates declarations without it.
     pub(super) fn lean_meta_compile(&mut self) -> R<()> {
