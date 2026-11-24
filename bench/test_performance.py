@@ -23,7 +23,6 @@ def result(directory, rows, samples, cgroup=None):
     modules = list(rows)
     (data / 'trace.jsonl').write_text(''.join(json.dumps({'unit': f'{m}/elaborate', 'module': m, 'stage': 'elaborate',
                                                           'instructions': row['instructions']['total'],
-                                                          'cycles': row['instructions']['total'],
                                                           'after': [f'{modules[i - 1]}/elaborate'] if i else [],
                                                           'resource': 'main'}) + '\n' for i, (m, row) in enumerate(rows.items())))
     (data / 'memory-samples.jsonl').write_text(''.join(json.dumps({'module': module, 'pss': pss}) + '\n' for module, pss in samples))
@@ -45,18 +44,14 @@ class PerformanceTest(unittest.TestCase):
             data = Path(tmp) / 'files/comppoly'
             data.mkdir(parents=True)
             (data / 'trace.jsonl').write_text(''.join(json.dumps({'unit': f'{m}/elaborate', 'module': m, 'stage': 'elaborate',
-                                                                  'instructions': n, 'cycles': 2 * n, 'after': [],
-                                                                  'resource': 'main'}) + '\n'
+                                                                  'instructions': n, 'after': [], 'resource': 'main'}) + '\n'
                                                       for m, n in [('M', 300), ('N', 500)]))
-            self.assertEqual(build_span(data), 1000)
-            # Counts from time-shared counters, or a unit without cycles, compare with nothing.
+            self.assertEqual(build_span(data), 500)
+            # Counts from time-shared counters compare with nothing.
             (data / 'memory.json').write_text(json.dumps({'countersTimeShared': True}))
             self.assertIsNone(build_span(data))
             (data / 'memory.json').write_text(json.dumps({'countersTimeShared': False}))
-            self.assertEqual(build_span(data), 1000)
-            (data / 'trace.jsonl').write_text(json.dumps({'unit': 'M/elaborate', 'module': 'M', 'stage': 'elaborate',
-                                                          'instructions': 300, 'after': [], 'resource': 'main'}) + '\n')
-            self.assertIsNone(build_span(data))
+            self.assertEqual(build_span(data), 500)
 
     def test_the_closure_span_is_charged_once(self):
         mib = 1 << 20
