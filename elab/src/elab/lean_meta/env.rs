@@ -5211,12 +5211,12 @@ fn fork_on_async<C: Core>(rt: &mut Rt<H<C>>, ctx: O, state: O) -> R<()> {
     Ok(())
 }
 
-/// `compileDecls (decls) (logErrors)` in `CoreM`: under `Elab.async` Lean compiles in a task
-/// (`Core.wrapAsyncAsSnapshot`), forking the caller's declaration name generator; then Lean's code.
+/// `compileDecls (decls) (logErrors)` in `CoreM` (all borrowed), run where it is called: under `Elab.async` Lean
+/// compiles in a task (`Core.wrapAsyncAsSnapshot`), whose generator forks and snapshot task
+/// `Leap.compileDeclsInPlace` makes.
 fn compile_decls<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let n = a.len();
-    fork_on_async(rt, a[n - 3] as O, a[n - 2] as O)?;
-    rt.fallback(a)
+    // `decls`, `logErrors`, the Core context and state and the world, after any erased arguments.
+    rt.call_borrowing(rt.host.fns.compile_decls_in_place, &a[a.len() - 5..])
 }
 
 /// The constants of a definition, theorem, axiom, opaque or mutual-definition `Declaration` (borrowed), as auxiliary
