@@ -1113,7 +1113,8 @@ impl<C: Core> Elab<C> {
                     // `namespace A` registers it (`addNamespace`).
                     self.register_namespace(ns)?;
                 }
-                self.m.set_unification_hint_scope(self.scope.unification_hint_scope.shared());
+                // The namespace's scoped instances and unification hints, in force for the declaration.
+                self.scope.sync(&mut self.m);
             }
             self.decl_short = self.short_decl_name(&decl_id, id, namespaced, stx.arg(0).arg(3).has_atom("protected"))?;
         }
@@ -1279,8 +1280,9 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `DefView.headerRef`: the keyword, name and signature of the declaration `d`.
     pub(super) fn header_ref(&self, d: &Syntax) -> Syntax {
+        // `stx.getArgs[*...n]`, as many as a partial (error-recovered) declaration has.
         let n = if d.kind() == self.k.instance { 5 } else if d.kind() == self.k.example { 2 } else { 3 };
-        Syntax::node(self.k.null, d.args()[..n].to_vec())
+        Syntax::node(self.k.null, d.args()[..n.min(d.nargs())].to_vec())
     }
 
     /// Lean's `cleanupOfNat` on an instance's type: `OfNat T (OfNat.ofNat Nat n _)` as `OfNat T n`.

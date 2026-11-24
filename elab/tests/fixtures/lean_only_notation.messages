@@ -1,0 +1,4 @@
+6:0-6:6: info: fun n => n + 1 : Nat → Nat
+8:0-8:6: info: fun z l => z :: l : Int → List Int → List Int
+10:0-10:6: info: fun ℕ ℤ => ℕ + ℤ : Nat → Nat → Nat
+12:0-12:6: info: fun s => List.foldr (fun x1 x2 => x1 + x2) 0 s : List Nat → Nat

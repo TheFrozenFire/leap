@@ -244,7 +244,8 @@ const short = r => `${(r.revision || '').slice(0, 9)}`;
 // A result's sources ('validate/RUN' or 'RUN/PART', with each one's revision and completion time), as 'REV, DATE (PART)'.
 const sourceText = (r, used) => Object.keys(used || {}).sort().map(k => {
   const s = r.sources[k], part = k.startsWith('validate/') ? 'validation' : `${k.split('/')[1]} part`;
-  return `${s.revision.slice(0, 9)}, ${fmtDate(Date.parse(s.time))} (${part})`;
+  const behind = DATA.behind[s.revision];
+  return `${s.revision.slice(0, 9)}, ${fmtDate(Date.parse(s.time))} (${part})` + (behind ? `, ${fmt(behind)} commits behind main` : '');
 }).join('; ');
 const row = (r, values, note) => ({ t: Date.parse(r.time), label: short(r), values, note });
 const latest = (list, f) => { for (let i = list.length - 1; i >= 0; i--) { const v = f(list[i]); if (v != null) return [v, list[i]]; } return [null, null]; };
@@ -264,6 +265,13 @@ function render() {
   const eGet = (r, k) => k === 'all' ? [sum(r, 'e2e'), sum(r, 'total')] : r.packages.aeneas && [r.packages.aeneas.e2e, r.packages.aeneas.total];
   const le = (DATA.e2e || [])[(DATA.e2e || []).length - 1];
   tiles(c, es.map(s => { const f = le && eGet(le, s.key); return { label: s.name, color: s.color, value: f ? fmt(f[0]) : '–', of: f ? fmt(f[1]) : null }; }));
+  if (le) {
+    // Which revisions the latest values come from, against main's head.
+    const revs = {};
+    for (const [k, s] of Object.entries(le.sources)) (revs[s.revision] = revs[s.revision] || []).push(k.startsWith('validate/') ? 'validation' : k.split('/')[1]);
+    const line = el('p', { class: 'sub' }, c);
+    line.append(`Latest values from: ${Object.entries(revs).map(([rev, parts]) => `${parts.join(', ')} at ${rev.slice(0, 9)}` + (DATA.behind[rev] ? ` (${fmt(DATA.behind[rev])} commits behind main)` : ' (main)')).join('; ')}. Main is at ${DATA.main.revision.slice(0, 9)}, ${fmtTime(Date.parse(DATA.main.commitTime))}.`);
+  }
   lineChart(c, E.map(r => row(r, Object.fromEntries(es.map(s => [s.key, share(eGet(r, s.key))])), Object.fromEntries(es.map(s => [s.key, (eGet(r, s.key) || []).join('/')])))),
     es, { min: 0, value: pct, tick: v => v + '%', height: 180 });
   if (le) {
@@ -289,7 +297,7 @@ function render() {
         const tr = el('tr', {}, tbody);
         el('td', { class: 'mono' }, tr, x.module); el('td', {}, tr, x.package); el('td', { class: 'n' }, tr, fmt(x.blocks));
         el('td', {}, tr, x.ready ? 'yes' : ''); el('td', {}, tr, x.status + (x.stage ? ` (${x.stage})` : '')); el('td', { title: x.reason || '' }, tr, (x.reason || '').length > 100 ? x.reason.slice(0, 100) + '…' : x.reason || '');
-        el('td', { style: 'white-space:nowrap' }, tr, x.source ? sourceText(b, { [x.source]: 1 }) : '');
+        el('td', { style: 'white-space:nowrap' }, tr, x.source ? `${b.sources[x.source].revision.slice(0, 9)} (${x.source.startsWith('validate/') ? 'validation' : x.source.split('/')[1] + ' part'})` : '');
       }
       el('a', { href: 'aeneas-e2e.json' }, el('p', { class: 'sub' }, box), `All ${b.roots.length} roots (aeneas-e2e.json)`);
     });
