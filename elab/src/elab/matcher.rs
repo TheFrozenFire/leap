@@ -2162,7 +2162,8 @@ impl<C: Core> Elab<C> {
     fn find_module_matcher(&self, value: Expr, private: bool, compile: bool) -> Option<Name> {
         let mut public_match = None;
         for entry in self.module_matchers.iter().rev() {
-            if !self.m.info().matchers.contains_key(&entry.name) {
+            // A matcher of an environment Lean code went back from is not the caller's (`Meta::branch_hides`).
+            if !self.m.info().matchers.contains_key(&entry.name) || self.m.branch_hides(entry.name) {
                 continue;
             }
             let is_private = self.module_file && self.m.st_ref().names.is_private(entry.name);

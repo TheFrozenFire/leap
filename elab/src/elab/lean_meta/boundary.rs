@@ -241,6 +241,13 @@ pub(super) fn enter_elaborator<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: 
 }
 
 fn enter_in_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O, cs_ref: O, exported: bool) -> R<EnteredMeta> {
+    let outer = super::enter_caller(rt, cs_ref);
+    let entered = enter_caller_view(rt, meta_ctx, ms_ref, core_ctx, cs_ref, exported, outer.clone());
+    if entered.is_err() { super::leave_caller(rt, outer); }
+    entered
+}
+
+fn enter_caller_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O, cs_ref: O, exported: bool, branch: crate::meta::BranchHidden) -> R<EnteredMeta> {
     sync_context(rt, meta_ctx, ms_ref)?;
     let pending = super::postponed::read_state(rt, ms_ref)?;
     let mut zeta_set = rustc_hash::FxHashSet::default();
@@ -315,7 +322,7 @@ fn enter_in_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O
     let reduction = diagnostics.then(|| std::mem::take(engine.reduction_diagnostics()));
     let smart_unfolding = engine.enter_smart_unfolding(super::options::smart_unfolding(core_ctx));
     Ok(EnteredMeta { config: Some(config), pending, core_ctx, meta_ctx, reduction,
-        outer_diagnostics, smart_unfolding, view })
+        outer_diagnostics, smart_unfolding, view, branch: Some(branch) })
 }
 
 /// The recursion reader of a Lean call, including changes made directly to `Core.Context`.
@@ -392,6 +399,8 @@ pub(super) struct EnteredMeta {
     outer_diagnostics: bool,
     smart_unfolding: Option<Box<crate::meta::SmartUnfoldingSaved>>,
     view: Option<crate::meta::ViewSaved>,
+    /// The engine's view of the module's constants before the call (`enter_caller`), for one that takes the caller's.
+    branch: Option<crate::meta::BranchHidden>,
 }
 
 /// Enter a `MetaM` operation that does not use the caller's Meta configuration.
@@ -400,7 +409,7 @@ fn enter_independent<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ct
     let pending = super::postponed::read_state(rt, ms_ref)?;
     let pending = rt.elab().m.replace_postponed_levels(pending);
     Ok(EnteredMeta { config: None, pending, core_ctx, meta_ctx, reduction: None,
-        outer_diagnostics: rt.elab().m.opts().diagnostics, smart_unfolding: None, view: None })
+        outer_diagnostics: rt.elab().m.opts().diagnostics, smart_unfolding: None, view: None, branch: None })
 }
 
 /// After the call: write what the engine added that Lean reaches from `roots` (the call's results) into
@@ -467,6 +476,7 @@ pub(super) fn abort<C: Core, T>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, 
 }
 
 fn exit_meta<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, publish: bool) -> R<()> {
+    if let Some(outer) = old.branch { super::leave_caller(rt, outer); }
     let pending = rt.elab().m.replace_postponed_levels(old.pending);
     let written = if publish { super::postponed::write_state(rt, ms_ref, &pending, old.core_ctx, old.meta_ctx) } else { Ok(()) };
     let Some(config) = old.config else { return written };
@@ -1874,7 +1884,9 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let forward_depth = rt.host.forward_depth;
     rt.host.forward_depth += 1;
     let scope = super::messages::enter(rt, super::messages::Caller::Command(s_ref));
+    let outer_view = super::enter_caller(rt, s_ref);
     let r = forwarded_command(rt, a, &stx);
+    super::leave_caller(rt, outer_view);
     let messages = super::messages::leave(rt, scope);
     rt.host.forward_depth = forward_depth;
     rt.host.command = command;
@@ -1919,10 +1931,12 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// Its info trees and parser entries are the caller's.
 fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::stx::Stx) -> R<crate::meta::R<Option<crate::kernel::report::Report>>> {
     let s_ref = a[2] as O;
+    super::take_up_before_native(rt, s_ref)?;
     let state = super::env::State::retain(unsafe { *cell_val(s_ref) });
     // The command elaborates in the caller's environment: what Lean code added that it no longer sees is gone
-    // (`#eval` runs its action after dropping its `_eval`), and the command's later epoch does not bring it back.
-    super::forget_unseen(rt, 0, unsafe { ctor_get(state.0, 0) }).map_err(lean_rt::interp::Trap)?;
+    // (`#eval` runs its action after dropping its `_eval`; the engine does not see its constants, `enter_caller`), and
+    // the command's later epoch does not bring it back.
+    super::layers::drop_unseen(rt, 0, unsafe { ctor_get(state.0, 0) }).map_err(lean_rt::interp::Trap)?;
     // In the caller's scopes (`Command.State.scopes`), which Lean code may have changed (`withWeakNamespace`,
     // `withScope`, `modifyScope`, the commands it ran).
     let outer_options = super::env::State(super::options::caller(rt)? as O);
@@ -2404,7 +2418,7 @@ fn set_computed_fields_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
     let before = rt.elab().effects.consts.len();
-    let r = entered_try!(rt, a[2] as O, old, for_core_state(rt, a[4] as O, |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().lean_computed_fields(&blocks)))));
+    let r = entered_try!(rt, a[2] as O, old, for_core_state(rt, a[4] as O, |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().lean_computed_fields(&blocks)))).and_then(|r| r));
     let names: Vec<crate::name::Name> = rt.elab().effects.consts[before..].iter().map(|c| c.name).collect();
     super::env::added_constants(rt, &names, a[4] as O);
     if let Err(e) = engine_err(rt, r) {
@@ -2431,15 +2445,16 @@ fn mk_aux_theorem_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     };
     entered_try!(rt, a[6] as O, old, decl_ngen_from_core(&mut rt.host, a[8] as O));
     let env = unsafe { ctor_get(*cell_val(a[8] as O), 0) };
-    let before = rt.elab().aux_decls.len();
-    let r = for_core_state(rt, a[8] as O, |rt| {
+    // Marked in the caller's environment, after what it went back from left (`for_core_state`).
+    let (r, before) = entered_try!(rt, a[6] as O, old, for_core_state(rt, a[8] as O, |rt| {
         let e = rt.elab();
+        let before = e.aux_decls.len();
         let exporting = e.replace_exporting(super::env::exporting(env));
         let base = e.aux_name_base;
         let r = e.mk_aux_theorem_kind(ty, value, a[2] & 1 != 0, &kind, base, a[4] & 1 != 0);
         e.set_exporting(exporting);
-        r
-    });
+        (r, before)
+    }));
     let names: Vec<crate::name::Name> = rt.elab().aux_decls[before..].iter().map(|d| d.name).collect();
     decl_ngen_to_core(&mut rt.host, a[8] as O);
     super::env::added_constants(rt, &names, a[8] as O);
@@ -2880,13 +2895,16 @@ lean_rt::prim! {
 
 /// Enter the engine only for a `Core.State` carrying its environment. A separately imported Lean environment
 /// uses Lean's own elaborators on the same runtime.
-/// `f` with the Lean caller's `Core.State` reference `state` as the one the native elaborator runs in: what it adds
-/// for Lean code is in that caller's environment, as Lean's `addDecl` puts it in the environment of the code calling it.
-pub(super) fn for_core_state<C: Core, T>(rt: &mut Rt<H<C>>, state: O, f: impl FnOnce(&mut Rt<H<C>>) -> T) -> T {
+/// `f` with the Lean caller's `Core.State` reference `state` as the one the native elaborator runs in, seeing the
+/// module's constants that environment sees (`enter_caller`): what it adds for Lean code is in that caller's
+/// environment, as Lean's `addDecl` puts it in the environment of the code calling it.
+pub(super) fn for_core_state<C: Core, T>(rt: &mut Rt<H<C>>, state: O, f: impl FnOnce(&mut Rt<H<C>>) -> T) -> R<T> {
+    let view = super::enter_caller(rt, state);
     let outer = rt.host.core_state.replace(Some(state));
     let r = f(rt);
     rt.host.core_state.set(outer);
-    r
+    super::leave_caller(rt, view);
+    Ok(r)
 }
 
 fn in_core_environment<C: Core>(rt: &mut Rt<H<C>>, csref: O, args: &[u64], native: impl FnOnce(&mut Rt<H<C>>, &[u64]) -> R<u64>) -> R<Obj> {
