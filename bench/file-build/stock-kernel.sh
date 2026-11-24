@@ -36,7 +36,7 @@ for p in "$@"; do
   key "$p" > "$out/$p.key"
   rm -rf "$out/$p.failed" "$out/$p.modules"
   mkdir -p "$out/$p.failed"
-  grep -l '"ok":\s*false' "$stat"/*.json 2>/dev/null | while read -r f; do cp "${f%.json}.log" "$out/$p.failed/"; done
+  for f in "$stat"/*.json; do ! grep -q '"ok":\s*false' "$f" || cp "${f%.json}.log" "$out/$p.failed/"; done
   rmdir "$out/$p.failed" 2>/dev/null || true
   rm -rf "$stat"
   python3 - "$out/$p.jsonl" <<'PY'
