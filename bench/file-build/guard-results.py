@@ -81,5 +81,24 @@ else:
         row = candidate_tests.get(t, {})
         print(f'  {t}: passes on the reference, fails here: {str(row.get("reason") or row.get("status") or "not built")[:200]}')
     bad += len(broken)
+
+
+def core_modules(directory):
+    path = directory / 'dependencies' / 'status.jsonl'
+    rows = [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
+    return {r['module']: r['status'] == 'built' and r.get('compatible', False) and not r['onStandIns'] for r in rows}
+
+
+reference_core, candidate_core = core_modules(out / 'reference'), core_modules(out)
+if not reference_core or not candidate_core:
+    print(f'lean core: no build on {"the reference" if not reference_core else "the candidate"} (see dependencies.log)')
+    bad += 1
+else:
+    broken = sorted(m for m, ok in reference_core.items() if ok and not candidate_core.get(m))
+    print(f'lean core: {sum(candidate_core.values())}/{len(candidate_core)} modules compatible on own imports '
+          f'({sum(reference_core.values())} on the reference)')
+    for m in broken:
+        print(f'  {m}: compatible on the reference, not here (see dependencies/status.jsonl)')
+    bad += len(broken)
 print('guards: pass' if not bad else f'guards: FAIL ({bad} issues), logs in {out}')
 sys.exit(bool(bad))
