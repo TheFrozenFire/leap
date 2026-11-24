@@ -344,12 +344,12 @@ mod lanes {
     }
 
     /// The lanes' `trace.jsonl` as one: the largest lane startup, charged per core; each module's units from the lane
-    /// that built it; and each restored module's cost, the median over the lanes that restored it.
+    /// that built it; and each restored module's cost, the lane restore of median instructions, with its cycles.
     fn merge_traces(root: &Path, out: &Path, lanes: usize) {
         use serde_json::Value;
         let mut startup: Option<Value> = None;
         let mut units = Vec::new();
-        let mut restores: std::collections::BTreeMap<String, Vec<u64>> = Default::default();
+        let mut restores: std::collections::BTreeMap<String, Vec<(u64, u64)>> = Default::default();
         for i in 0..lanes {
             let Ok(text) = fs::read_to_string(root.join(i.to_string()).join("trace.jsonl")) else { continue };
             for line in text.lines() {
@@ -357,7 +357,7 @@ mod lanes {
                 match unit["stage"].as_str() {
                     Some("startup") => if startup.as_ref().is_none_or(|s| s["instructions"].as_u64() < unit["instructions"].as_u64()) { startup = Some(unit) },
                     Some("restore") => restores.entry(unit["module"].as_str().expect("restored module").to_owned()).or_default()
-                        .push(unit["instructions"].as_u64().expect("restore instructions")),
+                        .push((unit["instructions"].as_u64().expect("restore instructions"), unit["cycles"].as_u64().expect("restore cycles"))),
                     _ => units.push(unit),
                 }
             }
@@ -366,7 +366,8 @@ mod lanes {
         for unit in startup.into_iter().chain(units) { text += &format!("{unit}\n"); }
         for (module, mut costs) in restores {
             costs.sort_unstable();
-            let unit = serde_json::json!({"unit": format!("{module}/restore"), "module": module, "stage": "restore", "instructions": costs[costs.len() / 2]});
+            let (instructions, cycles) = costs[costs.len() / 2];
+            let unit = serde_json::json!({"unit": format!("{module}/restore"), "module": module, "stage": "restore", "instructions": instructions, "cycles": cycles});
             text += &format!("{unit}\n");
         }
         fs::write(out.join("trace.jsonl"), text).expect("write trace.jsonl");

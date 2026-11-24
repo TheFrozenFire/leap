@@ -721,6 +721,8 @@ pub struct Opts {
     pub nonrecursive_eqns: bool,
     pub deep_recursive_split: bool,
     pub defeq_use_backward: bool,
+    /// `showInferredTerminationBy`
+    pub show_inferred_termination_by: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
     /// `maxUniverseOffset`
@@ -802,6 +804,7 @@ impl Default for Opts {
             nonrecursive_eqns: true,
             deep_recursive_split: true,
             defeq_use_backward: false,
+            show_inferred_termination_by: false,
             max_rec_depth: 512,
             max_universe_offset: 32,
             inductive_auto_promote_indices: true,
@@ -901,6 +904,7 @@ impl Opts {
             "warn.classDefReducibility" => self.warn_class_def_reducibility = on,
             "backward.privateInPublic" => self.private_in_public = on,
             "backward.eqns.nonrecursive" => self.nonrecursive_eqns = on,
+            "showInferredTerminationBy" => self.show_inferred_termination_by = on,
             "backward.eqns.deepRecursiveSplit" => self.deep_recursive_split = on,
             "backward.defeqAttrib.useBackward" => self.defeq_use_backward = on,
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
