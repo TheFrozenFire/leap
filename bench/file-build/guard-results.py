@@ -23,7 +23,18 @@ for line in (here / 'guards.txt').read_text().splitlines():
 
 scores = {c.item: c for c in project_changes(out / 'reference', out, want.keys(), costs)}
 bad = 0
+
+
+def lanes(side, project):
+    """How many lanes built the project's closure on one side (0 for a one-lane build)."""
+    return sum(p.is_dir() for p in (side / 'files' / project / 'lanes').glob('[0-9]*'))
+
+
 for project, targets in want.items():
+    # Each module's work and the peak memory depend on the lanes; sides built with different numbers do not compare.
+    if (a := lanes(out / 'reference', project)) != (b := lanes(out, project)):
+        print(f'{project}: the reference built with {a} lanes and the candidate with {b}: not comparable')
+        bad += 1
     rows = after.get(project, {})
     reference = before.get(project, {})
     print(f'{project}: compatible {sum(own(row) for row in rows.values())}/{len(rows)} ({len(targets)} guards)')
