@@ -242,6 +242,8 @@ struct BoundConstants {
     hidden: Vec<(usize, usize, crate::meta::BranchHidden)>,
     /// The answer that hides nothing, shared.
     none_hidden: crate::meta::BranchHidden,
+    /// The last answer, with its epoch and the log's length then.
+    last_hidden: Option<(usize, usize, crate::meta::BranchHidden)>,
 }
 
 impl std::ops::Deref for BoundConstants {
@@ -257,6 +259,7 @@ impl BoundConstants {
 
     fn remove(&mut self, n: u32) -> Option<Binding> {
         self.hidden.clear();
+        self.last_hidden = None;
         self.map.remove(&n)
     }
 
@@ -503,6 +506,8 @@ pub struct Exts {
     pub frames_epoch: usize,
     /// `ConstantInfo`s by constant name.
     pub consts: FxHashMap<u32, O>,
+    /// The last view `hidden_constants` gave: of which hidden constants, with how many realizations then.
+    realized_view: Option<(crate::meta::BranchHidden, usize, crate::meta::BranchHidden)>,
     /// `lookup_constant`'s answers for constants of imported modules in the current declaration.
     find_memo: FindMemo,
     /// Constant versions in the native environment, separately for original and axiom export forms.
@@ -1563,9 +1568,22 @@ impl Exts {
     /// an epoch `seen` sees (an ancestor's, whose hidden constants are the candidates), and the bindings made since:
     /// what a branch binds is checked once, not again for each of its descendants.
     fn hidden_from(&mut self, seen: usize) -> crate::meta::BranchHidden {
-        const KEPT: usize = 8;
         let len = self.added_at.log.len();
         let (by, made) = self.added_at.seen_by;
+        // Lean code going on in the environment that saw every binding last, or in the one of the previous call.
+        if seen == by && made == len {
+            return self.added_at.none_hidden.clone();
+        }
+        if let Some((last, last_len, h)) = &self.added_at.last_hidden && *last == seen && *last_len == len {
+            return h.clone();
+        }
+        let h = self.hidden_after_lookups(seen, len, by, made);
+        self.added_at.last_hidden = Some((seen, len, h.clone()));
+        h
+    }
+
+    fn hidden_after_lookups(&mut self, seen: usize, len: usize, by: usize, made: usize) -> crate::meta::BranchHidden {
+        const KEPT: usize = 8;
         let sees_all_by = self.epochs.sees(seen, by);
         // Environments that see every binding: most of them, Lean code going on from where it was.
         if sees_all_by && made == len {
@@ -1848,13 +1866,23 @@ pub(super) fn select_constants_epoch<C: Core>(rt: &mut Rt<H<C>>, env: O) -> usiz
 pub(super) fn hidden_constants<C: Core>(rt: &mut Rt<H<C>>, env: O) -> crate::meta::BranchHidden {
     let seen = env_epoch(env);
     let hidden = rt.host.exts.hidden_from(seen);
-    // A realization is the module's whichever branch made it: Lean memoizes it for every branch, and a request replays
-    // it into the caller's environment (`realize_const_in`).
-    let realized = &rt.elab().realized_consts;
-    if !hidden.iter().any(|n| realized.contains(n)) {
+    if hidden.is_empty() {
         return hidden;
     }
-    crate::meta::BranchHidden::new(hidden.iter().copied().filter(|n| !realized.contains(n)).collect())
+    // A realization is the module's whichever branch made it: Lean memoizes it for every branch, and a request replays
+    // it into the caller's environment (`realize_const_in`).
+    let realized = rt.elab().realized_consts.len();
+    if let Some((of, count, view)) = &rt.host.exts.realized_view && std::rc::Rc::ptr_eq(of, &hidden) && *count == realized {
+        return view.clone();
+    }
+    let made = &rt.elab().realized_consts;
+    let view = if hidden.iter().any(|n| made.contains(n)) {
+        crate::meta::BranchHidden::new(hidden.iter().copied().filter(|n| !made.contains(n)).collect())
+    } else {
+        hidden.clone()
+    };
+    rt.host.exts.realized_view = Some((hidden, realized, view.clone()));
+    view
 }
 
 /// The bindings of `names`, which constants of the same names replace: they leave the meta layer's caches,
