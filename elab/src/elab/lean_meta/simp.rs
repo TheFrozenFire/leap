@@ -578,7 +578,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
                     let (perm, rfl) = unsafe { (*ctor_scalar(th, 5, 1) != 0, *ctor_scalar(th, 5, 2) != 0) };
                     let origin = crate::elab::simp_stats::Origin::Decl { name: n, post, inv };
                     let proof = crate::elab::simp::LocalProof::Const(aux);
-                    entries.push(MappedThm::Aux(crate::elab::simp::LocalThm { proof, post, perm, rfl, origin, keys, prio }));
+                    entries.push(MappedThm::Aux(crate::elab::simp::LocalThm { proof, post, perm, rfl, backward_rfl: false, origin, keys, prio }));
                 } else if decls.insert((n, inv, post)) {
                     entries.push(MappedThm::Decl((n, inv, post, prio)));
                 }
@@ -1137,7 +1137,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
         };
         let cached = env::State(ctx.lean_thms.as_ref().filter(|t| same_sets(t)).map_or(bx(0), |t| some(t.thms.0)));
         let full = env::State(current.as_ref().map_or(bx(0), |t| some(t.0)));
-        let initial_messages = super::messages::current(rt)?;
+        let initial_messages = super::messages::current_logs(rt)?;
         let entry = rt.host.fns.simp_callback_env;
         let args = [config.argument(rt, entry, 0), user.argument(rt, entry, 1), full.argument(rt, entry, 2), cached.argument(rt, entry, 3),
             mk.argument(rt, entry, 4), spec.argument(rt, entry, 5), bx(0) as u64];
@@ -1219,7 +1219,7 @@ fn callback_thms_inputs<C: Core>(rt: &mut Rt<H<C>>, ctx: &SimpCtx, roots: &mut V
                     LNode::Param(n) => n,
                     _ => unreachable!("simp theorem universe parameter"),
                 }).collect();
-                (proof, params, false)
+                (proof, params, t.backward_rfl)
             }
         };
         if rt.elab().m.st_ref().ex.has_any_mvar(proof) {

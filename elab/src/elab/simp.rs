@@ -224,6 +224,10 @@ pub struct LocalThm {
     pub post: bool,
     pub perm: bool,
     pub rfl: bool,
+    /// `SimpTheorem.backwardRfl`: a proof by `rfl` at default transparency only (an application of a
+    /// `@[backward_defeq]` theorem), which `dsimp` uses under `backward.defeqAttrib.useBackward`. A constant proof's
+    /// tag decides it where the theorem is used.
+    pub backward_rfl: bool,
     /// What it came from (Lean's `SimpTheorem.origin`): its identity in the statistics and for erasure.
     pub origin: super::simp_stats::Origin,
     /// The discrimination tree path of the left side.
@@ -859,7 +863,7 @@ impl<C: Core> Elab<C> {
     /// `Simp.tryTheorem?` first matches the entire application, then the matcher without its trailing arguments.
     fn try_match_equation(&mut self, ctx: &mut SimpCtx, e: Expr, eqn: Name, extra: usize) -> R<Option<SRes>> {
         let proof = LocalProof::Const(eqn);
-        let rfl = self.rfl_or_backward(self.m.info().defeq.contains(&eqn), proof);
+        let rfl = self.rfl_or_backward(self.m.info().defeq.contains(&eqn), false, proof);
         let result = self.try_theorem(ctx, e, proof, false, rfl, 0)?;
         if result.is_some() || extra == 0 {
             return Ok(result);
@@ -1049,7 +1053,7 @@ impl<C: Core> Elab<C> {
         if let Some(eqns) = equations? {
             for eqn in eqns {
                 let proof = LocalProof::Const(eqn);
-                let rfl = self.rfl_or_backward(self.m.info().defeq.contains(&eqn), proof);
+                let rfl = self.rfl_or_backward(self.m.info().defeq.contains(&eqn), false, proof);
                 let origin = super::simp_stats::Origin::decl(eqn);
                 if let Some(result) = self.try_theorem_with_arity(ctx, e, proof, false, rfl, RewriteArity::TryExtra(eqn))? {
                     self.record_simp_theorem(ctx, origin);
@@ -2583,7 +2587,7 @@ impl<C: Core> Elab<C> {
                         (t.origin, t.inv, t.proof, t.perm, t.rfl, t.scope, s.erased(t.origin, t.inv))
                     };
                     let backward_only = rfl_only && !rfl;
-                    let rfl = self.rfl_or_backward(rfl, LocalProof::Const(proof));
+                    let rfl = self.rfl_or_backward(rfl, false, LocalProof::Const(proof));
                     // The call's erasures are the first theorem set's, which holds the base simp set.
                     let erased = erased || (ctx.base == Some(set) && ctx.erased.contains(&super::simp_stats::OriginId::Decl(origin, inv)));
                     if erased || (rfl_only && !rfl) {
@@ -2616,12 +2620,12 @@ impl<C: Core> Elab<C> {
                         self.simp_unify_failed.insert(key);
                     }
                 } else {
-                    let (proof, perm, rfl, origin) = {
+                    let (proof, perm, rfl, backward_rfl, origin) = {
                         let t = &ctx.local[i as usize];
-                        (t.proof, t.perm, t.rfl, t.origin.clone())
+                        (t.proof, t.perm, t.rfl, t.backward_rfl, t.origin.clone())
                     };
                     let backward_only = rfl_only && !rfl;
-                    let rfl = self.rfl_or_backward(rfl, proof);
+                    let rfl = self.rfl_or_backward(rfl, backward_rfl, proof);
                     if rfl_only && !rfl || self.origin_erased(ctx, &origin) {
                         continue;
                     }
@@ -2716,8 +2720,9 @@ impl<C: Core> Elab<C> {
     /// `thm.rfl || (backward.defeqAttrib.useBackward && thm.backwardRfl)`, which decides both whether `dsimp` may
     /// use a theorem and whether its proof is left implicit (`useImplicitDefEqProof`); a theorem with a constant
     /// proof is `backwardRfl` when that constant has the `backward_defeq` tag (`isBackwardRflProof`).
-    fn rfl_or_backward(&self, rfl: bool, proof: LocalProof) -> bool {
-        rfl || (self.m.opts().defeq_use_backward && matches!(proof, LocalProof::Const(n) if self.m.info().backward_defeq.contains(&n)))
+    fn rfl_or_backward(&self, rfl: bool, backward_rfl: bool, proof: LocalProof) -> bool {
+        rfl || (self.m.opts().defeq_use_backward
+            && (backward_rfl || matches!(proof, LocalProof::Const(n) if self.m.info().backward_defeq.contains(&n))))
     }
 
     /// Lean's `tryTheoremWithExtraArgs?`: unify the theorem's left side with `e` (less `extra`
@@ -4170,7 +4175,7 @@ impl<C: Core> Elab<C> {
                 LocalProof::Const(n) => self.m.info().defeq.contains(&n),
                 _ => false,
             };
-            out.push(LocalThm { proof, post, perm: *perm, rfl, origin: origin.clone(), keys: keys.clone(), prio });
+            out.push(LocalThm { proof, post, perm: *perm, rfl, backward_rfl: false, origin: origin.clone(), keys: keys.clone(), prio });
         }
         Ok(out)
     }
@@ -4353,7 +4358,11 @@ impl<C: Core> Elab<C> {
             let Some((keys, perm)) = self.thm_keys(p, ctx.cfg, ctx.index_zeta_set.clone())? else { continue };
             // `mkSimpTheoremFromExpr` indexes a proof term with `noIndexAtArgs`.
             let keys = no_index_at_args(&keys);
-            out.push(LocalThm { proof: LocalProof::Term(p, ps), post, perm, rfl: false, origin: origin.clone(), keys, prio });
+            // `mkSimpTheoremCore`'s `isRflProof` and `isBackwardRflProof`.
+            let ty = self.m.infer(p)?;
+            let rfl = self.is_rfl_proof(ty, p, false);
+            let backward_rfl = self.is_rfl_proof(ty, p, true);
+            out.push(LocalThm { proof: LocalProof::Term(p, ps), post, perm, rfl, backward_rfl, origin: origin.clone(), keys, prio });
         }
         Ok(out)
     }

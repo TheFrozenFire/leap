@@ -74,3 +74,12 @@ that the safe Rust decoder implements this sequence is a storage-refinement
 obligation, independent of declaration checking. -/
 @[rust_type "leap_kernel::storage::packed::Pages"]
 def Kernel.storage.packed.Pages (T : Type _) : Type _ := List T
+
+/-- Bounds-checked section rows of an immutable bootstrap registry. Invalid name,
+level or term records are represented by an empty entry at their physical index. -/
+@[rust_type "leap_kernel::storage::packed::MappedArtifactRows"]
+structure Kernel.storage.packed.MappedArtifactRows where
+  names : List (Option Std.U32)
+  levels : List (Option (Std.U32 × Bool))
+  terms : List (Option Std.U32)
+  declarations : List (Std.U32 × (Array Std.U8 32#usize × Std.U32))
