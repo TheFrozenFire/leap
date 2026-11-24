@@ -484,9 +484,13 @@ impl<'a, H: Host> Q<'a, H> {
                     return Ok(N::Any(None));
                 }
                 if self.is_token_antiquot(quoted) {
+                    // `have $(getAntiquotTerm quoted) := __discr`: an identifier binds the token, `_` nothing.
                     let t = self.antiquot_term(quoted);
-                    let x = super::ident(&t).ok_or("unsupported antiquotation kind in pattern")?;
-                    return Ok(N::Any(Some(x)));
+                    return match &t {
+                        Stx::Ident(_, _, x, _) => Ok(N::Any(Some(*x))),
+                        _ if kind_is(self.h, &t, "Lean.Parser.Term.hole") => Ok(N::Any(None)),
+                        _ => Err("unsupported antiquotation kind in pattern".into()),
+                    };
                 }
                 if self.is_antiquots(quoted) && !self.is_escaped(&self.canonical_antiquot(quoted)) {
                     let kinds = self.antiquot_kinds(quoted);
@@ -1156,9 +1160,13 @@ impl<H: Host> Q<'_, H> {
                     return Ok(Head::Unconditional(Bind::None));
                 }
                 if self.is_token_antiquot(quoted) {
+                    // `have $(getAntiquotTerm quoted) := __discr`: an identifier binds the token, `_` nothing.
                     let t = self.antiquot_term(quoted);
-                    let x = super::ident(&t).ok_or("unsupported antiquotation kind in pattern")?;
-                    return Ok(Head::Unconditional(Bind::Var(x)));
+                    return match &t {
+                        Stx::Ident(_, _, x, _) => Ok(Head::Unconditional(Bind::Var(*x))),
+                        _ if kind_is(self.h, &t, "Lean.Parser.Term.hole") => Ok(Head::Unconditional(Bind::None)),
+                        _ => Err("unsupported antiquotation kind in pattern".into()),
+                    };
                 }
                 if self.is_antiquots(quoted) && !self.is_escaped(&self.canonical_antiquot(quoted)) {
                     let kinds = self.antiquot_kinds(quoted);

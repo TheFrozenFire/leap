@@ -305,8 +305,9 @@ pub struct SimpCtx {
     /// `erased`, `unfold`, `unfold_fvars`), which `lean_thms` was made at.
     pub overlay_version: u32,
     /// The simprocs of Lean code that calls `Simp.main` that leap-elab does not implement, run from IR after
-    /// the native ones; `lean_simproc_pre`/`post` index them by their keys.
-    pub lean_simprocs: Vec<super::lean_meta::LeanSimproc>,
+    /// the native ones; `lean_simproc_pre`/`post` index them by their keys. A context shares the table of the simprocs
+    /// it took whole.
+    pub lean_simprocs: std::rc::Rc<Vec<super::lean_meta::LeanSimproc>>,
     pub lean_simproc_pre: Trie,
     pub lean_simproc_post: Trie,
     /// `WF.preprocess`'s dsimprocs `paramMatcher`, `paramProj` and `paramLet` on `wfParam` markers.
@@ -337,7 +338,7 @@ impl SimpCtx {
     pub fn add_lean_simproc(&mut self, sp: super::lean_meta::LeanSimproc) {
         let i = self.lean_simprocs.len() as u32;
         if sp.post { self.lean_simproc_post.insert(&sp.keys, i) } else { self.lean_simproc_pre.insert(&sp.keys, i) }
-        self.lean_simprocs.push(sp);
+        std::rc::Rc::make_mut(&mut self.lean_simprocs).push(sp);
     }
 
     pub fn new(sets: Vec<Name>, cfg: SimpCfg) -> SimpCtx {
@@ -373,7 +374,7 @@ impl SimpCtx {
             lean_env: None,
             lean_thms: None,
             overlay_version: 0,
-            lean_simprocs: Vec::new(),
+            lean_simprocs: Default::default(),
             lean_simproc_pre: Trie::new(),
             lean_simproc_post: Trie::new(),
             wf_param: false,

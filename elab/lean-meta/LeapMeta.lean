@@ -188,14 +188,17 @@ def initRuntime (initializedModules : Array Name) : IO Unit := do
 
 /-- A logged message's severity (0 information, 1 warning, 2 error), line, column, end position, error name
 (`errorNameOfKind?`) and text with its caption, as `SerialMessage.toString` prints them. -/
-def messageParts (m : Message) : BaseIO (Nat × Nat × Nat × Option (Nat × Nat) × Option String × String) := do
+def messageParts (m : Message) : Nat × Nat × Nat × Option (Nat × Nat) × Option String :=
   let sev := match m.severity with | .information => 0 | .warning => 1 | .error => 2
+  (sev, m.pos.line, m.pos.column, m.endPos.map (fun p => (p.line, p.column)), (errorNameOfKind? m.kind).map toString)
+
+/-- A message's text as `SerialMessage` has it, formatted when the message is reported. -/
+def messageText (m : Message) : BaseIO String := do
   let r : Except IO.Error String ← EIO.toBaseIO (MessageData.toString m.data)
   let text := match r with
     | .ok t => t
     | .error e => toString e
-  let text := if m.caption == "" then text else m.caption ++ ":\n" ++ text
-  return (sev, m.pos.line, m.pos.column, m.endPos.map (fun p => (p.line, p.column)), (errorNameOfKind? m.kind).map toString, text)
+  return if m.caption == "" then text else m.caption ++ ":\n" ++ text
 
 private def messageSeverity (n : Nat) : MessageSeverity :=
   match n with | 0 => .information | 1 => .warning | _ => .error
@@ -2839,7 +2842,8 @@ def recordExtensions : IO (Array Name) := do
       Elab.Term.elabAsElim.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, Meta.Match.Extension.extension.name,
       sparseCasesOnInfoExtName,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
-      defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, declRangeExt.name] ++
+      defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, auxRecExt.name, Meta.matcherLikeExt.name,
+      Structural.eqnInfoExt.name, declRangeExt.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
@@ -3107,7 +3111,8 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
       for n in (ext.getState env).toList do
         unless old.contains n do
           out := out.push (record [(key, nameToJson n)], #[recordEntry ext.name n])
-  for (ext, key) in [(metaExtName, "meta"), (noncomputableExt.name, "noncomputable"), (Meta.recExt.name, "recursive")] do
+  for (ext, key) in [(metaExtName, "meta"), (noncomputableExt.name, "noncomputable"), (Meta.recExt.name, "recursive"),
+      (auxRecExt.name, "auxRecursor"), (Meta.matcherLikeExt.name, "matcherLike")] do
     if changed.contains ext then
       let old ← tagState ext env₀
       for n in (← tagState ext env).toList do
