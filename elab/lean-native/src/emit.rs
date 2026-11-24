@@ -1466,11 +1466,11 @@ thread_local! {
 
 /// The LLVM symbol of a function's code (named by its Lean name, for profiles), its interpreter entry (`#entry`) or a
 /// slot's stub (`#stub`).
-/// The symbol of a function called directly: of a function the library's modules share ([`Layout::exported`]), one
-/// named by the hash of its name (a linker reads `@` in a global symbol's name as its version), else its own.
+/// The symbol of a function called directly: of a function the library's modules share ([`Layout::exported`]), its
+/// name with `%` and `@` escaped (a linker reads `@` in a global symbol's name as its version), else its own.
 fn direct_symbol(name: &str, layout: &Layout) -> String {
     if layout.exported.contains_key(name) {
-        format!("@leap_fn_{}", lean_rt::native::hex(&blake3::hash(name.as_bytes()).as_bytes()[..16]))
+        symbol_of(&name.replace('%', "%25").replace('@', "%40"), "")
     } else {
         symbol_of(name, "")
     }
