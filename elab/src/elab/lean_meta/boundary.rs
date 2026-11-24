@@ -1874,9 +1874,7 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     crate::elab::hygiene::advance_next_scope(next as u64);
     // The Lean caller's state, which it goes on with whatever the command does (its declarations keep the engine's
     // terms: `Elab::reset` defers to the command the Lean code runs in).
-    let outer = std::mem::take(&mut rt.host.sync.versions);
-    let outer_depth = std::mem::replace(&mut rt.host.sync.depth, 0);
-    rt.host.sync.scanned_revision = None;
+    let outer = rt.host.sync.suspend();
     let command = std::mem::replace(&mut rt.host.command, false);
     // The caller's `suppressElabErrors` (`Command.Context`) is the command's.
     let f = rt.find_str("Leap.commandSuppressElabErrors").expect("Leap.commandSuppressElabErrors");
@@ -1893,12 +1891,7 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     rt.host.forward_depth = forward_depth;
     rt.host.command = command;
     rt.elab().suppress_elab_errors = outer_suppress;
-    for v in rt.host.sync.versions.drain(..) {
-        dec(v.obj);
-    }
-    rt.host.sync.versions = outer;
-    rt.host.sync.depth = outer_depth;
-    rt.host.sync.scanned_revision = None;
+    rt.host.sync.resume(outer);
     // The parser entries of the command: also those of a command Lean code runs this one in.
     let entries = std::mem::replace(&mut rt.host.forwarded_parser_entries, outer_parser_entries);
     if forward_depth > 0 {

@@ -265,7 +265,7 @@ impl Input {
             Declaration::Theorem { signature, value } => {
                 self.valid_expr(value)?;
                 let d = signature.into_decl(self, Kind::Opaque, false, false)?;
-                self.declaration(d, Some(value), true)
+                self.typed_theorem(d, value)
             }
             Declaration::Opaque {
                 signature,
@@ -329,3 +329,4 @@ mod tests;
 
 #[path = "declaration/identical.rs"]
 mod identical;
+pub use identical::fingerprint_of;

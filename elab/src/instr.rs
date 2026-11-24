@@ -10,6 +10,9 @@ thread_local! {
     static EXCLUDED: Cell<u64> = const { Cell::new(0) };
     static EXCLUDING: Cell<u32> = const { Cell::new(0) };
     static BACKGROUND: Cell<u64> = const { Cell::new(0) };
+    /// User cycles, kernel cycles and kernel instructions of this thread and the threads it started, once they end.
+    static FD_DIAGNOSTICS: Cell<[i32; 3]> = const { Cell::new([-2; 3]) };
+    static BACKGROUND_DIAGNOSTICS: Cell<[u64; 3]> = const { Cell::new([0; 3]) };
     static UNCHARGED: Cell<u64> = const { Cell::new(0) };
 }
 
@@ -17,18 +20,27 @@ thread_local! {
 enum Scope { Thread, Threads, ProcessTree }
 
 fn open(scope: Scope) -> i32 {
+    open_event(1, Mode::User, scope) // PERF_COUNT_HW_INSTRUCTIONS
+}
+
+#[derive(Clone, Copy)]
+enum Mode { User, Kernel }
+
+/// A counter of hardware event `config` (PERF_COUNT_HW_*) in user or kernel mode.
+fn open_event(config: u64, mode: Mode, scope: Scope) -> i32 {
     // `struct perf_event_attr` (PERF_ATTR_SIZE_VER7): type, size, config,
-    // and the flag bits `exclude_kernel`, `exclude_hv`, `inherit` and `inherit_thread`.
+    // and the flag bits `exclude_user`, `exclude_kernel`, `exclude_hv`, `inherit` and `inherit_thread`.
     let mut attr = [0u8; 128];
     attr[0..4].copy_from_slice(&0u32.to_ne_bytes()); // PERF_TYPE_HARDWARE
     attr[4..8].copy_from_slice(&128u32.to_ne_bytes());
-    attr[8..16].copy_from_slice(&1u64.to_ne_bytes()); // PERF_COUNT_HW_INSTRUCTIONS
+    attr[8..16].copy_from_slice(&config.to_ne_bytes());
     let inherit = match scope {
         Scope::Thread => 0,
         Scope::Threads => (1u64 << 1) | (1u64 << 35),
         Scope::ProcessTree => 1u64 << 1,
     };
-    attr[40..48].copy_from_slice(&((1u64 << 5) | (1u64 << 6) | inherit).to_ne_bytes());
+    let exclude = match mode { Mode::User => 1u64 << 5, Mode::Kernel => 1u64 << 4 };
+    attr[40..48].copy_from_slice(&(exclude | (1u64 << 6) | inherit).to_ne_bytes());
     // SAFETY: perf_event_open reads `attr`, which outlives the call.
     unsafe { libc::syscall(libc::SYS_perf_event_open, attr.as_ptr(), 0, -1, -1, 8) as i32 } // PERF_FLAG_FD_CLOEXEC
 }
@@ -81,6 +93,25 @@ impl Drop for ProcessTree {
         if self.0 >= 0 { unsafe { libc::close(self.0); } }
     }
 }
+
+/// User cycles, kernel cycles and kernel instructions of this thread and the threads it started that have ended, since
+/// the first call (0 where unavailable): diagnostics beside the instruction counts, which `trace.jsonl` records per
+/// unit and the speed number does not use.
+pub fn diagnostics() -> [u64; 3] {
+    let fds = FD_DIAGNOSTICS.with(|f| {
+        if f.get()[0] == -2 {
+            f.set([open_event(0, Mode::User, Scope::Threads), open_event(0, Mode::Kernel, Scope::Threads),
+                   open_event(1, Mode::Kernel, Scope::Threads)]); // PERF_COUNT_HW_CPU_CYCLES, _INSTRUCTIONS
+        }
+        f.get()
+    });
+    fds.map(read)
+}
+
+/// [`diagnostics`] reported by the build's checker process.
+pub fn background_diagnostics() -> [u64; 3] { BACKGROUND_DIAGNOSTICS.get() }
+
+pub fn set_background_diagnostics(value: [u64; 3]) { BACKGROUND_DIAGNOSTICS.set(value); }
 
 /// Instructions reported by the build's checker process, which the thread counter does not inherit.
 pub fn background() -> u64 { BACKGROUND.get() }

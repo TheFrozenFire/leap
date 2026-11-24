@@ -35,8 +35,9 @@ fn theorem(input: &mut Input, name: Name, ty: Expr, value: Expr) -> Result<()> {
 
 /// Build module `module` importing `imports`, committed when `body` succeeds and rolled back otherwise.
 fn module(input: &mut Input, module: u32, imports: &[u32], body: impl FnOnce(&mut Input) -> Result<()>) -> Result<()> {
+    let name = input.native_module_name(module).map(str::to_owned).unwrap_or_else(|| format!("Module{module:010}"));
     let cp = input.checkpoint().unwrap();
-    let result = input.enter_module(module, &format!("Module{module:010}"), imports).and_then(|()| body(input));
+    let result = input.enter_module(module, &name, imports).and_then(|()| body(input));
     match result {
         Ok(()) => input.commit_checkpoint(&cp),
         Err(e) => {
@@ -86,6 +87,13 @@ fn modules_outside_each_others_closure_declare_the_same_name() {
     let (n, copy) = two_simp_lemmas(&mut b);
     assert_eq!(b.input.env.names[copy as usize].as_ref(), "forall_const._simp_2._leap_copy.#1");
     assert_eq!(b.input.display_name(copy), n);
+    assert_eq!(b.input.views.declaration_rows.len(), 0);
+    for (slot, name) in [(1, n), (2, copy)] {
+        assert_eq!(b.input.declaration_identity(name), Some(DeclarationIdentity {
+            module: ModuleIdentity::Local(slot),
+            row: name,
+        }));
+    }
     // Without a view the name is its first declaration.
     assert_eq!(b.input.visible_constant(n), n);
 }
@@ -188,6 +196,22 @@ fn a_rolled_back_module_is_forgotten() {
     })
     .unwrap();
     assert_eq!(resolved(&mut b.input, 2, &[1], n), copy);
+}
+
+#[test]
+fn rollback_forgets_base_module_classification() {
+    let mut b = base();
+    let p = b.input.env.name("P");
+    let checkpoint = b.input.checkpoint().unwrap();
+    b.input.base_modules(&[("Stock".into(), vec![])]).unwrap();
+    b.input.base_owner(p, 0).unwrap();
+    b.input.rollback(checkpoint).unwrap();
+
+    assert_eq!(b.input.views.base, 0);
+    assert!(!b.input.views.owner.contains_key(&p));
+    module(&mut b.input, 0, &[], |_| Ok(())).unwrap();
+    let error = b.input.base_owner(p, 0).unwrap_err();
+    assert!(error.to_string().contains("is not a base module"));
 }
 
 /// `T : Prop` with constructors `T.mk` and `T.mk'`, the second only when `two`.
@@ -358,6 +382,43 @@ fn an_identical_redeclaration_requires_a_visible_original() {
 
     let error = module(&mut b.input, 2, &[], |input| input.declare(declaration())).unwrap_err();
     assert!(error.to_string().contains("unknown constant module_axiom"), "{error}");
+}
+
+#[test]
+fn native_declaration_identities_survive_relocation_and_rollback() {
+    fn named_module(b: &mut Base, id: u32) -> (Name, Name) {
+        b.input.name_native_module(id, "Proofs").unwrap();
+        let display = b.input.env.name("claim");
+        let mut names = (0, 0);
+        module(&mut b.input, id, &[], |input| {
+            let name = input.declaration_name(display);
+            theorem(input, name, b.p, b.hp)?;
+            names.0 = name;
+
+            let nested = input.checkpoint()?;
+            axiom(input, "discarded", b.p);
+            input.rollback(nested)?;
+            axiom(input, "retained", b.p);
+            names.1 = input.env.name("retained");
+            Ok(())
+        }).unwrap();
+        names
+    }
+
+    let mut first = base();
+    let a = named_module(&mut first, 7);
+    let mut second = base();
+    module(&mut second.input, 14, &[], |input| {
+        axiom(input, "claim", second.p);
+        Ok(())
+    }).unwrap();
+    let b = named_module(&mut second, 22);
+    assert_ne!(a.0, b.0);
+    for (row, lhs, rhs) in [(0, a.0, b.0), (1, a.1, b.1)] {
+        let expected = Some(DeclarationIdentity { module: ModuleIdentity::Native("Proofs"), row });
+        assert_eq!(first.input.declaration_identity(lhs), expected);
+        assert_eq!(second.input.declaration_identity(rhs), expected);
+    }
 }
 
 #[test]

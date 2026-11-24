@@ -79,3 +79,14 @@ run_cmd do
     if (← getMatcherInfo? n).isSome then names := names.push n
   logInfo m!"{names}"
 
+
+/--
+info: fun s =>
+  match s with
+  | "a" => "b"
+  | x => "c" : String → String
+-/
+#guard_msgs in
+#check fun (s : String) => match s with
+  | "a" => "b"
+  | _ => "c"

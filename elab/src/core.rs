@@ -38,6 +38,8 @@ pub trait Core: 'static {
     type Saved: Clone;
     /// The changes since a saved state, to re-establish them later.
     type Snap: Clone;
+    /// A state of the metavariable context that stays reachable while held.
+    type Point: Clone;
 
     /// Declaration-time native environment and a fresh, discarded realization context.
     fn realization_environment(&mut self, imported: bool) -> crate::meta::realize::Environment;
@@ -338,6 +340,10 @@ pub trait Core: 'static {
     fn exit_depth(&mut self);
     fn save(&self) -> Self::Saved;
     fn restore(&mut self, s: Self::Saved);
+    /// `Meta::point`, `Meta::goto_point`, `Point::saved`.
+    fn point(&mut self) -> Self::Point;
+    fn goto_point(&mut self, p: &Self::Point) -> bool;
+    fn point_saved(p: &Self::Point) -> &Self::Saved;
     fn snapshot(&self, base: &Self::Saved) -> Self::Snap;
     fn goto(&mut self, base: &Self::Saved, snap: &Self::Snap);
     /// `Meta::origin`, `Meta::adopt_snapshot`.
@@ -540,6 +546,7 @@ pub struct MetaConfigSaved {
 impl Core for Meta {
     type Saved = Saved;
     type Snap = Snap;
+    type Point = std::rc::Rc<crate::meta::Point>;
 
     fn realization_environment(&mut self, imported: bool) -> crate::meta::realize::Environment { Meta::realization_environment(self, imported) }
     fn fork_realization(&mut self, env: &crate::meta::realize::Environment) -> Self { Meta::fork_realization(self, env) }
@@ -1076,6 +1083,15 @@ impl Core for Meta {
     }
     fn restore(&mut self, s: Saved) {
         Meta::restore(self, s)
+    }
+    fn point(&mut self) -> std::rc::Rc<crate::meta::Point> {
+        Meta::point(self)
+    }
+    fn goto_point(&mut self, p: &std::rc::Rc<crate::meta::Point>) -> bool {
+        Meta::goto_point(self, p)
+    }
+    fn point_saved(p: &std::rc::Rc<crate::meta::Point>) -> &Saved {
+        p.saved()
     }
     fn snapshot(&self, base: &Saved) -> Snap {
         Meta::snapshot(self, base)
