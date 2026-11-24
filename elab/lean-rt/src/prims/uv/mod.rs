@@ -29,6 +29,9 @@ thread_local! {
     static FAILURE: RefCell<Option<Trap>> = const { RefCell::new(None) };
 }
 
+/// Whether this thread's event loop exists: an operation of this module has used it.
+pub fn used() -> bool { USED.with(|u| u.get()) }
+
 /// The event loop.
 pub fn uv_loop() -> *mut uv_loop_t {
     USED.with(|u| u.set(true));

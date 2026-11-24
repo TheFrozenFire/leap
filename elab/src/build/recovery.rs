@@ -354,11 +354,11 @@ impl Recovery {
     }
 }
 
-/// A build split over lanes: each a supervisor of its own, building the modules it claims and restoring the others
-/// from the lanes' shared checkpoints (`checkpoint::Lane`). OUT gets the modules' outputs and their status rows in
-/// build order.
+/// A build split over lanes, processes forked from the one that loaded the dependencies ([`super::fork_lanes`]), each
+/// building the modules it claims and restoring the others from the lanes' shared checkpoints (`checkpoint::Lane`).
+/// OUT gets the modules' outputs and their status rows in build order.
 mod lanes {
-    use std::{fs, path::Path, process::Command};
+    use std::{fs, path::Path};
 
     const MAX_LANES: usize = 8;
     /// The memory a lane needs: the largest of the three projects' full builds at 8 lanes, CompStark's, takes 21.3 GiB
@@ -382,35 +382,24 @@ mod lanes {
 
     /// Returns the build's exit code.
     pub(super) fn run(args: &[String], out: &Path, lanes: usize) -> i32 {
-        let memory = super::super::memory::Tracker::start(out, false);
         let root = out.join("lanes");
         if root.exists() { fs::remove_dir_all(&root).expect("discard earlier lanes"); }
         let checkpoints = root.join("checkpoints");
         fs::create_dir_all(&checkpoints).expect("create lane checkpoints");
         fs::create_dir_all(out.join("artifacts")).expect("create the build's artifact store");
         std::os::unix::fs::symlink("../../artifacts", checkpoints.join("artifacts")).expect("link the lanes' artifact store");
-        let exe = std::env::current_exe().expect("this executable");
-        // Each lane writes its own log, which the build's log takes whole once the lanes end: lanes writing to one log
-        // interleave within lines.
-        let logs: Vec<std::path::PathBuf> = (0..lanes).map(|i| root.join(format!("{i}.log"))).collect();
-        let mut children = Vec::new();
-        for (i, log) in logs.iter().enumerate() {
-            let mut lane_args = args.to_vec();
-            lane_args[4] = root.join(i.to_string()).to_string_lossy().into_owned();
-            let child = Command::new(&exe).arg("build").args(&lane_args)
-                .env("LEAP_BUILD_STRIPE", format!("{i}/{lanes}")).env("LEAP_BUILD_CHECKPOINTS", &checkpoints)
-                .stderr(fs::File::create(log).expect("create a lane's log"))
-                .spawn().expect("start a build lane");
-            children.push(child);
-        }
-        let mut code = 0;
-        for mut c in children {
-            let status = c.wait().expect("wait for a build lane");
-            if !status.success() { code = status.code().unwrap_or(1); }
-        }
+        // The lanes elaborate in this process's file-build allocator, set up before any Lean object.
+        lean_rt::obj::prepare_file_build_allocator();
+        let targets = super::super::targets(&args[5..]);
+        let p = |i: usize| Path::new(&args[i]);
+        let lane_set = super::Lanes { count: lanes, root: root.clone(), checkpoints };
+        let code = super::super::driver::build_lanes(p(0), p(1), p(2), p(3), out, &targets.only, targets.parser_bootstrap,
+            targets.lake_workspace, &lane_set);
+        let checkpoints = lane_set.checkpoints;
         let mut stderr = std::io::stderr().lock();
-        for log in &logs {
-            std::io::copy(&mut fs::File::open(log).expect("a lane's log"), &mut stderr).expect("copy a lane's log");
+        for i in 0..lanes {
+            let Ok(mut log) = fs::File::open(root.join(format!("{i}.log"))) else { continue };
+            std::io::copy(&mut log, &mut stderr).expect("copy a lane's log");
         }
         drop(stderr);
         // Status rows in build order, from the checkpoints every lane published.
@@ -432,12 +421,12 @@ mod lanes {
             }
         }
         merge_traces(&root, out, lanes);
-        drop(memory);
         code
     }
 
-    /// The lanes' `trace.jsonl` as one: the largest lane startup, charged per core; each module's units from the lane
-    /// that built it; and each restored module's cost, the lane restore of median instructions, with its cycles.
+    /// The lanes' `trace.jsonl` as one: the shared load the lanes are forked after, first, as `startup`; the largest
+    /// lane's own setup, charged per core as `lane-startup`; each module's units from the lane that built it; and each
+    /// restored module's cost, the lane restore of median instructions, with its cycles.
     fn merge_traces(root: &Path, out: &Path, lanes: usize) {
         use serde_json::Value;
         let mut startup: Option<Value> = None;
@@ -448,14 +437,18 @@ mod lanes {
             for line in text.lines() {
                 let unit: Value = serde_json::from_str(line).expect("lane trace unit");
                 match unit["stage"].as_str() {
-                    Some("startup") => if startup.as_ref().is_none_or(|s| s["instructions"].as_u64() < unit["instructions"].as_u64()) { startup = Some(unit) },
+                    Some("startup") => if startup.as_ref().is_none_or(|s| s["instructions"].as_u64() < unit["instructions"].as_u64()) {
+                        let mut unit = unit;
+                        unit["unit"] = "lane-startup".into();
+                        startup = Some(unit);
+                    },
                     Some("restore") => restores.entry(unit["module"].as_str().expect("restored module").to_owned()).or_default()
                         .push((unit["instructions"].as_u64().expect("restore instructions"), unit["cycles"].as_u64().expect("restore cycles"))),
                     _ => units.push(unit),
                 }
             }
         }
-        let mut text = String::new();
+        let mut text = fs::read_to_string(root.join("startup.jsonl")).expect("the lanes' shared startup unit");
         for unit in startup.into_iter().chain(units) { text += &format!("{unit}\n"); }
         for (module, mut costs) in restores {
             costs.sort_unstable();
