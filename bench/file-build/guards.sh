@@ -28,7 +28,8 @@ cached() {
       [ -s "$out/files/$project/$artifact" ] && [ -s "$out/reference/files/$project/$artifact" ] || return 1
     done
   done
-  [ -s "$out/lean-tests/ours-0.jsonl" ] && [ -s "$out/reference/lean-tests/ours-0.jsonl" ]
+  [ -s "$out/lean-tests/ours-0.jsonl" ] && [ -s "$out/reference/lean-tests/ours-0.jsonl" ] &&
+    [ -s "$out/dependencies/status.jsonl" ] && [ -s "$out/reference/dependencies/status.jsonl" ]
 }
 if [ "$clean" = true ] && cached; then
   echo "guard results: $out (same revisions and inputs)"
