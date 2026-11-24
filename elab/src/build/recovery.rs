@@ -410,6 +410,9 @@ mod lanes {
     use std::{fs, path::Path};
 
     const MAX_LANES: usize = 8;
+    /// The memory a lane needs: the largest of the three projects' full builds at 8 lanes, CompStark's, takes 21.3 GiB
+    /// of the machine's memory at its peak, 2.7 GiB a lane.
+    const LANE_MEMORY: u64 = 2765 << 20;
 
     /// How many lanes build: `LEAP_BUILD_LANES` when set, otherwise as many as the cores, the available memory and the
     /// modules to build allow, up to [`MAX_LANES`].
@@ -423,7 +426,7 @@ mod lanes {
         let meminfo = fs::read_to_string("/proc/meminfo").expect("read /proc/meminfo");
         let available = meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.split_whitespace().next()?.parse::<u64>().ok())
             .expect("MemAvailable") * 1024;
-        MAX_LANES.min(cores).min((available / super::super::checkpoint::LANE_MEMORY) as usize).min(modules).max(1)
+        MAX_LANES.min(cores).min((available / LANE_MEMORY) as usize).min(modules).max(1)
     }
 
     /// Returns the build's exit code.

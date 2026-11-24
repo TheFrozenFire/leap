@@ -155,10 +155,9 @@ impl Stripe {
     }
 }
 
-/// The memory a lane needs: the largest of the three projects' full builds at 8 lanes, CompStark's, takes 21.3 GiB of
-/// the machine's memory at its peak, 2.7 GiB a lane. A lane starts a module only with this much available (see
-/// [`Lane::admitted`]).
-pub(super) const LANE_MEMORY: u64 = 2765 << 20;
+/// The memory a lane needs to start a module (see [`Lane::admitted`]): a build near its memory limit holds lanes back
+/// rather than have the kernel kill one.
+const ADMISSION_MARGIN: u64 = 1 << 30;
 /// How often a lane held back for memory looks again.
 const ADMISSION_POLL: Duration = Duration::from_millis(250);
 
@@ -200,8 +199,8 @@ pub(super) struct Lane {
     claimed: Vec<bool>,
     /// Wakes the lane when another lane claims or publishes a module.
     watch: Watch,
-    /// The module the lane last held back for memory, which it reported.
-    held: Option<usize>,
+    /// Whether the lane is held back for memory, which it reported.
+    held: bool,
 }
 
 /// An inotify watch on the checkpoint directory for created claims and published modules.
@@ -253,7 +252,7 @@ impl Lane {
         }
         let mut lane = Lane { selected: selected.to_vec(), priority, owned: vec![false; n], local: vec![false; n],
             queue: Default::default(), deps: layout.deps, imports, published: vec![false; n], claimed: vec![false; n],
-            watch: Watch::new(&stripe.dir), held: None };
+            watch: Watch::new(&stripe.dir), held: false };
         // A restarted lane takes back the modules it claimed and has not published.
         for k in layout.deps..n {
             if selected[k] && !stripe.published(k) && stripe.claimed_by(k) == Some(stripe.index) { lane.enqueue(k); }
@@ -292,8 +291,8 @@ impl Lane {
                 if best.is_none_or(|b| self.priority[k] > self.priority[b]) { best = Some(k); }
             }
             match best {
-                Some(k) if !self.admitted(stripe, k) => self.watch.wait(Some(ADMISSION_POLL)),
-                Some(k) if stripe.claim(k) => { self.held = None; self.enqueue(k) }
+                Some(_) if !self.admitted(stripe) => self.watch.wait(Some(ADMISSION_POLL)),
+                Some(k) if stripe.claim(k) => self.enqueue(k),
                 Some(k) => self.claimed[k] = true,
                 None if unfinished => self.watch.wait(None),
                 None => return None,
@@ -301,20 +300,19 @@ impl Lane {
         }
     }
 
-    /// Whether the lane may start module `k`: with [`LANE_MEMORY`] available; with less, only lane 0 and only while no
-    /// other lane builds a module, so that the build goes on one module at a time whatever its memory. A lane holds no
-    /// unpublished claim while it waits here, and lane 0 always runs (its parent forks it again after a crash).
-    fn admitted(&mut self, stripe: &Stripe, k: usize) -> bool {
+    /// Whether the lane may start a module: with [`ADMISSION_MARGIN`] available; with less, only lane 0 and only while
+    /// no other lane builds a module, so that the build goes on one module at a time whatever its memory. A lane holds
+    /// no unpublished claim while it waits here, and lane 0 always runs (its parent forks it again after a crash).
+    fn admitted(&mut self, stripe: &Stripe) -> bool {
         let available = available_memory();
-        if available >= LANE_MEMORY { return true; }
-        let alone = stripe.index == 0 && !(self.deps..self.selected.len()).any(|j| {
+        let admitted = available >= ADMISSION_MARGIN || stripe.index == 0 && !(self.deps..self.selected.len()).any(|j| {
             self.selected[j] && !self.is_published(stripe, j) && stripe.claimed_by(j).is_some_and(|i| i != stripe.index)
         });
-        if !alone && self.held != Some(k) {
-            eprintln!("lane {} holds back module {k}: {:.2} GiB of memory available", stripe.index, available as f64 / f64::from(1 << 30));
-            self.held = Some(k);
+        if !admitted && !self.held {
+            eprintln!("lane {} holds back: {:.2} GiB of memory available", stripe.index, available as f64 / f64::from(1 << 30));
         }
-        alone
+        self.held = !admitted;
+        admitted
     }
 
     fn is_published(&mut self, stripe: &Stripe, k: usize) -> bool {
