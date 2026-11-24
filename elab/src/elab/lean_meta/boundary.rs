@@ -491,6 +491,12 @@ fn exit_meta<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, publish: b
     rt.elab().m.replace_recursion_depth(outer_depth);
     super::messages::leave(rt, scope)?;
     written?;
+    let refused = rt.elab().m.take_refused_exponents();
+    // A call that reached `maxRecDepth` returned Lean's runtime exception; the limit is the caller's again.
+    rt.elab().m.take_rec_depth_exceeded();
+    if publish {
+        log_refused_exponents(rt, old.core_ctx, cs_ref, refused)?;
+    }
     if publish && let Some(reduction) = reduction {
         super::diagnostics::publish(rt, ms_ref, reduction)?;
     }
@@ -512,6 +518,21 @@ fn exit_meta<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, publish: b
     unsafe {
         dec(*cell_val(ms_ref));
         *cell_val(ms_ref) = st2;
+    }
+    Ok(())
+}
+
+/// The warnings of Lean's `checkExponent` for the exponents a call refused (`Leap.warnExponent`), in the caller's Core
+/// context and state (borrowed): its reference, and its message log's kinds logged once.
+fn log_refused_exponents<C: Core>(rt: &mut Rt<H<C>>, core_ctx: O, cs_ref: O, refused: Vec<num_bigint::BigUint>) -> R<()> {
+    for n in refused {
+        let n = lean_rt::prims::num::mk_nat(num_bigint::BigInt::from(n));
+        let f = super::fun(rt, "Leap.warnExponent");
+        let r = rt.call_borrowing(f, &[n as u64, core_ctx as u64, cs_ref as u64, bx(0) as u64])? as O;
+        dec(n);
+        let failed = unsafe { tag(r) } != 0;
+        dec(r);
+        if failed { return trap("logging an exponent warning threw an exception"); }
     }
     Ok(())
 }
@@ -603,6 +624,10 @@ pub(super) fn whnf_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
     let e = entered_try!(rt, a[2] as O, old, to_expr_here(rt, a[0] as O));
     let r = rt.elab().m.whnf(e);
+    if rt.elab().m.take_rec_depth_exceeded() {
+        leave(rt, a[2] as O, old, &[])?;
+        return ex_error(rt, crate::meta::Ex::Error(crate::meta::MAX_REC_DEPTH_MESSAGE.into()));
+    }
     leave(rt, a[2] as O, old, &[r])?;
     ok(expr(&mut rt.host, r).into_raw())
 }
@@ -1662,6 +1687,11 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
                     super::env::some(rt.call(f, &[mk_string(s) as u64])? as O)
                 }
                 Some(crate::meta::InstanceNote::Lean(m)) => super::env::some(m.clone().into_raw()),
+                Some(crate::meta::InstanceNote::Numeral(v, ty)) => {
+                    let f = super::fun(rt, "Leap.numeralInstanceNote");
+                    let ty = expr(&mut rt.host, *ty).into_raw();
+                    super::env::some(rt.call(f, &[mk_string(v) as u64, ty as u64])? as O)
+                }
             };
             args.push(State(extra));
             args
