@@ -363,9 +363,10 @@ vm_release() {
 }
 
 # lease_log EVENT ID SLOT [ROLE KEY]: a line of leases.log (epoch seconds, lease or release, the VM, the slot, its role
-# and key), from which lease-hours.py compares the hours VMs ran with the hours they were leased.
+# and key, and the process: pid=PID), from which lease-hours.py compares the hours VMs ran with the hours they were
+# leased.
 lease_log() {
-  echo "$(date +%s) $*" >> "$R/leases.log"
+  echo "$(date +%s) $* pid=$BASHPID" >> "$R/leases.log"
 }
 
 # pool_keepalive: every running VM of the pool whose lifetime ends within a day runs for the next 30 days (Boat's
