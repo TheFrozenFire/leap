@@ -711,12 +711,6 @@ impl<C: Core> Elab<C> {
         Ok(self.expand_cdot(&acc, info)?.unwrap_or(acc))
     }
 
-    /// The identifier a quotation makes for the global constant `n`: resolved to it whatever is in scope.
-    pub(super) fn quoted_global(&mut self, n: &str) -> Syntax {
-        let n = self.m.n(n);
-        Syntax::of_node(crate::syntax::Node::Ident(n, vec![crate::syntax::Pre::Decl(n, Vec::new())]))
-    }
-
     /// `h ▸ e`: rewrite with the equation `h` (Lean's `elabSubst`).
     fn elab_subst(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         // `tryPostponeIfHasMVars?`: a later constraint can determine both the type of the
