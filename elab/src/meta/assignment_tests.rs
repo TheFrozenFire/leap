@@ -137,10 +137,28 @@ fn inferred_pi_sort_tracks_assignments_in_the_domain_declaration() {
     let one = m.st.lv.one();
     let two = m.st.lv.succ(one);
     m.lassign_set(id, two);
-    assert_eq!(m.get_level(pi).unwrap(), two);
+    // `inferForallType` normalizes the level without substituting level assignments.
+    let level = m.get_level(pi).unwrap();
+    assert!(m.st.lv.has_mvar(level));
+    assert_eq!(m.normalize_level(level), two);
     m.restore(saved);
     m.lassign_set(id, one);
-    assert_eq!(m.get_level(pi).unwrap(), one);
+    let level = m.get_level(pi).unwrap();
+    assert_eq!(m.normalize_level(level), one);
+    // A function whose declared type is assigned differently on each branch.
+    let ty = m.st.sort(one);
+    let t = m.new_mvar(ty, MKind::Natural);
+    let E::MVar(t_id) = m.st.get(t) else { unreachable!() };
+    let f = m.push_local_raw(Name::ANON, t, None, BI::Default);
+    let app = m.st.app(f, prop);
+    let saved = m.save();
+    let to_prop = m.st.pi(Name::ANON, BI::Default, ty, prop);
+    m.assign(t_id, to_prop);
+    assert_eq!(m.infer(app).unwrap(), prop);
+    m.restore(saved);
+    let to_type = m.st.pi(Name::ANON, BI::Default, ty, ty);
+    m.assign(t_id, to_type);
+    assert_eq!(m.infer(app).unwrap(), ty);
 }
 
 #[test]
