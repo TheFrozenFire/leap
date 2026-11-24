@@ -1,0 +1,66 @@
+//! Restore the module views of a committed stock image.
+
+use super::Input;
+use crate::check::Result;
+use crate::parse::artifact::Digest;
+use crate::term::Name;
+
+impl Input {
+    pub(crate) fn bootstrap_layout_matches(&self, sections: &[(u32, Digest)]) -> bool {
+        self.views.base == 0
+            && self.views.current.is_none()
+            && self.views.native_modules.len() == sections.len()
+            && self.views.modules.len() == sections.len()
+            && self.views.artifacts.len() == sections.len()
+            && !self.has_unowned_declarations()
+            && sections.iter().enumerate().all(|(ordinal, (module, _))| {
+                self.views
+                    .modules
+                    .get(module)
+                    .is_some_and(|&n| n as usize == ordinal)
+            })
+    }
+
+    pub(crate) fn restore_bootstrap_module(
+        &mut self,
+        module: u32,
+        name: &str,
+        direct: &[u32],
+    ) -> Result<u32> {
+        self.name_native_module(module, name)?;
+        self.views.add_module(module, name, direct)
+    }
+
+    pub(crate) fn restore_bootstrap_declaration(
+        &mut self,
+        module: u32,
+        row: u32,
+        name: Name,
+        display: Name,
+    ) -> Result<()> {
+        if self.views.owner.contains_key(&name) {
+            return Err("duplicate declaration in kernel bootstrap image".into());
+        }
+        self.views.owner.insert(name, module);
+        self.views.declaration_rows.insert(name, (module, row));
+        if name != display {
+            let mut copies = match self.views.copies.get(&display) {
+                Some(copies) => copies.clone(),
+                None => {
+                    self.views.repeated.push(display);
+                    // Replay registers declarations in row order. The mapped
+                    // environment includes later rows, so use the owners seen so far.
+                    if self.views.owner.contains_key(&display) {
+                        vec![display]
+                    } else {
+                        Vec::new()
+                    }
+                }
+            };
+            copies.push(name);
+            self.views.copies.insert(display, copies);
+            self.views.copy_of.insert(name, display);
+        }
+        Ok(())
+    }
+}

@@ -20,10 +20,11 @@ pub const NAME_TABLE: usize = 11;
 pub const DISPLAY_TABLE: usize = 12;
 pub const DECL_INDEX: usize = 13;
 pub const FREE_NAMES: usize = 14;
-const SECTIONS: usize = 14;
-const WIDTHS: [u64; SECTIONS] = [20, 24, 12, 32, 32, 4, 1, 16, 8, 8, 8, 8, 4, 8];
+pub const BOOTSTRAP: usize = 15;
+const SECTIONS: usize = 15;
+const WIDTHS: [u64; SECTIONS] = [20, 24, 12, 32, 32, 4, 1, 16, 8, 8, 8, 8, 4, 8, 1];
 const MAGIC: &[u8; 8] = b"leapbase";
-const VERSION: u64 = 6;
+const VERSION: u64 = 7;
 const HASH: &[u8; 24] = b"leap-splitmix32-v1\0\0\0\0\0\0";
 const HEADER: u64 = 8 + 8 * 7 + 24 + SECTIONS as u64 * 32;
 
@@ -109,6 +110,9 @@ impl Image {
     }
     pub fn bytes(&self) -> &[u8] {
         self.sections[BYTES - 1].bytes()
+    }
+    pub fn bootstrap(&self) -> &[u8] {
+        self.sections[BOOTSTRAP - 1].bytes()
     }
     pub fn records(&self, id: usize) -> usize {
         self.sections[id - 1].bytes().len() / WIDTHS[id - 1] as usize
