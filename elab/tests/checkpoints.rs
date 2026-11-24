@@ -115,13 +115,13 @@ fn derived_matchers_reach_importers() {
     ]);
 }
 
-/// A project module that imports only Lean sees Lean's notations alone, as stock does, though modules of its project
-/// import Mathlib.
+/// A frame's Lean and native records reach importers in the order they were made.
 #[test]
-fn module_sees_only_its_imports_notations() {
-    let project = check_project(&[("CompPoly", include_str!("fixtures/lean_only_notation.lean"))]);
-    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
-    assert_eq!(messages, include_str!("fixtures/lean_only_notation.messages"));
+fn frame_order_reaches_importers() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/frame_order_producer.lean")),
+        ("CompPoly", include_str!("fixtures/frame_order_importer.lean")),
+    ]);
 }
 
 #[test]
@@ -276,6 +276,15 @@ fn incompatible_module_is_stood_in() {
     assert_eq!((&root["status"], &root["onStandIns"]), (&"built".into(), &true.into()), "{root}");
     let imports = leap_elab::artifact::Artifact::open(&out.join("artifacts"), &leap_elab::artifact::of_hex(root["artifact"].as_str().unwrap()).unwrap()).unwrap();
     assert_eq!(imports.header.manifest.iter().find(|i| i.module == "CompPoly.Data.Classes.LawfulBEq").map(|i| (i.hash, i.stand_in)), Some((hash, true)));
+}
+
+/// A project module that imports only Lean sees Lean's notations alone, as stock does, though modules of its project
+/// import Mathlib.
+#[test]
+fn module_sees_only_its_imports_notations() {
+    let project = check_project(&[("CompPoly", include_str!("fixtures/lean_only_notation.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    assert_eq!(messages, include_str!("fixtures/lean_only_notation.messages"));
 }
 
 fn rows(out: &std::path::Path) -> Vec<serde_json::Value> {

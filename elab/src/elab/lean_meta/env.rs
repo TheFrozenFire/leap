@@ -3280,6 +3280,24 @@ fn record_entries<C: Core>(rt: &mut Rt<H<C>>, env: O, rec: &super::Logged) -> R<
     Ok(es)
 }
 
+/// The extension versions of environment `env` (borrowed), its own and its checked one, with the module's records
+/// logged so far (`sync_version`).
+pub(super) fn synced_versions<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<Vec<usize>> {
+    let checked = State(checked_exts(rt, env)?);
+    let mut versions = vec![exts_version(env_exts(env)?)?, exts_version(checked.0)?];
+    versions.retain(|&v| v != 0 && v & (1 << 63) == 0);
+    versions.dedup();
+    for &v in &versions { sync_version(rt, v)?; }
+    Ok(versions)
+}
+
+/// The versions `synced_versions` gave hold the records logged since: their entries are the Lean code's own, which
+/// it made in them before its records were logged (`take_up_before_native`).
+pub(super) fn hold_logged<C: Core>(rt: &mut Rt<H<C>>, versions: &[usize]) {
+    let now = super::record_revision();
+    for &v in versions { rt.host.exts.version_records[v - 1] = now; }
+}
+
 /// The `RecordEntry`s of the current module's records logged after revision `since`, in order.
 pub(super) fn recent_entries<C: Core>(rt: &mut Rt<H<C>>, since: usize) -> R<State> {
     let module = rt.elab().module;
