@@ -262,7 +262,7 @@ fn enter_caller_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ct
             // An `FVarId` is its unboxed name.
             let key = lean_rt::name::NameKey(id);
             // The ID's variable in the caller's context, of the declarations Lean code made under it (`in_context`).
-            let alt = rt.host.hs.fvar_alts.get(&key).and_then(|xs| xs.iter().copied().find(|x| here.contains(x)));
+            let alt = rt.host.hs.fvar_alts().get(&key).and_then(|xs| xs.iter().copied().find(|x| here.contains(x)));
             match alt.or_else(|| rt.host.hs.fvar_of.get(&key).copied()) {
                 Some(x) => { zeta_set.insert(x); }
                 None => { dec(ids); return trap("a zetaDeltaSet variable the engine does not know"); }
@@ -559,7 +559,7 @@ fn enter_aux_decls<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O) -> R<usize> {
         let (id, n) = unsafe { (ctor_get(d, 0), ctor_get(d, 1)) };
         // `FVarId`, a structure of one field, is its `Name`.
         let key = lean_rt::name::NameKey(id);
-        let alt = rt.host.hs.fvar_alts.get(&key).and_then(|xs| xs.iter().copied().find(|x| here.contains(x)));
+        let alt = rt.host.hs.fvar_alts().get(&key).and_then(|xs| xs.iter().copied().find(|x| here.contains(x)));
         let Some(x) = alt.or_else(|| rt.host.hs.fvar_of.get(&key).copied()) else {
             dec(ds);
             std::rc::Rc::make_mut(&mut rt.elab().aux_rec_decls).truncate(before);
