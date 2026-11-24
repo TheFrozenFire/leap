@@ -168,6 +168,9 @@ if [ "$role" != kernel ]; then
   vm_ssh "$id" "rm -rf $B && mkdir -p $B && cat > $B/build.sh" <<EOF
 echo \$\$ > $B/pgid
 . /home/agent/.remote-env
+# One build at a time on the VM: a shared VM's slots would otherwise link leap-elab (fat LTO, several GB) at once.
+exec 9> /home/agent/.remote-jobs/build.lock
+flock 9
 cd '$top/elab' && { $cargo && (cd lean-meta && lake build -q) && { [ ! -e native.sh ] || ./native.sh; }; } > $B/log 2>&1 || { cat $B/log >&2; false; }
 echo \$? > $B/status.tmp && mv $B/status.tmp $B/status
 EOF
@@ -252,7 +255,8 @@ tmps+=("$outs")
 for delay in 0 10 30 60 120; do
   sleep $delay
   if vm_ssh "$id" "cat $J/outputs" > "$outs" &&
-    { [ ! -s "$outs" ] || vm_rsync "$id" -a --omit-dir-times --from0 --files-from=<(tr '\0' '\n' < "$outs" | sed 's|^/||' | tr '\n' '\0') "$id:/" /; }; then
+    { [ ! -s "$outs" ] || vm_rsync "$id" -a --omit-dir-times --ignore-missing-args --from0 --files-from=<(tr '\0' '\n' < "$outs" | sed 's|^/||' | tr '\n' '\0') "$id:/" /; }; then
+    # (On a shared VM, the list holds files other slots' jobs wrote too; those gone by now are skipped.)
     # Copied, the job's outputs under ~/code/leap-scratch go on a VM of one slot, whose disk keeps the shared data and
     # caches, not results (on a shared VM, where they may be another slot's job's, the disk trim removes them later).
     # When some lay in the shared data's directories, its next lease syncs the shared data again.
