@@ -219,7 +219,7 @@ mod tests {
                 let (imported, entries) = unsafe { (ctor_get(base.0, 0), ctor_get(payload, 0)) };
                 inc(imported); inc(entries);
                 let updated = State(mk(0, &[imported, mk(0, &[entries, value], 0)], 0));
-                let mut states = im::HashMap::new();
+                let mut states = ExtensionStates::default();
                 states.insert(super::super::ext_idx(ext), updated);
                 let version = rt.host.exts.push_version(states, 0);
                 unsafe {
