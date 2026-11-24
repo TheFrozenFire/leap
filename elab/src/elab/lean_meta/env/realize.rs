@@ -193,6 +193,7 @@ impl View {
             main_module, order, scoped_dependency_layer, scoped_entries_layer, scope_log, scope_seen, initial,
             replay_local, record_module, visible, module_error, project, carried,
             entries_layer, applied, found, checked_env, record_layers, layered_bases);
+        super::super::set_log_epoch(exts.current_epoch);
     }
     /// The current view, its derived lookups left out: they start empty in an isolated realization or a
     /// restored view, and the caller keeps its warmed caches.

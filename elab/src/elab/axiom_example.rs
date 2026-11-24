@@ -152,6 +152,7 @@ impl<C: Core> Elab<C> {
         let rec_eqn_infos = self.rec_eqn_infos.clone();
         let realized_undo = self.realized_undo.len();
         let lean_environment = super::lean_meta::environment_checkpoint::<C>();
+        let branch = self.enter_discarded_branch();
         let matchers = self.module_matchers.len();
         let aux_lemmas = self.module_aux_lemmas.len();
         let aux_restore = self.aux_restore.len();
@@ -174,6 +175,8 @@ impl<C: Core> Elab<C> {
             me.file_declaration_add(std::slice::from_ref(&c), &[name], r).map(|()| me.log_goals_accomplished_fork())
         });
         let r = r.and_then(|()| self.lean_meta_compile());
+        let made: Vec<Name> = self.effects.consts.iter().map(|c| c.name).chain(self.aux_decls.iter().map(|d| d.name)).collect();
+        let r = r.and(branch.map_or(Ok(()), |epoch| self.retire_discarded(&made, epoch)));
         self.freeze_info_trees();
         self.freeze_diagnostics();
         self.pending_diagnostics = diagnostics;
