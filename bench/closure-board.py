@@ -6,7 +6,8 @@ Each module's own build comes from the newest result that built it: the project'
 validation whose file build of the project completed (validate/RUN/files/PROJECT/status.jsonl), and every dependency
 module from the newest completed dependency part whose plan owns it (core: Init and Std; lean: Init, Std, Lean and
 Lake; small: the libraries below Mathlib; mathlib: Mathlib's import closure of the projects), in any run under
-validate-deps named MMDD-HHMM-SHA with the lane's layout (RUN/revision, RUN/PART from deps-part.sh, RUN/PART.done):
+validate-deps named MMDD-HHMM-SHA with the lane's layout (RUN/revision; RUN/PART/summary.json and
+RUN/PART/packages/PACKAGE/status.jsonl, as deps-part.sh writes them; RUN/PART.done):
 the part built at the newest revision (by its commit time), and among parts of one revision the last to complete.
 A part builds on stock's outputs below its own layer, so a module is ours when its own build is built and compatible
 with stock, and ours end to end when every module of its import closure is ours too. Per package: the closure's
@@ -76,13 +77,10 @@ def commit_time(revision, times={}):
 
 
 def part_modules(run, part):
-    """Module -> (package, status row) of one dependency part, by its plan's owners.json."""
-    d = SCRATCH / 'validate-deps' / run / part
-    owners = json.loads(text(d / 'owners.json') or '{}')
-    rows = {}
-    for package in set(owners.values()):
-        rows.update(statuses(d / 'packages' / package / 'status.jsonl'))
-    return {m: (package, rows.get(m)) for m, package in owners.items()}
+    """Module -> (package, status row) of one dependency part: its packages' status.jsonl (a complete part recorded
+    every module of its plan)."""
+    return {m: (path.parent.name, r) for path in sorted((SCRATCH / 'validate-deps' / run / part / 'packages').glob('*/status.jsonl'))
+            for m, r in statuses(path).items()}
 
 
 def closure(project, validation, parts, cache):

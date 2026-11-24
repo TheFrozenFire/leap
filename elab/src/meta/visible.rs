@@ -155,8 +155,11 @@ impl Meta {
         if self.kernel.is_some() {
             self.kernel_pending.push(c.name);
         }
-        // A name a module outside this one's import closure also defines (Lean allows that): both constants kept.
+        // A name a module outside this one's import closure also defines (Lean allows that): both constants kept. So
+        // too a constant of an environment the Lean code the engine works for went back from, which other environments
+        // still have (`branch_view`).
         let i = match self.env.index_of(c.name) {
+            Some(_) if self.branch_hides(c.name) => self.env.push_repeated(c.clone()),
             Some(j) if !self.sees_const(j) => {
                 self.own_base_constant(c.name);
                 self.env.push_repeated(c.clone())
@@ -168,6 +171,7 @@ impl Meta {
             let m = modules.current.expect("add_const outside a module");
             modules.push_const(m, i, &c, export);
         }
+        self.branch_take_up(c.name);
     }
     /// Take up `c`, a constant the current module realizes, as the environment's constant of its name when a module
     /// its environment has added an identical one (Lean merges such realizations on import), exported as `export`:

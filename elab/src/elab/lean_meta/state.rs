@@ -246,7 +246,9 @@ pub struct Fns {
     pub mk_let_decl: u32,
     pub mk_aux_decl: u32,
     pub lctx_empty: u32,
-    pub mctx_empty: u32,
+    /// The empty `MetavarContext` (`default`), persistent: a base version is made without running Lean code, also in
+    /// a switch between tasks.
+    pub mctx_empty: usize,
     pub phm_insert: u32,
     pub add_lmvar_decl: u32,
     pub assign_level: u32,
@@ -784,7 +786,8 @@ fn projection_counters<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (usize, usize) {
 /// An empty projection at the native depth, with the next indices available to Lean.
 fn empty_context<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
     let (exprs, levels) = projection_counters(rt);
-    let empty = call(rt, rt.host.sync.f.mctx_empty, &[])?;
+    let empty = rt.host.sync.f.mctx_empty as O;
+    inc(empty);
     let depth = rt.elab().m.mctx_depth() as usize;
     let m = with_counters(empty, exprs, levels);
     unsafe {
@@ -836,7 +839,7 @@ pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
 
 /// Record the engine's current state as a base version: an empty Lean context that the engine's metavariables are
 /// not in. Returns that context (owned).
-fn record_base<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
+pub(super) fn record_base<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
     // Each saved base has an identity of its own, even at depth zero with both counters zero.
     let m = unsafe { exclusive(empty_context(rt)?) };
     let depth = depth_of(m);
@@ -1197,12 +1200,10 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         sync.expr_indices.next = sync.expr_indices.next.max(unbx(ctor_get(m, mctx::MVAR_COUNTER)));
         sync.level_indices.next = sync.level_indices.next.max(unbx(ctor_get(m, mctx::LMVAR_COUNTER)));
     }
-    // Lean code that runs outside any native frame (an `Elab.async` task, such as the linters' under
-    // `runLintersAsync`) makes its contexts from an empty one, as a frame's base is.
-    if rt.host.sync.versions.is_empty() {
-        dec(record_base(rt)?);
-    }
-    let top = rt.host.sync.versions.len() - 1;
+    // Every context Lean code synchronizes extends a version: a native frame's base, or a task's (`switch_task`).
+    let Some(top) = rt.host.sync.versions.len().checked_sub(1) else {
+        return trap("Lean code synchronized a metavariable context outside any native frame or task");
+    };
     if rt.host.sync.versions[top].obj == m {
         return Ok(());
     }

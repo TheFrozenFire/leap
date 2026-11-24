@@ -60,6 +60,13 @@ def CPU_TIME(r):
     return r['cpuUser'] + r['cpuKernel'] if 'cpuUser' in r else None
 
 
+def in_lanes(t):
+    """T as lanes build it: each lane has its own main thread and kernel worker, so no unit waits for a resource."""
+    for u in t.units.values():
+        u.resource = None
+    return t
+
+
 def read(path, weigh=INSTRUCTIONS):
     """The trace in PATH (a trace.jsonl), its units weighed by `weigh`."""
     return trace([json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()], weigh)
