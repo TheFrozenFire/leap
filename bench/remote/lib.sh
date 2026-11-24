@@ -117,7 +117,10 @@ vm_up() {
   # A VM whose disk lost its seed (the leap clone, the toolchains, the shared data with Mathlib's build) is no use to a
   # job; the shared data's sync record on the host would not notice.
   local missing
-  missing=$(vm_ssh "$id" "for f in $(seed_paths "$role" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") ||
+  # A resumed VM downloads its disk in the background and swaps directories in place when done, under any job working
+  # in them: until then (the home directory is not yet on the local disk) it takes no job.
+  missing=$(vm_ssh "$id" "[ \$(stat -f -c %T /home/agent) = ext2/ext3 ] || echo 'its disk (still downloading)'
+    for f in $(seed_paths "$role" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") ||
     { say "$id: no ssh for the seed check"; return 1; }
   [ -z "$missing" ] || { say "$id is not seeded: missing $(echo $missing)"; return 1; }
   # A build or job the slot's previous lease left running (its remote-run went away, or lost the connection) stops
@@ -347,12 +350,14 @@ lease_log() {
   echo "$(date +%s) $*" >> "$R/leases.log"
 }
 
-# pool_keepalive: every VM of the pool keeps running for the next 30 days (Boat's longest lifetime); watch-main.sh runs
-# it daily.
+# pool_keepalive: every running VM of the pool whose lifetime ends within a day runs for the next 30 days (Boat's
+# longest lifetime) again. watch-main.sh runs it every minute, so that a short lifetime set elsewhere (a remote-run of a
+# checkout from before the pool was fixed releases a VM with a 10-minute stop) never stops a VM under a job.
 pool_keepalive() {
   local id
-  for id in $(awk '$1 !~ /^host-/ {print $1}' "$R/pool.tsv"); do
-    bo extend "$id" --hours 720 > /dev/null || say "could not extend the lifetime of $id"
+  for id in $(bo list | jq -r --arg t "$(date -u -d '+1 day' +%FT%TZ)" '.sandboxes[] | select(.archiveAfter < $t) | .id' |
+    grep -xFf <(awk '$1 !~ /^host-/ {print $1}' "$R/pool.tsv")); do
+    bo extend "$id" --hours 720 > /dev/null && say "extended the lifetime of $id" || say "could not extend the lifetime of $id"
   done
 }
 
