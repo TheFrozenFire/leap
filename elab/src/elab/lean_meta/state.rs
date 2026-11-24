@@ -1154,6 +1154,50 @@ fn extension(base: O, m: O) -> Option<Added> {
     (!removed).then_some(a)
 }
 
+impl Added {
+    /// Whether it gives a metavariable the version assigns another value.
+    fn reassigns(&self) -> bool {
+        [&self.assigns, &self.delayed, &self.lassigns].iter().any(|xs| xs.iter().any(|(_, _, old)| old.is_some()))
+    }
+}
+
+/// The version `m` (borrowed) continues from, and what `m` adds to it. Lean's assignments only grow along a branch,
+/// and the engine's state at a version holds what follows from its assignments (assignments that `instantiateMVars`
+/// compressed, which write-back leaves out of Lean's contexts): a context that assigns a metavariable a version
+/// assigns another value is of a sibling branch (or Lean code assigned the metavariable again), so it continues from
+/// a version whose assignments it keeps. That is the newest such one on the path after the frame's empty base, which
+/// the caller restores; else the newest such held one, restored here; else the frame's base, restored here for a
+/// context that extends a later version, and kept for a context made from nothing, which extends only the base.
+fn base_of<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, top: usize) -> Option<(usize, Added)> {
+    let mut sibling = false;
+    for i in (1..=top).rev() {
+        let base = rt.host.sync.versions[i].obj;
+        if is_scalar(base) { continue; }
+        let Some(a) = extension(base, m) else { continue };
+        if !a.reassigns() {
+            return Some((i, a));
+        }
+        sibling = true;
+    }
+    let root = extension(rt.host.sync.versions[0].obj, m)?;
+    if !sibling {
+        return Some((0, root));
+    }
+    let mut held: Vec<(u64, usize)> = rt.host.sync.held.iter().map(|(&k, v)| (v.seq, k)).collect();
+    held.sort_unstable_by(|a, b| b.cmp(a));
+    for (_, k) in held {
+        if let Some(a) = extension(rt.host.sync.held[&k].obj, m)
+            && !a.reassigns()
+        {
+            let v = rt.host.sync.held.remove(&k).expect("a held version");
+            with_postponed(rt, |rt| restore_held(rt, v));
+            return Some((rt.host.sync.versions.len() - 1, a));
+        }
+    }
+    with_postponed(rt, |rt| restore_version(rt, 0));
+    Some((0, root))
+}
+
 /// Bring the engine in line with Lean's metavariable context `m` (borrowed).
 pub fn sync<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
     if rt.profile.is_none() { return sync_go(rt, m); }
@@ -1192,17 +1236,13 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         with_postponed(rt, |rt| restore_held(rt, v));
         return Ok(());
     }
-    // A context Lean made from one of the versions, the newest it extends.
-    let Some((i, added)) = (0..=top).rev().find_map(|i| {
-        let base = rt.host.sync.versions[i].obj;
-        if is_scalar(base) { return None; }
-        extension(base, m).map(|a| (i, a))
-    }) else {
+    let Some((i, added)) = base_of(rt, m, top) else {
         return trap("a metavariable context that extends none synchronized before");
     };
     // A context Lean made from nothing (an independent `MetaM` run: a realization's, LazyDiscrTree's indexer's)
     // extends only the frame's empty base. It is a branch of its own: the engine keeps the state the later
     // versions have, which the contexts Lean still holds go back to, and the branch is the newest version.
+    let top = rt.host.sync.versions.len() - 1;
     if i < top && i != 0 {
         with_postponed(rt, |rt| restore_version(rt, i));
     }
