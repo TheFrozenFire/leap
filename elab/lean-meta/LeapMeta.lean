@@ -15,6 +15,7 @@ public import Lean.Compiler.LCNF.Internalize
 public import Lean.Compiler.Options
 public import Lean.Elab.PreDefinition.Structural.Eqns
 public import Lean.Meta.Tactic.Cbv.CbvSimproc
+import all Lean.Meta.Tactic.Cbv.Main
 public import Lean.Meta.Tactic.Cbv.Opaque
 public import Lean.Meta.Tactic.Cbv.CbvEvalExt
 
@@ -1760,6 +1761,21 @@ def runLegacyDo (s : FrameSpec) (expected : Option Expr) : IO (Out Expr) :=
     markTermStateRoot
     catchInternalId unsupportedSyntaxExceptionId (Term.Do.elabDo s.ref expected) fun _ =>
       throwError "unexpected syntax{indentD s.ref}"
+
+/-- The cbv simproc `declName` on `e`, as `cbvCore`'s `SimpM` calls it (`cbvSimprocDispatch`), with `maxSteps`: `none` for
+`.rfl`, else the new term and its proof; and whether the result is done and whether it is context dependent. -/
+def runCbvSimproc (s : FrameSpec) (declName : Name) (e : Expr) (maxSteps : Nat) :
+    IO (Out (Option (Expr × Expr) × Bool × Bool)) :=
+  runFrame s do
+    let simprocs ← Tactic.Cbv.getCbvSimprocs
+    let entries := simprocs.pre.values ++ simprocs.eval.values ++ simprocs.post.values
+    let some entry := entries.find? (·.declName == declName)
+      | throwError "unknown cbv simproc `{declName}`"
+    Sym.SymM.run do Sym.withoutShareCommonChecks do
+      let e ← Sym.shareCommon e
+      match ← Sym.Simp.SimpM.run' (entry.proc e) (methods := Tactic.Cbv.mkCbvMethods simprocs) (config := { maxSteps }) with
+      | .rfl done cd => return (none, done, cd)
+      | .step e' h done cd => return (some (e', h), done, cd)
 
 /-! Simprocs of a native simp run: the sets a `simp` call uses, and what a simproc it calls back runs in. -/
 
