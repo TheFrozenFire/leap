@@ -197,8 +197,9 @@ vm_setup() {
 }
 
 # lease_min_gb ID: the disk a lease of VM ID needs free, in GB: a whole-VM job's builds and outputs (a validation
-# lane's take about 25 GB), or a slot's on a shared VM, whose other slot's job writes its outputs meanwhile.
-lease_min_gb() { case $(awk -v id="$1" '$1 == id {print $2; exit}' "$R/pool.tsv") in shared) echo 25 ;; *) echo 35 ;; esac; }
+# lane's take about 25 GB), a slot's on a shared VM, whose other slot's job writes its outputs meanwhile, or a kernel
+# job's (a focused Lake build of the proof; the kernel session's cache and checkouts fill the rest of the disk).
+lease_min_gb() { case $(awk -v id="$1" '$1 == id {print $2; exit}' "$R/pool.tsv") in shared|kernel) echo 25 ;; *) echo 35 ;; esac; }
 
 vm_disk_has_room() {
   local id=$1 free min
