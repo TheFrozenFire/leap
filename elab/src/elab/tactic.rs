@@ -2168,8 +2168,7 @@ impl<C: Core> Elab<C> {
         let wildcard = Syntax::node(self.k.tactic_location_wildcard, vec![Syntax::atom("*")]);
         let loc = Syntax::node(self.k.null, vec![Syntax::node(self.k.null, vec![Syntax::atom("at"), wildcard])]);
         for range in ["Rcc", "Rco", "Rci", "Roc", "Roo", "Roi", "Ric", "Rio", "Rii"] {
-            let c = self.m.n(&format!("Std.{range}.mem_iff"));
-            let id = Syntax::of_node(crate::syntax::Node::Ident(c, vec![crate::syntax::Pre::Decl(c, vec![])]));
+            let id = self.quoted_global(&format!("Std.{range}.mem_iff"));
             let rule = Syntax::node(self.k.null, vec![none.clone(), id]);
             let rules = Syntax::node(self.k.null, vec![Syntax::atom("["), Syntax::node(self.k.null, vec![rule]), Syntax::atom("]")]);
             let rw = Syntax::node(self.k.tactic_rw, vec![Syntax::atom("rw"), none.clone(), rules, loc.clone()]);
@@ -2177,8 +2176,7 @@ impl<C: Core> Elab<C> {
         }
         let lemma_args = |me: &mut Self, names: &[&str]| {
             let lemmas = names.iter().map(|name| {
-                let c = me.m.n(name);
-                let id = Syntax::of_node(crate::syntax::Node::Ident(c, vec![crate::syntax::Pre::Decl(c, vec![])]));
+                let id = me.quoted_global(name);
                 Syntax::node(me.k.simp_lemma, vec![none.clone(), none.clone(), id])
             }).collect();
             Syntax::node(me.k.null, vec![Syntax::atom("["), Syntax::node(me.k.null, lemmas), Syntax::atom("]")])

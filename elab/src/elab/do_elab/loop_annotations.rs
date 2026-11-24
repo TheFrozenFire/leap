@@ -95,7 +95,7 @@ impl<C: Core> Elab<C> {
 
     fn loop_state_fun(&mut self, g: &ForInApp<'_>, mut binders: Vec<Syntax>, mut body: Syntax) -> Syntax {
         for var in g.muts.iter().filter(|v| v.erased) {
-            let out = self.do_global("Erased.out");
+            let out = self.quoted_global("Erased.out");
             let val = self.ds_app(out, vec![var.ident.clone()]);
             let let_ = self.ds_let(var.ident.clone(), val, body);
             let cfg = self.stx(r#"(Lean.Parser.Term.letConfig (null (Lean.Parser.Term.letPosOpt "+" (Lean.Parser.Term.letOptZeta "zeta"))))"#, &[]);
@@ -131,7 +131,7 @@ impl<C: Core> Elab<C> {
         }
         self.warn_intrinsic_syntax(&keyword, "element")?;
         let dec = self.ensure_unit_at(ctx, dec, &keyword)?;
-        let head = self.do_global("Std.WP.Gadget.assertGadget");
+        let head = self.quoted_global("Std.WP.Gadget.assertGadget");
         let call = self.ds_app(head, vec![predicate]);
         let unit = self.punit(ctx);
         let ty = self.monad_app(ctx, unit)?;

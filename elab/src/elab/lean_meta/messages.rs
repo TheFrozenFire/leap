@@ -13,6 +13,7 @@ pub(super) struct Functions {
     has_errors: u32,
     set: u32,
     parts: u32,
+    text: u32,
     force: u32,
     core_get: u32,
     core_set: u32,
@@ -28,6 +29,7 @@ impl Functions {
             has_errors: fun(rt, "Lean.MessageLog.hasErrors"),
             set: fun(rt, "Leap.setMessage"),
             parts: fun(rt, "Leap.messageParts"),
+            text: fun(rt, "Leap.messageText"),
             force: fun(rt, "Leap.forceDiagnostic"),
             core_get: fun(rt, "Leap.coreStateMessages"),
             core_set: fun(rt, "Leap.setCoreMessages"),
@@ -500,26 +502,40 @@ pub(in crate::elab) fn has_errors<C: Core>(el: &mut Elab<C>) -> R<bool> {
 }
 
 fn render<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> RuntimeResult<Rc<Message>> {
-    let world = bx(0) as u64;
-    let parts = rt.call_borrowing(rt.host.fns.messages.parts, &[message as u64, world])?;
+    let parts = rt.call_borrowing(rt.host.fns.messages.parts, &[message as u64])?;
     let result = env::State(parts as O);
-    // `(severity, line, column, end position?, error name?, text)`.
-    let (severity, line, column, end, name, text) = unsafe {
+    // `(severity, line, column, end position?, error name?)`.
+    let (severity, line, column, end, name) = unsafe {
         let nat = |o: O| lean_rt::prims::num::nat_u64(o) as usize;
         let rest = ctor_get(result.0, 1);
         let (line, rest) = (ctor_get(rest, 0), ctor_get(rest, 1));
         let (column, rest) = (ctor_get(rest, 0), ctor_get(rest, 1));
-        let (end, rest) = (ctor_get(rest, 0), ctor_get(rest, 1));
-        let (name, text) = (ctor_get(rest, 0), ctor_get(rest, 1));
+        let (end, name) = (ctor_get(rest, 0), ctor_get(rest, 1));
         let end = (!is_scalar(end)).then(|| { let p = ctor_get(end, 0); (nat(ctor_get(p, 0)), nat(ctor_get(p, 1))) });
         let name = (!is_scalar(name)).then(|| str_ref(ctor_get(name, 0)).to_owned());
-        (nat(ctor_get(result.0, 0)), nat(line), nat(column), end, name, str_ref(text).to_owned())
+        (nat(ctor_get(result.0, 0)), nat(line), nat(column), end, name)
     };
     let severity = match severity {
         0 => Severity::Information, 1 => Severity::Warning, 2 => Severity::Error,
         _ => return Err(Trap("invalid MessageSeverity".into())),
     };
-    Ok(Rc::new(Message { severity, line, column, end, name, text, lean: Some(LeanMessage(env::State::retain(message))) }))
+    let lean = Some(LeanMessage(env::State::retain(message)));
+    Ok(Rc::new(Message { severity, line, column, end, name, text: Default::default(), lean }))
+}
+
+/// Format the texts of the native log's messages that have none yet (`Leap.messageText`), as Lean formats a logged
+/// message only when it is reported: a message a backtracking point drops is never formatted. A formatter that fails
+/// leaves its error as the text, as `messageText` does for an `IO` error.
+pub(super) fn render_texts<C: Core>(rt: &mut Rt<MetaHost<C>>) {
+    let unrendered: Vec<Rc<Message>> = rt.elab().messages.iter().filter(|m| m.text.get().is_none()).cloned().collect();
+    for m in unrendered {
+        let lean = m.lean.as_ref().expect("a message without text is Lean's");
+        let text = match rt.call_borrowing(rt.host.fns.messages.text, &[lean.0.0 as u64, bx(0) as u64]) {
+            Ok(text) => { let text = env::State(text as O); unsafe { str_ref(text.0) }.to_owned() }
+            Err(Trap(e)) => e,
+        };
+        m.text.set(text).expect("the message's text is unset");
+    }
 }
 
 /// Lean's `MessageLog` as the native log mirrors it: `reported ++ unreported`, two `PersistentArray`s.
