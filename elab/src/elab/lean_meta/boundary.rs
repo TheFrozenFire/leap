@@ -3060,6 +3060,8 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Leap.setAuxDeclNGen", set_aux_decl_ngen::<C>()),
         ("Leap.currentMessages", super::messages::current_prim::<C>()),
         ("Leap.commitMessages", super::messages::commit_prim::<C>()),
+        ("Leap.currentSnapshotTasks", super::messages::current_snapshot_tasks_prim::<C>()),
+        ("Leap.commitSnapshotTasks", super::messages::commit_snapshot_tasks_prim::<C>()),
         ("Leap.renderCapturedMessage", super::messages::render_captured_prim::<C>()),
         ("_private.Lean.Meta.InferType.0.Lean.Meta.inferConstType", infer_const_type::<C>()),
         ("Lean.Meta.synthInstance?", synth_instance::<C>()),

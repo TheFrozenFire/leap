@@ -10,13 +10,19 @@ use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
 const RECOVERY: &str = "LEAP_BUILD_RECOVERY";
-/// The file in which a build's runs name the dependencies whose libraries the build compiles at its end
-/// (`lean_meta::compile_recorded`).
-const NATIVE_RECORD: &str = "LEAP_NATIVE_TIER_RECORD";
+/// The native record of the build that writes OUT: the file in which its runs name the dependencies whose libraries
+/// the build compiles at its end (`lean_meta::compile_recorded`). A striped build's stripes share their checkpoint
+/// directory's (`checkpoint::Stripe`); a build of one process has its OUT's.
+pub(crate) fn native_record(out: &Path) -> PathBuf {
+    match super::checkpoint::Stripe::checkpoint_dir() {
+        Some(dir) => striped_record(&dir),
+        None => out.join(".native-tier"),
+    }
+}
 
-/// The native record of the build whose supervisor started this worker.
-pub(crate) fn native_record() -> PathBuf {
-    std::env::var_os(NATIVE_RECORD).map(PathBuf::from).expect("a build worker runs under the build's supervisor, which names its native record")
+/// The native record of the striped build whose stripes share the checkpoint directory `checkpoints`.
+pub(crate) fn striped_record(checkpoints: &Path) -> PathBuf {
+    checkpoints.join(".native-tier")
 }
 type Failures = BTreeMap<String, Failure>;
 
@@ -77,15 +83,13 @@ pub(crate) fn supervise(args: &[String]) -> i32 {
         return supervise_worker(args, out);
     }
     // The build's runs record the dependencies to compile; their libraries compile once all runs are done.
-    let record = out.join(".native-tier");
-    remove_if_present(&record).expect("discard an earlier native record");
     let lanes = lanes::count(args);
-    let code = if lanes > 1 {
-        lanes::run(args, out, lanes, &record)
+    let (code, record) = if lanes > 1 {
+        lanes::run(args, out, lanes)
     } else {
-        // SAFETY: the build's supervisor is single-threaded here; its worker inherits the variable.
-        unsafe { std::env::set_var(NATIVE_RECORD, &record) };
-        supervise_worker(args, out)
+        let record = native_record(out);
+        remove_if_present(&record).expect("discard an earlier native record");
+        (supervise_worker(args, out), record)
     };
     let units = crate::elab::lean_meta::compile_recorded(&record);
     remove_if_present(&record).expect("remove the native record");
@@ -295,7 +299,8 @@ mod lanes {
         MAX_LANES.min(cores).min((available / LANE_MEMORY) as usize).min(modules).max(1)
     }
 
-    pub(super) fn run(args: &[String], out: &Path, lanes: usize, record: &Path) -> i32 {
+    /// Returns the build's exit code and its native record, in the lanes' checkpoint directory.
+    pub(super) fn run(args: &[String], out: &Path, lanes: usize) -> (i32, std::path::PathBuf) {
         let memory = super::super::memory::Tracker::start(out, false);
         let root = out.join("lanes");
         if root.exists() { fs::remove_dir_all(&root).expect("discard earlier lanes"); }
@@ -310,7 +315,6 @@ mod lanes {
             lane_args[5] = root.join(i.to_string()).to_string_lossy().into_owned();
             let child = Command::new(&exe).arg("build").args(&lane_args)
                 .env("LEAP_BUILD_STRIPE", format!("{i}/{lanes}")).env("LEAP_BUILD_CHECKPOINTS", &checkpoints)
-                .env(super::NATIVE_RECORD, record)
                 .spawn().expect("start a build lane");
             children.push(child);
         }
@@ -339,7 +343,7 @@ mod lanes {
         }
         merge_traces(&root, out, lanes);
         drop(memory);
-        code
+        (code, super::striped_record(&checkpoints))
     }
 
     /// The lanes' `trace.jsonl` as one: the largest lane startup, charged per core; each module's units from the lane

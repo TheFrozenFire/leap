@@ -93,6 +93,13 @@ fn file_setting_elab_async_builds() {
     check_project(&[("CompPoly", include_str!("fixtures/elab_async_option.lean"))]);
 }
 
+/// Under `Elab.async` the messages of the steps Lean runs in tasks (a theorem's body, a definition's `addDecl`) follow
+/// the command's own, attribute errors included; `#guard_msgs` checks the order.
+#[test]
+fn async_steps_report_after_their_command() {
+    check_project(&[("CompPoly", include_str!("fixtures/elab_async_snapshots.lean"))]);
+}
+
 /// A goal a task closes stays closed when Lean code runs a `MetaM` on a fresh metavariable context before or after
 /// the task and then restores the task's state (`try?` with `exact?` indexing the module's constants).
 #[test]
