@@ -3280,6 +3280,25 @@ fn record_entries<C: Core>(rt: &mut Rt<H<C>>, env: O, rec: &super::Logged) -> R<
     Ok(es)
 }
 
+/// The `RecordEntry`s of the current module's records logged after revision `since`, in order.
+pub(super) fn recent_entries<C: Core>(rt: &mut Rt<H<C>>, since: usize) -> R<State> {
+    let module = rt.elab().module;
+    let recs = super::records_after(&rt.elab().m.st_ref().names.display(module), since);
+    let mut out = Vec::new();
+    if !recs.is_empty() {
+        let env_root = environment(rt, module)?;
+        for rec in &recs {
+            let es = State(record_entries(rt, env_root.0, rec)?);
+            for k in 0..unsafe { array_size(es.0) } {
+                let e = unsafe { array_get(es.0, k) };
+                inc(e);
+                out.push(e);
+            }
+        }
+    }
+    Ok(State(lean_rt::prims::array::mk_array(&out)))
+}
+
 /// A saved journal owns the Lean objects that cannot be reconstructed from a native record.
 pub(super) fn retain_record_entries<C: Core>(rt: &mut Rt<H<C>>, record: &super::Logged, entries: super::frame::Owned) -> R<()> {
     let lasting = State(realize::owned(rt, entries.0)?);

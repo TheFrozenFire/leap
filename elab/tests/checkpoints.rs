@@ -53,6 +53,13 @@ fn heartbeats_stay_within_stock_limits() {
     check_project(&[("CompPoly", include_str!("fixtures/near_heartbeat_limit.lean"))]);
 }
 
+/// Lean code that adds an extension entry and then runs native work adding another to the same extension, in one
+/// frame, leaves both in the module, each once: an instance, a class and a matcher.
+#[test]
+fn frame_keeps_lean_and_native_records() {
+    check_project(&[("CompPoly", include_str!("fixtures/frame_mixed_records.lean"))]);
+}
+
 /// A message keeps the environment it was logged in: `#check`'s rendering sees the matcher its elaboration made.
 #[test]
 fn check_message_sees_its_matcher() {
