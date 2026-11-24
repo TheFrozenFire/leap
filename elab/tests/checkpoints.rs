@@ -66,10 +66,31 @@ fn returning_lean_code_finds_its_aux_theorem() {
     check_project(&[("CompPoly", include_str!("fixtures/aux_theorem_forward.lean"))]);
 }
 
+/// `#eval` of a command action elaborating the commands it generates runs them in the environment it restored, and
+/// the next `#eval` adds its own `_eval`.
+#[test]
+fn evaluated_command_actions_elaborate_in_the_restored_environment() {
+    check_project(&[("CompPoly", include_str!("fixtures/eval_generated_commands.lean"))]);
+}
+
+/// Lean tactic code that realizes a definition's equations natively, restores the state from before it and uses them
+/// natively again finds the realization.
+#[test]
+fn restored_lean_code_finds_realized_equations() {
+    check_project(&[("CompPoly", include_str!("fixtures/equations_restore.lean"))]);
+}
+
 /// A file that sets `Elab.async` itself runs Lean code outside the native elaborator's frames (its linters' tasks).
 #[test]
 fn file_setting_elab_async_builds() {
     check_project(&[("CompPoly", include_str!("fixtures/elab_async_option.lean"))]);
+}
+
+/// Under `Elab.async` the messages of the steps Lean runs in tasks (a theorem's body, a definition's `addDecl`) follow
+/// the command's own, attribute errors included; `#guard_msgs` checks the order.
+#[test]
+fn async_steps_report_after_their_command() {
+    check_project(&[("CompPoly", include_str!("fixtures/elab_async_snapshots.lean"))]);
 }
 
 /// A goal a task closes stays closed when Lean code runs a `MetaM` on a fresh metavariable context before or after

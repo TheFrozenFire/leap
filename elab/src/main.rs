@@ -45,6 +45,16 @@ fn command() {
     match command {
         Some("kernel-worker") => kernel::worker::serve(std::path::Path::new(&args[2])),
         Some("native-env") => elab::lean_meta::native_env(&args[2..]),
+        Some("native-record") => {
+            // native-record CHECKPOINTS: after a striped build whose stripes another program started and waited for
+            // (`bench/file-build/dependencies.py`), compile the native libraries its runs recorded, as a build's
+            // supervisor does after its lanes.
+            let record = build::recovery::striped_record(std::path::Path::new(&args[2]));
+            let units = elab::lean_meta::compile_recorded(&record);
+            let _ = std::fs::remove_file(&record);
+            eprintln!("native libraries of the build's dependencies: {} compiled, {:.3} G instructions", units.len(),
+                units.iter().map(|u| u.1).sum::<u64>() as f64 / 1e9);
+        }
         Some("tactic-dump") => {
             // tactic-dump PROJECT EXPORT META PARSE OUT MODULE START END [--parser-bootstrap EXPORT] [TRACE…]
             lean_rt::obj::prepare_file_build_allocator();
@@ -80,7 +90,7 @@ fn command() {
             // the project checked out at PROJECT, or the named ones and the project modules they import (build/driver.rs).
             let p = |i: usize| std::path::Path::new(&args[i]);
             let t = build::targets(&args[8..]);
-            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7), &t.only, t.parser_bootstrap, t.lake_workspace, &build::recovery::native_record());
+            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7), &t.only, t.parser_bootstrap, t.lake_workspace, &build::recovery::native_record(p(7)));
         }
         Some("equiv") => {
             // equiv STOCK.bin OURS.bin [STOCK.jsonl OURS.jsonl]
