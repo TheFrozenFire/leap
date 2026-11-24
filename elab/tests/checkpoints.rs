@@ -489,6 +489,9 @@ fn lanes_build_each_module_once() {
             assert_eq!(units.iter().filter(|u| u["unit"] == name.as_str()).count(), 1, "{name}: {units:?}");
         }
     }
+    // The merged trace weighs by cycles as well: every unit and restore keeps its lane's.
+    assert!(units.iter().any(|u| u["stage"] == "restore"), "{units:?}");
+    assert!(units.iter().all(|u| u["cycles"].as_u64().is_some()), "{units:?}");
     assert!(out.join("CompPoly.bin").is_file());
     // Lanes import each other's modules from their artifacts. A sequential build elaborates every module in one
     // process, and each module's artifact is byte-identical either way.
