@@ -95,6 +95,8 @@ a { color: var(--ink); }
 const PROJECTS = [['aeneas', 'Aeneas'], ['comppoly', 'CompPoly'], ['compstark', 'CompStark']];
 const PALETTE = ['--s1', '--s2', '--s3', '--s4'];
 const PS = PROJECTS.map(([key, name], i) => ({ key, name, color: PALETTE[i] }));
+// Goals, drawn as a line on their measure's ratio charts: set one to a number (say memory: 0.25) to add it.
+const GOALS = { span: null, wall: null, instructions: null, memory: null };
 const DAY = 864e5;
 const NS = 'http://www.w3.org/2000/svg';
 let DATA, RANGE = 0;
@@ -126,7 +128,7 @@ function niceTicks(lo, hi, n) {
 }
 
 // A line chart over time. rows: [{t, label, values: {key: number}, note: {key: string}}]; series: [{key, name, color}];
-// every series' line ends in its name and latest value; opt.ref draws a labelled reference value.
+// every series' line ends in its name and latest value; opt.refs draws labelled reference values ({value, label, goal}).
 function lineChart(parent, rows, series, opt = {}) {
   const box = el('div', { class: 'chart' }, parent);
   rows = rows.filter(r => inRange(r.t) && series.some(s => r.values[s.key] != null)).sort((a, b) => a.t - b.t);
@@ -136,7 +138,7 @@ function lineChart(parent, rows, series, opt = {}) {
   const longest = Math.max(...series.map(s => `${s.name} ${value(0)}`.length));
   const m = { l: 44, r: Math.min(150, 14 + 6.4 * longest), t: 10, b: 22 };
   const vals = rows.flatMap(r => series.map(s => r.values[s.key])).filter(v => v != null);
-  if (opt.ref) vals.push(opt.ref.value);
+  for (const r of opt.refs || []) vals.push(r.value);
   let lo = opt.min != null ? Math.min(opt.min, ...vals) : Math.min(...vals), hi = opt.max != null ? opt.max : Math.max(...vals);
   if (opt.min == null) { const pad = (hi - lo) * 0.12 || Math.abs(hi) * 0.05 || 1; lo -= pad; hi += pad; }
   const yt = niceTicks(lo, hi, 4); lo = Math.min(lo, yt[0]); hi = Math.max(hi, yt[yt.length - 1]);
@@ -144,15 +146,15 @@ function lineChart(parent, rows, series, opt = {}) {
   if (t1 - t0 < DAY) { t0 -= DAY / 2; t1 += DAY / 2; }
   const x = t => m.l + (t - t0) / (t1 - t0) * (W - m.l - m.r), y = v => m.t + (hi - v) / (hi - lo || 1) * (H - m.t - m.b);
   const svg = el('svg:svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img', 'aria-label': opt.label || '' }, box);
-  const tick = opt.tick || (v => fmt(v, Math.abs(yt[1] - yt[0]) < 1 ? 1 : 0));
+  const step = yt.length > 1 ? +(yt[1] - yt[0]).toFixed(10) : 1, tick = opt.tick || (v => fmt(v, (String(step).split('.')[1] || '').length));
   for (const v of yt) {
     el('svg:line', { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: css('--grid'), 'stroke-width': 1 }, svg);
     el('svg:text', { x: m.l - 6, y: y(v) + 4, 'text-anchor': 'end' }, svg, tick(v));
   }
   el('svg:line', { x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, stroke: css('--axis'), 'stroke-width': 1 }, svg);
-  if (opt.ref) {
-    el('svg:line', { x1: m.l, x2: W - m.r, y1: y(opt.ref.value), y2: y(opt.ref.value), stroke: css('--muted'), 'stroke-width': 1 }, svg);
-    el('svg:text', { x: m.l + 4, y: y(opt.ref.value) - 4 }, svg, opt.ref.label);
+  for (const r of opt.refs || []) {
+    el('svg:line', { x1: m.l, x2: W - m.r, y1: y(r.value), y2: y(r.value), stroke: css(r.goal ? '--ink-2' : '--muted'), 'stroke-width': r.goal ? 1.5 : 1 }, svg);
+    el('svg:text', { x: m.l + 4, y: y(r.value) - 4 }, svg, r.label);
   }
   const days = Math.max(1, Math.round((t1 - t0) / DAY)), every = Math.ceil(days / Math.max(2, Math.floor((W - m.l - m.r) / 64)));
   const first = new Date(t0); first.setHours(0, 0, 0, 0);
@@ -347,16 +349,17 @@ function render() {
 
   // Speed.
   const sp = document.getElementById('speed-grid'); sp.replaceChildren();
-  const one = { value: 1, label: 'stock' };
-  c = card(sp, '8-core span, stock ÷ leap', 'Simulated makespan of a full project build on 8 cores; above 1× leap is faster.');
-  lineChart(c, S.spanRows.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, S.spanOf(r, s.key) || null])) })), PS, { value: times, ref: one });
-  c = card(sp, 'Wall time on 8 CPUs, stock ÷ leap', 'Full project builds, median of the daily runs; above 1× leap is faster.');
-  lineChart(c, DATA.wall.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, S.wallOf(r, s.key) || null])) })), PS, { value: times, ref: one });
+  // Ratio charts start at 0, with stock's level marked for reference and the measure's goal when one is set.
+  const ratio = goal => ({ value: times, min: 0, refs: [{ value: 1, label: 'stock' }, ...(GOALS[goal] != null ? [{ value: GOALS[goal], label: `goal ${times(GOALS[goal])}`, goal: true }] : [])] });
+  c = card(sp, '8-core span, stock ÷ leap', 'Simulated makespan of a full project build on 8 cores, stock\'s over leap\'s; higher is faster.');
+  lineChart(c, S.spanRows.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, S.spanOf(r, s.key) || null])) })), PS, ratio('span'));
+  c = card(sp, 'Wall time on 8 CPUs, stock ÷ leap', 'Full project builds, median of the daily runs, stock\'s over leap\'s; higher is faster.');
+  lineChart(c, DATA.wall.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, S.wallOf(r, s.key) || null])) })), PS, ratio('wall'));
 
   more(sp, 'Landing guard modules', guards => {
   const c = card(guards, 'Instructions, stock ÷ leap', 'Geometric mean over each project\'s guard modules (bench/file-build/guards.txt).');
   const geo = mods => geomean(Object.values(mods || {}).map(([o, s]) => s / o));
-  lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, r.guards[s.key] ? geo(r.guards[s.key].modules) : null])) })), PS, { value: times, ref: one });
+  lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, r.guards[s.key] ? geo(r.guards[s.key].modules) : null])) })), PS, ratio('instructions'));
   const lr = [...DATA.validate].reverse().find(r => Object.keys(r.guards).length);
   if (lr) {
     const tb = el('table', {}, el('div', { class: 'scroll', style: 'margin-top:8px' }, c)), hr = el('tr', {}, el('thead', {}, tb));
@@ -372,14 +375,14 @@ function render() {
 
   // Memory.
   const mem = document.getElementById('memory-grid'); mem.replaceChildren();
-  c = card(mem, 'Peak memory, leap ÷ stock', 'Peak PSS of a full project build; below 1× leap uses less.');
-  lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, S.memOf(r, s.key) || null])) })), PS, { value: times, ref: one });
-  c = card(mem, 'Landing guard closures, leap ÷ stock', 'Peak PSS of the build of each project\'s guard modules with their imports; below 1× leap uses less.');
+  c = card(mem, 'Peak memory, leap ÷ stock', 'Peak PSS of a full project build, leap\'s over stock\'s; lower is leaner.');
+  lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, S.memOf(r, s.key) || null])) })), PS, ratio('memory'));
+  c = card(mem, 'Landing guard closures, leap ÷ stock', 'Peak PSS of the build of each project\'s guard modules with their imports, leap\'s over stock\'s; lower is leaner.');
   const gm = (r, k, f) => r.guards[k] && r.guards[k][`peak${f}`] && r.guards[k][`stockPeak${f}`] ? r.guards[k][`peak${f}`] / r.guards[k][`stockPeak${f}`] : null;
-  lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, gm(r, s.key, 'Pss')])) })), PS, { value: times, ref: one });
+  lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, gm(r, s.key, 'Pss')])) })), PS, ratio('memory'));
   more(mem, 'Anonymous memory', anon => {
   const c = card(anon, 'Peak anonymous memory, leap ÷ stock', 'The build cgroup\'s anonymous memory (file-backed pages such as mapped .olean files excluded), for the landing guard closures.');
-  lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, gm(r, s.key, 'Cgroup')])) })), PS, { value: times, ref: one });
+  lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, gm(r, s.key, 'Cgroup')])) })), PS, ratio('memory'));
   });
 }
 
