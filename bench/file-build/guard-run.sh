@@ -21,6 +21,10 @@ while IFS='=' read -r name _; do
   case $name in LEAP_*|KERNEL_*|LEAN_*|RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS|SCRATCH) unset "$name" ;; esac
 done < <(env)
 export RUSTFLAGS=-Ctarget-cpu=x86-64-v3
+# Guards build in one lane: one module order gives every module the same work and the closure the same peak memory on
+# every run, while lanes vary them with what runs together. The span is still the build's in lanes, simulated from that
+# trace (performance.build_span).
+export LEAP_BUILD_LANES=1
 mkdir -p "$out"
 cpu=$(awk -F ': ' '/^model name/ {print $2; exit}' /proc/cpuinfo)
 [ -n "$cpu" ]

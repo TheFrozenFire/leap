@@ -6,12 +6,16 @@ import sys
 
 here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here.parent))
-from performance import (LIMITS, compare, files, memory_trade, own, peak_module, project_changes, regression,
-                         stock_allowance, stock_costs)
+from performance import (LIMITS, compare, files, gate_override, memory_trade, own, peak_module, project_changes,
+                         regression, stock_allowance, stock_costs)
 
 out = Path(sys.argv[1])
 before, after = files(out / 'reference'), files(out)
 costs = stock_costs(here.parent.parent, *sys.argv[2:])
+# A landing approved to skip the span and memory thresholds; compatibility is checked as always.
+override = gate_override(here.parent.parent, *sys.argv[2:])
+if override:
+    print(f'gate override: {override}')
 want = {}
 for line in (here / 'guards.txt').read_text().splitlines():
     if line.strip() and not line.startswith('#'):
@@ -20,7 +24,18 @@ for line in (here / 'guards.txt').read_text().splitlines():
 
 scores = {c.item: c for c in project_changes(out / 'reference', out, want.keys(), costs)}
 bad = 0
+
+
+def lanes(side, project):
+    """How many lanes built the project's closure on one side (0 for a one-lane build)."""
+    return sum(p.is_dir() for p in (side / 'files' / project / 'lanes').glob('[0-9]*'))
+
+
 for project, targets in want.items():
+    # Each module's work and the peak memory depend on the lanes; sides built with different numbers do not compare.
+    if (a := lanes(out / 'reference', project)) != (b := lanes(out, project)):
+        print(f'{project}: the reference built with {a} lanes and the candidate with {b}: not comparable')
+        bad += 1
     rows = after.get(project, {})
     reference = before.get(project, {})
     print(f'{project}: compatible {sum(own(row) for row in rows.values())}/{len(rows)} ({len(targets)} guards)')
@@ -43,7 +58,8 @@ for project, targets in want.items():
             bad += 1
         else:
             failed = regression(change)
-            print(f'  {"regression " if failed else ""}{change.report()}')
+            print(f'  {"regression " if failed else ""}{"(overridden) " if failed and override else ""}{change.report()}')
+            failed = failed and not override
             if metric == 'memory':
                 print(f'    peak while building {peak_module(out / "files" / project)} '
                       f'(reference: {peak_module(out / "reference" / "files" / project)})')
