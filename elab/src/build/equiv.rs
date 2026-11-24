@@ -405,6 +405,8 @@ fn compare(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name)], free:
             rn.establish(a, b);
         }
         let mut pending: Vec<&Const> = s.iter().collect();
+        // Our auxiliary declarations' names up to their last macro scope, for the name-first pairing below.
+        let our_keys: FxHashMap<Name, String> = o.iter().filter(|d| auxiliary(&st.names, d.name)).filter_map(|d| Some((d.name, scope_key(&st.names, d.name)?))).collect();
         let mut one_sided = Vec::new();
         loop {
             let before = pending.len();
@@ -447,7 +449,7 @@ fn compare(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name)], free:
                 let candidate = |d: &&Const| d.name != c.name && auxiliary(&st.names, d.name) && !paired.contains(&d.name)
                     && std::mem::discriminant(&d.kind) == std::mem::discriminant(&c.kind);
                 let found = same.copied().filter(|d| rn.matches_candidate(c, d, &by_name)).or_else(|| {
-                    let named = key.as_ref().and_then(|k| o.iter().filter(candidate).find(|d| scope_key(&st.names, d.name).as_ref() == Some(k) && rn.matches_candidate(c, d, &by_name)));
+                    let named = key.as_ref().and_then(|k| o.iter().filter(candidate).find(|d| our_keys.get(&d.name) == Some(k) && rn.matches_candidate(c, d, &by_name)));
                     named.or_else(|| o.iter().filter(candidate).find(|d| rn.matches_candidate(c, d, &by_name)))
                 });
                 match found {
@@ -691,7 +693,6 @@ fn namespaces_of(names: &crate::name::Names, n: Name) -> Vec<String> {
     (1..user.len()).map(|k| canonical(&serde_json::Value::Array(user[..k].to_vec()))).collect()
 }
 
-/// Whether record `v` mentions a name of `names` (as canonical name arrays).
 /// A macro-scoped name without its last macro scope (`X._@.M.h._hygCtx._hyg.6` as `X._@.M.h._hygCtx._hyg`), `None` for a
 /// name without macro scopes.
 fn scope_key(names: &crate::name::Names, n: Name) -> Option<String> {
@@ -703,6 +704,7 @@ fn scope_key(names: &crate::name::Names, n: Name) -> Option<String> {
     Some(s[..i + 5].to_string())
 }
 
+/// Whether record `v` mentions a name of `names` (as canonical name arrays).
 fn mentions(v: &serde_json::Value, names: &FxHashSet<String>) -> bool {
     use serde_json::Value;
     match v {

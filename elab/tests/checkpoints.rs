@@ -14,17 +14,40 @@ fn pinned_project(module: &str) -> &'static str {
     }
 }
 
+/// The build cache every fixture build of this test run shares (`LEAP_BUILD_CACHE`): one dependency snapshot and one
+/// kernel image per dependency set, removed when the run exits.
+static RUN_CACHE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// The fixture builds running at once, at most one per 4 GiB of the memory available when the run started.
+static RUNNING: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+static FINISHED: std::sync::Condvar = std::sync::Condvar::new();
+
+fn build_slots() -> usize {
+    static SLOTS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *SLOTS.get_or_init(|| {
+        let meminfo = std::fs::read_to_string("/proc/meminfo").unwrap();
+        let available_kib: usize = meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:"))
+            .and_then(|v| v.split_whitespace().next()?.parse().ok()).expect("MemAvailable");
+        (available_kib >> 22).max(1)
+    })
+}
+
+fn run_cache() -> &'static std::path::Path {
+    RUN_CACHE.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("leap-fixture-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        extern "C" fn remove() {
+            if let Some(dir) = RUN_CACHE.get() { let _ = std::fs::remove_dir_all(dir); }
+        }
+        assert_eq!(unsafe { libc::atexit(remove) }, 0, "remove the run's build cache at exit");
+        dir
+    })
+}
+
+/// A fixture project's builds keep their dependency snapshot in the run's cache (`run_cache`), not under the project.
 impl Drop for Project {
-    /// Remove the project and its builds' dependency snapshot, which the build cache keeps under the project's name.
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
-        let prefix = format!("{}-", self.0.file_name().unwrap().to_string_lossy());
-        let cache = scratch().join("build-cache");
-        for entry in std::fs::read_dir(&cache).into_iter().flatten().flatten() {
-            if entry.file_name().to_string_lossy().starts_with(&prefix) {
-                let _ = std::fs::remove_dir_all(entry.path());
-            }
-        }
     }
 }
 
@@ -66,10 +89,46 @@ fn returning_lean_code_finds_its_aux_theorem() {
     check_project(&[("CompPoly", include_str!("fixtures/aux_theorem_forward.lean"))]);
 }
 
+/// `#eval` of a command action elaborating the commands it generates runs them in the environment it restored, and
+/// the next `#eval` adds its own `_eval`.
+#[test]
+fn evaluated_command_actions_elaborate_in_the_restored_environment() {
+    check_project(&[("CompPoly", include_str!("fixtures/eval_generated_commands.lean"))]);
+}
+
+/// Lean tactic code that realizes a definition's equations natively, restores the state from before it and uses them
+/// natively again finds the realization.
+#[test]
+fn restored_lean_code_finds_realized_equations() {
+    check_project(&[("CompPoly", include_str!("fixtures/equations_restore.lean"))]);
+}
+
+/// The equations and splitters `grind` realizes for the matchers of a `#check` term leave with those matchers, as the
+/// `#check`'s environment does, and a later `grind` in the file checks.
+#[test]
+fn realizations_leave_with_their_matchers() {
+    check_project(&[("CompPoly", include_str!("fixtures/check_matchers_realized.lean"))]);
+}
+
+/// Lean code that adds a declaration the kernel refuses, goes back to the environment from before it and adds a
+/// corrected declaration of the same name (as `to_dual` retries a translation with casts) gets the corrected one, in a
+/// command and after another declaration.
+#[test]
+fn retried_declaration_replaces_the_refused_one() {
+    check_project(&[("CompPoly", include_str!("fixtures/retried_add_decl.lean"))]);
+}
+
 /// A file that sets `Elab.async` itself runs Lean code outside the native elaborator's frames (its linters' tasks).
 #[test]
 fn file_setting_elab_async_builds() {
     check_project(&[("CompPoly", include_str!("fixtures/elab_async_option.lean"))]);
+}
+
+/// Under `Elab.async` the messages of the steps Lean runs in tasks (a theorem's body, a definition's `addDecl`) follow
+/// the command's own, attribute errors included; `#guard_msgs` checks the order.
+#[test]
+fn async_steps_report_after_their_command() {
+    check_project(&[("CompPoly", include_str!("fixtures/elab_async_snapshots.lean"))]);
 }
 
 /// A goal a task closes stays closed when Lean code runs a `MetaM` on a fresh metavariable context before or after
@@ -97,6 +156,12 @@ fn section_instances_check_with_kernel() {
 #[test]
 fn aesop_branches_keep_their_assignments() {
     check_project(&[("CompPoly", include_str!("fixtures/aesop_branch_restore.lean"))]);
+}
+
+/// Lean code keeps the states of sibling applications made from one restored state: each keeps its own assignments.
+#[test]
+fn sibling_branch_states_keep_their_assignments() {
+    check_project(&[("CompPoly", include_str!("fixtures/sibling_branch_states.lean"))]);
 }
 
 /// Proofs and definitions that run within about 15% of the heartbeats stock spends on them, the first of the module
@@ -135,6 +200,13 @@ fn check_message_sees_its_matcher() {
 #[test]
 fn grind_attribute_after_dropped_records() {
     check_project(&[("CompPoly", include_str!("fixtures/grind_attr_after_dropped_records.lean"))]);
+}
+
+/// Records Lean code drops with an environment leave the module's log after a state took them up: the state takes up
+/// the records logged after the latest it holds, wherever they are in the log.
+#[test]
+fn simp_lemma_after_dropped_records() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_lemma_after_dropped_records.lean"))]);
 }
 
 /// A realization first made in an environment Lean code leaves, and then found memoized by a kept theorem's `simp`,
@@ -208,15 +280,17 @@ fn sequential_trace_orders_modules_by_imports() {
     assert_eq!(unit("CompPoly.Bivariate.Bytes/elaborate")["after"], serde_json::json!(["startup"]));
     assert_eq!(unit("CompPoly/elaborate")["after"], serde_json::json!(["CompPoly.Bivariate.Bytes/write"]));
     assert_eq!(unit("CompPoly/check")["after"], serde_json::json!(["CompPoly.Bivariate.Bytes/write"]));
-    assert_eq!(unit("CompPoly/write")["after"], serde_json::json!(["CompPoly/elaborate", "CompPoly/check", "CompPoly/compile", "CompPoly/native"]));
-    assert_eq!(unit("CompPoly/native")["after"], serde_json::json!(["CompPoly/elaborate"]));
+    assert_eq!(unit("CompPoly/write")["after"], serde_json::json!(["CompPoly/elaborate", "CompPoly/check", "CompPoly/compile"]));
     for module in ["CompPoly.Bivariate.Bytes", "CompPoly"] {
         assert_eq!(unit(&format!("{module}/elaborate"))["resource"], "main");
         assert_eq!(unit(&format!("{module}/check"))["resource"], "kernel");
         assert!(unit(&format!("{module}/elaborate"))["instructions"].as_u64().unwrap() > 0);
         assert!(unit(&format!("{module}/check"))["instructions"].as_u64().unwrap() > 0);
+        // Each unit also weighs its user and kernel cycles, the speed number's weight.
+        assert!(unit(&format!("{module}/elaborate"))["cycles"].as_u64().unwrap() > 0);
+        assert!(unit(&format!("{module}/check"))["cycles"].as_u64().unwrap() > 0);
     }
-    assert_eq!(units.len(), 11, "{units:?}");
+    assert_eq!(units.len(), 9, "{units:?}");
 }
 
 /// Two sibling modules declare the same constant, as Lean lets modules outside each other's import closures do (and
@@ -246,6 +320,46 @@ fn restored_module_keeps_its_own_copy_of_a_sibling_constant() {
     assert_eq!(restores[0]["module"], "CompPoly.Data.Classes.LawfulBEq");
     assert!(restores[0]["instructions"].as_u64().unwrap() > 0);
     assert!(units.iter().filter(|u| u["stage"] != "restore").all(|u| u["resource"].is_null()), "{units:?}");
+}
+
+/// A realization is one unit of constants and records: a command that leaves its environment holds a congruence
+/// theorem with its argument kinds and an unfolding lemma with its `eq_def`, and later requests replay them.
+#[test]
+fn realizations_replay_their_constants_and_records() {
+    check_project(&[("CompPoly", include_str!("fixtures/realization_replay.lean"))]);
+}
+
+/// Natively realized equation lemmas are visible to Lean code's `contains` and `find?` where Lean's `realizeConst`
+/// makes them visible: not after the command that realized them left its environment, and once Lean code asks.
+#[test]
+fn realizations_visible_where_lean_realizes_them() {
+    check_project(&[("CompPoly", include_str!("fixtures/realization_visibility.lean"))]);
+}
+
+/// Unrelated modules each realize `repeatedRealizationCast.congr_simp`. A module whose closure loads the first one's
+/// copy without seeing it realizes the theorem itself and so adopts that copy. A module that sees the adopter finds the
+/// adopted copy, not one an unrelated module built just before it, and realizes nothing: its export is the one a build
+/// of its own closure makes.
+#[test]
+fn repeated_realization_resolves_to_the_seen_theorem() {
+    let importer = "CompPoly.Bivariate.Kronecker";
+    let project = fixture(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/repeated_realization_base.lean")),
+        ("CompPoly.Bivariate.CMvEquiv", include_str!("fixtures/repeated_realization_producer1.lean")),
+        ("CompPoly.Bivariate.GuruswamiSudan", include_str!("fixtures/repeated_realization_hider.lean")),
+        ("CompPoly.Bivariate.GuruswamiSudan.Interpolation", include_str!("fixtures/repeated_realization_adopter.lean")),
+        ("CompPoly.Bivariate.GuruswamiSudan.Interpolation.ApproximantBasis", include_str!("fixtures/repeated_realization_producer3.lean")),
+        ("CompPoly.Bivariate.GuruswamiSudan.Interpolation.Hybrid", include_str!("fixtures/repeated_realization_producer2.lean")),
+        (importer, include_str!("fixtures/repeated_realization_importer.lean")),
+        ("CompPoly", include_str!("fixtures/repeated_realization_root.lean")),
+    ]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "CompPoly", &[]);
+    for row in rows(&out) {
+        assert_eq!((&row["status"], &row["compatible"]), (&serde_json::json!("built"), &serde_json::json!(true)), "{row}\n{stderr}");
+    }
+    let messages = std::fs::read_to_string(out.join(format!("{importer}.messages"))).unwrap();
+    assert!(messages.contains("repeatedRealizationImporter") && !messages.contains("congr_simp"), "{messages}");
 }
 
 #[test]
@@ -338,6 +452,23 @@ fn module_sees_only_its_imports_notations() {
     assert_eq!(messages, include_str!("fixtures/lean_only_notation.messages"));
 }
 
+/// A message is formatted in the environment it was logged in, the scoped notation of an `open … in` in force, though
+/// it is reported after the scope ends; a message of a branch a backtracking point drops is not reported.
+#[test]
+fn messages_format_in_their_logged_scope() {
+    let project = check_project(&[("CompPoly", include_str!("fixtures/scoped_notation_messages.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    assert_eq!(messages, include_str!("fixtures/scoped_notation_messages.messages"));
+}
+
+/// A fixture is a `module` file as its header says, though the module it stands in for is one.
+#[test]
+fn fixture_header_decides_module_file() {
+    let project = check_project(&[("CompPoly", include_str!("fixtures/print_header.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    assert_eq!(messages, include_str!("fixtures/print_header.messages"));
+}
+
 /// A parser function defined by a `partial def` that refers to itself through the parser it is the function of
 /// reads as a cyclic parser, which quotations of it parse with.
 #[test]
@@ -375,6 +506,14 @@ fn lanes_build_each_module_once() {
     ]);
     let out = project.0.join("out");
     let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "2".into())]);
+    // Each lane's log reaches the build's whole: no line of one lane runs into another's.
+    let loaded: Vec<&str> = stderr.lines().filter(|l| l.contains("dependencies loaded:")).collect();
+    assert_eq!(loaded.len(), 2, "{stderr}");
+    for line in loaded {
+        let rest = line.strip_prefix("dependencies loaded: ").unwrap_or_else(|| panic!("an interleaved line: {line}"));
+        let (constants, instructions) = rest.split_once(" constants, ").unwrap_or_else(|| panic!("an interleaved line: {line}"));
+        assert!(constants.parse::<u64>().is_ok() && instructions.strip_suffix(" G instructions").is_some_and(|g| g.parse::<f64>().is_ok()), "{line}");
+    }
     let mut built = statuses(&out, &stderr);
     built.sort();
     assert_eq!(built, ["CompPoly", "CompPoly.Data.Bytes.Bias", "CompPoly.Data.Classes.LawfulBEq"]);
@@ -387,6 +526,9 @@ fn lanes_build_each_module_once() {
             assert_eq!(units.iter().filter(|u| u["unit"] == name.as_str()).count(), 1, "{name}: {units:?}");
         }
     }
+    // The merged trace weighs by cycles as well: every unit and restore keeps its lane's.
+    assert!(units.iter().any(|u| u["stage"] == "restore"), "{units:?}");
+    assert!(units.iter().all(|u| u["cycles"].as_u64().is_some()), "{units:?}");
     assert!(out.join("CompPoly.bin").is_file());
     // Lanes import each other's modules from their artifacts. A sequential build elaborates every module in one
     // process, and each module's artifact is byte-identical either way.
@@ -434,8 +576,8 @@ fn ir_names(project: &Project, module: &str) -> Vec<String> {
 }
 
 /// Stage the pinned dependency data in `project` (export, metadata, parser export). A fixture module that is its own
-/// stock version imports what its header does, in the export's import graph and the parser export alike, as stock's
-/// export of its source would.
+/// stock version is a `module` file and imports as its header says, in the export's visibility and import graph and
+/// the parser export alike, as stock's export of its source would.
 fn stage_inputs(project: &Project, files: &[(&str, &str)], on_stock: &[&str]) {
     let env = scratch().join(format!("verif-elab/{}-env", project.1));
     for (dir, from) in [("export", env.join("modules")), ("meta", env.join("meta"))] {
@@ -453,8 +595,13 @@ fn stage_inputs(project: &Project, files: &[(&str, &str)], on_stock: &[&str]) {
     let imports = std::fs::read_to_string(export.join("imports.txt")).unwrap();
     let mut rows: Vec<String> = imports.lines().map(str::to_owned).collect();
     let mut headers = std::collections::HashMap::new();
+    let visibility = std::fs::read_to_string(export.join("visibility.jsonl")).unwrap();
+    let mut visibility: Vec<String> = visibility.lines().map(str::to_owned).collect();
     for &(module, source) in files.iter().filter(|(module, _)| !on_stock.contains(module)) {
-        let imports = header_imports(source);
+        let (is_module, imports) = header(source);
+        let mut row: serde_json::Value = serde_json::from_str(&visibility[pinned(module)]).unwrap();
+        row["module"] = serde_json::json!(is_module);
+        visibility[pinned(module)] = row.to_string();
         // The pinned environment is the project's dependencies' import closure; a fixture imports within it.
         for i in &imports {
             assert!(index(&i.module).is_some(),
@@ -470,6 +617,7 @@ fn stage_inputs(project: &Project, files: &[(&str, &str)], on_stock: &[&str]) {
         headers.insert(serde_json::json!(module.split('.').collect::<Vec<_>>()), serde_json::Value::Array(imports));
     }
     replace(&export.join("imports.txt"), (rows.join("\n") + "\n").as_bytes());
+    replace(&export.join("visibility.jsonl"), (visibility.join("\n") + "\n").as_bytes());
     let parse = std::fs::read_to_string(scratch().join(format!("parse/stock/{}/export.jsonl", project.1))).unwrap();
     let lines: Vec<String> = parse.lines().map(|line| {
         let mut v: serde_json::Value = serde_json::from_str(line).unwrap();
@@ -488,9 +636,10 @@ struct HeaderImport {
     meta: bool,
 }
 
-/// The imports of a fixture's header (`HeaderSyntax.imports`): `Init` and its `meta` import unless it says `prelude`,
-/// then each import line's, exported in a file that is not a `module` or when it says `public`.
-fn header_imports(source: &str) -> Vec<HeaderImport> {
+/// Whether a fixture's header says `module` (`HeaderSyntax.isModule`), and its imports (`HeaderSyntax.imports`): `Init`
+/// and its `meta` import unless it says `prelude`, then each import line's, exported in a file that is not a `module` or
+/// when it says `public`.
+fn header(source: &str) -> (bool, Vec<HeaderImport>) {
     let lines: Vec<&str> = source.lines().map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with("--"))
         .take_while(|line| matches!(*line, "module" | "prelude") || line.split_whitespace().any(|word| word == "import"))
@@ -511,7 +660,7 @@ fn header_imports(source: &str) -> Vec<HeaderImport> {
             meta: flags.contains(&"meta"),
         });
     }
-    imports
+    (is_module, imports)
 }
 
 /// Replace a staged file (a link into the pinned data) with `bytes`.
@@ -589,12 +738,21 @@ fn run_build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&s
         .arg(project.0.join("export"))
         .arg(project.0.join("meta"))
         .arg(project.0.join("parse.jsonl"))
-        .arg(scratch.join(format!("kernel-deps/{}.ndjson", project.1)))
         .arg(out)
         .arg(target)
-        .env("LEAP_LEAN_PATH", format!("{}:{}", lean_path.trim(), meta.display()));
+        .env("LEAP_LEAN_PATH", format!("{}:{}", lean_path.trim(), meta.display()))
+        .env("LEAP_BUILD_CACHE", run_cache())
+        // One lane, unless the test asks for lanes.
+        .env("LEAP_BUILD_LANES", "1");
     for (key, value) in vars { command.env(key, value); }
-    let result = command.output().unwrap();
+    let mut running = RUNNING.lock().unwrap();
+    while *running >= build_slots() { running = FINISHED.wait(running).unwrap(); }
+    *running += 1;
+    drop(running);
+    let result = command.output();
+    *RUNNING.lock().unwrap() -= 1;
+    FINISHED.notify_one();
+    let result = result.unwrap();
     let stderr = String::from_utf8_lossy(&result.stderr).into_owned();
     assert!(result.status.success(), "fixture build aborted: {stderr}");
     stderr
@@ -620,4 +778,11 @@ fn check_project(files: &[(&str, &str)]) -> Project {
     let modules: Vec<&str> = files.iter().map(|&(name, _)| name).collect();
     assert_eq!(statuses(&out, &stderr), modules, "{stderr}");
     project
+}
+
+/// `set_option genSizeOfSpec false` keeps the `SizeOf` instance and leaves out the constructors' `sizeOf_spec`
+/// theorems, as stock's `mkSizeOfInstances` does.
+#[test]
+fn size_of_spec_theorems_follow_gen_size_of_spec() {
+    check_project(&[("CompPoly", include_str!("fixtures/size_of_spec_option.lean"))]);
 }

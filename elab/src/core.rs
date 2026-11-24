@@ -73,10 +73,16 @@ pub trait Core: 'static {
     fn is_hidden(&self, n: Name) -> bool;
     /// See `Meta::branch_hides`.
     fn branch_hides(&self, n: Name) -> bool;
-    /// See `Meta::unhide_branch`.
-    fn unhide_branch(&mut self, n: Name);
-    /// See `Meta::replace_branch_hidden`.
-    fn replace_branch_hidden(&mut self, hidden: crate::meta::BranchHidden) -> crate::meta::BranchHidden;
+    /// See `Meta::sees_name_in_view`.
+    fn sees_name_in_view(&self, n: Name) -> bool;
+    /// See `Meta::suspend_branch_view`.
+    fn suspend_branch_view(&mut self) -> bool;
+    /// See `Meta::suspend_branch_view`.
+    fn resume_branch_view(&mut self, viewing: bool);
+    /// See `Meta::branch_take_up`.
+    fn branch_take_up(&mut self, n: Name);
+    /// See `Meta::replace_branch_view`.
+    fn replace_branch_view(&mut self, hidden: crate::meta::BranchView) -> crate::meta::BranchView;
     /// See `Meta::finds_imported`.
     fn finds_imported(&self, n: Name) -> bool;
     /// See `Meta::find_revision`.
@@ -122,6 +128,9 @@ pub trait Core: 'static {
     /// Roll back the current module's additions and adoptions that Lean dropped with its environment.
     /// The kernel retracts the layers containing these declarations and checks their retained members again.
     fn forget_consts(&mut self, names: &[Name]) -> Result<(), String>;
+    /// The current module's constant of name `n` is its earlier installation at index position `kept` again (none when
+    /// that one is not indexed): the later one leaves the index and the kernel, which checks the earlier one again.
+    fn repoint_const(&mut self, n: Name, kept: Option<u32>) -> Result<(), String>;
     /// Take up `c`, realized by the current module, as an identical constant another module added (`Meta::adopt_const`).
     fn adopt_const(&mut self, c: &Const, export: crate::modules::Exported) -> bool;
     /// The declarations of `n`'s well-founded recursion clique, when an import defined `n` by it (Lean's
@@ -141,6 +150,10 @@ pub trait Core: 'static {
     fn check_declarations(&mut self, cs: &[&Const]) -> R<()>;
     /// Take back declarations `check_declarations` checked that will not be published.
     fn retract_declarations(&mut self, names: &[Name]) -> R<()>;
+    /// The current module's constants `names`, which Lean code that went back from their environments declares again:
+    /// the kernel takes them back and does not check them, the native index keeping them for the environments that
+    /// have them.
+    fn supersede_consts(&mut self, names: &[Name]) -> R<()>;
     /// The structured exception of the last declaration the kernel refused, once.
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report>;
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
@@ -439,6 +452,12 @@ pub trait Core: 'static {
     fn instantiate_value(&mut self, n: Name, us: Levels) -> Option<Expr>;
     fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>>;
     fn take_meta_traces(&mut self) -> Vec<crate::meta::trace::Event>;
+    /// Lean's `checkExponent` (`Meta::check_exponent`).
+    fn check_exponent(&mut self, n: &BigUint, warning: bool) -> bool;
+    /// The exponents refused with a warning since the last call, for the caller's message log.
+    fn take_refused_exponents(&mut self) -> Vec<BigUint>;
+    /// Whether `whnf` reached `maxRecDepth` (`Timeout::RecDepth`), which then no longer fails `tick`.
+    fn take_rec_depth_exceeded(&mut self) -> bool;
     /// Lean's `synthPending` on metavariable `m` at `synthPendingDepth` `depth`: synthesize an instance
     /// metavariable now; whether it assigned it.
     fn synth_pending(&mut self, m: u32, depth: u32) -> R<bool>;
@@ -601,11 +620,20 @@ impl Core for Meta {
     fn branch_hides(&self, n: Name) -> bool {
         Meta::branch_hides(self, n)
     }
-    fn replace_branch_hidden(&mut self, hidden: crate::meta::BranchHidden) -> crate::meta::BranchHidden {
-        Meta::replace_branch_hidden(self, hidden)
+    fn sees_name_in_view(&self, n: Name) -> bool {
+        Meta::sees_name_in_view(self, n)
     }
-    fn unhide_branch(&mut self, n: Name) {
-        Meta::unhide_branch(self, n)
+    fn suspend_branch_view(&mut self) -> bool {
+        Meta::suspend_branch_view(self)
+    }
+    fn resume_branch_view(&mut self, viewing: bool) {
+        Meta::resume_branch_view(self, viewing)
+    }
+    fn replace_branch_view(&mut self, hidden: crate::meta::BranchView) -> crate::meta::BranchView {
+        Meta::replace_branch_view(self, hidden)
+    }
+    fn branch_take_up(&mut self, n: Name) {
+        Meta::branch_take_up(self, n)
     }
     fn finds_imported(&self, n: Name) -> bool {
         Meta::finds_imported(self, n)
@@ -665,6 +693,21 @@ impl Core for Meta {
     fn add_const(&mut self, c: Const, export: crate::modules::Exported) {
         Meta::add_const(self, c, export)
     }
+    fn repoint_const(&mut self, n: Name, kept: Option<u32>) -> Result<(), String> {
+        let retracted = self.kernel.as_mut().map(|k| k.retract(&[n])).unwrap_or_default();
+        if let Some(later) = self.env.index_of(n) {
+            self.env.unlist(n, |i| i != later);
+        }
+        match kept {
+            Some(i) => self.env.point(i as usize),
+            None => self.env.forget(n),
+        }
+        self.environment_generation += 1;
+        match self.kernel.as_mut() {
+            Some(kernel) => kernel.resubmit(&self.st, &self.env, &retracted),
+            None => Ok(()),
+        }
+    }
     fn forget_consts(&mut self, names: &[Name]) -> Result<(), String> {
         // Constants of a realization branch or of another module's environment: not this one's.
         let names: Vec<Name> = names.iter().copied().filter(|&n| self.env.get(n).is_some()).collect();
@@ -686,6 +729,9 @@ impl Core for Meta {
             }
             self.kernel_pending.retain(|&x| x != n);
             self.env.forget(n);
+            // Its earlier installations, which branches Lean code went back from had, leave with it.
+            let imported = self.env.imported_len();
+            self.env.unlist(n, |i| i < imported);
         }
         retracted.retain(|n| !names.contains(n));
         match self.kernel.as_mut() {
@@ -714,6 +760,10 @@ impl Core for Meta {
         let retracted = kernel.retract(names);
         let kept: Vec<Name> = retracted.into_iter().filter(|n| !names.contains(n)).collect();
         kernel.resubmit(&self.st, &self.env, &kept).map_err(crate::meta::Ex::error)
+    }
+    fn supersede_consts(&mut self, names: &[Name]) -> R<()> {
+        self.kernel_pending.retain(|n| !names.contains(n));
+        self.retract_declarations(names)
     }
     fn check_declarations(&mut self, cs: &[&Const]) -> R<()> {
         // The declaration corpus checks the whole block in its gate. Diagnostic prefix builds run
@@ -1349,6 +1399,17 @@ impl Core for Meta {
     }
     fn take_meta_traces(&mut self) -> Vec<crate::meta::trace::Event> {
         self.trace_journal.take()
+    }
+    fn check_exponent(&mut self, n: &BigUint, warning: bool) -> bool {
+        Meta::check_exponent(self, n, warning)
+    }
+    fn take_refused_exponents(&mut self) -> Vec<BigUint> {
+        Meta::take_refused_exponents(self)
+    }
+    fn take_rec_depth_exceeded(&mut self) -> bool {
+        let exceeded = self.hb.timeout == Some(crate::meta::Timeout::RecDepth);
+        if exceeded { self.hb.timeout = None; }
+        exceeded
     }
     fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>> {
         Meta::synth_instance(self, ty)

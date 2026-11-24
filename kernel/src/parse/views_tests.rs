@@ -451,6 +451,26 @@ fn only_declaration_name_makes_copy_names() {
 }
 
 #[test]
+fn a_module_redeclares_an_imported_copy() {
+    let mut b = base();
+    let (n, copy) = two_simp_lemmas(&mut b);
+    let (p, q, hp, hq) = (b.p, b.q, b.hp, b.hq);
+    module(&mut b.input, 2, &[1], |input| {
+        let name = input.declaration_name(n);
+        assert_eq!(name, copy);
+        theorem(input, name, q, hq)
+    })
+    .unwrap();
+    let error = module(&mut b.input, 3, &[1], |input| {
+        let name = input.declaration_name(n);
+        theorem(input, name, p, hp)
+    })
+    .unwrap_err()
+    .to_string();
+    assert!(!error.contains("reserved component"), "{error}");
+}
+
+#[test]
 fn without_a_view_a_repeated_name_stays_a_duplicate() {
     let mut b = base();
     let n = b.input.env.name("hp");

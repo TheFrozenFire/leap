@@ -40,6 +40,7 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn add_realized_const_with_reservation(&mut self, for_const: Name, c: Const, lean_reserved: bool) -> R<()> {
         self.check_realization_owner(for_const)?;
         self.note_realized(c.name);
+        self.note_realization_owner(c.name, for_const);
         if !self.in_file {
             self.add_realized(c);
             return Ok(());
@@ -92,6 +93,14 @@ impl<C: Core> Elab<C> {
             }
         }
         realizes
+    }
+
+    /// The constants of the memoized realization keyed on `n` that a request replays, as Lean's realization context
+    /// hands back its first result to every branch: none when nothing realized `n` or a restore took the realization
+    /// back with its records (`dropped_realized`).
+    pub(in crate::elab) fn memoized_realization(&self, n: Name) -> Option<std::rc::Rc<[Name]>> {
+        if self.dropped_realized.contains(&n) || self.m.find(n).is_none() { return None; }
+        self.realized_by.get(&n).map(|r| r.consts.clone())
     }
 
     /// `n` realized on the current branch.

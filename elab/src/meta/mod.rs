@@ -132,6 +132,8 @@ impl HintSuggestion {
 pub enum InstanceNote {
     Text(&'static str),
     Lean(lean_rt::obj::Obj),
+    /// `elabNumLit`'s: the numeral and the type it is expected at.
+    Numeral(String, Expr),
 }
 
 impl std::fmt::Debug for InstanceNote {
@@ -139,6 +141,7 @@ impl std::fmt::Debug for InstanceNote {
         match self {
             Self::Text(s) => f.debug_tuple("Text").field(s).finish(),
             Self::Lean(_) => f.write_str("MessageData"),
+            Self::Numeral(v, e) => f.debug_tuple("Numeral").field(v).field(e).finish(),
         }
     }
 }
@@ -721,6 +724,8 @@ pub struct Opts {
     pub nonrecursive_eqns: bool,
     pub deep_recursive_split: bool,
     pub defeq_use_backward: bool,
+    /// `showInferredTerminationBy`
+    pub show_inferred_termination_by: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
     /// `maxUniverseOffset`
@@ -744,6 +749,8 @@ pub struct Opts {
     pub gen_ctor_idx: bool,
     /// `genSizeOf`
     pub gen_size_of: bool,
+    /// `genSizeOfSpec`
+    pub gen_size_of_spec: bool,
     /// `genInjectivity`
     pub gen_injectivity: bool,
     /// `bootstrap.genMatcherCode`
@@ -802,6 +809,7 @@ impl Default for Opts {
             nonrecursive_eqns: true,
             deep_recursive_split: true,
             defeq_use_backward: false,
+            show_inferred_termination_by: false,
             max_rec_depth: 512,
             max_universe_offset: 32,
             inductive_auto_promote_indices: true,
@@ -819,6 +827,7 @@ impl Default for Opts {
             trace_instance_name: false,
             gen_ctor_idx: true,
             gen_size_of: true,
+            gen_size_of_spec: true,
             gen_injectivity: true,
             bootstrap_gen_matcher_code: true,
             backward_linear_no_confusion_type: true,
@@ -901,6 +910,7 @@ impl Opts {
             "warn.classDefReducibility" => self.warn_class_def_reducibility = on,
             "backward.privateInPublic" => self.private_in_public = on,
             "backward.eqns.nonrecursive" => self.nonrecursive_eqns = on,
+            "showInferredTerminationBy" => self.show_inferred_termination_by = on,
             "backward.eqns.deepRecursiveSplit" => self.deep_recursive_split = on,
             "backward.defeqAttrib.useBackward" => self.defeq_use_backward = on,
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
@@ -922,6 +932,7 @@ impl Opts {
             "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
             "genCtorIdx" => self.gen_ctor_idx = on,
             "genSizeOf" => self.gen_size_of = on,
+            "genSizeOfSpec" => self.gen_size_of_spec = on,
             "genInjectivity" => self.gen_injectivity = on,
             "bootstrap.genMatcherCode" => self.bootstrap_gen_matcher_code = on,
             "backward.linearNoConfusionType" => self.backward_linear_no_confusion_type = on,
@@ -946,10 +957,13 @@ pub struct Heartbeats {
     counted: usize,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Timeout {
     Core,
     Synth,
+    /// `whnf`'s `withIncRecDepth` reached `maxRecDepth`: `whnf` returns its term unreduced and the next `tick` fails,
+    /// for its caller to raise Lean's runtime exception (`limit_error`).
+    RecDepth,
 }
 
 /// Lean's `throwMaxHeartbeat` message, at `site` for the limit `option` (`max` in thousands).
@@ -1037,6 +1051,9 @@ pub struct Saved {
     postponed: Vec<Postponed>,
     /// `undo_epoch` when saved: while it is unchanged, the trail past `trail` is what happened since.
     undo: u64,
+    /// The length of `refused_exponents` for a state of `save`: Lean's `SavedState.restore` restores the message log,
+    /// `withNewMCtxDepth` only the metavariable context.
+    exponents: Option<usize>,
 }
 
 /// A state of the assignments that stays reachable while held, wherever the trail goes: a save point while the trail
@@ -1163,8 +1180,10 @@ pub struct ViewSaved {
     qlog: Option<Box<crate::qlog::QLog>>,
 }
 
-/// Constants of the module hidden from the engine's work for a Lean environment (`Meta::replace_branch_hidden`).
-pub type BranchHidden = std::rc::Rc<rustc_hash::FxHashSet<Name>>;
+/// How the engine's work for a Lean environment sees constants of the module that environment does not see as the
+/// constant index has them (`Meta::replace_branch_view`): hidden (`None`), or as the earlier constant of the name at
+/// its index position.
+pub type BranchView = std::rc::Rc<rustc_hash::FxHashMap<Name, Option<u32>>>;
 
 pub struct Meta {
     /// Use the module's exported constant view for a scoped comparison.
@@ -1182,6 +1201,9 @@ pub struct Meta {
     pub env: Env,
     /// Changes to the environment's metadata and module views, including restored branches.
     pub(crate) environment_generation: u64,
+    /// The changes of `environment_generation` that are changes of the branch view (`replace_branch_view`), which a
+    /// Lean environment's own lookups do not read (`suspend_branch_view`).
+    branch_view_changes: u64,
     /// Changes to the instance tables and other checkpointed metadata that come without a new generation (the
     /// scope's local instances, module views).
     entries_version: u64,
@@ -1256,11 +1278,12 @@ pub struct Meta {
     /// command added), and by `is_hidden`'s rule the auxiliary constants Lean makes under its name.
     pub hidden: Option<Name>,
     pub hidden_added: Vec<Name>,
-    /// The constants of the module that Lean code's environment the engine works for does not see: bound in an
-    /// environment it went back from (`SavedState.restore`), they are not found until it sees them again.
-    branch_hidden: BranchHidden,
-    /// Whether `branch_hidden` hides any constant, read by every lookup.
-    branch_hiding: bool,
+    /// The constants of the module that Lean code's environment the engine works for does not see as the constant
+    /// index has them: bound in an environment it went back from (`SavedState.restore`), they are not found, or found
+    /// as the earlier constant of the name that environment has, until it sees them again.
+    branch_view: BranchView,
+    /// Whether `branch_view` has any entry, read by every lookup.
+    branch_viewing: bool,
     /// Instances instance search does not find: in a declaration replayed against its module, the instances the
     /// module declares from the declaration's position on (the corpus line's `laterInstances`).
     pub hidden_instances: rustc_hash::FxHashSet<Name>,
@@ -1271,6 +1294,9 @@ pub struct Meta {
     pub hb: Heartbeats,
     pub synth: Box<synth::State>,
     pub(crate) trace_journal: trace::Journal,
+    /// The exponents `check_exponent` refused with a warning, in order, for the caller to log as Lean's
+    /// `checkExponent` does (`take_refused_exponents`).
+    refused_exponents: Vec<num_bigint::BigUint>,
     /// Namespaces whose scoped instances are active.
     pub active_ns: Vec<Name>,
     pub(crate) unification_hint_scope: crate::info::UnificationHintScopes,
@@ -1371,8 +1397,9 @@ pub struct Meta {
 
 pub type Found = Rc<std::cell::RefCell<FoundSet>>;
 
-/// The revisions of the engine state a lookup reads: of the constant index's branch, of the visibility settings and
-/// the module views (`environment_generation`), of the auxiliary declarations, and the export level of lookups.
+/// The revisions of the engine state a lookup in a Lean environment reads: of the constant index's branch, of the
+/// visibility settings and the module views (`environment_generation`, but for changes of the branch view, which such
+/// a lookup suspends), of the auxiliary declarations, and the export level of lookups.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct FindRevision {
     index: usize,
@@ -1470,14 +1497,15 @@ impl Meta {
             inst_trie: discr::Trie::new(),
             hidden: None,
             hidden_added: Vec::new(),
-            branch_hidden: BranchHidden::default(),
-            branch_hiding: false,
+            branch_view: BranchView::default(),
+            branch_viewing: false,
             hidden_instances: Default::default(),
             aux: aux::AuxDecls::default(),
             caches: Default::default(),
             hb: Heartbeats::default(),
             synth: Default::default(),
             trace_journal: Default::default(),
+            refused_exponents: Vec::new(),
             active_ns: Vec::new(),
             unification_hint_scope: Default::default(),
             hint_index: Default::default(),
@@ -1508,6 +1536,7 @@ impl Meta {
             dirty_l: Vec::new(),
             xcache: xcache::XCache::default(),
             environment_generation: 0,
+            branch_view_changes: 0,
             entries_version: 0,
             checkpoint_tables: Default::default(),
             modules: None,
@@ -1613,8 +1642,8 @@ impl Meta {
 
     /// A constant visible to the elaborator.
     pub fn find(&self, n: Name) -> Option<&crate::env::Const> {
-        if self.branch_hides(n) {
-            return None;
+        if self.branch_viewing && let Some(&seen) = self.branch_view.get(&n) {
+            return seen.map(|i| self.env.at(i as usize));
         }
         if !self.aux.is_empty()
             && let Some(entry) = self.aux.entry(n)
@@ -1648,7 +1677,8 @@ impl Meta {
     /// What [`Meta::find`] of a constant [`Meta::finds_imported`] depends on besides it: the declaration's record of
     /// the constants it looked up, which `find` extends, and [`FindRevision`].
     pub fn find_revision(&self) -> (&Found, FindRevision) {
-        (&self.found, FindRevision { index: self.env.revision(), generation: self.environment_generation, aux: self.aux.revision(),
+        let generation = self.environment_generation - self.branch_view_changes;
+        (&self.found, FindRevision { index: self.env.revision(), generation, aux: self.aux.revision(),
             exported: self.exported_lookup })
     }
     /// `find` of an auxiliary declaration of the current declaration; out of line, so that `find` stays small where
@@ -1666,26 +1696,44 @@ impl Meta {
     pub fn hidden_names(&self) -> impl Iterator<Item = Name> + '_ {
         self.hidden.into_iter().chain(self.hidden_added.iter().copied())
     }
-    /// Whether the environment of the Lean code the engine works for does not see constant `n` of the module.
+    /// Whether the environment of the Lean code the engine works for does not see the module's constant `n` as the
+    /// constant index has it (it sees none of the name, or an earlier one).
     #[inline]
     pub fn branch_hides(&self, n: Name) -> bool {
-        self.branch_hiding && self.branch_hidden.contains(&n)
+        self.branch_viewing && self.branch_view.contains_key(&n)
     }
-    /// Work for Lean code whose environment does not see `hidden` from now on; the set before. What the engine found
-    /// and cached under another set is stale.
-    pub fn replace_branch_hidden(&mut self, hidden: BranchHidden) -> BranchHidden {
-        if !std::rc::Rc::ptr_eq(&hidden, &self.branch_hidden) && (!hidden.is_empty() || !self.branch_hidden.is_empty()) && hidden != self.branch_hidden {
-            self.environment_generation += 1;
+    /// Lookups as the constant index has them until `resume_branch_view`, for a Lean environment's own lookups: whether
+    /// the view applied.
+    pub fn suspend_branch_view(&mut self) -> bool {
+        std::mem::replace(&mut self.branch_viewing, false)
+    }
+    pub fn resume_branch_view(&mut self, viewing: bool) {
+        self.branch_viewing = viewing;
+    }
+    /// `sees_name` in the view of the Lean code the engine works for (`branch_view`).
+    pub fn sees_name_in_view(&self, n: Name) -> bool {
+        match self.branch_view.get(&n) {
+            Some(seen) if self.branch_viewing => seen.is_some(),
+            _ => self.sees_name(n),
         }
-        self.branch_hiding = !hidden.is_empty();
-        std::mem::replace(&mut self.branch_hidden, hidden)
     }
-    /// The view sees constant `n` again: the work added one of its name.
-    pub fn unhide_branch(&mut self, n: Name) {
-        if self.branch_hides(n) {
-            Rc::make_mut(&mut self.branch_hidden).remove(&n);
-            self.branch_hiding = !self.branch_hidden.is_empty();
+    /// Work for Lean code with view `view` from now on; the view before. What the engine found and cached under
+    /// another view is stale.
+    pub fn replace_branch_view(&mut self, view: BranchView) -> BranchView {
+        if !std::rc::Rc::ptr_eq(&view, &self.branch_view) && (!view.is_empty() || !self.branch_view.is_empty()) && view != self.branch_view {
             self.environment_generation += 1;
+            self.branch_view_changes += 1;
+        }
+        self.branch_viewing = !view.is_empty();
+        std::mem::replace(&mut self.branch_view, view)
+    }
+    /// The view sees the constant index's constant `n`: the work added it.
+    pub fn branch_take_up(&mut self, n: Name) {
+        if self.branch_hides(n) {
+            Rc::make_mut(&mut self.branch_view).remove(&n);
+            self.branch_viewing = !self.branch_view.is_empty();
+            self.environment_generation += 1;
+            self.branch_view_changes += 1;
         }
     }
     pub(crate) fn set_hidden_names(&mut self, hidden: &[Name]) {
@@ -2302,7 +2350,18 @@ impl Meta {
         d == self.depth || (self.allow_level_assign && d <= self.depth)
     }
     pub fn save(&self) -> Saved {
-        Saved { trail: self.trail.len(), user_names: self.user_names.clone(), postponed: self.postponed.clone(), undo: self.undo_epoch }
+        Saved { trail: self.trail.len(), user_names: self.user_names.clone(), postponed: self.postponed.clone(), undo: self.undo_epoch,
+            exponents: Some(self.refused_exponents.len()) }
+    }
+    /// Lean's `checkExponent`: whether `n` is within `exponentiation.threshold`. A refused exponent with `warning`
+    /// waits in `refused_exponents` for its warning.
+    pub fn check_exponent(&mut self, n: &num_bigint::BigUint, warning: bool) -> bool {
+        if *n <= num_bigint::BigUint::from(self.opts.exponentiation_threshold) { return true; }
+        if warning { self.refused_exponents.push(n.clone()); }
+        false
+    }
+    pub fn take_refused_exponents(&mut self) -> Vec<num_bigint::BigUint> {
+        std::mem::take(&mut self.refused_exponents)
     }
     /// The metavariables the trail assigns or delay-assigns past the lowest point it went down to since `s` was
     /// saved, possibly repeated: among them every metavariable assigned now that was not when `s` was saved. `None`
@@ -2465,6 +2524,7 @@ impl Meta {
             self.whnf_memo = empty_whnf_memo();
         }
         self.user_names = s.user_names;
+        if let Some(n) = s.exponents { self.refused_exponents.truncate(n); }
     }
     fn snap_entries(&self, from: usize) -> Vec<SnapEntry> {
         let mut entries = Vec::with_capacity(self.trail.len() - from);
@@ -2486,7 +2546,7 @@ impl Meta {
     }
     /// The state of the declaration before any assignment, which every later state extends.
     pub fn origin(&self) -> Saved {
-        Saved { trail: 0, user_names: Default::default(), postponed: Vec::new(), undo: 0 }
+        Saved { trail: 0, user_names: Default::default(), postponed: Vec::new(), undo: 0, exponents: None }
     }
     /// Take `snap`, just returned by `snapshot(base)`, as the state's last level: the state is `base` extended by
     /// it, so that the next `snapshot` is a delta on it and a `goto` to it or past it replays nothing it holds.
@@ -2607,7 +2667,7 @@ impl Meta {
             chain.push(s);
         }
         let trail = if k == 0 { base.trail } else { self.snap_path.1[k - 1].1 };
-        self.restore(Saved { trail, user_names: base.user_names.clone(), postponed: base.postponed.clone(), undo: base.undo });
+        self.restore(Saved { trail, user_names: base.user_names.clone(), postponed: base.postponed.clone(), undo: base.undo, exponents: None });
         if k == 0 {
             self.snap_path = (base.trail, Vec::new());
         } else {
@@ -2971,7 +3031,7 @@ impl Meta {
     }
     /// Start a fresh metavariable scope with read-only outer variables and no postponed levels.
     pub fn enter_depth_scope(&mut self) -> DepthScope {
-        let saved = Saved { trail: self.trail.len(), user_names: self.user_names.clone(), postponed: self.take_postponed(), undo: self.undo_epoch };
+        let saved = Saved { trail: self.trail.len(), user_names: self.user_names.clone(), postponed: self.take_postponed(), undo: self.undo_epoch, exponents: None };
         let allow_level_assign = std::mem::replace(&mut self.allow_level_assign, false);
         self.depth += 1;
         DepthScope { saved, allow_level_assign }

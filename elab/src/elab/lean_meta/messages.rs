@@ -19,6 +19,11 @@ pub(super) struct Functions {
     core_set: u32,
     command_get: u32,
     command_set: u32,
+    core_tasks: u32,
+    core_set_tasks: u32,
+    command_tasks: u32,
+    command_set_tasks: u32,
+    snapshot_messages: u32,
 }
 
 impl Functions {
@@ -35,6 +40,11 @@ impl Functions {
             core_set: fun(rt, "Leap.setCoreMessages"),
             command_get: fun(rt, "Leap.commandStateMessages"),
             command_set: fun(rt, "Leap.setCommandMessages"),
+            core_tasks: fun(rt, "Leap.coreStateSnapshotTasks"),
+            core_set_tasks: fun(rt, "Leap.setCoreSnapshotTasks"),
+            command_tasks: fun(rt, "Leap.commandStateSnapshotTasks"),
+            command_set_tasks: fun(rt, "Leap.setCommandSnapshotTasks"),
+            snapshot_messages: fun(rt, "Leap.snapshotMessages"),
         }
     }
 }
@@ -324,9 +334,17 @@ impl StructuredMessage {
     }
 }
 
-pub(in crate::elab) struct LeanMessage(env::State);
+/// A Lean message, with the live environment it was logged in until its text is formatted (`render_texts`).
+pub(in crate::elab) struct LeanMessage {
+    message: env::State,
+    environment: std::cell::Cell<Option<Rc<LiveEnvironment>>>,
+}
 #[derive(Clone)]
 pub(in crate::elab) struct LeanMessageLog(env::State);
+/// The snapshot tasks Lean code logged (`Core.State.snapshotTasks`, `logSnapshotTask`), reported after the messages of
+/// the log they were logged in, in the order logged (`report_task_logs`), as stock's frontend reports them.
+#[derive(Clone)]
+pub(in crate::elab) struct LeanSnapshotTasks(env::State);
 
 /// The suspended Lean caller owns the state reference for the duration of the native call.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -345,9 +363,27 @@ impl Caller {
     fn set<C: Core>(self, rt: &mut Rt<MetaHost<C>>, log: LeanMessageLog) -> RuntimeResult<()> {
         let fns = &rt.host.fns.messages;
         let set = match self { Self::Core(_) => fns.core_set, Self::Command(_) => fns.command_set };
+        self.update(rt, set, log.0.0)
+    }
+
+    fn get_tasks<C: Core>(self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
+        let fns = &rt.host.fns.messages;
+        let get = match self { Self::Core(_) => fns.core_tasks, Self::Command(_) => fns.command_tasks };
+        let state = unsafe { *cell_val(self.cell()) };
+        Ok(env::State(rt.call_borrowing(get, &[state as u64])? as O))
+    }
+
+    fn set_tasks<C: Core>(self, rt: &mut Rt<MetaHost<C>>, tasks: LeanSnapshotTasks) -> RuntimeResult<()> {
+        let fns = &rt.host.fns.messages;
+        let set = match self { Self::Core(_) => fns.core_set_tasks, Self::Command(_) => fns.command_set_tasks };
+        self.update(rt, set, tasks.0.0)
+    }
+
+    /// The caller's state replaced by `set (state) (value)` (`value` borrowed).
+    fn update<C: Core>(self, rt: &mut Rt<MetaHost<C>>, set: u32, value: O) -> RuntimeResult<()> {
         let cell = unsafe { cell_val(self.cell()) };
         let state = unsafe { *cell };
-        let updated = rt.call_borrowing(set, &[state as u64, log.0.0 as u64])? as O;
+        let updated = rt.call_borrowing(set, &[state as u64, value as u64])? as O;
         unsafe { *cell = updated; }
         dec(state);
         Ok(())
@@ -367,7 +403,15 @@ pub(super) fn leave<C: Core>(rt: &mut Rt<MetaHost<C>>, saved: SavedScope) -> Run
     let caller = std::mem::replace(&mut rt.host.message_scope, saved.caller).expect("suspended Lean caller");
     let messages = std::mem::replace(&mut rt.elab().messages, saved.messages);
     if let Some(log) = messages.lean { caller.set(rt, log)?; }
+    if let Some(tasks) = messages.snapshot_tasks { caller.set_tasks(rt, tasks)?; }
     Ok(())
+}
+
+/// The command's snapshot tasks as Lean code running now sees them: the native elaborator's, else its Lean caller's.
+pub(super) fn current_snapshot_tasks<C: Core>(rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
+    if let Some(tasks) = &rt.elab().messages.snapshot_tasks { return Ok(tasks.0.clone()); }
+    if let Some(caller) = rt.host.message_scope { return caller.get_tasks(rt); }
+    Ok(env::State(lean_rt::prims::array::mk_array(&[])))
 }
 
 pub(super) fn current<C: Core>(rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
@@ -376,20 +420,39 @@ pub(super) fn current<C: Core>(rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::S
     Ok(env::State(rt.call(rt.host.fns.messages.empty, &[])? as O))
 }
 
-/// Expose native writes before re-entering a suspended Lean callback on its original state cell.
-pub(super) fn resume_core<C: Core>(rt: &mut Rt<MetaHost<C>>, cell: O) -> RuntimeResult<env::State> {
-    let caller = Caller::Core(cell);
-    let initial = current(rt)?;
-    if rt.host.message_scope != Some(caller) || rt.elab().messages.lean.is_some() {
-        caller.set(rt, LeanMessageLog(initial.clone()))?;
-    }
-    Ok(initial)
+/// The message log and snapshot tasks a suspended Lean callback resumed with ([`resume_core`]).
+pub(super) struct Resumed {
+    messages: env::State,
+    tasks: env::State,
 }
 
-pub(super) fn finish_core<C: Core>(rt: &mut Rt<MetaHost<C>>, initial: env::State, cell: O) -> RuntimeResult<()> {
+/// The message log and snapshot tasks Lean code running now starts from.
+pub(super) fn current_logs<C: Core>(rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<Resumed> {
+    Ok(Resumed { messages: current(rt)?, tasks: current_snapshot_tasks(rt)? })
+}
+
+/// Expose native writes before re-entering a suspended Lean callback on its original state cell.
+pub(super) fn resume_core<C: Core>(rt: &mut Rt<MetaHost<C>>, cell: O) -> RuntimeResult<Resumed> {
+    let caller = Caller::Core(cell);
+    let messages = current(rt)?;
+    if rt.host.message_scope != Some(caller) || rt.elab().messages.lean.is_some() {
+        caller.set(rt, LeanMessageLog(messages.clone()))?;
+    }
+    let tasks = current_snapshot_tasks(rt)?;
+    if rt.host.message_scope != Some(caller) || rt.elab().messages.snapshot_tasks.is_some() {
+        caller.set_tasks(rt, LeanSnapshotTasks(tasks.clone()))?;
+    }
+    Ok(Resumed { messages, tasks })
+}
+
+pub(super) fn finish_core<C: Core>(rt: &mut Rt<MetaHost<C>>, initial: Resumed, cell: O) -> RuntimeResult<()> {
     let log = Caller::Core(cell).get(rt)?;
-    if log.0 != initial.0 {
+    if log.0 != initial.messages.0 {
         install(rt, log.0)?;
+    }
+    let tasks = Caller::Core(cell).get_tasks(rt)?;
+    if tasks.0 != initial.tasks.0 {
+        rt.elab().messages.snapshot_tasks = Some(LeanSnapshotTasks(tasks));
     }
     Ok(())
 }
@@ -417,6 +480,27 @@ pub(super) fn run_frame<C: Core>(
 }
 
 impl<C: Core> Elab<C> {
+    /// Lean's snapshot tasks `tasks` reported, each run to its end in the order logged: their trees' messages added
+    /// to the log (`SnapshotTree.runAndReport`).
+    pub(in crate::elab) fn report_snapshot_tasks(&mut self, tasks: LeanSnapshotTasks) -> Result<(), String> {
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let rt = &mut meta.rt;
+        let reported = (|| {
+            let f = rt.host.fns.messages.snapshot_messages;
+            let messages = env::State(rt.call_borrowing(f, &[tasks.0.0 as u64, bx(0) as u64])? as O);
+            let n = unsafe { array_size(messages.0) };
+            if n == 0 { return Ok(()); }
+            let mut log = current(rt)?;
+            for i in 0..n {
+                let message = unsafe { array_get(messages.0, i) };
+                log = env::State(rt.call_borrowing(rt.host.fns.messages.add, &[message as u64, log.0 as u64])? as O);
+            }
+            install(rt, log.0)
+        })();
+        drop(meta);
+        reported.map_err(|Trap(t)| t)
+    }
+
     /// Start the empty log of a speculative computation, including inside a Lean callback.
     pub(in crate::elab) fn isolate_messages(&mut self) -> R<()> {
         let mut log = MessageLog::default();
@@ -426,6 +510,7 @@ impl<C: Core> Elab<C> {
             let rt = &mut meta.rt;
             let empty = rt.call(rt.host.fns.messages.empty, &[]).map_err(|Trap(t)| crate::meta::Ex::error(t))?;
             log.lean = Some(LeanMessageLog(env::State(empty as O)));
+            log.snapshot_tasks = Some(LeanSnapshotTasks(env::State(lean_rt::prims::array::mk_array(&[]))));
         }
         self.messages = log;
         Ok(())
@@ -501,7 +586,11 @@ pub(in crate::elab) fn has_errors<C: Core>(el: &mut Elab<C>) -> R<bool> {
     Ok(el.messages.has_errors())
 }
 
-fn render<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> RuntimeResult<Rc<Message>> {
+/// Lean's message `message` (borrowed), logged in `environment`, for the native log, one Lean's log has `reported` or
+/// not.
+fn render<C: Core>(
+    rt: &mut Rt<MetaHost<C>>, message: O, environment: &Rc<LiveEnvironment>, reported: bool,
+) -> RuntimeResult<Rc<Message>> {
     let parts = rt.call_borrowing(rt.host.fns.messages.parts, &[message as u64])?;
     let result = env::State(parts as O);
     // `(severity, line, column, end position?, error name?, isSilent)`.
@@ -520,18 +609,21 @@ fn render<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> RuntimeResult<Rc<Mes
         0 => Severity::Information, 1 => Severity::Warning, 2 => Severity::Error,
         _ => return Err(Trap("invalid MessageSeverity".into())),
     };
-    let lean = Some(LeanMessage(env::State::retain(message)));
-    Ok(Rc::new(Message { severity, line, column, end, name, silent, text: Default::default(), lean }))
+    let lean = Some(LeanMessage { message: env::State::retain(message), environment: Some(environment.clone()).into() });
+    Ok(Rc::new(Message { severity, line, column, end, name, silent, text: Default::default(), lean, reported }))
 }
 
 /// Format the texts of the native log's messages that have none yet (`Leap.messageText`), as Lean formats a logged
-/// message only when it is reported: a message a backtracking point drops is never formatted. A formatter that fails
-/// leaves its error as the text, as `messageText` does for an `IO` error.
+/// message only when it is reported: a message a backtracking point drops is never formatted. Each is formatted in the
+/// live environment it was logged in, which its environment objects read as they did then, as Lean's message keeps
+/// its environment value. A formatter that fails leaves its error as the text, as `messageText` does for an `IO` error.
 pub(super) fn render_texts<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     let unrendered: Vec<Rc<Message>> = rt.elab().messages.iter().filter(|m| m.text.get().is_none()).cloned().collect();
     for m in unrendered {
         let lean = m.lean.as_ref().expect("a message without text is Lean's");
-        let text = match rt.call_borrowing(rt.host.fns.messages.text, &[lean.0.0 as u64, bx(0) as u64]) {
+        let environment = lean.environment.take().expect("an unformatted message keeps its environment");
+        let text = environment.with(rt, |rt| rt.call_borrowing(rt.host.fns.messages.text, &[lean.message.0 as u64, bx(0) as u64]));
+        let text = match text {
             Ok(text) => { let text = env::State(text as O); unsafe { str_ref(text.0) }.to_owned() }
             Err(Trap(e)) => e,
         };
@@ -602,6 +694,9 @@ mod sequence {
         shared
     }
 
+    /// How many of a `MessageLog`'s (borrowed) messages are reported.
+    pub(super) fn reported_len(log: O) -> usize { unsafe { size(ctor_get(log, 0)) } }
+
     /// The length of a `MessageLog` (borrowed).
     pub(super) fn len(log: O) -> usize { unsafe { size(ctor_get(log, 0)) + size(ctor_get(log, 1)) } }
 
@@ -645,6 +740,7 @@ fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, log: O) -> RuntimeResult<()> {
     // A log's messages are its only parts that can hold declaration-local handles: lazy printers can close over them,
     // including through a saved metavariable context.
     let mut log = env::State::retain(log);
+    let environment = Rc::new(LiveEnvironment::capture(&mut rt.host.exts));
     for i in shared..sequence::len(log.0) {
         let message = sequence::message(log.0, i);
         let kept = env::State(env::publish_value(rt, message)?);
@@ -652,7 +748,7 @@ fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, log: O) -> RuntimeResult<()> {
             let index = env::State(lean_rt::prims::num::mk_nat_u64(i as u64));
             log = env::State(rt.call_borrowing(rt.host.fns.messages.set, &[log.0 as u64, index.0 as u64, kept.0 as u64])? as O);
         }
-        updated.push_shared(render(rt, kept.0)?);
+        updated.push_shared(render(rt, kept.0, &environment, i < sequence::reported_len(log.0))?);
     }
     updated.lean = Some(LeanMessageLog(log));
     rt.elab().messages = updated;
@@ -666,6 +762,23 @@ lean_rt::prim! {
             let result = env::State(result);
             env::retain_value(rt, result.0).map(|retained| unsafe { Obj::from_raw(retained) })
         })
+    }
+}
+
+lean_rt::prim! {
+    /// `Leap.currentSnapshotTasks : BaseIO (Array (SnapshotTask SnapshotTree))`.
+    pub(super) fn current_snapshot_tasks_prim[C: Core](rt: MetaHost<C>, _w: lean_rt::typed::Erased) -> Obj {
+        Ok(unsafe { Obj::from_raw(current_snapshot_tasks(rt)?.into_object()) })
+    }
+}
+
+lean_rt::prim! {
+    /// `Leap.commitSnapshotTasks (initial final) : BaseIO Unit`.
+    pub(super) fn commit_snapshot_tasks_prim[C: Core](rt: MetaHost<C>, initial: Obj, last: Obj, _w: lean_rt::typed::Erased) -> Obj {
+        if !initial.borrow().same(last.borrow()) {
+            rt.elab().messages.snapshot_tasks = Some(LeanSnapshotTasks(env::State(last.into_raw())));
+        }
+        Ok(Obj::scalar(0))
     }
 }
 
@@ -688,7 +801,8 @@ pub(super) fn append<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> RuntimeRe
     if rt.host.message_scope.is_some() && rt.elab().messages.lean.is_none() {
         return install(rt, new.0);
     }
-    let item = render(rt, message)?;
+    let environment = Rc::new(LiveEnvironment::capture(&mut rt.host.exts));
+    let item = render(rt, message, &environment, false)?;
     let log = &mut rt.elab().messages;
     log.push_shared(item);
     log.lean = Some(LeanMessageLog(new));

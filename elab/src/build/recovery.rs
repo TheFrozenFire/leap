@@ -7,17 +7,9 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::process::ExitStatus;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const RECOVERY: &str = "LEAP_BUILD_RECOVERY";
-/// The file in which a build's runs name the dependencies whose libraries the build compiles at its end
-/// (`lean_meta::compile_recorded`).
-const NATIVE_RECORD: &str = "LEAP_NATIVE_TIER_RECORD";
-
-/// The native record of the build whose supervisor started this worker.
-pub(crate) fn native_record() -> PathBuf {
-    std::env::var_os(NATIVE_RECORD).map(PathBuf::from).expect("a build worker runs under the build's supervisor, which names its native record")
-}
 type Failures = BTreeMap<String, Failure>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,7 +43,7 @@ impl Cause {
             Self::Panic(message) => message.clone(),
             Self::Signal(sig) => format!("build worker terminated by {}", ExitStatus::from_raw(*sig)),
             Self::OutOfMemory => "build worker ran out of memory".into(),
-            Self::Timeout => format!("module exceeded {} seconds", MODULE_TIMEOUT.as_secs()),
+            Self::Timeout => format!("module exceeded {} CPU seconds", MODULE_CPU_LIMIT.as_secs()),
         }
     }
 }
@@ -71,26 +63,13 @@ fn remove_if_present(path: &Path) -> std::io::Result<()> {
 }
 
 pub(crate) fn supervise(args: &[String]) -> i32 {
-    let out = Path::new(args.get(5).expect("build PROJECT EXPORT META PARSE KERNEL OUT [MODULE…]"));
+    let out = Path::new(args.get(4).expect("build PROJECT EXPORT META PARSE OUT [MODULE…]"));
     fs::create_dir_all(out).expect("create OUT");
     if std::env::var_os("LEAP_BUILD_STRIPE").is_some() {
         return supervise_worker(args, out);
     }
-    // The build's runs record the dependencies to compile; their libraries compile once all runs are done.
-    let record = out.join(".native-tier");
-    remove_if_present(&record).expect("discard an earlier native record");
     let lanes = lanes::count(args);
-    let code = if lanes > 1 {
-        lanes::run(args, out, lanes, &record)
-    } else {
-        // SAFETY: the build's supervisor is single-threaded here; its worker inherits the variable.
-        unsafe { std::env::set_var(NATIVE_RECORD, &record) };
-        supervise_worker(args, out)
-    };
-    let units = crate::elab::lean_meta::compile_recorded(&record);
-    remove_if_present(&record).expect("remove the native record");
-    trace_libraries(out, &units);
-    code
+    if lanes > 1 { lanes::run(args, out, lanes) } else { supervise_worker(args, out) }
 }
 
 /// Build in a worker process the supervisor restarts after a crash.
@@ -104,24 +83,6 @@ fn supervise_worker(args: &[String], out: &Path) -> i32 {
     })
 }
 
-/// Add to OUT's `trace.jsonl` the dependencies' libraries compiled at the build's end (`units`: their modules and
-/// instructions), each a unit after all of the build's.
-fn trace_libraries(out: &Path, units: &[(String, u64)]) {
-    if units.is_empty() { return; }
-    let path = out.join("trace.jsonl");
-    let text = fs::read_to_string(&path).expect("trace.jsonl");
-    let all: Vec<serde_json::Value> = text.lines().filter_map(|l| {
-        let unit: serde_json::Value = serde_json::from_str(l).expect("trace unit");
-        (unit["stage"] != "restore" && unit.get("perCore").is_none()).then(|| unit["unit"].clone())
-    }).collect();
-    let mut add = format!("{}\n", serde_json::json!({"unit": "build", "module": null, "stage": "end", "instructions": 0, "after": all, "resource": null}));
-    for (module, instructions) in units {
-        add += &format!("{}\n", serde_json::json!({"unit": format!("{module}/library"), "module": null, "stage": "native", "instructions": instructions, "after": ["build"], "resource": null}));
-    }
-    let mut f = fs::OpenOptions::new().append(true).open(&path).expect("trace.jsonl");
-    std::io::Write::write_all(&mut f, add.as_bytes()).expect("write trace.jsonl");
-}
-
 struct WorkDir(PathBuf);
 
 impl Drop for WorkDir {
@@ -132,27 +93,54 @@ impl Drop for WorkDir {
     }
 }
 
-const MODULE_TIMEOUT: Duration = Duration::from_secs(600);
+/// The CPU time the worker may spend between two module boundaries (entering or leaving a module's build, restore or
+/// stand-in), over its whole process tree: its threads and the kernel process it owns. About twice the heaviest module
+/// of the dependency lane (Mathlib's `Tactic.Inclusion.Extension.Interval`, 3 T instructions). Waiting for another
+/// lane's checkpoint takes no CPU time; a worker that computes without reaching a boundary is stopped wherever it is.
+const MODULE_CPU_LIMIT: Duration = Duration::from_secs(1800);
 
+/// Wait for the worker; whether it was stopped for exceeding [`MODULE_CPU_LIMIT`].
 fn wait_for_worker(worker: &mut Command, active: &Path) -> std::io::Result<(ExitStatus, bool)> {
-    if std::env::var_os("LEAP_BUILD_STRIPE").is_none() {
-        return Ok((worker.status()?, false));
-    }
     let mut child = worker.spawn()?;
     let mut previous = None;
-    let mut start = Instant::now();
+    let mut since = tree_cpu(child.id());
     loop {
         if let Some(status) = child.try_wait()? { return Ok((status, false)); }
         let position = fs::read(active).ok().and_then(|bytes| serde_json::from_slice::<Position>(&bytes).ok());
-        if position != previous {
+        let cpu = tree_cpu(child.id());
+        if position != previous || cpu < since {
+            // A process of the tree that exits takes its time out of the sum.
             previous = position;
-            start = Instant::now();
-        } else if previous.is_some() && start.elapsed() >= MODULE_TIMEOUT {
+            since = cpu;
+        } else if cpu - since >= MODULE_CPU_LIMIT {
             child.kill()?;
             return Ok((child.wait()?, true));
         }
         std::thread::sleep(Duration::from_secs(1));
     }
+}
+
+/// The CPU time (user and system) of process `pid` and its descendants.
+fn tree_cpu(pid: u32) -> Duration {
+    let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as u64;
+    let mut total = 0u64;
+    let mut todo = vec![pid];
+    while let Some(p) = todo.pop() {
+        // `utime` and `stime`: fields 14 and 15 of `stat`, the 12th and 13th after the parenthesized command name.
+        if let Some(stat) = fs::read_to_string(format!("/proc/{p}/stat")).ok()
+            && let Some((_, rest)) = stat.rsplit_once(')')
+        {
+            let fields: Vec<&str> = rest.split_whitespace().collect();
+            total += fields.get(11).and_then(|f| f.parse::<u64>().ok()).unwrap_or(0)
+                + fields.get(12).and_then(|f| f.parse::<u64>().ok()).unwrap_or(0);
+        }
+        for task in fs::read_dir(format!("/proc/{p}/task")).into_iter().flatten().flatten() {
+            if let Ok(children) = fs::read_to_string(task.path().join("children")) {
+                todo.extend(children.split_whitespace().filter_map(|c| c.parse::<u32>().ok()));
+            }
+        }
+    }
+    Duration::from_millis(total * 1000 / ticks)
 }
 
 fn oom_kills() -> Option<u64> {
@@ -198,7 +186,11 @@ fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
         let bytes = match fs::read(&active_file) {
             Ok(bytes) => bytes,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                eprintln!("file build worker crashed outside an active module: {}", cause.reason());
+                if timed_out {
+                    eprintln!("file build worker exceeded {} CPU seconds outside a module", MODULE_CPU_LIMIT.as_secs());
+                } else {
+                    eprintln!("file build worker crashed outside an active module: {}", cause.reason());
+                }
                 return Ok(code);
             }
             Err(err) => return Err(err),
@@ -287,7 +279,7 @@ mod lanes {
             return lanes.parse().expect("LEAP_BUILD_LANES: a number of lanes");
         }
         let layout = super::super::layout::Layout::new(Path::new(&args[1]), Path::new(&args[0]));
-        let modules = layout.closure(&super::super::targets(&args[6..]).only).into_iter().filter(|&taken| taken).count();
+        let modules = layout.closure(&super::super::targets(&args[5..]).only).into_iter().filter(|&taken| taken).count();
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
         let meminfo = fs::read_to_string("/proc/meminfo").expect("read /proc/meminfo");
         let available = meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.split_whitespace().next()?.parse::<u64>().ok())
@@ -295,7 +287,8 @@ mod lanes {
         MAX_LANES.min(cores).min((available / LANE_MEMORY) as usize).min(modules).max(1)
     }
 
-    pub(super) fn run(args: &[String], out: &Path, lanes: usize, record: &Path) -> i32 {
+    /// Returns the build's exit code.
+    pub(super) fn run(args: &[String], out: &Path, lanes: usize) -> i32 {
         let memory = super::super::memory::Tracker::start(out, false);
         let root = out.join("lanes");
         if root.exists() { fs::remove_dir_all(&root).expect("discard earlier lanes"); }
@@ -304,13 +297,16 @@ mod lanes {
         fs::create_dir_all(out.join("artifacts")).expect("create the build's artifact store");
         std::os::unix::fs::symlink("../../artifacts", checkpoints.join("artifacts")).expect("link the lanes' artifact store");
         let exe = std::env::current_exe().expect("this executable");
+        // Each lane writes its own log, which the build's log takes whole once the lanes end: lanes writing to one log
+        // interleave within lines.
+        let logs: Vec<std::path::PathBuf> = (0..lanes).map(|i| root.join(format!("{i}.log"))).collect();
         let mut children = Vec::new();
-        for i in 0..lanes {
+        for (i, log) in logs.iter().enumerate() {
             let mut lane_args = args.to_vec();
-            lane_args[5] = root.join(i.to_string()).to_string_lossy().into_owned();
+            lane_args[4] = root.join(i.to_string()).to_string_lossy().into_owned();
             let child = Command::new(&exe).arg("build").args(&lane_args)
                 .env("LEAP_BUILD_STRIPE", format!("{i}/{lanes}")).env("LEAP_BUILD_CHECKPOINTS", &checkpoints)
-                .env(super::NATIVE_RECORD, record)
+                .stderr(fs::File::create(log).expect("create a lane's log"))
                 .spawn().expect("start a build lane");
             children.push(child);
         }
@@ -319,6 +315,11 @@ mod lanes {
             let status = c.wait().expect("wait for a build lane");
             if !status.success() { code = status.code().unwrap_or(1); }
         }
+        let mut stderr = std::io::stderr().lock();
+        for log in &logs {
+            std::io::copy(&mut fs::File::open(log).expect("a lane's log"), &mut stderr).expect("copy a lane's log");
+        }
+        drop(stderr);
         // Status rows in build order, from the checkpoints every lane published.
         let mut rows: Vec<(usize, String)> = fs::read_dir(&checkpoints).expect("lane checkpoints").filter_map(|e| {
             let e = e.ok()?;
@@ -343,12 +344,12 @@ mod lanes {
     }
 
     /// The lanes' `trace.jsonl` as one: the largest lane startup, charged per core; each module's units from the lane
-    /// that built it; and each restored module's cost, the median over the lanes that restored it.
+    /// that built it; and each restored module's cost, the lane restore of median instructions, with its cycles.
     fn merge_traces(root: &Path, out: &Path, lanes: usize) {
         use serde_json::Value;
         let mut startup: Option<Value> = None;
         let mut units = Vec::new();
-        let mut restores: std::collections::BTreeMap<String, Vec<u64>> = Default::default();
+        let mut restores: std::collections::BTreeMap<String, Vec<(u64, u64)>> = Default::default();
         for i in 0..lanes {
             let Ok(text) = fs::read_to_string(root.join(i.to_string()).join("trace.jsonl")) else { continue };
             for line in text.lines() {
@@ -356,7 +357,7 @@ mod lanes {
                 match unit["stage"].as_str() {
                     Some("startup") => if startup.as_ref().is_none_or(|s| s["instructions"].as_u64() < unit["instructions"].as_u64()) { startup = Some(unit) },
                     Some("restore") => restores.entry(unit["module"].as_str().expect("restored module").to_owned()).or_default()
-                        .push(unit["instructions"].as_u64().expect("restore instructions")),
+                        .push((unit["instructions"].as_u64().expect("restore instructions"), unit["cycles"].as_u64().expect("restore cycles"))),
                     _ => units.push(unit),
                 }
             }
@@ -365,7 +366,8 @@ mod lanes {
         for unit in startup.into_iter().chain(units) { text += &format!("{unit}\n"); }
         for (module, mut costs) in restores {
             costs.sort_unstable();
-            let unit = serde_json::json!({"unit": format!("{module}/restore"), "module": module, "stage": "restore", "instructions": costs[costs.len() / 2]});
+            let (instructions, cycles) = costs[costs.len() / 2];
+            let unit = serde_json::json!({"unit": format!("{module}/restore"), "module": module, "stage": "restore", "instructions": instructions, "cycles": cycles});
             text += &format!("{unit}\n");
         }
         fs::write(out.join("trace.jsonl"), text).expect("write trace.jsonl");

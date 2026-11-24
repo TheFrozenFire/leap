@@ -83,9 +83,13 @@ def stock_allowance(change, costs):
 
 
 def build_span(directory):
-    """A build's 8-core span, from its trace.jsonl."""
-    path = directory / 'trace.jsonl'
-    return span.span(span.read(path)) if path.is_file() else None
+    """A build's 8-core span in lanes, from its trace.jsonl: a one-lane build's trace has the same units as a lanes
+    build's, in one order whatever runs together. None when the build's hardware counters were time-shared
+    (memory.json), which undercounts."""
+    path, memory = directory / 'trace.jsonl', directory / 'memory.json'
+    if not path.is_file() or memory.is_file() and json.loads(memory.read_text()).get('countersTimeShared'):
+        return None
+    return span.span(span.in_lanes(span.read(path)))
 
 
 def peak(directory):
@@ -164,7 +168,7 @@ def full_changes(before_dir, after_dir, projects, costs):
     before, after = files(before_dir), files(after_dir)
     for project in sorted(projects & before.keys() & after.keys()):
         a, b = before[project], after[project]
-        if not a or a.keys() != b.keys():
+        if not a or a.keys() != b.keys() or lanes(before_dir, project) != lanes(after_dir, project):
             continue
         modules = list(compare(before, after, {project}))
         directory = after_dir / 'files' / project
@@ -181,6 +185,26 @@ def regression(change):
     percent, floor = LIMITS[PROJECT_METRIC.get(change.metric, change.metric)]
     increase = change.increase - change.allowed
     return increase > floor and 100 * increase > change.before * percent
+
+
+def lanes(directory, project):
+    """How many lanes built a project in a measurement directory: 0 for a one-lane build. Builds in different numbers
+    of lanes do not compare: each module's work and the peak memory depend on them."""
+    return sum(p.is_dir() for p in (directory / 'files' / project / 'lanes').glob('[0-9]*'))
+
+
+def gate_override(repo, base, head):
+    """The reason a landing's commits give in a `Gate-Override: REASON` trailer for skipping the span and memory
+    thresholds, or None."""
+    messages = subprocess.check_output(['git', '-C', str(repo), 'log', '-z', '--format=%B', f'{base}..{head}'], text=True)
+    for message in messages.split('\0'):
+        if 'Gate-Override:' not in message:
+            continue
+        trailers = subprocess.check_output(['git', 'interpret-trailers', '--parse'], input=message, text=True)
+        for line in trailers.splitlines():
+            if line.startswith('Gate-Override: '):
+                return line.removeprefix('Gate-Override: ').strip()
+    return None
 
 
 def memory_trade(project):

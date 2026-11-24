@@ -6,6 +6,7 @@ import all Lean.Elab.MutualInductive
 import all Lean.Elab.App
 import all Lean.Meta.Tactic.Apply
 import all Lean.Environment
+import all Lean.CoreM
 import all Lean.Elab.StructInst
 import Lean.Meta.PPBinder
 import Lean.Elab.DeprecatedSyntax
@@ -14,6 +15,7 @@ public import Lean.Compiler.LCNF.Internalize
 public import Lean.Compiler.Options
 public import Lean.Elab.PreDefinition.Structural.Eqns
 public import Lean.Meta.Tactic.Cbv.CbvSimproc
+import all Lean.Meta.Tactic.Cbv.Main
 public import Lean.Meta.Tactic.Cbv.Opaque
 public import Lean.Meta.Tactic.Cbv.CbvEvalExt
 
@@ -53,11 +55,14 @@ structure LakeSetup where
   options : Options
   package : Option PkgId
 
-/-- The raw, typed setup options supplied to Lean's header import, including weak prefixes. -/
+/-- The raw, typed setup options supplied to Lean's header import, including weak prefixes: Lake's settings over
+the frontend's own default (`runFrontend`'s `Elab.async.setIfNotSet opts true`). -/
 def importOptions (json : String) : IO LakeSetup := do
   let setup : LakeModuleSettings ← IO.ofExcept <| Json.parse json >>= fromJson?
-  let opts := setup.settings.foldl (init := {}) fun opts s => opts.insert s.name.toName s.value.toDataValue
-  return ⟨setup.settings, opts, setup.package⟩
+  let async : LakeSetting := { name := Elab.async.name.toString, value := .ofBool true, frontend := true }
+  let settings := if setup.settings.any (·.name == async.name) then setup.settings else #[async] ++ setup.settings
+  let opts := settings.foldl (init := {}) fun opts s => opts.insert s.name.toName s.value.toDataValue
+  return ⟨settings, opts, setup.package⟩
 
 def installModulePackage (env : Environment) (setup : LakeSetup) : Environment :=
   env.setModulePackage setup.package
@@ -175,6 +180,47 @@ def coreStateMessages (s : Core.State) : MessageLog := s.messages
 def commandStateMessages (s : Command.State) : MessageLog := s.messages
 def setCoreMessages (s : Core.State) (messages : MessageLog) : Core.State := { s with messages }
 def setCommandMessages (s : Command.State) (messages : MessageLog) : Command.State := { s with messages }
+
+open Language in
+/-- The snapshot tasks of the command shared with the native elaborator (`logSnapshotTask`), as its message log is. -/
+@[extern "leap_current_snapshot_tasks"] opaque currentSnapshotTasks : BaseIO (Array (SnapshotTask SnapshotTree))
+
+open Language in
+/-- Return the snapshot tasks of an interpreted frame to its native caller. -/
+@[extern "leap_commit_snapshot_tasks"] opaque commitSnapshotTasks (initial final : Array (SnapshotTask SnapshotTree)) :
+  BaseIO Unit
+
+open Language in
+def coreStateSnapshotTasks (s : Core.State) : Array (SnapshotTask SnapshotTree) := s.snapshotTasks
+open Language in
+def commandStateSnapshotTasks (s : Command.State) : Array (SnapshotTask SnapshotTree) := s.snapshotTasks
+open Language in
+def setCoreSnapshotTasks (s : Core.State) (snapshotTasks : Array (SnapshotTask SnapshotTree)) : Core.State :=
+  { s with snapshotTasks }
+open Language in
+def setCommandSnapshotTasks (s : Command.State) (snapshotTasks : Array (SnapshotTask SnapshotTree)) : Command.State :=
+  { s with snapshotTasks }
+
+/-- The Core state a realization runs in, from its caller's `s` (`realizeConst`'s `realizeAndReport`): a message log,
+traces and snapshot tasks of its own. -/
+def realizationState (s : Core.State) : Core.State :=
+  { s with messages := {}, traceState := {}, snapshotTasks := #[] }
+
+open Language in
+/-- The caller's Core state after a realization that ran in `inner` (from `realizationState outer`): `outer`'s message
+log, traces and snapshot tasks, with a snapshot task of what the realization logged (`realizeConst`'s
+`logSnapshotTask`). -/
+def endRealizationState (outer inner : Core.State) (ctx : Core.Context) : BaseIO Core.State := do
+  let s := { inner with messages := outer.messages, traceState := outer.traceState, snapshotTasks := outer.snapshotTasks }
+  match ← Core.mkSnapshot? "" ctx inner (desc := "Lean.Meta.realizeConst") with
+  | some snap => return { s with snapshotTasks := s.snapshotTasks.push (.finished none snap) }
+  | none => return s
+
+open Language in
+/-- The messages the snapshot tasks `tasks` report, waiting for each, in tree preorder (`SnapshotTree.runAndReport`). -/
+def snapshotMessages (tasks : Array (SnapshotTask SnapshotTree)) : BaseIO (Array Message) :=
+  return (SnapshotTree.mk { diagnostics := .empty } tasks).getAll.foldl
+    (fun msgs snap => msgs ++ snap.diagnostics.msgLog.unreported.toArray) #[]
 
 /-- The log with message `i` of `reportedPlusUnreported` replaced by `m`. -/
 def setMessage (log : MessageLog) (i : Nat) (m : Message) : MessageLog :=
@@ -571,6 +617,7 @@ inductive NativeMsg where
   | syntaxValue (stx : Syntax)
   | autoImplicitFailure (name : Name) (expected : String)
   | inlineExprTrailing (e : Expr)
+  | level (l : Level)
 
 private def mkAutoImplicitFailureHint (name : Name) (expected : String) : MetaM MessageData := do
   let message := m!"The identifier `{.ofName name}` is unknown, \
@@ -608,6 +655,7 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .syntaxValue stx => pure (Lean.toMessageData stx)
   | .autoImplicitFailure id expected => mkAutoImplicitFailureHint id expected
   | .inlineExprTrailing e => pure (Lean.inlineExprTrailing e)
+  | .level l => pure (.ofLevel l)
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=
@@ -884,7 +932,8 @@ def FrameSpec.coreContext (s : FrameSpec) : IO Core.Context := do
 def FrameSpec.coreState (s : FrameSpec) : BaseIO Core.State := do
   let auxDeclNGen ← auxDeclNGen
   let st : Core.State := {
-    env := s.env, messages := ← currentMessages, nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix }, auxDeclNGen }
+    env := s.env, messages := ← currentMessages, snapshotTasks := ← currentSnapshotTasks,
+    nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix }, auxDeclNGen }
   return st
 
 /-- `Meta.ConfigWithKey` of a configuration's key. -/
@@ -1007,6 +1056,7 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
     return r
   let st ← s.coreState
   let initial := st.messages
+  let initialTasks := st.snapshotTasks
   let r ← ((x.run s.termContext { levelNames := s.levelNames }).run s.metaContext s.metaState).toIO coreCtx
     st |>.toBaseIO
   match r with
@@ -1014,6 +1064,7 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
     captureFrontendTrace cs.traceState
     setAuxDeclNGen cs.auxDeclNGen
     commitMessages initial cs.messages
+    commitSnapshotTasks initialTasks cs.snapshotTasks
     let collect (counters : PHashMap Name Nat) :=
       counters.foldl (fun acc name count => acc.push (name, count)) #[]
     let diag := ms.diag
@@ -1114,6 +1165,10 @@ def throwSimpaMismatch (term target actual h : Expr) : MetaM Unit :=
 
 def instanceNoteOfString (s : String) : MessageData := .ofFormat (.text s)
 
+/-- `elabNumLit`'s note on the instance `OfNat typeMVar val`. -/
+def numeralInstanceNote (val : String) (typeMVar : Expr) : MessageData :=
+  m!"numerals are polymorphic in Lean, but the numeral `{val}` cannot be used in a context where the expected type is{indentExpr typeMVar}\ndue to the absence of the instance above"
+
 def throwMissingInstance (type : Expr) (extra? : Option MessageData) : MetaM Unit := do
   let extra := Term.extraMsgToMsg extra?
   let msg ← match type with
@@ -1211,6 +1266,9 @@ def nativeStructuredMessage (s : FrameSpec) (severity : Nat) (linter? : Option N
     | some opt => Linter.logLint ⟨opt, true⟩ (← getRef) data
     | none => logAt (← getRef) data (messageSeverity severity)
 
+/-- The warning `checkExponent` logs for an exponent the native engine refused, at the frame's reference. -/
+def nativeExponentWarning (s : FrameSpec) (n : Nat) : IO (Out Unit) := runFrame s (discard <| checkExponent n)
+
 /-- Report the inductive universe inference warning with the command's pretty-printing options. -/
 def inductiveUniverseWarning (s : FrameSpec) (levels : Array Level) : IO (Out Unit) := runFrame s do
   let #[u, r, result, ideal] := levels.extract 0 4 | unreachable!
@@ -1219,6 +1277,25 @@ def inductiveUniverseWarning (s : FrameSpec) (levels : Array Level) : IO (Out Un
     constraints := constraints.push <| indentD m!"{levels[4 + 2*i]!} ≤ {levels[5 + 2*i]!}"
   logWarning <| m!"Inferred universe level for type may be unnecessarily high. The inferred resulting universe is{indentD <| mkSort result}\nbut it possibly could be{indentD <| mkSort ideal}\nExplicitly providing a resulting universe with no metavariables will silence this warning."
     ++ .note m!"The elaborated resulting universe after constructor elaboration is{indentD <| mkSort u}\nThe inference algorithm attempts to compute the smallest level for `{r}` such that all universe constraints for all constructor fields are satisfied, with some approximations. The following derived constraint(s) are the cause of this possible unnecessarily high universe:{MessageData.joinSep constraints.toList ""}\nFor example, if the resulting universe is of the form `Sort (?r + 1)` and a constructor field is in universe `Sort u`, the constraint `u ≤ ?r + 1` leads to the unnecessarily high resulting universe `Sort (u + 1)`. Using `Sort (max 1 u)` avoids this universe bump, if using it is possible."
+
+/-- `addDecl`'s `warnIfUsesSorry (decl)`: under `Elab.async`, a single definition, theorem, opaque or axiom is checked
+in a task (`addDeclCore`'s `addConstAsync` cases) whose snapshot has the warning, logged on top of the messages so
+far (`wrapAsyncAsSnapshot`'s `markAllReported`); other declarations are checked in place. -/
+def addDeclWarnIfUsesSorry (decl : Declaration) : CoreM Unit := do
+  let inTask := Elab.async.get (← getOptions) && match decl with
+    | .thmDecl _ | .defnDecl _ | .mutualDefnDecl [_] | .opaqueDecl _ | .axiomDecl _ => true
+    | _ => false
+  unless inTask do
+    return (← warnIfUsesSorry decl)
+  let messages := (← get).messages
+  modify fun s => { s with messages := messages.markAllReported }
+  try warnIfUsesSorry decl
+  finally
+    let logged := (← get).messages
+    modify fun s => { s with messages }
+    if logged.hasUnreported then
+      let diagnostics ← Language.Snapshot.Diagnostics.ofMessageLog logged
+      Core.logSnapshotTask (.finished none (.mk { desc := "addDecl", diagnostics } #[]))
 
 /-- The kernel's refusal of a declaration it checked after the command that added it (`addDeclCore`'s checking task):
 `Kernel.Exception.toMessageData` of `kernelException`, logged as an error at the reference. -/
@@ -1235,6 +1312,25 @@ def nativeTacticSuggestion (s : FrameSpec) (original : Syntax) (replacement : TS
 def nativeTermSuggestion (s : FrameSpec) (original : Syntax) (replacement : Expr) : IO (Out Unit) :=
   runFrame s do
     Meta.Tactic.TryThis.addTermSuggestion (← getRef) replacement (origSpan? := original)
+
+/-- `GuessLex.reportTerminationMeasures` for one predefinition of value `value` and measure `fn`, or with `recArg?`
+`Structural.reportTermMeasure` for its structural argument: the measure as `termination_by` syntax, logged when
+`showInferredTerminationBy` and suggested at `termination_by?` (`byQ`). -/
+def reportTerminationMeasure (s : FrameSpec) (preDefRef : Syntax) (byQ : Option Syntax) (value fn : Expr)
+    (recArg? : Option Nat) (extraParams : Nat) : IO (Out Unit) :=
+  runFrame s do
+    let measure : Elab.TerminationMeasure ← match recArg? with
+      | some i => do
+        let fn ← lambdaTelescope value fun xs _ => mkLambdaFVars xs xs[i]!
+        pure { ref := .missing, structural := true, fn }
+      | none => pure { ref := .missing, structural := false, fn }
+    let stx := do
+      let arity ← lambdaTelescope value fun xs _ => pure xs.size
+      measure.delab arity (extraParams := extraParams)
+    if recArg?.isNone && Elab.WF.GuessLex.showInferredTerminationBy.get (← getOptions) then
+      logInfoAt preDefRef m!"Inferred termination measure:\n{← stx}"
+    if let some ref := byQ then
+      Meta.Tactic.TryThis.addSuggestion ref (← stx)
 
 /-- Terms from native instance registration, in the telescope where the diagnostic arose. -/
 inductive InstanceDiagnostic where
@@ -1694,6 +1790,21 @@ def runLegacyDo (s : FrameSpec) (expected : Option Expr) : IO (Out Expr) :=
     catchInternalId unsupportedSyntaxExceptionId (Term.Do.elabDo s.ref expected) fun _ =>
       throwError "unexpected syntax{indentD s.ref}"
 
+/-- The cbv simproc `declName` on `e`, as `cbvCore`'s `SimpM` calls it (`cbvSimprocDispatch`), with `maxSteps`: `none` for
+`.rfl`, else the new term and its proof; and whether the result is done and whether it is context dependent. -/
+def runCbvSimproc (s : FrameSpec) (declName : Name) (e : Expr) (maxSteps : Nat) :
+    IO (Out (Option (Expr × Expr) × Bool × Bool)) :=
+  runFrame s do
+    let simprocs ← Tactic.Cbv.getCbvSimprocs
+    let entries := simprocs.pre.values ++ simprocs.eval.values ++ simprocs.post.values
+    let some entry := entries.find? (·.declName == declName)
+      | throwError "unknown cbv simproc `{declName}`"
+    Sym.SymM.run do Sym.withoutShareCommonChecks do
+      let e ← Sym.shareCommon e
+      match ← Sym.Simp.SimpM.run' (entry.proc e) (methods := Tactic.Cbv.mkCbvMethods simprocs) (config := { maxSteps }) with
+      | .rfl done cd => return (none, done, cd)
+      | .step e' h done cd => return (some (e', h), done, cd)
+
 /-! Simprocs of a native simp run: the sets a `simp` call uses, and what a simproc it calls back runs in. -/
 
 /-- `x` in a Core context with `env` and `opts`, its error as text. -/
@@ -1930,6 +2041,7 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
     snap? := none, cancelTk? := none, suppressElabErrors := ← suppressElabErrors }
   let st : Command.State := { Command.mkState s.env {} opts with
     messages := ← currentMessages
+    snapshotTasks := ← currentSnapshotTasks
     scopes := mkScope s.scopeHeader opts s.currNamespace s.openDecls s.levelNames s.varDecls s.varUIds s.includedVars s.omittedVars
       s.isNoncomputableSection s.isPublic s.isMetaSection s.expose :: s.outerScopes
     nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix }, auxDeclNGen := ← auxDeclNGen }
@@ -1949,6 +2061,7 @@ def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
   let (ctx, st) ← s.command
   let scopes0 := st.scopes
   let initial := st.messages
+  let initialTasks := st.snapshotTasks
   -- `elabCommand`: the command's exception logged (`withLogging`), then its traces become its messages
   -- (`addTraceAsMessages`), whatever it throws.
   let body : Command.CommandElabM Bool := do
@@ -1967,6 +2080,7 @@ def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
     captureFrontendTrace st.traceState
     setAuxDeclNGen st.auxDeclNGen
     commitMessages initial st.messages
+    commitSnapshotTasks initialTasks st.snapshotTasks
     -- The scopes the command leaves, when it changed them (`modifyScope`, scope commands it ran).
     let scopes := if sameScopes st.scopes scopes0 then none else some st.scopes
     return some (st.env, st.nextMacroScope, st.infoState.trees.toArray.map (·.substitute st.infoState.assignment), scopes)
@@ -2742,6 +2856,11 @@ unsafe def congrKindsEntries (env : Environment) (n : Name) (kinds : Array Strin
   let kinds ← IO.ofExcept (kinds.mapM congrKindOfString)
   return #[recordEntry congrKindsExt.name (n, kinds)]
 
+/-- `congrKindsExt.insert` of a congruence theorem the native elaborator realized for Lean code, as the reserved-name
+action's `modifyEnv` does. -/
+def publishCongrKinds (env : Environment) (n : Name) (kinds : Array String) : IO Environment := do
+  return congrKindsExt.insert env n (← IO.ofExcept (kinds.mapM congrKindOfString))
+
 /-- A functional induction principle's correspondence with its function. None for a principle `env` lacks. -/
 unsafe def funIndInfoEntries (env : Environment) (n funName : Name) (levelMask : Array Bool) (params : Array String) :
     IO (Array RecordEntry) := do
@@ -3400,6 +3519,27 @@ def nativeMetaTrace (ref : Syntax) (cls : Name) (msg : MessageData) (outcome sta
 def appendNativeMetaTraces (state : Core.State) (entries : Array TraceElem) : Core.State :=
   { state with traceState.traces := entries.foldl (·.push ·) state.traceState.traces }
 
+/-- Where `s`'s traces and messages stand when a realization begins, for `realizationOutput`. -/
+def realizationOutputStart (s : Core.State) : Nat × Nat :=
+  (s.traceState.traces.size, s.messages.unreported.size)
+
+/-- The traces and messages a realization that began at `start` added to `s`: its output, which every later request
+reports again, as `realizeValue` reports the realization's snapshot at each caller. -/
+def realizationOutput (s : Core.State) (start : Nat × Nat) : Array TraceElem × Array Message :=
+  (s.traceState.traces.toArray.extract start.1 s.traceState.traces.size,
+    s.messages.unreported.toArray.extract start.2 s.messages.unreported.size)
+
+/-- `s` with a memoized realization's output `out` reported again at `ctx`'s reference (`setAllDiagRanges`). -/
+def replayRealizationOutput (ctx : Core.Context) (s : Core.State) (out : Array TraceElem × Array Message) : Core.State :=
+  let ref := ctx.ref
+  let msgs := match ref.getPos?, ref.getTailPos? with
+    | some pos, some endPos => out.2.map fun (m : Message) =>
+      { m with pos := ctx.fileMap.toPosition pos, endPos := some (ctx.fileMap.toPosition endPos) }
+    | _, _ => out.2
+  { s with
+    traceState.traces := out.1.foldl (fun ts t => ts.push { t with ref }) s.traceState.traces
+    messages := msgs.foldl (·.add ·) s.messages }
+
 def flushNativeTraces (s : FrameSpec) (entries : Array TraceElem) : IO (Out Unit) :=
   runFrame s <| withOptions (fun _ => s.opts) do
     modifyTraces (fun traces => entries.foldl (·.push ·) traces)
@@ -3429,6 +3569,38 @@ def defDerivingCommand (declName : Name) (classes : Array Syntax) : Command.Comm
         lambdaTelescope info.value! fun xs _ => do
           let decl := mkAppN (.const declName (info.levelParams.map mkLevelParam)) xs
           Term.processDefDeriving view decl
+
+open Language in
+/-- Lean's `compileDecls`, the compilation run where it is called. Under `Elab.async` Lean runs it in a task of its
+own (`wrapAsyncAsSnapshot`, on a branch of the environment whose result `promiseChecked` gives the readers that wait
+for it): the name generators fork (`mkChild`), and the task's messages, traces, output and exception make a snapshot
+task of the command's. Here it runs at once in the caller's state with a log, traces and snapshot tasks of its own, and
+the environment takes its result, which is what those readers see. -/
+def compileDeclsInPlace (decls : Array Name) (logErrors : Bool) : CoreM Unit := do
+  if !Elab.async.get (← getOptions) then
+    let _ ← traceBlock "compiler env" (← getEnv).checked
+    return (← compileDecls.doCompile decls logErrors)
+  -- The task runs once the environment's `checked` is (`BaseIO.mapTask checkAct env.checked`).
+  let _ ← IO.wait (← getEnv).checked
+  let (childNGen, parentNGen) := (← getNGen).mkChild
+  let (childDeclNGen, parentDeclNGen) := (← getDeclNGen).mkChild
+  let outer ← get
+  set { outer with ngen := childNGen, auxDeclNGen := childDeclNGen, messages := outer.messages.markAllReported,
+                   traceState := {}, snapshotTasks := #[], infoState := {} }
+  let (output, ()) ← IO.FS.withIsolatedStreams (isolateStderr := Core.stderrAsMessages.get (← getOptions)) do
+    try
+      withTraceNode `Elab.async (fun _ => return "Lean.compileDecls") do
+        compileDecls.doCompile decls logErrors
+    catch e =>
+      unless e.isInterrupt do
+        logError e.toMessageData
+    finally
+      addTraceAsMessages
+  let inner ← get
+  set { inner with ngen := parentNGen, auxDeclNGen := parentDeclNGen, messages := outer.messages,
+                   traceState := outer.traceState, snapshotTasks := outer.snapshotTasks, infoState := outer.infoState }
+  if let some tree ← Core.mkSnapshot? output (← read) inner (desc := "Lean.compileDecls") then
+    Core.logSnapshotTask (.finished none tree)
 
 inductive CompileErrors where
   | report
@@ -3531,15 +3703,9 @@ unsafe def runModuleInits (env : Environment) (opts : Options) (mod : EffectiveI
       runInit env opts decl initDecl
 
 
-/-- The IR declaration of `n` in `env`, as Lean's interpreter finds it. -/
-def findIRDecl (env : Environment) (n : Name) : Option IR.Decl :=
-  IR.findEnvDecl env n
-
-/-- The functions the IR declaration `n` of `env` calls (`IR.collectUsedDecls`), none without one. -/
-def irUses (env : Environment) (n : Name) : Array Name :=
-  match IR.findEnvDecl env n with
-  | some d => IR.collectUsedDecls env [d]
-  | none => #[]
+/-- The functions the IR declaration `d` of `env` calls (`IR.collectUsedDecls`). -/
+def irUses (env : Environment) (d : IR.Decl) : Array Name :=
+  IR.collectUsedDecls env [d]
 
 /-- The shell returns a successful `main`'s result as an exit code when its `IO` result type is `UInt32`. -/
 def mainReturnsUInt32 (env : Environment) : Bool :=
@@ -3737,47 +3903,35 @@ def lintOpenNamespace : Command.CommandElab := fun stx => do
   Linter.checkAmbiguousOpen ⟨stx[0]⟩ (stx[1].getArgs.toList.map Syntax.getId)
 
 private initialize frontendLintCommands : IO.Ref (Array Syntax) ← IO.mkRef #[]
-private initialize frontendLinterStates : IO.Ref (Option (Array Command.LinterState)) ← IO.mkRef none
+private initialize frontendLinterStates : IO.Ref (Option (Task (Array Command.LinterState))) ← IO.mkRef none
 
-/-- Run the file frontend's linters with the completed command's messages and info trees. -/
+/-- Run the file frontend's linters with the completed command's messages and info trees, as `elabCommandTopLevel`
+runs them (`runLintersAsync`, `runStatefulLintersAsync`): under `Elab.async` in snapshot tasks of the command's, which
+run once its other snapshot tasks are done and put the info trees the linters made in a `LinterInfoGroup` node of the
+command's tree; otherwise in place. -/
 def runFrontendLinters (s : FrameSpec) (stx : Syntax) (trees : Array InfoTree) :
     IO (Option (Environment × Nat × Array InfoTree × Option (List Command.Scope))) := do
   let result ← runCommand s (fun stx => do
     if !Parser.isTerminalCommand stx then
       frontendLintCommands.modify (·.push stx)
-    -- `runLintersAsync` and `runStatefulLintersAsync` put the info trees the linters made in a `LinterInfoGroup` node of
-    -- the command's tree (`pushInfoChild`); the synchronous ones put none.
-    let async := Elab.async.get (← getOptions)
-    let mut groups : Array (IO.Promise InfoTree) := #[]
+    let old ← getInfoState
+    modifyInfoState fun i => { i with trees := trees.toPArray' }
+    let linted ← getInfoState
     -- The guard elaborator runs its own top-level command and collects its linter messages.
-    unless (stx.find? (·.isOfKind ``Lean.guardMsgsCmd)).isSome do
-      let lintersInfo ← IO.Promise.new (α := InfoTree)
-      let statefulInfo ← IO.Promise.new (α := InfoTree)
-      let stateful := !(← Command.statefulLintersRef.get).isEmpty
-      let old ← getInfoState
-      modifyInfoState fun i => { i with trees := trees.toPArray' }
+    let linted ← if (stx.find? (·.isOfKind ``Lean.guardMsgsCmd)).isSome then pure linted else do
+      let prev ← frontendLinterStates.get
+      modify fun st => { st with prevLinterStates := prev }
       try
-        withoutModifyingEnv do
-          Command.runLinters stx (infoTreePromise? := if async then some lintersInfo else none)
-          if Parser.isTerminalCommand stx then
-            Command.runModuleLinters (← frontendLintCommands.get)
-          if stateful then
-            let prev ← match ← frontendLinterStates.get with
-              | some xs => pure xs
-              | none => Command.initialLinterStates
-            frontendLinterStates.set (some (← Command.runStatefulLinters stx prev
-              (infoTreePromise? := if async then some statefulInfo else none)))
+        Command.runLintersAsync stx (← frontendLintCommands.get)
+        Command.runStatefulLintersAsync stx
+        getInfoState
       finally
+        frontendLinterStates.set (← get).prevLinterStates
         modifyInfoState fun _ => old
-      if async then
-        groups := #[lintersInfo] ++ (if stateful then #[statefulInfo] else #[])
-    -- `Language.Lean`'s report of the command's info tree under `trace.Elab.info`, after its messages.
+    -- `Language.Lean`'s report of the command's info tree under `trace.Elab.info`, after its messages, once the
+    -- linters' trees are in it.
     if checkTraceOption (← inheritedTraceOptions.get) (← getOptions) `Elab.info then
-      if let some tree := trees[0]? then
-        let mut tree := tree
-        for group in groups do
-          if let some t := group.result?.get then
-            tree := pushInfoChild tree t
+      if let some tree := linted.substituteLazy.get.trees[0]? then
         if let .ok msg ← tree.format.toBaseIO then
           let data := .tagged `trace <| .trace { cls := `Elab.info } .nil #[msg]
           logMessage { fileName := ← getFileName, severity := .information
@@ -3832,6 +3986,8 @@ def throwInterrupt : CoreM Unit := throwInterruptException
 def throwHeartbeats (moduleName : String) (max : Nat) : CoreM Unit :=
   Core.throwMaxHeartbeat (.mkSimple moduleName) `maxHeartbeats max
 def recordUnfoldAxiomOf (n : Name) : MetaM Unit := recordUnfoldAxiom n
+/-- The warning `checkExponent` logs for an exponent the native implementation refused. -/
+def warnExponent (n : Nat) : CoreM Unit := discard <| checkExponent n
 
 /-- `s` with `n` names drawn from its name generator, as Lean's implementation of an engine call would have. -/
 def advanceNGen (s : Core.State) (n : Nat) : Core.State :=

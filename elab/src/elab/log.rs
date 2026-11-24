@@ -1,5 +1,5 @@
 //! Command messages in emission order, shared by native and interpreted elaboration.
-use super::{Elab, lean_meta::{LeanMessage, LeanMessageLog}};
+use super::{Elab, lean_meta::{LeanMessage, LeanMessageLog, LeanSnapshotTasks}};
 use crate::{core::Core, meta::{Ex, R}, syntax::Syntax};
 use std::rc::Rc;
 
@@ -27,6 +27,9 @@ pub(super) struct Message {
     /// The text: a Lean message's is formatted when the message is first read (`Elab::render_message_texts`).
     pub text: std::cell::OnceCell<String>,
     pub lean: Option<LeanMessage>,
+    /// Whether Lean's log has it among its reported messages (`MessageLog.reported`): another log reported it already
+    /// (a snapshot task's, which `markAllReported` gave the messages before it), so the module does not report it again.
+    pub reported: bool,
 }
 
 impl Message {
@@ -69,11 +72,15 @@ impl ModuleMessages {
     }
 }
 
-/// Saving a branch shares the log. A later restore can revisit either branch.
+/// Saving a branch shares the log. A later restore can revisit either branch. The command's snapshot tasks go with
+/// its messages, as both are in Lean's `Core.State` and `SavedState.restore` restores both.
 #[derive(Default, Clone)]
 pub(super) struct MessageLog {
     entries: Option<Rc<Entries>>,
     pub(super) lean: Option<LeanMessageLog>,
+    /// The snapshot tasks logged so far; `None` when there are none or, in a native call from Lean code, when they
+    /// are the caller's still.
+    pub(super) snapshot_tasks: Option<LeanSnapshotTasks>,
 }
 
 #[derive(Default, Clone)]
@@ -128,9 +135,10 @@ impl<C: Core> Elab<C> {
 
     pub(crate) fn with_ref<T>(&mut self, reference: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.retain_meta_traces()?;
+        self.log_refused_exponents()?;
         let outer = reference.head_pos().map(|_| std::mem::replace(&mut self.reference, reference.clone()));
         let mut result = f(self);
-        if let Err(error) = self.retain_meta_traces() { result = Err(error); }
+        if let Err(error) = self.retain_meta_traces().and_then(|()| self.log_refused_exponents()) { result = Err(error); }
         if let Err(Ex::Error(msg)) = &mut result {
             msg.set_ref(&self.reference);
             if let Err(error) = self.bind_meta_message(msg) { result = Err(error); }
@@ -143,7 +151,7 @@ impl<C: Core> Elab<C> {
     pub(crate) fn msg(&mut self, data: crate::meta::msg_data::MsgData) -> MessageData {
         let m = &self.m;
         let mut text = String::new();
-        data.render(&mut |e| crate::pp::pp(m, e, 8), &m.st_ref().names, &mut text);
+        data.render(&mut |e| crate::pp::pp(m, e, 8), m.st_ref(), &mut text);
         self.structured_message(text, crate::meta::Msg::Data { data: Rc::new(data) })
     }
 
@@ -218,9 +226,22 @@ impl<C: Core> Elab<C> {
         self.emit_range(&reference, pos, end, Severity::Error, text.into(), None)
     }
 
+    /// The end of the command: the messages of its snapshot tasks after its own (stock's frontend reports a
+    /// command's snapshot tree in that order), all of them the module's; its errors.
     pub(crate) fn command_logged_errors(&mut self) -> Vec<String> {
+        let refused = self.log_refused_exponents();
+        let reported = match self.messages.snapshot_tasks.take() {
+            Some(tasks) => self.report_snapshot_tasks(tasks),
+            None => Ok(()),
+        };
         self.render_message_texts();
-        let errors = self.messages.errors_since(0);
+        let mut errors = self.messages.errors_since(0);
+        if let Err(e) = reported {
+            errors.push(format!("snapshot tasks: {e}"));
+        }
+        if let Err(e) = refused {
+            errors.push(format!("exponent warnings: {e:?}"));
+        }
         let messages = std::mem::take(&mut self.messages);
         for line in Self::module_lines(&messages) {
             self.module_messages.push(line);
@@ -231,7 +252,7 @@ impl<C: Core> Elab<C> {
     /// Messages as the module's message list has them: `line:column[-line:column]: severity[(name)]: text`,
     /// `SerialMessage.toString`'s parts; a silent message is not reported.
     fn module_lines(messages: &MessageLog) -> Vec<String> {
-        messages.iter().filter(|m| !m.silent).map(|m| {
+        messages.iter().filter(|m| !m.silent && !m.reported).map(|m| {
             let end = m.end.map_or(String::new(), |(l, c)| format!("-{l}:{c}"));
             let name = m.name.as_ref().map_or(String::new(), |n| format!("({n})"));
             format!("{}:{}{end}: {}{name}: {}", m.line, m.column, m.severity.label(), m.text())

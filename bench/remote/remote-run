@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # remote-run CMD...: run CMD on a slot of the pool (one of the host's, or a Boat VM), as heavy-run would run it here.
 # See bench/remote/README.md.
+# The whole script is one compound command, which bash reads in full before running it: an update of this file
+# (a pull, a merge) then cannot change what a running copy executes next.
+{
 set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
 [ $# -gt 0 ] || { echo "usage: remote-run CMD..." >&2; exit 2; }
@@ -35,13 +38,47 @@ key=$(echo "$top" | sha256sum | cut -c1-16)
 ran=
 before_command='failed before running the command'
 tmps=()
+# The VM this process holds a lease of, once lease_up has returned: the exit trap releases it. (Not id, which lib.sh's
+# functions declare locally: a trap that fires inside one, such as lease's loop over the VMs, would see that one.)
+held=
+# untracked LIST TOP: drop from the NUL-separated path list LIST the files git tracks in checkout TOP.
+untracked() {
+  python3 - "$1" "$2" <<'PY'
+import subprocess, sys
+outs, top = sys.argv[1:]
+tracked = subprocess.run(['git', '-C', top, 'ls-files', '-z'], capture_output=True, check=True).stdout.split(b'\0')
+tracked = {top.encode() + b'/' + t for t in tracked if t}
+paths = [p for p in open(outs, 'rb').read().split(b'\0') if p and p not in tracked]
+open(outs, 'wb').write(b''.join(p + b'\0' for p in paths))
+PY
+}
+# hold_until_idle VM: hand the lease to a background holder that keeps it while the slot's build or job may still run
+# on VM (its process group lives and it wrote no exit status), and releases it once neither does, or once the VM is
+# stopped or gone (six hours at most): a lease taken meanwhile would stop that work and trim the disk under it.
+hold_until_idle() {
+  local vm=$1 dir=/home/agent/.remote-jobs/slot-${LEASE_SLOT:-0} t=$SECONDS
+  (
+    trap '' HUP INT TERM
+    while [ $((SECONDS - t)) -lt 21600 ]; do
+      case $(bo info "$vm" 2> /dev/null | jq -r '.sandbox.state // "gone"') in ready|idle|running) ;; *) break ;; esac
+      a=$(vm_ssh_for 60 "$vm" "for J in $dir/build $dir/current; do
+        [ -s \$J/pgid ] && [ ! -e \$J/status ] && kill -0 -\$(cat \$J/pgid) 2> /dev/null && { echo alive; exit; }; done; echo idle" 2> /dev/null)
+      [ "$a" != idle ] || break
+      sleep 60
+    done
+    lease_log release "$vm" "${LEASE_SLOT:-0}"
+  ) > /dev/null 2>&1 &
+  exec {LEASE_FD}>&-
+}
 finish() {
   local status=$?
   # A connection lost while the VM was being prepared (ssh's and rsync's 255) is the VM's failure: it runs again.
-  if [ -z "$ran" ] && [ "$status" = 255 ] && [ -n "${id:-}" ] && ! is_host "$id"; then lost preparation; fi
+  if [ -z "$ran" ] && [ "$status" = 255 ] && [ -n "$held" ] && ! is_host "$held"; then lost preparation; fi
   [ -n "$ran" ] || [ "$status" != 0 ] || status=1
   [ -n "$ran" ] || say "$before_command"
-  [ -z "${id:-}" ] || vm_release "$id"
+  # A job followed until its connection was lost (follow.py's 255) may still run: its lease is held until it ends.
+  if [ -n "$held" ] && [ -n "$ran" ] && [ "$status" = 255 ] && ! is_host "$held"; then hold_until_idle "$held"
+  elif [ -n "$held" ]; then vm_release "$held"; fi
   [ -z "${SHARED_PINNED:-}" ] || shared_unpin
   rm -f "${tmps[@]}"
   exit "$status"
@@ -54,22 +91,26 @@ trap 'before_command="cancelled by SIGTERM before running the command"; exit 143
 # preparation (a dropped connection), runs once more, on another slot: nothing of it was copied back yet. A second loss
 # gives up (255).
 lost() {
+  local vm=$held
   [ -z "${REMOTE_LOST:-}" ] || { say "the $1 was lost again; giving up"; exit 255; }
-  say "the $1 was lost with $id (Boat's last reboot of it: $(bo info "$id" | jq -r '.sandbox.lastReboot | "\(.at // "none") \(.reason // "")"')); running everything again, on another slot when the role has one"
+  say "the $1 was lost with $vm (Boat's last reboot of it: $(bo info "$vm" | jq -r '.sandbox.lastReboot | "\(.at // "none") \(.reason // "")"')); running everything again, on another slot when the role has one"
   trap - EXIT INT TERM HUP
-  vm_failed "$id" "a remote-run $1 was lost with it"
-  # No release trim: the job may still run on the VM; the slot's next lease stops it before any setup.
-  lease_log release "$id" "${LEASE_SLOT:-0}"
-  exec {LEASE_FD}>&-
+  vm_failed "$vm" "a remote-run $1 was lost with it"
+  # The build or job may still run on the VM: its lease is held until it ends (no lease stops it or trims under it).
+  hold_until_idle "$vm"
   [ -z "${SHARED_PINNED:-}" ] || shared_unpin
   rm -f "${tmps[@]}"
-  REMOTE_LOST=$id exec "$0" "${args[@]}"
+  REMOTE_LOST=$vm exec "$0" "${args[@]}"
 }
 lease_up "$role" "$key"
+held=$LEASED
 # The job's directories on the VM are its slot's.
 jobs=/home/agent/.remote-jobs/slot-${LEASE_SLOT:-0}
 id=$LEASED
 say "$id ($role) for $top at ${sha:0:12}"
+# The lease's mark (its checkout; its time, the lease's start): while it stands, the disk trim of another slot's lease
+# keeps the checkout and what was used since (vm-setup.sh). vm_release removes it.
+is_host "$id" || vm_ssh "$id" "mkdir -p $jobs && printf '%s\n' '$top' > $jobs/lease"
 
 # On a host slot (a check or a kernel job) the job runs in place, in the caller's checkout.
 if is_host "$id"; then
@@ -158,9 +199,10 @@ fi
 if [ "$role" != kernel ]; then
   # The shared data: the generation this job pins (a regeneration's own jobs: the working copy).
   if [ -n "${REMOTE_SHARED_WRITER:-}" ]; then generation=live; else shared_pin; generation=$SHARED_PINNED; fi
-  sync_shared "$id" "$generation"
+  # A shared VM's slots sync one at a time: two rsyncs of one file collide on its temporary copy.
+  (flock 9 && sync_shared "$id" "$generation" && native_objects_get "$id") 9>> "$R/lock/$id.setup" ||
+    { say "syncing the shared data or native objects to $id failed"; false; }
   say "shared data generation $generation"
-  native_objects_get "$id"
   # The incremental build of the elaborator and the meta layer's image, as the host's tree has them: detached on the
   # VM like the job below (its own session, its log and exit status in the build directory B), and followed through
   # dropped connections by follow.py; its log comes here when it fails.
@@ -168,6 +210,9 @@ if [ "$role" != kernel ]; then
   vm_ssh "$id" "rm -rf $B && mkdir -p $B && cat > $B/build.sh" <<EOF
 echo \$\$ > $B/pgid
 . /home/agent/.remote-env
+# One build at a time on the VM: a shared VM's slots would otherwise link leap-elab (fat LTO, several GB) at once.
+exec 9> /home/agent/.remote-jobs/build.lock
+flock 9
 cd '$top/elab' && { $cargo && (cd lean-meta && lake build -q) && { [ ! -e native.sh ] || ./native.sh; }; } > $B/log 2>&1 || { cat $B/log >&2; false; }
 echo \$? > $B/status.tmp && mv $B/status.tmp $B/status
 EOF
@@ -251,8 +296,11 @@ tmps+=("$outs")
 [ "$role" = kernel ] || native_objects_put "$id" "$J/marker"
 for delay in 0 10 30 60 120; do
   sleep $delay
-  if vm_ssh "$id" "cat $J/outputs" > "$outs" &&
-    { [ ! -s "$outs" ] || vm_rsync "$id" -a --omit-dir-times --from0 --files-from=<(tr '\0' '\n' < "$outs" | sed 's|^/||' | tr '\n' '\0') "$id:/" /; }; then
+  # The checkout's tracked files are the host's (a job never rewrites them): a newer copy on the VM is another job's
+  # sync of the same checkout, which may predate a merge here since.
+  if vm_ssh "$id" "cat $J/outputs" > "$outs" && untracked "$outs" "$top" &&
+    { [ ! -s "$outs" ] || vm_rsync "$id" -a --omit-dir-times --ignore-missing-args --from0 --files-from=<(tr '\0' '\n' < "$outs" | sed 's|^/||' | tr '\n' '\0') "$id:/" /; }; then
+    # (On a shared VM, the list holds files other slots' jobs wrote too; those gone by now are skipped.)
     # Copied, the job's outputs under ~/code/leap-scratch go on a VM of one slot, whose disk keeps the shared data and
     # caches, not results (on a shared VM, where they may be another slot's job's, the disk trim removes them later).
     # When some lay in the shared data's directories, its next lease syncs the shared data again.
@@ -267,3 +315,5 @@ for delay in 0 10 30 60 120; do
 done
 say "could not copy the outputs back from $id; they are on the VM (listed in $J/outputs)"
 exit 255
+exit
+}

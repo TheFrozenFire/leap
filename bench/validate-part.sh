@@ -7,9 +7,10 @@
 #                   OUT/verification/{term,tac}/P, verification-P.log;
 #   files-P         the file build of project P (bench/file-build/board.sh's build): OUT/files/P, files/P.log; with
 #                   MODULEs, of those modules and the project modules they import; after a warm-up build of P's
-#                   first guard module, which makes the VM-local caches the measured build reads.
+#                   first guard module, which makes the VM-local caches the measured build reads; OUT/files/P/wall.json
+#                   has its wall time. With STOCK_WALL=1, also stock's wall time on this machine: files/P.stock-wall.json.
 #   full-pss-P      build all of P after a focused warm-up, for a paired probe of its peak memory and span.
-#   perf-P          repeat the given guard closure for project P after warming its native build cache:
+#   perf-P          repeat the given guard closure for project P after a warm-up build of it:
 #                   OUT/performance/files/P and its log. Uses the same release build as the landing guard.
 #   rc-check        the elaborator built with lean-rt's `rc-check` feature (elab/target/rc), file-building for each
 #                   project the modules of rc_modules below and the project modules they import, with native code
@@ -40,7 +41,8 @@ declare -A rc_modules=(
   [compstark]="CompStark.Poseidon2.Unrolled CompStark.Poseidon2.PackedCorrectness CompStark.KoalaBear.Field CompStark.Sound.Johnson CompStark.Stark.ProgGen"
 )
 declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/CompStark [aeneas]=$s/aeneas-lib/backends/lean)
-# file_build BIN P DIR [MODULE...]: BIN's file build of project P into DIR, its log in DIR.log. The build runs in a
+# file_build BIN P DIR [MODULE...]: BIN's file build of project P into DIR, its log in DIR.log, on CPUs 0-7 (the 8-core
+# build the span models, whatever the VM's size). The build runs in a
 # cgroup of its own (a scope of the user's systemd), and DIR/memory.json gets the peak of the anonymous memory charged to
 # it, the build's processes together, as peakCgroup, and when the build reached it as peakCgroupMillis
 # (bench/cgroup-anon-peak.py): unlike the build's own samples of its process tree's PSS, it misses no short peak of a
@@ -50,11 +52,11 @@ file_build() {
   shift 3
   PEAK=$d.peak SAMPLER=$(dirname "$0")/cgroup-anon-peak.py XDG_RUNTIME_DIR=/run/user/$(id -u) \
     LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$image" \
-    /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c \
+    taskset -c 0-7 /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c \
     'python3 -B "$SAMPLER" "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.stat" "$PEAK" & sampler=$!
      "$@"; status=$?; kill $sampler; wait $sampler; exit $status' _ \
     "$bin" build "${checkout[$p]}" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" \
-    "$s/kernel-deps/$p.ndjson" "$d" "$@" > "$d.log" 2>&1 || echo "build failed: $p" >> "$d.log"
+    "$d" "$@" > "$d.log" 2>&1 || echo "build failed: $p" >> "$d.log"
   if [ -s "$d.peak" ] && [ -s "$d/memory.json" ]; then
     python3 -c 'import json, sys; p = sys.argv[1]; m = json.load(open(p)); m["peakCgroup"], m["peakCgroupMillis"] = map(int, open(sys.argv[2]).read().split()); json.dump(m, open(p, "w"))' \
       "$d/memory.json" "$d.peak"
@@ -90,7 +92,19 @@ case $part in
     module=$(awk -v p="$p" '$1 == p {print $2; exit}' "$tree/bench/file-build/guards.txt")
     [ -n "$module" ]
     file_build "$bin" "$p" "$warm/$p" "$module"
-    file_build "$bin" "$p" "$out/files/$p" "$@"
+    dest=$out/files/$p
+    start=$(date +%s%N)
+    file_build "$bin" "$p" "$dest" "$@"
+    wall=$(( $(date +%s%N) - start ))
+    if [ -d "$dest" ]; then
+      python3 - "$dest/wall.json" "$wall" "$(find "$dest/lanes" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' 2>/dev/null | wc -l)" <<'PY'
+import json, sys
+path, wall, lanes = sys.argv[1:]
+cpu = next(l.split(':', 1)[1].strip() for l in open('/proc/cpuinfo') if l.startswith('model name'))
+json.dump({'wall': int(wall) / 1e9, 'lanes': int(lanes), 'cpu': cpu}, open(path, 'w'))
+PY
+    fi
+    [ "${STOCK_WALL:-}" != 1 ] || python3 -B "$(dirname "$0")/stock-wall.py" "$p" "$out/files/$p.stock-wall.json" > "$out/files/$p.stock-wall.log" 2>&1 || true
     ;;
   full-pss-*)
     p=${part#full-pss-}
@@ -119,19 +133,14 @@ case $part in
     dest=$out/performance/files/$p
     warm=$(mktemp -d)
     trap 'rm -rf "$warm"' EXIT
-    # Warm-ups until one compiles no native code (at most three): a build that compiles in the measurement pays for its
-    # LLVM processes (some 150 MB more peak memory on CompPoly, and minutes), and whether one warm-up completes the
-    # native cache depends on what the VM had cached for this binary.
-    for _ in 1 2 3; do
-      file_build "$bin" "$p" "$warm/$p" "$@"
-      if ! grep -q '^file build: ' "$warm/$p.log" || grep -q '^build failed: ' "$warm/$p.log"; then
-        cp "$warm/$p.log" "$dest.log"
-        exit 1
-      fi
-      rm -rf "$warm/$p"
-      # Every lane (each prints its own line) compiled nothing.
-      ! grep '^file build target LLVM: ' "$warm/$p.log" | grep -qv ': 0.000 G' && break
-    done
+    # A warm-up build of the same closure first makes the VM-local caches the measured build reads (the kernel base, the
+    # dependency snapshot, the interpreter's prepared code).
+    file_build "$bin" "$p" "$warm/$p" "$@"
+    if ! grep -q '^file build: ' "$warm/$p.log" || grep -q '^build failed: ' "$warm/$p.log"; then
+      cp "$warm/$p.log" "$dest.log"
+      exit 1
+    fi
+    rm -rf "$warm/$p"
     file_build "$bin" "$p" "$dest" "$@"
     grep -q '^file build: ' "$dest.log"
     ! grep -q '^build failed: ' "$dest.log"

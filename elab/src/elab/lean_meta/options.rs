@@ -177,15 +177,13 @@ pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
 
 /// Keep the raw setup snapshot for import initializers, extension states and imported realizations.
 /// Commands receive the reparsed snapshot after import.
-pub(super) fn prepare_import<C: Core>(rt: &mut Rt<MetaHost<C>>, settings: Option<&str>) -> R<()> {
-    if rt.host.file_setup.as_ref().map(|(json, _)| json.as_str()) == settings { return Ok(()); }
+pub(super) fn prepare_import<C: Core>(rt: &mut Rt<MetaHost<C>>, settings: &str) -> R<()> {
+    if rt.host.file_setup.as_ref().map(|(json, _)| json.as_str()) == Some(settings) { return Ok(()); }
     env::forget_import_option_states(rt);
-    rt.host.file_setup = if let Some(json) = settings {
-        let f = super::fun(rt, "Leap.importOptions");
-        let input = env::State(mk_string(json));
-        let out = rt.call_borrowing(f, &[input.0 as u64, bx(0) as u64])?;
-        Some((json.to_owned(), env::State(env::est_value(rt, out as O, "Lake setup options")?)))
-    } else { None };
+    let f = super::fun(rt, "Leap.importOptions");
+    let input = env::State(mk_string(settings));
+    let out = rt.call_borrowing(f, &[input.0 as u64, bx(0) as u64])?;
+    rt.host.file_setup = Some((settings.to_owned(), env::State(env::est_value(rt, out as O, "Lake setup options")?)));
     Ok(())
 }
 
@@ -376,17 +374,15 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     if engine {
         env::adopt_frames_epoch(rt, state);
     }
-    let bound = match layer {
-        Some(layer) => super::layers::leave_into(rt, layer, state),
-        None => Ok(()),
-    };
+    if let Some(layer) = layer {
+        super::layers::leave_into(rt, layer, state);
+    }
     rt.host.exts.frames_epoch = outer_frames;
     let messages = scope.map(|s| super::messages::leave(rt, s)).transpose();
     rt.elab().set_exporting(exporting);
     super::boundary::decl_ngen_to_core(&mut rt.host, state);
     super::frame::give_macro_scope(state);
     rt.host.core_state.set(outer);
-    bound?;
     messages?;
     result?
 }
