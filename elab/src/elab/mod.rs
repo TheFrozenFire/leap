@@ -562,6 +562,10 @@ pub struct Elab<C: Core> {
     /// The module's entries of the realizations its environment does not hold: made on a branch Lean code left, they
     /// stay memoized and return to the module when a request replays them into its environment.
     pub(in crate::elab) held_realizations: rustc_hash::FxHashMap<Name, HeldRealization>,
+    /// The constant each realized constant was realized for (`realizeConst`'s `forConst`), and the realized constants
+    /// of each: a realization lives in the context of its constant, and leaves with it.
+    pub(in crate::elab) realized_for: rustc_hash::FxHashMap<Name, Name>,
+    pub(in crate::elab) realizations_of: rustc_hash::FxHashMap<Name, Vec<Name>>,
     /// The constants of the realizations asked for since a Lean caller asked, made now or found made: Lean's
     /// `realizeConst` replays a memoized realization into the caller's environment.
     pub(in crate::elab) replayed: Vec<Name>,
@@ -793,6 +797,8 @@ impl<C: Core> Elab<C> {
             proof_branches: Default::default(),
             realized_consts: Default::default(),
             held_realizations: Default::default(),
+            realized_for: Default::default(),
+            realizations_of: Default::default(),
             replayed: Vec::new(),
             async_branch: false,
             async_proof: false,
@@ -2538,6 +2544,43 @@ impl<C: Core> Elab<C> {
         if !(held.consts.is_empty() && held.aux_decls.is_empty() && held.aux_lemmas.is_empty() && held.matchers.is_empty()) {
             self.held_realizations.insert(n, held);
         }
+    }
+
+    /// Realized constant `n` lives in the context of constant `owner`.
+    pub(in crate::elab) fn note_realization_owner(&mut self, n: Name, owner: Name) {
+        if n == owner || self.realized_for.contains_key(&n) { return; }
+        self.realized_for.insert(n, owner);
+        self.realizations_of.entry(owner).or_default().push(n);
+    }
+
+    /// The realized constants that leave with constants `gone`: those realized for them, and so on.
+    pub(in crate::elab) fn realizations_leaving_with(&self, gone: &[Name]) -> Vec<Name> {
+        let mut out: Vec<Name> = Vec::new();
+        let mut todo: Vec<Name> = gone.to_vec();
+        while let Some(o) = todo.pop() {
+            for &r in self.realizations_of.get(&o).map(|v| v.as_slice()).unwrap_or_default() {
+                if !gone.contains(&r) && !out.contains(&r) {
+                    out.push(r);
+                    todo.push(r);
+                }
+            }
+        }
+        out
+    }
+
+    /// Realized constants `left` are no realizations of the module any more: a request realizes them again.
+    pub(in crate::elab) fn forget_realizations(&mut self, left: &[Name]) {
+        for n in left {
+            self.realized_consts.remove(n);
+            self.branch_realized.remove(n);
+            self.async_realized.remove(n);
+            self.held_realizations.remove(n);
+            self.realized_by.remove(n);
+            if let Some(o) = self.realized_for.remove(n) && let Some(v) = self.realizations_of.get_mut(&o) {
+                v.retain(|x| x != n);
+            }
+        }
+        self.realized_by.retain(|_, made| !made.iter().any(|m| left.contains(m)));
     }
 
     /// The constants of the memoized realization that made `n`.

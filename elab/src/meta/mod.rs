@@ -1675,6 +1675,14 @@ impl Meta {
     pub fn branch_hides(&self, n: Name) -> bool {
         self.branch_viewing && self.branch_view.contains_key(&n)
     }
+    /// Lookups as the constant index has them until `resume_branch_view`, for a Lean environment's own lookups: whether
+    /// the view applied.
+    pub fn suspend_branch_view(&mut self) -> bool {
+        std::mem::replace(&mut self.branch_viewing, false)
+    }
+    pub fn resume_branch_view(&mut self, viewing: bool) {
+        self.branch_viewing = viewing;
+    }
     /// `sees_name` in the view of the Lean code the engine works for (`branch_view`).
     pub fn sees_name_in_view(&self, n: Name) -> bool {
         match self.branch_view.get(&n) {

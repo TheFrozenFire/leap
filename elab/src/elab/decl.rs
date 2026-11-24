@@ -320,6 +320,10 @@ impl<C: Core> Elab<C> {
             let made: std::rc::Rc<[Name]> = self.effects.consts.get(consts..).unwrap_or_default().iter().map(|c| c.name)
                 .chain(self.aux_decls.get(aux..).unwrap_or_default().iter().map(|d| d.name)).collect();
             self.realized_consts.extend(made.iter().copied());
+            // What the realization made lives in the context its key was realized for.
+            if let Some(&owner) = self.realized_for.get(&key) {
+                for &n in made.iter() { self.note_realization_owner(n, owner); }
+            }
             self.realized_by.insert(key, made);
         }
         let replayed = if fresh { None } else { self.realized_by.get(&key).cloned() };

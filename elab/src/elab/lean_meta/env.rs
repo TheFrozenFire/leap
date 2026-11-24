@@ -530,7 +530,7 @@ pub struct Exts {
     /// `ConstantInfo`s by constant name.
     pub consts: FxHashMap<u32, O>,
     /// The last view `hidden_constants` gave: of which hidden constants, with how many realizations then.
-    realized_view: Option<(crate::meta::BranchView, (usize, usize, usize), crate::meta::BranchView)>,
+    realized_view: Option<(crate::meta::BranchView, (usize, usize, usize, usize), crate::meta::BranchView)>,
     /// `lookup_constant`'s answers for constants of imported modules in the current declaration.
     find_memo: FindMemo,
     /// Constant versions in the native environment, separately for original and axiom export forms.
@@ -1400,7 +1400,16 @@ fn definition_safety(c: &crate::env::Const) -> u8 {
 }
 
 /// The Lean `ConstantInfo` of an engine constant, borrowed from the cache, which holds a reference until the module changes.
+/// The `ConstantInfo` of the module's constant `n` as the constant index has it. A Lean environment's view of the
+/// module's constants is its own (its bindings), not the engine's for the native work running (`Meta::branch_view`).
 fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
+    let viewing = h.elab_held().m.suspend_branch_view();
+    let o = indexed_constant_info(h, n);
+    h.elab_held().m.resume_branch_view(viewing);
+    o
+}
+
+fn indexed_constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
     // The engine's lookup decides visibility (the hidden target) on every access; the cache only keeps objects.
     let imported = {
         let m = &h.elab_held().m;
@@ -1934,25 +1943,44 @@ pub(super) fn hidden_constants<C: Core>(rt: &mut Rt<H<C>>, env: O) -> crate::met
     if hidden.is_empty() {
         return hidden;
     }
-    // A realization is the module's whichever branch made it: Lean memoizes it for every branch, and a request replays
-    // it into the caller's environment (`realize_const_in`). What the realization paths register (equations, splitters,
-    // unfolding theorems) is found under every view, as the realizations themselves run without one.
+    // A realization lives in the context of the constant it was realized for: Lean memoizes it for every branch that
+    // has that constant, and a request replays it into the caller's environment (`realize_const_in`). What the
+    // realization paths register (equations, splitters, unfolding theorems) is found under every view that sees the
+    // constant they are for, as the realizations themselves run without one, and hidden with it.
     let realized = {
         let e = rt.elab();
-        (e.realized_consts.len(), e.branch_realized.len(), e.async_realized.len())
+        (e.realized_consts.len(), e.branch_realized.len(), e.async_realized.len(), e.realized_for.len())
     };
     if let Some((of, count, view)) = &rt.host.exts.realized_view && std::rc::Rc::ptr_eq(of, &hidden) && *count == realized {
         return view.clone();
     }
     let e = rt.elab();
     let realization = |n: &Name| e.realized_consts.contains(n) || e.branch_realized.contains(n) || e.async_realized.contains(n);
-    let view = if hidden.keys().any(realization) {
-        crate::meta::BranchView::new(hidden.iter().filter(|(n, _)| !realization(n)).map(|(&n, &v)| (n, v)).collect())
+    let owner_hidden = |n: &Name| e.realized_for.get(n).is_some_and(|o| hidden.get(o) == Some(&None));
+    let of_hidden = hidden.iter().filter(|&(_, &v)| v.is_none())
+        .flat_map(|(o, _)| e.realizations_of.get(o).map(|v| v.as_slice()).unwrap_or_default().iter().copied());
+    let mut hidden_realizations = of_hidden.peekable();
+    let view = if hidden.keys().any(|n| realization(n) && !owner_hidden(n)) || hidden_realizations.peek().is_some() {
+        let mut view: rustc_hash::FxHashMap<Name, Option<u32>> = hidden.iter()
+            .filter(|(n, _)| !realization(n) || owner_hidden(n)).map(|(&n, &v)| (n, v)).collect();
+        view.extend(hidden_realizations.map(|r| (r, None)));
+        crate::meta::BranchView::new(view)
     } else {
         hidden.clone()
     };
     rt.host.exts.realized_view = Some((hidden, realized, view.clone()));
     view
+}
+
+/// The bindings of `names`, whose constants leave the module with the constants they were realized for: they leave the
+/// meta layer's caches, environments that hold them keeping their constants.
+pub fn retract_bindings<C: Core>(rt: &mut Rt<H<C>>, names: &[Name]) -> R<()> {
+    for &n in names {
+        let Some(binding) = rt.host.exts.added_at.remove(n.0) else { continue };
+        rt.host.exts.envs.clear();
+        retire_binding(rt, n, &binding)?;
+    }
+    Ok(())
 }
 
 /// The bindings of `names`, whose constants a branch that does not see them adds again: the meta layer's caches give
@@ -2304,6 +2332,10 @@ fn retired_constant<C: Core>(rt: &mut Rt<H<C>>, consts: O, n: Name, public: bool
 
 /// Whether native type inference can use the installed declaration in this Core environment.
 pub(super) fn has_current_type_binding<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> bool {
+    in_environments_view(rt, |rt| current_type_binding(rt, env, name))
+}
+
+fn current_type_binding<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> bool {
     let scope = realize::scope(env);
     if scope != 0 && scope != rt.host.exts.realizations.active() { return false; }
     let n = native_name(&mut rt.host, name);
@@ -2332,6 +2364,19 @@ pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<
 
 /// `lookup_constant`, with the slot of the `FindMemo` entry that holds the constant now, if one does.
 fn lookup_entry<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<(Option<Constant>, Option<usize>)> {
+    in_environments_view(rt, |rt| environment_entry(rt, env, name))
+}
+
+/// `f`, a lookup Lean code makes in an environment: the environment's bindings decide what of the module it sees, not
+/// the engine's view for the native work running (`Meta::branch_view`).
+fn in_environments_view<C: Core, T>(rt: &mut Rt<H<C>>, f: impl FnOnce(&mut Rt<H<C>>) -> T) -> T {
+    let viewing = rt.elab().m.suspend_branch_view();
+    let r = f(rt);
+    rt.elab().m.resume_branch_view(viewing);
+    r
+}
+
+fn environment_entry<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<(Option<Constant>, Option<usize>)> {
     check_env(env)?;
     if !engine_environment(env) {
         let args = [env as u64, name as u64, 0];
@@ -2587,6 +2632,14 @@ pub(super) fn exporting(env: O) -> bool {
 /// Constant `n` in the public environment (Lean's `addDecl` exports): absent when private, an axiom when its value is
 /// not exposed (a theorem, or a definition elaborated outside the public scope).
 fn public_constant<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
+    let viewing = h.elab_held().m.suspend_branch_view();
+    let o = indexed_public_constant(h, n);
+    h.elab_held().m.resume_branch_view(viewing);
+    o
+}
+
+/// `public_constant` as the constant index has it (`constant_info`).
+fn indexed_public_constant<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
     let m = &h.elab_held().m;
     if !m.contains_public(n) {
         return None;
@@ -2822,6 +2875,10 @@ lean_rt::prim! {
 
 /// `Environment.contains` of `env` and `name` (both borrowed).
 fn environment_contains<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O, skip_realize: bool) -> R<u64> {
+    in_environments_view(rt, |rt| environment_contains_in(rt, env, name, skip_realize))
+}
+
+fn environment_contains_in<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O, skip_realize: bool) -> R<u64> {
     let _meter = super::meters::enter(super::meters::Kind::Environment);
     if let Some(checked) = &rt.host.exts.checked_env
         && checked.object.0 == env && !checked.exporting
@@ -5809,6 +5866,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
         let made: std::rc::Rc<[Name]> = e.effects.consts.get(consts..).unwrap_or_default().iter().map(|c| c.name)
             .chain(e.aux_decls.get(aux..).unwrap_or_default().iter().map(|d| d.name)).collect();
         e.realized_consts.extend(made.iter().copied());
+        for &m in made.iter() { e.note_realization_owner(m, for_const); }
         e.realized_by.insert(n, made);
     }
     super::boundary::set_core_decl_ngen(a[6] as O, caller_gen);

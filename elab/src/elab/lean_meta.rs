@@ -2173,7 +2173,16 @@ pub(super) fn supersede_hidden<C: Core>(rt: &mut Rt<MetaHost<C>>, names: &[Name]
 
 /// `forget_unseen`'s constants, with their auxiliary declarations.
 pub(super) fn forget_unseen_constants<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
-    let dropped = env::dropped_constants(rt, epoch0, env).map_err(|Trap(t)| t)?;
+    let mut dropped = env::dropped_constants(rt, epoch0, env).map_err(|Trap(t)| t)?;
+    // A realization lives in the context of the constant it was realized for (`realizeConst`'s `forConst`): those of
+    // the constants that leave go with them, held or not, as Lean's environment drops them together.
+    let left = rt.elab().realizations_leaving_with(&dropped.gone);
+    if !left.is_empty() {
+        env::retract_bindings(rt, &left).map_err(|Trap(t)| t)?;
+        rt.elab().forget_realizations(&left);
+        dropped.held.retain(|n| !left.contains(n));
+        dropped.gone.extend(left);
+    }
     // The realizations the environment left are not the module's unless a request replays them into it.
     for n in dropped.held {
         rt.elab().hold_realization(n);
