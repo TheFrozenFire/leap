@@ -5,4 +5,4 @@ import CompPoly.Bivariate.CMvEquiv
 
 public section
 
-theorem repeatedRealizationMiddle : True := trivial
+theorem repeatedRealizationHider : True := trivial

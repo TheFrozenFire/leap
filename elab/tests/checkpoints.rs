@@ -221,17 +221,19 @@ fn restored_module_keeps_its_own_copy_of_a_sibling_constant() {
     assert!(units.iter().filter(|u| u["stage"] != "restore").all(|u| u["resource"].is_null()), "{units:?}");
 }
 
-/// Two unrelated modules each realize `repeatedRealizationCast.congr_simp`. A module whose import closure loads one
-/// of them, which it does not see, finds that copy as Lean's environment has it and realizes nothing, also when the
-/// other copy was built just before it: its export is the one a build of its own closure makes.
+/// Two unrelated modules each realize `repeatedRealizationCast.congr_simp`. A module whose closure loads the first
+/// one's copy without seeing it realizes the theorem itself and so adopts that copy. A module that sees only the
+/// adopter finds the adopted copy, also when the other copy was built just before it, and realizes nothing: its export
+/// is the one a build of its own closure makes.
 #[test]
-fn repeated_realization_resolves_to_the_loaded_copy() {
+fn repeated_realization_resolves_to_the_adopted_copy() {
     let project = fixture(&[
         ("CompPoly.Bivariate.Bytes", include_str!("fixtures/repeated_realization_base.lean")),
         ("CompPoly.Bivariate.CMvEquiv", include_str!("fixtures/repeated_realization_producer1.lean")),
-        ("CompPoly.Bivariate.GuruswamiSudan", include_str!("fixtures/repeated_realization_middle.lean")),
-        ("CompPoly.Bivariate.GuruswamiSudan.Interpolation", include_str!("fixtures/repeated_realization_producer2.lean")),
-        ("CompPoly.Bivariate.Kronecker", include_str!("fixtures/repeated_realization_importer.lean")),
+        ("CompPoly.Bivariate.GuruswamiSudan", include_str!("fixtures/repeated_realization_hider.lean")),
+        ("CompPoly.Bivariate.GuruswamiSudan.Interpolation", include_str!("fixtures/repeated_realization_adopter.lean")),
+        ("CompPoly.Bivariate.GuruswamiSudan.Interpolation.ApproximantBasis", include_str!("fixtures/repeated_realization_producer2.lean")),
+        ("CompPoly.Bivariate.GuruswamiSudan.Interpolation.Hybrid", include_str!("fixtures/repeated_realization_importer.lean")),
         ("CompPoly", include_str!("fixtures/repeated_realization_root.lean")),
     ]);
     let out = project.0.join("out");
