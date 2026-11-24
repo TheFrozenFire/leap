@@ -6,15 +6,15 @@
 # temporary worktree at the head, as systemd user unit validate-lane-SHORT) into
 # ~/code/leap-scratch/validate/MMDD-HHMM-SHORT. Every five minutes it fast-forwards the shared checkout ~/code/leap,
 # whose bench/remote scripts the workers run, to origin/main. Every ten minutes it keeps the host's disk above 350 GB
-# free (host-disk.sh) and warns when the plan's compute runs low (budget_warn); once a day it extends the pool's VMs'
-# lifetimes (pool_keepalive). Runs as the user service validate-watch.
+# free (host-disk.sh) and warns when the plan's compute runs low (budget_warn); every minute it keeps the pool's VMs'
+# lifetimes long (pool_keepalive). Runs as the user service validate-watch.
 main() {
   local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate head short running out runs boards n=0 ff_said= err mismatch why inputs_said=
   source "$repo/bench/remote/lib.sh"
   while :; do
     n=$((n + 1))
     [ $((n % 10)) != 1 ] || { budget_warn; "$REMOTE_DIR/host-disk.sh" || true; }
-    [ $((n % 1440)) != 1 ] || pool_keepalive
+    pool_keepalive
     git -C "$repo" fetch -q origin || true
     # Workers run remote-run and land from this checkout: every five minutes it is fast-forwarded to origin/main when it
     # is on main without changes to tracked files; when it cannot be, the journal says why (once per head and reason).
