@@ -172,24 +172,28 @@ vm_prepare_disk() {
 }
 
 # vm_setup ID: run vm-setup.sh on VM ID (which also frees disk space by removing what can be made again), and fail,
-# saying so, when it has less than FREE_MIN_GB free after that.
-FREE_MIN_GB=35
+# saying so, when it has less than its lease minimum free after that.
 vm_setup() {
   local id=$1 busy=0 lock
   # On a VM of several slots, another slot's job may be running: the trim then leaves what jobs may be using.
   for lock in "$R/lock/$id".[1-9]; do
     [ -e "$lock" ] && [ "$lock" != "$R/lock/$id.${LEASE_SLOT:-0}" ] && ! flock -n "$lock" true && busy=1
   done
-  vm_ssh "$id" "BUSY=$busy SHARED_ROOTS='$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | tr '\n' ' ')' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
+  vm_ssh "$id" "BUSY=$busy FLOOR=$(lease_min_gb "$id") SHARED_ROOTS='$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | tr '\n' ' ')' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
     { say "$id: vm-setup.sh failed"; return 1; }
   vm_disk_has_room "$id"
 }
 
+# lease_min_gb ID: the disk a lease of VM ID needs free, in GB: a whole-VM job's builds and outputs (a validation
+# lane's take about 25 GB), or a light job's in a slot of a shared VM.
+lease_min_gb() { case $(awk -v id="$1" '$1 == id {print $2; exit}' "$R/pool.tsv") in shared) echo 15 ;; *) echo 35 ;; esac; }
+
 vm_disk_has_room() {
-  local id=$1 free
+  local id=$1 free min
+  min=$(lease_min_gb "$id")
   free=$(vm_ssh "$id" "df -BG --output=avail /home/agent | tail -1 | tr -dc 0-9") || { say "$id: no ssh for the disk check"; return 1; }
   [[ $free =~ ^[0-9]+$ ]] || { say "$id: could not read its free disk space"; return 1; }
-  [ "$free" -ge "$FREE_MIN_GB" ] || { say "$id has $free GB of disk free, below the $FREE_MIN_GB GB lease minimum"; return 1; }
+  [ "$free" -ge "$min" ] || { say "$id has $free GB of disk free, below the $min GB lease minimum"; return 1; }
 }
 
 # The native code objects leap-elab compiles (~/.cache/leap/native/objects) are content-addressed and each written once
