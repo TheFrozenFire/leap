@@ -439,6 +439,8 @@ pub struct Exts {
     version_scopes: Vec<usize>,
     /// The record-log revision each version's states hold the module's records through (`sync_version`).
     version_records: Vec<usize>,
+    /// The extensions each version holds the states of for native work's records (`hold_records`), not Lean code's.
+    version_held: Vec<im::HashSet<usize>>,
     dead_versions: std::rc::Rc<std::cell::RefCell<Vec<usize>>>,
     retired_objects: std::rc::Rc<std::cell::RefCell<Vec<O>>>,
     /// The imports of each module's environment, with its header.
@@ -586,8 +588,9 @@ pub struct Exts {
     record_entries: FxHashMap<u64, O>,
     /// Sorted attribute registries, retained until their source reference changes.
     registries: FxHashMap<u32, RegistryArray>,
-    /// The cached states of those extensions (by index), with their `PersistentEnvExtension` and how many of the
-    /// current module's records they hold.
+    /// The cached states of those extensions (by index), with their `PersistentEnvExtension` and the revision of the
+    /// current module's latest record they hold (they hold every record of its log logged by then): a record Lean code
+    /// drops before it leaves the position of those after it to them.
     pub applied: Shared<realize::Retained<(O, usize)>>,
     /// The Lean names `contains` found in this declaration and module (a constant found stays found until either
     /// changes).
@@ -601,8 +604,8 @@ pub struct Exts {
     last_record_layer: RecordLayer,
     settled_record_layer: RecordLayer,
     /// For each extension taking the module's records (`applied`), its state before it took up the first record of
-    /// a layer not yet settled, with how many of the module's records and scope changes it had taken up then
-    /// (`catch_up`): what it goes back to when Lean code drops such a layer.
+    /// a layer not yet settled, with the revision of the latest of the module's records and how many scope changes it
+    /// had taken up then (`catch_up`): what it goes back to when Lean code drops such a layer.
     layered_bases: Shared<FxHashMap<usize, (State, usize, usize)>>,
 }
 
@@ -682,7 +685,17 @@ impl Exts {
         unsafe { alloc_external_owned(K_EXTS, payload as usize, drop_version) }
     }
 
+    /// The extensions version `v` holds the states of for native work's records (`hold_records`).
+    fn held(&self, v: usize) -> im::HashSet<usize> {
+        if v == 0 || v & (1 << 63) != 0 { im::HashSet::new() } else { self.version_held[v - 1].clone() }
+    }
+
     fn push_version(&mut self, states: im::HashMap<usize, State>, scope: usize) -> O {
+        self.push_version_holding(states, scope, im::HashSet::new())
+    }
+
+    /// A version of `states`, those of the extensions `held` held for native work's records (`hold_records`).
+    fn push_version_holding(&mut self, states: im::HashMap<usize, State>, scope: usize, held: im::HashSet<usize>) -> O {
         let collect = self.dead_versions.borrow().len() >= 64;
         if collect { self.collect_versions(); }
         // The states come from versions read (`sync_version`) or from the module's: they hold its records so far.
@@ -691,11 +704,13 @@ impl Exts {
             self.versions[index - 1] = states;
             self.version_scopes[index - 1] = scope;
             self.version_records[index - 1] = records;
+            self.version_held[index - 1] = held;
             index
         } else {
             self.versions.push(states);
             self.version_scopes.push(scope);
             self.version_records.push(records);
+            self.version_held.push(held);
             self.versions.len()
         };
         self.version_object(index)
@@ -708,6 +723,7 @@ impl Exts {
             if dead.is_empty() { break; }
             for version in dead {
                 self.versions[version - 1] = self.empty_version.clone();
+                self.version_held[version - 1] = im::HashSet::new();
                 self.free_versions.push(version);
             }
         }
@@ -1491,17 +1507,20 @@ pub(super) fn completed_environment<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O)
     dec(checked0);
     for version in [v, cv, cv0] { sync_version(rt, version)?; }
     let mut states = realize::version_states(rt, v);
+    let mut held = rt.host.exts.held(v);
+    let checked_held = rt.host.exts.held(cv);
     let mut changed = false;
     for (i, s) in realize::version_states(rt, cv) {
-        if rt.host.exts.checked_extensions.contains(&i) && states.get(&i) != Some(&s)
+        if rt.host.exts.checked_extensions.contains(&i) && !checked_held.contains(&i) && states.get(&i) != Some(&s)
             && realize::version_state(rt, cv0, i) != Some(s.0) {
             states.insert(i, s);
+            held.remove(&i);
             changed = true;
         }
     }
     if !changed { inc(env); return Ok(CompletedEnvironment(env)); }
     let scope = realize::extension_scope(rt, v);
-    let exts = rt.host.exts.push_version(states, scope);
+    let exts = rt.host.exts.push_version_holding(states, scope, held);
     unsafe {
         let base = ctor_get(env, 0);
         let kernel = copy_ctor(ctor_get(base, 0));
@@ -2012,14 +2031,57 @@ pub(super) fn bind_record_layer_at<C: Core>(rt: &mut Rt<H<C>>, layer: RecordLaye
     rt.host.exts.record_layers.push((layer, epoch));
 }
 
-/// Native work for the Lean caller with the Core state reference `state_ref` took records in `layer`: a new constants
-/// epoch, at which the caller's environment holds them, as Lean code that adds entries makes a new environment.
-pub(super) fn bind_record_layer<C: Core>(rt: &mut Rt<H<C>>, layer: RecordLayer, state_ref: O) {
+/// Native work for the Lean caller with the Core state reference `state_ref` took records: a new constants epoch, at
+/// which the caller's environment holds them, as Lean code that adds entries makes a new environment.
+pub(super) fn record_layer_epoch<C: Core>(rt: &mut Rt<H<C>>, state_ref: O) -> usize {
     let parent = unsafe { env_epoch(ctor_get(*cell_val(state_ref), 0)) };
     let module = rt.elab().module;
     let epoch = rt.host.exts.enter_constants_epoch(module, parent, &[]);
     set_state_epoch(rt, state_ref, epoch);
-    bind_record_layer_at(rt, layer, epoch);
+    epoch
+}
+
+/// The environment of the state reference `state_ref` with the states of the extensions that took the module's
+/// records logged after revision `revision` held in its version, as the native work that made them changed it: the
+/// states it reads stay its own when Lean code goes back to an earlier environment and the records leave the module's
+/// states (`layers::drop_unseen`). The version holds them apart from Lean code's changes, which Lean code's take-up
+/// compares (`changed_extensions`).
+pub(super) fn hold_records<C: Core>(rt: &mut Rt<H<C>>, state_ref: O, revision: usize) -> R<()> {
+    let module = rt.elab().module;
+    let recs = super::records_after(&rt.elab().m.st_ref().names.display(module), revision);
+    if recs.is_empty() { return Ok(()); }
+    let env = unsafe { ctor_get(*cell_val(state_ref), 0) };
+    let v = exts_version(env_exts(env)?)?;
+    if v & (1 << 63) != 0 { return Ok(()); }
+    let env_root = environment(rt, module)?;
+    // The extensions the records hold entries of, by name.
+    let entries: Vec<State> = recs.iter().map(|rec| record_entries(rt, env_root.0, rec).map(State)).collect::<R<_>>()?;
+    let names: Vec<O> = entries.iter().flat_map(|es| (0..unsafe { array_size(es.0) })
+        .map(|k| unsafe { ctor_get(array_get(es.0, k), 0) })).collect();
+    let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
+    let pexts = unsafe { *cell_val(r) };
+    let mut taken: Vec<(usize, O)> = Vec::new();
+    for k in 0..unsafe { array_size(pexts) } {
+        let p = unsafe { array_get(pexts, k) };
+        let i = ext_idx(unsafe { ctor_get(p, 0) });
+        let named = names.iter().any(|&n| unsafe { lean_rt::name::name_eq(Ref::from_raw(n), Ref::from_raw(ctor_get(p, 1))) });
+        // Those whose states take the module's records, built or not, and that Lean code has not changed.
+        if named && (v == 0 || !rt.host.exts.versions[v - 1].contains_key(&i))
+            && decoded(rt, &lean_rt::name::name_string(unsafe { ctor_get(p, 1) }))? {
+            taken.push((i, p));
+        }
+    }
+    if taken.is_empty() { return Ok(()); }
+    let mut states = if v == 0 { im::HashMap::new() } else { rt.host.exts.versions[v - 1].clone() };
+    let mut held = rt.host.exts.held(v);
+    for (i, p) in taken {
+        states.insert(i, state(rt, unsafe { ctor_get(p, 0) }, v)?);
+        held.insert(i);
+    }
+    let scope = realize::extension_scope(rt, v);
+    let exts = rt.host.exts.push_version_holding(states, scope, held);
+    update_state_environment(state_ref, |env| with_env_kernel(&mut rt.host.exts, env, |kernel| replace_field(kernel, 3, exts)));
+    Ok(())
 }
 
 /// The layers bound after constants epoch `epoch0` that environment `env` (borrowed) does not see: Lean code went back
@@ -2803,10 +2865,6 @@ fn ir_entries<C: Core>(rt: &mut Rt<H<C>>, module: usize, name: &str) -> Option<O
     entries.get(name).copied()
 }
 
-fn record_count(module: &str) -> usize {
-    record_key(module).count
-}
-
 /// The identity of the records log of module `module`: its length and the revision that made it.
 fn record_key(module: &str) -> super::RecordKey {
     super::RECORDS.with(|records| records.borrow().get(module).map_or_else(Default::default, |log| log.key))
@@ -3040,7 +3098,8 @@ fn changed_extensions_with<C: Core>(
     if v == v0 || v == 0 || v & (1 << 63) != 0 {
         return Ok(Vec::new());
     }
-    let idxs: Vec<usize> = rt.host.exts.versions[v - 1].keys().copied().filter(|&i| at(rt, v, i) != at(rt, v0, i)).collect();
+    let held = &rt.host.exts.version_held[v - 1];
+    let idxs: Vec<usize> = rt.host.exts.versions[v - 1].keys().copied().filter(|&i| !held.contains(&i) && at(rt, v, i) != at(rt, v0, i)).collect();
     if idxs.is_empty() { return Ok(Vec::new()); }
     let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
     let pexts = unsafe { *cell_val(r) };
@@ -3063,7 +3122,8 @@ pub fn changed_plain_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> 
         return Ok(Vec::new());
     }
     let at = |rt: &Rt<H<C>>, v: usize, i: usize| realize::version_state(rt, v, i);
-    let idxs: Vec<usize> = rt.host.exts.versions[v - 1].keys().copied().filter(|&i| at(rt, v, i) != at(rt, v0, i)).collect();
+    let held = &rt.host.exts.version_held[v - 1];
+    let idxs: Vec<usize> = rt.host.exts.versions[v - 1].keys().copied().filter(|&i| !held.contains(&i) && at(rt, v, i) != at(rt, v0, i)).collect();
     let mut out = Vec::new();
     for i in idxs {
         if persistent_ext(rt, i)?.is_none() {
@@ -3156,13 +3216,13 @@ fn built_state_active<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O) -> R<Option<O>
 
 /// Imported states need updating only when this module has appended source records.
 fn pending_records<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> bool {
-    let Some(&(_, count)) = rt.host.exts.applied.get(&i) else { return false };
+    let Some(&(_, taken)) = rt.host.exts.applied.get(&i) else { return false };
     let module = rt.elab().module;
     if rt.host.exts.record_module.as_ref().is_none_or(|(name, _)| *name != module) {
         let name = rt.elab().m.st_ref().names.display(module);
         rt.host.exts.record_module = Some((module, name));
     }
-    record_count(&rt.host.exts.record_module.as_ref().expect("current module").1) > count
+    super::last_record(&rt.host.exts.record_module.as_ref().expect("current module").1) > taken
 }
 
 /// Cross the declaration-lifetime boundary when a state enters the module map.
@@ -3182,11 +3242,9 @@ fn install_state<C: Core>(rt: &mut Rt<H<C>>, index: usize, input: State, path: &
 /// entry added as Lean's `PersistentEnvExtension.addEntry` adds it. Runs after `pending_records`, which names the
 /// current module's record log.
 fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
-    let Some(&(p, n)) = rt.host.exts.applied.get(&i) else { return Ok(s) };
-    let recs = super::records_of(&rt.host.exts.record_module.as_ref().expect("current module").1, n);
-    if recs.is_empty() {
-        return Ok(s);
-    }
+    let Some(&(p, taken)) = rt.host.exts.applied.get(&i) else { return Ok(s) };
+    let recs = super::records_after(&rt.host.exts.record_module.as_ref().expect("current module").1, taken);
+    let Some(last) = recs.last().map(|r| r.id as usize) else { return Ok(s) };
     let module = rt.elab().module;
     let env_root = environment(rt, module)?;
     let env = env_root.0;
@@ -3194,7 +3252,7 @@ fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
     let settled = rt.host.exts.settled_record_layer;
     if !rt.host.exts.layered_bases.contains_key(&i) && recs.iter().any(|r| r.layer > settled) {
         let seen = rt.host.exts.scope_seen.get(&i).copied().unwrap_or(0);
-        rt.host.exts.layered_bases.insert(i, (State::retain(s), n, seen));
+        rt.host.exts.layered_bases.insert(i, (State::retain(s), taken, seen));
     }
     let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
     let imported = unsafe { ctor_get(s, 0) };
@@ -3217,7 +3275,7 @@ fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
         inc(imported);
         install_state(rt, i, State(mk(0, &[imported, st], 0)), "catch_up")?
     };
-    rt.host.exts.applied.insert(i, (p, n + recs.len()));
+    rt.host.exts.applied.insert(i, (p, last));
     Ok(out)
 }
 
@@ -3770,11 +3828,13 @@ pub fn carry<C: Core>(rt: &mut Rt<H<C>>, env: O, idxs: &[usize]) -> R<()> {
         let from = exts_version(exts.0)?;
         sync_version(rt, from)?;
         let mut states = realize::version_states(rt, from);
+        let mut held = rt.host.exts.held(from);
         for i in idxs {
             states.insert(*i, rt.host.exts.versions[v - 1][i].clone());
+            held.remove(i);
         }
         let scope = realize::extension_scope(rt, from);
-        rt.host.exts.forwarded_exts = Some(State(rt.host.exts.push_version(states, scope)));
+        rt.host.exts.forwarded_exts = Some(State(rt.host.exts.push_version_holding(states, scope, held)));
         rt.host.exts.envs.clear();
         return Ok(());
     }
@@ -4487,8 +4547,10 @@ fn set_version<C: Core>(rt: &mut Rt<H<C>>, exts: O, ext: O, s: O) -> R<O> {
     sync_version(rt, v)?;
     let scope = realize::extension_scope(rt, v);
     let mut m = if v == 0 || v & (1 << 63) != 0 { im::HashMap::new() } else { rt.host.exts.versions[v - 1].clone() };
+    let mut held = rt.host.exts.held(v);
     m.insert(ext_idx(ext), State(s));
-    Ok(rt.host.exts.push_version(m, scope))
+    held.remove(&ext_idx(ext));
+    Ok(rt.host.exts.push_version_holding(m, scope, held))
 }
 
 /// Set an owned extension array, reusing a unique version as Lean's `Array.set` does.
@@ -4498,6 +4560,7 @@ fn set_owned_version<C: Core>(rt: &mut Rt<H<C>>, exts: State, ext: O, s: O) -> R
         let mode = unsafe { ctor_get(ext, 2) };
         if !is_scalar(mode) || unbx(mode) == 0 { rt.host.exts.checked_extensions.insert(ext_idx(ext)); }
         rt.host.exts.versions[v - 1].insert(ext_idx(ext), State(s));
+        rt.host.exts.version_held[v - 1].remove(&ext_idx(ext));
         return Ok(exts.into_object());
     }
     set_version(rt, exts.0, ext, s)

@@ -905,6 +905,11 @@ pub(crate) fn record_revision() -> usize {
     RECORD_REVISION.get()
 }
 
+/// The revision that logged the latest record `module`'s log holds, or 0.
+fn last_record(module: &str) -> usize {
+    RECORDS.with(|r| r.borrow().get(module).and_then(|log| log.entries.last().map(|l| l.id as usize)).unwrap_or(0))
+}
+
 /// The records of `module` logged after revision `revision` that its log still holds, in order.
 fn records_after(module: &str, revision: usize) -> Vec<std::rc::Rc<Logged>> {
     RECORDS.with(|r| r.borrow().get(module).map(|log| {
