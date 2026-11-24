@@ -49,11 +49,11 @@ budget_check() {
 vm_state() { bo info "$1" | jq -r .sandbox.state; }
 
 # role_slots ROLE: the jobs a VM of ROLE runs at once. `shared` VMs (large: 8 cores, 16 GB, cheaper per slot than an
-# xlarge) run three light jobs (focused builds, probes, samples: remote-run's default); the other roles' jobs take a
-# whole VM, since they measure
+# xlarge) run two light jobs (focused builds, probes, samples: remote-run's default; a third filled their disks and
+# memory); the other roles' jobs take a whole VM, since they measure
 # wall time or peak memory (remote-run's REMOTE_EXCLUSIVE=1 on a `worker`, large: 8 cores, 16 GB; REMOTE_TYPE=xlarge on
 # a `worker-xl`), or are the validation's parts (`validate`) or the kernel session's builds (`kernel`).
-role_slots() { case $1 in shared) echo 3 ;; *) echo 1 ;; esac; }
+role_slots() { case $1 in shared) echo 2 ;; *) echo 1 ;; esac; }
 
 # The host's slots in the pool (ids host-*): each runs one job in place on the host, in a slice with a memory cap, so
 # that the host's own sessions keep room: host-1 and host-2 for compile checks (role `check`, remote-run's
@@ -142,6 +142,9 @@ vm_up() {
 # the directories under ~/kp-wt.
 vm_prune_worktrees() {
   local id=$1 checkouts p gone=()
+  # Another slot's job may have made a checkout on the VM alone (a same-VM A/B's base): pruning waits for a VM no other
+  # job uses.
+  ! vm_busy "$id" || return 0
   checkouts=$(vm_ssh "$id" 'git -C /home/agent/code/leap worktree list --porcelain | sed -n "s/^worktree //p"
       ls -d /home/agent/kp-wt/*/ 2> /dev/null | sed "s|/\$||"') || { say "$id: could not list its checkouts"; return 1; }
   for p in $checkouts; do
@@ -174,19 +177,27 @@ vm_prepare_disk() {
 
 # vm_setup ID: run vm-setup.sh on VM ID (which also frees disk space by removing what can be made again), and fail,
 # saying so, when it has less than its lease minimum free after that.
-vm_setup() {
-  local id=$1 busy=0 lock
-  # On a VM of several slots, another slot's job may be running: the trim then leaves what jobs may be using.
-  for lock in "$R/lock/$id".[1-9]; do
-    [ -e "$lock" ] && [ "$lock" != "$R/lock/$id.${LEASE_SLOT:-0}" ] && ! flock -n "$lock" true && busy=1
+# vm_busy ID: whether another slot of VM ID than this process's is leased.
+vm_busy() {
+  local lock
+  for lock in "$R/lock/$1".[1-9]; do
+    [ -e "$lock" ] && [ "$lock" != "$R/lock/$1.${LEASE_SLOT:-0}" ] && ! flock -n "$lock" true && return 0
   done
-  vm_ssh "$id" "BUSY=$busy FLOOR=$(lease_min_gb "$id") SHARED_ROOTS='$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | tr '\n' ' ')' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
+  return 1
+}
+
+vm_setup() {
+  local id=$1 busy=0
+  # On a VM of several slots, another slot's job may be running: the trim then leaves what its lease uses (vm-setup.sh,
+  # from the slots' lease marks).
+  ! vm_busy "$id" || busy=1
+  vm_ssh "$id" "BUSY=$busy SLOT=${LEASE_SLOT:-0} FLOOR=$(lease_min_gb "$id") SHARED_ROOTS='$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | tr '\n' ' ')' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
     { say "$id: vm-setup.sh failed"; return 1; }
   vm_disk_has_room "$id"
 }
 
 # lease_min_gb ID: the disk a lease of VM ID needs free, in GB: a whole-VM job's builds and outputs (a validation
-# lane's take about 25 GB), or a slot's on a shared VM, whose other two slots' jobs write their outputs meanwhile.
+# lane's take about 25 GB), or a slot's on a shared VM, whose other slot's job writes its outputs meanwhile.
 lease_min_gb() { case $(awk -v id="$1" '$1 == id {print $2; exit}' "$R/pool.tsv") in shared) echo 25 ;; *) echo 35 ;; esac; }
 
 vm_disk_has_room() {
@@ -347,6 +358,7 @@ vm_rsync() {
 vm_release() {
   ! is_host "$1" || return 0
   lease_log release "$1" "${LEASE_SLOT:-0}"
+  vm_ssh "$1" "rm -f /home/agent/.remote-jobs/slot-${LEASE_SLOT:-0}/lease" 2> /dev/null || true
   (flock 9 && { vm_disk_has_room "$1" 2> /dev/null || vm_setup "$1" || say "could not trim the disk of $1"; }) 9>> "$R/lock/$1.setup"
 }
 
