@@ -248,11 +248,15 @@ impl<C: Core> Elab<C> {
                 }
                 let reference = clique[0].ref_.clone();
                 self.with_ref(&reference, |me| me.ensure_reserved_name_available(clique[0].name, "mutual_induct"))?;
+                let provisional = self.m.aux_len();
                 let result = match self.elab_recursive_clique(&clique, target, &mut group) {
                     Ok(result) => { group.recursive = true; result },
                     Err(ex) => {
                         group.realizations.clear();
                         group.packed = None;
+                        // The functions' axioms the recursion compilers added are theirs alone (`withRecFunsAsAxioms`,
+                        // `wfRecursion`'s `withoutModifyingEnv`): the recovery's declarations are found, not them.
+                        self.m.truncate_aux(provisional);
                         self.log_exception(&ex)?;
                         self.recover_recursive_clique(&clique, target)?
                     }
