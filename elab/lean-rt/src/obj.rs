@@ -80,14 +80,20 @@ pub fn watch(o: O, what: &str) {
 #[cfg(feature = "rc-check")]
 const POISON: i32 = -0x5eadbeef;
 
-/// Under `rc-check`: that `o` (an object) is live and its count is not negative.
+/// Under `rc-check`: whether `o` is a freed object.
+#[cfg(feature = "rc-check")]
+#[inline(always)]
+pub fn is_freed(o: O) -> bool {
+    !is_scalar(o) && !o.is_null() && unsafe { (*o).rc == POISON }
+}
+
+/// Under `rc-check`: that `o` (an object) is live.
 #[inline(always)]
 pub fn check_live(o: O, what: &str) {
     #[cfg(feature = "rc-check")]
     unsafe {
-        if !is_scalar(o) && !o.is_null() && (*o).rc < 0 {
-            let why = if (*o).rc == POISON { "a freed object" } else { "an object with a negative count" };
-            eprintln!("rc-check: {what} of {why} {o:?} (tag {})", (*o).tag);
+        if is_freed(o) {
+            eprintln!("rc-check: {what} of a freed object {o:?} (tag {})", (*o).tag);
             libc::raise(libc::SIGSEGV);
         }
     }
@@ -1040,6 +1046,8 @@ pub fn inc(o: O) {
         unsafe {
             if (*o).rc > 0 {
                 (*o).rc += 1;
+            } else if (*o).rc < 0 {
+                mt_inc(o, 1);
             }
         }
     }
@@ -1052,6 +1060,8 @@ pub fn inc_n(o: O, n: u32) {
         unsafe {
             if (*o).rc > 0 {
                 (*o).rc += n as i32;
+            } else if (*o).rc < 0 {
+                mt_inc(o, n);
             }
         }
     }
@@ -1073,9 +1083,60 @@ pub fn dec(o: O) {
 #[inline(always)]
 unsafe fn release_ref(o: O) -> bool {
     unsafe {
-        if (*o).rc <= 0 { return false; }
+        if (*o).rc <= 0 { return (*o).rc < 0 && mt_release(o); }
         (*o).rc -= 1;
         (*o).rc == 0
+    }
+}
+
+/// The count of an object shared between threads (`rc < 0`, the count is `-rc`), which changes only atomically.
+#[inline(always)]
+unsafe fn mt_count<'a>(o: O) -> &'a std::sync::atomic::AtomicI32 {
+    unsafe { std::sync::atomic::AtomicI32::from_ptr(&raw mut (*o).rc) }
+}
+
+#[cold]
+#[inline(never)]
+fn mt_inc(o: O, n: u32) {
+    unsafe { mt_count(o).fetch_sub(n as i32, std::sync::atomic::Ordering::Relaxed); }
+}
+
+/// Release one edge to an object shared between threads: the last one frees it, on whichever thread releases it.
+#[cold]
+#[inline(never)]
+fn mt_release(o: O) -> bool {
+    unsafe { mt_count(o).fetch_add(1, std::sync::atomic::Ordering::AcqRel) == -1 }
+}
+
+/// Whether `o` (an object) is shared between threads.
+#[inline(always)]
+pub unsafe fn is_mt(o: O) -> bool {
+    unsafe { (*o).rc < 0 }
+}
+
+/// Share `o` and everything it reaches between threads (`lean_mark_mt`): their counts become atomic. The traversal
+/// stops at persistent objects and at objects already shared. The calling thread owns every object it marks, and
+/// publishes `o` to another thread only after marking it, through a release/acquire handoff. A shared graph holds
+/// only values that never change: the mutable cells (references, promises, unfinished tasks and unforced thunks)
+/// change without synchronization, so marking one is a bug and panics.
+pub fn mark_mt(o: O) {
+    let mut todo = vec![o];
+    while let Some(o) = todo.pop() {
+        if is_scalar(o) || o.is_null() {
+            continue;
+        }
+        unsafe {
+            if (*o).rc <= 0 {
+                continue;
+            }
+            match (*o).tag {
+                REF | PROMISE => panic!("mark_mt: a mutable cell (tag {}) cannot be shared between threads", (*o).tag),
+                TASK | THUNK if (*cell_val(o)).is_null() => panic!("mark_mt: an unfinished task or unforced thunk cannot be shared between threads"),
+                _ => {}
+            }
+            (*o).rc = -(*o).rc;
+            children(o, &mut todo);
+        }
     }
 }
 /// `lean_is_exclusive`: the only reference, so that it may be updated in place.
@@ -1088,7 +1149,8 @@ pub unsafe fn is_exclusive(o: O) -> bool {
 pub unsafe fn is_shared(o: O) -> bool {
     unsafe { (*o).rc != 1 }
 }
-/// Make `o` and everything it reaches persistent (cached constants).
+/// Make `o` and everything it reaches persistent (cached constants). An object shared between threads keeps its
+/// atomic count, which other threads may be changing, and stays alive instead through one reference never released.
 pub fn mark_persistent(o: O) {
     if is_scalar(o) || o.is_null() || unsafe { (*o).rc == 0 } { return; }
     let mut todo = vec![o];
@@ -1099,6 +1161,10 @@ pub fn mark_persistent(o: O) {
         }
         unsafe {
             if (*o).rc == 0 {
+                continue;
+            }
+            if (*o).rc < 0 {
+                mt_inc(o, 1);
                 continue;
             }
             (*o).rc = 0;
@@ -1577,6 +1643,96 @@ mod tests {
                 assert_eq!((f.reserved, f.tails), (0, 0));
                 assert!(f.chunks.is_empty() && f.heads.iter().all(|h| h.is_null()));
             }
+        }
+    }
+
+    #[test]
+    fn marking_shares_a_graph_and_stops_at_persistent_and_shared_objects() {
+        unsafe {
+            let persistent = alloc_ctor(0, 0, 8);
+            mark_persistent(persistent);
+            // An object already shared, over a child left unshared so that a traversal past it would show.
+            let below = alloc_ctor(0, 0, 8);
+            let shared = alloc_ctor(0, 1, 0);
+            ctor_set(shared, 0, below);
+            (*shared).rc = -1;
+            let plain = alloc_ctor(0, 0, 8);
+            inc(plain);
+            let root = alloc_ctor(0, 3, 0);
+            ctor_set(root, 0, persistent);
+            ctor_set(root, 1, shared);
+            ctor_set(root, 2, plain);
+            mark_mt(root);
+            assert_eq!(((*root).rc, (*plain).rc, (*persistent).rc, (*shared).rc, (*below).rc), (-1, -2, 0, -1, 1));
+            assert!(is_mt(root) && is_shared(root) && !is_exclusive(root));
+            inc(root);
+            assert_eq!((*root).rc, -2);
+            dec(root);
+            assert_eq!((*root).rc, -1);
+            dec(plain);
+            assert_eq!((*plain).rc, -1);
+            // The last release frees the graph; `below` goes with `shared`.
+            dec(root);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "mutable cell")]
+    fn marking_refuses_a_mutable_cell() {
+        unsafe {
+            let cell = alloc_ctor(0, 0, 8);
+            (*cell).tag = REF;
+            *cell_val(cell) = bx(0);
+            mark_mt(cell);
+        }
+    }
+
+    #[test]
+    fn marking_a_shared_object_persistent_keeps_its_atomic_count() {
+        unsafe {
+            let shared = alloc_ctor(0, 0, 8);
+            mark_mt(shared);
+            mark_persistent(shared);
+            assert_eq!((*shared).rc, -2);
+        }
+    }
+
+    static FINALIZED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    unsafe fn count_finalized(_: usize) {
+        FINALIZED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    #[test]
+    fn shared_counts_change_atomically_and_any_thread_frees_on_the_last_release() {
+        const THREADS: usize = 8;
+        const ROUNDS: usize = 100_000;
+        struct Shared(O);
+        unsafe impl Send for Shared {}
+        unsafe {
+            let payload = alloc_external_owned(201, 0, count_finalized);
+            let root = alloc_ctor(0, 1, 0);
+            ctor_set(root, 0, payload);
+            mark_mt(root);
+            let workers: Vec<_> = (0..THREADS).map(|_| {
+                inc(root);
+                let o = Shared(root);
+                std::thread::spawn(move || {
+                    let o = o;
+                    for _ in 0..ROUNDS {
+                        inc_n(o.0, 2);
+                        dec(o.0);
+                        dec(o.0);
+                    }
+                    dec(o.0);
+                })
+            }).collect();
+            for w in workers { w.join().unwrap(); }
+            assert_eq!((*root).rc, -1);
+            assert_eq!(FINALIZED.load(std::sync::atomic::Ordering::SeqCst), 0);
+            let last = Shared(root);
+            std::thread::spawn(move || { let last = last; dec(last.0) }).join().unwrap();
+            assert_eq!(FINALIZED.load(std::sync::atomic::Ordering::SeqCst), 1);
         }
     }
 }
