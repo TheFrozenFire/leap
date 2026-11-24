@@ -3,6 +3,9 @@
 set -euo pipefail
 shopt -s inherit_errexit
 out=$1 base=$2
+shift 2
+# The Lean-test sample (guards.sh chooses it): test files under lean4-src/tests, run on both sides.
+tests=("$@")
 tree=$PWD
 here=$tree/bench/file-build
 scratch=$HOME/code/leap-scratch
@@ -94,3 +97,10 @@ for project in comppoly compstark aeneas; do
 done
 finish "$out/reference"
 finish "$out"
+# Each side's run.py builds the sample with its leap-elab; guard-results.py fails on a test that passes on the
+# reference and not on the candidate.
+if [ "${#tests[@]}" -gt 0 ]; then
+  echo "guards: ${#tests[@]} Lean tests, reference and candidate"
+  python3 -B "$work/base/bench/lean-tests/run.py" build "$out/reference/lean-tests" 0/1 "${tests[@]}" > "$out/reference/lean-tests.log" 2>&1 || true
+  python3 -B "$tree/bench/lean-tests/run.py" build "$out/lean-tests" 0/1 "${tests[@]}" > "$out/lean-tests.log" 2>&1 || true
+fi

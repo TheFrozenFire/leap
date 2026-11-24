@@ -98,6 +98,9 @@ pub struct Tasks {
     failed: rustc_hash::FxHashMap<usize, (Obj, Trap)>,
     /// The tasks `IO.cancel` cancelled (owned), by address.
     canceled: rustc_hash::FxHashMap<usize, Obj>,
+    /// The host's state of each scheduled task that has not started ([`Host::task_context`]), by address: the task
+    /// is owned by a queue, a source's dependents or a fiber while its entry lasts.
+    contexts: rustc_hash::FxHashMap<usize, HostState>,
     sched: Scheduler,
     pub(crate) sync: sync::Waits,
 }
@@ -106,7 +109,9 @@ impl Tasks {
     /// Discard queued tasks and suspended fibers whose elaboration context is ending.
     pub fn end_declaration(&mut self) {
         for queue in &mut self.ready {
-            queue.clear();
+            for task in queue.drain(..) {
+                self.contexts.remove(&(task.borrow().raw() as usize));
+            }
         }
         self.event_completions.clear();
         let s = &mut self.sched;
@@ -238,9 +243,9 @@ extern "C" fn fiber_entry<H: Host>(arg: usize) -> ! {
     unreachable!("a finished fiber resumed")
 }
 
-/// Start a fiber running `run` for task `t` (owned by the fiber), before the running fiber continues. A failure of
-/// `run` is the task's: the waits on it fail with it.
-fn spawn<H: Host>(rt: &mut Rt<H>, task: Obj, run: impl FnOnce(&mut Rt<H>) -> R<()> + 'static) {
+/// Start a fiber running `run` for task `t` (owned by the fiber) from the host's state `host`, before the running
+/// fiber continues. A failure of `run` is the task's: the waits on it fail with it.
+fn spawn<H: Host>(rt: &mut Rt<H>, task: Obj, host: HostState, run: impl FnOnce(&mut Rt<H>) -> R<()> + 'static) {
     let t = task.borrow().raw();
     let cur = current(rt);
     let (stack, interp) = rt.tasks.sched.pool.pop().unwrap_or_else(|| (fiber::Stack::new(), crate::interp::Stack::new()));
@@ -252,7 +257,9 @@ fn spawn<H: Host>(rt: &mut Rt<H>, task: Obj, run: impl FnOnce(&mut Rt<H>) -> R<(
         }
     });
     let s = &mut rt.tasks.sched;
-    let fiber = Fiber { stack: Some(stack), sp, ctx: Context::new(interp), blocked: false, queued: false, io_request: None, start: Some(start), task: Some(task) };
+    let mut ctx = Context::new(interp);
+    ctx.host = host;
+    let fiber = Fiber { stack: Some(stack), sp, ctx, blocked: false, queued: false, io_request: None, start: Some(start), task: Some(task) };
     let id = match s.fibers.iter().position(|f| f.is_none()) {
         Some(i) => {
             s.fibers[i] = Some(fiber);
@@ -424,21 +431,24 @@ fn fail_task<H: Host>(rt: &mut Rt<H>, task: O, error: Trap) {
     let mut failed = vec![unsafe { Ref::from_raw(task) }.to_owned()];
     while let Some(task) = failed.pop() {
         let t = task.borrow().raw();
+        rt.tasks.contexts.remove(&(t as usize));
         rt.tasks.failed.insert(t as usize, (task, Trap(error.0.clone())));
         wake_waiters(rt, t);
         failed.extend(rt.tasks.dependents.remove(&(t as usize)).unwrap_or_default());
     }
 }
 
-/// Schedule a dependent after its source gets its value. Synchronous continuations run in the resolver.
+/// Schedule a dependent after its source gets its value. Synchronous continuations, and a bind's step forwarding
+/// the value of the task its function returned (which runs no Lean code), run in the resolver.
 fn schedule<H: Host>(rt: &mut Rt<H>, task: Obj) -> R<()> {
     let t = task.borrow().raw();
     let action = unsafe { Ref::from_raw(*cell_fun(t)) };
     let kind = action.tag();
     if kind & IO == 0 && unsafe { (*t).rc == 1 } {
+        rt.tasks.contexts.remove(&(t as usize));
         return Ok(());
     }
-    if kind & SYNC == 0 {
+    if kind & (SYNC | FORWARD) == 0 {
         let priority = action.field(2).unbox();
         if priority == DEDICATED {
             start_task(rt, task);
@@ -486,10 +496,11 @@ fn run_dropped_promises<H: Host>(rt: &mut Rt<H>) -> R<()> {
 /// A pure task whose only reference is the queue entry can be dropped.
 fn start_task<H: Host>(rt: &mut Rt<H>, task: Obj) -> bool {
     let t = task.borrow().raw();
+    let host = rt.tasks.contexts.remove(&(t as usize)).expect("a scheduled task's host state");
     if unsafe { (*t).rc == 1 && tag(*cell_fun(t)) & IO == 0 } {
         return false;
     }
-    spawn(rt, task, move |rt| advance(rt, t));
+    spawn(rt, task, host, move |rt| advance(rt, t));
     true
 }
 
@@ -548,6 +559,12 @@ fn submit<H: Host>(rt: &mut Rt<H>, kind: u8, source: Obj, f: Obj, priority: usiz
     let ready = kind & START != 0 || value(rt, source_raw)?.is_some();
     let action = action(kind, source, f, priority);
     let task = o(cell(rt, TASK, std::ptr::null_mut(), action.into_raw()))?;
+    // A scheduled task starts from what its creator has now, whenever it runs; a synchronous continuation runs in
+    // the task that resolves its source.
+    if kind & SYNC == 0 {
+        let host = H::task_context(rt);
+        rt.tasks.contexts.insert(task.borrow().raw() as usize, host);
+    }
     if ready {
         schedule(rt, task.clone())?;
     } else {
