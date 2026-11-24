@@ -406,6 +406,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pat
         let kernel0 = crate::instr::background();
         let i0 = crate::instr::raw();
         cx.e.reset();
+        // The module's discarded terms: their pages, reused by each declaration of the module, go back at its end.
+        cx.e.m.st.ex.release_unused_pages();
         cx.e.m.st.ex.release_file_pages();
         // Module exports own their live allocations; return the completed command's free pages.
         unsafe extern "C" { fn mi_collect(force: bool); }
@@ -444,7 +446,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pat
             "total": crate::instr::count_with_workers() - module_start,
             "processTree": process_start.zip(process_tree.count()).map(|(start, end)| end.saturating_sub(start)),
             "targetLLVM": crate::elab::lean_meta::target_llvm_instructions::<crate::meta::Meta>() - llvm_start});
-        // Lean's own tactics that ran interpreted in the module: `{kind: [runs, instructions]}`.
+        // The outermost runs of Lean's own elaborators, tactics and commands on the meta layer in the module, each with
+        // every instruction of its run, nested work included: `{kind: [runs, instructions]}`.
         line["coreTactics"] = crate::elab::lean_meta::core_tactics_json(&crate::elab::lean_meta::take_core_tactics::<crate::meta::Meta>());
         if profiling {
             let meta_end = meta_instructions();

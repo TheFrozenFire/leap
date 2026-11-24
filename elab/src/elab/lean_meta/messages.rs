@@ -504,23 +504,24 @@ pub(in crate::elab) fn has_errors<C: Core>(el: &mut Elab<C>) -> R<bool> {
 fn render<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> RuntimeResult<Rc<Message>> {
     let parts = rt.call_borrowing(rt.host.fns.messages.parts, &[message as u64])?;
     let result = env::State(parts as O);
-    // `(severity, line, column, end position?, error name?)`.
-    let (severity, line, column, end, name) = unsafe {
+    // `(severity, line, column, end position?, error name?, isSilent)`.
+    let (severity, line, column, end, name, silent) = unsafe {
         let nat = |o: O| lean_rt::prims::num::nat_u64(o) as usize;
         let rest = ctor_get(result.0, 1);
         let (line, rest) = (ctor_get(rest, 0), ctor_get(rest, 1));
         let (column, rest) = (ctor_get(rest, 0), ctor_get(rest, 1));
-        let (end, name) = (ctor_get(rest, 0), ctor_get(rest, 1));
+        let (end, rest) = (ctor_get(rest, 0), ctor_get(rest, 1));
+        let (name, silent) = (ctor_get(rest, 0), ctor_get(rest, 1));
         let end = (!is_scalar(end)).then(|| { let p = ctor_get(end, 0); (nat(ctor_get(p, 0)), nat(ctor_get(p, 1))) });
         let name = (!is_scalar(name)).then(|| str_ref(ctor_get(name, 0)).to_owned());
-        (nat(ctor_get(result.0, 0)), nat(line), nat(column), end, name)
+        (nat(ctor_get(result.0, 0)), nat(line), nat(column), end, name, unbx(silent) != 0)
     };
     let severity = match severity {
         0 => Severity::Information, 1 => Severity::Warning, 2 => Severity::Error,
         _ => return Err(Trap("invalid MessageSeverity".into())),
     };
     let lean = Some(LeanMessage(env::State::retain(message)));
-    Ok(Rc::new(Message { severity, line, column, end, name, text: Default::default(), lean }))
+    Ok(Rc::new(Message { severity, line, column, end, name, silent, text: Default::default(), lean }))
 }
 
 /// Format the texts of the native log's messages that have none yet (`Leap.messageText`), as Lean formats a logged

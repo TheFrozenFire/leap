@@ -744,9 +744,7 @@ impl<C: Core> Elab<C> {
     /// Mathlib's `beta_reduce (at loc)?` (`runDefEqTactic` with `Core.betaReduce`, no defeq
     /// check): every head beta redex reduced, in the target or the hypotheses.
     pub(super) fn tac_beta_reduce(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        let opt = stx.arg(1);
-        let loc = if opt.nargs() == 0 { opt } else { opt.arg(0) };
-        self.with_location(&self.expand_location(&loc), goals, |el, hyp, gs| {
+        self.with_location(&self.expand_location(&stx.arg(1)), goals, |el, hyp, gs| {
             let g = el.main_goal_pub(gs)?;
             let t = match hyp { Some(x) => el.m.fdecl(x).ty, None => el.goal_type(g) };
             let t = el.m.instantiate_mvars(t);

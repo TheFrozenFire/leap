@@ -856,11 +856,19 @@ impl Kernel {
             let map = unsafe { memmap2::Mmap::map(&file)? };
             leap_kernel::snapshot::load_mapped(path, std::sync::Arc::new(map), threads)
         };
+        // Builds that start together (lanes, parallel tests) make a missing base once: the first under the lock, the
+        // others load what it made.
         let input = load()
-            .or_else(|e| {
-                eprintln!("kernel base of {}: {e}; making it", path.display());
-                leap_kernel::snapshot::create(path)?;
-                load()
+            .or_else(|_| {
+                let lock = std::fs::File::create(format!("{}.lock", leap_kernel::snapshot::path(path).display()))?;
+                if unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX) } != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                load().or_else(|e| {
+                    eprintln!("kernel base of {}: {e}; making it", path.display());
+                    leap_kernel::snapshot::create(path)?;
+                    load()
+                })
             })
             .map_err(|e| format!("the trusted base of {}: {e}", path.display()))?;
         Ok(Kernel { input, to: ToKernel::new() })
@@ -1513,8 +1521,11 @@ impl crate::meta::Meta {
         let (xs, params, aux, inferred) = self.kernel_inputs(&[e], Some(e))?;
         // Keep let values rather than turning them into arbitrary assumptions.
         let ty = inferred.expect("inferred after validating the input");
+        // The locals' types may mention assigned metavariables, as the context's declarations are modulo assignments.
         let closed = self.mk_binding_ext(true, &xs, e, false, true, false)?;
+        let closed = self.instantiate_mvars(closed);
         let closed_ty = self.mk_binding_ext(false, &xs, ty, false, true, false)?;
+        let closed_ty = self.instantiate_mvars(closed_ty);
         let closed = self.st.strip_mdata(closed);
         let closed_ty = self.st.strip_mdata(closed_ty);
         if [closed, closed_ty].into_iter().any(|x| self.st.ex.has_fvar(x) || self.st.ex.has_any_mvar(x)) {

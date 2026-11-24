@@ -81,23 +81,8 @@ fn command() {
             // build PROJECT EXPORT META PARSE OUT [--parser-bootstrap EXPORT] [MODULE…]: build every module of
             // the project checked out at PROJECT, or the named ones and the project modules they import (build/driver.rs).
             let p = |i: usize| std::path::Path::new(&args[i]);
-            let mut parser_bootstrap = None;
-            let mut lake_workspace = None;
-            let mut only = Vec::new();
-            let mut i = 7;
-            while i < args.len() {
-                if args[i] == "--parser-bootstrap" {
-                    parser_bootstrap = Some(std::path::Path::new(&args[i + 1]));
-                    i += 2;
-                } else if args[i] == "--lake-workspace" {
-                    lake_workspace = Some(p(i + 1));
-                    i += 2;
-                } else {
-                    only.push(args[i].clone());
-                    i += 1;
-                }
-            }
-            build::driver::build(p(2), p(3), p(4), p(5), p(6), &only, parser_bootstrap, lake_workspace);
+            let t = build::targets(&args[7..]);
+            build::driver::build(p(2), p(3), p(4), p(5), p(6), &t.only, t.parser_bootstrap, t.lake_workspace);
         }
         Some("equiv") => {
             // equiv STOCK.bin OURS.bin [STOCK.jsonl OURS.jsonl]
