@@ -80,7 +80,7 @@ fn command() {
             // the project checked out at PROJECT, or the named ones and the project modules they import (build/driver.rs).
             let p = |i: usize| std::path::Path::new(&args[i]);
             let t = build::targets(&args[8..]);
-            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7), &t.only, t.parser_bootstrap, t.lake_workspace, &build::recovery::native_record());
+            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7), &t.only, t.parser_bootstrap, t.lake_workspace, &build::recovery::native_record(p(7)));
         }
         Some("equiv") => {
             // equiv STOCK.bin OURS.bin [STOCK.jsonl OURS.jsonl]
