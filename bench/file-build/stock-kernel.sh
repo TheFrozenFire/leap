@@ -26,13 +26,19 @@ for p in "$@"; do
   mkdir -p "$stat"
   export LEAN_PATH=$(cd "${checkout[$p]}" && lake env printenv LEAN_PATH) lean lib stat here
   jq -r .module "$s/baseline-run/out/$p/baseline.jsonl" > "$out/$p.modules"
-  xargs -P4 -I{} bash -c '"$lean" --load-dynlib="$lib/libinstructions.so" --run "$here/StockKernel.lean" "$1" "$stat/$1.json" \
+  # From the project's directory, where elan's `lean` (StockKernel.lean's sysroot) is the project's toolchain; a module
+  # whose run fails keeps its log in OUT/P.failed/.
+  (cd "${checkout[$p]}" && xargs -P4 -I{} bash -c '"$lean" --load-dynlib="$lib/libinstructions.so" --run "$here/StockKernel.lean" "$1" "$stat/$1.json" \
     > "$stat/$1.log" 2>&1 || echo "{\"module\": \"$1\", \"ok\": false, \"constants\": 0, \"instructions\": 0}" > "$stat/$1.json"' _ {} \
-    < "$out/$p.modules"
+    < "$out/$p.modules")
   while read -r m; do cat "$stat/$m.json"; done < "$out/$p.modules" > "$out/$p.jsonl.tmp"
   mv "$out/$p.jsonl.tmp" "$out/$p.jsonl"
   key "$p" > "$out/$p.key"
-  rm -rf "$stat" "$out/$p.modules"
+  rm -rf "$out/$p.failed" "$out/$p.modules"
+  mkdir -p "$out/$p.failed"
+  grep -l '"ok":\s*false' "$stat"/*.json 2>/dev/null | while read -r f; do cp "${f%.json}.log" "$out/$p.failed/"; done
+  rmdir "$out/$p.failed" 2>/dev/null || true
+  rm -rf "$stat"
   python3 - "$out/$p.jsonl" <<'PY'
 import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1])]
