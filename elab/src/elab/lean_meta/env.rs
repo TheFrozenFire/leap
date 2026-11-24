@@ -40,6 +40,7 @@ impl ImageEntryTable {
 #[path = "env/realize.rs"]
 mod realize;
 
+#[derive(Clone)]
 pub(super) struct Checkpoint(realize::View);
 
 pub(super) fn checkpoint(exts: &mut Exts) -> Checkpoint {
@@ -54,6 +55,11 @@ pub(super) fn checkpoint_is_current(exts: &Exts, saved: &Checkpoint) -> bool {
 pub(super) fn restore_checkpoint(exts: &mut Exts, saved: Option<&Checkpoint>) {
     let mut view = saved.map_or_else(realize::View::default, |s| s.0.clone());
     view.swap(exts);
+}
+
+/// Make `saved`'s view the current one and keep the current one in `saved`: swapping again goes back.
+pub(super) fn swap_checkpoint(exts: &mut Exts, saved: &mut Checkpoint) {
+    saved.0.swap(exts);
 }
 mod async_consts;
 mod compiler;
@@ -5324,8 +5330,10 @@ fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<()> {
             }
             None => rt.fns[f as usize].head.is_none() && <H<C> as lean_rt::interp::Host>::resolve(rt, f)?,
         };
-        if loaded {
-            let uses = rt.call(rt.host.fns.ir_uses, &[borrowed_argument(rt, rt.host.fns.ir_uses, 0, env), m as u64])? as O;
+        if loaded && let Some(d) = find(rt, env, m)? {
+            let f = rt.host.fns.ir_uses;
+            let uses = rt.call(f, &[borrowed_argument(rt, f, 0, env), borrowed_argument(rt, f, 1, d)])? as O;
+            dec(d);
             mark_persistent(uses);
             todo.extend((0..unsafe { array_size(uses) }).map(|i| unsafe { array_get(uses, i) }));
         }

@@ -272,8 +272,6 @@ pub struct State {
     /// declaration compiled, without reading the image. Seeded from the runtime's functions when the first library
     /// loads, then kept by `Rt::add_decl`; a function leaves it when it gets native code.
     by_decl: rustc_hash::FxHashMap<usize, u32>,
-    /// The functions installed from `pending`.
-    late: usize,
 }
 
 impl State {
@@ -306,7 +304,7 @@ impl State {
             live: n_live,
             name_eq: n_name_eq,
         });
-        Box::new(State { ctx, tables, libraries: Vec::new(), modules: Vec::new(), by_index: Default::default(), trap: None, pending: Default::default(), by_decl: Default::default(), late: 0 })
+        Box::new(State { ctx, tables, libraries: Vec::new(), modules: Vec::new(), by_index: Default::default(), trap: None, pending: Default::default(), by_decl: Default::default() })
     }
 }
 
@@ -662,7 +660,6 @@ impl<H: Host> Rt<H> {
             st.by_decl.insert(d as usize, f);
             return;
         };
-        st.late += 1;
         // Slots resolved to `f` before keep calling it through their stubs, which reach its native code too.
         self.set_native(f, n, params);
     }
@@ -691,19 +688,13 @@ impl<H: Host> Rt<H> {
         }
     }
 
-    /// The functions that ran from their IR in this run (the interpreter prepared their code, or ran their body inline in
-    /// another's), by name, with the address of their declaration and whether they have native code now (installed after
-    /// they ran).
+    /// The functions that ran from their IR in this run (the interpreter prepared their code), by name, with the address
+    /// of their declaration and whether they have native code now (installed after they ran).
     pub fn ran_from_ir(&self) -> Vec<(String, usize, bool)> {
-        self.fns.iter().enumerate()
-            .filter(|&(g, f)| (f.code.is_some() || self.inlined_ir.contains(&(g as u32))) && matches!(f.kind, Kind::Ir) && !f.host)
-            .map(|(_, f)| (crate::name::name_string(f.name), f.head.as_ref().map_or(0, |h| h.source() as usize), f.native.is_some())).collect()
+        self.fns.iter().filter(|f| f.code.is_some() && matches!(f.kind, Kind::Ir) && !f.host)
+            .map(|f| (crate::name::name_string(f.name), f.head.as_ref().map_or(0, |h| h.source() as usize), f.native.is_some())).collect()
     }
 
-    /// The functions installed when their declaration was added, after their library loaded.
-    pub fn native_installed_late(&self) -> usize {
-        self.native.as_ref().map_or(0, |st| st.late)
-    }
 
     /// The function of a slot, resolving it on its first use from its callee's encoded `name`: the callee is registered
     /// if new, and the slot points at the callee's native code if it has any.
