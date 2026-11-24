@@ -508,6 +508,14 @@ sync_kernel_data() {
   echo "$sig" > "$R/shared/$id-kernel-data"
 }
 
+# The shared data comes in generations. Regenerations (shared-write, one at a time) work on the host's working copy,
+# ~/code/leap-scratch; each one that succeeds publishes it as the next generation: its shared part (the files
+# shared.filter selects) hard-linked into GENERATIONS/N and made read-only (shared_publish), and then points
+# $R/shared-generation at N. A reader (a job, a validation, a bisection) pins the current generation when it
+# starts and syncs that one to its VMs however long it runs, so that it reads one generation and no regeneration waits
+# for it, nor it for a regeneration. A generation goes once it is older than the current one and not pinned by a live process.
+GENERATIONS=$HOME/code/leap-scratch/generations
+
 shared_generation() { cat "$R/shared-generation" 2>/dev/null || echo 0; }
 
 # shared_pin: pin a generation of the shared data for this process (SHARED_PINNED): the one a reader that started this
