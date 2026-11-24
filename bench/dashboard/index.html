@@ -269,13 +269,15 @@ function series() {
     const xs = PS.map(s => get(r, s.key));
     return xs.every(x => x != null && isFinite(x)) ? { ...at(r), v: geomean(xs), per: xs } : null;
   }).filter(Boolean);
-  const spanRows = [...DATA.validate, ...DATA.wall].sort((a, b) => a.time < b.time ? -1 : 1);
-  const spanOf = (r, k) => r.source === 'validate' ? (r.files[k] && r.files[k].span && r.files[k].stockSpan / r.files[k].span)
-    : (r.projects[k] && r.projects[k].oursSpan && r.projects[k].stockSpan / r.projects[k].oursSpan);
-  const wallOf = (r, k) => r.projects[k] && r.projects[k].oursWall && r.projects[k].stockWall / r.projects[k].oursWall;
+  // Wall times: each validation's full builds (files[P].wall), and the earlier daily ground-truth runs.
+  const wallRows = [...DATA.validate, ...DATA.wall].sort((a, b) => a.time < b.time ? -1 : 1);
+  const spanOf = (r, k) => r.files[k] && r.files[k].span && r.files[k].stockSpan / r.files[k].span;
+  const wallOf = (r, k) => { const w = r.source === 'validate' ? r.files[k] && r.files[k].wall && { ours: r.files[k].wall.ours, stock: r.files[k].wall.stock }
+    : r.projects[k] && { ours: r.projects[k].oursWall, stock: r.projects[k].stockWall }; return w && w.ours && w.stock ? w.stock / w.ours : null; };
+  const wallNote = (r, k) => r.source === 'validate' ? (r.files[k] && r.files[k].wall && r.files[k].wall.machine) || '' : 'daily run';
   const memOf = (r, k) => r.files[k] && r.files[k].peakPss && r.files[k].stockPeakPss && r.files[k].peakPss / r.files[k].stockPeakPss;
-  return { e2e, projects, core, mathlib, span: ratio(spanRows, spanOf), wall: ratio(DATA.wall, wallOf), memory: ratio(DATA.validate, memOf),
-    spanOf, wallOf, memOf, spanRows };
+  return { e2e, projects, core, mathlib, span: ratio(DATA.validate, spanOf), wall: ratio(wallRows, wallOf), memory: ratio(DATA.validate, memOf),
+    spanOf, wallOf, wallNote, memOf, wallRows };
 }
 
 function render() {
@@ -353,9 +355,10 @@ function render() {
   // Ratio charts start at 0, with stock's level marked for reference.
   const ratio = { value: times, min: 0, ref: { value: 1, label: 'stock' } };
   c = card(sp, '8-core span, stock ÷ leap', 'Simulated makespan of a full project build on 8 cores, stock\'s over leap\'s; higher is faster.');
-  lineChart(c, S.spanRows.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, S.spanOf(r, s.key) || null])) })), PS, ratio);
-  c = card(sp, 'Wall time on 8 CPUs, stock ÷ leap', 'Full project builds, median of the daily runs, stock\'s over leap\'s; higher is faster.');
-  lineChart(c, DATA.wall.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, S.wallOf(r, s.key) || null])) })), PS, ratio);
+  lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, S.spanOf(r, s.key) || null])) })), PS, ratio);
+  c = card(sp, 'Wall time on 8 CPUs, stock ÷ leap', 'Full project builds, stock\'s time over leap\'s on the same machine; higher is faster.');
+  lineChart(c, S.wallRows.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, S.wallOf(r, s.key) || null])),
+    note: Object.fromEntries(PS.map(s => [s.key, S.wallNote(r, s.key)])) })), PS, ratio);
 
   more(sp, 'Landing guard modules', guards => {
   const c = card(guards, 'Instructions, stock ÷ leap', 'Geometric mean over each project\'s guard modules (bench/file-build/guards.txt).');
