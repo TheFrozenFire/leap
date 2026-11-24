@@ -1582,6 +1582,10 @@ fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn hand_mvar_errors<C: Core>(rt: &mut Rt<H<C>>, mark: &crate::elab::mvar_errors::MVarErrorsMark, term_ref: O) -> R<()> {
     use crate::elab::mvar_errors::ExportedKind;
     let (infos, names) = rt.elab().mvar_errors.since(mark);
+    // Only metavariables the caller's context still declares: a backtracking point can drop one after its registration.
+    let declared = |rt: &mut Rt<H<C>>, id: u32| rt.elab().m.mdecl(id).declared();
+    let infos: Vec<_> = infos.into_iter().filter(|(id, _, _)| declared(rt, *id)).collect();
+    let names: Vec<_> = names.into_iter().filter(|(id, _)| declared(rt, *id)).collect();
     if infos.is_empty() && names.is_empty() {
         return Ok(());
     }
@@ -1608,9 +1612,8 @@ fn hand_mvar_errors<C: Core>(rt: &mut Rt<H<C>>, mark: &crate::elab::mvar_errors:
     let mut pairs = Vec::with_capacity(names.len());
     for (id, n) in names {
         let m = mvar(rt, id);
-        let id = unsafe { Ref::from_raw(ctor_get(m.borrow().raw(), 0)) }.to_owned();
         let n = unsafe { Ref::from_raw(super::syntax::lean_name(&mut rt.host, n)) }.to_owned();
-        pairs.push(Obj::ctor(0, [id, n], 0));
+        pairs.push(Obj::ctor(0, [m, n], 0));
     }
     let state = unsafe { *cell_val(term_ref) };
     let next = call_fn(rt, "Leap.addMVarErrorInfos", vec![unsafe { Obj::from_raw(state) }, Obj::array(objs.into_iter()), Obj::array(pairs.into_iter())])?;

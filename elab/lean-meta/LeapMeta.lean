@@ -773,11 +773,11 @@ def pendingOuts (ts : Term.State) : Array PendingOut :=
 /-- The native term elaborator's registrations of where its metavariables came from, in the caller's term state as
 `registerMVarErrorInfo` and `registerMVarArgName` make them (in registration order), for the caller's
 `logUnassignedUsingErrorInfos`. -/
-def addMVarErrorInfos (s : Term.State) (infos : Array Term.MVarErrorInfo) (argNames : Array (MVarId × Name)) :
+def addMVarErrorInfos (s : Term.State) (infos : Array Term.MVarErrorInfo) (argNames : Array (Expr × Name)) :
     Term.State :=
   { s with
     mvarErrorInfos := infos.foldl (fun l i => i :: l) s.mvarErrorInfos
-    mvarArgNames := argNames.foldl (fun m (k, n) => m.insert k n) s.mvarArgNames }
+    mvarArgNames := argNames.foldl (fun m (e, n) => m.insert e.mvarId! n) s.mvarArgNames }
 
 def mvarErrorHole (mvar : Expr) (ref : Syntax) : Term.MVarErrorInfo :=
   { mvarId := mvar.mvarId!, ref, kind := .hole }
