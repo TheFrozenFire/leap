@@ -60,6 +60,16 @@ fn frame_keeps_lean_and_native_records() {
     check_project(&[("CompPoly", include_str!("fixtures/frame_mixed_records.lean"))]);
 }
 
+/// The matcher a Lean deriving handler registers (`deriving Ord`'s `mkCasesOnSameCtor`) is the module's, for its
+/// importers, as the one a native handler makes is.
+#[test]
+fn derived_matchers_reach_importers() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/deriving_ord_producer.lean")),
+        ("CompPoly", include_str!("fixtures/deriving_ord_importer.lean")),
+    ]);
+}
+
 #[test]
 fn declarations_compile_in_their_own_module() {
     let project = check_project(&[
