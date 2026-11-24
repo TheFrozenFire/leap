@@ -81,13 +81,12 @@ impl Artifacts {
         Header { module: self.names[k].clone(), origin, base: self.base, direct: self.direct[k].iter().map(|(_, d)| d.clone()).collect(), manifest }
     }
 
-    /// Module `k` as the kernel's sections name it: its import closure with each import's kernel section, in canonical
-    /// order, and its direct imports in source order. Every module of the closure is installed in the kernel.
+    /// Module `k` as the kernel's sections name it: the kernel section of each direct import, in source order, repeats
+    /// included. Every direct import is installed in the kernel.
     pub(super) fn native(&self, k: usize) -> crate::kernel::worker::NativeModule {
-        let imports = self.closure(k).into_iter().map(|j| {
+        let imports = self.direct[k].iter().map(|&(j, _)| {
             (j as u32, self.kernel[j].unwrap_or_else(|| panic!("{} imports {}, which the kernel does not have", self.names[k], self.names[j])))
         }).collect();
-        let direct = self.direct[k].iter().map(|&(j, _)| j as u32).collect();
-        crate::kernel::worker::NativeModule { index: k as u32, name: self.names[k].clone(), imports, direct }
+        crate::kernel::worker::NativeModule { index: k as u32, name: self.names[k].clone(), imports }
     }
 }

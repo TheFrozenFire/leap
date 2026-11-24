@@ -29,15 +29,13 @@ fn intern(st: &mut Store, n: WireName) -> Name {
     })
 }
 
-/// A module as the kernel's artifact sections name it: the build's index of the module and its name, its import
-/// closure in canonical order (each import's index and the BLAKE3 of its kernel section) and its direct imports' indices
-/// in source order, repeats included.
+/// A module as the kernel's artifact sections name it: the build's index of the module and its name, and its direct
+/// imports in source order, repeats included (each import's index and the BLAKE3 of its kernel section).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct NativeModule {
     pub index: u32,
     pub name: String,
     pub imports: Vec<(u32, crate::artifact::Hash)>,
-    pub direct: Vec<u32>,
 }
 
 impl NativeModule {
@@ -45,7 +43,7 @@ impl NativeModule {
         let imports: Vec<leap_kernel::parse::artifact::Import> = self.imports.iter()
             .map(|&(module, hash)| leap_kernel::parse::artifact::Import { module, hash }).collect();
         f(&leap_kernel::parse::artifact::Module { index: self.index, name: &self.name, toolchain: crate::artifact::toolchain(),
-            imports: &imports, direct_imports: &self.direct })
+            imports: &imports })
     }
 }
 
@@ -1037,7 +1035,7 @@ mod tests {
 
     /// Module `index` without imports.
     fn native(index: u32) -> NativeModule {
-        NativeModule { index, name: format!("Module{index}"), imports: Vec::new(), direct: Vec::new() }
+        NativeModule { index, name: format!("Module{index}"), imports: Vec::new() }
     }
 
     /// A dependency installed from stock's declarations, a module checked over it, and both installed again by a fresh
@@ -1064,7 +1062,7 @@ mod tests {
         let mut output = output.as_slice();
         for _ in 0..2 { receive::<Response>(&mut output).unwrap().result.unwrap(); }
         let dependency = section(receive::<Response>(&mut output).unwrap().result);
-        let module1 = NativeModule { index: 1, name: "Module1".into(), imports: vec![(0, dependency.0)], direct: vec![0] };
+        let module1 = NativeModule { index: 1, name: "Module1".into(), imports: vec![(0, dependency.0)] };
         let mut second = Vec::new();
         for request in [Request::BeginModule(module1.clone()), Request::Check(Writer::transport(&st, &[&b])), Request::CommitModule(Provenance::Source), Request::Quit] {
             send(&mut second, &request).unwrap();
