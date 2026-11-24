@@ -217,7 +217,7 @@ for n in os.listdir('/tmp'):
 # other slots), whose they may be, of these only the build directories of worktrees in which no process runs (its
 # working directory or executable there) go: a shared VM serves dozens of checkouts a day, each with its own build.
 # Leap-elab's work directories stay while BUSY, and otherwise are left over.
-FLOOR, RECENT = int(os.environ['FLOOR']), 6 * 3600
+FLOOR, RECENT = int(os.environ.get('FLOOR', 35)), 6 * 3600
 busy = os.environ.get('BUSY') == '1'
 running = set()
 for pid in filter(str.isdigit, os.listdir('/proc')):
