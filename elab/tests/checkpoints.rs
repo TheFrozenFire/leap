@@ -240,12 +240,12 @@ fn lean_code_goes_on_after_native_backtracking_drops_its_declarations() {
 /// module fails with the command's own error.
 #[test]
 fn structure_handlers_take_their_command_records() {
-    let project = fixture(&[("CompPoly", include_str!("fixtures/structure_handler_records.lean"))]);
+    // The module fails, so it is no reference of its own: it is compared with the pinned project's.
+    let project = fixture_on_stock(&[("CompPoly", include_str!("fixtures/structure_handler_records.lean"))], &["CompPoly"]);
     let out = project.0.join("out");
-    let stderr = run_build(&project, &out, &[]);
-    let status = std::fs::read_to_string(out.join("status.jsonl")).unwrap();
-    let row: serde_json::Value = serde_json::from_str(status.lines().next().unwrap()).unwrap();
-    assert_eq!(row["status"], "failed", "{status}\n{stderr}");
+    let stderr = run_build(&project, &out, "CompPoly", &[]);
+    let row = rows(&out).into_iter().find(|r| r["module"] == "CompPoly").unwrap_or_else(|| panic!("{stderr}"));
+    assert_eq!(row["status"], "failed", "{row}\n{stderr}");
     let reason = row["reason"].as_str().unwrap();
     assert!(reason.starts_with("Type mismatch") && !reason.contains("meta layer"), "{reason}");
 }
