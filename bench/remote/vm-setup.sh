@@ -221,9 +221,9 @@ for n in os.listdir('/tmp'):
 # The candidates by what removing them costs: left-over work directories, job outputs, /tmp, ~/validate and stale
 # build targets first (tier 0), leap-elab's other cache files (1); kernel bases, dependency snapshots and native
 # objects (2) cost minutes of compute each time a job finds them gone. Tier 2 goes only when the disk would otherwise
-# stay below what a lease needs (FLOOR), and only entries unused for six hours: one in active use stays,
-# and a VM that cannot keep its active ones above the floor needs a bigger disk, not rebuilds. Entries of tiers 0 and 1
-# used in the last six hours go likewise only below the floor; while another job runs on the VM (BUSY, a shared VM's
+# stay below what a lease needs (FLOOR), entries unused for six hours first; those used since go last, least recently
+# used first, and only while no other job runs on the VM (a lease refused for want of disk costs more than the next job
+# making one again). Entries of tiers 0 and 1 used in the last six hours go likewise only below the floor; while another job runs on the VM (BUSY, a shared VM's
 # other slots), whose they may be, of these only the build directories of worktrees in which no process runs (its
 # working directory or executable there) go: a shared VM serves dozens of checkouts a day, each with its own build.
 # Leap-elab's work directories stay while BUSY, and otherwise are left over.
@@ -249,7 +249,7 @@ def tier(p):
 
 
 before, removed, now = free(), 0, time.time()
-passes = [(TARGET, (0, 1), False), (FLOOR, (2,), False), (FLOOR, (0, 1), True)]
+passes = [(TARGET, (0, 1), False), (FLOOR, (2,), False), (FLOOR, (0, 1), True)] + ([] if busy else [(FLOOR, (2,), True)])
 for target, tiers, recent in passes:
     for t, p in sorted(cands, key=lambda c: (tier(c[1]), not c[1].startswith(WORK), c[0])):
         if free() >= target:
