@@ -45,6 +45,8 @@ pub(super) struct StructureView {
     name: Name,
     pub reference: Syntax,
     pub(super) ctor: Name,
+    /// The constructor's `CtorView.ref`: its name, or the structure's name when it has none.
+    ctor_ref: Syntax,
     parents: Vec<StructureParentView>,
     legacy_result: Option<Syntax>,
     pub(super) fields: Vec<StructureFieldView>,
@@ -89,6 +91,8 @@ struct Constructor {
     name: Name,
     ty: Expr,
     binders: Vec<(usize, BI)>,
+    /// The constructor's syntax (`CtorView.ref`), the declaration's for a structure's.
+    reference: Syntax,
 }
 
 /// An inherited structure and its constructor-valued local.
@@ -342,7 +346,8 @@ impl<C: Core> Elab<C> {
                         t = me.check_ctor_param_occs(t, &inds, &params)?;
                         let ctx = me.m.lctx();
                         let (_, result) = me.m.forall_telescope_reducing(t);
-                        let result_check = me.check_ctor_result(cname, ind, result);
+                        // `throwNamedErrorAt ctorType`.
+                        let result_check = me.with_ref(cty_stx.as_ref().expect("a constructor type"), |me| me.check_ctor_result(cname, ind, result));
                         me.m.set_lctx(ctx);
                         result_check?;
                     }
@@ -360,7 +365,7 @@ impl<C: Core> Elab<C> {
                 let cty = self.m.mk_forall(&xs, t)?;
                 let cty = self.reorder_ctor_args(cty, ind)?;
                 self.m.set_lctx(lctx);
-                ctors.push(Constructor { name: cname, ty: cty, binders });
+                ctors.push(Constructor { name: cname, ty: cty, binders, reference: c.clone() });
             }
             ctors_of.push(ctors);
         }
@@ -804,7 +809,7 @@ impl<C: Core> Elab<C> {
         members.state.parent_locals = members.parent_locals;
         members.state.ancestors = members.ancestors;
         self.m.set_lctx(lctx);
-        Ok((Constructor { name: cname, ty: t, binders: overrides }, members.state))
+        Ok((Constructor { name: cname, ty: t, binders: overrides, reference: view.ctor_ref.clone() }, members.state))
     }
 
     /// `t` with the domain of its `i`-th binder `autoParam.{u} d c` for each `(i, c, u)`.

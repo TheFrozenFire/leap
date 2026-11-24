@@ -10,6 +10,8 @@ pub enum MsgData {
     Text(String),
     /// `MessageData.ofExpr`.
     Expr(Expr),
+    /// `MessageData.ofLevel`.
+    Level(crate::level::Level),
     /// `MessageData.ofGoal` of a metavariable.
     Goal(u32),
     /// `MessageData.ofConstName`.
@@ -149,6 +151,7 @@ impl MsgData {
     pub fn roots(&self, st: &mut crate::env::Store, out: &mut Vec<Expr>) {
         match self {
             MsgData::Expr(e) | MsgData::InlineExpr(e) | MsgData::InlineExprTrailing(e) | MsgData::Indent(e) => out.push(*e),
+            MsgData::Level(l) => out.push(st.sort(*l)),
             MsgData::HasTypeButIsExpected(a, b) => out.extend([*a, *b]),
             MsgData::Goal(g) => out.push(st.mvar(*g)),
             MsgData::ExprArray(es) => out.extend(es),
@@ -160,11 +163,13 @@ impl MsgData {
     }
 
     /// The engine's rendering, for its own error matching and debugging: terms shown by `show`.
-    pub fn render(&self, show: &mut impl FnMut(Expr) -> String, names: &crate::name::Names, out: &mut String) {
+    pub fn render(&self, show: &mut impl FnMut(Expr) -> String, st: &crate::env::Store, out: &mut String) {
+        let names = &st.names;
         match self {
             MsgData::Text(s) => out.push_str(s),
             MsgData::Captured(msg) => out.push_str(msg),
             MsgData::Expr(e) => out.push_str(&show(*e)),
+            MsgData::Level(l) => out.push_str(&st.lv.display(names, *l)),
             MsgData::InlineExpr(e) => {
                 out.push_str(" `");
                 out.push_str(&show(*e));
@@ -180,10 +185,10 @@ impl MsgData {
             MsgData::Line => out.push('\n'),
             MsgData::Nest(k, m) => {
                 let mut inner = String::new();
-                m.render(show, names, &mut inner);
+                m.render(show, st, &mut inner);
                 out.push_str(&inner.replace('\n', &format!("\n{}", " ".repeat(*k as usize))));
             }
-            MsgData::Compose(ms) => ms.iter().for_each(|m| m.render(show, names, out)),
+            MsgData::Compose(ms) => ms.iter().for_each(|m| m.render(show, st, out)),
             MsgData::Indent(e) => {
                 out.push_str("\n  ");
                 out.push_str(&show(*e));
@@ -193,13 +198,13 @@ impl MsgData {
             }
             MsgData::Note(ms) => {
                 out.push_str("\n\nNote: ");
-                ms.iter().for_each(|m| m.render(show, names, out));
+                ms.iter().for_each(|m| m.render(show, st, out));
             }
             MsgData::Hint(s) => {
                 out.push_str("\n\nHint: ");
                 out.push_str(s);
             }
-            MsgData::Tagged(_, m) => m.render(show, names, out),
+            MsgData::Tagged(_, m) => m.render(show, st, out),
             MsgData::ExprArray(es) => {
                 out.push('#');
                 render_array(es.iter().map(|&e| Some(e)), show, out);

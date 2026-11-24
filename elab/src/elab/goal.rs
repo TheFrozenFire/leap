@@ -982,6 +982,10 @@ mod intro_tests {
         assert!(empty.is_empty());
         assert_eq!(unchanged, next);
         el.m.assign(next, s[&el.m.fvar_id(y)]);
+        // The proof names Lean's FVarId of `y`, which each context reads as its own declaration.
+        assert_eq!(el.m.lctx(), ctx);
+        assert_eq!(el.m.instantiate_mvars(goal), s[&el.m.fvar_id(y)]);
+        el.m.set_lctx(original);
         let proof = el.m.instantiate_mvars(goal);
         assert_eq!(proof, y);
         let original_y = el.m.fvar_id(y);

@@ -506,15 +506,15 @@ fn retracting_unseen_bindings_matches_a_full_scan() {
 fn restoring_a_view_keeps_the_epochs_of_the_branch_it_drops() {
     let mut exts = Exts::default();
     let module = Name(2);
-    let base = exts.enter_constants_epoch(module, 0, &[Name(10)]);
+    let base = exts.enter_constants_epoch(module, 0, &[(Name(10), None)]);
     let saved = checkpoint(&mut exts);
-    let dropped = exts.enter_constants_epoch(module, base, &[Name(11)]);
-    let dropped_tip = exts.enter_constants_epoch(module, dropped, &[Name(12)]);
+    let dropped = exts.enter_constants_epoch(module, base, &[(Name(11), None)]);
+    let dropped_tip = exts.enter_constants_epoch(module, dropped, &[(Name(12), None)]);
     restore_checkpoint(&mut exts, Some(&saved));
     assert_eq!(exts.current_epoch, base);
-    let after = exts.enter_constants_epoch(module, base, &[Name(13)]);
+    let after = exts.enter_constants_epoch(module, base, &[(Name(13), None)]);
     assert!(after > dropped_tip);
-    let resumed = exts.enter_constants_epoch(module, dropped_tip, &[Name(14)]);
+    let resumed = exts.enter_constants_epoch(module, dropped_tip, &[(Name(14), None)]);
     assert!(exts.sees_epoch(resumed, dropped) && exts.sees_epoch(resumed, base) && !exts.sees_epoch(resumed, after));
     assert!(!exts.sees_epoch(after, dropped) && exts.sees_epoch(after, base));
 }
