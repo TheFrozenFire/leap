@@ -101,7 +101,9 @@ summary { cursor: pointer; color: var(--ink-2); font-size: 12.5px; }
   <h2>Memory against stock</h2>
   <h3 style="margin:0 0 8px">Peak PSS of full project builds (GiB)</h3>
   <div class="grid small" id="memory"></div>
-  <h3 style="margin:16px 0 8px">Peak memory of the landing guard closures (GiB; anonymous memory of the build's cgroup)</h3>
+  <h3 style="margin:16px 0 8px">Peak PSS of the landing guard closures' builds (GiB; the process tree, file-backed pages such as mapped .olean files included)</h3>
+  <div class="grid small" id="guardpss"></div>
+  <h3 style="margin:16px 0 8px">Peak anonymous memory of the landing guard closures' builds (GiB; the build's cgroup, file-backed pages excluded)</h3>
   <div class="grid small" id="guardmem"></div>
 </main>
 <script>
@@ -239,6 +241,11 @@ function card(parent, title, sub) {
 }
 
 const short = r => `${(r.revision || '').slice(0, 9)}`;
+// A result's sources ('validate/RUN' or 'RUN/PART', with each one's revision and completion time), as 'REV, DATE (PART)'.
+const sourceText = (r, used) => Object.keys(used || {}).sort().map(k => {
+  const s = r.sources[k], part = k.startsWith('validate/') ? 'validation' : `${k.split('/')[1]} part`;
+  return `${s.revision.slice(0, 9)}, ${fmtDate(Date.parse(s.time))} (${part})`;
+}).join('; ');
 const row = (r, values, note) => ({ t: Date.parse(r.time), label: short(r), values, note });
 const latest = (list, f) => { for (let i = list.length - 1; i >= 0; i--) { const v = f(list[i]); if (v != null) return [v, list[i]]; } return [null, null]; };
 const share = f => f ? 100 * f[0] / f[1] : null;
@@ -261,26 +268,28 @@ function render() {
     es, { min: 0, value: pct, tick: v => v + '%', height: 180 });
   if (le) {
     const det = el('details', { open: '' }, c);
-    el('summary', {}, det, `Per package at ${short(le)} with dependency run ${le.deps}`);
+    el('summary', {}, det, 'Per package, each from its most recent result');
     const tb = el('table', {}, det), hr = el('tr', {}, el('thead', {}, tb));
-    for (const [h, n] of [['package', 0], ['modules', 1], ['built on own imports', 1], ['compatible', 1], ['ours end to end', 1]]) el('th', n ? { class: 'n' } : {}, hr, h);
+    for (const [h, n] of [['package', 0], ['modules', 1], ['built on own imports', 1], ['compatible', 1], ['ours end to end', 1], ['data from', 0]]) el('th', n ? { class: 'n' } : {}, hr, h);
     const body = el('tbody', {}, tb);
     for (const [k, x] of Object.entries(le.packages).sort((a, b) => b[1].total - a[1].total)) {
       const tr = el('tr', {}, body);
       el('td', {}, tr, k);
       for (const f of ['total', 'built', 'compatible', 'e2e']) el('td', { class: 'n' }, tr, fmt(x[f]));
+      el('td', {}, tr, sourceText(le, x.sources));
     }
     const roots = el('details', {}, c);
     el('summary', {}, roots, 'Blocking roots, by closure modules blocked');
     const box = el('div', {}, roots);
     fetch('aeneas-e2e.json', { cache: 'no-cache' }).then(r => r.json()).then(b => {
       const t = el('table', {}, box), h2 = el('tr', {}, el('thead', {}, t));
-      for (const [h, n] of [['module', 0], ['package', 0], ['blocks', 1], ['ready', 0], ['status', 0], ['reason', 0]]) el('th', n ? { class: 'n' } : {}, h2, h);
+      for (const [h, n] of [['module', 0], ['package', 0], ['blocks', 1], ['ready', 0], ['status', 0], ['reason', 0], ['data from', 0]]) el('th', n ? { class: 'n' } : {}, h2, h);
       const tbody = el('tbody', {}, t);
       for (const x of b.roots.slice(0, 25)) {
         const tr = el('tr', {}, tbody);
         el('td', { class: 'mono' }, tr, x.module); el('td', {}, tr, x.package); el('td', { class: 'n' }, tr, fmt(x.blocks));
         el('td', {}, tr, x.ready ? 'yes' : ''); el('td', {}, tr, x.status + (x.stage ? ` (${x.stage})` : '')); el('td', { title: x.reason || '' }, tr, (x.reason || '').length > 100 ? x.reason.slice(0, 100) + '…' : x.reason || '');
+        el('td', { style: 'white-space:nowrap' }, tr, x.source ? sourceText(b, { [x.source]: 1 }) : '');
       }
       el('a', { href: 'aeneas-e2e.json' }, el('p', { class: 'sub' }, box), `All ${b.roots.length} roots (aeneas-e2e.json)`);
     });
@@ -326,13 +335,15 @@ function render() {
 
   // Ours against stock, per project, as small multiples.
   function versus(boxId, list, get, unit, opt = {}) {
+    // The latest run of each side, for the ratio, is the latest run that measured both.
     const box = document.getElementById(boxId); box.replaceChildren();
     for (const [k, n] of PROJECTS) {
       const cc = card(box, n);
       const s = [{ key: 'ours', name: 'leap', color: '--s1' }, { key: 'stock', name: 'stock', color: '--stock', dash: true }];
-      const [o, or] = latest(opt.all || list, r => get(r, k, 'ours')), [st] = latest(opt.all || list, r => get(r, k, 'stock'));
+      const [o] = latest(opt.all || list, r => get(r, k, 'ours')), [st] = latest(opt.all || list, r => get(r, k, 'stock'));
+      const [both] = latest(opt.all || list, r => get(r, k, 'ours') != null && get(r, k, 'stock') != null ? [get(r, k, 'ours'), get(r, k, 'stock')] : null);
       const items = [{ label: 'leap', color: '--s1', value: o != null ? opt.value(o) : '–' }, { label: 'stock', color: '--stock', value: st != null ? opt.value(st) : '–' }];
-      if (o != null && st != null) items.push({ label: opt.ratioLabel, value: opt.ratio(o, st) });
+      if (both) items.push({ label: opt.ratioLabel, value: opt.ratio(...both) });
       tiles(cc, items);
       lineChart(cc, list.map(r => row(r, { ours: get(r, k, 'ours'), stock: get(r, k, 'stock') }, { ours: opt.note ? opt.note(r) : '', stock: '' })), s, { value: opt.value, height: 150, zero: true });
     }
@@ -373,6 +384,8 @@ function render() {
     }
   }
 
+  versus('guardpss', V, (r, k, side) => r.guards[k] ? r.guards[k][side === 'ours' ? 'peakPss' : 'stockPeakPss'] / 2 ** 30 || null : null, 'GiB',
+    { all: DATA.validate, value: v => fmt(v, 2), ratioLabel: 'leap ÷ stock', ratio: (o, s) => `${fmt(o / s, 2)}×` });
   versus('guardmem', V, (r, k, side) => r.guards[k] ? r.guards[k][side === 'ours' ? 'peakCgroup' : 'stockPeakCgroup'] / 2 ** 30 || null : null, 'GiB',
     { all: DATA.validate, value: v => fmt(v, 2), ratioLabel: 'leap ÷ stock', ratio: (o, s) => `${fmt(o / s, 2)}×` });
 }

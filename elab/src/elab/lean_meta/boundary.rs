@@ -1931,6 +1931,7 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// Its info trees and parser entries are the caller's.
 fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::stx::Stx) -> R<crate::meta::R<Option<crate::kernel::report::Report>>> {
     let s_ref = a[2] as O;
+    super::take_up_before_native(rt, s_ref)?;
     let state = super::env::State::retain(unsafe { *cell_val(s_ref) });
     // The command elaborates in the caller's environment: what Lean code added that it no longer sees is gone
     // (`#eval` runs its action after dropping its `_eval`; the engine does not see its constants, `enter_caller`), and

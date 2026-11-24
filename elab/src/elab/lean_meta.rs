@@ -818,16 +818,8 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
             Vec::new()
         };
         taken.extend(rest.iter().filter(|c| KEPT_RECORDED_EXTENSIONS.contains(&c.0.as_str())).cloned());
-        let names = env::State(lean_rt::prims::array::mk_array(&taken.iter().map(|&(_, o, _)| {
-            inc(o);
-            o
-        }).collect::<Vec<_>>()));
-        let since = rt.elab().command_records;
-        let recent = env::recent_entries(rt, since).map_err(tr)?;
-        inc(env1);
-        let out = env::State(rt.call(rt.host.fns.new_records, &[env0_root.argument(rt, rt.host.fns.new_records, 0), env1 as u64,
-            names.argument(rt, rt.host.fns.new_records, 2), recent.argument(rt, rt.host.fns.new_records, 3), bx(0) as u64]).map_err(tr)? as O);
-        let arr = ctor_get(out.0, 0);
+        let out = new_records(rt, env0_root, env1, &taken).map_err(tr)?;
+        let arr = out.0;
         // A local attribute changes the scoped state without producing a persistent entry. No
         // record will replay that change. Keep the state until the corresponding scope pops.
         let mut registered_hints = 0;
@@ -878,14 +870,65 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
         }
         carried.extend(replayed.into_iter().map(|(_, idx)| idx));
         env::carry(rt, env1, &carried).map_err(tr)?;
-        let recs = (0..array_size(arr)).map(|i| {
-            let pair = array_get(arr, i);
+        Ok(lean_records(&out))
+    }
+}
+
+/// The records (`Leap.newRecords`'s array, owned) of what Lean code changed from `env0_root` to `env1` (borrowed)
+/// in the extensions `taken`, besides those of the records logged since the command began.
+fn new_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State, env1: O, taken: &[(String, O, usize)]) -> lean_rt::interp::R<env::State> {
+    let names = env::State(lean_rt::prims::array::mk_array(&taken.iter().map(|&(_, o, _)| {
+        inc(o);
+        o
+    }).collect::<Vec<_>>()));
+    let since = rt.elab().command_records;
+    let recent = env::recent_entries(rt, since)?;
+    inc(env1);
+    let f = rt.host.fns.new_records;
+    let out = env::State(rt.call(f, &[env0_root.argument(rt, f, 0), env1 as u64, names.argument(rt, f, 2),
+        recent.argument(rt, f, 3), bx(0) as u64])? as O);
+    let arr = unsafe { ctor_get(out.0, 0) };
+    inc(arr);
+    Ok(env::State(arr))
+}
+
+/// The records of `newRecords`' array `arr`.
+fn lean_records(arr: &env::State) -> Vec<LeanRecord> {
+    unsafe {
+        (0..array_size(arr.0)).map(|i| {
+            let pair = array_get(arr.0, i);
             let entries = ctor_get(pair, 1);
             inc(entries);
             LeanRecord { record: str_ref(ctor_get(pair, 0)).to_string(), entries: frame::Owned(entries) }
-        }).collect();
-        Ok(recs)
+        }).collect()
     }
+}
+
+/// Lean code with the state reference `state_ref` (a `Core.State`'s or a `Command.State`'s) hands control to native
+/// work: the records of the entries it added to the module's environment that the module has not taken are the
+/// module's from now on, before the work's own, as Lean's environment has them before the entries the work adds. They
+/// are in a layer of their own at a new constants epoch of the caller's environment (`layers::leave_into`), which
+/// they leave with when Lean code goes back to an earlier environment; its frame's take-up finds them logged.
+pub(super) fn take_up_before_native<C: Core>(rt: &mut Rt<MetaHost<C>>, state_ref: O) -> lean_rt::interp::R<()> {
+    if !file_build() || !rt.host.realizing.is_empty() { return Ok(()); }
+    let env = unsafe { ctor_get(*cell_val(state_ref), 0) };
+    if !env::engine_environment(env) { return Ok(()); }
+    let module = rt.elab().module;
+    let env0 = env::environment(rt, module)?;
+    if env == env0.0 { return Ok(()); }
+    let mut taken = Vec::new();
+    for c in env::changed_extensions(rt, env0.0, env)? {
+        if record_extension(rt, &c.0)? || KEPT_RECORDED_EXTENSIONS.contains(&c.0.as_str()) { taken.push(c); }
+    }
+    if taken.is_empty() { return Ok(()); }
+    let versions = env::synced_versions(rt, env)?;
+    let out = new_records(rt, &env0, env, &taken)?;
+    if unsafe { array_size(out.0) } == 0 { return Ok(()); }
+    let layer = layers::enter(rt);
+    let taken_up = rt.elab().take_records(lean_records(&out));
+    env::hold_logged(rt, &versions);
+    layers::leave_into(rt, layer, state_ref)?;
+    taken_up.map_err(|x| Trap(format!("meta layer: Lean code's records before native work: {x:?}")))
 }
 
 /// Whether the engine takes up extension `name`'s entries as records (`LeapMeta.recordExtensions`).

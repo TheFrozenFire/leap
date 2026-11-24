@@ -342,6 +342,7 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     let env = unsafe { ctor_get(*cell_val(state), 0) };
     if env::engine_environment(env) {
         super::layers::drop_unseen(rt, 0, env).map_err(lean_rt::interp::Trap)?;
+        super::take_up_before_native(rt, state)?;
     }
     let opts = rt.call_borrowing(rt.host.fns.core_options, &[ctx as u64])? as O;
     let outer = rt.host.core_state.replace(Some(state));

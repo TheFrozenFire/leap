@@ -121,6 +121,15 @@ fn derived_matchers_reach_importers() {
     ]);
 }
 
+/// A frame's Lean and native records reach importers in the order they were made.
+#[test]
+fn frame_order_reaches_importers() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/frame_order_producer.lean")),
+        ("CompPoly", include_str!("fixtures/frame_order_importer.lean")),
+    ]);
+}
+
 #[test]
 fn declarations_compile_in_their_own_module() {
     let project = check_project(&[
