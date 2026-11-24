@@ -261,20 +261,22 @@ fn check_binding_context() {
 }
 
 #[test]
-fn skipped_ranges_share_words_and_restore_membership() {
-    let mut bitmap = Skipped::default();
+fn id_set_ranges_share_words_and_restore_membership() {
+    let mut bitmap = IdSet::default();
     let mut expected = FxHashSet::default();
     for (start, end) in [(0, 0), (0, 63), (63, 64), (64, 65), (127, 257), (1023, 5000)] {
         bitmap.insert_range(start, end);
         expected.extend(start..end);
+        assert_eq!(bitmap.len(), expected.len());
         let saved = bitmap.clone();
         for id in (0..5100).step_by(3) {
-            bitmap.remove(&id);
+            assert_eq!(bitmap.remove(&id), expected.contains(&id));
         }
         for id in 0..5100 {
             assert_eq!(bitmap.contains(&id), expected.contains(&id) && id % 3 != 0);
             assert_eq!(saved.contains(&id), expected.contains(&id));
         }
+        assert_eq!(bitmap.len(), expected.iter().filter(|&&id| id % 3 != 0).count());
         bitmap = saved;
     }
     let saved = bitmap.clone();
@@ -284,6 +286,29 @@ fn skipped_ranges_share_words_and_restore_membership() {
         assert_eq!(saved.contains(&id), expected.contains(&id));
     }
     assert!(!bitmap.contains(&65537));
+    assert_eq!(bitmap.len(), 65537);
+    assert_eq!(saved.len(), expected.len());
+}
+
+#[test]
+fn id_set_inserts_and_iterates_in_order() {
+    let mut set = IdSet::default();
+    let ids = [5000u32, 3, 64, 0, 63, 129, 4999, 3];
+    for &id in &ids {
+        let fresh = !set.contains(&id);
+        assert_eq!(set.insert(id), fresh);
+    }
+    let saved = set.clone();
+    assert_eq!(set.iter().collect::<Vec<_>>(), vec![0, 3, 63, 64, 129, 4999, 5000]);
+    assert_eq!(set.len(), 7);
+    assert!(set.remove(&64));
+    assert!(!set.remove(&64));
+    assert!(!set.remove(&70000));
+    assert!(set.insert(70000));
+    assert_eq!(set.iter().collect::<Vec<_>>(), vec![0, 3, 63, 129, 4999, 5000, 70000]);
+    assert_eq!(set.len(), 7);
+    assert_eq!(saved.iter().collect::<Vec<_>>(), vec![0, 3, 63, 64, 129, 4999, 5000]);
+    assert_eq!(IdSet::default().iter().count(), 0);
 }
 
 #[test]
