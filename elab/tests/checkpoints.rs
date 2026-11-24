@@ -41,6 +41,20 @@ fn backtracking_lean_code_sees_what_it_kept() {
     check_project(&[("CompPoly", include_str!("fixtures/epoch_backtracking.lean"))]);
 }
 
+/// Lean code that restores the state from before a cached auxiliary theorem and makes it again gets one its restored
+/// environment has, in a declaration's tactic and in a command.
+#[test]
+fn restored_lean_code_remakes_cached_aux_theorem() {
+    check_project(&[("CompPoly", include_str!("fixtures/aux_theorem_restore.lean"))]);
+}
+
+/// Lean code that makes a cached auxiliary theorem, makes it again in a state from before it and returns to the later
+/// state finds the first one there, and the proof using it checks.
+#[test]
+fn returning_lean_code_finds_its_aux_theorem() {
+    check_project(&[("CompPoly", include_str!("fixtures/aux_theorem_forward.lean"))]);
+}
+
 /// A file that sets `Elab.async` itself runs Lean code outside the native elaborator's frames (its linters' tasks).
 #[test]
 fn file_setting_elab_async_builds() {

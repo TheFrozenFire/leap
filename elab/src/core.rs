@@ -71,6 +71,12 @@ pub trait Core: 'static {
     fn find(&self, n: Name) -> Option<&Const>;
     fn const_kind(&self, n: Name) -> Option<&Kind>;
     fn is_hidden(&self, n: Name) -> bool;
+    /// See `Meta::branch_hides`.
+    fn branch_hides(&self, n: Name) -> bool;
+    /// See `Meta::unhide_branch`.
+    fn unhide_branch(&mut self, n: Name);
+    /// See `Meta::replace_branch_hidden`.
+    fn replace_branch_hidden(&mut self, hidden: crate::meta::BranchHidden) -> crate::meta::BranchHidden;
     /// See `Meta::finds_imported`.
     fn finds_imported(&self, n: Name) -> bool;
     /// See `Meta::find_revision`.
@@ -591,6 +597,15 @@ impl Core for Meta {
     }
     fn is_hidden(&self, n: Name) -> bool {
         Meta::is_hidden(self, n)
+    }
+    fn branch_hides(&self, n: Name) -> bool {
+        Meta::branch_hides(self, n)
+    }
+    fn replace_branch_hidden(&mut self, hidden: crate::meta::BranchHidden) -> crate::meta::BranchHidden {
+        Meta::replace_branch_hidden(self, hidden)
+    }
+    fn unhide_branch(&mut self, n: Name) {
+        Meta::unhide_branch(self, n)
     }
     fn finds_imported(&self, n: Name) -> bool {
         Meta::finds_imported(self, n)

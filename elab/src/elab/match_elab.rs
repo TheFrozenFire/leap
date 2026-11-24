@@ -1389,7 +1389,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `setMVarUserNamesAt`: a pattern variable left as an unnamed metavariable, an argument of an
     /// application `f … ?m`, takes the name of `f`'s parameter there (with a fresh macro scope), the first such
     /// application found naming it.
-    fn set_mvar_user_names_at(&mut self, e: Expr, targets: &[Expr], names: &mut Vec<(Expr, Name)>, seen: &mut std::collections::HashSet<Expr>) -> R<()> {
+    pub(super) fn set_mvar_user_names_at(&mut self, e: Expr, targets: &[Expr], names: &mut Vec<(Expr, Name)>, seen: &mut std::collections::HashSet<Expr>) -> R<()> {
         let e = self.m.instantiate_mvars(e);
         if !seen.insert(e) {
             return Ok(());
