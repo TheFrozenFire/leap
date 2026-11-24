@@ -779,3 +779,10 @@ fn check_project(files: &[(&str, &str)]) -> Project {
     assert_eq!(statuses(&out, &stderr), modules, "{stderr}");
     project
 }
+
+/// `set_option genSizeOfSpec false` keeps the `SizeOf` instance and leaves out the constructors' `sizeOf_spec`
+/// theorems, as stock's `mkSizeOfInstances` does.
+#[test]
+fn size_of_spec_theorems_follow_gen_size_of_spec() {
+    check_project(&[("CompPoly", include_str!("fixtures/size_of_spec_option.lean"))]);
+}

@@ -132,6 +132,8 @@ impl HintSuggestion {
 pub enum InstanceNote {
     Text(&'static str),
     Lean(lean_rt::obj::Obj),
+    /// `elabNumLit`'s: the numeral and the type it is expected at.
+    Numeral(String, Expr),
 }
 
 impl std::fmt::Debug for InstanceNote {
@@ -139,6 +141,7 @@ impl std::fmt::Debug for InstanceNote {
         match self {
             Self::Text(s) => f.debug_tuple("Text").field(s).finish(),
             Self::Lean(_) => f.write_str("MessageData"),
+            Self::Numeral(v, e) => f.debug_tuple("Numeral").field(v).field(e).finish(),
         }
     }
 }
@@ -746,6 +749,8 @@ pub struct Opts {
     pub gen_ctor_idx: bool,
     /// `genSizeOf`
     pub gen_size_of: bool,
+    /// `genSizeOfSpec`
+    pub gen_size_of_spec: bool,
     /// `genInjectivity`
     pub gen_injectivity: bool,
     /// `bootstrap.genMatcherCode`
@@ -822,6 +827,7 @@ impl Default for Opts {
             trace_instance_name: false,
             gen_ctor_idx: true,
             gen_size_of: true,
+            gen_size_of_spec: true,
             gen_injectivity: true,
             bootstrap_gen_matcher_code: true,
             backward_linear_no_confusion_type: true,
@@ -926,6 +932,7 @@ impl Opts {
             "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
             "genCtorIdx" => self.gen_ctor_idx = on,
             "genSizeOf" => self.gen_size_of = on,
+            "genSizeOfSpec" => self.gen_size_of_spec = on,
             "genInjectivity" => self.gen_injectivity = on,
             "bootstrap.genMatcherCode" => self.bootstrap_gen_matcher_code = on,
             "backward.linearNoConfusionType" => self.backward_linear_no_confusion_type = on,

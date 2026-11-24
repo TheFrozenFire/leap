@@ -1007,11 +1007,22 @@ impl<C: Core> Elab<C> {
             InstanceFailure::Types => "synthesized instance has an unexpected type",
             InstanceFailure::Stuck => "typeclass instance problem is stuck",
         });
-        if let Some(crate::meta::InstanceNote::Text(s)) = note {
-            text.push('\n');
-            text.push_str(s);
+        // A numeral's note shows its expected type as the message's terms are shown, instantiated.
+        let note = note.map(|n| match n {
+            crate::meta::InstanceNote::Numeral(v, ty) => crate::meta::InstanceNote::Numeral(v.clone(), self.m.instantiate_mvars(*ty)),
+            other => other.clone(),
+        });
+        match &note {
+            Some(crate::meta::InstanceNote::Text(s)) => {
+                text.push('\n');
+                text.push_str(s);
+            }
+            Some(crate::meta::InstanceNote::Numeral(v, ty)) => {
+                text.push_str(&format!("\nnumerals are polymorphic in Lean, but the numeral `{v}` cannot be used in a context where the expected type is\n  {}\ndue to the absence of the instance above", self.show(*ty)));
+            }
+            _ => {}
         }
-        let msg = crate::meta::Msg::Instance { kind, args, note: note.cloned() };
+        let msg = crate::meta::Msg::Instance { kind, args, note };
         Ex::Error(self.structured_message(text, msg))
     }
 
