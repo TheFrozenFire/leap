@@ -1565,9 +1565,10 @@ impl<C: Core> Elab<C> {
     pub(super) fn add_constructions(
         &mut self, types: &[Name], exported: crate::modules::Exported, index_export: crate::modules::Exported,
     ) -> R<()> {
-        let has_unit = self.m.find(self.m.k().punit).is_some();
+        let public = !self.m.st_ref().names.is_private(types[0]);
+        let has_unit = self.constructions_see(self.m.k().punit, public);
         let prod = self.m.n("Prod");
-        let has_prod = self.m.find(prod).is_some();
+        let has_prod = self.constructions_see(prod, public);
         for &ind in types {
             self.add_type_constructions(ind, exported, index_export)?;
             if has_unit && has_prod {
@@ -1624,14 +1625,21 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// `mkAuxConstructions`' `env.contains n` under `elabInductiveViews`' `withExporting (isExporting := !isPrivateName
+    /// declName)`: for a public type of a `module` file, the public environment, without privately imported modules.
+    fn constructions_see(&self, n: Name, public: bool) -> bool {
+        if self.module_file && public { self.m.contains_public(n) } else { self.m.find(n).is_some() }
+    }
+
     /// The constructions of `add_constructions` for one type `ind`, up to its `noConfusion`.
     fn add_type_constructions(
         &mut self, ind: Name, exported: crate::modules::Exported, index_export: crate::modules::Exported,
     ) -> R<()> {
-        let has_unit = self.m.find(self.m.k().punit).is_some();
-        let has_eq = self.m.find(self.m.k().eq).is_some();
-        let has_heq = self.m.find(self.m.k().heq).is_some();
-        let has_nat = self.m.find(self.m.k().nat).is_some();
+        let public = !self.m.st_ref().names.is_private(ind);
+        let has_unit = self.constructions_see(self.m.k().punit, public);
+        let has_eq = self.constructions_see(self.m.k().eq, public);
+        let has_heq = self.constructions_see(self.m.k().heq, public);
+        let has_nat = self.constructions_see(self.m.k().nat, public);
         if has_unit {
             let c = self.mk_cases_on(ind)?;
             self.add_derived(c, exported, &["reducible", "auxRecursor"])?;
@@ -2057,8 +2065,9 @@ impl<C: Core> Elab<C> {
                 }
                 return if super::lean_meta::in_file_build() { self.other_attr(decl, inst, &name) } else { Ok(()) };
             }
-            // Documentation is added by the declaration's documentation handler.
-            "inherit_doc" => return Ok(()),
+            "inherit_doc" => return if super::lean_meta::in_file_build() {
+                self.lean_attribute(decl, inst, &name)
+            } else { Ok(()) },
             "deprecated" => return if super::lean_meta::in_file_build() {
                 self.lean_attribute(decl, inst, &name)
             } else { Ok(()) },
