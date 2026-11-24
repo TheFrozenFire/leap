@@ -181,6 +181,8 @@ def parallel_build(cmd, env, build, names, owners):
         workers -= 1
         print('Reducing worker count to fit available memory', flush=True)
 
+    # The dependencies' native libraries the stripes' runs recorded, compiled once as a build's supervisor does.
+    subprocess.run([cmd[0], 'native-record', checkpoints], env=env, check=True)
     with (build / 'status.jsonl').open('w') as status:
         for index, module in enumerate(modules, first):
             row = (checkpoints / str(index) / 'status.json').read_text()
