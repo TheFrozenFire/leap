@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from performance import (Change, comparable_projects, compare, full_changes, full_projects, memory_trade,
-                         project_changes, regression, stock_costs)
+from performance import (Change, build_span, comparable_projects, compare, full_changes, full_projects, gate_override,
+                         memory_trade, project_changes, regression, stock_costs)
 
 
 def measurements(total, peak):
@@ -19,10 +19,12 @@ def result(directory, rows, samples, cgroup=None):
     (data / 'status.jsonl').write_text(''.join(json.dumps(dict(row, module=module)) + '\n' for module, row in rows.items()))
     peak = max(pss for _, pss in samples)
     (data / 'memory.json').write_text(json.dumps({'peakPss': peak, 'peakCgroup': cgroup or peak}))
-    # A sequential build's trace: its span is its modules' total.
+    # A one-lane build's trace of modules that each import the one before: its span in lanes is their total.
+    modules = list(rows)
     (data / 'trace.jsonl').write_text(''.join(json.dumps({'unit': f'{m}/elaborate', 'module': m, 'stage': 'elaborate',
-                                                          'instructions': row['instructions']['total'], 'after': [],
-                                                          'resource': 'main'}) + '\n' for m, row in rows.items()))
+                                                          'instructions': row['instructions']['total'],
+                                                          'after': [f'{modules[i - 1]}/elaborate'] if i else [],
+                                                          'resource': 'main'}) + '\n' for i, (m, row) in enumerate(rows.items())))
     (data / 'memory-samples.jsonl').write_text(''.join(json.dumps({'module': module, 'pss': pss}) + '\n' for module, pss in samples))
 
 
@@ -35,6 +37,16 @@ class PerformanceTest(unittest.TestCase):
                          ['instructions comppoly M', 'memory comppoly M'])
         self.assertTrue(regression(Change('span', 'comppoly', None, 200_000_000, 210_000_000)))
         self.assertFalse(regression(Change('span', 'comppoly', None, 10_000, 100_000)))
+
+    def test_the_span_is_the_closures_in_lanes(self):
+        # Independent modules a one-lane build ran one after the other run side by side in lanes.
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp) / 'files/comppoly'
+            data.mkdir(parents=True)
+            (data / 'trace.jsonl').write_text(''.join(json.dumps({'unit': f'{m}/elaborate', 'module': m, 'stage': 'elaborate',
+                                                                  'instructions': n, 'after': [], 'resource': 'main'}) + '\n'
+                                                      for m, n in [('M', 300), ('N', 500)]))
+            self.assertEqual(build_span(data), 500)
 
     def test_the_closure_span_is_charged_once(self):
         mib = 1 << 20
@@ -150,5 +162,8 @@ class PerformanceTest(unittest.TestCase):
             base = git('rev-parse', 'HEAD')
             git('commit', '--allow-empty', '-qm', 'Add a check\n\nStock-Cost: aeneas M memory 100 stock checks the new declaration')
             self.assertEqual(stock_costs(repo, base, 'HEAD'), {'memory aeneas M': (100, 'stock checks the new declaration')})
+            self.assertIsNone(gate_override(repo, base, 'HEAD'))
             git('commit', '--allow-empty', '-qm', 'Build in lanes\n\nMemory-Trade: comppoly 2000 lanes by default, 2x stock wall')
             self.assertEqual(stock_costs(repo, base, 'HEAD')[memory_trade('comppoly')], (2000, 'lanes by default, 2x stock wall'))
+            git('commit', '--allow-empty', '-qm', 'Record the native tier\n\nGate-Override: no behaviour change, noise approved')
+            self.assertEqual(gate_override(repo, base, 'HEAD'), 'no behaviour change, noise approved')

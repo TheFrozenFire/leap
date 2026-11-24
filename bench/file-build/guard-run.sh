@@ -21,6 +21,10 @@ while IFS='=' read -r name _; do
   case $name in LEAP_*|KERNEL_*|LEAN_*|RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS|SCRATCH) unset "$name" ;; esac
 done < <(env)
 export RUSTFLAGS=-Ctarget-cpu=x86-64-v3
+# Guards build in one lane: one module order gives every module the same work and the closure the same peak memory on
+# every run, while lanes vary them with what runs together. The span is still the build's in lanes, simulated from that
+# trace (performance.build_span).
+export LEAP_BUILD_LANES=1
 mkdir -p "$out"
 cpu=$(awk -F ': ' '/^model name/ {print $2; exit}' /proc/cpuinfo)
 [ -n "$cpu" ]
@@ -98,6 +102,16 @@ for project in comppoly compstark aeneas; do
 done
 finish "$out/reference"
 finish "$out"
+# Each side's dependencies.py builds Lean core's guard modules (core-guards.txt) and their import closure from source
+# on own imports; DEST/dependencies keeps the statuses.
+mapfile -t core < <(grep -v '^#' "$here/core-guards.txt")
+echo "guards: ${#core[@]} Lean core modules on own imports, reference and candidate"
+for side in reference candidate; do
+  if [ $side = reference ]; then checkout=$work/base dest=$out/reference; else checkout=$tree dest=$out; fi
+  python3 -B "$checkout/bench/file-build/dependencies.py" "$work/$side-dependencies" core "${core[@]}" > "$dest/dependencies.log" 2>&1 || true
+  mkdir -p "$dest/dependencies"
+  for f in summary.json build/status.jsonl; do [ ! -e "$work/$side-dependencies/$f" ] || cp "$work/$side-dependencies/$f" "$dest/dependencies/"; done
+done
 # Each side's run.py builds the sample with its leap-elab; guard-results.py fails on a test that passes on the
 # reference and not on the candidate.
 if [ "${#tests[@]}" -gt 0 ]; then
