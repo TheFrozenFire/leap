@@ -319,6 +319,13 @@ fn realizations_replay_their_constants_and_records() {
     check_project(&[("CompPoly", include_str!("fixtures/realization_replay.lean"))]);
 }
 
+/// Natively realized equation lemmas are visible to Lean code's `contains` and `find?` where Lean's `realizeConst`
+/// makes them visible: not after the command that realized them left its environment, and once Lean code asks.
+#[test]
+fn realizations_visible_where_lean_realizes_them() {
+    check_project(&[("CompPoly", include_str!("fixtures/realization_visibility.lean"))]);
+}
+
 /// Unrelated modules each realize `repeatedRealizationCast.congr_simp`. A module whose closure loads the first one's
 /// copy without seeing it realizes the theorem itself and so adopts that copy. A module that sees the adopter finds the
 /// adopted copy, not one an unrelated module built just before it, and realizes nothing: its export is the one a build
