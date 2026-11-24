@@ -53,6 +53,18 @@ fn heartbeats_stay_within_stock_limits() {
     check_project(&[("CompPoly", include_str!("fixtures/near_heartbeat_limit.lean"))]);
 }
 
+/// Two modules whose environments do not have each other realize the same equation of an imported definition, each
+/// its own copy (Lean merges them on import), and a module importing both sees one.
+#[test]
+fn sibling_modules_realize_their_own_equation() {
+    check_project(&[
+        ("CompPoly.Fields.Goldilocks.Fast", include_str!("fixtures/sibling_realization_base.lean")),
+        ("CompPoly.Fields.Goldilocks", include_str!("fixtures/sibling_realization_a.lean")),
+        ("CompPoly.Fields.Goldilocks.Bytes", include_str!("fixtures/sibling_realization_b.lean")),
+        ("CompPoly", include_str!("fixtures/sibling_realization_importer.lean")),
+    ]);
+}
+
 #[test]
 fn declarations_compile_in_their_own_module() {
     let project = check_project(&[
