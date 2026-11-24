@@ -89,6 +89,9 @@ a { color: var(--ink); }
 
   <h2 id="memory">Memory against stock</h2>
   <div class="grid" id="memory-grid"></div>
+
+  <h2 id="kernel">Kernel</h2>
+  <div class="grid" id="kernel-grid"></div>
 </main>
 <script>
 'use strict';
@@ -382,6 +385,18 @@ function render() {
   const c = card(anon, 'Peak anonymous memory, leap ÷ stock', 'The build cgroup\'s anonymous memory (file-backed pages such as mapped .olean files excluded), for the landing guard closures.');
   lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, gm(r, s.key, 'Cgroup')])) })), PS, ratio);
   });
+
+  // Kernel: the proof of leap-kernel (kernel-proof branch, one point per first-parent commit) and its speed.
+  const kg = document.getElementById('kernel-grid'); kg.replaceChildren();
+  const K = DATA.kernel || [];
+  c = card(kg, 'Kernel proof, open premises', 'What the proof of leap-kernel still assumes; lower is progress.');
+  lineChart(c, K.filter(r => r.openPremises != null).map(r => ({ ...at(r), values: { v: r.openPremises } })), [{ key: 'v', name: 'open premises', color: '--s1' }], { min: 0 });
+  c = card(kg, 'Kernel proof, Lean lines (thousands)', 'The Lean proof, and the generated Lean translation of the kernel it proves.');
+  lineChart(c, K.map(r => ({ ...at(r), values: { proof: r.proofLines / 1000, generated: r.generatedLines / 1000 } })),
+    [{ key: 'proof', name: 'proof', color: '--s1' }, { key: 'generated', name: 'generated', color: '--s2' }], { min: 0, value: v => `${fmt(v)}k` });
+  c = card(kg, 'Kernel check, stock ÷ leap', 'Instructions of stock\'s kernel replaying each module\'s constants over leap-kernel\'s check of them; higher is faster.');
+  lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => { const k = r.kernel && r.kernel[s.key]; return [s.key, k ? k.stock / k.ours : null]; })),
+    note: Object.fromEntries(PS.map(s => { const k = r.kernel && r.kernel[s.key]; return [s.key, k ? `${k.modules} modules` : '']; })) })), PS, ratio);
 }
 
 function rangeButtons() {

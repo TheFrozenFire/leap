@@ -91,6 +91,22 @@ def files_board(out):
     return result
 
 
+def kernel_check(out):
+    """Per project, our kernel check (the check stage) against stock's kernel replaying the same module
+    (file-build/stock-kernel.sh in baseline-run/kernel), summed over the modules built on own imports and compatible
+    whose replay stock's kernel accepted."""
+    result = {}
+    for p in PROJECTS:
+        stock = {r['module']: r['instructions'] for line in text(SCRATCH / 'baseline-run/kernel' / f'{p}.jsonl').splitlines()
+                 for r in (json.loads(line),) if r['ok']}
+        ours = [(r['instructions']['check'], stock[r['module']]) for line in text(out / 'files' / p / 'status.jsonl').splitlines()
+                for r in (json.loads(line),) if r['status'] == 'built' and r.get('compatible') and not r['onStandIns']
+                and r['module'] in stock]
+        if ours:
+            result[p] = {'ours': sum(o for o, _ in ours), 'stock': sum(s for _, s in ours), 'modules': len(ours)}
+    return result
+
+
 def term_board(out):
     t = text(out / 'term-board.txt')
     m = re.search(r'^pass ([0-9]+)/([0-9]+)', t, re.M)
@@ -162,7 +178,7 @@ def validation(out):
     return {
         'source': 'validate', 'run': out.name, 'time': iso(out / 'passes.txt'), 'revision': sha,
         'commitTime': commit_time(sha), 'incomplete': sorted(parts - complete) if parts and complete else [],
-        'files': files_board(out), 'term': term_board(out), 'verification': verif_board(out), 'guards': guards(out, sha),
+        'files': files_board(out), 'kernel': kernel_check(out), 'term': term_board(out), 'verification': verif_board(out), 'guards': guards(out, sha),
     }
 
 
