@@ -578,7 +578,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
                     let (perm, rfl) = unsafe { (*ctor_scalar(th, 5, 1) != 0, *ctor_scalar(th, 5, 2) != 0) };
                     let origin = crate::elab::simp_stats::Origin::Decl { name: n, post, inv };
                     let proof = crate::elab::simp::LocalProof::Const(aux);
-                    entries.push(MappedThm::Aux(crate::elab::simp::LocalThm { proof, post, perm, rfl, origin, keys, prio }));
+                    entries.push(MappedThm::Aux(crate::elab::simp::LocalThm { proof, post, perm, rfl, backward_rfl: false, origin, keys, prio }));
                 } else if decls.insert((n, inv, post)) {
                     entries.push(MappedThm::Decl((n, inv, post, prio)));
                 }
@@ -1219,7 +1219,7 @@ fn callback_thms_inputs<C: Core>(rt: &mut Rt<H<C>>, ctx: &SimpCtx, roots: &mut V
                     LNode::Param(n) => n,
                     _ => unreachable!("simp theorem universe parameter"),
                 }).collect();
-                (proof, params, false)
+                (proof, params, t.backward_rfl)
             }
         };
         if rt.elab().m.st_ref().ex.has_any_mvar(proof) {
