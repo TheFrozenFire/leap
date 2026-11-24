@@ -146,9 +146,12 @@ PY
         cp "$warm/$p.log" "$dest.log"
         exit 1
       fi
+      # The build compiled no native code: none in its trace's native units (the modules' and, at the build's end, the
+      # dependency libraries'), and none in LLVM's lines, which lanes print interleaved, so anywhere in a line.
+      compiled=$(python3 -c 'import json, sys; print(sum(r.get("instructions", 0) for r in map(json.loads, open(sys.argv[1])) if r.get("stage") == "native"))' "$warm/$p/trace.jsonl")
+      llvm=$(grep -o 'file build target LLVM: [0-9.]* G' "$warm/$p.log" | awk '{s += $5} END {print s + 0}')
       rm -rf "$warm/$p"
-      # Every lane (each prints its own line) compiled nothing.
-      ! grep '^file build target LLVM: ' "$warm/$p.log" | grep -qv ': 0.000 G' && break
+      [ "$compiled" != 0 ] || [ "$llvm" != 0 ] || break
     done
     file_build "$bin" "$p" "$dest" "$@"
     grep -q '^file build: ' "$dest.log"
