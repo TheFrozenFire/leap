@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Score compatibility and performance of a paired guard run."""
+import json
 from pathlib import Path
 import sys
 
@@ -76,5 +77,25 @@ for project, targets in want.items():
         if amount := stock_allowance(change, costs):
             _, reason = costs[change.item]
             print(f'    stock cost {change.report()} (up to {amount:,} justified). {reason}')
+
+# The Lean-test sample (guard-run.sh): a test that passes on the reference and not on the candidate fails the guard.
+def lean_tests(directory):
+    path = directory / 'lean-tests' / 'ours-0.jsonl'
+    rows = [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
+    return {f"{r['dir']}/{r['name']}": r for r in rows}
+
+
+reference_tests, candidate_tests = lean_tests(out / 'reference'), lean_tests(out)
+if not reference_tests or not candidate_tests:
+    print(f'lean tests: no results on {"the reference" if not reference_tests else "the candidate"} (see lean-tests.log)')
+    bad += 1
+else:
+    broken = sorted(t for t, r in reference_tests.items() if r['pass'] and not candidate_tests.get(t, {}).get('pass'))
+    print(f'lean tests: {sum(r["pass"] for r in candidate_tests.values())}/{len(candidate_tests)} pass '
+          f'({sum(r["pass"] for r in reference_tests.values())} on the reference)')
+    for t in broken:
+        row = candidate_tests.get(t, {})
+        print(f'  {t}: passes on the reference, fails here: {str(row.get("reason") or row.get("status") or "not built")[:200]}')
+    bad += len(broken)
 print('guards: pass' if not bad else f'guards: FAIL ({bad} issues), logs in {out}')
 sys.exit(bool(bad))

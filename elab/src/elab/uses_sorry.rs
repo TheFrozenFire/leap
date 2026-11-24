@@ -42,26 +42,48 @@ impl<C: Core> Elab<C> {
     }
 
     /// `f` logging into the message log of a snapshot task the command started, which `report_task_logs` reports
-    /// after the command's own messages; outside a command, into the log itself.
+    /// after the command's own messages; outside a command, into the log itself. The snapshot tasks `f` starts are the
+    /// task's own, reported after its messages, and those Lean code started before it come before it.
     pub(crate) fn in_task_log<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         if self.commands_running == 0 {
             return f(self);
         }
+        self.take_lean_snapshot_tasks();
         let outer = self.messages.clone();
         self.isolate_messages()?;
+        let nested = self.task_logs.len();
         let r = f(self);
         let task = std::mem::replace(&mut self.messages, outer);
+        let children = self.task_logs.split_off(nested);
         self.task_logs.push(task);
+        self.task_logs.extend(children);
         r
     }
 
     /// The logs of the snapshot tasks the command started since `start` of `task_logs`, after the command's own
-    /// messages (`#guard_msgs`'s and the frontend's reporting order).
+    /// messages (`#guard_msgs`'s and the frontend's reporting order): each one's messages, then the snapshot tasks Lean
+    /// code started in it.
     pub(crate) fn report_task_logs(&mut self, start: usize) -> R<()> {
-        for log in self.task_logs.split_off(start) {
+        self.take_lean_snapshot_tasks();
+        for mut log in self.task_logs.split_off(start) {
+            let tasks = log.snapshot_tasks.take();
             self.append_messages(log)?;
+            if let Some(tasks) = tasks {
+                self.report_snapshot_tasks(tasks).map_err(crate::meta::Ex::error)?;
+            }
         }
         Ok(())
+    }
+
+    /// The snapshot tasks Lean code started in the log as it stands, a task log of their own in `task_logs`, in the
+    /// order they started among the native elaborator's.
+    fn take_lean_snapshot_tasks(&mut self) {
+        if self.commands_running == 0 { return; }
+        if let Some(tasks) = self.messages.snapshot_tasks.take() {
+            let mut log = super::log::MessageLog::default();
+            log.snapshot_tasks = Some(tasks);
+            self.task_logs.push(log);
+        }
     }
 
     /// The warning for the first synthetic sorry of `exprs`, else their first one.

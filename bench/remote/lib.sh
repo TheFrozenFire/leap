@@ -172,24 +172,28 @@ vm_prepare_disk() {
 }
 
 # vm_setup ID: run vm-setup.sh on VM ID (which also frees disk space by removing what can be made again), and fail,
-# saying so, when it has less than FREE_MIN_GB free after that.
-FREE_MIN_GB=35
+# saying so, when it has less than its lease minimum free after that.
 vm_setup() {
   local id=$1 busy=0 lock
   # On a VM of several slots, another slot's job may be running: the trim then leaves what jobs may be using.
   for lock in "$R/lock/$id".[1-9]; do
     [ -e "$lock" ] && [ "$lock" != "$R/lock/$id.${LEASE_SLOT:-0}" ] && ! flock -n "$lock" true && busy=1
   done
-  vm_ssh "$id" "BUSY=$busy SHARED_ROOTS='$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | tr '\n' ' ')' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
+  vm_ssh "$id" "BUSY=$busy FLOOR=$(lease_min_gb "$id") SHARED_ROOTS='$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | tr '\n' ' ')' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
     { say "$id: vm-setup.sh failed"; return 1; }
   vm_disk_has_room "$id"
 }
 
+# lease_min_gb ID: the disk a lease of VM ID needs free, in GB: a whole-VM job's builds and outputs (a validation
+# lane's take about 25 GB), or a light job's in a slot of a shared VM.
+lease_min_gb() { case $(awk -v id="$1" '$1 == id {print $2; exit}' "$R/pool.tsv") in shared) echo 15 ;; *) echo 35 ;; esac; }
+
 vm_disk_has_room() {
-  local id=$1 free
+  local id=$1 free min
+  min=$(lease_min_gb "$id")
   free=$(vm_ssh "$id" "df -BG --output=avail /home/agent | tail -1 | tr -dc 0-9") || { say "$id: no ssh for the disk check"; return 1; }
   [[ $free =~ ^[0-9]+$ ]] || { say "$id: could not read its free disk space"; return 1; }
-  [ "$free" -ge "$FREE_MIN_GB" ] || { say "$id has $free GB of disk free, below the $FREE_MIN_GB GB lease minimum"; return 1; }
+  [ "$free" -ge "$min" ] || { say "$id has $free GB of disk free, below the $min GB lease minimum"; return 1; }
 }
 
 # The native code objects leap-elab compiles (~/.cache/leap/native/objects) are content-addressed and each written once
@@ -235,7 +239,7 @@ vm_failed() {
 lease_up() {
   # A leased VM's setup runs these here: one missing from PATH (a detached unit started without the caller's PATH)
   # would fail vm_up through no fault of the VM.
-  local tool
+  local tool LEASE_AVOID=
   for tool in boat jq ssh rsync flock timeout python3 git; do
     command -v "$tool" > /dev/null || { say "$tool is not on PATH ($PATH): run remote-run with the usual PATH (systemd-run -E PATH=\"\$PATH\" -E HOME=\"\$HOME\" ...)"; return 1; }
   done
@@ -251,6 +255,7 @@ lease_up() {
       sleep 120
     else
       vm_failed "$LEASED" "did not come up for a lease"
+      LEASE_AVOID+=" $LEASED"
       sleep 60
     fi
   done
@@ -422,8 +427,12 @@ lease() {
     local hosts
     hosts=$(pool "$role" | grep '^host-' || true)
     ids="$hosts $home $(homes "$role" | grep -vx "$home" | grep -v '^host-' || true)"
-    # A job run again after its VM lost it (remote-run's REMOTE_LOST) avoids that VM while the role has others.
-    [ -z "${REMOTE_LOST:-}" ] || [ "$(pool "$role" | grep -vxc "$REMOTE_LOST")" = 0 ] || ids=$(tr ' ' '\n' <<< "$ids" | grep -vx "$REMOTE_LOST" | tr '\n' ' ')
+    # A job run again after its VM lost it (remote-run's REMOTE_LOST), and a lease whose VMs did not come up (lease_up's
+    # LEASE_AVOID), avoid those VMs while the role has others.
+    local avoid others
+    avoid=$(printf '%s\n' ${REMOTE_LOST:-} ${LEASE_AVOID:-})
+    others=$(tr ' ' '\n' <<< "$ids" | grep -v '^$' | grep -vxF "$avoid" | tr '\n' ' ' || true)
+    [ -z "$avoid" ] || [ -z "${others// }" ] || ids=$others
     local slots slot lock
     slots=$(role_slots "$role")
     for id in $ids; do
