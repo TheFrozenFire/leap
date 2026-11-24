@@ -176,11 +176,14 @@ fn declarations_compile_in_their_own_module() {
 /// writes, on the main thread and the kernel worker.
 #[test]
 fn sequential_trace_orders_modules_by_imports() {
-    let project = check_project(&[
+    let project = fixture(&[
         ("CompPoly.Bivariate.Bytes", include_str!("fixtures/compiler_producer.lean")),
         ("CompPoly", include_str!("fixtures/compiler_importer.lean")),
     ]);
-    let units = trace(&project.0.join("out"));
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "1".into())]);
+    assert_eq!(statuses(&out, &stderr), ["CompPoly.Bivariate.Bytes", "CompPoly"]);
+    let units = trace(&out);
     assert_eq!(units[0]["unit"], "startup");
     assert!(units[0].get("perCore").is_none());
     assert!(units[0]["instructions"].as_u64().unwrap() > 0);
