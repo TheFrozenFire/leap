@@ -133,7 +133,7 @@ def parallel_build(cmd, env, build, names, owners):
 
         def launch(index):
             command = list(map(str, cmd))
-            command[7] = str(build / f'worker-{index}')
+            command[cmd.index(build)] = str(build / f'worker-{index}')
             return subprocess.Popen(command, env=dict(env, LEAP_BUILD_STRIPE=f'{index}/{workers}'))
 
         try:
