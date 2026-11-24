@@ -45,6 +45,10 @@ pub struct XCache {
 type InstBlock = (Vec<u32>, Vec<(bool, u32)>, Vec<u32>);
 
 impl XCache {
+    /// Whether namespace `ns` has scoped instances.
+    pub(super) fn has_scoped(&self, ns: &Name) -> bool {
+        self.scoped.contains(ns)
+    }
     /// Drop the answers kept for later declarations.
     pub fn clear_answers(&mut self) {
         self.map.clear();
