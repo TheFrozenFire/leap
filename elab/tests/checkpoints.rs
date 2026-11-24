@@ -4,8 +4,16 @@ use std::process::Command;
 struct Project(PathBuf);
 
 impl Drop for Project {
+    /// Remove the project and its builds' dependency snapshot, which the build cache keeps under the project's name.
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+        let prefix = format!("{}-", self.0.file_name().unwrap().to_string_lossy());
+        let cache = scratch().join("build-cache");
+        for entry in std::fs::read_dir(&cache).into_iter().flatten().flatten() {
+            if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
     }
 }
 
@@ -297,6 +305,15 @@ fn incompatible_module_is_stood_in() {
     assert_eq!(imports.header.manifest.iter().find(|i| i.module == "CompPoly.Data.Classes.LawfulBEq").map(|i| (i.hash, i.stand_in)), Some((hash, true)));
 }
 
+/// A project module that imports only Lean sees Lean's notations alone, as stock does, though modules of its project
+/// import Mathlib.
+#[test]
+fn module_sees_only_its_imports_notations() {
+    let project = check_project(&[("CompPoly", include_str!("fixtures/lean_only_notation.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    assert_eq!(messages, include_str!("fixtures/lean_only_notation.messages"));
+}
+
 fn rows(out: &std::path::Path) -> Vec<serde_json::Value> {
     std::fs::read_to_string(out.join("status.jsonl")).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect()
 }
@@ -370,9 +387,10 @@ fn ir_names(project: &Project, module: &str) -> Vec<String> {
         })
 }
 
-/// Stage the pinned dependency data in `project` (export, metadata, parser export), with each fixture's own `import all`
-/// edges.
-fn stage_inputs(project: &Project, files: &[(&str, &str)]) {
+/// Stage the pinned dependency data in `project` (export, metadata, parser export). A fixture module that is its own
+/// stock version imports what its header does, in the export's import graph and the parser export alike, as stock's
+/// export of its source would.
+fn stage_inputs(project: &Project, files: &[(&str, &str)], on_stock: &[&str]) {
     let env = scratch().join("verif-elab/comppoly-env");
     for (dir, from) in [("export", env.join("modules")), ("meta", env.join("meta"))] {
         let stage = project.0.join(dir);
@@ -382,23 +400,65 @@ fn stage_inputs(project: &Project, files: &[(&str, &str)]) {
             std::os::unix::fs::symlink(entry.path(), stage.join(entry.file_name())).unwrap();
         }
     }
-    std::fs::copy(scratch().join("parse/stock/comppoly/export.jsonl"), project.0.join("parse.jsonl")).unwrap();
     let export = project.0.join("export");
     let modules = std::fs::read_to_string(export.join("modules.txt")).unwrap();
-    let index = |name: &str| modules.lines().position(|line| line == name).unwrap();
+    let index = |name: &str| modules.lines().position(|line| line == name).unwrap_or_else(|| panic!("{name} is not a module of the export"));
     let imports = std::fs::read_to_string(export.join("imports.txt")).unwrap();
     let mut rows: Vec<String> = imports.lines().map(str::to_owned).collect();
-    for &(module, source) in files {
-        for imported in source.lines().filter_map(|line| line.strip_prefix("import all ")) {
-            let row = &mut rows[index(module)];
-            let imported = index(imported).to_string();
-            assert!(row.split_whitespace().any(|edge| import_index(edge) == imported));
-            *row = row.split_whitespace().map(|edge| {
-                if import_index(edge) == imported { format!("{imported}a") } else { edge.to_owned() }
-            }).collect::<Vec<_>>().join(" ");
-        }
+    let mut headers = std::collections::HashMap::new();
+    for &(module, source) in files.iter().filter(|(module, _)| !on_stock.contains(module)) {
+        let imports = header_imports(source);
+        rows[index(module)] = imports.iter().map(|i| {
+            format!("{}{}{}{}", index(&i.module), if i.exported { "p" } else { "" }, if i.all { "a" } else { "" }, if i.meta { "m" } else { "" })
+        }).collect::<Vec<_>>().join(" ");
+        let imports: Vec<_> = imports.iter().map(|i| serde_json::json!({
+            "all": i.all, "exported": i.exported, "meta": i.meta, "module": i.module.split('.').collect::<Vec<_>>(),
+        })).collect();
+        headers.insert(serde_json::json!(module.split('.').collect::<Vec<_>>()), serde_json::Value::Array(imports));
     }
     replace(&export.join("imports.txt"), (rows.join("\n") + "\n").as_bytes());
+    let parse = std::fs::read_to_string(scratch().join("parse/stock/comppoly/export.jsonl")).unwrap();
+    let lines: Vec<String> = parse.lines().map(|line| {
+        let mut v: serde_json::Value = serde_json::from_str(line).unwrap();
+        match v.get("module").and_then(|m| headers.get(m)) {
+            Some(imports) => { v["imports"] = imports.clone(); v.to_string() }
+            None => line.to_owned(),
+        }
+    }).collect();
+    std::fs::write(project.0.join("parse.jsonl"), lines.join("\n") + "\n").unwrap();
+}
+
+struct HeaderImport {
+    module: String,
+    exported: bool,
+    all: bool,
+    meta: bool,
+}
+
+/// The imports of a fixture's header (`HeaderSyntax.imports`): `Init` and its `meta` import unless it says `prelude`,
+/// then each import line's, exported in a file that is not a `module` or when it says `public`.
+fn header_imports(source: &str) -> Vec<HeaderImport> {
+    let lines: Vec<&str> = source.lines().map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("--"))
+        .take_while(|line| matches!(*line, "module" | "prelude") || line.split_whitespace().any(|word| word == "import"))
+        .collect();
+    let is_module = lines.contains(&"module");
+    let mut imports = Vec::new();
+    if !lines.contains(&"prelude") {
+        imports.push(HeaderImport { module: "Init".into(), exported: true, all: false, meta: false });
+        imports.push(HeaderImport { module: "Init".into(), exported: true, all: false, meta: true });
+    }
+    for line in lines.iter().filter(|line| !matches!(**line, "module" | "prelude")) {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let (module, flags) = words.split_last().unwrap();
+        imports.push(HeaderImport {
+            module: (*module).to_owned(),
+            exported: flags.contains(&"public") || !is_module,
+            all: flags.contains(&"all"),
+            meta: flags.contains(&"meta"),
+        });
+    }
+    imports
 }
 
 /// Replace a staged file (a link into the pinned data) with `bytes`.
@@ -434,10 +494,6 @@ fn adopt_reference(project: &Project, module: &str) {
     std::fs::write(project.0.join("parse.jsonl"), lines.join("\n") + "\n").unwrap();
 }
 
-fn import_index(edge: &str) -> &str {
-    edge.trim_end_matches(['p', 'a', 'm'])
-}
-
 fn scratch() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").expect("home directory")).join("code/leap-scratch")
 }
@@ -459,7 +515,7 @@ fn fixture_on_stock(files: &[(&str, &str)], on_stock: &[&str]) -> Project {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, source).unwrap();
     }
-    stage_inputs(&project, files);
+    stage_inputs(&project, files, on_stock);
     for &(name, _) in files {
         if !on_stock.contains(&name) { adopt_reference(&project, name); }
     }
