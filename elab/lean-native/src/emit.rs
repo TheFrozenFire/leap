@@ -11,9 +11,9 @@
 //! runtime's fast paths: reference counting, constructor field access, `case` tags, and the common case of `Nat`,
 //! fixed-width and `Array` primitives; everything else is a call into the runtime. Reference counts follow lean-rt's
 //! object header: a positive count is the owning thread's, zero marks a persistent object, and a negative one an
-//! object shared across threads (its count negated), which inc changes atomically, as stock's `lean_inc_ref` does, and
-//! which dec leaves to the runtime's release, as for a last reference. Every read of a count is an atomic (monotonic) load,
-//! since another thread may change a shared one; writes of a positive count stay plain, the owning thread's alone.
+//! object shared across threads (its count negated), which inc and dec change atomically as stock's `lean_inc_ref` and
+//! `lean_dec_ref` do. Every count read is an atomic monotonic load, since another thread may change a shared count;
+//! writes of a positive count stay plain, the owning thread's alone.
 use lean_rt::ir::*;
 use lean_rt::name::{NameKey, name_string};
 use lean_rt::native::{NativeCtx, SLOT_WORDS, encode_name, encode_slot_name, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
@@ -1579,10 +1579,16 @@ obj:
   %p = inttoptr i64 %o to ptr
   %rc = load atomic i32, ptr %p monotonic, align 4
   %live = icmp sgt i32 %rc, 0
-  br i1 %live, label %bump, label %done
+  br i1 %live, label %bump, label %shared
 bump:
   %rc1 = add i32 %rc, %n
   store i32 %rc1, ptr %p
+  br label %done
+shared:
+  %mt = icmp slt i32 %rc, 0
+  br i1 %mt, label %atomic, label %done
+atomic:
+  %old = atomicrmw sub ptr %p, i32 %n monotonic
   br label %done
 done:
   ret void
@@ -1603,7 +1609,14 @@ drop:
   br label %done
 last:
   %one = icmp eq i32 %rc, 1
-  br i1 %one, label %free, label %done
+  br i1 %one, label %free, label %shared
+shared:
+  %mt = icmp slt i32 %rc, 0
+  br i1 %mt, label %atomic, label %done
+atomic:
+  %old = atomicrmw add ptr %p, i32 1 acq_rel
+  %gone = icmp eq i32 %old, -1
+  br i1 %gone, label %free, label %done
 free:
   %fp = getelementptr i8, ptr %ctx, i64 FREE_OFF
   %f = load ptr, ptr %fp
