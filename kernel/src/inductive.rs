@@ -939,30 +939,30 @@ fn generate_inner(
     let (result, index_levels) = result?;
     let recursive = has_recursive_ctor(&input.t, &input.env, ctors, &names);
     declare_checked_inductives(input, inds, ctors, &names, recursive, result, &index_levels)?;
-    let mut ck = Checker::with_safety(
+    let mut ck = Checker::continuing(
         std::mem::take(&mut input.t),
         &input.env,
         std::mem::take(&mut input.checks),
         ps.clone(),
         unsafe_,
+        saved_locals,
+        saved_binders,
     );
-    ck.en.initialize_locals(saved_locals);
-    ck.en.local_binders = saved_binders;
     let checked = check_ctors(&mut ck, ctors, inds, &params, &levels, result, &names, Fields::Positive);
     let saved_locals = ck.en.locals().to_vec();
     let saved_binders = ck.en.local_binders.clone();
     (input.t, input.checks) = ck.into_parts();
     let (reflexive, shapes) = checked?;
     declare_constructors(input, ctors, np)?;
-    let mut ck = Checker::with_safety(
+    let mut ck = Checker::continuing(
         std::mem::take(&mut input.t),
         &input.env,
         std::mem::take(&mut input.checks),
         ps.clone(),
         unsafe_,
+        saved_locals,
+        saved_binders,
     );
-    ck.en.initialize_locals(saved_locals);
-    ck.en.local_binders = saved_binders;
     let only_prop = eliminates_only_into_prop(&mut ck, inds, ctors, &params, result);
     let k =
         inds.len() == 1 && ck.en.t.level_eq(result, 0) && ctors.len() == 1 && ctors[0].fields == 0;
@@ -2304,9 +2304,9 @@ impl Nested {
             self.ps.clone(),
             self.unsafe_,
         );
-        ck.en.initialize_locals(self.locals.clone());
-        ck.en.local_binders = self.local_binders.clone();
-        let checked = check_ctors(&mut ck, ctors, inds, &self.params, &self.levels, result, &names, Fields::Restored);
+        let checked = param_locals(&mut ck, inds[0].d.ty, self.np).and_then(|params| {
+            check_ctors(&mut ck, ctors, inds, &params, &self.levels, result, &names, Fields::Restored)
+        });
         (input.t, input.checks) = ck.into_parts();
         checked.map(|_| ())
     }
