@@ -59,6 +59,9 @@ impl<C: Core> Elab<C> {
         for (&t, &f) in all.iter().zip(&fns) {
             self.mk_size_of_inst(t, f, exported)?;
         }
+        if !self.m.opts().gen_size_of_spec {
+            return Ok(());
+        }
         let fns = SizeOfFns { fns, rec_map, nested: nnested > 0 };
         for &t in &all {
             let ctors = match self.m.find(t).map(|c| c.kind.clone()) {
