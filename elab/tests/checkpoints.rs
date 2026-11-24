@@ -53,6 +53,13 @@ fn held_contexts_stay_restorable() {
     check_project(&[("CompPoly", include_str!("fixtures/held_context_restore.lean"))]);
 }
 
+/// A section variable's instance of a universe-polymorphic class is closed in the local context Lean code checks a
+/// term in with `Kernel.check`.
+#[test]
+fn section_instances_check_with_kernel() {
+    check_project(&[("CompPoly", include_str!("fixtures/section_instance_kernel_check.lean"))]);
+}
+
 /// Aesop restores the goal states of its search tree: each comes back with its own branch's assignments only.
 #[test]
 fn aesop_branches_keep_their_assignments() {
