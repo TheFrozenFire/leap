@@ -711,12 +711,6 @@ impl<C: Core> Elab<C> {
         Ok(self.expand_cdot(&acc, info)?.unwrap_or(acc))
     }
 
-    /// The identifier a quotation makes for the global constant `n`: resolved to it whatever is in scope.
-    pub(super) fn quoted_global(&mut self, n: &str) -> Syntax {
-        let n = self.m.n(n);
-        Syntax::of_node(crate::syntax::Node::Ident(n, vec![crate::syntax::Pre::Decl(n, Vec::new())]))
-    }
-
     /// `h ▸ e`: rewrite with the equation `h` (Lean's `elabSubst`).
     fn elab_subst(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         // `tryPostponeIfHasMVars?`: a later constraint can determine both the type of the
@@ -1101,8 +1095,9 @@ impl<C: Core> Elab<C> {
         // Lean's withSynthesize (postpone := .yes) tries default instances within the
         // ascribed type before the term receives it as its expected type.
         let t = self.with_synthesize_partial(|elab| elab.elab_type(&ty.arg(0)))?;
-        let v = self.elab_ensuring(&e, Some(t))?;
-        Ok(v)
+        // `elabTerm e type` then `ensureHasType type e`, a mismatch reported at the ascription.
+        let v = self.elab(&e, Some(t))?;
+        self.ensure_has_type(Some(t), v)
     }
 
     /// Lean's `elabAnonymousCtor`: `⟨args,*⟩` as the application of the expected type's only constructor to `args`,

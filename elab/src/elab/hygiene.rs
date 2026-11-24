@@ -185,6 +185,15 @@ impl<C: Core> Elab<C> {
         self.add_scope(b, k)
     }
 
+    /// The identifier a quotation makes for the global constant `n`: `n` with a fresh macro scope, so a user local of
+    /// the same name does not capture it, preresolved to `n`.
+    pub fn quoted_global(&mut self, n: &str) -> crate::syntax::Syntax {
+        let n = self.m.n(n);
+        let k = self.fresh_macro_scope();
+        let scoped = self.add_scope(n, k);
+        crate::syntax::Syntax::of_node(crate::syntax::Node::Ident(scoped, vec![crate::syntax::Pre::Decl(n, Vec::new())]))
+    }
+
     /// `Name.addMacroScope` of the current context: `n` with scope `k`. A name with scopes of another context keeps
     /// them, with that context, among its imported components.
     pub fn add_scope(&mut self, n: Name, k: u64) -> Name {

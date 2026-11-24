@@ -273,14 +273,14 @@ impl<C: Core> Elab<C> {
         let measures = self.elab_termination_by_hints(clique)?;
         let structural = clique.iter().any(|p| matches!(&p.termination.by, Some(b) if b.structural));
         let wf = clique.iter().any(|p| matches!(&p.termination.by, Some(b) if !b.structural) || p.termination.decreasing_by.is_some());
-        let r = if structural {
-            self.structural_recursion(clique, &measures, target, group)?
+        if structural {
+            self.structural_recursion(clique, &measures, target, group)
         } else if clique.iter().any(|p| p.termination.partial_fixpoint.is_some()) {
             group.realizations.extend(clique.iter().map(|p| SaveOptions(p.name)));
             group.realizations.extend(clique.iter().rev().map(|p| Enable(p.name)));
-            return self.partial_fixpoint(clique, target, group);
+            self.partial_fixpoint(clique, target, group)
         } else if wf {
-            self.wf_recursion(clique, measures, target, group)?
+            self.wf_recursion(clique, measures, target, group)
         } else {
             // `orelseMergeErrors` at the first pre-definition: the structural candidate's environment and assignments
             // are discarded before the well-founded attempt.
@@ -312,10 +312,8 @@ impl<C: Core> Elab<C> {
                     }
                     Err(ex) => Err(ex),
                 }
-            })?
-        };
-        self.add_and_compile_partial_rec(clique)?;
-        Ok(r)
+            })
+        }
     }
 
     /// A failed recursive definition still supplies declarations to subsequent commands.
@@ -415,6 +413,7 @@ impl<C: Core> Elab<C> {
                 out = Some(e);
             }
         }
+        self.add_and_compile_partial_rec(clique)?;
         for (p, &pos) in clique.iter().zip(&nr.rec_arg_pos) {
             if p.kind == DeclKind::Theorem || self.m.is_prop(p.ty) {
                 continue;
@@ -431,7 +430,7 @@ impl<C: Core> Elab<C> {
                 rev_deps: nr.perms.rev_deps.iter().map(|ds| ds.iter().map(|d| d.iter().map(|&k| k as u32).collect()).collect()).collect(),
                 module: u32::MAX,
             });
-            self.new_entries.push(crate::record::Record::StructuralRec { name: p.name, rec_arg_pos: pos as u32 });
+            self.pend_entry(crate::record::Record::StructuralRec { name: p.name, rec_arg_pos: pos as u32 });
             let su = self.smart_unfolding_pre_def(&p, pos)?;
             group.realizations.extend([SaveOptions(su.name), Enable(su.name)]);
             self.add_non_rec(su, target, Block::Alone, true, false, false)?;
@@ -456,7 +455,7 @@ impl<C: Core> Elab<C> {
                 self.rec_eqn_infos.insert(n, info.clone());
             }
             for &n in &names {
-                self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::WfRec, n));
+                self.pend_entry(crate::record::Record::Tag(crate::record::Tag::WfRec, n));
             }
         }
         let mut out = None;
@@ -479,6 +478,7 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
+        self.add_and_compile_partial_rec(clique)?;
         // `cleanPreDef`, then the unfolding equations Lean proves eagerly: the unary function's, then each other
         // function's from it.
         let preprocessed = nr.preprocessed;
@@ -525,7 +525,7 @@ impl<C: Core> Elab<C> {
             });
             if p.kind != DeclKind::Theorem && !overridden {
                 let prev = self.m.info_mut().red.insert(p.name, crate::info::Red::Irreducible);
-                self.aux_restore.push(super::decl::AuxRestore::Red(p.name, prev));
+                self.note_aux_registration(super::decl::AuxRestore::Red(p.name, prev));
             }
         }
         Ok(out)

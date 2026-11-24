@@ -112,7 +112,8 @@ class PerformanceTest(unittest.TestCase):
             before, after = Path(tmp) / 'before', Path(tmp) / 'after'
             before.mkdir()
             after.mkdir()
-            settings = 'target x86-64-v3\nnative on\nfiles-comppoly CPU A, large\nfiles-aeneas CPU A, large\n'
+            settings = ('target x86-64-v3\nnative on\nperformance-suite abc\nfiles-comppoly CPU A, large\n'
+                        'files-aeneas CPU A, large\n')
             (before / 'cpus.txt').write_text(settings)
             (before / 'complete.txt').write_text('files-comppoly\nfiles-aeneas\n')
             (after / 'cpus.txt').write_text(settings.replace('CPU A', 'CPU B'))
@@ -121,6 +122,8 @@ class PerformanceTest(unittest.TestCase):
             (after / 'cpus.txt').write_text(settings)
             self.assertEqual(full_projects(before, after), {'comppoly': True})
             (after / 'cpus.txt').write_text(settings.replace('native on', 'native off'))
+            self.assertEqual(full_projects(before, after), {})
+            (after / 'cpus.txt').write_text(settings.replace('suite abc', 'suite def'))
             self.assertEqual(full_projects(before, after), {})
 
     def test_stock_costs_are_scoped_to_landing_module_and_metric(self):
