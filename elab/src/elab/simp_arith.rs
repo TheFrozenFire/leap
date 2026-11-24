@@ -179,6 +179,16 @@ impl<C: Core> Elab<C> {
         if !ctx.cfg.arith {
             return Ok(None);
         }
+        // The arithmetic simprocs run in the caller's `zetaDelta`: `simp` sets its own only where it unifies and
+        // reduces (`withSimpMetaConfig`). The linear normal forms compare their atoms by `isDefEq` (`KExprMap`).
+        let zeta = ctx.caller_zeta.clone().unwrap_or_else(|| self.m.zeta_delta_config());
+        let outer = self.arith_atom_zeta.replace(zeta);
+        let r = self.simp_arith_core(ctx, e);
+        self.arith_atom_zeta = outer;
+        r
+    }
+
+    fn simp_arith_core(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Option<Step>> {
         let visit = |r: Option<(Expr, Expr)>| r.map(|(r, h)| Step::Visit(SRes { expr: r, proof: Some(h) }));
         if self.is_linear_cnstr(e) {
             if let Some(r) = self.simp_nat_cnstr(e)? {
@@ -317,7 +327,11 @@ impl<C: Core> Elab<C> {
             let (he, _) = self.m.st_ref().app_args(e);
             if ha == he || (self.m.st_ref().const_name(ha).is_some() && self.m.st_ref().const_name(ha) == self.m.st_ref().const_name(he)) {
                 let s = self.m.save();
-                if self.m.is_def_eq(a, e).unwrap_or(false) {
+                let eq = match self.arith_atom_zeta.clone() {
+                    Some((on, set)) => self.m.with_zeta_delta(on, set, |m| m.is_def_eq(a, e)),
+                    None => self.m.is_def_eq(a, e),
+                };
+                if eq.unwrap_or(false) {
                     return LExpr::Var(i as u64);
                 }
                 self.m.restore(s);
