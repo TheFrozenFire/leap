@@ -111,9 +111,10 @@ PY
     [ -e "$s/$d/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean" ] || (cd "$s/$d" && lake exe cache get > /dev/null 2>&1)
   done
 ) || true
-# Disk: a job needs room (lib.sh's FREE_MIN_GB; a validation lane's builds and parts take about 25 GB). Below 45 GB
-# free, what is made again when missing goes, least recently used first, until 45 GB are free (a large VM's shared
-# data, toolchains and system leave about 50); what was used in the last six hours goes only while below 35 GB. On a kernel VM first Lake's cache artifacts outside the host's
+# Disk: a job needs room (FLOOR, lib.sh's lease_min_gb: a validation lane's builds and parts take about 25 GB, a
+# shared VM's slot less). Below 45 GB free, what is made again when missing goes, least recently used first, until
+# 45 GB are free (a large VM's shared data, toolchains and system leave about 50); what was used in the last six hours
+# goes only while below FLOOR. On a kernel VM first Lake's cache artifacts outside the host's
 # working set (rk-lake/.keep, from rk-keep.py, and the kernel worktrees' builds). The candidates: kernel base files (the
 # gate rebuilds a missing one), leap-elab's cache files (leap-cache; its native objects last, since everything else in
 # it is made from them in seconds, and their compilation takes minutes), the build directories of the clone's
@@ -166,7 +167,7 @@ for root, dirs, files in os.walk(S):
             p = os.path.join(root, f)
             st = os.lstat(p)
             cands.append((max(st.st_atime, st.st_mtime), p))
-worktrees = []
+worktrees, builds = [], {}  # a worktree's build directories: path -> its worktree
 out = subprocess.run(['git', '-C', f'{H}/code/leap', 'worktree', 'list', '--porcelain'], capture_output=True, text=True).stdout
 for wt in [l[len('worktree '):] for l in out.splitlines() if l.startswith('worktree ')][1:]:
     worktrees.append(wt)
@@ -178,10 +179,12 @@ for wt in [l[len('worktree '):] for l in out.splitlines() if l.startswith('workt
     for root, dirs, files in os.walk(wt):
         if 'CACHEDIR.TAG' in files and os.path.basename(root) == 'target':
             cands.append((used, root))
+            builds[root] = wt
             dirs[:] = []
         elif os.path.basename(root) == '.lake':
             if 'build' in dirs:
                 cands.append((used, os.path.join(root, 'build')))
+                builds[os.path.join(root, 'build')] = wt
             dirs[:] = []
         else:
             dirs[:] = [d for d in dirs if d != '.git']
@@ -208,13 +211,22 @@ for n in os.listdir('/tmp'):
 # The candidates by what removing them costs: left-over work directories, job outputs, /tmp, ~/validate and stale
 # build targets first (tier 0), leap-elab's other cache files (1); kernel bases, dependency snapshots and native
 # objects (2) cost minutes of compute each time a job finds them gone. Tier 2 goes only when the disk would otherwise
-# stay below what a lease needs (lib.sh's FREE_MIN_GB), and only entries unused for six hours: one in active use stays,
+# stay below what a lease needs (FLOOR), and only entries unused for six hours: one in active use stays,
 # and a VM that cannot keep its active ones above the floor needs a bigger disk, not rebuilds. Entries of tiers 0 and 1
-# used in the last six hours go likewise only below the floor, and never while another job runs on the VM (BUSY, a
-# shared VM's other slots), whose they may be; neither then do leap-elab's work directories, which otherwise are left
-# over.
-FLOOR, RECENT = 35, 6 * 3600
+# used in the last six hours go likewise only below the floor; while another job runs on the VM (BUSY, a shared VM's
+# other slots), whose they may be, of these only the build directories of worktrees in which no process runs (its
+# working directory or executable there) go: a shared VM serves dozens of checkouts a day, each with its own build.
+# Leap-elab's work directories stay while BUSY, and otherwise are left over.
+FLOOR, RECENT = int(os.environ['FLOOR']), 6 * 3600
 busy = os.environ.get('BUSY') == '1'
+running = set()
+for pid in filter(str.isdigit, os.listdir('/proc')):
+    for link in ('cwd', 'exe'):
+        try:
+            t = os.readlink(f'/proc/{pid}/{link}')
+        except OSError:
+            continue
+        running.update(w for w in worktrees if t == w or t.startswith(w + '/'))
 OBJECTS, WORK = f'{H}/leap-cache/native/objects/', f'{H}/leap-cache/native/work/'
 
 
@@ -227,12 +239,14 @@ def tier(p):
 
 
 before, removed, now = free(), 0, time.time()
-passes = [(TARGET, (0, 1), False), (FLOOR, (2,), False)] + ([] if busy else [(FLOOR, (0, 1), True)])
+passes = [(TARGET, (0, 1), False), (FLOOR, (2,), False), (FLOOR, (0, 1), True)]
 for target, tiers, recent in passes:
     for t, p in sorted(cands, key=lambda c: (tier(c[1]), not c[1].startswith(WORK), c[0])):
         if free() >= target:
             break
         if tier(p) not in tiers or not os.path.lexists(p):
+            continue
+        if busy and recent and (p not in builds or builds[p] in running):
             continue
         # Work directories are left over unless a job runs; otherwise an entry goes in its pass by its last use.
         if not (p.startswith(WORK) and not busy) and (now - t < RECENT) != recent:
