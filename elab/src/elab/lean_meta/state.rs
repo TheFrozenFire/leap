@@ -178,10 +178,13 @@ pub struct Sync<C: Core> {
 }
 
 /// Lean gives a metavariable the index its context's counter has when it declares it
-/// (`MetavarContext.addExprMVarDecl`), and the counter goes back with the context. A native metavariable takes its
-/// index when the engine first declares it in a Lean context: that context's counter, in the order the engine made
-/// them. Those that exist when a frame's base context is made take theirs then, in that order, after every index given
-/// before (`next`), and the base's counter follows them. Declarations arriving from Lean keep their index.
+/// (`MetavarContext.addExprMVarDecl`), and the counter goes back with the context; Lean code tells the metavariables
+/// a step made by their indices against the counter before it (`filterOldMVars`). A native metavariable takes its index
+/// from the counter of the context the native step that made it runs in, in the order the engine made them: when the
+/// step's context is written back, its counter moves past them. One a restore undid takes none, as Lean's restored
+/// counter forgets it; should Lean code reach it after all, it takes the counter's next index then. Those that exist when
+/// a frame's base context is made take theirs then, after every index given before (`next`), and the base's counter
+/// follows them. Declarations arriving from Lean keep their index.
 #[derive(Clone, Default)]
 struct DeclarationIndices {
     by_native_id: Vec<Option<usize>>,
@@ -195,15 +198,20 @@ impl DeclarationIndices {
         self.by_native_id.get(id as usize).copied().flatten()
     }
 
-    fn reserve_native(&mut self, count: usize) {
+    /// Give the native IDs below `count` that have no index and were not undone one, in order, from `counter`: the
+    /// counter after them.
+    fn reserve_native(&mut self, count: usize, mut counter: usize, undone: impl Fn(u32) -> bool) -> usize {
         if self.by_native_id.len() < count { self.by_native_id.resize(count, None); }
-        for slot in &mut self.by_native_id[self.reserved.min(count)..count] {
-            if slot.is_none() {
-                *slot = Some(self.next);
-                self.next += 1;
+        let start = self.reserved.min(count);
+        for (id, slot) in self.by_native_id[start..count].iter_mut().enumerate() {
+            if slot.is_none() && !undone((start + id) as u32) {
+                *slot = Some(counter);
+                counter += 1;
             }
         }
         self.reserved = self.reserved.max(count);
+        self.next = self.next.max(counter);
+        counter
     }
 
     fn set(&mut self, id: u32, index: usize) {
@@ -737,16 +745,18 @@ fn same_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, x: u32, d: O) -> R<bool> {
 pub(super) fn captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: &crate::meta::projection::DiagnosticContext) -> R<O> {
     let mut m = unsafe { exclusive(empty_context(rt)?) };
     unsafe { ctor_set(m, mctx::DEPTH, bx(ctx.depth as usize)); }
+    let (mut counter, mut lcounter) = unsafe { (unbx(ctor_get(m, mctx::MVAR_COUNTER)), unbx(ctor_get(m, mctx::LMVAR_COUNTER))) };
     for &(i, depth, value) in &ctx.levels {
         let id = super::handles::lmvar_name(&mut rt.host, i);
-        m = add_level_decl(m, id.borrow().raw(), depth, rt.host.sync.level_indices.get(i).expect("a reserved index"));
+        let index = rt.host.sync.level_indices.declare(i, &mut lcounter);
+        m = add_level_decl(m, id.borrow().raw(), depth, index);
         if let Some(v) = value {
             let value = super::handles::level(&mut rt.host, v);
             m = assign_field(m, mctx::LASSIGNMENT, id.borrow().raw(), value.into_raw());
         }
     }
     for (i, decl, value, delayed) in &ctx.exprs {
-        let index = rt.host.sync.expr_indices.get(*i).expect("a reserved index");
+        let index = rt.host.sync.expr_indices.declare(*i, &mut counter);
         m = add_captured_decl(rt, m, *i, decl, index)?;
         if let Some(d) = delayed {
             m = add_delayed_value(rt, m, *i, d)?;
@@ -757,7 +767,7 @@ pub(super) fn captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: &crate::m
             m = assign_field(m, mctx::EASSIGNMENT, id.borrow().raw(), value.into_raw());
         }
     }
-    Ok(m)
+    Ok(with_counters(m, counter, lcounter))
 }
 
 /// The counters of a frame's base context: every native metavariable made so far has its index.
@@ -766,9 +776,9 @@ fn projection_counters<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (usize, usize) {
         let m = &rt.elab().m;
         (m.num_mvars(), m.num_lmvars())
     };
-    rt.host.sync.expr_indices.reserve_native(exprs);
-    rt.host.sync.level_indices.reserve_native(levels);
-    (rt.host.sync.expr_indices.next, rt.host.sync.level_indices.next)
+    let (el, sync) = rt.host.elab_and_sync();
+    (sync.expr_indices.reserve_native(exprs, sync.expr_indices.next, |i| el.m.undone_mvar(i)),
+        sync.level_indices.reserve_native(levels, sync.level_indices.next, |i| el.m.undone_lmvar(i)))
 }
 
 /// An empty projection at the native depth, with the next indices available to Lean.
@@ -1495,6 +1505,17 @@ fn with_counters(m: O, exprs: usize, levels: usize) -> O {
 /// After an engine call, add what the caller reaches while retaining each declaration's index.
 pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O> {
     let t = rt.profile.is_some().then(crate::instr::count);
+    // The native metavariables the step made take their indices after those of the context it ran in and of the last
+    // context the engine synchronized (Lean code the step called may have made metavariables since its entry context).
+    let (exprs, levels) = { let m = &rt.elab().m; (m.num_mvars(), m.num_lmvars()) };
+    let last = rt.host.sync.versions.last().expect("synchronized context").obj;
+    let (counter, lcounter) = unsafe {
+        (unbx(ctor_get(m, mctx::MVAR_COUNTER)).max(unbx(ctor_get(last, mctx::MVAR_COUNTER))),
+            unbx(ctor_get(m, mctx::LMVAR_COUNTER)).max(unbx(ctor_get(last, mctx::LMVAR_COUNTER))))
+    };
+    let (el, sync) = rt.host.elab_and_sync();
+    let m = with_counters(m, sync.expr_indices.reserve_native(exprs, counter, |i| el.m.undone_mvar(i)),
+        sync.level_indices.reserve_native(levels, lcounter, |i| el.m.undone_lmvar(i)));
     let r = write_back_go(rt, m, roots)?;
     if rt.host.sync.versions.last().expect("synchronized context").obj != r { record_now(rt, r); }
     if let Some(t) = t { rt.host.sync_instr += crate::instr::count() - t; }

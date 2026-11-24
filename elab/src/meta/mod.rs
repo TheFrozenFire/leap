@@ -1037,6 +1037,9 @@ pub struct Saved {
     postponed: Vec<Postponed>,
     /// `undo_epoch` when saved: while it is unchanged, the trail past `trail` is what happened since.
     undo: u64,
+    /// How many metavariables and universe metavariables existed: restoring undoes those made since.
+    mvars: u32,
+    lmvars: u32,
 }
 
 /// A state of the assignments that stays reachable while held, wherever the trail goes: a save point while the trail
@@ -1055,6 +1058,29 @@ struct Branch {
 impl Point {
     pub fn saved(&self) -> &Saved {
         &self.saved
+    }
+}
+
+/// Ranges of metavariable IDs, disjoint and in order: those a restore undid.
+#[derive(Clone, Default, Debug)]
+pub struct Undone(Vec<(u32, u32)>);
+
+impl Undone {
+    /// The IDs from `from` to `to`, the newest ones, were undone.
+    fn undo(&mut self, from: u32, to: u32) {
+        if from >= to { return; }
+        let mut start = from;
+        while let Some(&(s, e)) = self.0.last() {
+            if e < start { break; }
+            start = start.min(s);
+            self.0.pop();
+        }
+        self.0.push((start, to));
+    }
+    /// Whether ID `id` was undone.
+    pub fn contains(&self, id: u32) -> bool {
+        let i = self.0.partition_point(|&(_, e)| e <= id);
+        self.0.get(i).is_some_and(|&(s, _)| s <= id)
     }
 }
 
@@ -1287,6 +1313,8 @@ pub struct Meta {
     snap_path: (usize, Vec<(Rc<Snap>, usize)>),
     /// The held points the trail keeps, by their trail length: when a restore leaves one, it becomes a branch.
     points: Vec<(usize, std::rc::Weak<Point>)>,
+    /// The metavariables and universe metavariables a restore undid: made after its save point.
+    pub undone: (Undone, Undone),
     /// Changes whenever an assignment is made or undone (not when one is replaced by an equivalent one).
     assign_epoch: u64,
     /// Results of `instantiate_mvars` by term, with the assignment and undo epochs they were computed in.
@@ -1488,6 +1516,7 @@ impl Meta {
             fresh: 0,
             snap_path: (0, Vec::new()),
             points: Vec::new(),
+            undone: Default::default(),
             assign_epoch: 1,
             // These integer tables also use epoch zero for empty entries.
             imv_memo: unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() },
@@ -1564,6 +1593,7 @@ impl Meta {
         crate::shared::clear_vec(&mut self.trail);
         self.diagnostic_versions = Default::default();
         self.points.clear();
+        self.undone = Default::default();
         self.snap_path.1.clear();
         self.assign_epoch += 1;
         self.undo_epoch += 1;
@@ -2302,7 +2332,8 @@ impl Meta {
         d == self.depth || (self.allow_level_assign && d <= self.depth)
     }
     pub fn save(&self) -> Saved {
-        Saved { trail: self.trail.len(), user_names: self.user_names.clone(), postponed: self.postponed.clone(), undo: self.undo_epoch }
+        Saved { trail: self.trail.len(), user_names: self.user_names.clone(), postponed: self.postponed.clone(), undo: self.undo_epoch,
+            mvars: self.mvars.len() as u32, lmvars: self.lmvars.len() as u32 }
     }
     /// The metavariables the trail assigns or delay-assigns past the lowest point it went down to since `s` was
     /// saved, possibly repeated: among them every metavariable assigned now that was not when `s` was saved. `None`
@@ -2348,7 +2379,7 @@ impl Meta {
             chain.push(b);
             kept = &b.base;
         }
-        self.restore(kept.saved.clone());
+        self.go_to_trail(kept.saved.clone());
         if chain.is_empty() { return false; }
         for b in chain.into_iter().rev() {
             for e in b.entries.iter() {
@@ -2382,7 +2413,14 @@ impl Meta {
             let _ = p.branch.set(Branch { base, entries });
         }
     }
+    /// Undo what happened since `s` was saved, the metavariables made since included (`undone`).
     pub fn restore(&mut self, s: Saved) {
+        self.undone.0.undo(s.mvars, self.mvars.len() as u32);
+        self.undone.1.undo(s.lmvars, self.lmvars.len() as u32);
+        self.go_to_trail(s);
+    }
+    /// Return the assignments to `s` (a world switch: the metavariables made since stay).
+    fn go_to_trail(&mut self, s: Saved) {
         if self.points.last().is_some_and(|&(t, _)| t > s.trail) {
             self.branch_points(&s);
         }
@@ -2486,7 +2524,7 @@ impl Meta {
     }
     /// The state of the declaration before any assignment, which every later state extends.
     pub fn origin(&self) -> Saved {
-        Saved { trail: 0, user_names: Default::default(), postponed: Vec::new(), undo: 0 }
+        Saved { trail: 0, user_names: Default::default(), postponed: Vec::new(), undo: 0, mvars: 0, lmvars: 0 }
     }
     /// Take `snap`, just returned by `snapshot(base)`, as the state's last level: the state is `base` extended by
     /// it, so that the next `snapshot` is a delta on it and a `goto` to it or past it replays nothing it holds.
@@ -2607,7 +2645,7 @@ impl Meta {
             chain.push(s);
         }
         let trail = if k == 0 { base.trail } else { self.snap_path.1[k - 1].1 };
-        self.restore(Saved { trail, user_names: base.user_names.clone(), postponed: base.postponed.clone(), undo: base.undo });
+        self.go_to_trail(Saved { trail, user_names: base.user_names.clone(), postponed: base.postponed.clone(), undo: base.undo, mvars: base.mvars, lmvars: base.lmvars });
         if k == 0 {
             self.snap_path = (base.trail, Vec::new());
         } else {
@@ -2971,16 +3009,18 @@ impl Meta {
     }
     /// Start a fresh metavariable scope with read-only outer variables and no postponed levels.
     pub fn enter_depth_scope(&mut self) -> DepthScope {
-        let saved = Saved { trail: self.trail.len(), user_names: self.user_names.clone(), postponed: self.take_postponed(), undo: self.undo_epoch };
+        let saved = Saved { trail: self.trail.len(), user_names: self.user_names.clone(), postponed: self.take_postponed(), undo: self.undo_epoch,
+            mvars: self.mvars.len() as u32, lmvars: self.lmvars.len() as u32 };
         let allow_level_assign = std::mem::replace(&mut self.allow_level_assign, false);
         self.depth += 1;
         DepthScope { saved, allow_level_assign }
     }
 
+    /// Leave the scope: its assignments are undone, its metavariables stay made (`withNewMCtxDepth`).
     pub fn exit_depth_scope(&mut self, scope: DepthScope) {
         self.depth -= 1;
         self.allow_level_assign = scope.allow_level_assign;
-        self.restore(scope.saved);
+        self.go_to_trail(scope.saved);
     }
 
     pub fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
