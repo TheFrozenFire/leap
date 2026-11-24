@@ -58,7 +58,8 @@ lost() {
   say "the $1 was lost with $id (Boat's last reboot of it: $(bo info "$id" | jq -r '.sandbox.lastReboot | "\(.at // "none") \(.reason // "")"')); running everything again, on another slot when the role has one"
   trap - EXIT INT TERM HUP
   vm_failed "$id" "a remote-run $1 was lost with it"
-  vm_release "$id"
+  # No release trim: the job may still run on the VM; the slot's next lease stops it before any setup.
+  lease_log release "$id" "${LEASE_SLOT:-0}"
   exec {LEASE_FD}>&-
   [ -z "${SHARED_PINNED:-}" ] || shared_unpin
   rm -f "${tmps[@]}"
@@ -109,13 +110,9 @@ fi
 # path (a worktree of that clone), then the caller's uncommitted changes and untracked files copied over it.
 ref=refs/remote-run/$key
 GIT_SSH_COMMAND="ssh -F $R/ssh/$id" git -C "$top" push -q -f "$id:/home/agent/code/leap" "$sha:$ref"
-vm_ssh "$id" bash -s -- "$top" "$ref" "$jobs" <<'EOF'
+vm_ssh "$id" bash -s -- "$top" "$ref" <<'EOF'
 set -euo pipefail
-top=$1 ref=$2 jobs=$3
-# A build or job the slot's previous lease left running (its caller went away) would compete with this one.
-for J in $jobs/build $jobs/current; do
-  [ ! -s $J/pgid ] || [ -e $J/status ] || kill -- -"$(cat $J/pgid)" 2>/dev/null || true
-done
+top=$1 ref=$2
 # The checkout's path holds a worktree of the clone, or one is made there: over a directory already at the path the
 # worktree's link is moved in, so that the checkout
 # keeps what is there besides the tracked files (Lake's packages and builds); a broken link is replaced.

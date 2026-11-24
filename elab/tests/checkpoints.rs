@@ -1,7 +1,18 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-struct Project(PathBuf);
+/// A fixture project's directory, and the pinned project whose dependency data it builds on.
+struct Project(PathBuf, &'static str);
+
+/// The pinned project a fixture module belongs to: its dependency environment, parser export and kernel export are
+/// the fixture's.
+fn pinned_project(module: &str) -> &'static str {
+    match module.split('.').next().unwrap() {
+        "CompPoly" => "comppoly",
+        "Aeneas" | "AeneasMeta" => "aeneas",
+        root => panic!("fixture module {module}: {root} is no pinned project's (CompPoly, Aeneas)"),
+    }
+}
 
 impl Drop for Project {
     /// Remove the project and its builds' dependency snapshot, which the build cache keeps under the project's name.
@@ -341,6 +352,21 @@ fn module_sees_only_its_imports_notations() {
     assert_eq!(messages, include_str!("fixtures/lean_only_notation.messages"));
 }
 
+/// A fixture imports any module of its pinned project's environment, aggregators such as `Lean` included.
+#[test]
+fn fixture_imports_lean() {
+    let project = check_project(&[("AeneasMeta", include_str!("fixtures/lean_import.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/AeneasMeta.messages")).unwrap();
+    assert_eq!(messages, include_str!("fixtures/lean_import.messages"));
+}
+
+/// A fixture importing a module its pinned environment does not have is refused before it builds.
+#[test]
+#[should_panic(expected = "fixture CompPoly imports Lean, which the pinned comppoly environment does not have")]
+fn fixture_import_outside_its_environment_is_refused() {
+    fixture(&[("CompPoly", include_str!("fixtures/lean_import.lean"))]);
+}
+
 fn rows(out: &std::path::Path) -> Vec<serde_json::Value> {
     std::fs::read_to_string(out.join("status.jsonl")).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect()
 }
@@ -418,7 +444,7 @@ fn ir_names(project: &Project, module: &str) -> Vec<String> {
 /// stock version imports what its header does, in the export's import graph and the parser export alike, as stock's
 /// export of its source would.
 fn stage_inputs(project: &Project, files: &[(&str, &str)], on_stock: &[&str]) {
-    let env = scratch().join("verif-elab/comppoly-env");
+    let env = scratch().join(format!("verif-elab/{}-env", project.1));
     for (dir, from) in [("export", env.join("modules")), ("meta", env.join("meta"))] {
         let stage = project.0.join(dir);
         std::fs::create_dir(&stage).unwrap();
@@ -429,14 +455,21 @@ fn stage_inputs(project: &Project, files: &[(&str, &str)], on_stock: &[&str]) {
     }
     let export = project.0.join("export");
     let modules = std::fs::read_to_string(export.join("modules.txt")).unwrap();
-    let index = |name: &str| modules.lines().position(|line| line == name).unwrap_or_else(|| panic!("{name} is not a module of the export"));
+    let index = |name: &str| modules.lines().position(|line| line == name);
+    let pinned = |name: &str| index(name).unwrap_or_else(|| panic!("{name} is not a module of the pinned {} environment", project.1));
     let imports = std::fs::read_to_string(export.join("imports.txt")).unwrap();
     let mut rows: Vec<String> = imports.lines().map(str::to_owned).collect();
     let mut headers = std::collections::HashMap::new();
     for &(module, source) in files.iter().filter(|(module, _)| !on_stock.contains(module)) {
         let imports = header_imports(source);
-        rows[index(module)] = imports.iter().map(|i| {
-            format!("{}{}{}{}", index(&i.module), if i.exported { "p" } else { "" }, if i.all { "a" } else { "" }, if i.meta { "m" } else { "" })
+        // The pinned environment is the project's dependencies' import closure; a fixture imports within it.
+        for i in &imports {
+            assert!(index(&i.module).is_some(),
+                "fixture {module} imports {}, which the pinned {} environment does not have: it holds {}'s import closure; \
+                name the fixture after a module of a project whose closure has it", i.module, project.1, project.1);
+        }
+        rows[pinned(module)] = imports.iter().map(|i| {
+            format!("{}{}{}{}", pinned(&i.module), if i.exported { "p" } else { "" }, if i.all { "a" } else { "" }, if i.meta { "m" } else { "" })
         }).collect::<Vec<_>>().join(" ");
         let imports: Vec<_> = imports.iter().map(|i| serde_json::json!({
             "all": i.all, "exported": i.exported, "meta": i.meta, "module": i.module.split('.').collect::<Vec<_>>(),
@@ -444,7 +477,7 @@ fn stage_inputs(project: &Project, files: &[(&str, &str)], on_stock: &[&str]) {
         headers.insert(serde_json::json!(module.split('.').collect::<Vec<_>>()), serde_json::Value::Array(imports));
     }
     replace(&export.join("imports.txt"), (rows.join("\n") + "\n").as_bytes());
-    let parse = std::fs::read_to_string(scratch().join("parse/stock/comppoly/export.jsonl")).unwrap();
+    let parse = std::fs::read_to_string(scratch().join(format!("parse/stock/{}/export.jsonl", project.1))).unwrap();
     let lines: Vec<String> = parse.lines().map(|line| {
         let mut v: serde_json::Value = serde_json::from_str(line).unwrap();
         match v.get("module").and_then(|m| headers.get(m)) {
@@ -535,7 +568,7 @@ fn fixture(files: &[(&str, &str)]) -> Project {
 /// the others are their own stock version.
 fn fixture_on_stock(files: &[(&str, &str)], on_stock: &[&str]) -> Project {
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let project = Project(std::env::temp_dir().join(format!("leap-checkpoints-{}-{nonce}", std::process::id())));
+    let project = Project(std::env::temp_dir().join(format!("leap-checkpoints-{}-{nonce}", std::process::id())), pinned_project(files[0].0));
     std::fs::create_dir(&project.0).unwrap();
     for &(name, source) in files {
         let path = project.0.join(name.replace('.', "/")).with_extension("lean");
@@ -552,7 +585,7 @@ fn fixture_on_stock(files: &[(&str, &str)], on_stock: &[&str]) -> Project {
 /// Build `project` into `out` with the environment variables `vars`; its standard error.
 fn run_build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&str, PathBuf)]) -> String {
     let scratch = scratch();
-    let dependencies = scratch.join("verif-elab/comppoly-env");
+    let dependencies = scratch.join(format!("verif-elab/{}-env", project.1));
     let lean_path = std::fs::read_to_string(dependencies.join("lean-path.txt"))
         .expect("file-build test data; run cargo test through bench/remote/remote-run");
     let meta = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -563,7 +596,7 @@ fn run_build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&s
         .arg(project.0.join("export"))
         .arg(project.0.join("meta"))
         .arg(project.0.join("parse.jsonl"))
-        .arg(scratch.join("kernel-deps/comppoly.ndjson"))
+        .arg(scratch.join(format!("kernel-deps/{}.ndjson", project.1)))
         .arg(out)
         .arg(target)
         .env("LEAP_LEAN_PATH", format!("{}:{}", lean_path.trim(), meta.display()));
@@ -585,10 +618,12 @@ fn statuses(out: &std::path::Path, stderr: &str) -> Vec<String> {
     }).collect()
 }
 
+/// Build the fixture modules `files`, in import order, as a project whose last module imports the others; each builds
+/// on own imports.
 fn check_project(files: &[(&str, &str)]) -> Project {
     let project = fixture(files);
     let out = project.0.join("out");
-    let stderr = run_build(&project, &out, "CompPoly", &[]);
+    let stderr = run_build(&project, &out, files.last().unwrap().0, &[]);
     let modules: Vec<&str> = files.iter().map(|&(name, _)| name).collect();
     assert_eq!(statuses(&out, &stderr), modules, "{stderr}");
     project
