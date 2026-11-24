@@ -235,7 +235,7 @@ vm_failed() {
 lease_up() {
   # A leased VM's setup runs these here: one missing from PATH (a detached unit started without the caller's PATH)
   # would fail vm_up through no fault of the VM.
-  local tool
+  local tool LEASE_AVOID=
   for tool in boat jq ssh rsync flock timeout python3 git; do
     command -v "$tool" > /dev/null || { say "$tool is not on PATH ($PATH): run remote-run with the usual PATH (systemd-run -E PATH=\"\$PATH\" -E HOME=\"\$HOME\" ...)"; return 1; }
   done
@@ -251,6 +251,7 @@ lease_up() {
       sleep 120
     else
       vm_failed "$LEASED" "did not come up for a lease"
+      LEASE_AVOID+=" $LEASED"
       sleep 60
     fi
   done
@@ -422,8 +423,12 @@ lease() {
     local hosts
     hosts=$(pool "$role" | grep '^host-' || true)
     ids="$hosts $home $(homes "$role" | grep -vx "$home" | grep -v '^host-' || true)"
-    # A job run again after its VM lost it (remote-run's REMOTE_LOST) avoids that VM while the role has others.
-    [ -z "${REMOTE_LOST:-}" ] || [ "$(pool "$role" | grep -vxc "$REMOTE_LOST")" = 0 ] || ids=$(tr ' ' '\n' <<< "$ids" | grep -vx "$REMOTE_LOST" | tr '\n' ' ')
+    # A job run again after its VM lost it (remote-run's REMOTE_LOST), and a lease whose VMs did not come up (lease_up's
+    # LEASE_AVOID), avoid those VMs while the role has others.
+    local avoid others
+    avoid=$(printf '%s\n' ${REMOTE_LOST:-} ${LEASE_AVOID:-})
+    others=$(tr ' ' '\n' <<< "$ids" | grep -v '^$' | grep -vxF "$avoid" | tr '\n' ' ' || true)
+    [ -z "$avoid" ] || [ -z "${others// }" ] || ids=$others
     local slots slot lock
     slots=$(role_slots "$role")
     for id in $ids; do
