@@ -38,13 +38,33 @@ key=$(echo "$top" | sha256sum | cut -c1-16)
 ran=
 before_command='failed before running the command'
 tmps=()
+# hold_until_idle VM: hand the lease to a background holder that keeps it while the slot's build or job may still run
+# on VM (its process group lives and it wrote no exit status), and releases it once neither does, or once the VM is
+# stopped or gone (six hours at most): a lease taken meanwhile would stop that work and trim the disk under it.
+hold_until_idle() {
+  local vm=$1 dir=/home/agent/.remote-jobs/slot-${LEASE_SLOT:-0} t=$SECONDS
+  (
+    trap '' HUP INT TERM
+    while [ $((SECONDS - t)) -lt 21600 ]; do
+      case $(bo info "$vm" 2> /dev/null | jq -r '.sandbox.state // "gone"') in ready|idle|running) ;; *) break ;; esac
+      a=$(vm_ssh_for 60 "$vm" "for J in $dir/build $dir/current; do
+        [ -s \$J/pgid ] && [ ! -e \$J/status ] && kill -0 -\$(cat \$J/pgid) 2> /dev/null && { echo alive; exit; }; done; echo idle" 2> /dev/null)
+      [ "$a" != idle ] || break
+      sleep 60
+    done
+    lease_log release "$vm" "${LEASE_SLOT:-0}"
+  ) > /dev/null 2>&1 &
+  exec {LEASE_FD}>&-
+}
 finish() {
   local status=$?
   # A connection lost while the VM was being prepared (ssh's and rsync's 255) is the VM's failure: it runs again.
   if [ -z "$ran" ] && [ "$status" = 255 ] && [ -n "${id:-${LEASED:-}}" ] && ! is_host "${id:-$LEASED}"; then lost preparation; fi
   [ -n "$ran" ] || [ "$status" != 0 ] || status=1
   [ -n "$ran" ] || say "$before_command"
-  [ -z "${id:-}" ] || vm_release "$id"
+  # A job followed until its connection was lost (follow.py's 255) may still run: its lease is held until it ends.
+  if [ -n "${id:-}" ] && [ -n "$ran" ] && [ "$status" = 255 ] && ! is_host "$id"; then hold_until_idle "$id"
+  elif [ -n "${id:-}" ]; then vm_release "$id"; fi
   [ -z "${SHARED_PINNED:-}" ] || shared_unpin
   rm -f "${tmps[@]}"
   exit "$status"
@@ -63,9 +83,8 @@ lost() {
   say "the $1 was lost with $vm (Boat's last reboot of it: $(bo info "$vm" | jq -r '.sandbox.lastReboot | "\(.at // "none") \(.reason // "")"')); running everything again, on another slot when the role has one"
   trap - EXIT INT TERM HUP
   vm_failed "$vm" "a remote-run $1 was lost with it"
-  # No release trim: the job may still run on the VM; the slot's next lease stops it before any setup.
-  lease_log release "$vm" "${LEASE_SLOT:-0}"
-  exec {LEASE_FD}>&-
+  # The build or job may still run on the VM: its lease is held until it ends (no lease stops it or trims under it).
+  hold_until_idle "$vm"
   [ -z "${SHARED_PINNED:-}" ] || shared_unpin
   rm -f "${tmps[@]}"
   REMOTE_LOST=$vm exec "$0" "${args[@]}"
@@ -75,6 +94,9 @@ lease_up "$role" "$key"
 jobs=/home/agent/.remote-jobs/slot-${LEASE_SLOT:-0}
 id=$LEASED
 say "$id ($role) for $top at ${sha:0:12}"
+# The lease's mark (its checkout; its time, the lease's start): while it stands, the disk trim of another slot's lease
+# keeps the checkout and what was used since (vm-setup.sh). vm_release removes it.
+is_host "$id" || vm_ssh "$id" "mkdir -p $jobs && printf '%s\n' '$top' > $jobs/lease"
 
 # On a host slot (a check or a kernel job) the job runs in place, in the caller's checkout.
 if is_host "$id"; then
