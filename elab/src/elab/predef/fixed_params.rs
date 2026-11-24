@@ -332,14 +332,12 @@ impl<C: Core> Elab<C> {
         if param == arg {
             return Ok(true);
         }
-        // Without proof irrelevance, a proof argument is fixed only when it is the parameter up to reducible
-        // unfolding of its structure; `isDefEq` compares proofs of the same proposition as equal, so proofs are
-        // compared syntactically.
-        if self.m.is_proof(param) {
-            return Ok(false);
-        }
+        // `withoutProofIrrelevance <| withReducible <| isDefEq param arg`.
         let s = self.m.save();
-        let r = self.is_def_eq_reducible(param, arg)?;
+        let irrel = std::mem::replace(&mut self.m.cfg_mut().no_proof_irrel, true);
+        let r = self.is_def_eq_reducible(param, arg);
+        self.m.cfg_mut().no_proof_irrel = irrel;
+        let r = r?;
         if !r {
             self.m.restore(s);
         }

@@ -150,7 +150,7 @@ impl<C: Core> Elab<C> {
     pub(crate) fn msg(&mut self, data: crate::meta::msg_data::MsgData) -> MessageData {
         let m = &self.m;
         let mut text = String::new();
-        data.render(&mut |e| crate::pp::pp(m, e, 8), &m.st_ref().names, &mut text);
+        data.render(&mut |e| crate::pp::pp(m, e, 8), m.st_ref(), &mut text);
         self.structured_message(text, crate::meta::Msg::Data { data: Rc::new(data) })
     }
 

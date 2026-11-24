@@ -84,9 +84,12 @@ def stock_allowance(change, costs):
 
 def build_span(directory):
     """A build's 8-core span in lanes, from its trace.jsonl: a one-lane build's trace has the same units as a lanes
-    build's, in one order whatever runs together."""
-    path = directory / 'trace.jsonl'
-    return span.span(span.in_lanes(span.read(path))) if path.is_file() else None
+    build's, in one order whatever runs together. None when the build's hardware counters were time-shared
+    (memory.json), which undercounts."""
+    path, memory = directory / 'trace.jsonl', directory / 'memory.json'
+    if not path.is_file() or memory.is_file() and json.loads(memory.read_text()).get('countersTimeShared'):
+        return None
+    return span.span(span.in_lanes(span.read(path)))
 
 
 def peak(directory):

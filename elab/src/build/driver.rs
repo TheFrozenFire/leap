@@ -56,11 +56,9 @@ struct Stages {
 }
 
 /// `trace.jsonl`: the build's work units for the span simulator (`bench/span.py`). Each module's `elaborate`,
-/// `check`, `compile`, `native` (the native code of hot functions installed while it was built, compiled on other
-/// threads and their child processes) and `write`, with their instructions and the units they wait for; a `startup`
-/// unit; and, in a striped build, the instructions each restored module cost to install. A sequential build runs
-/// elaboration, compilation and writing on its main thread and checks on its one kernel worker, the units' serial
-/// resources. The supervisor adds the dependencies' libraries compiled at the build's end (`recovery::supervise`).
+/// `check`, `compile` and `write`, with their instructions and the units they wait for; a `startup` unit; and, in a
+/// striped build, the instructions each restored module cost to install. A sequential build runs elaboration,
+/// compilation and writing on its main thread and checks on its one kernel worker, the units' serial resources.
 struct Trace {
     file: std::fs::File,
     striped: bool,
@@ -89,12 +87,11 @@ impl Trace {
     /// the module's total, apart from the comparison with stock, which is not build work. Each unit also gets the
     /// user and kernel CPU time of the process that ran it ([`crate::instr::cpu_times`], in nanoseconds, as
     /// `cpuUser` and `cpuKernel`): `check` the kernel worker's, the build process's stages theirs in proportion to
-    /// their instructions, and `native`, which runs in child processes, none. Its `cycles` are counted the same way, and
-    /// `native`'s are its compiler processes': `cycles` is the build thread's, the kernel worker's and the compilers'.
+    /// their instructions. Its `cycles` are counted the same way: `cycles` is the build thread's and the kernel worker's.
     fn module(&mut self, module: &str, imports: &[&str], instructions: &serde_json::Value, kernel: u64, main_cpu: [u64; 2],
-              kernel_cpu: [u64; 2], cycles: [u64; 3]) {
+              kernel_cpu: [u64; 2], cycles: [u64; 2]) {
         let get = |key: &str| instructions[key].as_u64().unwrap_or(0);
-        let (compile, native, write) = (get("compile"), get("targetLLVM"), get("write"));
+        let (compile, write) = (get("compile"), get("write"));
         let elaborate = get("total").saturating_sub(kernel + compile + write + get("compare"));
         let ready: Vec<String> = if imports.is_empty() { vec!["startup".into()] } else { imports.iter().map(|j| format!("{j}/write")).collect() };
         let (main, checker) = if self.striped { (json!(null), json!(null)) } else { (json!("main"), json!("kernel")) };
@@ -103,23 +100,17 @@ impl Trace {
             ("elaborate", elaborate, ready.clone(), &main),
             ("check", kernel, ready, &checker),
             ("compile", compile, vec![unit("elaborate")], &main),
-            ("native", native, vec![unit("elaborate")], &json!(null)),
-            // The native code compiles on other threads, which the module's write does not wait for.
             ("write", write, vec![unit("elaborate"), unit("check"), unit("compile")], &main),
         ] {
             let mut record = json!({"unit": unit(stage), "module": module, "stage": stage, "instructions": n, "after": after, "resource": resource});
-            let cpu = match stage {
-                "check" => Some(kernel_cpu),
-                "native" => None,
-                _ => Some(main_cpu.map(|t| (t as u128 * n as u128 / (elaborate + compile + write).max(1) as u128) as u64)),
+            let [user, kernel_time] = match stage {
+                "check" => kernel_cpu,
+                _ => main_cpu.map(|t| (t as u128 * n as u128 / (elaborate + compile + write).max(1) as u128) as u64),
             };
-            if let Some([user, kernel]) = cpu {
-                record["cpuUser"] = json!(user);
-                record["cpuKernel"] = json!(kernel);
-            }
+            record["cpuUser"] = json!(user);
+            record["cpuKernel"] = json!(kernel_time);
             record["cycles"] = json!(match stage {
                 "check" => cycles[1],
-                "native" => cycles[2],
                 _ => (cycles[0] as u128 * n as u128 / (elaborate + compile + write).max(1) as u128) as u64,
             });
             self.write(&record);
@@ -145,7 +136,7 @@ impl Stages {
     }
 }
 
-pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>, native_record: &Path) {
+pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>) {
     let startup = crate::instr::count_with_workers();
     let startup_cycles = crate::instr::cycles_with_workers();
     let recovery = Recovery::start();
@@ -344,12 +335,10 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pat
         if profiling { profile_module(m, true); }
         let memory_before = memory.begin_module(m);
         let meta_start = meta_instructions();
-        let llvm_start = crate::elab::lean_meta::target_llvm_instructions::<crate::meta::Meta>();
         let module_start = crate::instr::count_with_workers();
         let kernel_start = crate::instr::background();
         let cpu_start = (crate::instr::cpu_times(), crate::instr::background_cpu_times());
-        let cycles_start = [crate::instr::cycles_with_threads(), crate::instr::background_cycles(),
-            crate::elab::lean_meta::target_llvm_cycles::<crate::meta::Meta>()];
+        let cycles_start = [crate::instr::cycles_with_threads(), crate::instr::background_cycles()];
         let mut stages = Stages::default();
         let start = cx.e.m.env.len();
         let prior_fault = failure.and_then(|f| f.build.as_ref().or(f.stand_in.as_ref()));
@@ -449,8 +438,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pat
         }
         line["onStandIns"] = json!(upstream);
         line["instructions"] = json!({"load": stages.load, "parse": stages.parse, "elaborate": stages.elaborate, "compile": stages.compile, "check": stages.check, "write": stages.write, "compare": stages.compare, "standIn": stages.stand_in, "standInCheck": stages.stand_in_check,
-            "total": crate::instr::count_with_workers() - module_start,
-            "targetLLVM": crate::elab::lean_meta::target_llvm_instructions::<crate::meta::Meta>() - llvm_start});
+            "total": crate::instr::count_with_workers() - module_start});
         // The outermost runs of Lean's own elaborators, tactics and commands on the meta layer in the module, each with
         // every instruction of its run, nested work included: `{kind: [runs, instructions]}`.
         line["coreTactics"] = crate::elab::lean_meta::core_tactics_json(&crate::elab::lean_meta::take_core_tactics::<crate::meta::Meta>());
@@ -471,8 +459,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pat
         let imports: Vec<&str> = project_imports().map(|j| layout.names[j].as_str()).collect();
         let (main_start, kernel_cpu_start) = cpu_start;
         let (main_end, kernel_end) = (crate::instr::cpu_times(), crate::instr::background_cpu_times());
-        let cycles_end = [crate::instr::cycles_with_threads(), crate::instr::background_cycles(),
-            crate::elab::lean_meta::target_llvm_cycles::<crate::meta::Meta>()];
+        let cycles_end = [crate::instr::cycles_with_threads(), crate::instr::background_cycles()];
         trace.module(m, &imports, &line["instructions"], crate::instr::background() - kernel_start,
                      std::array::from_fn(|i| main_end[i].saturating_sub(main_start[i])),
                      std::array::from_fn(|i| kernel_end[i].saturating_sub(kernel_cpu_start[i])),
@@ -493,9 +480,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pat
     }
     status.flush().expect("write status");
     drop(status);
-    crate::elab::lean_meta::finish_run::<crate::meta::Meta>(Some(native_record));
-    let target_llvm = crate::elab::lean_meta::target_llvm_instructions::<crate::meta::Meta>();
-    eprintln!("file build target LLVM: {:.3} G instructions", target_llvm as f64 / 1e9);
+    crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
     // A compiled program's report: the unverified externs the build's interpreted code reached.
     let externs = crate::elab::lean_meta::unverified_externs_reached::<crate::meta::Meta>();
     eprintln!("unverified externs reached: {}", externs.as_array().map_or(0, |a| a.len()));
