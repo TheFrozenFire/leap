@@ -888,7 +888,7 @@ impl<C: Core> Elab<C> {
 }
 
 impl<C: Core> Elab<C> {
-    /// Add `c`, a constant a handler builds as a term, as `addDecl` adds a definition of the file.
+    /// Add `c`, a constant a handler builds as a term, as `addAndCompile` adds a declaration of the file.
     pub(super) fn add_handler_const(&mut self, c: crate::env::Const) -> R<()> {
         let name = c.name;
         let kind = match c.kind {
@@ -901,6 +901,10 @@ impl<C: Core> Elab<C> {
         self.register_name_prefixes(name)?;
         let added = self.m.env().get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
+        // `addAndCompile`: a definition is compiled; a theorem has no code.
+        if matches!(kind, super::decl::AuxKind::Def(_)) {
+            self.compile_published(&[name])?;
+        }
         Ok(())
     }
 

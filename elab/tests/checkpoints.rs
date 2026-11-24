@@ -53,6 +53,13 @@ fn heartbeats_stay_within_stock_limits() {
     check_project(&[("CompPoly", include_str!("fixtures/near_heartbeat_limit.lean"))]);
 }
 
+/// Lean code that adds an extension entry and then runs native work adding another to the same extension, in one
+/// frame, leaves both in the module, each once: an instance, a class and a matcher.
+#[test]
+fn frame_keeps_lean_and_native_records() {
+    check_project(&[("CompPoly", include_str!("fixtures/frame_mixed_records.lean"))]);
+}
+
 /// A project module that imports only Lean sees Lean's notations alone, as stock does, though modules of its project
 /// import Mathlib.
 #[test]
