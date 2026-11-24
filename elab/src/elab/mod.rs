@@ -2025,8 +2025,6 @@ impl<C: Core> Elab<C> {
         self.m.synth_instance(ty).or(Ok(None))
     }
 
-    /// Lean's `coerceMonadLift?`: `e : m α` at expected type `n β`, by `coeM` when `m` and `n`
-    /// unify, else by `liftM` through `MonadLiftT m n` (`autoLift`), or by `liftCoeM` when `α` also needs a coercion.
     /// Lean's `getDecLevel`: the universe of `t`'s type, instantiated and normalized, minus one; `None` where
     /// `decLevel` fails (stock throws, which `coerceMonadLift?` takes as no coercion).
     fn get_dec_level(&mut self, t: Expr) -> R<Option<Level>> {
@@ -2035,6 +2033,8 @@ impl<C: Core> Elab<C> {
         Ok(self.m.dec_level(l))
     }
 
+    /// Lean's `coerceMonadLift?`: `e : m α` at expected type `n β`, by `coeM` when `m` and `n`
+    /// unify, else by `liftM` through `MonadLiftT m n` (`autoLift`), or by `liftCoeM` when `α` also needs a coercion.
     fn coerce_monad_lift(&mut self, e: Expr, expected: Expr) -> R<Option<Expr>> {
         let expected = self.m.instantiate_mvars(expected);
         let et = self.m.infer(e)?;
