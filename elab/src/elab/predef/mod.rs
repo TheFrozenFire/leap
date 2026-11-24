@@ -594,6 +594,24 @@ impl<C: Core> Elab<C> {
         Ok(None)
     }
 
+    /// Lean's `getRecAppSyntax?` of the annotation `kv`.
+    pub(super) fn rec_app_syntax(&mut self, kv: crate::expr::KV) -> Option<Syntax> {
+        let key = self.m.n("_recApp");
+        match self.m.st_ref().kv_get(kv, key).cloned() {
+            Some(crate::expr::KVal::Syntax(stx)) => Some(stx.to_syntax(&mut self.m.st().names)),
+            _ => None,
+        }
+    }
+
+    /// Lean's `mkRecAppWithSyntax`: `e` annotated with the recursive call `stx`.
+    pub(super) fn mk_rec_app_with_syntax(&mut self, e: Expr, stx: &Syntax) -> Expr {
+        let source = self.parser_view.as_ref().map_or_else(|| "".into(), |view| view.src.clone());
+        let syntax = crate::expr::syntax_value::SyntaxValue::capture(stx, &self.m.st_ref().names, &source);
+        let key = self.m.n("_recApp");
+        let kv = self.m.st().kv(&[(key, crate::expr::KVal::Syntax(syntax.into()))]);
+        self.m.st().mdata(kv, e)
+    }
+
     /// Lean's `eraseRecAppSyntaxExpr`: discard the annotations used to report recursive calls.
     pub(super) fn erase_rec_app_syntax(&mut self, value: Expr) -> Expr {
         let key = self.m.n("_recApp");

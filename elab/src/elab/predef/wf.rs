@@ -482,10 +482,13 @@ impl<C: Core> Elab<C> {
                 self.m.set_lctx(saved);
                 r?
             }
-            E::MData(kv, b) => {
-                let b = self.wf_loop(fn_name, fixed, f, b, memo)?;
-                self.m.st().mdata(kv, b)
-            }
+            E::MData(kv, b) => match self.rec_app_syntax(kv) {
+                Some(stx) => self.with_ref(&stx, |me| me.wf_loop(fn_name, fixed, f, b, memo))?,
+                None => {
+                    let b = self.wf_loop(fn_name, fixed, f, b, memo)?;
+                    self.m.st().mdata(kv, b)
+                }
+            },
             E::Proj(s, i, b) => {
                 let b = self.wf_loop(fn_name, fixed, f, b, memo)?;
                 self.m.st().mk(E::Proj(s, i, b))
@@ -551,6 +554,9 @@ impl<C: Core> Elab<C> {
         let rt = self.m.infer(r)?;
         let rt = self.m.whnf(rt);
         let E::Pi(_, _, decreasing, _) = self.m.st_ref().get(rt) else { return err("replaceRecApps: unexpected type of F") };
+        // `mkDecreasingProof`: the current ref, the recursive call, annotates the goal's type.
+        let reference = self.get_ref().clone();
+        let decreasing = self.mk_rec_app_with_syntax(decreasing, &reference);
         let h = self.m.new_mvar(decreasing, MKind::SyntheticOpaque);
         let hid = self.mvar_id(h);
         self.mvar_cleanup(hid);
@@ -585,32 +591,61 @@ impl<C: Core> Elab<C> {
             let t = self.m.mdecl(g).ty;
             let t = self.m.instantiate_mvars(t);
             let param = match self.m.st_ref().get(t) {
-                E::App(_, p) => p,
-                _ => return err("MVar does not look like a recursive call"),
+                E::MData(_, b) => match self.m.st_ref().get(b) {
+                    E::App(_, p) => Some(p),
+                    _ => None,
+                },
+                _ => None,
             };
-            let Some((fidx, _)) = self.args_unpack(ap, param) else { return err("Cannot unpack param") };
+            let Some(param) = param else {
+                return self.throw_msg(crate::md!["MVar does not look like a recursive call:", MsgData::indent_expr(t)]);
+            };
+            let Some((fidx, _)) = self.args_unpack(ap, param) else {
+                return self.throw_msg(crate::md!["Cannot unpack param, unexpected expression:", MsgData::indent_expr(param)]);
+            };
             groups[fidx].push(g);
         }
         let clean = Syntax::node(self.m.n("tacticClean_wf"), vec![Syntax::atom("clean_wf")]);
         // `applyCleanWfTactic`: `all_goals clean_wf` before a `decreasing_by` tactic, which gets all the goals.
         let clean_all = Syntax::node(self.k.tactic_all_goals, vec![Syntax::atom("all_goals"), clean.clone()]);
         let dec = Syntax::node(self.m.n("tacticDecreasing_tactic"), vec![Syntax::atom("decreasing_tactic")]);
-        // Each function's goals under its `withDeclName`.
-        for ((gs, tac), &fun_name) in groups.into_iter().zip(decr).zip(fun_names) {
+        // Each function's goals under its `withDeclName`, each goal's type without its annotation (`setType
+        // mdataExpr!`).
+        for ((gs, decreasing_by), &fun_name) in groups.into_iter().zip(decr).zip(fun_names) {
             if gs.is_empty() {
                 continue;
             }
-            self.with_aux_name_base(fun_name, |me| match tac {
+            self.with_aux_name_base(fun_name, |me| match decreasing_by {
                 None => {
                     for g in gs {
-                        me.run_tactics_on(vec![g], &[&clean, &dec])?;
+                        let t = me.m.instantiate_mvars(me.m.mdecl(g).ty);
+                        let E::MData(kv, inner) = me.m.st_ref().get(t) else { unreachable!("grouped goals are annotated") };
+                        let Some(reference) = me.rec_app_syntax(kv) else {
+                            return me.throw_msg(crate::md!["MVar not annotated as a recursive call:", MsgData::indent_expr(t)]);
+                        };
+                        me.set_goal_type(g, inner);
+                        me.with_ref(&reference, |me| me.run_tactics_on(vec![g], &[&clean, &dec]))?;
                     }
                     Ok(())
                 }
-                Some(t) => me.run_tactics_on(gs, &[&clean_all, t]),
+                Some(d) => me.with_ref(d, |me| {
+                    for &g in &gs {
+                        let t = me.m.instantiate_mvars(me.m.mdecl(g).ty);
+                        let E::MData(_, inner) = me.m.st_ref().get(t) else { unreachable!("grouped goals are annotated") };
+                        me.set_goal_type(g, inner);
+                    }
+                    me.run_tactics_on(gs, &[&clean_all, &d.arg(1)])
+                }),
             })?;
         }
         Ok(self.m.instantiate_mvars(value))
+    }
+
+    /// `MVarId.setType`: the goal `g` with type `ty`.
+    fn set_goal_type(&mut self, g: u32, ty: Expr) {
+        let d = self.m.mdecl(g);
+        let (lctx, kind, depth, user_name) = (d.lctx, d.kind, d.depth, d.user_name);
+        self.m.redeclare_mvar(g, ty, lctx, kind, depth, user_name);
     }
 
     /// Lean's `assignSubsumed`: goals of equal type in a context extending another's are assigned to it.
@@ -623,7 +658,7 @@ impl<C: Core> Elab<C> {
                 }
                 let (a, b) = (goals[i], goals[j]);
                 let (ta, tb) = (self.m.mdecl(a).ty, self.m.mdecl(b).ty);
-                if ta != tb {
+                if !self.m.st_ref().expr_eqv(ta, tb) {
                     continue;
                 }
                 let (ca, cb) = (self.m.mdecl(a).lctx, self.m.mdecl(b).lctx);
@@ -696,7 +731,7 @@ impl<C: Core> Elab<C> {
         self.fork_on_add_axioms(1);
         let preprocessed = self.wf_preprocess(&unary)?;
         let processed = PreDef { value: preprocessed.0, ..unary.clone() };
-        let decr: Vec<Option<Syntax>> = preds.iter().map(|p| p.termination.decreasing_by.as_ref().map(|ref_| ref_.arg(1))).collect();
+        let decr: Vec<Option<Syntax>> = preds.iter().map(|p| p.termination.decreasing_by.clone()).collect();
         let saved = self.m.lctx();
         let value = (|| {
             let (fixed, t) = self.forall_bounded(unary.ty, perms.num_fixed);

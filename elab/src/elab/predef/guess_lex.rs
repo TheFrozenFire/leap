@@ -196,9 +196,8 @@ impl<C: Core> Elab<C> {
         let mut e = e;
         let mut reference = Syntax::missing();
         while let E::MData(kv, body) = self.m.st_ref().get(e) {
-            let key = self.m.n("_recApp");
-            if let Some(crate::expr::KVal::Syntax(stx)) = self.m.st_ref().kv_get(kv, key).cloned() {
-                reference = stx.to_syntax(&mut self.m.st().names);
+            if let Some(stx) = self.rec_app_syntax(kv) {
+                reference = stx;
             }
             e = body;
         }
