@@ -223,13 +223,14 @@ for n in os.listdir('/tmp'):
 # objects (2) cost minutes of compute each time a job finds them gone. Tier 2 goes only when the disk would otherwise
 # stay below what a lease needs (FLOOR), entries unused for six hours first; those used since go last, least recently
 # used first, and only while no other job runs on the VM (a lease refused for want of disk costs more than the next job
-# making one again). Entries of tiers 0 and 1 used in the last six hours go likewise only below the floor; while another job runs on the VM (BUSY, a shared VM's
-# other slots), whose they may be, of these only the build directories of worktrees in which no process runs (its
-# working directory or executable there) go: a shared VM serves dozens of checkouts a day, each with its own build.
+# making one again). Entries of tiers 0 and 1 used in the last six hours go likewise only below the floor; while
+# another job runs on the VM (BUSY, a shared VM's other slots), whose they may be, of these only the build directories
+# of worktrees in which no process runs (its working directory or executable there) and leap-elab's cache files no
+# process has open or mapped go: a shared VM serves dozens of checkouts a day, each with its own build and caches.
 # Leap-elab's work directories stay while BUSY, and otherwise are left over.
 FLOOR, RECENT = int(os.environ.get('FLOOR', 35)), 6 * 3600
 busy = os.environ.get('BUSY') == '1'
-running = set()
+running, open_files = set(), set()
 for pid in filter(str.isdigit, os.listdir('/proc')):
     for link in ('cwd', 'exe'):
         try:
@@ -237,6 +238,12 @@ for pid in filter(str.isdigit, os.listdir('/proc')):
         except OSError:
             continue
         running.update(w for w in worktrees if t == w or t.startswith(w + '/'))
+    # The files processes have open or mapped (a job's leap-elab maps its caches).
+    try:
+        open_files.update(os.readlink(f'/proc/{pid}/fd/{fd}') for fd in os.listdir(f'/proc/{pid}/fd'))
+        open_files.update(l.split(None, 5)[5].strip() for l in open(f'/proc/{pid}/maps') if len(l.split(None, 5)) == 6)
+    except OSError:
+        pass
 OBJECTS, WORK = f'{H}/leap-cache/native/objects/', f'{H}/leap-cache/native/work/'
 
 
@@ -256,7 +263,11 @@ for target, tiers, recent in passes:
             break
         if tier(p) not in tiers or not os.path.lexists(p):
             continue
-        if busy and recent and (p not in builds or builds[p] in running):
+        # While other jobs run, of what they may be using only the builds of worktrees no process runs in go, and
+        # leap-elab's cache files (the term index, prepared code; one set per binary, which dozens of checkouts a day
+        # multiply) that no process has open or mapped.
+        if busy and recent and not (p in builds and builds[p] not in running) and \
+                not (tier(p) == 1 and p not in open_files):
             continue
         # Work directories are left over unless a job runs; otherwise an entry goes in its pass by its last use.
         if not (p.startswith(WORK) and not busy) and (now - t < RECENT) != recent:
