@@ -668,6 +668,8 @@ pub(crate) struct Logged {
     pub record: crate::record::Record,
     /// The environment layer the record was taken in.
     layer: crate::record::RecordLayer,
+    /// The constants epoch the meta layer was at when the record was taken (`env::Exts::set_epoch`).
+    epoch: usize,
     lean_entries: std::cell::OnceCell<env::State>,
 }
 /// A module's records in the order they were logged (by increasing id), with the id of the latest, or 0.
@@ -742,9 +744,18 @@ pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoin
         };
         if current { return; }
     }
+    // The records logged since the checkpoint leave the log: those after the latest one it kept, of each module.
+    let removed: Vec<std::rc::Rc<Logged>> = RECORDS.with(|r| {
+        let current = r.borrow();
+        current.iter().flat_map(|(module, log)| {
+            let kept = saved.records.get(module).and_then(|l| l.entries.last()).map_or(0, |l| l.id);
+            log.entries.iter().rev().take_while(move |l| l.id > kept).cloned()
+        }).collect()
+    });
     RECORDS.with(|r| r.replace(saved.records.clone()));
     let Some(m) = &mut entered else { return };
     env::restore_checkpoint(&mut m.rt.host.exts, saved.runtime.as_ref().map(|(view, _)| view));
+    env::retire_rolled_back(&mut m.rt.host.exts, removed);
     if let Some((_, Some((cell, env)))) = &saved.runtime
         && m.rt.host.core_state.get() == Some(*cell)
     {
@@ -768,6 +779,8 @@ thread_local! {
     /// The records of a file build's own modules whose entries the module states of extensions take (simp sets,
     /// `grind`, `ext`, …), by module, in the order the modules added them.
     static RECORD_REVISION: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The meta layer's current constants epoch, which the records logged now are taken at.
+    static LOG_EPOCH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static RECORDS: std::cell::RefCell<Records> = std::cell::RefCell::new(Records::default());
     /// The syntax kinds with a `[term_elab]` of a dependency outside Lean's core or of a module of the build: those
     /// whose elaborators run before the builtin one (`elabUsingElabFns`, the latest first).
@@ -812,7 +825,7 @@ fn push_record(module: String, rec: &crate::record::Record, layer: crate::record
         let revision = RECORD_REVISION.get() + 1;
         RECORD_REVISION.set(revision);
         let entry = std::rc::Rc::new(Logged {
-            id: revision as u64, record: rec.clone(), layer, lean_entries: Default::default(),
+            id: revision as u64, record: rec.clone(), layer, epoch: LOG_EPOCH.get(), lean_entries: Default::default(),
         });
         log.entries.push_back(entry.clone());
         log.key = RecordKey { count: log.entries.len(), revision };
@@ -996,7 +1009,7 @@ pub(super) fn take_up_before_native<C: Core>(rt: &mut Rt<MetaHost<C>>, state_ref
     let layer = layers::enter(rt);
     let taken_up = rt.elab().take_records(lean_records(&out));
     env::hold_logged(rt, &versions);
-    layers::leave_into(rt, layer, state_ref)?;
+    layers::leave_into(rt, layer, state_ref);
     taken_up.map_err(|x| Trap(format!("meta layer: Lean code's records before native work: {x:?}")))
 }
 
@@ -1010,6 +1023,11 @@ fn record_extension<C: Core>(rt: &mut Rt<MetaHost<C>>, name: &str) -> lean_rt::i
         rt.host.record_exts = Some(names);
     }
     Ok(rt.host.record_exts.as_ref().expect("record extensions").iter().any(|n| n == name))
+}
+
+/// The constants epoch the records logged from now on are taken at.
+fn set_log_epoch(epoch: usize) {
+    LOG_EPOCH.set(epoch);
 }
 
 /// The revision of the latest change to the record logs.
@@ -2294,7 +2312,7 @@ pub(crate) fn settle_record_layers<C: Core>() {
 
 /// After a build: compile the dependencies' libraries its runs recorded in the file `record`
 /// (`native_tier::compile_recorded`); each compiled library's module and instructions.
-pub fn compile_recorded(record: &std::path::Path) -> Vec<(String, u64)> {
+pub fn compile_recorded(record: &std::path::Path) -> Vec<(String, u64, u64)> {
     native_tier::compile_recorded(record)
 }
 
@@ -2463,7 +2481,6 @@ pub(crate) fn install_module_entries<C: Core>(e: &mut Elab<C>, module: &str, art
     let rt = &mut meta.rt;
     if immutable { rt.host.hs.register_export(region); }
     env::add_module_entries(rt, module, region.root);
-    native_tier::remember(rt, module, region, artifact.place(crate::artifact::Section::Entries)?.2);
     native_tier::promote(rt);
     Ok(())
 }
@@ -2473,7 +2490,6 @@ pub(crate) fn restore_module_entries<C: Core>(e: &mut Elab<C>, module: &str, art
     let Some(mut meta) = Meta::enter(e) else { return Ok(()); };
     let region = map_entries(module, artifact)?;
     env::add_module_entries(&mut meta.rt, module, region.root);
-    native_tier::remember(&mut meta.rt, module, region, artifact.place(crate::artifact::Section::Entries)?.2);
     Ok(())
 }
 
@@ -2489,6 +2505,10 @@ pub fn module_ir_difference<C: Core>(e: &mut Elab<C>, module: &str) -> Option<Re
 
 pub(crate) fn target_llvm_instructions<C: Core>() -> u64 {
     Meta::<C>::enter_alone().map_or(0, |meta| meta.rt.host.built_native.compile_instructions)
+}
+
+pub(crate) fn target_llvm_cycles<C: Core>() -> u64 {
+    Meta::<C>::enter_alone().map_or(0, |meta| meta.rt.host.built_native.compile_cycles)
 }
 
 /// How Lean code runs (`LEAP_NATIVE`): from native code where the environment's library has some (unset), from IR
@@ -3933,6 +3953,24 @@ impl<C: Core> Elab<C> {
         })();
         drop(meta);
         r.or_else(|Trap(t)| err(format!("meta layer: cbvData: {t}")))
+    }
+
+    /// Native work whose environment is discarded afterwards (an `example`, which Lean elaborates without modifying the
+    /// environment) runs at a constants epoch of its own, after the checkpoint it goes back to: the environments Lean
+    /// code makes in it are told apart from those after `restore_environment`, and keep what they saw. The branch's
+    /// epoch, for `retire_discarded`.
+    pub(super) fn enter_discarded_branch(&mut self) -> Option<usize> {
+        let mut meta = Meta::enter(self)?;
+        Some(env::enter_branch(&mut meta.rt))
+    }
+
+    /// The constants `names` of the discarded branch at constants epoch `epoch` leave with it: the environments Lean
+    /// code keeps from it (a message's) keep them. Runs before the branch's constants go.
+    pub(super) fn retire_discarded(&mut self, names: &[crate::name::Name], epoch: usize) -> R<()> {
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let r = env::retire_discarded(&mut meta.rt, names, epoch);
+        drop(meta);
+        r.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
     }
 
     /// Run attribute `n`'s handler on `decl` through `LeapMeta.runAttribute`: the records of what it adds, `None` when
