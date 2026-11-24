@@ -656,3 +656,47 @@ fn held_contexts_restore_after_an_earlier_one() {
         rt.host.set_test_elab(std::ptr::null_mut());
     }).unwrap().join().unwrap();
 }
+
+/// `Version::declared` against the set of skipped metavariables it stands for, through the updates synchronization
+/// and write-back make: a base that declares nothing, write-backs that declare what Lean's terms reach, and
+/// synchronizations that declare what Lean declared, the metavariables they make included.
+#[test]
+fn declared_metavariables_stand_for_the_skipped_ones() {
+    let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut next = |n: u64| { state ^= state << 13; state ^= state >> 7; state ^= state << 17; state % n.max(1) };
+    let (mut mvars, mut declared, mut skipped_ids) = (0usize, IdSet::default(), FxHashSet::default());
+    for step in 0..4000 {
+        let n = mvars + next(200) as usize;
+        match next(4) {
+            // `record_base`.
+            0 => { declared = IdSet::default(); skipped_ids = (0..n as u32).collect(); }
+            // `record_now`: the metavariables made since are skipped.
+            1 => { skipped_ids.extend(mvars as u32..n as u32); }
+            // `write_back`: the reached ones declared.
+            2 => {
+                skipped_ids.extend(mvars as u32..n as u32);
+                for _ in 0..next(20) {
+                    let j = next(n as u64) as u32;
+                    declared.insert(j);
+                    skipped_ids.remove(&j);
+                }
+            }
+            // `sync`: Lean's declarations below the count, and the metavariables it makes.
+            _ => {
+                skipped_ids.extend(mvars as u32..n as u32);
+                for _ in 0..next(20) {
+                    let j = next(n as u64) as u32;
+                    declared.insert(j);
+                    skipped_ids.remove(&j);
+                }
+                let made = n + next(30) as usize;
+                declared.insert_range(n as u32, made as u32);
+                mvars = made;
+                assert!((0..mvars as u32 + 64).all(|j| skipped(mvars, &declared, j) == skipped_ids.contains(&j)), "step {step}");
+                continue;
+            }
+        }
+        mvars = n;
+        assert!((0..mvars as u32 + 64).all(|j| skipped(mvars, &declared, j) == skipped_ids.contains(&j)), "step {step}");
+    }
+}

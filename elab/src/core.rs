@@ -150,6 +150,10 @@ pub trait Core: 'static {
     fn check_declarations(&mut self, cs: &[&Const]) -> R<()>;
     /// Take back declarations `check_declarations` checked that will not be published.
     fn retract_declarations(&mut self, names: &[Name]) -> R<()>;
+    /// The current module's constants `names`, which Lean code that went back from their environments declares again:
+    /// the kernel takes them back and does not check them, the native index keeping them for the environments that
+    /// have them.
+    fn supersede_consts(&mut self, names: &[Name]) -> R<()>;
     /// The structured exception of the last declaration the kernel refused, once.
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report>;
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
@@ -750,6 +754,10 @@ impl Core for Meta {
         let retracted = kernel.retract(names);
         let kept: Vec<Name> = retracted.into_iter().filter(|n| !names.contains(n)).collect();
         kernel.resubmit(&self.st, &self.env, &kept).map_err(crate::meta::Ex::error)
+    }
+    fn supersede_consts(&mut self, names: &[Name]) -> R<()> {
+        self.kernel_pending.retain(|n| !names.contains(n));
+        self.retract_declarations(names)
     }
     fn check_declarations(&mut self, cs: &[&Const]) -> R<()> {
         // The declaration corpus checks the whole block in its gate. Diagnostic prefix builds run
