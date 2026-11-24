@@ -412,16 +412,12 @@ impl<C: Core> Elab<C> {
             return self.ensure_has_type(expected, e);
         }
         if k == kk.coe_fun_notation {
+            // Lean's `elabCoeFunNotation`: `coerceToFunction?` on the term as elaborated, its universe metavariables
+            // not yet instantiated.
             let e = self.elab(&stx.arg(1), None)?;
-            let e = self.m.instantiate_mvars(e);
-            let t = self.m.infer(e)?;
-            let t = self.m.whnf(t);
-            if matches!(self.m.st().get(t), E::Pi(..)) {
-                return Ok(e);
-            }
             return match self.coerce_to_function(e)? {
                 Some(f) => Ok(f),
-                None => err("cannot coerce to function"),
+                None => self.throw_msg(crate::md!["cannot coerce to function", MsgData::indent_expr(e)]),
             };
         }
         if k == kk.coe_sort_notation {

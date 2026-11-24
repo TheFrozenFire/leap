@@ -22,6 +22,8 @@ pub(super) struct Message {
     pub end: Option<(usize, usize)>,
     /// The error name of the message's kind (`errorNameOfKind?`).
     pub name: Option<String>,
+    /// `isSilent`: the message is left out of the module's messages, as Lean's `reportMessages` leaves it out.
+    pub silent: bool,
     /// The text: a Lean message's is formatted when the message is first read (`Elab::render_message_texts`).
     pub text: std::cell::OnceCell<String>,
     pub lean: Option<LeanMessage>,
@@ -227,9 +229,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// Messages as the module's message list has them: `line:column[-line:column]: severity[(name)]: text`,
-    /// `SerialMessage.toString`'s parts.
+    /// `SerialMessage.toString`'s parts; a silent message is not reported.
     fn module_lines(messages: &MessageLog) -> Vec<String> {
-        messages.iter().map(|m| {
+        messages.iter().filter(|m| !m.silent).map(|m| {
             let end = m.end.map_or(String::new(), |(l, c)| format!("-{l}:{c}"));
             let name = m.name.as_ref().map_or(String::new(), |n| format!("({n})"));
             format!("{}:{}{end}: {}{name}: {}", m.line, m.column, m.severity.label(), m.text())

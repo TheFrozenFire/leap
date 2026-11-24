@@ -188,9 +188,9 @@ def initRuntime (initializedModules : Array Name) : IO Unit := do
 
 /-- A logged message's severity (0 information, 1 warning, 2 error), line, column, end position, error name
 (`errorNameOfKind?`) and text with its caption, as `SerialMessage.toString` prints them. -/
-def messageParts (m : Message) : Nat × Nat × Nat × Option (Nat × Nat) × Option String :=
+def messageParts (m : Message) : Nat × Nat × Nat × Option (Nat × Nat) × Option String × Bool :=
   let sev := match m.severity with | .information => 0 | .warning => 1 | .error => 2
-  (sev, m.pos.line, m.pos.column, m.endPos.map (fun p => (p.line, p.column)), (errorNameOfKind? m.kind).map toString)
+  (sev, m.pos.line, m.pos.column, m.endPos.map (fun p => (p.line, p.column)), (errorNameOfKind? m.kind).map toString, m.isSilent)
 
 /-- A message's text as `SerialMessage` has it, formatted when the message is reported. -/
 def messageText (m : Message) : BaseIO String := do

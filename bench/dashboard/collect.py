@@ -12,6 +12,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import span
+closure_board = __import__('closure-board')
 
 HOME = Path.home()
 SCRATCH = HOME / 'code/leap-scratch'
@@ -220,96 +221,6 @@ def ground_truth(out):
             'commitTime': commit_time(sha), 'projects': projects}
 
 
-def statuses(path):
-    return {r['module']: r for line in text(path).splitlines() for r in (json.loads(line),)}
-
-
-# The dependency lane's parts that build packages of Aeneas's closure: core (Init and Std), lean (Init, Std, Lean),
-# mathlib (Mathlib's import closure of the projects and the packages it imports, core from stock's) and small (all of
-# Batteries and the other packages below Mathlib). A part counts once it completed (done, its summary complete), in
-# a lane run or in a run of the same layout made by hand (OUT/revision, OUT/PART from deps-part.sh, OUT/PART.done).
-E2E_PARTS = ('core', 'lean', 'mathlib', 'small')
-
-
-def completed_parts(d):
-    """(time, run, part, revision) of dependency run D's completed E2E_PARTS."""
-    done = set(text(d / 'complete.txt').split()) | {p.stem for p in d.glob('*.done')}
-    revision = text(d / 'revision').strip()
-    return [(iso(d / p / 'summary.json'), d.name, p, revision) for p in E2E_PARTS
-            if p in done and revision and json.loads(text(d / p / 'summary.json') or '{}').get('complete')]
-
-
-def part_modules(run, part):
-    """Module -> (package, status row) of one completed part."""
-    d = SCRATCH / 'validate-deps' / run / part
-    owners = json.loads(text(d / 'owners.json') or '{}')
-    rows = {}
-    for package in set(owners.values()):
-        rows.update(statuses(d / 'packages' / package / 'status.jsonl'))
-    return {m: (package, rows.get(m)) for m, package in owners.items()}
-
-
-def aeneas_e2e(v, parts, cache):
-    """Aeneas end to end at validation record V and the completed dependency PARTS ((time, run, part, revision)):
-    each module of Aeneas's import closure (the import graph of verif-elab/aeneas-env) takes its own build from the
-    validation for Aeneas's modules, and for the dependencies' from the most recently completed part that built it. It
-    is ours when that build is built and compatible with stock, and ours end to end when every module of its import
-    closure is ours too. Per package: the closure's modules, those built on own imports, compatible on own imports, and
-    ours end to end, and the sources its modules came from; and the blocking roots: the modules that are not ours, by
-    the number of closure modules whose closure holds them (themselves included); a root is ready when everything it
-    imports is ours end to end."""
-    graph = SCRATCH / 'verif-elab/aeneas-env/modules'
-    names = text(graph / 'modules.txt').splitlines()
-    imports = [[names[int(t.rstrip('pam'))] for t in line.split()] for line in text(graph / 'imports.txt').splitlines()]
-    validation = SCRATCH / 'validate' / v['run']
-    sources = {f'validate/{v["run"]}': {'revision': v['revision'], 'time': v['time']}}
-    module = {m: ('aeneas', r, f'validate/{v["run"]}') for m, r in statuses(validation / 'files/aeneas/status.jsonl').items()}
-    for time_, run, part, revision in sorted(parts, reverse=True):
-        key = f'{run}/{part}'
-        if key not in cache:
-            cache[key] = part_modules(run, part)
-        for m, (package, r) in cache[key].items():
-            if m not in module:
-                module[m] = (package, r, key)
-                sources.setdefault(key, {'revision': revision, 'time': time_})
-    module = {m: module.get(m) or (m.split('.')[0], None, None) for m in names}
-    ok = {m: bool(r and r['status'] == 'built' and r.get('compatible')) for m, (_, r, _) in module.items()}
-    e2e = {}
-    for m, imported in zip(names, imports):  # modules.txt lists every module after its imports
-        e2e[m] = ok[m] and all(e2e[i] for i in imported)
-    packages = {}
-    for m, (package, r, source) in module.items():
-        c = packages.setdefault(package, {'total': 0, 'built': 0, 'compatible': 0, 'e2e': 0, 'sources': {}})
-        built = bool(r and r['status'] == 'built' and not r['onStandIns'])
-        c['total'] += 1
-        c['built'] += built
-        c['compatible'] += built and ok[m]
-        c['e2e'] += e2e[m]
-        if source:
-            c['sources'][source] = c['sources'].get(source, 0) + 1
-    importers = {m: [] for m in names}
-    for m, imported in zip(names, imports):
-        for i in imported:
-            importers[i].append(m)
-    roots = []
-    for root in (m for m in names if not ok[m]):
-        seen, stack = {root}, [root]
-        while stack:
-            for n in importers[stack.pop()]:
-                if n not in seen:
-                    seen.add(n)
-                    stack.append(n)
-        package, r, source = module[root]
-        imported = imports[names.index(root)]
-        status = 'not built by any lane' if r is None else 'incompatible' if r['status'] == 'built' else r['status']
-        reason = r and (r.get('firstDifference') if status == 'incompatible' else r.get('reason'))
-        roots.append({'module': root, 'package': package, 'blocks': len(seen), 'ready': all(e2e[i] for i in imported),
-                      'status': status, 'stage': r and r.get('stage'), 'reason': (reason or '').split('\n')[0][:200] or None,
-                      'source': source})
-    roots.sort(key=lambda x: (-x['blocks'], x['module']))
-    return packages, sources, roots
-
-
 def finished_runs():
     """(source, directory, reader) of every finished run on disk."""
     now = time.time()
@@ -354,40 +265,36 @@ def main():
                 records.append(record)
                 print(f'collected {source} {d.name}')
         records.sort(key=lambda r: (r['time'], r['source'], r['run']))
-        # Aeneas end to end at the latest validation and the dependency parts completed so far, again as each validation
-        # or completed part arrives.
+        # Aeneas end to end (closure-board.py) at the newest validation and dependency parts on disk, again as each
+        # validation or completed part arrives.
         seen = {(r['source'], r['run']) for r in records}
-        events = [(r['time'], 'validate', r) for r in records if r['source'] == 'validate']
-        for d in (SCRATCH / 'validate-deps').iterdir():
-            if RUN.match(d.name):
-                events += [(c[0], 'part', c) for c in completed_parts(d)]
-        events.sort(key=lambda e: (e[0], e[1], e[2]['run'] if e[1] == 'validate' else e[2][1:3]))
-        cache, v, parts, latest = {}, None, [], None
+        events = sorted([(v[0], 'validate', v) for v in closure_board.validations('aeneas')] +
+                        [(p[0], 'part', p) for p in closure_board.completed_parts()])
+        cache, validation, parts, latest = {}, None, [], None
         with open(HISTORY, 'a') as history:
             for when, kind, e in events:
                 if kind == 'validate':
-                    v, last = e, f'validate/{e["run"]}'
+                    validation, last = e, f'validate/{e[1]}'
                 else:
                     parts = [p for p in parts if p[1:3] != e[1:3]] + [e]
                     last = f'{e[1]}/{e[2]}'
-                if v is None or not parts:
+                if validation is None or not parts:
                     continue
-                latest = (v, list(parts))
-                run = f'{v["run"]}+{last}'
+                latest = (validation, list(parts))
+                run = f'{validation[1]}+{last}'
                 if ('e2e', run) in seen:
                     continue
-                packages, sources, _ = aeneas_e2e(v, parts, cache)
-                record = {'source': 'e2e', 'run': run, 'time': when, 'validation': v['run'], 'revision': v['revision'],
-                          'packages': packages, 'sources': sources}
+                c = closure_board.closure('aeneas', validation, parts, cache)
+                record = {'source': 'e2e', 'run': run, 'time': when, 'validation': c['validation'],
+                          'revision': c['revision'], 'packages': c['packages'], 'sources': c['sources']}
                 history.write(json.dumps(record, sort_keys=True) + '\n')
                 records.append(record)
                 seen.add(('e2e', run))
                 print(f'collected e2e {run}')
         if latest:
-            v, parts = latest
-            _, sources, roots = aeneas_e2e(v, parts, cache)
+            c = closure_board.closure('aeneas', *latest, cache)
             atomic_write(WEBROOT / 'aeneas-e2e.json', json.dumps(
-                {'validation': v['run'], 'revision': v['revision'], 'sources': sources, 'roots': roots}, indent=1) + '\n')
+                {k: c[k] for k in ('validation', 'revision', 'sources', 'roots')}, indent=1) + '\n')
         records.sort(key=lambda r: (r['time'], r['source'], r['run']))
         data = {s: [r for r in records if r['source'] == s] for s in ('validate', 'deps', 'tests', 'wall', 'e2e')}
         atomic_write(WEBROOT / 'data.json', json.dumps(data, sort_keys=True, separators=(',', ':')))

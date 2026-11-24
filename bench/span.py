@@ -3,7 +3,8 @@
 
 A build trace (`trace.jsonl` in a file build's output directory) lists the build's units of work, one JSON object per
 line: `{"unit", "module", "stage", "instructions", "after": [unit...], "resource": null|name}`, plus optional
-`"perCore": true`. Stages: `startup`, `elaborate`, `check`, `compile`, `write` are units of the dependency graph;
+`"perCore": true`. Stages: `startup`, `elaborate`, `check`, `compile`, `native`, `write` and the build's `end` (after
+which the dependencies' native libraries compile, stage `native` without a module) are units of the dependency graph;
 `restore` records are not units but the cost of installing MODULE in a process that did not build it.
 
 The span is the makespan in instructions of a deterministic list schedule of the trace on CORES cores: whenever a core
@@ -14,10 +15,10 @@ each core before its first unit, and an `elaborate` unit pays, on a core that la
 modules its module imports, directly or not, that another core built or restored. The span falls to total/CORES when
 the build parallelizes and to its critical path when it serializes.
 
-A span can also weigh units by the trace's diagnostics instead of their user instructions (METRICS: user and kernel
-instructions, or user and kernel cycles), for comparing models of the speed number with wall time; a unit without
-diagnostics (native compiles in child processes, startup, restores) counts its instructions scaled by the trace's
-diagnostics per instruction.
+A span can also weigh units otherwise than by their user instructions, for comparing models of the speed number with
+wall time (bench/wall-report.py): `weigh` gives a record's weight, or None for one without the data it needs
+(native compiles in child processes, startup, restores), which then counts its instructions scaled by the weighed
+records' weight per instruction. CPU_TIME weighs by the user and kernel CPU time the trace records per unit.
 
 stock_trace gives stock Lean's trace from its per-module instructions (a baseline.jsonl) on the import graph of the
 project's export (modules.txt, imports.txt): one `elaborate` unit per module, after its imports.
@@ -51,36 +52,36 @@ class Trace:
     per_core: int
 
 
-METRICS = {
-    'instructions': lambda r: r['instructions'],
-    'instructions with kernel': lambda r: r['instructions'] + r['instructionsKernel'],
-    'cycles': lambda r: r['cyclesUser'] + r['cyclesKernel'],
-}
+def INSTRUCTIONS(r):
+    return r['instructions']
 
 
-def read(path, metric='instructions'):
-    """The trace in PATH (a trace.jsonl), its units weighed by METRICS[metric]."""
-    return trace([json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()], metric)
+def CPU_TIME(r):
+    return r['cpuUser'] + r['cpuKernel'] if 'cpuUser' in r else None
 
 
-def trace(records, metric='instructions'):
+def read(path, weigh=INSTRUCTIONS):
+    """The trace in PATH (a trace.jsonl), its units weighed by `weigh`."""
+    return trace([json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()], weigh)
+
+
+def trace(records, weigh=INSTRUCTIONS):
     records = list(records)
-    weigh = METRICS[metric]
-    measured = [r for r in records if 'cyclesUser' in r]
-    assert metric == 'instructions' or measured, f'no unit of the trace has the diagnostics {metric} needs'
-    scale = sum(map(weigh, measured)) / max(1, sum(r['instructions'] for r in measured)) if metric != 'instructions' else 1
-    weight = lambda r: weigh(r) if metric == 'instructions' or 'cyclesUser' in r else round(r['instructions'] * scale)
+    weights = [weigh(r) for r in records]
+    measured = [(w, r['instructions']) for w, r in zip(weights, records) if w is not None]
+    assert measured, 'no record of the trace has what its weight needs'
+    scale = sum(w for w, _ in measured) / max(1, sum(n for _, n in measured))
     units, restore, per_core, charged = {}, {}, 0, set()
-    for r in records:
+    for r, w in zip(records, weights):
+        w = round(r['instructions'] * scale) if w is None else w
         if r['stage'] == 'restore':
-            restore[r['module']] = weight(r)
+            restore[r['module']] = w
         elif r.get('perCore'):
-            per_core += weight(r)
+            per_core += w
             charged.add(r['unit'])
         else:
             assert r['unit'] not in units, f"unit {r['unit']} twice"
-            units[r['unit']] = Unit(r['unit'], r['module'], r['stage'], weight(r), list(r['after']),
-                                    r.get('resource'))
+            units[r['unit']] = Unit(r['unit'], r['module'], r['stage'], w, list(r['after']), r.get('resource'))
     for u in units.values():
         u.after = [a for a in u.after if a not in charged]
         for a in u.after:
@@ -89,16 +90,16 @@ def trace(records, metric='instructions'):
     return Trace(units, restore, per_core)
 
 
-def stock_trace(baseline, export, metric='instructions'):
+def stock_trace(baseline, export, weigh=INSTRUCTIONS):
     """Stock Lean's trace of the modules in BASELINE (baseline.jsonl) on the import graph in EXPORT (modules.txt,
-    imports.txt), its units weighed by METRICS[metric]."""
+    imports.txt), its units weighed by `weigh` of their baseline rows."""
     rows = {r['module']: r for r in map(json.loads, Path(baseline).read_text().splitlines())}
     names = Path(export, 'modules.txt').read_text().splitlines()
     imports = [[names[int(t.rstrip('pam'))] for t in line.split()]
                for line in Path(export, 'imports.txt').read_text().splitlines()]
     return trace([{**{k: v for k, v in rows[m].items() if k not in ('module', 'ok')}, 'unit': f'{m}/elaborate', 'module': m,
                    'stage': 'elaborate', 'after': [f'{i}/elaborate' for i in imported if i in rows]}
-                  for m, imported in zip(names, imports) if m in rows], metric)
+                  for m, imported in zip(names, imports) if m in rows], weigh)
 
 
 def ranks(t):
@@ -123,6 +124,8 @@ def module_imports(t):
     """Each module's imports, directly or not, from its elaborate unit's dependencies on other modules' units."""
     direct = {}
     for u in t.units.values():
+        if u.stage != 'elaborate':
+            continue
         direct.setdefault(u.module, set()).update(t.units[a].module for a in u.after if t.units[a].module != u.module)
     closure = {}
 

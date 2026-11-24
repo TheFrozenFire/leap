@@ -181,6 +181,9 @@ pub struct MetaHost<C: Core> {
     /// by Lean's cached hash.
     persistent_name_memo: Box<[(usize, crate::name::Name)]>,
     name_memo: Box<[(u64, crate::name::Name)]>,
+    /// The `rawVal`s of identifiers without source made latest (`syntax::ident_raw`), by native name (one reference
+    /// held each).
+    ident_raws: Box<[(u32, O)]>,
     /// The current module's text (a persistent Lean string), which source information spans.
     source: O,
     diagnostic_file: env::State,
@@ -1150,6 +1153,7 @@ fn load_rt<C: Core>(path: &str, mut names: Vec<String>) -> (Rt<MetaHost<C>>, Ima
         native_names: FxHashMap::default(),
         persistent_name_memo: vec![(0, crate::name::Name::ANON); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
         name_memo: vec![(0, crate::name::Name::ANON); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
+        ident_raws: vec![(0, std::ptr::null_mut()); 1 << syntax::NAME_MEMO_BITS].into_boxed_slice(),
         source: { let s = mk_string(""); mark_persistent(s); s },
         diagnostic_file: env::State(bx(0)),
         info_fns: info::Fns::default(),
@@ -2198,12 +2202,18 @@ pub(crate) fn settle_record_layers<C: Core>() {
     }
 }
 
+/// After a build: compile the dependencies' libraries its runs recorded in the file `record`
+/// (`native_tier::compile_recorded`); each compiled library's module and instructions.
+pub fn compile_recorded(record: &std::path::Path) -> Vec<(String, u64)> {
+    native_tier::compile_recorded(record)
+}
+
 /// The end of a run: write the interpreter's code prepared in it to the prepared-code store (`cache_dir`), and with
 /// `LEAP_NATIVE_REPORT` say how much of the native library is resident.
 pub fn finish_run<C: Core>() {
     let Some(mut meta) = Meta::<C>::enter_alone() else { return };
     native_tier::promote(&mut meta.rt);
-    native_tier::consolidate(&mut meta.rt);
+    native_tier::record(&mut meta.rt);
     if meta.rt.host.built_native.compiled != 0 {
         crate::instr::uncharged(|| lean_native::prune(&cache_dir().join("native")));
     }
@@ -3455,7 +3465,7 @@ impl<C: Core> Elab<C> {
             let severity = if severity == Severity::Warning && self.scope_option("warningAsError").as_deref() == Some("true") {
                 Severity::Error
             } else { severity };
-            self.messages.push(Message { line, column, end: None, name: None, severity, text: msg.into_text().into(), lean: None });
+            self.messages.push(Message { line, column, end: None, name: None, severity, silent: false, text: msg.into_text().into(), lean: None });
             return Ok(());
         };
         let rt = &mut meta.rt;

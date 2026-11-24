@@ -319,8 +319,9 @@ impl<C: Core> Elab<C> {
         if fresh && r.is_ok() {
             self.memoize_realization(key, start);
         }
-        if !fresh {
-            self.note_replay(key);
+        let replayed = if fresh { None } else { self.realized_by.get(&key).map(|r| r.consts.clone()) };
+        if let Some(made) = &replayed {
+            self.replayed.extend(made.iter().copied());
         }
         self.module_matchers.truncate(matchers);
         self.module_aux_lemmas.truncate(aux_lemmas);
@@ -329,6 +330,11 @@ impl<C: Core> Elab<C> {
         if fresh {
             self.note_realized(key);
             self.aux_name_idx += 1;
+        }
+        // The memoized realization replayed here: one a branch the environment left made is the module's again,
+        // whether a Lean caller or the native elaborator asked.
+        for &n in replayed.iter().flat_map(|made| made.iter()) {
+            self.restore_realization(n);
         }
         r
     }
@@ -1104,7 +1110,8 @@ impl<C: Core> Elab<C> {
                     // `namespace A` registers it (`addNamespace`).
                     self.register_namespace(ns)?;
                 }
-                self.m.set_unification_hint_scope(self.scope.unification_hint_scope.shared());
+                // The namespace's scoped instances and unification hints, in force for the declaration.
+                self.scope.sync(&mut self.m);
             }
             self.decl_short = self.short_decl_name(&decl_id, id, namespaced, stx.arg(0).arg(3).has_atom("protected"))?;
         }
@@ -1270,8 +1277,9 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `DefView.headerRef`: the keyword, name and signature of the declaration `d`.
     pub(super) fn header_ref(&self, d: &Syntax) -> Syntax {
+        // `stx.getArgs[*...n]`, as many as a partial (error-recovered) declaration has.
         let n = if d.kind() == self.k.instance { 5 } else if d.kind() == self.k.example { 2 } else { 3 };
-        Syntax::node(self.k.null, d.args()[..n].to_vec())
+        Syntax::node(self.k.null, d.args()[..n.min(d.nargs())].to_vec())
     }
 
     /// Lean's `cleanupOfNat` on an instance's type: `OfNat T (OfNat.ofNat Nat n _)` as `OfNat T n`.

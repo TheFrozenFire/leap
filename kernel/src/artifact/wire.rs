@@ -1,7 +1,7 @@
 use crate::check::Result;
 
 pub(super) const MAGIC: &[u8] = b"leap-kernel-section";
-pub(super) const VERSION: u32 = 1;
+pub(super) const VERSION: u32 = 2;
 pub(super) const SELF_SLOT: u32 = u32::MAX;
 
 #[derive(Clone, Copy)]
@@ -30,6 +30,10 @@ pub(super) struct Reader<'a> {
 impl<'a> Reader<'a> {
     pub(super) fn new(bytes: &'a [u8]) -> Self {
         Self { remaining: bytes }
+    }
+
+    pub(super) fn remaining_len(&self) -> usize {
+        self.remaining.len()
     }
 
     pub(super) fn bytes(&mut self, len: usize) -> Result<&'a [u8]> {

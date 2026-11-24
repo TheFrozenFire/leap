@@ -1,3 +1,4 @@
+use super::InstalledRows;
 use super::arena::{self, Encoder, Needs, Rows, Table};
 use super::manifest::{Digest, Provenance};
 use super::wire::{Reader, Row, SELF_SLOT, Writer, index32};
@@ -263,7 +264,7 @@ pub(super) struct Directory {
 pub(super) fn read_directory(
     input: &mut Input,
     reader: &mut Reader<'_>,
-    imported: &[&Rows],
+    imported: &[&InstalledRows],
     rows: &mut Rows,
     provenance: Provenance,
 ) -> Result<Directory> {
@@ -299,7 +300,7 @@ impl Directory {
         &mut self,
         input: &mut Input,
         reader: &mut Reader<'_>,
-        imported: &[&Rows],
+        imported: &[&InstalledRows],
         rows: &mut Rows,
         reserved: &mut FxHashSet<Name>,
         block: u32,
@@ -374,7 +375,7 @@ fn check_relocation(input: &Input, display: Name, name: Name) -> Result<()> {
 }
 
 struct BlockReader<'a> {
-    imported: &'a [&'a Rows],
+    imported: &'a [&'a InstalledRows],
     rows: &'a Rows,
     needs: &'a [Needs],
     directory: &'a Directory,
@@ -659,7 +660,7 @@ fn valid_universes(
 pub(super) fn read_blocks(
     input: &mut Input,
     reader: &mut Reader<'_>,
-    imported: &[&Rows],
+    imported: &[&InstalledRows],
     rows: &Rows,
     directory: &Directory,
     needs: &[Needs],

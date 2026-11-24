@@ -744,9 +744,7 @@ impl<C: Core> Elab<C> {
     /// Mathlib's `beta_reduce (at loc)?` (`runDefEqTactic` with `Core.betaReduce`, no defeq
     /// check): every head beta redex reduced, in the target or the hypotheses.
     pub(super) fn tac_beta_reduce(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        let opt = stx.arg(1);
-        let loc = if opt.nargs() == 0 { opt } else { opt.arg(0) };
-        self.with_location(&self.expand_location(&loc), goals, |el, hyp, gs| {
+        self.with_location(&self.expand_location(&stx.arg(1)), goals, |el, hyp, gs| {
             let g = el.main_goal_pub(gs)?;
             let t = match hyp { Some(x) => el.m.fdecl(x).ty, None => el.goal_type(g) };
             let t = el.m.instantiate_mvars(t);
@@ -1353,16 +1351,31 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `matchNot?`: `p` of `¬p` or `p → False`.
     pub(super) fn match_not(&mut self, t: Expr) -> Option<Expr> {
-        let t = self.m.whnf_r(t);
+        // `matchHelper?`: the term itself, else its weak head normal form.
+        if let Some(p) = self.not_or_arrow_false(t) {
+            return Some(p);
+        }
+        let w = self.m.whnf(t);
+        self.not_or_arrow_false(w)
+    }
+
+    /// `matchNot?`'s test: `Not p`, or `p → b` with `b` `False` (`matchFalse`, itself or in weak head normal form).
+    fn not_or_arrow_false(&mut self, t: Expr) -> Option<Expr> {
         let (f, args) = self.m.st_ref().app_args(t);
         if self.m.st_ref().const_name(f) == Some(self.m.n("Not")) && args.len() == 1 {
             return Some(args[0]);
         }
         if let E::Pi(_, _, d, b) = self.m.st_ref().get(t)
             && self.m.st_ref().ex.lbr(b) == 0
-            && self.m.st_ref().const_name(b) == Some(self.m.n("False"))
         {
-            return Some(d);
+            let false_ = self.m.n("False");
+            if self.m.st_ref().const_name(b) == Some(false_) {
+                return Some(d);
+            }
+            let bw = self.m.whnf(b);
+            if self.m.st_ref().const_name(bw) == Some(false_) {
+                return Some(d);
+            }
         }
         None
     }
