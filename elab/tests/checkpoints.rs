@@ -7,6 +7,20 @@ struct Project(PathBuf);
 /// kernel image per dependency set, removed when the run exits.
 static RUN_CACHE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
+/// The fixture builds running at once, at most one per 4 GiB of the memory available when the run started.
+static RUNNING: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+static FINISHED: std::sync::Condvar = std::sync::Condvar::new();
+
+fn build_slots() -> usize {
+    static SLOTS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *SLOTS.get_or_init(|| {
+        let meminfo = std::fs::read_to_string("/proc/meminfo").unwrap();
+        let available_kib: usize = meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:"))
+            .and_then(|v| v.split_whitespace().next()?.parse().ok()).expect("MemAvailable");
+        (available_kib >> 22).max(1)
+    })
+}
+
 fn run_cache() -> &'static std::path::Path {
     RUN_CACHE.get_or_init(|| {
         let dir = std::env::temp_dir().join(format!("leap-fixture-cache-{}", std::process::id()));
@@ -402,9 +416,18 @@ fn run_build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&s
         .arg(out)
         .arg(target)
         .env("LEAP_LEAN_PATH", format!("{}:{}", lean_path.trim(), meta.display()))
-        .env("LEAP_BUILD_CACHE", run_cache());
+        .env("LEAP_BUILD_CACHE", run_cache())
+        // One lane, unless the test asks for lanes.
+        .env("LEAP_BUILD_LANES", "1");
     for (key, value) in vars { command.env(key, value); }
-    let result = command.output().unwrap();
+    let mut running = RUNNING.lock().unwrap();
+    while *running >= build_slots() { running = FINISHED.wait(running).unwrap(); }
+    *running += 1;
+    drop(running);
+    let result = command.output();
+    *RUNNING.lock().unwrap() -= 1;
+    FINISHED.notify_one();
+    let result = result.unwrap();
     let stderr = String::from_utf8_lossy(&result.stderr).into_owned();
     assert!(result.status.success(), "fixture build aborted: {stderr}");
     stderr
