@@ -126,6 +126,13 @@ fn grind_attribute_after_dropped_records() {
     check_project(&[("CompPoly", include_str!("fixtures/grind_attr_after_dropped_records.lean"))]);
 }
 
+/// Records Lean code drops with an environment leave the module's log after a state took them up: the state takes up
+/// the records logged after the latest it holds, wherever they are in the log.
+#[test]
+fn simp_lemma_after_dropped_records() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_lemma_after_dropped_records.lean"))]);
+}
+
 /// A realization first made in an environment Lean code leaves, and then found memoized by a kept theorem's `simp`,
 /// is the module's: an importer finds it among the module's constants.
 #[test]
