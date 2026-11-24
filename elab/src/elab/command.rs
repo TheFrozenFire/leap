@@ -524,6 +524,7 @@ impl<C: Core> Elab<C> {
         self.realized_by.clear();
         self.realized_consts.clear();
         self.held_realizations.clear();
+        self.held_records.clear();
         self.file_namespaces.clear();
         self.new_namespaces.clear();
         self.new_entries.clear();
