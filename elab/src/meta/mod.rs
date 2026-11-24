@@ -132,6 +132,8 @@ impl HintSuggestion {
 pub enum InstanceNote {
     Text(&'static str),
     Lean(lean_rt::obj::Obj),
+    /// `elabNumLit`'s: the numeral and the type it is expected at.
+    Numeral(String, Expr),
 }
 
 impl std::fmt::Debug for InstanceNote {
@@ -139,6 +141,7 @@ impl std::fmt::Debug for InstanceNote {
         match self {
             Self::Text(s) => f.debug_tuple("Text").field(s).finish(),
             Self::Lean(_) => f.write_str("MessageData"),
+            Self::Numeral(v, e) => f.debug_tuple("Numeral").field(v).field(e).finish(),
         }
     }
 }

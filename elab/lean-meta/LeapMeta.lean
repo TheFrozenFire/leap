@@ -1165,6 +1165,10 @@ def throwSimpaMismatch (term target actual h : Expr) : MetaM Unit :=
 
 def instanceNoteOfString (s : String) : MessageData := .ofFormat (.text s)
 
+/-- `elabNumLit`'s note on the instance `OfNat typeMVar val`. -/
+def numeralInstanceNote (val : String) (typeMVar : Expr) : MessageData :=
+  m!"numerals are polymorphic in Lean, but the numeral `{val}` cannot be used in a context where the expected type is{indentExpr typeMVar}\ndue to the absence of the instance above"
+
 def throwMissingInstance (type : Expr) (extra? : Option MessageData) : MetaM Unit := do
   let extra := Term.extraMsgToMsg extra?
   let msg ← match type with

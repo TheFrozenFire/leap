@@ -1611,6 +1611,11 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
                     super::env::some(rt.call(f, &[mk_string(s) as u64])? as O)
                 }
                 Some(crate::meta::InstanceNote::Lean(m)) => super::env::some(m.clone().into_raw()),
+                Some(crate::meta::InstanceNote::Numeral(v, ty)) => {
+                    let f = super::fun(rt, "Leap.numeralInstanceNote");
+                    let ty = expr(&mut rt.host, *ty).into_raw();
+                    super::env::some(rt.call(f, &[mk_string(v) as u64, ty as u64])? as O)
+                }
             };
             args.push(State(extra));
             args
