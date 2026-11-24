@@ -160,7 +160,7 @@ lane() {
   done
   # The parts' results that validate-board.sh reads and keeps, and their logs.
   vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
-    --include='/performance/files/*/status.jsonl' --include='/performance/files/*/memory*.json*' --include='/files/*/status.jsonl' --include='/files/*/memory-samples.jsonl' --include='/files/*/memory.json' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' \
+    --include='/performance/files/*/status.jsonl' --include='/performance/files/*/memory*.json*' --include='/files/*/status.jsonl' --include='/files/*/memory-samples.jsonl' --include='/files/*/memory.json' --include='/files/*/trace.jsonl' --include='/performance/files/*/trace.jsonl' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' \
     --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*/memory*.json*' --include='/rc-check-interp/*.report' --include='/interp/*.report' --exclude='*' "$id:$out/" "$out/"
   vm_ssh "$id" "rm -rf $out"
   native_objects_put "$id" /home/agent/validate/.native-marker
@@ -267,3 +267,4 @@ for p in "${pids[@]:1}"; do wait "$p" || true; done
 echo "total: $(elapsed $start)" >> "$out/timing.txt"
 [ -e "$products/built" ] || { say "the build failed; see $out/build.log"; exit 1; }
 "$repo/bench/validate-board.sh" "$out"
+python3 -B "$HOME/code/leap/bench/dashboard/collect.py" || true

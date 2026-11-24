@@ -1095,8 +1095,9 @@ impl<C: Core> Elab<C> {
         // Lean's withSynthesize (postpone := .yes) tries default instances within the
         // ascribed type before the term receives it as its expected type.
         let t = self.with_synthesize_partial(|elab| elab.elab_type(&ty.arg(0)))?;
-        let v = self.elab_ensuring(&e, Some(t))?;
-        Ok(v)
+        // `elabTerm e type` then `ensureHasType type e`, a mismatch reported at the ascription.
+        let v = self.elab(&e, Some(t))?;
+        self.ensure_has_type(Some(t), v)
     }
 
     /// Lean's `elabAnonymousCtor`: `⟨args,*⟩` as the application of the expected type's only constructor to `args`,

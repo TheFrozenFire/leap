@@ -828,9 +828,11 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
             inc(o);
             o
         }).collect::<Vec<_>>()));
+        let since = rt.elab().command_records;
+        let recent = env::recent_entries(rt, since).map_err(tr)?;
         inc(env1);
         let out = env::State(rt.call(rt.host.fns.new_records, &[env0_root.argument(rt, rt.host.fns.new_records, 0), env1 as u64,
-            names.argument(rt, rt.host.fns.new_records, 2), bx(0) as u64]).map_err(tr)? as O);
+            names.argument(rt, rt.host.fns.new_records, 2), recent.argument(rt, rt.host.fns.new_records, 3), bx(0) as u64]).map_err(tr)? as O);
         let arr = ctor_get(out.0, 0);
         // A local attribute changes the scoped state without producing a persistent entry. No
         // record will replay that change. Keep the state until the corresponding scope pops.
@@ -905,8 +907,13 @@ fn record_extension<C: Core>(rt: &mut Rt<MetaHost<C>>, name: &str) -> lean_rt::i
 }
 
 /// The revision of the latest change to the record logs.
-fn record_revision() -> usize {
+pub(crate) fn record_revision() -> usize {
     RECORD_REVISION.get()
+}
+
+/// The revision that logged the latest record `module`'s log holds, or 0.
+fn last_record(module: &str) -> usize {
+    RECORDS.with(|r| r.borrow().get(module).and_then(|log| log.entries.last().map(|l| l.id as usize)).unwrap_or(0))
 }
 
 /// The records of `module` logged after revision `revision` that its log still holds, in order.
@@ -1915,6 +1922,7 @@ fn thrown_message<C: Core>(rt: &mut Rt<MetaHost<C>>, t: frame::Thrown) -> String
 /// they fail the native command running (left pending, to be logged).
 fn pending_errors<C: Core>(rt: &mut Rt<MetaHost<C>>, from: usize) -> Vec<String> {
     if rt.host.forward_depth > 0 { return Vec::new(); }
+    messages::render_texts(rt);
     rt.elab().messages.errors_since(from)
 }
 
@@ -2818,9 +2826,8 @@ impl<C: Core> Meta<C> {
             let expansion = match el.native_macro(decl) {
                 Some(native) => native(self.rt.elab(), &stx.to_syntax())?.map(|s| PStx::of_syntax(&s)),
                 None => {
-                    let inp = mk_string("");
-                    let l = parser::encode_stx(&mut self.rt.host, inp, stx);
-                    dec(inp);
+                    let source = self.rt.host.source;
+                    let l = parser::encode_stx(&mut self.rt.host, source, stx);
                     match self.core_run(core, kind, |meta| meta.expand_one(f, l)) {
                         Ok(Some(e)) => {
                             let s = parser::decode_stx(&mut self.rt.host, e).map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}").into()));
@@ -2838,9 +2845,8 @@ impl<C: Core> Meta<C> {
         }
         // Lean's `elabCommandUsing`: an elaborator that throws `unsupportedSyntax` lets the next one run.
         for &f in es {
-            let inp = mk_string("");
-            let l = parser::encode_stx(&mut self.rt.host, inp, stx);
-            dec(inp);
+            let source = self.rt.host.source;
+            let l = parser::encode_stx(&mut self.rt.host, source, stx);
             match self.core_run(core, kind, |meta| meta.run_command(f, l)) {
                 Ok(Some(recs)) => return Ok(CommandStep::Ran(recs)),
                 Ok(None) => continue,
@@ -2975,9 +2981,8 @@ impl<C: Core> Elab<C> {
     pub(crate) fn lean_meta_def_deriving(&mut self, decl: crate::name::Name, classes: &[crate::syntax::Syntax]) -> R<()> {
         let Some(mut meta) = Meta::enter(self) else { return err("delta deriving without the meta layer") };
         let n = syntax::lean_name(&mut meta.rt.host, decl);
-        let inp = mk_string("");
-        let cs: Vec<O> = classes.iter().map(|c| parser::encode_stx(&mut meta.rt.host, inp, &crate::parse::stx::Stx::of_syntax(c))).collect();
-        dec(inp);
+        let source = meta.rt.host.source;
+        let cs: Vec<O> = classes.iter().map(|c| parser::encode_stx(&mut meta.rt.host, source, &crate::parse::stx::Stx::of_syntax(c))).collect();
         let cs = lean_rt::prims::array::mk_array(&cs);
         let f = meta.rt.host.fns.def_deriving_command;
         let arity = meta.rt.arity(f).expect("Leap.defDerivingCommand's arity");
@@ -3150,9 +3155,9 @@ impl<C: Core> Elab<C> {
         let before = meta.rt.elab().aux_decls.len();
         let mut ran = None;
         for &f in &es {
-            let inp = mk_string("");
-            let l = parser::encode_stx(&mut meta.rt.host, inp, stx);
-            dec(inp);
+            // Its source information spans the module's text, which `reprint` and `prettyPrint` read.
+            let source = meta.rt.host.source;
+            let l = parser::encode_stx(&mut meta.rt.host, source, stx);
             match meta.core_run(false, &kind, |meta| meta.run_command(f, l)) {
                 Ok(Some(recs)) => {
                     ran = Some(Ok(recs));
@@ -3356,6 +3361,13 @@ impl<C: Core> Elab<C> {
         self.emit_range(reference, start, Some(stop), severity, msg, linter)
     }
 
+    /// Format the texts of the command's messages that have none yet (`messages::render_texts`).
+    pub(crate) fn render_message_texts(&mut self) {
+        if let Some(mut meta) = Meta::enter(self) {
+            messages::render_texts(&mut meta.rt);
+        }
+    }
+
     /// A message at `start`, ending at `stop` when it has an end position, about `reference`.
     pub(super) fn emit_range(
         &mut self,
@@ -3381,7 +3393,7 @@ impl<C: Core> Elab<C> {
             let severity = if severity == Severity::Warning && self.scope_option("warningAsError").as_deref() == Some("true") {
                 Severity::Error
             } else { severity };
-            self.messages.push(Message { line, column, end: None, name: None, severity, text: msg.into_text(), lean: None });
+            self.messages.push(Message { line, column, end: None, name: None, severity, text: msg.into_text().into(), lean: None });
             return Ok(());
         };
         let rt = &mut meta.rt;
