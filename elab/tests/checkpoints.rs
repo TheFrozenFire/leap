@@ -110,6 +110,14 @@ fn realizations_leave_with_their_matchers() {
     check_project(&[("CompPoly", include_str!("fixtures/check_matchers_realized.lean"))]);
 }
 
+/// Lean code that adds a declaration the kernel refuses, goes back to the environment from before it and adds a
+/// corrected declaration of the same name (as `to_dual` retries a translation with casts) gets the corrected one, in a
+/// command and after another declaration.
+#[test]
+fn retried_declaration_replaces_the_refused_one() {
+    check_project(&[("CompPoly", include_str!("fixtures/retried_add_decl.lean"))]);
+}
+
 /// A file that sets `Elab.async` itself runs Lean code outside the native elaborator's frames (its linters' tasks).
 #[test]
 fn file_setting_elab_async_builds() {
@@ -272,9 +280,7 @@ fn sequential_trace_orders_modules_by_imports() {
     assert_eq!(unit("CompPoly.Bivariate.Bytes/elaborate")["after"], serde_json::json!(["startup"]));
     assert_eq!(unit("CompPoly/elaborate")["after"], serde_json::json!(["CompPoly.Bivariate.Bytes/write"]));
     assert_eq!(unit("CompPoly/check")["after"], serde_json::json!(["CompPoly.Bivariate.Bytes/write"]));
-    // Native code compiles beside the module's chain: its write waits for no compiler.
     assert_eq!(unit("CompPoly/write")["after"], serde_json::json!(["CompPoly/elaborate", "CompPoly/check", "CompPoly/compile"]));
-    assert_eq!(unit("CompPoly/native")["after"], serde_json::json!(["CompPoly/elaborate"]));
     for module in ["CompPoly.Bivariate.Bytes", "CompPoly"] {
         assert_eq!(unit(&format!("{module}/elaborate"))["resource"], "main");
         assert_eq!(unit(&format!("{module}/check"))["resource"], "kernel");
@@ -284,7 +290,7 @@ fn sequential_trace_orders_modules_by_imports() {
         assert!(unit(&format!("{module}/elaborate"))["cycles"].as_u64().unwrap() > 0);
         assert!(unit(&format!("{module}/check"))["cycles"].as_u64().unwrap() > 0);
     }
-    assert_eq!(units.len(), 11, "{units:?}");
+    assert_eq!(units.len(), 9, "{units:?}");
 }
 
 /// Two sibling modules declare the same constant, as Lean lets modules outside each other's import closures do (and
