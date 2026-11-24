@@ -252,7 +252,8 @@ tmps+=("$outs")
 for delay in 0 10 30 60 120; do
   sleep $delay
   if vm_ssh "$id" "cat $J/outputs" > "$outs" &&
-    { [ ! -s "$outs" ] || vm_rsync "$id" -a --omit-dir-times --from0 --files-from=<(tr '\0' '\n' < "$outs" | sed 's|^/||' | tr '\n' '\0') "$id:/" /; }; then
+    { [ ! -s "$outs" ] || vm_rsync "$id" -a --omit-dir-times --ignore-missing-args --from0 --files-from=<(tr '\0' '\n' < "$outs" | sed 's|^/||' | tr '\n' '\0') "$id:/" /; }; then
+    # (On a shared VM, the list holds files other slots' jobs wrote too; those gone by now are skipped.)
     # Copied, the job's outputs under ~/code/leap-scratch go on a VM of one slot, whose disk keeps the shared data and
     # caches, not results (on a shared VM, where they may be another slot's job's, the disk trim removes them later).
     # When some lay in the shared data's directories, its next lease syncs the shared data again.
