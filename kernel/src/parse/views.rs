@@ -70,6 +70,7 @@ pub(crate) struct ModuleViews {
 /// Where the views stand at a checkpoint.
 pub(crate) struct ViewsMark {
     closures: usize,
+    base: usize,
     repeated: usize,
     pub(super) current: Option<u32>,
     next_row: u32,
@@ -85,7 +86,14 @@ impl ModuleViews {
         self.declaration_rows.begin();
         self.copies.begin();
         self.copy_of.begin();
-        ViewsMark { closures: self.closures.len(), repeated: self.repeated.len(), current: self.current, next_row: self.next_row, blocks: self.installed_blocks.len() }
+        ViewsMark {
+            closures: self.closures.len(),
+            base: self.base,
+            repeated: self.repeated.len(),
+            current: self.current,
+            next_row: self.next_row,
+            blocks: self.installed_blocks.len(),
+        }
     }
     /// Keep the changes since `mark`; the view ends with the checkpoint that entered it.
     pub(crate) fn commit(&mut self, mark: &ViewsMark) {
@@ -117,6 +125,7 @@ impl ModuleViews {
         self.names.truncate(mark.closures);
         self.parents.truncate(mark.closures);
         self.repeated.truncate(mark.repeated);
+        self.base = mark.base;
         self.current = mark.current;
         self.next_row = mark.next_row;
         self.installed_blocks.truncate(mark.blocks);

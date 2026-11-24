@@ -191,7 +191,7 @@ impl<C: Core> Elab<C> {
             return self.do_match_expr_no_meta(ctx, &info, discr, alts, dec);
         }
         let x = self.fresh_user_name("__x");
-        let f = self.do_global("Lean.Meta.instantiateMVarsIfMVarApp");
+        let f = self.quoted_global("Lean.Meta.instantiateMVarsIfMVarApp");
         let rhs = Syntax::node(self.k.do_expr, vec![Syntax::node(self.k.app, vec![f, self.null(vec![discr])])]);
         let k: super::DoK<C> = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>| me.do_match_expr_no_meta(ctx, &info, Syntax::ident(x), alts.clone(), dec.clone()));
         self.elab_do_id_decl(ctx, Syntax::ident(x), None, &rhs, k, false)

@@ -1227,30 +1227,13 @@ impl Interp for Rt<'_, '_> {
         };
         e.apply(f.clone(), Eval::thunk(a)).and_then(|v| e.bool(&Eval::thunk(v)))
     }
-    fn resolve_parser(&mut self, id: Name, opened: &[Name]) -> Vec<Name> {
+    fn is_parser_decl(&mut self, n: Name) -> bool {
         let parser_types: Vec<Name> = ["Lean.Parser.Parser", "Lean.Parser.TrailingParser", "Lean.ParserDescr", "Lean.TrailingParserDescr"].iter().map(|t| self.src.names_mut().of(t)).collect();
-        let is_parser = |src: &Src, n: Name| src.env().get(n).is_some_and(|c| matches!(src.ex().get(c.ty), crate::expr::E::Const(t, _) if parser_types.contains(&t)));
-        // `resolveGlobalName`: the name in the innermost enclosing namespace that has it, and in the open ones.
-        let mut out = Vec::new();
-        let mut cur = self.src.ns().current();
-        loop {
-            let n = self.src.names_mut().append(cur, id);
-            if is_parser(self.src, n) {
-                out.push(n);
-                break;
-            }
-            if cur.is_anon() {
-                break;
-            }
-            cur = self.src.names().prefix(cur);
-        }
-        for o in opened.iter().copied().chain(self.src.ns().opened()) {
-            let n = self.src.names_mut().append(o, id);
-            if is_parser(self.src, n) && !out.contains(&n) {
-                out.push(n);
-            }
-        }
-        out
+        self.src.env().get(n).is_some_and(|c| matches!(self.src.ex().get(c.ty), crate::expr::E::Const(t, _) if parser_types.contains(&t)))
+    }
+    fn resolve_parser(&mut self, id: Name, opened: &[Name]) -> Vec<Name> {
+        let resolved = self.src.resolve_global(id, opened);
+        resolved.into_iter().filter(|(n, fields)| fields.is_empty() && self.is_parser_decl(*n)).map(|(n, _)| n).collect()
     }
     fn resolve_namespace(&mut self, id: Name, opened: &[Name]) -> Vec<Name> {
         let mut out = Vec::new();

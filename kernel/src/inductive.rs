@@ -597,11 +597,11 @@ fn read_inds(input: &mut Input, types: Value<'_>) -> Result<Vec<Ind>> {
             d,
             params: uint(i, "numParams")?,
             indices: uint(i, "numIndices")?,
-            ctors: input.names(i.field("ctors")?)?,
+            ctors: input.constant_names(i.field("ctors")?)?,
             nested: uint(i, "numNested")?,
             recursive: flag(i, "isRec")?,
             reflexive: flag(i, "isReflexive")?,
-            all: input.names(i.field("all")?)?,
+            all: input.constant_names(i.field("all")?)?,
         });
     }
     Ok(inds)
@@ -624,7 +624,7 @@ fn read_ctors(input: &mut Input, records: Value<'_>) -> Result<Vec<Ctor>> {
         )?;
         ctors.push(Ctor {
             d: input.base_decl(c, Kind::Axiom)?,
-            induct: input.name(c.field("induct")?)?,
+            induct: input.constant_name(c.field("induct")?)?,
             index: uint(c, "cidx")?,
             params: uint(c, "numParams")?,
             fields: uint(c, "numFields")?,
@@ -792,7 +792,7 @@ fn read_rec(input: &mut Input, r: Value<'_>) -> Result<Rec> {
     for rule in r.field("rules")?.elements()? {
         exactly(rule, &["ctor", "nfields", "rhs"])?;
         rules.push(Rule {
-            ctor: input.name(rule.field("ctor")?)?,
+            ctor: input.constant_name(rule.field("ctor")?)?,
             nfields: uint(rule, "nfields")?,
             rhs: input.expr(rule.field("rhs")?)?,
         });
@@ -808,7 +808,7 @@ fn read_rec(input: &mut Input, r: Value<'_>) -> Result<Rec> {
     };
     Ok(Rec {
         d: input.base_decl(r, kind)?,
-        all: input.names(r.field("all")?)?,
+        all: input.constant_names(r.field("all")?)?,
     })
 }
 /// Reject references to the reserved names of nested auxiliaries in `e`.
@@ -1101,6 +1101,9 @@ fn declare_checked_inductives(
     result: Level,
     index_levels: &[Level],
 ) -> Result<()> {
+    if input.t.u.levels.try_get(result as usize).is_none() {
+        return Err("missing inductive result universe".into());
+    }
     for (i, &index) in inds.iter().zip(index_levels) {
         if ctors_of(ctors, i.d.name) != i.ctors {
             return Err("constructor list or recursion metadata mismatch".into());
@@ -1741,7 +1744,10 @@ impl RecursorApp<'_> {
 fn whnf_fields(ck: &mut Checker<'_>, mut cty: Expr) -> Result<(Vec<Expr>, Expr)> {
     let mut fields = Vec::new();
     loop {
-        let (fs, rest) = ck.telescope(cty, |ck, _, a, binder| Ok(Some(ck.local(a, None, Some(binder)))))?;
+        let (fs, rest) = ck.telescope(cty, |ck, _, a, binder| {
+            let a = unannotated(ck, a);
+            Ok(Some(ck.local(a, None, Some(binder))))
+        })?;
         fields.extend(fs);
         cty = ck.whnf(rest)?;
         if !matches!(ck.en.t.nodes[cty as usize], Node::Pi(..)) {
@@ -2935,6 +2941,35 @@ mod tests {
     fn rejected(source: &str, message: &str) {
         let error = check(source).unwrap_err().to_string();
         assert!(error.contains(message), "{error}");
+    }
+
+    #[test]
+    fn former_installation_requires_a_stored_result_universe() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let name = input.env.name("Empty");
+        let result = input.t.succ(0);
+        let ty = input.t.node(Node::Sort(result));
+        let d = Signature { name, params: vec![], ty }
+            .into_decl(&input, Kind::Axiom, false, false)
+            .unwrap();
+        let inds = [Ind {
+            d,
+            params: 0,
+            indices: 0,
+            ctors: vec![],
+            nested: 0,
+            recursive: false,
+            reflexive: false,
+            all: vec![name],
+        }];
+
+        let error = declare_checked_inductives(&mut input, &inds, &[], &[name], false, u32::MAX, &[0])
+            .unwrap_err();
+        assert!(error.to_string().contains("missing inductive result universe"), "{error}");
+        assert!(input.env.get(name).is_err());
+
+        declare_checked_inductives(&mut input, &inds, &[], &[name], false, result, &[0]).unwrap();
+        assert!(matches!(input.env.get(name).unwrap().kind, Kind::Inductive { result: stored, .. } if stored == result));
     }
 
     #[test]
