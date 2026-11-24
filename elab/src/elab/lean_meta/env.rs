@@ -40,6 +40,7 @@ impl ImageEntryTable {
 #[path = "env/realize.rs"]
 mod realize;
 
+#[derive(Clone)]
 pub(super) struct Checkpoint(realize::View);
 
 pub(super) fn checkpoint(exts: &mut Exts) -> Checkpoint {
@@ -54,6 +55,11 @@ pub(super) fn checkpoint_is_current(exts: &Exts, saved: &Checkpoint) -> bool {
 pub(super) fn restore_checkpoint(exts: &mut Exts, saved: Option<&Checkpoint>) {
     let mut view = saved.map_or_else(realize::View::default, |s| s.0.clone());
     view.swap(exts);
+}
+
+/// Make `saved`'s view the current one and keep the current one in `saved`: swapping again goes back.
+pub(super) fn swap_checkpoint(exts: &mut Exts, saved: &mut Checkpoint) {
+    saved.0.swap(exts);
 }
 mod async_consts;
 mod compiler;
@@ -1878,6 +1884,20 @@ fn bind_constants<C: Core>(rt: &mut Rt<H<C>>, names: impl ExactSizeIterator<Item
 /// The environment in the Core state reference `state_ref` at constants epoch `epoch`.
 fn set_state_epoch<C: Core>(rt: &mut Rt<H<C>>, state_ref: O, epoch: usize) {
     update_state_environment(state_ref, |env| with_epoch(rt, env, epoch));
+}
+
+/// The argument kinds of the congruence theorem `name` the native elaborator realized for Lean code, in `congrKindsExt`
+/// of the Core state `state`'s environment.
+pub(super) fn publish_congr_kinds<C: Core>(rt: &mut Rt<H<C>>, state: O, name: Name, kinds: &[crate::info::CongrArgKind]) -> R<()> {
+    let n = State(lean_name(&mut rt.host, name));
+    let strings: Vec<O> = kinds.iter().map(|k| mk_string(k.as_str())).collect();
+    let strings = State(lean_rt::prims::array::mk_array(&strings));
+    let env = unsafe { ctor_get(*cell_val(state), 0) };
+    let f = super::fun(rt, "Leap.publishCongrKinds");
+    let out = rt.call_borrowing(f, &[env as u64, n.0 as u64, strings.0 as u64, bx(0) as u64])? as O;
+    let env = est_value(rt, out, "Leap.publishCongrKinds")?;
+    update_state_environment(state, |_| env);
+    Ok(())
 }
 
 fn update_state_environment(state_ref: O, update: impl FnOnce(O) -> O) {

@@ -56,6 +56,11 @@ def INSTRUCTIONS(r):
     return r['instructions']
 
 
+def CYCLES(r):
+    """A unit's user and kernel cycles, its threads' and child processes' included."""
+    return r.get('cycles')
+
+
 def CPU_TIME(r):
     return r['cpuUser'] + r['cpuKernel'] if 'cpuUser' in r else None
 
