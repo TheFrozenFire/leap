@@ -1074,12 +1074,6 @@ impl<C: Core> Elab<C> {
         Syntax::node(self.k.null, xs)
     }
 
-    /// An identifier for the global constant `n`, whatever is in scope (as a quotation's).
-    fn do_global(&mut self, n: &str) -> Syntax {
-        let n = self.m.n(n);
-        Syntax::of_node(Node::Ident(n, vec![Pre::Decl(n, Vec::new())]))
-    }
-
     /// `let x ← act`.
     fn do_let_arrow(&self, x: Syntax, act: Syntax) -> Syntax {
         let decl = Syntax::node(self.k.do_id_decl, vec![x, self.null(vec![]), Syntax::atom("←"), act]);
