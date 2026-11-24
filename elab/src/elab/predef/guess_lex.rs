@@ -170,7 +170,7 @@ impl<C: Core> Elab<C> {
             let ys = xs[..perms.num_fixed].to_vec();
             let param = xs[perms.num_fixed];
             let mut out = Vec::new();
-            self.with_rec_apps(unary.name, perms.num_fixed, param, body, &mut |me, param, args| {
+            self.with_rec_apps(unary.name, perms.num_fixed, param, body, &mut |me, param, args, reference| {
                 if args.len() < perms.num_fixed + 1 {
                     return err("Insufficient arguments in recursive call");
                 }
@@ -179,7 +179,7 @@ impl<C: Core> Elab<C> {
                 let Some((callee, cargs)) = me.args_unpack(ap, arg) else { return err("Cannot unpack arg") };
                 let params = build_args(&perms.perms[caller], &ys, &params);
                 let cargs = build_args(&perms.perms[callee], &ys, &cargs);
-                out.push(RecCall { caller, params, callee, args: cargs, lctx: me.m.lctx(), reference: me.get_ref().clone() });
+                out.push(RecCall { caller, params, callee, args: cargs, lctx: me.m.lctx(), reference });
                 Ok(())
             })?;
             Ok(out)
@@ -189,9 +189,17 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `withRecApps`: `k` at every saturated call of `f`, with `param` refined through matchers.
-    fn with_rec_apps(&mut self, f: Name, fixed: usize, param: Expr, e: Expr, k: &mut dyn FnMut(&mut Self, Expr, &[Expr]) -> R<()>) -> R<()> {
+    fn with_rec_apps(&mut self, f: Name, fixed: usize, param: Expr, e: Expr, k: &mut dyn FnMut(&mut Self, Expr, &[Expr], Syntax) -> R<()>) -> R<()> {
         if !self.mentions_any(e, &[f]) {
             return Ok(());
+        }
+        let mut e = e;
+        let mut reference = Syntax::missing();
+        while let E::MData(kv, body) = self.m.st_ref().get(e) {
+            if let Some(stx) = self.rec_app_syntax(kv) {
+                reference = stx;
+            }
+            e = body;
         }
         match self.m.st_ref().get(e) {
             E::Lam(x, bi, d, b) | E::Pi(x, bi, d, b) => {
@@ -213,13 +221,8 @@ impl<C: Core> Elab<C> {
                 self.m.set_lctx(saved);
                 r
             }
-            // A recursive call's syntax is the ref of what it contains.
-            E::MData(kv, b) => match self.rec_app_syntax(kv) {
-                Some(stx) => self.with_ref(&stx, |me| me.with_rec_apps(f, fixed, param, b, k)),
-                None => self.with_rec_apps(f, fixed, param, b, k),
-            },
             E::Proj(_, _, b) => self.with_rec_apps(f, fixed, param, b, k),
-            E::Const(c, _) if c == f => self.with_rec_apps_rec(f, fixed, param, e, k),
+            E::Const(c, _) if c == f => self.with_rec_apps_rec(f, fixed, param, e, reference, k),
             E::App(..) => {
                 if let Some(ma) = self.match_matcher_app(e, true)
                     && let Some(alt_params) = self.matcher_app_refine_through(&ma, param)
@@ -251,7 +254,7 @@ impl<C: Core> Elab<C> {
                     self.with_rec_apps(f, fixed, param, a, k)?;
                 }
                 if self.m.st_ref().const_name(h) == Some(f) {
-                    self.with_rec_apps_rec(f, fixed, param, e, k)
+                    self.with_rec_apps_rec(f, fixed, param, e, reference, k)
                 } else {
                     self.with_rec_apps(f, fixed, param, h, k)
                 }
@@ -260,7 +263,7 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn with_rec_apps_rec(&mut self, f: Name, fixed: usize, param: Expr, e: Expr, k: &mut dyn FnMut(&mut Self, Expr, &[Expr]) -> R<()>) -> R<()> {
+    fn with_rec_apps_rec(&mut self, f: Name, fixed: usize, param: Expr, e: Expr, reference: Syntax, k: &mut dyn FnMut(&mut Self, Expr, &[Expr], Syntax) -> R<()>) -> R<()> {
         let (_, args) = self.m.st_ref().app_args(e);
         if args.len() < fixed + 1 {
             let t = self.m.infer(e)?;
@@ -272,9 +275,11 @@ impl<C: Core> Elab<C> {
                 Ok::<_, crate::meta::Ex>(eta)
             })();
             self.m.set_lctx(saved);
-            return self.with_rec_apps(f, fixed, param, r?, k);
+            return self.with_rec_apps(f, fixed, param, r?, &mut |me, param, args, _| {
+                k(me, param, args, reference.clone())
+            });
         }
-        k(self, param, &args)
+        k(self, param, &args, reference)
     }
 
     fn rec_call_position(&self, reference: &Syntax) -> String {
