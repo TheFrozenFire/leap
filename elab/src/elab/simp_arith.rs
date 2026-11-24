@@ -179,6 +179,16 @@ impl<C: Core> Elab<C> {
         if !ctx.cfg.arith {
             return Ok(None);
         }
+        // The arithmetic simprocs run in the caller's `zetaDelta`: `simp` sets its own only where it unifies and
+        // reduces (`withSimpMetaConfig`), and the linear normal forms compare their atoms by `isDefEq` (`KExprMap`).
+        let (on, set) = ctx.caller_zeta.clone().unwrap_or_else(|| self.m.zeta_delta_config());
+        let saved = self.m.enter_zeta_delta(on, set);
+        let r = self.simp_arith_core(ctx, e);
+        self.m.exit_zeta_delta(saved);
+        r
+    }
+
+    fn simp_arith_core(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Option<Step>> {
         let visit = |r: Option<(Expr, Expr)>| r.map(|(r, h)| Step::Visit(SRes { expr: r, proof: Some(h) }));
         if self.is_linear_cnstr(e) {
             if let Some(r) = self.simp_nat_cnstr(e)? {
