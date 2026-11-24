@@ -1,5 +1,7 @@
 //! User-mode instructions retired by the calling thread (`perf_event_open`),
-//! counted as `bench/term-elab/instructions.c` counts stock Lean's.
+//! counted as `bench/term-elab/instructions.c` counts stock Lean's, and the user and kernel cycles it spends: the
+//! build's speed number weighs its work in cycles. Every counter reads how long it ran: one the kernel time-shared
+//! with others undercounts, and [`multiplexed`] reports it.
 use std::cell::Cell;
 
 thread_local! {
@@ -12,24 +14,43 @@ thread_local! {
     static BACKGROUND: Cell<u64> = const { Cell::new(0) };
     static BACKGROUND_CPU: Cell<[u64; 2]> = const { Cell::new([0; 2]) };
     static UNCHARGED: Cell<u64> = const { Cell::new(0) };
+    static CYCLES_THREADS: Cell<i32> = const { Cell::new(-2) };
+    static BACKGROUND_CYCLES: Cell<u64> = const { Cell::new(0) };
 }
+
+static MULTIPLEXED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a counter read so far ran for less time than it was enabled: the processor's counters were time-shared, and
+/// counts undercount.
+pub fn multiplexed() -> bool { MULTIPLEXED.load(std::sync::atomic::Ordering::Relaxed) }
 
 #[derive(Clone, Copy)]
 enum Scope { Thread, Threads, ProcessTree }
 
-fn open(scope: Scope) -> i32 {
-    // `struct perf_event_attr` (PERF_ATTR_SIZE_VER7): type, size, config,
-    // and the flag bits `exclude_kernel`, `exclude_hv`, `inherit` and `inherit_thread`.
+/// User-mode instructions, or user and kernel cycles.
+#[derive(Clone, Copy)]
+enum Event { Instructions, Cycles }
+
+fn open(scope: Scope) -> i32 { open_event(scope, Event::Instructions) }
+
+fn open_event(scope: Scope, event: Event) -> i32 {
+    // `struct perf_event_attr` (PERF_ATTR_SIZE_VER7): type, size, config, read_format (the time enabled and the time
+    // running), and the flag bits `exclude_kernel`, `exclude_hv`, `inherit` and `inherit_thread`.
     let mut attr = [0u8; 128];
     attr[0..4].copy_from_slice(&0u32.to_ne_bytes()); // PERF_TYPE_HARDWARE
     attr[4..8].copy_from_slice(&128u32.to_ne_bytes());
-    attr[8..16].copy_from_slice(&1u64.to_ne_bytes()); // PERF_COUNT_HW_INSTRUCTIONS
+    let (config, exclude) = match event {
+        Event::Instructions => (1u64, (1u64 << 5) | (1u64 << 6)), // PERF_COUNT_HW_INSTRUCTIONS, in user mode
+        Event::Cycles => (0, 1 << 6),                              // PERF_COUNT_HW_CPU_CYCLES, in user and kernel mode
+    };
+    attr[8..16].copy_from_slice(&config.to_ne_bytes());
+    attr[32..40].copy_from_slice(&3u64.to_ne_bytes()); // PERF_FORMAT_TOTAL_TIME_ENABLED | PERF_FORMAT_TOTAL_TIME_RUNNING
     let inherit = match scope {
         Scope::Thread => 0,
         Scope::Threads => (1u64 << 1) | (1u64 << 35),
         Scope::ProcessTree => 1u64 << 1,
     };
-    attr[40..48].copy_from_slice(&((1u64 << 5) | (1u64 << 6) | inherit).to_ne_bytes());
+    attr[40..48].copy_from_slice(&(exclude | inherit).to_ne_bytes());
     // SAFETY: perf_event_open reads `attr`, which outlives the call.
     unsafe { libc::syscall(libc::SYS_perf_event_open, attr.as_ptr(), 0, -1, -1, 8) as i32 } // PERF_FLAG_FD_CLOEXEC
 }
@@ -67,19 +88,42 @@ pub fn count_with_threads() -> u64 {
     }))
 }
 
-/// An inherited instruction counter, including children that exec. Open it before starting any workers.
-/// Sampling after joining them includes work performed by all of their descendants.
-pub struct ProcessTree(i32);
+/// User and kernel cycles of this thread and the threads it started and that have ended, since the first call.
+pub fn cycles_with_threads() -> u64 {
+    read(CYCLES_THREADS.with(|f| {
+        if f.get() == -2 {
+            f.set(open_event(Scope::Threads, Event::Cycles));
+        }
+        f.get()
+    }))
+}
+
+/// Cycles reported by the build's checker process.
+pub fn background_cycles() -> u64 { BACKGROUND_CYCLES.get() }
+
+pub fn set_background_cycles(value: u64) { BACKGROUND_CYCLES.set(value); }
+
+/// The cycles of the build thread, its checker threads and its separate kernel process.
+pub fn cycles_with_workers() -> u64 { cycles_with_threads() + background_cycles() }
+
+/// Inherited instruction and cycle counters, including children that exec. Open them before starting any workers.
+/// Sampling after joining them includes work performed by all of their descendants. Each takes one of the processor's
+/// few counters in every thread it is inherited by, so only short-lived trees (a native compiler's) count this way.
+pub struct ProcessTree(i32, i32);
 
 impl ProcessTree {
-    pub fn start() -> Self { Self(open(Scope::ProcessTree)) }
+    pub fn start() -> Self { Self(open(Scope::ProcessTree), open_event(Scope::ProcessTree, Event::Cycles)) }
 
     pub fn count(&self) -> Option<u64> { (self.0 >= 0).then(|| read(self.0)) }
+
+    pub fn cycles(&self) -> Option<u64> { (self.1 >= 0).then(|| read(self.1)) }
 }
 
 impl Drop for ProcessTree {
     fn drop(&mut self) {
-        if self.0 >= 0 { unsafe { libc::close(self.0); } }
+        for fd in [self.0, self.1] {
+            if fd >= 0 { unsafe { libc::close(fd); } }
+        }
     }
 }
 
@@ -133,22 +177,25 @@ fn read(fd: i32) -> u64 {
     if fd < 0 {
         return 0;
     }
-    let mut v: u64 = 0;
+    // The count, the time enabled and the time running.
+    let mut v = [0u64; 3];
     // Perf reads need no pthread cancellation point. The libc read wrapper otherwise enables and
     // disables cancellation on every counter read once the process has created a thread.
-    // SAFETY: SYS_read writes at most 8 bytes into `v`. The x86-64 instruction clobbers rcx/r11;
+    // SAFETY: SYS_read writes at most 24 bytes into `v`. The x86-64 instruction clobbers rcx/r11;
     // memory remains observable to the compiler because the kernel writes through the buffer pointer.
     #[cfg(target_arch = "x86_64")]
     let n: i64 = unsafe {
         let n;
         std::arch::asm!("syscall", inlateout("rax") libc::SYS_read => n,
-            in("rdi") fd as i64, in("rsi") &mut v as *mut u64, in("rdx") 8usize,
+            in("rdi") fd as i64, in("rsi") v.as_mut_ptr(), in("rdx") 24usize,
             lateout("rcx") _, lateout("r11") _, options(nostack));
         n
     };
     #[cfg(not(target_arch = "x86_64"))]
-    let n = unsafe { libc::syscall(libc::SYS_read, fd, &mut v as *mut u64, 8usize) };
-    if n == 8 { v } else { 0 }
+    let n = unsafe { libc::syscall(libc::SYS_read, fd, v.as_mut_ptr(), 24usize) };
+    if n != 24 { return 0; }
+    if v[2] < v[1] { MULTIPLEXED.store(true, std::sync::atomic::Ordering::Relaxed); }
+    v[0]
 }
 
 #[cfg(test)]
@@ -172,12 +219,12 @@ mod tests {
         let fd = open(Scope::Thread);
         if fd < 0 { return; }
         for i in 0..1000 {
-            let mut before = 0u64;
-            let mut after = 0u64;
-            unsafe { assert_eq!(libc::syscall(libc::SYS_read, fd, &mut before as *mut u64, 8usize), 8); }
+            let mut before = [0u64; 3];
+            let mut after = [0u64; 3];
+            unsafe { assert_eq!(libc::syscall(libc::SYS_read, fd, before.as_mut_ptr(), 24usize), 24); }
             let current = read(fd);
-            unsafe { assert_eq!(libc::syscall(libc::SYS_read, fd, &mut after as *mut u64, 8usize), 8); }
-            assert!(before <= current && current <= after, "{before} <= {current} <= {after}");
+            unsafe { assert_eq!(libc::syscall(libc::SYS_read, fd, after.as_mut_ptr(), 24usize), 24); }
+            assert!(before[0] <= current && current <= after[0], "{before:?} <= {current} <= {after:?}");
             if i % 10 == 0 { std::thread::yield_now(); }
         }
         unsafe { libc::close(fd); }
