@@ -96,7 +96,7 @@ impl PartialEq for Node {
 }
 
 pub(crate) const T_BVAR: u32 = 0;
-const T_FVAR: u32 = 1;
+pub(crate) const T_FVAR: u32 = 1;
 const T_MVAR: u32 = 2;
 const T_SORT: u32 = 3;
 const T_CONST: u32 = 4;
@@ -607,10 +607,11 @@ pub struct Exprs {
     ptable: LocalTable,
     /// One bit per hash slot, set for the hashes of persisted terms: most terms are not, and need no probe.
     pbits: Box<[u64]>,
-    /// Direct-mapped cache in front of both tables: the last node interned per hash slot.
+    /// Direct-mapped cache in front of both tables: the last node interned per hash slot, as its id plus one (0 for
+    /// none), so that a new table is zero pages the OS supplies on first use.
     front: Box<[u32; FRONT_SIZE]>,
     /// Results of instantiating one bound variable, by body and value (see [`Exprs::inst1_get`]).
-    inst1: Box<[(u32, u32, u32, u32); INST1_SIZE]>,
+    inst1: Box<[[u32; 4]; INST1_SIZE]>,
     inst1_gen: u32,
     pub bignats: Pool<BigUint>,
     pub strs: Pool<Box<str>>,
@@ -630,7 +631,7 @@ impl Exprs {
         let base_len = u32::try_from(base.nodes.len()).expect("the base fits in an expression ID");
         let first_persisted = base_len.checked_add(LOCAL_CAP as u32).expect("space for local expression IDs");
         // Keep the rest of the expression ID space available. The reservation and backing file are sparse.
-        let persistent_capacity = (FRONT_EMPTY - first_persisted) as usize;
+        let persistent_capacity = (EXPR_ID_END - first_persisted) as usize;
         assert!(persistent_capacity > 0, "space for persistent expression IDs");
         let mut e = Exprs {
             base_nodes: base.nodes,
@@ -645,8 +646,8 @@ impl Exprs {
             local: LocalTable::new(),
             ptable: LocalTable::new(),
             pbits: vec![0; PBITS_WORDS].into_boxed_slice(),
-            front: vec![FRONT_EMPTY; FRONT_SIZE].into_boxed_slice().try_into().unwrap(),
-            inst1: vec![(0, 0, 0, 0); INST1_SIZE].into_boxed_slice().try_into().unwrap(),
+            front: vec![0; FRONT_SIZE].into_boxed_slice().try_into().unwrap(),
+            inst1: vec![[0; 4]; INST1_SIZE].into_boxed_slice().try_into().unwrap(),
             inst1_gen: 1,
             bignats: Pool::new(bignats),
             strs: Pool::new(strs),
@@ -712,12 +713,12 @@ impl Exprs {
     /// direct-mapped table, as the same `let` and β-redexes are reduced again and again.
     #[inline]
     pub fn inst1_get(&self, e: Expr, v: Expr) -> Option<Expr> {
-        let (a, b, r, g) = self.inst1[Self::inst1_slot(e, v)];
+        let [a, b, r, g] = self.inst1[Self::inst1_slot(e, v)];
         (a == e.0 && b == v.0 && g == self.inst1_gen).then_some(Expr(r))
     }
     #[inline]
     pub fn inst1_put(&mut self, e: Expr, v: Expr, r: Expr) {
-        self.inst1[Self::inst1_slot(e, v)] = (e.0, v.0, r.0, self.inst1_gen);
+        self.inst1[Self::inst1_slot(e, v)] = [e.0, v.0, r.0, self.inst1_gen];
     }
     #[inline]
     fn inst1_slot(e: Expr, v: Expr) -> usize {
@@ -912,11 +913,11 @@ impl Exprs {
         let h = hash_node(&n);
         let slot = (h >> (32 - FRONT_BITS)) as usize;
         let f = self.front[slot];
-        if f != FRONT_EMPTY && self.same_term(Expr(f), &n) {
-            return Expr(f);
+        if f != 0 && self.same_term(Expr(f - 1), &n) {
+            return Expr(f - 1);
         }
         let e = self.intern_slow(lv, n, h);
-        self.front[slot] = e.0;
+        self.front[slot] = e.0 + 1;
         e
     }
 
@@ -986,7 +987,7 @@ impl Exprs {
         self.pbits[(h >> (32 - PBITS)) as usize >> 6] |= 1 << ((h >> (32 - PBITS)) & 63);
         let e = Expr(self.persist_start() + idx);
         // A local copy may sit in the front cache: from now on interning finds the persisted one.
-        self.front[(h >> (32 - FRONT_BITS)) as usize] = e.0;
+        self.front[(h >> (32 - FRONT_BITS)) as usize] = e.0 + 1;
         Some(e)
     }
     /// The id of the first persisted term.
@@ -1033,10 +1034,10 @@ impl Exprs {
         let cap = ((self.nodes.len() + 1) * 4).next_power_of_two().max(1 << 12);
         let cap = if self.local.slots.len() > 4 * cap { cap } else { self.local.slots.len() };
         self.local.rebuild(cap, self.local_hashes.local().iter().copied());
-        self.front.fill(FRONT_EMPTY);
+        self.front.fill(0);
         self.inst1_gen = self.inst1_gen.wrapping_add(1);
         if self.inst1_gen == 0 {
-            self.inst1.fill((0, 0, 0, 0));
+            self.inst1.fill([0; 4]);
             self.inst1_gen = 1;
         }
         self.bignats.truncate(b);
@@ -1098,7 +1099,8 @@ const INST1_SIZE: usize = 1 << INST1_BITS;
 const PBITS: u32 = 24;
 const PBITS_WORDS: usize = (1 << PBITS) / 64;
 const FRONT_SIZE: usize = 1 << FRONT_BITS;
-const FRONT_EMPTY: u32 = u32::MAX;
+/// The end of the expression id space.
+const EXPR_ID_END: u32 = u32::MAX;
 
 /// Build the open-addressing table from term hashes in ID order.
 pub fn build_table(len: usize, hashes: impl Iterator<Item = u32>) -> Vec<u32> {
@@ -1276,7 +1278,7 @@ mod tests {
         let mut st = crate::env::Store::empty();
         st.ex.back_persisted_terms(&std::env::temp_dir()).unwrap();
         let i = LOCAL_CAP + st.ex.nodes.persistent_capacity - 1;
-        assert_eq!(st.ex.persist_start() as usize + i - LOCAL_CAP, (FRONT_EMPTY - 1) as usize);
+        assert_eq!(st.ex.persist_start() as usize + i - LOCAL_CAP, (EXPR_ID_END - 1) as usize);
         // Only these pages are touched. The slab still has an empty logical persistent prefix.
         unsafe {
             let node = st.ex.nodes.ptr.add(i);

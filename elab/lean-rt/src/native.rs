@@ -154,6 +154,23 @@ impl HashCache {
         Ok(h)
     }
 
+    /// The hash of the content of the file at `path`, such as an executable's.
+    pub fn file(&mut self, path: &std::path::Path) -> std::io::Result<[u8; 32]> {
+        let id = hex(&crate::region::file_identity(&std::fs::metadata(path)?));
+        let key = path.display().to_string();
+        if let Some((known, h)) = self.known.get(&key)
+            && *known == id
+        {
+            return Ok(*h);
+        }
+        let mut h = blake3::Hasher::new();
+        h.update_reader(std::fs::File::open(path)?)?;
+        let h = *h.finalize().as_bytes();
+        self.known.insert(key, (id, h));
+        self.added = true;
+        Ok(h)
+    }
+
     /// Write the hashes computed, replacing the file.
     pub fn save(&self) {
         if !self.added { return; }
@@ -674,11 +691,13 @@ impl<H: Host> Rt<H> {
         }
     }
 
-    /// The functions that ran from their IR in this run (the interpreter prepared their code), by name, with the address
-    /// of their declaration and whether they have native code now (installed after they ran).
+    /// The functions that ran from their IR in this run (the interpreter prepared their code, or ran their body inline in
+    /// another's), by name, with the address of their declaration and whether they have native code now (installed after
+    /// they ran).
     pub fn ran_from_ir(&self) -> Vec<(String, usize, bool)> {
-        self.fns.iter().filter(|f| f.code.is_some() && matches!(f.kind, Kind::Ir) && !f.host)
-            .map(|f| (crate::name::name_string(f.name), f.head.as_ref().map_or(0, |h| h.source() as usize), f.native.is_some())).collect()
+        self.fns.iter().enumerate()
+            .filter(|&(g, f)| (f.code.is_some() || self.inlined_ir.contains(&(g as u32))) && matches!(f.kind, Kind::Ir) && !f.host)
+            .map(|(_, f)| (crate::name::name_string(f.name), f.head.as_ref().map_or(0, |h| h.source() as usize), f.native.is_some())).collect()
     }
 
     /// The functions installed when their declaration was added, after their library loaded.

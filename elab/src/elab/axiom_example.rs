@@ -35,7 +35,17 @@ impl<C: Core> Elab<C> {
         }
         let saved_univs = std::mem::replace(&mut self.level_names, user_univs.clone());
         let scope = self.scope.clone();
-        scope.sync(&mut self.m);
+        // `axiom A.b` elaborates inside namespace `A` (`expandNamespacedDeclaration`).
+        if namespaced {
+            let pre = self.m.st().names.prefix(base);
+            for p in self.m.st().names.parts(pre) {
+                self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
+                let ns = self.scope.ns;
+                self.scope_open(ns);
+                self.register_namespace(ns)?;
+            }
+        }
+        self.scope.sync(&mut self.m);
         let lctx = self.m.lctx();
         let before = self.aux_decls.len();
         let attrs = self.elab_attr_instances(mods.arg(1).arg(0).arg(1).args())?;
@@ -43,6 +53,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         self.level_names = saved_univs;
         self.scope = scope;
+        self.scope.sync(&mut self.m);
         let (lparams, ty) = r?;
         self.commit_aux_since(before)?;
         let unsafe_ = mods.arg(5).nargs() > 0;
@@ -86,7 +97,7 @@ impl<C: Core> Elab<C> {
             me.synthesize(Postpone::No)?;
             Ok(xs)
         })?;
-        let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
+        let var_fvars = self.add_auto_bound_inferring_names(var_autos, var_fvars, &mut [])?;
         // `scopeLevelNames`: those of the scope and the section variables, not the axiom's own.
         let explicit = &user_univs[self.scope.univs.len()..];
         let scope_univs: Vec<Name> = self.level_names.iter().copied().filter(|u| !explicit.contains(u)).collect();

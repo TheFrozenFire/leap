@@ -371,13 +371,22 @@ impl<C: Core> Elab<C> {
             return self.tac_exact(&stx.arg(1), goals);
         }
         if k == kk.tactic_open {
-            // Lean's `evalOpen`: the tactic in a scope with the `open`'s declarations.
+            // Lean's `evalOpen`: the tactic in a scope with the `open`'s declarations, the scoped entries of the
+            // namespaces it opens active in the environment's scoped extensions (`pushScope`, `activateScoped`,
+            // `popScope`), which Lean code reads.
+            use super::lean_meta::ScopeOp;
             let saved = self.scope.clone();
+            let before = self.scope.active.len();
+            self.lean_meta_scope(ScopeOp::Push);
             let r = (|| {
                 self.process_open(&stx.arg(1))?;
+                for i in before..self.scope.active.len() {
+                    self.lean_meta_scope(ScopeOp::Activate(self.scope.active[i]));
+                }
                 self.scope.sync(&mut self.m);
                 self.eval_tactic(&stx.arg(3), goals)
             })();
+            self.lean_meta_scope(ScopeOp::Pop);
             self.scope = saved;
             self.scope.sync(&mut self.m);
             return r;
@@ -2168,8 +2177,7 @@ impl<C: Core> Elab<C> {
         let wildcard = Syntax::node(self.k.tactic_location_wildcard, vec![Syntax::atom("*")]);
         let loc = Syntax::node(self.k.null, vec![Syntax::node(self.k.null, vec![Syntax::atom("at"), wildcard])]);
         for range in ["Rcc", "Rco", "Rci", "Roc", "Roo", "Roi", "Ric", "Rio", "Rii"] {
-            let c = self.m.n(&format!("Std.{range}.mem_iff"));
-            let id = Syntax::of_node(crate::syntax::Node::Ident(c, vec![crate::syntax::Pre::Decl(c, vec![])]));
+            let id = self.quoted_global(&format!("Std.{range}.mem_iff"));
             let rule = Syntax::node(self.k.null, vec![none.clone(), id]);
             let rules = Syntax::node(self.k.null, vec![Syntax::atom("["), Syntax::node(self.k.null, vec![rule]), Syntax::atom("]")]);
             let rw = Syntax::node(self.k.tactic_rw, vec![Syntax::atom("rw"), none.clone(), rules, loc.clone()]);
@@ -2177,8 +2185,7 @@ impl<C: Core> Elab<C> {
         }
         let lemma_args = |me: &mut Self, names: &[&str]| {
             let lemmas = names.iter().map(|name| {
-                let c = me.m.n(name);
-                let id = Syntax::of_node(crate::syntax::Node::Ident(c, vec![crate::syntax::Pre::Decl(c, vec![])]));
+                let id = me.quoted_global(name);
                 Syntax::node(me.k.simp_lemma, vec![none.clone(), none.clone(), id])
             }).collect();
             Syntax::node(me.k.null, vec![Syntax::atom("["), Syntax::node(me.k.null, lemmas), Syntax::atom("]")])

@@ -725,11 +725,13 @@ pub struct Rt<H: Host> {
     /// The key of the function directory the imports were numbered by, when they come from or go to the directory
     /// cache: runs under the same key number every imported function alike.
     pub(crate) directory_key: Option<blake3::Hash>,
+    /// The functions whose IR bodies ran inlined in other functions' prepared code.
+    pub(crate) inlined_ir: rustc_hash::FxHashSet<u32>,
 }
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), ir_heat: None, host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), native: None, prepared: None, directory_key: None }
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), ir_heat: None, host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), native: None, prepared: None, directory_key: None, inlined_ir: Default::default() }
     }
 
     /// Record function entries and loop backedges in the interpreted tier.
@@ -1123,6 +1125,7 @@ impl<H: Host> Rt<H> {
                 b
             });
         }
+        self.inlined_ir.extend(&inlined);
         let lits = if self.prepared.is_some() { crate::prepared::literals(&tree) } else { Vec::new() };
         let bi = |g: u32| self.builtin(g);
         let c: &'static Prog = Box::leak(Box::new(flatten(f, tree, &bi)));

@@ -8,7 +8,8 @@ check, or code of the project itself that would have to run) and by stage; the m
 module's failure by its command kind or reason, the ranking of what to build next; and the user instructions of
 each stage over our built and compatible modules against stock's for the same modules, with the geometric mean of
 stock's over ours, and the 8-core span (bench/span.py) of our build (OUT/P/trace.jsonl) and of stock's on the project's
-import graph; and Lean's own tactics that ran interpreted in the meta layer (`coreTactics`): the modules that ran one, the
+import graph; and Lean core elaborators on the meta layer (`coreTactics`: the outermost runs of Lean's own elaborators, tactics and
+commands, each with every instruction of its run, nested work included): the modules that ran one, the
 runs, their instructions and their share of all modules' elaboration instructions."""
 import collections, json, math, os, sys
 from pathlib import Path
@@ -78,8 +79,8 @@ for p in projects:
         elaborate += s['instructions']['elaborate']
         ct = s.get('coreTactics') or {}
         if ct:
-            count(('interpreted core tactics', 'modules'), p)
-            count(('interpreted core tactics', 'runs'), p, sum(v[0] for v in ct.values()))
+            count(('Lean core elaborators on the meta layer (inclusive)', 'modules'), p)
+            count(('Lean core elaborators on the meta layer (inclusive)', 'runs'), p, sum(v[0] for v in ct.values()))
             core += sum(v[1] for v in ct.values())
         if s['status'] == 'failed':
             count(('on stand-ins: failures of all modules by command kind or reason', reason(s)), p)
@@ -119,8 +120,8 @@ for p in projects:
     if ours and theirs:
         count(('speed', 'stock span over ours'), p, theirs / ours)
     if core:
-        count(('interpreted core tactics', 'instructions (G)'), p, core)
-        count(('interpreted core tactics', 'share of elaboration (%)'), p, 100 * core / max(elaborate, 1))
+        count(('Lean core elaborators on the meta layer (inclusive)', 'instructions (G)'), p, core)
+        count(('Lean core elaborators on the meta layer (inclusive)', 'share of elaboration (%)'), p, 100 * core / max(elaborate, 1))
     memory_path = f'{out}/{p}/memory.json'
     leap_memory = json.load(open(memory_path)) if os.path.exists(memory_path) else {}
     for metric, key in [('PSS', 'peakPss'), ('RSS', 'peakResident')]:
@@ -137,7 +138,7 @@ for p in projects:
             count(('memory (GiB)', f'retained {metric} growth across modules'), p, growth)
 
 SECTIONS = ('modules', 'memory (GiB)', 'first blockers', 'failures by stage', 'on stand-ins', 'on stand-ins: failures of all modules by command kind or reason',
-            'setup', 'instructions of the compatible modules (G)', 'speed', 'interpreted core tactics')
+            'setup', 'instructions of the compatible modules (G)', 'speed', 'Lean core elaborators on the meta layer (inclusive)')
 unplaced = [s for s in dict.fromkeys(s for s, _ in order) if s not in SECTIONS]
 if unplaced:
     sys.exit(f'board.py: sections with no place in SECTIONS: {unplaced}')

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from performance import (Change, comparable_projects, compare, full_changes, full_projects,
+from performance import (Change, comparable_projects, compare, full_changes, full_projects, memory_trade,
                          project_changes, regression, stock_costs)
 
 
@@ -65,6 +65,18 @@ class PerformanceTest(unittest.TestCase):
             self.assertEqual(memory.item, 'memory comppoly')
             self.assertEqual(memory.after - memory.allowed, 225*mib)
 
+    def test_a_memory_trade_accepts_the_closure_peak_up_to_its_bound(self):
+        mib = 1 << 20
+        with tempfile.TemporaryDirectory() as tmp:
+            before, after = Path(tmp) / 'before', Path(tmp) / 'after'
+            result(before, {'M': measurements(50_000_000, 200*mib)}, [('M', 200*mib)])
+            result(after, {'M': measurements(50_000_000, 900*mib)}, [(None, 900*mib)])
+            for bound, regressed in [(1000*mib, []), (800*mib, ['memory comppoly'])]:
+                changes = list(project_changes(before, after, {'comppoly'}, {memory_trade('comppoly'): (bound, 'lanes')}))
+                self.assertEqual([c.item for c in changes if regression(c)], regressed)
+            changes = list(project_changes(before, after, {'comppoly'}, {memory_trade('aeneas'): (1000*mib, 'lanes')}))
+            self.assertEqual([c.item for c in changes if regression(c)], ['memory comppoly'])
+
     def test_memory_is_the_cgroup_peak_not_the_sampled_one(self):
         # A short child peak one run's samples caught and the other's missed: the cgroup's peaks are equal.
         mib = 1 << 20
@@ -112,7 +124,8 @@ class PerformanceTest(unittest.TestCase):
             before, after = Path(tmp) / 'before', Path(tmp) / 'after'
             before.mkdir()
             after.mkdir()
-            settings = 'target x86-64-v3\nnative on\nfiles-comppoly CPU A, large\nfiles-aeneas CPU A, large\n'
+            settings = ('target x86-64-v3\nnative on\nperformance-suite abc\nfiles-comppoly CPU A, large\n'
+                        'files-aeneas CPU A, large\n')
             (before / 'cpus.txt').write_text(settings)
             (before / 'complete.txt').write_text('files-comppoly\nfiles-aeneas\n')
             (after / 'cpus.txt').write_text(settings.replace('CPU A', 'CPU B'))
@@ -121,6 +134,8 @@ class PerformanceTest(unittest.TestCase):
             (after / 'cpus.txt').write_text(settings)
             self.assertEqual(full_projects(before, after), {'comppoly': True})
             (after / 'cpus.txt').write_text(settings.replace('native on', 'native off'))
+            self.assertEqual(full_projects(before, after), {})
+            (after / 'cpus.txt').write_text(settings.replace('suite abc', 'suite def'))
             self.assertEqual(full_projects(before, after), {})
 
     def test_stock_costs_are_scoped_to_landing_module_and_metric(self):
@@ -135,3 +150,5 @@ class PerformanceTest(unittest.TestCase):
             base = git('rev-parse', 'HEAD')
             git('commit', '--allow-empty', '-qm', 'Add a check\n\nStock-Cost: aeneas M memory 100 stock checks the new declaration')
             self.assertEqual(stock_costs(repo, base, 'HEAD'), {'memory aeneas M': (100, 'stock checks the new declaration')})
+            git('commit', '--allow-empty', '-qm', 'Build in lanes\n\nMemory-Trade: comppoly 2000 lanes by default, 2x stock wall')
+            self.assertEqual(stock_costs(repo, base, 'HEAD')[memory_trade('comppoly')], (2000, 'lanes by default, 2x stock wall'))

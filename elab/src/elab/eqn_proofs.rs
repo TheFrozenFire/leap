@@ -12,8 +12,13 @@ use crate::modules::Exported;
 use crate::name::Name;
 
 impl<C: Core> Elab<C> {
+    /// Whether `owner` has a realization context (`enableRealizationsForConst`): every constant but those
+    /// `addAndCompileUnsafe` adds and those a realization made, whose realization context ends with it, and an
+    /// inductive command's constants until it enables them.
     pub(super) fn can_realize_for(&self, owner: Name) -> bool {
-        self.realization_barriers.iter().all(|block| !block.contains(&owner))
+        !self.unsafe_cliques.contains(&owner)
+            && !self.realized_consts.contains(&owner)
+            && self.realization_barriers.iter().all(|block| !block.contains(&owner))
     }
 
     pub(super) fn check_realization_owner(&self, owner: Name) -> R<()> {
@@ -59,17 +64,16 @@ impl<C: Core> Elab<C> {
         self.publish_realized_const(c, exported)
     }
 
-    /// Publish a realization once its dependencies are in the environment, adopting an equivalent
-    /// realization from another module if this name already has a slot.
+    /// Publish a realization once its dependencies are in the environment, adopting an equivalent realization the
+    /// module's environment has where available.
     pub(super) fn publish_realized_const(&mut self, c: Const, exported: Exported) -> R<()> {
         let name = c.name;
         // Our own modules' realizations are identical; a stock stand-in's is taken when ours equals it up to
         // binder names (a measurement on stand-ins).
-        if self.m.env().get(name).is_some() && !self.m.adopt_const(&c, exported) && !self.m.adopt_stand_in_realization(&c, exported) {
-            return err(format!("{} differs from the one another module realized", self.m.st_ref().names.display(name)));
-        }
-        if self.m.env().get(name).is_none() {
+        if self.m.loaded_copy(name).is_none() {
             self.m.add_const(c, exported);
+        } else if !self.m.adopt_const(&c, exported) && !self.m.adopt_stand_in_realization(&c, exported) {
+            return err(format!("{} differs from the one another module realized", self.m.st_ref().names.display(name)));
         }
         let added = self.m.env().get(name).cloned().expect("a realized constant");
         self.effects.consts.push(added);
@@ -77,9 +81,17 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `realizeConst` keyed on `n` realizes, rather than finding `n` on the branch, when `n` is missing or was
-    /// realized only on an earlier declaration's asynchronous proof branch.
+    /// realized only on an earlier declaration's asynchronous proof branch. Finding it replays the memoized
+    /// realization: one a branch the environment left made is the module's again.
     pub(in crate::elab) fn realizes(&mut self, n: Name) -> bool {
-        self.m.find(n).is_none() || self.dropped_realized.contains(&n) || (self.async_realized.contains(&n) && !self.branch_realized.contains(&n))
+        let realizes = self.m.find(n).is_none() || self.dropped_realized.contains(&n)
+            || (self.async_realized.contains(&n) && !self.branch_realized.contains(&n));
+        if !realizes && !self.held_realizations.is_empty() && let Some(made) = self.realization_of(n) {
+            for &c in made.iter() {
+                self.restore_realization(c);
+            }
+        }
+        realizes
     }
 
     /// `n` realized on the current branch.
@@ -154,6 +166,9 @@ impl<C: Core> Elab<C> {
             if fun_principle && !self.has_exposed_body(self.m.st_ref().names.prefix(c.name)) {
                 Exported::Absent
             } else {
+                if private {
+                    self.private_realizations.insert(c.name);
+                }
                 Exported::AsIs
             }
         } else if private {

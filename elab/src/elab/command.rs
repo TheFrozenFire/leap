@@ -287,8 +287,16 @@ impl<C: Core> Elab<C> {
         // outside any declaration (`declName?` none); declarations enter them (`elabDeclaration`).
         self.set_exporting(self.command_exporting);
         self.decl_name = Name::ANON;
+        let outer_records = std::mem::replace(&mut self.command_records, crate::elab::lean_meta::record_revision());
         // Each command lifts term elaboration into a fresh Meta.State, even when it declares no constants.
         self.m.reset_command_caches();
+        // A command of the file sees no auxiliary declaration of an earlier command's overlay, as a declaration starts
+        // without one (`Meta::reset`): those the module keeps are its constants, the others left with the Lean
+        // environments that had them (`#eval`'s matchers). A command Lean code runs keeps its caller's, which the
+        // caller's messages may still show.
+        if !super::lean_meta::in_forwarded_command::<C>() {
+            self.m.truncate_aux(0);
+        }
         // The section variables' locals are the declaration's (`runTermElabM`'s `sectionFVars`).
         self.section_fvars.clear();
         // `elabCommandUsing`'s `withInfoTreeContext`: the command's trees under its node, in its context.
@@ -309,6 +317,7 @@ impl<C: Core> Elab<C> {
             }),
             |_, cs| super::info_tree::Tree::Context(super::info_tree::Context::Command, Box::new(super::info_tree::Tree::Node(super::info_tree::Info::Command { elaborator: el, stx: s }, cs))),
         );
+        self.command_records = outer_records;
         self.commands_running -= 1;
         let traces = std::mem::replace(&mut self.traces, outer_traces);
         self.flush_traces(&reference, traces)?;
@@ -512,6 +521,9 @@ impl<C: Core> Elab<C> {
         self.async_realized.clear();
         self.dropped_realized.clear();
         self.branch_only_realized.clear();
+        self.realized_by.clear();
+        self.realized_consts.clear();
+        self.held_realizations.clear();
         self.file_namespaces.clear();
         self.new_namespaces.clear();
         self.new_entries.clear();
@@ -731,6 +743,9 @@ impl<C: Core> Elab<C> {
     /// The declaration `name` that `elab_declaration` gave `el` added, with its auxiliary constants, then its
     /// attributes applied.
     pub(super) fn file_declaration_add(&mut self, commands: &[Syntax], names: &[Name], el: R<super::decl::Elaborated>) -> R<()> {
+        // The declaration enters the environment with its hints: its height is the environment's from here on, as
+        // `getMaxHeight` reads it, under the exporting rules of whatever computes a height next.
+        self.target_height = None;
         let mods = commands[0].arg(0);
         let name = names[0];
         let el = el?;
@@ -1536,9 +1551,10 @@ impl<C: Core> Elab<C> {
     pub(super) fn add_constructions(
         &mut self, types: &[Name], exported: crate::modules::Exported, index_export: crate::modules::Exported,
     ) -> R<()> {
-        let has_unit = self.m.find(self.m.k().punit).is_some();
+        let public = !self.m.st_ref().names.is_private(types[0]);
+        let has_unit = self.constructions_see(self.m.k().punit, public);
         let prod = self.m.n("Prod");
-        let has_prod = self.m.find(prod).is_some();
+        let has_prod = self.constructions_see(prod, public);
         for &ind in types {
             self.add_type_constructions(ind, exported, index_export)?;
             if has_unit && has_prod {
@@ -1595,14 +1611,21 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// `mkAuxConstructions`' `env.contains n` under `elabInductiveViews`' `withExporting (isExporting := !isPrivateName
+    /// declName)`: for a public type of a `module` file, the public environment, without privately imported modules.
+    fn constructions_see(&self, n: Name, public: bool) -> bool {
+        if self.module_file && public { self.m.contains_public(n) } else { self.m.find(n).is_some() }
+    }
+
     /// The constructions of `add_constructions` for one type `ind`, up to its `noConfusion`.
     fn add_type_constructions(
         &mut self, ind: Name, exported: crate::modules::Exported, index_export: crate::modules::Exported,
     ) -> R<()> {
-        let has_unit = self.m.find(self.m.k().punit).is_some();
-        let has_eq = self.m.find(self.m.k().eq).is_some();
-        let has_heq = self.m.find(self.m.k().heq).is_some();
-        let has_nat = self.m.find(self.m.k().nat).is_some();
+        let public = !self.m.st_ref().names.is_private(ind);
+        let has_unit = self.constructions_see(self.m.k().punit, public);
+        let has_eq = self.constructions_see(self.m.k().eq, public);
+        let has_heq = self.constructions_see(self.m.k().heq, public);
+        let has_nat = self.constructions_see(self.m.k().nat, public);
         if has_unit {
             let c = self.mk_cases_on(ind)?;
             self.add_derived(c, exported, &["reducible", "auxRecursor"])?;
@@ -1940,6 +1963,7 @@ impl<C: Core> Elab<C> {
     /// local auxiliaries has the same import and namespace behavior as one published immediately.
     fn publish_decl(&mut self, c: crate::env::Const, exported: crate::modules::Exported) -> R<()> {
         let name = c.name;
+        self.retire_hidden_names(&[name])?;
         let branch = self.branch_decls.remove(&name);
         if self.branch_realized.contains(&name) {
             self.publish_realized_const(c, exported)?;
@@ -2504,6 +2528,10 @@ impl<C: Core> Elab<C> {
         self.m.settle_record_layers();
         super::lean_meta::settle_record_layers::<C>();
         let mut effects = std::mem::take(&mut self.effects);
+        // The held realizations a request replayed into the module's environment are exported now.
+        if !self.held_realizations.is_empty() {
+            self.held_realizations.retain(|n, _| !effects.consts.iter().any(|c| c.name == *n));
+        }
         // `mkMapDeclarationExtension`'s export: the entries of the declarations the module's environment contains.
         if !self.branch_only_realized.is_empty() {
             let branch = &self.branch_only_realized;

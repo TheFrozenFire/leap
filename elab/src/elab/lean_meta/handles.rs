@@ -63,6 +63,52 @@ impl VariableNames {
     }
 }
 
+/// Names of metavariables (universe ones with `level`) as Lean declared them, newest first, each with the engine
+/// metavariable it names from then on and the one it named before: a persistent list, shared by the versions that
+/// have seen its entries.
+#[derive(Clone, Default)]
+pub struct Renames(Option<std::rc::Rc<Rename>>);
+
+pub struct Rename {
+    /// The name (retained by `Handles::retain_variable_name`).
+    name: O,
+    prev: Option<u32>,
+    next: u32,
+    level: bool,
+    len: usize,
+    rest: Renames,
+}
+
+impl Renames {
+    pub fn len(&self) -> usize {
+        self.0.as_ref().map_or(0, |r| r.len)
+    }
+    pub fn push(&mut self, name: O, prev: Option<u32>, next: u32, level: bool) {
+        let rest = std::mem::take(self);
+        let len = rest.len() + 1;
+        self.0 = Some(std::rc::Rc::new(Rename { name, prev, next, level, len, rest }));
+    }
+    fn same(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => std::rc::Rc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        }
+    }
+}
+
+impl Drop for Renames {
+    /// Iteratively: a long list would recurse once per entry.
+    fn drop(&mut self) {
+        let mut next = self.0.take();
+        while let Some(r) = next {
+            next = match std::rc::Rc::try_unwrap(r) {
+                Ok(mut r) => r.rest.0.take(),
+                Err(_) => None,
+            };
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Handles {
     /// The universe metavariables of terms carried past their declaration (`make_lasting`): rigid levels of these
@@ -126,11 +172,10 @@ pub struct Handles {
     /// The engine's universe metavariables in the order the running Lean task first named them, and those it named.
     pub lmvar_log: Vec<u32>,
     pub lmvar_logged: rustc_hash::FxHashSet<u32>,
-    /// Names of metavariables (universe ones with `true`) as Lean declared them, with the engine metavariable
-    /// they named before, in order: a version records how many it has seen, and restoring it undoes the later
-    /// ones, so that the names of a context Lean dropped are unknown to the steps that do not synchronize (Lean
-    /// code that resets its name generator, as grind's `withFreshNGen`, declares them anew).
-    pub renamed: Vec<(O, Option<u32>, bool)>,
+    /// Names of metavariables as Lean declared them (`Renames`): a version holds the list it has seen, and returning
+    /// to it names them as it does, so that the names of a context Lean left are unknown to the steps that do not
+    /// synchronize (Lean code that resets its name generator, as grind's `withFreshNGen`, declares them anew).
+    pub renamed: Renames,
     /// The engine metavariables of names restoring made unknown: a name declared again with the same type names
     /// the same one, which terms the engine made still mention.
     pub retired: FxHashMap<NameKey, u32>,
@@ -184,6 +229,42 @@ impl Handles {
             renamed, retired);
     }
     pub(super) fn retain_variable_name(&mut self, name: Ref) { self.variable_names.retain(name); }
+    /// Name metavariables as the list `to` has them: undo the entries of the current list that `to` lacks, newest
+    /// first, and replay those `to` has that the current one lacks, oldest first. Whether it replayed any.
+    pub(super) fn rename_to(&mut self, to: &Renames) -> bool {
+        let (mut from, mut target) = (self.renamed.clone(), to.clone());
+        let mut redo = Vec::new();
+        while !from.same(&target) {
+            let (f, t) = (from.len(), target.len());
+            if f >= t {
+                let r = from.0.clone().expect("a longer list");
+                let of = if r.level { &mut self.lmvar_of } else { &mut self.mvar_of };
+                match r.prev {
+                    Some(j) => { of.insert(NameKey(r.name), j); }
+                    None => {
+                        if let Some(j) = of.remove(&NameKey(r.name)) {
+                            self.retired.insert(NameKey(r.name), j);
+                        }
+                    }
+                }
+                from = r.rest.clone();
+            }
+            if t >= f {
+                let r = target.0.clone().expect("a longer list");
+                target = r.rest.clone();
+                redo.push(r);
+            }
+        }
+        for r in redo.iter().rev() {
+            let of = if r.level { &mut self.lmvar_of } else { &mut self.mvar_of };
+            of.insert(NameKey(r.name), r.next);
+            if r.prev.is_none() {
+                self.retired.remove(&NameKey(r.name));
+            }
+        }
+        self.renamed = to.clone();
+        !redo.is_empty()
+    }
     pub fn set_fvar_decl(&mut self, x: u32, d: Ref) {
         self.fvar_decl.insert(x, d.to_owned());
     }
@@ -222,7 +303,7 @@ impl Handles {
         crate::shared::clear_map(&mut self.lmvar_of);
         crate::shared::clear_vec(&mut self.lmvar_log);
         crate::shared::clear_set(&mut self.lmvar_logged);
-        crate::shared::clear_vec(&mut self.renamed);
+        self.renamed = Renames::default();
         crate::shared::clear_map(&mut self.retired);
         self.variable_names.clear();
     }

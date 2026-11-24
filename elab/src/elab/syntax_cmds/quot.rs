@@ -11,6 +11,16 @@ use crate::syntax::{Info, Node, Pre, Syntax};
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
+/// An expansion of `stx` at `stx`'s source range, synthetic, as a macro expansion's result takes its reference's
+/// (`withRef`): what reads positions of the result (declaration ranges, error positions) sees the original's.
+fn spanned(stx: &Stx, expanded: Syntax) -> Syntax {
+    let info = match (stx.head_info().and_then(Info::pos), stx.tail_info().and_then(Info::end)) {
+        (Some(pos), Some(end)) => Info::Synth { pos, end, canonical: false },
+        _ => expanded.1,
+    };
+    Syntax(expanded.0, info)
+}
+
 /// The elaborator's tree of `stx`, with its quotations and syntax matches expanded.
 pub fn to_syntax<H: Host>(h: &mut H, stx: &Stx) -> R<Syntax> {
     Q::new(h).conv(stx)
@@ -263,22 +273,22 @@ impl<'a, H: Host> Q<'a, H> {
             Stx::Ident(i, _, n, pre) => Ok(Syntax::with_info(Node::Ident(*n, pre.clone()), *i)),
             Stx::Node(i, k, args) => {
                 let kind = self.kind(stx);
-                // Quotation prechecking and nested-action lifting inspect the original syntax.
-                if matches!(kind.as_str(), "Lean.Parser.Term.precheckedQuot" | "Lean.Parser.Term.doSeqIndent" | "Lean.Parser.Term.doSeqBracketed") {
+                // Quotation prechecking and nested-action lifting inspect the original syntax: the latter's
+                // delimiters (`liftNestedActionDelimiter`), whose contents the do elaborator lifts from, `return`,
+                // `unless`, `try` and `for` included as the terms that become `do` blocks.
+                if matches!(kind.as_str(), "Lean.Parser.Term.precheckedQuot" | "Lean.Parser.Term.do" | "Lean.Parser.Term.doSeqIndent"
+                    | "Lean.Parser.Term.doSeqBracketed" | "Lean.Parser.Term.termReturn" | "Lean.Parser.Term.termUnless"
+                    | "Lean.Parser.Term.termTry" | "Lean.Parser.Term.termFor") {
                     return Ok(stx.to_syntax());
                 }
                 if self.is_quot(stx) || kind == "Lean.Parser.Tactic.quotSeq" {
                     let expanded = self.stx_quot_expand(stx)?;
-                    let info = match (stx.head_info().and_then(Info::pos), stx.tail_info().and_then(Info::end)) {
-                        (Some(pos), Some(end)) => Info::Synth { pos, end, canonical: false },
-                        _ => expanded.1,
-                    };
-                    return Ok(Syntax(expanded.0, info));
+                    return Ok(spanned(stx, expanded));
                 }
                 if kind == "Lean.Parser.Term.match"
                     && let Some(r) = self.match_syntax(stx)
                 {
-                    return r;
+                    return r.map(|e| spanned(stx, e));
                 }
                 // `set_option hygiene v in e`: `e`'s quotations under the option.
                 if kind == "Lean.Parser.Term.set_option"
@@ -292,7 +302,7 @@ impl<'a, H: Host> Q<'a, H> {
                     return Ok(Syntax::with_info(Node::Node(*k, a?), *i));
                 }
                 if kind == "Lean.Parser.Term.fun" && self.is_fun_match_quot(stx) {
-                    return self.fun_match_alts(stx);
+                    return self.fun_match_alts(stx).map(|e| spanned(stx, e));
                 }
                 // Equation alternatives can become a term `match` during elaboration, including in
                 // local declarations. Preserve quotation patterns for that match's syntax elaborator.
@@ -484,9 +494,13 @@ impl<'a, H: Host> Q<'a, H> {
                     return Ok(N::Any(None));
                 }
                 if self.is_token_antiquot(quoted) {
+                    // `have $(getAntiquotTerm quoted) := __discr`: an identifier binds the token, `_` nothing.
                     let t = self.antiquot_term(quoted);
-                    let x = super::ident(&t).ok_or("unsupported antiquotation kind in pattern")?;
-                    return Ok(N::Any(Some(x)));
+                    return match &t {
+                        Stx::Ident(_, _, x, _) => Ok(N::Any(Some(*x))),
+                        _ if kind_is(self.h, &t, "Lean.Parser.Term.hole") => Ok(N::Any(None)),
+                        _ => Err("unsupported antiquotation kind in pattern".into()),
+                    };
                 }
                 if self.is_antiquots(quoted) && !self.is_escaped(&self.canonical_antiquot(quoted)) {
                     let kinds = self.antiquot_kinds(quoted);
@@ -1156,9 +1170,13 @@ impl<H: Host> Q<'_, H> {
                     return Ok(Head::Unconditional(Bind::None));
                 }
                 if self.is_token_antiquot(quoted) {
+                    // `have $(getAntiquotTerm quoted) := __discr`: an identifier binds the token, `_` nothing.
                     let t = self.antiquot_term(quoted);
-                    let x = super::ident(&t).ok_or("unsupported antiquotation kind in pattern")?;
-                    return Ok(Head::Unconditional(Bind::Var(x)));
+                    return match &t {
+                        Stx::Ident(_, _, x, _) => Ok(Head::Unconditional(Bind::Var(*x))),
+                        _ if kind_is(self.h, &t, "Lean.Parser.Term.hole") => Ok(Head::Unconditional(Bind::None)),
+                        _ => Err("unsupported antiquotation kind in pattern".into()),
+                    };
                 }
                 if self.is_antiquots(quoted) && !self.is_escaped(&self.canonical_antiquot(quoted)) {
                     let kinds = self.antiquot_kinds(quoted);

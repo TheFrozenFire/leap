@@ -22,11 +22,20 @@ pub(super) struct Message {
     pub end: Option<(usize, usize)>,
     /// The error name of the message's kind (`errorNameOfKind?`).
     pub name: Option<String>,
-    pub text: String,
+    /// `isSilent`: the message is left out of the module's messages, as Lean's `reportMessages` leaves it out.
+    pub silent: bool,
+    /// The text: a Lean message's is formatted when the message is first read (`Elab::render_message_texts`).
+    pub text: std::cell::OnceCell<String>,
     pub lean: Option<LeanMessage>,
     /// Whether Lean's log has it among its reported messages (`MessageLog.reported`): another log reported it already
     /// (a snapshot task's, which `markAllReported` gave the messages before it), so the module does not report it again.
     pub reported: bool,
+}
+
+impl Message {
+    pub fn text(&self) -> &str {
+        self.text.get().expect("a message's text is rendered before it is read")
+    }
 }
 
 /// The module's message lines (`M.messages`), with the positions in them that the module's state refers to: where
@@ -106,7 +115,7 @@ impl MessageLog {
     pub fn errors_since(&self, from: usize) -> Vec<String> {
         if !self.has_errors() { return Vec::new(); }
         self.iter().skip(from)
-            .filter(|m| m.severity == Severity::Error).map(|m| m.text.clone()).collect()
+            .filter(|m| m.severity == Severity::Error).map(|m| m.text().to_owned()).collect()
     }
 }
 
@@ -179,6 +188,14 @@ impl<C: Core> Elab<C> {
         super::lean_meta::has_errors(self)
     }
 
+    /// Lean's `throwMVarError`: after an earlier error the term aborts without another diagnostic.
+    pub(crate) fn throw_mvar_error<T>(&mut self, data: crate::meta::msg_data::MsgData) -> R<T> {
+        if self.has_errors()? {
+            return Err(Ex::AbortTerm);
+        }
+        self.throw_msg(data)
+    }
+
     pub(crate) fn log_at(&mut self, reference: &Syntax, severity: Severity, msg: MessageData) -> R<()> {
         let reference = if reference.head_pos().is_some() { reference } else { self.get_ref() }.clone();
         self.emit_message(&reference, severity, msg, None)
@@ -215,6 +232,7 @@ impl<C: Core> Elab<C> {
             Some(tasks) => self.report_snapshot_tasks(tasks),
             None => Ok(()),
         };
+        self.render_message_texts();
         let mut errors = self.messages.errors_since(0);
         if let Err(e) = reported {
             errors.push(format!("snapshot tasks: {e}"));
@@ -227,12 +245,12 @@ impl<C: Core> Elab<C> {
     }
 
     /// Messages as the module's message list has them: `line:column[-line:column]: severity[(name)]: text`,
-    /// `SerialMessage.toString`'s parts.
+    /// `SerialMessage.toString`'s parts; a silent message is not reported.
     fn module_lines(messages: &MessageLog) -> Vec<String> {
-        messages.iter().filter(|m| !m.reported).map(|m| {
+        messages.iter().filter(|m| !m.silent && !m.reported).map(|m| {
             let end = m.end.map_or(String::new(), |(l, c)| format!("-{l}:{c}"));
             let name = m.name.as_ref().map_or(String::new(), |n| format!("({n})"));
-            format!("{}:{}{end}: {}{name}: {}", m.line, m.column, m.severity.label(), m.text)
+            format!("{}:{}{end}: {}{name}: {}", m.line, m.column, m.severity.label(), m.text())
         }).collect()
     }
 
@@ -252,6 +270,7 @@ impl<C: Core> Elab<C> {
                 Some(rep) => super::lean_meta::log_kernel_refusal(self, &reference, rep),
                 None => self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into()),
             };
+            self.render_message_texts();
             let lines = Self::module_lines(&std::mem::replace(&mut self.messages, outer));
             logged?;
             self.module_messages.insert_at_kernel_mark(lines);

@@ -102,4 +102,9 @@ if runs:
     board.append(f'against {prev.name} ({(prev / "revision").read_text().strip()[:12]}), parts {" ".join(sorted(both))}: '
                  f'{len(before - now)} newly failing, {len(now - before)} newly passing')
     board += [f'  newly failing: {i}' for i in sorted(before - now)[:50]]
+# Aeneas end to end (closure-board.py), from the newest validation and dependency parts on disk.
+sys.path.insert(0, str(repo / 'bench'))
+closure_board = __import__('closure-board')
+if (aeneas := closure_board.validations('aeneas')):
+    board += closure_board.board('aeneas', aeneas[-1], closure_board.completed_parts())
 write_board()
