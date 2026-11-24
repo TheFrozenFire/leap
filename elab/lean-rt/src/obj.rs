@@ -711,11 +711,12 @@ pub unsafe fn alloc_external_fields(kind: usize, data: usize, tag: usize) -> O {
     }
 }
 
-/// Record field `i` of an `EXTERNAL_FIELDS` object `o` (no-op for other externals): `v`, borrowed from its keeper.
+/// Record field `i` of an `EXTERNAL_FIELDS` object `o` (no-op for other externals, and for one shared between threads,
+/// which carries no fields): `v`, borrowed from its keeper.
 #[inline(always)]
 pub unsafe fn set_external_field(o: O, i: usize, v: O) {
     unsafe {
-        if (*o).other == EXTERNAL_FIELDS && i < EXTERNAL_FIELD_COUNT {
+        if (*o).other == EXTERNAL_FIELDS && i < EXTERNAL_FIELD_COUNT && (*o).rc >= 0 {
             *((o as *mut u8).add(EXTERNAL_FIELDS_OFFSET + 8 * i) as *mut usize) = v as usize;
         }
     }
@@ -1114,11 +1115,21 @@ pub unsafe fn is_mt(o: O) -> bool {
     unsafe { (*o).rc < 0 }
 }
 
+/// Whether one reference keeps `o` (an object), the caller's: a cache that holds one may release `o` as unused. The
+/// count is read atomically, since another thread may be changing a shared object's.
+#[inline(always)]
+pub unsafe fn sole_reference(o: O) -> bool {
+    let rc = unsafe { mt_count(o).load(std::sync::atomic::Ordering::Acquire) };
+    rc == 1 || rc == -1
+}
+
 /// Share `o` and everything it reaches between threads (`lean_mark_mt`): their counts become atomic. The traversal
 /// stops at persistent objects and at objects already shared. The calling thread owns every object it marks, and
 /// publishes `o` to another thread only after marking it, through a release/acquire handoff. A shared graph holds
 /// only values that never change: the mutable cells (references, promises, unfinished tasks and unforced thunks)
-/// change without synchronization, so marking one is a bug and panics.
+/// change without synchronization, so marking one is a bug and panics. An `EXTERNAL_FIELDS` object's carried tag and
+/// fields are a cache its host fills, borrowed from the host's tables, so a shared one carries none: native code asks
+/// the host of the thread it runs on.
 pub fn mark_mt(o: O) {
     let mut todo = vec![o];
     while let Some(o) = todo.pop() {
@@ -1132,6 +1143,7 @@ pub fn mark_mt(o: O) {
             match (*o).tag {
                 REF | PROMISE => panic!("mark_mt: a mutable cell (tag {}) cannot be shared between threads", (*o).tag),
                 TASK | THUNK if (*cell_val(o)).is_null() => panic!("mark_mt: an unfinished task or unforced thunk cannot be shared between threads"),
+                EXTERNAL => retire_external_fields(o),
                 _ => {}
             }
             (*o).rc = -(*o).rc;
@@ -1694,6 +1706,39 @@ mod tests {
             mark_mt(shared);
             mark_persistent(shared);
             assert_eq!((*shared).rc, -2);
+        }
+    }
+
+    #[test]
+    fn a_shared_external_carries_no_fields() {
+        use crate::native::{EXTERNAL_FIELDS_OFFSET, EXTERNAL_TAG_OFFSET};
+        unsafe {
+            let child = alloc_ctor(0, 0, 8);
+            let o = alloc_external_fields(7, 0, 2);
+            set_external_field(o, 1, child);
+            let carried = |o: O| [EXTERNAL_TAG_OFFSET, EXTERNAL_FIELDS_OFFSET + 8].map(|off| *((o as *mut u8).add(off) as *const usize));
+            assert_eq!(carried(o), [3, child as usize]);
+            mark_mt(o);
+            assert_eq!(carried(o), [0, 0]);
+            set_external_field(o, 1, child);
+            assert_eq!(carried(o), [0, 0]);
+            dec(o);
+            dec(child);
+        }
+    }
+
+    #[test]
+    fn a_sole_reference_is_one_reference_shared_or_not() {
+        unsafe {
+            let o = alloc_ctor(0, 0, 8);
+            assert!(sole_reference(o));
+            inc(o);
+            assert!(!sole_reference(o));
+            mark_mt(o);
+            assert!(!sole_reference(o));
+            dec(o);
+            assert!(sole_reference(o));
+            dec(o);
         }
     }
 
