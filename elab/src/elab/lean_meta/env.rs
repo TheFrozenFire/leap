@@ -1585,14 +1585,17 @@ impl Exts {
         epoch
     }
 
-    /// Discard the bindings after epoch `epoch0` that environments at `seen`, with constants `restored`, do not see,
-    /// except those `keep` keeps: the installations that leave with them, by name, and the names kept.
-    fn retract_unseen(&mut self, epoch0: usize, seen: usize, restored: &Constants, keep: &dyn Fn(u32) -> bool) -> (Vec<(u32, Binding)>, Vec<u32>) {
+    /// Discard the bindings of module `module` after epoch `epoch0` that environments at `seen`, with constants
+    /// `restored`, do not see, except those `keep` keeps: the installations that leave with them, by name, and the
+    /// names kept. An earlier module's bindings stay: its constants are the module's imports, not its Lean code's.
+    fn retract_unseen(&mut self, epoch0: usize, seen: usize, restored: &Constants, module: Name, keep: &dyn Fn(u32) -> bool) -> (Vec<(u32, Binding)>, Vec<u32>) {
         let (changed, all_seen) = self.added_at.unseen(&self.epochs, epoch0, seen);
         if !changed.is_empty() {
             self.envs.clear();
         }
-        let (kept, retract): (Vec<u32>, Vec<u32>) = changed.iter().partition(|&&n| keep(n));
+        let (kept, retract): (Vec<u32>, Vec<u32>) = changed.iter()
+            .filter(|&&n| self.added_at.get(&n).is_none_or(|b| b.module == module))
+            .partition(|&&n| keep(n));
         let retracted = retract.into_iter()
             .filter_map(|n| self.retract_binding(n, epoch0, restored).map(|b| (n, b))).collect();
         // A retracted binding gives way to the earlier one the environment has, or to one from `epoch0` or before.
@@ -1683,13 +1686,13 @@ pub fn added_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O)
 
 /// Lean code's state reference `state_ref` sees the constants `names` a memoized realization made (`realizeConst`'s
 /// replay): leaving that environment does not take them out of the module.
-pub fn replayed_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O) -> R<Option<usize>> {
+pub fn replayed_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O) -> Option<usize> {
     let epoch = bind_constants(rt, names.iter().copied().map(|name| (name, false)), state_ref);
     // Realizations a left branch made are the module's again.
     for &n in names {
-        rt.elab().restore_realization(n).map_err(|x| lean_rt::interp::Trap(format!("{x:?}")))?;
+        rt.elab().restore_realization(n);
     }
-    Ok(epoch)
+    epoch
 }
 
 fn bind_constants<C: Core>(rt: &mut Rt<H<C>>, names: impl ExactSizeIterator<Item = (Name, bool)>, state_ref: O) -> Option<usize> {
@@ -1801,7 +1804,8 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R
     }
     let restored = unsafe { &*(external_data(env_constants(env)) as *const Constants) };
     let realized = std::mem::take(&mut rt.elab().realized_consts);
-    let (retracted, held) = rt.host.exts.retract_unseen(epoch0, seen, restored, &|n| realized.contains(&Name(n)));
+    let module = rt.elab().module;
+    let (retracted, held) = rt.host.exts.retract_unseen(epoch0, seen, restored, module, &|n| realized.contains(&Name(n)));
     rt.elab().realized_consts = realized;
     let mut dropped = Vec::new();
     for (n, binding) in retracted {
@@ -5527,7 +5531,7 @@ fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u6
     if !rt.elab().realizes(n) {
         // The memoized realization, replayed into the caller's environment.
         if let Some(made) = rt.elab().realized_by.get(&n).cloned() {
-            replayed_constants(rt, &made, a[6] as O)?;
+            replayed_constants(rt, &made, a[6] as O);
         }
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
