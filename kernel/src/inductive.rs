@@ -2304,10 +2304,14 @@ impl Nested {
             self.ps.clone(),
             self.unsafe_,
         );
-        let checked = match param_locals(&mut ck, inds[0].d.ty, self.np) {
-            Ok(params) => check_ctors(&mut ck, ctors, inds, &params, &self.levels, result, &names, Fields::Restored),
-            Err(error) => Err(error),
+        let params = match param_locals(&mut ck, inds[0].d.ty, self.np) {
+            Ok(params) => params,
+            Err(error) => {
+                (input.t, input.checks) = ck.into_parts();
+                return Err(error);
+            }
         };
+        let checked = check_ctors(&mut ck, ctors, inds, &params, &self.levels, result, &names, Fields::Restored);
         (input.t, input.checks) = ck.into_parts();
         match checked {
             Ok(_) => Ok(()),
