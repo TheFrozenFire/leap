@@ -221,6 +221,26 @@ fn restored_module_keeps_its_own_copy_of_a_sibling_constant() {
     assert!(units.iter().filter(|u| u["stage"] != "restore").all(|u| u["resource"].is_null()), "{units:?}");
 }
 
+/// Two unrelated modules each realize `repeatedRealizationCast.congr_simp`. A module whose import closure loads one
+/// of them, which it does not see, finds that copy as Lean's environment has it and realizes nothing, also when the
+/// other copy was built just before it: its export is the one a build of its own closure makes.
+#[test]
+fn repeated_realization_resolves_to_the_loaded_copy() {
+    let project = fixture(&[
+        ("CompPoly.Data.List.Lemmas", include_str!("fixtures/repeated_realization_base.lean")),
+        ("CompPoly.Data.Array.Lemmas", include_str!("fixtures/repeated_realization_producer1.lean")),
+        ("CompPoly.Univariate.Raw.Core", include_str!("fixtures/repeated_realization_middle.lean")),
+        ("CompPoly.Univariate.Raw.Ops", include_str!("fixtures/repeated_realization_producer2.lean")),
+        ("CompPoly.Univariate.Raw.Division", include_str!("fixtures/repeated_realization_importer.lean")),
+        ("CompPoly", include_str!("fixtures/repeated_realization_root.lean")),
+    ]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "CompPoly", &[]);
+    for row in rows(&out) {
+        assert_eq!((&row["status"], &row["compatible"]), (&serde_json::json!("built"), &serde_json::json!(true)), "{row}\n{stderr}");
+    }
+}
+
 #[test]
 fn functional_induction_of_imported_recursion() {
     check_project(&[
