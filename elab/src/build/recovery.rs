@@ -77,7 +77,7 @@ fn remove_if_present(path: &Path) -> std::io::Result<()> {
 }
 
 pub(crate) fn supervise(args: &[String]) -> i32 {
-    let out = Path::new(args.get(5).expect("build PROJECT EXPORT META PARSE KERNEL OUT [MODULE…]"));
+    let out = Path::new(args.get(4).expect("build PROJECT EXPORT META PARSE OUT [MODULE…]"));
     fs::create_dir_all(out).expect("create OUT");
     if std::env::var_os("LEAP_BUILD_STRIPE").is_some() {
         return supervise_worker(args, out);
@@ -110,7 +110,7 @@ fn supervise_worker(args: &[String], out: &Path) -> i32 {
 
 /// Add to OUT's `trace.jsonl` the dependencies' libraries compiled at the build's end (`units`: their modules and
 /// instructions), each a unit after all of the build's.
-fn trace_libraries(out: &Path, units: &[(String, u64)]) {
+fn trace_libraries(out: &Path, units: &[(String, u64, u64)]) {
     if units.is_empty() { return; }
     let path = out.join("trace.jsonl");
     let text = fs::read_to_string(&path).expect("trace.jsonl");
@@ -118,9 +118,9 @@ fn trace_libraries(out: &Path, units: &[(String, u64)]) {
         let unit: serde_json::Value = serde_json::from_str(l).expect("trace unit");
         (unit["stage"] != "restore" && unit.get("perCore").is_none()).then(|| unit["unit"].clone())
     }).collect();
-    let mut add = format!("{}\n", serde_json::json!({"unit": "build", "module": null, "stage": "end", "instructions": 0, "after": all, "resource": null}));
-    for (module, instructions) in units {
-        add += &format!("{}\n", serde_json::json!({"unit": format!("{module}/library"), "module": null, "stage": "native", "instructions": instructions, "after": ["build"], "resource": null}));
+    let mut add = format!("{}\n", serde_json::json!({"unit": "build", "module": null, "stage": "end", "instructions": 0, "cycles": 0, "after": all, "resource": null}));
+    for (module, instructions, cycles) in units {
+        add += &format!("{}\n", serde_json::json!({"unit": format!("{module}/library"), "module": null, "stage": "native", "instructions": instructions, "cycles": cycles, "after": ["build"], "resource": null}));
     }
     let mut f = fs::OpenOptions::new().append(true).open(&path).expect("trace.jsonl");
     std::io::Write::write_all(&mut f, add.as_bytes()).expect("write trace.jsonl");
@@ -291,7 +291,7 @@ mod lanes {
             return lanes.parse().expect("LEAP_BUILD_LANES: a number of lanes");
         }
         let layout = super::super::layout::Layout::new(Path::new(&args[1]), Path::new(&args[0]));
-        let modules = layout.closure(&super::super::targets(&args[6..]).only).into_iter().filter(|&taken| taken).count();
+        let modules = layout.closure(&super::super::targets(&args[5..]).only).into_iter().filter(|&taken| taken).count();
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
         let meminfo = fs::read_to_string("/proc/meminfo").expect("read /proc/meminfo");
         let available = meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.split_whitespace().next()?.parse::<u64>().ok())
@@ -309,12 +309,16 @@ mod lanes {
         fs::create_dir_all(out.join("artifacts")).expect("create the build's artifact store");
         std::os::unix::fs::symlink("../../artifacts", checkpoints.join("artifacts")).expect("link the lanes' artifact store");
         let exe = std::env::current_exe().expect("this executable");
+        // Each lane writes its own log, which the build's log takes whole once the lanes end: lanes writing to one log
+        // interleave within lines.
+        let logs: Vec<std::path::PathBuf> = (0..lanes).map(|i| root.join(format!("{i}.log"))).collect();
         let mut children = Vec::new();
-        for i in 0..lanes {
+        for (i, log) in logs.iter().enumerate() {
             let mut lane_args = args.to_vec();
-            lane_args[5] = root.join(i.to_string()).to_string_lossy().into_owned();
+            lane_args[4] = root.join(i.to_string()).to_string_lossy().into_owned();
             let child = Command::new(&exe).arg("build").args(&lane_args)
                 .env("LEAP_BUILD_STRIPE", format!("{i}/{lanes}")).env("LEAP_BUILD_CHECKPOINTS", &checkpoints)
+                .stderr(fs::File::create(log).expect("create a lane's log"))
                 .spawn().expect("start a build lane");
             children.push(child);
         }
@@ -323,6 +327,11 @@ mod lanes {
             let status = c.wait().expect("wait for a build lane");
             if !status.success() { code = status.code().unwrap_or(1); }
         }
+        let mut stderr = std::io::stderr().lock();
+        for log in &logs {
+            std::io::copy(&mut fs::File::open(log).expect("a lane's log"), &mut stderr).expect("copy a lane's log");
+        }
+        drop(stderr);
         // Status rows in build order, from the checkpoints every lane published.
         let mut rows: Vec<(usize, String)> = fs::read_dir(&checkpoints).expect("lane checkpoints").filter_map(|e| {
             let e = e.ok()?;

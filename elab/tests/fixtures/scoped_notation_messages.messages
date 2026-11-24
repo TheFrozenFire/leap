@@ -1,0 +1,8 @@
+13:0-13:6: info: fun x => x +++ x : Nat → Nat
+15:0-15:6: info: fun x => Foo.f x x : Nat → Nat
+17:0-17:6: info: fun x => Foo.f x x : Nat → Nat
+20:0-20:6: info: fun x => x +++ x : Nat → Nat
+31:0-31:6: info: B.k 1 +++ B.k 2 : Nat
+36:6-36:11: info: first's failed branch
+37:6-37:11: info: first's branch
+38:7-38:12: info: try's failed branch

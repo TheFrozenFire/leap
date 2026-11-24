@@ -426,6 +426,11 @@ impl<C: Core> Elab<C> {
         });
         self.decl_attrs = previous;
         publication?;
+        // The doc comments, as the elaboration of the definitions the command expands to adds them.
+        for (decl, doc) in out.docs {
+            let doc = self.command_syntax(&doc)?;
+            self.add_markdown_doc_comment(decl, doc)?;
+        }
         // The declarations' other attributes after type checking, before the parser attributes (applied after
         // compilation) register the parsers and their kinds.
         for (decl, inst) in after_attrs {
