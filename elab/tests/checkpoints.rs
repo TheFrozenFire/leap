@@ -103,6 +103,13 @@ fn restored_lean_code_finds_realized_equations() {
     check_project(&[("CompPoly", include_str!("fixtures/equations_restore.lean"))]);
 }
 
+/// The equations and splitters `grind` realizes for the matchers of a `#check` term leave with those matchers, as the
+/// `#check`'s environment does, and a later `grind` in the file checks.
+#[test]
+fn realizations_leave_with_their_matchers() {
+    check_project(&[("CompPoly", include_str!("fixtures/check_matchers_realized.lean"))]);
+}
+
 /// A file that sets `Elab.async` itself runs Lean code outside the native elaborator's frames (its linters' tasks).
 #[test]
 fn file_setting_elab_async_builds() {
@@ -297,6 +304,32 @@ fn restored_module_keeps_its_own_copy_of_a_sibling_constant() {
     assert_eq!(restores[0]["module"], "CompPoly.Data.Classes.LawfulBEq");
     assert!(restores[0]["instructions"].as_u64().unwrap() > 0);
     assert!(units.iter().filter(|u| u["stage"] != "restore").all(|u| u["resource"].is_null()), "{units:?}");
+}
+
+/// Unrelated modules each realize `repeatedRealizationCast.congr_simp`. A module whose closure loads the first one's
+/// copy without seeing it realizes the theorem itself and so adopts that copy. A module that sees the adopter finds the
+/// adopted copy, not one an unrelated module built just before it, and realizes nothing: its export is the one a build
+/// of its own closure makes.
+#[test]
+fn repeated_realization_resolves_to_the_seen_theorem() {
+    let importer = "CompPoly.Bivariate.Kronecker";
+    let project = fixture(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/repeated_realization_base.lean")),
+        ("CompPoly.Bivariate.CMvEquiv", include_str!("fixtures/repeated_realization_producer1.lean")),
+        ("CompPoly.Bivariate.GuruswamiSudan", include_str!("fixtures/repeated_realization_hider.lean")),
+        ("CompPoly.Bivariate.GuruswamiSudan.Interpolation", include_str!("fixtures/repeated_realization_adopter.lean")),
+        ("CompPoly.Bivariate.GuruswamiSudan.Interpolation.ApproximantBasis", include_str!("fixtures/repeated_realization_producer3.lean")),
+        ("CompPoly.Bivariate.GuruswamiSudan.Interpolation.Hybrid", include_str!("fixtures/repeated_realization_producer2.lean")),
+        (importer, include_str!("fixtures/repeated_realization_importer.lean")),
+        ("CompPoly", include_str!("fixtures/repeated_realization_root.lean")),
+    ]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "CompPoly", &[]);
+    for row in rows(&out) {
+        assert_eq!((&row["status"], &row["compatible"]), (&serde_json::json!("built"), &serde_json::json!(true)), "{row}\n{stderr}");
+    }
+    let messages = std::fs::read_to_string(out.join(format!("{importer}.messages"))).unwrap();
+    assert!(messages.contains("repeatedRealizationImporter") && !messages.contains("congr_simp"), "{messages}");
 }
 
 #[test]

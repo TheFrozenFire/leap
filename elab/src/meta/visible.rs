@@ -138,8 +138,11 @@ impl Meta {
         if self.kernel.is_some() {
             self.kernel_pending.push(c.name);
         }
-        // A name a module outside this one's import closure also defines (Lean allows that): both constants kept.
+        // A name a module outside this one's import closure also defines (Lean allows that): both constants kept. So
+        // too a constant of an environment the Lean code the engine works for went back from, which other environments
+        // still have (`branch_view`).
         let i = match self.env.index_of(c.name) {
+            Some(_) if self.branch_hides(c.name) => self.env.push_repeated(c.clone()),
             Some(j) if !self.sees_const(j) => {
                 self.env.push_repeated(c.clone())
             }
@@ -150,6 +153,7 @@ impl Meta {
             let m = modules.current.expect("add_const outside a module");
             modules.push_const(m, i, &c, export);
         }
+        self.branch_take_up(c.name);
     }
     /// Take up `c`, a constant the current module realizes, as the environment's constant of its name when a module
     /// its environment has added an identical one (Lean merges such realizations on import), exported as `export`:
@@ -317,9 +321,15 @@ impl Meta {
             self.xcache.clear_answers();
             self.xcands.clear();
         }
-        // Each name more than one module defines: the constant of a module this one sees.
+        // Each name more than one module defines: the constant this module sees, through its own module or a module
+        // that adopted it (`Modules::seen_form`), never another module's. A copy it sees whole goes before one it sees as
+        // an axiom, as Lean's import keeps a theorem over its axiom view (`subsumesInfo`).
         let repeated: Vec<usize> = self.env.repeated()
-            .filter_map(|(_, is)| is.iter().rev().map(|&i| i as usize).find(|&i| visible.contains(modules.of_const(i))))
+            .filter_map(|(_, is)| {
+                let latest = |whole: bool| is.iter().rev().map(|&i| i as usize)
+                    .find(|&i| modules.seen_form(&visible, i).is_some_and(|w| w || !whole));
+                latest(true).or_else(|| latest(false))
+            })
             .collect();
         for i in repeated {
             self.env.point(i);
