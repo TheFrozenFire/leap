@@ -1095,15 +1095,15 @@ unsafe fn mt_count<'a>(o: O) -> &'a std::sync::atomic::AtomicI32 {
     unsafe { std::sync::atomic::AtomicI32::from_ptr(&raw mut (*o).rc) }
 }
 
-#[cold]
-#[inline(never)]
+/// Take `n` references to an object shared between threads: one atomic instruction, inline, so that the paths around
+/// it keep their registers.
+#[inline(always)]
 fn mt_inc(o: O, n: u32) {
     unsafe { mt_count(o).fetch_sub(n as i32, std::sync::atomic::Ordering::Relaxed); }
 }
 
 /// Release one edge to an object shared between threads: the last one frees it, on whichever thread releases it.
-#[cold]
-#[inline(never)]
+#[inline(always)]
 fn mt_release(o: O) -> bool {
     unsafe { mt_count(o).fetch_add(1, std::sync::atomic::Ordering::AcqRel) == -1 }
 }
