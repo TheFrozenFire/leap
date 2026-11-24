@@ -338,6 +338,13 @@ fn module_sees_only_its_imports_notations() {
     assert_eq!(messages, include_str!("fixtures/lean_only_notation.messages"));
 }
 
+/// A parser function defined by a `partial def` that refers to itself through the parser it is the function of
+/// reads as a cyclic parser, which quotations of it parse with.
+#[test]
+fn self_referential_parser_fn_reads() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/recursive_parser_fn.lean"))]);
+}
+
 /// A fixture imports any module of its pinned project's environment, aggregators such as `Lean` included.
 #[test]
 fn fixture_imports_lean() {
