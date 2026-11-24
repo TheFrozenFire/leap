@@ -39,6 +39,18 @@ fn file_setting_elab_async_builds() {
     check_project(&[("CompPoly", include_str!("fixtures/elab_async_option.lean"))]);
 }
 
+/// A message keeps the environment it was logged in: `#check`'s rendering sees the matcher its elaboration made.
+#[test]
+fn check_message_sees_its_matcher() {
+    check_project(&[("CompPoly", include_str!("fixtures/check_match_message.lean"))]);
+}
+
+/// Records Lean code drops with an environment leave the module's log before later ones: those stay in the states.
+#[test]
+fn grind_attribute_after_dropped_records() {
+    check_project(&[("CompPoly", include_str!("fixtures/grind_attr_after_dropped_records.lean"))]);
+}
+
 #[test]
 fn declarations_compile_in_their_own_module() {
     let project = check_project(&[
