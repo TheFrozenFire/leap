@@ -126,11 +126,25 @@ impl<C: Core> Elab<C> {
     /// An `example`: elaborated as the definition `_example` Lean's `mkDefViewOfExample` makes of it, and nothing
     /// it adds kept (Lean elaborates it without modifying the environment) (hook in `file_declaration`).
     pub(super) fn file_example(&mut self, c: &Syntax) -> R<()> {
+        let c = self.example_as_def(c);
+        let ex = self.m.n("_example");
+        let name = self.m.st().names.append(self.scope.ns, ex);
+        self.reset();
+        self.m.set_hidden(&[]);
+        self.decl_name = name;
+        self.with_example_env(|me| {
+            let vars = me.scope.vars.clone();
+            let r = me.elab_declaration(&c, &vars);
+            me.file_declaration_add(std::slice::from_ref(&c), &[name], r).map(|()| me.log_goals_accomplished_fork())
+        })
+    }
+
+    /// `mkDefViewOfExample` on the `example` command `c`: the definition `_example`, its identifier at the `example`
+    /// keyword (`mkIdentFrom stx[0]`).
+    pub(super) fn example_as_def(&mut self, c: &Syntax) -> Syntax {
         let d = c.arg(1);
         let (null, decl_id, def) = (self.k.null, self.m.n("Lean.Parser.Command.declId"), self.k.definition);
-        let ex = self.m.n("_example");
-        // `mkDefViewOfExample`: the identifier `_example` at the `example` keyword (`mkIdentFrom stx[0]`).
-        let mut ident = Syntax::ident(ex);
+        let mut ident = Syntax::ident(self.m.n("_example"));
         ident.1 = d.arg(0).1;
         let id = Syntax::node(decl_id, vec![ident, Syntax::node(null, Vec::new())]);
         let mut keyword = Syntax::atom("def");
@@ -138,11 +152,13 @@ impl<C: Core> Elab<C> {
         let as_def = Syntax::node(def, vec![keyword, id, d.arg(1), d.arg(2), Syntax::node(null, Vec::new())]);
         let mut args = c.args().to_vec();
         args[1] = as_def;
-        let c = Syntax::node(c.kind(), args);
-        let name = self.m.st().names.append(self.scope.ns, ex);
-        self.reset();
-        self.m.set_hidden(&[]);
-        self.decl_name = name;
+        Syntax::node(c.kind(), args)
+    }
+
+    /// `elabMutualDef`'s `withoutModifyingEnv` for a block with an example: `f` adds, gives attributes and compiles
+    /// in a discarded environment branch; its messages (compiler traces) stay, its constants and code go with the
+    /// branch.
+    pub(super) fn with_example_env(&mut self, f: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
         self.set_exporting(false);
         let entries = self.new_entries.len();
         let effects = std::mem::take(&mut self.effects);
@@ -156,7 +172,6 @@ impl<C: Core> Elab<C> {
         let aux_lemmas = self.module_aux_lemmas.len();
         let aux_restore = self.aux_restore.len();
         let namespaces = self.new_namespaces.len();
-        let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
         scope.sync(&mut self.m);
         // An example's constants, metadata and native caches live in a discarded environment branch.
@@ -167,12 +182,7 @@ impl<C: Core> Elab<C> {
         let diagnostics = std::mem::take(&mut self.pending_diagnostics);
         // Outside the header and body, on the command's name generator, whose forks outlast the environment.
         let outer = std::mem::replace(&mut self.in_example, true);
-        // Added, given its attributes and compiled in the branch, as Lean adds an example in the environment it
-        // discards (`withoutModifyingEnv`): its messages (compiler traces) stay, its constants and code go with the branch.
-        let r = self.with_command_aux_names(|me| {
-            let r = me.elab_declaration(&c, &vars);
-            me.file_declaration_add(std::slice::from_ref(&c), &[name], r).map(|()| me.log_goals_accomplished_fork())
-        });
+        let r = self.with_command_aux_names(f);
         let r = r.and_then(|()| self.lean_meta_compile());
         self.freeze_info_trees();
         self.freeze_diagnostics();
@@ -198,6 +208,6 @@ impl<C: Core> Elab<C> {
             self.file_namespaces.remove(&ns);
         }
         self.aux_decls.clear();
-        r.map(|_| ())
+        r
     }
 }
