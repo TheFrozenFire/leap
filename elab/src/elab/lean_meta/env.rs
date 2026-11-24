@@ -1617,6 +1617,12 @@ fn env_epoch(env: O) -> usize {
 }
 
 impl Exts {
+    /// The view that hides nothing, shared: for an environment whose constants are not the engine's map, or one that
+    /// sees every binding.
+    pub(super) fn none_hidden(&self) -> crate::meta::BranchView {
+        self.added_at.none_hidden.clone()
+    }
+
     /// The newest constants epoch.
     pub fn epoch(&self) -> usize {
         self.epochs.last()
