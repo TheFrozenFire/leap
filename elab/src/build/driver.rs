@@ -445,7 +445,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             "total": crate::instr::count_with_workers() - module_start,
             "processTree": process_start.zip(process_tree.count()).map(|(start, end)| end.saturating_sub(start)),
             "targetLLVM": crate::elab::lean_meta::target_llvm_instructions::<crate::meta::Meta>() - llvm_start});
-        // Lean's own tactics that ran interpreted in the module: `{kind: [runs, instructions]}`.
+        // The outermost runs of Lean's own elaborators, tactics and commands on the meta layer in the module, each with
+        // every instruction of its run, nested work included: `{kind: [runs, instructions]}`.
         line["coreTactics"] = crate::elab::lean_meta::core_tactics_json(&crate::elab::lean_meta::take_core_tactics::<crate::meta::Meta>());
         if profiling {
             let meta_end = meta_instructions();
