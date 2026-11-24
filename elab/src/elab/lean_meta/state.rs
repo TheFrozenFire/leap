@@ -181,8 +181,8 @@ pub struct Sync<C: Core> {
 /// (`MetavarContext.addExprMVarDecl`), and the counter goes back with the context; Lean code tells the metavariables
 /// a step made by their indices against the counter before it (`filterOldMVars`). A native metavariable takes its index
 /// from the counter of the context the native step that made it runs in, in the order the engine made them: when the
-/// step's context is written back, its counter moves past them. One a restore undid takes none, as Lean's restored
-/// counter forgets it; should Lean code reach it after all, it takes the counter's next index then. Those that exist when
+/// step's context is written back, its counter moves past them. One a restore undid takes the index before the counter
+/// without moving it, as Lean's restored counter forgets it: older than what Lean code makes later. Those that exist when
 /// a frame's base context is made take theirs then, after every index given before (`next`), and the base's counter
 /// follows them. Declarations arriving from Lean keep their index.
 #[derive(Clone, Default)]
@@ -198,15 +198,19 @@ impl DeclarationIndices {
         self.by_native_id.get(id as usize).copied().flatten()
     }
 
-    /// Give the native IDs below `count` that have no index and were not undone one, in order, from `counter`: the
-    /// counter after them.
+    /// Give the native IDs below `count` that have no index one, in order, from `counter`, which moves past those a
+    /// restore did not undo (those take the index before it): the counter after them.
     fn reserve_native(&mut self, count: usize, mut counter: usize, undone: impl Fn(u32) -> bool) -> usize {
         if self.by_native_id.len() < count { self.by_native_id.resize(count, None); }
         let start = self.reserved.min(count);
         for (id, slot) in self.by_native_id[start..count].iter_mut().enumerate() {
-            if slot.is_none() && !undone((start + id) as u32) {
-                *slot = Some(counter);
-                counter += 1;
+            if slot.is_none() {
+                if undone((start + id) as u32) {
+                    *slot = Some(counter.saturating_sub(1));
+                } else {
+                    *slot = Some(counter);
+                    counter += 1;
+                }
             }
         }
         self.reserved = self.reserved.max(count);
@@ -223,11 +227,7 @@ impl DeclarationIndices {
 
     /// The index of native metavariable `id` declared in a context whose counter is `counter`, which moves past it.
     fn declare(&mut self, id: u32, counter: &mut usize) -> usize {
-        let index = self.get(id).unwrap_or_else(|| {
-            let index = *counter;
-            self.set(id, index);
-            index
-        });
+        let index = self.get(id).expect("a native metavariable numbered when its step was written back");
         *counter = (*counter).max(index + 1);
         index
     }

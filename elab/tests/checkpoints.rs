@@ -655,3 +655,8 @@ fn check_project(files: &[(&str, &str)]) -> Project {
     assert_eq!(statuses(&out, &stderr), modules, "{stderr}");
     project
 }
+
+#[test]
+fn probe_sym_discr() {
+    check_project(&[("CompPoly", include_str!("fixtures/probe_sym_discr.lean"))]);
+}

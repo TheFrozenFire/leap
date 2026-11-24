@@ -273,7 +273,7 @@ impl Meta {
 
     pub fn restore_realization(&mut self, mut inner: Meta) {
         let origin = inner.origin();
-        inner.restore(origin);
+        inner.go_to_trail(origin);
         let Parent { walk, wf, structural } = inner.realization_parent.take().expect("an isolated realization");
         inner.env.leave(&walk);
         inner.env.wf = wf;
