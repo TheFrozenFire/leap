@@ -5223,7 +5223,10 @@ fn warn_if_uses_sorry<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<Option<u64>> {
 /// `addDecl`, its arguments `a` borrowed. With `Elab.async`, Lean checks a definition, theorem, opaque or axiom in a
 /// task (`Core.wrapAsyncAsSnapshot`), whose `mkChild` moves the caller's declaration name generator past a child.
 fn add_decl_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let r = realize::with_core_environment(rt, a[3] as O, |rt| add_decl_active(rt, a))?;
+    let branch = super::enter_caller(rt, a[3] as O)?;
+    let r = realize::with_core_environment(rt, a[3] as O, |rt| add_decl_active(rt, a));
+    super::leave_caller(rt, branch);
+    let r = r?;
     let d = a[0] as O;
     if unsafe { matches!(tag(d), 0..=3) || (tag(d) == 5 && is_scalar(ctor_get(ctor_get(d, 0), 1))) } {
         fork_on_async(rt, a[2] as O, a[3] as O)?;
@@ -5348,9 +5351,10 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if rt.host.command && rt.host.realizing.is_empty() {
         let state = a[3] as O;
         let env = unsafe { ctor_get(*cell_val(state), 0) };
-        // A command can restore its Lean environment and retry before the enclosing frame returns.
+        // A command can restore its Lean environment and retry before the enclosing frame returns: the records of
+        // what it went back from leave with them, as its constants did (`enter_caller`).
         if env_epoch(env) != rt.host.exts.epoch() {
-            super::forget_unseen(rt, 0, env).map_err(lean_rt::interp::Trap)?;
+            super::layers::drop_unseen(rt, 0, env).map_err(lean_rt::interp::Trap)?;
         }
         // The auxiliary declarations the native elaborator made for the command's Lean code so far are in Lean's
         // environment already, as Lean's `addDecl` of an auxiliary lemma or matcher puts them there.
@@ -5460,6 +5464,13 @@ lean_rt::prim! {
 
 /// `realizeConst` with the arguments `a` (borrowed) but `realize`.
 fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u64> {
+    let branch = super::enter_caller(rt, a[6] as O)?;
+    let r = realize_const_body(rt, a, realize);
+    super::leave_caller(rt, branch);
+    r
+}
+
+fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u64> {
     let n = native_name(&mut rt.host, a[1] as O);
     if !rt.elab().realizes(n) {
         // The memoized realization, replayed into the caller's environment.

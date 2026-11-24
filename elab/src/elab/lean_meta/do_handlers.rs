@@ -60,7 +60,7 @@ impl<C: Core> Elab<C> {
             let epoch0 = rt.host.exts.epoch();
             let spec = frame::Owned(frame::spec(rt, frame::FrameIn { lctx: ctx, roots, ref_stx: stx, command: false }).map_err(trap)?);
             let mark = rt.host.term_states.roots();
-            let out = run(rt, spec.0);
+            let out = super::in_branch(rt, epoch0, |rt| run(rt, spec.0));
             rt.host.term_states.end_roots(mark);
             let env0 = env::State::retain(unsafe { ctor_get(spec.0, frame::SPEC_ENV) });
             let ran = frame::finish(rt, &env0, out.map_err(trap)? as O, epoch0).map_err(trap)?;

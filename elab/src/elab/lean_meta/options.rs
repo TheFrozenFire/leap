@@ -337,14 +337,10 @@ pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, 
 
 pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> R<T>) -> R<T> {
     // What Lean code dropped with an environment the caller went back from (`SavedState.restore`) leaves before the
-    // work, which takes its records in a layer of its own and makes its constants (matchers, auxiliary lemmas) in
-    // the caller's environment instead of reusing the dropped ones. Constants leave back to the start of the
-    // caller's branch (`forget_floors`).
+    // work, which takes its records in a layer of its own and makes its constants in the caller's environment
+    // (`enter_caller`).
     let env = unsafe { ctor_get(*cell_val(state), 0) };
     if env::engine_environment(env) {
-        if let Some(&floor) = rt.host.forget_floors.last() {
-            super::forget_unseen_constants(rt, floor, env).map_err(lean_rt::interp::Trap)?;
-        }
         super::layers::drop_unseen(rt, 0, env).map_err(lean_rt::interp::Trap)?;
     }
     let opts = rt.call_borrowing(rt.host.fns.core_options, &[ctx as u64])? as O;
@@ -373,11 +369,11 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     });
     // Inside a Lean command, the Lean code the native elaborator runs changes the caller's environment.
     let in_command = engine && rt.host.command && super::file_build();
-    // Lean code the work runs starts a branch of its own.
-    let epoch = rt.host.exts.epoch();
-    rt.host.forget_floors.push(epoch);
-    let result = super::overlay::with(rt, env, |rt| if in_command { env::with_caller_extensions(rt, state, run) } else { run(rt) });
-    rt.host.forget_floors.pop();
+    let result = super::enter_caller(rt, state).and_then(|branch| {
+        let r = super::overlay::with(rt, env, |rt| if in_command { env::with_caller_extensions(rt, state, run) } else { run(rt) });
+        super::leave_caller(rt, branch);
+        r
+    });
     if engine {
         env::adopt_frames_epoch(rt, state);
     }

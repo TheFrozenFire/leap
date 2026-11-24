@@ -1657,14 +1657,12 @@ impl<C: Core> Meta<C> {
         rt.host.command = true;
         let queued = rt.elab().aux_decls.len();
         let aux = std::mem::replace(&mut rt.host.command_aux, queued);
-        rt.host.forget_floors.push(epoch0);
         let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
         let parent_scope_frame = rt.host.scope_frame.replace(scopes::CommandFrame::default());
-        let r = rt.call(run, &args);
+        let r = in_branch(rt, epoch0, |rt| rt.call(run, &args));
         let scope_frame = std::mem::replace(&mut rt.host.scope_frame, parent_scope_frame).unwrap();
         rt.host.exts.frames_epoch = frames0;
         rt.host.command_aux = aux;
-        rt.host.forget_floors.pop();
         rt.host.command = false;
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()));
         if rt.elab().reset_generation == generation {
@@ -1777,7 +1775,7 @@ impl<C: Core> Meta<C> {
         let elab_fn = closure(rt, f).map_err(tr)?;
         let env0 = env::State::retain(unsafe { ctor_get(spec, frame::SPEC_ENV) });
         let roots = rt.host.term_states.roots();
-        let r = rt.call(rt.host.fns.run_term, &[spec as u64, elab_fn as u64, stx as u64, expected as u64, bx(0) as u64]);
+        let r = in_branch(rt, epoch0, |rt| rt.call(rt.host.fns.run_term, &[spec as u64, elab_fn as u64, stx as u64, expected as u64, bx(0) as u64]));
         rt.host.term_states.end_roots(roots);
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()))? as O;
         let ran = frame::finish(rt, &env0, r, epoch0).map_err(tr)?;
@@ -1843,7 +1841,7 @@ impl<C: Core> Meta<C> {
         let env0 = env::State::retain(unsafe { ctor_get(spec, frame::SPEC_ENV) });
         let roots = rt.host.term_states.roots();
         let recover = rt.elab().tactic_recover as u64;
-        let r = rt.call(rt.host.fns.run_tactic, &[spec as u64, tac as u64, elaborator as u64, stx as u64, gl as u64, recover, bx(0) as u64]);
+        let r = in_branch(rt, epoch0, |rt| rt.call(rt.host.fns.run_tactic, &[spec as u64, tac as u64, elaborator as u64, stx as u64, gl as u64, recover, bx(0) as u64]));
         rt.host.term_states.end_roots(roots);
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()))? as O;
         let ran = frame::finish(rt, &env0, r, epoch0).map_err(tr)?;
@@ -2096,6 +2094,37 @@ fn interpreted_report<C: Core>(rt: &Rt<MetaHost<C>>) {
 pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
     forget_unseen_constants(rt, epoch0, env)?;
     layers::drop_unseen(rt, epoch0, env)
+}
+
+/// Native work for Lean code whose Core state reference is `state` (borrowed) begins. What the caller's environment
+/// went back from since the start of the branch the caller runs in (`forget_floors`) leaves first, as with the
+/// environment that had it: the native elaborator's view and caches (matchers, auxiliary lemmas) hold what the
+/// caller's environment has. The work then runs as a branch of its own. The mark `leave_caller` returns to.
+pub(super) fn enter_caller<C: Core>(rt: &mut Rt<MetaHost<C>>, state: O) -> lean_rt::interp::R<usize> {
+    let env = unsafe { ctor_get(*cell_val(state), 0) };
+    let mark = rt.host.forget_floors.len();
+    if let Some(&floor) = rt.host.forget_floors.last()
+        && env::engine_environment(env) && rt.host.exts.epoch() != floor
+    {
+        forget_unseen_constants(rt, floor, env).map_err(Trap)?;
+    }
+    let epoch = rt.host.exts.epoch();
+    rt.host.forget_floors.push(epoch);
+    Ok(mark)
+}
+
+/// The end of the native work `enter_caller` began (its `mark`), and of the branches it began within.
+pub(super) fn leave_caller<C: Core>(rt: &mut Rt<MetaHost<C>>, mark: usize) {
+    rt.host.forget_floors.truncate(mark);
+}
+
+/// `f`, Lean code native work runs, as a branch starting at constants epoch `epoch` (`forget_floors`).
+pub(super) fn in_branch<C: Core, T>(rt: &mut Rt<MetaHost<C>>, epoch: usize, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> T) -> T {
+    let mark = rt.host.forget_floors.len();
+    rt.host.forget_floors.push(epoch);
+    let r = f(rt);
+    rt.host.forget_floors.truncate(mark);
+    r
 }
 
 /// `forget_unseen`'s constants, with their auxiliary declarations.
