@@ -202,14 +202,18 @@ for n in os.listdir('/tmp'):
 # otherwise stay below what a lease needs (lib.sh's FREE_MIN_GB): on a VM whose shared data leaves less than TARGET
 # free, the target is out of reach, and pruning them would only make the next job build them again.
 FLOOR, RECENT = 35, 6 * 3600
+# With another job running on the VM (BUSY, a shared VM's other slots), leap-elab's work directories and what was used
+# in the last six hours are its, and stay.
+busy = os.environ.get('BUSY') == '1'
+
 OBJECTS, WORK = f'{H}/leap-cache/native/objects/', f'{H}/leap-cache/native/work/'
 before, removed, now = free(), 0, time.time()
-for target, recent in ((TARGET, False), (FLOOR, True)):
+for target, recent in ((TARGET, False),) if busy else ((TARGET, False), (FLOOR, True)):
     # leap-elab's work directories (no job runs now: they are left over) first, its native objects last.
     for t, p in sorted(cands, key=lambda c: (not c[1].startswith(WORK), c[1].startswith(OBJECTS), c[0])):
         if free() >= target:
             break
-        if ((now - t < RECENT) != recent and not p.startswith(WORK)) or not os.path.lexists(p):
+        if ((now - t < RECENT) != recent and (busy or not p.startswith(WORK))) or not os.path.lexists(p):
             continue
         if os.path.isdir(p) and not os.path.islink(p):
             shutil.rmtree(p, ignore_errors=True)
