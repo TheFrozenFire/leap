@@ -50,6 +50,7 @@ mod scopes;
 mod simp;
 pub use simp::{LeanDisch, LeanEnv, LeanSimpOptions, LeanSimproc, LeanThms};
 pub use env::ScopeOp;
+pub(in crate::elab) use env::RealizationOutput;
 mod state;
 mod tactic_dispatch;
 mod syntax;
@@ -2262,9 +2263,7 @@ pub(super) fn forget_unseen_constants<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0:
         dropped.gone.extend(left);
     }
     // The realizations the environment left are not the module's unless a request replays them into it.
-    for n in dropped.held {
-        rt.elab().hold_realization(n);
-    }
+    rt.elab().hold_realizations(&dropped.held);
     // A name whose later installation left: the module's constant is the earlier one the environment has again, and
     // the later one's entry leaves the module's constants.
     for (n, kept) in dropped.superseded {
