@@ -61,7 +61,7 @@ build() {
   run_on 2400 "$1" <<'EOF'
 [ ! -e /home/agent/.remote-env ] || . /home/agent/.remote-env
 export RUSTFLAGS=-Ctarget-cpu=x86-64-v3
-cd "$1/elab" && cargo build --release -q && cd lean-meta && lake build -q
+cd "$1/elab" && cargo build --release -q && (cd lean-meta && lake build -q) && { [ ! -e native.sh ] || ./native.sh; }
 EOF
 }
 build "$tree" > "$out/build.log" 2>&1 || exit 3
