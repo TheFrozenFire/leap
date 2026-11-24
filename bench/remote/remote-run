@@ -41,7 +41,7 @@ tmps=()
 finish() {
   local status=$?
   # A connection lost while the VM was being prepared (ssh's and rsync's 255) is the VM's failure: it runs again.
-  if [ -z "$ran" ] && [ "$status" = 255 ] && [ -n "${id:-}" ] && ! is_host "$id"; then lost preparation; fi
+  if [ -z "$ran" ] && [ "$status" = 255 ] && [ -n "${id:-${LEASED:-}}" ] && ! is_host "${id:-$LEASED}"; then lost preparation; fi
   [ -n "$ran" ] || [ "$status" != 0 ] || status=1
   [ -n "$ran" ] || say "$before_command"
   [ -z "${id:-}" ] || vm_release "$id"
@@ -57,22 +57,27 @@ trap 'before_command="cancelled by SIGTERM before running the command"; exit 143
 # preparation (a dropped connection), runs once more, on another slot: nothing of it was copied back yet. A second loss
 # gives up (255).
 lost() {
+  # The VM: the lease's (a loss during the lease's preparation comes before id is set).
+  local vm=${id:-$LEASED}
   [ -z "${REMOTE_LOST:-}" ] || { say "the $1 was lost again; giving up"; exit 255; }
-  say "the $1 was lost with $id (Boat's last reboot of it: $(bo info "$id" | jq -r '.sandbox.lastReboot | "\(.at // "none") \(.reason // "")"')); running everything again, on another slot when the role has one"
+  say "the $1 was lost with $vm (Boat's last reboot of it: $(bo info "$vm" | jq -r '.sandbox.lastReboot | "\(.at // "none") \(.reason // "")"')); running everything again, on another slot when the role has one"
   trap - EXIT INT TERM HUP
-  vm_failed "$id" "a remote-run $1 was lost with it"
+  vm_failed "$vm" "a remote-run $1 was lost with it"
   # No release trim: the job may still run on the VM; the slot's next lease stops it before any setup.
-  lease_log release "$id" "${LEASE_SLOT:-0}"
+  lease_log release "$vm" "${LEASE_SLOT:-0}"
   exec {LEASE_FD}>&-
   [ -z "${SHARED_PINNED:-}" ] || shared_unpin
   rm -f "${tmps[@]}"
-  REMOTE_LOST=$id exec "$0" "${args[@]}"
+  REMOTE_LOST=$vm exec "$0" "${args[@]}"
 }
 lease_up "$role" "$key"
 # The job's directories on the VM are its slot's.
 jobs=/home/agent/.remote-jobs/slot-${LEASE_SLOT:-0}
 id=$LEASED
 say "$id ($role) for $top at ${sha:0:12}"
+# The lease's mark (its checkout; its time, the lease's start): while it stands, the disk trim of another slot's lease
+# keeps the checkout and what was used since (vm-setup.sh). vm_release removes it.
+is_host "$id" || vm_ssh "$id" "mkdir -p $jobs && printf '%s\n' '$top' > $jobs/lease"
 
 # On a host slot (a check or a kernel job) the job runs in place, in the caller's checkout.
 if is_host "$id"; then
