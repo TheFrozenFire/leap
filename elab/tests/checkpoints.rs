@@ -272,13 +272,17 @@ fn sequential_trace_orders_modules_by_imports() {
     assert_eq!(unit("CompPoly.Bivariate.Bytes/elaborate")["after"], serde_json::json!(["startup"]));
     assert_eq!(unit("CompPoly/elaborate")["after"], serde_json::json!(["CompPoly.Bivariate.Bytes/write"]));
     assert_eq!(unit("CompPoly/check")["after"], serde_json::json!(["CompPoly.Bivariate.Bytes/write"]));
-    assert_eq!(unit("CompPoly/write")["after"], serde_json::json!(["CompPoly/elaborate", "CompPoly/check", "CompPoly/compile", "CompPoly/native"]));
+    // Native code compiles beside the module's chain: its write waits for no compiler.
+    assert_eq!(unit("CompPoly/write")["after"], serde_json::json!(["CompPoly/elaborate", "CompPoly/check", "CompPoly/compile"]));
     assert_eq!(unit("CompPoly/native")["after"], serde_json::json!(["CompPoly/elaborate"]));
     for module in ["CompPoly.Bivariate.Bytes", "CompPoly"] {
         assert_eq!(unit(&format!("{module}/elaborate"))["resource"], "main");
         assert_eq!(unit(&format!("{module}/check"))["resource"], "kernel");
         assert!(unit(&format!("{module}/elaborate"))["instructions"].as_u64().unwrap() > 0);
         assert!(unit(&format!("{module}/check"))["instructions"].as_u64().unwrap() > 0);
+        // Each unit also weighs its user and kernel cycles, the speed number's weight.
+        assert!(unit(&format!("{module}/elaborate"))["cycles"].as_u64().unwrap() > 0);
+        assert!(unit(&format!("{module}/check"))["cycles"].as_u64().unwrap() > 0);
     }
     assert_eq!(units.len(), 11, "{units:?}");
 }
@@ -440,6 +444,15 @@ fn module_sees_only_its_imports_notations() {
     let project = check_project(&[("CompPoly", include_str!("fixtures/lean_only_notation.lean"))]);
     let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
     assert_eq!(messages, include_str!("fixtures/lean_only_notation.messages"));
+}
+
+/// A message is formatted in the environment it was logged in, the scoped notation of an `open … in` in force, though
+/// it is reported after the scope ends; a message of a branch a backtracking point drops is not reported.
+#[test]
+fn messages_format_in_their_logged_scope() {
+    let project = check_project(&[("CompPoly", include_str!("fixtures/scoped_notation_messages.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    assert_eq!(messages, include_str!("fixtures/scoped_notation_messages.messages"));
 }
 
 /// A fixture imports any module of its pinned project's environment, aggregators such as `Lean` included.

@@ -1,17 +1,16 @@
-//! Native code for the interpreted functions of the modules the build makes and of the dependencies, whose code the
-//! toolchain's library leaves to the interpreter as stock does (stock's own toolchain code is compiled ahead, a
-//! project's dependencies are interpreted). A function that runs often is compiled during the run ([`promote`]), or
+//! Native code for the interpreted functions of the dependencies, whose code the toolchain's library leaves to the
+//! interpreter as stock does (stock's own toolchain code is compiled ahead, a project's dependencies are interpreted).
+//! The modules a build makes run interpreted: their code, which a build runs once, costs more to compile than it saves. A function that runs often is compiled during the run ([`promote`]), or
 //! loaded from the library another process of the build compiled of it. A run's end records the functions of each
 //! dependency that ran from its IR ([`record`]); once all its processes are done, the build compiles, for each module
 //! they recorded, a library of those beside its largest one ([`compile_recorded`]), which later runs load before they
 //! execute.
-use super::{MetaHost, NativeMode, cache_dir, env, native_mode};
+use super::{MetaHost, NativeMode, cache_dir, native_mode};
 use crate::core::Core;
 use lean_rt::images::{Images, mk_name};
 use lean_rt::interp::Rt;
 use lean_rt::name::name_string;
 use lean_rt::obj::{O, ctor_get, dec};
-use lean_rt::region::Region;
 use rustc_hash::FxHashSet;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -23,18 +22,12 @@ pub(super) struct TierImage {
     pub(super) begin: usize,
     pub(super) size: usize,
     content: [u8; 32],
-    source: Source,
     /// The declarations (offsets in the image) of the libraries loaded for it: native code before they run.
     native: BTreeSet<u64>,
     /// How many libraries its code is in: the build's end makes them one.
     libraries: usize,
     /// The files of the libraries loaded for it.
     loaded: BTreeSet<String>,
-}
-
-enum Source {
-    Dependency,
-    Output,
 }
 
 /// A library of an image's declarations being compiled on another thread.
@@ -44,7 +37,7 @@ struct InFlight {
     decls: Vec<O>,
     hash: [u8; 32],
     /// The library, and the instructions compiling it took (its thread's and child processes').
-    job: std::thread::JoinHandle<Result<(PathBuf, u64), String>>,
+    job: std::thread::JoinHandle<Result<(PathBuf, u64, u64), String>>,
 }
 
 #[derive(Default)]
@@ -54,6 +47,7 @@ pub(super) struct Tier {
     pub(super) libraries: FxHashSet<String>,
     pub(super) compiled: usize,
     pub(super) compile_instructions: u64,
+    pub(super) compile_cycles: u64,
     pub(super) loaded: (usize, usize, u64),
 }
 
@@ -108,15 +102,9 @@ fn update_profile(path: &Path, module: &str, content: [u8; 32], change: impl FnO
     crate::env::replace_parts(path, &[blake3::hash(&payload).as_bytes(), &payload])
 }
 
-/// Register an immutable output before its importers run. Its code compiled before is loaded from the cache.
-pub(super) fn remember<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, region: Region, content: [u8; 32]) {
-    let (begin, size) = (region.begin, region.size);
-    register(rt, TierImage { module: module.into(), begin, size, content, source: Source::Output, native: BTreeSet::new(), libraries: 0, loaded: BTreeSet::new() });
-}
-
 /// Register a dependency's IR image, of content `hash`, which the environment's library does not compile.
 pub(super) fn remember_dependency<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, begin: usize, size: usize, hash: [u8; 32]) {
-    register(rt, TierImage { module: module.into(), begin, size, content: hash, source: Source::Dependency, native: BTreeSet::new(), libraries: 0, loaded: BTreeSet::new() });
+    register(rt, TierImage { module: module.into(), begin, size, content: hash, native: BTreeSet::new(), libraries: 0, loaded: BTreeSet::new() });
 }
 
 fn register<C: Core>(rt: &mut Rt<MetaHost<C>>, mut im: TierImage) {
@@ -156,15 +144,13 @@ fn load<C: Core>(rt: &mut Rt<MetaHost<C>>, lib: &Path, module: &str, begin: usiz
     loaded.functions
 }
 
-/// The registered images of declarations `decls` that get native code (a dependency's, and a build output's that are
-/// still the module's IR), by image.
+/// The registered images of declarations `decls` that get native code, by image.
 fn by_image<C: Core>(rt: &Rt<MetaHost<C>>, decls: impl IntoIterator<Item = O>) -> BTreeMap<usize, Vec<O>> {
     let mut groups = BTreeMap::<usize, Vec<O>>::new();
     for decl in decls {
         let address = decl as usize;
         if let Some((&begin, im)) = rt.host.built_native.images.range(..=address).next_back()
             && address - begin < im.size
-            && (matches!(im.source, Source::Dependency) || env::build_ir_decl(rt, unsafe { ctor_get(decl, 0) }) == Some(decl))
         {
             groups.entry(begin).or_default().push(decl);
         }
@@ -197,11 +183,11 @@ fn built_dir() -> PathBuf {
     cache_dir().join("native").join("built")
 }
 
-/// Compile `library` on this thread, counting its instructions, its child processes' included.
-fn finish(library: lean_native::ModuleLibrary) -> Result<(PathBuf, u64), String> {
+/// Compile `library` on this thread, counting its instructions and cycles, its child processes' included.
+fn finish(library: lean_native::ModuleLibrary) -> Result<(PathBuf, u64, u64), String> {
     let counter = crate::instr::ProcessTree::start();
     let lib = library.finish()?;
-    Ok((lib, counter.count().unwrap_or(0)))
+    Ok((lib, counter.count().unwrap_or(0), counter.cycles().unwrap_or(0)))
 }
 
 /// Use the library `lib` of declarations `decls` of the image at `begin` from now on, and keep it for later runs.
@@ -240,9 +226,10 @@ pub(super) fn promote<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     let (done, running): (Vec<_>, Vec<_>) = std::mem::take(&mut rt.host.built_native.in_flight).into_iter().partition(|f| f.job.is_finished());
     rt.host.built_native.in_flight = running;
     for f in done {
-        let (lib, instructions) = f.job.join().expect("a native compile thread").unwrap_or_else(|e| panic!("native code: {e}"));
+        let (lib, instructions, cycles) = f.job.join().expect("a native compile thread").unwrap_or_else(|e| panic!("native code: {e}"));
         rt.host.built_native.compiled += 1;
         rt.host.built_native.compile_instructions += instructions;
+        rt.host.built_native.compile_cycles += cycles;
         install(rt, f.begin, f.content, &f.decls, &lib, f.hash);
     }
     let hot = rt.take_hot_ir();
@@ -283,9 +270,10 @@ fn compiled_elsewhere(im: &TierImage, decls: &[O]) -> Option<Library> {
 /// At the end of a run: keep the libraries still compiling for it.
 pub(super) fn finish_in_flight<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     for f in std::mem::take(&mut rt.host.built_native.in_flight) {
-        let (lib, instructions) = f.job.join().expect("a native compile thread").unwrap_or_else(|e| panic!("native code: {e}"));
+        let (lib, instructions, cycles) = f.job.join().expect("a native compile thread").unwrap_or_else(|e| panic!("native code: {e}"));
         rt.host.built_native.compiled += 1;
         rt.host.built_native.compile_instructions += instructions;
+        rt.host.built_native.compile_cycles += cycles;
         let module = rt.host.built_native.images[&f.begin].module.clone();
         keep(&module, f.content, library_entry(&lib, f.hash, f.begin, &f.decls));
     }
@@ -299,8 +287,6 @@ pub(super) fn record<C: Core>(rt: &mut Rt<MetaHost<C>>, record: &Path) {
     let mut ran = by_image(rt, ran);
     let mut recorded = String::new();
     for im in rt.host.built_native.images.values() {
-        // A module the build makes is made anew by the next build: only its code that runs often is compiled.
-        if matches!(im.source, Source::Output) { continue; }
         let decls: BTreeSet<u64> = ran.remove(&im.begin).unwrap_or_default().into_iter().map(|d| (d as usize - im.begin) as u64)
             .filter(|o| !im.native.contains(o)).collect();
         if decls.is_empty() && im.libraries <= 2 { continue; }
@@ -318,8 +304,8 @@ pub(super) fn record<C: Core>(rt: &mut Rt<MetaHost<C>>, record: &Path) {
 /// After a build whose runs recorded the modules in the file `record` ([`record`]), for later runs: keep each module's
 /// code in at most two libraries, its largest and one of the rest, so that functions that ran new compile with that
 /// smaller one, which replaces the module's others. The libraries compile in parallel. Returns each compiled library's
-/// module and the instructions it took.
-pub(crate) fn compile_recorded(record: &Path) -> Vec<(String, u64)> {
+/// module and the instructions and cycles it took.
+pub(crate) fn compile_recorded(record: &Path) -> Vec<(String, u64, u64)> {
     let Ok(text) = std::fs::read_to_string(record) else { return Vec::new() };
     let modules: BTreeSet<&str> = text.lines().filter(|l| !l.is_empty()).collect();
     let path = std::env::var("LEAP_LEAN_PATH").expect("LEAP_LEAN_PATH");
@@ -353,13 +339,13 @@ pub(crate) fn compile_recorded(record: &Path) -> Vec<(String, u64)> {
         for _ in 0..workers {
             scope.spawn(|| loop {
                 let Some((module, content, hash, all, library)) = queue.lock().unwrap().pop() else { break };
-                let (lib, instructions) = finish(library).unwrap_or_else(|e| panic!("native code for {module}: {e}"));
-                finished.lock().unwrap().push((module, content, hash, all, lib, instructions));
+                let (lib, instructions, cycles) = finish(library).unwrap_or_else(|e| panic!("native code for {module}: {e}"));
+                finished.lock().unwrap().push((module, content, hash, all, lib, instructions, cycles));
             });
         }
     });
     let mut units = Vec::new();
-    for (module, content, hash, all, lib, instructions) in finished.into_inner().unwrap() {
+    for (module, content, hash, all, lib, instructions, cycles) in finished.into_inner().unwrap() {
         let file = lib.file_name().and_then(|f| f.to_str()).expect("a native cache file name").to_string();
         if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
             eprintln!("[native] {module}: a library of {} functions for later runs", all.len());
@@ -371,7 +357,7 @@ pub(crate) fn compile_recorded(record: &Path) -> Vec<(String, u64)> {
             let covered: BTreeSet<u64> = p.libraries.iter().flat_map(|l| l.decls.iter().copied()).collect();
             p.ran.retain(|o| !covered.contains(o));
         });
-        units.push((module, instructions));
+        units.push((module, instructions, cycles));
     }
     if !units.is_empty() { lean_native::prune(&cache_dir().join("native")); }
     units

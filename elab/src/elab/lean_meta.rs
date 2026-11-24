@@ -685,6 +685,35 @@ pub(in crate::elab) struct EnvironmentCheckpoint {
     runtime: Option<(env::Checkpoint, Option<(O, env::State)>)>,
 }
 
+/// What the module's environment objects read at one point: they have the live extension view (version 0), whose
+/// states hold the scope changes so far (a scoped extension's activations of an `open … in` among them), and the
+/// record logs. A logged message keeps the one it was logged in, as Lean's `MessageData.withContext` keeps its
+/// environment value.
+pub(super) struct LiveEnvironment {
+    records: Records,
+    view: env::Checkpoint,
+}
+
+impl LiveEnvironment {
+    pub(super) fn capture(exts: &mut env::Exts) -> Self {
+        Self { records: RECORDS.with(|r| r.borrow().clone()), view: env::checkpoint(exts) }
+    }
+
+    /// Run `f` with this live environment the current one, then go back to the current one, as it was.
+    pub(super) fn with<C: Core, T>(&self, rt: &mut Rt<MetaHost<C>>, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> T) -> T {
+        if env::checkpoint_is_current(&rt.host.exts, &self.view) && RECORDS.with(|r| r.borrow().ptr_eq(&self.records)) {
+            return f(rt);
+        }
+        let mut view = self.view.clone();
+        env::swap_checkpoint(&mut rt.host.exts, &mut view);
+        let records = RECORDS.with(|r| r.replace(self.records.clone()));
+        let out = f(rt);
+        RECORDS.with(|r| r.replace(records));
+        env::swap_checkpoint(&mut rt.host.exts, &mut view);
+        out
+    }
+}
+
 pub(in crate::elab) fn environment_checkpoint<C: Core>() -> EnvironmentCheckpoint {
     let runtime = if !Meta::<C>::loaded() { None } else {
         let mut m = Meta::<C>::enter_alone().expect("a loaded meta layer");
@@ -2282,7 +2311,7 @@ pub(crate) fn settle_record_layers<C: Core>() {
 
 /// After a build: compile the dependencies' libraries its runs recorded in the file `record`
 /// (`native_tier::compile_recorded`); each compiled library's module and instructions.
-pub fn compile_recorded(record: &std::path::Path) -> Vec<(String, u64)> {
+pub fn compile_recorded(record: &std::path::Path) -> Vec<(String, u64, u64)> {
     native_tier::compile_recorded(record)
 }
 
@@ -2451,7 +2480,6 @@ pub(crate) fn install_module_entries<C: Core>(e: &mut Elab<C>, module: &str, art
     let rt = &mut meta.rt;
     if immutable { rt.host.hs.register_export(region); }
     env::add_module_entries(rt, module, region.root);
-    native_tier::remember(rt, module, region, artifact.place(crate::artifact::Section::Entries)?.2);
     native_tier::promote(rt);
     Ok(())
 }
@@ -2461,7 +2489,6 @@ pub(crate) fn restore_module_entries<C: Core>(e: &mut Elab<C>, module: &str, art
     let Some(mut meta) = Meta::enter(e) else { return Ok(()); };
     let region = map_entries(module, artifact)?;
     env::add_module_entries(&mut meta.rt, module, region.root);
-    native_tier::remember(&mut meta.rt, module, region, artifact.place(crate::artifact::Section::Entries)?.2);
     Ok(())
 }
 
@@ -2477,6 +2504,10 @@ pub fn module_ir_difference<C: Core>(e: &mut Elab<C>, module: &str) -> Option<Re
 
 pub(crate) fn target_llvm_instructions<C: Core>() -> u64 {
     Meta::<C>::enter_alone().map_or(0, |meta| meta.rt.host.built_native.compile_instructions)
+}
+
+pub(crate) fn target_llvm_cycles<C: Core>() -> u64 {
+    Meta::<C>::enter_alone().map_or(0, |meta| meta.rt.host.built_native.compile_cycles)
 }
 
 /// How Lean code runs (`LEAP_NATIVE`): from native code where the environment's library has some (unset), from IR
