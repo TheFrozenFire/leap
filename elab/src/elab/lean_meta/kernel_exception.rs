@@ -258,10 +258,9 @@ pub(super) fn exception_object<C: Core>(rt: &mut Rt<H<C>>, rep: Option<&Report>,
     out
 }
 
-/// The error result of Lean's `addDecl` for a declaration `name` whose term `e` the kernel refuses for its
-/// metavariables (`declHasMVars`, `kind` 3) or its free variables (`declHasFVars`, 4), under the options `opts`
-/// (borrowed): `throwKernelException`'s error, `Leap.kernelError`.
-pub(super) fn decl_term_error<C: Core>(rt: &mut Rt<H<C>>, kind: usize, name: Name, e: Expr, opts: O) -> R<u64> {
+/// The kernel's exception for a declaration `name` whose term `e` has metavariables (`declHasMVars`, `kind` 3) or free
+/// variables (`declHasFVars`, 4): `Leap.kernelException`, owned.
+pub(super) fn decl_term_exception<C: Core>(rt: &mut Rt<H<C>>, kind: usize, name: Name, e: Expr) -> R<O> {
     let module = rt.elab().module;
     let env_root = env::environment(rt, module)?;
     let f = super::fun(rt, "Leap.kernelException");
@@ -270,7 +269,29 @@ pub(super) fn decl_term_error<C: Core>(rt: &mut Rt<H<C>>, kind: usize, name: Nam
     let exprs = env::State(lean_rt::prims::array::mk_array(&[handles::expr(&mut rt.host, e).into_raw()]));
     let names = env::State(lean_rt::prims::array::mk_array(&[syntax::lean_name(&mut rt.host, name)]));
     let msg = env::State(mk_string(""));
-    let ex = rt.call_borrowing(f, &[env_root.0 as u64, lctx.0 as u64, bx(kind) as u64, names.0 as u64, exprs.0 as u64, msg.0 as u64])? as O;
+    rt.call_borrowing(f, &[env_root.0 as u64, lctx.0 as u64, bx(kind) as u64, names.0 as u64, exprs.0 as u64, msg.0 as u64]).map(|o| o as O)
+}
+
+/// The text of the kernel's refusal of `name` for its term `e` (`decl_term_exception`), as `addDecl`'s error prints it
+/// under the options `opts` (borrowed), without its `(kernel) ` lead, which the refusal's report adds.
+pub(super) fn decl_term_text<C: Core>(rt: &mut Rt<H<C>>, kind: usize, name: Name, e: Expr, opts: O) -> R<String> {
+    let ex = decl_term_exception(rt, kind, name, e)?;
+    let g = super::fun(rt, "Leap.kernelError");
+    inc(opts);
+    let err = rt.call(g, &[ex as u64, opts as u64])? as O;
+    let s = env::State(rt.call(rt.host.fns.exception_to_string, &[err as u64, bx(0) as u64])? as O);
+    if unsafe { tag(s.0) } != 0 {
+        return lean_rt::interp::trap("formatting a kernel exception failed");
+    }
+    let text = unsafe { str_ref(ctor_get(s.0, 0)) }.to_owned();
+    Ok(text.strip_prefix("(kernel) ").unwrap_or(&text).to_owned())
+}
+
+/// The error result of Lean's `addDecl` for a declaration `name` whose term `e` the kernel refuses for its
+/// metavariables (`declHasMVars`, `kind` 3) or its free variables (`declHasFVars`, 4), under the options `opts`
+/// (borrowed): `throwKernelException`'s error, `Leap.kernelError`.
+pub(super) fn decl_term_error<C: Core>(rt: &mut Rt<H<C>>, kind: usize, name: Name, e: Expr, opts: O) -> R<u64> {
+    let ex = decl_term_exception(rt, kind, name, e)?;
     let g = super::fun(rt, "Leap.kernelError");
     inc(opts);
     let err = rt.call(g, &[ex as u64, opts as u64])? as O;

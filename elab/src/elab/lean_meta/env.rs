@@ -5574,6 +5574,11 @@ fn add_decl_to<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64> 
     let added: crate::meta::R<Vec<Name>> = match if is_scalar(d) { 4 } else { unsafe { tag(d) } } {
         0..=3 | 5 => {
             let aux = decode_decls(rt, d)?;
+            // The kernel's check of the declarations' terms.
+            if let Some((name, kind, e)) = aux.iter().find_map(|x| rt.elab().lean_const_term_fault(x).map(|(k, e)| (x.name, k, e))) {
+                let ex = super::kernel_exception::decl_term_exception(rt, kind, name, e)?;
+                return Ok(mk(0, &[ex], 0) as u64);
+            }
             // A kernel environment (`Kernel.Environment`, six fields) has no exported view.
             let exporting = unsafe { ctor_num_objs(env) != 6 && *ctor_scalar(env, 8, 0) != 0 };
             let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
@@ -5874,9 +5879,23 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let async_default = rt.elab().m.opts().elab_async;
         let async_check = aux.len() == 1 && super::options::bool_value(opts.0, key.0, u64::from(async_default)) != 0;
         let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
-        // Checked now: the kernel refuses a declaration whose terms have metavariables or free variables.
-        if !async_check && let Some((name, kind, e)) = aux.iter().find_map(|x| rt.elab().lean_const_term_fault(x).map(|(k, e)| (x.name, k, e))) {
-            return super::kernel_exception::decl_term_error(rt, kind, name, e, opts.0);
+        // The kernel refuses a declaration whose terms have metavariables or free variables: now when checking now,
+        // else after the command, as `addDeclCore`'s checking task does, the elaborator going on with its preliminary
+        // constant and the kernel taking `addAsAxiom`'s replacement.
+        if let Some((name, kind, e)) = aux.iter().find_map(|x| rt.elab().lean_const_term_fault(x).map(|(k, e)| (x.name, k, e))) {
+            if !async_check {
+                return super::kernel_exception::decl_term_error(rt, kind, name, e, opts.0);
+            }
+            let text = super::kernel_exception::decl_term_text(rt, kind, name, e, opts.0)?;
+            let d = aux.into_iter().next().expect("one declaration checked after its command");
+            let elab = rt.elab();
+            let (c, export, fallback, replacement) = elab.provisional_lean_const(d, exporting, force);
+            if let Err(e) = elab.publish_lean_const(c, export) {
+                return super::boundary::meta_error(rt, &format!("{e:?}"));
+            }
+            rt.elab().m.kernel_refuse(name, text, fallback, replacement);
+            added_constants(rt, &[name], state);
+            return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
         }
         let elab = rt.elab();
         // The kernel's refusal, which Lean code receives as `throwKernelException`'s error.
