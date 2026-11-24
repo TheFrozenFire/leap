@@ -1910,6 +1910,7 @@ fn thrown_message<C: Core>(rt: &mut Rt<MetaHost<C>>, t: frame::Thrown) -> String
 /// they fail the native command running (left pending, to be logged).
 fn pending_errors<C: Core>(rt: &mut Rt<MetaHost<C>>, from: usize) -> Vec<String> {
     if rt.host.forward_depth > 0 { return Vec::new(); }
+    messages::render_texts(rt);
     rt.elab().messages.errors_since(from)
 }
 
@@ -2095,7 +2096,11 @@ pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, en
 
 /// `forget_unseen`'s constants, with their auxiliary declarations.
 pub(super) fn forget_unseen_constants<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
-    let dropped = env::dropped_constants(rt, epoch0, env).map_err(|Trap(t)| t)?;
+    let (dropped, held) = env::dropped_constants(rt, epoch0, env).map_err(|Trap(t)| t)?;
+    // The realizations the environment left are not the module's unless a request replays them into it.
+    for n in held {
+        rt.elab().hold_realization(n);
+    }
     rt.elab().m.forget_consts(&dropped)?;
     for n in dropped {
         let e = rt.elab();
@@ -3298,6 +3303,13 @@ impl<C: Core> Elab<C> {
         self.emit_range(reference, start, Some(stop), severity, msg, linter)
     }
 
+    /// Format the texts of the command's messages that have none yet (`messages::render_texts`).
+    pub(crate) fn render_message_texts(&mut self) {
+        if let Some(mut meta) = Meta::enter(self) {
+            messages::render_texts(&mut meta.rt);
+        }
+    }
+
     /// A message at `start`, ending at `stop` when it has an end position, about `reference`.
     pub(super) fn emit_range(
         &mut self,
@@ -3323,7 +3335,7 @@ impl<C: Core> Elab<C> {
             let severity = if severity == Severity::Warning && self.scope_option("warningAsError").as_deref() == Some("true") {
                 Severity::Error
             } else { severity };
-            self.messages.push(Message { line, column, end: None, name: None, severity, text: msg.into_text(), lean: None });
+            self.messages.push(Message { line, column, end: None, name: None, severity, text: msg.into_text().into(), lean: None });
             return Ok(());
         };
         let rt = &mut meta.rt;

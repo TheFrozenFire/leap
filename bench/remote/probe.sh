@@ -146,11 +146,11 @@ done
 if [ -n "$performance_base" ] && [ "$performance_base" = "$sha" ]; then
   for part in ${measurements//,/ }; do
     dest=$(result_dir "$part")
-    vm_ssh "$id" "mkdir -p $vout/reference/$dest; cp $vout/$dest/{status.jsonl,memory.json,memory-samples.jsonl} $vout/reference/$dest/" || true
+    vm_ssh "$id" "mkdir -p $vout/reference/$dest; cp $vout/$dest/{status.jsonl,memory.json,memory-samples.jsonl,trace.jsonl} $vout/reference/$dest/" || true
   done
 fi
 native_objects_put "$id" /home/agent/validate/.native-marker-probe
 vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
-  --include='/performance/files/*/status.jsonl' --include='/performance/files/*/memory*.json*' \
-  --include='/reference/performance/files/*/status.jsonl' --include='/reference/performance/files/*/memory*.json*' \
-  --include='/reference/files/*/status.jsonl' --include='/reference/files/*/memory*.json*' --include='/files/*/status.jsonl' --include='/files/*/memory.json' --include='/files/*/memory-samples.jsonl' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*/memory*.json*' --include='/rc-check-interp/*.report' --include='/interp/*.report' --exclude='*' "$id:$vout/" "$out/"
+  --include='/performance/files/*/status.jsonl' --include='/performance/files/*/memory*.json*' --include='/performance/files/*/trace.jsonl' \
+  --include='/reference/performance/files/*/status.jsonl' --include='/reference/performance/files/*/memory*.json*' --include='/reference/performance/files/*/trace.jsonl' \
+  --include='/reference/files/*/status.jsonl' --include='/reference/files/*/memory*.json*' --include='/reference/files/*/trace.jsonl' --include='/files/*/status.jsonl' --include='/files/*/memory.json' --include='/files/*/memory-samples.jsonl' --include='/files/*/trace.jsonl' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*/memory*.json*' --include='/rc-check-interp/*.report' --include='/interp/*.report' --exclude='*' "$id:$vout/" "$out/"
