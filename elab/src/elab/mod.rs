@@ -573,6 +573,8 @@ pub struct Elab<C: Core> {
     /// An asynchronous theorem proof exports reserved realizations through their original constant info.
     pub async_proof: bool,
     /// Inside an `example`, whose environment changes Lean discards (`withoutModifyingEnv`).
+    /// The caller's `zetaDelta` of the arithmetic simprocs' atom comparisons (`simp_arith`), outside `simp`'s own.
+    pub(super) arith_atom_zeta: Option<(bool, rustc_hash::FxHashSet<u32>)>,
     pub in_example: bool,
     /// The revision of the record logs when the innermost command being elaborated began: the environments its Lean
     /// code works in hold the records logged since then (`LeapMeta.addedRecords`).
@@ -800,6 +802,7 @@ impl<C: Core> Elab<C> {
             replayed: Vec::new(),
             async_branch: false,
             async_proof: false,
+            arith_atom_zeta: None,
             in_example: false,
             command_records: 0,
             command_exporting: false,
