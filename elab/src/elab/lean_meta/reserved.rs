@@ -111,15 +111,9 @@ fn execute_reserved_name_action_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64])
 /// argument kinds from `congrKindsExt` next: the reserved-name action's `modifyEnv` in the caller's environment, for a
 /// theorem realized now or replayed.
 fn publish_congr_kinds<C: Core>(rt: &mut Rt<MetaHost<C>>, state: O, name: Name) -> R<()> {
-    let kinds = {
-        let e = rt.elab();
-        let congr = matches!(e.reserved_name(name), Some(crate::elab::eqn_proofs::Reserved::CongrSimp(_) | crate::elab::eqn_proofs::Reserved::HCongr(..)));
-        if congr { e.m.info().congr_kinds.get(&name).cloned() } else { None }
-    };
-    match kinds {
-        Some(kinds) => super::env::publish_congr_kinds(rt, state, name, &kinds),
-        None => Ok(()),
-    }
+    // `congrKindsExt` holds exactly the congruence theorems' kinds: a name it has no entry for needs none published.
+    let Some(kinds) = rt.elab().m.info().congr_kinds.get(&name).cloned() else { return Ok(()) };
+    super::env::publish_congr_kinds(rt, state, name, &kinds)
 }
 
 /// Dispatch a native unfolding query in the calling environment, including the
