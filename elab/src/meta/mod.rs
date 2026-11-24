@@ -721,6 +721,8 @@ pub struct Opts {
     pub nonrecursive_eqns: bool,
     pub deep_recursive_split: bool,
     pub defeq_use_backward: bool,
+    /// `showInferredTerminationBy`
+    pub show_inferred_termination_by: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
     /// `maxUniverseOffset`
@@ -802,6 +804,7 @@ impl Default for Opts {
             nonrecursive_eqns: true,
             deep_recursive_split: true,
             defeq_use_backward: false,
+            show_inferred_termination_by: false,
             max_rec_depth: 512,
             max_universe_offset: 32,
             inductive_auto_promote_indices: true,
@@ -901,6 +904,7 @@ impl Opts {
             "warn.classDefReducibility" => self.warn_class_def_reducibility = on,
             "backward.privateInPublic" => self.private_in_public = on,
             "backward.eqns.nonrecursive" => self.nonrecursive_eqns = on,
+            "showInferredTerminationBy" => self.show_inferred_termination_by = on,
             "backward.eqns.deepRecursiveSplit" => self.deep_recursive_split = on,
             "backward.defeqAttrib.useBackward" => self.defeq_use_backward = on,
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
@@ -1228,6 +1232,9 @@ pub struct Meta {
     pub env: Env,
     /// Changes to the environment's metadata and module views, including restored branches.
     pub(crate) environment_generation: u64,
+    /// The changes of `environment_generation` that are changes of the branch view (`replace_branch_view`), which a
+    /// Lean environment's own lookups do not read (`suspend_branch_view`).
+    branch_view_changes: u64,
     /// Changes to the instance tables and other checkpointed metadata that come without a new generation (the
     /// scope's local instances, module views).
     entries_version: u64,
@@ -1420,8 +1427,9 @@ pub struct Meta {
 
 pub type Found = Rc<std::cell::RefCell<FoundSet>>;
 
-/// The revisions of the engine state a lookup reads: of the constant index's branch, of the visibility settings and
-/// the module views (`environment_generation`), of the auxiliary declarations, and the export level of lookups.
+/// The revisions of the engine state a lookup in a Lean environment reads: of the constant index's branch, of the
+/// visibility settings and the module views (`environment_generation`, but for changes of the branch view, which such
+/// a lookup suspends), of the auxiliary declarations, and the export level of lookups.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct FindRevision {
     index: usize,
@@ -1558,6 +1566,7 @@ impl Meta {
             dirty_l: Vec::new(),
             xcache: xcache::XCache::default(),
             environment_generation: 0,
+            branch_view_changes: 0,
             entries_version: 0,
             checkpoint_tables: Default::default(),
             modules: None,
@@ -1699,7 +1708,8 @@ impl Meta {
     /// What [`Meta::find`] of a constant [`Meta::finds_imported`] depends on besides it: the declaration's record of
     /// the constants it looked up, which `find` extends, and [`FindRevision`].
     pub fn find_revision(&self) -> (&Found, FindRevision) {
-        (&self.found, FindRevision { index: self.env.revision(), generation: self.environment_generation, aux: self.aux.revision(),
+        let generation = self.environment_generation - self.branch_view_changes;
+        (&self.found, FindRevision { index: self.env.revision(), generation, aux: self.aux.revision(),
             exported: self.exported_lookup })
     }
     /// `find` of an auxiliary declaration of the current declaration; out of line, so that `find` stays small where
@@ -1743,6 +1753,7 @@ impl Meta {
     pub fn replace_branch_view(&mut self, view: BranchView) -> BranchView {
         if !std::rc::Rc::ptr_eq(&view, &self.branch_view) && (!view.is_empty() || !self.branch_view.is_empty()) && view != self.branch_view {
             self.environment_generation += 1;
+            self.branch_view_changes += 1;
         }
         self.branch_viewing = !view.is_empty();
         std::mem::replace(&mut self.branch_view, view)
@@ -1753,6 +1764,7 @@ impl Meta {
             Rc::make_mut(&mut self.branch_view).remove(&n);
             self.branch_viewing = !self.branch_view.is_empty();
             self.environment_generation += 1;
+            self.branch_view_changes += 1;
         }
     }
     pub(crate) fn set_hidden_names(&mut self, hidden: &[Name]) {

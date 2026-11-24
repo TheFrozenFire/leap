@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """collect.py: the progress dashboard's collector. Scans the finished runs of the validation lane
-(~/code/leap-scratch/validate), the dependency lane (validate-deps), the Lean test suite (lean-tests/runs) and the
-8-CPU wall-time ground truth (ground-truth), appends one record per run not yet collected to the append-only history
+(~/code/leap-scratch/validate, with its full builds' wall times against stock's in stock-wall), the dependency lane
+(validate-deps), the Lean test suite (lean-tests/runs) and the 8-CPU wall-time ground truth (ground-truth), appends one record per run not yet collected to the append-only history
 ~/sites/leap/data/history.ndjson, and regenerates the page from the whole history into the web root
 ~/sites/leap/current (index.html beside this script, and data.json). Every lane runs it at its end; a first run
-backfills every finished run on disk. Reads nothing but those four directories' boards and outputs."""
+backfills every finished run on disk. Reads nothing but those directories' boards and outputs."""
 import fcntl, json, re, statistics, subprocess, sys, time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -155,14 +155,31 @@ def guards(out, sha):
     return result
 
 
+def wall(out, files):
+    """Each project's full build's wall time on 8 CPUs (files-P's wall.json, with its lanes and machine) into
+    FILES[P]['wall'], with stock's wall time on the same CPU model and VM type (stock-wall/MACHINE/P.json)."""
+    for p in PROJECTS:
+        w = text(out / 'files' / p / 'wall.json')
+        if not w:
+            continue
+        w = json.loads(w)
+        r = {'ours': w['wall'], 'lanes': w['lanes'], 'machine': w.get('machine')}
+        stock = text(SCRATCH / 'stock-wall' / str(w.get('machine')) / f'{p}.json')
+        if stock:
+            r['stock'] = json.loads(stock)['wall']
+        files.setdefault(p, {})['wall'] = r
+
+
 def validation(out):
     sha = text(out / 'revision').strip()
     complete = set(text(out / 'complete.txt').split())
     parts = set(text(out / 'parts.txt').split())
+    files = files_board(out)
+    wall(out, files)
     return {
         'source': 'validate', 'run': out.name, 'time': iso(out / 'passes.txt'), 'revision': sha,
         'commitTime': commit_time(sha), 'incomplete': sorted(parts - complete) if parts and complete else [],
-        'files': files_board(out), 'term': term_board(out), 'verification': verif_board(out), 'guards': guards(out, sha),
+        'files': files, 'term': term_board(out), 'verification': verif_board(out), 'guards': guards(out, sha),
     }
 
 

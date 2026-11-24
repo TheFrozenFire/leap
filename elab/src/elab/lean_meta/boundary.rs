@@ -185,7 +185,7 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: O, core_r
     let layer = super::layers::leave(rt, layer);
     let epoch = super::env::added_constants(rt, &names, core_ref).expect("an epoch for the auxiliary declarations");
     if let Some(layer) = layer {
-        super::layers::bind(rt, layer, epoch, core_ref)?;
+        super::env::bind_record_layer_at(rt, layer, epoch);
     }
     if !super::file_build() { return Ok(Ok(())); }
     // A Lean caller can compile code using these constants before the command ends.
@@ -1794,6 +1794,7 @@ fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::MsgData) ->
         MsgData::Syntax(stx) => Obj::ctor(17, [unsafe { Obj::from_raw(super::syntax::to_lean(&mut rt.host, stx)) }], 0),
         MsgData::AutoImplicitFailure { name: id, expected } => Obj::ctor(18, [name(rt, *id), Obj::string(expected)], 0),
         MsgData::InlineExprTrailing(e) => Obj::ctor(19, [expr(&mut rt.host, *e)], 0),
+        MsgData::Level(l) => Obj::ctor(20, [super::handles::level(&mut rt.host, *l)], 0),
     })
 }
 
@@ -2003,7 +2004,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     let added: Vec<crate::name::Name> = rt.elab().effects.consts[consts0..].iter().map(|c| c.name).collect();
     let epoch = super::env::forwarded_effects(rt, before, &added, states, s_ref);
     if let Some(layer) = layer {
-        super::layers::bind(rt, layer, epoch, s_ref)?;
+        super::env::bind_record_layer_at(rt, layer, epoch);
     }
     if !rt.host.forwarded_parser_entries.is_empty() {
         let entries = rt.host.forwarded_parser_entries.clone();

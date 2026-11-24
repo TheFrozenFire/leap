@@ -963,9 +963,14 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// The Markdown branch of Lean's `addDocString`, which later commands can look up by declaration name.
+    /// The Markdown branch of Lean's `addDocString` for the doc comment of the declaration modifiers `mods`, which
+    /// later commands can look up by declaration name.
     pub(super) fn add_markdown_doc(&mut self, name: Name, mods: &Syntax) -> R<()> {
-        let doc = mods.arg(0).arg(0);
+        self.add_markdown_doc_comment(name, mods.arg(0).arg(0))
+    }
+
+    /// The Markdown branch of Lean's `addDocString` for the doc comment `doc` (missing when the declaration has none).
+    pub(super) fn add_markdown_doc_comment(&mut self, name: Name, doc: Syntax) -> R<()> {
         if doc.arg(1).atom_val().is_none() || !super::lean_meta::in_file_build() {
             return Ok(());
         }
@@ -1229,8 +1234,17 @@ impl<C: Core> Elab<C> {
         let view_ref = views[0].d.clone();
         self.warn_if_uses_sorry(&view_ref, &block.iter().collect::<Vec<_>>())?;
         if let Err(e) = self.m.declare_inductive(&block) {
+            // `addDecl` throws the kernel's exception (`KernelException.toMessageData`), from its report in a file
+            // build.
+            let report = self.m.take_kernel_report();
             self.add_block_as_axiom(&block);
-            return Err(Ex::Error(e.into()));
+            return match report {
+                Some(rep) if super::lean_meta::in_file_build() => {
+                    super::lean_meta::log_kernel_refusal(self, &view_ref, &rep)?;
+                    Err(Ex::Abort)
+                }
+                _ => Err(Ex::Error(e.into())),
+            };
         }
         // `elabInductiveViews` compiles the types before their constructions; a `meta` type and its constructors are
         // `meta` (`inductiveSyntaxToView`, `structureSyntaxToView`).

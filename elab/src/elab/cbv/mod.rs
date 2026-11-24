@@ -259,8 +259,14 @@ impl<C: Core> Elab<C> {
     /// The cbv simproc `name` on `e`.
     fn cbv_simproc(&mut self, cbv: &Cbv, cx: &mut SimpCx<'_, C>, name: Name, e: Expr) -> R<SymRes> {
         let Some(&b) = cbv.builtins.get(&name) else {
-            let n = self.m.st_ref().names.display(name);
-            return err(format!("cbv: the cbv simproc `{n}` (Lean code) is not supported natively yet"));
+            let (step, done, cd) = self.lean_cbv_simproc(name, e, cx.cfg.max_steps)?;
+            return Ok(match step {
+                None => SymRes::Rfl { done, cd },
+                Some((e2, h)) => {
+                    let e2 = self.sym_share_inc(cx.sym, e2)?;
+                    SymRes::Step { e: e2, proof: h, done, cd }
+                }
+            });
         };
         match b {
             Builtin::Ite => self.cbv_simp_ite(cbv, cx, e),
@@ -798,7 +804,7 @@ impl<C: Core> Elab<C> {
         let g = self.sym_preprocess_mvar(&mut s, g)?;
         let t = self.goal_type(g);
         let Some(args) = self.match_app(t, s.ns.eq, 3) else {
-            return err("`decide_cbv`: expected goal of the form `decide _ = true`");
+            return self.throw_msg(crate::md!["`decide_cbv`: expected goal of the form `decide _ = true`, got: ", crate::meta::msg_data::MsgData::Indent(t)]);
         };
         let lhs = args[1];
         let r = self.cbv_core(cbv, &mut s, lhs)?;
@@ -815,7 +821,7 @@ impl<C: Core> Elab<C> {
         } else if s.is_bfalse(val) {
             err("`decide_cbv` failed: the proposition evaluates to `false`")
         } else {
-            err("`decide_cbv` failed: could not reduce the expression to a boolean value")
+            self.throw_msg(crate::md!["`decide_cbv` failed: could not reduce the expression to a boolean value; got stuck at: ", crate::meta::msg_data::MsgData::Indent(val)])
         }
     }
 

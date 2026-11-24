@@ -659,15 +659,6 @@ fn core_builtin(mut n: O) -> Option<Bi> {
     }
 }
 
-/// How often each function ran from its IR, by function id: those that ran often are candidates for native code
-/// (functions with native code do not run from their IR).
-struct IrHeat {
-    counts: Vec<u32>,
-    ready: Vec<(u32, O)>,
-}
-
-const HOT_IR: u32 = 1 << 10;
-
 pub struct Rt<H: Host> {
     pub fns: Functions<H>,
     /// Typed primitives whose signatures disagree with the declarations added since [`Rt::refuse_signature_errors`].
@@ -691,7 +682,6 @@ pub struct Rt<H: Host> {
     pub(crate) stack: Stack,
     /// By function id, how a call from IR runs it, once known.
     entry: Vec<Entry<H>>,
-    ir_heat: Option<IrHeat>,
     pub host: H,
     /// The externs a primitive implements that the functions run so far call (Lean's `@[extern]` declarations, by
     /// function id), as a compiled program's code references them.
@@ -725,46 +715,11 @@ pub struct Rt<H: Host> {
     /// The key of the function directory the imports were numbered by, when they come from or go to the directory
     /// cache: runs under the same key number every imported function alike.
     pub(crate) directory_key: Option<blake3::Hash>,
-    /// The functions whose IR bodies ran inlined in other functions' prepared code.
-    pub(crate) inlined_ir: rustc_hash::FxHashSet<u32>,
 }
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), ir_heat: None, host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), native: None, prepared: None, directory_key: None, inlined_ir: Default::default() }
-    }
-
-    /// Record function entries and loop backedges in the interpreted tier.
-    pub fn track_ir(&mut self) {
-        assert!(self.ir_heat.is_none());
-        self.ir_heat = Some(IrHeat { counts: vec![0; self.fns.len()], ready: Vec::new() });
-    }
-
-    #[inline(always)]
-    fn note_ir(&mut self, f: u32) {
-        let Some(heat) = &mut self.ir_heat else { return };
-        let count = &mut heat.counts[f as usize];
-        if *count >= HOT_IR { return; }
-        *count += 1;
-        if *count == HOT_IR && let Some(head) = &self.fns[f as usize].head {
-            heat.ready.push((f, head.source()));
-        }
-    }
-
-    #[inline(always)]
-    fn note_ir_backedge(&mut self) {
-        if self.ir_heat.is_some() { self.note_ir(self.current()); }
-    }
-
-    /// Current declarations that reached the threshold since the last drain. Replacing a declaration
-    /// invalidates observations of its old body, even when the function ID is reused.
-    pub fn take_hot_ir(&mut self) -> Vec<O> {
-        let Some(heat) = &mut self.ir_heat else { return Vec::new() };
-        std::mem::take(&mut heat.ready).into_iter().filter_map(|(f, source)| {
-            let fun = &self.fns[f as usize];
-            (matches!(fun.kind, Kind::Ir) && !fun.host && fun.native.is_none()
-                && fun.head.as_ref().is_some_and(|head| head.source() == source)).then_some(source)
-        }).collect()
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), native: None, prepared: None, directory_key: None }
     }
 
     #[inline]
@@ -933,7 +888,6 @@ impl<H: Host> Rt<H> {
     /// value dropped: Lean code compiled another declaration under a name it reuses (`#eval`'s `_eval`).
     pub fn replace_decl(&mut self, d: O) {
         let id = self.fun_id(unsafe { ctor_get(d, 0) });
-        if let Some(heat) = &mut self.ir_heat { heat.counts[id as usize] = 0; }
         let f = &mut self.fns[id as usize];
         f.head = None;
         f.code = None;
@@ -1038,7 +992,6 @@ impl<H: Host> Rt<H> {
     pub(crate) fn install_head(&mut self, name: O, head: Option<Head>, kind: Kind<H>, host: bool) {
         self.fns.added.push(Fun::new(name, head, kind, host));
         self.entry.push(Entry::Slow);
-        if let Some(heat) = &mut self.ir_heat { heat.counts.push(0); }
     }
 
     /// Install a complete directory of validated function heads.
@@ -1125,7 +1078,6 @@ impl<H: Host> Rt<H> {
                 b
             });
         }
-        self.inlined_ir.extend(&inlined);
         let lits = if self.prepared.is_some() { crate::prepared::literals(&tree) } else { Vec::new() };
         let bi = |g: u32| self.builtin(g);
         let c: &'static Prog = Box::leak(Box::new(flatten(f, tree, &bi)));
@@ -1283,7 +1235,7 @@ impl<H: Host> Rt<H> {
         if let Some(h) = &self.fns[f as usize].head {
             for (p, &a) in h.params.iter().zip(args) {
                 if p.borrow && p.ty.is_obj() {
-                    if !is_scalar(a as O) && unsafe { (*(a as O)).rc } < 0 {
+                    if is_freed(a as O) {
                         eprintln!("rc-check: {what} of {}", self.name_of(f));
                     }
                     check_live(a as O, what);
@@ -1441,7 +1393,6 @@ impl<H: Host> Rt<H> {
 
     /// Run `f`'s flattened body on arguments `args`, in a new frame.
     fn enter(&mut self, f: u32, code: &'static Prog, args: &[u64]) -> R<u64> {
-        self.note_ir(f);
         let base = self.frames.len();
         let fp = self.stack.frame(code, 0)?;
         for (i, &a) in args.iter().enumerate() {
@@ -1531,7 +1482,6 @@ impl<H: Host> Rt<H> {
         #[cfg(not(feature = "rc-check"))]
         match unsafe { *self.entry.get_unchecked(g as usize) } {
             Entry::Ir(p) if !self.trace => {
-                self.note_ir(g);
                 if let Some(pr) = &mut self.profile { pr.call(&self.frames); }
                 let nfp = self.stack.frame(p, 0)?;
                 for (i, &y) in a.iter().enumerate() {
@@ -1700,7 +1650,6 @@ impl<H: Host> Rt<H> {
         macro_rules! jump {
             ($to:expr) => {{
                 let target = unsafe { ops.add($to as usize) };
-                if target < pc { self.note_ir_backedge(); }
                 pc = target;
             }};
         }
@@ -1732,7 +1681,6 @@ impl<H: Host> Rt<H> {
                         if fixed + n as usize == arity
                             && let Entry::Ir(q) = unsafe { *self.entry.get_unchecked(g as usize) }
                         {
-                            self.note_ir(g);
                             if let Some(pr) = &mut self.profile { pr.call(&self.frames); }
                             let nfp = if tail {
                                 // The argument variables overlap the caller's replacement frame.
@@ -1803,7 +1751,6 @@ impl<H: Host> Rt<H> {
                     if let Entry::Ir(q) = unsafe { *self.entry.get_unchecked(g as usize) }
                         && !self.trace
                     {
-                        self.note_ir(g);
                         if let Some(pr) = &mut self.profile { pr.call(&self.frames); }
                         // Arguments can overlap the replacement frame. Its return words remain below fp.
                         let nfp = unsafe { with_vals(fp, sl!(a, n), |values| {
@@ -1826,7 +1773,6 @@ impl<H: Host> Rt<H> {
                     if let Entry::Ir(q) = unsafe { *self.entry.get_unchecked(g as usize) }
                         && !self.trace
                     {
-                        self.note_ir(g);
                         if let Some(pr) = &mut self.profile { pr.call(&self.frames); }
                         let nfp = self.stack.frame(q, RET)?;
                         unsafe { copy_args(nfp, fp, sl!(a, n)) };
@@ -2058,7 +2004,6 @@ impl<H: Host> Rt<H> {
                     pc = next as *const Op;
                 }
                 Op::TailSelf { a, n } => {
-                    self.note_ir_backedge();
                     for pair in sl!(a, 2 * n).chunks_exact(2) {
                         wr!(pair[0], unsafe { val(fp, pair[1]) });
                     }
@@ -2539,26 +2484,6 @@ mod tests {
         rt.fns[f as usize].code = Some(p);
         if np > 0 { rt.entry[f as usize] = Entry::Ir(p); }
         f
-    }
-
-    #[test]
-    fn interpreter_promotes_imported_and_added_functions_that_execute_often() {
-        let mut rt = Rt::new(TestHost);
-        let imported = ir(&mut rt, "imported", 1, vec![Op::Ret { y: 0 }], vec![]);
-        rt.fns.finish_imports();
-        rt.track_ir();
-        let local = ir(&mut rt, "local", 1, vec![Op::Ret { y: 0 }], vec![]);
-        for _ in 0..HOT_IR - 1 {
-            assert_eq!(rt.call(imported, &[17]).unwrap(), 17);
-            assert_eq!(rt.call(local, &[23]).unwrap(), 23);
-        }
-        assert!(rt.take_hot_ir().is_empty());
-        rt.call(imported, &[17]).unwrap();
-        assert_eq!(rt.take_hot_ir(), [bx(0)]);
-        rt.call(local, &[23]).unwrap();
-        assert_eq!(rt.take_hot_ir(), [bx(0)]);
-        rt.call(local, &[23]).unwrap();
-        assert!(rt.take_hot_ir().is_empty());
     }
 
     #[test]
