@@ -1,4 +1,4 @@
-use super::ResolvedImports;
+use super::{Installed, InstalledRows, imported_declaration};
 use super::manifest::Digest;
 use super::wire::{Reader, Row, SELF_SLOT, Writer, index32};
 use crate::check::Result;
@@ -27,13 +27,17 @@ pub(super) enum Table {
 }
 
 impl Rows {
-    fn table(&self, table: Table) -> &[u32] {
+    pub(super) fn table(&self, table: Table) -> &[u32] {
         match table {
             Table::Names => &self.names,
             Table::Levels => &self.levels,
             Table::Terms => &self.terms,
             Table::Declarations => &self.declarations,
         }
+    }
+
+    pub(super) fn level(&self, index: usize) -> Option<(Level, bool)> {
+        Some((*self.levels.get(index)?, *self.level_parameters.get(index)?))
     }
 }
 
@@ -43,7 +47,9 @@ pub(super) struct Encoder<'a> {
     input: &'a Input,
     pub(super) rows: Rows,
     pub(super) declarations: FxHashMap<Name, Row>,
-    imports: &'a ResolvedImports,
+    module: u32,
+    pub(super) imported: Vec<Arc<Installed>>,
+    import_slots: FxHashMap<u32, u32>,
     addresses: Option<&'a FxHashMap<Name, (Digest, u32)>>,
     pub(super) referenced_addresses: Vec<(Digest, u32)>,
     name_ids: FxHashMap<Name, u32>,
@@ -59,12 +65,14 @@ impl<'a> Encoder<'a> {
     pub(super) fn new(
         input: &'a Input,
         declarations: FxHashMap<Name, Row>,
-        imports: &'a ResolvedImports,
+        module: u32,
     ) -> Self {
         Self {
             input,
             declarations,
-            imports,
+            module,
+            imported: Vec::new(),
+            import_slots: FxHashMap::default(),
             addresses: None,
             referenced_addresses: Vec::new(),
             rows: Rows::default(),
@@ -81,10 +89,10 @@ impl<'a> Encoder<'a> {
     pub(super) fn for_address(
         input: &'a Input,
         members: FxHashMap<Name, Row>,
-        imports: &'a ResolvedImports,
+        module: u32,
         addresses: &'a FxHashMap<Name, (Digest, u32)>,
     ) -> Self {
-        let mut encoder = Self::new(input, members, imports);
+        let mut encoder = Self::new(input, members, module);
         encoder.addresses = Some(addresses);
         encoder
     }
@@ -97,10 +105,10 @@ impl<'a> Encoder<'a> {
             let address = if let Some(&address) = addresses.get(&name) {
                 address
             } else {
-                self.imports
-                    .declaration(self.input, name)
+                let (_, row, artifact) = imported_declaration(self.input, self.module, name)
+                    .ok_or("declaration outside artifact imports")?;
+                artifact.rows.address(row as usize)
                     .ok_or("declaration outside artifact imports")?
-                    .1
             };
             let row = Row {
                 slot: 0,
@@ -109,10 +117,17 @@ impl<'a> Encoder<'a> {
             self.referenced_addresses.push(address);
             row
         } else {
-            self.imports
-                .declaration(self.input, name)
-                .ok_or("declaration outside artifact imports")?
-                .0
+            let (module, index, artifact) = imported_declaration(self.input, self.module, name)
+                .ok_or("declaration outside artifact imports")?;
+            let slot = if let Some(&slot) = self.import_slots.get(&module) {
+                slot
+            } else {
+                let slot = index32(self.imported.len())?;
+                self.import_slots.insert(module, slot);
+                self.imported.push(artifact.clone());
+                slot
+            };
+            Row { slot, index }
         };
         self.declarations.insert(name, row);
         Ok(row)
@@ -387,41 +402,47 @@ fn read_nat(reader: &mut Reader<'_>) -> Result<BigUint> {
     Ok(BigUint::new(words))
 }
 
-pub(super) fn resolve(row: Row, local: &Rows, imported: &[&Rows], table: Table) -> Result<u32> {
-    source(row, local, imported)?
-        .table(table)
-        .get(row.index as usize)
-        .copied()
-        .ok_or_else(|| "kernel artifact row out of bounds".into())
-}
-
-fn source<'a>(row: Row, local: &'a Rows, imported: &[&'a Rows]) -> Result<&'a Rows> {
-    if row.slot == SELF_SLOT {
-        Ok(local)
-    } else {
-        imported
-            .get(row.slot as usize)
-            .copied()
-            .ok_or_else(|| "kernel artifact import slot out of bounds".into())
-    }
-}
-
-fn read_level(reader: &mut Reader<'_>, rows: &Rows, imported: &[&Rows]) -> Result<(Level, bool)> {
-    let row = reader.row()?;
-    let table = source(row, rows, imported)?;
+pub(super) fn resolve(
+    row: Row,
+    local: &Rows,
+    imported: &[&InstalledRows],
+    table: Table,
+) -> Result<u32> {
     let index = row.index as usize;
-    let level = table
-        .levels
-        .get(index)
+    let selected = if row.slot == SELF_SLOT {
+        local.table(table).get(index).copied()
+    } else {
+        imported_rows(row, imported)?.get(table, index)
+    };
+    selected.ok_or_else(|| "kernel artifact row out of bounds".into())
+}
+
+fn imported_rows<'a>(row: Row, imported: &[&'a InstalledRows]) -> Result<&'a InstalledRows> {
+    imported
+        .get(row.slot as usize)
         .copied()
-        .ok_or("kernel artifact universe row out of bounds")?;
-    Ok((level, table.level_parameters[index]))
+        .ok_or_else(|| "kernel artifact import slot out of bounds".into())
+}
+
+fn read_level(
+    reader: &mut Reader<'_>,
+    rows: &Rows,
+    imported: &[&InstalledRows],
+) -> Result<(Level, bool)> {
+    let row = reader.row()?;
+    let index = row.index as usize;
+    let selected = if row.slot == SELF_SLOT {
+        rows.level(index)
+    } else {
+        imported_rows(row, imported)?.level(index)
+    };
+    selected.ok_or_else(|| "kernel artifact universe row out of bounds".into())
 }
 
 pub(super) fn read_tables(
     input: &mut Input,
     reader: &mut Reader<'_>,
-    imported: &[&Rows],
+    imported: &[&InstalledRows],
     rows: &mut Rows,
 ) -> Result<()> {
     let count = reader.count(1)?;
@@ -499,7 +520,7 @@ impl Needs {
 fn read_child(
     reader: &mut Reader<'_>,
     rows: &Rows,
-    imported: &[&Rows],
+    imported: &[&InstalledRows],
     needs: &[Needs],
     required: &mut Needs,
 ) -> Result<Expr> {
@@ -514,7 +535,7 @@ fn read_child(
 fn read_arguments(
     reader: &mut Reader<'_>,
     rows: &Rows,
-    imported: &[&Rows],
+    imported: &[&InstalledRows],
     arity: usize,
 ) -> Result<(Vec<Level>, bool)> {
     if reader.count(8)? != arity {
@@ -535,7 +556,7 @@ fn read_arguments(
 pub(super) fn read_terms(
     input: &mut Input,
     reader: &mut Reader<'_>,
-    imported: &[&Rows],
+    imported: &[&InstalledRows],
     rows: &mut Rows,
     declaration_blocks: &[u32],
     declaration_arities: &[usize],

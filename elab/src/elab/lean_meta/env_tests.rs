@@ -499,3 +499,22 @@ fn retracting_unseen_bindings_matches_a_full_scan() {
         }
     }
 }
+
+/// An environment made on a branch that a restored view drops keeps its epoch: Lean code can go on from it (a
+/// realization held there, say), and its ancestry stays what it was, beside the epochs made after the restore.
+#[test]
+fn restoring_a_view_keeps_the_epochs_of_the_branch_it_drops() {
+    let mut exts = Exts::default();
+    let module = Name(2);
+    let base = exts.enter_constants_epoch(module, 0, &[Name(10)]);
+    let saved = checkpoint(&mut exts);
+    let dropped = exts.enter_constants_epoch(module, base, &[Name(11)]);
+    let dropped_tip = exts.enter_constants_epoch(module, dropped, &[Name(12)]);
+    restore_checkpoint(&mut exts, Some(&saved));
+    assert_eq!(exts.current_epoch, base);
+    let after = exts.enter_constants_epoch(module, base, &[Name(13)]);
+    assert!(after > dropped_tip);
+    let resumed = exts.enter_constants_epoch(module, dropped_tip, &[Name(14)]);
+    assert!(exts.sees_epoch(resumed, dropped) && exts.sees_epoch(resumed, base) && !exts.sees_epoch(resumed, after));
+    assert!(!exts.sees_epoch(after, dropped) && exts.sees_epoch(after, base));
+}
