@@ -4,6 +4,8 @@
 use super::*;
 use std::sync::Arc;
 
+mod plan;
+
 impl Input {
     /// Like `read`, but definitions, theorems, axioms and opaque constants
     /// are added without typing; only reserved names get their builtin
@@ -95,7 +97,7 @@ impl Input {
         }
         if let Some(quotient) = v.get("quot") {
             if self.in_module() {
-                let name = self.name(quotient.field("name")?)?;
+                let name = self.constant_name(quotient.field("name")?)?;
                 self.record(v)?;
                 self.register_installed(&[name], &[]);
                 return Ok(());
@@ -133,7 +135,7 @@ impl Input {
                         _ => return Err("unknown definition safety".into()),
                     };
                     if self.in_module() && !matches!(safety, Safety::Safe) {
-                        let all = self.names(v.field("all")?)?;
+                        let all = self.constant_names(v.field("all")?)?;
                         if self.clique.is_some() || all.len() > 1 {
                             return self.trusted_mutual_member(d, all, safety);
                         }
@@ -155,16 +157,14 @@ impl Input {
     }
 
     fn trusted_inductive_record(&mut self, v: Value<'_>, block: Value<'_>) -> Result<()> {
-        let mut types = Vec::new();
-        for record in block.field("types")?.elements()? {
-            types.push(self.name(record.field("name")?)?);
-        }
-        let mut members = types.clone();
-        for record in block.field("ctors")?.elements()? {
-            members.push(self.name(record.field("name")?)?);
+        let mut members = Vec::new();
+        for key in ["types", "ctors", "recs"] {
+            for record in block.field(key)?.elements()? {
+                members.push(self.constant_name(record.field("name")?)?);
+            }
         }
         self.record(v)?;
-        self.register_installed(&members, &types);
+        self.register_installed(&members, &[]);
         Ok(())
     }
 
@@ -208,13 +208,13 @@ impl Input {
                 if key == "types" {
                     d.identity = Some(std::sync::Arc::new(crate::env::Identity::Inductive {
                         params: uint(record, "numParams")?, indices: uint(record, "numIndices")?,
-                        ctors: self.names(record.field("ctors")?)?, all: self.names(record.field("all")?)?,
+                        ctors: self.constant_names(record.field("ctors")?)?, all: self.constant_names(record.field("all")?)?,
                         nested: uint(record, "numNested")?, recursive: flag(record, "isRec")?,
                         reflexive: flag(record, "isReflexive")?, unsafe_: d.unsafe_,
                     }));
                 } else if key == "ctors" {
                     d.identity = Some(std::sync::Arc::new(crate::env::Identity::Constructor {
-                        induct: self.name(record.field("induct")?)?, params: uint(record, "numParams")?,
+                        induct: self.constant_name(record.field("induct")?)?, params: uint(record, "numParams")?,
                         fields: uint(record, "numFields")?, unsafe_: d.unsafe_,
                     }));
                 }
