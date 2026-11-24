@@ -371,13 +371,22 @@ impl<C: Core> Elab<C> {
             return self.tac_exact(&stx.arg(1), goals);
         }
         if k == kk.tactic_open {
-            // Lean's `evalOpen`: the tactic in a scope with the `open`'s declarations.
+            // Lean's `evalOpen`: the tactic in a scope with the `open`'s declarations, the scoped entries of the
+            // namespaces it opens active in the environment's scoped extensions (`pushScope`, `activateScoped`,
+            // `popScope`), which Lean code reads.
+            use super::lean_meta::ScopeOp;
             let saved = self.scope.clone();
+            let before = self.scope.active.len();
+            self.lean_meta_scope(ScopeOp::Push);
             let r = (|| {
                 self.process_open(&stx.arg(1))?;
+                for i in before..self.scope.active.len() {
+                    self.lean_meta_scope(ScopeOp::Activate(self.scope.active[i]));
+                }
                 self.scope.sync(&mut self.m);
                 self.eval_tactic(&stx.arg(3), goals)
             })();
+            self.lean_meta_scope(ScopeOp::Pop);
             self.scope = saved;
             self.scope.sync(&mut self.m);
             return r;
