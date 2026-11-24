@@ -8,7 +8,7 @@
 # too) and, when the previous run read another generation of the shared data, OUT/generation-changed.txt, and
 # prints the changes and the headline numbers. Removes the bulky outputs; the term and verification gates'
 # gate.jsonl (each line's verdict and reason) and elab.jsonl (its instructions) and each project's file-build
-# status.jsonl, memory.json and per-process memory-samples.jsonl stay.
+# status.jsonl, memory.json, per-process memory-samples.jsonl and trace.jsonl stay.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 out=$(cd "$1" && pwd)
@@ -138,7 +138,7 @@ for h in heads:
 EOF
 find "$out/term" "$out/verification" -type f ! -name gate.jsonl ! -name elab.jsonl -delete 2>/dev/null || true
 find "$out/term" "$out/verification" -depth -type d -empty -delete 2>/dev/null || true
-find "$out/files" -mindepth 2 -maxdepth 2 ! -name status.jsonl ! -name memory.json ! -name memory-samples.jsonl -exec rm -rf {} +
+find "$out/files" -mindepth 2 -maxdepth 2 ! -name status.jsonl ! -name memory.json ! -name memory-samples.jsonl ! -name trace.jsonl -exec rm -rf {} +
 find "$out/rc-check" "$out/rc-check-interp" -mindepth 2 -maxdepth 2 ! -name status.jsonl ! -name memory.json ! -name memory-samples.jsonl -exec rm -rf {} + 2>/dev/null || true
 rm -rf "$out"/interp/*/verification "$out"/interp/*/files
 rm -rf "$b"
