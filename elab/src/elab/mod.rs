@@ -570,6 +570,8 @@ pub struct Elab<C: Core> {
     /// An asynchronous theorem proof exports reserved realizations through their original constant info.
     pub async_proof: bool,
     /// Inside an `example`, whose environment changes Lean discards (`withoutModifyingEnv`).
+    /// The caller's `zetaDelta` of the arithmetic simprocs' atom comparisons (`simp_arith`), outside `simp`'s own.
+    pub(super) arith_atom_zeta: Option<(bool, rustc_hash::FxHashSet<u32>)>,
     pub in_example: bool,
     /// The revision of the record logs when the innermost command being elaborated began: the environments its Lean
     /// code works in hold the records logged since then (`LeapMeta.addedRecords`).
@@ -796,6 +798,7 @@ impl<C: Core> Elab<C> {
             replayed: Vec::new(),
             async_branch: false,
             async_proof: false,
+            arith_atom_zeta: None,
             in_example: false,
             command_records: 0,
             command_exporting: false,
@@ -2022,6 +2025,14 @@ impl<C: Core> Elab<C> {
         self.m.synth_instance(ty).or(Ok(None))
     }
 
+    /// Lean's `getDecLevel`: the universe of `t`'s type, instantiated and normalized, minus one; `None` where
+    /// `decLevel` fails (stock throws, which `coerceMonadLift?` takes as no coercion).
+    fn get_dec_level(&mut self, t: Expr) -> R<Option<Level>> {
+        let l = self.m.get_level(t)?;
+        let l = self.m.normalize_level(l);
+        Ok(self.m.dec_level(l))
+    }
+
     /// Lean's `coerceMonadLift?`: `e : m α` at expected type `n β`, by `coeM` when `m` and `n`
     /// unify, else by `liftM` through `MonadLiftT m n` (`autoLift`), or by `liftCoeM` when `α` also needs a coercion.
     fn coerce_monad_lift(&mut self, e: Expr, expected: Expr) -> R<Option<Expr>> {
@@ -2080,8 +2091,13 @@ impl<C: Core> Elab<C> {
         let c = self.m.st().cnst(lift_t, &[u, v, w]);
         let ty = self.m.st().apps(c, &[m, n]);
         let Ok(Some(inst)) = self.m.synth_instance(ty) else { return Ok(None) };
+        // `liftM.{u_1, u_2, u_3}` at `getDecLevel` of `α`, the given type and the expected type (the
+        // universes normalized while they may hold metavariables, which order by creation).
+        let (Some(u1), Some(u2), Some(u3)) = (self.get_dec_level(alpha)?, self.get_dec_level(et)?, self.get_dec_level(expected)?) else {
+            return Ok(None);
+        };
         let lift_m = self.n("liftM");
-        let f = self.m.st().cnst(lift_m, &[u, v, w]);
+        let f = self.m.st().cnst(lift_m, &[u1, u2, u3]);
         let r = self.m.st().apps(f, &[m, n, inst, alpha, e]);
         let rt = self.m.infer(r)?;
         if self.m.is_def_eq(expected, rt)? {
@@ -2101,7 +2117,7 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(saved_lctx);
             let Some(coe) = self.m.synth_instance(pi?)? else { return Ok(None) };
             let lift_coe_m = self.n("Lean.Internal.liftCoeM");
-            let f = self.m.st().cnst(lift_coe_m, &[u, v, w]);
+            let f = self.m.st().cnst(lift_coe_m, &[u1, u2, u3]);
             let r = self.m.st().apps(f, &[m, n, alpha, beta, inst, coe, monad, e]);
             let r = self.expand_coe(r);
             let rt = self.m.infer(r)?;
