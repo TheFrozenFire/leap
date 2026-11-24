@@ -33,7 +33,7 @@ File builds load the Lake workspace once and use each module’s resolved build-
 | compatible with stock | of those, the modules whose importers see what stock's export gives them under the compatibility contract: names users can write in source, and all types, match stock exactly; definition bodies match up to a renaming of auxiliary declarations (internal user names (`Name.isInternal`, ignoring the `_private.M.0` prefix), names carrying macro scopes, names of matchers (`D.match_N` or `D.match_N_M` on a branch) or private `unsafe` term helpers (`D.unsafe_N` and `D.unsafe_impl_N`), and names nested under those matchers and helpers. There is one injective renaming per module; an auxiliary declaration one side has and the other does not is no difference; binder names with macro scopes compare up to an injective renaming of their own declaration); theorem proofs are anything the kernel accepts, and so are proofs inside a definition body, which compare free of the auxiliary theorems they use (statements included); stock's structurally identical copies of an auxiliary declaration may map to a single one of ours. The exported constants compare in their export forms, and the elaboration-data records and parser entries must be stock's too: records under the same renaming, a record that mentions an auxiliary declaration present on one side only, and the namespace record of a namespace only auxiliary declarations are in, left out |
 | instructions | user instructions per stage (load, parse, elaborate, compile, check, write) of the built and compatible modules against stock `lean` building the same files, using each module's Lake options and source-scoped options on both sides, and the geometric mean of stock's over ours |
 | speed | the 8-core span of our build (`trace.jsonl`, `bench/span.py`) and of stock's on the project's import graph, and stock's over ours |
-| interpreted core tactics | Lean's own tactics that ran interpreted on the meta layer: the modules that ran one, the runs, their instructions and their share of elaboration |
+| lean core elaborators on the meta layer (inclusive) | the outermost runs of Lean's own elaborators, tactics and commands on the meta layer, each with every instruction of its run, nested work included (`coreTactics`): the modules that ran one, the runs, their instructions and their share of elaboration |
 
 The board lists kernel-base setup instructions separately. VM-local cache misses rebuild the base, and the instruction totals for the file build and its modules exclude this setup. Wall time is not recorded. A module that fails is reported with the first command that failed and why; the failures of all modules, on stand-ins included, by command kind or reason are the ranking of what to build next.
 
@@ -113,7 +113,7 @@ The per-head project regression board uses stock package imports. Dependency bui
 | stock | 17.44 | 1178.39 | 615.30 |
 | **speed** | | | |
 | geomean of stock over ours | 33.1x | 18.8x | 22.6x |
-| **interpreted core tactics** | | | |
+| **Lean core elaborators on the meta layer (inclusive)** | | | |
 | modules | 80 | 284 | 161 |
 | runs | 1330 | 5191 | 8800 |
 | instructions (G) | 41.95 | 39.04 | 6.32 |

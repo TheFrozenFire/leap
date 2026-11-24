@@ -1272,7 +1272,7 @@ fn has_unfixed_data_field(ck: &mut Checker<'_>, c: &Ctor, params: &[Expr]) -> Re
     let (_, ra) = ck.en.t.spine(ret);
     let mut found = false;
     for f in fields {
-        let ft = ck.infer(f, false)?;
+        let ft = ck.annotation(f);
         if !ck.is_prop(ft)? && !ra.contains(&f) {
             found = true;
         }
