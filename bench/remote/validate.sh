@@ -29,7 +29,10 @@ lanes=(
   "files-aeneas files-compstark perf-aeneas perf-compstark rc-check-interp"
 )
 perf_tree=/home/agent/validate/performance
-perf_suite=$(cat "$repo/bench/file-build/guards.txt" "$repo/bench/validate-part.sh" "$repo/bench/cgroup-anon-peak.py" | sha256sum | cut -d' ' -f1)
+# Full-project file builds run in 8 lanes, the parallel build as it runs on 8 cores, and the other parts in one, as the
+# guards do: a lane count that followed the VM's free memory would make runs incomparable.
+full_lanes=8
+perf_suite=$( { cat "$repo/bench/file-build/guards.txt" "$repo/bench/validate-part.sh" "$repo/bench/cgroup-anon-peak.py"; echo "lanes $full_lanes"; } | sha256sum | cut -d' ' -f1)
 start=$(date +%s)
 # The parts, and (complete.txt) those that completed: validate-board.sh leaves out the others.
 for l in "${lanes[@]}"; do for g in $l; do printf '%s\n' ${g//+/ }; done; done > "$out/parts.txt"
@@ -175,13 +178,14 @@ lane() {
 # beside OUT), so that a dropped connection costs a reconnect, not the part; prints its exit status (124 when it has
 # not ended after 45 minutes, 255 when the VM cannot be reached for 10 minutes on end). Its log goes to part-PART.log.
 run_part() {
-  local id=$1 part=$2 f=$out/.part-$2 t down=0 status checkout=$tree targets=
+  local id=$1 part=$2 f=$out/.part-$2 t down=0 status checkout=$tree targets= lanes=1
+  [[ $part = files-* ]] && lanes=$full_lanes
   if [[ $part = perf-* ]]; then
     [ -s "$products/leap-elab-perf" ] || { echo 1; return; }
     checkout=$perf_tree
     targets=$(awk -v p="${part#perf-}" '$1 == p {print $2}' "$repo/bench/file-build/guards.txt" | paste -sd ' ' -)
   fi
-  vm_ssh "$id" "rm -f $f.*; setsid nohup bash -c 'echo \$\$ > $f.pgid; . /home/agent/.remote-env; grep -m1 \"model name\" /proc/cpuinfo; /usr/bin/time -f \"peak %M KB, %e s\" $partsh $checkout $out $part $targets; echo \$? > $f.status.tmp; mv $f.status.tmp $f.status' > $f.log 2>&1 < /dev/null &" || { echo 255; return; }
+  vm_ssh "$id" "rm -f $f.*; setsid nohup bash -c 'echo \$\$ > $f.pgid; . /home/agent/.remote-env; grep -m1 \"model name\" /proc/cpuinfo; /usr/bin/time -f \"peak %M KB, %e s\" env LEAP_BUILD_LANES=$lanes $partsh $checkout $out $part $targets; echo \$? > $f.status.tmp; mv $f.status.tmp $f.status' > $f.log 2>&1 < /dev/null &" || { echo 255; return; }
   t=$(date +%s)
   while :; do
     sleep 15

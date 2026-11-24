@@ -6,7 +6,7 @@ import sys
 
 here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here.parent))
-from performance import (LIMITS, compare, files, gate_override, memory_trade, own, peak_module, project_changes,
+from performance import (LIMITS, compare, files, gate_override, lanes, memory_trade, own, peak_module, project_changes,
                          regression, stock_allowance, stock_costs)
 
 out = Path(sys.argv[1])
@@ -23,14 +23,8 @@ for line in (here / 'guards.txt').read_text().splitlines():
         want.setdefault(project, set()).add(module)
 
 scores = {c.item: c for c in project_changes(out / 'reference', out, want.keys(), costs)}
-bad = 0
-
-
-def lanes(side, project):
-    """How many lanes built the project's closure on one side (0 for a one-lane build)."""
-    return sum(p.is_dir() for p in (side / 'files' / project / 'lanes').glob('[0-9]*'))
-
-
+# Failures of compatibility (and of comparability) and of speed or memory alone.
+bad = slow = 0
 for project, targets in want.items():
     # Each module's work and the peak memory depend on the lanes; sides built with different numbers do not compare.
     if (a := lanes(out / 'reference', project)) != (b := lanes(out, project)):
@@ -65,7 +59,7 @@ for project, targets in want.items():
                       f'(reference: {peak_module(out / "reference" / "files" / project)})')
                 if trade := costs.get(memory_trade(project)):
                     print(f'    memory trade: peak up to {trade[0]:,} bytes accepted. {trade[1]}')
-            bad += failed
+            slow += failed
 
     deltas = list(compare(before, after, {project}))
     instructions = sorted((c for c in deltas if c.metric == 'instructions'), key=lambda c: c.increase)
@@ -97,5 +91,9 @@ else:
         row = candidate_tests.get(t, {})
         print(f'  {t}: passes on the reference, fails here: {str(row.get("reason") or row.get("status") or "not built")[:200]}')
     bad += len(broken)
-print('guards: pass' if not bad else f'guards: FAIL ({bad} issues), logs in {out}')
-sys.exit(bool(bad))
+print('guards: pass' if not bad + slow else f'guards: FAIL ({bad + slow} issues), logs in {out}')
+if slow and not bad:
+    print("Don't rerun. If this change can't affect the measured builds, or your own same-VM A/B contradicts these "
+          "numbers, send the numbers and your evidence to the orchestrator (Leap main, thread "
+          "5599ed93-b4a1-48b8-8747-8840d73bf56a) for a Gate-Override. Otherwise fix the regression.")
+sys.exit(bool(bad + slow))
