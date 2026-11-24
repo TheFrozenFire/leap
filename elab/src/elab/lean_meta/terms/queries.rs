@@ -266,26 +266,6 @@ pub(super) fn unfold_target<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(io_ok(Obj::scalar(0)).into_raw() as u64)
 }
 
-fn app_of_arity<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], skip_metadata: bool) -> R<u64> {
-    let (mut e, name, arity) = unsafe { (arg(a, 0), arg(a, 1), arg(a, 2)) };
-    // A spine has at most as many nodes as fit in the address space.
-    if !arity.is_scalar() { return Ok(0); }
-    let mut remaining = arity.unbox();
-    loop {
-        if e.is_external() {
-            return crate::elab::lean_meta::handles::app_of_arity(rt, e, name, remaining, skip_metadata).map(u64::from);
-        }
-        let tag = tag_of(rt, e)?;
-        if skip_metadata && tag == MDATA { e = field(rt, e, 1)?; continue; }
-        if remaining == 0 {
-            return Ok(u64::from(tag == CONST && lean_rt::name::name_eq(field(rt, e, 0)?, name)));
-        }
-        if tag != APP { return Ok(0); }
-        e = field(rt, e, 0)?;
-        remaining -= 1;
-    }
-}
-
 /// Find an erased FVarId key in a Lean hash map using its derived hash and scrambled bucket index.
 fn fvar_hashmap_find<'a>(map: Ref<'a>, key: Ref<'_>) -> Option<Ref<'a>> {
     let buckets = map.field(1);
@@ -318,8 +298,6 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Std.DHashMap.Internal.Raw₀.Const.get?._at_.Lean.Compiler.LCNF.getType.spec_0._redArg", fvar_hashmap_get, Own::Borrow);
     rt.over_typed("Std.DHashMap.Internal.Raw₀.Const.getD._at_.Lean.Compiler.LCNF.UnreachableBranches.findVarValue.spec_0._redArg",
         fvar_hashmap_get_default::<C>());
-    rt.over("Lean.Expr.isAppOfArity", |rt, a| app_of_arity(rt, a, false), Own::Borrow);
-    rt.over("Lean.Expr.isAppOfArity'", |rt, a| app_of_arity(rt, a, true), Own::Borrow);
     rt.over("Lean.NameMap.find?", name_map_find, Own::Borrow);
     rt.over("Std.DTreeMap.Internal.Impl.Const.get?._at_.Lean.NameMap.find?.spec_0._redArg", name_map_find, Own::Borrow);
     rt.over("Lean.NameMap.contains", name_map_contains, Own::Borrow);
@@ -413,57 +391,6 @@ mod tests {
                 }
             }
             for key in keys { dec(key); }
-        }).unwrap().join().unwrap();
-    }
-
-    #[test]
-    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
-    fn application_arity_queries_match_lean_with_metadata_and_partial_spines() {
-        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
-            type Native = crate::meta::Meta;
-            super::super::super::set_imports(&["Lean".into()]);
-            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
-            let rt = &mut layer.rt;
-            let functions = ["Lean.Expr.isAppOfArity", "Lean.Expr.isAppOfArity'"]
-                .map(|name| super::super::super::fun(rt, name));
-            let name = mk_name("arity.head");
-            let other = mk_name("arity.other");
-            inc(name);
-            let head = build(rt, CONST, [unsafe { Obj::from_raw(name) }, Obj::scalar(0)], &[]).unwrap().into_raw();
-            let arg = mk_bvar(rt, 0).unwrap().into_raw();
-            let mut nodes = vec![head];
-            for depth in 0..32 {
-                let last = *nodes.last().unwrap();
-                inc(last); inc(arg);
-                nodes.push(build(rt, APP, unsafe { [Obj::from_raw(last), Obj::from_raw(arg)] }, &[]).unwrap().into_raw());
-                if depth % 3 == 0 {
-                    inc(*nodes.last().unwrap());
-                    let last = unsafe { Obj::from_raw(*nodes.last().unwrap()) };
-                    nodes.push(build(rt, MDATA, [Obj::scalar(0), last], &[]).unwrap().into_raw());
-                }
-            }
-            for &e in &nodes {
-                for arity in 0..=34 {
-                    for n in [name, other] {
-                        let args = [e as u64, n as u64, bx(arity) as u64];
-                        for (i, &f) in functions.iter().enumerate() {
-                            let expected = rt.call_ir(f, &args).unwrap();
-                            assert_eq!(app_of_arity(rt, &args, i != 0).unwrap(), expected);
-                        }
-                    }
-                }
-            }
-            let huge = lean_rt::prims::num::mk_nat(num_bigint::BigInt::from(1u8) << 100);
-            for &e in &nodes {
-                let args = [e as u64, name as u64, huge as u64];
-                for (i, &f) in functions.iter().enumerate() {
-                    inc(huge);
-                    assert_eq!(app_of_arity(rt, &args, i != 0).unwrap(), rt.call_ir(f, &args).unwrap());
-                }
-            }
-            dec(huge);
-            for e in nodes { dec(e); }
-            dec(arg); dec(name); dec(other);
         }).unwrap().join().unwrap();
     }
 

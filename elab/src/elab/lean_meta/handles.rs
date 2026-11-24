@@ -1005,14 +1005,6 @@ pub fn app_spine<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, mdata: bool) -> R<(E
     }
 }
 
-/// `Expr.isAppOfArity` (`isAppOfArity'` when `mdata`, which skips metadata) of an expression handle: an application
-/// of exactly `arity` arguments to the constant `name` (a Lean `Name`, borrowed), read from the native term.
-pub fn app_of_arity<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, name: Ref, arity: usize, mdata: bool) -> R<bool> {
-    let (head, n) = app_spine(rt, o, mdata)?;
-    let st = rt.elab().m.st_ref();
-    Ok(n == arity && matches!(st.get(head), E::Const(c, _) if super::syntax::same_name(&st.names, c, name.raw())))
-}
-
 /// Variable flags and the loose bound variable range in Lean's `Expr.data` layout, without its hash.
 pub fn expr_flags<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
     if !o.is_external() {
