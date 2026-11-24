@@ -1,7 +1,8 @@
 //! Simultaneous proportional set size of a build and its descendants, in bytes. A process's anonymous memory is its
 //! own, so its share is the kernel's resident anonymous count, read at every sample. Its share of file-backed and
-//! shared memory comes from `smaps_rollup`, a walk of its page tables that slows the process it reads, so each
-//! process's is reread at most every [`FILE_PSS_INTERVAL`].
+//! shared memory comes from `smaps_rollup`, a walk of its page tables that slows the process it reads and costs more
+//! the more memory it maps, so each process's is reread at most every [`FILE_PSS_INTERVAL`], and no sooner than
+//! [`FILE_PSS_COST`] times as long as its last walk took.
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -14,9 +15,12 @@ use std::time::{Duration, Instant};
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
 const FILE_PSS_INTERVAL: Duration = Duration::from_secs(2);
+/// A walk of `smaps_rollup` takes at most 1/FILE_PSS_COST of the sampler's time per process: an 8 GiB worker's walk
+/// takes long enough that a fixed interval would cost a large share of a core.
+const FILE_PSS_COST: u32 = 50;
 
-/// Each process's file-backed and shared PSS in bytes, and when it was read.
-type FilePss = FxHashMap<u32, (u64, Instant)>;
+/// Each process's file-backed and shared PSS in bytes, when it was read, and how long until it is read again.
+type FilePss = FxHashMap<u32, (u64, Instant, Duration)>;
 
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -68,11 +72,13 @@ fn process(pid: u32, parent: Option<u32>, file_pss: &mut FilePss) -> io::Result<
     let kib = |text: &str, key: &str| text.lines().find_map(|l| l.strip_prefix(key)?.split_whitespace().next()?.parse::<u64>().ok()).map(|kib| kib * 1024);
     let anon = kib(&fs::read_to_string(path.join("status"))?, "RssAnon:");
     let file = match file_pss.get(&pid) {
-        Some(&(bytes, at)) if at.elapsed() < FILE_PSS_INTERVAL => Some(bytes),
+        Some(&(bytes, at, interval)) if at.elapsed() < interval => Some(bytes),
         _ => {
+            let start = Instant::now();
             let rollup = fs::read_to_string(path.join("smaps_rollup"))?;
             let bytes = kib(&rollup, "Pss_File:").zip(kib(&rollup, "Pss_Shmem:")).map(|(f, s)| f + s);
-            if let Some(bytes) = bytes { file_pss.insert(pid, (bytes, Instant::now())); }
+            let interval = FILE_PSS_INTERVAL.max(start.elapsed() * FILE_PSS_COST);
+            if let Some(bytes) = bytes { file_pss.insert(pid, (bytes, start, interval)); }
             bytes
         }
     };
