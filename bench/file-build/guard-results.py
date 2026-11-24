@@ -6,8 +6,9 @@ import sys
 
 here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here.parent))
-from performance import (LIMITS, compare, files, gate_override, memory_trade, own, peak_module, project_changes,
-                         regression, stock_allowance, stock_costs)
+from performance import (LIMITS, build_span, compare, files, gate_override, memory_trade, own, peak_module,
+                         project_changes, regression, stock_allowance, stock_costs)
+import span
 
 out = Path(sys.argv[1])
 before, after = files(out / 'reference'), files(out)
@@ -60,6 +61,10 @@ for project, targets in want.items():
             failed = regression(change)
             print(f'  {"regression " if failed else ""}{"(overridden) " if failed and override else ""}{change.report()}')
             failed = failed and not override
+            if metric == 'span':
+                old, new = (build_span(side / 'files' / project, span.INSTRUCTIONS) for side in (out / 'reference', out))
+                if old and new:
+                    print(f'    instructions of the span: {old:,} → {new:,} ({100 * (new - old) / old:+.2f}%)')
             if metric == 'memory':
                 print(f'    peak while building {peak_module(out / "files" / project)} '
                       f'(reference: {peak_module(out / "reference" / "files" / project)})')

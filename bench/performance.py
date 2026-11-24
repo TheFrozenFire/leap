@@ -42,8 +42,8 @@ class Change:
         return self.after - self.before
 
     def report(self):
-        unit = {'instructions': 'instructions', 'span': f'instructions of {span.CORES}-core span',
-                PROJECT_SPAN: f'instructions of {span.CORES}-core span'}.get(self.metric, 'bytes peak memory')
+        unit = {'instructions': 'instructions', 'span': f'cycles of {span.CORES}-core span',
+                PROJECT_SPAN: f'cycles of {span.CORES}-core span'}.get(self.metric, 'bytes peak memory')
         credit = f', {self.allowed:,} justified' if self.allowed else ''
         return f'{self.scope}: {self.increase:+,} {unit} ({self.before:,} → {self.after:,}, {100 * self.increase / self.before:+.2f}%{credit})'
 
@@ -82,11 +82,17 @@ def stock_allowance(change, costs):
     return min(max(0, change.increase), bound)
 
 
-def build_span(directory):
+def build_span(directory, weigh=span.CYCLES):
     """A build's 8-core span in lanes, from its trace.jsonl: a one-lane build's trace has the same units as a lanes
-    build's, in one order whatever runs together."""
-    path = directory / 'trace.jsonl'
-    return span.span(span.in_lanes(span.read(path))) if path.is_file() else None
+    build's, in one order whatever runs together. Units weigh their cycles, the speed number's weight. None when a unit
+    lacks the weight or the build's counters were time-shared (memory.json), which undercounts."""
+    path, memory = directory / 'trace.jsonl', directory / 'memory.json'
+    if not path.is_file() or memory.is_file() and json.loads(memory.read_text()).get('countersTimeShared'):
+        return None
+    records = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    if any(weigh(r) is None for r in records):
+        return None
+    return span.span(span.in_lanes(span.trace(records, weigh)))
 
 
 def peak(directory):
