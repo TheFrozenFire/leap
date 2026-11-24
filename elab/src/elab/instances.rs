@@ -240,7 +240,7 @@ impl<C: Core> Elab<C> {
         let name: R<Name> = (|| {
             // Auto-implicit binder types may depend on the section variables in scope at the restart.
             let (locals, autos) = self.elab_section_vars(&vars, vars.len())?;
-            let locals = self.add_auto_bound(autos, locals, &mut [])?;
+            let locals = self.add_auto_bound_inferring_names(autos, locals, &mut [])?;
             let declared = &locals[locals.len() - vars.len()..];
             self.section_fvars.extend(vars.iter().map(|v| v.uid).zip(declared.iter().copied()));
             let (name, _) = self.with_auto_bound(|me| me.elab_binders_then(binders, |me, xs| {

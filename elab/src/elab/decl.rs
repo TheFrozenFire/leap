@@ -322,7 +322,8 @@ impl<C: Core> Elab<C> {
             self.realized_consts.extend(made.iter().copied());
             self.realized_by.insert(key, made);
         }
-        if !fresh && let Some(made) = self.realized_by.get(&key) {
+        let replayed = if fresh { None } else { self.realized_by.get(&key).cloned() };
+        if let Some(made) = &replayed {
             self.replayed.extend(made.iter().copied());
         }
         self.module_matchers.truncate(matchers);
@@ -332,6 +333,11 @@ impl<C: Core> Elab<C> {
         if fresh {
             self.note_realized(key);
             self.aux_name_idx += 1;
+        }
+        // The memoized realization replayed here: one a branch the environment left made is the module's again,
+        // whether a Lean caller or the native elaborator asked.
+        for &n in replayed.iter().flat_map(|made| made.iter()) {
+            self.restore_realization(n);
         }
         r
     }
@@ -1328,7 +1334,7 @@ impl<C: Core> Elab<C> {
         let (var_fvars, var_autos) = self.elab_section_vars(vars, vars.len())?;
         let depth = if auto_implicit { var_autos.len() + 1 } else { 0 };
         self.with_section_depth(depth, |me| {
-            let var_fvars = me.add_auto_bound(var_autos, var_fvars, &mut [])?;
+            let var_fvars = me.add_auto_bound_inferring_names(var_autos, var_fvars, &mut [])?;
             f(me, var_fvars)
         })
     }
@@ -1372,7 +1378,7 @@ impl<C: Core> Elab<C> {
             Ok(((binder_ids, bfvars), ty))
         })))))?;
         let mut ty = ty;
-        let mut bfvars = self.add_auto_bound(autos, bfvars, std::slice::from_mut(&mut ty))?;
+        let mut bfvars = self.add_auto_bound_inferring_names(autos, bfvars, std::slice::from_mut(&mut ty))?;
         let mut ty = self.m.instantiate_mvars(ty);
         if kind == DeclKind::Instance {
             ty = self.cleanup_of_nat(ty);
@@ -1737,8 +1743,19 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `addAutoBoundImplicits`: the auto-bound variables, each after the unassigned metavariables of its type
-    /// (those of their types first), then `xs`, with `terms` (elaborated over them) substituted (`rebind`).
+    /// (those of their types first), then `xs`, with `terms` (elaborated over them) substituted (`rebind`), the
+    /// metavariables abstracted as `mkForallFVars` does.
     pub(super) fn add_auto_bound(&mut self, autos: Vec<Expr>, xs: Vec<Expr>, terms: &mut [Expr]) -> R<Vec<Expr>> {
+        self.add_auto_bound_with(autos, xs, terms, false)
+    }
+
+    /// `add_auto_bound` with the metavariables abstracted as `mkForallFVars'` does (definition headers and the
+    /// section variables of `runTermElabM`): one without a name takes that of the parameter it is an argument of.
+    pub(super) fn add_auto_bound_inferring_names(&mut self, autos: Vec<Expr>, xs: Vec<Expr>, terms: &mut [Expr]) -> R<Vec<Expr>> {
+        self.add_auto_bound_with(autos, xs, terms, true)
+    }
+
+    fn add_auto_bound_with(&mut self, autos: Vec<Expr>, xs: Vec<Expr>, terms: &mut [Expr], infer_names: bool) -> R<Vec<Expr>> {
         let ids: Vec<u32> = xs.iter().map(|&x| self.m.fvar_id(x)).collect();
         let mut order = Vec::new();
         let mut seen = rustc_hash::FxHashSet::default();
@@ -1755,7 +1772,7 @@ impl<C: Core> Elab<C> {
             order.push(Binder::FVar(a));
         }
         order.extend(xs.into_iter().map(Binder::FVar));
-        Ok(self.rebind(order, terms))
+        self.rebind(order, terms, infer_names)
     }
 
     /// `extraCtorParams`: the unassigned metavariables of `t` (those of their types first) as binders before `xs`,
@@ -1764,7 +1781,7 @@ impl<C: Core> Elab<C> {
         let mut order = Vec::new();
         self.unassigned_binders(t, &mut rustc_hash::FxHashSet::default(), &mut order);
         order.extend(xs.into_iter().map(Binder::FVar));
-        self.rebind(order, terms)
+        self.rebind(order, terms, false).expect("binders without inferred names")
     }
 
     /// The unassigned metavariables of `t`, after those of their types, not in `seen`.
@@ -1782,13 +1799,28 @@ impl<C: Core> Elab<C> {
     /// The binders `order` as variables. Lean keeps a metavariable among them as a binder, which `mkForallFVars`
     /// abstracts; here the binders are made again in order, each metavariable a variable before the binders whose
     /// types have it, the later ones' types and `terms` substituted, nothing assigned. Without a metavariable, the
-    /// variables as they are.
-    fn rebind(&mut self, order: Vec<Binder>, terms: &mut [Expr]) -> Vec<Expr> {
+    /// variables as they are. With `infer_names` (`mkForallFVars'`), a metavariable without a name is named by
+    /// `setMVarUserNamesAt` over the binders' types and then `terms`.
+    fn rebind(&mut self, order: Vec<Binder>, terms: &mut [Expr], infer_names: bool) -> R<Vec<Expr>> {
         if !order.iter().any(|b| matches!(b, Binder::MVar(_))) {
-            return order.into_iter().map(|b| match b {
+            return Ok(order.into_iter().map(|b| match b {
                 Binder::FVar(x) => x,
                 Binder::MVar(_) => unreachable!(),
+            }).collect());
+        }
+        let mut inferred: Vec<(Expr, crate::name::Name)> = Vec::new();
+        if infer_names && order.iter().any(|b| matches!(b, Binder::MVar(m) if self.m.mdecl(*m).user_name == crate::name::Name::ANON)) {
+            let targets: Vec<Expr> = order.iter().filter_map(|b| match b {
+                Binder::MVar(m) => Some(self.m.st().mvar(*m)),
+                Binder::FVar(_) => None,
             }).collect();
+            let types: Vec<Expr> = order.iter().map(|b| match b {
+                Binder::MVar(m) => self.m.mdecl(*m).ty,
+                Binder::FVar(x) => self.m.fdecl(self.m.fvar_id(*x)).ty,
+            }).collect();
+            for e in types.into_iter().chain(terms.iter().copied()) {
+                self.set_mvar_user_names_at(e, &targets, &mut inferred, &mut std::collections::HashSet::new())?;
+            }
         }
         let old: Vec<u32> = order.iter().filter_map(|b| match b {
             Binder::FVar(x) => Some(self.m.fvar_id(*x)),
@@ -1816,7 +1848,12 @@ impl<C: Core> Elab<C> {
                     };
                     let ty = rebind_term(self, &fs, &ms, ty);
                     let ty = self.m.st().head_beta(ty);
-                    let n = if un == crate::name::Name::ANON { self.macro_scoped("x") } else { un };
+                    let mv = self.m.st().mvar(m);
+                    let n = match inferred.iter().find(|&&(y, _)| y == mv) {
+                        _ if un != crate::name::Name::ANON => un,
+                        Some(&(_, n)) => n,
+                        None => self.macro_scoped("x"),
+                    };
                     let x = self.m.push_local(n, ty, None, BI::Implicit, false);
                     ms.insert(m, x);
                     out.push(x);
@@ -1835,7 +1872,7 @@ impl<C: Core> Elab<C> {
         for t in terms {
             *t = rebind_term(self, &fs, &ms, *t);
         }
-        out
+        Ok(out)
     }
 
     /// Lean's `checkValidAutoBoundImplicitName`.
