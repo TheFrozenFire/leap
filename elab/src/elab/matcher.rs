@@ -959,21 +959,15 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `constructorApp'?` at default transparency: the constructor, its number of parameters and the
-    /// arguments of `e` (a literal `n+1` as `Nat.succ n`).
+    /// arguments of `e`.
     fn constructor_app_default(&mut self, e: Expr) -> Option<(Name, usize, Vec<Expr>)> {
-        let w = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(e));
-        if let Some(n) = self.nat_value(w) {
-            return Some(if n == 0 {
-                (self.m.n("Nat.zero"), 0, Vec::new())
-            } else {
-                let p = self.m.st().nat_lit(n - 1);
-                (self.m.n("Nat.succ"), 0, vec![p])
-            });
-        }
-        let (f, args) = self.m.st_ref().app_args(w);
-        let c = self.m.st_ref().const_name(f)?;
-        let Some(Kind::Ctor { nparams, nfields, .. }) = self.m.const_kind(c).cloned() else { return None };
-        (args.len() == (nparams + nfields) as usize).then(|| (c, nparams as usize, args.to_vec()))
+        let saved = self.m.transparency();
+        self.m.set_transparency(crate::meta::Transparency::Default);
+        let r = self.ctor_args(e);
+        self.m.set_transparency(saved);
+        let (c, args) = r?;
+        let Some(Kind::Ctor { nparams, .. }) = self.m.const_kind(c).cloned() else { return None };
+        Some((c, nparams as usize, args))
     }
 
     fn collect_values(&self, p: &Problem) -> Vec<Expr> {

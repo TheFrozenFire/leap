@@ -167,6 +167,7 @@ impl<C: Core> Elab<C> {
         }
         let force_private = self.module_file && fields.iter().any(|field| field.private);
         let explicit = body.arg(1);
+        let ctor_ref = if explicit.nargs() == 0 { reference.arg(1) } else { explicit.arg(0).arg(1) };
         let ctor = if explicit.nargs() == 0 {
             let mk = self.m.n("mk");
             let name = self.m.st().names.append_scoped(owner, mk);
@@ -200,7 +201,7 @@ impl<C: Core> Elab<C> {
             return self.with_ref(&field.id, |me| err(format!("Invalid field name `{}`: This is the name of the structure constructor",
                 me.m.st_ref().names.display(field.name))));
         }
-        Ok(Rc::new(StructureView { name: owner, reference, ctor, parents, legacy_result, fields }))
+        Ok(Rc::new(StructureView { name: owner, reference, ctor, ctor_ref, parents, legacy_result, fields }))
     }
 
     pub(in crate::elab) fn declaration_range_entry(&self, name: Name, range: &Syntax, selection: &Syntax) -> Syntax {
