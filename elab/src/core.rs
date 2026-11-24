@@ -448,6 +448,12 @@ pub trait Core: 'static {
     fn instantiate_value(&mut self, n: Name, us: Levels) -> Option<Expr>;
     fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>>;
     fn take_meta_traces(&mut self) -> Vec<crate::meta::trace::Event>;
+    /// Lean's `checkExponent` (`Meta::check_exponent`).
+    fn check_exponent(&mut self, n: &BigUint, warning: bool) -> bool;
+    /// The exponents refused with a warning since the last call, for the caller's message log.
+    fn take_refused_exponents(&mut self) -> Vec<BigUint>;
+    /// Whether `whnf` reached `maxRecDepth` (`Timeout::RecDepth`), which then no longer fails `tick`.
+    fn take_rec_depth_exceeded(&mut self) -> bool;
     /// Lean's `synthPending` on metavariable `m` at `synthPendingDepth` `depth`: synthesize an instance
     /// metavariable now; whether it assigned it.
     fn synth_pending(&mut self, m: u32, depth: u32) -> R<bool>;
@@ -1385,6 +1391,17 @@ impl Core for Meta {
     }
     fn take_meta_traces(&mut self) -> Vec<crate::meta::trace::Event> {
         self.trace_journal.take()
+    }
+    fn check_exponent(&mut self, n: &BigUint, warning: bool) -> bool {
+        Meta::check_exponent(self, n, warning)
+    }
+    fn take_refused_exponents(&mut self) -> Vec<BigUint> {
+        Meta::take_refused_exponents(self)
+    }
+    fn take_rec_depth_exceeded(&mut self) -> bool {
+        let exceeded = self.hb.timeout == Some(crate::meta::Timeout::RecDepth);
+        if exceeded { self.hb.timeout = None; }
+        exceeded
     }
     fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>> {
         Meta::synth_instance(self, ty)
