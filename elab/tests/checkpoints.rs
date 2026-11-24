@@ -203,6 +203,13 @@ fn restored_module_keeps_its_own_copy_of_a_sibling_constant() {
     assert!(units.iter().filter(|u| u["stage"] != "restore").all(|u| u["resource"].is_null()), "{units:?}");
 }
 
+/// A realization is one unit of constants and records: a command that leaves its environment holds a congruence
+/// theorem with its argument kinds and an unfolding lemma with its `eq_def`, and later requests replay them.
+#[test]
+fn realizations_replay_their_constants_and_records() {
+    check_project(&[("CompPoly", include_str!("fixtures/realization_replay.lean"))]);
+}
+
 #[test]
 fn functional_induction_of_imported_recursion() {
     check_project(&[
