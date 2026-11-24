@@ -50,6 +50,7 @@ mod scopes;
 mod simp;
 pub use simp::{LeanDisch, LeanEnv, LeanSimpOptions, LeanSimproc, LeanThms};
 pub use env::ScopeOp;
+pub(in crate::elab) use env::RealizationOutput;
 mod state;
 mod tactic_dispatch;
 mod syntax;
@@ -2238,14 +2239,15 @@ pub(super) fn leave_caller<C: Core>(rt: &mut Rt<MetaHost<C>>, outer: crate::meta
 /// Constants of `names` that the engine's view hides (`enter_caller`), which the work adds again in the caller's
 /// environment: the new constants are installations of their own, which the caller's environment and those that
 /// follow from it see, and the earlier ones stay for the environments that have them. The kernel takes the earlier
-/// ones back before checking the new ones, as Lean code that retries with declarations of the same names has it.
+/// ones back and does not check them, as Lean code that retries a declaration the kernel refused has it
+/// (`Core::supersede_consts`).
 pub(super) fn supersede_hidden<C: Core>(rt: &mut Rt<MetaHost<C>>, names: &[Name]) -> Result<(), String> {
     let hidden: Vec<Name> = names.iter().copied().filter(|&n| rt.elab().m.branch_hides(n) && rt.elab().m.env().index_of(n).is_some()).collect();
     if hidden.is_empty() {
         return Ok(());
     }
     env::supersede_bindings(rt, &hidden).map_err(|Trap(t)| t)?;
-    rt.elab().m.retract_declarations(&hidden).map_err(|e| format!("{e:?}"))
+    rt.elab().m.supersede_consts(&hidden).map_err(|e| format!("{e:?}"))
 }
 
 /// `forget_unseen`'s constants, with their auxiliary declarations.
@@ -2261,9 +2263,7 @@ pub(super) fn forget_unseen_constants<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0:
         dropped.gone.extend(left);
     }
     // The realizations the environment left are not the module's unless a request replays them into it.
-    for n in dropped.held {
-        rt.elab().hold_realization(n);
-    }
+    rt.elab().hold_realizations(&dropped.held);
     // A name whose later installation left: the module's constant is the earlier one the environment has again, and
     // the later one's entry leaves the module's constants.
     for (n, kept) in dropped.superseded {
@@ -3503,6 +3503,26 @@ impl<C: Core> Elab<C> {
         drop(meta);
     }
 
+    /// The warnings of Lean's `checkExponent` for the exponents the engine refused since the last call, at the current
+    /// reference, each kind once in the command's message log.
+    pub(crate) fn log_refused_exponents(&mut self) -> R<()> {
+        let refused = self.m.take_refused_exponents();
+        if refused.is_empty() { return Ok(()); }
+        let reference = self.get_ref().clone();
+        let lctx = self.m.lctx();
+        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("exponent warnings require the Lean meta layer"))?;
+        let rt = &mut meta.rt;
+        let result = refused.into_iter().try_for_each(|n| {
+            let n = env::State(lean_rt::prims::num::mk_nat(num_bigint::BigInt::from(n)));
+            messages::run_frame(rt, &reference, lctx, &[], |rt, spec| {
+                let f = fun(rt, "Leap.nativeExponentWarning");
+                rt.call_borrowing(f, &[spec as u64, n.0 as u64, bx(0) as u64])
+            }).map(drop)
+        });
+        drop(meta);
+        result.map_err(|Trap(text)| crate::meta::Ex::error(text))
+    }
+
     /// Log a previously constructed message at its reporting location.
     pub(super) fn emit_message(
         &mut self,
@@ -3535,6 +3555,7 @@ impl<C: Core> Elab<C> {
         linter: Option<crate::name::Name>,
     ) -> R<()> {
         use super::log::{Message, Severity};
+        self.log_refused_exponents()?;
         // Native messages carry no tag that `logMessage` keeps under `suppressElabErrors`.
         if self.suppress_elab_errors {
             return Ok(());
