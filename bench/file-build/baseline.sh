@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # baseline.sh PROJECT NAME OUT: stock Lean's baseline of a built Lean 4.35 project.
 # Rebuilds each file with a built .olean using its Lake target's Lean options and one Lean thread.
-# Reports each module's instructions and build verdict in OUT/NAME/baseline.jsonl, and measures
+# Reports each module's instructions and build verdict in OUT/NAME/baseline.jsonl (with its kernel instructions and CPU
+# time, diagnostics for bench/wall-report.py's models of the speed number), and measures
 # peak PSS of a project build. Modules already measured are skipped.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -29,10 +30,13 @@ xargs -P4 -I{} bash -c '
   cleanup() { rm -r "$tmp"; }
   trap cleanup EXIT
   ok=true
-  (cd "$project" && perf stat -e instructions:u -x, -o "$out/stat/$m.txt" "$lean" "${opts[@]}" "$f" -o "$tmp/o.olean" -i "$tmp/o.ilean" > "$out/stat/$m.log" 2>&1) || ok=false
+  (cd "$project" && perf stat -e instructions:u,instructions:k,task-clock -x, -o "$out/stat/$m.txt" "$lean" "${opts[@]}" "$f" -o "$tmp/o.olean" -i "$tmp/o.ilean" > "$out/stat/$m.log" 2>&1) || ok=false
   instructions=$(grep ",instructions:u," "$out/stat/$m.txt" | cut -d, -f1)
-  [[ $instructions =~ ^[1-9][0-9]*$ ]] || { echo "No instruction count for $m" >&2; exit 1; }
-  printf "{\"module\": \"%s\", \"ok\": %s, \"instructions\": %s}\n" "$m" "$ok" "$instructions" > "$out/stat/$m.json.tmp"
+  kernel=$(grep ",instructions:k," "$out/stat/$m.txt" | cut -d, -f1)
+  cpu=$(grep ",task-clock," "$out/stat/$m.txt" | cut -d, -f1)
+  [[ $instructions =~ ^[1-9][0-9]*$ && $kernel =~ ^[0-9]+$ && $cpu =~ ^[0-9.]+$ ]] || { echo "No counts for $m" >&2; exit 1; }
+  printf "{\"module\": \"%s\", \"ok\": %s, \"instructions\": %s, \"instructionsKernel\": %s, \"cpu\": %s}\n" \
+    "$m" "$ok" "$instructions" "$kernel" "$(( ${cpu%.*} * 1000000 ))" > "$out/stat/$m.json.tmp"
   mv "$out/stat/$m.json.tmp" "$out/stat/$m.json"
 ' _ {} < "$out/files.txt"
 while read -r m; do cat "$out/stat/$m.json"; done < "$out/modules.txt" > "$out/baseline.jsonl"

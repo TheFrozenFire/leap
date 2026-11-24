@@ -35,14 +35,16 @@ part() {
     (cd "$tree" && env "$@" "$REMOTE_DIR/remote-run" bench/remote/deps-part.sh "$out" "$p") >> "$out/$p.remote.log" 2>&1 || s=$?
     if jq -e '.complete' "$out/$p/summary.json" > /dev/null 2>&1 && [ "$s" != 255 ]; then
       touch "$out/$p.done"
+      # The dashboard's Aeneas end to end reads parts as they complete.
+      python3 -B "$HOME/code/leap/bench/dashboard/collect.py" > /dev/null || true
       break
     fi
   done
   echo "$p: exit $s, $(( $(date +%s) - t )) s" >> "$out/timing.txt"
 }
-part core &
+part core REMOTE_EXCLUSIVE=1 &
 part mathlib REMOTE_TYPE=xlarge "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib" &
-part small &
+part small REMOTE_EXCLUSIVE=1 &
 part mathlib-all REMOTE_TYPE=xlarge "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib-all" &
 part lean REMOTE_TYPE=xlarge &
 while [ -n "$(jobs -pr)" ]; do

@@ -189,10 +189,7 @@ pub fn to_lean<C: Core>(h: &mut MetaHost<C>, s: &Stx) -> O {
             let val = lean_name(h, *n);
             let raw = match s.1 {
                 Info::Orig { pos, end, .. } => super::parser::substring(h.source, pos, end),
-                _ => {
-                    let text = h.elab_held().m.st_ref().names.display(*n);
-                    mk(0, &[mk_string(&text), bx(0), bx(text.len())])
-                }
+                _ => ident_raw(h, *n),
             };
             let pres = pre
                 .iter()
@@ -213,6 +210,23 @@ pub fn to_lean<C: Core>(h: &mut MetaHost<C>, s: &Stx) -> O {
             mk(1, &[info, kind, lean_rt::prims::array::mk_array(&a)])
         }
     }
+}
+
+/// The `rawVal` of an identifier of name `n` without source text (the name's text as a substring), memoized by name
+/// in a direct-mapped table: the identifiers Lean code receives repeat a few names many times.
+fn ident_raw<C: Core>(h: &mut MetaHost<C>, n: Name) -> O {
+    let slot = (n.0.wrapping_mul(0x9E37_79B9) >> (u32::BITS - NAME_MEMO_BITS)) as usize;
+    let (memo, raw) = h.ident_raws[slot];
+    if memo == n.0 && !raw.is_null() {
+        inc(raw);
+        return raw;
+    }
+    let text = h.elab_held().m.st_ref().names.display(n);
+    let raw = mk(0, &[mk_string(&text), bx(0), bx(text.len())]);
+    inc(raw);
+    let (_, old) = std::mem::replace(&mut h.ident_raws[slot], (n.0, raw));
+    if !old.is_null() { dec(old); }
+    raw
 }
 
 /// A Lean `Syntax` (borrowed) as a native syntax tree.

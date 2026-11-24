@@ -570,6 +570,8 @@ pub struct Elab<C: Core> {
     /// An asynchronous theorem proof exports reserved realizations through their original constant info.
     pub async_proof: bool,
     /// Inside an `example`, whose environment changes Lean discards (`withoutModifyingEnv`).
+    /// The caller's `zetaDelta` of the arithmetic simprocs' atom comparisons (`simp_arith`), outside `simp`'s own.
+    pub(super) arith_atom_zeta: Option<(bool, rustc_hash::FxHashSet<u32>)>,
     pub in_example: bool,
     /// The revision of the record logs when the innermost command being elaborated began: the environments its Lean
     /// code works in hold the records logged since then (`LeapMeta.addedRecords`).
@@ -796,6 +798,7 @@ impl<C: Core> Elab<C> {
             replayed: Vec::new(),
             async_branch: false,
             async_proof: false,
+            arith_atom_zeta: None,
             in_example: false,
             command_records: 0,
             command_exporting: false,
@@ -867,8 +870,6 @@ impl<C: Core> Elab<C> {
         } else {
             self.m.reset();
             self.reset_generation += 1;
-            // Discarded declaration terms need no resident pages while compilation or kernel checking runs.
-            self.m.st().ex.release_unused_pages();
         }
         // A file's declaration elaborates with its scope's options.
         if self.in_file {
@@ -2549,14 +2550,14 @@ impl<C: Core> Elab<C> {
     }
 
     /// Held realization `n` replayed into the module's environment: its entries are the module's again, until a
-    /// command exports them (`take_effects`) or leaves them again.
-    pub(in crate::elab) fn restore_realization(&mut self, n: Name) -> R<()> {
-        let Some(held) = self.held_realizations.get(&n).cloned() else { return Ok(()) };
+    /// command exports them (`take_effects`) or leaves them again. Lean's replay adds the constants alone: the
+    /// namespaces the realization registered went with the branch that made it.
+    pub(in crate::elab) fn restore_realization(&mut self, n: Name) {
+        let Some(held) = self.held_realizations.get(&n).cloned() else { return };
         if !self.effects.consts.iter().any(|c| c.name == n) { self.effects.consts.extend(held.consts); }
         if !self.aux_decls.iter().any(|d| d.name == n) { self.aux_decls.extend(held.aux_decls); }
         if !self.module_aux_lemmas.iter().any(|l| l.name == n) { self.module_aux_lemmas.extend(held.aux_lemmas); }
         if !self.module_matchers.iter().any(|m| m.name == n) { self.module_matchers.extend(held.matchers); }
-        self.register_name_prefixes(n)
     }
 }
 
