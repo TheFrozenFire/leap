@@ -35,10 +35,6 @@
 + /verif-elab/*-env/lean-path.txt
 + /verif-elab/*-env/modules/***
 + /verif-elab/*-env/meta/***
-+ /kernel-deps/
-+ /kernel-deps/comppoly.ndjson
-+ /kernel-deps/compstark.ndjson
-+ /kernel-deps/aeneas.ndjson
 + /parse/
 + /parse/stock/***
 + /baseline-run/
