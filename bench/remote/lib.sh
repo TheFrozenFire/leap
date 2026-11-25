@@ -494,9 +494,11 @@ lease() {
 # sync_shared ID GENERATION: the VM's copy of the shared data made generation GENERATION's (a no-op when it is already),
 # or with GENERATION `live` the host's working copy's (a regeneration's own jobs read what it has written so far).
 sync_shared() {
-  local id=$1 gen=$2 src
+  local id=$1 gen=$2 src synced
+  # A VM's copy is of a generation through a filter: a checkout whose shared.filter names other roots syncs again.
+  synced="$gen $(sha256sum < "$REMOTE_DIR/shared.filter" | cut -c1-16)"
   if [ "$gen" = live ]; then src=$HOME/code/leap-scratch; else
-    [ "$(cat "$R/shared/$id" 2>/dev/null)" != "$gen" ] || return 0
+    [ "$(cat "$R/shared/$id" 2>/dev/null)" != "$synced" ] || return 0
     src=$GENERATIONS/$gen
   fi
   say "syncing shared data (generation $gen) to $id"
@@ -506,7 +508,7 @@ sync_shared() {
   sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u |
     (cd "$src" && xargs -P 6 -I{} rsync -e "ssh -F $R/ssh/$id -o ControlPath=none" -aHR --chmod=u+w --delete --no-owner \
       --no-group --filter="merge $REMOTE_DIR/shared.filter" "./{}" "$id:/home/agent/code/leap-scratch/") || return 1
-  echo "$gen" > "$R/shared/$id"
+  echo "$synced" > "$R/shared/$id"
 }
 
 # sync_packages ID PROJECT: the Lake project PROJECT's dependencies (.lake/packages, builds included) on the VM as on
