@@ -24,6 +24,17 @@ static MULTIPLEXED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 /// counts undercount.
 pub fn multiplexed() -> bool { MULTIPLEXED.load(std::sync::atomic::Ordering::Relaxed) }
 
+/// In a forked process: the inherited counters count the parent's thread, so this thread counts afresh from here.
+pub fn after_fork() {
+    for fd in [&FD, &FD_THREADS, &CYCLES_THREADS] {
+        if fd.get() >= 0 { unsafe { libc::close(fd.get()); } }
+        fd.set(-2);
+    }
+    for total in [&EXCLUDED, &BACKGROUND, &UNCHARGED, &BACKGROUND_CYCLES] { total.set(0); }
+    EXCLUDING.set(0);
+    BACKGROUND_CPU.set([0; 2]);
+}
+
 #[derive(Clone, Copy)]
 enum Scope { Thread, Threads, ProcessTree }
 

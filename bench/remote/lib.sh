@@ -420,15 +420,22 @@ priority_waiting_for_slot() {
 # id) and LEASE_SLOT (one of role_slots), and keeps the slot's lock on descriptor LEASE_FD
 # until the process exits.
 lease() {
-  local role=$1 key=$2 home id ids waited= mark=
+  local role=$1 key=$2 home id ids waited= mark= since=$SECONDS
   # A priority lease (REMOTE_PRIORITY=1, for jobs others wait on, such as shared-data regeneration) marks itself as
-  # waiting; ordinary leases of the role hold back while a live one waits.
+  # waiting; ordinary leases of the role hold back while a live one waits, and one that has waited an hour becomes a
+  # priority lease itself, so that a steady stream of priority jobs cannot hold it back for ever.
   if [ -n "${REMOTE_PRIORITY:-}" ]; then
     mkdir -p "$R/priority"
     mark=$R/priority/$role.$$
     touch "$mark"
   fi
   while :; do
+    if [ -z "$mark" ] && [ $((SECONDS - since)) -ge 3600 ]; then
+      say "waited an hour for a $role VM; leasing as a priority job"
+      mkdir -p "$R/priority"
+      mark=$R/priority/$role.$$
+      touch "$mark"
+    fi
     if [ -z "$mark" ] && priority_waiting "$role"; then
       [ -n "$waited" ] || { say "a priority job waits for a $role VM; waiting"; waited=1; }
       sleep 10
@@ -487,19 +494,24 @@ lease() {
 # sync_shared ID GENERATION: the VM's copy of the shared data made generation GENERATION's (a no-op when it is already),
 # or with GENERATION `live` the host's working copy's (a regeneration's own jobs read what it has written so far).
 sync_shared() {
-  local id=$1 gen=$2 src
+  local id=$1 gen=$2 src synced
+  # A VM's copy is of a generation through a filter: a checkout whose shared.filter names other roots syncs again.
+  synced="$gen $(sha256sum < "$REMOTE_DIR/shared.filter" | cut -c1-16)"
   if [ "$gen" = live ]; then src=$HOME/code/leap-scratch; else
-    [ "$(cat "$R/shared/$id" 2>/dev/null)" != "$gen" ] || return 0
+    [ "$(cat "$R/shared/$id" 2>/dev/null)" != "$synced" ] || return 0
     src=$GENERATIONS/$gen
   fi
   say "syncing shared data (generation $gen) to $id"
   # One rsync per top-level directory, each on a connection of its own (one ssh connection carries ~40 MB/s), six at a
   # time: sshd drops new connections at random beyond ten being set up at once.
   rm -f "$R/shared/$id"
+  local missing
+  missing=$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | while read -r root; do [ -e "$src/$root" ] || echo "$root"; done)
+  [ -z "$missing" ] || { say "generation $gen has no $(echo $missing), which this checkout's shared.filter names: merge main"; return 1; }
   sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u |
     (cd "$src" && xargs -P 6 -I{} rsync -e "ssh -F $R/ssh/$id -o ControlPath=none" -aHR --chmod=u+w --delete --no-owner \
       --no-group --filter="merge $REMOTE_DIR/shared.filter" "./{}" "$id:/home/agent/code/leap-scratch/") || return 1
-  echo "$gen" > "$R/shared/$id"
+  echo "$synced" > "$R/shared/$id"
 }
 
 # sync_packages ID PROJECT: the Lake project PROJECT's dependencies (.lake/packages, builds included) on the VM as on
@@ -655,6 +667,20 @@ shared_publish() {
   # change every generation holding it, fails instead.
   (cd "$HOME/code/leap-scratch" && rsync -aH --filter="merge $REMOTE_DIR/shared.filter" \
     --link-dest="$HOME/code/leap-scratch/" ./ "$GENERATIONS/$new.tmp/")
+  # A top-level directory of the previous generation that this checkout's shared.filter does not name (one another
+  # branch's filter adds) carries over as it is, hard-linked: a publication through one filter keeps the others' data.
+  local d root
+  for d in "$GENERATIONS/$cur"/*/; do
+    [ -d "$d" ] || continue
+    d=${d%/}
+    [ -e "$GENERATIONS/$new.tmp/${d##*/}" ] || cp -al "$d" "$GENERATIONS/$new.tmp/"
+  done
+  for root in $(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u); do
+    [ -e "$GENERATIONS/$new.tmp/$root" ] && continue
+    say "the working copy has no $root, which shared.filter names; generation $new is not published"
+    rm -rf "$GENERATIONS/$new.tmp" "$copied"
+    return 1
+  done
   find "$GENERATIONS/$new.tmp" -type f -perm /222 -exec chmod a-w {} +
   # $R/generations.log: per generation, when, the regeneration that made it, and its files that differ from the
   # previous generation's, counted per directory two levels down.

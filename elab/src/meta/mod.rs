@@ -761,6 +761,7 @@ pub struct Opts {
     pub trace_resolution_order: bool,
     pub trace_definition_body: bool,
     pub trace_structure: bool,
+    pub trace_elab_command: bool,
     pub trace_struct_inst: bool,
     pub trace_modify_op: bool,
     pub(crate) trace_meta: trace::Options,
@@ -842,6 +843,7 @@ impl Default for Opts {
             trace_resolution_order: false,
             trace_definition_body: false,
             trace_structure: false,
+            trace_elab_command: false,
             trace_struct_inst: false,
             trace_modify_op: false,
             trace_meta: Default::default(),
@@ -954,6 +956,7 @@ impl Opts {
             "trace.Elab.structInst.modifyOp" => self.trace_modify_op = on,
             "trace.Elab.definition.body" => self.trace_definition_body = on,
             "trace.Elab.structure" => self.trace_structure = on,
+            "trace.Elab.command" => self.trace_elab_command = on,
             "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
             "genCtorIdx" => self.gen_ctor_idx = on,
             "genSizeOf" => self.gen_size_of = on,
@@ -1129,6 +1132,7 @@ impl Undone {
     }
     /// Whether ID `id` was undone.
     pub fn contains(&self, id: u32) -> bool {
+        if self.0.last().is_none_or(|&(_, e)| e <= id) { return false; }
         let i = self.0.partition_point(|&(_, e)| e <= id);
         self.0.get(i).is_some_and(|&(s, _)| s <= id)
     }
