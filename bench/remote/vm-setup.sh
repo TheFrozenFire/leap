@@ -122,7 +122,8 @@ PY
 # ~/code/leap-scratch's entries outside the shared data (job outputs, which remote-run copied back to the host, and
 # caches), ~/validate's outputs and this user's files in /tmp.
 free_gb() { df -BG --output=avail $H | tail -1 | tr -dc 0-9; }
-if [ "$(free_gb)" -lt 45 ] && [ -d $H/rk-lake/artifacts ]; then
+# Not while another slot's job runs: its build reads cache artifacts nothing pins yet.
+if [ "$(free_gb)" -lt 45 ] && [ -d $H/rk-lake/artifacts ] && [ "${BUSY:-0}" != 1 ]; then
   (
     set +e
     keep=$(mktemp)

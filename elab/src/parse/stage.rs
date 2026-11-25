@@ -192,6 +192,7 @@ fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &P
             fc.at_command(idx as u64, ps, &mut src, &before.tokens, m);
         }
         e.set_parser_view(ParserView { scope: f.scope().clone(), aliases: Rc::new(ps.alias_info.clone()), src: f.file.src.clone() });
+        e.begin_command_records();
         let res = e.elab_command(&got);
         let effects = e.take_effects();
         if std::env::var("LEAP_PARSE_STAGE_TRACE").is_ok_and(|t| t == m) {
