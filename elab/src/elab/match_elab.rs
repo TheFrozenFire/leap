@@ -255,7 +255,7 @@ impl<C: Core> Elab<C> {
         let id = null(self, vec![y.clone()]);
         let decl = Syntax::node(self.k.let_id_decl, vec![id, null(self, vec![]), null(self, vec![]), Syntax::atom(":="), d.clone()]);
         let decl = Syntax::node(self.k.let_decl, vec![decl]);
-        let stx = Syntax::node(self.k.let_, vec![Syntax::atom("let"), null(self, vec![]), decl, Syntax::atom(";"), rhs.clone()]);
+        let stx = Syntax::node(self.k.let_, vec![Syntax::atom("let"), self.empty_let_config(), decl, Syntax::atom(";"), rhs.clone()]);
         self.elab_let(&stx, expected, super::binders::LetConfig::default())
     }
 

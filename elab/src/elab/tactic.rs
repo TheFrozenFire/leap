@@ -521,7 +521,7 @@ impl<C: Core> Elab<C> {
             } else {
                 rhs.arg(1)
             };
-            let t = Syntax::node(self.k.have_, vec![Syntax::atom("have"), Syntax::node(self.k.null, vec![]), decl, Syntax::node(self.k.null, vec![]), body]);
+            let t = Syntax::node(self.k.have_, vec![Syntax::atom("have"), self.empty_let_config(), decl, Syntax::node(self.k.null, vec![]), body]);
             let t = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), t]);
             return self.tac_refine(&t, goals);
         }
@@ -544,8 +544,7 @@ impl<C: Core> Elab<C> {
                     olds.push(self.m.fvar_id(x));
                 }
             }
-            let config = Syntax::node(self.k.let_config, vec![Syntax::node(self.k.null, vec![])]);
-            let have = Syntax::node(self.k.tactic_have, vec![Syntax::atom("have"), config, stx.arg(1)]);
+            let have = Syntax::node(self.k.tactic_have, vec![Syntax::atom("have"), self.empty_let_config(), stx.arg(1)]);
             self.eval_tactic(&have, goals)?;
             for x in olds {
                 let g = self.main_goal(goals)?;
