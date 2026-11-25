@@ -1125,25 +1125,6 @@ mod tests {
         }
         let new_kernel = || Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
         let section = |result: Result<Vec<u8>, String>| { let mut bytes = result.unwrap(); let rest = bytes.split_off(32); (<[u8; 32]>::try_from(bytes).unwrap(), rest) };
-        // The dependency's section first: module 1 names its hash.
-        let mut kernel = new_kernel();
-        let mut output = Vec::new();
-        send(&mut first, &Request::Quit).unwrap();
-        requests(&mut kernel, &mut first.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
-        let mut output = output.as_slice();
-        for _ in 0..4 { assert!(receive::<Response>(&mut output).unwrap().result.unwrap().is_empty()); }
-        let dependency = section(receive::<Response>(&mut output).unwrap().result);
-        let module1 = NativeModule { index: 1, name: "Module1".into(), imports: vec![(0, dependency.0)] };
-        let mut second = Vec::new();
-        for request in [Request::BeginModule(module1.clone()), Request::Check(Writer::transport(&st, &[&b])), Request::CommitModule(Provenance::Source), Request::Quit] {
-            send(&mut second, &request).unwrap();
-        }
-        let mut output = Vec::new();
-        requests(&mut kernel, &mut second.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
-        let mut output = output.as_slice();
-        for _ in 0..2 { receive::<Response>(&mut output).unwrap().result.unwrap(); }
-        let built = section(receive::<Response>(&mut output).unwrap().result);
-        // A fresh kernel installs both from their sections, written where an artifact would hold them.
         let dir = std::env::temp_dir().join(format!("leap-sections-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let at = |name: &str, (hash, bytes): &([u8; 32], Vec<u8>)| {
@@ -1151,14 +1132,31 @@ mod tests {
             std::fs::write(&path, bytes).unwrap();
             SectionAt { path, offset: 0, len: bytes.len() as u64, hash: *hash }
         };
+        let run = |stream: Vec<u8>| { let mut output = Vec::new(); requests(&mut new_kernel(), &mut stream.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap(); output };
+        // The dependency's section first: module 1 names its hash.
+        send(&mut first, &Request::Quit).unwrap();
+        let output = run(first);
+        let mut output = output.as_slice();
+        for _ in 0..4 { assert!(receive::<Response>(&mut output).unwrap().result.unwrap().is_empty()); }
+        let dependency = section(receive::<Response>(&mut output).unwrap().result);
+        // Module 1 is checked by a kernel that installed its dependency from the section, written where an artifact would hold it.
+        let module1 = NativeModule { index: 1, name: "Module1".into(), imports: vec![(0, dependency.0)] };
+        let mut second = Vec::new();
+        for request in [register(0), register(1), Request::ImportSection(native(0), at("0", &dependency)), Request::BeginModule(module1.clone()),
+            Request::Check(Writer::transport(&st, &[&b])), Request::CommitModule(Provenance::Source), Request::Quit] {
+            send(&mut second, &request).unwrap();
+        }
+        let output = run(second);
+        let mut output = output.as_slice();
+        for _ in 0..5 { assert!(receive::<Response>(&mut output).unwrap().result.unwrap().is_empty()); }
+        let built = section(receive::<Response>(&mut output).unwrap().result);
+        // A fresh kernel installs both from their sections.
         let mut third = Vec::new();
         for request in [register(0), register(1), Request::ImportSection(native(0), at("0", &dependency)), Request::ImportSection(module1, at("1", &built)),
             Request::Declared(name(&st, a.name)), Request::Declared(name(&st, b.name)), Request::Quit] {
             send(&mut third, &request).unwrap();
         }
-        let mut kernel = new_kernel();
-        let mut output = Vec::new();
-        requests(&mut kernel, &mut third.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
+        let output = run(third);
         let mut output = output.as_slice();
         for _ in 0..4 { receive::<Response>(&mut output).unwrap().result.unwrap(); }
         for expected in [vec![1], vec![1]] {

@@ -268,11 +268,13 @@ fn lean_code_goes_on_after_native_backtracking_drops_its_declarations() {
 /// module fails with the command's own error.
 #[test]
 fn structure_handlers_take_their_command_records() {
-    // The module fails, so it is no reference of its own: it is compared with the pinned project's.
-    let project = fixture_on_stock(&[("CompPoly", include_str!("fixtures/structure_handler_records.lean"))], &["CompPoly"]);
+    // The module fails, so it is no reference of its own: it is compared with the pinned project's module of its name,
+    // one whose imports are in the project's dependency set.
+    let module = "CompPoly.Data.Classes.LawfulBEq";
+    let project = fixture_on_stock(&[(module, include_str!("fixtures/structure_handler_records.lean"))], &[module]);
     let out = project.0.join("out");
-    let stderr = run_build(&project, &out, "CompPoly", &[]);
-    let row = rows(&out).into_iter().find(|r| r["module"] == "CompPoly").unwrap_or_else(|| panic!("{stderr}"));
+    let stderr = run_build(&project, &out, module, &[]);
+    let row = rows(&out).into_iter().find(|r| r["module"] == module).unwrap_or_else(|| panic!("{stderr}"));
     assert_eq!(row["status"], "failed", "{row}\n{stderr}");
     let reason = row["reason"].as_str().unwrap();
     assert!(reason.starts_with("Type mismatch") && !reason.contains("meta layer"), "{reason}");
@@ -845,13 +847,14 @@ fn run_build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&s
     stderr
 }
 
-/// The modules of `out`'s status rows, each built on own imports.
+/// The modules of `out`'s status rows, each built and none stood in. A fixture imports its project's dependency set,
+/// whose stand-ins (Mathlib's) are not the fixture's.
 fn statuses(out: &std::path::Path, stderr: &str) -> Vec<String> {
     let status = std::fs::read_to_string(out.join("status.jsonl")).unwrap();
     status.lines().map(|line| {
         let row: serde_json::Value = serde_json::from_str(line).unwrap();
         assert_eq!(row["status"], "built", "{status}\n{stderr}");
-        assert_eq!(row["onStandIns"], false, "{status}\n{stderr}");
+        assert_ne!(row["standIn"], true, "{status}\n{stderr}");
         row["module"].as_str().unwrap().to_owned()
     }).collect()
 }
