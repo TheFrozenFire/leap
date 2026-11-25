@@ -300,9 +300,9 @@ impl State {
             heads: small_lists().0,
             beats: small_lists().1,
             expr_app: n_expr_app::<H>,
-            inc: n_inc,
             live: n_live,
             name_eq: n_name_eq,
+            pop_check: n_pop_check,
         });
         Box::new(State { ctx, tables, libraries: Vec::new(), modules: Vec::new(), by_index: Default::default(), trap: None, pending: Default::default(), by_decl: Default::default() })
     }
@@ -419,13 +419,15 @@ unsafe extern "C" fn n_free(o: Obj) {
     drop(o)
 }
 
-unsafe extern "C" fn n_inc(o: Ref<'_>, n: u32) {
-    // Native code takes `n` references of its own, which it releases as the IR says.
-    inc_n(o.raw(), n)
-}
-
 unsafe extern "C" fn n_live(o: Ref<'_>) {
     check_live(o.raw(), "native code's use")
+}
+
+unsafe extern "C" fn n_pop_check(cell: u64, class: u64) {
+    #[cfg(feature = "heap-check")]
+    unsafe { crate::obj::heap_check::taking(cell as *mut u8, class as usize) }
+    #[cfg(not(feature = "heap-check"))]
+    let _ = (cell, class);
 }
 
 unsafe extern "C" fn n_free_cell(o: u64) {
