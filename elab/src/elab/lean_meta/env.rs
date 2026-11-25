@@ -202,18 +202,26 @@ type ExtensionStates = im::HashMap<usize, State, rustc_hash::FxBuildHasher>;
 /// The record-log revisions an extension version's states hold the module's records through: `all` for each state
 /// but those of `behind`, which hold them through an earlier revision of their own (a diagnostic's pinned module
 /// states, which had not taken the records logged since they last caught up).
-#[derive(Clone, Default)]
+/// Every read of a version checks `earliest` (`sync_version`): it is kept, and a version without `behind` allocates
+/// nothing.
+#[derive(Clone)]
 struct Marks {
     all: usize,
-    behind: im::HashMap<usize, usize, rustc_hash::FxBuildHasher>,
+    /// The earliest revision any of the states holds the module's records through.
+    earliest: usize,
+    behind: Option<std::rc::Rc<FxHashMap<usize, usize>>>,
 }
 
 impl Marks {
-    fn through(all: usize) -> Self { Self { all, behind: Default::default() } }
+    fn through(all: usize) -> Self { Self { all, earliest: all, behind: None } }
+    /// `all`, but for the states of `behind`, each through its own revision before `all`.
+    fn pinned(all: usize, behind: FxHashMap<usize, usize>) -> Self {
+        let earliest = behind.values().copied().fold(all, usize::min);
+        Self { all, earliest, behind: (!behind.is_empty()).then(|| std::rc::Rc::new(behind)) }
+    }
     /// The revision extension `i`'s state holds the module's records through.
-    fn of(&self, i: usize) -> usize { self.behind.get(&i).copied().unwrap_or(self.all) }
-    /// The earliest revision any of the states holds the module's records through.
-    fn earliest(&self) -> usize { self.behind.values().copied().fold(self.all, usize::min) }
+    fn of(&self, i: usize) -> usize { self.behind.as_ref().and_then(|b| b.get(&i).copied()).unwrap_or(self.all) }
+    fn is_behind(&self, i: usize) -> bool { self.behind.as_ref().is_some_and(|b| b.contains_key(&i)) }
 }
 
 struct Version {
@@ -981,8 +989,7 @@ fn caught_up_pins<C: Core>(rt: &mut Rt<H<C>>, pinned: &PinnedStates) -> R<(Exten
         .filter(|i| pinned.scope_seen.get(i).copied().unwrap_or(0) < pinned.scope_log).collect();
     let mut states = pinned.states.clone();
     let now = super::record_revision();
-    let mut marks = Marks::through(now);
-    marks.behind = pinned.states.keys().filter_map(|i| pinned.applied.get(i).map(|&(_, taken)| (*i, taken))).collect();
+    let mut marks: FxHashMap<usize, usize> = pinned.states.keys().filter_map(|i| pinned.applied.get(i).map(|&(_, taken)| (*i, taken))).collect();
     let module = { let e = rt.elab(); e.m.st_ref().names.display(e.module).to_string() };
     let records = record_key(&module);
     for i in behind {
@@ -1003,12 +1010,12 @@ fn caught_up_pins<C: Core>(rt: &mut Rt<H<C>>, pinned: &PinnedStates) -> R<(Exten
         };
         states.insert(i, caught_up);
         match applied {
-            Some(taken) => marks.behind.insert(i, taken),
-            None => marks.behind.remove(&i),
+            Some(taken) => marks.insert(i, taken),
+            None => marks.remove(&i),
         };
     }
-    marks.behind.retain(|_, taken| *taken < now);
-    Ok((states, marks))
+    marks.retain(|_, taken| *taken < now);
+    Ok((states, Marks::pinned(now, marks)))
 }
 
 /// Own the saved environment and its declaration-local terms. A live extension view
@@ -3672,7 +3679,7 @@ fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
 fn sync_version<C: Core>(rt: &mut Rt<H<C>>, v: usize) -> R<()> {
     if v == 0 || v & (1 << 63) != 0 { return Ok(()); }
     let now = super::record_revision();
-    let since = rt.host.exts.version_records[v - 1].earliest();
+    let since = rt.host.exts.version_records[v - 1].earliest;
     if since >= now || rt.host.exts.version_scopes[v - 1] != rt.host.exts.realizations.active() { return Ok(()); }
     // The entries' constructors may read this version again.
     let marks = std::mem::replace(&mut rt.host.exts.version_records[v - 1], Marks::through(now));
@@ -3685,7 +3692,7 @@ fn sync_version<C: Core>(rt: &mut Rt<H<C>>, v: usize) -> R<()> {
         // A pinned state that is still the module's takes the records as the module's state: once, for every
         // diagnostic that pins it.
         let s = rt.host.exts.versions[v - 1][&i].0;
-        if marks.behind.contains_key(&i) && rt.host.exts.base.get(&i).is_some_and(|b| b.0 == s)
+        if marks.is_behind(i) && rt.host.exts.base.get(&i).is_some_and(|b| b.0 == s)
             && rt.host.exts.applied.get(&i).is_some_and(|&(_, taken)| taken == through) && pending_records(rt, i) {
             let caught_up = State::retain(import_work(rt, |rt| catch_up(rt, i, s))?);
             rt.host.exts.versions[v - 1].insert(i, caught_up);
@@ -3824,7 +3831,7 @@ fn holds_records<C: Core>(rt: &mut Rt<H<C>>, env: O, module: &str, since: usize)
     };
     // The extensions whose states hold the module's records through a revision of their own, by name.
     let mut behind = FxHashMap::default();
-    for (&i, &through) in &marks.behind {
+    for (&i, &through) in marks.behind.iter().flat_map(|b| b.iter()) {
         if let Some((_, name)) = record_taker(rt, i)? { behind.insert(name, through); }
     }
     Ok(move |id: u64, e: O| match &ids {
