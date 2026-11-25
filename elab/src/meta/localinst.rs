@@ -44,11 +44,30 @@ impl Meta {
     }
 
     pub(crate) fn set_instance_scope(&mut self, scope: &InstanceScope) {
-        if self.local.scope != *scope {
-            self.local.scope.clone_from(scope);
-            self.rebuild_instance_view();
-            self.synth.change_view(&**scope);
+        if self.local.scope == *scope {
+            return;
         }
+        // A scope that differs only in opening namespaces without scoped instances (a declaration's own namespace)
+        // has the same instance index: the namespaces change, and the caches across declarations stay.
+        let same_index = self.instance_index_events(scope) == self.instance_index_events(&self.local.scope);
+        self.local.scope.clone_from(scope);
+        if same_index {
+            self.active_ns = scope_namespaces(scope);
+            self.environment_generation += 1;
+            self.synth.clear_scope_caches();
+            return;
+        }
+        self.rebuild_instance_view();
+        self.synth.change_view(&**scope);
+    }
+
+    /// The events of `scope` the instance index depends on, with their positions: all but the opening of a
+    /// namespace without scoped instances.
+    fn instance_index_events<'a>(&self, scope: &'a InstanceScope) -> Vec<&'a InstanceScopeEvent> {
+        scope.iter().filter(|event| match &event.action {
+            InstanceScopeAction::Open(namespace) => self.local.scoped_imports.contains_key(namespace) || self.xcache.has_scoped(namespace),
+            _ => true,
+        }).collect()
     }
 
     pub(crate) fn enter_instance_view_change(&mut self, change: Rc<InstanceViewChange>) {
@@ -286,6 +305,8 @@ impl Meta {
         self.massign.truncate(nm);
         self.lmvars.truncate(nl);
         self.lassign.truncate(nl);
+        self.undone.0.forget_from(nm as u32);
+        self.undone.1.forget_from(nl as u32);
         self.assign_epoch += 1;
         self.undo_epoch += 1;
         self.local.keys.insert(n, r.clone());
@@ -293,6 +314,26 @@ impl Meta {
     }
 }
 
+
+/// The namespaces open after `scope`'s events, as `Meta::rebuild_instance_view` opens them.
+fn scope_namespaces(scope: &InstanceScope) -> Vec<Name> {
+    let mut open: Vec<Name> = Vec::new();
+    for event in scope.iter() {
+        match &event.action {
+            InstanceScopeAction::Open(namespace) if !open.contains(namespace) => open.push(*namespace),
+            InstanceScopeAction::View(change) => {
+                open.retain(|name| !change.closed.contains(name));
+                for &namespace in &change.opened {
+                    if !open.contains(&namespace) {
+                        open.push(namespace);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    open
+}
 
 fn import_order(info: &Info, ranks: &[u32], index: u32) -> InstanceOrder {
     let module = info.instances[index as usize].module;
@@ -359,6 +400,31 @@ mod tests {
     fn chosen(m: &mut Meta, ty: crate::expr::Expr) -> Option<Name> {
         let term = m.synth_instance(ty).unwrap()?;
         m.st.const_name(term)
+    }
+
+    /// A declaration's own namespace, without scoped instances, leaves the instance index and the answers kept across
+    /// declarations as they are; a namespace with scoped instances brings them into force.
+    #[test]
+    fn namespaces_without_scoped_instances_keep_the_index() {
+        let (mut m, ty, class) = test_class();
+        let plain = m.n("plain");
+        let scoped = m.n("scoped");
+        let scope_a = m.n("ScopeA");
+        let elsewhere = m.n("Elsewhere");
+        register(&mut m, class, plain, 1000, None);
+        register(&mut m, class, scoped, 1100, Some(scope_a));
+        m.initialize_instance_view();
+        assert_eq!(chosen(&mut m, ty), Some(plain));
+        let records = m.entries_version;
+        m.set_scope(&[elsewhere], &[], &[]);
+        assert_eq!(m.entries_version, records);
+        assert_eq!(m.active_ns, vec![elsewhere]);
+        assert_eq!(chosen(&mut m, ty), Some(plain));
+        m.set_scope(&[elsewhere, scope_a], &[], &[]);
+        assert_ne!(m.entries_version, records);
+        assert_eq!(chosen(&mut m, ty), Some(scoped));
+        m.set_scope(&[], &[], &[]);
+        assert_eq!(chosen(&mut m, ty), Some(plain));
     }
 
     #[test]

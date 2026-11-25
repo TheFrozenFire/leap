@@ -326,3 +326,25 @@ fn held_points_return_after_the_trail_leaves_them() {
     assert!(m.goto_point(&third));
     assert_eq!(m.assignment(id), Some(r));
 }
+
+/// A restore undoes the metavariables made since its save point; returning to a held point does not.
+#[test]
+fn restores_undo_the_metavariables_made_since() {
+    let (mut m, _, _, _) = setup();
+    let prop = m.st.prop();
+    let new_id = |m: &mut Meta| { let e = m.new_mvar(prop, MKind::Natural); let E::MVar(i) = m.st.get(e) else { unreachable!() }; i };
+    let kept = new_id(&mut m);
+    let saved = m.save();
+    let point = m.point();
+    let a = new_id(&mut m);
+    let b = new_id(&mut m);
+    m.restore(saved);
+    assert!(!m.undone.0.contains(kept) && m.undone.0.contains(a) && m.undone.0.contains(b));
+    let c = new_id(&mut m);
+    m.goto_point(&point);
+    assert!(!m.undone.0.contains(c));
+    let saved = m.save();
+    let d = new_id(&mut m);
+    m.restore(saved);
+    assert!(m.undone.0.contains(d) && !m.undone.0.contains(c) && m.undone.0.contains(a));
+}

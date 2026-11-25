@@ -89,6 +89,8 @@ pub trait Core: 'static {
     fn find_revision(&self) -> (&crate::meta::Found, crate::meta::FindRevision);
     /// Whether a constant named `n` is in the current module's import closure or the module itself.
     fn sees_name(&self, n: Name) -> bool;
+    /// See `BuildKernel::refuse`: a declaration the elaborator refuses before the kernel sees it.
+    fn kernel_refuse(&mut self, n: Name, message: String, fallback: crate::kernel::worker::Fallback, replacement: Option<crate::env::Const>);
     /// See `Meta::loaded_copy`.
     fn loaded_copy(&self, n: Name) -> Option<usize>;
     /// Starts a computation whose result may be shared with later declarations, ended by `shared_end` with
@@ -150,6 +152,10 @@ pub trait Core: 'static {
     fn check_declarations(&mut self, cs: &[&Const]) -> R<()>;
     /// Take back declarations `check_declarations` checked that will not be published.
     fn retract_declarations(&mut self, names: &[Name]) -> R<()>;
+    /// The current module's constants `names`, which Lean code that went back from their environments declares again:
+    /// the kernel takes them back and does not check them, the native index keeping them for the environments that
+    /// have them.
+    fn supersede_consts(&mut self, names: &[Name]) -> R<()>;
     /// The structured exception of the last declaration the kernel refused, once.
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report>;
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
@@ -353,6 +359,9 @@ pub trait Core: 'static {
     fn point(&mut self) -> Self::Point;
     fn goto_point(&mut self, p: &Self::Point) -> bool;
     fn point_saved(p: &Self::Point) -> &Self::Saved;
+    /// Whether a restore undid metavariable or universe metavariable `id` (`Meta::undone`).
+    fn undone_mvar(&self, id: u32) -> bool;
+    fn undone_lmvar(&self, id: u32) -> bool;
     fn snapshot(&self, base: &Self::Saved) -> Self::Snap;
     fn goto(&mut self, base: &Self::Saved, snap: &Self::Snap);
     /// `Meta::origin`, `Meta::adopt_snapshot`.
@@ -448,6 +457,12 @@ pub trait Core: 'static {
     fn instantiate_value(&mut self, n: Name, us: Levels) -> Option<Expr>;
     fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>>;
     fn take_meta_traces(&mut self) -> Vec<crate::meta::trace::Event>;
+    /// Lean's `checkExponent` (`Meta::check_exponent`).
+    fn check_exponent(&mut self, n: &BigUint, warning: bool) -> bool;
+    /// The exponents refused with a warning since the last call, for the caller's message log.
+    fn take_refused_exponents(&mut self) -> Vec<BigUint>;
+    /// Whether `whnf` reached `maxRecDepth` (`Timeout::RecDepth`), which then no longer fails `tick`.
+    fn take_rec_depth_exceeded(&mut self) -> bool;
     /// Lean's `synthPending` on metavariable `m` at `synthPendingDepth` `depth`: synthesize an instance
     /// metavariable now; whether it assigned it.
     fn synth_pending(&mut self, m: u32, depth: u32) -> R<bool>;
@@ -601,6 +616,11 @@ impl Core for Meta {
     fn sees_name(&self, n: Name) -> bool {
         Meta::sees_name(self, n)
     }
+    fn kernel_refuse(&mut self, n: Name, message: String, fallback: crate::kernel::worker::Fallback, replacement: Option<crate::env::Const>) {
+        if let Some(kernel) = &mut self.kernel {
+            kernel.refuse(n, message, fallback, replacement);
+        }
+    }
     fn loaded_copy(&self, n: Name) -> Option<usize> {
         Meta::loaded_copy(self, n)
     }
@@ -750,6 +770,10 @@ impl Core for Meta {
         let retracted = kernel.retract(names);
         let kept: Vec<Name> = retracted.into_iter().filter(|n| !names.contains(n)).collect();
         kernel.resubmit(&self.st, &self.env, &kept).map_err(crate::meta::Ex::error)
+    }
+    fn supersede_consts(&mut self, names: &[Name]) -> R<()> {
+        self.kernel_pending.retain(|n| !names.contains(n));
+        self.retract_declarations(names)
     }
     fn check_declarations(&mut self, cs: &[&Const]) -> R<()> {
         // The declaration corpus checks the whole block in its gate. Diagnostic prefix builds run
@@ -1129,6 +1153,12 @@ impl Core for Meta {
     fn point_saved(p: &std::rc::Rc<crate::meta::Point>) -> &Saved {
         p.saved()
     }
+    fn undone_mvar(&self, id: u32) -> bool {
+        self.undone.0.contains(id)
+    }
+    fn undone_lmvar(&self, id: u32) -> bool {
+        self.undone.1.contains(id)
+    }
     fn snapshot(&self, base: &Saved) -> Snap {
         Meta::snapshot(self, base)
     }
@@ -1385,6 +1415,17 @@ impl Core for Meta {
     }
     fn take_meta_traces(&mut self) -> Vec<crate::meta::trace::Event> {
         self.trace_journal.take()
+    }
+    fn check_exponent(&mut self, n: &BigUint, warning: bool) -> bool {
+        Meta::check_exponent(self, n, warning)
+    }
+    fn take_refused_exponents(&mut self) -> Vec<BigUint> {
+        Meta::take_refused_exponents(self)
+    }
+    fn take_rec_depth_exceeded(&mut self) -> bool {
+        let exceeded = self.hb.timeout == Some(crate::meta::Timeout::RecDepth);
+        if exceeded { self.hb.timeout = None; }
+        exceeded
     }
     fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>> {
         Meta::synth_instance(self, ty)

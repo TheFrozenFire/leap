@@ -1,8 +1,9 @@
 //! Lean's `runtime/uv`: the timers, signals, name resolution, TCP and UDP sockets and system queries of
 //! `Std.Internal.UV` and `Std.Net`, over libuv 1.48 as stock links it.
 //!
-//! One task runs at a time, so the event loop needs no lock and no thread of its own: it runs while a task waits on a
-//! promise ([`run_once`]), and its callbacks resolve the promises of the operations they complete. A handle's Lean
+//! Each runtime thread has an event loop of its own, and one task runs at a time on a thread, so the loop needs no lock
+//! and no thread of its own: it runs while a task waits on a promise ([`run_once`]), and its callbacks resolve the
+//! promises of the operations they complete. A handle's Lean
 //! object is an external object owning the handle's state; the loop keeps it alive (a reference) while the handle is
 //! active, as stock's does.
 pub mod addr;
@@ -21,8 +22,8 @@ use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 
 thread_local! {
-    /// Whether the loop exists: an operation of this module has used it.
-    static USED: Cell<bool> = const { Cell::new(false) };
+    /// The thread's event loop, once an operation of this module has used it (null before).
+    static LOOP: Cell<*mut uv_loop_t> = const { Cell::new(std::ptr::null_mut()) };
     /// The runtime running the loop, while it runs, for the callbacks.
     static CURRENT: Cell<*mut c_void> = const { Cell::new(std::ptr::null_mut()) };
     /// The first failure of a callback in the loop's current run.
@@ -30,12 +31,19 @@ thread_local! {
 }
 
 /// Whether this thread's event loop exists: an operation of this module has used it.
-pub fn used() -> bool { USED.with(|u| u.get()) }
+pub fn used() -> bool { !LOOP.with(|l| l.get()).is_null() }
 
-/// The event loop.
+/// The thread's event loop, made on first use. It lives as long as the process: its handles' memory is the runtime's.
 pub fn uv_loop() -> *mut uv_loop_t {
-    USED.with(|u| u.set(true));
-    unsafe { uv_default_loop() }
+    LOOP.with(|l| {
+        if l.get().is_null() {
+            let size = unsafe { uv_loop_size() };
+            let p = unsafe { std::alloc::alloc_zeroed(std::alloc::Layout::from_size_align(size, 16).unwrap()) } as *mut uv_loop_t;
+            assert!(!p.is_null() && unsafe { uv_loop_init(p) } == 0, "libuv loop initialization");
+            l.set(p);
+        }
+        l.get()
+    })
 }
 
 /// Schedule a timer against the current clock, including after time spent running Lean between polls.
@@ -59,7 +67,7 @@ pub fn run_once<H: Host>(rt: &mut Rt<H>) -> R<bool> {
     if crate::tasks::run_event_completions(rt)? {
         return Ok(true);
     }
-    if !USED.with(|u| u.get()) || unsafe { uv_loop_alive(uv_loop()) } == 0 {
+    if LOOP.with(|l| l.get().is_null()) || unsafe { uv_loop_alive(uv_loop()) } == 0 {
         return Ok(false);
     }
     let previous = CURRENT.with(|c| c.replace(rt as *mut Rt<H> as *mut c_void));

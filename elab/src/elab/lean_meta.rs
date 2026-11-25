@@ -50,6 +50,7 @@ mod scopes;
 mod simp;
 pub use simp::{LeanDisch, LeanEnv, LeanSimpOptions, LeanSimproc, LeanThms};
 pub use env::ScopeOp;
+pub(in crate::elab) use env::RealizationOutput;
 mod state;
 mod tactic_dispatch;
 mod syntax;
@@ -433,7 +434,7 @@ impl<C: Core> TaskContext<C> {
                 realizing: h.realizing.clone(),
                 command: h.command,
                 command_aux: h.command_aux,
-                branch_view: Default::default(),
+                branch_view: h.exts.none_hidden(),
                 adds_native: h.adds_native.clone(),
                 eval_envs: h.eval_envs.clone(),
                 eval_envs_held: held,
@@ -498,7 +499,8 @@ impl<C: Core> TaskContext<C> {
         // Native code holds the cell; the task's Lean caller is its value.
         c.core_state = h.core_state.replace(c.core_state);
         // The engine's view of the module's constants is the running native call's.
-        c.branch_view = h.elab_held().m.replace_branch_view(std::mem::take(&mut c.branch_view));
+        let none = h.exts.none_hidden();
+        c.branch_view = h.elab_held().m.replace_branch_view(std::mem::replace(&mut c.branch_view, none));
         let e = &mut self.elaboration;
         swap(&mut h.hs.renamed, &mut e.renamed);
         swap(&mut h.hs.lmvar_log, &mut e.lmvar_log);
@@ -963,11 +965,11 @@ fn new_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State, env1: 
         o
     }).collect::<Vec<_>>()));
     let since = rt.elab().command_records;
-    let recent = env::recent_entries(rt, since)?;
+    let (recent, held) = env::recent_entries(rt, since, env1)?;
     inc(env1);
     let f = rt.host.fns.new_records;
     let out = env::State(rt.call(f, &[env0_root.argument(rt, f, 0), env1 as u64, names.argument(rt, f, 2),
-        recent.argument(rt, f, 3), bx(0) as u64])? as O);
+        recent.argument(rt, f, 3), held.argument(rt, f, 4), bx(0) as u64])? as O);
     let arr = unsafe { ctor_get(out.0, 0) };
     inc(arr);
     Ok(env::State(arr))
@@ -2225,7 +2227,7 @@ pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, en
 /// which `leave_caller` restores.
 pub(super) fn enter_caller<C: Core>(rt: &mut Rt<MetaHost<C>>, state: O) -> crate::meta::BranchView {
     let env = unsafe { ctor_get(*cell_val(state), 0) };
-    let hidden = if env::engine_environment(env) { env::hidden_constants(rt, env) } else { Default::default() };
+    let hidden = if env::engine_environment(env) { env::hidden_constants(rt, env) } else { rt.host.exts.none_hidden() };
     rt.elab().m.replace_branch_view(hidden)
 }
 
@@ -2237,14 +2239,15 @@ pub(super) fn leave_caller<C: Core>(rt: &mut Rt<MetaHost<C>>, outer: crate::meta
 /// Constants of `names` that the engine's view hides (`enter_caller`), which the work adds again in the caller's
 /// environment: the new constants are installations of their own, which the caller's environment and those that
 /// follow from it see, and the earlier ones stay for the environments that have them. The kernel takes the earlier
-/// ones back before checking the new ones, as Lean code that retries with declarations of the same names has it.
+/// ones back and does not check them, as Lean code that retries a declaration the kernel refused has it
+/// (`Core::supersede_consts`).
 pub(super) fn supersede_hidden<C: Core>(rt: &mut Rt<MetaHost<C>>, names: &[Name]) -> Result<(), String> {
     let hidden: Vec<Name> = names.iter().copied().filter(|&n| rt.elab().m.branch_hides(n) && rt.elab().m.env().index_of(n).is_some()).collect();
     if hidden.is_empty() {
         return Ok(());
     }
     env::supersede_bindings(rt, &hidden).map_err(|Trap(t)| t)?;
-    rt.elab().m.retract_declarations(&hidden).map_err(|e| format!("{e:?}"))
+    rt.elab().m.supersede_consts(&hidden).map_err(|e| format!("{e:?}"))
 }
 
 /// `forget_unseen`'s constants, with their auxiliary declarations.
@@ -2260,9 +2263,7 @@ pub(super) fn forget_unseen_constants<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0:
         dropped.gone.extend(left);
     }
     // The realizations the environment left are not the module's unless a request replays them into it.
-    for n in dropped.held {
-        rt.elab().hold_realization(n);
-    }
+    rt.elab().hold_realizations(&dropped.held);
     // A name whose later installation left: the module's constant is the earlier one the environment has again, and
     // the later one's entry leaves the module's constants.
     for (n, kept) in dropped.superseded {
@@ -3502,6 +3503,26 @@ impl<C: Core> Elab<C> {
         drop(meta);
     }
 
+    /// The warnings of Lean's `checkExponent` for the exponents the engine refused since the last call, at the current
+    /// reference, each kind once in the command's message log.
+    pub(crate) fn log_refused_exponents(&mut self) -> R<()> {
+        let refused = self.m.take_refused_exponents();
+        if refused.is_empty() { return Ok(()); }
+        let reference = self.get_ref().clone();
+        let lctx = self.m.lctx();
+        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("exponent warnings require the Lean meta layer"))?;
+        let rt = &mut meta.rt;
+        let result = refused.into_iter().try_for_each(|n| {
+            let n = env::State(lean_rt::prims::num::mk_nat(num_bigint::BigInt::from(n)));
+            messages::run_frame(rt, &reference, lctx, &[], |rt, spec| {
+                let f = fun(rt, "Leap.nativeExponentWarning");
+                rt.call_borrowing(f, &[spec as u64, n.0 as u64, bx(0) as u64])
+            }).map(drop)
+        });
+        drop(meta);
+        result.map_err(|Trap(text)| crate::meta::Ex::error(text))
+    }
+
     /// Log a previously constructed message at its reporting location.
     pub(super) fn emit_message(
         &mut self,
@@ -3534,6 +3555,7 @@ impl<C: Core> Elab<C> {
         linter: Option<crate::name::Name>,
     ) -> R<()> {
         use super::log::{Message, Severity};
+        self.log_refused_exponents()?;
         // Native messages carry no tag that `logMessage` keeps under `suppressElabErrors`.
         if self.suppress_elab_errors {
             return Ok(());
@@ -4004,24 +4026,83 @@ impl<C: Core> Elab<C> {
     /// to importers as `addDeclCore` exports it (`exporting` is the environment's `isExporting`, `force` the
     /// call's `forceExpose`). Its terms keep their metadata in the environment, as Lean's do; the module writer
     /// leaves out what exports do not carry.
+    /// The kernel's check of a declaration's terms, its type and then its value: the first one with metavariables
+    /// (`declHasMVars`, kind 3) or free variables (`declHasFVars`, kind 4).
+    pub(super) fn lean_const_term_fault(&mut self, d: &super::decl::AuxDecl) -> Option<(usize, crate::expr::Expr)> {
+        for e in [d.ty, d.value] {
+            let e = self.m.instantiate_mvars(e);
+            let st = self.m.st_ref();
+            if st.has_mvar(e) {
+                return Some((3, e));
+            }
+            if st.has_fvar(e) {
+                return Some((4, e));
+            }
+        }
+        None
+    }
+
     fn prepare_lean_const(&mut self, d: super::decl::AuxDecl, exporting: bool, force: bool) -> R<(crate::env::Const, crate::modules::Exported)> {
         let (ty, value) = (self.m.instantiate_mvars(d.ty), self.m.instantiate_mvars(d.value));
         let st = self.m.st_ref();
         if [ty, value].iter().any(|&e| st.has_fvar(e) || st.has_mvar(e)) {
             return err(format!("addDecl from Lean code: {} has free variables or metavariables", st.names.display(d.name)));
         }
-        let thm = matches!(d.kind, super::decl::AuxKind::Thm);
         let kind = d.const_kind(value);
+        let export = self.lean_const_export(&d, exporting, force);
+        let c = crate::env::Const { name: d.name, lparams: d.lparams, ty, kind, unsafe_: d.unsafe_ };
+        Ok((c, export))
+    }
+
+    /// How `addDeclCore` exports a constant Lean code adds: `exporting` is the environment's `isExporting`, `force` the
+    /// call's `forceExpose`.
+    fn lean_const_export(&self, d: &super::decl::AuxDecl, exporting: bool, force: bool) -> crate::modules::Exported {
+        let thm = matches!(d.kind, super::decl::AuxKind::Thm);
         let private = self.m.st_ref().names.display(self.m.st_ref().names.root(d.name)) == "_private";
-        let export = match () {
+        match () {
             _ if !self.module_file => crate::modules::Exported::AsIs,
             _ if private => crate::modules::Exported::Absent,
             _ if matches!(d.kind, super::decl::AuxKind::Axiom) => crate::modules::Exported::AsIs,
             _ if !force && (thm || !exporting) => crate::modules::Exported::Axiom,
             _ => crate::modules::Exported::AsIs,
-        };
-        let c = crate::env::Const { name: d.name, lparams: d.lparams, ty, kind, unsafe_: d.unsafe_ };
-        Ok((c, export))
+        }
+    }
+
+    /// The preliminary constant `addDeclCore` adds for a declaration the kernel will refuse (`lean_const_term_fault`):
+    /// an axiom at its type, which the elaborator goes on with, and `addAsAxiom`'s replacement for the kernel (the
+    /// same axiom for a definition or a theorem whose type the kernel takes, else `axiom n : sorryAx.{1} Prop true`,
+    /// which is also the preliminary constant when the type itself is refused).
+    pub(super) fn provisional_lean_const(&mut self, d: super::decl::AuxDecl, exporting: bool, force: bool)
+        -> (crate::env::Const, crate::modules::Exported, crate::kernel::worker::Fallback, Option<crate::env::Const>)
+    {
+        use crate::kernel::worker::Fallback;
+        let export = self.lean_const_export(&d, exporting, force);
+        let ty = self.m.instantiate_mvars(d.ty);
+        let clean_type = { let st = self.m.st_ref(); !st.has_mvar(ty) && !st.has_fvar(ty) };
+        if !clean_type {
+            let c = self.sorry_axiom(d.name);
+            return (c.clone(), export, Fallback::Sorry, Some(c));
+        }
+        let c = crate::env::Const { name: d.name, lparams: d.lparams.clone(), ty, kind: crate::env::Kind::Axiom, unsafe_: false };
+        if matches!(d.kind, super::decl::AuxKind::Def(_) | super::decl::AuxKind::Thm | super::decl::AuxKind::ExposedThm) {
+            (c, export, Fallback::AtType, None)
+        } else {
+            let sorry = self.sorry_axiom(d.name);
+            (c, export, Fallback::Sorry, Some(sorry))
+        }
+    }
+
+    /// `axiom name : sorryAx.{1} Prop true`, `addAsAxiom`'s last replacement.
+    fn sorry_axiom(&mut self, name: crate::name::Name) -> crate::env::Const {
+        let st = self.m.st();
+        let sorry = st.names.of("sorryAx");
+        let one = st.lv.succ(crate::level::LevelStore::ZERO);
+        let f = st.cnst(sorry, &[one]);
+        let prop = st.prop();
+        let tt = st.names.of("Bool.true");
+        let tt = st.cnst(tt, &[]);
+        let ty = st.apps(f, &[prop, tt]);
+        crate::env::Const { name, lparams: Vec::new(), ty, kind: crate::env::Kind::Axiom, unsafe_: false }
     }
 
     /// `supersede_hidden` of the constants the engine's view hides among `names`, which the elaborator adds next.

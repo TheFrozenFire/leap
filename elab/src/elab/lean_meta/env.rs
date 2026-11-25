@@ -191,7 +191,7 @@ impl Drop for State {
 
 /// Extension roots owned by the module environment. A realization retains the same
 /// persistent map. Replacing one entry leaves the other roots and all older views shared.
-type ExtensionStates = im::HashMap<usize, State>;
+type ExtensionStates = im::HashMap<usize, State, rustc_hash::FxBuildHasher>;
 
 struct Version {
     index: usize,
@@ -507,11 +507,11 @@ pub struct Exts {
     ordered_entries: FxHashMap<(u32, usize, EntrySource), OrderedEntries>,
     /// The header-sized table shared by extensions with no entries in any import.
     empty_import_entries: Option<State>,
-    versions: Vec<im::HashMap<usize, State>>,
+    versions: Vec<ExtensionStates>,
     /// Slots whose last environment reference has been released.
     free_versions: Vec<usize>,
     /// Retired version slots share one empty trie.
-    empty_version: im::HashMap<usize, State>,
+    empty_version: ExtensionStates,
     checked_extensions: rustc_hash::FxHashSet<usize>,
     /// Environment objects by module, of the current constants epoch.
     pub envs: FxHashMap<u32, State>,
@@ -744,7 +744,7 @@ impl Exts {
         unsafe { alloc_external_owned(K_EXTS, payload as usize, drop_version) }
     }
 
-    fn push_version(&mut self, states: im::HashMap<usize, State>, scope: usize) -> O {
+    fn push_version(&mut self, states: ExtensionStates, scope: usize) -> O {
         let collect = self.dead_versions.borrow().len() >= 64;
         if collect { self.collect_versions(); }
         // The states come from versions read (`sync_version`) or from the module's: they hold its records so far.
@@ -1617,6 +1617,12 @@ fn env_epoch(env: O) -> usize {
 }
 
 impl Exts {
+    /// The view that hides nothing, shared: for an environment whose constants are not the engine's map, or one that
+    /// sees every binding.
+    pub(super) fn none_hidden(&self) -> crate::meta::BranchView {
+        self.added_at.none_hidden.clone()
+    }
+
     /// The newest constants epoch.
     pub fn epoch(&self) -> usize {
         self.epochs.last()
@@ -3299,6 +3305,7 @@ fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], op: crate::kernel::Op) ->
         let ctx = super::state::to_ctx(rt, a[1] as O)?;
         rt.elab().m.set_lctx(ctx);
         let terms = (0..n).map(|i| super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(a[2 + i] as O) })).collect::<R<Vec<_>>>()?;
+        let terms: Vec<_> = terms.into_iter().map(|e| super::boundary::in_context(rt, e)).collect();
         Ok(rt.elab().m.kernel_query(&terms, op))
     })();
     rt.elab().m.set_lctx(saved);
@@ -3330,6 +3337,8 @@ fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: O, lctx: O, term: O) -> R<u6
         let ctx = super::state::to_ctx(rt, lctx)?;
         rt.elab().m.set_lctx(ctx);
         let e = super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(term) })?;
+        // The term's free variable names, as the local context's declarations (`boundary::in_context`).
+        let e = super::boundary::in_context(rt, e);
         let xs = rt.elab().m.ctx_fvars(ctx);
         let mut roots = vec![e];
         let mut seen = rustc_hash::FxHashSet::default();
@@ -3700,22 +3709,46 @@ pub(super) fn hold_logged<C: Core>(rt: &mut Rt<H<C>>, versions: &[usize]) {
 }
 
 /// The `RecordEntry`s of the current module's records logged after revision `since`, in order.
-pub(super) fn recent_entries<C: Core>(rt: &mut Rt<H<C>>, since: usize) -> R<State> {
+/// The `RecordEntry`s of the current module's records logged after revision `since`, in order, and those of them
+/// whose records environment `env` (borrowed) holds (`holds_records`).
+pub(super) fn recent_entries<C: Core>(rt: &mut Rt<H<C>>, since: usize, env: O) -> R<(State, State)> {
     let module = rt.elab().module;
-    let recs = super::records_after(&rt.elab().m.st_ref().names.display(module), since);
-    let mut out = Vec::new();
+    let name = rt.elab().m.st_ref().names.display(module).to_string();
+    let recs = super::records_after(&name, since);
+    let (mut all, mut held) = (Vec::new(), Vec::new());
     if !recs.is_empty() {
+        let holds = holds_records(rt, env, &name, since)?;
         let env_root = environment(rt, module)?;
         for rec in &recs {
             let es = State(record_entries(rt, env_root.0, rec)?);
+            let in_env = holds(rec.id);
             for k in 0..unsafe { array_size(es.0) } {
                 let e = unsafe { array_get(es.0, k) };
                 inc(e);
-                out.push(e);
+                all.push(e);
+                if in_env {
+                    inc(e);
+                    held.push(e);
+                }
             }
         }
     }
-    Ok(State(lean_rt::prims::array::mk_array(&out)))
+    let array = lean_rt::prims::array::mk_array;
+    Ok((State(array(&all)), State(array(&held))))
+}
+
+/// Which of module `module`'s records logged after revision `since` environment `env` (borrowed) holds, by id: a
+/// version of the running context holds those through its revision (`sync_version`), and a frozen environment of
+/// another context (a message's, a saved branch's) those of that context's log when it was frozen.
+fn holds_records<C: Core>(rt: &mut Rt<H<C>>, env: O, module: &str, since: usize) -> R<impl Fn(u64) -> bool + use<C>> {
+    let v = exts_version(env_exts(env)?)?;
+    let frozen = v & realize::FROZEN != 0 && v & !realize::FROZEN != rt.host.exts.realizations.active();
+    let ids: Option<rustc_hash::FxHashSet<u64>> = frozen.then(|| realize::context_record_ids(rt, v & !realize::FROZEN, module, since));
+    let through = if v == 0 || v & realize::FROZEN != 0 { usize::MAX } else {
+        sync_version(rt, v)?;
+        rt.host.exts.version_records[v - 1]
+    };
+    Ok(move |id: u64| match &ids { Some(ids) => ids.contains(&id), None => id as usize <= through })
 }
 
 /// A saved journal owns the Lean objects that cannot be reconstructed from a native record.
@@ -4902,7 +4935,7 @@ fn set_version<C: Core>(rt: &mut Rt<H<C>>, exts: O, ext: O, s: O) -> R<O> {
     let v = exts_version(exts)?;
     sync_version(rt, v)?;
     let scope = realize::extension_scope(rt, v);
-    let mut m = if v == 0 || v & (1 << 63) != 0 { im::HashMap::new() } else { rt.host.exts.versions[v - 1].clone() };
+    let mut m = if v == 0 || v & (1 << 63) != 0 { ExtensionStates::default() } else { rt.host.exts.versions[v - 1].clone() };
     m.insert(ext_idx(ext), State(s));
     Ok(rt.host.exts.push_version(m, scope))
 }
@@ -5565,6 +5598,11 @@ fn add_decl_to<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64> 
     let added: crate::meta::R<Vec<Name>> = match if is_scalar(d) { 4 } else { unsafe { tag(d) } } {
         0..=3 | 5 => {
             let aux = decode_decls(rt, d)?;
+            // The kernel's check of the declarations' terms.
+            if let Some((name, kind, e)) = aux.iter().find_map(|x| rt.elab().lean_const_term_fault(x).map(|(k, e)| (x.name, k, e))) {
+                let ex = super::kernel_exception::decl_term_exception(rt, kind, name, e)?;
+                return Ok(mk(0, &[ex], 0) as u64);
+            }
             // A kernel environment (`Kernel.Environment`, six fields) has no exported view.
             let exporting = unsafe { ctor_num_objs(env) != 6 && *ctor_scalar(env, 8, 0) != 0 };
             let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
@@ -5865,6 +5903,24 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let async_default = rt.elab().m.opts().elab_async;
         let async_check = aux.len() == 1 && super::options::bool_value(opts.0, key.0, u64::from(async_default)) != 0;
         let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
+        // The kernel refuses a declaration whose terms have metavariables or free variables: now when checking now,
+        // else after the command, as `addDeclCore`'s checking task does, the elaborator going on with its preliminary
+        // constant and the kernel taking `addAsAxiom`'s replacement.
+        if let Some((name, kind, e)) = aux.iter().find_map(|x| rt.elab().lean_const_term_fault(x).map(|(k, e)| (x.name, k, e))) {
+            if !async_check {
+                return super::kernel_exception::decl_term_error(rt, kind, name, e, opts.0);
+            }
+            let text = super::kernel_exception::decl_term_text(rt, kind, name, e, opts.0)?;
+            let d = aux.into_iter().next().expect("one declaration checked after its command");
+            let elab = rt.elab();
+            let (c, export, fallback, replacement) = elab.provisional_lean_const(d, exporting, force);
+            if let Err(e) = elab.publish_lean_const(c, export) {
+                return super::boundary::meta_error(rt, &format!("{e:?}"));
+            }
+            rt.elab().m.kernel_refuse(name, text, fallback, replacement);
+            added_constants(rt, &[name], state);
+            return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
+        }
         let elab = rt.elab();
         // The kernel's refusal, which Lean code receives as `throwKernelException`'s error.
         let mut refused = None;
@@ -5937,13 +5993,13 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
 }
 
-// `Meta.realizeConst (forConst) (constName) (realize)` and the Meta and Core contexts and states: `realize` runs
-// when the branch lacks the constant (missing, or made on an earlier declaration's asynchronous branch, whose records
-// the module already has), in a fresh `Meta.Context` as stock's (the default configuration, whatever the caller's
-// transparency, and an empty local context). Stock also gives it a fresh Core and Meta state, which a single engine
-// context cannot stand beside; what it adds (through `addDecl`) is the same. As stock's, it names
-// auxiliary declarations under the constant's name (`withDeclNameForAuxNaming`, the private name under this module
-// for a private constant), and the caller's generator moves past a child (`wrapAsyncAsSnapshot`).
+// `Meta.realizeConst (forConst) (constName) (realize)` and the Meta and Core contexts and states: a memoized
+// realization is replayed into the caller's environment, whichever branch made it; otherwise `realize` runs when the
+// branch lacks the constant (missing, or taken back with the memo by a restore), in a fresh `Meta.Context` as stock's
+// (the default configuration, whatever the caller's transparency, and an empty local context). Stock also gives it a
+// fresh Core and Meta state, which a single engine context cannot stand beside; what it adds (through `addDecl`) is the
+// same. As stock's, it names auxiliary declarations under the constant's name (`withDeclNameForAuxNaming`, the private
+// name under this module for a private constant), and the caller's generator moves past a child (`wrapAsyncAsSnapshot`).
 lean_rt::prim! {
     /// `realizeConst (forConst) (constName) (realize : MetaM Unit)` and the Meta and Core contexts and state
     /// references.
@@ -5972,13 +6028,34 @@ fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u6
     r
 }
 
+/// The traces and messages a realization Lean code ran added to its caller's Core state (`Leap.realizationOutput`),
+/// lasting.
+#[derive(Clone)]
+pub(in crate::elab) struct RealizationOutput(State);
+
 fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u64> {
     let n = native_name(&mut rt.host, a[1] as O);
-    if !rt.elab().realizes(n) {
-        // The memoized realization, replayed into the caller's environment.
-        if let Some(made) = rt.elab().realized_by.get(&n).cloned() {
-            replayed_constants(rt, &made, a[6] as O);
+    // On the caller's branch already (Lean's `containsOnBranch`): nothing to realize or report.
+    let core_env = unsafe { ctor_get(*cell_val(a[6] as O), 0) };
+    if !rt.elab().realizes(n) && !hidden(rt, core_env, n) {
+        return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
+    }
+    // The memoized realization, replayed into the caller's environment: its constants and records are the ones the
+    // first request made, whichever branch asks.
+    if let Some(made) = rt.elab().memoized_realization(n) {
+        replayed_constants(rt, &made, a[6] as O);
+        // An enclosing realization's constants include them.
+        rt.elab().replayed.extend(made.iter().copied());
+        if let Some(output) = rt.elab().realized_by.get(&n).and_then(|r| r.output.clone()) {
+            let f = super::fun(rt, "Leap.replayRealizationOutput");
+            let state = unsafe { *cell_val(a[6] as O) };
+            let updated = rt.call_borrowing(f, &[a[5], state as u64, output.0.0 as u64])? as O;
+            unsafe { *cell_val(a[6] as O) = updated; }
+            dec(state);
         }
+        return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
+    }
+    if !rt.elab().realizes(n) {
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
     let for_const = native_name(&mut rt.host, a[0] as O);
@@ -6009,7 +6086,11 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
     for &state_or_context in &args[1..4] {
         inc(state_or_context);
     }
-    let (consts, aux) = (rt.elab().effects.consts.len(), rt.elab().aux_decls.len());
+    let start = rt.elab().realization_start();
+    let output_start = {
+        let f = super::fun(rt, "Leap.realizationOutputStart");
+        State(rt.call_borrowing(f, &[unsafe { *cell_val(a[6] as O) } as u64])? as O)
+    };
     // Its records are the module's, as its constants are.
     let layer = rt.elab().m.enter_record_layer(crate::record::MODULE_LAYER);
     let r = rt.apply(realize.into_raw(), &args);
@@ -6020,14 +6101,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
         Err(e) => Err(e),
     };
     rt.host.realizing.pop();
-    if matches!(r, Ok(o) if unsafe { tag(o as O) } == 0) {
-        let e = rt.elab();
-        let made: std::rc::Rc<[Name]> = e.effects.consts.get(consts..).unwrap_or_default().iter().map(|c| c.name)
-            .chain(e.aux_decls.get(aux..).unwrap_or_default().iter().map(|d| d.name)).collect();
-        e.realized_consts.extend(made.iter().copied());
-        for &m in made.iter() { e.note_realization_owner(m, for_const); }
-        e.realized_by.insert(n, made);
-    }
+    let realized = matches!(r, Ok(o) if unsafe { tag(o as O) } == 0);
     super::boundary::set_core_decl_ngen(a[6] as O, caller_gen);
     let advanced = advance_decl_ngen(a[6] as O);
     rt.elab().note_realized(n);
@@ -6078,6 +6152,17 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
     })();
     rt.elab().m.leave_record_layer(layer);
     dec(env0);
+    // The realization's constants, records (the metadata just taken among them) and output are its memo.
+    if realized {
+        rt.elab().memoize_realization(n, start);
+        let e = rt.elab();
+        let made = e.realized_by[&n].consts.clone();
+        for &m in made.iter() { e.note_realization_owner(m, for_const); }
+        let f = super::fun(rt, "Leap.realizationOutput");
+        let output = State(rt.call_borrowing(f, &[unsafe { *cell_val(a[6] as O) } as u64, output_start.0 as u64])? as O);
+        let output = RealizationOutput(State(retain_value(rt, output.0)?));
+        rt.elab().realized_by.get_mut(&n).expect("the realization just memoized").output = Some(output);
+    }
     result
 }
 

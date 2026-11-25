@@ -196,6 +196,8 @@ impl<H: Host> Rt<H> {
             h.update(r.as_bytes());
             h.update(b"\n");
         }
+        // Prepared code inlines only callees without native code (`Rt::inline_body`).
+        h.update(&[self.native.is_some() as u8]);
         images.sort_by_key(|m| m.begin);
         let by_name = images.iter().enumerate().map(|(i, m)| (m.name.clone(), i as u32)).collect();
         let n = images.len();
