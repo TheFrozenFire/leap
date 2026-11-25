@@ -119,17 +119,20 @@ impl DependencySet {
         (e, m)
     }
 
-    /// The renaming of stock's auxiliary declarations to the set's built modules' own (their module data's checked
-    /// pairs): stock data about the set's modules (the parser export's builtin state, `head.jsonl`) names stock's.
-    pub fn renaming(&self, names: &mut crate::name::Names) -> super::equiv::RecordRenaming {
-        let mut pairs = Vec::new();
-        for module in &self.modules {
+    /// Each module's renames of stock's auxiliary declarations to its own (its module data's checked pairs), in build
+    /// order: stock data that names a set module's declarations (the parser export's builtin state, `head.jsonl`,
+    /// stock's terms and records of the modules over the set) names stock's.
+    pub fn renames(&self, names: &mut crate::name::Names) -> Vec<Vec<(crate::name::Name, crate::name::Name)>> {
+        self.modules.iter().map(|module| {
             let a = module.open();
             let data: ModuleData = serde_json::from_slice(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module))).expect("module data");
-            for (stock, ours) in &data.renames {
-                pairs.push((crate::info::name(names, stock), crate::info::name(names, ours)));
-            }
-        }
+            data.renames.iter().map(|(stock, ours)| (crate::info::name(names, stock), crate::info::name(names, ours))).collect()
+        }).collect()
+    }
+
+    /// The renaming of stock's auxiliary declarations to the set's modules' own ([`DependencySet::renames`]).
+    pub fn renaming(&self, names: &mut crate::name::Names) -> super::equiv::RecordRenaming {
+        let pairs: Vec<_> = self.renames(names).into_iter().flatten().collect();
         super::equiv::RecordRenaming::new(names, &pairs)
     }
 

@@ -218,6 +218,9 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     let mut m = crate::load(snap.to_str().expect("a path in UTF-8"));
     m.st.ex.back_persisted_terms(out).expect("back persisted file-build terms");
     startup_phase("native environment", &mut phase);
+    // The set's modules' renames, by module, as the project's built modules add theirs.
+    let set_renames: FxHashMap<u32, Vec<(Name, Name)>> = set.renames(&mut m.st.names).into_iter().enumerate()
+        .filter(|(_, pairs)| !pairs.is_empty()).map(|(k, pairs)| (k as u32, pairs)).collect();
     let mut modules = crate::modules::Modules::load_cached(&snap, &mut m.st.names, &m.env);
     #[derive(serde::Deserialize)]
     struct VisibilityHeader { module: bool }
@@ -243,7 +246,8 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         // are their artifacts'.
         let mut export = crate::parse::state::Export::load(parse.to_str().expect("parser export path"), &mut m.st.names);
         // Stock's builtin state names stock's auxiliary initializers, which the set's built modules declare as their own.
-        export.builtin = set.renaming(&mut m.st.names).apply(std::mem::take(&mut export.builtin));
+        let pairs: Vec<_> = set_renames.values().flatten().copied().collect();
+        export.builtin = super::equiv::RecordRenaming::new(&m.st.names, &pairs).apply(std::mem::take(&mut export.builtin));
         for (name, module) in set.parser_modules(&mut m.st.names) {
             export.add(name, module);
         }
@@ -302,7 +306,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     });
     startup_phase("parser tables", &mut phase);
     let mut cx = Cx { e, ps, parser_boot, export: pexport, unloaded: None, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(),
-        stock_parse, visibility, renamed: FxHashMap::default(), out: out.to_path_buf(), artifacts };
+        stock_parse, visibility, renamed: set_renames, out: out.to_path_buf(), artifacts };
     // From here on the parser reads the elaborator, whose meta layer runs the parsers written in Lean.
     {
         let boot = cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
@@ -1093,20 +1097,7 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     let modules = meta.modules.as_mut().expect("the build's modules");
     let ours = modules.index(name).expect("a project module");
     let visible = modules.visible(ours);
-    // A declaration realized in independent imports can have several owners. Only use
-    // an imported name when its owners agree on the destination.
-    let mut renamed = FxHashMap::default();
-    for (&owner, pairs) in &cx.renamed {
-        if visible.contains(owner) {
-            for &(stock, own) in pairs {
-                let target = renamed.entry(stock).or_insert(Some(own));
-                if *target != Some(own) {
-                    *target = None;
-                }
-            }
-        }
-    }
-    let renamed: FxHashMap<_, _> = renamed.into_iter().filter_map(|(a, b)| Some((a, b?))).collect();
+    let renamed = visible_renames(&cx.renamed, |owner| visible.contains(owner));
     let pairs: Vec<_> = renamed.iter().map(|(&a, &b)| (a, b)).collect();
     let records = super::equiv::RecordRenaming::new(&meta.st.names, &pairs);
     let stand_in_mod = modules.stand_in(ours);
@@ -1360,6 +1351,23 @@ fn message(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> 
     }
 }
 
+/// Stock's auxiliary declarations of the modules `visible` accepts as their own (`Cx::renamed`). A declaration realized
+/// in independent imports can have several owners: an imported name is renamed only when its owners agree.
+fn visible_renames(renamed: &FxHashMap<u32, Vec<(Name, Name)>>, visible: impl Fn(u32) -> bool) -> FxHashMap<Name, Name> {
+    let mut agreed = FxHashMap::default();
+    for (&owner, pairs) in renamed {
+        if visible(owner) {
+            for &(stock, own) in pairs {
+                let target = agreed.entry(stock).or_insert(Some(own));
+                if *target != Some(own) {
+                    *target = None;
+                }
+            }
+        }
+    }
+    agreed.into_iter().filter_map(|(a, b)| Some((a, b?))).collect()
+}
+
 /// Write module `m`'s output (its constants `consts`, its elaboration-data records `entries`, its Lean entries
 /// `region`) and its artifact, install the region for the modules after it, and compare the output with stock's
 /// export of it (the `stock`-th module there). `m` is module `k` of the build, whose constants start at `start` in the
@@ -1375,8 +1383,16 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
     let i0 = crate::instr::raw();
     let read = |p: std::path::PathBuf| std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     let (st, stock_consts) = crate::ingest::read_module(crate::env::Store::empty(), &read(cx.stock_export.join(format!("{stock}.bin"))));
-    let (st, our_consts) = crate::ingest::read_module(st, &bin);
-    let mut r = super::equiv::declarations(&st, &stock_consts, &our_consts);
+    let (mut st, our_consts) = crate::ingest::read_module(st, &bin);
+    // Stock's terms name stock's auxiliary declarations of the imports: compare them as the imports' own.
+    let imported: Vec<(Name, Name)> = {
+        let modules = cx.e.m.modules.as_ref().expect("the build's modules");
+        let visible = modules.visible(modules.current.expect("the built module"));
+        let live = &cx.e.m.st.names;
+        let mut copy = |n| crate::info::name(&mut st.names, &crate::record::name_json(live, n));
+        visible_renames(&cx.renamed, |owner| visible.contains(owner)).into_iter().map(|(a, b)| (copy(a), copy(b))).collect()
+    };
+    let mut r = super::equiv::declarations(&st, &stock_consts, &our_consts, &imported);
     let stock_jsonl = String::from_utf8(read(cx.stock_meta.join(format!("{stock}.jsonl")))).expect("UTF-8");
     super::equiv::records(&st.names, &stock_jsonl, &jsonl, &mut r);
     let stock_visibility: serde_json::Value = serde_json::from_str(&cx.visibility[&stock]).expect("visibility.jsonl");

@@ -380,15 +380,15 @@ impl<'a> Renaming<'a> {
 pub fn constants(st: Store, stock: &[u8], ours: &[u8]) -> (Store, Report) {
     let (st, s) = crate::ingest::read_module(st, stock);
     let (st, o) = crate::ingest::read_module(st, ours);
-    let r = declarations(&st, &s, &o);
+    let r = declarations(&st, &s, &o, &[]);
     (st, r)
 }
 
-/// Structural comparison in a shared store. An auxiliary constant one side has and the other does not is not a
-/// difference.
-pub fn declarations(st: &Store, s: &[Const], o: &[Const]) -> Report {
+/// Structural comparison in a shared store, with stock's auxiliary names `imported` (the imports' renames, stock's and
+/// ours) as ours. An auxiliary constant one side has and the other does not is not a difference.
+pub fn declarations(st: &Store, s: &[Const], o: &[Const], imported: &[(Name, Name)]) -> Report {
     let free = [s, o].map(|cs| body_proofs(st, cs));
-    compare(st, s, o, &[], free)
+    compare(st, s, o, imported, free)
 }
 
 /// [`declarations`] extending an established renaming of auxiliary names, with the proofs definition bodies use
