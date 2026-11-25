@@ -546,6 +546,9 @@ pub struct Exts {
     /// module's states (`restore_checkpoint`), dropping the scope changes they took; the next diagnostic it pins from
     /// the same states takes the state from here.
     pinned_catch_ups: FxHashMap<usize, PinnedCatchUp>,
+    /// Each extension's pinned state with the module's records it lacked, as the last version that held it took them
+    /// (`sync_version`): the diagnostics that pin the same module state take them once.
+    pinned_records: FxHashMap<usize, PinnedRecords>,
     /// The constants epochs and their ancestry: an epoch for each time Lean code added constants. An environment
     /// object carries the epoch it was made at, and sees the constants added at that epoch and its ancestors (Lean's
     /// environments are values).
@@ -806,6 +809,7 @@ impl Exts {
             env.extensions = None;
         }
         self.pinned_catch_ups.clear();
+        self.pinned_records.clear();
         self.checked_env = None;
         self.find_memo.clear();
         for (_, o) in self.consts.drain() { dec(o); }
@@ -952,6 +956,16 @@ pub(super) fn capture_diagnostic_environment<C: Core>(rt: &mut Rt<H<C>>, module:
         .then(|| PinnedStates { states: exts.base.clone(), applied: exts.applied.clone(), scope_log: exts.scope_log.len(),
             scope_seen: exts.scope_seen.clone() });
     Ok(DiagnosticEnvironmentInput { env, base })
+}
+
+/// A pinned state `from`, which held the module's records through `through`, with those through `last` (`to`), in
+/// realization context `scope`.
+struct PinnedRecords {
+    from: State,
+    through: usize,
+    scope: usize,
+    to: State,
+    last: usize,
 }
 
 /// A module state with the scope changes it lacked (`Exts::pinned_catch_ups`), and what it was made from: the module
@@ -2299,6 +2313,8 @@ pub(super) fn unseen_record_layers<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, en
 /// The extensions that took up records `removed` of the module (which Lean code dropped with their layers) go back to
 /// their states before the first record of a layer they took up; they take up the module's records since again.
 pub(super) fn restore_layered_states<C: Core>(rt: &mut Rt<H<C>>, removed: &[std::rc::Rc<super::Logged>]) -> R<()> {
+    // A pinned state's records may be among those removed.
+    if !removed.is_empty() { rt.host.exts.pinned_records.clear(); }
     if removed.is_empty() || rt.host.exts.layered_bases.is_empty() {
         return Ok(());
     }
@@ -3672,15 +3688,36 @@ fn sync_version<C: Core>(rt: &mut Rt<H<C>>, v: usize) -> R<()> {
     let marks = std::mem::replace(&mut rt.host.exts.version_records[v - 1], Marks::through(now));
     // The states of the extensions that take the module's records, each from the revision it holds them through.
     let indices: Vec<usize> = rt.host.exts.versions[v - 1].keys().copied().filter(|&i| marks.of(i) < now).collect();
+    let scope = rt.host.exts.version_scopes[v - 1];
     let mut held = Vec::new();
+    // The pinned states as they were, which the states made here replace for the next versions that hold them.
+    let mut pins = Vec::new();
     for i in indices {
-        if let Some((p, name)) = record_taker(rt, i)? { held.push((i, p, name, marks.of(i))); }
+        let Some((p, name)) = record_taker(rt, i)? else { continue };
+        let mut through = marks.of(i);
+        if marks.behind.contains_key(&i) {
+            let from = rt.host.exts.versions[v - 1][&i].clone();
+            if let Some(made) = rt.host.exts.pinned_records.get(&i)
+                && made.from.0 == from.0 && made.through == through && made.scope == scope {
+                let to = made.to.clone();
+                through = made.last;
+                rt.host.exts.versions[v - 1].insert(i, to);
+            }
+            pins.push((i, from, marks.of(i)));
+        }
+        if through < now { held.push((i, p, name, through)); }
     }
-    if held.is_empty() { return Ok(()); }
+    let record_pins = |rt: &mut Rt<H<C>>, pins: Vec<(usize, State, usize)>| for (i, from, through) in pins {
+        let to = rt.host.exts.versions[v - 1][&i].clone();
+        rt.host.exts.pinned_records.insert(i, PinnedRecords { from, through, scope, to, last: now });
+    };
+    if held.is_empty() {
+        record_pins(rt, pins);
+        return Ok(());
+    }
     let module = rt.elab().module;
     let from = held.iter().map(|h| h.3).min().expect("an extension behind");
     let recs = super::records_after(&rt.elab().m.st_ref().names.display(module), from);
-    if recs.is_empty() { return Ok(()); }
     let env_root = environment(rt, module)?;
     for rec in &recs {
         let es = State(record_entries(rt, env_root.0, rec)?);
@@ -3703,6 +3740,7 @@ fn sync_version<C: Core>(rt: &mut Rt<H<C>>, v: usize) -> R<()> {
             rt.host.exts.versions[v - 1].insert(*i, State(s));
         }
     }
+    record_pins(rt, pins);
     Ok(())
 }
 
@@ -4257,6 +4295,7 @@ fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.found.clear();
     rt.host.exts.carried.clear();
     rt.host.exts.pinned_catch_ups.clear();
+    rt.host.exts.pinned_records.clear();
     rt.host.exts.scope_log.clear();
     rt.host.exts.scope_seen.clear();
     rt.host.exts.base.clear();
