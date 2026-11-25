@@ -14,11 +14,11 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 SCRATCH = Path(os.environ.get('SCRATCH', Path.home() / 'code/leap-scratch'))
 LEAN = Path.home() / '.elan/toolchains/leanprover--lean4---v4.35.0/bin/lean'
-CORE = {'init': 'Init', 'std': 'Std', 'lean': 'Lean', 'lake': 'Lake'}
+CORE = {'init': 'Init', 'std': 'Std', 'lean': 'Lean', 'lake': 'Lake', 'leanexport': 'LeanExport'}
 CORE_ROOT = SCRATCH / 'projects/lean4-core'
 # Lean's and Lake's own sources are the toolchain's, the same version as the pinned Init and Std.
 CORE_PACKAGES = {'init': CORE_ROOT, 'std': CORE_ROOT, 'lean': LEAN.parent.parent / 'src/lean',
-                 'lake': LEAN.parent.parent / 'src/lean/lake'}
+                 'lake': LEAN.parent.parent / 'src/lean/lake', 'leanexport': LEAN.parent.parent / 'src/lean'}
 LIBRARIES = {'batteries': 'Batteries', 'Qq': 'Qq', 'aesop': 'Aesop', 'plausible': 'Plausible',
              'Cli': 'Cli', 'importGraph': 'ImportGraph', 'LeanSearchClient': 'LeanSearchClient',
              'proofwidgets': 'ProofWidgets', 'mathlib': 'Mathlib'}
@@ -232,7 +232,8 @@ def main():
     if is_core:
         env['LEAN_PATH'] = str(LEAN.parent.parent / 'lib/lean')
         # The lean part builds Lake with Lean: projects import it (Aeneas's closure has Lake.Util.String).
-        libraries = {'core': ['init', 'std'], 'lean': ['lean', 'lake']}.get(args.project, [args.project])
+        # Lake's checks import LeanExport, the toolchain's export library.
+        libraries = {'core': ['init', 'std'], 'lean': ['lean', 'lake', 'leanexport']}.get(args.project, [args.project])
         targets = args.modules or [m for package in libraries for m in library_modules(package)]
         stock = inputs / 'stock'
         stock.mkdir()
