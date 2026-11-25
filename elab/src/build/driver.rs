@@ -65,8 +65,12 @@ struct Trace {
 }
 
 impl Trace {
-    fn start(out: &Path, striped: bool, startup: u64, startup_cycles: u64) -> Self {
-        let file = std::fs::File::create(out.join("trace.jsonl")).expect("trace.jsonl");
+    /// A lane that replays after a fault keeps the units it wrote before: it restores the modules it built then, which
+    /// other lanes' units wait on. A sequential replay builds every module again.
+    fn start(out: &Path, striped: bool, replaying: bool, startup: u64, startup_cycles: u64) -> Self {
+        let append = striped && replaying;
+        let file = std::fs::File::options().create(true).write(true).append(append).truncate(!append)
+            .open(out.join("trace.jsonl")).expect("trace.jsonl");
         let mut trace = Trace { file, striped };
         let mut unit = json!({"unit": "startup", "module": null, "stage": "startup", "instructions": startup, "cycles": startup_cycles,
             "after": [], "resource": null});
@@ -294,7 +298,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pat
     }
     // Each line one write, so a build that aborts leaves whole lines.
     let mut status = std::fs::File::create(out.join("status.jsonl")).expect("status.jsonl");
-    let mut trace = Trace::start(out, stripe.is_some(), crate::instr::count_with_workers() - startup,
+    let mut trace = Trace::start(out, stripe.is_some(), recovery.replaying(), crate::instr::count_with_workers() - startup,
         crate::instr::cycles_with_workers() - startup_cycles);
     // Whether each module is in the environment (ours or its stand-in), and whether its import closure holds a stand-in.
     let mut present = vec![false; layout.names.len()];
