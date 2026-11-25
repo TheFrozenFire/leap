@@ -117,8 +117,24 @@ impl<const CACHE: bool> Subst<'_, CACHE> {
 
 fn substitute<C: Core, const CACHE: bool>(rt: &mut Rt<H<C>>, e: Ref, params: Params) -> R<Obj> {
     if params.is_empty() { return Ok(e.to_owned()); }
-    let mut subst = Subst::<CACHE> { params, exprs: FxHashMap::default(), updates: [None; 4] };
-    subst.expr(rt, e)
+    // On the engine's terms, its substitution is Lean's: its `max` and `imax` are `mkLevelMax'` and `mkLevelIMax'`,
+    // and interned levels make the `update*!` functions' pointer tests identities.
+    if e.is_external() && let Some(native) = super::super::handles::known_expr(&mut rt.host, e)? {
+        let mut ps = smallvec::SmallVec::<[crate::name::Name; 4]>::new();
+        let mut us = smallvec::SmallVec::<[crate::level::Level; 4]>::new();
+        for &(p, u) in &params {
+            let Some(u) = super::super::handles::known_level(&mut rt.host, u)? else { return Subst::<CACHE>::new(params).expr(rt, e) };
+            ps.push(super::super::syntax::native_name(&mut rt.host, p.raw()));
+            us.push(u);
+        }
+        let r = rt.elab().m.st().instantiate_lparams(native, &ps, &us);
+        return Ok(if r == native { e.to_owned() } else { super::super::handles::expr(&mut rt.host, r) });
+    }
+    Subst::<CACHE>::new(params).expr(rt, e)
+}
+
+impl<'a, const CACHE: bool> Subst<'a, CACHE> {
+    fn new(params: Params<'a>) -> Self { Subst { params, exprs: FxHashMap::default(), updates: [None; 4] } }
 }
 
 /// `instantiateLevelParams e ps us` on the lists `ps` and `us`.

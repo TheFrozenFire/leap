@@ -219,11 +219,13 @@ impl<C: Core> Elab<C> {
     /// end, the traces it captured logged as the command's.
     fn with_handler_traces(&mut self, reference: &Syntax, f: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
         let outer = std::mem::take(&mut self.traces);
+        let outer_floor = std::mem::replace(&mut self.trace_floor, 0);
         let r = f(self).and_then(|()| {
             self.retain_meta_traces()?;
             self.finish_command()
         });
         let traces = std::mem::replace(&mut self.traces, outer);
+        self.trace_floor = outer_floor;
         self.flush_traces(reference, traces)?;
         r
     }
@@ -311,6 +313,7 @@ impl<C: Core> Elab<C> {
         let el = super::info_tree::Elaborator::CommandKind(s.kind());
         let reference = s.clone();
         let outer_traces = std::mem::take(&mut self.traces);
+        let outer_floor = std::mem::replace(&mut self.trace_floor, 0);
         let tasks = self.task_logs.len();
         self.commands_running += 1;
         let r = self.with_info_tree_context(
@@ -326,6 +329,7 @@ impl<C: Core> Elab<C> {
         );
         self.commands_running -= 1;
         let traces = std::mem::replace(&mut self.traces, outer_traces);
+        self.trace_floor = outer_floor;
         self.flush_traces(&reference, traces)?;
         // The command's snapshot tasks, reported after its own messages.
         self.report_task_logs(tasks)?;
@@ -409,9 +413,30 @@ impl<C: Core> Elab<C> {
         // `withFreshMacroScope`: the command's quotations take that scope.
         let k = self.fresh_macro_scope();
         let outer = std::mem::replace(&mut self.command_scope, k);
-        let r = self.with_inc_rec_depth(|me| me.elab_command_scoped(stx));
+        let r = self.with_command_trace(&stx.to_syntax(), |me| me.with_inc_rec_depth(|me| me.elab_command_scoped(stx)));
         self.command_scope = outer;
         r
+    }
+
+    /// `elabCommand`'s `withTraceNode `Elab.command` with the command `stx` as its message (not for a sequence)
+    /// around `f`, and `finally addTraceAsMessages`: the traces so far become messages at the end of each
+    /// `elabCommand`.
+    pub(crate) fn with_command_trace(&mut self, stx: &Syntax, f: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
+        let r = if self.m.opts().trace_elab_command && stx.kind() != self.k.null {
+            self.with_trace_node("Elab.command", true, f, |me, node, _| node.emit(me, &[super::lean_meta::traces::Part::Syntax(stx)], None))
+        } else {
+            f(self)
+        };
+        let flushed = self.add_traces_as_messages(stx);
+        r.and(flushed)
+    }
+
+    /// `elabCommand`'s `withLogging`: the command's exception logged (the native stack guard's failure is not Lean's).
+    fn with_command_logging(&mut self, f: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
+        match f(self) {
+            Err(ex) if !crate::stack::exceeded() => self.log_exception(&ex),
+            r => r,
+        }
     }
 
     fn elab_command_scoped(&mut self, stx: &Stx) -> R<()> {
@@ -421,10 +446,11 @@ impl<C: Core> Elab<C> {
         if stx.node_kind() == Some(self.k.choice) {
             return self.elab_command_core(&stx.args()[0]);
         }
-        // A sequence of commands (a macro's expansion into several) is elaborated command by command.
+        // A sequence of commands (a macro's expansion into several) is elaborated command by command, each under
+        // its `elabCommand`'s `withLogging`.
         if stx.node_kind() == Some(self.k.null) {
             for c in stx.args() {
-                self.elab_nested_command(c)?;
+                self.with_command_logging(|me| me.elab_nested_command(c))?;
             }
             return Ok(());
         }
@@ -432,18 +458,23 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.config_eval_command(&stx.to_syntax()) {
             return r;
         }
-        // `elabCommand`'s `expandMacroImpl?`: a command macro's expansion elaborated in its place. Declarations,
-        // `mutual` blocks, `in` and the scope commands are elaborated as they are.
+        // `elabCommand`'s `expandMacroImpl?`: a command macro's expansion elaborated in its place, under its own
+        // `elabCommand`'s `withLogging`. `mutual` blocks, `in` and the scope commands are elaborated as they are, and
+        // declarations too unless `expandDefContract` applies (a definition with a `contractDeclVal` value).
         if let Some(k) = stx.node_kind() {
             let names = &mut self.m.st().names;
             let own = ["declaration", "mutual", "in", "open", "variable", "universe", "set_option", "include", "omit", "attribute"]
                 .map(|c| names.of(&format!("Lean.Parser.Command.{c}")));
-            if !own.contains(&k) {
+            let contract_val = names.of("Lean.Parser.Command.contractDeclVal");
+            let contract = k == self.k.declaration && stx.args().get(1).is_some_and(|d| {
+                d.node_kind() == Some(self.k.definition) && d.args().get(3).and_then(Stx::node_kind) == Some(contract_val)
+            });
+            if !own.contains(&k) || contract {
                 match self.lean_meta_expand_macro(&stx.to_syntax()) {
                     Some(Ok(x)) if matches!(&*x.0, crate::syntax::Node::Node(..)) => {
                         let input = stx.to_syntax();
                         let expansion = Stx::of_syntax(&x);
-                        return self.with_macro_expansion_info(&input, &x, |me| me.elab_command_core(&expansion));
+                        return self.with_macro_expansion_info(&input, &x, |me| me.with_command_logging(|me| me.elab_command_core(&expansion)));
                     }
                     Some(Err(e)) => return Err(e),
                     _ => {}
@@ -936,6 +967,13 @@ impl<C: Core> Elab<C> {
         names.prefix(name) != Name::ANON && names.last_str(name).is_some()
     }
 
+    /// `FileMap.toPosition`: the line (from 1) and column (in codepoints) of the file's byte `offset`.
+    pub(super) fn file_position(&self, offset: u32) -> Option<(u32, u32)> {
+        let line = self.file_lines.partition_point(|&start| start <= offset).checked_sub(1)?;
+        let text = self.file_text.get(self.file_lines[line] as usize..offset as usize)?;
+        Some((line as u32 + 1, text.chars().count() as u32))
+    }
+
     /// `getDeclarationRange?` (`DeclarationRange.ofStringPositions`): the line, column and UTF-16 column of the start
     /// and the end of `stx` in the file.
     fn declaration_range(&self, stx: &Syntax) -> Option<[u32; 6]> {
@@ -1185,6 +1223,7 @@ impl<C: Core> Elab<C> {
         }).collect::<R<_>>()?;
         let declaration_namespace = self.scope.ns;
         let before_aux = self.aux_decls.len();
+        let command_lctx = self.m.lctx();
         let r = (|| {
             for ((&user, a), d) in users.iter().zip(&mut attrs).zip(&ds) {
                 if d.kind() == self.k.coinductive && self.m.st_ref().names.has_macro_scopes(user) {
@@ -1352,7 +1391,12 @@ impl<C: Core> Elab<C> {
         for ((name, state), projs) in structures.iter().zip(projections) {
             self.enable_inductive_realizations(projs.into_iter())?;
             if state.class {
-                self.add_parent_instances(*name, state)?;
+                // `addParentInstances` in the structure's `finalize`, after the types' locals are gone.
+                let lctx = self.m.lctx();
+                self.m.set_lctx(command_lctx);
+                let added = self.add_parent_instances(*name, state);
+                self.m.set_lctx(lctx);
+                added?;
                 self.publish_pending_entries();
             }
             let mut docs = Vec::new();
@@ -2572,6 +2616,15 @@ impl<C: Core> Elab<C> {
         self.m.settle_record_layers();
         super::lean_meta::settle_record_layers::<C>();
         let mut effects = std::mem::take(&mut self.effects);
+        // A name Lean code declared again after going back from the environment of its earlier constant: its last
+        // constant is the module's.
+        let superseded = std::mem::take(&mut self.superseded);
+        if !superseded.is_empty() {
+            let mut later = rustc_hash::FxHashSet::default();
+            let last: Vec<bool> = effects.consts.iter().rev().map(|c| !superseded.contains(&c.name) || later.insert(c.name)).collect();
+            let mut last = last.into_iter().rev();
+            effects.consts.retain(|_| last.next().expect("a flag per constant"));
+        }
         // The held realizations a request replayed into the module's environment are exported now.
         if !self.held_realizations.is_empty() {
             self.held_realizations.retain(|n, _| !effects.consts.iter().any(|c| c.name == *n));
