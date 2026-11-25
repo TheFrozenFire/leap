@@ -329,7 +329,7 @@ for delay in 0 10 30 60 120; do
     # When some lay in the shared data's directories, its next lease syncs the shared data again.
     tr '\0' '\n' < "$outs" | grep -q "^/home/agent/code/leap-scratch/\($(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | paste -sd'|' | sed 's/|/\\|/g')\)/" &&
       rm -f "$R/shared/$id"
-    [ "$(role_slots "$role")" != 1 ] ||
+    [ "$(role_slots "$role")" != 0 ] ||
       vm_ssh "$id" "tr '\\0' '\\n' < $J/outputs | grep '^/home/agent/code/leap-scratch/' | tr '\\n' '\\0' | xargs -0 -r rm -f" ||
       say "removing the job's outputs from $id failed (the disk guard removes them later)"
     exit $status

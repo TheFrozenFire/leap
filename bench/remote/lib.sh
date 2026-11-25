@@ -48,12 +48,13 @@ budget_check() {
 
 vm_state() { bo info "$1" | jq -r .sandbox.state; }
 
-# role_slots ROLE: the jobs a VM of ROLE runs at once. `shared` VMs (large: 8 cores, 16 GB, cheaper per slot than an
-# xlarge) run two light jobs (focused builds, probes, samples: remote-run's default; a third filled their disks and
-# memory); the other roles' jobs take a whole VM, since they measure
-# wall time or peak memory (remote-run's REMOTE_EXCLUSIVE=1 on a `worker`, large: 8 cores, 16 GB; REMOTE_TYPE=xlarge on
-# a `worker-xl`), or are the validation's parts (`validate`) or the kernel session's builds (`kernel`).
-role_slots() { case $1 in shared) echo 2 ;; *) echo 1 ;; esac; }
+# role_slots ROLE: the slots of a VM of ROLE, the jobs it runs at once; slot 0's lock is lock/ID, slot N's lock/ID.N.
+# `shared` VMs (large: 8 cores, 16 GB, cheaper per slot than an xlarge) run two light jobs (focused builds, probes,
+# samples: remote-run's default; a third filled their disks and memory), and `kernel` VMs two of the kernel session's
+# focused Lake builds (4-5 GiB at peak, at most 7, under the VM's 13.6 GiB cap); the other roles' jobs take a whole VM,
+# since they measure wall time or peak memory (remote-run's REMOTE_EXCLUSIVE=1 on a `worker`, large: 8 cores, 16 GB;
+# REMOTE_TYPE=xlarge on a `worker-xl`), or are the validation's parts (`validate`).
+role_slots() { case $1 in shared) echo 1 2 ;; kernel) echo 0 1 ;; *) echo 0 ;; esac; }
 
 # The host's slots in the pool (ids host-*): each runs one job in place on the host, in a slice with a memory cap, so
 # that the host's own sessions keep room: host-1 and host-2 for compile checks (role `check`, remote-run's
@@ -161,13 +162,15 @@ vm_prepare_disk() {
   vm_prune_worktrees "$id" || return 1
   if [ "$role" = kernel ]; then
     [ -n "$(find "$R/rk-keep.txt" -mmin -60 2>/dev/null)" ] || python3 "$REMOTE_DIR/rk-keep.py" "$R/rk-keep.txt" || return 1
-    # A disk too full for the list first loses its least recently used kernel build.
+    # A disk too full for the list first loses its least recently used kernel build (never while the other slot's job
+    # runs: its build and the cache artifacts it reads stay, vm-setup.sh leaving the cache alone too).
     vm_rsync "$id" -a "$R/rk-keep.txt" "$id:/home/agent/rk-lake/.keep" 2> /dev/null ||
-      { vm_ssh "$id" 'rm -rf "$(ls -td /home/agent/kp-wt/*/kernel/verification/aeneas/lean/.lake/build | tail -1)"' &&
+      { ! vm_busy "$id" && vm_ssh "$id" 'rm -rf "$(ls -td /home/agent/kp-wt/*/kernel/verification/aeneas/lean/.lake/build | tail -1)"' &&
         vm_rsync "$id" -a "$R/rk-keep.txt" "$id:/home/agent/rk-lake/.keep"; } || { say "$id: could not hand over the cache's keep list"; return 1; }
-    # Below the lease minimum after setup, a kernel VM loses its least recently used kernel builds, one at a time.
+    # Below the lease minimum after setup, a kernel VM no other job uses loses its least recently used kernel builds,
+    # one at a time.
     local k
-    for k in 1 2 3; do
+    vm_busy "$id" || for k in 1 2 3; do
       vm_setup "$id" 2> /dev/null && return 0
       vm_ssh "$id" 'rm -rf "$(ls -td /home/agent/kp-wt/*/kernel/verification/aeneas/lean/.lake/build | tail -1)"' || break
     done
@@ -179,9 +182,10 @@ vm_prepare_disk() {
 # saying so, when it has less than its lease minimum free after that.
 # vm_busy ID: whether another slot of VM ID than this process's is leased.
 vm_busy() {
-  local lock
-  for lock in "$R/lock/$1".[1-9]; do
-    [ -e "$lock" ] && [ "$lock" != "$R/lock/$1.${LEASE_SLOT:-0}" ] && ! flock -n "$lock" true && return 0
+  local lock own=$R/lock/$1
+  [ "${LEASE_SLOT:-0}" = 0 ] || own+=.$LEASE_SLOT
+  for lock in "$R/lock/$1" "$R/lock/$1".[1-9]; do
+    [ -e "$lock" ] && [ "$lock" != "$own" ] && ! flock -n "$lock" true && return 0
   done
   return 1
 }
@@ -413,7 +417,7 @@ priority_waiting_for_slot() {
 # lease ROLE KEY: take a slot of a VM of ROLE for KEY (a checkout, a validation lane), waiting while all are leased.
 # KEY's home VM comes first, so its builds and caches stay warm on one VM; a new KEY gets the VM that is home to the
 # fewest keys. While the home is full, the free VM that is home to the fewest keys stands in. Sets LEASED (the VM's
-# id) and LEASE_SLOT (0 on a VM of one slot, else 1 to role_slots), and keeps the slot's lock on descriptor LEASE_FD
+# id) and LEASE_SLOT (one of role_slots), and keeps the slot's lock on descriptor LEASE_FD
 # until the process exits.
 lease() {
   local role=$1 key=$2 home id ids waited= mark=
@@ -448,8 +452,7 @@ lease() {
     avoid=$(printf '%s\n' ${REMOTE_LOST:-} ${LEASE_AVOID:-})
     others=$(tr ' ' '\n' <<< "$ids" | grep -v '^$' | grep -vxF "$avoid" | tr '\n' ' ' || true)
     [ -z "$avoid" ] || [ -z "${others// }" ] || ids=$others
-    local slots slot lock
-    slots=$(role_slots "$role")
+    local slot lock
     for id in $ids; do
       if [[ $id == host-* ]] && [ -z "$mark" ] && priority_waiting_for_slot "$id"; then
         continue
@@ -460,7 +463,7 @@ lease() {
         priority_waiting "$(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv")"; then
         continue
       fi
-      for slot in $( [ "$slots" = 1 ] && echo 0 || seq "$slots"); do
+      for slot in $(role_slots "$role"); do
         lock=$R/lock/$id
         [ "$slot" = 0 ] || lock+=.$slot
         exec {LEASE_FD}>> "$lock"
