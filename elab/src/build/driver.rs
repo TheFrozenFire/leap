@@ -367,11 +367,8 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         crate::instr::cycles_with_workers() - startup_cycles);
     // Whether each module is in the environment (ours or its stand-in), and whether its import closure holds a stand-in.
     let mut present = vec![false; layout.names.len()];
+    // Stand-ins count among the project's own modules: the dependency board counts the set's.
     let mut on_stand_ins = vec![false; layout.names.len()];
-    // A dependency is on stand-ins when its set holds a stand-in for it or for a module of its import closure.
-    for (k, module) in set.modules.iter().enumerate() {
-        on_stand_ins[k] = module.header.origin == crate::artifact::Origin::StandIn || layout.imports[k].iter().any(|&(j, _)| on_stand_ins[j]);
-    }
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
     let mut sequential = order.clone().into_iter();
     while let Some(k) = match (&stripe, &mut lane) { (Some(stripe), Some(lane)) => lane.next(stripe), _ => sequential.next() } {

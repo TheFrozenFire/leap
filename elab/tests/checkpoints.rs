@@ -903,14 +903,13 @@ fn run_build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&s
     stderr
 }
 
-/// The modules of `out`'s status rows, each built and none stood in. A fixture imports its project's dependency set,
-/// whose stand-ins (Mathlib's) are not the fixture's.
+/// The modules of `out`'s status rows, each built on own imports.
 fn statuses(out: &std::path::Path, stderr: &str) -> Vec<String> {
     let status = std::fs::read_to_string(out.join("status.jsonl")).unwrap();
     status.lines().map(|line| {
         let row: serde_json::Value = serde_json::from_str(line).unwrap();
         assert_eq!(row["status"], "built", "{status}\n{stderr}");
-        assert_ne!(row["standIn"], true, "{status}\n{stderr}");
+        assert_eq!(row["onStandIns"], false, "{status}\n{stderr}");
         row["module"].as_str().unwrap().to_owned()
     }).collect()
 }

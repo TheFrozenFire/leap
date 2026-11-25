@@ -12,13 +12,16 @@ pub struct Layout {
     pub stock: Vec<usize>,
     /// The number of dependencies, which come first; the project's own modules follow.
     pub deps: usize,
+    /// The project's modules that cannot be built, each with why: it imports a module that is neither a project module
+    /// before it nor in the dependency set, or one of these. They are not in the layout; a build that selects one fails.
+    pub unbuildable: rustc_hash::FxHashMap<String, String>,
 }
 
 impl Layout {
     /// The layout of a build of the project checked out at `project` over the dependency set `deps`: the set's modules
     /// in its order, then the project's own modules (those of the stock export `export` whose source is in the
-    /// checkout and that the set does not have) in the export's order, which is an import order. A project module imports project modules and the
-    /// set's modules.
+    /// checkout and that the set does not have) in the export's order, which is an import order. A project module imports
+    /// project modules and the set's modules; one that imports anything else is unbuildable.
     pub fn new(deps: &super::deps::DependencySet, export: &Path, project: &Path) -> Layout {
         let read = |f: &str| std::fs::read_to_string(export.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
         let stock_names: Vec<String> = read("modules.txt").lines().map(String::from).collect();
@@ -36,20 +39,28 @@ impl Layout {
         let mut imports = deps.imports();
         let mut stock = vec![usize::MAX; names.len()];
         let mut index: rustc_hash::FxHashMap<String, usize> = names.iter().enumerate().map(|(k, n)| (n.clone(), k)).collect();
+        let mut unbuildable = rustc_hash::FxHashMap::default();
         for (i, name) in stock_names.iter().enumerate() {
             if !source(project, name).is_file() || index.contains_key(name) { continue; }
             let k = names.len();
-            let own = stock_imports[i].iter().map(|(j, f)| {
+            let own: Result<Vec<_>, String> = stock_imports[i].iter().map(|(j, f)| {
                 let imported = &stock_names[*j];
-                let j = *index.get(imported).unwrap_or_else(|| panic!("{name} imports {imported}, which is neither a project module before it nor in its dependency set"));
-                (j, f.clone())
+                match (index.get(imported), unbuildable.get(imported)) {
+                    (Some(&j), _) => Ok((j, f.clone())),
+                    (None, Some(why)) => Err(format!("{name} imports {imported}, which cannot be built: {why}")),
+                    (None, None) => Err(format!("{name} imports {imported}, which is neither a project module before it nor in its dependency set")),
+                }
             }).collect();
+            let own = match own {
+                Ok(own) => own,
+                Err(why) => { unbuildable.insert(name.clone(), why); continue; }
+            };
             index.insert(name.clone(), k);
             names.push(name.clone());
             imports.push(own);
             stock.push(i);
         }
-        Layout { deps: deps.modules.len(), names, imports, stock }
+        Layout { deps: deps.modules.len(), names, imports, stock, unbuildable }
     }
 
     /// Stock's visibility rows of the project's modules (the stock export's `visibility.jsonl`), by stock index, to
@@ -61,11 +72,18 @@ impl Layout {
     }
 
     /// Which modules, by build-order index, a build of the project modules `only` takes: those and the project
-    /// modules they import, directly or not; all project modules when `only` is empty.
+    /// modules they import, directly or not; all project modules when `only` is empty. Selecting an unbuildable module
+    /// fails the build.
     pub fn closure(&self, only: &[String]) -> Vec<bool> {
+        if only.is_empty() && let Some(why) = self.unbuildable.values().min() {
+            panic!("{why}");
+        }
         let mut take: Vec<bool> = (0..self.names.len()).map(|k| k >= self.deps && only.is_empty()).collect();
         let mut todo: Vec<usize> = (only.iter())
-            .map(|m| (self.deps..self.names.len()).find(|&k| self.names[k] == *m).unwrap_or_else(|| panic!("{m} is not a module of the project")))
+            .map(|m| (self.deps..self.names.len()).find(|&k| self.names[k] == *m).unwrap_or_else(|| match self.unbuildable.get(m) {
+                Some(why) => panic!("{why}"),
+                None => panic!("{m} is not a module of the project"),
+            }))
             .collect();
         while let Some(k) = todo.pop() {
             if !take[k] {
