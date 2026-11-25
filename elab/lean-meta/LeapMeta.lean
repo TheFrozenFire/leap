@@ -16,6 +16,7 @@ public import Lean.Compiler.Options
 public import Lean.Elab.PreDefinition.Structural.Eqns
 public import Lean.Meta.Tactic.Cbv.CbvSimproc
 import all Lean.Meta.Tactic.Cbv.Main
+import all Lean.Meta.Eqns
 public import Lean.Meta.Tactic.Cbv.Opaque
 public import Lean.Meta.Tactic.Cbv.CbvEvalExt
 
@@ -820,6 +821,8 @@ structure FrameSpec where
   mainModule : Name
   currNamespace : Name
   openDecls : List OpenDecl
+  /-- The macro scope the frame's code runs in and the next fresh one. -/
+  currMacroScope : Nat
   nextMacroScope : Nat
   namePrefix : Name
   ref : Syntax
@@ -893,7 +896,7 @@ def scopeParts (base : Options) (s : Command.Scope) : IO
 
 /-- `FrameSpec`'s constructor, which the native elaborator calls. -/
 def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainModule currNamespace : Name)
-    (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name) (ref : Syntax) (lctx : LocalContext)
+    (openDecls : List OpenDecl) (currMacroScope nextMacroScope : Nat) (namePrefix : Name) (ref : Syntax) (lctx : LocalContext)
     (localInstances : LocalInstances) (mctx : MetavarContext) (configKey : UInt64) (declName? : Option Name)
     (levelNames : List Name) (autoBoundVars? : Option (Array Expr)) (sectionFVars : Array (Name × Expr))
     (varDecls : Array Syntax) (varUIds : Array Name)
@@ -901,7 +904,7 @@ def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainM
     (outerScopes : List Command.Scope) (recDepth : Nat) (maxRecDepth? : Option Nat)
     (postponed : Array Meta.PostponedEntry)
     (mayPostpone errToSorry heedElabAsElim saveRecAppSyntax inPattern isNoncomputableSection isMetaSection isPublic expose isExporting checkDeprecated : Bool) : FrameSpec :=
-  { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
+  { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, currMacroScope, nextMacroScope, namePrefix, ref, lctx, localInstances,
     mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, saveRecAppSyntax, inPattern,
     isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, macroStack, fixedTermElabs, scopeHeader, includedVars, omittedVars, outerScopes, recDepth, maxRecDepth?, postponed, checkDeprecated }
 
@@ -944,7 +947,7 @@ def FrameSpec.coreContext (s : FrameSpec) : IO Core.Context := do
   let ctx : Core.Context := {
     fileName, fileMap, options := fo.options, currNamespace := s.currNamespace, openDecls := s.openDecls,
     maxRecDepth := s.maxRecDepth?.getD fo.maxRecDepth, currRecDepth := s.recDepth, ref := s.ref, maxHeartbeats := fo.maxHeartbeats,
-    initHeartbeats, quotContext := s.mainModule, currMacroScope := s.nextMacroScope,
+    initHeartbeats, quotContext := s.mainModule, currMacroScope := s.currMacroScope,
     diag := diagnostics.get fo.options,
     suppressElabErrors := ← suppressElabErrors }
   return ctx
@@ -953,7 +956,7 @@ def FrameSpec.coreState (s : FrameSpec) : BaseIO Core.State := do
   let auxDeclNGen ← auxDeclNGen
   let st : Core.State := {
     env := s.env, messages := ← currentMessages, snapshotTasks := ← currentSnapshotTasks,
-    nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix }, auxDeclNGen }
+    nextMacroScope := s.nextMacroScope, ngen := { namePrefix := s.namePrefix }, auxDeclNGen }
   return st
 
 /-- `Meta.ConfigWithKey` of a configuration's key. -/
@@ -2066,14 +2069,14 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
   let opts := s.traces.foldl (fun o c => o.setBool (`trace ++ c) true) s.opts
   let (fileName, fileMap) ← fileRef.get
   let ctx : Command.Context := {
-    fileName, fileMap, quotContext? := s.mainModule, currMacroScope := s.nextMacroScope, ref := s.ref, macroStack := s.macroStack,
+    fileName, fileMap, quotContext? := s.mainModule, currMacroScope := s.currMacroScope, ref := s.ref, macroStack := s.macroStack,
     snap? := none, cancelTk? := none, suppressElabErrors := ← suppressElabErrors }
   let st : Command.State := { Command.mkState s.env {} opts with
     messages := ← currentMessages
     snapshotTasks := ← currentSnapshotTasks
     scopes := mkScope s.scopeHeader opts s.currNamespace s.openDecls s.levelNames s.varDecls s.varUIds s.includedVars s.omittedVars
       s.isNoncomputableSection s.isPublic s.isMetaSection s.expose :: s.outerScopes
-    nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix }, auxDeclNGen := ← auxDeclNGen }
+    nextMacroScope := s.nextMacroScope, ngen := { namePrefix := s.namePrefix }, auxDeclNGen := ← auxDeclNGen }
   return (ctx, st)
 
 unsafe def sameScopesUnsafe (a b : List Command.Scope) : Bool := ptrAddrUnsafe a == ptrAddrUnsafe b
@@ -3434,9 +3437,14 @@ def equationOptions (env : Environment) (decl : Name) : Array (String × String)
     opts := opts.insert key value
   return Meta.eqnAffectingOptions.map fun o => (o.name.toString, toString (o.get opts))
 
-/-- Query this runtime's registered equation getters, newest first. -/
+/-- Query this runtime's registered equation getters, newest first (`getEqnsFor?Core`'s loop, in `getEqnsFor?`'s
+empty local context and the declaration's equation options); the engine registers what they return. -/
 def queryEqns (s : FrameSpec) (decl : Name) : IO (Out (Option (Array Name))) :=
-  runFrame s do Meta.getEqnsFor? decl
+  runFrame s <| withLCtx {} {} <| Meta.withEqnOptions decl do
+    for f in (← Meta.getEqnsFnsRef.get) do
+      if let some r ← f decl then
+        return some r
+    return none
 
 /-- Save equation-affecting options and enable the clique's realizations in elaboration order. -/
 def finishPreDefRealizations : Command.CommandElab := fun actions => Command.liftTermElabM do

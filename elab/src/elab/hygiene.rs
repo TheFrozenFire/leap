@@ -11,8 +11,10 @@ use crate::core::Core;
 use crate::name::{Name, Names, Part};
 use std::cell::RefCell;
 
+/// Lean's `firstFrontendMacroScope`: the scope of the frontend outside a command's elaboration (its linters).
+pub(crate) const FRONTEND_SCOPE: u64 = 1;
 /// `firstFrontendMacroScope + 1`, where a fresh context's counter starts.
-const FIRST_SCOPE: u64 = 2;
+const FIRST_SCOPE: u64 = FRONTEND_SCOPE + 1;
 
 #[derive(Clone, Default)]
 struct Quot {

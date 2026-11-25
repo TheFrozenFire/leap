@@ -1,9 +1,9 @@
 [Unit]
-Description=leap dependency validation, daily
+Description=leap dependency validation, back to back
 
 [Timer]
-OnCalendar=*-*-* 02:00
-Persistent=true
+OnActiveSec=1min
+OnUnitInactiveSec=10min
 
 [Install]
 WantedBy=timers.target
