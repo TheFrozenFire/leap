@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # land: land this checkout's HEAD on origin/main. Merges origin/main into it, checks that the merged tree compiles
 # (`REMOTE_BUILD=check remote-run true`: cargo check of elab and lean-meta's lake build, on the checkout's own slot,
-# whose builds are warm), measures the project guards against that main head while the elaborator's tests run
-# (`cargo test --release` in elab, the fixture builds included, on a VM of its own: they write many GB; a test failing
-# on that main head too only warns), and pushes HEAD to main. If main moves,
+# whose builds are warm), measures the project guards against that main head, then runs the elaborator's tests
+# (`cargo test --release` in elab, the fixture builds included: they write many GB; a test failing on that main head
+# too only warns), and pushes HEAD to main. If main moves,
 # merges again and repeats the compile check when the new commits change source or build files. The guard measures
 # the landing against its base; validation measures the combined effect of concurrent landings.
 # When the landing changes the module exports' format (export-format.py), re-exports them and rebuilds the four shared
@@ -62,6 +62,13 @@ tests_regressions() {
   base=$(mktemp -d /tmp/land-base.XXXXXX) base_log=$(mktemp)
   git worktree add -q --detach "$base" "$checked"
   (cd "$base/elab" && REMOTE_EXCLUSIVE=1 "$remote/remote-run" flock "$fixtures" cargo test --release -- --exact "${failed[@]}") > "$base_log" 2>&1 || true
+  # A test that failed for want of disk failed through the VM, on either side: the landing stops instead of warning.
+  if grep -qE 'No space left on device|os error 28|StorageFull' "$tests_log" "$base_log"; then
+    git worktree remove --force "$base"
+    rm -f "$base_log"
+    echo "land: the tests ran out of disk on $REMOTE_VM; free its disk and run land again" >&2
+    return 1
+  fi
   for t in "${failed[@]}"; do
     if grep -qxF "test $t ... FAILED" "$base_log"; then still+=("$t"); else regressed+=("$t"); fi
   done
@@ -76,15 +83,13 @@ tests_regressions() {
   }
 }
 err=$(mktemp) tests_log=$(mktemp)
-trap 'rm -f "$err" "$tests_log"; [ -z "${tests_pid:-}" ] || kill "$tests_pid" 2> /dev/null || true' EXIT
+trap 'rm -f "$err" "$tests_log"' EXIT
 merge
 check
-# remote-run itself is the background job, so that stopping it (land failing or interrupted) stops the tests' job.
-(cd elab && REMOTE_EXCLUSIVE=1 exec "$remote/remote-run" flock "$fixtures" cargo test --release > "$tests_log" 2>&1) &
-tests_pid=$!
+# The guard, then the tests, one after the other on the VM: their disk peaks (the guard's two builds, the fixture
+# suite's /tmp) would add up.
 guard
-wait "$tests_pid" || tests_regressions || exit 1
-tests_pid=
+(cd elab && REMOTE_EXCLUSIVE=1 "$remote/remote-run" flock "$fixtures" cargo test --release > "$tests_log" 2>&1) || tests_regressions || exit 1
 while ! git push -q origin HEAD:main 2> "$err"; do
   git fetch -q origin
   git merge-base --is-ancestor origin/main HEAD && { cat "$err"; echo "land: the push was rejected, not because main moved" >&2; exit 1; } >&2

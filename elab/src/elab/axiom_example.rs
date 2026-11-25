@@ -72,7 +72,8 @@ impl<C: Core> Elab<C> {
             if self.extern_decls.contains(&name) {
                 self.compile_published(&[name])?;
             }
-            self.add_markdown_doc(name, &mods)?;
+            let binders = self.decl_binders(c);
+            self.add_doc(name, &mods, binders)?;
             self.apply_decl_attrs_at(name, &attrs, true)?;
             self.finish_predef_realizations(&[super::decl::PreDefRealization::Enable(name)])
         })();
