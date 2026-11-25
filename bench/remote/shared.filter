@@ -62,4 +62,6 @@
 + /aeneas-lib/backends/
 + /aeneas-lib/backends/lean/***
 + /ml-check/***
++ /deps/
++ /deps/set/***
 - *
