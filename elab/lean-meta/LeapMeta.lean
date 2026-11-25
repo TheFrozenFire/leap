@@ -3611,26 +3611,6 @@ def nativeMetaTrace (ref : Syntax) (cls : Name) (msg : MessageData) (outcome sta
 def appendNativeMetaTraces (state : Core.State) (entries : Array TraceElem) : Core.State :=
   { state with traceState.traces := entries.foldl (·.push ·) state.traceState.traces }
 
-/-- Where `s`'s traces and messages stand when a realization begins, for `realizationOutput`. -/
-def realizationOutputStart (s : Core.State) : Nat × Nat :=
-  (s.traceState.traces.size, s.messages.unreported.size)
-
-/-- The traces and messages a realization that began at `start` added to `s`: its output, which every later request
-reports again, as `realizeValue` reports the realization's snapshot at each caller. -/
-def realizationOutput (s : Core.State) (start : Nat × Nat) : Array TraceElem × Array Message :=
-  (s.traceState.traces.toArray.extract start.1 s.traceState.traces.size,
-    s.messages.unreported.toArray.extract start.2 s.messages.unreported.size)
-
-/-- `s` with a memoized realization's output `out` reported again at `ctx`'s reference (`setAllDiagRanges`). -/
-def replayRealizationOutput (ctx : Core.Context) (s : Core.State) (out : Array TraceElem × Array Message) : Core.State :=
-  let ref := ctx.ref
-  let msgs := match ref.getPos?, ref.getTailPos? with
-    | some pos, some endPos => out.2.map fun (m : Message) =>
-      { m with pos := ctx.fileMap.toPosition pos, endPos := some (ctx.fileMap.toPosition endPos) }
-    | _, _ => out.2
-  { s with
-    traceState.traces := out.1.foldl (fun ts t => ts.push { t with ref }) s.traceState.traces
-    messages := msgs.foldl (·.add ·) s.messages }
 
 def flushNativeTraces (s : FrameSpec) (entries : Array TraceElem) : IO (Out Unit) :=
   runFrame s <| withOptions (fun _ => s.opts) do
