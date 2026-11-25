@@ -782,8 +782,12 @@ pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoin
 thread_local! {
     /// The modules a file build's meta layer imports (its dependencies' roots), given before the meta layer loads.
     static IMPORTS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
-    /// The file build's own modules, excluded from stock image extension entries even when loaded by `LeapMeta`.
+    /// The file build's own modules and the modules its dependency set built, excluded from stock image extension
+    /// entries even when loaded by `LeapMeta`.
     static BUILD_MODULES: std::cell::RefCell<rustc_hash::FxHashSet<String>> = std::cell::RefCell::new(Default::default());
+    /// The artifacts of the modules the build's dependency set built, by module, whose entries an environment that
+    /// imports one installs ([`dependency_entries`]).
+    static DEPENDENCY_ARTIFACTS: std::cell::RefCell<rustc_hash::FxHashMap<String, std::path::PathBuf>> = std::cell::RefCell::new(Default::default());
     /// The records of a file build's own modules whose entries the module states of extensions take (simp sets,
     /// `grind`, `ext`, …), by module, in the order the modules added them.
     static RECORD_REVISION: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -2558,11 +2562,20 @@ pub(crate) fn install_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str, a
 }
 
 /// A file build's imports for the meta layer (the dependencies' modules its project imports; `run` reads them from
-/// `LEAP_LEAN_IMPORTS`), before the meta layer loads. The build's own modules are then outside the meta layer's
-/// imports: entering a module whose view has them leaves their entries to the engine.
-pub fn set_build_imports(names: &[String], build_modules: &[String]) {
+/// `LEAP_LEAN_IMPORTS`), before the meta layer loads. The build's own modules and the modules its dependency set built
+/// (`dependencies`, with their artifacts) are then outside the meta layer's images: entering a module whose view has
+/// them leaves their entries to the engine, and a dependency's other entries are its artifact's. The set's stand-ins
+/// stay stock's images.
+pub fn set_build_imports(names: &[String], build_modules: &[String], dependencies: &[(String, std::path::PathBuf)]) {
     IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
-    BUILD_MODULES.with(|b| *b.borrow_mut() = build_modules.iter().cloned().collect());
+    BUILD_MODULES.with(|b| *b.borrow_mut() = build_modules.iter().chain(dependencies.iter().map(|(m, _)| m)).cloned().collect());
+    DEPENDENCY_ARTIFACTS.with(|d| *d.borrow_mut() = dependencies.iter().cloned().collect());
+}
+
+/// The entries region of `module`'s artifact, mapped, when the build's dependency set built `module`.
+pub(self) fn dependency_entries(module: &str) -> Option<Result<lean_rt::obj::O, String>> {
+    let path = DEPENDENCY_ARTIFACTS.with(|d| d.borrow().get(module).cloned())?;
+    Some(crate::artifact::Artifact::map(&path).and_then(|a| map_entries(module, &a)).map(|region| region.root))
 }
 
 pub(self) fn is_build_module(name: &str) -> bool {

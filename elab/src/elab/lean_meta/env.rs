@@ -592,6 +592,9 @@ pub struct Exts {
     /// The axiom forms the public environment has of constants without an exposed value, by constant name.
     public_axioms: FxHashMap<u32, O>,
     module_indices: FxHashMap<String, usize>,
+    /// The names of the images the runtime loaded, which ran their initializers when it started; built modules among
+    /// them (the dependency set's, loaded with the images its stand-ins import) are not initialized again.
+    image_names: FxHashSet<String>,
     module_names: ModuleNames,
     imports: ImportLayers,
     import_plan: lifetimes::ImportPlan,
@@ -1186,7 +1189,10 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
                 let text = rt.elab().m.st_ref().names.display(*name);
                 let src = match module_indices(rt).get(&text) {
                     Some(&i) => Src::Image(u32::try_from(i).expect("image module index")),
-                    None => Src::Build(*name),
+                    None => {
+                        install_dependency(rt, &text)?;
+                        Src::Build(*name)
+                    }
                 };
                 let n = match src {
                     Src::Image(i) => rt.host.im.modules[i as usize].name,
@@ -1259,6 +1265,18 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
     let without_image_data = srcs.iter().enumerate()
         .filter(|(_, (src, data))| matches!(src, Src::Build(_)) || data.is_none()).map(|(k, _)| k).collect();
     Ok(Imported { header: State(h), srcs, image_pos, without_image_data, by_native_module })
+}
+
+/// Install the entries of `module`, a module the build's dependency set built, from its artifact, when an environment
+/// first imports it: the set's modules no header imports are never installed.
+fn install_dependency<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> R<()> {
+    if rt.host.exts.module_entries.contains_key(module) {
+        return Ok(());
+    }
+    if let Some(root) = super::dependency_entries(module) {
+        index_module_entries(rt, module, root.map_err(lean_rt::interp::Trap)?);
+    }
+    Ok(())
 }
 
 /// The `ModuleData` of build module `m` at the level imported (private or exported): its imports, constants and the
@@ -5612,8 +5630,8 @@ fn regular_init_fn<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<bool> {
     Ok(some)
 }
 /// Lean's `runInitAttrs` on module `module`'s environment for the build's modules it imports (`Leap.runModuleInits`,
-/// each `[init]` declaration at most once in the process): stock's modules ran theirs when the runtime started, as their native
-/// code does. What the initializers register (extensions, attributes) is in the states computed afterwards.
+/// each `[init]` declaration at most once in the process): the runtime's images, stock's modules and those of the
+/// dependency set's built modules, ran theirs when the runtime started, as their native code does. What the initializers register (extensions, attributes) is in the states computed afterwards.
 pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
     let env_root = environment(rt, module)?;
     let (header, srcs) = {
@@ -5623,14 +5641,24 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
     if !srcs.iter().any(|(s, _)| matches!(s, Src::Build(_))) {
         return Ok(());
     }
+    if rt.host.exts.image_names.is_empty() {
+        rt.host.exts.image_names = rt.host.im.modules.iter().map(|m| lean_rt::name::name_string(m.name)).collect();
+    }
+    let started: Vec<bool> = srcs.iter().map(|(src, _)| match src {
+        Src::Build(n) => {
+            let name = rt.elab().m.st_ref().names.display(*n).to_string();
+            rt.host.exts.image_names.contains(&name)
+        }
+        Src::Image(_) => true,
+    }).collect();
     let f = rt.host.fns.run_module_inits;
     let opts = super::options::header(rt)?;
     let modules = unsafe { ctor_get(header, 3) };
     let registered = registered_extensions(rt)?;
     rt.initializing += 1;
     let r = (|| {
-        for (k, (src, _)) in srcs.iter().enumerate() {
-            if !matches!(src, Src::Build(_)) {
+        for k in 0..srcs.len() {
+            if started[k] {
                 continue;
             }
             let m = unsafe { array_get(modules, k) };

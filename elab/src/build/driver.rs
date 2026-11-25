@@ -211,7 +211,9 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     // The dependencies' environment is their dependency set's.
     let base = set.key();
     let artifacts = super::artifacts::Artifacts::new(stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts), base, &layout);
-    crate::elab::lean_meta::set_build_imports(&roots, &layout.names[layout.deps..]);
+    let built: Vec<(String, std::path::PathBuf)> = set.modules.iter().filter(|m| m.header.origin == crate::artifact::Origin::Built)
+        .map(|m| (m.header.module.clone(), m.path.clone())).collect();
+    crate::elab::lean_meta::set_build_imports(&roots, &layout.names[layout.deps..], &built);
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
     let i0 = crate::instr::raw();
     phase = i0;
