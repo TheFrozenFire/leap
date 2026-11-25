@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# land VM: land this checkout's HEAD on origin/main, building and testing on VM, the caller's own Boat VM. Merges
-# origin/main into it, checks that the merged tree builds (`REMOTE_VM=VM remote-run true`: the incremental development
-# build on VM), runs the compatibility guard (guards.sh, its Lean-test sample against that main head) while
-# the elaborator's tests run (`cargo test --release` in elab, the fixture builds included, on VM too; a test failing on
-# that main head too only warns), and pushes HEAD to main. If main moves,
-# merges again and repeats the compile check when the new commits change source or build files. Speed and memory are
-# not landing checks: validation measures each batch of landings, and its bisector names the commit behind a
-# regression.
+# REMOTE_VM=VM land: land this checkout's HEAD on origin/main, building and testing on VM, the caller's own Boat VM.
+# Merges origin/main into it, checks that the merged tree builds (`remote-run true`: the incremental development build
+# on VM), runs the compatibility guard (guards.sh, its Lean-test sample against that main head) while the elaborator's
+# tests run (`cargo test --release` in elab, the fixture builds included, on VM too; a test failing on that main head
+# too only warns), and pushes HEAD to main. If main moves, merges again and repeats the compile check when the new
+# commits change source or build files. Speed and memory are not landing checks: validation measures each batch of
+# landings, and its bisector names the commit behind a regression.
 # When the landing changes the module exports' format (export-format.py), re-exports them and rebuilds the four shared
 # snapshots (export-snapshots.sh); otherwise, when it changes the snapshot's data types, rebuilds the snapshots whole
 # from the published exports (snap-rebuild.sh); in both cases with the landed elaborator, before returning. Needs a clean checkout: the guard sees what the checkout has,
@@ -14,14 +13,17 @@
 # a push rejected for another reason.
 # The whole script is one compound command, which bash reads in full before running it: an update of this file
 # (a pull, a merge) then cannot change what a running copy executes next.
+# It runs on the caller's own VM (REMOTE_VM, remote-run's), and refuses to run without one.
 {
 set -euo pipefail
-[ $# = 1 ] || { echo "usage: land VM (your own Boat VM, where the build, the guard and the tests run)" >&2; exit 2; }
-export REMOTE_VM=$1
+[ -n "${REMOTE_VM:-}" ] ||
+  { echo "land runs on your own VM: REMOTE_VM=<your VM> bench/remote/land (VM list in WORKER-RULES.md, 'Your VM')" >&2; exit 2; }
 remote=$(dirname "$(readlink -f "$0")")
 cd "$(git rev-parse --show-toplevel)"
 dirty=$(git status --porcelain)
 [ -z "$dirty" ] || { echo "land: commit or remove these first:"; echo "$dirty"; exit 1; } >&2
+# The fixture suite writes about 30 GB to /tmp: on one VM, the landings' suites run one at a time.
+fixtures=/home/agent/.remote-jobs/fixture-suite.lock
 sources='\.(rs|lean)$|(^|/)(Cargo\.(toml|lock)|build\.rs|lakefile\.(lean|toml)|lake-manifest\.json|lean-toolchain)$'
 # merge: merge origin/main into HEAD. A merge that fails leaves the checkout as it was: one that stopped on conflicts
 # is aborted, and tracked files changed since land began (land's checkout is clean then) stop it before merging.
@@ -59,7 +61,7 @@ tests_regressions() {
   echo "land: ${#failed[@]} tests failed; running them on main ${checked:0:12}" >&2
   base=$(mktemp -d /tmp/land-base.XXXXXX) base_log=$(mktemp)
   git worktree add -q --detach "$base" "$checked"
-  (cd "$base/elab" && "$remote/remote-run" cargo test --release -- --exact "${failed[@]}") > "$base_log" 2>&1 || true
+  (cd "$base/elab" && REMOTE_EXCLUSIVE=1 "$remote/remote-run" flock "$fixtures" cargo test --release -- --exact "${failed[@]}") > "$base_log" 2>&1 || true
   for t in "${failed[@]}"; do
     if grep -qxF "test $t ... FAILED" "$base_log"; then still+=("$t"); else regressed+=("$t"); fi
   done
@@ -77,7 +79,7 @@ trap 'rm -f "$err" "$tests_log"; [ -z "${tests_pid:-}" ] || kill "$tests_pid" 2>
 merge
 check
 # remote-run itself is the background job, so that stopping it (land failing or interrupted) stops the tests' job.
-(cd elab && exec "$remote/remote-run" cargo test --release > "$tests_log" 2>&1) &
+(cd elab && REMOTE_EXCLUSIVE=1 exec "$remote/remote-run" flock "$fixtures" cargo test --release > "$tests_log" 2>&1) &
 tests_pid=$!
 guard
 wait "$tests_pid" || tests_regressions || exit 1

@@ -19,10 +19,15 @@ case ${REMOTE_BUILD:-release} in
   check) ;;
   *) echo "remote-run: REMOTE_BUILD is release, check or unset" >&2; exit 2 ;;
 esac
+# On a worker's own VM (REMOTE_VM) the release build is incremental, without LTO, as the worker's own builds there
+# are, and so are the job's cargo commands (a land's `cargo test --release`): fat-LTO builds are validation's.
+dev_profile='CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_INCREMENTAL=1'
+[ -z "${REMOTE_VM:-}" ] || [ -z "${cargo:-}" ] || cargo="$dev_profile $cargo"
 # The slot: a light job (the default) shares a `shared` VM with another; a job that measures wall time or peak
-# memory takes a whole VM: REMOTE_EXCLUSIVE=1 a `worker` (16 GB), REMOTE_TYPE=xlarge a `worker-xl` (32 GB). A run of
+# memory takes a whole VM: REMOTE_EXCLUSIVE=1 a `worker` (16 GB), REMOTE_TYPE=xlarge a `worker-xl` (32 GB). With
+# REMOTE_VM=ID the job runs on the caller's own VM ID instead, outside the pool (a compile check still on a host slot). A run of
 # diverge.py, which holds its slot for an hour or more, takes a `worker` too: light jobs then do not queue behind it. The
-# dependency validation's xlarge parts (deps-part.sh) take a `deps` VM, kept for them.
+# dependency validation's mathlib part (`deps-part.sh OUT mathlib`) takes the `deps` VM, kept for it.
 case $top in
   "$HOME"/kp-wt/*) role=kernel ;;
   *) case ${REMOTE_BUILD:-release}/${REMOTE_TYPE:-}/${REMOTE_EXCLUSIVE:-} in
@@ -36,15 +41,8 @@ esac
 if [ "$role" = shared ]; then
   for a in "$@"; do case $a in diverge.py | */diverge.py) role=worker ;; esac; done
 fi
-# A worker's own VM (REMOTE_VM=ID, out of the pool: land's guard and tests run there): no lease, a job directory per
-# run, and the incremental development build without LTO, which the job's cargo commands share.
-dev_profile='CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_INCREMENTAL=1'
-if [ -n "${REMOTE_VM:-}" ]; then
-  role=own
-  cargo="$dev_profile cargo build --release -q"
-fi
-if [ "$role" = worker-xl ]; then
-  for a in "$@"; do case $a in deps-part.sh | */deps-part.sh) role=deps ;; esac; done
+if [ "$role" = worker-xl ] && [ $# = 3 ] && [ "${1##*/}" = deps-part.sh ] && [ "$3" = mathlib ]; then
+  role=deps
 fi
 sha=$(git -C "$top" rev-parse HEAD)
 key=$(echo "$top" | sha256sum | cut -c1-16)
@@ -118,8 +116,6 @@ finish() {
   # A job followed until its connection was lost (follow.py's 255) may still run: its lease is held until it ends.
   if [ -n "$held" ] && [ -n "$ran" ] && [ "$status" = 255 ] && ! is_host "$held"; then hold_until_idle "$held"
   elif [ -n "$held" ]; then vm_release "$held"; fi
-  # An own VM's run leaves no job directory behind.
-  [ "$role" != own ] || [ -z "${jobs:-}" ] || vm_ssh "$REMOTE_VM" "rm -rf $jobs" 2> /dev/null || true
   [ -z "${SHARED_PINNED:-}" ] || shared_unpin
   rm -f "${tmps[@]}"
   exit "$status"
@@ -134,7 +130,6 @@ trap 'before_command="cancelled by SIGTERM before running the command"; exit 143
 lost() {
   local vm=$held
   [ -z "${REMOTE_LOST:-}" ] || { say "the $1 was lost again; giving up"; exit 255; }
-  [ "$role" != own ] || { say "the $1 was lost with $REMOTE_VM, your own VM; run it again once it is up"; exit 255; }
   say "the $1 was lost with $vm (Boat's last reboot of it: $(bo info "$vm" | jq -r '.sandbox.lastReboot | "\(.at // "none") \(.reason // "")"')); running everything again, on another slot when the role has one"
   trap - EXIT INT TERM HUP
   vm_failed "$vm" "a remote-run $1 was lost with it"
@@ -144,30 +139,11 @@ lost() {
   rm -f "${tmps[@]}"
   REMOTE_LOST=$vm exec "$0" "${args[@]}"
 }
-if [ "$role" = own ]; then
-  id=$REMOTE_VM
-  jobs=/home/agent/.remote-jobs/own-$$
-  # One run's checkout sync, shared-data sync and build at a time on the VM (land's guard and tests start together);
-  # the next run's are then no-ops. (A lock of its own: the setup lock below is taken again inside.)
-  exec {own_lock}>> "$R/lock/$id.own"
-  flock "$own_lock"
-  # As a pool lease's setup does (vm-setup.sh): stale dependency term indexes go, and a run starts with the worker
-  # lease's minimum free (the fixture suite's /tmp alone takes some 26 GB).
-  vm_ssh "$id" bash -s <<'EOF'
-magic=$(mktemp)
-printf LEXIDX02 > $magic
-find /home/agent/leap-cache/term-index -maxdepth 1 -type f -mmin +20 -exec cmp -s -n 8 {} $magic \; -delete 2> /dev/null || true
-rm -f $magic
-EOF
-  free=$(vm_ssh "$id" "df -BG --output=avail /home/agent | tail -1 | tr -dc 0-9")
-  [ "$free" -ge 40 ] || { say "$id, your own VM, has $free GB of disk free; a run needs 40: free some and run it again"; exit 1; }
-else
-  lease_up "$role" "$key"
-  held=$LEASED
-  # The job's directories on the VM are its slot's.
-  jobs=/home/agent/.remote-jobs/slot-${LEASE_SLOT:-0}
-  id=$LEASED
-fi
+lease_up "$role" "$key"
+held=$LEASED
+# The job's directories on the VM are its slot's.
+jobs=/home/agent/.remote-jobs/slot-${LEASE_SLOT:-0}
+id=$LEASED
 say "$id ($role) for $top at ${sha:0:12}"
 # The lease's mark (its checkout; its time, the lease's start): while it stands, the disk trim of another slot's lease
 # keeps the checkout and what was used since (vm-setup.sh). vm_release removes it.
@@ -288,7 +264,6 @@ EOF
   [ "$build" != 255 ] || exit 255
   [ "$build" = 0 ] || { say "the build on $id failed"; exit 1; }
 fi
-[ -z "${own_lock:-}" ] || exec {own_lock}>&-
 
 # The environment the job inherits: the variables leap's scripts and Lean read, and those CMD hands to systemd-run
 # with -E.
@@ -300,7 +275,7 @@ for a in "$@"; do
   prev=$a
 done
 exports="export REMOTE_SHARED_GENERATION=${generation:-none}"$'\n'
-[ "$role" != own ] || exports+="export $dev_profile"$'\n'
+[ -z "${REMOTE_VM:-}" ] || exports+="export $dev_profile"$'\n'
 for v in $(echo "$vars" | sort -u); do
   [ -n "${!v+x}" ] && exports+="export $v=$(printf %q "${!v}")"$'\n'
 done
@@ -359,12 +334,8 @@ say "peak memory $(( ${peak:-0} / 1048576 )) GiB on $id ($type)"
 # A job that failed for want of disk failed through the VM: remote-run exits 255 as for a lost job, and the VM frees
 # its disk now (vm_setup) or records the failure.
 if [ "$status" != 0 ] && vm_ssh "$id" "grep -qs 'No space left on device' $J/err $J/out"; then
-  if [ "$role" = own ]; then
-    say "the job failed because $id, your own VM, ran out of disk; free some and run it again"
-  else
-    say "the job failed because $id ran out of disk, which is the VM's failure, not the job's; run it again"
-    vm_setup "$id" || vm_failed "$id" "out of disk after a job"
-  fi
+  say "the job failed because $id ran out of disk, which is the VM's failure, not the job's; run it again"
+  vm_setup "$id" || vm_failed "$id" "out of disk after a job"
   status=255
 fi
 outs=$(mktemp)
