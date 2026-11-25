@@ -36,7 +36,8 @@ part() {
   for try in 1 2; do
     s=0
     (cd "$tree" && env "$@" "$REMOTE_DIR/remote-run" bench/remote/deps-part.sh "$out" "$p" "${args[@]}") >> "$out/$p.remote.log" 2>&1 || s=$?
-    if jq -e '.complete' "$out/$p/summary.json" > /dev/null 2>&1 && [ -d "$out/$p/set" ] && [ "$s" != 255 ]; then
+    if jq -e '.complete' "$out/$p/summary.json" > /dev/null 2>&1 && [ -s "$out/$p/set/modules.txt" ] &&
+      [ -s "$out/$p/set/format" ] && [ "$s" != 255 ]; then
       dedupe "$out/$p/set"
       touch "$out/$p.done"
       # The dashboard's Aeneas end to end reads parts as they complete.
