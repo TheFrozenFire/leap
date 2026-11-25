@@ -106,13 +106,100 @@ pub(super) fn with_caller<C: Core, T>(rt: &mut Rt<MetaHost<C>>, term: O, core: O
     Ok(result)
 }
 
+/// The Lean macro stacks of the last frame: the stack of each prefix of the native expansions over the base, one
+/// reference held each. A frame's stack shares the nodes of the expansions it has in common with the last one, by
+/// identity: the same syntax over the same base and source.
+#[derive(Default)]
+pub(super) struct MacroStacks {
+    base: Option<Rc<State>>,
+    source: usize,
+    nodes: Vec<((Syntax, Syntax), O)>,
+}
+
+impl MacroStacks {
+    pub(super) fn clear(&mut self) {
+        for (_, o) in self.nodes.drain(..) {
+            dec(o);
+        }
+        self.base = None;
+    }
+}
+
+impl Drop for MacroStacks {
+    fn drop(&mut self) { self.clear(); }
+}
+
+fn same_syntax(a: &Syntax, b: &Syntax) -> bool {
+    Rc::ptr_eq(&a.0, &b.0) && a.1 == b.1
+}
+
 /// The macro stack of a new interpreted frame, owned by the caller.
 pub(super) fn macro_stack<C: Core>(rt: &mut Rt<MetaHost<C>>) -> O {
     let reader = rt.elab().term_reader.clone();
-    let mut stack = reader.macros.as_ref().map_or(bx(0), |base| { inc(base.0); base.0 });
-    for (before, after) in reader.expansions.iter() {
+    let source = rt.host.source as usize;
+    let memo = &mut rt.host.macro_stacks;
+    let same_base = match (&memo.base, &reader.macros) {
+        (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    };
+    if !same_base || memo.source != source {
+        memo.clear();
+        memo.base = reader.macros.clone();
+        memo.source = source;
+    }
+    let kept = memo.nodes.iter().zip(reader.expansions.iter())
+        .take_while(|(((b, a), _), (before, after))| same_syntax(b, before) && same_syntax(a, after)).count();
+    for (_, o) in memo.nodes.drain(kept..) {
+        dec(o);
+    }
+    let mut stack = match memo.nodes.last() {
+        Some(&(_, o)) => o,
+        None => reader.macros.as_ref().map_or(bx(0), |base| base.0),
+    };
+    inc(stack);
+    for (before, after) in reader.expansions.iter().skip(kept) {
         let entry = syntax::mk(0, &[syntax::to_lean(&mut rt.host, before), syntax::to_lean(&mut rt.host, after)]);
         stack = syntax::mk(1, &[entry, stack]);
+        inc(stack);
+        rt.host.macro_stacks.nodes.push(((before.clone(), after.clone()), stack));
     }
     stack
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::elab::Elab;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn frames_share_the_macro_stack_of_their_common_expansions() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.set_test_elab(&mut elab);
+            let rt = &mut layer.rt;
+            let (a, b, c) = (Syntax::atom("a"), Syntax::atom("b"), Syntax::atom("c"));
+            rt.elab().term_reader.expansions.push_back((a.clone(), b.clone()));
+            let one = macro_stack(rt);
+            let again = macro_stack(rt);
+            assert_eq!(one, again);
+            rt.elab().term_reader.expansions.push_back((b.clone(), c.clone()));
+            let two = macro_stack(rt);
+            assert_eq!(unsafe { ctor_get(two, 1) }, one);
+            // Equal syntax that is another object converts again.
+            rt.elab().term_reader.expansions.pop_back();
+            rt.elab().term_reader.expansions.pop_back();
+            rt.elab().term_reader.expansions.push_back((Syntax::atom("a"), b));
+            let other = macro_stack(rt);
+            assert_ne!(other, one);
+            assert_eq!(rt.host.macro_stacks.nodes.len(), 1);
+            for o in [one, again, two, other] { dec(o); }
+            rt.host.macro_stacks.clear();
+            rt.host.set_test_elab(std::ptr::null_mut());
+        }).unwrap().join().unwrap();
+    }
 }
