@@ -98,7 +98,7 @@ enum Undo {
 /// The renaming from stock's names to ours, made as the comparison meets them: an auxiliary name may map to any one
 /// auxiliary name, every other name to itself, and no two names to the same, except stock's structurally identical
 /// copies of one auxiliary declaration, which may map to a single one of ours.
-struct Renaming<'a> {
+struct Renaming<'a, 'p> {
     st: &'a Store,
     /// Stock's constants by name.
     stock: &'a FxHashMap<Name, &'a Const>,
@@ -114,7 +114,7 @@ struct Renaming<'a> {
     seen: FxHashSet<(Expr, Expr)>,
     trail: Vec<Undo>,
     /// Which subterms of our definitions' values are proofs, free as a theorem's proof is.
-    proofs: Proofs<'a>,
+    proofs: Proofs<'p>,
 }
 
 /// A step from a term of ours to one of its subterms.
@@ -146,7 +146,7 @@ struct Visit {
     todo: usize,
 }
 
-impl<'a> Renaming<'a> {
+impl<'a, 'p> Renaming<'a, 'p> {
     fn rollback(&mut self, to: usize) {
         while self.trail.len() > to {
             match self.trail.pop().expect("an entry") {
@@ -202,7 +202,7 @@ impl<'a> Renaming<'a> {
         let mut r = Renaming::new(self.st, self.stock, self.aux_thms, None);
         r.difference(x, y).is_none()
     }
-    fn new(st: &'a Store, stock: &'a FxHashMap<Name, &'a Const>, aux_thms: &'a [FxHashSet<Name>; 2], proofs: Proofs<'a>) -> Self {
+    fn new(st: &'a Store, stock: &'a FxHashMap<Name, &'a Const>, aux_thms: &'a [FxHashSet<Name>; 2], proofs: Proofs<'p>) -> Self {
         Renaming { st, stock, aux_thms, map: FxHashMap::default(), inv: FxHashMap::default(), binders: FxHashMap::default(), binders_inv: FxHashMap::default(), seen: FxHashSet::default(), trail: Vec::new(), proofs }
     }
     /// The auxiliary theorem `e` applies, if any.
@@ -1053,7 +1053,7 @@ fn term_difference_in(st: Store, reference: &crate::env::Env, stock: &[u8], ours
     serde_json::Value::Null
 }
 
-fn diagnostic_name(r:&mut Renaming<'_>, a:Name, b:Name, corpus:bool, local:&FxHashSet<Name>)->bool {
+fn diagnostic_name(r:&mut Renaming<'_, '_>, a:Name, b:Name, corpus:bool, local:&FxHashSet<Name>)->bool {
     if !corpus {return r.name(a,b)}
     if let Some(&mapped)=r.map.get(&a) {return mapped==b}
     if a!=b && !(local.contains(&b) && auxiliary(&r.st.names,a) && auxiliary(&r.st.names,b)) {return false}
@@ -1061,7 +1061,7 @@ fn diagnostic_name(r:&mut Renaming<'_>, a:Name, b:Name, corpus:bool, local:&FxHa
     r.map.insert(a,b);r.inv.insert(b,a);true
 }
 
-fn locate_term(r: &mut Renaming<'_>, a: Expr, b: Expr, corpus: bool, local: &FxHashSet<Name>, path: &mut Vec<String>) -> Option<(Expr, Expr, &'static str)> {
+fn locate_term(r: &mut Renaming<'_, '_>, a: Expr, b: Expr, corpus: bool, local: &FxHashSet<Name>, path: &mut Vec<String>) -> Option<(Expr, Expr, &'static str)> {
     if !r.seen.insert((a,b)) { return None }
     if r.aux_proof(a,0).is_some() && r.aux_proof(b,1).is_some() { return None }
     let mut children = Vec::new();
