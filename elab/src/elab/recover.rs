@@ -149,6 +149,16 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Lean's `throwOrLogErrorAt` of a structured message.
+    pub(crate) fn throw_or_log_msg_at(&mut self, r: &Syntax, msg: MsgData) -> R<()> {
+        let msg = self.msg(msg);
+        if self.tactic_recover {
+            self.log_at(r, super::log::Severity::Error, msg)
+        } else {
+            self.with_ref(r, |_| Err(crate::meta::Ex::Error(msg)))
+        }
+    }
+
     /// Lean's `throwTacticEx tactic g msg`: `Tactic `tactic` failed: msg` with the goal.
     pub(crate) fn throw_tactic_ex<T>(&mut self, tactic: &str, g: u32, msg: MsgData) -> R<T> {
         self.throw_msg(MsgData::tactic_ex(tactic, g, msg))

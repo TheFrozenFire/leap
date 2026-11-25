@@ -581,8 +581,10 @@ def throwAppAmbiguity (interpretations : Array MessageData) : MetaM Unit := do
 
 /-- Construct a native edit using Lean's source ranges and pretty printer. -/
 def nativeHintSuggestion (replacement : Lean.Meta.Tactic.TryThis.SuggestionText) (span? : Option (Nat × Nat))
-    (previewSpan? : Option Syntax) (title? : Option String) (label? : Option Name) (noDiff : Bool) : Hint.Suggestion := {
+    (previewSpan? : Option Syntax) (title? : Option String) (label? : Option Name) (noDiff : Bool)
+    (preInfo? : Option String) : Hint.Suggestion := {
   previewSpan?
+  preInfo?
   suggestion := replacement
   span? := span?.map fun (start, stop) => Syntax.ofRange ⟨⟨start⟩, ⟨stop⟩⟩
   toCodeActionTitle? := match title?, label? with
