@@ -155,6 +155,17 @@ impl Meta {
         }
         self.branch_take_up(c.name);
     }
+    /// `c`, the module's checked constant of its name, in place of the installation the module's elaboration had
+    /// (a refused declaration's preliminary constant): the modules after it see `c`.
+    pub fn install_checked_const(&mut self, c: Const) {
+        let old = self.env.index_of(c.name).expect("the module's constant of the name");
+        let i = self.env.push_repeated(c.clone());
+        self.env.unlist(c.name, |j| j != old);
+        if let Some(modules) = &mut self.modules {
+            modules.replace_const(old, i, &c);
+        }
+        self.environment_generation += 1;
+    }
     /// Take up `c`, a constant the current module realizes, as the environment's constant of its name when a module
     /// its environment has added an identical one (Lean merges such realizations on import), exported as `export`:
     /// whether it did. Identical as Lean's `subsumesInfo` has it: the same universe parameters and kind, types

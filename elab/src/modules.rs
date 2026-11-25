@@ -1056,6 +1056,18 @@ impl Modules {
             self.axioms.insert(i as u32, Const { kind: Kind::Axiom, ..c.clone() });
         }
     }
+    /// The environment's `i`-th constant, `c`, just added, is the `old`-th constant's module's in its place, exported
+    /// as that one is: the `old`-th is none of the module's constants.
+    pub fn replace_const(&mut self, old: usize, i: usize, c: &Const) {
+        let m = self.of_const[old];
+        let export = *self.form.get(old).expect("a noted constant");
+        self.push_const(m, i, c, export);
+        let mut kept = crate::shared::AppendVec::default();
+        for &j in self.by_module[&m].iter().filter(|&&j| j as usize != old) {
+            kept.push(j);
+        }
+        self.by_module.insert(m, kept);
+    }
     /// Slots allocated on other environment branches have no declaration in this branch.
     pub(crate) fn reserve_constants(&mut self, len: usize) {
         while self.of_const.len() < len {
