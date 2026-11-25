@@ -173,7 +173,8 @@ fn build_with(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pa
     let mut memory = lanes.is_none().then(|| super::memory::Tracker::start(out, recovery.replaying()));
     // Bootstrap the kernel before retaining the elaborator's imported environment and parser state.
     let kernel_start = crate::instr::count_with_workers();
-    let mut kernel_worker = if crate::tactic_dump::enabled() || lanes.is_some() { None } else {
+    // A probe checks too: Lean code that catches the kernel's refusal of a declaration takes another path.
+    let mut kernel_worker = if lanes.is_some() { None } else {
         let worker = crate::kernel::worker::BuildKernel::start();
         if let Err(e) = &worker { eprintln!("kernel check: {e}"); }
         Some(worker)
