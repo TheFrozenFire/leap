@@ -866,6 +866,13 @@ fn check_project(files: &[(&str, &str)]) -> Project {
     project
 }
 
+/// A synchronous `addDecl` of a decidability instance applied to its arguments in the wrong order is refused, as
+/// stock refuses it, for a concrete instance and for an instance hypothesis over a relation; in order, it is accepted.
+#[test]
+fn swapped_decidability_arguments_are_refused() {
+    check_project(&[("CompPoly", include_str!("fixtures/decidable_swapped_arguments.lean"))]);
+}
+
 /// `set_option genSizeOfSpec false` keeps the `SizeOf` instance and leaves out the constructors' `sizeOf_spec`
 /// theorems, as stock's `mkSizeOfInstances` does.
 #[test]
