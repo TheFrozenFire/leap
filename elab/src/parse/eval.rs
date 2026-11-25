@@ -49,6 +49,9 @@ pub enum Head {
     Ctor(Name),
     Rec(Name),
     Prim(Prim, u8),
+    /// The implementation of a `partial def` whose value, applied to all its arguments (the `u8`), is a parser
+    /// function (`partial_app`).
+    Partial(Name, u8),
 }
 
 /// The primitives: Lean's parser combinators (`P...`), the `ParserFn`s parsers are made of (`F...`), and the
@@ -302,6 +305,7 @@ struct Known {
     anon: Name,
     parser: Name,
     trailing_parser: Name,
+    parser_fn: Name,
     parser_mk: Name,
     bool_true: Name,
     bool_false: Name,
@@ -327,6 +331,9 @@ pub struct Eval<'a, 'b> {
     stack: Vec<Name>,
     /// The other declarations being unfolded, innermost last.
     trail: Vec<Name>,
+    /// The applications of `partial def` implementations being evaluated, innermost last, each with the node of the
+    /// parser function it defines.
+    partials: Vec<(Name, Vec<Th>, Pid)>,
     /// The parser declarations that could not be read, with the reason.
     pub failures: Vec<(Name, String)>,
 }
@@ -344,6 +351,7 @@ impl Builtins {
             anon: names.of("Lean.Name.anonymous"),
             parser: names.of("Lean.Parser.Parser"),
             trailing_parser: names.of("Lean.Parser.TrailingParser"),
+            parser_fn: names.of("Lean.Parser.ParserFn"),
             parser_mk: names.of("Lean.Parser.Parser.mk"),
             bool_true: names.of("Bool.true"),
             bool_false: names.of("Bool.false"),
@@ -375,7 +383,7 @@ impl Memo {
 impl<'a, 'b> Eval<'a, 'b> {
     pub fn new(src: &'a mut Src<'b>, g: &'a mut Graph, k: &'a Kinds, memo: &'a mut Memo) -> Eval<'a, 'b> {
         let builtins = memo.builtins.get_or_init(|| Builtins::new(src.names_mut()));
-        Eval { src, g, k, prims: &builtins.prims, kn: &builtins.known, consts: &mut memo.consts, stack: Vec::new(), trail: Vec::new(), failures: Vec::new(), text: "".into() }
+        Eval { src, g, k, prims: &builtins.prims, kn: &builtins.known, consts: &mut memo.consts, stack: Vec::new(), trail: Vec::new(), partials: Vec::new(), failures: Vec::new(), text: "".into() }
     }
 
     fn val(v: V) -> Th {
@@ -453,9 +461,18 @@ impl<'a, 'b> Eval<'a, 'b> {
     fn apply_all(&mut self, env: &Rc<Vec<Th>>, f: Expr, args: &[Expr]) -> R<V> {
         let mut v = self.eval(env, f)?;
         for &a in args {
-            v = self.apply(v, Self::lazy(env, a))?;
+            v = self.apply(v, self.arg(env, a)?)?;
         }
         Ok(v)
+    }
+
+    /// The thunk of argument `a`: a variable's own, which keeps an argument the same value across calls
+    /// (`partial_app`), or a new one.
+    fn arg(&self, env: &Rc<Vec<Th>>, a: Expr) -> R<Th> {
+        match self.src.ex().get(a) {
+            E::BVar(i) => Ok(env.get(env.len().wrapping_sub(1 + i as usize)).ok_or("loose bound variable")?.clone()),
+            _ => Ok(Self::lazy(env, a)),
+        }
     }
 
     /// The number of arguments of `c` when it is a function to parsers.
@@ -540,6 +557,8 @@ impl<'a, 'b> Eval<'a, 'b> {
             Rec,
             Erased,
             Def(Expr, bool),
+            /// The implementation of a `partial def` to parser functions: its name, value and number of parameters.
+            Partial(Name, Expr, u8),
             Opaque,
         }
         let c = self.src.env().get(n).ok_or_else(|| format!("unknown constant {}", self.src.names().display(n)))?;
@@ -547,8 +566,22 @@ impl<'a, 'b> Eval<'a, 'b> {
             Kind::Ctor { .. } => Of::Ctor,
             Kind::Rec { .. } => Of::Rec,
             Kind::Induct { .. } | Kind::Thm { .. } | Kind::Axiom | Kind::Quot(_) => Of::Erased,
+            Kind::Def { value, partial: true, .. } if let Some(k) = self.parser_fn_params(c.ty) => Of::Partial(n, *value, k),
             Kind::Def { value, .. } => Of::Def(*value, matches!(self.src.ex().get(c.ty), E::Const(t, _) if t == self.kn.parser || t == self.kn.trailing_parser)),
             Kind::Opaque { .. } => Of::Opaque,
+        };
+        // A `partial def`'s implementation is its `_unsafe_rec` declaration.
+        let of = match of {
+            Of::Opaque => {
+                let imp = self.src.names_mut().mk(n, Part::Str(self.kn.unsafe_rec));
+                let Some(c) = self.src.env().get(imp) else { return Err(format!("opaque {}", self.src.names().display(n))) };
+                let Some(value) = c.value() else { return Err(format!("opaque {}", self.src.names().display(n))) };
+                match self.parser_fn_params(c.ty) {
+                    Some(k) => Of::Partial(imp, value, k),
+                    None => Of::Def(value, false),
+                }
+            }
+            of => of,
         };
         let v = match of {
             Of::Ctor => {
@@ -569,14 +602,9 @@ impl<'a, 'b> Eval<'a, 'b> {
                 self.trail.pop();
                 v.map_err(|e| if e.contains(" in ") { e } else { format!("{e} in {}", self.src.names().display(n)) })?
             }
-            Of::Opaque => {
-                // A `partial def`'s implementation is its `_unsafe_rec` declaration.
-                let imp = self.src.names_mut().mk(n, Part::Str(self.kn.unsafe_rec));
-                match self.src.env().get(imp).and_then(|c| c.value()) {
-                    Some(v) => self.eval(&Rc::new(Vec::new()), v)?,
-                    None => return Err(format!("opaque {}", self.src.names().display(n))),
-                }
-            }
+            Of::Partial(imp, value, 0) => self.partial_app(imp, value, Vec::new())?,
+            Of::Partial(imp, _, k) => V::App(Head::Partial(imp, k), Rc::new(Vec::new())),
+            Of::Opaque => unreachable!(),
         };
         self.consts.insert(n, v.clone());
         Ok(v)
@@ -622,11 +650,63 @@ impl<'a, 'b> Eval<'a, 'b> {
                         if args.len() == arity as usize { self.prim(p, args) } else { Ok(V::App(h, Rc::new(args))) }
                     }
                     Head::Rec(r) => self.recursor(r, args),
+                    Head::Partial(imp, k) => {
+                        if args.len() == k as usize {
+                            let value = self.src.env().get(imp).and_then(|c| c.value()).ok_or("partial def without a value")?;
+                            self.partial_app(imp, value, args)
+                        } else {
+                            Ok(V::App(h, Rc::new(args)))
+                        }
+                    }
                     Head::Ctor(_) => Ok(V::App(h, Rc::new(args))),
                 }
             }
             V::Erased => Ok(V::Erased),
             _ => Err("application of a non-function".into()),
+        }
+    }
+
+    /// The number of parameters of a function of type `ty` to parser functions (`ParserFn`, a function itself).
+    fn parser_fn_params(&self, mut ty: Expr) -> Option<u8> {
+        let mut n = 0u8;
+        while let E::Pi(_, _, _, b) = self.src.ex().get(ty) {
+            ty = b;
+            n = n.checked_add(1)?;
+        }
+        matches!(self.src.ex().get(ty), E::Const(t, _) if t == self.kn.parser_fn).then_some(n)
+    }
+
+    /// `partial def` implementation `imp`, whose value is a parser function, applied to all its arguments `args`. In
+    /// Lean the parser function is a closure that calls `imp` again only when it runs, so a definition may refer to
+    /// itself through it (`Lake.Toml.recNodeFn`). Here the application under the same arguments while it is being
+    /// evaluated is the node of the parser function it defines, as a parser declaration is to its own definition.
+    fn partial_app(&mut self, imp: Name, value: Expr, args: Vec<Th>) -> R<V> {
+        let same = |a: &[Th]| a.len() == args.len() && a.iter().zip(&args).all(|(x, y)| Rc::ptr_eq(x, y));
+        if let Some(&(_, _, hole)) = self.partials.iter().rev().find(|(n, a, _)| *n == imp && same(a)) {
+            return Ok(V::Fn(hole));
+        }
+        let hole = self.g.add(P::Hole(imp));
+        self.partials.push((imp, args.clone(), hole));
+        self.trail.push(imp);
+        let r = (|| {
+            let mut f = self.eval(&Rc::new(Vec::new()), value)?;
+            for a in args {
+                f = self.apply(f, a)?;
+            }
+            Ok(f)
+        })();
+        self.trail.pop();
+        self.partials.pop();
+        match r {
+            Ok(V::Fn(p)) => {
+                self.g.set(hole, P::Alias(p));
+                Ok(V::Fn(hole))
+            }
+            // A function of its own, or a failure: no parser function refers to the node it would have defined.
+            r => {
+                self.g.set(hole, P::Unsupported(imp));
+                r
+            }
         }
     }
 
@@ -1160,6 +1240,7 @@ impl<'a, 'b> Eval<'a, 'b> {
             V::App(Head::Ctor(c), a) => format!("{} applied to {}", self.src.names().display(*c), a.len()),
             V::App(Head::Rec(c), a) => format!("{} applied to {}", self.src.names().display(*c), a.len()),
             V::App(Head::Prim(p, _), a) => format!("{p:?} applied to {}", a.len()),
+            V::App(Head::Partial(c, _), a) => format!("{} applied to {}", self.src.names().display(*c), a.len()),
             V::Erased => "erased".into(),
         }
     }
