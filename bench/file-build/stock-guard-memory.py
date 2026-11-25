@@ -60,7 +60,7 @@ def measure(out, p):
                  '_', LEAP / 'target/release/leap-elab', 'measure-memory', tree, lake, '--old', '--no-cache', 'build', *mods], cwd=build, env=env, stdout=f, stderr=subprocess.STDOUT).returncode
         if status != 0:
             raise SystemExit(f'stock-guard-memory.py: the stock build of {p}\'s guard closure failed (see {log})')
-        value, millis = map(int, peak.read_text().split())
+        value, millis = map(int, peak.read_text().split()[:2])
         pss = json.loads((tree / 'memory.json').read_text())['peakPss']
     cpu = next(l.split(':', 1)[1].strip() for l in Path('/proc/cpuinfo').read_text().splitlines() if l.startswith('model name'))
     result = {'key': key(p), 'targets': mods, 'peakPss': pss, 'peakCgroup': value, 'peakCgroupMillis': millis,
