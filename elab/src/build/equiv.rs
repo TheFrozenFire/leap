@@ -5,7 +5,8 @@
 //! component starting with `_`), names a matcher or private `unsafe` term helper (or a declaration nested under one),
 //! or carries macro scopes. Such names compare up to one injective renaming per module, and one present on one side
 //! only does not count. A binder name with macro scopes, which no other declaration
-//! refers to, compares up to an injective renaming of its own declaration. The constants compare in their universe parameters, kinds and
+//! refers to, compares up to a renaming of its own declaration that pairs no two of stock's with one of ours; one of
+//! stock's pairs with several of ours only when they differ from each other in their last macro scope alone. The constants compare in their universe parameters, kinds and
 //! fields, types, and values for all but theorems; the auxiliary theorems definition bodies use are proofs, free as a
 //! theorem's proof is, their statements included. Stock's structurally identical copies of an auxiliary
 //! declaration may map to a single one of ours. The elaboration-data records (`TermElab.lean meta`) must be the same
@@ -182,14 +183,30 @@ impl<'a> Renaming<'a> {
             _ => None,
         }
     }
-    /// Binder names: equal, or both with macro scopes and paired by the declaration's renaming.
+    /// Binder names: equal, or both with macro scopes and paired by the declaration's renaming. One of stock's may pair
+    /// with several of ours that differ from each other only in their last macro scope: binders an import's terms bring
+    /// carry that module's macro-scope counters, and two imports that share one of stock's need not share ours. Two of
+    /// stock's never pair with one of ours.
     fn binder(&mut self, a: Name, b: Name) -> bool {
         let names = &self.st.names;
         if !(names.has_macro_scopes(a) && names.has_macro_scopes(b)) {
             return a == b;
         }
         if let Some(&m) = self.binders.get(&a) {
-            return m == b;
+            if m == b {
+                return true;
+            }
+            if scope_key(names, m) != scope_key(names, b) {
+                return false;
+            }
+            return match self.binders_inv.get(&b) {
+                Some(&x) => x == a,
+                None => {
+                    self.binders_inv.insert(b, a);
+                    self.trail.push(Undo::BinderInv(b));
+                    true
+                }
+            };
         }
         if self.binders_inv.contains_key(&b) {
             return false;
@@ -1325,5 +1342,26 @@ mod diagnostic_tests {
         let renamed = st.app(c, d);
         assert_eq!(first_difference(&st, stock, collapsed), Some((b, c)));
         assert_eq!(first_difference(&st, stock, renamed), None);
+    }
+
+    #[test]
+    fn one_hygienic_binder_name_of_stock_pairs_with_ours_of_other_last_macro_scopes() {
+        let mut st = Store::empty();
+        let x = st.names.of("x._@.Imported._hyg");
+        let y = st.names.of("y._@.Imported._hyg");
+        let [p, s, q, r] = [11, 12, 21, 20].map(|i| st.names.num(x, i));
+        let other = st.names.num(y, 20);
+        let prop = st.prop();
+        let body = st.bvar(0);
+        let [p, s, q, r, other] = [p, s, q, r, other].map(|n| st.lam(n, crate::expr::BI::Default, prop, body));
+        let [shared, distinct, split, collapsed, foreign] = [(p, p), (p, s), (q, r), (q, q), (q, other)].map(|(f, a)| st.app(f, a));
+        let t = st.names.of("t");
+        let axiom = |ty| Const { name: t, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false };
+        let differs = |stock, ours| declarations(&st, &[axiom(stock)], &[axiom(ours)], &[]).first_difference(&st.names);
+        // One of stock's, ours split by their last macro scope: the same.
+        assert_eq!(differs(shared, split), None);
+        // Two of stock's as one of ours, or ours of another name: different.
+        assert!(differs(distinct, collapsed).is_some());
+        assert!(differs(shared, foreign).is_some());
     }
 }
