@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# deps-daily.sh [SHA]: run or resume the daily dependency validation.
+# deps-daily.sh [SHA]: run or resume the daily dependency validation. An unfinished run resumes when it is of main's
+# head and started today; otherwise it is marked abandoned and a run of main's head starts.
 set -euo pipefail
 repo=$HOME/code/leap
 d=$HOME/code/leap-scratch/validate-deps
@@ -13,8 +14,18 @@ tree=$HOME/code/leap-deps
 git -C "$repo" fetch -q origin
 resume=false
 if [ "$#" = 0 ] && [ -s "$pending" ] && [ ! -e "$(cat "$pending")/finished" ]; then
-  resume=true
-  out=$(cat "$pending")
+  old=$(cat "$pending")
+  started=${old##*/}
+  if [ "$(cat "$old/revision")" = "$(git -C "$repo" rev-parse origin/main)" ] && [ "${started%%-*}" = "$(date +%m%d)" ]; then
+    resume=true
+  else
+    say "abandoning the unfinished dependency validation $old"
+    touch "$old/abandoned"
+    unlink "$pending"
+  fi
+fi
+if "$resume"; then
+  out=$old
   sha=$(cat "$out/revision")
   export REMOTE_SHARED_GENERATION=$(cat "$out/generation")
 else
