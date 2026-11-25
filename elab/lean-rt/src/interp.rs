@@ -1109,7 +1109,8 @@ impl<H: Host> Rt<H> {
 
     fn inline_body_of(&mut self, g: u32) -> Option<Code> {
         let fun = &self.fns[g as usize];
-        if !matches!(fun.kind, Kind::Ir) || core_builtin(fun.name).is_some() {
+        // A callee with native code runs faster called than interpreted inline.
+        if !matches!(fun.kind, Kind::Ir) || core_builtin(fun.name).is_some() || fun.native.is_some() {
             return None;
         }
         let h = fun.head.as_ref()?;

@@ -2,7 +2,8 @@
 # land: land this checkout's HEAD on origin/main. Merges origin/main into it, checks that the merged tree compiles
 # (`REMOTE_BUILD=check remote-run true`: cargo check of elab and lean-meta's lake build, on the checkout's own slot,
 # whose builds are warm), measures the project guards against that main head while the elaborator's tests run
-# (`cargo test --release` in elab, the fixture builds included, on a VM of its own: they write many GB), and pushes HEAD to main. If main moves,
+# (`cargo test --release` in elab, the fixture builds included, on a VM of its own: they write many GB; a test failing
+# on that main head too only warns), and pushes HEAD to main. If main moves,
 # merges again and repeats the compile check when the new commits change source or build files. The guard measures
 # the landing against its base; validation measures the combined effect of concurrent landings.
 # When the landing changes the module exports' format (export-format.py), re-exports them and rebuilds the four shared
@@ -32,6 +33,33 @@ guard() {
   "$PWD/bench/file-build/guards.sh" "$checked" ||
     { echo "land: the compatibility and performance guard failed (above)" >&2; exit 1; }
 }
+# tests_regressions: after the candidate's tests failed, its failing tests run on the main head it merged (a worktree
+# of its own); land fails on a test that passes there or does not exist there, and warns of those failing there too,
+# so that a test red on main blocks no landing.
+tests_regressions() {
+  local failed t base base_log regressed=() still=()
+  mapfile -t failed < <(sed -n 's/^test \(.*\) \.\.\. FAILED$/\1/p' "$tests_log" | sort -u)
+  if [ "${#failed[@]}" = 0 ]; then
+    tail -40 "$tests_log"
+    echo "land: the elaborator's tests did not build or run (above); fix them and run land again" >&2
+    return 1
+  fi
+  echo "land: ${#failed[@]} tests failed; running them on main ${checked:0:12}" >&2
+  base=$(mktemp -d /tmp/land-base.XXXXXX) base_log=$(mktemp)
+  git worktree add -q --detach "$base" "$checked"
+  (cd "$base/elab" && REMOTE_EXCLUSIVE=1 "$remote/remote-run" cargo test --release -- --exact "${failed[@]}") > "$base_log" 2>&1 || true
+  for t in "${failed[@]}"; do
+    if grep -qxF "test $t ... FAILED" "$base_log"; then still+=("$t"); else regressed+=("$t"); fi
+  done
+  git worktree remove --force "$base"
+  rm -f "$base_log"
+  [ "${#still[@]}" = 0 ] || echo "land: warning: these tests fail on main ${checked:0:12} too: ${still[*]}" >&2
+  [ "${#regressed[@]}" = 0 ] || {
+    grep -E '^test .* FAILED$|panicked at' "$tests_log" | head -40
+    echo "land: these tests pass on main (or are new) and fail here: ${regressed[*]}; fix them and run land again" >&2
+    return 1
+  }
+}
 err=$(mktemp) tests_log=$(mktemp)
 trap 'rm -f "$err" "$tests_log"; [ -z "${tests_pid:-}" ] || kill "$tests_pid" 2> /dev/null || true' EXIT
 merge
@@ -40,7 +68,7 @@ check
 (cd elab && REMOTE_EXCLUSIVE=1 exec "$remote/remote-run" cargo test --release > "$tests_log" 2>&1) &
 tests_pid=$!
 guard
-wait "$tests_pid" || { tail -40 "$tests_log"; echo "land: the elaborator's tests failed (above); fix them and run land again" >&2; exit 1; }
+wait "$tests_pid" || tests_regressions || exit 1
 tests_pid=
 while ! git push -q origin HEAD:main 2> "$err"; do
   git fetch -q origin

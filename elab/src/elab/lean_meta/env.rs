@@ -191,7 +191,7 @@ impl Drop for State {
 
 /// Extension roots owned by the module environment. A realization retains the same
 /// persistent map. Replacing one entry leaves the other roots and all older views shared.
-type ExtensionStates = im::HashMap<usize, State>;
+type ExtensionStates = im::HashMap<usize, State, rustc_hash::FxBuildHasher>;
 
 struct Version {
     index: usize,
@@ -507,11 +507,11 @@ pub struct Exts {
     ordered_entries: FxHashMap<(u32, usize, EntrySource), OrderedEntries>,
     /// The header-sized table shared by extensions with no entries in any import.
     empty_import_entries: Option<State>,
-    versions: Vec<im::HashMap<usize, State>>,
+    versions: Vec<ExtensionStates>,
     /// Slots whose last environment reference has been released.
     free_versions: Vec<usize>,
     /// Retired version slots share one empty trie.
-    empty_version: im::HashMap<usize, State>,
+    empty_version: ExtensionStates,
     checked_extensions: rustc_hash::FxHashSet<usize>,
     /// Environment objects by module, of the current constants epoch.
     pub envs: FxHashMap<u32, State>,
@@ -744,7 +744,7 @@ impl Exts {
         unsafe { alloc_external_owned(K_EXTS, payload as usize, drop_version) }
     }
 
-    fn push_version(&mut self, states: im::HashMap<usize, State>, scope: usize) -> O {
+    fn push_version(&mut self, states: ExtensionStates, scope: usize) -> O {
         let collect = self.dead_versions.borrow().len() >= 64;
         if collect { self.collect_versions(); }
         // The states come from versions read (`sync_version`) or from the module's: they hold its records so far.
@@ -3732,22 +3732,46 @@ pub(super) fn hold_logged<C: Core>(rt: &mut Rt<H<C>>, versions: &[usize]) {
 }
 
 /// The `RecordEntry`s of the current module's records logged after revision `since`, in order.
-pub(super) fn recent_entries<C: Core>(rt: &mut Rt<H<C>>, since: usize) -> R<State> {
+/// The `RecordEntry`s of the current module's records logged after revision `since`, in order, and those of them
+/// whose records environment `env` (borrowed) holds (`holds_records`).
+pub(super) fn recent_entries<C: Core>(rt: &mut Rt<H<C>>, since: usize, env: O) -> R<(State, State)> {
     let module = rt.elab().module;
-    let recs = super::records_after(&rt.elab().m.st_ref().names.display(module), since);
-    let mut out = Vec::new();
+    let name = rt.elab().m.st_ref().names.display(module).to_string();
+    let recs = super::records_after(&name, since);
+    let (mut all, mut held) = (Vec::new(), Vec::new());
     if !recs.is_empty() {
+        let holds = holds_records(rt, env, &name, since)?;
         let env_root = environment(rt, module)?;
         for rec in &recs {
             let es = State(record_entries(rt, env_root.0, rec)?);
+            let in_env = holds(rec.id);
             for k in 0..unsafe { array_size(es.0) } {
                 let e = unsafe { array_get(es.0, k) };
                 inc(e);
-                out.push(e);
+                all.push(e);
+                if in_env {
+                    inc(e);
+                    held.push(e);
+                }
             }
         }
     }
-    Ok(State(lean_rt::prims::array::mk_array(&out)))
+    let array = lean_rt::prims::array::mk_array;
+    Ok((State(array(&all)), State(array(&held))))
+}
+
+/// Which of module `module`'s records logged after revision `since` environment `env` (borrowed) holds, by id: a
+/// version of the running context holds those through its revision (`sync_version`), and a frozen environment of
+/// another context (a message's, a saved branch's) those of that context's log when it was frozen.
+fn holds_records<C: Core>(rt: &mut Rt<H<C>>, env: O, module: &str, since: usize) -> R<impl Fn(u64) -> bool + use<C>> {
+    let v = exts_version(env_exts(env)?)?;
+    let frozen = v & realize::FROZEN != 0 && v & !realize::FROZEN != rt.host.exts.realizations.active();
+    let ids: Option<rustc_hash::FxHashSet<u64>> = frozen.then(|| realize::context_record_ids(rt, v & !realize::FROZEN, module, since));
+    let through = if v == 0 || v & realize::FROZEN != 0 { usize::MAX } else {
+        sync_version(rt, v)?;
+        rt.host.exts.version_records[v - 1]
+    };
+    Ok(move |id: u64| match &ids { Some(ids) => ids.contains(&id), None => id as usize <= through })
 }
 
 /// A saved journal owns the Lean objects that cannot be reconstructed from a native record.
@@ -4934,7 +4958,7 @@ fn set_version<C: Core>(rt: &mut Rt<H<C>>, exts: O, ext: O, s: O) -> R<O> {
     let v = exts_version(exts)?;
     sync_version(rt, v)?;
     let scope = realize::extension_scope(rt, v);
-    let mut m = if v == 0 || v & (1 << 63) != 0 { im::HashMap::new() } else { rt.host.exts.versions[v - 1].clone() };
+    let mut m = if v == 0 || v & (1 << 63) != 0 { ExtensionStates::default() } else { rt.host.exts.versions[v - 1].clone() };
     m.insert(ext_idx(ext), State(s));
     Ok(rt.host.exts.push_version(m, scope))
 }
