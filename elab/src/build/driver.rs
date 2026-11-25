@@ -187,7 +187,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         instructions
     } else { 0 };
     let mut phase = crate::instr::raw();
-    let set = super::deps::DependencySet::load(deps_set);
+    let set = super::deps::DependencySet::load(deps_set).within(export);
     let layout = Layout::new(&set, export, project);
     let selected = layout.closure(only);
     let mut stripe = Stripe::from_env();

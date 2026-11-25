@@ -418,7 +418,7 @@ mod lanes {
         if let Ok(lanes) = std::env::var("LEAP_BUILD_LANES") {
             return lanes.parse().expect("LEAP_BUILD_LANES: a number of lanes");
         }
-        let layout = super::super::layout::Layout::new(&super::super::deps::DependencySet::load(Path::new(&args[1])), Path::new(&args[2]), Path::new(&args[0]));
+        let layout = super::super::layout::Layout::new(&super::super::deps::DependencySet::load(Path::new(&args[1])).within(Path::new(&args[2])), Path::new(&args[2]), Path::new(&args[0]));
         let modules = layout.closure(&super::super::targets(&args[6..]).only).into_iter().filter(|&taken| taken).count();
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
         let meminfo = fs::read_to_string("/proc/meminfo").expect("read /proc/meminfo");

@@ -45,6 +45,22 @@ impl DependencySet {
         DependencySet { dir: dir.to_path_buf(), modules }
     }
 
+    /// The set's modules that the stock export `export` lists (its `modules.txt`): a project's pinned export is the
+    /// project's import closure, so a build of the project loads its own dependencies of a set that several projects
+    /// share. They are closed under imports.
+    pub fn within(self, export: &Path) -> DependencySet {
+        let listed = std::fs::read_to_string(export.join("modules.txt")).unwrap_or_else(|e| panic!("{}: {e}", export.join("modules.txt").display()));
+        let listed: rustc_hash::FxHashSet<&str> = listed.lines().collect();
+        let modules: Vec<Module> = self.modules.into_iter().filter(|m| listed.contains(m.header.module.as_str())).collect();
+        let kept: rustc_hash::FxHashSet<&str> = modules.iter().map(|m| m.header.module.as_str()).collect();
+        for m in &modules {
+            if let Some(d) = m.header.direct.iter().find(|d| !kept.contains(d.module.as_str())) {
+                panic!("{}: {} imports {}, which {} does not list", self.dir.display(), m.header.module, d.module, export.display());
+            }
+        }
+        DependencySet { dir: self.dir, modules }
+    }
+
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.modules.iter().map(|m| m.header.module.as_str())
     }

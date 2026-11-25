@@ -29,7 +29,7 @@ pub fn main(args: &[String]) {
     let p = |i: usize| Path::new(&args[i]);
     let (project, set, export, stock, out) = (p(0), p(1), p(2), p(3), p(4));
     std::fs::create_dir_all(out).expect("create OUT");
-    let set = crate::build::deps::DependencySet::load(set);
+    let set = crate::build::deps::DependencySet::load(set).within(export);
     let layout = Layout::new(&set, export, project);
     let deps = out.join("deps");
     let (dexport, dmeta) = set.view(&deps);
