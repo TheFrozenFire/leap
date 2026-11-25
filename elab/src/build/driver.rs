@@ -804,6 +804,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
     for k in 0.. {
         let i0 = crate::instr::raw();
         let start = fe.file.pos as usize;
+        // The parser reads the scope's `doc.verso` options.
+        fe.file.verso = e.scope_option("doc.verso").as_deref() == Some("true");
+        fe.file.verso_module = e.scope_option("doc.verso.module").map(|v| v == "true");
         let stx = {
             let mut src = Src::new(&mut *e, boot);
             fe.next_command(&mut cx.ps, &mut src)
