@@ -2913,6 +2913,17 @@ impl Meta {
         let infer_memo = std::mem::replace(&mut self.infer_memo, empty_infer_memo());
         CanUnfoldSaved { p: self.can_unfold_custom.replace(p), caches, memo, infer_memo }
     }
+    /// Unfold definitions by the transparency alone until `exit_can_unfold` restores the custom predicate, if any, on
+    /// fresh caches (Lean's fresh `Meta.Context` of a `realizeValue`).
+    pub fn suspend_can_unfold(&mut self) -> Option<CanUnfoldSaved> {
+        self.can_unfold_custom.as_ref()?;
+        let ticks = self.caches.ticks;
+        let caches = std::mem::take(&mut self.caches);
+        self.caches.ticks = ticks;
+        let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
+        let infer_memo = std::mem::replace(&mut self.infer_memo, empty_infer_memo());
+        Some(CanUnfoldSaved { p: self.can_unfold_custom.take(), caches, memo, infer_memo })
+    }
     pub fn exit_can_unfold(&mut self, saved: CanUnfoldSaved) {
         let ticks = self.caches.ticks;
         self.caches = saved.caches;
