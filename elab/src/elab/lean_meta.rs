@@ -292,6 +292,9 @@ pub struct MetaHost<C: Core> {
     fresh_marks: Vec<(u64, O, messages::SavedScope, crate::core::RecursionDepth)>,
     message_scope: Option<messages::Caller>,
     formatting_message: bool,
+    /// While native code logs a Lean exception's message: the live environment it was thrown in, which the logged
+    /// message is formatted in.
+    thrown_environment: Option<std::rc::Rc<LiveEnvironment>>,
     /// How many commands Lean code has the native elaborator running (`elabCommand`): their runs' messages are their
     /// Lean callers', whose errors do not fail the native command.
     forward_depth: usize,
@@ -610,8 +613,16 @@ impl<C: Core> Host for MetaHost<C> {
         let n = rt.fns[f as usize].name;
         inc(n);
         let d = rt.call(rt.host.fns.find_ir_decl, &[env.argument(rt, rt.host.fns.find_ir_decl, 0), n as u64])? as O;
-        if is_scalar(d) { return Ok(false); }
-        let decl = unsafe { ctor_get(d, 0) };
+        // Code a finished build module compiled may be absent from the calling environment's declarations: a closure
+        // an earlier module's initializers registered in the build's process, which its later modules call.
+        let decl = if is_scalar(d) {
+            match env::build_ir_decl(rt, rt.fns[f as usize].name) {
+                Some(decl) => decl,
+                None => return Ok(false),
+            }
+        } else {
+            unsafe { ctor_get(d, 0) }
+        };
         mark_persistent(decl);
         rt.add_decl(decl);
         rt.refuse_signature_errors();
@@ -964,11 +975,9 @@ pub(super) fn new_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::St
     let (recent, held) = env::recent_entries(rt, since, env1)?;
     inc(env1);
     let f = rt.host.fns.new_records;
-    let out = env::State(rt.call(f, &[env0_root.argument(rt, f, 0), env1 as u64, names.argument(rt, f, 2),
-        recent.argument(rt, f, 3), held.argument(rt, f, 4), bx(0) as u64])? as O);
-    let arr = unsafe { ctor_get(out.0, 0) };
-    inc(arr);
-    Ok(env::State(arr))
+    let args = [env0_root.argument(rt, f, 0), env1 as u64, names.argument(rt, f, 2), recent.argument(rt, f, 3),
+        held.argument(rt, f, 4), bx(0) as u64];
+    Ok(env::State(env::call_io(rt, f, &args, "the records of Lean code's changes")?))
 }
 
 /// The records of `newRecords`' array `arr`.
@@ -1013,10 +1022,9 @@ pub(super) fn take_up_before_native<C: Core>(rt: &mut Rt<MetaHost<C>>, state_ref
 /// Whether the engine takes up extension `name`'s entries as records (`LeapMeta.recordExtensions`).
 fn record_extension<C: Core>(rt: &mut Rt<MetaHost<C>>, name: &str) -> lean_rt::interp::R<bool> {
     if rt.host.record_exts.is_none() {
-        let out = rt.call(rt.host.fns.record_extensions, &[bx(0) as u64])? as O;
-        let arr = unsafe { ctor_get(out, 0) };
+        let arr = env::call_io(rt, rt.host.fns.record_extensions, &[bx(0) as u64], "the recorded extensions")?;
         let names = (0..unsafe { array_size(arr) }).map(|i| lean_rt::name::name_string(unsafe { array_get(arr, i) })).collect();
-        dec(out);
+        dec(arr);
         rt.host.record_exts = Some(names);
     }
     Ok(rt.host.record_exts.as_ref().expect("record extensions").iter().any(|n| n == name))
@@ -1110,18 +1118,6 @@ pub(super) enum AttrTime {
     AfterTypeChecking,
     AfterCompilation,
     BeforeElaboration,
-}
-
-/// What a Lean term elaborator gives.
-enum TermOut {
-    AutoBound(crate::name::Name),
-    Term(crate::expr::Expr),
-    Unsupported,
-    Postponed,
-    AbortTerm,
-    AbortTactic,
-    /// Another internal exception, carried back to an enclosing Lean handler.
-    Internal(InternalException),
 }
 
 /// State and exception from an interpreted tactic handler.
@@ -1291,6 +1287,7 @@ fn load_rt<C: Core>(path: &str, mut names: Vec<String>) -> (Rt<MetaHost<C>>, Ima
         fresh_marks: Vec::new(),
         message_scope: None,
         formatting_message: false,
+        thrown_environment: None,
         forward_depth: 0,
         forwarded_parser_entries: Vec::new(),
         file_setup: None,
@@ -1527,9 +1524,7 @@ impl<C: Core> Meta<C> {
             .unwrap_or_else(|t| panic!("meta layer: {}", t.0));
         rt.host.exts.finish_bootstrap();
         let m = Box::new(Meta { rt });
-        if std::env::var_os("LEAP_META_SEGV").is_some() {
-            m.rt.install_segv_backtrace();
-        }
+        m.rt.install_segv_handler();
         Some(m)
     }
 
@@ -1881,10 +1876,10 @@ impl<C: Core> Meta<C> {
     }
 
     /// Run the term elaborator `f` on `stx` (consumed) with the expected type `expected`, in the engine's local
-    /// context.
-    fn run_term(&mut self, f: u32, stx: O, expected: Option<crate::expr::Expr>) -> Result<TermOut, String> {
+    /// context: the term, or the exception it threw.
+    fn run_term(&mut self, f: u32, stx: O, expected: Option<crate::expr::Expr>) -> R<crate::expr::Expr> {
         let rt = &mut self.rt;
-        let tr = |Trap(t)| format!("meta layer: {t}");
+        let tr = |Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}"));
         // The metavariables of the expected type and of the local context's types and values, with their
         // assignments: Lean code reads the context's declarations through them (Qq's `QuotedDefEq` hypotheses).
         let c = rt.elab().m.lctx();
@@ -1912,21 +1907,9 @@ impl<C: Core> Meta<C> {
         let roots = rt.host.term_states.roots();
         let r = rt.call(rt.host.fns.run_term, &[spec as u64, elab_fn as u64, stx as u64, expected as u64, bx(0) as u64]);
         rt.host.term_states.end_roots(roots);
-        let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()))? as O;
+        let r = r.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t} (in {})", rt.trap_frames())))? as O;
         let ran = frame::finish(rt, &env0, r, epoch0).map_err(tr)?;
-        let term = match ran.result {
-            Ok(term) => term,
-            Err(frame::Thrown::AutoBound(n)) => return Ok(TermOut::AutoBound(n)),
-            Err(frame::Thrown::Postpone) => return Ok(TermOut::Postponed),
-            Err(frame::Thrown::AbortTactic) => return Ok(TermOut::AbortTactic),
-            Err(frame::Thrown::AbortTerm) => return Ok(TermOut::AbortTerm),
-            Err(frame::Thrown::Unsupported) => return Ok(TermOut::Unsupported),
-            Err(frame::Thrown::Internal(name)) => {
-                let ex = unsafe { ctor_get(ctor_get(ran.out.0, 0), 0) };
-                return Ok(TermOut::Internal(InternalException { value: env::State(env::retain_value(rt, ex).map_err(tr)?), name }));
-            }
-            Err(t) => return Err(thrown_message(rt, t)),
-        };
+        let term = ran.result?;
         unsafe {
             // The universe names after it (`mkFreshLevelParam` may have added one where it chose), the oldest first.
             let names = frame::decode_levels(rt, ctor_get(ran.out.0, frame::OUT_LEVEL_NAMES));
@@ -1934,8 +1917,7 @@ impl<C: Core> Meta<C> {
             // The synthetic metavariables it left pending become the caller's, as in Lean's one term state.
             register_pending(rt, ctor_get(ran.out.0, frame::OUT_PENDING)).map_err(tr)?;
         }
-        let e = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(term) }).map_err(tr)?;
-        Ok(TermOut::Term(e))
+        handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(term) }).map_err(tr)
     }
 
     /// Render a string in a Lean frame with the supplied locals and metavariables.
@@ -1947,7 +1929,7 @@ impl<C: Core> Meta<C> {
         let value = messages::run_frame(rt, &Stx::missing(), lctx, roots, |rt, spec| {
             let arg = env::State(argument(&mut rt.host));
             rt.call_borrowing(f, &[spec as u64, arg.0 as u64, bx(0) as u64])
-        }).map_err(tr)?;
+        }).map_err(|ex| messages::ex_text(rt, &ex))?;
         Ok(unsafe { str_ref(value.0) }.to_owned())
     }
 
@@ -1957,10 +1939,11 @@ impl<C: Core> Meta<C> {
         self.render_string(entry, lctx, &roots, |host| lean_goals(host, goals))
     }
 
-    /// Run one interpreted tactic elaborator. Unsupported syntax declines this entry.
-    fn run_tactic(&mut self, f: u32, stx: O, goals: &Goals) -> Result<Option<TacticOut>, String> {
+    /// Run one interpreted tactic elaborator. Unsupported syntax declines this entry; an exception that escapes its
+    /// `tryCatch` (a runtime error's) is the error.
+    fn run_tactic(&mut self, f: u32, stx: O, goals: &Goals) -> R<Option<TacticOut>> {
         let rt = &mut self.rt;
-        let tr = |Trap(t)| format!("meta layer: {t}");
+        let tr = |Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}"));
         let roots: Vec<crate::expr::Expr> = goals.iter().map(|&g| rt.elab().m.st().mvar(g)).collect();
         let g0 = goals.iter().copied().find(|&g| !rt.elab().m.is_assigned(g));
         let c = match g0 {
@@ -1982,44 +1965,22 @@ impl<C: Core> Meta<C> {
         let recover = rt.elab().tactic_recover as u64;
         let r = rt.call(rt.host.fns.run_tactic, &[spec as u64, tac as u64, elaborator as u64, stx as u64, gl as u64, recover, bx(0) as u64]);
         rt.host.term_states.end_roots(roots);
-        let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()))? as O;
+        let r = r.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t} (in {})", rt.trap_frames())))? as O;
         let ran = frame::finish(rt, &env0, r, epoch0).map_err(tr)?;
         let gs = match ran.result {
             Ok(gs) => gs,
-            Err(frame::Thrown::Unsupported) => return Ok(None),
+            Err(crate::meta::Ex::UnsupportedSyntax) => return Ok(None),
             // An exception Lean's `try … catch` lets through (an interrupt), carried on to the enclosing handlers.
-            Err(frame::Thrown::Internal(name)) => {
-                let ex = unsafe { ctor_get(ctor_get(ran.out.0, 0), 0) };
-                let value = env::State(env::retain_value(rt, ex).map_err(tr)?);
-                return Ok(Some(TacticOut { goals: goals.clone(), result: Err(crate::meta::Ex::Internal(InternalException { value, name })) }));
-            }
-            Err(t) => return Err(thrown_message(rt, t)),
+            Err(ex @ crate::meta::Ex::Internal(_)) => return Ok(Some(TacticOut { goals: goals.clone(), result: Err(ex) })),
+            Err(ex) => return Err(ex),
         };
         let result = if unsafe { tag(gs) } == 0 {
             Ok(())
         } else {
-            use crate::meta::{ErrMsg, Ex};
-            let ex = unsafe { ctor_get(gs, 1) };
-            Err(match frame::classify(rt, ex).map_err(tr)? {
-                frame::Thrown::Unsupported => return Ok(None),
-                frame::Thrown::AbortTactic => Ex::AbortTactic,
-                frame::Thrown::Postpone => Ex::Postpone,
-                frame::Thrown::Stuck => Ex::Stuck,
-                frame::Thrown::AutoBound(n) => Ex::AutoBound(n),
-                frame::Thrown::Abort => Ex::Abort,
-                frame::Thrown::AbortTerm => Ex::AbortTerm,
-                frame::Thrown::Internal(name) => Ex::Internal(InternalException {
-                    value: env::State(env::retain_value(rt, ex).map_err(tr)?),
-                    name,
-                }),
-                frame::Thrown::Error(text) => {
-                    let reference = syntax::of_lean(&mut rt.host, unsafe { ctor_get(ex, 0) });
-                    let data = StructuredMessage::retained(rt, unsafe { ctor_get(ex, 1) }).map_err(tr)?;
-                    let mut message = ErrMsg::from(text).with_structure(data);
-                    message.set_ref(&reference);
-                    Ex::Error(message)
-                }
-            })
+            match frame::exception(rt, unsafe { ctor_get(gs, 1) }).map_err(tr)? {
+                crate::meta::Ex::UnsupportedSyntax => return Ok(None),
+                ex => Err(ex),
+            }
         };
         let out = goals_of(&mut rt.host, unsafe { ctor_get(gs, 0) }).map_err(tr)?;
         if rt.trace_frames {
@@ -2036,29 +1997,6 @@ impl<C: Core> Meta<C> {
         }
         Ok(Some(TacticOut { goals: out, result }))
     }
-}
-
-/// The message of what a run threw, for an entry whose errors are strings: an abort's are the errors it logged.
-fn thrown_message<C: Core>(rt: &mut Rt<MetaHost<C>>, t: frame::Thrown) -> String {
-    match t {
-        frame::Thrown::Error(m) | frame::Thrown::Internal(m) => m,
-        frame::Thrown::AutoBound(n) => format!("unbound implicit {}", rt.elab().m.st_ref().names.display(n)),
-        frame::Thrown::Postpone => "postponed".into(),
-        frame::Thrown::Stuck => "stuck".into(),
-        frame::Thrown::Unsupported => "unsupported syntax".into(),
-        frame::Thrown::Abort | frame::Thrown::AbortTerm | frame::Thrown::AbortTactic => {
-            let errs = pending_errors(rt, 0);
-            if errs.is_empty() { "elaboration aborted".into() } else { errs.join("\n") }
-        }
-    }
-}
-
-/// The texts of the errors among the messages pending from `from` on, unless they go to a Lean caller's command log:
-/// they fail the native command running (left pending, to be logged).
-fn pending_errors<C: Core>(rt: &mut Rt<MetaHost<C>>, from: usize) -> Vec<String> {
-    if rt.host.forward_depth > 0 { return Vec::new(); }
-    messages::render_texts(rt);
-    rt.elab().messages.errors_since(from)
 }
 
 /// Register the synthetic metavariables `pending` (an `Array PendingOut`, borrowed) as the engine's, those still
@@ -2915,7 +2853,7 @@ impl<C: Core> Meta<C> {
         for &f in fs {
             let lstx = syntax::to_lean(&mut self.rt.host, stx);
             let r = self.run_term(f, lstx, expected);
-            if !matches!(r, Ok(TermOut::Term(_) | TermOut::AbortTactic)) {
+            if !matches!(r, Ok(_) | Err(crate::meta::Ex::AbortTactic)) {
                 // Initializing the empty Lean context can fail before creating a version.
                 if !self.rt.host.sync.versions.is_empty() {
                     state::restore_base(&mut self.rt);
@@ -2927,19 +2865,13 @@ impl<C: Core> Meta<C> {
             self.rt.elab().m.set_lctx(lctx);
             self.rt.host.sync.clear();
             match r {
-                Ok(TermOut::Unsupported) => continue,
-                Ok(TermOut::Term(e)) => out = Some(Ok(e)),
-                Ok(TermOut::AutoBound(n)) => out = Some(Err(crate::meta::Ex::AutoBound(n))),
-                Ok(TermOut::AbortTactic) => out = Some(Err(crate::meta::Ex::AbortTactic)),
-                Ok(TermOut::AbortTerm) => out = Some(Err(crate::meta::Ex::AbortTerm)),
-                Ok(TermOut::Postponed) => out = Some(Err(crate::meta::Ex::Postpone)),
-                Ok(TermOut::Internal(ex)) => out = Some(Err(crate::meta::Ex::Internal(ex))),
-                Err(msg) => {
-                    if self.rt.trace_frames {
-                        eprintln!("[meta] {kind} failed: {}", msg.chars().take(600).collect::<String>());
-                    }
-                    out = Some(err(msg));
+                Err(crate::meta::Ex::UnsupportedSyntax) => continue,
+                Err(ex) if self.rt.trace_frames => {
+                    let text = messages::ex_text(&mut self.rt, &ex);
+                    eprintln!("[meta] {kind} failed: {}", text.chars().take(600).collect::<String>());
+                    out = Some(Err(ex));
                 }
+                r => out = Some(r),
             }
             break;
         }
@@ -3126,7 +3058,7 @@ impl<C: Core> Elab<C> {
             rt.call_borrowing(f, &[spec as u64, args.borrow().raw() as u64, bx(0) as u64])
         });
         drop(meta);
-        result.map(drop).map_err(|Trap(text)| crate::meta::Ex::error(text))
+        result.map(drop)
     }
 
     /// Lean's deriving handlers for `class` on `types` (`applyDerivingHandlers`), run as a command on the meta layer:
@@ -3444,6 +3376,21 @@ impl<C: Core> Elab<C> {
         result.map_err(|Trap(text)| crate::meta::Ex::error(text))
     }
 
+    /// The text of `msg`: a Lean exception's formatted, on first use, in the environment it was thrown in.
+    pub(crate) fn error_text<'a>(&mut self, msg: &'a crate::meta::ErrMsg) -> &'a str {
+        if let Some(text) = msg.formatted() { return text; }
+        let mut meta = Meta::enter(self).expect("the runtime of a Lean exception");
+        messages::error_text(&mut meta.rt, msg)
+    }
+
+    /// What `ex` says: an error's text, else the exception's name.
+    pub(crate) fn ex_text(&mut self, ex: &crate::meta::Ex) -> String {
+        match ex {
+            crate::meta::Ex::Error(msg) => self.error_text(msg).to_owned(),
+            ex => format!("{ex:?}"),
+        }
+    }
+
     pub(super) fn bind_meta_message(&mut self, msg: &crate::meta::ErrMsg) -> R<()> {
         let Some(data) = msg.structure().filter(|data| data.needs_reader()) else { return Ok(()) };
         let reference = msg.reference().unwrap_or(self.get_ref()).clone();
@@ -3472,7 +3419,7 @@ impl<C: Core> Elab<C> {
             return deferred;
         }
         self.capture_message(text.into(), |text| match msg {
-            crate::meta::Msg::Text => messages::NativeAction::Text(text.text().into()),
+            crate::meta::Msg::Text => messages::NativeAction::Text(text.native_text().into()),
             msg => messages::NativeAction::Throw(msg),
         })
     }
@@ -3517,7 +3464,7 @@ impl<C: Core> Elab<C> {
         drop(meta);
         match data {
             Ok(data) => msg.with_structure(data),
-            Err(Trap(error)) => format!("could not construct diagnostic ({msg}): {error}").into(),
+            Err(Trap(error)) => format!("could not construct diagnostic ({}): {error}", self.error_text(&msg)).into(),
         }
     }
 
@@ -3546,7 +3493,7 @@ impl<C: Core> Elab<C> {
             }).map(drop)
         });
         drop(meta);
-        result.map_err(|Trap(text)| crate::meta::Ex::error(text))
+        result
     }
 
     /// Log a previously constructed message at its reporting location.
@@ -3596,31 +3543,35 @@ impl<C: Core> Elab<C> {
             let severity = if severity == Severity::Warning && self.scope_option("warningAsError").as_deref() == Some("true") {
                 Severity::Error
             } else { severity };
-            self.messages.push(Message { line, column, end: None, name: None, severity, silent: false, text: msg.into_text().into(), lean: None, reported: false });
+            let text = msg.formatted().expect("without the meta layer every message is native").to_owned();
+            self.messages.push(Message { line, column, end: None, name: None, severity, silent: false, text: text.into(), lean: None, reported: false });
             return Ok(());
         };
         let rt = &mut meta.rt;
         let result = (|| {
             let sev = bx(severity as usize) as u64;
-            if let Some(data) = boundary::observed_structure(rt, &msg)? {
-                let data = data.data(rt)?;
-                messages::run_frame(rt, reference, lctx, &[], |rt, spec| {
+            if let Some(data) = boundary::observed_structure(rt, &msg).map_err(crate::meta::Ex::trap)? {
+                let lean = data.data(rt).map_err(crate::meta::Ex::trap)?;
+                messages::logging(rt, &data, |rt| messages::run_frame(rt, reference, lctx, &[], |rt, spec| {
                     let f = fun(rt, "Leap.nativeStructuredMessage");
                     let opt = env::State(linter.map_or(bx(0), |n| env::some(syntax::lean_name(&mut rt.host, n))));
-                    rt.call_borrowing(f, &[spec as u64, sev, opt.0 as u64, data.0 as u64, bx(0) as u64])
-                })?;
+                    rt.call_borrowing(f, &[spec as u64, sev, opt.0 as u64, lean.0 as u64, bx(0) as u64])
+                }))?;
             } else {
-                let opts = options::caller(rt)?;
-                let text = mk_string(&msg);
-                let f = rt.find_str("Leap.nativeTextMessage").expect("Leap.nativeTextMessage");
-                let stop = stop.map_or(bx(0), |p| env::some(bx(p as usize)));
-                let m = env::State(rt.call(f, &[bx(start as usize) as u64, stop as u64, sev, text as u64, opts, bx(0) as u64])? as O);
-                messages::append(rt, m.0)?;
+                let logged = (|| {
+                    let opts = options::caller(rt)?;
+                    let text = mk_string(msg.formatted().expect("a message without structure is native"));
+                    let f = rt.find_str("Leap.nativeTextMessage").expect("Leap.nativeTextMessage");
+                    let stop = stop.map_or(bx(0), |p| env::some(bx(p as usize)));
+                    let m = env::State(rt.call(f, &[bx(start as usize) as u64, stop as u64, sev, text as u64, opts, bx(0) as u64])? as O);
+                    messages::append(rt, m.0)
+                })();
+                logged.map_err(crate::meta::Ex::trap)?;
             }
             Ok(())
         })();
         drop(meta);
-        result.map_err(|Trap(text)| crate::meta::Ex::error(text))
+        result
     }
 
     /// Lean's `TryThis.addSuggestion`: the message and code action belong to `keyword`,
@@ -3641,7 +3592,7 @@ impl<C: Core> Elab<C> {
             rt.call_borrowing(f, &[spec as u64, original.0 as u64, replacement.0 as u64, bx(0) as u64])
         });
         drop(meta);
-        result.map(drop).map_err(|Trap(text)| crate::meta::Ex::error(text))
+        result.map(drop)
     }
 
     pub(super) fn add_term_suggestion(
@@ -3657,7 +3608,7 @@ impl<C: Core> Elab<C> {
             rt.call_borrowing(f, &[spec as u64, original.0 as u64, replacement.borrow().raw() as u64, bx(0) as u64])
         });
         drop(meta);
-        result.map(drop).map_err(|Trap(text)| crate::meta::Ex::error(text))
+        result.map(drop)
     }
 
     /// Lean's `GuessLex.reportTerminationMeasures` (measure `fn_`) and `Structural.reportTermMeasure` (structural
@@ -3685,7 +3636,7 @@ impl<C: Core> Elab<C> {
                 rec_arg.0 as u64, bx(extra_params) as u64, bx(0) as u64])
         });
         drop(meta);
-        result.map(drop).map_err(|Trap(text)| crate::meta::Ex::error(text))
+        result.map(drop)
     }
 
     /// Run a registered configuration elaborator in the calling tactic context.
@@ -3702,7 +3653,7 @@ impl<C: Core> Elab<C> {
             rt.call_borrowing(f, &[spec as u64, cfg.0 as u64, goals.0 as u64, recover, bx(0) as u64])
         });
         drop(meta);
-        result.map_err(|Trap(text)| crate::meta::Ex::error(text))
+        result
     }
 
     pub(super) fn omega_config(&mut self, cfg: &Stx, goals: &[u32]) -> R<super::omega_tac::OmegaConfig> {
@@ -3834,16 +3785,13 @@ impl<C: Core> Elab<C> {
             let others = used.iter().filter(|o| o.id() != origin.id())
                 .map(|o| unsafe { Obj::from_raw(native_origin(rt, o)) }).collect::<Vec<_>>();
             let others = Obj::array(others.into_iter());
-            let message = match exception {
-                crate::meta::Ex::Error(msg) => msg.to_string(),
-                _ => format!("{exception:?}"),
-            };
+            let message = messages::ex_text(rt, &exception);
             let message = Obj::string(&message);
             let f = fun(rt, "Leap.warnNativeSimpLoop");
             rt.call_borrowing(f, &[spec as u64, theorem.borrow().raw() as u64, others.borrow().raw() as u64, message.borrow().raw() as u64, forced as u64, bx(0) as u64])
         });
         drop(meta);
-        result.map(drop).map_err(|Trap(msg)| crate::meta::Ex::error(msg))
+        result.map(drop)
     }
 
     /// Lean's `withSimpDiagnostics`: `Simp.reportDiag` of a simp tactic's counters `diag`, at the current reference.
@@ -3887,7 +3835,7 @@ impl<C: Core> Elab<C> {
             rt.call_borrowing(f, &[spec as u64, used.0 as u64, tried.0 as u64, congr.0 as u64, bad.0 as u64, bx(0) as u64])
         });
         drop(meta);
-        result.map(drop).map_err(|Trap(msg)| crate::meta::Ex::error(msg))
+        result.map(drop)
     }
 
     /// Render the original goal even when assignment has moved its unsolved holes into another goal.
@@ -3908,7 +3856,7 @@ impl<C: Core> Elab<C> {
             rt.call_borrowing(f, &[spec as u64, lead.0 as u64, goal.borrow().raw() as u64, app.0 as u64, extra.0 as u64, bx(0) as u64])
         });
         drop(meta);
-        result.map(drop).map_err(|Trap(msg)| crate::meta::Ex::error(msg))
+        result.map(drop)
     }
 
     /// `LevelMVarErrorInfo.logError` of a Lean registration: `data` (else Lean's default text) and `expr` with its
@@ -3928,7 +3876,7 @@ impl<C: Core> Elab<C> {
             rt.call_borrowing(f, &[spec as u64, data.0 as u64, e.borrow().raw() as u64, bx(0) as u64])
         });
         drop(meta);
-        result.map(drop).map_err(|Trap(msg)| crate::meta::Ex::error(msg))
+        result.map(drop)
     }
 
     /// Lean's handler of the attribute `name`, whichever module registers it, applied to `decl` (`inst`, an
@@ -4458,12 +4406,11 @@ impl<C: Core> Elab<C> {
         let module = rt.elab().module;
         let r = env::environment(rt, module).and_then(|env| {
             let ln = syntax::lean_name(&mut rt.host, n);
-            rt.call(rt.host.fns.attribute_kind, &[env.argument(rt, rt.host.fns.attribute_kind, 0), ln as u64, bx(0) as u64])
+            let f = rt.host.fns.attribute_kind;
+            env::call_io(rt, f, &[env.argument(rt, f, 0), ln as u64, bx(0) as u64], "an attribute's kind")
         });
         drop(meta);
-        let out = r.unwrap_or_else(|Trap(t)| panic!("meta layer: attributeKind: {t}")) as O;
-        let k = unsafe { unbx(ctor_get(out, 0)) };
-        dec(out);
+        let k = unbx(r.unwrap_or_else(|Trap(t)| panic!("meta layer: attributeKind: {t}")));
         match k {
             1 => Some(AttrKind::Simp),
             2 => Some(AttrKind::Other),
@@ -4613,7 +4560,7 @@ impl<C: Core> Elab<C> {
             for alt in stx.args().to_vec() {
                 let r = self.backtracking(goals, |e, g| e.eval_tactic(&alt, g));
                 match &r {
-                    Err(crate::meta::Ex::Error(m)) if m.starts_with("unsupported syntax") => continue,
+                    Err(crate::meta::Ex::Error(m)) if m.formatted().is_some_and(|m| m.starts_with("unsupported syntax")) => continue,
                     _ => return Some(r),
                 }
             }

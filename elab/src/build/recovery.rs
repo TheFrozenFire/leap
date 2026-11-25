@@ -171,9 +171,32 @@ fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
         let oom_before = if striped { oom_kills() } else { None };
         let (result, timed_out) = wait_for_worker(&mut worker, &active_file)?;
         if let Some(code) = replay_after(result, timed_out, oom_before, &panic_file, &active_file, &mut failures, out)? {
+            if code != 0 && let Some(stripe) = super::checkpoint::Stripe::from_env() {
+                let layout = super::layout::Layout::new(Path::new(&args[1]), Path::new(&args[0]));
+                abandon_lane(&stripe, &layout.names, &active_file, code);
+            }
             return Ok(code);
         }
     }
+}
+
+/// The status row of `module`, which no lane built, for `reason`.
+fn unbuilt_row(module: &str, reason: String) -> serde_json::Value {
+    serde_json::json!({"module": module, "status": "failed", "stage": "lane", "command": null, "line": null, "kind": null,
+        "reason": reason, "onStandIns": false})
+}
+
+/// A lane's supervisor, once the lane ended for good with `code`: it abandons its work ([`Stripe::abandon`]), the module
+/// it was in (`active_file`'s position, by its index in `names`) failing, so that no lane waits for it.
+fn abandon_lane(stripe: &super::checkpoint::Stripe, names: &[String], active_file: &Path, code: i32) {
+    let i = stripe.index();
+    let position = fs::read(active_file).ok().and_then(|bytes| serde_json::from_slice::<Position>(&bytes).ok());
+    let failed = position.and_then(|Position { module, .. }| {
+        let k = names.iter().position(|n| *n == module)?;
+        Some((k, unbuilt_row(&module, format!("lane {i} ended for good in this module, with exit code {code}"))))
+    });
+    eprintln!("lane {i} ended for good with exit code {code}: the other lanes take its modules");
+    stripe.abandon(failed);
 }
 
 /// After a build process ended: its exit code when the build ends with it, or none when the module it faulted in is
@@ -181,13 +204,11 @@ fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
 fn replay_after(result: ExitStatus, timed_out: bool, oom_before: Option<u64>, panic_file: &Path, active_file: &Path,
     failures: &mut Failures, out: &Path) -> std::io::Result<Option<i32>> {
     let code = result.code().unwrap_or_else(|| 128 + result.signal().unwrap_or(0));
-    // The runtime's diagnostic SIGSEGV handler exits with 128 + SIGSEGV.
     // A cancellation or an external kill still terminates the entire build.
     let cause = if timed_out { Cause::Timeout } else { match (result.signal(), result.code()) {
         (Some(libc::SIGKILL), _) if oom_before.zip(oom_kills()).is_some_and(|(a, b)| b > a) => Cause::OutOfMemory,
         (Some(libc::SIGABRT), _) | (None, Some(101)) if panic_file.exists() => Cause::Panic(fs::read_to_string(panic_file)?),
         (Some(sig @ (libc::SIGSEGV | libc::SIGBUS | libc::SIGABRT | libc::SIGFPE | libc::SIGILL)), _) => Cause::Signal(sig),
-        (None, Some(n)) if n == 128 + libc::SIGSEGV => Cause::Signal(libc::SIGSEGV),
         _ => {
             if !result.success() { eprintln!("file build worker terminated: {result}"); }
             return Ok(Some(code));
@@ -222,11 +243,13 @@ fn replay_after(result: ExitStatus, timed_out: bool, oom_before: Option<u64>, pa
     Ok(None)
 }
 
-/// A build's lanes: their number, the directory of their outputs, and the checkpoints they share.
+/// A build's lanes: their number, the directory of their outputs, the checkpoints they share, and the build's module
+/// names by build index.
 pub(super) struct Lanes {
     pub count: usize,
     pub root: PathBuf,
     pub checkpoints: PathBuf,
+    pub names: Vec<String>,
 }
 
 /// What the lanes' parent watches of a lane (see [`fork_lanes`]).
@@ -344,7 +367,13 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64)) -> Fork
         let replay = replay_after(result, watch[i].stopped, watch[i].oom_before, &works[i].join("panic.txt"), &works[i].join("active.json"),
             &mut failures[i], &lanes.root.join(i.to_string())).expect("supervise a lane");
         match replay {
-            Some(code) => codes[i] = Some(code),
+            Some(code) => {
+                if code != 0 {
+                    let stripe = super::checkpoint::Stripe::lane(lanes.checkpoints.clone(), i, lanes.count);
+                    abandon_lane(&stripe, &lanes.names, &works[i].join("active.json"), code);
+                }
+                codes[i] = Some(code);
+            }
             None => if let Some(i) = fork(i, &failures[i], &mut running, &mut watch[i]) { return Fork::Lane(i); },
         }
         if codes.iter().all(Option::is_some) {
@@ -441,10 +470,15 @@ mod lanes {
         lean_rt::obj::prepare_file_build_allocator();
         let targets = super::super::targets(&args[5..]);
         let p = |i: usize| Path::new(&args[i]);
-        let lane_set = super::Lanes { count: lanes, root: root.clone(), checkpoints };
+        let layout = super::super::layout::Layout::new(p(1), p(0));
+        let selected = layout.closure(&targets.only);
+        let lane_set = super::Lanes { count: lanes, root: root.clone(), checkpoints, names: layout.names };
         let code = super::super::driver::build_lanes(p(0), p(1), p(2), p(3), out, &targets.only, targets.parser_bootstrap,
             targets.lake_workspace, &lane_set);
-        let checkpoints = lane_set.checkpoints;
+        let super::Lanes { checkpoints, names, .. } = lane_set;
+        // Every lane ended: a module none published (every lane that could build it ended for good) still gets its row.
+        super::super::checkpoint::publish_unbuilt(&checkpoints, &names, &selected,
+            |module| super::unbuilt_row(module, "every lane ended before building it".into()));
         let mut stderr = std::io::stderr().lock();
         for i in 0..lanes {
             let Ok(mut log) = fs::File::open(root.join(format!("{i}.log"))) else { continue };
@@ -475,8 +509,9 @@ mod lanes {
 
     /// The lanes' `trace.jsonl` as one: the shared load the lanes are forked after, first, as `startup`; the largest
     /// lane's own setup, charged per core as `lane-startup`; each module's units from the lane that built it, the last
-    /// it wrote of each (a lane that faulted after writing a module's units writes them again when it replays); and
-    /// each restored module's cost, the lane restore of median instructions, with its cycles.
+    /// it wrote of each (a lane that faulted after writing a module's units writes them again when it replays), and a
+    /// unit without cost for each that another waits on and no lane wrote (a module whose lane ended for good in it);
+    /// and each restored module's cost, the lane restore of median instructions, with its cycles.
     fn merge_traces(root: &Path, out: &Path, lanes: usize) {
         use serde_json::Value;
         let mut startup: Option<Value> = None;
@@ -501,7 +536,18 @@ mod lanes {
         let mut text = fs::read_to_string(root.join("startup.jsonl")).expect("the lanes' shared startup unit");
         let last: std::collections::HashMap<String, usize> = units.iter().enumerate()
             .map(|(i, u)| (u["unit"].as_str().expect("a unit's name").to_owned(), i)).collect();
-        let units = units.iter().enumerate().filter(|(i, u)| last[u["unit"].as_str().expect("a unit's name")] == *i).map(|(_, u)| u.clone());
+        let mut units: Vec<Value> = units.iter().enumerate().filter(|(i, u)| last[u["unit"].as_str().expect("a unit's name")] == *i)
+            .map(|(_, u)| u.clone()).collect();
+        let mut written: std::collections::HashSet<String> = units.iter().map(|u| u["unit"].as_str().expect("a unit's name").to_owned()).collect();
+        written.insert("startup".into());
+        let awaited: Vec<String> = units.iter().flat_map(|u| u["after"].as_array().into_iter().flatten())
+            .map(|a| a.as_str().expect("a unit's name").to_owned()).collect();
+        for name in awaited {
+            if !written.insert(name.clone()) { continue; }
+            let (module, stage) = name.rsplit_once('/').expect("a unit MODULE/STAGE");
+            units.push(serde_json::json!({"unit": name, "module": module, "stage": stage, "instructions": 0, "cycles": 0,
+                "after": [], "resource": null}));
+        }
         for unit in startup.into_iter().chain(units) { text += &format!("{unit}\n"); }
         for (module, mut costs) in restores {
             costs.sort_unstable();
