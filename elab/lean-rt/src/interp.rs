@@ -2242,9 +2242,10 @@ pub fn unbox_scalar(ty: &Ty, o: O) -> u64 {
 }
 
 impl<H: Host> Rt<H> {
-    /// Report a stack overflow on this thread with its running IR functions, and let any other segmentation fault
-    /// take its default action ([`crate::segv`]); `self` must stay in place.
-    pub fn install_segv_backtrace(&self) {
+    /// Report a stack overflow on this thread as stock Lean does, with its running IR functions, and let any other
+    /// segmentation fault take its default action, printing native backtraces when `backtraces` ([`crate::segv`]);
+    /// `self` must stay in place.
+    pub fn install_segv_handler(&self, backtraces: bool) {
         fn names<H: Host>(p: *const ()) -> String {
             let rt = unsafe { &*(p as *const Rt<H>) };
             rt.frames.iter().rev().take(12).map(|&f| rt.name_of(f)).collect::<Vec<_>>().join(" < ")
@@ -2256,7 +2257,7 @@ impl<H: Host> Rt<H> {
                 WATCH.store(usize::from_str_radix(w.trim_start_matches("0x"), 16).unwrap(), std::sync::atomic::Ordering::Relaxed);
             }
         }
-        crate::segv::install(self as *const Self as *const (), names::<H>);
+        crate::segv::install(self as *const Self as *const (), names::<H>, backtraces);
     }
 }
 
@@ -2272,7 +2273,8 @@ mod tests {
     }
 
     /// A child process of [`segmentation_faults_other_than_stack_overflows_take_their_default_action`] runs the scenario
-    /// `LEAN_RT_SEGV` names on a runtime with the handler installed.
+    /// `LEAN_RT_SEGV` names on a runtime with the handler installed, printing native backtraces when it ends in
+    /// `backtraces`.
     fn segv_scenario(scenario: &str) -> ! {
         fn deep(n: u64) -> u64 {
             let frame = [n; 512];
@@ -2281,7 +2283,8 @@ mod tests {
         }
         let run = |scenario: String| {
             let rt = Rt::new(TestHost);
-            rt.install_segv_backtrace();
+            let (scenario, backtraces) = match scenario.strip_suffix(" backtraces") { Some(s) => (s.to_string(), true), None => (scenario, false) };
+            rt.install_segv_handler(backtraces);
             match scenario.as_str() {
                 "null" => unsafe { std::ptr::write_volatile(std::ptr::null_mut::<u64>(), 1) },
                 "kill" => unsafe { libc::kill(libc::getpid(), libc::SIGSEGV); },
@@ -2304,17 +2307,23 @@ mod tests {
     fn segmentation_faults_other_than_stack_overflows_take_their_default_action() {
         use std::os::unix::process::ExitStatusExt;
         if let Ok(s) = std::env::var("LEAN_RT_SEGV") { segv_scenario(&s); }
-        for (scenario, overflow) in [("null", false), ("kill", false), ("overflow", true), ("fiber guard", true)] {
+        // Each scenario: whether it is an overflow, and what its report says.
+        for (scenario, overflow, report) in [
+            ("null", false, None),
+            ("kill", false, None),
+            ("null backtraces", false, Some("segmentation fault in the meta layer")),
+            ("overflow", true, Some("Stack overflow detected. Aborting.")),
+            ("fiber guard backtraces", true, Some("Stack overflow detected. Aborting.")),
+        ] {
             let out = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "interp::tests::segmentation_faults_other_than_stack_overflows_take_their_default_action", "--nocapture"])
                 .env("LEAN_RT_SEGV", scenario).output().unwrap();
             let stderr = String::from_utf8_lossy(&out.stderr);
-            if overflow {
-                assert_eq!(out.status.code(), Some(128 + libc::SIGSEGV), "{scenario}: {stderr}");
-                assert!(stderr.contains("stack overflow in the meta layer"), "{scenario}: {stderr}");
-            } else {
-                assert_eq!(out.status.signal(), Some(libc::SIGSEGV), "{scenario}: {}", out.status);
-                assert!(!stderr.contains("stack overflow"), "{scenario}: {stderr}");
+            let signal = if overflow { libc::SIGABRT } else { libc::SIGSEGV };
+            assert_eq!(out.status.signal(), Some(signal), "{scenario}: {} {stderr}", out.status);
+            match report {
+                Some(r) => assert!(stderr.contains(r), "{scenario}: {stderr}"),
+                None => assert!(!stderr.contains("meta layer") && !stderr.contains("Stack overflow"), "{scenario}: {stderr}"),
             }
         }
     }

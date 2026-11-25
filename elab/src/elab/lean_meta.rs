@@ -1527,9 +1527,7 @@ impl<C: Core> Meta<C> {
             .unwrap_or_else(|t| panic!("meta layer: {}", t.0));
         rt.host.exts.finish_bootstrap();
         let m = Box::new(Meta { rt });
-        if std::env::var_os("LEAP_META_SEGV").is_some() {
-            m.rt.install_segv_backtrace();
-        }
+        m.rt.install_segv_handler(std::env::var_os("LEAP_META_SEGV").is_some());
         Some(m)
     }
 
