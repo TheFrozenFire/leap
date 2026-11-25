@@ -1,5 +1,5 @@
 [Unit]
-Description=leap dependency validation, back to back
+Description=leap dependency validation, mathlib part, back to back
 
 [Timer]
 OnActiveSec=1min
