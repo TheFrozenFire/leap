@@ -19,6 +19,8 @@ use crate::name::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 const GROUND_TRACE: &str = "Meta.Tactic.simp.ground";
+/// The heartbeats a step of Lean's `ACLt.lpo` allocates: 24–27 by `IO.getNumHeartbeats` per step on stock.
+const AC_LT_STEP_HEARTBEATS: u64 = 26;
 
 /// A simplification result: the new term and a proof of `e = expr`, if not by reflexivity.
 #[derive(Clone, Copy, Debug)]
@@ -403,7 +405,7 @@ impl SimpCtx {
 impl<C: Core> Elab<C> {
     // Proof terms.
 
-    fn eq_parts(&mut self, t: Expr) -> Option<(Expr, Expr, Expr, crate::level::Levels)> {
+    pub(super) fn eq_parts(&mut self, t: Expr) -> Option<(Expr, Expr, Expr, crate::level::Levels)> {
         let t = self.m.whnf_r(t);
         let (f, args) = self.m.st_ref().app_args(t);
         let E::Const(c, us) = self.m.st_ref().get(f) else { return None };
@@ -3337,7 +3339,7 @@ impl<C: Core> Elab<C> {
         self.m.cfg_mut().proj_none = proj_none;
         self.m.cfg_mut().no_iota = no_iota;
         self.m.set_transparency(t);
-        Ok(r)
+        r
     }
     /// `ACLt.reduce` (`DiscrTree.reduce`): terms under binders stay as they are.
     fn ac_reduce(&mut self, e: Expr) -> Expr {
@@ -3372,9 +3374,9 @@ impl<C: Core> Elab<C> {
             E::Let(..) => 11,
         }
     }
-    fn lpo_lt(&mut self, a: Expr, b: Expr) -> bool {
+    fn lpo_lt(&mut self, a: Expr, b: Expr) -> R<bool> {
         if a == b {
-            return false;
+            return Ok(false);
         }
         // Metadata is ignored.
         if let E::MData(_, x) = self.m.st_ref().get(a) {
@@ -3384,18 +3386,23 @@ impl<C: Core> Elab<C> {
             return self.lpo_lt(a, y);
         }
         let (a, b) = (self.ac_reduce(a), self.ac_reduce(b));
-        if !self.all_children_lt(b, a) {
-            return true;
+        // `lpo`'s `checkSystem "Lean.Meta.acLt"`, each step charged the heartbeats Lean's `lpo` step allocates.
+        lean_rt::obj::add_heartbeats(AC_LT_STEP_HEARTBEATS);
+        if !self.m.tick() {
+            return Err(self.m.limit_error("«Lean.Meta.acLt»"));
+        }
+        if !self.all_children_lt(b, a)? {
+            return Ok(true);
         }
         let (wa, wb) = (self.ctor_weight(a), self.ctor_weight(b));
         if wa > wb {
-            return false;
+            return Ok(false);
         }
-        if !self.all_children_lt(a, b) {
-            return false;
+        if !self.all_children_lt(a, b)? {
+            return Ok(false);
         }
         if wa < wb {
-            return true;
+            return Ok(true);
         }
         self.lex_same_ctor(a, b)
     }
@@ -3405,7 +3412,7 @@ impl<C: Core> Elab<C> {
         }
         self.m.fun_info(f, n).iter().map(|p| p.is_inst).collect()
     }
-    fn all_children_lt(&mut self, a: Expr, b: Expr) -> bool {
+    fn all_children_lt(&mut self, a: Expr, b: Expr) -> R<bool> {
         match self.m.st_ref().get(a) {
             E::Proj(_, _, x) => self.lpo_lt(x, b),
             E::App(..) => {
@@ -3415,29 +3422,29 @@ impl<C: Core> Elab<C> {
                     if infos.get(i).copied().unwrap_or(false) {
                         continue;
                     }
-                    if !self.lpo_lt(x, b) {
-                        return false;
+                    if !self.lpo_lt(x, b)? {
+                        return Ok(false);
                     }
                 }
-                true
+                Ok(true)
             }
-            E::Lam(_, _, d, e) | E::Pi(_, _, d, e) => self.lpo_lt(d, b) && self.lpo_lt(e, b),
-            E::Let(_, _, v, e, _) => self.lpo_lt(v, b) && self.lpo_lt(e, b),
-            _ => true,
+            E::Lam(_, _, d, e) | E::Pi(_, _, d, e) => Ok(self.lpo_lt(d, b)? && self.lpo_lt(e, b)?),
+            E::Let(_, _, v, e, _) => Ok(self.lpo_lt(v, b)? && self.lpo_lt(e, b)?),
+            _ => Ok(true),
         }
     }
-    fn lt_pair(&mut self, a1: Expr, a2: Expr, b1: Expr, b2: Expr) -> bool {
-        if self.lpo_lt(a1, b1) {
-            return true;
+    fn lt_pair(&mut self, a1: Expr, a2: Expr, b1: Expr, b2: Expr) -> R<bool> {
+        if self.lpo_lt(a1, b1)? {
+            return Ok(true);
         }
-        if self.lpo_lt(b1, a1) {
-            return false;
+        if self.lpo_lt(b1, a1)? {
+            return Ok(false);
         }
         self.lpo_lt(a2, b2)
     }
-    fn lex_same_ctor(&mut self, a: Expr, b: Expr) -> bool {
+    fn lex_same_ctor(&mut self, a: Expr, b: Expr) -> R<bool> {
         let st = self.m.st_ref();
-        match (st.get(a), st.get(b)) {
+        Ok(match (st.get(a), st.get(b)) {
             (E::BVar(i), E::BVar(j)) => i < j,
             (E::FVar(i), E::FVar(j)) => i < j,
             (E::MVar(i), E::MVar(j)) => i < j,
@@ -3449,40 +3456,40 @@ impl<C: Core> Elab<C> {
                 if i != j {
                     i < j
                 } else {
-                    self.lpo_lt(x, y)
+                    return self.lpo_lt(x, y);
                 }
             }
-            (E::App(..), E::App(..)) => self.lt_app(a, b),
-            (E::Lam(_, _, d1, e1), E::Lam(_, _, d2, e2)) | (E::Pi(_, _, d1, e1), E::Pi(_, _, d2, e2)) => self.lt_pair(d1, e1, d2, e2),
-            (E::Let(_, _, v1, e1, _), E::Let(_, _, v2, e2, _)) => self.lt_pair(v1, e1, v2, e2),
+            (E::App(..), E::App(..)) => return self.lt_app(a, b),
+            (E::Lam(_, _, d1, e1), E::Lam(_, _, d2, e2)) | (E::Pi(_, _, d1, e1), E::Pi(_, _, d2, e2)) => return self.lt_pair(d1, e1, d2, e2),
+            (E::Let(_, _, v1, e1, _), E::Let(_, _, v2, e2, _)) => return self.lt_pair(v1, e1, v2, e2),
             _ => false,
-        }
+        })
     }
-    fn lt_app(&mut self, a: Expr, b: Expr) -> bool {
+    fn lt_app(&mut self, a: Expr, b: Expr) -> R<bool> {
         let (af, aa) = self.m.st_ref().app_args(a);
         let (bf, ba) = self.m.st_ref().app_args(b);
-        if self.lpo_lt(af, bf) {
-            return true;
+        if self.lpo_lt(af, bf)? {
+            return Ok(true);
         }
-        if self.lpo_lt(bf, af) {
-            return false;
+        if self.lpo_lt(bf, af)? {
+            return Ok(false);
         }
         if aa.len() != ba.len() {
-            return aa.len() < ba.len();
+            return Ok(aa.len() < ba.len());
         }
         let infos = self.inst_params(af, aa.len());
         for i in 0..aa.len() {
             if infos.get(i).copied().unwrap_or(false) {
                 continue;
             }
-            if self.lpo_lt(aa[i], ba[i]) {
-                return true;
+            if self.lpo_lt(aa[i], ba[i])? {
+                return Ok(true);
             }
-            if self.lpo_lt(ba[i], aa[i]) {
-                return false;
+            if self.lpo_lt(ba[i], aa[i])? {
+                return Ok(false);
             }
         }
-        false
+        Ok(false)
     }
 
     // Definitional simplification.
