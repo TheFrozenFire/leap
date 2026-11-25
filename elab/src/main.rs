@@ -67,6 +67,10 @@ fn command() {
             let status = build::recovery::supervise(&args[2..]);
             std::process::exit(status);
         }
+        Some("artifact-format") => {
+            // artifact-format: the artifact toolchain identity, a dependency set's `format` (build/deps.rs).
+            println!("{}", artifact::hex(&artifact::toolchain()));
+        }
         Some("deps-set") => {
             // deps-set OUT BASE SET: the dependency set of the build in OUT over its dependency set BASE (build/deps.rs).
             let p = |i: usize| std::path::Path::new(&args[i]);

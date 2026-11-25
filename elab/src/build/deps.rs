@@ -1,11 +1,23 @@
 //! A dependency set: the artifacts of the modules a build takes as its dependencies, in `artifacts/`, with
-//! `modules.txt`, one line per module in build order (its name and artifact hash), and `head.jsonl`, the toolchain's
-//! builtin elaboration entries (Lean's builtin simprocs), which every declaration sees. A build reads its
+//! `modules.txt`, one line per module in build order (its name and artifact hash), `head.jsonl`, the toolchain's
+//! builtin elaboration entries (Lean's builtin simprocs), which every declaration sees, and `format`, the artifact
+//! toolchain identity (`artifact::toolchain`) of the binary that made it, which a binary reading the set must share. A build reads its
 //! dependencies from their artifacts alone: their constants, elaboration data, parser entries, visibility and import
 //! graph, and their kernel sections.
 use crate::artifact::{Artifact, Hash, Header, Section};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+
+/// What a module's artifact holds besides its constants, records and Lean entries.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct ModuleData {
+    pub(crate) imports: Vec<crate::parse::state::Import>,
+    pub(crate) parser: serde_json::Value,
+    pub(crate) visibility: serde_json::Value,
+    /// The checked pairs of stock's and our auxiliary declarations.
+    pub(crate) renames: Vec<(serde_json::Value, serde_json::Value)>,
+    pub(crate) recursion: serde_json::Value,
+}
 
 pub struct DependencySet {
     pub dir: PathBuf,
@@ -28,6 +40,9 @@ impl Module {
 
 impl DependencySet {
     pub fn load(dir: &Path) -> DependencySet {
+        let format = std::fs::read_to_string(dir.join("format")).unwrap_or_else(|e| panic!("{}: {e}", dir.join("format").display()));
+        let ours = crate::artifact::hex(&crate::artifact::toolchain());
+        assert_eq!(format.trim(), ours, "{}: a dependency set of another artifact format than this binary's", dir.display());
         let manifest = std::fs::read_to_string(dir.join("modules.txt")).unwrap_or_else(|e| panic!("{}: {e}", dir.join("modules.txt").display()));
         let store = dir.join("artifacts");
         let modules = manifest.lines().map(|line| {
@@ -98,7 +113,7 @@ impl DependencySet {
     pub fn parser_modules(&self, names: &mut crate::name::Names) -> Vec<(String, crate::parse::state::Module)> {
         self.modules.iter().map(|module| {
             let a = module.open();
-            let data: super::driver::ModuleData = serde_json::from_slice(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module))).expect("module data");
+            let data: ModuleData = serde_json::from_slice(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module))).expect("module data");
             let entries = data.parser.as_array().expect("parser entries").iter()
                 .map(|entry| crate::parse::state::entry_of(names, entry).expect("parser entry")).collect();
             (a.header.module.clone(), crate::parse::state::Module { imports: data.imports, entries })
@@ -124,6 +139,7 @@ impl DependencySet {
             manifest.push_str(&format!("{module} {}\n", crate::artifact::hex(hash)));
         }
         std::fs::copy(head, dir.join("head.jsonl")).expect("copy head.jsonl");
+        std::fs::write(dir.join("format"), format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).expect("write the dependency set's format");
         std::fs::write(dir.join("modules.txt"), manifest).expect("write the dependency set's modules.txt");
         DependencySet::load(dir);
     }

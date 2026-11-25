@@ -17,6 +17,7 @@
 //! instructions of each stage. `OUT/deps/roots.txt` lists the dependency modules the project's modules import, one
 //! per line.
 use super::checkpoint::Stripe;
+use super::deps::ModuleData;
 use super::layout::Layout;
 use super::recovery::{self, Phase, Recovery};
 use crate::name::Name;
@@ -1327,17 +1328,6 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
     std::fs::write(cx.out.join(format!("{m}.diff.json")), format!("{}\n", diff(ir_json))).expect("write the module's differences");
     stages.compare += crate::instr::raw() - i0;
     Status::Built { compatible: incompatibility.is_none(), first_difference: incompatibility, ir_difference }
-}
-
-/// What a module's artifact holds besides its constants, records and Lean entries.
-#[derive(serde::Serialize, serde::Deserialize)]
-pub(super) struct ModuleData {
-    pub(super) imports: Vec<crate::parse::state::Import>,
-    pub(super) parser: serde_json::Value,
-    pub(super) visibility: serde_json::Value,
-    /// The checked pairs of stock's and our auxiliary declarations.
-    pub(super) renames: Vec<(serde_json::Value, serde_json::Value)>,
-    pub(super) recursion: serde_json::Value,
 }
 
 /// Store the artifact of module `m`, module `k` of the build, whose constants start at `start` in the environment, and
