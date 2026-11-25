@@ -1310,8 +1310,9 @@ fn load_rt<C: Core>(path: &str, mut names: Vec<String>) -> (Rt<MetaHost<C>>, Ima
     };
     let images = image_index::imported(path.split(':').map(Into::into).collect(), &roots);
     // The modules the dependency set built run their `[init]` initializers from their artifacts' IR when imported, as
-    // the build's own modules do: their images, loaded for the stand-ins that import them, run none at startup.
-    let built_dependencies: rustc_hash::FxHashSet<String> = DEPENDENCY_ARTIFACTS.with(|d| d.borrow().keys().cloned().collect());
+    // the build's own modules do: their images, loaded for the stand-ins that import them, run none at startup. The
+    // toolchain's modules are the runtime's own program, initialized when it starts, as Lean's executable is.
+    let built_dependencies: rustc_hash::FxHashSet<String> = DEPENDENCY_ARTIFACTS.with(|d| d.borrow().keys().filter(|m| !toolchain_module(m)).cloned().collect());
     lean_rt::load::load(host, images, &built_dependencies, |rt| {
         rt.over("leap.macro.expandMacro?", m_expand_macro::<C>, Own::Decl);
         rt.over("leap.macro.getCurrNamespace", m_curr_namespace::<C>, Own::Decl);
@@ -2446,7 +2447,7 @@ fn core_module(name: &str) -> bool {
 
 /// Whether module `name` comes with the toolchain leap runs: Lean's own and the meta layer's (`LeapMeta`), whose code the
 /// environment's library compiles ahead.
-fn toolchain_module(name: &str) -> bool {
+pub(self) fn toolchain_module(name: &str) -> bool {
     core_module(name) || name.split('.').next() == Some("LeapMeta")
 }
 

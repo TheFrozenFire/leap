@@ -5641,8 +5641,9 @@ fn regular_init_fn<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<bool> {
     Ok(some)
 }
 /// Lean's `runInitAttrs` on module `module`'s environment for the build's modules it imports (`Leap.runModuleInits`,
-/// each `[init]` declaration at most once in the process): stock's modules ran theirs when the runtime started, as their
-/// native code does; the modules the dependency set built run theirs here, from their artifacts' IR. What the initializers register (extensions, attributes) is in the states computed afterwards.
+/// each `[init]` declaration at most once in the process): stock's modules and the toolchain's ran theirs when the runtime
+/// started, as their native code does; the other modules the dependency set built run theirs here, from their
+/// artifacts' IR. What the initializers register (extensions, attributes) is in the states computed afterwards.
 pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
     let env_root = environment(rt, module)?;
     let (header, srcs) = {
@@ -5658,8 +5659,9 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
     let registered = registered_extensions(rt)?;
     rt.initializing += 1;
     let r = (|| {
-        for (k, (src, _)) in srcs.iter().enumerate() {
-            if !matches!(src, Src::Build(_)) {
+        for (k, &(src, _)) in srcs.iter().enumerate() {
+            let Src::Build(n) = src else { continue };
+            if super::toolchain_module(&rt.elab().m.st_ref().names.display(n).to_string()) {
                 continue;
             }
             let m = unsafe { array_get(modules, k) };
