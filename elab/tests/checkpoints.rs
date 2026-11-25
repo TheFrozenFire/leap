@@ -196,6 +196,13 @@ fn check_message_sees_its_matcher() {
     check_project(&[("CompPoly", include_str!("fixtures/check_match_message.lean"))]);
 }
 
+/// `#eval`'s Lean `elabTermForEval` reports the metavariables the native term elaborator left, with their argument
+/// names, through the term state's error registry.
+#[test]
+fn eval_reports_unassigned_mvars() {
+    check_project(&[("CompPoly", include_str!("fixtures/eval_mvar_errors.lean"))]);
+}
+
 /// Records Lean code drops with an environment leave the module's log before later ones: those stay in the states.
 #[test]
 fn grind_attribute_after_dropped_records() {

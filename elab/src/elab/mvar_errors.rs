@@ -3,8 +3,9 @@ use super::Elab;
 use crate::{core::Core, expr::{E, Expr}, meta::{Ctx, msg_data::MsgData}, name::Name, syntax::Syntax};
 use rustc_hash::FxHashSet;
 
+/// Lean's `MVarErrorKind`.
 #[derive(Clone)]
-enum Kind {
+pub(super) enum Kind {
     Hole,
     ImplicitArg(Ctx, Expr),
     Custom(std::rc::Rc<MsgData>),
@@ -17,29 +18,54 @@ struct ErrorInfo {
     kind: Kind,
 }
 
-/// Lean's term-state error registrations and argument names. They can be registered in either order.
+/// Lean's term-state error registrations and argument names (`Term.State.mvarErrorInfos`, `mvarArgNames`), for
+/// native and Lean code alike. They can be registered in either order.
 #[derive(Clone, Default)]
 pub(super) struct MVarErrors {
     infos: im::Vector<ErrorInfo>,
     arg_names: im::HashMap<u32, Name, rustc_hash::FxBuildHasher>,
+    /// Registrations of Lean code not yet read, each with the number of native ones of its registry before it.
+    pub(super) lean: im::Vector<(usize, super::lean_meta::LeanRegistration)>,
+}
+
+impl MVarErrors {
+    pub(super) fn len(&self) -> usize {
+        self.infos.len()
+    }
+    pub(super) fn push_lean(&mut self, at: usize, registration: super::lean_meta::LeanRegistration) {
+        self.lean.push_back((at, registration));
+    }
+    pub(super) fn take_lean(&mut self) -> im::Vector<(usize, super::lean_meta::LeanRegistration)> {
+        std::mem::take(&mut self.lean)
+    }
 }
 
 impl<C: Core> Elab<C> {
+    /// Lean's `registerMVarErrorInfo`.
+    pub(super) fn register_mvar_error(&mut self, id: u32, reference: &Syntax, kind: Kind) {
+        self.mvar_errors.infos.push_back(ErrorInfo { id, reference: reference.clone(), kind });
+    }
+
+    /// A registration of Lean code, where it was made among the native ones.
+    pub(super) fn insert_mvar_error(&mut self, at: usize, id: u32, reference: &Syntax, kind: Kind) {
+        self.mvar_errors.infos.insert(at, ErrorInfo { id, reference: reference.clone(), kind });
+    }
+
     pub(super) fn register_hole_error(&mut self, e: Expr, reference: &Syntax) {
         let id = self.mvar_id(e);
-        self.mvar_errors.infos.push_back(ErrorInfo { id, reference: reference.clone(), kind: Kind::Hole });
+        self.register_mvar_error(id, reference, Kind::Hole);
     }
 
     pub(super) fn register_implicit_error(&mut self, id: u32, reference: &Syntax, app: Expr) {
         let kind = Kind::ImplicitArg(self.m.lctx(), app);
-        self.mvar_errors.infos.push_back(ErrorInfo { id, reference: reference.clone(), kind });
+        self.register_mvar_error(id, reference, kind);
     }
 
     pub(super) fn register_custom_error_if_mvar(&mut self, e: Expr, reference: &Syntax, message: impl FnOnce(&mut Self) -> MsgData) {
         let head = self.m.st_ref().app_fn(e);
         if let E::MVar(id) = self.m.st_ref().get(head) {
             let kind = Kind::Custom(std::rc::Rc::new(message(self)));
-            self.mvar_errors.infos.push_back(ErrorInfo { id, reference: reference.clone(), kind });
+            self.register_mvar_error(id, reference, kind);
         }
     }
 
@@ -102,14 +128,19 @@ impl<C: Core> Elab<C> {
         } else {
             "Because this declaration's type has been explicitly provided, all parameter types and holes (e.g., `_`) in its header are resolved before its body is processed; information from the declaration body cannot be used to infer what these values should be".to_string()
         };
-        self.log_unassigned_using_error_infos(&pending, Some(&format!("\n\nNote: {note}")))?;
+        self.log_unassigned_using_error_infos(&pending, Some(MsgData::from(format!("\n\nNote: {note}"))))?;
         Ok(())
     }
 
     pub(super) fn register_arg_name(&mut self, arg: Expr, name: Name) {
         if let E::MVar(m) = self.m.st_ref().get(arg) {
-            self.mvar_errors.arg_names.insert(m, name);
+            self.register_mvar_arg_name(m, name);
         }
+    }
+
+    /// Lean's `registerMVarArgName`.
+    pub(super) fn register_mvar_arg_name(&mut self, id: u32, name: Name) {
+        self.mvar_errors.arg_names.insert(id, name);
     }
 
     /// Visit each registration's original metavariable once, using its newest registration.
@@ -128,12 +159,12 @@ impl<C: Core> Elab<C> {
         }
         errors
     }
-    fn log_mvar_error(&mut self, info: ErrorInfo, extra: Option<&str>) -> crate::meta::R<()> {
+    fn log_mvar_error(&mut self, info: ErrorInfo, extra: Option<&MsgData>) -> crate::meta::R<()> {
         let (mut lead, separator, ctx, app) = match info.kind {
             Kind::Custom(data) => {
                 let data = std::rc::Rc::unwrap_or_clone(data);
                 let data = match extra {
-                    Some(extra) => data.compose_preserving_kind(extra.into()),
+                    Some(extra) => data.compose_preserving_kind(extra.clone()),
                     None => data,
                 };
                 let msg = self.msg(data);
@@ -146,16 +177,17 @@ impl<C: Core> Elab<C> {
         if let Some(&n) = self.mvar_errors.arg_names.get(&info.id) && !names.has_macro_scopes(n) {
             lead.push_str(&format!("{separator} `{}`", names.display(n)));
         }
-        self.log_unassigned_mvar(&info.reference, &lead, info.id, ctx, app, extra.unwrap_or(""))
+        self.log_unassigned_mvar(&info.reference, &lead, info.id, ctx, app, extra)
     }
 
     /// Lean's `logUnassignedUsingErrorInfos`: an earlier error suppresses new diagnostics,
     /// while any matching registration still asks the caller to abort.
-    pub(super) fn log_unassigned_using_error_infos(&mut self, pending: &[u32], extra: Option<&str>) -> crate::meta::R<bool> {
+    pub(super) fn log_unassigned_using_error_infos(&mut self, pending: &[u32], extra: Option<MsgData>) -> crate::meta::R<bool> {
+        self.take_lean_registrations()?;
         let infos = self.unassigned_error_infos(pending);
         if infos.is_empty() { return Ok(false); }
         if !self.has_errors()? {
-            for info in infos { self.log_mvar_error(info, extra)?; }
+            for info in infos { self.log_mvar_error(info, extra.as_ref())?; }
         }
         Ok(true)
     }
