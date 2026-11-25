@@ -30,9 +30,11 @@ fn cached<'a, C: Core>(rt: &mut Rt<H<C>>, cache: Ref<'a>, e: Ref) -> R<Option<Re
 
 fn visit<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (expr, cache, context) = unsafe { (arg(a, 5), arg(a, 6), arg(a, 9)) };
-    if let Some(value) = cached(rt, cache.cell(), expr)? {
+    let table = cache.cell(rt).to_owned();
+    if let Some(value) = cached(rt, table.borrow(), expr)? {
         return Ok(io_ok(value.to_owned()).into_raw() as u64);
     }
+    drop(table);
 
     let depth = context.field(1);
     let max_depth = context.field(0).field(3);

@@ -5,16 +5,16 @@ use lean_rt::interp::Own;
 use lean_rt::typed::arg;
 
 /// Insert `e ↦ value` into the pointer map the `ST.Ref` `cell` holds.
-fn cache(cell: Ref, e: Ref, value: Obj) {
-    let map = cell.cell_replace(Obj::scalar(0));
-    cell.cell_replace(sharing::pointer_insert(map, e.to_owned(), value));
+fn cache<C: Core>(rt: &mut Rt<H<C>>, cell: Ref, e: Ref, value: Obj) {
+    let map = cell.cell_replace(rt, Obj::scalar(0));
+    cell.cell_replace(rt, sharing::pointer_insert(map, e.to_owned(), value));
 }
 
 pub(super) fn visit<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (e, map) = unsafe { (arg(a, 0), arg(a, 1)) };
     let fs = rt.host.fns.grind_mark;
     if rt.call_borrowing(fs[0], &[e.raw() as u64])? != 0 { return done(io_ok(e.to_owned())); }
-    if let Some(value) = sharing::pointer_find(map.cell(), e) {
+    if let Some(value) = sharing::pointer_find(map.cell(rt), e) {
         return done(io_ok(value.to_owned()));
     }
     let mut args = [0; 12];
@@ -35,7 +35,7 @@ pub(super) fn visit<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let constant = owned(rt.call_borrowing(fs[if kind == 1 { 5 } else { 6 }], &[]))?;
         let argument = preprocessed.borrow().field(0);
         let f = apply(rt, term_obj(constant), &[term(argument), term(e)])?.erase();
-        cache(map, e, f.clone());
+        cache(rt, map, e, f.clone());
         return done(io_ok(f));
     }
     drop(classified);
@@ -89,7 +89,7 @@ pub(super) fn visit<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         }
         _ => return done(io_ok(e.to_owned())),
     };
-    cache(map, e, value.clone());
+    cache(rt, map, e, value.clone());
     done(io_ok(value))
 }
 

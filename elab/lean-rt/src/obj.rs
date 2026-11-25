@@ -1006,14 +1006,15 @@ impl<'a> Ref<'a> {
     pub fn scalar_field<S: Copy>(self, n: usize, off: usize) -> S {
         unsafe { (ctor_scalar(self.0, n, off) as *const S).read_unaligned() }
     }
-    /// The value of a cell (`ST.Ref`, thunk or task).
+    /// The value of a cell (`ST.Ref`, thunk or task), borrowed while the runtime is: nothing replaces it while no
+    /// Lean code runs.
     #[inline(always)]
-    pub fn cell(self) -> Ref<'a> {
+    pub fn cell<'r, H: crate::interp::Host>(self, _rt: &'r crate::interp::Rt<H>) -> Ref<'r> where 'a: 'r {
         Ref(unsafe { *cell_val(self.0) }, std::marker::PhantomData)
     }
     /// Store `v` in a cell (`ST.Ref.set`), giving back the value it held.
     #[inline(always)]
-    pub fn cell_replace(self, v: Obj) -> Obj {
+    pub fn cell_replace<H: crate::interp::Host>(self, _rt: &mut crate::interp::Rt<H>, v: Obj) -> Obj {
         unsafe { Obj::from_raw(std::mem::replace(&mut *cell_val(self.0), v.into_raw())) }
     }
 }

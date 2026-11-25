@@ -86,9 +86,9 @@ fn constructor_result<C: Core>(rt: &mut Rt<H<C>>, e: Ref, state: Ref, arguments:
     let (mut head, mut n) = (e, 0usize);
     while tag_of(rt, head)? == APP { head = field(rt, head, 0)?; n += 1; }
     if tag_of(rt, head)? != CONST { return answer(0); }
-    let env = state.cell().field(0);
+    let env = state.cell(rt).field(0).to_owned();
     let name = field(rt, head, 0)?;
-    let Some(constant) = super::super::env::lookup_constant(rt, env.raw(), name.raw())? else { return answer(0); };
+    let Some(constant) = super::super::env::lookup_constant(rt, env.borrow().raw(), name.raw())? else { return answer(0); };
     let info = unsafe { Ref::from_raw(constant.0) };
     if info.tag() != 6 { return answer(0); }
     let val = info.field(0);
@@ -822,8 +822,8 @@ mod tests {
                     assert_eq!(tag(expected), 0);
                     assert_eq!(tag(actual), 0);
                     assert!(eq_raw(rt, ctor_get(actual, 0), ctor_get(expected, 0), true).unwrap());
-                    let x = super::super::sharing::pointer_find(Ref::from_raw(expected_cache).cell(), Ref::from_raw(e)).map(Ref::raw);
-                    let y = super::super::sharing::pointer_find(Ref::from_raw(actual_cache).cell(), Ref::from_raw(e)).map(Ref::raw);
+                    let x = super::super::sharing::pointer_find(Ref::from_raw(expected_cache).cell(rt), Ref::from_raw(e)).map(Ref::raw);
+                    let y = super::super::sharing::pointer_find(Ref::from_raw(actual_cache).cell(rt), Ref::from_raw(e)).map(Ref::raw);
                     assert_eq!(ctor_get(*cell_val(expected_cache), 0), ctor_get(*cell_val(actual_cache), 0));
                     assert_eq!(x.is_some(), y.is_some());
                     if let (Some(x), Some(y)) = (x, y) { assert!(eq_raw(rt, x, y, true).unwrap()); }
