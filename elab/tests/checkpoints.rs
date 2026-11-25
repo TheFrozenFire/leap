@@ -188,6 +188,13 @@ fn restored_states_bring_back_their_pending_metavariables() {
     check_project(&[("CompPoly", include_str!("fixtures/restored_term_state.lean"))]);
 }
 
+/// `all_goals` that fails on a goal restores the metavariable context it started from for the next goal's Lean code,
+/// also after a nested `by` assigned a metavariable of it.
+#[test]
+fn all_goals_restores_for_the_next_goal() {
+    check_project(&[("CompPoly", include_str!("fixtures/all_goals_restore.lean"))]);
+}
+
 /// Aesop restores the goal states of its search tree: each comes back with its own branch's assignments only.
 #[test]
 fn aesop_branches_keep_their_assignments() {
@@ -1020,4 +1027,20 @@ fn grind_and_simp_share_aux_lemmas() {
 #[test]
 fn fun_info_of_a_constant_is_made_in_a_fresh_context() {
     check_project(&[("CompPoly", include_str!("fixtures/fun_info_default_context.lean"))]);
+}
+
+/// A definition's inline proofs compare free, as a theorem's proof does: the fixture's build adopted as stock's, the
+/// same definition with another inline proof in its structural recursion's functional (`_f`) is compatible with it.
+#[test]
+fn inline_proofs_compare_free() {
+    let source = include_str!("fixtures/inline_proof_free.lean");
+    let project = fixture(&[("CompPoly", source)]);
+    // Another proof by theorems only, so that the definitions' heights are the same.
+    let variant = source.replace("Nat.le_succ_of_le (inlineProofDown n).2", "Nat.le_trans (inlineProofDown n).2 (Nat.le_succ n)");
+    assert_ne!(variant, source);
+    std::fs::write(project.0.join("CompPoly.lean"), variant).unwrap();
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "CompPoly", &[]);
+    let row = rows(&out).into_iter().find(|r| r["module"] == "CompPoly").unwrap_or_else(|| panic!("{stderr}"));
+    assert_eq!(row["compatible"], true, "{row}\n{stderr}");
 }

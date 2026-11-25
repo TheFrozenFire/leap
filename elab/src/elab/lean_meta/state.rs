@@ -1421,9 +1421,16 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
     };
     // A context Lean made from nothing (an independent `MetaM` run: a realization's, LazyDiscrTree's indexer's)
     // extends only the frame's empty base. It is a branch of its own: the engine keeps the state the later
-    // versions have, which the contexts Lean still holds go back to, and the branch is the newest version.
+    // versions have, which the contexts Lean still holds go back to, and the branch is the newest version. A
+    // context that extends only the base and declares the engine's metavariables is no such run: another frame wrote
+    // it (a message's context, formatted after that frame ended), and it does not keep what the later versions
+    // assigned them, so it continues from the base.
     let top = rt.host.sync.versions.len() - 1;
-    if i < top && i != 0 {
+    let names_engine = |hs: &super::handles::Handles| {
+        added.decls.iter().any(|(k, _, _)| hs.mvar_of.contains_key(&NameKey(*k)))
+            || added.ldecls.iter().any(|(k, _, _)| hs.lmvar_of.contains_key(&NameKey(*k)))
+    };
+    if i < top && (i != 0 || names_engine(&rt.host.hs)) {
         with_postponed(rt, |rt| restore_version(rt, i));
     }
     let Added { decls, assigns, delayed, ldecls, lassigns } = added;
