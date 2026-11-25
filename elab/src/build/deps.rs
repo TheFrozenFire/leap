@@ -4,20 +4,10 @@
 //! toolchain identity (`artifact::toolchain`) of the binary that made it, which a binary reading the set must share. A build reads its
 //! dependencies from their artifacts alone: their constants, elaboration data, parser entries, visibility and import
 //! graph, and their kernel sections.
+use super::module_data::ModuleData;
 use crate::artifact::{Artifact, Hash, Header, Section};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-
-/// What a module's artifact holds besides its constants, records and Lean entries.
-#[derive(serde::Serialize, serde::Deserialize)]
-pub(crate) struct ModuleData {
-    pub(crate) imports: Vec<crate::parse::state::Import>,
-    pub(crate) parser: serde_json::Value,
-    pub(crate) visibility: serde_json::Value,
-    /// The checked pairs of stock's and our auxiliary declarations.
-    pub(crate) renames: Vec<(serde_json::Value, serde_json::Value)>,
-    pub(crate) recursion: serde_json::Value,
-}
 
 pub struct DependencySet {
     pub dir: PathBuf,
@@ -105,8 +95,26 @@ impl DependencySet {
             .map(|is| is.iter().map(|(j, f)| format!("{j}{f}")).collect::<Vec<_>>().join(" ") + "\n").collect();
         std::fs::write(e.join("imports.txt"), imports).expect("write");
         std::fs::write(e.join("export-format"), format!("leap-artifact-{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).expect("write export format");
-        std::fs::copy(self.dir.join("head.jsonl"), m.join("head.jsonl")).expect("copy head.jsonl");
+        let renaming = self.renaming(&mut crate::name::Names::new());
+        let head = std::fs::read_to_string(self.dir.join("head.jsonl")).expect("the set's head.jsonl");
+        let head: String = head.lines().filter(|l| !l.is_empty())
+            .map(|l| renaming.apply(serde_json::from_str(l).expect("a head.jsonl record")).to_string() + "\n").collect();
+        std::fs::write(m.join("head.jsonl"), head).expect("write head.jsonl");
         (e, m)
+    }
+
+    /// The renaming of stock's auxiliary declarations to the set's built modules' own (their module data's checked
+    /// pairs): stock data about the set's modules (the parser export's builtin state, `head.jsonl`) names stock's.
+    pub fn renaming(&self, names: &mut crate::name::Names) -> super::equiv::RecordRenaming {
+        let mut pairs = Vec::new();
+        for module in &self.modules {
+            let a = module.open();
+            let data: ModuleData = serde_json::from_slice(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module))).expect("module data");
+            for (stock, ours) in &data.renames {
+                pairs.push((crate::info::name(names, stock), crate::info::name(names, ours)));
+            }
+        }
+        super::equiv::RecordRenaming::new(names, &pairs)
     }
 
     /// The parser entries of the set's modules, as the parser export has a module's.

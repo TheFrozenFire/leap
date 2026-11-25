@@ -17,7 +17,7 @@
 //! instructions of each stage. `OUT/deps/roots.txt` lists the dependency modules the project's modules import, one
 //! per line.
 use super::checkpoint::Stripe;
-use super::deps::ModuleData;
+use super::module_data::ModuleData;
 use super::layout::Layout;
 use super::recovery::{self, Phase, Recovery};
 use crate::name::Name;
@@ -212,6 +212,8 @@ pub fn build(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse:
         // Stock's parser export gives the builtin state and the project's modules; the dependencies' parser entries
         // are their artifacts'.
         let mut export = crate::parse::state::Export::load(parse.to_str().expect("parser export path"), &mut m.st.names);
+        // Stock's builtin state names stock's auxiliary initializers, which the set's built modules declare as their own.
+        export.builtin = set.renaming(&mut m.st.names).apply(std::mem::take(&mut export.builtin));
         for (name, module) in set.parser_modules(&mut m.st.names) {
             export.add(name, module);
         }

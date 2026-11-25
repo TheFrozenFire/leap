@@ -1,6 +1,6 @@
 //! Immutable module results shared by the workers of a dependency build: each published module's status row, which
 //! names a built module's artifact in the store `artifacts/`.
-use super::deps::ModuleData;
+use super::module_data::ModuleData;
 use super::driver::Cx;
 use super::layout::Layout;
 use crate::artifact::{Artifact, Section};

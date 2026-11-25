@@ -8,6 +8,7 @@ mod checkpoint;
 pub mod driver;
 pub mod equiv;
 pub mod layout;
+mod module_data;
 pub(crate) mod memory;
 mod options;
 pub(crate) mod recovery;

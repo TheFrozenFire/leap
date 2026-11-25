@@ -547,13 +547,13 @@ fn canonical(v: &serde_json::Value) -> String {
 }
 
 /// Names in records appear as component arrays and as the heads of discrimination-tree keys.
-pub(super) struct RecordRenaming {
+pub(crate) struct RecordRenaming {
     names: FxHashMap<Vec<serde_json::Value>, serde_json::Value>,
     heads: FxHashMap<String, String>,
 }
 
 impl RecordRenaming {
-    pub(super) fn new(names: &crate::name::Names, pairs: &[(Name, Name)]) -> Self {
+    pub(crate) fn new(names: &crate::name::Names, pairs: &[(Name, Name)]) -> Self {
         let arrays = pairs.iter().map(|&(a, b)| {
             let serde_json::Value::Array(key) = crate::run::name_json(names, a) else { unreachable!("a name array"); };
             (key, crate::run::name_json(names, b))
@@ -562,9 +562,9 @@ impl RecordRenaming {
         Self { names: arrays, heads }
     }
 
-    pub(super) fn is_empty(&self) -> bool { self.names.is_empty() }
+    pub(crate) fn is_empty(&self) -> bool { self.names.is_empty() }
 
-    pub(super) fn apply(&self, v: serde_json::Value) -> serde_json::Value {
+    pub(crate) fn apply(&self, v: serde_json::Value) -> serde_json::Value {
         use serde_json::Value;
         if self.names.is_empty() { return v; }
         match v {
