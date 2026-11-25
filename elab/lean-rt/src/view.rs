@@ -23,6 +23,11 @@ pub enum Nat {}
 /// `String`.
 pub enum Str {}
 
+/// `ST.Ref σ T` (`IO.Ref T`): a cell.
+pub struct StRef<T>(PhantomData<fn() -> T>);
+/// The result of an `IO` (`EIO`, `BaseIO`, `ST`) action of value `T`: `ok` (tag 0) or `error` (tag 1).
+pub struct IoResult<T>(PhantomData<fn() -> T>);
+
 /// A scalar field's Rust type, read from the word a host's scalar projection gives.
 pub trait Scalar: Copy {
     fn from_word(w: u64) -> Self;
@@ -170,6 +175,37 @@ impl<'a> Ref<'a, Str> {
         #[cfg(feature = "rc-check")]
         assert!(!is_scalar(self.raw()) && unsafe { tag(self.raw()) } == STRING, "a string view of another value");
         unsafe { str_ref(self.raw()) }
+    }
+}
+
+impl<'a, T> Ref<'a, StRef<T>> {
+    /// The value the cell holds, borrowed while the runtime is: nothing replaces it while no Lean code runs.
+    #[inline(always)]
+    pub fn get<'r, H: Host>(self, _rt: &'r Rt<H>) -> Ref<'r, T> where 'a: 'r {
+        #[cfg(feature = "rc-check")]
+        assert!(!is_scalar(self.raw()) && unsafe { tag(self.raw()) } == REF, "a cell view of another value");
+        unsafe { Ref::from_raw(*cell_val(self.raw())).cast() }
+    }
+}
+
+impl<'a, T> Ref<'a, IoResult<T>> {
+    /// The value of an `ok` result.
+    #[inline(always)]
+    pub fn ok(self) -> Option<Ref<'a, T>> {
+        if self.tag() == 0 { Some(unsafe { self.obj_field(0, 1, 0) }) } else { None }
+    }
+}
+
+impl<T> Obj<IoResult<T>> {
+    /// `ok v`.
+    pub fn ok(v: Obj<T>) -> Self {
+        unsafe { Obj::ctor(0, [v.erase()], 0).cast() }
+    }
+    /// An `error` result, as a result of an action of any value.
+    #[inline(always)]
+    pub fn rethrow<U>(self) -> Obj<IoResult<U>> {
+        assert!(self.borrow().tag() == 1, "rethrowing an ok result");
+        unsafe { self.cast() }
     }
 }
 
