@@ -566,19 +566,21 @@ pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path, source: &Pa
 }
 
 /// Install the dependencies in the kernel: the kernel image of their dependency set, the replay of its modules' kernel
-/// sections in order, mapped. The image is kept in the build cache for this kernel, keyed by the set; when missing, a
-/// fresh kernel's replay of the sections makes it.
+/// sections in order, mapped. The image is kept in the build cache for this kernel, keyed by the sections' hashes in
+/// order; when missing, a fresh kernel's replay of the sections makes it.
 fn install_dependencies(cx: &mut Cx, set: &super::deps::DependencySet, source: &Path) -> super::cache::Lease {
     use crate::artifact::Section;
     // The kernel's ABI, as the name of its base for an export says it.
     let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().trim_start_matches(".kernelbase-").to_string();
-    let key = format!("{}-image-{abi}", crate::artifact::hex(&set.key()));
     let mut placed = Vec::with_capacity(set.artifacts.len());
+    let mut sections_hash = blake3::Hasher::new();
     for (k, a) in set.artifacts.iter().enumerate() {
         let (offset, len, hash) = a.place(Section::Kernel).unwrap_or_else(|e| panic!("{}: {e}", a.header.module));
         cx.artifacts.set_kernel(k, hash);
+        sections_hash.update(&hash);
         placed.push(crate::kernel::worker::SectionAt { path: a.path.clone(), offset: offset as u64, len: len as u64, hash });
     }
+    let key = format!("{}-image-{abi}", sections_hash.finalize().to_hex());
     let mut lease = super::cache::Lease::acquire(source, &key);
     lease.prepare_snapshot(|staging| {
         let sections = placed.iter().enumerate().map(|(k, at)| (cx.artifacts.native(k), at.clone())).collect();
