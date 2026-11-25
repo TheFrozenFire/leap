@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
-# deps-run.sh [SHA]: run or resume the dependency validation. An unfinished run resumes when it is of main's
-# head and started today; otherwise it is marked abandoned and a run of main's head starts.
+# deps-run.sh PART...: run or resume the dependency validation's parts PART... (deps-lane.sh) at main's head. An
+# unfinished run of the same parts resumes when it is of main's head and started today; otherwise it is marked
+# abandoned and a run of main's head starts. Runs of different part sets run side by side.
 set -euo pipefail
 repo=$HOME/code/leap
 d=$HOME/code/leap-scratch/validate-deps
 source "$repo/bench/remote/lib.sh"
 mkdir -p "$d"
-exec 9>"$d/daily.lock"
+set=$(IFS=+; echo "$*")
+exec 9>"$d/$set.lock"
 flock -n 9
-pending=$R/deps-pending
-tree=$HOME/code/leap-deps
+mkdir -p "$R/deps-pending"
+pending=$R/deps-pending/$set
+tree=$HOME/code/leap-deps-$set
 
 git -C "$repo" fetch -q origin
 resume=false
-if [ "$#" = 0 ] && [ -s "$pending" ] && [ ! -e "$(cat "$pending")/finished" ]; then
+if [ -s "$pending" ] && [ ! -e "$(cat "$pending")/finished" ]; then
   old=$(cat "$pending")
   started=${old##*/}
   if [ "$(cat "$old/revision")" = "$(git -C "$repo" rev-parse origin/main)" ] && [ "${started%%-*}" = "$(date +%m%d)" ]; then
@@ -29,8 +32,10 @@ if "$resume"; then
   sha=$(cat "$out/revision")
   export REMOTE_SHARED_GENERATION=$(cat "$out/generation")
 else
-  sha=$(git -C "$repo" rev-parse --verify "${1:-origin/main}^{commit}")
+  sha=$(git -C "$repo" rev-parse --verify "origin/main^{commit}")
   out=$d/$(date +%m%d-%H%M)-${sha:0:9}
+  # A run of another part set may have started this minute at this revision.
+  while [ -e "$out" ]; do sleep 60; out=$d/$(date +%m%d-%H%M)-${sha:0:9}; done
 fi
 shared_pin
 trap shared_unpin EXIT
@@ -54,5 +59,5 @@ printf '%s\n' "$SHARED_PINNED" > "$out/generation"
 printf '%s\n' "$out" > "$pending.tmp"
 mv "$pending.tmp" "$pending"
 
-"$repo/bench/remote/deps-lane.sh" "$tree" "$out"
+"$repo/bench/remote/deps-lane.sh" "$tree" "$out" "$@"
 unlink "$pending"
