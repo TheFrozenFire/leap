@@ -1,6 +1,6 @@
 module
 
-public import CompPoly.Bivariate.Bytes
+public import CompPoly.Data.List.BatchInv
 
 public section
 
