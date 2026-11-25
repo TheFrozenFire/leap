@@ -359,6 +359,9 @@ pub trait Core: 'static {
     fn point(&mut self) -> Self::Point;
     fn goto_point(&mut self, p: &Self::Point) -> bool;
     fn point_saved(p: &Self::Point) -> &Self::Saved;
+    /// Whether a restore undid metavariable or universe metavariable `id` (`Meta::undone`).
+    fn undone_mvar(&self, id: u32) -> bool;
+    fn undone_lmvar(&self, id: u32) -> bool;
     fn snapshot(&self, base: &Self::Saved) -> Self::Snap;
     fn goto(&mut self, base: &Self::Saved, snap: &Self::Snap);
     /// `Meta::origin`, `Meta::adopt_snapshot`.
@@ -1149,6 +1152,12 @@ impl Core for Meta {
     }
     fn point_saved(p: &std::rc::Rc<crate::meta::Point>) -> &Saved {
         p.saved()
+    }
+    fn undone_mvar(&self, id: u32) -> bool {
+        self.undone.0.contains(id)
+    }
+    fn undone_lmvar(&self, id: u32) -> bool {
+        self.undone.1.contains(id)
     }
     fn snapshot(&self, base: &Saved) -> Snap {
         Meta::snapshot(self, base)

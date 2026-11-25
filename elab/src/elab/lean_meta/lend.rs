@@ -234,6 +234,13 @@ impl<C: Core> MetaHost<C> {
         unsafe { &*e }
     }
 
+    /// `elab_ref` with the synchronized contexts, which the elaborator does not hold.
+    pub(super) fn elab_and_sync(&mut self) -> (&Elab<C>, &mut super::state::Sync<C>) {
+        let e = self.elab.elab;
+        assert!(!e.is_null(), "the meta layer's runtime works for no elaborator");
+        (unsafe { &*e }, &mut self.sync)
+    }
+
     /// Have the runtime work for `e` until the returned token restores the elaborator it worked for: a primitive that
     /// runs Lean code for an elaborator of its own (a realization's fork), which stays borrowed meanwhile and is live
     /// until then.

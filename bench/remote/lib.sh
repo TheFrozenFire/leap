@@ -50,11 +50,11 @@ vm_state() { bo info "$1" | jq -r .sandbox.state; }
 
 # role_slots ROLE: the slots of a VM of ROLE, the jobs it runs at once; slot 0's lock is lock/ID, slot N's lock/ID.N.
 # `shared` VMs (large: 8 cores, 16 GB, cheaper per slot than an xlarge) run two light jobs (focused builds, probes,
-# samples: remote-run's default; a third filled their disks and memory), and `kernel` VMs two of the kernel session's
-# focused Lake builds (4-5 GiB at peak, at most 7, under the VM's 13.6 GiB cap); the other roles' jobs take a whole VM,
-# since they measure wall time or peak memory (remote-run's REMOTE_EXCLUSIVE=1 on a `worker`, large: 8 cores, 16 GB;
-# REMOTE_TYPE=xlarge on a `worker-xl`), or are the validation's parts (`validate`).
-role_slots() { case $1 in shared) echo 1 2 ;; kernel) echo 0 1 ;; *) echo 0 ;; esac; }
+# samples: remote-run's default; a third filled their disks and memory); the other roles' jobs take a whole VM, since
+# they measure wall time or peak memory (remote-run's REMOTE_EXCLUSIVE=1 on a `worker`, large: 8 cores, 16 GB;
+# REMOTE_TYPE=xlarge on a `worker-xl`), or are the validation's parts (`validate`) or the kernel session's Lake builds
+# (`kernel`: each runs a Lean process per core, and two builds together overran the VM's memory cap).
+role_slots() { case $1 in shared) echo 1 2 ;; *) echo 0 ;; esac; }
 
 # The host's slots in the pool (ids host-*): each runs one job in place on the host, in a slice with a memory cap, so
 # that the host's own sessions keep room: host-1 and host-2 for compile checks (role `check`, remote-run's
