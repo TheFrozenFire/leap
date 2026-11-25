@@ -143,44 +143,6 @@ impl<C: Core> Elab<C> {
         Ok(Syntax::node(self.k.app, vec![Syntax::ident(ap), Syntax::node(self.k.null, vec![ty.clone(), c])]))
     }
 
-    /// `elabBinderViews`' check of an instance binder of type `t` (its syntax `ty`): a class, and a valid local
-    /// instance (`checkLocalInstanceParameters`).
-    fn check_inst_binder(&mut self, t: Expr, ty: &Syntax) -> R<()> {
-        use crate::meta::msg_data::MsgData;
-        if self.m.is_class(t).is_none() {
-            return self.with_ref(ty, |me| me.throw_msg(MsgData::Compose(vec![
-                "invalid binder annotation, type is not a class instance".into(),
-                MsgData::indent_expr(t),
-                MsgData::note("Use the command `set_option checkBinderAnnotations false` to disable the check"),
-            ])));
-        }
-        self.with_ref(ty, |me| me.check_local_instance_parameters(t))
-    }
-
-    /// Lean's `checkLocalInstanceParameters`.
-    fn check_local_instance_parameters(&mut self, t: Expr) -> R<()> {
-        let saved = self.m.lctx();
-        let r = (|| {
-            let mut t = t;
-            loop {
-                let t2 = self.m.whnf(t);
-                let E::Pi(n, bi, d, b) = self.m.st().get(t2) else { return Ok(()) };
-                if bi != BI::Inst && !self.m.st_ref().has_loose_bvar(b, 0) {
-                    use crate::meta::msg_data::MsgData;
-                    return self.throw_msg(MsgData::Compose(vec![
-                        "invalid parametric local instance, parameter with type".into(),
-                        MsgData::indent_expr(d),
-                        "\ndoes not have forward dependencies, type class resolution cannot use this kind of local instance because it will not be able to infer a value for this parameter.".into(),
-                    ]));
-                }
-                let x = self.m.push_binder(n, d, None, bi, false);
-                t = self.m.st().instantiate1(b, x);
-            }
-        })();
-        self.m.set_lctx(saved);
-        r
-    }
-
     /// Lean's `elabBinders`: `k` on the binders' variables, pushed on the local context (see `elab_binders_ex_then`).
     pub fn elab_binders_then<T>(&mut self, bs: &[Syntax], k: impl FnOnce(&mut Self, Vec<Expr>) -> R<T>) -> R<T> {
         self.elab_binders_ex_then(bs, |me, xs| k(me, xs.into_iter().map(|(_, x)| x).collect()))
@@ -205,9 +167,6 @@ impl<C: Core> Elab<C> {
                 let t = self.elab_type(&ty)?;
                 self.register_level_error(t, &v.stx, crate::meta::LevelErrorSite::Binder(v.id));
                 self.register_binder_error(t, &v);
-                if v.bi == BI::Inst && self.m.opts().check_binder_annotations {
-                    self.check_inst_binder(t, &v.ty)?;
-                }
                 let x = self.m.push_binder(v.id, t, None, v.bi, false);
                 self.add_local_var_info(&v.stx, x);
                 xs.push((v.stx, x));
@@ -276,11 +235,6 @@ impl<C: Core> Elab<C> {
         let binders: Vec<Syntax> = b.arg(0).args().to_vec();
         let opt_ty = b.arg(1);
         let body = b.arg(3);
-        // `expandFun`'s `expandSimpleBinderWithType`: with a type, every binder is an identifier or a hole.
-        if opt_ty.nargs() > 0 && binders.iter().any(|b| !(b.is_ident() || b.kind() == self.k.hole)) {
-            let t = opt_ty.arg(0).arg(1);
-            return self.with_ref(&t, |_| err("unexpected type ascription"));
-        }
         // Elaborate the expanded patterns under this lambda's implicit-binder policy.
         let (binders, body, _) = self.expand_fun_binders(&binders, &body)?;
         self.with_fun_binders(&binders, &opt_ty, expected, |me, xs, exp| {

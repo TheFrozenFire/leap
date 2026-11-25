@@ -749,8 +749,6 @@ pub struct Opts {
     pub defeq_use_backward: bool,
     /// `showInferredTerminationBy`
     pub show_inferred_termination_by: bool,
-    /// `checkBinderAnnotations`
-    pub check_binder_annotations: bool,
     /// `trace.Elab.definition.fixedParams`
     pub trace_fixed_params: bool,
     /// `maxRecDepth`
@@ -839,7 +837,6 @@ impl Default for Opts {
             deep_recursive_split: true,
             defeq_use_backward: false,
             show_inferred_termination_by: false,
-            check_binder_annotations: true,
             trace_fixed_params: false,
             max_rec_depth: 512,
             max_universe_offset: 32,
@@ -944,7 +941,6 @@ impl Opts {
             "backward.privateInPublic" => self.private_in_public = on,
             "backward.eqns.nonrecursive" => self.nonrecursive_eqns = on,
             "showInferredTerminationBy" => self.show_inferred_termination_by = on,
-            "checkBinderAnnotations" => self.check_binder_annotations = on,
             "backward.eqns.deepRecursiveSplit" => self.deep_recursive_split = on,
             "backward.defeqAttrib.useBackward" => self.defeq_use_backward = on,
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
