@@ -23,7 +23,9 @@ pub struct Caches {
     /// The alternative taken by a matcher's application to its parameters, motive and discriminants, and its
     /// arguments, by that application and transparency.
     pub matcher: super::termcache::MatcherCache,
-    pub is_class: FxHashMap<Expr, Option<Name>>,
+    /// `is_class` answers, with the `environment_generation` they were found in: a class or reducibility record,
+    /// or a restored environment, changes them.
+    pub is_class: FxHashMap<Expr, (u64, Option<Name>)>,
     pub sunfold: FxHashMap<Name, Option<Name>>,
     /// Lean's `defEqPerm`: results of problems without metavariables, reset by every top-level `is_def_eq`.
     pub defeq: FxHashMap<super::defeq::DefEqKey, bool>,
