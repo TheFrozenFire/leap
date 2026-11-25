@@ -883,9 +883,9 @@ impl Meta {
         let timeout = self.hb.timeout.take();
         let r = self.tc_main(ty);
         let r = match r {
-            Err(Ex::Error(m)) if self.hb.timeout.is_some() || m.text().contains("maximum recursion depth") => {
+            Err(Ex::Error(m)) if self.hb.timeout.is_some() || m.native_text().contains("maximum recursion depth") => {
                 Err(Ex::Error(format!("failed to synthesize\n  {}\n{}\n\nHint: Additional diagnostic information may be available using the `set_option diagnostics true` command.",
-                    crate::pp::pp(self, ty, 8), m.text()).into()))
+                    crate::pp::pp(self, ty, 8), m.native_text()).into()))
             }
             r => r,
         };
