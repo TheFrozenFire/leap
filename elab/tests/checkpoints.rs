@@ -381,6 +381,13 @@ fn restored_module_keeps_its_own_copy_of_a_sibling_constant() {
 
 /// A realization is one unit of constants and records: a command that leaves its environment holds a congruence
 /// theorem with its argument kinds and an unfolding lemma with its `eq_def`, and later requests replay them.
+/// A later declaration replays the realization an earlier declaration's asynchronous proof made of an imported
+/// function's induction principle.
+#[test]
+fn imported_functional_induction_is_replayed() {
+    check_project(&[("CompPoly", include_str!("fixtures/fun_induction_replay.lean"))]);
+}
+
 #[test]
 fn realizations_replay_their_constants_and_records() {
     check_project(&[("CompPoly", include_str!("fixtures/realization_replay.lean"))]);
@@ -582,20 +589,25 @@ fn lanes_build_each_module_once() {
     let barrier = project.0.join("barrier");
     std::fs::create_dir(&barrier).unwrap();
     let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "2".into()), ("LEAP_TEST_LANE_BARRIER", barrier.clone())]);
-    // Each lane's log reaches the build's whole: no line of one lane runs into another's.
+    // The lanes are forked from the process that loaded the dependencies once. Each lane's log reaches the build's
+    // whole: no line of one lane runs into another's.
     let loaded: Vec<&str> = stderr.lines().filter(|l| l.contains("dependencies loaded:")).collect();
-    assert_eq!(loaded.len(), 2, "{stderr}");
-    for line in loaded {
-        let rest = line.strip_prefix("dependencies loaded: ").unwrap_or_else(|| panic!("an interleaved line: {line}"));
-        let (constants, instructions) = rest.split_once(" constants, ").unwrap_or_else(|| panic!("an interleaved line: {line}"));
-        assert!(constants.parse::<u64>().is_ok() && instructions.strip_suffix(" G instructions").is_some_and(|g| g.parse::<f64>().is_ok()), "{line}");
+    assert_eq!(loaded.len(), 1, "{stderr}");
+    let built_lines: Vec<&str> = stderr.lines().filter(|l| l.contains("file build: ")).collect();
+    assert_eq!(built_lines.len(), 2, "{stderr}");
+    for line in built_lines {
+        let rest = line.strip_prefix("file build: ").unwrap_or_else(|| panic!("an interleaved line: {line}"));
+        assert!(rest.strip_suffix(" G instructions").is_some_and(|g| g.parse::<f64>().is_ok()), "{line}");
     }
     let mut built = statuses(&out, &stderr);
     built.sort();
     assert_eq!(built, ["CompPoly", "CompPoly.Data.Bytes.Bias", "CompPoly.Data.Classes.LawfulBEq"]);
     let units = trace(&out);
+    // The shared load once, then the largest lane's own setup, charged per core.
     assert_eq!(units[0]["unit"], "startup");
-    assert_eq!(units[0]["perCore"], true);
+    assert_eq!(units[0].get("perCore"), None);
+    assert_eq!(units[1]["unit"], "lane-startup");
+    assert_eq!(units[1]["perCore"], true);
     for module in ["CompPoly.Data.Bytes.Bias", "CompPoly.Data.Classes.LawfulBEq", "CompPoly"] {
         for stage in ["elaborate", "check", "compile", "write"] {
             let name = format!("{module}/{stage}");
