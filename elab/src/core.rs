@@ -156,6 +156,9 @@ pub trait Core: 'static {
     /// the kernel takes them back and does not check them, the native index keeping them for the environments that
     /// have them.
     fn supersede_consts(&mut self, names: &[Name]) -> R<()>;
+    /// The kernel holds `replacement` (`addAsAxiom`'s axiom) for the current module's constant of its name, a refused
+    /// declaration Lean's environment keeps (`BuildKernel::hold`).
+    fn kernel_holds(&mut self, replacement: Const);
     /// The structured exception of the last declaration the kernel refused, once.
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report>;
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
@@ -359,6 +362,9 @@ pub trait Core: 'static {
     fn point(&mut self) -> Self::Point;
     fn goto_point(&mut self, p: &Self::Point) -> bool;
     fn point_saved(p: &Self::Point) -> &Self::Saved;
+    /// Whether a restore undid metavariable or universe metavariable `id` (`Meta::undone`).
+    fn undone_mvar(&self, id: u32) -> bool;
+    fn undone_lmvar(&self, id: u32) -> bool;
     fn snapshot(&self, base: &Self::Saved) -> Self::Snap;
     fn goto(&mut self, base: &Self::Saved, snap: &Self::Snap);
     /// `Meta::origin`, `Meta::adopt_snapshot`.
@@ -772,6 +778,11 @@ impl Core for Meta {
         self.kernel_pending.retain(|n| !names.contains(n));
         self.retract_declarations(names)
     }
+    fn kernel_holds(&mut self, replacement: Const) {
+        if let Some(kernel) = self.kernel.as_mut() {
+            kernel.hold(&self.env, replacement.name, replacement);
+        }
+    }
     fn check_declarations(&mut self, cs: &[&Const]) -> R<()> {
         // The declaration corpus checks the whole block in its gate. Diagnostic prefix builds run
         // without a kernel base. Both can elaborate commands that publish declarations.
@@ -1149,6 +1160,12 @@ impl Core for Meta {
     }
     fn point_saved(p: &std::rc::Rc<crate::meta::Point>) -> &Saved {
         p.saved()
+    }
+    fn undone_mvar(&self, id: u32) -> bool {
+        self.undone.0.contains(id)
+    }
+    fn undone_lmvar(&self, id: u32) -> bool {
+        self.undone.1.contains(id)
     }
     fn snapshot(&self, base: &Saved) -> Snap {
         Meta::snapshot(self, base)

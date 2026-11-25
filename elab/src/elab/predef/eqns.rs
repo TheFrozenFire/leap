@@ -496,13 +496,11 @@ impl<C: Core> Elab<C> {
         // declaration's asynchronous proof made are realized again.
         let eq1 = self.eq_like_name(c, "eq_1");
         let realizes = self.realizes(eq1);
+        let start = self.realization_start();
         let r = self.in_empty_lctx(|me| me.eqns_for_core(c))?;
         if let Some(eqs) = &r {
-            if realizes {
-                for &n in eqs {
-                    self.note_realized(n);
-                    self.aux_name_idx += 1;
-                }
+            for &n in eqs {
+                if realizes { self.realized_on_branch(n, start); } else { self.note_replay(n); }
             }
             self.register_eqn_thms(c, eqs);
         }

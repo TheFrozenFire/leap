@@ -133,7 +133,7 @@ pub(super) struct View {
     forwarded_prefix: Option<usize>,
     forwarded_exts: Option<State>,
     added_at: BoundConstants,
-    consts: FxHashMap<u32, O>,
+    consts: FxHashMap<u32, (super::ConstVersion, O)>,
     dependency_layer: usize,
     layers_ready: bool,
     main_module: Option<ModuleId>,
@@ -170,14 +170,14 @@ impl Clone for View {
             applied: self.applied.clone(), found: self.found.clone(), checked_env: self.checked_env.clone(),
             record_layers: self.record_layers.clone(), layered_bases: self.layered_bases.clone(),
         };
-        for &s in out.consts.values() { inc(s); }
+        for &(_, s) in out.consts.values() { inc(s); }
         out
     }
 }
 
 impl Drop for View {
     fn drop(&mut self) {
-        for &s in self.consts.values() { dec(s); }
+        for &(_, s) in self.consts.values() { dec(s); }
     }
 }
 
@@ -209,6 +209,34 @@ impl View {
             applied: exts.applied.clone(), found: Default::default(), checked_env: None,
             record_layers: exts.record_layers.clone(), layered_bases: exts.layered_bases.clone(),
         }
+    }
+    /// Make this view's extension states the current ones and keep the current ones here: the extension states and
+    /// scope changes, the record bookkeeping, the import view they are of, and the environment objects made from them.
+    /// The constants view (the epochs, the bindings and the lookups made of them) stays: an environment object's
+    /// constants are its own, its epoch and bindings, and a constant it saw that left the engine since is a retired
+    /// form of its binding. Swapping again goes back.
+    pub(super) fn swap_extensions(&mut self, exts: &mut Exts) {
+        macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut exts.$f);)* } }
+        fields!(base, envs, forwarded_exts, dependency_layer, layers_ready, main_module, order, scoped_dependency_layer,
+            scoped_entries_layer, scope_log, scope_seen, initial, replay_local, record_module, visible, module_error, project,
+            carried, entries_layer, applied, record_layers, layered_bases);
+    }
+    /// Whether the current extension states (`swap_extensions`) are this view's, captured and not changed since.
+    pub(super) fn extensions_current(&self, exts: &Exts) -> bool {
+        let same = |a: &Option<Shared<FxHashMap<usize, bool>>>, b: &Option<Shared<FxHashMap<usize, bool>>>| match (a, b) {
+            (Some(a), Some(b)) => Shared::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        self.base.ptr_eq(&exts.base) && self.forwarded_exts == exts.forwarded_exts
+            && self.dependency_layer == exts.dependency_layer && self.layers_ready == exts.layers_ready
+            && self.main_module == exts.main_module && Shared::ptr_eq(&self.order, &exts.order) && self.scoped_dependency_layer == exts.scoped_dependency_layer
+            && self.scoped_entries_layer == exts.scoped_entries_layer && Shared::ptr_eq(&self.scope_log, &exts.scope_log)
+            && Shared::ptr_eq(&self.scope_seen, &exts.scope_seen) && Shared::ptr_eq(&self.initial, &exts.initial)
+            && Shared::ptr_eq(&self.replay_local, &exts.replay_local) && self.record_module == exts.record_module
+            && same(&self.visible, &exts.visible) && self.module_error == exts.module_error
+            && Shared::ptr_eq(&self.project, &exts.project) && Shared::ptr_eq(&self.carried, &exts.carried)
+            && self.entries_layer == exts.entries_layer && Shared::ptr_eq(&self.applied, &exts.applied)
+            && Shared::ptr_eq(&self.record_layers, &exts.record_layers) && Shared::ptr_eq(&self.layered_bases, &exts.layered_bases)
     }
     /// Whether the current view is this one, captured and not changed since.
     pub(super) fn is_current(&self, exts: &Exts) -> bool {
@@ -866,7 +894,7 @@ mod tests {
         for _ in 0..7 { exts.enter_constants_epoch(Name(2), exts.epoch(), &[]); }
         exts.added_at.insert(10, Binding::new(Name(2), 3, None), 7);
         exts.envs.insert(1, State(bx(11)));
-        exts.consts.insert(2, bx(12));
+        exts.consts.insert(2, (super::ConstVersion { kind: 2, ty: crate::expr::Expr(0), value: None }, bx(12)));
         let found = lean_rt::name::mk_name_str(bx(0), "found");
         exts.found.insert(found);
         let checked = State(mk_string("checked environment"));
@@ -881,7 +909,7 @@ mod tests {
         assert!(captured.found.is_empty());
         assert!(captured.checked_env.is_none());
         assert_eq!(exts.envs[&1].0, bx(11));
-        assert_eq!(exts.consts[&2], bx(12));
+        assert_eq!(exts.consts[&2].1, bx(12));
         assert!(exts.found.contains(found));
         dec(found);
         assert_eq!(exts.checked_env.as_ref().map(|s| s.object.0), Some(checked.0));
@@ -1032,7 +1060,7 @@ mod tests {
             let temporary = mk_string("isolated constant cache");
             inc(temporary);
             with_scope(rt, scope(frozen), |rt| {
-                assert!(rt.host.exts.consts.insert(u32::MAX, temporary).is_none());
+                assert!(rt.host.exts.consts.insert(u32::MAX, (super::ConstVersion { kind: 2, ty: crate::expr::Expr(0), value: None }, temporary)).is_none());
                 Ok(())
             }).unwrap();
             assert_eq!(unsafe { (*temporary).rc }, 1);

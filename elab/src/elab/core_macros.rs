@@ -408,8 +408,10 @@ impl<C: Core> Elab<C> {
             } else {
                 chunk.clone()
             };
+            // `withRef elem`: the application has the chunk's synthetic position.
             let g = self.core_macro_global(sc, f);
-            let elem = self.core_macro_app(g, vec![arg]);
+            let info = chunk.synth_info();
+            let elem = Syntax::with_info(Node::Node(self.k.app, vec![g, Syntax::with_info(Node::Node(self.k.null, vec![arg]), info)]), info);
             result = Some(match result {
                 None => elem,
                 Some(r) => Syntax::node(append, vec![r, Syntax::atom("++"), elem]),
@@ -485,12 +487,12 @@ impl<C: Core> Elab<C> {
         Some(self.core_macro_app(f, vec![stx.arg(0), range]))
     }
 
-    /// `let_mvar% ?m := c; wait_if_type_mvar% ?m; body ?m`.
+    /// `let_mvar% ?m := c; wait_if_type_mvar% ?m; body ?m`, the `?m` given to `body` at `c` (`withRef c`).
     fn let_mvar_macro(&mut self, sc: u64, c: Syntax, body: impl FnOnce(&mut Self, Syntax) -> Syntax) -> Syntax {
         let m = self.m.st().names.of("m");
         let m = self.add_scope(m, sc);
         let hole = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), Syntax::ident(m)]);
-        let b = body(self, hole);
+        let b = body(self, hole.with_ref_info(c.synth_info()));
         let wait = Syntax::node(self.k.wait_if_type_mvar, vec![Syntax::atom("wait_if_type_mvar%"), Syntax::atom("?"), Syntax::ident(m), Syntax::atom(";"), b]);
         Syntax::node(self.k.let_mvar, vec![Syntax::atom("let_mvar%"), Syntax::atom("?"), Syntax::ident(m), Syntax::atom(":="), c, Syntax::atom(";"), wait])
     }
