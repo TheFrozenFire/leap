@@ -125,11 +125,21 @@ vm_up() {
     for f in $(seed_paths "$role" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") ||
     { say "$id: no ssh for the seed check"; return 1; }
   [ -z "$missing" ] || { say "$id is not seeded: missing $(echo $missing)"; return 1; }
-  # A build or job the slot's previous lease left running (its remote-run went away, or lost the connection) stops
-  # first: it would compete with this one, and the setup's disk trim may remove what it uses.
-  vm_ssh "$id" "for J in /home/agent/.remote-jobs/slot-${LEASE_SLOT:-0}/build /home/agent/.remote-jobs/slot-${LEASE_SLOT:-0}/current; do
-    [ ! -s \$J/pgid ] || [ -e \$J/status ] || kill -- -\$(cat \$J/pgid) 2> /dev/null || true; done" ||
-    { say "$id: no ssh to stop the slot's previous job"; return 1; }
+  # A build or job a lease left running (its remote-run went away, or lost the connection) stops first, on this slot and
+  # on the VM's slots no lease holds (their locks held meanwhile): it would compete with this one, it may be of this
+  # job's checkout, whose tree this job's sync rewrites, and the setup's disk trim may remove what it uses.
+  local s lock fd free=${LEASE_SLOT:-0} held=()
+  for s in $(role_slots "$role"); do
+    [ "$s" != "${LEASE_SLOT:-0}" ] || continue
+    lock=$R/lock/$id
+    [ "$s" = 0 ] || lock+=.$s
+    exec {fd}>> "$lock"
+    if flock -n "$fd"; then free+=" $s"; held+=("$fd"); else exec {fd}>&-; fi
+  done
+  vm_ssh "$id" "for s in $free; do for J in /home/agent/.remote-jobs/slot-\$s/build /home/agent/.remote-jobs/slot-\$s/current; do
+    [ ! -s \$J/pgid ] || [ -e \$J/status ] || kill -- -\$(cat \$J/pgid) 2> /dev/null || true; done; done" ||
+    { say "$id: no ssh to stop the slots' previous jobs"; for fd in "${held[@]}"; do exec {fd}>&-; done; return 1; }
+  for fd in "${held[@]}"; do exec {fd}>&-; done
   # A shared VM's other slots may be setting it up too.
   (flock 9 && vm_prepare_disk "$id" "$role") 9>> "$R/lock/$id.setup" || return 1
   # What a job runs must run: the toolchains' commands, and for the roles with the shared data Mathlib's builds.
@@ -267,6 +277,7 @@ lease_up() {
     vm_up "$LEASED" "$1" || status=$?
     [ "$status" != 0 ] || return 0
     exec {LEASE_FD}>&-
+    lease_key_release
     if ! boat_answers; then
       say "the Boat API does not answer; waiting two minutes"
       sleep 120
@@ -414,13 +425,21 @@ priority_waiting_for_slot() {
   return 1
 }
 
+# lease_key_release: give up the VM's lock for the lease's checkout (lease's LEASE_KEY_FD), if it holds one.
+lease_key_release() {
+  [ -z "${LEASE_KEY_FD:-}" ] || exec {LEASE_KEY_FD}>&-
+  LEASE_KEY_FD=
+}
+
 # lease ROLE KEY: take a slot of a VM of ROLE for KEY (a checkout, a validation lane), waiting while all are leased.
 # KEY's home VM comes first, so its builds and caches stay warm on one VM; a new KEY gets the VM that is home to the
-# fewest keys. While the home is full, the free VM that is home to the fewest keys stands in. Sets LEASED (the VM's
-# id) and LEASE_SLOT (one of role_slots), and keeps the slot's lock on descriptor LEASE_FD
-# until the process exits.
+# fewest keys. While the home is full, the free VM that is home to the fewest keys stands in. A VM where KEY holds a
+# lease already is not leased for KEY again: both jobs would use the one checkout at KEY's path on the VM, each sync
+# rewriting the other's tree. Sets LEASED (the VM's id) and LEASE_SLOT (one of role_slots), and keeps the slot's lock
+# on descriptor LEASE_FD and the VM's lock for KEY (lock/checkout/ID.KEY) on LEASE_KEY_FD until the process exits.
 lease() {
   local role=$1 key=$2 home id ids waited= mark= since=$SECONDS
+  LEASE_KEY_FD=
   # A priority lease (REMOTE_PRIORITY=1, for jobs others wait on, such as shared-data regeneration) marks itself as
   # waiting; ordinary leases of the role hold back while a live one waits, and one that has waited an hour becomes a
   # priority lease itself, so that a steady stream of priority jobs cannot hold it back for ever.
@@ -470,6 +489,12 @@ lease() {
         priority_waiting "$(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv")"; then
         continue
       fi
+      # A host slot runs in the caller's checkout itself.
+      if ! is_host "$id"; then
+        mkdir -p "$R/lock/checkout"
+        exec {LEASE_KEY_FD}>> "$R/lock/checkout/$id.$key"
+        flock -n "$LEASE_KEY_FD" || { lease_key_release; continue; }
+      fi
       for slot in $(role_slots "$role"); do
         lock=$R/lock/$id
         [ "$slot" = 0 ] || lock+=.$slot
@@ -485,6 +510,7 @@ lease() {
         fi
         exec {LEASE_FD}>&-
       done
+      lease_key_release
     done
     [ -n "$waited" ] || { say "all $role VMs are leased; waiting"; waited=1; }
     sleep 10
