@@ -629,6 +629,24 @@ fn lane_trace_keeps_its_units_across_a_crash() {
     }
 }
 
+/// A module's initializers run from its IR when its importer imports only its IR: here the ref of a `meta section`
+/// reached through a private import of a `meta import`ed module (Aesop's of Batteries' unreachable-tactic linter), which a
+/// `meta initialize` of another import writes. Each lane imports the others' modules from their artifacts, so the
+/// importer's lane runs the ref's initializer only as the importer's own imports reach it.
+#[test]
+fn initializers_of_imports_with_ir_alone_run_in_every_lane() {
+    let project = fixture(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/meta_init_ref.lean")),
+        ("CompPoly.Bivariate.CMvEquiv", include_str!("fixtures/meta_init_private_import.lean")),
+        ("CompPoly.Bivariate.GuruswamiSudan", include_str!("fixtures/meta_init_meta_import.lean")),
+        ("CompPoly.Bivariate.GuruswamiSudan.Interpolation", include_str!("fixtures/meta_init_writer.lean")),
+        ("CompPoly", include_str!("fixtures/meta_init_importer.lean")),
+    ]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "5".into())]);
+    assert_eq!(statuses(&out, &stderr).len(), 5, "{stderr}");
+}
+
 /// Each built module's artifact hash, from the status rows of the build in `out`.
 fn artifacts(out: &std::path::Path) -> std::collections::BTreeMap<String, String> {
     std::fs::read_to_string(out.join("status.jsonl")).unwrap().lines()
