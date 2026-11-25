@@ -1,7 +1,7 @@
 //! Parsing a file (`Lean/Parser/Module.lean`): the header, then one command at a time from where the last one
 //! stopped, recovering from errors as stock does; and the [`Frontend`] a driver runs a file with, which keeps
 //! the parser state between commands.
-use super::engine::{Engine, Interp, Scope, St, line_starts};
+use super::engine::{Ctx, Engine, Interp, Scope, St, line_starts};
 use super::eval::{Preds, Rt};
 use super::parsers::{Parsers, Src};
 use super::state::{Entry, Export, Import};
@@ -26,6 +26,10 @@ pub struct File {
     /// The errors parsing the last command reported (`parseCommand`'s messages): where each is, where its range ends,
     /// and its text.
     pub errors: Vec<(u32, Option<u32>, String)>,
+    /// The options `doc.verso` and `doc.verso.module` of the scope the next command is parsed in (the parser
+    /// context's `options`).
+    pub verso: bool,
+    pub verso_module: Option<bool>,
 }
 
 /// Where a file's next command starts, to parse it again.
@@ -38,7 +42,7 @@ pub struct Mark {
 
 impl File {
     pub fn new(src: &str) -> File {
-        File { src: src.into(), lines: line_starts(src), pos: 0, recovering: false, has_leading: true, unsupported: FxHashMap::default(), lean_error: None, needed: Vec::new(), errors: Vec::new() }
+        File { src: src.into(), lines: line_starts(src), pos: 0, recovering: false, has_leading: true, unsupported: FxHashMap::default(), lean_error: None, needed: Vec::new(), errors: Vec::new(), verso: false, verso_module: None }
     }
 
     pub fn mark(&self) -> Mark {
@@ -68,7 +72,7 @@ impl File {
 
     /// `parseCommand`: the next command in `scope`.
     pub fn command(&mut self, ps: &Parsers, rt: &mut dyn Interp, scope: &Rc<Scope>) -> Stx {
-        let c = Parsers::ctx(scope.clone());
+        let c = Ctx { verso: self.verso, verso_module: self.verso_module, ..Parsers::ctx(scope.clone()) };
         let mut e = Engine::new(&ps.g, rt, &ps.k, &self.src, &self.lines, ps.antiquot_expr);
         let mut stx;
         self.errors.clear();
@@ -224,7 +228,11 @@ impl Frontend {
             }
             let cats = self.scope().cats.keys().copied().collect();
             for d in std::mem::take(&mut self.file.needed) {
-                if let Err(e) = ps.parser_of_decl(src, &cats, d) {
+                if ps.unreadable_without_lean(d) {
+                    if let Err(e) = ps.read_in_lean(src, d) {
+                        ps.failures.push((d, e));
+                    }
+                } else if let Err(e) = ps.parser_of_decl(src, &cats, d) {
                     ps.failures.push((d, e));
                     ps.mark_unsupported(d);
                 }
