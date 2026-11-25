@@ -1,7 +1,6 @@
-"""Compare the 8-core span (span.py) and peak memory of guard closures and full projects. A guard closure's memory is
-its elaborator's own peak anonymous memory and, separately, its kernel worker's (the cgroup's peak, their sum at one
-instant, varies with how the two overlap); a full project's is its build cgroup's peak. Per-module instructions and
-peak PSS are diagnostics, and what stock-cost trailers name."""
+"""Compare the 8-core span (span.py) and peak memory (the build cgroup's peak anonymous memory) of guard closures and full
+projects. Per-module instructions and peak PSS, and the own peaks of a closure's elaborator and kernel worker, are
+diagnostics; the first two are what stock-cost trailers name."""
 from dataclasses import dataclass
 import json
 import subprocess
@@ -13,7 +12,6 @@ import span
 LIMITS = {
     'span': (1, 1_000_000),
     'memory': (3, 16 * 1024 * 1024),
-    'kernel memory': (10, 32 * 1024 * 1024),
 }
 PROJECT_SPAN = 'project-span'
 PROJECT_MEMORY = 'project-memory'
@@ -46,8 +44,7 @@ class Change:
 
     def report(self):
         unit = {'instructions': 'instructions', 'span': f'instructions of {span.CORES}-core span',
-                PROJECT_SPAN: f'instructions of {span.CORES}-core span', 'kernel memory': 'bytes kernel worker peak memory',
-                }.get(self.metric, 'bytes elaborator peak memory' if self.metric == 'memory' and not self.module else 'bytes peak memory')
+                PROJECT_SPAN: f'instructions of {span.CORES}-core span'}.get(self.metric, 'bytes peak memory')
         credit = f', {self.allowed:,} justified' if self.allowed else ''
         return f'{self.scope}: {self.increase:+,} {unit} ({self.before:,} → {self.after:,}, {100 * self.increase / self.before:+.2f}%{credit})'
 
@@ -104,6 +101,11 @@ def peak(directory, key):
     return value if type(value) is int and value > 0 else None
 
 
+def measured(directory, metric):
+    """Whether the build in `directory` has the closure metric `metric` (LIMITS) at all."""
+    return (build_span(directory) if metric == 'span' else peak(directory, 'peakCgroup')) is not None
+
+
 def peak_module(directory):
     """The module the build was at when its cgroup's peak was reached (memory-samples.jsonl's row at that time)."""
     memory, samples = directory / 'memory.json', directory / 'memory-samples.jsonl'
@@ -147,9 +149,9 @@ def project_changes(before_dir, after_dir, projects, costs):
         if old is not None and new is not None:
             yield Change('span', project, None, old, new, span_allowance(modules, costs, new - old))
 
-        before_peak = peak(before_dir / 'files' / project, 'peakElaborator')
+        before_peak = peak(before_dir / 'files' / project, 'peakCgroup')
         directory = after_dir / 'files' / project
-        after_peak = peak(directory, 'peakElaborator')
+        after_peak = peak(directory, 'peakCgroup')
         if before_peak is not None and after_peak is not None:
             bound, _ = costs.get(memory_trade(project), (0, ''))
             if after_peak <= bound:
@@ -158,9 +160,6 @@ def project_changes(before_dir, after_dir, projects, costs):
                 allowances = {c.module: stock_allowance(c, costs) for c in modules if c.metric == 'memory'}
                 allowed = peak_allowance(directory, allowances)
             yield Change('memory', project, None, before_peak, after_peak, allowed)
-        old, new = peak(before_dir / 'files' / project, 'peakKernelWorker'), peak(directory, 'peakKernelWorker')
-        if old is not None and new is not None:
-            yield Change('kernel memory', project, None, old, new)
 
 
 def span_allowance(modules, costs, increase):
