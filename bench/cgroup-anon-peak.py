@@ -5,9 +5,7 @@ resident anonymous memory; 0 for a build that has none).
 
 Anonymous memory is charged to the cgroup that allocates it, so the peak does not depend on which earlier process read
 the files a build reads (the kernel charges cached file pages to the cgroup that read them first), and a 10 ms interval
-catches a child's short peak. The cgroup's peak is the processes' sum at one instant: the elaborator's own peak repeats
-from run to run, while the kernel worker's memory at that instant does not, so the landing gate scores each process's
-own."""
+catches a child's short peak. The two processes' own peaks tell which of them moved the cgroup's."""
 import os
 import signal
 import sys
@@ -18,7 +16,6 @@ procs = os.path.join(os.path.dirname(stat), 'cgroup.procs')
 ROLES = {b'build-worker': 'elaborator', b'kernel-worker': 'kernel'}
 peak = when = 0
 peaks = dict.fromkeys(ROLES.values(), 0)
-roles = {}
 start = time.monotonic()
 
 
@@ -27,15 +24,14 @@ def stop(*_):
 
 
 def role(pid):
-    """The pid's process's role, from its command line, or None."""
-    if pid not in roles:
-        try:
-            with open(f'/proc/{pid}/cmdline', 'rb') as f:
-                args = f.read().split(b'\0')
-        except OSError:
-            return None
-        roles[pid] = ROLES.get(args[1]) if len(args) > 1 else None
-    return roles[pid]
+    """The pid's process's role, from its command line as of now, or None. Read at every sample: a worker is forked from
+    another process and then executes leap-elab, so until then its command line is its parent's."""
+    try:
+        with open(f'/proc/{pid}/cmdline', 'rb') as f:
+            args = f.read().split(b'\0')
+    except OSError:
+        return None
+    return ROLES.get(args[1]) if len(args) > 1 else None
 
 
 signal.signal(signal.SIGTERM, stop)

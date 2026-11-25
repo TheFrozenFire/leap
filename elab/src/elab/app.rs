@@ -1146,7 +1146,10 @@ impl<C: Core> Elab<C> {
                 Ok(r) => return Ok((e, r)),
                 Err(Ex::Error(msg)) => match self.m.unfold_definition(et2) {
                     Some(u) => et = u,
-                    None => return self.throw_resolve_lval_error(msg.into_text(), e, et2, lval),
+                    None => {
+                        let text = self.error_text(&msg).to_owned();
+                        return self.throw_resolve_lval_error(text, e, et2, lval);
+                    }
                 },
                 Err(x) => return Err(x),
             }

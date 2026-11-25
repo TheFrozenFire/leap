@@ -15,6 +15,10 @@ pub(super) struct Scopes {
     expired: Rc<std::cell::RefCell<Vec<usize>>>,
     retired: Rc<std::cell::RefCell<Vec<Rc<Context>>>>,
     imported: FxHashMap<u32, State>,
+    /// The realization contexts of the module's constants the native elaborator declared, by constant: made on the first
+    /// `realizeValue` for one, as Lean's `enableRealizationsForConst` makes them when the declaration is added, and kept
+    /// with their memo for the rest of the module.
+    declared: FxHashMap<u32, State>,
     active: usize,
     invocation: usize,
     next_invocation: usize,
@@ -335,10 +339,14 @@ impl Scopes {
     pub(super) fn end_declaration(&mut self) { self.objects.end_declaration(); }
     pub(super) fn active(&self) -> usize { self.active }
     pub(super) fn finish_initializers(&mut self, module: Name) { self.imported.remove(&module.0); }
-    pub(super) fn end_module(&mut self) { self.objects.end_module(); }
+    pub(super) fn end_module(&mut self) {
+        self.objects.end_module();
+        self.declared.clear();
+    }
     pub(super) fn forget_imported(&mut self) {
         self.objects.end_declaration();
         self.imported.clear();
+        self.declared.clear();
     }
     pub(super) fn collect(&mut self) -> bool {
         let mut collected = false;
@@ -728,7 +736,7 @@ lean_rt::prim! {
         let out = context_lookup(rt, unsafe { ctor_get(env, 6) }, name)?;
         let enabled = !is_scalar(out);
         dec(out);
-        Ok(enabled as u8)
+        Ok((enabled || declared_realizes(rt, name)) as u8)
     }
 }
 
@@ -776,6 +784,45 @@ pub(super) fn modules_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> 
     with_scope(rt, id, |rt| Ok(lean_module_idx(rt, name)?.is_some() as u64))
 }
 
+/// Whether `name` (borrowed) is a constant of the module the native elaborator declared with a realization context
+/// (`Elab::can_realize_for`).
+fn declared_realizes<C: Core>(rt: &mut Rt<H<C>>, name: O) -> bool {
+    let n = native_name(&mut rt.host, name);
+    let e = rt.elab();
+    e.m.find(n).is_some() && e.can_realize_for(n)
+}
+
+/// `env` (borrowed) with the realization context of the module's natively declared constant `name` (borrowed) when its
+/// context map lacks one (owned), else none: the context's environment the frozen `env`, its options the caller's, its
+/// memo shared by every later `realizeValue` for `name`.
+fn with_declared_context<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<Option<O>> {
+    if with_environment(rt, env, |rt| lean_module_idx(rt, name))?.is_some() { return Ok(None); }
+    let map = unsafe { ctor_get(env, 6) };
+    let out = context_lookup(rt, map, name)?;
+    let present = !is_scalar(out);
+    dec(out);
+    if present || !declared_realizes(rt, name) { return Ok(None); }
+    let n = native_name(&mut rt.host, name);
+    let context = match rt.host.exts.realizations.declared.get(&n.0) {
+        Some(ctx) => ctx.0,
+        None => {
+            let saved = freeze(rt, env, false)?;
+            let opts = super::super::options::caller(rt)? as O;
+            let f = rt.host.fns.realization_helpers[1];
+            let empty = helper(rt, f, &[bx(0)])?;
+            let ref_ = unsafe { alloc_cell(REF, empty, bx(0)) };
+            let ctx = mk(0, &[saved, opts, ref_], 0);
+            rt.host.exts.realizations.declared.insert(n.0, State(ctx));
+            ctx
+        }
+    };
+    let f = rt.host.fns.realization_helpers[3];
+    for x in [map, name, context] { inc(x); }
+    let map = helper(rt, f, &[map, name, context])?;
+    let copy = unsafe { let c = copy_ctor(env); dec(ctor_get(c, 6)); ctor_set(c, 6, map); c };
+    Ok(Some(copy))
+}
+
 pub(super) fn value<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // Specialization can remove dictionaries; the environment, constant, key, action and world remain.
     // Closed values and internal lambdas share the specialization prefix, but are not cache calls.
@@ -795,9 +842,12 @@ pub(super) fn value<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let mut args = a.to_vec();
     args[key_index] = key as u64;
     args[action_index] = closure as u64;
+    let declared = with_declared_context(rt, env, a[a.len() - 4] as O)?;
+    if let Some(env) = declared { args[a.len() - 5] = env as u64; }
     // Lean selects the declaration-time context, owns the promise map, and resets the heartbeat count.
     let result = rt.fallback(&args);
     dec(key); dec(closure);
+    if let Some(env) = declared { dec(env); }
     result
 }
 
