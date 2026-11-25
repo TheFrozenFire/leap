@@ -13,5 +13,6 @@ pub mod obj;
 pub mod prog;
 pub mod prims;
 pub mod region;
+pub(crate) mod segv;
 pub mod tasks;
 pub mod typed;
