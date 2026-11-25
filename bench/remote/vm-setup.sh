@@ -127,7 +127,8 @@ if [ "$(free_gb)" -lt 45 ] && [ -d $H/rk-lake/artifacts ]; then
     set +e
     keep=$(mktemp)
     { cat $H/rk-lake/.keep 2>/dev/null; find $H/kp-wt/*/kernel/verification/aeneas/lean/.lake -name '*.hash' -exec cat {} + 2>/dev/null | fold -w 16; } | sort -u > $keep
-    cd $H/rk-lake/artifacts && ls | awk -F. 'NR == FNR {k[$1]; next} !($1 in k)' $keep - | xargs -r rm -f
+    # Artifacts a build wrote in the last six hours stay: it may be running.
+    cd $H/rk-lake/artifacts && find . -maxdepth 1 -type f -mmin +360 -printf '%f\n' | awk -F. 'NR == FNR {k[$1]; next} !($1 in k)' $keep - | xargs -r rm -f
     rm -f $keep
   ) || true
 fi
@@ -211,10 +212,11 @@ if os.path.isdir(f'{H}/validate'):
         p = f'{H}/validate/{n}'
         if p not in worktrees and n != 'validate-part.sh':
             cands.append((newest(p), p))
+# This user's files in /tmp unused for six hours (a job's work directories there may be in use until then).
 for n in os.listdir('/tmp'):
     p = f'/tmp/{n}'
     try:
-        if os.lstat(p).st_uid == os.getuid():
+        if os.lstat(p).st_uid == os.getuid() and time.time() - newest(p) > 6 * 3600:
             cands.append((newest(p), p))
     except OSError:
         pass

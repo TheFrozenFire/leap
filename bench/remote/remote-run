@@ -38,13 +38,47 @@ key=$(echo "$top" | sha256sum | cut -c1-16)
 ran=
 before_command='failed before running the command'
 tmps=()
+# The VM this process holds a lease of, once lease_up has returned: the exit trap releases it. (Not id, which lib.sh's
+# functions declare locally: a trap that fires inside one, such as lease's loop over the VMs, would see that one.)
+held=
+# untracked LIST TOP: drop from the NUL-separated path list LIST the files git tracks in checkout TOP.
+untracked() {
+  python3 - "$1" "$2" <<'PY'
+import subprocess, sys
+outs, top = sys.argv[1:]
+tracked = subprocess.run(['git', '-C', top, 'ls-files', '-z'], capture_output=True, check=True).stdout.split(b'\0')
+tracked = {top.encode() + b'/' + t for t in tracked if t}
+paths = [p for p in open(outs, 'rb').read().split(b'\0') if p and p not in tracked]
+open(outs, 'wb').write(b''.join(p + b'\0' for p in paths))
+PY
+}
+# hold_until_idle VM: hand the lease to a background holder that keeps it while the slot's build or job may still run
+# on VM (its process group lives and it wrote no exit status), and releases it once neither does, or once the VM is
+# stopped or gone (six hours at most): a lease taken meanwhile would stop that work and trim the disk under it.
+hold_until_idle() {
+  local vm=$1 dir=/home/agent/.remote-jobs/slot-${LEASE_SLOT:-0} t=$SECONDS
+  (
+    trap '' HUP INT TERM
+    while [ $((SECONDS - t)) -lt 21600 ]; do
+      case $(bo info "$vm" 2> /dev/null | jq -r '.sandbox.state // "gone"') in ready|idle|running) ;; *) break ;; esac
+      a=$(vm_ssh_for 60 "$vm" "for J in $dir/build $dir/current; do
+        [ -s \$J/pgid ] && [ ! -e \$J/status ] && kill -0 -\$(cat \$J/pgid) 2> /dev/null && { echo alive; exit; }; done; echo idle" 2> /dev/null)
+      [ "$a" != idle ] || break
+      sleep 60
+    done
+    lease_log release "$vm" "${LEASE_SLOT:-0}"
+  ) > /dev/null 2>&1 &
+  exec {LEASE_FD}>&-
+}
 finish() {
   local status=$?
   # A connection lost while the VM was being prepared (ssh's and rsync's 255) is the VM's failure: it runs again.
-  if [ -z "$ran" ] && [ "$status" = 255 ] && [ -n "${id:-${LEASED:-}}" ] && ! is_host "${id:-$LEASED}"; then lost preparation; fi
+  if [ -z "$ran" ] && [ "$status" = 255 ] && [ -n "$held" ] && ! is_host "$held"; then lost preparation; fi
   [ -n "$ran" ] || [ "$status" != 0 ] || status=1
   [ -n "$ran" ] || say "$before_command"
-  [ -z "${id:-}" ] || vm_release "$id"
+  # A job followed until its connection was lost (follow.py's 255) may still run: its lease is held until it ends.
+  if [ -n "$held" ] && [ -n "$ran" ] && [ "$status" = 255 ] && ! is_host "$held"; then hold_until_idle "$held"
+  elif [ -n "$held" ]; then vm_release "$held"; fi
   [ -z "${SHARED_PINNED:-}" ] || shared_unpin
   rm -f "${tmps[@]}"
   exit "$status"
@@ -57,20 +91,19 @@ trap 'before_command="cancelled by SIGTERM before running the command"; exit 143
 # preparation (a dropped connection), runs once more, on another slot: nothing of it was copied back yet. A second loss
 # gives up (255).
 lost() {
-  # The VM: the lease's (a loss during the lease's preparation comes before id is set).
-  local vm=${id:-$LEASED}
+  local vm=$held
   [ -z "${REMOTE_LOST:-}" ] || { say "the $1 was lost again; giving up"; exit 255; }
   say "the $1 was lost with $vm (Boat's last reboot of it: $(bo info "$vm" | jq -r '.sandbox.lastReboot | "\(.at // "none") \(.reason // "")"')); running everything again, on another slot when the role has one"
   trap - EXIT INT TERM HUP
   vm_failed "$vm" "a remote-run $1 was lost with it"
-  # No release trim: the job may still run on the VM; the slot's next lease stops it before any setup.
-  lease_log release "$vm" "${LEASE_SLOT:-0}"
-  exec {LEASE_FD}>&-
+  # The build or job may still run on the VM: its lease is held until it ends (no lease stops it or trims under it).
+  hold_until_idle "$vm"
   [ -z "${SHARED_PINNED:-}" ] || shared_unpin
   rm -f "${tmps[@]}"
   REMOTE_LOST=$vm exec "$0" "${args[@]}"
 }
 lease_up "$role" "$key"
+held=$LEASED
 # The job's directories on the VM are its slot's.
 jobs=/home/agent/.remote-jobs/slot-${LEASE_SLOT:-0}
 id=$LEASED
@@ -263,7 +296,9 @@ tmps+=("$outs")
 [ "$role" = kernel ] || native_objects_put "$id" "$J/marker"
 for delay in 0 10 30 60 120; do
   sleep $delay
-  if vm_ssh "$id" "cat $J/outputs" > "$outs" &&
+  # The checkout's tracked files are the host's (a job never rewrites them): a newer copy on the VM is another job's
+  # sync of the same checkout, which may predate a merge here since.
+  if vm_ssh "$id" "cat $J/outputs" > "$outs" && untracked "$outs" "$top" &&
     { [ ! -s "$outs" ] || vm_rsync "$id" -a --omit-dir-times --ignore-missing-args --from0 --files-from=<(tr '\0' '\n' < "$outs" | sed 's|^/||' | tr '\n' '\0') "$id:/" /; }; then
     # (On a shared VM, the list holds files other slots' jobs wrote too; those gone by now are skipped.)
     # Copied, the job's outputs under ~/code/leap-scratch go on a VM of one slot, whose disk keeps the shared data and

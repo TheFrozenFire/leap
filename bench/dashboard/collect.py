@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """collect.py: the progress dashboard's collector. Scans the finished runs of the validation lane
 (~/code/leap-scratch/validate, with its full builds' wall times against stock's in stock-wall), the dependency lane
-(validate-deps), the Lean test suite (lean-tests/runs) and the 8-CPU wall-time ground truth (ground-truth), appends one record per run not yet collected to the append-only history
+(validate-deps) and the Lean test suite (lean-tests/runs), appends one record per run not yet collected to the append-only history
 ~/sites/leap/data/history.ndjson, and regenerates the page from the whole history into the web root
 ~/sites/leap/current (index.html beside this script, and data.json). Every lane runs it at its end; a first run
 backfills every finished run on disk. Reads nothing but those directories' boards and outputs."""
@@ -88,6 +88,40 @@ def files_board(out):
             'stockPeakPss': number(memory.get('stock lake build peak PSS', {}).get(p, '')),
         }
         result[p] = {k: v for k, v in r.items() if v is not None}
+    cycles(out, result)
+    return result
+
+
+def cycles(out, files):
+    """Each project's 8-core span in cycles (user plus kernel), leap's build in lanes from its trace.jsonl and stock's
+    from its baseline rows, into FILES[P]['spanCycles'] and ['stockSpanCycles'] (G), each where every unit has cycles
+    and, for leap, the build's counters were not time-shared (memory.json's countersTimeShared)."""
+    for p in PROJECTS:
+        d = out / 'files' / p
+        records = [json.loads(line) for line in text(d / 'trace.jsonl').splitlines() if line.strip()]
+        if records and all(span.CYCLES(r) is not None for r in records) \
+                and not json.loads(text(d / 'memory.json') or '{}').get('countersTimeShared'):
+            files.setdefault(p, {})['spanCycles'] = span.span(span.in_lanes(span.trace(records, span.CYCLES))) / 1e9
+        baseline = SCRATCH / 'baseline-run/out' / p / 'baseline.jsonl'
+        rows = [json.loads(line) for line in text(baseline).splitlines()]
+        if rows and all(span.CYCLES(r) is not None for r in rows):
+            files.setdefault(p, {})['stockSpanCycles'] = span.span(span.stock_trace(
+                baseline, SCRATCH / f'verif-elab/{p}-env/modules', span.CYCLES)) / 1e9
+
+
+def kernel_check(out):
+    """Per project, our kernel check (the check stage) against stock's kernel replaying the same module
+    (file-build/stock-kernel.sh in baseline-run/kernel), summed over the modules built on own imports and compatible
+    whose replay stock's kernel accepted."""
+    result = {}
+    for p in PROJECTS:
+        stock = {r['module']: r['instructions'] for line in text(SCRATCH / 'baseline-run/kernel' / f'{p}.jsonl').splitlines()
+                 for r in (json.loads(line),) if r['ok']}
+        ours = [(r['instructions']['check'], stock[r['module']]) for line in text(out / 'files' / p / 'status.jsonl').splitlines()
+                for r in (json.loads(line),) if r['status'] == 'built' and r.get('compatible') and not r['onStandIns']
+                and r['module'] in stock]
+        if ours:
+            result[p] = {'ours': sum(o for o, _ in ours), 'stock': sum(s for _, s in ours), 'modules': len(ours)}
     return result
 
 
@@ -155,14 +189,31 @@ def guards(out, sha):
     return result
 
 
+def wall(out, files):
+    """Each project's full build's wall time on 8 CPUs (files-P's wall.json, with its lanes and machine) into
+    FILES[P]['wall'], with stock's wall time on the same CPU model and VM type (stock-wall/MACHINE/P.json)."""
+    for p in PROJECTS:
+        w = text(out / 'files' / p / 'wall.json')
+        if not w:
+            continue
+        w = json.loads(w)
+        r = {'ours': w['wall'], 'lanes': w['lanes'], 'machine': w.get('machine')}
+        stock = text(SCRATCH / 'stock-wall' / str(w.get('machine')) / f'{p}.json')
+        if stock:
+            r['stock'] = json.loads(stock)['wall']
+        files.setdefault(p, {})['wall'] = r
+
+
 def validation(out):
     sha = text(out / 'revision').strip()
     complete = set(text(out / 'complete.txt').split())
     parts = set(text(out / 'parts.txt').split())
+    files = files_board(out)
+    wall(out, files)
     return {
         'source': 'validate', 'run': out.name, 'time': iso(out / 'passes.txt'), 'revision': sha,
         'commitTime': commit_time(sha), 'incomplete': sorted(parts - complete) if parts and complete else [],
-        'files': files_board(out), 'term': term_board(out), 'verification': verif_board(out), 'guards': guards(out, sha),
+        'files': files, 'kernel': kernel_check(out), 'term': term_board(out), 'verification': verif_board(out), 'guards': guards(out, sha),
     }
 
 
@@ -197,52 +248,65 @@ def lean_tests(out):
             'commitTime': commit_time(sha), 'dirs': dirs}
 
 
-def ground_truth(out):
-    sha_short = out.name.split('-')[1]
-    sha = subprocess.run(['git', '-C', str(REPO), 'rev-parse', '--verify', '-q', f'{sha_short}^{{commit}}'],
-                         capture_output=True, text=True).stdout.strip() or sha_short
-    rows = [json.loads(l) for l in text(out / 'wall.jsonl').splitlines()]
-    spans = {}
-    for line in text(out / 'report.txt').splitlines():
-        cells = [c.strip() for c in line.strip().strip('|').split('|')]
-        if len(cells) >= 5 and cells[1] in ('ours', 'stock') and number(cells[4]) is not None:
-            spans[(cells[0], cells[1])] = number(cells[4])
-    projects = {}
-    for p in dict.fromkeys(r['project'] for r in rows):
-        r = {}
-        for side in ('ours', 'stock'):
-            walls = [x['wall'] for x in rows if x['project'] == p and x['side'] == side and x['status'] == 0]
-            if walls:
-                r[f'{side}Wall'] = statistics.median(walls)
-            if (p, side) in spans:
-                r[f'{side}Span'] = spans[(p, side)]
-        projects[p] = r
-    return {'source': 'wall', 'run': out.name, 'time': iso(out / 'report.txt'), 'revision': sha,
-            'commitTime': commit_time(sha), 'projects': projects}
+KERNEL_PROOF = 'origin/kernel-proof'
+OPEN_INPUTS = 'kernel/verification/notes/OPEN-INPUTS.md'
+PROOF = 'kernel/verification/aeneas/lean/Proof/'
+GENERATED = ('kernel/verification/aeneas/lean/Kernel/Funs.lean', 'kernel/verification/aeneas/lean/Kernel/Types.lean')
 
 
-def validation_wall(out):
-    """A validation's full-project builds on 8 CPUs (files-P's wall.json, with its lanes, machine and the native code it
-    compiled), against
-    stock's wall time on the same CPU model and VM type (stock-wall/MACHINE/P.json), with both 8-core spans."""
-    sha = text(out / 'revision').strip()
-    board = files_board(out)
-    projects = {}
-    for p in PROJECTS:
-        wall = text(out / 'files' / p / 'wall.json')
-        if not wall:
+class Blobs:
+    """Blob contents from one `git cat-file --batch`, each blob's line count computed once."""
+    def __init__(self):
+        self.proc = subprocess.Popen(['git', '-C', str(REPO), 'cat-file', '--batch'], stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE)
+        self.lines = {}
+
+    def read(self, sha):
+        self.proc.stdin.write(sha.encode() + b'\n')
+        self.proc.stdin.flush()
+        size = int(self.proc.stdout.readline().split()[2])
+        data = self.proc.stdout.read(size)
+        self.proc.stdout.read(1)
+        return data
+
+    def count(self, sha):
+        if sha not in self.lines:
+            self.lines[sha] = self.read(sha).count(b'\n')
+        return self.lines[sha]
+
+
+def open_premises(text_):
+    """The open premises of OPEN-INPUTS.md: the non-empty lines of its ```text blocks."""
+    count, inside = 0, False
+    for line in text_.splitlines():
+        if line.startswith('```text'):
+            inside = True
+        elif line.startswith('```'):
+            inside = False
+        elif inside and line.strip():
+            count += 1
+    return count
+
+
+def kernel_proof_records(seen):
+    """One record per first-parent commit of the kernel proof's branch not in SEEN: its open premises, and the lines of
+    its Lean proof (Proof/**/*.lean) and of the generated Kernel/Funs.lean and Kernel/Types.lean."""
+    log = subprocess.run(['git', '-C', str(REPO), 'log', '--first-parent', '--reverse', '--format=%H %cI', KERNEL_PROOF],
+                         capture_output=True, text=True, check=True).stdout.split('\n')
+    blobs = None
+    for line in filter(None, log):
+        sha, when = line.split()
+        if ('kernel', sha) in seen:
             continue
-        w = json.loads(wall)
-        r = {'oursWall': w['wall'], 'lanes': w['lanes'], 'nativeCompiledG': w['nativeCompiledG'], 'machine': w.get('machine')}
-        stock = text(SCRATCH / 'stock-wall' / str(w.get('machine')) / f'{p}.json')
-        if stock:
-            r['stockWall'] = json.loads(stock)['wall']
-        for key, field in (('oursSpan', 'span'), ('stockSpan', 'stockSpan')):
-            if field in board.get(p, {}):
-                r[key] = board[p][field]
-        projects[p] = r
-    return {'source': 'wall', 'run': out.name, 'time': iso(out / 'passes.txt'), 'revision': sha,
-            'commitTime': commit_time(sha), 'projects': projects}
+        blobs = blobs or Blobs()
+        tree = subprocess.run(['git', '-C', str(REPO), 'ls-tree', '-r', sha, '--', 'kernel/verification'],
+                              capture_output=True, text=True, check=True).stdout.splitlines()
+        files = {path: blob for entry in tree for meta, path in (entry.split('\t', 1),) for blob in (meta.split()[2],)}
+        yield {'source': 'kernel', 'run': sha, 'time': datetime.fromisoformat(when).astimezone(timezone.utc).isoformat(),
+               'revision': sha,
+               'openPremises': open_premises(blobs.read(files[OPEN_INPUTS]).decode()) if OPEN_INPUTS in files else None,
+               'proofLines': sum(blobs.count(b) for f, b in files.items() if f.startswith(PROOF) and f.endswith('.lean')),
+               'generatedLines': sum(blobs.count(files[f]) for f in GENERATED if f in files)}
 
 
 def finished_runs():
@@ -251,8 +315,6 @@ def finished_runs():
     for d in sorted((SCRATCH / 'validate').iterdir()):
         if RUN.match(d.name) and (d / 'passes.txt').is_file() and (d / 'revision').is_file():
             yield 'validate', d, validation
-            if any((d / 'files').glob('*/wall.json')):
-                yield 'wall', d, validation_wall
     pending = text(SCRATCH / 'remote/deps-pending').strip()
     for d in sorted((SCRATCH / 'validate-deps').iterdir()):
         board = d / 'board.txt'
@@ -264,9 +326,6 @@ def finished_runs():
         if RUN.match(d.name) and board.is_file() and \
                 ((d / 'finished').exists() or now - board.stat().st_mtime > DAILY_DONE):
             yield 'tests', d, lean_tests
-    for d in sorted((SCRATCH / 'ground-truth').iterdir()):
-        if re.match(r'^\d{4}-[0-9a-f]{9}$', d.name) and (d / 'report.txt').is_file():
-            yield 'wall', d, ground_truth
 
 
 def atomic_write(path, content):
@@ -290,6 +349,9 @@ def main():
                 history.write(json.dumps(record, sort_keys=True) + '\n')
                 records.append(record)
                 print(f'collected {source} {d.name}')
+            for record in kernel_proof_records(seen):
+                history.write(json.dumps(record, sort_keys=True) + '\n')
+                records.append(record)
         records.sort(key=lambda r: (r['time'], r['source'], r['run']))
         # Aeneas end to end (closure-board.py) at the newest validation and dependency parts on disk, again as each
         # validation or completed part arrives.
@@ -322,7 +384,7 @@ def main():
             atomic_write(WEBROOT / 'aeneas-e2e.json', json.dumps(
                 {k: c[k] for k in ('validation', 'revision', 'sources', 'roots')}, indent=1) + '\n')
         records.sort(key=lambda r: (r['time'], r['source'], r['run']))
-        data = {s: [r for r in records if r['source'] == s] for s in ('validate', 'deps', 'tests', 'wall', 'e2e')}
+        data = {s: [r for r in records if r['source'] == s] for s in ('validate', 'deps', 'tests', 'wall', 'e2e', 'kernel')}
         atomic_write(WEBROOT / 'data.json', json.dumps(data, sort_keys=True, separators=(',', ':')))
         atomic_write(WEBROOT / 'index.html', (HERE / 'index.html').read_text())
 
