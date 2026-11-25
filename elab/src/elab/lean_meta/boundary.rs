@@ -1666,6 +1666,24 @@ fn call_fn<C: Core>(rt: &mut Rt<H<C>>, name: &str, args: Vec<Obj>) -> R<Obj> {
     owned(rt.call(f, &raw))
 }
 
+/// Where the native elaborator's realizations stood when a Lean caller's term elaboration began: its constants and
+/// the memoized realizations it replayed.
+fn realization_marks<C: Core>(rt: &mut Rt<H<C>>) -> (usize, usize) {
+    let e = rt.elab();
+    (e.effects.consts.len(), e.replayed.len())
+}
+
+/// The constants the native elaborator realized since `marks` (a reserved name it resolved, say) and the memoized
+/// realizations it replayed, in the Lean caller's environment (its `Core.State` in `core_ref`), as Lean's
+/// `realizeConst` adds them there.
+fn hand_realizations<C: Core>(rt: &mut Rt<H<C>>, (consts, replayed): (usize, usize), core_ref: O) {
+    let e = rt.elab();
+    let added: Vec<crate::name::Name> = e.effects.consts[consts.min(e.effects.consts.len())..].iter().map(|c| c.name).collect();
+    let replays: Vec<crate::name::Name> = { let at = replayed.min(e.replayed.len()); e.replayed.drain(at..).collect() };
+    super::env::added_constants(rt, &added, core_ref);
+    super::env::replayed_constants(rt, &replays, core_ref);
+}
+
 fn hand_info_trees<C: Core>(rt: &mut Rt<H<C>>, trees0: usize, core_ref: O, ms_ref: O) -> R<()> {
     let trees = rt.elab().info.trees.split_off(trees0);
     let mctx = unsafe { ctor_get(*cell_val(ms_ref), 0) };
@@ -2228,6 +2246,7 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let outer_ignore = enter_ignore_tc_failures(rt, a[4] as O);
     let trees0 = rt.elab().info.trees.len();
     let errors0 = rt.elab().mvar_errors.mark();
+    let realized0 = realization_marks(rt);
     let r = super::term_reader::with_caller(rt, a[4] as O, a[8] as O, |rt|
         with_error_recovery(rt, a[4] as O, |rt| with_term_levels(rt, a[5] as O, |rt|
             super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0))))).and_then(|r| r);
@@ -2249,6 +2268,7 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     leave(rt, ms_ref, old, r.as_ref().ok().copied().as_slice())?;
     hand_info_trees(rt, trees0, a[9] as O, ms_ref)?;
+    hand_realizations(rt, realized0, a[9] as O);
     hand_mvar_errors(rt, &errors0, a[5] as O)?;
     match r {
         Ok(e) => ok(expr(&mut rt.host, e).into_raw()),
@@ -2289,6 +2309,7 @@ fn term_callback_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64],
     let outer = std::mem::replace(&mut rt.elab().may_postpone, may_postpone);
     let trees0 = rt.elab().info.trees.len();
     let errors0 = rt.elab().mvar_errors.mark();
+    let realized0 = realization_marks(rt);
     let r = super::term_reader::with_caller(rt, a[2] as O, a[6] as O, |rt| with_error_recovery(rt, a[2] as O, |rt| with_term_levels(rt, a[3] as O, |rt|
         super::options::with_core_rt(rt, a[6] as O, a[7] as O, |rt| call(rt, expected))))).and_then(|r| r);
     std::rc::Rc::make_mut(&mut rt.elab().aux_rec_decls).truncate(aux0);
@@ -2298,6 +2319,7 @@ fn term_callback_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64],
     let r = entered_try!(rt, ms_ref, old, r);
     leave(rt, ms_ref, old, r.as_ref().ok().copied().as_slice())?;
     hand_info_trees(rt, trees0, a[7] as O, ms_ref)?;
+    hand_realizations(rt, realized0, a[7] as O);
     hand_mvar_errors(rt, &errors0, a[3] as O)?;
     match r {
         Ok(e) => ok(expr(&mut rt.host, e).into_raw()),
