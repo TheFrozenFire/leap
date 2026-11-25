@@ -55,6 +55,9 @@ vm_state() { bo info "$1" | jq -r .sandbox.state; }
 # REMOTE_TYPE=xlarge on a `worker-xl`), or are the validation's parts (`validate`) or the kernel session's Lake builds
 # (`kernel`: each runs a Lean process per core, and two builds together overran the VM's memory cap).
 role_slots() { case $1 in shared) echo 1 2 ;; *) echo 0 ;; esac; }
+# vm_slots ID: the slots of VM ID, its own role's (pool.tsv's second column): a VM serving another role besides its own
+# (a validation xlarge serving shared jobs) runs that role's jobs one at a time, in its own slots.
+vm_slots() { role_slots "$(awk -v id="$1" '$1 == id {print $2; exit}' "$R/pool.tsv")"; }
 
 # The host's slots in the pool (ids host-*): each runs one job in place on the host, in a slice with a memory cap, so
 # that the host's own sessions keep room: host-1 and host-2 for compile checks (role `check`, remote-run's
@@ -129,7 +132,7 @@ vm_up() {
   # on the VM's slots no lease holds (their locks held meanwhile): it would compete with this one, it may be of this
   # job's checkout, whose tree this job's sync rewrites, and the setup's disk trim may remove what it uses.
   local s lock fd free=${LEASE_SLOT:-0} held=()
-  for s in $(if [ -n "${REMOTE_VM:-}" ]; then echo "$OWN_SLOTS"; else role_slots "$role"; fi); do
+  for s in $(if [ -n "${REMOTE_VM:-}" ]; then echo "$OWN_SLOTS"; else vm_slots "$id"; fi); do
     [ "$s" != "${LEASE_SLOT:-0}" ] || continue
     lock=$R/lock/$id
     [ "$s" = 0 ] || lock+=.$s
@@ -469,7 +472,7 @@ lease_own() {
 # KEY's home VM comes first, so its builds and caches stay warm on one VM; a new KEY gets the VM that is home to the
 # fewest keys. While the home is full, the free VM that is home to the fewest keys stands in. A VM where KEY holds a
 # lease already is not leased for KEY again: both jobs would use the one checkout at KEY's path on the VM, each sync
-# rewriting the other's tree. Sets LEASED (the VM's id) and LEASE_SLOT (one of role_slots), and keeps the slot's lock
+# rewriting the other's tree. Sets LEASED (the VM's id) and LEASE_SLOT (one of vm_slots), and keeps the slot's lock
 # on descriptor LEASE_FD and the VM's lock for KEY (lock/checkout/ID.KEY) on LEASE_KEY_FD until the process exits.
 lease() {
   local role=$1 key=$2 home id ids waited= mark= since=$SECONDS
@@ -501,7 +504,7 @@ lease() {
     if [ -z "$home" ] || ! pool "$role" | grep -qx "$home"; then
       home=$(homes "$role" | grep -v '^host-' | head -1 || true)
       [ -n "$home" ] || home=$(pool "$role" | head -1)
-      [ -n "$home" ] || { say "no VM of role $role in $R/pool.tsv"; return 1; }
+      [ -n "$home" ] || { say "no VM of role $role in $R/pool.tsv: the pool serves the lanes; run your jobs on your own VM with REMOTE_VM=ID (WORKER-RULES.md, 'Your VM')"; return 1; }
       echo "$home" > "$R/affinity/$key"
     fi
     # The host's slots first (no VM to pay for or wait on), then the key's home VM, then the others.
@@ -531,7 +534,7 @@ lease() {
         exec {LEASE_KEY_FD}>> "$R/lock/checkout/$id.$key"
         flock -n "$LEASE_KEY_FD" || { lease_key_release; continue; }
       fi
-      for slot in $(role_slots "$role"); do
+      for slot in $(vm_slots "$id"); do
         lock=$R/lock/$id
         [ "$slot" = 0 ] || lock+=.$slot
         exec {LEASE_FD}>> "$lock"
@@ -690,8 +693,10 @@ shared_gc() {
   # Only generations older than the current one go: a newer one is being published.
   cur=$(shared_generation)
   keep=" "
-  pending=$(cat "$R/deps-pending" 2>/dev/null || true)
-  if [ -n "$pending" ] && [ -f "$pending/generation" ]; then keep+="$(cat "$pending/generation") "; fi
+  for f in "$R"/deps-pending/*; do
+    pending=$(cat "$f" 2>/dev/null || true)
+    if [ -n "$pending" ] && [ -f "$pending/generation" ]; then keep+="$(cat "$pending/generation") "; fi
+  done
   for f in "$R"/pins/*; do
     [ -e "$f" ] || continue
     pid=${f##*/}
