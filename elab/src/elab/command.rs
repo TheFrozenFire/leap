@@ -2616,11 +2616,12 @@ impl<C: Core> Elab<C> {
         self.m.settle_record_layers();
         super::lean_meta::settle_record_layers::<C>();
         let mut effects = std::mem::take(&mut self.effects);
-        // A name Lean code declared again after going back from the environment of its earlier constant
-        // (`supersede_hidden`): its last constant is the module's.
-        let mut later = rustc_hash::FxHashSet::default();
-        let last: Vec<bool> = effects.consts.iter().rev().map(|c| later.insert(c.name)).collect();
-        if last.contains(&false) {
+        // A name Lean code declared again after going back from the environment of its earlier constant: its last
+        // constant is the module's.
+        let superseded = std::mem::take(&mut self.superseded);
+        if !superseded.is_empty() {
+            let mut later = rustc_hash::FxHashSet::default();
+            let last: Vec<bool> = effects.consts.iter().rev().map(|c| !superseded.contains(&c.name) || later.insert(c.name)).collect();
             let mut last = last.into_iter().rev();
             effects.consts.retain(|_| last.next().expect("a flag per constant"));
         }
