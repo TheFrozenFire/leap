@@ -133,7 +133,7 @@ pub(super) struct View {
     forwarded_prefix: Option<usize>,
     forwarded_exts: Option<State>,
     added_at: BoundConstants,
-    consts: FxHashMap<u32, O>,
+    consts: FxHashMap<u32, (super::ConstVersion, O)>,
     dependency_layer: usize,
     layers_ready: bool,
     main_module: Option<ModuleId>,
@@ -170,14 +170,14 @@ impl Clone for View {
             applied: self.applied.clone(), found: self.found.clone(), checked_env: self.checked_env.clone(),
             record_layers: self.record_layers.clone(), layered_bases: self.layered_bases.clone(),
         };
-        for &s in out.consts.values() { inc(s); }
+        for &(_, s) in out.consts.values() { inc(s); }
         out
     }
 }
 
 impl Drop for View {
     fn drop(&mut self) {
-        for &s in self.consts.values() { dec(s); }
+        for &(_, s) in self.consts.values() { dec(s); }
     }
 }
 
@@ -894,7 +894,7 @@ mod tests {
         for _ in 0..7 { exts.enter_constants_epoch(Name(2), exts.epoch(), &[]); }
         exts.added_at.insert(10, Binding::new(Name(2), 3, None), 7);
         exts.envs.insert(1, State(bx(11)));
-        exts.consts.insert(2, bx(12));
+        exts.consts.insert(2, (super::ConstVersion { kind: 2, ty: crate::expr::Expr(0), value: None }, bx(12)));
         let found = lean_rt::name::mk_name_str(bx(0), "found");
         exts.found.insert(found);
         let checked = State(mk_string("checked environment"));
@@ -909,7 +909,7 @@ mod tests {
         assert!(captured.found.is_empty());
         assert!(captured.checked_env.is_none());
         assert_eq!(exts.envs[&1].0, bx(11));
-        assert_eq!(exts.consts[&2], bx(12));
+        assert_eq!(exts.consts[&2].1, bx(12));
         assert!(exts.found.contains(found));
         dec(found);
         assert_eq!(exts.checked_env.as_ref().map(|s| s.object.0), Some(checked.0));
@@ -1060,7 +1060,7 @@ mod tests {
             let temporary = mk_string("isolated constant cache");
             inc(temporary);
             with_scope(rt, scope(frozen), |rt| {
-                assert!(rt.host.exts.consts.insert(u32::MAX, temporary).is_none());
+                assert!(rt.host.exts.consts.insert(u32::MAX, (super::ConstVersion { kind: 2, ty: crate::expr::Expr(0), value: None }, temporary)).is_none());
                 Ok(())
             }).unwrap();
             assert_eq!(unsafe { (*temporary).rc }, 1);
