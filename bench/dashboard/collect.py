@@ -289,20 +289,25 @@ def open_premises(text_):
 
 
 def kernel_proof_records(seen):
-    """One record per first-parent commit of the kernel proof's branch not in SEEN: its open premises, and the lines of
-    its Lean proof (Proof/**/*.lean) and of the generated Kernel/Funs.lean and Kernel/Types.lean."""
-    log = subprocess.run(['git', '-C', str(REPO), 'log', '--first-parent', '--reverse', '--format=%H %cI', KERNEL_PROOF],
-                         capture_output=True, text=True, check=True).stdout.split('\n')
+    """One record per state the kernel proof's branch had, not in SEEN: each commit its remote-tracking ref pointed at
+    (its reflog, which the validation watcher's fetches and the pushes from this host update), at the time the ref first
+    pointed there; with its open premises, and the lines of its Lean proof (Proof/**/*.lean) and of the generated
+    Kernel/Funs.lean and Kernel/Types.lean."""
+    log = subprocess.run(['git', '-C', str(REPO), 'reflog', 'show', '--date=unix', '--format=%H %gd', KERNEL_PROOF],
+                         capture_output=True, text=True, check=True).stdout.splitlines()
+    tips = {}
+    for line in reversed(log):
+        sha, selector = line.split(' ', 1)
+        tips.setdefault(sha, datetime.fromtimestamp(int(selector.split('@{')[1].rstrip('}')), timezone.utc))
     blobs = None
-    for line in filter(None, log):
-        sha, when = line.split()
+    for sha, when in tips.items():
         if ('kernel', sha) in seen:
             continue
         blobs = blobs or Blobs()
         tree = subprocess.run(['git', '-C', str(REPO), 'ls-tree', '-r', sha, '--', 'kernel/verification'],
                               capture_output=True, text=True, check=True).stdout.splitlines()
         files = {path: blob for entry in tree for meta, path in (entry.split('\t', 1),) for blob in (meta.split()[2],)}
-        yield {'source': 'kernel', 'run': sha, 'time': datetime.fromisoformat(when).astimezone(timezone.utc).isoformat(),
+        yield {'source': 'kernel', 'run': sha, 'time': when.isoformat(),
                'revision': sha,
                'openPremises': open_premises(blobs.read(files[OPEN_INPUTS]).decode()) if OPEN_INPUTS in files else None,
                'proofLines': sum(blobs.count(b) for f, b in files.items() if f.startswith(PROOF) and f.endswith('.lean')),
