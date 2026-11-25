@@ -978,6 +978,9 @@ struct PinnedCatchUp {
     seen: usize,
     scope_log: Shared<Vec<ScopeOp>>,
     caught_up: State,
+    /// `caught_up` with the module's records it lacked, through a revision, as the last version that held it took
+    /// them (`sync_version`): the diagnostics that pin it take them once.
+    with_records: Option<(State, usize)>,
 }
 
 /// The states `pinned` with the scope changes each had not had applied when it was pinned, as Lean's environment has
@@ -1004,7 +1007,8 @@ fn caught_up_pins<C: Core>(rt: &mut Rt<H<C>>, pinned: &PinnedStates) -> R<(Exten
             None => {
                 let caught_up = State::retain(scope_catch_up(rt, i, from.0)?);
                 let scope_log = rt.host.exts.scope_log.clone();
-                rt.host.exts.pinned_catch_ups.insert(i, PinnedCatchUp { from, applied, records, seen, scope_log, caught_up: caught_up.clone() });
+                rt.host.exts.pinned_catch_ups.insert(i, PinnedCatchUp { from, applied, records, seen, scope_log, caught_up: caught_up.clone(),
+                    with_records: None });
                 caught_up
             }
         };
@@ -2312,6 +2316,10 @@ pub(super) fn unseen_record_layers<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, en
 /// The extensions that took up records `removed` of the module (which Lean code dropped with their layers) go back to
 /// their states before the first record of a layer they took up; they take up the module's records since again.
 pub(super) fn restore_layered_states<C: Core>(rt: &mut Rt<H<C>>, removed: &[std::rc::Rc<super::Logged>]) -> R<()> {
+    // A pinned state's records may be among those removed.
+    if !removed.is_empty() {
+        for c in rt.host.exts.pinned_catch_ups.values_mut() { c.with_records = None; }
+    }
     if removed.is_empty() || rt.host.exts.layered_bases.is_empty() {
         return Ok(());
     }
@@ -3686,6 +3694,7 @@ fn sync_version<C: Core>(rt: &mut Rt<H<C>>, v: usize) -> R<()> {
     // The states of the extensions that take the module's records, each from the revision it holds them through.
     let indices: Vec<usize> = rt.host.exts.versions[v - 1].keys().copied().filter(|&i| marks.of(i) < now).collect();
     let mut held = Vec::new();
+    let mut scoped = Vec::new();
     for i in indices {
         let Some((p, name)) = record_taker(rt, i)? else { continue };
         let mut through = marks.of(i);
@@ -3697,14 +3706,29 @@ fn sync_version<C: Core>(rt: &mut Rt<H<C>>, v: usize) -> R<()> {
             let caught_up = State::retain(import_work(rt, |rt| catch_up(rt, i, s))?);
             rt.host.exts.versions[v - 1].insert(i, caught_up);
             through = rt.host.exts.applied[&i].1;
+        } else if marks.is_behind(i) && let Some(c) = rt.host.exts.pinned_catch_ups.get(&i)
+            && c.caught_up.0 == s && c.applied == Some(through) {
+            // A pinned state with the scope changes it lacked, as the module's states took them: once, for every
+            // diagnostic that pins it.
+            if let Some((with_records, last)) = c.with_records.clone() {
+                rt.host.exts.versions[v - 1].insert(i, with_records);
+                through = last;
+            }
+            scoped.push((i, s));
         }
         if through < now { held.push((i, p, name, through)); }
     }
-    if held.is_empty() { return Ok(()); }
+    let keep_scoped = |rt: &mut Rt<H<C>>, scoped: Vec<(usize, O)>| for (i, s) in scoped {
+        let caught_up = rt.host.exts.versions[v - 1][&i].clone();
+        if let Some(c) = rt.host.exts.pinned_catch_ups.get_mut(&i) && c.caught_up.0 == s { c.with_records = Some((caught_up, now)); }
+    };
+    if held.is_empty() {
+        keep_scoped(rt, scoped);
+        return Ok(());
+    }
     let module = rt.elab().module;
     let from = held.iter().map(|h| h.3).min().expect("an extension behind");
     let recs = super::records_after(&rt.elab().m.st_ref().names.display(module), from);
-    if recs.is_empty() { return Ok(()); }
     let env_root = environment(rt, module)?;
     for rec in &recs {
         let es = State(record_entries(rt, env_root.0, rec)?);
@@ -3727,6 +3751,7 @@ fn sync_version<C: Core>(rt: &mut Rt<H<C>>, v: usize) -> R<()> {
             rt.host.exts.versions[v - 1].insert(*i, State(s));
         }
     }
+    keep_scoped(rt, scoped);
     Ok(())
 }
 
