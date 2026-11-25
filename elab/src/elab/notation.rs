@@ -1508,19 +1508,20 @@ impl<C: Core> Elab<C> {
 
     fn elab_binrel(&mut self, stx: &Syntax, expected: Option<Expr>, no_prop: bool) -> R<Expr> {
         let f = self.resolve_op(&stx.arg(1))?;
+        let (lhs_stx, rhs_stx) = (stx.arg(2), stx.arg(3));
         self.with_synthesize_light(|me| {
-            let lhs = me.to_tree(&stx.arg(2))?;
-            let rhs = me.to_tree(&stx.arg(3))?;
+            let lhs = me.with_ref(&lhs_stx, |me| me.to_tree(&lhs_stx))?;
+            let rhs = me.with_ref(&rhs_stx, |me| me.to_tree(&rhs_stx))?;
             let tree = Tree::BinOp(stx.clone(), OpKind::Regular, f, Box::new(lhs), Box::new(rhs));
             let a = me.analyze(&tree, None)?;
             let Tree::BinOp(_, _, _, lhs, rhs) = tree else { unreachable!() };
             if a.uncomparable || a.max.is_none() {
                 let l = me.to_expr_core(*lhs)?;
                 let r = me.to_expr_core(*rhs)?;
-                let l = me.to_bool_if_necessary(l, no_prop)?;
-                let r = me.to_bool_if_necessary(r, no_prop)?;
+                let l = me.with_ref(&lhs_stx, |me| me.to_bool_if_necessary(l, no_prop))?;
+                let r = me.with_ref(&rhs_stx, |me| me.to_bool_if_necessary(r, no_prop))?;
                 let lt = me.m.infer(l)?;
-                let r = me.ensure_has_type(Some(lt), r)?;
+                let r = me.with_ref(&rhs_stx, |me| me.ensure_has_type(Some(lt), r))?;
                 return me.elab_app_args(f, Vec::new(), vec![Arg::Expr(l), Arg::Expr(r)], expected, false, false, false);
             }
             let mut max = a.max.unwrap();
