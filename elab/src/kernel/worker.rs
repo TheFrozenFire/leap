@@ -207,7 +207,7 @@ impl BuildKernel {
         let mut worker = Worker {
             output: BufReader::new(child.stdout.take().expect("piped stdout")),
             input: BufWriter::new(child.stdin.take().expect("piped stdin")), child, pending: None, deferred_failure: None,
-            kept: Kept::default(), report: None, refused: Vec::new(), refused_before: Default::default(), held: Default::default(),
+            kept: Kept::default(), report: None, refused: Vec::new(), refused_before: Default::default(),
         };
         worker.read_done()??;
         Ok(Self::Background(worker))
@@ -291,7 +291,7 @@ impl BuildKernel {
     /// `replacement` wherever the kernel checks it again.
     pub fn hold(&mut self, env: &Env, n: Name, replacement: Const) {
         match self {
-            Self::Background(w) => { w.held.insert(env.index_of(n).expect("an installed constant"), replacement); }
+            Self::Background(w) => { w.kept.held.insert(env.index_of(n).expect("an installed constant"), replacement); }
             #[cfg(test)]
             Self::Local(_) => {}
         }
@@ -437,7 +437,6 @@ impl BuildKernel {
                 w.request(&Request::BeginModule(module));
                 w.done()?;
                 w.kept.begin_module();
-                w.held.clear();
                 Ok(())
             }
             #[cfg(test)]
@@ -478,7 +477,7 @@ impl BuildKernel {
         }
     }
 
-    pub fn declared(&mut self, st: &Store, env: &Env, n: Name) -> bool {
+    pub fn declared(&mut self, st: &Store, n: Name) -> bool {
         match self {
             Self::Background(w) => {
                 let response = (|| {
@@ -486,7 +485,7 @@ impl BuildKernel {
                     w.request(&Request::Declared(name(st, n)));
                     w.done()
                 })().expect("kernel process availability");
-                if response == [1] { w.kept.confirm_name(env, n); true } else { false }
+                response == [1]
             }
             #[cfg(test)]
             Self::Local(k) => k.declared(st, n),
@@ -512,7 +511,7 @@ impl BuildKernel {
                 }
                 // A layer, confirmed by position once the caller has added them.
                 w.kept.tentative.push(Layer { names: out.iter().map(|c| c.name).collect(), keys: Vec::new() });
-                w.kept.unresolved.extend(out.iter().map(|c| c.name));
+                w.kept.unresolved.extend(out.iter().map(|c| (c.name, None)));
                 Ok(out)
             }
             #[cfg(test)]
@@ -542,7 +541,7 @@ pub struct Worker {
     input: BufWriter<ChildStdin>,
     output: BufReader<ChildStdout>,
     /// The submitted batch awaiting its reply: each declaration's name, key and wire name.
-    pending: Option<Vec<(Name, Confirmed, WireName)>>,
+    pending: Option<Vec<(Name, Option<Confirmed>, WireName)>>,
     deferred_failure: Option<String>,
     kept: Kept,
     /// The declarations the kernel refused in submitted batches, with their replacements, for the elaborator.
@@ -552,27 +551,28 @@ pub struct Worker {
     /// Declarations the elaborator refused before the kernel saw them (`BuildKernel::refuse`): their message,
     /// replacement, and the constant the kernel takes instead (none for the declaration's own axiom view).
     refused_before: rustc_hash::FxHashMap<Name, (String, Fallback, Option<Const>)>,
-    /// The constants the kernel holds for installations of the module's environment, by their positions
-    /// (`BuildKernel::hold`).
-    held: rustc_hash::FxHashMap<usize, Const>,
 }
 
-/// A constant the kernel has: by its position in the elaborator's environment (modules that do not see each other
-/// may each declare a constant of one name), by name while it is not there (a realization's).
+/// A constant the kernel checked: the elaborator's environment's constant at a position, as itself (modules that do
+/// not see each other may each declare a constant of one name); the axiom it holds for that position
+/// (`BuildKernel::hold`); a constant of a name the environment does not have (a realization's).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Confirmed {
     At(usize),
+    Held(usize),
     Named(Name),
 }
 
-fn key(env: &Env, n: Name) -> Confirmed {
-    env.index_of(n).map_or(Confirmed::Named(n), Confirmed::At)
+/// Whether `a` and `b` are one constant: the same name, universe parameters, kind, type and value.
+fn same(a: &Const, b: &Const) -> bool {
+    a.name == b.name && a.lparams == b.lparams && a.ty == b.ty && a.value() == b.value() && a.unsafe_ == b.unsafe_
+        && std::mem::discriminant(&a.kind) == std::mem::discriminant(&b.kind)
 }
 
 impl Worker {
     /// The constants the kernel holds instead of the installations among `cs` (`BuildKernel::hold`).
     fn kernel_forms(&self, env: &Env, cs: &[&Const]) -> Vec<Option<Const>> {
-        cs.iter().map(|&c| env.index_of(c.name).filter(|&i| std::ptr::eq(env.at(i), c)).and_then(|i| self.held.get(&i)).cloned()).collect()
+        cs.iter().map(|&c| env.index_of(c.name).filter(|&i| std::ptr::eq(env.at(i), c)).and_then(|i| self.kept.held.get(&i)).cloned()).collect()
     }
 
     fn submit(&mut self, st: &Store, env: &Env, cs: &[&Const]) -> Result<(), String> {
@@ -599,7 +599,7 @@ impl Worker {
         let cs = self.kept.unchecked(&cs, env);
         if cs.is_empty() { return Ok(()) }
         self.request(&Request::Check(Writer::transport(st, &cs)));
-        self.pending = Some(cs.iter().map(|c| (c.name, key(env, c.name), name(st, c.name))).collect());
+        self.pending = Some(cs.iter().map(|c| (c.name, self.kept.key(env, c), name(st, c.name))).collect());
         Ok(())
     }
     // A transport failure loses the kernel environment. Panic in the active module or stand-in
@@ -641,7 +641,7 @@ impl Worker {
         let mut layer = Layer { names: Vec::with_capacity(names.len()), keys: Vec::new() };
         for (n, k, wire) in names {
             layer.names.push(n);
-            if !refused.iter().any(|r| r.fallback == Fallback::None && r.name == wire) && self.kept.confirm(k) {
+            if let Some(k) = k && !refused.iter().any(|r| r.fallback == Fallback::None && r.name == wire) && self.kept.confirm(k) {
                 layer.keys.push(k);
             }
         }
@@ -656,8 +656,11 @@ impl Worker {
 struct Kept {
     confirmed: FxHashSet<Confirmed>,
     /// Constants the kernel has that the elaborator's environment does not have yet: an inductive block's, a
-    /// tentative batch's candidates until they are published.
-    unresolved: Vec<Name>,
+    /// tentative batch's candidates until they are published, with the position the name had when they were checked.
+    unresolved: Vec<(Name, Option<usize>)>,
+    /// The axioms the kernel holds for installations of the module's environment, by their positions
+    /// (`BuildKernel::hold`).
+    held: rustc_hash::FxHashMap<usize, Const>,
     /// What was confirmed since the module started, which a module rollback discards.
     module: Option<Vec<Confirmed>>,
     /// The open tentative layers, oldest first.
@@ -677,24 +680,40 @@ impl Kept {
         if new && let Some(module) = &mut self.module { module.push(k); }
         new
     }
-    /// Confirm `n` as the environment has it, as part of the open layer that holds it.
-    fn confirm_name(&mut self, env: &Env, n: Name) {
-        let k = key(env, n);
+    /// What a check of `c` confirms: the environment's constant at its name's position, the axiom held for that
+    /// position, or the name the environment does not have; nothing for another constant of a name the environment
+    /// has.
+    fn key(&self, env: &Env, c: &Const) -> Option<Confirmed> {
+        let Some(i) = env.index_of(c.name) else { return Some(Confirmed::Named(c.name)) };
+        if same(env.at(i), c) {
+            Some(Confirmed::At(i))
+        } else if self.held.get(&i).is_some_and(|h| same(h, c)) {
+            Some(Confirmed::Held(i))
+        } else {
+            None
+        }
+    }
+    /// Confirm `k` as part of the open layer that holds `n`.
+    fn confirm_in_layer(&mut self, n: Name, k: Confirmed) {
         if self.confirm(k) && let Some(layer) = self.tentative.iter_mut().find(|l| l.names.contains(&n)) {
             layer.keys.push(k);
         }
     }
-    /// Confirm by position what the kernel has that the environment has now.
+    /// Confirm by position what the kernel has that the environment has added since it was checked: the published
+    /// constant, or the held axiom when the kernel holds one for that position.
     fn resolve(&mut self, env: &Env) {
-        for n in std::mem::take(&mut self.unresolved) {
+        for (n, checked_at) in std::mem::take(&mut self.unresolved) {
             match env.index_of(n) {
-                Some(_) => self.confirm_name(env, n),
-                None => self.unresolved.push(n),
+                Some(i) if Some(i) != checked_at => {
+                    let k = if self.held.contains_key(&i) { Confirmed::Held(i) } else { Confirmed::At(i) };
+                    self.confirm_in_layer(n, k);
+                }
+                _ => self.unresolved.push((n, checked_at)),
             }
         }
     }
     fn unchecked<'a>(&self, cs: &[&'a Const], env: &Env) -> Vec<&'a Const> {
-        unchecked(cs, env, &self.confirmed)
+        unchecked(cs, |c| self.key(env, c).is_some_and(|k| self.confirmed.contains(&k)))
     }
     fn in_module(&self) -> bool {
         self.module.is_some()
@@ -702,6 +721,7 @@ impl Kept {
     fn begin_module(&mut self) {
         assert!(self.module.is_none());
         self.module = Some(Vec::new());
+        self.held.clear();
     }
     fn commit_module(&mut self) {
         self.module.take().expect("active module");
@@ -713,10 +733,12 @@ impl Kept {
     /// A batch the worker installed as a tentative layer: what the environment has is confirmed by position, the
     /// rest once it is published.
     fn add_layer(&mut self, env: &Env, batch: &[&Const]) {
-        let names: Vec<Name> = batch.iter().map(|c| c.name).collect();
-        self.tentative.push(Layer { names: names.clone(), keys: Vec::new() });
-        for n in names {
-            if env.index_of(n).is_some() { self.confirm_name(env, n) } else { self.unresolved.push(n) }
+        self.tentative.push(Layer { names: batch.iter().map(|c| c.name).collect(), keys: Vec::new() });
+        for &c in batch {
+            match self.key(env, c) {
+                Some(Confirmed::Named(_)) | None => self.unresolved.push((c.name, env.index_of(c.name))),
+                Some(k) => self.confirm_in_layer(c.name, k),
+            }
         }
     }
     /// The depth of the first open layer holding any of `names`.
@@ -731,7 +753,7 @@ impl Kept {
         let names: Vec<Name> = layers.into_iter().flat_map(|l| l.names).collect();
         for k in &keys { self.confirmed.remove(k); }
         if let Some(module) = &mut self.module { module.retain(|k| !keys.contains(k)); }
-        self.unresolved.retain(|n| !names.contains(n));
+        self.unresolved.retain(|(n, _)| !names.contains(n));
         names
     }
     /// The open layers are part of the module now.
@@ -747,8 +769,8 @@ fn settles(request: &Request) -> bool {
 
 /// Keep unconfirmed declarations, retaining a whole inductive block when any of its members is needed by the
 /// packet's binary encoding. A block already checked at its inductive command needs no second packet.
-fn unchecked<'a>(cs: &[&'a Const], env: &Env, confirmed: &FxHashSet<Confirmed>) -> Vec<&'a Const> {
-    let pending: Vec<_> = cs.iter().copied().filter(|c| !confirmed.contains(&key(env, c.name))).collect();
+fn unchecked<'a>(cs: &[&'a Const], confirmed: impl Fn(&Const) -> bool) -> Vec<&'a Const> {
+    let pending: Vec<_> = cs.iter().copied().filter(|c| !confirmed(c)).collect();
     if pending.iter().all(|c| !matches!(c.kind, Kind::Induct { .. } | Kind::Ctor { .. } | Kind::Rec { .. })) {
         return pending;
     }
@@ -762,7 +784,7 @@ fn unchecked<'a>(cs: &[&'a Const], env: &Env, confirmed: &FxHashSet<Confirmed>) 
         _ => None,
     };
     let needed: FxHashSet<_> = pending.iter().filter_map(|c| block(c)).collect();
-    cs.iter().copied().filter(|c| !confirmed.contains(&key(env, c.name)) || block(c).is_some_and(|b| needed.contains(&b))).collect()
+    cs.iter().copied().filter(|c| !confirmed(c) || block(c).is_some_and(|b| needed.contains(&b))).collect()
 }
 
 impl Drop for Worker {
@@ -1322,6 +1344,33 @@ mod tests {
         kept.add_layer(&published, &[&c]);
         kept.rollback_module();
         assert_eq!(names(kept.unchecked(&[&a, &c], &published)), [a.name, c.name]);
+    }
+
+    /// A check confirms the constant it checked, never another constant of the same name: a candidate checked while
+    /// the name is the environment's earlier constant confirms nothing of it, and the axiom the kernel holds for a
+    /// refused installation confirms the axiom, not the refused declaration the environment keeps.
+    #[test]
+    fn confirmations_follow_the_checked_constant() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let other = st.names.of("T");
+        let other = st.cnst(other, &[]);
+        let n = st.names.of("n");
+        let first = Const { name: n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let second = Const { ty: other, ..first.clone() };
+        let names = |cs: Vec<&Const>| cs.iter().map(|c| c.name).collect::<Vec<_>>();
+        let env = Env::new(vec![first.clone()]);
+        let mut kept = Kept::default();
+        kept.begin_module();
+        kept.add_layer(&env, &[&second]);
+        kept.resolve(&env);
+        assert_eq!(names(kept.unchecked(&[&first], &env)), [n]);
+        kept.retract(0);
+        // `first` is refused and the kernel holds `second` for it.
+        kept.held.insert(0, second.clone());
+        kept.add_layer(&env, &[&second]);
+        assert_eq!(names(kept.unchecked(&[&first], &env)), [n]);
+        assert!(kept.unchecked(&[&second], &env).is_empty());
     }
 
     #[test]
