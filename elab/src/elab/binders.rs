@@ -167,12 +167,48 @@ impl<C: Core> Elab<C> {
                 let t = self.elab_type(&ty)?;
                 self.register_level_error(t, &v.stx, crate::meta::LevelErrorSite::Binder(v.id));
                 self.register_binder_error(t, &v);
+                // `elabBinderViews`' `checkBinderAnnotations`: an instance-implicit binder's type is a class, a valid
+                // local instance.
+                if v.bi == BI::Inst && self.scope_option("checkBinderAnnotations").as_deref() != Some("false") {
+                    if self.m.is_class(t).is_none() {
+                        return self.with_ref(&ty, |me| me.throw_msg(crate::md![
+                            "invalid binder annotation, type is not a class instance",
+                            crate::meta::msg_data::MsgData::indent_expr(t),
+                            crate::meta::msg_data::MsgData::note("Use the command `set_option checkBinderAnnotations false` to disable the check"),
+                        ]));
+                    }
+                    self.with_ref(&ty, |me| me.check_local_instance_parameters(t))?;
+                }
                 let x = self.m.push_binder(v.id, t, None, v.bi, false);
                 self.add_local_var_info(&v.stx, x);
                 xs.push((v.stx, x));
             }
         }
         Ok(xs)
+    }
+
+    /// Lean's `checkLocalInstanceParameters`: each non-instance parameter of a local instance's type occurs in what
+    /// follows it, else type class resolution could not infer it.
+    fn check_local_instance_parameters(&mut self, ty: Expr) -> R<()> {
+        let saved = self.m.lctx();
+        let r = (|| {
+            let mut ty = ty;
+            loop {
+                let w = self.m.whnf(ty);
+                let E::Pi(n, bi, d, b) = self.m.st_ref().get(w) else { return Ok(()) };
+                if bi != BI::Inst && !self.m.st_ref().has_loose_bvar(b, 0) {
+                    return self.throw_msg(crate::md![
+                        "invalid parametric local instance, parameter with type",
+                        crate::meta::msg_data::MsgData::indent_expr(d),
+                        "\ndoes not have forward dependencies, type class resolution cannot use this kind of local instance because it will not be able to infer a value for this parameter.",
+                    ]);
+                }
+                let x = self.m.push_local(n, d, None, bi, false);
+                ty = self.m.st().instantiate1(b, x);
+            }
+        })();
+        self.m.set_lctx(saved);
+        r
     }
 
     /// `∀ binders, b`; with a type, `∀ x y : T, b` is `∀ (x : T) (y : T), b` (Lean's `expandForall` and
@@ -185,7 +221,7 @@ impl<C: Core> Elab<C> {
             let null = self.k.null;
             for b in bs.iter_mut() {
                 if !(b.is_ident() || b.kind() == self.k.hole) {
-                    return err("unexpected type ascription");
+                    return self.with_ref(&t, |_| err("unexpected type ascription"));
                 }
                 *b = Syntax::node(self.k.explicit_binder, vec![
                     Syntax::atom("("),
@@ -251,6 +287,11 @@ impl<C: Core> Elab<C> {
         // `fun x y : T => b`: the type applies to every binder.
         let mut views = Vec::new();
         for bd in binders {
+            // `expandFun`'s `expandSimpleBinderWithType`: under a type, each binder is an identifier or `_`.
+            if opt_ty.nargs() > 0 && !(bd.is_ident() || bd.kind() == self.k.hole) {
+                let t = opt_ty.arg(0).arg(1);
+                return self.with_ref(&t, |_| err("unexpected type ascription"));
+            }
             if bd.kind() == self.k.tuple {
                 return err("unsupported fun binder pattern");
             }
