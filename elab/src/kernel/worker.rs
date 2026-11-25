@@ -80,9 +80,6 @@ enum Request {
     RegisterModule { index: u32, name: String },
     /// Install a module from its kernel section, over its imports already installed.
     ImportSection(NativeModule, SectionAt),
-    /// Install a dependency from stock's declarations, the trusted lean4export fragment of the module
-    /// (`fragment::module_fragment`), and answer its kernel section (BLAKE3, then the bytes).
-    BootstrapModule(NativeModule, #[serde(with = "bytes")] Vec<u8>),
     /// Write the dependencies' kernel image to the path: a fresh kernel's replay of their bootstrap sections, in order.
     WriteBootstrapImage(std::path::PathBuf, Vec<(NativeModule, SectionAt)>),
     /// Take the dependencies' kernel image at the path, of their bootstrap sections `(index, hash)` in replay order, as
@@ -359,21 +356,6 @@ impl BuildKernel {
                 w.finish()?;
                 w.request(&Request::ImportSection(module, section));
                 w.done().map(|_| ())
-            }
-            #[cfg(test)]
-            Self::Local(_) => unreachable!("file builds use the kernel process"),
-        }
-    }
-
-    /// Install the dependency `module` from stock's declarations, its `fragment`: its kernel section's BLAKE3 and bytes.
-    pub fn bootstrap_module(&mut self, module: NativeModule, fragment: Vec<u8>) -> Result<(crate::artifact::Hash, Vec<u8>), String> {
-        match self {
-            Self::Background(w) => {
-                w.finish()?;
-                w.request(&Request::BootstrapModule(module, fragment));
-                let mut bytes = w.done()?;
-                let section = bytes.split_off(32);
-                Ok((bytes.try_into().expect("a section hash"), section))
             }
             #[cfg(test)]
             Self::Local(_) => unreachable!("file builds use the kernel process"),
@@ -688,7 +670,7 @@ impl Kept {
 
 /// Whether the worker makes its open layers part of the module before `request`: at the module's boundaries.
 fn settles(request: &Request) -> bool {
-    matches!(request, Request::RegisterModule { .. } | Request::ImportSection(..) | Request::BootstrapModule(..) | Request::WriteBootstrapImage(..) | Request::LoadBootstrapImage(..) | Request::BeginModule(_) | Request::CommitModule(_) | Request::RollbackModule | Request::Quit)
+    matches!(request, Request::RegisterModule { .. } | Request::ImportSection(..) | Request::WriteBootstrapImage(..) | Request::LoadBootstrapImage(..) | Request::BeginModule(_) | Request::CommitModule(_) | Request::RollbackModule | Request::Quit)
 }
 
 /// Keep unconfirmed declarations, retaining a whole inductive block when any of its members is needed by the
@@ -761,9 +743,6 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
             Request::WriteBootstrapImage(path, sections) => write_bootstrap_image(&path, &sections).map(|()| Vec::new()),
             Request::LoadBootstrapImage(path, sections) => load_bootstrap_image(&path, &sections)
                 .map(|input| { *kernel = Kernel { input, to: super::ToKernel::new() }; Vec::new() }),
-            Request::BootstrapModule(m, fragment) => m.with_kernel(|module| kernel.input.bootstrap_module_artifact(module, fragment.as_slice()))
-                .map(|section| { let mut bytes = section.hash.to_vec(); bytes.extend(section.bytes); bytes })
-                .map_err(|e| e.to_string()),
             // A module the kernel cannot enter (an import clash) leaves no transaction behind.
             Request::BeginModule(m) => module.begin(kernel, m).map(|()| Vec::new()),
             Request::CommitModule(provenance) => module.commit(kernel, provenance).map(|(hash, mut bytes)| {
@@ -1101,8 +1080,7 @@ mod tests {
         NativeModule { index, name: format!("Module{index}"), imports: Vec::new() }
     }
 
-    /// A dependency installed from stock's declarations, a module checked over it, and both installed again by a fresh
-    /// kernel from their sections alone.
+    /// A dependency, a module checked over it, and both installed again by a fresh kernel from their sections alone.
     #[test]
     fn sections_install_what_their_modules_committed() {
         let mut st = Store::empty();
@@ -1110,9 +1088,9 @@ mod tests {
         let a = Const { name: st.names.of("A"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
         let a_ref = st.cnst(a.name, &[]);
         let b = Const { name: st.names.of("b"), lparams: vec![], ty: prop, kind: Kind::Def { value: a_ref, hints: Hints::Regular(1), all: Block::Alone, partial: false }, unsafe_: false };
-        let fragment = super::super::fragment::module_fragment(&st, &[&a]);
         let mut first = Vec::new();
-        for request in [register(0), register(1), Request::BootstrapModule(native(0), fragment)] {
+        for request in [register(0), register(1), Request::BeginModule(native(0)), Request::Check(Writer::transport(&st, &[&a])),
+            Request::CommitModule(Provenance::Source)] {
             send(&mut first, &request).unwrap();
         }
         let new_kernel = || Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
@@ -1123,7 +1101,7 @@ mod tests {
         send(&mut first, &Request::Quit).unwrap();
         requests(&mut kernel, &mut first.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
         let mut output = output.as_slice();
-        for _ in 0..2 { receive::<Response>(&mut output).unwrap().result.unwrap(); }
+        for _ in 0..4 { assert!(receive::<Response>(&mut output).unwrap().result.unwrap().is_empty()); }
         let dependency = section(receive::<Response>(&mut output).unwrap().result);
         let module1 = NativeModule { index: 1, name: "Module1".into(), imports: vec![(0, dependency.0)] };
         let mut second = Vec::new();
