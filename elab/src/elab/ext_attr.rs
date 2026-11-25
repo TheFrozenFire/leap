@@ -154,7 +154,10 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         self.set_exporting(exporting);
         let (ty, value) = match result {
-            Err(Ex::Error(e)) => return err(format!("Failed to generate an `ext` theorem for `{}`: {e}", self.m.st_ref().names.display(structure))),
+            Err(Ex::Error(e)) => {
+                let e = self.error_text(&e).to_owned();
+                return err(format!("Failed to generate an `ext` theorem for `{}`: {e}", self.m.st_ref().names.display(structure)));
+            }
             r => r?,
         };
         let exported = if self.m.st_ref().names.is_private(name) {
