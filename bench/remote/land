@@ -98,5 +98,13 @@ elif git diff --name-only "$checked" "$landed" | grep -qxF -f <(python3 -B "$rem
   "$remote/shared-write" "$remote/snap-rebuild.sh" "$landed" ||
     { echo "land: the snapshot rebuild failed (above); run bench/remote/shared-write bench/remote/snap-rebuild.sh $landed again" >&2; exit 1; }
 fi
+# A landing that changes the module artifacts' format (artifact-format.py) leaves the published dependency sets
+# unreadable to the landed elaborator: the sets are made again with it (deps-sets.sh: the dependency lane's core, lean,
+# mathlib and compstark-deps parts, some hours) and published under shared-write before land returns.
+if python3 -B "$remote/artifact-format.py" changed "$checked" "$landed"; then
+  echo "land: ${landed:0:12} changes the module artifacts' format; making the projects' dependency sets again with it (hours)" >&2
+  "$remote/shared-write" "$remote/deps-sets.sh" "$landed" ||
+    { echo "land: the dependency sets' rebuild failed (above); run bench/remote/shared-write bench/remote/deps-sets.sh $landed again" >&2; exit 1; }
+fi
 exit
 }
