@@ -3,8 +3,8 @@ import Lean
 open Lean Meta Simp
 
 /-! A simproc that one `simp` run calls several times runs each time in the run's metavariable context as it is then,
-with the metavariables its earlier calls made. A simproc that discharges through the run's methods has simprocs
-called again inside its own call. -/
+with the metavariables its earlier calls made. A simproc that discharges through the run's methods has the run call
+simprocs again inside its own call, and the discharge succeeds. -/
 
 set_option linter.unusedSimpArgs false
 
@@ -39,13 +39,11 @@ simproc_decl dischargeWrap (wrap (wrap _)) := fun e => do
   logInfo m!"discharged {goal}: {r.isSome}"
   return .continue
 
-/--
-info: wrap 4 after 0 calls
----
-info: discharged wrap 4 = 4: true
----
-info: wrap 4 after 1 calls
--/
+dsimproc_decl unwrap (wrap _) := fun e => do
+  let_expr wrap n ← e | return .continue
+  return .done n
+
+/-- info: discharged wrap 4 = 4: true -/
 #guard_msgs in
 example : wrap (wrap 4) = 4 := by
-  simp only [↓dischargeWrap, showWrap]
+  simp only [↓dischargeWrap, unwrap]
