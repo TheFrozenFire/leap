@@ -1440,9 +1440,9 @@ mod tests {
 
     /// The words an `EXTERNAL_FIELDS` handle carries: its tag plus one and its fields.
     fn carried(o: O) -> [usize; 5] {
-        use lean_rt::native::{EXTERNAL_FIELDS_OFFSET, EXTERNAL_TAG_OFFSET};
-        let w = |off: usize| unsafe { *((o as *mut u8).add(off) as *const usize) };
-        [w(EXTERNAL_TAG_OFFSET), w(EXTERNAL_FIELDS_OFFSET), w(EXTERNAL_FIELDS_OFFSET + 8), w(EXTERNAL_FIELDS_OFFSET + 16), w(EXTERNAL_FIELDS_OFFSET + 24)]
+        use lean_rt::layout;
+        let w = |off: u64| unsafe { *((o as *mut u8).add(off as usize) as *const usize) };
+        [w(layout::EXTERNAL_TAG), w(layout::EXTERNAL_FIELDS), w(layout::EXTERNAL_FIELDS + 8), w(layout::EXTERNAL_FIELDS + 16), w(layout::EXTERNAL_FIELDS + 24)]
     }
 
     #[test]

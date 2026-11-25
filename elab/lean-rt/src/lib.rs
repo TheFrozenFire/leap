@@ -9,6 +9,7 @@ pub mod native;
 pub mod prepared;
 pub mod images;
 pub mod inline;
+pub mod layout;
 pub mod obj;
 pub mod prog;
 pub mod prims;
