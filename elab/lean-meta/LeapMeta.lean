@@ -3293,6 +3293,57 @@ unsafe def unificationHintScopeViews (env₀ env : Environment) : Array (Nat × 
       views := views.push (i, view)
   return views
 
+/-- The theorems of the subtrie `t` whose origins `names₀` lacks, in `Trie.foldValuesM`'s order. -/
+partial def simpTrieValues (names₀ : PHashSet Origin) (t : DiscrTree.Trie SimpTheorem) (out : Array SimpTheorem) :
+    Array SimpTheorem :=
+  match t with
+  | .node vs cs =>
+    let out := vs.foldl (fun out v => if names₀.contains v.origin then out else out.push v) out
+    cs.foldl (fun out (_, c) => simpTrieValues names₀ c out) out
+
+/-- `simpTrieValues names₀ t`, visiting only the subtries `t` does not share with `t₀`, whose theorems `names₀` holds. -/
+unsafe def simpTrieAdded (names₀ : PHashSet Origin) (t₀ t : DiscrTree.Trie SimpTheorem) (out : Array SimpTheorem) :
+    Array SimpTheorem :=
+  if ptrAddrUnsafe t₀ == ptrAddrUnsafe t then out else
+  match t₀, t with
+  | .node _ cs₀, .node vs cs =>
+    let out := vs.foldl (fun out v => if names₀.contains v.origin then out else out.push v) out
+    cs.foldl (init := out) fun out (k, c) =>
+      match cs₀.binSearch (k, default) (fun a b => a.1 < b.1) with
+      | some (_, c₀) => simpTrieAdded names₀ c₀ c out
+      | none => simpTrieValues names₀ c out
+
+/-- `simpTrieValues names₀` of each root trie of `n`, the root node of a discrimination tree whose earlier version has
+root tries `root₀` (sharing `n₀`'s nodes), visiting only the nodes `n` does not share with `n₀`, in `foldlM`'s order. -/
+unsafe def simpRootAdded (names₀ : PHashSet Origin) (root₀ : PersistentHashMap DiscrTree.Key (DiscrTree.Trie SimpTheorem))
+    (n₀ n : PersistentHashMap.Node DiscrTree.Key (DiscrTree.Trie SimpTheorem)) (out : Array SimpTheorem) : Array SimpTheorem :=
+  let trie (out : Array SimpTheorem) (k : DiscrTree.Key) (t : DiscrTree.Trie SimpTheorem) :=
+    match root₀.find? k with
+    | some t₀ => simpTrieAdded names₀ t₀ t out
+    | none => simpTrieValues names₀ t out
+  if ptrAddrUnsafe n₀ == ptrAddrUnsafe n then out else
+  match n with
+  | .collision ks vs _ => (ks.zip vs).foldl (fun out (k, t) => trie out k t) out
+  | .entries es =>
+    let es₀ : Array (PersistentHashMap.Entry DiscrTree.Key (DiscrTree.Trie SimpTheorem)
+        (PersistentHashMap.Node DiscrTree.Key (DiscrTree.Trie SimpTheorem))) := match n₀ with
+      | .entries es₀ => es₀
+      | .collision .. => #[]
+    es.size.fold (init := out) fun i h out =>
+      let e := es[i]
+      let e₀ := es₀[i]?
+      if e₀.any (ptrAddrUnsafe · == ptrAddrUnsafe e) then out else
+      match e, e₀ with
+      | .null, _ => out
+      | .entry k t, _ => trie out k t
+      | .ref m, some (.ref m₀) => simpRootAdded names₀ root₀ m₀ m out
+      | .ref m, _ => simpRootAdded names₀ root₀ (.entries #[]) m out
+
+/-- The theorems of the discrimination tree `d` whose origins `names₀` lacks, given its earlier version `d₀`, whose
+theorems `names₀` holds: `d.values` filtered, visiting only what `d` does not share with `d₀`. -/
+unsafe def simpTreeAdded (names₀ : PHashSet Origin) (d₀ d : DiscrTree SimpTheorem) (out : Array SimpTheorem) : Array SimpTheorem :=
+  simpRootAdded names₀ d₀.root d₀.root.root d.root.root out
+
 /-- What the environment `env` of Lean code has beyond the module's `env₀` that the native elaborator takes up for a
 run the Lean code calls: the records of the entries `newRecords` finds in the extensions named `changed` (but the simp
 sets'), with the entries `recent` of the records logged since the command began and `held` those `env` holds; the records of every theorem and declaration to unfold a simp set's state in `env` has beyond its state in
@@ -3306,9 +3357,8 @@ unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) (recent 
     let s₀ := ext.getState env₀
     let s := ext.getState env
     if ptrAddrUnsafe s == ptrAddrUnsafe s₀ then continue
-    for t in s.post.values ++ s.pre.values do
-      unless s₀.lemmaNames.contains t.origin do
-        out := out.push (simpRecord attr Json.null (.thm t))
+    for t in simpTreeAdded s₀.lemmaNames s₀.pre s.pre (simpTreeAdded s₀.lemmaNames s₀.post s.post #[]) do
+      out := out.push (simpRecord attr Json.null (.thm t))
     for n in s.toUnfold.toList do
       unless s₀.toUnfold.contains n || s.toUnfoldThms.contains n do
         out := out.push (simpRecord attr Json.null (.toUnfold n))
