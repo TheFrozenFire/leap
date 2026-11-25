@@ -3429,10 +3429,7 @@ fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], op: crate::kernel::Op) ->
         Ok(crate::kernel::Answer::Whnf(e)) => mk(1, &[expr(&mut rt.host, e).into_raw()], 0) as u64,
         Ok(crate::kernel::Answer::IsDefEq(b)) => mk(1, &[bx(usize::from(b))], 0) as u64,
         Err(e) => {
-            let text = match e {
-                crate::meta::Ex::Error(s) => s.into_text(),
-                e => format!("{e:?}"),
-            };
+            let text = super::messages::ex_text(rt, &e);
             let ex = super::kernel_exception::exception_object(rt, None, &text)?;
             mk(0, &[ex], 0) as u64
         }
@@ -4929,6 +4926,13 @@ fn add_module_ir<C: Core>(rt: &mut Rt<H<C>>, module: &str, entries: FxHashMap<St
 }
 
 /// The value of an `IO` result (consumed), or a trap with its error.
+/// Run the Lean function `f` of an `IO` (`EStateM`) type on `args`: its value (owned), or its `IO.Error` as a trap
+/// naming `what`. Host code reads a Lean IO function's result only through this, never the result's fields.
+pub(super) fn call_io<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64], what: &str) -> R<O> {
+    let out = rt.call(f, args)? as O;
+    est_value(rt, out, what)
+}
+
 pub(super) fn est_value<C: Core>(rt: &mut Rt<H<C>>, out: O, what: &str) -> R<O> {
     unsafe {
         if tag(out) != 0 {
@@ -5836,10 +5840,7 @@ fn add_decl_to<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64> 
             Ok(mk(1, &[out], 0) as u64)
         }
         Err(e) => {
-            let text = match e {
-                crate::meta::Ex::Error(s) => s.into_text(),
-                e => format!("{e:?}"),
-            };
+            let text = super::messages::ex_text(rt, &e);
             let report = rt.elab().m.take_kernel_report();
             let ex = super::kernel_exception::exception_object(rt, report.as_ref(), &text)?;
             Ok(mk(0, &[ex], 0) as u64)
@@ -5855,7 +5856,7 @@ fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type's parameter count");
     };
     if let Err(e) = super::boundary::commit_command_aux(rt, a[2] as O, a[3] as O)? {
-        return super::boundary::meta_error(rt, &format!("{e:?}"));
+        return super::boundary::ex_error(rt, e);
     }
     match rt.elab().add_lean_inductive(lparams, nparams, types, unsafe_) {
         Ok(names) => {
@@ -5863,10 +5864,7 @@ fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
         }
         Err(e) => {
-            let msg = match e {
-                crate::meta::Ex::Error(s) => s.into_text(),
-                e => format!("{e:?}"),
-            };
+            let msg = super::messages::ex_text(rt, &e);
             super::boundary::meta_error(rt, &msg)
         }
     }
@@ -5896,10 +5894,7 @@ fn mk_cases_on<C: Core>(rt: &mut Rt<H<C>>, decl_name: O) -> R<u64> {
             mk(1, &[mk(1, &[v], 0)], 0) as u64
         }
         Err(e) => {
-            let msg = match e {
-                crate::meta::Ex::Error(s) => s.into_text(),
-                e => format!("{e:?}"),
-            };
+            let msg = super::messages::ex_text(rt, &e);
             mk(0, &[mk(12, &[mk_string(&msg)], 0)], 0) as u64
         }
     })
@@ -6083,7 +6078,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         // The auxiliary declarations the native elaborator made for the command's Lean code so far are in Lean's
         // environment already, as Lean's `addDecl` of an auxiliary lemma or matcher puts them there.
         if let Err(e) = super::boundary::commit_command_aux(rt, a[2] as O, state)? {
-            return super::boundary::meta_error(rt, &format!("{e:?}"));
+            return super::boundary::ex_error(rt, e);
         }
         let force = a[1] & 1 != 0;
         let env = unsafe { ctor_get(*cell_val(state), 0) };
@@ -6136,10 +6131,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             Ok(())
         })();
         if let Err(e) = result {
-            let msg = match e {
-                crate::meta::Ex::Error(s) => s.into_text(),
-                e => format!("{e:?}"),
-            };
+            let msg = super::messages::ex_text(rt, &e);
             if let Some((report, recovered)) = refused {
                 if let Some(name) = recovered {
                     added_constants(rt, &[name], state);

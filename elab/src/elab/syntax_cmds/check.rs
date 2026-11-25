@@ -437,7 +437,7 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
             e.set_parser_view(ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: fe.file.src.clone() });
             if let Err(x) = e.elab_command(&scope_cmd) {
                 let what = match x {
-                    crate::meta::Ex::Error(m) => format!("scope command: {m}"),
+                    crate::meta::Ex::Error(m) => format!("scope command: {}", e.error_text(&m)),
                     _ => "scope command: postponed or out of fuel".into(),
                 };
                 *st.failures.entry(what).or_default() += 1;
@@ -479,10 +479,10 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
             };
             match r {
                 None => fail(st, format!("{}: not ported", kind_of(&want))),
-                Some(Err(err)) => fail(st, format!("{}: {err}", kind_of(&want))),
+                Some(Err(err)) => fail(st, format!("{}: {}", kind_of(&want), e.error_text(&err.message))),
                 Some(Ok(out)) => {
                     for m in &out.errors {
-                        fail(st, format!("{}: {m}", kind_of(&want)));
+                        fail(st, format!("{}: {}", kind_of(&want), e.error_text(&m.message)));
                     }
                     for (c, _) in &out.consts {
                         st.consts += 1;
