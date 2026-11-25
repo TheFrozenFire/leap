@@ -519,14 +519,11 @@ fn self_referential_parser_fn_reads() {
     check_project(&[("AeneasMeta", include_str!("fixtures/recursive_parser_fn.lean"))]);
 }
 
-/// Lean's `grind norm` handler and the native `simp` attribute make a preprocessed or inverted statement's auxiliary
-/// lemma as stock does: Lean code's lemmas are the module's, the two share the lemma cache, and each names its new
-/// lemmas past those the other made.
+/// The formatter and parenthesizer the parser attribute hooks generate for a parser compile with the `where` helper
+/// they call.
 #[test]
-fn grind_and_simp_share_aux_lemmas() {
-    let project = check_project(&[("CompPoly", include_str!("fixtures/inverted_aux_lemmas.lean"))]);
-    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
-    assert_eq!(messages, include_str!("fixtures/inverted_aux_lemmas.messages"));
+fn parser_hooks_where_helper_compiles() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/parser_hooks_where_helper.lean"))]);
 }
 
 /// A fixture imports any module of its pinned project's environment, aggregators such as `Lean` included.
@@ -874,4 +871,14 @@ fn check_project(files: &[(&str, &str)]) -> Project {
 #[test]
 fn size_of_spec_theorems_follow_gen_size_of_spec() {
     check_project(&[("CompPoly", include_str!("fixtures/size_of_spec_option.lean"))]);
+}
+
+/// Lean's `grind norm` handler and the native `simp` attribute make a preprocessed or inverted statement's auxiliary
+/// lemma as stock does: Lean code's lemmas are the module's, the two share the lemma cache, and each names its new
+/// lemmas past those the other made.
+#[test]
+fn grind_and_simp_share_aux_lemmas() {
+    let project = check_project(&[("CompPoly", include_str!("fixtures/inverted_aux_lemmas.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    assert_eq!(messages, include_str!("fixtures/inverted_aux_lemmas.messages"));
 }

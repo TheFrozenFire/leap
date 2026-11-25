@@ -522,6 +522,10 @@ pub struct Exts {
     extra_owners: FxHashMap<NameKey, usize>,
     /// The build modules whose IR (`declMapExt` entries) declares each name, in the order they were added.
     build_ir_owners: FxHashMap<NameKey, Vec<ModuleId>>,
+    /// Changes of `build_ir_owners` and of the modules' headers, which `lean_module_idx` answers from.
+    owners_revision: usize,
+    /// `lean_module_idx`'s answers by native name, with the module, view and owners revision they hold for.
+    module_idx_memo: Option<ModuleIdxMemo>,
     /// The position of each module in the current view's build modules (`project`), for the view it was made of.
     project_rank: Option<(crate::shared::Shared<Vec<(ModuleId, bool)>>, FxHashMap<ModuleId, usize>)>,
     /// The current view's IR extension states (`irBaseExts`), by module and extension index.
@@ -2480,8 +2484,7 @@ fn retired_view<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: State, seen: usize) -> 
 /// The state of extension `ext` (borrowed) at extension version `v` of environment `env` (borrowed): one the version
 /// does not hold a state of its own for is the module's, with the retired records the environment's epoch sees.
 fn env_state<C: Core>(rt: &mut Rt<H<C>>, ext: O, v: usize, env: O) -> R<State> {
-    let s = state(rt, ext, v)?;
-    let own = v != 0 && (v & (1 << 63) != 0 || rt.host.exts.versions[v - 1].contains_key(&ext_idx(ext)));
+    let (s, own) = state_of(rt, ext, v)?;
     if own || !engine_environment(env) { return Ok(s); }
     retired_view(rt, ext_idx(ext), s, env_epoch(env))
 }
@@ -3165,10 +3168,33 @@ lean_rt::prim! {
 
 /// The `ModuleIdx` of the module that declares constant `n` (a Lean name, borrowed) among the current module's
 /// imports, as Lean's `getModuleIdxFor?` gives it: `None` for one of the current module.
+/// What `lean_module_idx`'s answers depend on besides the name: the current module (its header and imports), the view's
+/// build modules and the build modules' IR owners.
+struct ModuleIdxMemo {
+    module: Name,
+    project: crate::shared::Shared<Vec<(ModuleId, bool)>>,
+    owners_revision: usize,
+    answers: FxHashMap<u32, Option<usize>>,
+}
+
 fn lean_module_idx<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<Option<usize>> {
     let module = rt.elab().module;
-    imported(rt, module)?;
     let c = native_name(&mut rt.host, n);
+    let exts = &mut rt.host.exts;
+    if exts.module_idx_memo.as_ref().is_none_or(|m| m.module != module || m.owners_revision != exts.owners_revision
+        || !crate::shared::Shared::ptr_eq(&m.project, &exts.project))
+    {
+        exts.module_idx_memo = Some(ModuleIdxMemo { module, project: exts.project.clone(), owners_revision: exts.owners_revision,
+            answers: FxHashMap::default() });
+    }
+    if let Some(&r) = exts.module_idx_memo.as_ref().expect("the memo").answers.get(&c.0) { return Ok(r); }
+    let r = module_idx_of(rt, module, n, c)?;
+    rt.host.exts.module_idx_memo.as_mut().expect("the memo").answers.insert(c.0, r);
+    Ok(r)
+}
+
+fn module_idx_of<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O, c: Name) -> R<Option<usize>> {
+    imported(rt, module)?;
     let i = match rt.elab().m.module_of(c) {
         // A constant: its module's position (`const2ModIdx` from the modules' constants).
         Some(m) => {
@@ -3879,18 +3905,25 @@ pub(super) fn decoded<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> R<bool> {
 }
 
 fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<State> {
+    state_of(rt, ext, version).map(|(s, _)| s)
+}
+
+/// [`state`], with whether the version holds a state of its own for the extension (a frozen version holds all of its
+/// context's) rather than the module's.
+fn state_of<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<(State, bool)> {
     let _meter = super::meters::enter(super::meters::Kind::ExtensionBuild);
     sync_version(rt, version)?;
     let scope = realize::extension_scope(rt, version);
+    let frozen = version & (1 << 63) != 0;
     // Saved state roots are immutable and already own their handles. Reading one needs no fresh meta state.
-    if version != 0 && (version & (1 << 63) == 0 || rt.host.exts.realizations.active() != scope)
+    if version != 0 && (!frozen || rt.host.exts.realizations.active() != scope)
         && let Some(s) = realize::version_state(rt, version, ext_idx(ext)) {
-        return Ok(State::retain(s));
+        return Ok((State::retain(s), true));
     }
     let i = ext_idx(ext);
     // A frozen version, or a version of another context without its own state of the extension: the context's.
-    if scope != 0 && (version & (1 << 63) != 0 || rt.host.exts.realizations.active() != scope) {
-        return realize::context_state(rt, scope, i, |rt| state(rt, ext, 0));
+    if scope != 0 && (frozen || rt.host.exts.realizations.active() != scope) {
+        return realize::context_state(rt, scope, i, |rt| state(rt, ext, 0)).map(|s| (s, frozen));
     }
     let s = match rt.host.exts.base.get(&i) {
         Some(s) => s.0,
@@ -3908,7 +3941,7 @@ fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<State> {
     let s = if pending_records(rt, i) {
         import_work(rt, |rt| catch_up(rt, i, s))?
     } else { s };
-    scope_catch_up(rt, i, s).map(State::retain)
+    scope_catch_up(rt, i, s).map(|s| (State::retain(s), frozen))
 }
 
 /// Work that Lean's import does before any command runs, here when a command first reads an extension's state:
@@ -4252,7 +4285,10 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     // immutable snapshot imports, whose declaration-time contexts and realization results stay shared.
     if super::file_build() { rt.host.exts.realizations.forget_imported(); }
     rt.host.exts.envs.clear();
-    if super::file_build() { rt.host.exts.headers.clear(); }
+    if super::file_build() {
+        rt.host.exts.headers.clear();
+        rt.host.exts.owners_revision += 1;
+    }
     rt.host.exts.module_constant_map = None;
     rt.host.exts.async_cache = Default::default();
     // Frozen realization environments and returned states own their references. Lookup tables for an
@@ -4840,6 +4876,7 @@ fn add_module_ir<C: Core>(rt: &mut Rt<H<C>>, module: &str, entries: FxHashMap<St
         }
     }
     rt.host.exts.module_ir_entries.insert(module.to_string(), entries);
+    rt.host.exts.owners_revision += 1;
 }
 
 /// The value of an `IO` result (consumed), or a trap with its error.
