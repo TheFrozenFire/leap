@@ -41,15 +41,38 @@ tmps=()
 # The VM this process holds a lease of, once lease_up has returned: the exit trap releases it. (Not id, which lib.sh's
 # functions declare locally: a trap that fires inside one, such as lease's loop over the VMs, would see that one.)
 held=
-# untracked LIST TOP: drop from the NUL-separated path list LIST the files git tracks in checkout TOP.
+# untracked LIST: drop from the NUL-separated path list LIST the files git tracks in the host checkout each lies in
+# (the job's own, or another checkout whose job synced it to the same VM).
 untracked() {
-  python3 - "$1" "$2" <<'PY'
-import subprocess, sys
-outs, top = sys.argv[1:]
-tracked = subprocess.run(['git', '-C', top, 'ls-files', '-z'], capture_output=True, check=True).stdout.split(b'\0')
-tracked = {top.encode() + b'/' + t for t in tracked if t}
-paths = [p for p in open(outs, 'rb').read().split(b'\0') if p and p not in tracked]
-open(outs, 'wb').write(b''.join(p + b'\0' for p in paths))
+  python3 - "$1" <<'PY'
+import os, subprocess, sys
+outs = sys.argv[1]
+tracked, roots = {}, {}
+
+
+def root(d):
+    """The host checkout directory D lies in (the nearest with a .git), or None."""
+    if d not in roots:
+        roots[d] = d if os.path.exists(os.path.join(d, '.git')) else (None if d in ('/', '') else root(os.path.dirname(d)))
+    return roots[d]
+
+
+def files(top):
+    if top not in tracked:
+        out = subprocess.run(['git', '-C', top, 'ls-files', '-z'], capture_output=True, check=True).stdout
+        tracked[top] = {os.path.join(top, t) for t in out.decode('utf-8', 'surrogateescape').split('\0') if t}
+    return tracked[top]
+
+
+keep = []
+for p in open(outs, 'rb').read().split(b'\0'):
+    if not p:
+        continue
+    path = p.decode('utf-8', 'surrogateescape')
+    top = root(os.path.dirname(path))
+    if top is None or path not in files(top):
+        keep.append(p)
+open(outs, 'wb').write(b''.join(p + b'\0' for p in keep))
 PY
 }
 # hold_until_idle VM: hand the lease to a background holder that keeps it while the slot's build or job may still run
@@ -213,6 +236,9 @@ echo \$\$ > $B/pgid
 # One build at a time on the VM: a shared VM's slots would otherwise link leap-elab (fat LTO, several GB) at once.
 exec 9> /home/agent/.remote-jobs/build.lock
 flock 9
+# A release build's link takes several GB: beside another slot's job it starts once 8 GB are available (at most 20
+# minutes later), so that neither is killed at the VM's memory cap.
+for i in \$(seq 120); do [ \$(awk '/^MemAvailable/ {print int(\$2 / 1048576)}' /proc/meminfo) -ge 8 ] && break; sleep 10; done
 cd '$top/elab' && { $cargo && (cd lean-meta && lake build -q) && { [ ! -e native.sh ] || ./native.sh; }; } > $B/log 2>&1 || { cat $B/log >&2; false; }
 echo \$? > $B/status.tmp && mv $B/status.tmp $B/status
 EOF
@@ -296,9 +322,9 @@ tmps+=("$outs")
 [ "$role" = kernel ] || native_objects_put "$id" "$J/marker"
 for delay in 0 10 30 60 120; do
   sleep $delay
-  # The checkout's tracked files are the host's (a job never rewrites them): a newer copy on the VM is another job's
-  # sync of the same checkout, which may predate a merge here since.
-  if vm_ssh "$id" "cat $J/outputs" > "$outs" && untracked "$outs" "$top" &&
+  # Checkouts' tracked files are the host's (a job never rewrites them): a newer copy on the VM is a job's sync of that
+  # checkout, which may predate a merge or an edit here since.
+  if vm_ssh "$id" "cat $J/outputs" > "$outs" && untracked "$outs" &&
     { [ ! -s "$outs" ] || vm_rsync "$id" -a --omit-dir-times --ignore-missing-args --from0 --files-from=<(tr '\0' '\n' < "$outs" | sed 's|^/||' | tr '\n' '\0') "$id:/" /; }; then
     # (On a shared VM, the list holds files other slots' jobs wrote too; those gone by now are skipped.)
     # Copied, the job's outputs under ~/code/leap-scratch go on a VM of one slot, whose disk keeps the shared data and
@@ -306,7 +332,7 @@ for delay in 0 10 30 60 120; do
     # When some lay in the shared data's directories, its next lease syncs the shared data again.
     tr '\0' '\n' < "$outs" | grep -q "^/home/agent/code/leap-scratch/\($(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | paste -sd'|' | sed 's/|/\\|/g')\)/" &&
       rm -f "$R/shared/$id"
-    [ "$(role_slots "$role")" != 1 ] ||
+    [ "$(role_slots "$role")" != 0 ] ||
       vm_ssh "$id" "tr '\\0' '\\n' < $J/outputs | grep '^/home/agent/code/leap-scratch/' | tr '\\n' '\\0' | xargs -0 -r rm -f" ||
       say "removing the job's outputs from $id failed (the disk guard removes them later)"
     exit $status

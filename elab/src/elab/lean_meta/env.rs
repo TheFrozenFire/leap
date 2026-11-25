@@ -3709,22 +3709,46 @@ pub(super) fn hold_logged<C: Core>(rt: &mut Rt<H<C>>, versions: &[usize]) {
 }
 
 /// The `RecordEntry`s of the current module's records logged after revision `since`, in order.
-pub(super) fn recent_entries<C: Core>(rt: &mut Rt<H<C>>, since: usize) -> R<State> {
+/// The `RecordEntry`s of the current module's records logged after revision `since`, in order, and those of them
+/// whose records environment `env` (borrowed) holds (`holds_records`).
+pub(super) fn recent_entries<C: Core>(rt: &mut Rt<H<C>>, since: usize, env: O) -> R<(State, State)> {
     let module = rt.elab().module;
-    let recs = super::records_after(&rt.elab().m.st_ref().names.display(module), since);
-    let mut out = Vec::new();
+    let name = rt.elab().m.st_ref().names.display(module).to_string();
+    let recs = super::records_after(&name, since);
+    let (mut all, mut held) = (Vec::new(), Vec::new());
     if !recs.is_empty() {
+        let holds = holds_records(rt, env, &name, since)?;
         let env_root = environment(rt, module)?;
         for rec in &recs {
             let es = State(record_entries(rt, env_root.0, rec)?);
+            let in_env = holds(rec.id);
             for k in 0..unsafe { array_size(es.0) } {
                 let e = unsafe { array_get(es.0, k) };
                 inc(e);
-                out.push(e);
+                all.push(e);
+                if in_env {
+                    inc(e);
+                    held.push(e);
+                }
             }
         }
     }
-    Ok(State(lean_rt::prims::array::mk_array(&out)))
+    let array = lean_rt::prims::array::mk_array;
+    Ok((State(array(&all)), State(array(&held))))
+}
+
+/// Which of module `module`'s records logged after revision `since` environment `env` (borrowed) holds, by id: a
+/// version of the running context holds those through its revision (`sync_version`), and a frozen environment of
+/// another context (a message's, a saved branch's) those of that context's log when it was frozen.
+fn holds_records<C: Core>(rt: &mut Rt<H<C>>, env: O, module: &str, since: usize) -> R<impl Fn(u64) -> bool + use<C>> {
+    let v = exts_version(env_exts(env)?)?;
+    let frozen = v & realize::FROZEN != 0 && v & !realize::FROZEN != rt.host.exts.realizations.active();
+    let ids: Option<rustc_hash::FxHashSet<u64>> = frozen.then(|| realize::context_record_ids(rt, v & !realize::FROZEN, module, since));
+    let through = if v == 0 || v & realize::FROZEN != 0 { usize::MAX } else {
+        sync_version(rt, v)?;
+        rt.host.exts.version_records[v - 1]
+    };
+    Ok(move |id: u64| match &ids { Some(ids) => ids.contains(&id), None => id as usize <= through })
 }
 
 /// A saved journal owns the Lean objects that cannot be reconstructed from a native record.
@@ -5574,6 +5598,11 @@ fn add_decl_to<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64> 
     let added: crate::meta::R<Vec<Name>> = match if is_scalar(d) { 4 } else { unsafe { tag(d) } } {
         0..=3 | 5 => {
             let aux = decode_decls(rt, d)?;
+            // The kernel's check of the declarations' terms.
+            if let Some((name, kind, e)) = aux.iter().find_map(|x| rt.elab().lean_const_term_fault(x).map(|(k, e)| (x.name, k, e))) {
+                let ex = super::kernel_exception::decl_term_exception(rt, kind, name, e)?;
+                return Ok(mk(0, &[ex], 0) as u64);
+            }
             // A kernel environment (`Kernel.Environment`, six fields) has no exported view.
             let exporting = unsafe { ctor_num_objs(env) != 6 && *ctor_scalar(env, 8, 0) != 0 };
             let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
@@ -5874,6 +5903,24 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let async_default = rt.elab().m.opts().elab_async;
         let async_check = aux.len() == 1 && super::options::bool_value(opts.0, key.0, u64::from(async_default)) != 0;
         let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
+        // The kernel refuses a declaration whose terms have metavariables or free variables: now when checking now,
+        // else after the command, as `addDeclCore`'s checking task does, the elaborator going on with its preliminary
+        // constant and the kernel taking `addAsAxiom`'s replacement.
+        if let Some((name, kind, e)) = aux.iter().find_map(|x| rt.elab().lean_const_term_fault(x).map(|(k, e)| (x.name, k, e))) {
+            if !async_check {
+                return super::kernel_exception::decl_term_error(rt, kind, name, e, opts.0);
+            }
+            let text = super::kernel_exception::decl_term_text(rt, kind, name, e, opts.0)?;
+            let d = aux.into_iter().next().expect("one declaration checked after its command");
+            let elab = rt.elab();
+            let (c, export, fallback, replacement) = elab.provisional_lean_const(d, exporting, force);
+            if let Err(e) = elab.publish_lean_const(c, export) {
+                return super::boundary::meta_error(rt, &format!("{e:?}"));
+            }
+            rt.elab().m.kernel_refuse(name, text, fallback, replacement);
+            added_constants(rt, &[name], state);
+            return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
+        }
         let elab = rt.elab();
         // The kernel's refusal, which Lean code receives as `throwKernelException`'s error.
         let mut refused = None;
