@@ -936,6 +936,13 @@ impl<C: Core> Elab<C> {
         names.prefix(name) != Name::ANON && names.last_str(name).is_some()
     }
 
+    /// `FileMap.toPosition`: the line (from 1) and column (in codepoints) of the file's byte `offset`.
+    pub(super) fn file_position(&self, offset: u32) -> Option<(u32, u32)> {
+        let line = self.file_lines.partition_point(|&start| start <= offset).checked_sub(1)?;
+        let text = self.file_text.get(self.file_lines[line] as usize..offset as usize)?;
+        Some((line as u32 + 1, text.chars().count() as u32))
+    }
+
     /// `getDeclarationRange?` (`DeclarationRange.ofStringPositions`): the line, column and UTF-16 column of the start
     /// and the end of `stx` in the file.
     fn declaration_range(&self, stx: &Syntax) -> Option<[u32; 6]> {

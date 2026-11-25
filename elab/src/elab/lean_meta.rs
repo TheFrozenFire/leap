@@ -687,10 +687,10 @@ pub(in crate::elab) struct EnvironmentCheckpoint {
     runtime: Option<(env::Checkpoint, Option<(O, env::State)>)>,
 }
 
-/// What the module's environment objects read at one point: they have the live extension view (version 0), whose
+/// What the module's environment objects read live at one point: they have the live extension view (version 0), whose
 /// states hold the scope changes so far (a scoped extension's activations of an `open … in` among them), and the
 /// record logs. A logged message keeps the one it was logged in, as Lean's `MessageData.withContext` keeps its
-/// environment value.
+/// environment value. An environment object's constants are its own (`env::swap_checkpoint_extensions`).
 pub(super) struct LiveEnvironment {
     records: Records,
     view: env::Checkpoint,
@@ -703,15 +703,15 @@ impl LiveEnvironment {
 
     /// Run `f` with this live environment the current one, then go back to the current one, as it was.
     pub(super) fn with<C: Core, T>(&self, rt: &mut Rt<MetaHost<C>>, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> T) -> T {
-        if env::checkpoint_is_current(&rt.host.exts, &self.view) && RECORDS.with(|r| r.borrow().ptr_eq(&self.records)) {
+        if env::checkpoint_extensions_current(&rt.host.exts, &self.view) && RECORDS.with(|r| r.borrow().ptr_eq(&self.records)) {
             return f(rt);
         }
         let mut view = self.view.clone();
-        env::swap_checkpoint(&mut rt.host.exts, &mut view);
+        env::swap_checkpoint_extensions(&mut rt.host.exts, &mut view);
         let records = RECORDS.with(|r| r.replace(self.records.clone()));
         let out = f(rt);
         RECORDS.with(|r| r.replace(records));
-        env::swap_checkpoint(&mut rt.host.exts, &mut view);
+        env::swap_checkpoint_extensions(&mut rt.host.exts, &mut view);
         out
     }
 }
