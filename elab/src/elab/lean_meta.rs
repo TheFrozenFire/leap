@@ -268,7 +268,7 @@ pub struct MetaHost<C: Core> {
     command_aux: usize,
     /// The extensions whose entries become records (`LeapMeta.recordExtensions`), on first use.
     record_exts: Option<Vec<String>>,
-    /// The Lean attribute running whose declarations must be native, except realizations for visible declarations.
+    /// The Lean attribute running whose realizations for declarations the current command hides must be native.
     adds_native: Option<String>,
     /// The tasks running (`Host::task_begin`), each with the declaration's auxiliary declarations, cached lemmas and
     /// name generator as it began, and the parent's heartbeat budgets for scheduled tasks.
@@ -279,6 +279,8 @@ pub struct MetaHost<C: Core> {
     /// The environments of `eval_envs` the running task began with, held for it.
     eval_envs_held: Vec<Obj>,
     /// The pending synthetic metavariables of Lean's term states.
+    /// The Lean macro stacks of the native expansions, shared by the frames that have them.
+    macro_stacks: term_reader::MacroStacks,
     term_states: boundary::TermStates,
     /// The exception a custom unfolding predicate of Lean code's (`customCanUnfoldPredicate?`) threw in the running
     /// engine call.
@@ -1285,6 +1287,7 @@ fn load_rt<C: Core>(path: &str, mut names: Vec<String>) -> (Rt<MetaHost<C>>, Ima
         eval_envs: Vec::new(),
         eval_envs_held: Vec::new(),
         term_states: Default::default(),
+        macro_stacks: Default::default(),
         unfold_failure: None,
         fresh_marks: Vec::new(),
         message_scope: None,
@@ -2692,6 +2695,7 @@ pub fn forget_terms<C: Core>() {
         m.rt.host.hs.end_declaration();
         m.rt.host.sync.end_declaration();
         m.rt.host.term_states.clear();
+        m.rt.host.macro_stacks.clear();
     }
 }
 
@@ -2818,6 +2822,7 @@ pub fn end_declaration<C: Core>() {
         m.rt.host.exts.found.clear();
         m.rt.host.sync.end_declaration();
         m.rt.host.term_states.clear();
+        m.rt.host.macro_stacks.clear();
         m.rt.host.exts.end_declaration();
         m.rt.tasks.end_declaration();
         m.rt.io.end_declaration();
