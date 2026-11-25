@@ -2,7 +2,8 @@
 //! stock compiles them to shared libraries and loads them into their importers. A module's library is compiled from its
 //! IR declarations and kept by the code they compile to (`lean_native::module_code`): the first process that imports
 //! the module builds it, its compile charged to that process's work as stock's build pays it, and every importer loads
-//! it. No other module of the build gets native code.
+//! it. A dependency's module that Lake precompiled (stock's shared library for it beside its olean) gets its native code
+//! the same way in the processes that import it. No other module gets native code beyond the toolchain's library.
 use super::{MetaHost, NativeMode, cache_dir, native_mode};
 use crate::core::Core;
 use lean_rt::interp::Rt;
@@ -24,10 +25,23 @@ pub fn set_precompiled(modules: impl IntoIterator<Item = String>) {
 }
 
 /// Give the runtime the native code of build module `module`, of IR declarations `decls` (an array, borrowed), when
-/// Lake precompiles it: once per process, building its library first when no process has.
+/// Lake precompiles it.
 pub(super) fn load<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: O, decls: O) {
-    if native_mode() == NativeMode::Off || rt.host.native_lib.is_none() { return; }
-    if !PRECOMPILED.with(|p| p.borrow().contains(module)) || LOADED.with(|l| l.borrow().contains(module)) { return; }
+    if PRECOMPILED.with(|p| p.borrow().contains(module)) { install(rt, module, name, decls); }
+}
+
+/// Whether Lake precompiled the module `module` whose olean is at `olean` (with or without its extension): stock's
+/// shared library for it, `PACKAGE_MODULE.so` with the name's components joined by `_`, lies in the library directory.
+pub(super) fn stock_precompiled(olean: &std::path::Path, module: &str) -> bool {
+    let Some(dir) = (0..module.split('.').count()).try_fold(olean, |p, _| p.parent()) else { return false };
+    let suffix = format!("_{}.so", module.replace('.', "_"));
+    std::fs::read_dir(dir).is_ok_and(|entries| entries.flatten().any(|e| e.file_name().to_str().is_some_and(|n| n.ends_with(&suffix))))
+}
+
+/// Give the runtime the native code of module `module`, of IR declarations `decls` (an array, borrowed): once per
+/// process, building its library first when no process has.
+pub(super) fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: O, decls: O) {
+    if native_mode() == NativeMode::Off || rt.host.native_lib.is_none() || LOADED.with(|l| l.borrow().contains(module)) { return; }
     LOADED.with(|l| l.borrow_mut().insert(module.to_string()));
     let decls: Vec<O> = (0..unsafe { array_size(decls) }).map(|i| unsafe { array_get(decls, i) }).collect();
     let indirect = rt.not_from_ir().into_iter().collect();

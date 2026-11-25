@@ -1374,6 +1374,13 @@ impl<C: Core> Meta<C> {
             }
             rt.host.native_lib = Some(lib);
             rt.host.native_stale = loaded.stale;
+            for m in &im.modules {
+                let module = name_string(m.name);
+                if !precompiled::stock_precompiled(&m.path, &module) { continue; }
+                if let Some(decls) = lean_rt::images::Images::entries(m.ir.root, "Lean.IR.declMapExt") {
+                    precompiled::install(&mut rt, &module, m.name, decls);
+                }
+            }
         }
         rt.open_prepared(cache.join("prepared"), prepared);
         rt.host.macros = keyed_entries(&mut rt, &mut im, "Lean.Elab.macroAttribute");
