@@ -151,6 +151,16 @@ if [ "$role" = own ]; then
   # the next run's are then no-ops. (A lock of its own: the setup lock below is taken again inside.)
   exec {own_lock}>> "$R/lock/$id.own"
   flock "$own_lock"
+  # As a pool lease's setup does (vm-setup.sh): stale dependency term indexes go, and a run starts with the worker
+  # lease's minimum free (the fixture suite's /tmp alone takes some 26 GB).
+  vm_ssh "$id" bash -s <<'EOF'
+magic=$(mktemp)
+printf LEXIDX02 > $magic
+find /home/agent/leap-cache/term-index -maxdepth 1 -type f -mmin +20 -exec cmp -s -n 8 {} $magic \; -delete 2> /dev/null || true
+rm -f $magic
+EOF
+  free=$(vm_ssh "$id" "df -BG --output=avail /home/agent | tail -1 | tr -dc 0-9")
+  [ "$free" -ge 40 ] || { say "$id, your own VM, has $free GB of disk free; a run needs 40: free some and run it again"; exit 1; }
 else
   lease_up "$role" "$key"
   held=$LEASED
