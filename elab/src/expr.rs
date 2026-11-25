@@ -445,10 +445,13 @@ impl<T: Copy> Slab<T> {
         self.persistent_capacity * std::mem::size_of::<T>()
     }
 
+    /// Back the persistent region with `file` from `offset`, which first gets a copy of the entries persisted so far.
     fn map_persisted(&mut self, file: &std::fs::File, offset: usize) -> std::io::Result<()> {
-        use std::os::fd::AsRawFd;
-        assert_eq!(self.plen, 0, "backing a populated term slab would lose terms");
-        // SAFETY: replace only the empty persistent region of this slab's reservation.
+        use std::os::{fd::AsRawFd, unix::fs::FileExt};
+        // SAFETY: the `plen` entries from `LOCAL_CAP` are written, and their type is plain data.
+        let persisted = unsafe { std::slice::from_raw_parts(self.ptr.add(LOCAL_CAP).cast::<u8>(), self.plen * std::mem::size_of::<T>()) };
+        file.write_all_at(persisted, offset as u64)?;
+        // SAFETY: replace the persistent region of this slab's reservation with a mapping of the same contents.
         let mapped = unsafe {
             libc::mmap(self.ptr.add(LOCAL_CAP).cast(), self.persisted_capacity_bytes(),
                 libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED | libc::MAP_FIXED,
@@ -1045,10 +1048,11 @@ impl Exprs {
         self.kvs.truncate(k);
     }
 
-    /// Back persisted file-build terms with an unlinked file so old proof pages can be reclaimed.
+    /// Back persisted file-build terms with an unlinked file of this process's own, holding those persisted so far, so
+    /// old proof pages can be reclaimed. A lane forked from the process that loaded the dependencies backs them afresh,
+    /// so that neither writes the other's file.
     pub(crate) fn back_persisted_terms(&mut self, dir: &std::path::Path) -> std::io::Result<()> {
         use std::os::{fd::FromRawFd, unix::ffi::OsStrExt};
-        assert!(self.persistent_page_size.is_none());
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
         assert!(page > 0, "the OS page size");
         let page = page as usize;
@@ -1271,6 +1275,26 @@ mod tests {
         let e = st.ex.intern_persisted(&st.lv, node).unwrap();
         st.ex.release_file_pages();
         assert_eq!(st.ex.lbr(e), 4097);
+    }
+
+    /// Backing the persisted terms with a file, and again with another, as a forked lane does, keeps every entry.
+    #[test]
+    fn backing_persisted_terms_again_keeps_every_entry() {
+        let mut st = crate::env::Store::empty();
+        let before: Vec<_> = (0..3000).map(|i| st.ex.intern_persisted(&st.lv, Node::of(E::BVar(i))).unwrap()).collect();
+        st.ex.back_persisted_terms(&std::env::temp_dir()).unwrap();
+        let earlier = st.ex.nodes.ptr;
+        let backed: Vec<_> = (3000..6000).map(|i| st.ex.intern_persisted(&st.lv, Node::of(E::BVar(i))).unwrap()).collect();
+        st.ex.back_persisted_terms(&std::env::temp_dir()).unwrap();
+        assert_eq!(st.ex.nodes.ptr, earlier, "the slab keeps its addresses");
+        st.ex.release_file_pages();
+        for (i, e) in before.into_iter().chain(backed).enumerate() {
+            assert_eq!(st.ex.get(e), E::BVar(i as u32));
+            assert_eq!(st.ex.lbr(e), i as u32 + 1);
+        }
+        let after = st.ex.intern_persisted(&st.lv, Node::of(E::BVar(6000))).unwrap();
+        st.ex.release_file_pages();
+        assert_eq!(st.ex.get(after), E::BVar(6000));
     }
 
     #[test]
