@@ -160,6 +160,9 @@ impl Stripe {
 const ADMISSION_MARGIN: u64 = 1 << 30;
 /// How often a lane held back for memory looks again.
 const ADMISSION_POLL: Duration = Duration::from_millis(250);
+/// How long a lane other than lane 0 stays held back before it retires, giving its memory back: a build whose lanes'
+/// retained memory leaves too little for the modules builds on in fewer lanes.
+const RETIRE_AFTER: Duration = Duration::from_secs(30);
 
 /// The memory the build can still take: the system's available memory, within the limit of each cgroup it runs in (its
 /// headroom there counts the inactive file pages, which the kernel reclaims first).
@@ -199,8 +202,8 @@ pub(super) struct Lane {
     claimed: Vec<bool>,
     /// Wakes the lane when another lane claims or publishes a module.
     watch: Watch,
-    /// Whether the lane is held back for memory, which it reported.
-    held: bool,
+    /// Since when the lane is held back for memory, which it reported.
+    held: Option<std::time::Instant>,
 }
 
 /// An inotify watch on the checkpoint directory for created claims and published modules.
@@ -252,7 +255,7 @@ impl Lane {
         }
         let mut lane = Lane { selected: selected.to_vec(), priority, owned: vec![false; n], local: vec![false; n],
             queue: Default::default(), deps: layout.deps, imports, published: vec![false; n], claimed: vec![false; n],
-            watch: Watch::new(&stripe.dir), held: false };
+            watch: Watch::new(&stripe.dir), held: None };
         // A restarted lane takes back the modules it claimed and has not published.
         for k in layout.deps..n {
             if selected[k] && !stripe.published(k) && stripe.claimed_by(k) == Some(stripe.index) { lane.enqueue(k); }
@@ -277,7 +280,8 @@ impl Lane {
         self.queue.push_back(k);
     }
 
-    /// The next module to restore or build, waiting for other lanes' checkpoints; none once every module is published.
+    /// The next module to restore or build, waiting for other lanes' checkpoints; none once every module is published, or
+    /// when the lane retires for want of memory.
     pub(super) fn next(&mut self, stripe: &Stripe) -> Option<usize> {
         loop {
             if let Some(k) = self.queue.pop_front() { return Some(k); }
@@ -291,7 +295,14 @@ impl Lane {
                 if best.is_none_or(|b| self.priority[k] > self.priority[b]) { best = Some(k); }
             }
             match best {
-                Some(_) if !self.admitted(stripe) => self.watch.wait(Some(ADMISSION_POLL)),
+                Some(_) if !self.admitted(stripe) => {
+                    // A lane holds no unpublished claim here: what it built, the others restore.
+                    if stripe.index != 0 && self.held.is_some_and(|since| since.elapsed() >= RETIRE_AFTER) {
+                        eprintln!("lane {} retires: the build's memory stayed short for {} s", stripe.index, RETIRE_AFTER.as_secs());
+                        return None;
+                    }
+                    self.watch.wait(Some(ADMISSION_POLL))
+                }
                 Some(k) if stripe.claim(k) => self.enqueue(k),
                 Some(k) => self.claimed[k] = true,
                 None if unfinished => self.watch.wait(None),
@@ -308,10 +319,11 @@ impl Lane {
         let admitted = available >= ADMISSION_MARGIN || stripe.index == 0 && !(self.deps..self.selected.len()).any(|j| {
             self.selected[j] && !self.is_published(stripe, j) && stripe.claimed_by(j).is_some_and(|i| i != stripe.index)
         });
-        if !admitted && !self.held {
+        if !admitted && self.held.is_none() {
             eprintln!("lane {} holds back: {:.2} GiB of memory available", stripe.index, available as f64 / f64::from(1 << 30));
+            self.held = Some(std::time::Instant::now());
         }
-        self.held = !admitted;
+        if admitted { self.held = None; }
         admitted
     }
 
