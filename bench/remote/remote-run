@@ -19,8 +19,10 @@ case ${REMOTE_BUILD:-release} in
   check) ;;
   *) echo "remote-run: REMOTE_BUILD is release, check or unset" >&2; exit 2 ;;
 esac
-# The slot: a light job (the default) shares a `shared` VM with three others; a job that measures wall time or peak
-# memory takes a whole VM: REMOTE_EXCLUSIVE=1 a `worker` (16 GB), REMOTE_TYPE=xlarge a `worker-xl` (32 GB).
+# The slot: a light job (the default) shares a `shared` VM with another; a job that measures wall time or peak
+# memory takes a whole VM: REMOTE_EXCLUSIVE=1 a `worker` (16 GB), REMOTE_TYPE=xlarge a `worker-xl` (32 GB). A run of
+# diverge.py, which holds its slot for an hour or more, takes a `worker` too: light jobs then do not queue behind it. The
+# dependency validation's xlarge parts (deps-part.sh) take a `deps` VM, kept for them.
 case $top in
   "$HOME"/kp-wt/*) role=kernel ;;
   *) case ${REMOTE_BUILD:-release}/${REMOTE_TYPE:-}/${REMOTE_EXCLUSIVE:-} in
@@ -31,6 +33,12 @@ case $top in
        *) echo "remote-run: REMOTE_TYPE is xlarge or unset, REMOTE_EXCLUSIVE 1 or unset" >&2; exit 2 ;;
      esac ;;
 esac
+if [ "$role" = shared ]; then
+  for a in "$@"; do case $a in diverge.py | */diverge.py) role=worker ;; esac; done
+fi
+if [ "$role" = worker-xl ]; then
+  for a in "$@"; do case $a in deps-part.sh | */deps-part.sh) role=deps ;; esac; done
+fi
 sha=$(git -C "$top" rev-parse HEAD)
 key=$(echo "$top" | sha256sum | cut -c1-16)
 

@@ -204,28 +204,32 @@ pub struct Sync<C: Core> {
 /// follows them. Declarations arriving from Lean keep their index.
 #[derive(Clone, Default)]
 struct DeclarationIndices {
-    /// Indices given one native ID at a time: by a step's write-back, or by Lean's declaration.
-    single: FxHashMap<u32, usize>,
-    /// Native IDs `start..end` numbered together from `index` (a frame's base context), in order.
-    ranges: Vec<(u32, u32, usize)>,
+    /// The index of each native ID, `NO_INDEX` for one that has none.
+    by_id: Vec<usize>,
     /// Every native ID below has an index.
     reserved: usize,
     next: usize,
 }
 
+const NO_INDEX: usize = usize::MAX;
+
 impl DeclarationIndices {
     fn get(&self, id: u32) -> Option<usize> {
-        if let Some(&index) = self.single.get(&id) { return Some(index); }
-        let k = self.ranges.partition_point(|&(_, end, _)| end <= id);
-        self.ranges.get(k).filter(|&&(start, _, _)| start <= id).map(|&(start, _, index)| index + (id - start) as usize)
+        self.by_id.get(id as usize).copied().filter(|&index| index != NO_INDEX)
     }
 
     /// Number the native IDs below `count` that have no index together, after every index given before: the counter
     /// after them.
     fn reserve_base(&mut self, count: usize) -> usize {
         if count > self.reserved {
-            self.ranges.push((self.reserved as u32, count as u32, self.next));
-            self.next += count - self.reserved;
+            let (from, next) = (self.reserved, self.next);
+            let known = self.by_id.len().min(count);
+            for (id, slot) in self.by_id[from.min(known)..known].iter_mut().enumerate() {
+                if *slot == NO_INDEX { *slot = next + id; }
+            }
+            let start = next + (known.max(from) - from);
+            self.by_id.extend(start..start + (count - known.max(from)));
+            self.next += count - from;
             self.reserved = count;
         }
         self.next
@@ -234,12 +238,13 @@ impl DeclarationIndices {
     /// Give the native IDs below `count` that have no index one, in order, from `counter`, which moves past those a
     /// restore did not undo (those take the index before it): the counter after them.
     fn reserve_step(&mut self, count: usize, mut counter: usize, undone: impl Fn(u32) -> bool) -> usize {
-        for id in self.reserved.min(count) as u32..count as u32 {
-            if self.single.contains_key(&id) { continue; }
-            if undone(id) {
-                self.single.insert(id, counter.saturating_sub(1));
+        if self.by_id.len() < count { self.by_id.resize(count, NO_INDEX); }
+        for id in self.reserved.min(count)..count {
+            if self.by_id[id] != NO_INDEX { continue; }
+            if undone(id as u32) {
+                self.by_id[id] = counter.saturating_sub(1);
             } else {
-                self.single.insert(id, counter);
+                self.by_id[id] = counter;
                 counter += 1;
             }
         }
@@ -249,7 +254,9 @@ impl DeclarationIndices {
     }
 
     fn set(&mut self, id: u32, index: usize) {
-        self.single.insert(id, index);
+        let id = id as usize;
+        if self.by_id.len() <= id { self.by_id.resize(id + 1, NO_INDEX); }
+        self.by_id[id] = index;
         self.next = self.next.max(index + 1);
     }
 
@@ -1680,14 +1687,19 @@ pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<
     // The native metavariables the step made take their indices after those of the context it ran in and of the last
     // context the engine synchronized (Lean code the step called may have made metavariables since its entry context).
     let (exprs, levels) = { let m = &rt.elab().m; (m.num_mvars(), m.num_lmvars()) };
-    let last = rt.host.sync.versions.last().expect("synchronized context").obj;
-    let (counter, lcounter) = unsafe {
-        (unbx(ctor_get(m, mctx::MVAR_COUNTER)).max(unbx(ctor_get(last, mctx::MVAR_COUNTER))),
-            unbx(ctor_get(m, mctx::LMVAR_COUNTER)).max(unbx(ctor_get(last, mctx::LMVAR_COUNTER))))
+    let sync = &rt.host.sync;
+    let m = if exprs <= sync.expr_indices.reserved && levels <= sync.level_indices.reserved {
+        m
+    } else {
+        let last = sync.versions.last().expect("synchronized context").obj;
+        let (counter, lcounter) = unsafe {
+            (unbx(ctor_get(m, mctx::MVAR_COUNTER)).max(unbx(ctor_get(last, mctx::MVAR_COUNTER))),
+                unbx(ctor_get(m, mctx::LMVAR_COUNTER)).max(unbx(ctor_get(last, mctx::LMVAR_COUNTER))))
+        };
+        let (el, sync) = rt.host.elab_and_sync();
+        with_counters(m, sync.expr_indices.reserve_step(exprs, counter, |i| el.m.undone_mvar(i)),
+            sync.level_indices.reserve_step(levels, lcounter, |i| el.m.undone_lmvar(i)))
     };
-    let (el, sync) = rt.host.elab_and_sync();
-    let m = with_counters(m, sync.expr_indices.reserve_step(exprs, counter, |i| el.m.undone_mvar(i)),
-        sync.level_indices.reserve_step(levels, lcounter, |i| el.m.undone_lmvar(i)));
     let r = write_back_go(rt, m, roots)?;
     // A version stands for the engine's term state as well (restoring a context Lean saved brings back the pending
     // synthetic metavariables it was saved with): a call that changed only the term state gives the caller a context
