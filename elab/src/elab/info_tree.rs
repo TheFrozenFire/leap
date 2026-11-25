@@ -221,11 +221,13 @@ impl<C: Core> Elab<C> {
     }
 
     /// `elabCommand` of the end of input (`elabEoi`, which does nothing): its command info node.
-    pub(crate) fn elab_eoi(&mut self, stx: &Syntax) {
+    pub(crate) fn elab_eoi(&mut self, stx: &Syntax) -> crate::meta::R<()> {
         if self.info.enabled {
             let info = Info::Command { elaborator: Elaborator::CommandKind(stx.kind()), stx: stx.clone() };
             self.info.trees.push(Tree::Context(Context::Command, Box::new(Tree::Node(info, Vec::new()))));
         }
+        // `elabCommand`'s trace node and messages; `elabEoi` does nothing.
+        self.with_command_trace(stx, |_| Ok(()))
     }
 
     /// `getResetInfoTrees`: the info trees made since the enclosing context, taken.
