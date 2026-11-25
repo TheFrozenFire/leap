@@ -5,9 +5,7 @@ resident anonymous memory; 0 for a build that has none).
 
 Anonymous memory is charged to the cgroup that allocates it, so the peak does not depend on which earlier process read
 the files a build reads (the kernel charges cached file pages to the cgroup that read them first), and a 10 ms interval
-catches a child's short peak. The cgroup's peak is the processes' sum at one instant: the elaborator's own peak repeats
-from run to run, while the kernel worker's memory at that instant does not, so the landing gate scores each process's
-own."""
+catches a child's short peak. The two processes' own peaks tell which of them moved the cgroup's."""
 import os
 import signal
 import sys

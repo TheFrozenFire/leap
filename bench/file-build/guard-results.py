@@ -55,11 +55,12 @@ for project, targets in want.items():
             print(f'  {"regression " if failed else ""}{"(overridden) " if failed and override else ""}{change.report()}')
             failed = failed and not override
             if metric == 'memory':
-                old, new = (peak(side / 'files' / project, 'peakCgroup') for side in (out / 'reference', out))
-                if old and new:
-                    print(f'    cgroup peak, the processes together: {old:,} → {new:,} ({100 * (new - old) / old:+.2f}%), '
-                          f'while building {peak_module(out / "files" / project)} '
-                          f'(reference: {peak_module(out / "reference" / "files" / project)})')
+                print(f'    peak while building {peak_module(out / "files" / project)} '
+                      f'(reference: {peak_module(out / "reference" / "files" / project)})')
+                for key, process in [('peakElaborator', 'elaborator'), ('peakKernelWorker', 'kernel worker')]:
+                    old, new = (peak(side / 'files' / project, key) for side in (out / 'reference', out))
+                    if old and new:
+                        print(f'    {process} own peak: {old:,} → {new:,} ({100 * (new - old) / old:+.2f}%)')
                 if trade := costs.get(memory_trade(project)):
                     print(f'    memory trade: peak up to {trade[0]:,} bytes accepted. {trade[1]}')
             slow += failed
