@@ -185,6 +185,7 @@ impl<C: Core> Elab<C> {
     /// index past those the module has used, its macro scopes starting afresh.
     pub fn enter_top_level_command(&mut self, stx: &crate::parse::stx::Stx, text: &str) {
         self.m.begin_heartbeats();
+        self.begin_command_records();
         // The command's term elaboration starts with no postponed problems (`runTermElabM`'s fresh `Term.State`): a
         // failed command's are dropped with it.
         self.pending = super::Pending::new();
