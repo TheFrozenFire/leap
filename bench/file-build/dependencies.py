@@ -32,6 +32,15 @@ def source(root, module):
     return root / (module.replace('.', '/') + '.lean')
 
 
+def library_modules(package):
+    """Every module of Lean core's library `package` (init, std, lean, lake), from its sources: the core parts build all
+    of each, since a part above them may import any."""
+    root, top = CORE_PACKAGES[package], CORE[package]
+    modules = [top] if (root / f'{top}.lean').is_file() else []
+    modules += sorted('.'.join(path.relative_to(root).with_suffix('').parts) for path in (root / top).rglob('*.lean'))
+    return modules
+
+
 def owns(package, root, module):
     if package in CORE and module != CORE[package] and not module.startswith(CORE[package] + '.'):
         return False
@@ -223,7 +232,8 @@ def main():
     if is_core:
         env['LEAN_PATH'] = str(LEAN.parent.parent / 'lib/lean')
         # The lean part builds Lake with Lean: projects import it (Aeneas's closure has Lake.Util.String).
-        targets = args.modules or {'core': ['Init', 'Std'], 'lean': ['Lean', 'Lake']}.get(args.project) or [CORE[args.project]]
+        libraries = {'core': ['init', 'std'], 'lean': ['lean', 'lake']}.get(args.project, [args.project])
+        targets = args.modules or [m for package in libraries for m in library_modules(package)]
         stock = inputs / 'stock'
         stock.mkdir()
         export, meta = stock / 'modules', stock / 'meta'
