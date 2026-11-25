@@ -275,6 +275,12 @@ if [ -n "${REMOTE_DEPS_CHECKPOINT:-}" ]; then
 fi
 { echo '. /home/agent/.remote-env'; echo "$exports"; printf 'cd %q\n' "$cwd"; printf 'exec'; printf ' %q' "$@"; echo; } |
   vm_ssh "$id" "rm -rf $J && mkdir -p $J && cat > $J/job.sh"
+# The directory the job reads besides its checkout and the shared data (REMOTE_INPUT: a dependency set another job
+# made), at the same path on the VM; its files keep their times, so copy-back leaves them alone.
+if [ -n "${REMOTE_INPUT:-}" ]; then
+  vm_ssh "$id" "mkdir -p '$REMOTE_INPUT'"
+  vm_rsync "$id" -aH --delete "$REMOTE_INPUT/" "$id:$REMOTE_INPUT/"
+fi
 if [ -n "${REMOTE_DEPS_CHECKPOINT:-}" ]; then
   mkdir -p "$REMOTE_DEPS_CHECKPOINT"
   vm_ssh "$id" "mkdir -p $J/checkpoints"

@@ -326,6 +326,9 @@ pub struct Elab<C: Core> {
     commands_running: usize,
     pending_diagnostics: lean_meta::Captures,
     traces: lean_meta::traces::Traces,
+    /// The traces before the innermost open trace node's: those of its body come after (Lean's `withTraceNode`
+    /// runs its body on traces of its own).
+    trace_floor: usize,
     module_messages: log::ModuleMessages,
     /// Where each declaration the module added was added (`addDecl`'s reference), for the kernel's later refusal.
     decl_refs: rustc_hash::FxHashMap<Name, Syntax>,
@@ -546,6 +549,9 @@ pub struct Elab<C: Core> {
     equation_views: predef::EquationViews,
     /// The realizations on the current declaration's branch.
     pub(in crate::elab) branch_realized: rustc_hash::FxHashSet<Name>,
+    /// The command's constants Lean code declared again after going back from the environment of their earlier
+    /// constant (`supersede_hidden`).
+    pub(in crate::elab) superseded: rustc_hash::FxHashSet<Name>,
     /// Realization marks changed since the declaration began, for restoring failed branches.
     pub(in crate::elab) realized_undo: Vec<(Name, bool, bool)>,
     /// What each realization key made: `realizeConst`'s memoized result.
@@ -701,6 +707,7 @@ impl<C: Core> Elab<C> {
             commands_running: 0,
             pending_diagnostics: Default::default(),
             traces: Default::default(),
+            trace_floor: 0,
             module_messages: Default::default(),
             decl_refs: Default::default(),
             k,
@@ -797,6 +804,7 @@ impl<C: Core> Elab<C> {
             private_realizations: Default::default(),
             unsafe_cliques: Default::default(),
             branch_realized: Default::default(),
+            superseded: Default::default(),
             realized_undo: Vec::new(),
             realized_by: Default::default(),
             proof_branch_starts: Default::default(),
@@ -2565,8 +2573,6 @@ fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32, coe: Name, names: &mut
 pub(in crate::elab) struct Realization {
     pub(in crate::elab) consts: std::rc::Rc<[Name]>,
     records: std::rc::Rc<command::TaggedEntries>,
-    /// The traces and messages a realization Lean code ran added, which every later request reports again.
-    pub(in crate::elab) output: Option<lean_meta::RealizationOutput>,
 }
 
 /// Where the module's lists of constants, auxiliary declarations and records, and the replayed realizations, stood
@@ -2612,7 +2618,7 @@ impl<C: Core> Elab<C> {
             .filter(|&n| seen.insert(n)).collect();
         let records = std::rc::Rc::new(self.effects.entries.since(start.records.min(self.effects.entries.len())));
         self.realized_consts.extend(consts.iter().copied());
-        self.realized_by.insert(key, Realization { consts, records, output: None });
+        self.realized_by.insert(key, Realization { consts, records });
     }
 
     /// The realizations among the module's constants that the environment Lean code goes on with left (`held`): their

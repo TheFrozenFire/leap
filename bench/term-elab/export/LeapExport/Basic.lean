@@ -188,9 +188,11 @@ private def exportedAnnotation? (e : Expr) : Option Name :=
   if Meta.DiscrTree.hasNoindexAnnotation e then some `noindex
   else if (Meta.smartUnfoldingMatch? e).isSome then some `sunfoldMatch
   else if (Meta.smartUnfoldingMatchAlt? e).isSome then some `sunfoldMatchAlt
+  else if (annotation? `_inaccessible e).isSome then some `_inaccessible
   else none
 
-/-- Retain the metadata used by code generation, discrimination trees and smart unfolding. -/
+/-- Retain the metadata used by code generation, discrimination trees, smart unfolding and the inaccessible
+patterns of matchers. -/
 def removeMData (e : Expr) : M Expr := do
   if let some x := (← get).noMDataExprs[(e : ExprStructEq)]? then
     return x

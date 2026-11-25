@@ -509,7 +509,7 @@ pub struct Exts {
     version_records: Vec<Marks>,
     /// Each extension's `PersistentEnvExtension` and name when its states take the module's records (`decoded`), by
     /// extension index.
-    record_takers: FxHashMap<usize, Option<(O, String)>>,
+    record_takers: FxHashMap<usize, Option<(State, String)>>,
     dead_versions: std::rc::Rc<std::cell::RefCell<Vec<usize>>>,
     retired_objects: std::rc::Rc<std::cell::RefCell<Vec<O>>>,
     /// The imports of each module's environment, with its header.
@@ -1920,6 +1920,29 @@ pub fn replayed_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref:
         rt.elab().restore_realization(n);
     }
     epoch
+}
+
+/// The constants `names` of a memoized realization a native request found, in the Lean environment the native
+/// elaborator works in: the Core state of the Lean code it runs for, else its current constants epoch, which a child
+/// epoch binding the ones it does not see extends, as `realizeConst`'s replay binds them in its caller's.
+pub(super) fn replayed_natively<C: Core>(rt: &mut Rt<H<C>>, names: &[Name]) {
+    if let Some(state) = rt.host.core_state.get() {
+        replayed_constants(rt, names, state);
+        return;
+    }
+    let epoch = rt.host.exts.epoch();
+    let exts = &rt.host.exts;
+    let unseen: Vec<Name> = names.iter().copied()
+        .filter(|n| exts.added_at.get(&n.0).is_some_and(|b| !exts.sees_epoch(epoch, b.epoch))).collect();
+    for &n in names {
+        rt.elab().restore_realization(n);
+    }
+    if unseen.is_empty() {
+        return;
+    }
+    let module = rt.elab().module;
+    let installations = installed(rt, unseen);
+    rt.host.exts.enter_constants_epoch_with_ownership(module, epoch, installations.into_iter().map(|(n, at)| (n, false, at)));
 }
 
 fn bind_constants<C: Core>(rt: &mut Rt<H<C>>, names: impl ExactSizeIterator<Item = (Name, bool)>, state_ref: O) -> Option<usize> {
@@ -3757,17 +3780,20 @@ fn sync_version<C: Core>(rt: &mut Rt<H<C>>, v: usize) -> R<()> {
 }
 
 /// Extension `i`'s `PersistentEnvExtension` and name when its states take the module's records (`decoded`).
+/// The descriptor (borrowed) lives as long as the cache, which holds it: the registry of persistent extensions can
+/// replace and release it.
 fn record_taker<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<(O, String)>> {
-    if let Some(known) = rt.host.exts.record_takers.get(&i) { return Ok(known.clone()); }
+    if let Some(known) = rt.host.exts.record_takers.get(&i) { return Ok(known.as_ref().map(|(p, name)| (p.0, name.clone()))); }
     let taker = match persistent_ext(rt, i)? {
         Some(p) => {
             let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
-            (super::file_build() && decoded(rt, &name)?).then_some((p, name))
+            (super::file_build() && decoded(rt, &name)?).then(|| (State::retain(p), name))
         }
         None => None,
     };
-    rt.host.exts.record_takers.insert(i, taker.clone());
-    Ok(taker)
+    let out = taker.as_ref().map(|(p, name)| (p.0, name.clone()));
+    rt.host.exts.record_takers.insert(i, taker);
+    Ok(out)
 }
 
 /// The entries (borrowed) of extension `name` among the `RecordEntry`s `es` (borrowed; an extension's name and its
@@ -5990,10 +6016,12 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if aux.iter().any(|x| elab.has_sorry(x.ty) || elab.has_sorry(x.value)) && let Some(error) = warn_if_uses_sorry(rt, a)? {
         return Ok(error);
     }
-    // Attributes use the native declaration's equations, while realizations for an already visible
-    // declaration run in the attribute's context and keep their original proofs and export metadata.
+    // An attribute's realizations for a declaration the current command hides (its equations) are the native
+    // elaborator's. Realizations for an already visible declaration run in the attribute's context and keep their
+    // original proofs and export metadata, and the handler's own declarations (`mkAuxLemma`) are added as any
+    // command's.
     let older = rt.host.realizing.last().copied().flatten();
-    if let Some(attr) = rt.host.adds_native.clone().filter(|_| older.is_none()) {
+    if let Some(attr) = rt.host.adds_native.clone().filter(|_| rt.host.realizing.last() == Some(&None)) {
         let names: Vec<String> = aux.iter().map(|x| rt.elab().m.st_ref().names.display(x.name).to_string()).collect();
         let msg = format!("attribute {attr}: Lean's code adds {}, which must be the native elaborator's", names.join(", "));
         return super::boundary::meta_error(rt, &msg);
@@ -6150,11 +6178,6 @@ fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u6
     r
 }
 
-/// The traces and messages a realization Lean code ran added to its caller's Core state (`Leap.realizationOutput`),
-/// lasting.
-#[derive(Clone)]
-pub(in crate::elab) struct RealizationOutput(State);
-
 fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u64> {
     let n = native_name(&mut rt.host, a[1] as O);
     // On the caller's branch already (Lean's `containsOnBranch`): nothing to realize or report.
@@ -6168,13 +6191,6 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
         replayed_constants(rt, &made, a[6] as O);
         // An enclosing realization's constants include them.
         rt.elab().replayed.extend(made.iter().copied());
-        if let Some(output) = rt.elab().realized_by.get(&n).and_then(|r| r.output.clone()) {
-            let f = super::fun(rt, "Leap.replayRealizationOutput");
-            let state = unsafe { *cell_val(a[6] as O) };
-            let updated = rt.call_borrowing(f, &[a[5], state as u64, output.0.0 as u64])? as O;
-            unsafe { *cell_val(a[6] as O) = updated; }
-            dec(state);
-        }
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
     if !rt.elab().realizes(n) {
@@ -6209,10 +6225,6 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
         inc(state_or_context);
     }
     let start = rt.elab().realization_start();
-    let output_start = {
-        let f = super::fun(rt, "Leap.realizationOutputStart");
-        State(rt.call_borrowing(f, &[unsafe { *cell_val(a[6] as O) } as u64])? as O)
-    };
     // Its records are the module's, as its constants are.
     let layer = rt.elab().m.enter_record_layer(crate::record::MODULE_LAYER);
     let r = rt.apply(realize.into_raw(), &args);
@@ -6242,22 +6254,18 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
         if super::file_build() && !rt.host.command && !again {
             let env1 = unsafe { ctor_get(*cell_val(a[6] as O), 0) };
             let changed = changed_extensions(rt, env0, env1)?;
-            let names: Vec<O> = changed.into_iter().filter(|(name, _, _)|
+            let taken: Vec<_> = changed.into_iter().filter(|(name, _, _)|
                 matches!(name.as_str(), "Lean.Meta.congrKindsExt" | "Lean.Meta.funIndInfoExt" | "Lean.defeqAttr" | "Lean.backwardDefeqAttr")
-            ).map(|(_, n, _)| { inc(n); n }).collect();
-            if !names.is_empty() {
-                let names = lean_rt::prims::array::mk_array(&names);
-                inc(env0);
-                inc(env1);
-                let out = rt.call(rt.host.fns.new_records, &[env0 as u64, env1 as u64, names as u64, bx(0) as u64])? as O;
-                let records = est_value(rt, out, "a realization's declaration metadata")?;
-                let pairs: Vec<(String, O)> = (0..unsafe { array_size(records) }).map(|i| unsafe {
-                    let pair = array_get(records, i);
+            ).collect();
+            if !taken.is_empty() {
+                let records = super::new_records(rt, &State::retain(env0), env1, &taken)?;
+                let pairs: Vec<(String, O)> = (0..unsafe { array_size(records.0) }).map(|i| unsafe {
+                    let pair = array_get(records.0, i);
                     let entries = ctor_get(pair, 1);
                     inc(entries);
                     (str_ref(ctor_get(pair, 0)).to_string(), entries)
                 }).collect();
-                dec(records);
+                drop(records);
                 for (record, entries) in pairs {
                     let entries = super::frame::Owned(entries);
                     let elab = rt.elab();
@@ -6274,16 +6282,12 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
     })();
     rt.elab().m.leave_record_layer(layer);
     dec(env0);
-    // The realization's constants, records (the metadata just taken among them) and output are its memo.
+    // The realization's constants and records, the metadata just taken among them, are its memo.
     if realized {
         rt.elab().memoize_realization(n, start);
         let e = rt.elab();
         let made = e.realized_by[&n].consts.clone();
         for &m in made.iter() { e.note_realization_owner(m, for_const); }
-        let f = super::fun(rt, "Leap.realizationOutput");
-        let output = State(rt.call_borrowing(f, &[unsafe { *cell_val(a[6] as O) } as u64, output_start.0 as u64])? as O);
-        let output = RealizationOutput(State(retain_value(rt, output.0)?));
-        rt.elab().realized_by.get_mut(&n).expect("the realization just memoized").output = Some(output);
     }
     result
 }
