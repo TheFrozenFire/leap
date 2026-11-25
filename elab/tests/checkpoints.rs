@@ -469,6 +469,15 @@ fn fixture_header_decides_module_file() {
     assert_eq!(messages, include_str!("fixtures/print_header.messages"));
 }
 
+/// `#check` of a realized equation lemma prints the lemma its environment saw, though the command goes back from that
+/// environment before the message is reported, with the scoped notation of the `open … in` it was logged under.
+#[test]
+fn messages_print_realized_constants_of_their_environment() {
+    let project = check_project(&[("CompPoly", include_str!("fixtures/realized_equation_messages.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    assert_eq!(messages, include_str!("fixtures/realized_equation_messages.messages"));
+}
+
 /// A fixture imports any module of its pinned project's environment, aggregators such as `Lean` included.
 #[test]
 fn fixture_imports_lean() {

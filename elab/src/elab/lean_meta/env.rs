@@ -57,9 +57,15 @@ pub(super) fn restore_checkpoint(exts: &mut Exts, saved: Option<&Checkpoint>) {
     view.swap(exts);
 }
 
-/// Make `saved`'s view the current one and keep the current one in `saved`: swapping again goes back.
-pub(super) fn swap_checkpoint(exts: &mut Exts, saved: &mut Checkpoint) {
-    saved.0.swap(exts);
+/// Make `saved`'s extension states the current ones and keep the current ones in `saved`, the constants view staying
+/// (`View::swap_extensions`): swapping again goes back.
+pub(super) fn swap_checkpoint_extensions(exts: &mut Exts, saved: &mut Checkpoint) {
+    saved.0.swap_extensions(exts);
+}
+
+/// Whether the current extension states are those `saved` captured, unchanged since.
+pub(super) fn checkpoint_extensions_current(exts: &Exts, saved: &Checkpoint) -> bool {
+    saved.0.extensions_current(exts)
 }
 mod async_consts;
 mod compiler;
