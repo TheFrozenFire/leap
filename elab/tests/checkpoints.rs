@@ -891,6 +891,13 @@ fn check_project(files: &[(&str, &str)]) -> Project {
 
 /// A synchronous `addDecl` of a decidability instance applied to its arguments in the wrong order is refused, as
 /// stock refuses it, for a concrete instance and for an instance hypothesis over a relation; in order, it is accepted.
+/// Lean code's synchronous `addDecl` of `Nat.decLt` with its arguments swapped, at a `Π` type and at `DecidableRel`,
+/// throws the kernel's refusal at the call, as stock's does; in order it returns.
+#[test]
+fn swapped_decidability_probe_throws_at_the_call() {
+    check_project(&[("CompPoly", include_str!("fixtures/decidable_swapped_probe.lean"))]);
+}
+
 #[test]
 fn swapped_decidability_arguments_are_refused() {
     check_project(&[("CompPoly", include_str!("fixtures/decidable_swapped_arguments.lean"))]);
