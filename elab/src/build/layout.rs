@@ -17,7 +17,7 @@ pub struct Layout {
 impl Layout {
     /// The layout of a build of the project checked out at `project` over the dependency set `deps`: the set's modules
     /// in its order, then the project's own modules (those of the stock export `export` whose source is in the
-    /// checkout) in the export's order, which is an import order. A project module imports project modules and the
+    /// checkout and that the set does not have) in the export's order, which is an import order. A project module imports project modules and the
     /// set's modules.
     pub fn new(deps: &super::deps::DependencySet, export: &Path, project: &Path) -> Layout {
         let read = |f: &str| std::fs::read_to_string(export.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
@@ -37,7 +37,7 @@ impl Layout {
         let mut stock = vec![usize::MAX; names.len()];
         let mut index: rustc_hash::FxHashMap<String, usize> = names.iter().enumerate().map(|(k, n)| (n.clone(), k)).collect();
         for (i, name) in stock_names.iter().enumerate() {
-            if !source(project, name).is_file() { continue; }
+            if !source(project, name).is_file() || index.contains_key(name) { continue; }
             let k = names.len();
             let own = stock_imports[i].iter().map(|(j, f)| {
                 let imported = &stock_names[*j];

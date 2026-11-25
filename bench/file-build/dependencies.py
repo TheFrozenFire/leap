@@ -255,11 +255,14 @@ def main():
         run([LEAN, '--run', ROOT / 'bench/term-elab/TermElab.lean', 'meta', meta, 'Lean', *targets], env, PROJECTS['comppoly'])
     names, imports = filter_inputs(export, meta, inputs, targets, include_core_bootstrap=not is_core)
     sources = CORE_PACKAGES if is_core else SOURCES
+    # The dependency set's modules are the build's dependencies, though their source is in a checkout here too.
+    in_set = set() if args.deps is None else set(
+        line.split(' ')[0] for line in (args.deps / 'modules.txt').read_text().splitlines())
     owners = {}
     checkout = inputs / 'source'
     checkout.mkdir()
     for name in names:
-        providers = [p for p, root in sources.items() if owns(p, root, name)]
+        providers = [p for p, root in sources.items() if owns(p, root, name) and name not in in_set]
         if len(providers) > 1:
             raise ValueError(f'ambiguous source module {name}: {providers}')
         if providers:
@@ -270,9 +273,9 @@ def main():
             path.symlink_to(source(sources[package], name))
     external = sorted({names[j] for i, name in enumerate(names) if name in owners
                        for j, _ in imports[i] if names[j] not in owners})
-    unexpected = [m for m in external if m.split('.')[0] not in {'Init', 'Std', 'Lean', 'Lake'}]
+    unexpected = [m for m in external if m not in in_set]
     if unexpected:
-        raise ValueError(f'non-bootstrap imports have no source: {unexpected}')
+        raise ValueError(f'imports neither built here nor in the dependency set: {unexpected}')
     (inputs / 'external-roots.txt').write_text(''.join(m + '\n' for m in external))
     (inputs / 'owners.json').write_text(json.dumps(owners) + '\n')
     (inputs / 'expected-modules.txt').write_text(''.join(m + '\n' for m in names if m in owners))
