@@ -174,7 +174,8 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     let mut memory = lanes.is_none().then(|| super::memory::Tracker::start(out, recovery.replaying()));
     // Bootstrap the kernel before retaining the elaborator's imported environment and parser state.
     let kernel_start = crate::instr::count_with_workers();
-    let mut kernel_worker = if crate::tactic_dump::enabled() || lanes.is_some() { None } else {
+    // A probe checks too: Lean code that catches the kernel's refusal of a declaration takes another path.
+    let mut kernel_worker = if lanes.is_some() { None } else {
         let worker = crate::kernel::worker::BuildKernel::start();
         if let Err(e) = &worker { eprintln!("kernel check: {e}"); }
         Some(worker)
@@ -717,6 +718,7 @@ pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
     cx.e.m.opts = cx.e.m.project_opts;
     let name = cx.e.m.st.names.of(m);
     cx.e.m.enter_module(name);
+    cx.e.refused_consts.clear();
     // Lean code run for the module sees what a build of it imports, as the engine does.
     let (view, order) = (cx.e.m.module_view(), cx.e.m.module_import_order());
     crate::elab::lean_meta::enter_module(&cx.e, &view, &order);
@@ -949,6 +951,15 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
         stages.check += crate::instr::count_with_workers() - i0;
         if let Err(reason) = r {
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
+        }
+    }
+    // The module's checked constants are what its exported entries are made from and what importers load: one Lean's
+    // environment kept as the preliminary constant of a declaration the kernel refused is `addAsAxiom`'s axiom (unless
+    // Lean code declared the name again). The kernel has the module's constants already.
+    for n in std::mem::take(&mut cx.e.refused_consts) {
+        let Some(c) = consts.iter().rev().find(|c| c.name == n) else { continue };
+        if cx.e.m.env.get(n).is_some_and(|e| std::mem::discriminant(&e.kind) != std::mem::discriminant(&c.kind)) {
+            cx.e.m.install_checked_const(c.clone());
         }
     }
     let i0 = crate::instr::raw();

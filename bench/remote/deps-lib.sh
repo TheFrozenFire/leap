@@ -21,16 +21,27 @@ for f in os.listdir(d):
 PY
 }
 
-# part P DEPS ENV...: part P over the set of part DEPS (none for core), with ENV for its remote-run; a part whose DEPS
-# part is incomplete is incomplete too.
+# part P DEPS ENV...: part P over the set of part DEPS (none for core), with ENV for its remote-run. DEPS's set is this
+# run's when the run has part DEPS (OUT/parts.txt), once that part has ended: a part whose DEPS part is incomplete is
+# incomplete too. Otherwise it is the published one (deps_sets), which every VM has at the host's path. A part's end is
+# OUT/P.ended, complete or not.
 part() {
-  local p=$1 deps=$2 s try t args=()
+  local p=$1 deps=$2 s try t input args=()
   shift 2
-  [ ! -e "$out/$p.done" ] || return 0
-  if [ -n "$deps" ]; then
-    [ -e "$out/$deps.done" ] || { echo "$p: not built, $deps incomplete" >> "$out/timing.txt"; return 0; }
-    args=("$out/$deps/set")
-    set -- "$@" "REMOTE_INPUT=$out/$deps/set"
+  if [ -e "$out/$p.done" ]; then touch "$out/$p.ended"; return 0; fi
+  if [ -n "$deps" ] && grep -qx "$deps" "$out/parts.txt"; then
+    while [ ! -e "$out/$deps.ended" ]; do sleep 60; done
+    if [ ! -e "$out/$deps.done" ]; then
+      echo "$p: not built, $deps incomplete" >> "$out/timing.txt"
+      touch "$out/$p.ended"
+      return 0
+    fi
+    input=$out/$deps/set
+    set -- "$@" "REMOTE_INPUT=$input"
+    args=("$input")
+  elif [ -n "$deps" ]; then
+    input=$HOME/code/leap-scratch/deps/$(deps_sets | awk -v p="$deps" '$2 == p {print $1; exit}')
+    args=("$input")
   fi
   t=$(date +%s)
   for try in 1 2; do
@@ -46,19 +57,20 @@ part() {
     fi
   done
   echo "$p: exit $s, $(( $(date +%s) - t )) s" >> "$out/timing.txt"
+  touch "$out/$p.ended"
 }
 
 # deps_sets: the published sets, one NAME PART line each: deps/NAME is part PART's set (core and lean for Lean core's
 # own builds, such as the Lean test suite's; mathlib's for CompPoly and Aeneas; compstark-deps's for CompStark).
 deps_sets() { printf '%s\n' 'core core' 'lean lean' 'comppoly mathlib' 'aeneas mathlib' 'compstark compstark-deps'; }
 
-# deps_stale: whether the run's sets are all complete and any differs from the published one in format or modules.
+# deps_stale: whether the set of any part the run completed differs from the published one in format or modules.
 deps_stale() {
-  local p part stale=1
+  local p part
   while read -r p part; do
-    [ -e "$out/$part.done" ] || return 1
+    [ -e "$out/$part.done" ] || continue
     [ "$(cat "$out/$part/set/format" "$out/$part/set/modules.txt" | sha256sum)" = \
-      "$(cat "$HOME/code/leap-scratch/deps/$p/format" "$HOME/code/leap-scratch/deps/$p/modules.txt" 2> /dev/null | sha256sum)" ] || stale=0
+      "$(cat "$HOME/code/leap-scratch/deps/$p/format" "$HOME/code/leap-scratch/deps/$p/modules.txt" 2> /dev/null | sha256sum)" ] || return 0
   done < <(deps_sets)
-  return $stale
+  return 1
 }

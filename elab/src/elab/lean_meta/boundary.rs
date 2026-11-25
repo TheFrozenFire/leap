@@ -64,12 +64,14 @@ impl NativeTermState {
         }
     }
 
-    /// Whether the elaborator's term state is still this one, as far as sharing tells (one it changed never is).
+    /// Whether the elaborator's term state is still this one: the same pending list, and maps and level errors it shares
+    /// (one it changed shares none).
     pub(super) fn holds<C: Core>(&self, el: &crate::elab::Elab<C>) -> bool {
-        self.pending == el.pending
-            && self.synth.ptr_eq(&el.synth)
+        self.synth.ptr_eq(&el.synth)
             && self.synth_refs.ptr_eq(&el.synth_refs)
             && (self.level_errors.is_empty() && el.level_errors.is_empty() || self.level_errors.ptr_eq(&el.level_errors))
+            && self.pending.len() == el.pending.len()
+            && (self.pending.ptr_eq(&el.pending) || (0..self.pending.len()).all(|i| self.pending[i] == el.pending[i]))
     }
 
     pub(super) fn swap<C: Core>(mut self, el: &mut crate::elab::Elab<C>) -> Self {

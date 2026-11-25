@@ -13,6 +13,8 @@ trap 'git -C "$HOME/code/leap" worktree remove --force "$tree"' EXIT
 out=$HOME/code/leap-scratch/validate-deps/sets-${sha:0:9}
 mkdir -p "$out"
 printf '%s\n' "$sha" > "$out/revision"
+printf '%s\n' core lean mathlib compstark-deps > "$out/parts.txt"
+rm -f "$out"/*.ended
 part core '' REMOTE_EXCLUSIVE=1
 part lean core REMOTE_TYPE=xlarge
 part mathlib lean REMOTE_TYPE=xlarge "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib"
