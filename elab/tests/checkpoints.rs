@@ -204,7 +204,7 @@ fn sibling_branch_states_keep_their_assignments() {
 /// stock's one `MetaM`, and one that discharges through the run's methods has the run call simprocs again inside it.
 #[test]
 fn simproc_callbacks_continue_the_run_metavariable_context() {
-    check_project(&[("CompPoly", include_str!("fixtures/simproc_callback_frames.lean"))]);
+    check_project(&[("AeneasMeta", include_str!("fixtures/simproc_callback_frames.lean"))]);
 }
 
 /// Proofs and definitions that run within about 15% of the heartbeats stock spends on them, the first of the module
