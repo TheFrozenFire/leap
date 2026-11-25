@@ -15,12 +15,17 @@ pub(crate) enum Class {
     NewAnswer,
     Cache,
     Pending,
+    Assign,
+    AssignCheckTypes,
+    AssignBeforeMkLambda,
+    AssignTypeError,
 }
 
 impl Class {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 14] = [
         Self::Synth, Self::Apply, Self::Instances, Self::TryResolve, Self::Answer,
         Self::Resume, Self::UnusedArgs, Self::NewAnswer, Self::Cache, Self::Pending,
+        Self::Assign, Self::AssignCheckTypes, Self::AssignBeforeMkLambda, Self::AssignTypeError,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -35,6 +40,19 @@ impl Class {
             Self::NewAnswer => "Meta.synthInstance.newAnswer",
             Self::Cache => "Meta.synthInstance.cache",
             Self::Pending => "Meta.synthPending",
+            Self::Assign => "Meta.isDefEq.assign",
+            Self::AssignCheckTypes => "Meta.isDefEq.assign.checkTypes",
+            Self::AssignBeforeMkLambda => "Meta.isDefEq.assign.beforeMkLambda",
+            Self::AssignTypeError => "Meta.isDefEq.assign.typeError",
+        }
+    }
+
+    /// The class an `inherited` trace class follows when its own option is not set (`registerTraceClass`).
+    fn parent(self) -> Option<Self> {
+        match self {
+            Self::Apply | Self::Instances | Self::TryResolve | Self::Answer | Self::Resume => Some(Self::Synth),
+            Self::AssignCheckTypes | Self::AssignBeforeMkLambda | Self::AssignTypeError => Some(Self::Assign),
+            _ => None,
         }
     }
 }
@@ -61,8 +79,7 @@ impl Options {
         if self.specified & bit != 0 {
             return self.enabled & bit != 0;
         }
-        matches!(class, Class::Apply | Class::Instances | Class::TryResolve | Class::Answer | Class::Resume)
-            && self.enabled & (1 << Class::Synth as u8) != 0
+        class.parent().is_some_and(|parent| self.enabled(parent))
     }
 }
 
@@ -153,6 +170,30 @@ impl Meta {
                 class, message, outcome, children, start, stop, heartbeats: opts.trace_profiler_heartbeats,
             });
         }
+        result
+    }
+
+    /// Lean's `withTraceNodeBefore` for a `Bool` action: the header is built (with its context) before the action
+    /// runs, the node marked by the action's result.
+    pub(super) fn trace_node_before(
+        &mut self, class: Class, header: impl FnOnce(&mut Self) -> R<MsgData>, action: impl FnOnce(&mut Self) -> R<bool>,
+    ) -> R<bool> {
+        if !self.trace_enabled(class) {
+            return action(self);
+        }
+        let data = header(self)?;
+        let message = self.trace_message(data);
+        let from = self.trace_journal.entries.len();
+        self.trace_journal.depth += 1;
+        let result = action(self);
+        self.trace_journal.depth -= 1;
+        let children = self.trace_journal.entries.split_off(from);
+        let outcome = match result {
+            Err(_) => Outcome::Error,
+            Ok(true) => Outcome::Success,
+            Ok(false) => Outcome::Failure,
+        };
+        self.trace_journal.entries.push(Event { class, message, outcome, children, start: 0, stop: 0, heartbeats: false });
         result
     }
 }

@@ -515,14 +515,30 @@ impl<C: Core> Elab<C> {
             }
             return self.with_ref(f, |me| Err(Ex::Error(me.app_ambiguity(&messages))));
         }
-        // All failed: report the first error.
         self.restore_elab(&base);
-        for (r, _) in results {
-            if let Err(e) = r {
-                return Err(e);
+        let errors = results.into_iter().filter_map(|(r, _)| r.err()).collect();
+        self.with_ref(f, |me| me.merge_failures(errors))
+    }
+
+    /// Lean's `mergeFailures` (`throwErrorWithNestedErrors "overloaded"`): each alternative's error, at its own
+    /// position when that is not the reference's (`nestedExceptionToMessageData`).
+    fn merge_failures(&mut self, errors: Vec<Ex>) -> R<Expr> {
+        use crate::meta::msg_data::MsgData;
+        let pos = self.get_ref().head_pos();
+        let mut list = Vec::new();
+        for (i, e) in errors.into_iter().enumerate() {
+            let Ex::Error(m) = e else { return Err(e) };
+            if i > 0 {
+                list.push(MsgData::from("\n\n"));
             }
+            if let Some(p) = m.reference().and_then(|r| r.head_pos()) && Some(p) != pos
+                && let Some((line, column)) = self.file_position(p)
+            {
+                list.push(format!("{line}:{column} ").into());
+            }
+            list.push(MsgData::Captured(m));
         }
-        err("overloaded, errors")
+        self.throw_msg(crate::md!["overloaded, errors ", MsgData::indent_d(MsgData::Compose(list))])
     }
 
     /// The term state of a task that starts now: the running task's, without the messages its calls logged.

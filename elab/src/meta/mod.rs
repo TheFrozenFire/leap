@@ -683,6 +683,8 @@ pub struct Opts {
     pub relaxed_auto_implicit: bool,
     /// `match.ignoreUnusedAlts`
     pub match_ignore_unused_alts: bool,
+    /// `backward.match.rowMajor`
+    pub match_row_major: bool,
     /// `backward.inferInstanceAs.wrap`
     pub wrap_inferred_instances: bool,
     /// `backward.inferInstanceAs.wrap.instances`
@@ -786,6 +788,7 @@ impl Default for Opts {
             auto_lift: true,
             relaxed_auto_implicit: true,
             match_ignore_unused_alts: false,
+            match_row_major: true,
             wrap_inferred_instances: true,
             wrap_instance_definitions: true,
             wrap_instance_data: true,
@@ -894,6 +897,7 @@ impl Opts {
             "autoLift" => self.auto_lift = on,
             "relaxedAutoImplicit" => self.relaxed_auto_implicit = on,
             "match.ignoreUnusedAlts" => self.match_ignore_unused_alts = on,
+            "backward.match.rowMajor" => self.match_row_major = on,
             "backward.inferInstanceAs.wrap" => self.wrap_inferred_instances = on,
             "backward.inferInstanceAs.wrap.instances" => self.wrap_instance_definitions = on,
             "backward.inferInstanceAs.wrap.data" => self.wrap_instance_data = on,
