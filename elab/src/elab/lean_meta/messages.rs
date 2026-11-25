@@ -944,7 +944,7 @@ mod tests {
             let capture = |el: &mut Elab<Native>| el.structured_message("annotation mismatch".to_owned(),
                 Msg::Throw { lean: LeanThrow::IntroAnnotation, args: vec![var, sort, prop] });
             let record = |el: &mut Elab<Native>, msg: crate::meta::ErrMsg| {
-                assert!(msg.structure().is_some(), "{msg}");
+                assert!(msg.structure().is_some(), "{msg:?}");
                 el.log_at(&Syntax::missing(), Severity::Error, msg).unwrap();
                 el.command_logged_errors().pop().unwrap()
             };
