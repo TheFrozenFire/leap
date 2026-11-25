@@ -344,7 +344,8 @@ mod lanes {
     }
 
     /// The lanes' `trace.jsonl` as one: the largest lane startup, charged per core; each module's units from the lane
-    /// that built it; and each restored module's cost, the lane restore of median instructions, with its cycles.
+    /// that built it, the last it wrote of each (a lane that faulted after writing a module's units writes them again
+    /// when it replays); and each restored module's cost, the lane restore of median instructions, with its cycles.
     fn merge_traces(root: &Path, out: &Path, lanes: usize) {
         use serde_json::Value;
         let mut startup: Option<Value> = None;
@@ -363,6 +364,9 @@ mod lanes {
             }
         }
         let mut text = String::new();
+        let last: std::collections::HashMap<String, usize> = units.iter().enumerate()
+            .map(|(i, u)| (u["unit"].as_str().expect("a unit's name").to_owned(), i)).collect();
+        let units = units.iter().enumerate().filter(|(i, u)| last[u["unit"].as_str().expect("a unit's name")] == *i).map(|(_, u)| u.clone());
         for unit in startup.into_iter().chain(units) { text += &format!("{unit}\n"); }
         for (module, mut costs) in restores {
             costs.sort_unstable();

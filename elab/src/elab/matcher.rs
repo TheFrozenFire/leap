@@ -1519,21 +1519,25 @@ impl<C: Core> Elab<C> {
             }
             return self.process(q, st);
         }
-        match p.alts.first().and_then(|a| a.patterns.iter().position(Self::pattern_refutable)) {
-            Some(i) => {
-                if i > 0 {
-                    return self.process(Self::move_to_front(&p, i), st);
-                }
-            }
-            None => {
-                if p.alts.len() > 1 {
-                    let mut q = p.clone();
-                    let first = q.alts[0].idx;
-                    for o in &q.alts[1..] {
-                        st.overlaps.entry(o.idx).or_default().push(first);
+        // `backward.match.rowMajor`: split at the first alternative's first constructor pattern; without it, from
+        // left to right.
+        if self.m.opts().match_row_major {
+            match p.alts.first().and_then(|a| a.patterns.iter().position(Self::pattern_refutable)) {
+                Some(i) => {
+                    if i > 0 {
+                        return self.process(Self::move_to_front(&p, i), st);
                     }
-                    q.alts.truncate(1);
-                    return self.process(q, st);
+                }
+                None => {
+                    if p.alts.len() > 1 {
+                        let mut q = p.clone();
+                        let first = q.alts[0].idx;
+                        for o in &q.alts[1..] {
+                            st.overlaps.entry(o.idx).or_default().push(first);
+                        }
+                        q.alts.truncate(1);
+                        return self.process(q, st);
+                    }
                 }
             }
         }
