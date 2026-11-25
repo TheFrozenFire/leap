@@ -135,9 +135,10 @@ impl<C: Core> Elab<C> {
 
     pub(crate) fn with_ref<T>(&mut self, reference: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.retain_meta_traces()?;
+        self.log_refused_exponents()?;
         let outer = reference.head_pos().map(|_| std::mem::replace(&mut self.reference, reference.clone()));
         let mut result = f(self);
-        if let Err(error) = self.retain_meta_traces() { result = Err(error); }
+        if let Err(error) = self.retain_meta_traces().and_then(|()| self.log_refused_exponents()) { result = Err(error); }
         if let Err(Ex::Error(msg)) = &mut result {
             msg.set_ref(&self.reference);
             if let Err(error) = self.bind_meta_message(msg) { result = Err(error); }
@@ -228,6 +229,7 @@ impl<C: Core> Elab<C> {
     /// The end of the command: the messages of its snapshot tasks after its own (stock's frontend reports a
     /// command's snapshot tree in that order), all of them the module's; its errors.
     pub(crate) fn command_logged_errors(&mut self) -> Vec<String> {
+        let refused = self.log_refused_exponents();
         let reported = match self.messages.snapshot_tasks.take() {
             Some(tasks) => self.report_snapshot_tasks(tasks),
             None => Ok(()),
@@ -236,6 +238,9 @@ impl<C: Core> Elab<C> {
         let mut errors = self.messages.errors_since(0);
         if let Err(e) = reported {
             errors.push(format!("snapshot tasks: {e}"));
+        }
+        if let Err(e) = refused {
+            errors.push(format!("exponent warnings: {e:?}"));
         }
         let messages = std::mem::take(&mut self.messages);
         for line in Self::module_lines(&messages) {

@@ -132,6 +132,8 @@ impl HintSuggestion {
 pub enum InstanceNote {
     Text(&'static str),
     Lean(lean_rt::obj::Obj),
+    /// `elabNumLit`'s: the numeral and the type it is expected at.
+    Numeral(String, Expr),
 }
 
 impl std::fmt::Debug for InstanceNote {
@@ -139,6 +141,7 @@ impl std::fmt::Debug for InstanceNote {
         match self {
             Self::Text(s) => f.debug_tuple("Text").field(s).finish(),
             Self::Lean(_) => f.write_str("MessageData"),
+            Self::Numeral(v, e) => f.debug_tuple("Numeral").field(v).field(e).finish(),
         }
     }
 }
@@ -746,6 +749,8 @@ pub struct Opts {
     pub gen_ctor_idx: bool,
     /// `genSizeOf`
     pub gen_size_of: bool,
+    /// `genSizeOfSpec`
+    pub gen_size_of_spec: bool,
     /// `genInjectivity`
     pub gen_injectivity: bool,
     /// `bootstrap.genMatcherCode`
@@ -822,6 +827,7 @@ impl Default for Opts {
             trace_instance_name: false,
             gen_ctor_idx: true,
             gen_size_of: true,
+            gen_size_of_spec: true,
             gen_injectivity: true,
             bootstrap_gen_matcher_code: true,
             backward_linear_no_confusion_type: true,
@@ -926,6 +932,7 @@ impl Opts {
             "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
             "genCtorIdx" => self.gen_ctor_idx = on,
             "genSizeOf" => self.gen_size_of = on,
+            "genSizeOfSpec" => self.gen_size_of_spec = on,
             "genInjectivity" => self.gen_injectivity = on,
             "bootstrap.genMatcherCode" => self.bootstrap_gen_matcher_code = on,
             "backward.linearNoConfusionType" => self.backward_linear_no_confusion_type = on,
@@ -950,10 +957,13 @@ pub struct Heartbeats {
     counted: usize,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Timeout {
     Core,
     Synth,
+    /// `whnf`'s `withIncRecDepth` reached `maxRecDepth`: `whnf` returns its term unreduced and the next `tick` fails,
+    /// for its caller to raise Lean's runtime exception (`limit_error`).
+    RecDepth,
 }
 
 /// Lean's `throwMaxHeartbeat` message, at `site` for the limit `option` (`max` in thousands).
@@ -1044,6 +1054,9 @@ pub struct Saved {
     /// How many metavariables and universe metavariables existed: restoring undoes those made since.
     mvars: u32,
     lmvars: u32,
+    /// The length of `refused_exponents` for a state of `save`: Lean's `SavedState.restore` restores the message log,
+    /// `withNewMCtxDepth` only the metavariable context.
+    exponents: Option<usize>,
 }
 
 /// A state of the assignments that stays reachable while held, wherever the trail goes: a save point while the trail
@@ -1315,6 +1328,9 @@ pub struct Meta {
     pub hb: Heartbeats,
     pub synth: Box<synth::State>,
     pub(crate) trace_journal: trace::Journal,
+    /// The exponents `check_exponent` refused with a warning, in order, for the caller to log as Lean's
+    /// `checkExponent` does (`take_refused_exponents`).
+    refused_exponents: Vec<num_bigint::BigUint>,
     /// Namespaces whose scoped instances are active.
     pub active_ns: Vec<Name>,
     pub(crate) unification_hint_scope: crate::info::UnificationHintScopes,
@@ -1525,6 +1541,7 @@ impl Meta {
             hb: Heartbeats::default(),
             synth: Default::default(),
             trace_journal: Default::default(),
+            refused_exponents: Vec::new(),
             active_ns: Vec::new(),
             unification_hint_scope: Default::default(),
             hint_index: Default::default(),
@@ -2372,7 +2389,17 @@ impl Meta {
     }
     pub fn save(&self) -> Saved {
         Saved { trail: self.trail.len(), user_names: self.user_names.clone(), postponed: self.postponed.clone(), undo: self.undo_epoch,
-            mvars: self.mvars.len() as u32, lmvars: self.lmvars.len() as u32 }
+            mvars: self.mvars.len() as u32, lmvars: self.lmvars.len() as u32, exponents: Some(self.refused_exponents.len()) }
+    }
+    /// Lean's `checkExponent`: whether `n` is within `exponentiation.threshold`. A refused exponent with `warning`
+    /// waits in `refused_exponents` for its warning.
+    pub fn check_exponent(&mut self, n: &num_bigint::BigUint, warning: bool) -> bool {
+        if *n <= num_bigint::BigUint::from(self.opts.exponentiation_threshold) { return true; }
+        if warning { self.refused_exponents.push(n.clone()); }
+        false
+    }
+    pub fn take_refused_exponents(&mut self) -> Vec<num_bigint::BigUint> {
+        std::mem::take(&mut self.refused_exponents)
     }
     /// The metavariables the trail assigns or delay-assigns past the lowest point it went down to since `s` was
     /// saved, possibly repeated: among them every metavariable assigned now that was not when `s` was saved. `None`
@@ -2542,6 +2569,7 @@ impl Meta {
             self.whnf_memo = empty_whnf_memo();
         }
         self.user_names = s.user_names;
+        if let Some(n) = s.exponents { self.refused_exponents.truncate(n); }
     }
     fn snap_entries(&self, from: usize) -> Vec<SnapEntry> {
         let mut entries = Vec::with_capacity(self.trail.len() - from);
@@ -2563,7 +2591,7 @@ impl Meta {
     }
     /// The state of the declaration before any assignment, which every later state extends.
     pub fn origin(&self) -> Saved {
-        Saved { trail: 0, user_names: Default::default(), postponed: Vec::new(), undo: 0, mvars: 0, lmvars: 0 }
+        Saved { trail: 0, user_names: Default::default(), postponed: Vec::new(), undo: 0, mvars: 0, lmvars: 0, exponents: None }
     }
     /// Take `snap`, just returned by `snapshot(base)`, as the state's last level: the state is `base` extended by
     /// it, so that the next `snapshot` is a delta on it and a `goto` to it or past it replays nothing it holds.
@@ -2684,7 +2712,7 @@ impl Meta {
             chain.push(s);
         }
         let trail = if k == 0 { base.trail } else { self.snap_path.1[k - 1].1 };
-        self.go_to_trail(Saved { trail, user_names: base.user_names.clone(), postponed: base.postponed.clone(), undo: base.undo, mvars: base.mvars, lmvars: base.lmvars });
+        self.go_to_trail(Saved { trail, user_names: base.user_names.clone(), postponed: base.postponed.clone(), undo: base.undo, mvars: base.mvars, lmvars: base.lmvars, exponents: None });
         if k == 0 {
             self.snap_path = (base.trail, Vec::new());
         } else {
@@ -3049,7 +3077,7 @@ impl Meta {
     /// Start a fresh metavariable scope with read-only outer variables and no postponed levels.
     pub fn enter_depth_scope(&mut self) -> DepthScope {
         let saved = Saved { trail: self.trail.len(), user_names: self.user_names.clone(), postponed: self.take_postponed(), undo: self.undo_epoch,
-            mvars: self.mvars.len() as u32, lmvars: self.lmvars.len() as u32 };
+            mvars: self.mvars.len() as u32, lmvars: self.lmvars.len() as u32, exponents: None };
         let allow_level_assign = std::mem::replace(&mut self.allow_level_assign, false);
         self.depth += 1;
         DepthScope { saved, allow_level_assign }
