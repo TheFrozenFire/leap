@@ -2451,14 +2451,13 @@ fn retired_view<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: State, seen: usize) -> 
     visible.sort_by_key(|r| r.id);
     let module = rt.elab().module;
     let env_root = environment(rt, module)?;
-    let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
     let add = unsafe { ctor_get(p, 3) };
     let imported = unsafe { ctor_get(s.0, 0) };
     let mut st = unsafe { ctor_get(s.0, 1) };
     inc(st);
     for rec in &visible {
         let es = State(record_entries(rt, env_root.0, rec)?);
-        for e in entries_of(es.0, &name) {
+        for e in entries_of(es.0, unsafe { ctor_get(p, 1) }) {
             inc(e);
             inc(add);
             st = rt.apply(add, &[st, e])?;
@@ -3655,14 +3654,13 @@ fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
         let seen = rt.host.exts.scope_seen.get(&i).copied().unwrap_or(0);
         rt.host.exts.layered_bases.insert(i, (State::retain(s), taken, seen));
     }
-    let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
     let imported = unsafe { ctor_get(s, 0) };
     let mut st = unsafe { ctor_get(s, 1) };
     inc(st);
     let add = unsafe { ctor_get(p, 3) };
     for rec in &recs {
         let es = record_entries(rt, env, rec)?;
-        for e in entries_of(es, &name) {
+        for e in entries_of(es, unsafe { ctor_get(p, 1) }) {
             inc(e);
             inc(add);
             st = rt.apply(add, &[st, e])?;
@@ -3697,7 +3695,7 @@ fn sync_version<C: Core>(rt: &mut Rt<H<C>>, v: usize) -> R<()> {
     let mut held = Vec::new();
     let mut scoped = Vec::new();
     for i in indices {
-        let Some((p, name)) = record_taker(rt, i)? else { continue };
+        let Some((p, _)) = record_taker(rt, i)? else { continue };
         let mut through = marks.of(i);
         // A pinned state that is still the module's takes the records as the module's state: once, for every
         // diagnostic that pins it.
@@ -3717,7 +3715,7 @@ fn sync_version<C: Core>(rt: &mut Rt<H<C>>, v: usize) -> R<()> {
             }
             scoped.push((i, s));
         }
-        if through < now { held.push((i, p, name, through)); }
+        if through < now { held.push((i, p, through)); }
     }
     let keep_scoped = |rt: &mut Rt<H<C>>, scoped: Vec<(usize, O)>| for (i, s) in scoped {
         let caught_up = rt.host.exts.versions[v - 1][&i].clone();
@@ -3728,14 +3726,14 @@ fn sync_version<C: Core>(rt: &mut Rt<H<C>>, v: usize) -> R<()> {
         return Ok(());
     }
     let module = rt.elab().module;
-    let from = held.iter().map(|h| h.3).min().expect("an extension behind");
+    let from = held.iter().map(|h| h.2).min().expect("an extension behind");
     let recs = super::records_after(&rt.elab().m.st_ref().names.display(module), from);
     let env_root = environment(rt, module)?;
     for rec in &recs {
         let es = State(record_entries(rt, env_root.0, rec)?);
-        for (i, p, name, through) in &held {
+        for (i, p, through) in &held {
             if rec.id as usize <= *through { continue; }
-            let entries = entries_of(es.0, name);
+            let entries = entries_of(es.0, unsafe { ctor_get(*p, 1) });
             if entries.is_empty() { continue; }
             let s = rt.host.exts.versions[v - 1][i].clone();
             let add = unsafe { ctor_get(*p, 3) };
@@ -3770,11 +3768,12 @@ fn record_taker<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<(O, std::rc::R
     Ok(taker)
 }
 
-/// The entries (borrowed) of extension `name` among the `RecordEntry`s `es` (borrowed; an extension's name and its
-/// entry), as the extension's state adds them.
-fn entries_of(es: O, name: &str) -> Vec<O> {
+/// The entries (borrowed) of the extension named `name` (borrowed) among the `RecordEntry`s `es` (borrowed; an
+/// extension's name and its entry), as the extension's state adds them.
+fn entries_of(es: O, name: O) -> Vec<O> {
+    let name = unsafe { Ref::from_raw(name) };
     (0..unsafe { array_size(es) }).map(|k| unsafe { array_get(es, k) })
-        .filter(|&r| lean_rt::name::name_string(unsafe { ctor_get(r, 0) }) == name)
+        .filter(|&r| lean_rt::name::name_eq(unsafe { Ref::from_raw(ctor_get(r, 0)) }, name))
         .map(|r| unsafe { ctor_get(r, 1) })
         .collect()
 }
