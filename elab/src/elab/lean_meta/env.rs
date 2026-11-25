@@ -6006,10 +6006,12 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if aux.iter().any(|x| elab.has_sorry(x.ty) || elab.has_sorry(x.value)) && let Some(error) = warn_if_uses_sorry(rt, a)? {
         return Ok(error);
     }
-    // Attributes use the native declaration's equations, while realizations for an already visible
-    // declaration run in the attribute's context and keep their original proofs and export metadata.
+    // An attribute's realizations for a declaration the current command hides (its equations) are the native
+    // elaborator's. Realizations for an already visible declaration run in the attribute's context and keep their
+    // original proofs and export metadata, and the handler's own declarations (`mkAuxLemma`) are added as any
+    // command's.
     let older = rt.host.realizing.last().copied().flatten();
-    if let Some(attr) = rt.host.adds_native.clone().filter(|_| older.is_none()) {
+    if let Some(attr) = rt.host.adds_native.clone().filter(|_| rt.host.realizing.last() == Some(&None)) {
         let names: Vec<String> = aux.iter().map(|x| rt.elab().m.st_ref().names.display(x.name).to_string()).collect();
         let msg = format!("attribute {attr}: Lean's code adds {}, which must be the native elaborator's", names.join(", "));
         return super::boundary::meta_error(rt, &msg);

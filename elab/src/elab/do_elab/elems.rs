@@ -241,7 +241,7 @@ impl<C: Core> Elab<C> {
             if Self::find_mut_var(ctx, x).is_none() {
                 let s = self.m.st_ref().names.display(self.m.st_ref().names.erase_macro_scopes(x));
                 return self.with_ref(id, |_| err(format!(
-                    "Variable `{s}` cannot be mutated. Only variables declared using `let mut` can be mutated.\nIf you did not intend to mutate but define `{s}`, consider using `let {s}` instead"
+                    "Variable `{s}` cannot be mutated. Only variables declared using `let mut` can be mutated.\n      If you did not intend to mutate but define `{s}`, consider using `let {s}` instead"
                 )));
             }
         }
