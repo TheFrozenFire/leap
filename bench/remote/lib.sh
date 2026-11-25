@@ -689,7 +689,8 @@ budget_warn() {
 # its module's other outputs and trace (lake-hashes.lean checks both, with Lake's hash).
 kernel_verify_build() {
   local id=$1 project=$2 r
-  vm_rsync "$id" "$REMOTE_DIR/lake-hashes.lean" "$id:/home/agent/.local/lake-hashes.lean" || return 1
+  vm_rsync "$id" "$REMOTE_DIR/lake-hashes.lean" "$id:/home/agent/.local/lake-hashes.lean" ||
+    { say "$id: could not copy lake-hashes.lean for the cache check"; return 1; }
   r=$(vm_ssh "$id" bash -s -- "$project" <<'SH'
 p=$1 A=/home/agent/rk-lake/artifacts
 check() { /home/agent/.elan/toolchains/leanprover--lean4---v4.35.0/bin/lean --run /home/agent/.local/lake-hashes.lean "$@"; }
@@ -712,7 +713,7 @@ fi
 [ ! -d $p/.lake ] || echo "$restore" > $m
 echo "$bad $outs"
 SH
-) || return 1
+) || { say "$id: checking the kernel cache and $project's build outputs against their hashes failed"; return 1; }
   read -r bad outs <<< "$r"
   [ "$bad" = 0 ] || say "$id: removed $bad cache artifacts whose content does not match their names"
   [ "$outs" = 0 ] || say "$id: removed $outs build outputs of $project that differ from their .hash; Lake builds them again"
