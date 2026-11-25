@@ -1904,8 +1904,20 @@ impl<C: Core> Elab<C> {
                 t = self.m.st().instantiate1(b, h);
             }
             let body = self.elab_term_scoped(stx, Some(t), catch_postpone, false)?;
-            let body = self.ensure_has_type(Some(t), body)?;
-            self.m.mk_lambda(&xs, body)
+            // `elabImplicitLambdaAux`: `decorateErrorMessageWithLambdaImplicitVars` on what fails after the body.
+            match self.ensure_has_type(Some(t), body).and_then(|body| self.m.mk_lambda(&xs, body)) {
+                Err(Ex::Error(m)) if !xs.is_empty() => {
+                    use crate::meta::msg_data::MsgData;
+                    let mut parts = vec![MsgData::Captured(m), "\nthe following variables have been introduced by the implicit lambda feature".into()];
+                    for &x in &xs {
+                        let ty = self.m.infer(x)?;
+                        parts.push(MsgData::indent_d(crate::md![x, " : ", ty]));
+                    }
+                    parts.push("\nyou can disable implicit lambdas using `@` or writing a lambda expression with `{}` or `[]` binder annotations.".into());
+                    self.throw_msg(MsgData::Compose(parts))
+                }
+                r => r,
+            }
         })();
         self.m.set_lctx(saved);
         r.map(ImplicitLambda::Done)

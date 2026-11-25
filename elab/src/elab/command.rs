@@ -1192,6 +1192,7 @@ impl<C: Core> Elab<C> {
         }).collect::<R<_>>()?;
         let declaration_namespace = self.scope.ns;
         let before_aux = self.aux_decls.len();
+        let command_lctx = self.m.lctx();
         let r = (|| {
             for ((&user, a), d) in users.iter().zip(&mut attrs).zip(&ds) {
                 if d.kind() == self.k.coinductive && self.m.st_ref().names.has_macro_scopes(user) {
@@ -1359,7 +1360,12 @@ impl<C: Core> Elab<C> {
         for ((name, state), projs) in structures.iter().zip(projections) {
             self.enable_inductive_realizations(projs.into_iter())?;
             if state.class {
-                self.add_parent_instances(*name, state)?;
+                // `addParentInstances` in the structure's `finalize`, after the types' locals are gone.
+                let lctx = self.m.lctx();
+                self.m.set_lctx(command_lctx);
+                let added = self.add_parent_instances(*name, state);
+                self.m.set_lctx(lctx);
+                added?;
                 self.publish_pending_entries();
             }
             let mut docs = Vec::new();

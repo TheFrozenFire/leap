@@ -161,6 +161,10 @@ impl<C: Core> Elab<C> {
     pub(super) fn instance_decl(&mut self, c: &Syntax) -> R<Syntax> {
         let d = c.arg(1);
         if d.kind() != self.k.instance { return Ok(c.clone()); }
+        // `mkDefViewOfInstance`'s `toAttributeKind`, at the declaration.
+        if AttrKind::of(&d.arg(0)) == AttrKind::Scoped && self.scope.ns.is_anon() {
+            return self.with_ref(c, |_| err("Scoped attributes must be used inside namespaces"));
+        }
         let priority = if d.arg(2).nargs() > 0 { self.priority(&d.arg(2).arg(0).arg(3))? } else { 1000 };
         let numeral = Syntax::node(self.k.num, vec![Syntax::atom(&priority.to_string())]);
         let param = Syntax::node(self.k.null, vec![numeral]);
