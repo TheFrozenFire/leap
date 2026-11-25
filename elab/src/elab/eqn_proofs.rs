@@ -699,6 +699,7 @@ impl<C: Core> Elab<C> {
     /// Lean's reserved name actions for `n` when it is not a constant yet: realize the lemmas it names.
     pub(in crate::elab) fn realize_reserved(&mut self, n: Name) -> R<()> {
         if self.m.find(n).is_some() {
+            self.replay_realization_of(n);
             return Ok(());
         }
         match self.reserved_name(n) {
