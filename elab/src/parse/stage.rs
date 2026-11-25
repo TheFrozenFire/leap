@@ -32,9 +32,9 @@ pub fn main(args: &[String]) {
     let set = crate::build::deps::DependencySet::load(set);
     let layout = Layout::new(&set, export, project);
     let deps = out.join("deps");
-    let (dexport, dmeta) = set.view(&deps);
+    std::fs::create_dir_all(&deps).expect("create OUT/deps");
     let snap = deps.join("snap");
-    let _cache_lease = crate::build::driver::deps_snapshot(&dexport, &dmeta, &snap, export);
+    let _cache_lease = crate::build::driver::deps_snapshot(&set, &snap, export);
     let mut m = crate::load(snap.to_str().expect("a path in UTF-8"));
     let mut modules = crate::modules::Modules::load(&snap, &mut m.st.names, &m.env);
     for k in layout.deps..layout.names.len() {
