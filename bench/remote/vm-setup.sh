@@ -72,6 +72,8 @@ export PATH=$H/.local/remote-bin:$H/.elan/bin:$H/.cargo/bin:/usr/local/bin:/usr/
 # Every build on a VM is for one target, whichever processor the VM runs on (elab/build.sh sets the same).
 export RUSTFLAGS=-Ctarget-cpu=x86-64-v3
 SH
+# A worker's own VM (OWN=1, remote-run's REMOTE_VM) keeps its disk as the worker keeps it.
+[ "${OWN:-0}" != 1 ] || exit 0
 # Disk, so that the shared data fits a `large` VM's 147 GB: the kernel's base files of older kernel ABIs untouched for
 # a day (the gate rebuilds a missing one) and file-build cache entries untouched for two days.
 (
