@@ -671,6 +671,9 @@ impl<C: Core> Elab<C> {
                 me.file_declaration_add(std::slice::from_ref(c), &[name], r)
             });
             let r = r.and_then(|()| me.def_deriving(c, name)).map(|()| me.log_goals_accomplished_fork());
+            // The inner `elabCommand` of `expandNamespacedDeclaration` ends inside namespace `A`: its traces become
+            // messages there (`addTraceAsMessages`), in that naming context.
+            let r = if scope.is_some() { let flushed = me.add_traces_as_messages(source); r.and(flushed) } else { r };
             if let Some(scope) = scope {
                 let added = me.scope.local_attrs_since(locals);
                 me.scope = scope;
@@ -2555,7 +2558,10 @@ impl<C: Core> Elab<C> {
         }
         match (&found[..], &errs[..]) {
             ([], [e]) => self.with_ref(id, |_| Err(Ex::Error(e.clone()))),
-            ([], _) => self.with_ref(id, |_| err(format!("failed to open: {}", errs.iter().map(|e| e.text()).collect::<Vec<_>>().join("; ")))),
+            ([], _) => {
+                let texts: Vec<String> = errs.iter().map(|e| self.error_text(e).to_owned()).collect();
+                self.with_ref(id, |_| err(format!("failed to open: {}", texts.join("; "))))
+            }
             ([n], _) => Ok(*n),
             _ => {
                 use crate::meta::msg_data::MsgData;
