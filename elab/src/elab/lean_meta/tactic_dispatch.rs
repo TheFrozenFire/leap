@@ -45,10 +45,10 @@ impl<C: Core> Meta<C> {
         messages::run_frame(rt, stx, lctx, &[], |rt, spec| {
             let check = fun(rt, "Leap.checkTacticSyntaxDeprecation");
             rt.call_borrowing(check, &[spec as u64, bx(0) as u64])
-        }).map(drop).map_err(|Trap(t)| Ex::error(t))
+        }).map(drop)
     }
 
-    fn tactic_handler(&mut self, kind: &str, f: u32, core: bool, stx: &Stx, goals: &mut Goals) -> Result<Option<R<()>>, String> {
+    fn tactic_handler(&mut self, kind: &str, f: u32, core: bool, stx: &Stx, goals: &mut Goals) -> R<Option<R<()>>> {
         let caller = self.rt.host.sync.suspend();
         let core_state = self.rt.host.core_state.get();
         if let Some(s) = core_state { frame::take_macro_scope(s); }
@@ -154,7 +154,7 @@ impl<C: Core> Meta<C> {
     /// escape the search independently of ordinary errors from Lean handlers.
     fn run_entry(&mut self, kind: &str, decl: Name, h: Handler, stx: &Stx, goals: &mut Goals) -> R<Option<R<()>>> {
         let expansion = match h {
-            Handler::Tactic(f, core) => return self.tactic_handler(kind, f, core, stx, goals).map_err(Ex::error),
+            Handler::Tactic(f, core) => return self.tactic_handler(kind, f, core, stx, goals),
             Handler::Module(m) => Ok(self.rt.elab().expand_module_macro(&m, stx)),
             Handler::Macro(f, core) => match self.rt.elab().native_macro(decl) {
                 Some(native) => native(self.rt.elab(), stx),
@@ -203,7 +203,7 @@ impl<C: Core> Elab<C> {
             (0..array_size(out.0)).map(|i| syntax::native_name(&mut rt.host, array_get(out.0, i))).collect()
         });
         drop(meta);
-        result.map_err(|Trap(t)| Ex::error(t))
+        result
     }
 
     /// Lean's `findDeprecatedArg? env decl arg`'s new parameter: `None` when `arg` is no deprecated parameter of
@@ -234,7 +234,7 @@ impl<C: Core> Elab<C> {
                 (syntax::native_name(&mut rt.host, ctor_get(pair, 0)), new)
             }).collect::<Vec<_>>()
         });
-        let entries = result.map_err(|Trap(t)| Ex::error(t))?;
+        let entries = result?;
         meta.rt.host.deprecated_args.insert(decl, entries.clone());
         Ok(entries)
     }
@@ -251,6 +251,6 @@ impl<C: Core> Elab<C> {
         let Some(f) = meta.rt.find_str(decl) else { return err(format!("meta layer: no IR for {decl}")) };
         let result = meta.tactic_handler(decl, f, true, &Stx::missing(), goals);
         drop(meta);
-        result.map_err(Ex::error)?.unwrap_or_else(|| err(format!("unsupported syntax {decl}")))
+        result?.unwrap_or_else(|| err(format!("unsupported syntax {decl}")))
     }
 }

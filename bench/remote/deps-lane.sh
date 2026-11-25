@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# deps-lane.sh TREE OUT: build the dependency board for checkout TREE, resuming incomplete parts in OUT.
+# deps-lane.sh TREE OUT PART...: build the dependency board of parts PART... (core, small, mathlib, mathlib-all, lean)
+# for checkout TREE, resuming incomplete parts in OUT.
 set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
 tree=$(cd "$1" && pwd)
@@ -21,7 +22,7 @@ for item in revision generation; do
   fi
   printf '%s\n' "$value" > "$out/$item"
 done
-parts=(core mathlib small mathlib-all lean)
+parts=("${@:3}")
 printf '%s\n' "${parts[@]}" > "$out/parts.txt"
 start=$(date +%s)
 
@@ -42,12 +43,17 @@ part() {
   done
   echo "$p: exit $s, $(( $(date +%s) - t )) s" >> "$out/timing.txt"
 }
-# The xlarge parts take `deps` VMs (remote-run); mathlib, the Mathlib closure Aeneas end to end waits on, leases first.
-part core REMOTE_EXCLUSIVE=1 &
-part mathlib REMOTE_TYPE=xlarge REMOTE_PRIORITY=1 "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib" &
-part small REMOTE_EXCLUSIVE=1 &
-part mathlib-all REMOTE_TYPE=xlarge "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib-all" &
-part lean REMOTE_TYPE=xlarge &
+# mathlib, the Mathlib closure Aeneas end to end waits on, takes the `deps` VM (remote-run); the other xlarge parts
+# take `worker-xl` VMs.
+for p in "${parts[@]}"; do
+  case $p in
+    core | small) part "$p" REMOTE_EXCLUSIVE=1 & ;;
+    mathlib) part mathlib REMOTE_TYPE=xlarge REMOTE_PRIORITY=1 "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib" & ;;
+    mathlib-all) part mathlib-all REMOTE_TYPE=xlarge "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib-all" & ;;
+    lean) part lean REMOTE_TYPE=xlarge & ;;
+    *) echo "deps-lane.sh: no part $p" >&2; exit 2 ;;
+  esac
+done
 while [ -n "$(jobs -pr)" ]; do
   python3 -B "$board" "$out" --progress >/dev/null
   sleep 60
