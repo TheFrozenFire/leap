@@ -111,15 +111,19 @@ impl Equal {
 /// different values with equal fingerprints are a 128-bit collision; then a
 /// theorem redeclared with an identical statement and a different proof is a
 /// no-op rather than a conflicting duplicate, which installs nothing.
-pub fn fingerprint_of(input: &Input, e: Expr) -> Result<u128> {
-    let mut f = Fingerprints::default();
-    f.expr(input, e)
+pub fn fingerprint_of(input: &mut Input, e: Expr) -> Result<u128> {
+    let mut f = std::mem::take(&mut input.fingerprints);
+    let r = f.expr(input, e);
+    input.fingerprints = f;
+    r
 }
 
 /// Fingerprints by handle, each computed once per value: compound nodes need
 /// not be hash-consed, and a value's DAG can be exponentially smaller than its tree.
+/// The input keeps them from value to value while the handles and declaration
+/// identities they read stay as they are (`Input::forget_fingerprints`).
 #[derive(Default)]
-struct Fingerprints {
+pub(crate) struct Fingerprints {
     exprs: FxHashMap<Expr, u128>,
     levels: FxHashMap<u32, u128>,
     names: FxHashMap<Name, u128>,
@@ -336,14 +340,27 @@ fn hints_equal(a: Hints, b: Hints) -> bool {
 }
 
 impl Input {
+    /// Drop the value fingerprints kept so far: the handles or declaration
+    /// identities they read are changing.
+    pub(crate) fn forget_fingerprints(&mut self) {
+        self.fingerprints = Fingerprints::default();
+    }
+
     /// False denotes a fresh name. An occupied name must match every source
     /// field; partial blocks and conflicting names fail before any mutation.
-    pub(super) fn identical_redeclaration(&self, new: &Declaration) -> Result<bool> {
+    pub(super) fn identical_redeclaration(&mut self, new: &Declaration) -> Result<bool> {
+        let mut f = std::mem::take(&mut self.fingerprints);
+        let r = self.identical_redeclaration_with(&mut f, new);
+        self.fingerprints = f;
+        r
+    }
+
+    fn identical_redeclaration_with(&self, f: &mut Fingerprints, new: &Declaration) -> Result<bool> {
         if let Declaration::Inductive(block) = new {
             return self.identical_block(block);
         }
         if let Declaration::MutualDefinitions { defs, safety } = new {
-            return self.identical_mutual_definitions(defs, *safety);
+            return self.identical_mutual_definitions(f, defs, *safety);
         }
         let signature = match new {
             Declaration::Axiom { signature, .. }
@@ -394,7 +411,7 @@ impl Input {
                                 theorem: true,
                             }) => eq.expr(&self.t, *value, *old_value),
                             Some(Identity::Theorem { fingerprint }) => {
-                                fingerprint_of(self, *value).is_ok_and(|f| f == *fingerprint)
+                                f.expr(self, *value).is_ok_and(|f| f == *fingerprint)
                             }
                             _ => false,
                         }
@@ -430,7 +447,7 @@ impl Input {
     /// A block is new when none of its names is occupied, identical when every
     /// member matches an existing definition of the same safety, and an error
     /// otherwise.
-    fn identical_mutual_definitions(&self, defs: &[MutualDefinition], safety: Safety) -> Result<bool> {
+    fn identical_mutual_definitions(&self, f: &mut Fingerprints, defs: &[MutualDefinition], safety: Safety) -> Result<bool> {
         let names: Vec<Name> = defs.iter().map(|d| d.signature.name).collect();
         if crate::parse::has_duplicates(&names) {
             return Err(crate::error::duplicate_mutual(&self.env, &names));
@@ -446,7 +463,7 @@ impl Input {
             return Err("partially present mutual definition block".into());
         }
         for d in defs {
-            self.identical_redeclaration(&Declaration::Definition {
+            self.identical_redeclaration_with(f, &Declaration::Definition {
                 signature: d.signature.clone(),
                 value: d.value,
                 hints: d.hints,
