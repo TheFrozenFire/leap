@@ -100,6 +100,18 @@ pub(super) enum NativeAction {
 }
 
 impl NativeAction {
+    /// Whether the action shows Lean `MessageData` that Lean code made rather than the engine.
+    fn shows_lean_data(&self) -> bool {
+        let mut lean = false;
+        let mut check = |e: &crate::meta::ErrMsg| lean |= e.structure().is_some_and(StructuredMessage::is_lean_data);
+        match self {
+            Self::Throw(crate::meta::Msg::Data { data }) => data.for_each_captured(&mut check),
+            Self::Hint(message, _) => check(message),
+            Self::Text(_) | Self::Throw(_) | Self::Ambiguity(_) | Self::Rewrite { .. } => {}
+        }
+        lean
+    }
+
     fn roots(&self, st: &mut crate::env::Store) -> std::borrow::Cow<'_, [Expr]> {
         match self {
             Self::Throw(msg) => msg.roots(st),
@@ -232,6 +244,11 @@ impl StructuredMessage {
         Ok(())
     }
 
+    /// Whether the message is Lean code's `MessageData`, formatted in the context of the message that shows it.
+    fn is_lean_data(&self) -> bool {
+        matches!(&*self.0.borrow(), Diagnostic::Ready(_) | Diagnostic::Thrown(..))
+    }
+
     pub(super) fn needs_reader(&self) -> bool {
         matches!(&*self.0.borrow(), Diagnostic::Native(..))
     }
@@ -312,8 +329,19 @@ impl StructuredMessage {
             Diagnostic::Deferred(deferred) => deferred.clone(),
             _ => return Ok(()),
         };
+        // Lean's `MessageData` in the message names metavariables of Lean's whole context, in which Lean formats it
+        // (`addMessageContext`): the context has every metavariable Lean code has a name for.
+        let named = deferred.action.shows_lean_data().then(|| {
+            let hs = &rt.host.hs;
+            (hs.mvar_of.values().copied().collect::<Vec<_>>(), hs.lmvar_of.values().copied().collect::<Vec<_>>())
+        });
         let m = &mut rt.elab().m;
-        let roots = deferred.action.roots(m.st());
+        let mut roots = deferred.action.roots(m.st()).into_owned();
+        if let Some((exprs, levels)) = named {
+            let st = m.st();
+            roots.extend(exprs.into_iter().map(|j| st.mvar(j)));
+            roots.extend(levels.into_iter().map(|j| { let l = st.lv.mvar(j); st.sort(l) }));
+        }
         let ctx = m.project_diagnostic(&deferred.context, &roots);
         let recursive_locals = std::mem::replace(&mut rt.elab().aux_rec_decls, deferred.recursive_locals.clone());
         let context = (|| {
