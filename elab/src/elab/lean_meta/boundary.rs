@@ -62,6 +62,14 @@ impl NativeTermState {
         }
     }
 
+    /// Whether the elaborator's term state is still this one, as far as sharing tells (one it changed never is).
+    pub(super) fn holds<C: Core>(&self, el: &crate::elab::Elab<C>) -> bool {
+        self.pending == el.pending
+            && self.synth.ptr_eq(&el.synth)
+            && self.synth_refs.ptr_eq(&el.synth_refs)
+            && (self.level_errors.is_empty() && el.level_errors.is_empty() || self.level_errors.ptr_eq(&el.level_errors))
+    }
+
     pub(super) fn swap<C: Core>(mut self, el: &mut crate::elab::Elab<C>) -> Self {
         std::mem::swap(&mut self.pending, &mut el.pending);
         std::mem::swap(&mut self.synth, &mut el.synth);

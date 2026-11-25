@@ -233,7 +233,6 @@ impl DeclarationIndices {
         for id in self.reserved.min(count) as u32..count as u32 {
             if self.single.contains_key(&id) { continue; }
             if undone(id) {
-                crate::meta::dbg_probe(|| format!("undone-index {id} -> {}", counter.saturating_sub(1)));
                 self.single.insert(id, counter.saturating_sub(1));
             } else {
                 self.single.insert(id, counter);
@@ -1369,16 +1368,6 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
     for (k, d, old) in decls {
         let before = rt.host.hs.mvar_of.get(&NameKey(k)).copied();
         let undeclared = before.is_some_and(|j| !rt.elab().m.mdecl(j).declared());
-        if let (Some(path), Some(j)) = (std::env::var_os("LEAP_DEBUG_INDICES"), before) {
-            use std::io::Write as _;
-            let lean_index = unbx(unsafe { ctor_get(d, 6) });
-            let old_index = old.map(|o| unbx(unsafe { ctor_get(o, 6) }));
-            if redeclared(old, d, 6) || rt.host.sync.expr_indices.get(j) != Some(lean_index) {
-                let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
-                writeln!(f, "sync {} j {j} engine-index {:?} lean-index {lean_index} old-index {old_index:?} undeclared {undeclared}",
-                    name_string(k), rt.host.sync.expr_indices.get(j)).unwrap();
-            }
-        }
         if let Some(j) = before
             && !undeclared
             && !redeclared(old, d, 6)
@@ -1592,20 +1581,20 @@ pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<
     let m = with_counters(m, sync.expr_indices.reserve_step(exprs, counter, |i| el.m.undone_mvar(i)),
         sync.level_indices.reserve_step(levels, lcounter, |i| el.m.undone_lmvar(i)));
     let r = write_back_go(rt, m, roots)?;
-    if let Some(path) = std::env::var_os("LEAP_DEBUG_INDICES") {
-        use std::io::Write as _;
-        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
-        let (mut entries, mut removed) = (Vec::new(), false);
-        unsafe { super::phm::phm_diff(None, ctor_get(r, mctx::DECLS), &|x, y| lean_rt::name::name_eq(Ref::from_raw(x), Ref::from_raw(y)), &mut entries, &mut removed) };
-        let counter = unsafe { unbx(ctor_get(r, mctx::MVAR_COUNTER)) };
-        let mut seen: FxHashMap<usize, O> = FxHashMap::default();
-        for (k, d, _) in entries {
-            let index = unbx(unsafe { ctor_get(d, 6) });
-            if index >= counter { writeln!(f, "above-counter {} index {index} counter {counter}", name_string(k)).unwrap(); }
-            if let Some(o) = seen.insert(index, k) { writeln!(f, "dup index {index} {} {} counter {counter}", name_string(o), name_string(k)).unwrap(); }
-        }
-    }
-    if rt.host.sync.versions.last().expect("synchronized context").obj != r { record_now(rt, r); }
+    // A version stands for the engine's term state as well (restoring a context Lean saved brings back the pending
+    // synthetic metavariables it was saved with): a call that changed only the term state gives the caller a context
+    // of its own.
+    let current = rt.host.term_states.current;
+    let (el, sync) = rt.host.elab_and_sync();
+    let last = sync.versions.last().expect("synchronized context");
+    let new = if last.obj != r {
+        Some(r)
+    } else if last.pending.0 != current || !last.pending.1.holds(el) {
+        Some(unsafe { exclusive(r) })
+    } else {
+        None
+    };
+    let r = new.map_or(r, |r| { record_now(rt, r); r });
     if let Some(t) = t { rt.host.sync_instr += crate::instr::count() - t; }
     Ok(r)
 }
@@ -1682,8 +1671,6 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     let (mut counter, mut lcounter) = unsafe { (unbx(ctor_get(m, mctx::MVAR_COUNTER)), unbx(ctor_get(m, mctx::LMVAR_COUNTER))) };
     for &i in &decls {
         let index = rt.host.sync.expr_indices.declare(i, &mut counter);
-        let u = rt.elab().m.undone_mvar(i);
-        crate::meta::dbg_probe(|| format!("write {i} index {index} undone {u}"));
         m = add_decl(rt, m, i, index)?;
     }
     for &i in &decls {
