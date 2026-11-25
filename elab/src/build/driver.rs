@@ -136,7 +136,7 @@ impl Stages {
     }
 }
 
-pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>) {
+pub fn build(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>) {
     let startup = crate::instr::count_with_workers();
     let startup_cycles = crate::instr::cycles_with_workers();
     let recovery = Recovery::start();
@@ -156,8 +156,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pat
         instructions
     } else { 0 };
     let mut phase = crate::instr::raw();
-    let mut layout = Layout::new(export, project);
-    if crate::tactic_dump::enabled() { layout.stock_imports(&only[0]); }
+    let set = super::deps::DependencySet::load(deps_set);
+    let layout = Layout::new(&set, export, project);
     let selected = layout.closure(only);
     let stripe = Stripe::from_env();
     let (order, mut lane) = stripe.as_ref().map_or_else(
@@ -167,7 +167,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pat
     if stripe.is_some() && order.is_empty() { return; }
     let targets: Vec<_> = (layout.deps..layout.names.len()).filter(|&k| selected[k]).map(|k| layout.names[k].as_str()).collect();
     let deps = out.join("deps");
-    let (dexport, dmeta, visibility) = layout.deps_dirs(export, meta, &deps);
+    let (dexport, dmeta) = set.view(&deps);
+    let visibility = layout.project_visibility(export);
     let mut settings = super::options::resolve(project, lake_workspace, &deps, &targets);
     let roots: Vec<String> = layout.roots(&order).into_iter().map(str::to_owned).collect();
     std::fs::write(deps.join("roots.txt"), roots.iter().map(|n| format!("{n}\n")).collect::<String>()).expect("write roots.txt");
@@ -176,8 +177,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pat
     let snap = deps.join("snap");
     // Held to the end of the build, so that no other process prunes the snapshot meanwhile.
     let _cache_lease = deps_snapshot(&dexport, &dmeta, &snap, export);
-    // The dependencies' environment is the snapshot of their stock export, which its cache key identifies.
-    let base = *blake3::hash(_cache_lease.path.file_name().expect("a cache key").as_encoded_bytes()).as_bytes();
+    // The dependencies' environment is their dependency set's.
+    let base = set.key();
     let artifacts = super::artifacts::Artifacts::new(stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts), base, &layout);
     crate::elab::lean_meta::set_build_imports(&roots, &layout.names[layout.deps..]);
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
@@ -203,11 +204,16 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pat
         order.iter().map(|&k| k as u32));
     startup_phase("module visibility", &mut phase);
     let first_export_name = m.st.names.len();
-    let plan = bincode::serialize(&(&layout.names, &layout.imports, layout.deps)).expect("parser module plan");
+    let plan = bincode::serialize(&(&layout.names, &layout.imports, layout.deps, set.key())).expect("parser module plan");
     let export_key = super::cache::parser_plan(parse, &plan);
     let plan_cache = snap.join(format!("parser-plan-{export_key}.bin"));
     let mut pexport = crate::parse::cache::load_export(&plan_cache, &mut m.st.names).unwrap_or_else(|| {
-        let export = crate::parse::state::Export::load(parse.to_str().expect("parser export path"), &mut m.st.names);
+        // Stock's parser export gives the builtin state and the project's modules; the dependencies' parser entries
+        // are their artifacts'.
+        let mut export = crate::parse::state::Export::load(parse.to_str().expect("parser export path"), &mut m.st.names);
+        for (name, module) in set.parser_modules(&mut m.st.names) {
+            export.add(name, module);
+        }
         assert_eq!(super::cache::parser_plan(parse, &plan), export_key, "parser export changed while preparing its import plan");
         crate::parse::cache::save_export(&plan_cache, &m.st.names, first_export_name, export)
     });

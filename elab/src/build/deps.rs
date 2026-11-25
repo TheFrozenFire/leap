@@ -1,0 +1,115 @@
+//! A dependency set: the artifacts of the modules a build takes as its dependencies, in `artifacts/`, with
+//! `modules.txt`, one line per module in build order (its name and artifact hash), and `head.jsonl`, the toolchain's
+//! builtin elaboration entries (Lean's builtin simprocs), which every declaration sees. A build reads its
+//! dependencies from their artifacts alone: their constants, elaboration data, parser entries, visibility and import
+//! graph, and their kernel sections.
+use crate::artifact::{Artifact, Hash, Section};
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
+
+pub struct DependencySet {
+    pub dir: PathBuf,
+    /// The set's modules in build order.
+    pub artifacts: Vec<Artifact>,
+}
+
+impl DependencySet {
+    pub fn load(dir: &Path) -> DependencySet {
+        let manifest = std::fs::read_to_string(dir.join("modules.txt")).unwrap_or_else(|e| panic!("{}: {e}", dir.join("modules.txt").display()));
+        let store = dir.join("artifacts");
+        let artifacts = manifest.lines().map(|line| {
+            let (module, hash) = line.split_once(' ').unwrap_or_else(|| panic!("{}: a line is a module and its artifact hash", dir.display()));
+            let hash = crate::artifact::of_hex(hash).unwrap_or_else(|e| panic!("{module}: an artifact hash: {e}"));
+            let artifact = Artifact::open(&store, &hash).unwrap_or_else(|e| panic!("{module}: {e}"));
+            assert_eq!(artifact.header.module, module, "{}: modules.txt names {module} for artifact {}", dir.display(), crate::artifact::hex(&hash));
+            artifact
+        }).collect();
+        DependencySet { dir: dir.to_path_buf(), artifacts }
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.artifacts.iter().map(|a| a.header.module.as_str())
+    }
+
+    /// The set's identity: its modules' artifact hashes in build order.
+    pub fn key(&self) -> Hash {
+        let mut h = blake3::Hasher::new();
+        for a in &self.artifacts { h.update(&a.hash); }
+        *h.finalize().as_bytes()
+    }
+
+    /// Each module's imports, as build-order indices with `imports.txt`'s flags: its header's direct imports.
+    pub fn imports(&self) -> Vec<Vec<(usize, String)>> {
+        let index: rustc_hash::FxHashMap<&str, usize> = self.names().enumerate().map(|(k, n)| (n, k)).collect();
+        self.artifacts.iter().enumerate().map(|(k, a)| a.header.direct.iter().map(|d| {
+            let j = *index.get(d.module.as_str()).unwrap_or_else(|| panic!("{} imports {}, which its dependency set lacks", a.header.module, d.module));
+            assert!(j < k, "{} imports {}, which comes later in its dependency set", a.header.module, d.module);
+            let flags = [(d.public, 'p'), (d.all, 'a'), (d.meta, 'm')].into_iter().filter(|(on, _)| *on).map(|(_, c)| c).collect();
+            (j, flags)
+        }).collect()).collect()
+    }
+
+    /// The dependencies' export and elaboration data under `dir` (`export/`, `meta/`) in build order, as the snapshot
+    /// reads them: each module's constants section as `k.bin` and its records section as `k.jsonl`, with
+    /// `modules.txt`, `imports.txt`, `visibility.jsonl` (each module's visibility, from its module data) and
+    /// `head.jsonl`.
+    pub fn view(&self, dir: &Path) -> (PathBuf, PathBuf) {
+        let (e, m) = (dir.join("export"), dir.join("meta"));
+        for d in [&e, &m] {
+            let _ = std::fs::remove_dir_all(d);
+            std::fs::create_dir_all(d).expect("create");
+        }
+        fn section(a: &Artifact, s: Section) -> &[u8] { a.section(s).unwrap_or_else(|err| panic!("{}: {err}", a.header.module)) }
+        let mut visibility = BufWriter::new(std::fs::File::create(e.join("visibility.jsonl")).expect("create dependency visibility"));
+        for (k, a) in self.artifacts.iter().enumerate() {
+            std::fs::write(e.join(format!("{k}.bin")), section(a, Section::Constants)).expect("write constants");
+            std::fs::write(m.join(format!("{k}.jsonl")), section(a, Section::Records)).expect("write records");
+            let data: serde_json::Value = serde_json::from_slice(section(a, Section::Module)).expect("module data");
+            writeln!(visibility, "{}", data["visibility"]).expect("write dependency visibility");
+        }
+        visibility.flush().expect("write dependency visibility");
+        let modules: String = self.names().map(|n| format!("{n}\n")).collect();
+        for d in [&e, &m] {
+            std::fs::write(d.join("modules.txt"), &modules).expect("write");
+        }
+        let imports: String = self.imports().iter()
+            .map(|is| is.iter().map(|(j, f)| format!("{j}{f}")).collect::<Vec<_>>().join(" ") + "\n").collect();
+        std::fs::write(e.join("imports.txt"), imports).expect("write");
+        std::fs::write(e.join("export-format"), format!("leap-artifact-{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).expect("write export format");
+        std::fs::copy(self.dir.join("head.jsonl"), m.join("head.jsonl")).expect("copy head.jsonl");
+        (e, m)
+    }
+
+    /// The parser entries of the set's modules, as the parser export has a module's.
+    pub fn parser_modules(&self, names: &mut crate::name::Names) -> Vec<(String, crate::parse::state::Module)> {
+        self.artifacts.iter().map(|a| {
+            let data: super::driver::ModuleData = serde_json::from_slice(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module))).expect("module data");
+            let entries = data.parser.as_array().expect("parser entries").iter()
+                .map(|entry| crate::parse::state::entry_of(names, entry).expect("parser entry")).collect();
+            (a.header.module.clone(), crate::parse::state::Module { imports: data.imports, entries })
+        }).collect()
+    }
+
+    /// Write the dependency set `dir`: the set `base` (none for a build without dependencies) followed by `modules`,
+    /// each a module and its artifact in `store`, with `head` as its `head.jsonl`. Artifacts are hard links.
+    pub fn write(dir: &Path, base: Option<&DependencySet>, store: &Path, modules: &[(String, Hash)], head: &Path) {
+        let artifacts = dir.join("artifacts");
+        std::fs::create_dir_all(&artifacts).expect("create the dependency set");
+        let mut manifest = String::new();
+        let link = |from: &Path, hash: &Hash| {
+            let to = crate::artifact::path(&artifacts, hash);
+            if !to.exists() { std::fs::hard_link(from, &to).unwrap_or_else(|e| panic!("{}: {e}", to.display())); }
+        };
+        for a in base.into_iter().flat_map(|b| &b.artifacts) {
+            link(&a.path, &a.hash);
+            manifest.push_str(&format!("{} {}\n", a.header.module, crate::artifact::hex(&a.hash)));
+        }
+        for (module, hash) in modules {
+            link(&crate::artifact::path(store, hash), hash);
+            manifest.push_str(&format!("{module} {}\n", crate::artifact::hex(hash)));
+        }
+        std::fs::copy(head, dir.join("head.jsonl")).expect("copy head.jsonl");
+        std::fs::write(dir.join("modules.txt"), manifest).expect("write the dependency set's modules.txt");
+        DependencySet::load(dir);
+    }
+}

@@ -46,15 +46,16 @@ fn command() {
         Some("kernel-worker") => kernel::worker::serve(),
         Some("native-env") => elab::lean_meta::native_env(&args[2..]),
         Some("tactic-dump") => {
-            // tactic-dump PROJECT EXPORT META PARSE OUT MODULE START END [--parser-bootstrap EXPORT] [TRACE…]
+            // tactic-dump PROJECT DEPS EXPORT META PARSE OUT MODULE START END [--parser-bootstrap EXPORT] [TRACE…]:
+            // MODULE's tactic trace, over the dependency set DEPS, which holds the modules MODULE imports.
             lean_rt::obj::prepare_file_build_allocator();
             let p = |i: usize| std::path::Path::new(&args[i]);
-            let (bootstrap, traces) = match &args[10..] {
+            let (bootstrap, traces) = match &args[11..] {
                 [flag, dir, traces @ ..] if flag == "--parser-bootstrap" => (Some(std::path::Path::new(dir)), traces),
                 traces => (None, traces),
             };
-            tactic_dump::init(&build::layout::source(p(2), &args[7]), p(6), args[8].parse().expect("START"), args[9].parse().expect("END"), traces);
-            build::driver::build(p(2), p(3), p(4), p(5), p(6), &args[7..8], bootstrap, None);
+            tactic_dump::init(&build::layout::source(p(2), &args[8]), p(7), args[9].parse().expect("START"), args[10].parse().expect("END"), traces);
+            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7), &args[8..9], bootstrap, None);
         }
         Some("measure-memory") => {
             assert!(args.len() >= 4, "measure-memory OUT PROGRAM [ARG…]");
@@ -68,11 +69,12 @@ fn command() {
         }
         Some("build-worker") => {
             lean_rt::obj::prepare_file_build_allocator();
-            // build PROJECT EXPORT META PARSE OUT [--parser-bootstrap EXPORT] [MODULE…]: build every module of
-            // the project checked out at PROJECT, or the named ones and the project modules they import (build/driver.rs).
+            // build PROJECT DEPS EXPORT META PARSE OUT [--parser-bootstrap EXPORT] [MODULE…]: build every module of
+            // the project checked out at PROJECT over the dependency set DEPS, or the named ones and the project
+            // modules they import (build/driver.rs).
             let p = |i: usize| std::path::Path::new(&args[i]);
-            let t = build::targets(&args[7..]);
-            build::driver::build(p(2), p(3), p(4), p(5), p(6), &t.only, t.parser_bootstrap, t.lake_workspace);
+            let t = build::targets(&args[8..]);
+            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7), &t.only, t.parser_bootstrap, t.lake_workspace);
         }
         Some("equiv") => {
             // equiv STOCK.bin OURS.bin [STOCK.jsonl OURS.jsonl]
@@ -240,7 +242,8 @@ fn command() {
             pretty::check::main(&args[2..]);
         }
         Some("parse-stage") => {
-            // parse-stage PROJECT EXPORT META STOCK OUT: the parse stage of a file build against stock's trees.
+            // parse-stage PROJECT DEPS EXPORT STOCK OUT: the parse stage of a file build over the dependency set DEPS,
+            // against stock's trees.
             parse::stage::main(&args[2..]);
         }
         Some("syntax-check") => {

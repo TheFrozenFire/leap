@@ -27,11 +27,12 @@ use std::rc::Rc;
 
 pub fn main(args: &[String]) {
     let p = |i: usize| Path::new(&args[i]);
-    let (project, export, meta, stock, out) = (p(0), p(1), p(2), p(3), p(4));
+    let (project, set, export, stock, out) = (p(0), p(1), p(2), p(3), p(4));
     std::fs::create_dir_all(out).expect("create OUT");
-    let layout = Layout::new(export, project);
+    let set = crate::build::deps::DependencySet::load(set);
+    let layout = Layout::new(&set, export, project);
     let deps = out.join("deps");
-    let (dexport, dmeta, _) = layout.deps_dirs(export, meta, &deps);
+    let (dexport, dmeta) = set.view(&deps);
     let snap = deps.join("snap");
     let _cache_lease = crate::build::driver::deps_snapshot(&dexport, &dmeta, &snap, export);
     let mut m = crate::load(snap.to_str().expect("a path in UTF-8"));
