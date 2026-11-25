@@ -27,12 +27,10 @@ pub const INDEX_SYMBOL: &str = "leap_native_index";
 pub const SLOT_WORDS: usize = 4;
 
 /// An external object's header `other` byte when it carries what the host knows of it as a constructor value
-/// (`crate::obj::alloc_external_fields`): its tag plus one at byte `EXTERNAL_TAG_OFFSET` and up to `EXTERNAL_FIELD_COUNT`
-/// of its fields from byte `EXTERNAL_FIELDS_OFFSET`, each borrowed from the host, 0 where it knows none. Native code
+/// (`crate::obj::alloc_external_fields`): its tag plus one at byte `layout::EXTERNAL_TAG` and up to `EXTERNAL_FIELD_COUNT`
+/// of its fields from byte `layout::EXTERNAL_FIELDS`, each borrowed from the host, 0 where it knows none. Native code
 /// reads them without calling the host.
 pub const EXTERNAL_FIELDS: u8 = 2;
-pub const EXTERNAL_TAG_OFFSET: usize = 24;
-pub const EXTERNAL_FIELDS_OFFSET: usize = 32;
 pub const EXTERNAL_FIELD_COUNT: usize = 4;
 
 /// What native code is passed: the field offsets are part of the calling convention (`lean-native` emits them).

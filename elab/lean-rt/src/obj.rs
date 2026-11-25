@@ -7,6 +7,7 @@
 use num_bigint::BigInt;
 use std::alloc::{Layout, alloc, dealloc};
 use std::ptr;
+use crate::layout;
 
 #[repr(C)]
 pub struct Header {
@@ -546,7 +547,7 @@ pub unsafe fn ctor_num_objs(o: O) -> usize {
 }
 #[inline(always)]
 pub unsafe fn ctor_objs(o: O) -> *mut O {
-    unsafe { (o as *mut u8).add(8) as *mut O }
+    unsafe { (o as *mut u8).add(layout::HEADER as usize) as *mut O }
 }
 #[inline(always)]
 pub unsafe fn ctor_get(o: O, i: usize) -> O {
@@ -581,26 +582,26 @@ pub unsafe fn alloc_array(size: usize, cap: usize) -> O {
     unsafe {
         let o = raw_alloc(24 + 8 * cap);
         init(o, ARRAY, 0, 0);
-        *((o as *mut u8).add(8) as *mut usize) = size;
-        *((o as *mut u8).add(16) as *mut usize) = cap;
+        *((o as *mut u8).add(layout::ARRAY_SIZE as usize) as *mut usize) = size;
+        *((o as *mut u8).add(layout::ARRAY_CAPACITY as usize) as *mut usize) = cap;
         o
     }
 }
 #[inline(always)]
 pub unsafe fn array_size(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(8) as *const usize) }
+    unsafe { *((o as *mut u8).add(layout::ARRAY_SIZE as usize) as *const usize) }
 }
 #[inline(always)]
 pub unsafe fn set_array_size(o: O, n: usize) {
-    unsafe { *((o as *mut u8).add(8) as *mut usize) = n }
+    unsafe { *((o as *mut u8).add(layout::ARRAY_SIZE as usize) as *mut usize) = n }
 }
 #[inline(always)]
 pub unsafe fn array_cap(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(16) as *const usize) }
+    unsafe { *((o as *mut u8).add(layout::ARRAY_CAPACITY as usize) as *const usize) }
 }
 #[inline(always)]
 pub unsafe fn array_data(o: O) -> *mut O {
-    unsafe { (o as *mut u8).add(24) as *mut O }
+    unsafe { (o as *mut u8).add(layout::ARRAY_DATA as usize) as *mut O }
 }
 #[inline(always)]
 pub unsafe fn array_get(o: O, i: usize) -> O {
@@ -612,14 +613,14 @@ pub unsafe fn alloc_sarray(elem: usize, size: usize, cap: usize) -> O {
     unsafe {
         let o = raw_alloc(24 + elem * cap);
         init(o, SCALAR_ARRAY, elem as u8, 0);
-        *((o as *mut u8).add(8) as *mut usize) = size;
-        *((o as *mut u8).add(16) as *mut usize) = cap;
+        *((o as *mut u8).add(layout::ARRAY_SIZE as usize) as *mut usize) = size;
+        *((o as *mut u8).add(layout::ARRAY_CAPACITY as usize) as *mut usize) = cap;
         o
     }
 }
 #[inline(always)]
 pub unsafe fn sarray_data(o: O) -> *mut u8 {
-    unsafe { (o as *mut u8).add(24) }
+    unsafe { (o as *mut u8).add(layout::ARRAY_DATA as usize) }
 }
 
 /// A string object for `s`, with capacity `cap` bytes (at least `s.len() + 1`).
@@ -632,10 +633,10 @@ unsafe fn init_string(o: O, s: &[u8], cap: usize, len_chars: usize) {
     unsafe {
         init(o, STRING, 0, 0);
         let p = o as *mut u8;
-        *(p.add(8) as *mut usize) = s.len() + 1;
-        *(p.add(16) as *mut usize) = cap;
-        *(p.add(24) as *mut usize) = len_chars;
-        ptr::copy_nonoverlapping(s.as_ptr(), p.add(32), s.len());
+        *(p.add(layout::STRING_SIZE as usize) as *mut usize) = s.len() + 1;
+        *(p.add(layout::STRING_CAPACITY as usize) as *mut usize) = cap;
+        *(p.add(layout::STRING_LENGTH as usize) as *mut usize) = len_chars;
+        ptr::copy_nonoverlapping(s.as_ptr(), p.add(layout::STRING_DATA as usize), s.len());
         *p.add(32 + s.len()) = 0;
     }
 }
@@ -660,7 +661,7 @@ pub fn mk_cached_string(s: &str) -> O {
 pub unsafe fn str_bytes<'a>(o: O) -> &'a [u8] {
     unsafe {
         let p = o as *mut u8;
-        std::slice::from_raw_parts(p.add(32), *(p.add(8) as *const usize) - 1)
+        std::slice::from_raw_parts(p.add(layout::STRING_DATA as usize), *(p.add(layout::STRING_SIZE as usize) as *const usize) - 1)
     }
 }
 #[inline(always)]
@@ -669,15 +670,15 @@ pub unsafe fn str_ref<'a>(o: O) -> &'a str {
 }
 #[inline(always)]
 pub unsafe fn str_size(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(8) as *const usize) }
+    unsafe { *((o as *mut u8).add(layout::STRING_SIZE as usize) as *const usize) }
 }
 #[inline(always)]
 pub unsafe fn str_cap(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(16) as *const usize) }
+    unsafe { *((o as *mut u8).add(layout::STRING_CAPACITY as usize) as *const usize) }
 }
 #[inline(always)]
 pub unsafe fn str_len(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(24) as *const usize) }
+    unsafe { *((o as *mut u8).add(layout::STRING_LENGTH as usize) as *const usize) }
 }
 
 /// A closure of `arity` arguments of which `fixed` are given; `fun` is the interpreter's function id.
@@ -686,27 +687,27 @@ pub unsafe fn alloc_closure(fun: usize, arity: u16, fixed: u16) -> O {
         let o = raw_alloc(24 + 8 * fixed as usize);
         init(o, CLOSURE, 0, 0);
         let p = o as *mut u8;
-        *(p.add(8) as *mut usize) = fun;
-        *(p.add(16) as *mut u16) = arity;
-        *(p.add(18) as *mut u16) = fixed;
+        *(p.add(layout::CLOSURE_FUN as usize) as *mut usize) = fun;
+        *(p.add(layout::CLOSURE_ARITY as usize) as *mut u16) = arity;
+        *(p.add(layout::CLOSURE_FIXED as usize) as *mut u16) = fixed;
         o
     }
 }
 #[inline(always)]
 pub unsafe fn closure_fun(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(8) as *const usize) }
+    unsafe { *((o as *mut u8).add(layout::CLOSURE_FUN as usize) as *const usize) }
 }
 #[inline(always)]
 pub unsafe fn closure_arity(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(16) as *const u16) as usize }
+    unsafe { *((o as *mut u8).add(layout::CLOSURE_ARITY as usize) as *const u16) as usize }
 }
 #[inline(always)]
 pub unsafe fn closure_fixed(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(18) as *const u16) as usize }
+    unsafe { *((o as *mut u8).add(layout::CLOSURE_FIXED as usize) as *const u16) as usize }
 }
 #[inline(always)]
 pub unsafe fn closure_args(o: O) -> *mut O {
-    unsafe { (o as *mut u8).add(24) as *mut O }
+    unsafe { (o as *mut u8).add(layout::CLOSURE_ARGS as usize) as *mut O }
 }
 
 const CELL_CONTEXT: u8 = 0xc7;
@@ -719,32 +720,32 @@ pub unsafe fn alloc_cell(tag: u8, v: O, f: O) -> O {
     unsafe {
         let o = raw_alloc(32);
         init(o, tag, CELL_CONTEXT, 32);
-        *((o as *mut u8).add(8) as *mut O) = v;
-        *((o as *mut u8).add(16) as *mut O) = f;
-        *((o as *mut u8).add(24) as *mut usize) = 0;
+        *((o as *mut u8).add(layout::CELL_VALUE as usize) as *mut O) = v;
+        *((o as *mut u8).add(layout::CELL_FUN as usize) as *mut O) = f;
+        *((o as *mut u8).add(layout::CELL_CONTEXT as usize) as *mut usize) = 0;
         o
     }
 }
 #[inline(always)]
 pub unsafe fn cell_context(o: O) -> usize {
     unsafe {
-        if (*o).other == CELL_CONTEXT { *((o as *mut u8).add(24) as *const usize) }
+        if (*o).other == CELL_CONTEXT { *((o as *mut u8).add(layout::CELL_CONTEXT as usize) as *const usize) }
         else { ESCAPED_CONTEXT }
     }
 }
 #[inline(always)]
 pub unsafe fn set_cell_context(o: O, context: usize) {
     unsafe {
-        if (*o).other == CELL_CONTEXT { *((o as *mut u8).add(24) as *mut usize) = context; }
+        if (*o).other == CELL_CONTEXT { *((o as *mut u8).add(layout::CELL_CONTEXT as usize) as *mut usize) = context; }
     }
 }
 #[inline(always)]
 pub unsafe fn cell_val(o: O) -> *mut O {
-    unsafe { (o as *mut u8).add(8) as *mut O }
+    unsafe { (o as *mut u8).add(layout::CELL_VALUE as usize) as *mut O }
 }
 #[inline(always)]
 pub unsafe fn cell_fun(o: O) -> *mut O {
-    unsafe { (o as *mut u8).add(16) as *mut O }
+    unsafe { (o as *mut u8).add(layout::CELL_FUN as usize) as *mut O }
 }
 
 /// An external object: a kind and a payload, both chosen by the host (store handles).
@@ -752,8 +753,8 @@ pub unsafe fn alloc_external(kind: usize, data: usize) -> O {
     unsafe {
         let o = raw_alloc(24);
         init(o, EXTERNAL, 0, 24);
-        *((o as *mut u8).add(8) as *mut usize) = kind;
-        *((o as *mut u8).add(16) as *mut usize) = data;
+        *((o as *mut u8).add(layout::EXTERNAL_KIND as usize) as *mut usize) = kind;
+        *((o as *mut u8).add(layout::EXTERNAL_DATA as usize) as *mut usize) = data;
         o
     }
 }
@@ -761,18 +762,18 @@ pub unsafe fn alloc_external(kind: usize, data: usize) -> O {
 const EXTERNAL_OWNED: u8 = 1;
 static EXTERNAL_FINALIZERS: [std::sync::atomic::AtomicUsize; 256] =
     [const { std::sync::atomic::AtomicUsize::new(0) }; 256];
-use crate::native::{EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT, EXTERNAL_FIELDS_OFFSET, EXTERNAL_TAG_OFFSET};
+use crate::native::{EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
 
 /// An `EXTERNAL_FIELDS` external (`native::EXTERNAL_FIELDS`) of constructor tag `tag`, with no fields known yet.
 pub unsafe fn alloc_external_fields(kind: usize, data: usize, tag: usize) -> O {
-    let size = EXTERNAL_FIELDS_OFFSET + 8 * EXTERNAL_FIELD_COUNT;
+    let size = layout::EXTERNAL_FIELDS as usize + 8 * EXTERNAL_FIELD_COUNT;
     unsafe {
         let o = raw_alloc(size);
         init(o, EXTERNAL, EXTERNAL_FIELDS, size as u16);
         *((o as *mut u8).add(8) as *mut usize) = kind;
         *((o as *mut u8).add(16) as *mut usize) = data;
-        *((o as *mut u8).add(EXTERNAL_TAG_OFFSET) as *mut usize) = tag + 1;
-        for i in 0..EXTERNAL_FIELD_COUNT { *((o as *mut u8).add(EXTERNAL_FIELDS_OFFSET + 8 * i) as *mut usize) = 0; }
+        *((o as *mut u8).add(layout::EXTERNAL_TAG as usize) as *mut usize) = tag + 1;
+        for i in 0..EXTERNAL_FIELD_COUNT { *((o as *mut u8).add(layout::EXTERNAL_FIELDS as usize + 8 * i) as *mut usize) = 0; }
         o
     }
 }
@@ -782,7 +783,7 @@ pub unsafe fn alloc_external_fields(kind: usize, data: usize, tag: usize) -> O {
 pub unsafe fn set_external_field(o: O, i: usize, v: O) {
     unsafe {
         if (*o).other == EXTERNAL_FIELDS && i < EXTERNAL_FIELD_COUNT {
-            *((o as *mut u8).add(EXTERNAL_FIELDS_OFFSET + 8 * i) as *mut usize) = v as usize;
+            *((o as *mut u8).add(layout::EXTERNAL_FIELDS as usize + 8 * i) as *mut usize) = v as usize;
         }
     }
 }
@@ -792,7 +793,7 @@ pub unsafe fn set_external_field(o: O, i: usize, v: O) {
 pub unsafe fn clear_external_fields(o: O) {
     unsafe {
         if (*o).other == EXTERNAL_FIELDS {
-            for i in 0..EXTERNAL_FIELD_COUNT { *((o as *mut u8).add(EXTERNAL_FIELDS_OFFSET + 8 * i) as *mut usize) = 0; }
+            for i in 0..EXTERNAL_FIELD_COUNT { *((o as *mut u8).add(layout::EXTERNAL_FIELDS as usize + 8 * i) as *mut usize) = 0; }
         }
     }
 }
@@ -803,7 +804,7 @@ pub unsafe fn clear_external_fields(o: O) {
 pub unsafe fn retire_external_fields(o: O) {
     unsafe {
         if (*o).other == EXTERNAL_FIELDS {
-            *((o as *mut u8).add(EXTERNAL_TAG_OFFSET) as *mut usize) = 0;
+            *((o as *mut u8).add(layout::EXTERNAL_TAG as usize) as *mut usize) = 0;
             clear_external_fields(o);
         }
     }
@@ -821,11 +822,11 @@ pub unsafe fn alloc_external_owned(kind: usize, data: usize, finalize: unsafe fn
 }
 #[inline(always)]
 pub unsafe fn external_kind(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(8) as *const usize) }
+    unsafe { *((o as *mut u8).add(layout::EXTERNAL_KIND as usize) as *const usize) }
 }
 #[inline(always)]
 pub unsafe fn external_data(o: O) -> usize {
-    unsafe { *((o as *mut u8).add(16) as *const usize) }
+    unsafe { *((o as *mut u8).add(layout::EXTERNAL_DATA as usize) as *const usize) }
 }
 
 /// A big number (`Nat` beyond `2^63 - 1`, `Int` beyond 32 bits).
