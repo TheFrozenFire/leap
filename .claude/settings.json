@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "case \"$CLAUDE_PROJECT_DIR\" in */kp-wt/*) ;; *) cat \"$HOME/code/leap-scratch/handoff/WORKER-RULES.md\" 2>/dev/null ;; esac"
+          }
+        ]
+      }
+    ]
+  }
+}
