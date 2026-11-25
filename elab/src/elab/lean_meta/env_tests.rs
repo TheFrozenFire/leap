@@ -584,3 +584,73 @@ fn check_diagnostic_records(outside: bool) {
     assert_eq!(in_diagnostic, present, "{name} in the diagnostic's environment");
     rt.host.set_test_elab(std::ptr::null_mut());
 }
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn a_version_takes_records_after_the_registry_replaces_the_extension_descriptor() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(check_replaced_descriptor).unwrap().join().unwrap();
+}
+
+/// A version's state of an extension takes the module's records with the extension's descriptor after the registry of
+/// persistent extensions replaced the descriptor and released the one a version took records with before.
+fn check_replaced_descriptor() {
+    type Native = crate::meta::Meta;
+    super::super::set_imports(&["Lean".into()]);
+    let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
+    let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+    elab.in_file = true;
+    layer.rt.host.set_test_elab(&mut elab);
+    let rt = &mut layer.rt;
+    let module = rt.elab().module;
+    let is_aux = super::super::fun(rt, "Lean.isAuxRecursor");
+    let log = |rt: &mut Rt<H<Native>>, name: &str| {
+        let name = rt.elab().m.st().names.of(name);
+        let r = crate::record::Record::Tag(crate::record::Tag::AuxRecursor, name);
+        let module = rt.elab().m.st_ref().names.display(module).to_string();
+        super::super::log_record(|| module, &r, crate::record::MODULE_LAYER);
+    };
+    let holds = |rt: &mut Rt<H<Native>>, env: O, name: &str| {
+        let name = lean_rt::images::mk_name(name);
+        let held = rt.call_borrowing(is_aux, &[env as u64, name as u64]).unwrap();
+        dec(name);
+        held
+    };
+    // The registry's descriptor of extension `i` replaced by a copy only the registry holds, and the registry's array
+    // before released.
+    let replace = |rt: &mut Rt<H<Native>>, i: usize| unsafe {
+        let r = rt.call(rt.host.fns.pexts_ref, &[]).unwrap() as O;
+        let registry = *cell_val(r);
+        let k = (0..array_size(registry)).find(|&k| ext_idx(ctor_get(array_get(registry, k), 0)) == i).expect("the descriptor");
+        let old = array_get(registry, k);
+        let fields: Vec<O> = (0..ctor_num_objs(old)).map(|f| { let o = ctor_get(old, f); inc(o); o }).collect();
+        let copy = mk(tag(old), &fields, 0);
+        inc(registry);
+        let next = lean_rt::prims::array::exclusive(registry, 0);
+        assert_ne!(next, registry);
+        dec(*array_data(next).add(k));
+        *array_data(next).add(k) = copy;
+        *cell_val(r) = next;
+        dec(registry);
+        // The registry the extensions' descriptors are read from now, which releases the one before.
+        assert_eq!(persistent_ext(rt, i).unwrap(), Some(copy));
+    };
+    let env_root = environment(rt, module).unwrap();
+    let absent = holds(rt, env_root.0, "DescriptorRecords.absent");
+    let i = rt.host.exts.applied.keys().copied().find(|&i| {
+        lean_rt::name::name_string(unsafe { ctor_get(rt.host.exts.applied[&i].0, 1) }) == "Lean.auxRecExt"
+    }).expect("the module's state of auxRecExt");
+    replace(rt, i);
+    let pinned = capture_diagnostic_environment(rt, module).unwrap();
+    let env = own_diagnostic_environment(rt, pinned, module, &[]).unwrap();
+    // The version's state, not the module's, takes the records.
+    let (p, _) = rt.host.exts.applied.remove(&i).unwrap();
+    dec(p);
+    rt.host.exts.base.remove(&i);
+    log(rt, "DescriptorRecords.first");
+    let first = holds(rt, env.0, "DescriptorRecords.first");
+    assert_ne!(first, absent);
+    replace(rt, i);
+    log(rt, "DescriptorRecords.second");
+    assert_eq!(holds(rt, env.0, "DescriptorRecords.second"), first);
+    rt.host.set_test_elab(std::ptr::null_mut());
+}
