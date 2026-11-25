@@ -30,13 +30,13 @@ pub type R<T> = Result<T, Error>;
 /// command's when none.
 #[derive(Debug)]
 pub struct Error {
-    pub message: String,
+    pub message: crate::meta::ErrMsg,
     pub at: Option<Syntax>,
 }
 
 impl Error {
     pub fn at(stx: &Stx, message: impl Into<String>) -> Error {
-        Error { message: message.into(), at: None }.or_at(stx)
+        Error { message: message.into().into(), at: None }.or_at(stx)
     }
     /// `withRef stx`: `stx` as the error's syntax unless it has a positioned one.
     pub fn or_at(mut self, stx: &Stx) -> Error {
@@ -49,7 +49,7 @@ impl Error {
 
 impl From<String> for Error {
     fn from(message: String) -> Error {
-        Error { message, at: None }
+        Error { message: message.into(), at: None }
     }
 }
 
@@ -57,8 +57,8 @@ impl From<String> for Error {
 impl From<crate::meta::Ex> for Error {
     fn from(e: crate::meta::Ex) -> Error {
         match e {
-            crate::meta::Ex::Error(m) => Error { at: m.reference().cloned(), message: m.to_string() },
-            e => Error { message: format!("{e:?}"), at: None },
+            crate::meta::Ex::Error(m) => Error { at: m.reference().cloned(), message: m },
+            e => Error { message: format!("{e:?}").into(), at: None },
         }
     }
 }
@@ -66,12 +66,6 @@ impl From<crate::meta::Ex> for Error {
 impl From<&str> for Error {
     fn from(message: &str) -> Error {
         Error { message: message.into(), at: None }
-    }
-}
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
     }
 }
 

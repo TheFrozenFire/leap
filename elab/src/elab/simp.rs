@@ -595,6 +595,7 @@ impl<C: Core> Elab<C> {
                 match &ex {
                     Ex::Error(m) if ex.is_runtime() => {
                         use crate::meta::msg_data::MsgData;
+                        let m = self.error_text(m).to_owned();
                         let tag = if m.contains(crate::meta::MAX_REC_DEPTH_MESSAGE) {
                             "nested.runtime.maxRecDepth"
                         } else {
@@ -4540,7 +4541,7 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.lctx();
         let result = run(self, ctx);
         let forced = match &result {
-            Err(Ex::Error(msg)) => msg.contains("maximum recursion depth"),
+            Err(Ex::Error(msg)) => msg.formatted().is_some_and(|m| m.contains("maximum recursion depth")),
             _ => false,
         };
         if crate::stack::exceeded() || (!forced && (result.is_err() || !self.simp_loop_linter_enabled()?)) {
