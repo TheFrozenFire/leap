@@ -633,7 +633,8 @@ shared_gc() {
   for f in "$R"/pins/*; do
     [ -e "$f" ] || continue
     pid=${f##*/}
-    if kill -0 "$pid" 2> /dev/null; then keep+="$(cat "$f") "; else rm -f "$f"; fi
+    # A pin goes when its process unpins, which may be between the two lines.
+    if kill -0 "$pid" 2> /dev/null; then keep+="$(cat "$f" 2> /dev/null || true) "; else rm -f "$f"; fi
   done
   for d in "$GENERATIONS"/*; do
     n=${d##*/}
