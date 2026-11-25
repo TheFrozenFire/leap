@@ -159,8 +159,9 @@ fn from_export_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Inp
 
 const BOOTSTRAP_SOURCE: (u64, u64) = (0, 0);
 
-/// Save the committed stock bootstrap replay at `destination`.
-/// `sections` is the ordered list of caller module indices and section hashes.
+/// Save the committed dependency replay at `destination`.
+/// `input` is a fresh kernel populated by importing `sections` in order.
+/// Each section is identified by its caller module index and content hash.
 pub fn write_bootstrap(
     input: &Input,
     destination: &Path,
@@ -175,7 +176,7 @@ pub fn write_bootstrap(
     write_image(&image, destination, BOOTSTRAP_SOURCE, || Ok(()))
 }
 
-/// Load a stock bootstrap image from its immutable mapping and check its
+/// Load a recorded dependency replay from its immutable mapping and check its
 /// registry against the expected ordered replay and toolchain.
 pub fn load_bootstrap_mapped(
     backing: Backing,

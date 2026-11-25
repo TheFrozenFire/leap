@@ -989,7 +989,7 @@ fn mapped_bootstrap_restores_import_bindings_and_aliases() {
         load_bootstrap_mapped(file.backing(|_| {}), &sections, [0; 32], NonZeroUsize::MIN,)
             .is_err()
     );
-    for provenance in [0, 1] {
+    for provenance in [3, u8::MAX] {
         let backing = file.backing(|bytes| {
             let magic = b"leap-stock-bootstrap";
             let start = bytes
@@ -1039,20 +1039,68 @@ fn mapped_bootstrap_restores_import_bindings_and_aliases() {
 }
 
 #[test]
-fn bootstrap_image_writer_refuses_source_and_stand_in_sections() {
-    use crate::snapshot::write_bootstrap;
-    for provenance in [Provenance::Source, Provenance::StandIn] {
-        let mut lane = input();
-        let module = module(1, "Ordinary", &[]);
-        let checkpoint = begin(&mut lane, &module);
-        let prop = lane.t.node(Node::Sort(0));
-        axiom(&mut lane, "Claim", prop);
-        let section = lane
-            .commit_module_artifact(checkpoint, &module, provenance)
+fn mapped_dependency_image_retains_mixed_section_provenance() {
+    use crate::snapshot::{load_bootstrap_mapped, write_bootstrap};
+
+    let mut producer = input();
+    let stock = module(4, "Stock", &[]);
+    producer
+        .name_native_module(stock.index, stock.name)
+        .unwrap();
+    let stock_section = producer
+        .bootstrap_module_artifact(&stock, BOOTSTRAP_FOUNDATION.as_bytes())
+        .unwrap();
+
+    let stock_imports = [Import { module: stock.index, hash: stock_section.hash }];
+    let source = module(1, "Source", &stock_imports);
+    let checkpoint = begin(&mut producer, &source);
+    let claim = producer.env.name("Claim");
+    let claim = producer.visible_constant(claim);
+    let ty = producer.t.constant(claim, &[]);
+    axiom(&mut producer, "SourceProof", ty);
+    let source_section = producer
+        .commit_module_artifact(checkpoint, &source, Provenance::Source)
+        .unwrap();
+
+    let source_imports = [Import { module: source.index, hash: source_section.hash }];
+    let stand_in = module(7, "StandIn", &source_imports);
+    let checkpoint = begin(&mut producer, &stand_in);
+    let prop = producer.t.node(Node::Sort(0));
+    axiom(&mut producer, "StandInClaim", prop);
+    let stand_in_section = producer
+        .commit_module_artifact(checkpoint, &stand_in, Provenance::StandIn)
+        .unwrap();
+
+    let committed = [
+        (&stock, &stock_section, Provenance::StockBootstrap),
+        (&source, &source_section, Provenance::Source),
+        (&stand_in, &stand_in_section, Provenance::StandIn),
+    ];
+    let sections = committed.map(|(module, section, _)| (module.index, section.hash));
+    let mut replay = input();
+    for (module, _, _) in committed {
+        replay
+            .name_native_module(module.index, module.name)
             .unwrap();
-        let file = BootstrapImageFile::new();
-        let error = write_bootstrap(&lane, &file.0, &[(1, section.hash)], TOOLCHAIN).unwrap_err();
-        assert!(error.to_string().contains("requires StockBootstrap"));
-        assert!(!file.0.exists());
+    }
+    for (module, section, provenance) in committed {
+        assert_eq!(
+            replay
+                .import_module_artifact(module, &section.bytes, section.hash)
+                .unwrap(),
+            provenance,
+        );
+    }
+
+    let file = BootstrapImageFile::new();
+    write_bootstrap(&replay, &file.0, &sections, TOOLCHAIN).unwrap();
+    let mapped = load_bootstrap_mapped(file.backing(|_| {}), &sections, TOOLCHAIN, NonZeroUsize::MIN)
+        .unwrap();
+    for (module, section, provenance) in committed {
+        let installed = &mapped.views.artifacts[&module.index];
+        assert_eq!(installed.hash, section.hash);
+        assert_eq!(installed.provenance, provenance);
+        assert_eq!(installed.direct, replay.views.artifacts[&module.index].direct);
+        assert!(matches!(&installed.rows, InstalledRows::Mapped(_)));
     }
 }
