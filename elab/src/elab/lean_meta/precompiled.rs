@@ -56,6 +56,10 @@ pub(super) fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: O, 
         lean_native::build_module(&code, &dir, &lib).unwrap_or_else(|e| panic!("native code for {module}: {e}"));
         let tools = tree.count().unwrap_or(0).saturating_sub(crate::instr::raw() - own);
         crate::instr::set_background(crate::instr::background() + tools);
+        if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
+            eprintln!("[native] {module} (precompiled): compiled in {:.3} G instructions here and {:.3} G in its tools",
+                (crate::instr::raw() - own) as f64 / 1e9, tools as f64 / 1e9);
+        }
     }
     let loaded = rt.load_native(&lib, &mut |n| (lean_rt::name::name_string(n) == module).then_some(ModuleSource::Declarations))
         .unwrap_or_else(|e| panic!("native code for {module}: {e}"));
