@@ -770,6 +770,24 @@ def pendingOuts (ts : Term.State) : Array PendingOut :=
     | .tactic code ctx kind delayOnMVars => .tactic (.mvar m) code kind ctx delayOnMVars
     | .postponed ctx => .postponed (.mvar m) d.stx ctx
 
+/-- The native term elaborator's registrations of where its metavariables came from, in the caller's term state as
+`registerMVarErrorInfo` and `registerMVarArgName` make them (in registration order), for the caller's
+`logUnassignedUsingErrorInfos`. -/
+def addMVarErrorInfos (s : Term.State) (infos : Array Term.MVarErrorInfo) (argNames : Array (Expr × Name)) :
+    Term.State :=
+  { s with
+    mvarErrorInfos := infos.foldl (fun l i => i :: l) s.mvarErrorInfos
+    mvarArgNames := argNames.foldl (fun m (e, n) => m.insert e.mvarId! n) s.mvarArgNames }
+
+def mvarErrorHole (mvar : Expr) (ref : Syntax) : Term.MVarErrorInfo :=
+  { mvarId := mvar.mvarId!, ref, kind := .hole }
+
+def mvarErrorImplicitArg (mvar : Expr) (ref : Syntax) (lctx : LocalContext) (app : Expr) : Term.MVarErrorInfo :=
+  { mvarId := mvar.mvarId!, ref, kind := .implicitArg lctx app }
+
+def mvarErrorCustom (mvar : Expr) (ref : Syntax) (msg : NativeMsg) : Term.MVarErrorInfo :=
+  { mvarId := mvar.mvarId!, ref, kind := .custom (.ofLazyM msg.toMessageData) }
+
 /-- The synthetic metavariables pending in the term state, taken out of it for the native synthesis loop, which
 synthesizes them with its own. -/
 def takePending : TermElabM (Array PendingOut) := do
@@ -1548,16 +1566,25 @@ def reportSimpDiag (s : FrameSpec) (usedCounts triedCounts : Array (Meta.Origin 
         thms.push { origin, keys, proof, rfl := false, backwardRfl := false }) {} }
 
 /-- Print and log a native placeholder or implicit-argument diagnostic in its registration context. -/
-def logUnassignedMVar (s : FrameSpec) (lead : String) (goal : MVarId) (app? : Option Expr) (extra : String) :
+def logUnassignedMVar (s : FrameSpec) (lead : String) (goal : MVarId) (app? : Option Expr) (extra? : Option NativeMsg) :
     IO (Out Unit) :=
   runFrame s do
     let mut msg : MessageData := lead
     if let some app := app? then
       msg := msg ++ indentExpr app.setAppPPExplicitForExposingMVars
     msg := msg ++ Format.line ++ "context:" ++ Format.line ++ MessageData.ofGoal goal
-    if !extra.isEmpty then msg := msg.composePreservingKind extra
+    if let some extra := extra? then msg := msg.composePreservingKind (← extra.toMessageData)
     if app?.isNone then msg := .tagged `Elab.synthPlaceholder msg
     logErrorAt s.ref msg
+
+/-- `LevelMVarErrorInfo.logError` of a registration made by Lean code, for the native registry. -/
+def logUnassignedLevels (s : FrameSpec) (msg? : Option NativeMsg) (e : Expr) : IO (Out Unit) :=
+  runFrame s do
+    let e' ← Term.exposeLevelMVars (← instantiateMVars e)
+    let msg ← match msg? with
+      | some msg => msg.toMessageData
+      | none => pure m!"don't know how to synthesize universe level metavariables"
+    logErrorAt s.ref m!"{msg}{indentExpr e'}"
 
 /-- Goal diagnostics use Lean's delaborator and formatter, independently of the imported environment's printer. -/
 def diagnosticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) := do
