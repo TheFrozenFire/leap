@@ -403,7 +403,7 @@ impl SimpCtx {
 impl<C: Core> Elab<C> {
     // Proof terms.
 
-    fn eq_parts(&mut self, t: Expr) -> Option<(Expr, Expr, Expr, crate::level::Levels)> {
+    pub(super) fn eq_parts(&mut self, t: Expr) -> Option<(Expr, Expr, Expr, crate::level::Levels)> {
         let t = self.m.whnf_r(t);
         let (f, args) = self.m.st_ref().app_args(t);
         let E::Const(c, us) = self.m.st_ref().get(f) else { return None };
