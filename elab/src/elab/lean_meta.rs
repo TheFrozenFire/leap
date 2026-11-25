@@ -3556,8 +3556,8 @@ impl<C: Core> Elab<C> {
     ) -> R<()> {
         use super::log::{Message, Severity};
         self.log_refused_exponents()?;
-        // Native messages carry no tag that `logMessage` keeps under `suppressElabErrors`.
-        if self.suppress_elab_errors {
+        // `CoreM`'s `logMessage` under `suppressElabErrors`: only a message with a tag it keeps.
+        if self.suppress_elab_errors && !msg.kept_on_partial_syntax() {
             return Ok(());
         }
         let lctx = self.m.lctx();
