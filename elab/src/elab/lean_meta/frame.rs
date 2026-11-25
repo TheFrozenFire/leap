@@ -54,7 +54,14 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     let ns = rt.elab().scope.ns;
     let ns = syntax::lean_name(&mut rt.host, ns);
     let opens = super::open_decls(&mut rt.host);
-    let scope = crate::elab::hygiene::next_scope() as usize;
+    // A command's code runs in the command's scope, which its `elabCommand` took (`withFreshMacroScope`); other code
+    // runs in a fresh scope of its own.
+    let (curr, next) = if input.command {
+        (rt.elab().command_scope as usize, crate::elab::hygiene::next_scope() as usize)
+    } else {
+        let k = crate::elab::hygiene::next_scope() as usize;
+        (k, k + 1)
+    };
     rt.host.runs += 1;
     let prefix = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_uniq"), rt.host.runs);
     let config_key = rt.elab().m.meta_config_key();
@@ -103,7 +110,7 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     let flags = [e.may_postpone, e.err_to_sorry, e.heed_elab_as_elim, e.save_rec_app_syntax, e.in_pattern, e.scope.noncomputable, e.scope.meta, e.scope.public, e.scope.expose, e.exporting(), e.check_deprecated];
     let env = super::env::environment(rt, module_n)?;
     let mut args = vec![env.argument(rt, f, 0), opts, super::trace_classes() as u64, main_module as u64, ns as u64,
-        opens as u64, bx(scope) as u64, prefix as u64, input.ref_stx as u64, lctx as u64, insts as u64, mctx as u64,
+        opens as u64, bx(curr) as u64, bx(next) as u64, prefix as u64, input.ref_stx as u64, lctx as u64, insts as u64, mctx as u64,
         config_key, decl_name as u64, levels as u64, autos as u64, section as u64];
     args.extend(var_arrays);
     args.push(super::term_reader::macro_stack(rt) as u64);
@@ -199,28 +206,12 @@ fn section_variables<C: Core>(rt: &mut Rt<MetaHost<C>>) -> [O; 2] {
     arrays
 }
 
-/// What a run threw, as `Leap.exceptionInfo` classifies it.
-pub(super) enum Thrown {
-    Error(String),
-    Postpone,
-    Stuck,
-    /// The elaborator rejects the syntax (`unsupportedSyntax`).
-    Unsupported,
-    /// A command abort after logged errors.
-    Abort,
-    /// A term abort after logged errors.
-    AbortTerm,
-    AbortTactic,
-    AutoBound(crate::name::Name),
-    Internal(String),
-}
-
 /// What a run left, taken up by the native elaborator: its macro scope, metavariable context and trace messages; the
 /// value or what it threw.
 pub(super) struct Ran {
     /// The run's `Out`, whose remaining fields the entry reads.
     pub out: Owned,
-    pub result: Result<O, Thrown>,
+    pub result: Result<O, crate::meta::Ex>,
 }
 
 /// An owned Lean object, released when dropped.
@@ -271,7 +262,7 @@ pub(super) fn give_macro_scope(state: O) {
 /// constants epoch `epoch0`: the next macro scope, the constants the run dropped, what the run's Lean code changed in the
 /// environment's extensions (in a file build, as a command's are taken up: Lean code shares one environment with the code
 /// it calls), the metavariable context, the info trees, and the value (borrowed from `Ran.out`) or the exception
-/// classified.
+/// (`exception`).
 pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::State, r: O, epoch0: usize) -> R<Ran> {
     let out = unsafe { ctor_get(r, 0) };
     inc(out);
@@ -304,33 +295,42 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::State, r: O,
             return Ok(ran(Ok(ctor_get(result, 0))));
         }
         let ex = ctor_get(result, 0);
-        Ok(ran(Err(classify(rt, ex)?)))
+        Ok(ran(Err(exception(rt, ex)?)))
     }
 }
 
-/// Classify a borrowed Lean exception while its result still owns the source and data.
-pub(super) fn classify<C: Core>(rt: &mut Rt<H<C>>, ex: O) -> R<Thrown> {
+/// The Lean exception `ex` (borrowed) as the native elaborator's, as `Leap.exceptionInfo` classifies it: an error
+/// keeps its `MessageData` and its reference as thrown, an internal exception its identity.
+pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: O) -> R<crate::meta::Ex> {
+    use crate::meta::Ex;
     unsafe {
         let f = rt.host.fns.exception_info;
         let r = rt.call_borrowing(f, &[ex as u64, bx(0) as u64])? as O;
-        let info = super::env::est_value(rt, r, "an exception")?;
-        let (k, msg) = (unbx(ctor_get(info, 0)), str_ref(ctor_get(info, 1)).to_string());
-        dec(info);
-        let thrown = match k {
-            0 => Thrown::Error(msg),
-            1 => Thrown::Postpone,
-            2 => Thrown::Stuck,
-            3 => Thrown::Unsupported,
-            4 => Thrown::Abort,
-            6 => Thrown::AbortTactic,
-            7 => Thrown::AbortTerm,
+        let info = Owned(super::env::est_value(rt, r, "an exception")?);
+        let k = unbx(ctor_get(info.0, 0));
+        let text = || str_ref(ctor_get(info.0, 1)).to_string();
+        Ok(match k {
+            // An error, or a runtime error (whose text native code reads, `Ex::is_runtime`).
+            0 | 8 => {
+                let reference = syntax::of_lean(&mut rt.host, ctor_get(ex, 0));
+                let data = super::StructuredMessage::thrown(rt, ctor_get(ex, 1))?;
+                Ex::Error(crate::meta::ErrMsg::thrown(reference, data, (k == 8).then(text)))
+            }
+            1 => Ex::Postpone,
+            2 => Ex::Stuck,
+            3 => Ex::UnsupportedSyntax,
+            4 => Ex::Abort,
+            6 => Ex::AbortTactic,
+            7 => Ex::AbortTerm,
             _ => {
                 let f = rt.find_str("Lean.Elab.isAutoBoundImplicitLocalException?").expect("auto-bound exception predicate");
                 let opt = Owned(rt.call_borrowing(f, &[ex as u64])? as O);
-                if is_scalar(opt.0) { Thrown::Internal(msg) }
-                else { Thrown::AutoBound(syntax::native_name(&mut rt.host, ctor_get(opt.0, 0))) }
+                if is_scalar(opt.0) {
+                    Ex::Internal(super::InternalException { value: super::env::State(super::env::retain_value(rt, ex)?), name: text() })
+                } else {
+                    Ex::AutoBound(syntax::native_name(&mut rt.host, ctor_get(opt.0, 0)))
+                }
             }
-        };
-        Ok(thrown)
+        })
     }
 }

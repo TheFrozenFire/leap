@@ -247,6 +247,13 @@ def messageText (m : Message) : BaseIO String := do
     | .error e => toString e
   return if m.caption == "" then text else m.caption ++ ":\n" ++ text
 
+/-- The text of a thrown exception's message, formatted when native code reads it. -/
+def messageDataText (d : MessageData) : BaseIO String := do
+  let r : Except IO.Error String ← EIO.toBaseIO d.toString
+  return match r with
+    | .ok t => t
+    | .error e => toString e
+
 private def messageSeverity (n : Nat) : MessageSeverity :=
   match n with | 0 => .information | 1 => .warning | _ => .error
 
@@ -760,6 +767,10 @@ def termReaderFields (t : Term.Context) (c : Core.Context) :
   let flags : UInt8 := (if t.saveRecAppSyntax then 1 else 0) + (if t.isNoncomputableSection then 2 else 0)
   (t.declName?, c.openDecls, t.macroStack, t.fixedTermElabs, flags)
 
+/-- `Term.Context.sectionFVars`: the section variables' unique names and their locals, as `runTermElabM` binds them. -/
+def termSectionFVars (t : Term.Context) : Array (Name × Expr) :=
+  t.sectionFVars.foldl (init := #[]) fun a n e => a.push (n, e)
+
 /-- The noncomputable tag visible in the caller's environment. -/
 def isNoncomputableDecl (env : Environment) (declName : Name) : Bool :=
   Lean.isNoncomputable env declName
@@ -821,6 +832,8 @@ structure FrameSpec where
   mainModule : Name
   currNamespace : Name
   openDecls : List OpenDecl
+  /-- The macro scope the frame's code runs in and the next fresh one. -/
+  currMacroScope : Nat
   nextMacroScope : Nat
   namePrefix : Name
   ref : Syntax
@@ -894,7 +907,7 @@ def scopeParts (base : Options) (s : Command.Scope) : IO
 
 /-- `FrameSpec`'s constructor, which the native elaborator calls. -/
 def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainModule currNamespace : Name)
-    (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name) (ref : Syntax) (lctx : LocalContext)
+    (openDecls : List OpenDecl) (currMacroScope nextMacroScope : Nat) (namePrefix : Name) (ref : Syntax) (lctx : LocalContext)
     (localInstances : LocalInstances) (mctx : MetavarContext) (configKey : UInt64) (declName? : Option Name)
     (levelNames : List Name) (autoBoundVars? : Option (Array Expr)) (sectionFVars : Array (Name × Expr))
     (varDecls : Array Syntax) (varUIds : Array Name)
@@ -902,7 +915,7 @@ def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainM
     (outerScopes : List Command.Scope) (recDepth : Nat) (maxRecDepth? : Option Nat)
     (postponed : Array Meta.PostponedEntry)
     (mayPostpone errToSorry heedElabAsElim saveRecAppSyntax inPattern isNoncomputableSection isMetaSection isPublic expose isExporting checkDeprecated : Bool) : FrameSpec :=
-  { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
+  { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, currMacroScope, nextMacroScope, namePrefix, ref, lctx, localInstances,
     mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, saveRecAppSyntax, inPattern,
     isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, macroStack, fixedTermElabs, scopeHeader, includedVars, omittedVars, outerScopes, recDepth, maxRecDepth?, postponed, checkDeprecated }
 
@@ -945,7 +958,7 @@ def FrameSpec.coreContext (s : FrameSpec) : IO Core.Context := do
   let ctx : Core.Context := {
     fileName, fileMap, options := fo.options, currNamespace := s.currNamespace, openDecls := s.openDecls,
     maxRecDepth := s.maxRecDepth?.getD fo.maxRecDepth, currRecDepth := s.recDepth, ref := s.ref, maxHeartbeats := fo.maxHeartbeats,
-    initHeartbeats, quotContext := s.mainModule, currMacroScope := s.nextMacroScope,
+    initHeartbeats, quotContext := s.mainModule, currMacroScope := s.currMacroScope,
     diag := diagnostics.get fo.options,
     suppressElabErrors := ← suppressElabErrors }
   return ctx
@@ -954,7 +967,7 @@ def FrameSpec.coreState (s : FrameSpec) : BaseIO Core.State := do
   let auxDeclNGen ← auxDeclNGen
   let st : Core.State := {
     env := s.env, messages := ← currentMessages, snapshotTasks := ← currentSnapshotTasks,
-    nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix }, auxDeclNGen }
+    nextMacroScope := s.nextMacroScope, ngen := { namePrefix := s.namePrefix }, auxDeclNGen }
   return st
 
 /-- `Meta.ConfigWithKey` of a configuration's key. -/
@@ -1075,6 +1088,10 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
         pure (.error (.error ref (MessageData.withNamingContext nc (← addMessageContext msg))))
       | ex => pure (.error ex)
     return r
+  -- An interrupt, which `tryCatchRuntimeEx` lets through, goes to the native caller as the exception, with the state
+  -- it leaves.
+  let x : TermElabM (Except Exception α) := fun tc tr mc mr cc cr =>
+    EIO.catchExceptions (x tc tr mc mr cc cr) fun ex => pure (.error ex)
   let st ← s.coreState
   let initial := st.messages
   let initialTasks := st.snapshotTasks
@@ -1101,18 +1118,14 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
       pending := pendingOuts ts,
       infoTrees := cs.infoState.trees.toArray.map (·.substitute cs.infoState.assignment),
       postponed := ms.postponed.toArray, diagnostics?, traces := cs.traceState.traces.toArray }
-  | .error e =>
-    return {
-      result := .error (.error .missing (toString e)), env := s.env, mctx := s.mctx,
-      nextMacroScope := s.nextMacroScope, levelNames := s.levelNames, pending := #[], infoTrees := #[],
-      postponed := s.postponed }
+  | .error _ => unreachable!
 
-/-- What exception `e` is, for the native caller: an error (0) with its message, a postponement (1), a stuck
-unification (2), a rejected syntax (3), a command abort after logged errors (4), another internal exception (5), named, a
-tactic abort (6) or a term abort (7). -/
+/-- What exception `e` is, for the native caller: an error (0), a postponement (1), a stuck unification (2), a rejected
+syntax (3), a command abort after logged errors (4), another internal exception (5), named, a tactic abort (6), a term
+abort (7) or a runtime error (8) with its message. -/
 def exceptionInfo (e : Exception) : IO (Nat × String) := do
   match e with
-  | .error .. => return (0, ← e.toMessageData.toString)
+  | .error .. => if e.isRuntime then return (8, ← e.toMessageData.toString) else return (0, "")
   | .internal id _ =>
     if id == postponeExceptionId then return (1, "")
     if id == isDefEqStuckExceptionId then return (2, "")
@@ -1980,6 +1993,9 @@ def mkStuckException (_ : Unit) : Exception :=
 def mkPostponeException (_ : Unit) : Exception :=
   .internal postponeExceptionId
 
+def mkUnsupportedSyntaxException (_ : Unit) : Exception :=
+  .internal unsupportedSyntaxExceptionId
+
 /-- The internal exception that stops tactic execution after diagnostics have been logged. -/
 def mkAbortTacticException (_ : Unit) : Exception :=
   .internal abortTacticExceptionId
@@ -2067,14 +2083,14 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
   let opts := s.traces.foldl (fun o c => o.setBool (`trace ++ c) true) s.opts
   let (fileName, fileMap) ← fileRef.get
   let ctx : Command.Context := {
-    fileName, fileMap, quotContext? := s.mainModule, currMacroScope := s.nextMacroScope, ref := s.ref, macroStack := s.macroStack,
+    fileName, fileMap, quotContext? := s.mainModule, currMacroScope := s.currMacroScope, ref := s.ref, macroStack := s.macroStack,
     snap? := none, cancelTk? := none, suppressElabErrors := ← suppressElabErrors }
   let st : Command.State := { Command.mkState s.env {} opts with
     messages := ← currentMessages
     snapshotTasks := ← currentSnapshotTasks
     scopes := mkScope s.scopeHeader opts s.currNamespace s.openDecls s.levelNames s.varDecls s.varUIds s.includedVars s.omittedVars
       s.isNoncomputableSection s.isPublic s.isMetaSection s.expose :: s.outerScopes
-    nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix }, auxDeclNGen := ← auxDeclNGen }
+    nextMacroScope := s.nextMacroScope, ngen := { namePrefix := s.namePrefix }, auxDeclNGen := ← auxDeclNGen }
   return (ctx, st)
 
 unsafe def sameScopesUnsafe (a b : List Command.Scope) : Bool := ptrAddrUnsafe a == ptrAddrUnsafe b
@@ -2104,6 +2120,9 @@ def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
       logException ex
       pure true
   let run : Command.CommandElabM Bool := tryFinally body addTraceAsMessages
+  -- `withLoggingExceptions`: an exception `try … catch` lets through (an interrupt) ends the command silently, with
+  -- the state it leaves.
+  let run : Command.CommandElabM Bool := fun ctx ref => EIO.catchExceptions (run ctx ref) fun _ => pure true
   match ← (run.run ctx |>.run st).toBaseIO with
   | .ok (false, _) => return none
   | .ok (true, st) =>
@@ -2114,10 +2133,7 @@ def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
     -- The scopes the command leaves, when it changed them (`modifyScope`, scope commands it ran).
     let scopes := if sameScopes st.scopes scopes0 then none else some st.scopes
     return some (st.env, st.nextMacroScope, st.infoState.trees.toArray.map (·.substitute st.infoState.assignment), scopes)
-  | .error e =>
-    let msg : Message := { fileName := ctx.fileName, pos := ⟨1, 0⟩, severity := .error, data := e.toMessageData }
-    commitMessages initial (initial.add msg)
-    return some (s.env, s.nextMacroScope, #[], none)
+  | .error _ => unreachable!
 
 /-! Records of what a command adds to extensions, in the format of the term-elab exporter's `meta` records
 (`bench/term-elab/TermElab.lean`), which the engine takes up. -/
@@ -2242,6 +2258,12 @@ def ModuleEntries.ofArray {α} (es : Array α) : ModuleEntries α := ⟨es.size,
 def scopedEntries {α β σ} [Inhabited σ] (ext : ScopedEnvExtension α β σ) (env : Environment) :
     ModuleEntries (ScopedEnvExtension.Entry α) :=
   .ofList (ext.ext.getState env).newEntries
+
+/-- The entry of the current module's entries (`scopedEntries`) that scoped extension `ext`'s state adds for its entry
+`e` (`ScopedEnvExtension.addEntryFn`): a simproc extension's entry carries the simproc, its module entry does not. -/
+def scopedModuleEntry {α β σ} (ext : ScopedEnvExtension α β σ) : ScopedEnvExtension.Entry β → ScopedEnvExtension.Entry α
+  | .global b => .global (ext.descr.toOLeanEntry b)
+  | .scoped ns b => .scoped ns (ext.descr.toOLeanEntry b)
 
 /-- The simp sets, `norm_cast`'s three simp sets among them. -/
 def simpSets : IO (Array (Name × SimpExtension)) := do
@@ -3035,11 +3057,12 @@ the records logged since the command began, native work's and those earlier fram
 all its others. `held` holds those of them whose records `env` holds (an environment Lean code kept from before some
 were logged, a message's, holds fewer), interleaved with Lean code's entries in the order they were made, after the
 others `env₀` has. Lean code's entries are `env`'s beyond those others, without one entry of the same record for each
-held one. -/
+held one. `ofEntry` is the module entry the extension's state adds for a record's entry (`RecordEntry.entry`). -/
 unsafe def addedRecords {α} (recent held : Array RecordEntry) (ext : Name) (e₀ e : ModuleEntries α)
+    (ofEntry : EnvExtensionEntry → α)
     (records : List α → IO (Array (String × Array RecordEntry))) : IO (Array (String × Array RecordEntry)) := do
   let ofExt (rs : Array RecordEntry) : List α :=
-    rs.toList.filterMap fun r => if r.ext == ext then some (unsafeCast r.entry) else none
+    rs.toList.filterMap fun r => if r.ext == ext then some (ofEntry r.entry) else none
   let (recent, held) := (ofExt recent, ofExt held)
   let n := recent.length
   let mut out ← records (e.top (e.size + n - e₀.size))
@@ -3063,10 +3086,11 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
   -- The records Lean code added to scoped extension `ext` and to the persistent extension named `n`.
   let scopedRecords {α β σ} [Inhabited σ] (ext : ScopedEnvExtension α β σ)
       (records : List (ScopedEnvExtension.Entry α) → IO (Array (String × Array RecordEntry))) :=
-    addedRecords recent held ext.ext.name (scopedEntries ext env₀) (scopedEntries ext env) records
+    addedRecords recent held ext.ext.name (scopedEntries ext env₀) (scopedEntries ext env)
+      (fun r => scopedModuleEntry ext (unsafeCast r)) records
   let persistentRecords (n : Name) (records : List EnvExtensionEntry → IO (Array (String × Array RecordEntry))) := do
     let (e₀, e) ← persistentEntries env₀ env n
-    addedRecords recent held n e₀ e records
+    addedRecords recent held n e₀ e id records
   for (attr, ext) in ← simpSets do
     unless changed.contains ext.ext.name do continue
     out := out ++ (← scopedRecords ext fun es => return es.toArray.map fun entry =>
@@ -3084,7 +3108,7 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
         ("keys", toJson (e.keys.map keyToString)), ("scope", scope)], #[⟨ext.ext.name, unsafeCast added⟩]))
   if changed.contains classExtension.name then
     out := out ++ (← addedRecords recent held classExtension.name (.ofList (classExtension.getEntries env₀))
-      (.ofList (classExtension.getEntries env)) fun es => return es.toArray.map fun entry =>
+      (.ofList (classExtension.getEntries env)) unsafeCast fun es => return es.toArray.map fun entry =>
         (record [("class", nameToJson entry.name), ("outParams", toJson entry.outParams),
           ("outLevelParams", toJson entry.outLevelParams)], #[recordEntry classExtension.name entry]))
   if changed.contains Rfl.reflExt.ext.name then
@@ -3625,6 +3649,12 @@ def traceInstanceName : Command.CommandElab := fun stx => withRef stx[0] do
 /-- Save the Markdown comment of a native declaration in the current module's documentation extension. -/
 def markdownDocCommand : Command.CommandElab := fun stx =>
   addMarkdownDocString stx[0].getId ⟨stx[1]⟩
+
+/-- Elaborate the Verso comment of a native declaration (`addVersoDocString`) with the declaration's parameter
+binders, and save it in the current module's documentation extension. The section variables are in scope, as in
+`addPreDefDocs`' local context. -/
+def versoDocCommand : Command.CommandElab := fun stx =>
+  Command.runTermElabM fun _ => addVersoDocString stx[0].getId stx[2] ⟨stx[1]⟩
 
 /-- Lean's delta deriving for the definition `declName` (`elabMutualDef`'s `processDeriving`): each class of its
 `deriving` clause (`classes`, `derivingClass` syntax), as a command. -/

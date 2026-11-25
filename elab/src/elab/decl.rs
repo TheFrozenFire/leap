@@ -80,6 +80,8 @@ pub struct Elaborated {
 #[derive(Default)]
 pub struct PreDefGroup {
     pub members: Vec<(Name, Vec<Syntax>)>,
+    /// The members' doc comments with their parameter binders, which `addPreDefDocs` adds after the clique compiles.
+    pub docs: Vec<(Name, Syntax, Syntax)>,
     pub realizations: Vec<PreDefRealization>,
     /// Structural and fixed-point translations mark their source definitions as recursive.
     pub recursive: bool,
@@ -482,6 +484,7 @@ impl<C: Core> Elab<C> {
             let axiom = Const { ty, ..axiom };
             self.effects.consts[last] = axiom.clone();
             self.m.kernel_holds(axiom);
+            self.refused_consts.push(name);
         } else {
             self.publish_lean_const(axiom, crate::modules::Exported::AsIs)?;
         }
@@ -989,7 +992,7 @@ impl<C: Core> Elab<C> {
                                 self.m.set_lctx(lctx);
                                 if let Err(e) = r {
                                     let x = self.m.st_ref().names.display(id.ident_name().unwrap_or(Name::ANON));
-                                    let msg = match e { crate::meta::Ex::Error(m) => m.to_string(), other => format!("{other:?}") };
+                                    let msg = self.ex_text(&e);
                                     return err(format!("cannot update binder annotation of variable `{x}` to instance implicit:\n{msg}"));
                                 }
                             }
@@ -1167,6 +1170,7 @@ impl<C: Core> Elab<C> {
             partial: mods.has_atom("partial"),
             nonrec: mods.has_atom("nonrec"),
             attrs,
+            doc: (mods.arg(0).nargs() > 0).then(|| mods.arg(0).arg(0)),
         };
         // Lean's `elabMutualDef` tags a `meta` or `noncomputable` definition before elaborating it.
         self.mark_compute_kind(self.decl_name, modifiers.compute_kind);

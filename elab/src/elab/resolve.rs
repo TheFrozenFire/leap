@@ -10,7 +10,18 @@ use crate::syntax::Pre;
 impl<C: Core> Elab<C> {
     /// Lean's `containsDeclOrReserved`: a constant, or a reserved name its action can realize.
     pub fn exists(&mut self, n: Name) -> bool {
-        self.m.find(n).is_some() || self.reserved_name(n).is_some()
+        self.has_constant(n) || self.reserved_name(n).is_some()
+    }
+
+    /// `env.contains`: in an exporting scope of a `module` file, the public environment, without privately imported
+    /// modules (`Environment.setExporting`). Private names are `isInaccessiblePrivateName`'s
+    /// (`backward.privateInPublic`).
+    pub(super) fn has_constant(&self, n: Name) -> bool {
+        if self.module_file && self.exporting() && !self.m.st_ref().names.is_private(n) {
+            self.m.contains_public(n)
+        } else {
+            self.m.find(n).is_some()
+        }
     }
     /// Lean's `checkPrivateInPublic` after resolving a private name in an exporting scope.
     fn warn_private_in_public(&mut self, name: Name) -> R<()> {
@@ -273,7 +284,8 @@ impl<C: Core> Elab<C> {
     }
 
     pub fn mk_const(&mut self, c: Name, explicit: &[Level]) -> R<Expr> {
-        let Some(ci) = self.m.find(c) else { return err(format!("unknown constant {}", self.m.st().names.display(c))) };
+        // `getConstVal`'s `throwUnknownConstant`.
+        let Some(ci) = self.m.find(c) else { return Err(crate::meta::Ex::Error(self.unknown_constant(c))) };
         let n = ci.lparams.len();
         if explicit.len() > n {
             return err(format!("too many explicit universe levels for {}", self.m.st().names.display(c)));
@@ -325,9 +337,12 @@ impl<C: Core> Elab<C> {
         let cands = if pres.is_empty() {
             self.realize_global_name(n)?
         } else {
-            let pres: Vec<(Name, Vec<Name>)> = pres.into_iter().filter(|(c, _)| self.exists(*c)).collect();
+            // `mkConsts preresolved`: every candidate, one that is no constant here an error (a section variable's
+            // unique name outside its section).
             for (c, _) in &pres {
-                self.realize_reserved(*c)?;
+                if self.exists(*c) {
+                    self.realize_reserved(*c)?;
+                }
             }
             pres
         };
@@ -363,6 +378,7 @@ impl<C: Core> Elab<C> {
                 }
                 Err(ex @ crate::meta::Ex::Error(_)) if !ex.is_runtime() => {
                     let crate::meta::Ex::Error(m) = &ex else { unreachable!() };
+                    let m = self.error_text(m).to_owned();
                     let text = format!("Failed to realize constant {}:\n  {}", self.m.st_ref().names.display(n), m.replace('\n', "\n  "));
                     let r = self.get_ref().clone();
                     self.log_at(&r, super::log::Severity::Error, text.into())?;
@@ -407,11 +423,11 @@ impl<C: Core> Elab<C> {
             }
             ns = self.m.st().names.prefix(ns);
         }
-        // Lean's `resolveNamespaceUsingOpenDecls`: the simple `open`s without exceptions, most recent first.
+        // Lean's `resolveNamespaceUsingOpenDecls`: the simple `open`s whose exceptions leave `x` out, most recent first.
         let opens = self.scope.opens.clone();
         for o in opens.iter().rev() {
             if let OpenDecl::Simple(ns, exs) = o
-                && exs.is_empty()
+                && !exs.contains(&x)
             {
                 let c = self.m.st().names.append(*ns, x);
                 if self.is_namespace(c) {
@@ -453,7 +469,7 @@ impl<C: Core> GlobalNames for Elab<C> {
         self.exists(n)
     }
     fn has_decl(&self, n: Name) -> bool {
-        self.m.find(n).is_some()
+        self.has_constant(n)
     }
     fn is_protected(&self, n: Name) -> bool {
         self.m.info().protected.contains(&n)

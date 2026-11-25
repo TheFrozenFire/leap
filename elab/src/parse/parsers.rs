@@ -922,6 +922,31 @@ impl Parsers {
         }
     }
 
+    /// The parser declaration `d`, which could not be read where Lean does not run (a builtin table), read as a parser
+    /// written in Lean: its unsupported node becomes the Lean parser's alias. A failure is recorded, so that a parse
+    /// reaching it reports it unsupported.
+    pub fn read_in_lean(&mut self, src: &mut Src, d: Name) -> R<()> {
+        let holes: Vec<Pid> = self.g.decl_nodes.iter().filter(|&(&p, &n)| n == d && matches!(self.g.nodes[p as usize], P::Unsupported(_))).map(|(&p, _)| p).collect();
+        let r = self.eval(src, |e| e.lean_parser(d, Vec::new()));
+        match r {
+            Ok(p) => {
+                for hole in holes {
+                    self.g.set(hole, P::Alias(p));
+                }
+                Ok(())
+            }
+            Err(e) => {
+                self.g.lean_unreadable.insert(d);
+                Err(e)
+            }
+        }
+    }
+
+    /// Whether the parser declaration `d` was read but could not be, where Lean did not run.
+    pub fn unreadable_without_lean(&self, d: Name) -> bool {
+        self.g.decl_nodes.iter().any(|(&p, &n)| n == d && matches!(self.g.nodes[p as usize], P::Unsupported(_)))
+    }
+
     /// Record a parser declaration that cannot be read, so that a parse naming it fails rather than asks
     /// for it again.
     pub fn mark_unsupported(&mut self, d: Name) {
