@@ -119,12 +119,14 @@ lane() {
     # Lean code runs from native code (leap-elab's default), which shapes the instructions too.
     echo "native on" >> "$out/cpus.txt"
     echo "performance-suite $perf_suite" >> "$out/cpus.txt"
-    if vm_ssh_for 2400 "$id" ". /home/agent/.remote-env && cd $tree/elab && ./build.sh && (cd lean-meta && lake build -q) && ./native.sh" > "$out/build.log" 2>&1; then
-      vm_rsync "$id" -a "$id:$tree/elab/target/release/leap-elab" "$id:$tree/elab/target/release/native" "$products/"
+    if vm_ssh_for 2400 "$id" ". /home/agent/.remote-env && cd $tree/elab && ./build.sh && (cd lean-meta && lake build -q) && ./native.sh target/measure/leap-elab" > "$out/build.log" 2>&1; then
+      vm_rsync "$id" -a "$id:$tree/elab/target/measure/leap-elab" "$id:$tree/elab/target/measure/native" "$products/"
+      # The parts run the elaborator at target/release (validate-part.sh), as the other lane's VM gets it.
+      vm_ssh "$id" "mkdir -p $tree/elab/target/release && cp -a $tree/elab/target/measure/leap-elab $tree/elab/target/measure/native $tree/elab/target/release/"
       vm_rsync "$id" -a "$id:$tree/elab/lean-meta/.lake" "$products/"
-      if vm_ssh_for 1200 "$id" ". /home/agent/.remote-env && cd $tree/elab && RUSTFLAGS=-Ctarget-cpu=x86-64-v3 cargo build --release -q --target-dir target/performance && ./native.sh target/performance/release/leap-elab" > "$out/performance-build.log" 2>&1; then
-        vm_rsync "$id" -a "$id:$tree/elab/target/performance/release/leap-elab" "$products/leap-elab-perf"
-        vm_rsync "$id" -a "$id:$tree/elab/target/performance/release/native/" "$products/native-perf/"
+      if vm_ssh_for 1200 "$id" ". /home/agent/.remote-env && cd $tree/elab && RUSTFLAGS=-Ctarget-cpu=x86-64-v3 cargo build --profile measure -q --target-dir target/performance && ./native.sh target/performance/measure/leap-elab" > "$out/performance-build.log" 2>&1; then
+        vm_rsync "$id" -a "$id:$tree/elab/target/performance/measure/leap-elab" "$products/leap-elab-perf"
+        vm_rsync "$id" -a "$id:$tree/elab/target/performance/measure/native/" "$products/native-perf/"
       fi
       touch "$products/built"
     else

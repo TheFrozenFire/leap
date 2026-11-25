@@ -804,6 +804,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
     for k in 0.. {
         let i0 = crate::instr::raw();
         let start = fe.file.pos as usize;
+        // The parser reads the scope's `doc.verso` options.
+        fe.file.verso = e.scope_option("doc.verso").as_deref() == Some("true");
+        fe.file.verso_module = e.scope_option("doc.verso.module").map(|v| v == "true");
         let stx = {
             let mut src = Src::new(&mut *e, boot);
             fe.next_command(&mut cx.ps, &mut src)
@@ -1395,15 +1398,27 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
     let read = |p: std::path::PathBuf| std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     let (st, stock_consts) = crate::ingest::read_module(crate::env::Store::empty(), &read(cx.stock_export.join(format!("{stock}.bin"))));
     let (st, our_consts) = crate::ingest::read_module(st, &bin);
-    let mut r = super::equiv::declarations(&st, &stock_consts, &our_consts);
     let stock_jsonl = String::from_utf8(read(cx.stock_meta.join(format!("{stock}.jsonl")))).expect("UTF-8");
-    super::equiv::records(&st.names, &stock_jsonl, &jsonl, &mut r);
     let stock_visibility: serde_json::Value = serde_json::from_str(&cx.visibility[&stock]).expect("visibility.jsonl");
     let our_visibility = super::equiv::visibility(&cx.e.m, consts);
     let names = &cx.e.m.st.names;
     let stock_parser = cx.stock_parse.get(m).map_or(json!([]), |p| super::equiv::parser_entries(names, p));
     let our_parser = super::equiv::parser_entries(names, parser);
-    let incompatibility = super::equiv::incompatibility(&st, &stock_consts, &our_consts, &r, [&stock_visibility, &our_visibility], [&stock_parser, &our_parser]);
+    // Which subterms of our values are proofs, by the module's environment: our constants' values by name, the
+    // output's names displayed, made on the first difference.
+    let meta = &mut cx.e.m;
+    let mut values: Option<FxHashMap<String, crate::expr::Expr>> = None;
+    let mut proofs = |n: crate::name::Name, path: &[super::equiv::Step]| {
+        let values = values.get_or_insert_with(|| consts.iter().filter_map(|c| match &c.kind {
+            crate::env::Kind::Def { value, .. } | crate::env::Kind::Opaque { value, .. } => Some((meta.st.names.display(c.name).to_string(), *value)),
+            _ => None,
+        }).collect());
+        let value = *values.get(&st.names.display(n).to_string())?;
+        super::equiv::proof_prefix(meta, value, path)
+    };
+    let mut r = super::equiv::declarations(&st, &stock_consts, &our_consts, Some(&mut proofs));
+    super::equiv::records(&st.names, &stock_jsonl, &jsonl, &mut r);
+    let incompatibility = super::equiv::incompatibility(&st, &stock_consts, &our_consts, &r, [&stock_visibility, &our_visibility], [&stock_parser, &our_parser], Some(&mut proofs));
     stages.compare += crate::instr::raw() - i0;
     let display = |ns: &[crate::name::Name]| ns.iter().map(|n| st.names.display(*n)).collect::<Vec<_>>();
     let diff = |ir: serde_json::Value| json!({"missing": display(&r.missing), "extra": display(&r.extra), "ir": ir,
