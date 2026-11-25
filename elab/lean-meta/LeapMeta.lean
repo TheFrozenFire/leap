@@ -3650,6 +3650,12 @@ def traceInstanceName : Command.CommandElab := fun stx => withRef stx[0] do
 def markdownDocCommand : Command.CommandElab := fun stx =>
   addMarkdownDocString stx[0].getId ⟨stx[1]⟩
 
+/-- Elaborate the Verso comment of a native declaration (`addVersoDocString`) with the declaration's parameter
+binders, and save it in the current module's documentation extension. The section variables are in scope, as in
+`addPreDefDocs`' local context. -/
+def versoDocCommand : Command.CommandElab := fun stx =>
+  Command.runTermElabM fun _ => addVersoDocString stx[0].getId stx[2] ⟨stx[1]⟩
+
 /-- Lean's delta deriving for the definition `declName` (`elabMutualDef`'s `processDeriving`): each class of its
 `deriving` clause (`classes`, `derivingClass` syntax), as a command. -/
 def defDerivingCommand (declName : Name) (classes : Array Syntax) : Command.CommandElab := fun _ =>
