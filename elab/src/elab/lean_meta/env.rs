@@ -530,6 +530,8 @@ pub struct Exts {
     extra_owners: FxHashMap<NameKey, usize>,
     /// The build modules whose IR (`declMapExt` entries) declares each name, in the order they were added.
     build_ir_owners: FxHashMap<NameKey, Vec<ModuleId>>,
+    /// The IR declarations the build's finished modules export, by name.
+    build_ir: FxHashMap<String, State>,
     /// Changes of `build_ir_owners` and of the modules' headers, which `lean_module_idx` answers from.
     owners_revision: usize,
     /// `lean_module_idx`'s answers by native name, with the module, view and owners revision they hold for.
@@ -725,7 +727,7 @@ impl Exts {
             "scopedFinalized": self.scoped_imports.values().map(|i| i.finalized.len()).sum::<usize>(),
             "orderedEntries": self.ordered_entries.len(), "irStates": self.ir_states.len(),
             "entrySources": self.entry_sources.len(),
-            "buildIRModules": self.build_ir_owners.len(), "buildData": self.build_data.len()})
+            "buildIRModules": self.build_ir.len(), "buildData": self.build_data.len()})
     }
     /// Retain the immutable dependency folds. Live environments own any project states they still need;
     /// another import view can replay its project entries over the dependency prefix.
@@ -4648,6 +4650,11 @@ fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, memo: &mut FxHashMap<Na
     Ok(axs)
 }
 
+/// The IR declaration named `n` (borrowed) that a finished build module exports.
+pub fn build_ir_decl<C: Core>(rt: &Rt<H<C>>, n: O) -> Option<O> {
+    rt.host.exts.build_ir.get(&lean_rt::name::name_string(n)).map(|d| d.0)
+}
+
 /// How build module `module`'s IR (its exported `.ir` entries, `exportIREntries`) differs from stock's `.ir` of the
 /// module: the IR declarations (`declMapExt`, by name) stock has that ours lacks, ours has that stock lacks, and those
 /// both have that differ, and the other extensions whose entries differ. Empty when they are the same Lean objects
@@ -4898,6 +4905,8 @@ pub fn add_stand_in_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) {
 }
 
 /// Build module `module`'s IR entries (by extension) for its importers, and the owners of its IR declarations' names.
+/// Its IR declarations are also found by name, for the interpreter running a closure that an earlier module's
+/// initializers registered in the build's process ([`build_ir_decl`]).
 fn add_module_ir<C: Core>(rt: &mut Rt<H<C>>, module: &str, entries: FxHashMap<String, O>) {
     let id = rt.host.exts.intern_module(module);
     if let Some(&decls) = rt.host.exts.module_ir_entries.get(module).and_then(|old| old.get("Lean.IR.declMapExt")) {
@@ -4911,6 +4920,7 @@ fn add_module_ir<C: Core>(rt: &mut Rt<H<C>>, module: &str, entries: FxHashMap<St
     if let Some(&decls) = entries.get("Lean.IR.declMapExt") {
         for k in 0..unsafe { array_size(decls) } {
             let d = unsafe { array_get(decls, k) };
+            rt.host.exts.build_ir.entry(lean_rt::name::name_string(unsafe { ctor_get(d, 0) })).or_insert_with(|| State::retain(d));
             rt.host.exts.build_ir_owners.entry(NameKey(unsafe { ctor_get(d, 0) })).or_default().push(id);
         }
     }
@@ -5532,7 +5542,7 @@ fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<()> {
             continue;
         }
         let loaded = match find(rt, env, m)? {
-            Some(d) if env != module_env && find(rt, module_env, m)?.map(dec).is_none() => {
+            Some(d) if env != module_env && build_ir_decl(rt, m).is_none() && find(rt, module_env, m)?.map(dec).is_none() => {
                 mark_persistent(d);
                 rt.replace_decl(d);
                 true
