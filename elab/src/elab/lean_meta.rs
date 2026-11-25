@@ -613,8 +613,16 @@ impl<C: Core> Host for MetaHost<C> {
         let n = rt.fns[f as usize].name;
         inc(n);
         let d = rt.call(rt.host.fns.find_ir_decl, &[env.argument(rt, rt.host.fns.find_ir_decl, 0), n as u64])? as O;
-        if is_scalar(d) { return Ok(false); }
-        let decl = unsafe { ctor_get(d, 0) };
+        // Code a finished build module compiled may be absent from the calling environment's declarations: a closure
+        // an earlier module's initializers registered in the build's process, which its later modules call.
+        let decl = if is_scalar(d) {
+            match env::build_ir_decl(rt, rt.fns[f as usize].name) {
+                Some(decl) => decl,
+                None => return Ok(false),
+            }
+        } else {
+            unsafe { ctor_get(d, 0) }
+        };
         mark_persistent(decl);
         rt.add_decl(decl);
         rt.refuse_signature_errors();
