@@ -200,6 +200,14 @@ fn sibling_branch_states_keep_their_assignments() {
     check_project(&[("CompPoly", include_str!("fixtures/sibling_branch_states.lean"))]);
 }
 
+/// A structure default filled by `aesop` over an instance's locals, also in declarations Lean's `elabDeclaration`
+/// elaborates: the declaration's own local reaches Lean code with its full name, so instantiating the metavariables
+/// of a goal keeps the goal's local context.
+#[test]
+fn aux_decls_reach_lean_code_with_their_full_names() {
+    check_project(&[("CompPoly", include_str!("fixtures/aesop_struct_default.lean"))]);
+}
+
 /// Proofs and definitions that run within about 15% of the heartbeats stock spends on them, the first of the module
 /// to read the simp, grind and instance extensions among them.
 #[test]

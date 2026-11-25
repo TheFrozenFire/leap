@@ -568,14 +568,25 @@ pub struct FVarDecl {
 
 /// Lean's `LocalDeclKind`, in its constructor order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[repr(u8)]
 pub enum LocalKind {
     #[default]
     Default,
     /// A temporary variable of a macro or tactic: a let variable `whnf` unfolds whatever `zetaDelta` says.
     ImplDetail,
-    /// A recursive declaration's own local (`withAuxDecl`).
-    AuxDecl,
+    /// A recursive declaration's own local (`withAuxDecl`), with the declaration's full name when its context maps
+    /// it to one (`LocalContext.auxDeclToFullName`; a context Lean code assembles from declarations may not).
+    AuxDecl(Option<Name>),
+}
+
+impl LocalKind {
+    /// The constructor index of Lean's `LocalDeclKind`.
+    pub fn lean_index(self) -> u64 {
+        match self {
+            LocalKind::Default => 0,
+            LocalKind::ImplDetail => 1,
+            LocalKind::AuxDecl(_) => 2,
+        }
+    }
 }
 
 impl FVarDecl {
