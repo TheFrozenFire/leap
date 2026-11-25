@@ -6051,11 +6051,6 @@ fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u6
     r
 }
 
-/// The traces and messages a realization Lean code ran added to its caller's Core state (`Leap.realizationOutput`),
-/// lasting.
-#[derive(Clone)]
-pub(in crate::elab) struct RealizationOutput(State);
-
 fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u64> {
     let n = native_name(&mut rt.host, a[1] as O);
     // On the caller's branch already (Lean's `containsOnBranch`): nothing to realize or report.
@@ -6069,13 +6064,6 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
         replayed_constants(rt, &made, a[6] as O);
         // An enclosing realization's constants include them.
         rt.elab().replayed.extend(made.iter().copied());
-        if let Some(output) = rt.elab().realized_by.get(&n).and_then(|r| r.output.clone()) {
-            let f = super::fun(rt, "Leap.replayRealizationOutput");
-            let state = unsafe { *cell_val(a[6] as O) };
-            let updated = rt.call_borrowing(f, &[a[5], state as u64, output.0.0 as u64])? as O;
-            unsafe { *cell_val(a[6] as O) = updated; }
-            dec(state);
-        }
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
     if !rt.elab().realizes(n) {
@@ -6110,10 +6098,6 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
         inc(state_or_context);
     }
     let start = rt.elab().realization_start();
-    let output_start = {
-        let f = super::fun(rt, "Leap.realizationOutputStart");
-        State(rt.call_borrowing(f, &[unsafe { *cell_val(a[6] as O) } as u64])? as O)
-    };
     // Its records are the module's, as its constants are.
     let layer = rt.elab().m.enter_record_layer(crate::record::MODULE_LAYER);
     let r = rt.apply(realize.into_raw(), &args);
@@ -6143,22 +6127,18 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
         if super::file_build() && !rt.host.command && !again {
             let env1 = unsafe { ctor_get(*cell_val(a[6] as O), 0) };
             let changed = changed_extensions(rt, env0, env1)?;
-            let names: Vec<O> = changed.into_iter().filter(|(name, _, _)|
+            let taken: Vec<_> = changed.into_iter().filter(|(name, _, _)|
                 matches!(name.as_str(), "Lean.Meta.congrKindsExt" | "Lean.Meta.funIndInfoExt" | "Lean.defeqAttr" | "Lean.backwardDefeqAttr")
-            ).map(|(_, n, _)| { inc(n); n }).collect();
-            if !names.is_empty() {
-                let names = lean_rt::prims::array::mk_array(&names);
-                inc(env0);
-                inc(env1);
-                let out = rt.call(rt.host.fns.new_records, &[env0 as u64, env1 as u64, names as u64, bx(0) as u64])? as O;
-                let records = est_value(rt, out, "a realization's declaration metadata")?;
-                let pairs: Vec<(String, O)> = (0..unsafe { array_size(records) }).map(|i| unsafe {
-                    let pair = array_get(records, i);
+            ).collect();
+            if !taken.is_empty() {
+                let records = super::new_records(rt, &State::retain(env0), env1, &taken)?;
+                let pairs: Vec<(String, O)> = (0..unsafe { array_size(records.0) }).map(|i| unsafe {
+                    let pair = array_get(records.0, i);
                     let entries = ctor_get(pair, 1);
                     inc(entries);
                     (str_ref(ctor_get(pair, 0)).to_string(), entries)
                 }).collect();
-                dec(records);
+                drop(records);
                 for (record, entries) in pairs {
                     let entries = super::frame::Owned(entries);
                     let elab = rt.elab();
@@ -6175,16 +6155,12 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
     })();
     rt.elab().m.leave_record_layer(layer);
     dec(env0);
-    // The realization's constants, records (the metadata just taken among them) and output are its memo.
+    // The realization's constants and records, the metadata just taken among them, are its memo.
     if realized {
         rt.elab().memoize_realization(n, start);
         let e = rt.elab();
         let made = e.realized_by[&n].consts.clone();
         for &m in made.iter() { e.note_realization_owner(m, for_const); }
-        let f = super::fun(rt, "Leap.realizationOutput");
-        let output = State(rt.call_borrowing(f, &[unsafe { *cell_val(a[6] as O) } as u64, output_start.0 as u64])? as O);
-        let output = RealizationOutput(State(retain_value(rt, output.0)?));
-        rt.elab().realized_by.get_mut(&n).expect("the realization just memoized").output = Some(output);
     }
     result
 }
