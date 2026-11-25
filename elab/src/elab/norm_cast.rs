@@ -263,7 +263,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `elabModCast`: `mod_cast e` against the expected type, both normalized by `derive`; `e` elaborated
-    /// against the normalized type and cast along the two proofs. Postponed while either type has metavariables.
+    /// against the normalized type and cast along the two proofs, between the sides of their composite. Postponed while
+    /// either type has metavariables.
     pub(super) fn elab_mod_cast_term(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         self.try_postpone_if_none_or_mvar(expected)?;
         let Some(expected) = expected else { return err("expected type must be known") };
@@ -291,9 +292,13 @@ impl<C: Core> Elab<C> {
         let r = self.trans(rt, re_symm)?;
         match r.proof {
             None => Ok(e),
+            // `Simp.Result.mkCast`'s `mkAppM cast #[p, e]`: the cast's types are the sides of the proof.
             Some(p) => {
-                let u = self.m.get_level(et)?;
-                Ok(self.mk_const_app("cast", &[u], &[et, expected, p, e]))
+                let pt = self.m.infer(p)?;
+                let pt = self.m.instantiate_mvars(pt);
+                let Some((_, a, b, _)) = self.eq_parts(pt) else { return err("mod_cast: an equality proof expected") };
+                let u = self.m.get_level(a)?;
+                Ok(self.mk_const_app("cast", &[u], &[a, b, p, e]))
             }
         }
     }

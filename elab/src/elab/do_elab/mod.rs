@@ -1099,7 +1099,8 @@ impl<C: Core> Elab<C> {
     fn let_mvar_wait(&mut self, c: Syntax, body: impl FnOnce(&mut Self, Syntax) -> Syntax) -> Syntax {
         let m = self.fresh_user_name("m");
         let hole = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), Syntax::ident(m)]);
-        let b = body(self, hole);
+        // `Lean.withRef c `(?m)`: the metavariable the body mentions is at `c`.
+        let b = body(self, hole.with_ref_info(c.synth_info()));
         let wait = Syntax::node(self.k.wait_if_type_mvar, vec![Syntax::atom("wait_if_type_mvar%"), Syntax::atom("?"), Syntax::ident(m), Syntax::atom(";"), b]);
         Syntax::node(self.k.let_mvar, vec![Syntax::atom("let_mvar%"), Syntax::atom("?"), Syntax::ident(m), Syntax::atom(":="), c, Syntax::atom(";"), wait])
     }
