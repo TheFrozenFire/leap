@@ -3,6 +3,7 @@ use crate::declaration::{
     Constructor, Declaration, Inductive, InductiveBlock, MutualDefinition, Safety, Signature,
 };
 use crate::env::{Hints, Kind};
+use crate::parse::{Index, IndexMap};
 use crate::term::{Expr, Node};
 use std::num::NonZeroUsize;
 
@@ -48,6 +49,24 @@ fn begin(input: &mut Input, module: &Module<'_>) -> ModuleCheckpoint {
     input.begin_module_artifact(module).unwrap()
 }
 
+fn commit_stock_fixture(input: &mut Input, module: &Module<'_>, fragment: &[u8]) -> Result<Section> {
+    let names = std::mem::replace(&mut input.names, IndexMap::from_iter([(Index::Small(0), 0)]));
+    let levels = std::mem::replace(&mut input.levels, IndexMap::from_iter([(Index::Small(0), 0)]));
+    let exprs = std::mem::take(&mut input.exprs);
+    let result = (|| {
+        let checkpoint = input.begin_module_artifact(module)?;
+        if let Err(error) = input.read_trusted_fragment(fragment) {
+            input.rollback_module_artifact(checkpoint)?;
+            return Err(error);
+        }
+        input.commit_module_artifact(checkpoint, module, Provenance::StockBootstrap)
+    })();
+    input.names = names;
+    input.levels = levels;
+    input.exprs = exprs;
+    result
+}
+
 fn import(input: &mut Input, module: &Module<'_>, section: &Section) {
     input.name_native_module(module.index, module.name).unwrap();
     assert_eq!(
@@ -65,11 +84,9 @@ fn bootstrap_fragments_use_local_indices_and_exact_imports() {
     let orphan = module(2, "Dependent", &[]);
     producer.name_native_module(1, foundation.name).unwrap();
     producer.name_native_module(2, orphan.name).unwrap();
-    let a = producer
-        .bootstrap_module_artifact(&foundation, BOOTSTRAP_FOUNDATION.as_bytes())
+    let a = commit_stock_fixture(&mut producer, &foundation, BOOTSTRAP_FOUNDATION.as_bytes())
         .unwrap();
-    let error = producer
-        .bootstrap_module_artifact(&orphan, BOOTSTRAP_DEPENDENT.as_bytes())
+    let error = commit_stock_fixture(&mut producer, &orphan, BOOTSTRAP_DEPENDENT.as_bytes())
         .err()
         .expect("bootstrap declaration references an unimported module");
     assert!(error.to_string().contains("outside artifact imports"));
@@ -77,8 +94,7 @@ fn bootstrap_fragments_use_local_indices_and_exact_imports() {
 
     let imports = [Import { module: 1, hash: a.hash }];
     let dependent = module(2, "Dependent", &imports);
-    let b = producer
-        .bootstrap_module_artifact(&dependent, BOOTSTRAP_DEPENDENT.as_bytes())
+    let b = commit_stock_fixture(&mut producer, &dependent, BOOTSTRAP_DEPENDENT.as_bytes())
         .unwrap();
     let mut lane = input();
     for (module, section) in [(&foundation, &a), (&dependent, &b)] {
@@ -117,7 +133,7 @@ fn bootstrap_scopes_independent_realizations() {
     let mut producer = input();
     let mut bootstrap = |module: &Module<'_>, fragment| {
         producer.name_native_module(module.index, module.name).unwrap();
-        producer.bootstrap_module_artifact(module, fragment).unwrap()
+        commit_stock_fixture(&mut producer, module, fragment).unwrap()
     };
     let foundation = module(1, "Foundation", &[]);
     let base = bootstrap(&foundation, BOOTSTRAP_FOUNDATION.as_bytes());
@@ -177,7 +193,7 @@ fn bootstrap_resolves_terms_and_members_of_copied_packages() {
         for input in [&mut producer, &mut lane] {
             input.name_native_module(index, label).unwrap();
         }
-        let section = producer.bootstrap_module_artifact(&module, &stock[..]).unwrap();
+        let section = commit_stock_fixture(&mut producer, &module, &stock[..]).unwrap();
         lane.import_module_artifact(&module, &section.bytes, section.hash).unwrap();
     }
     for input in [&producer, &lane] {
@@ -201,7 +217,7 @@ fn bootstrap_recursors_follow_their_copied_former() {
         for input in [&mut producer, &mut lane] {
             input.name_native_module(index, label).unwrap();
         }
-        let section = producer.bootstrap_module_artifact(&module, fragment.as_bytes()).unwrap();
+        let section = commit_stock_fixture(&mut producer, &module, fragment.as_bytes()).unwrap();
         lane.import_module_artifact(&module, &section.bytes, section.hash).unwrap();
     }
     for input in [&producer, &lane] {
@@ -217,7 +233,7 @@ fn bootstrap_unsafe_inductives_replay_as_unsafe_axioms() {
     let module = module(1, "Unsafe", &[]);
     producer.name_native_module(1, module.name).unwrap();
     let stock = include_bytes!("../../tests/api/unsafe.ndjson");
-    let section = producer.bootstrap_module_artifact(&module, &stock[..]).unwrap();
+    let section = commit_stock_fixture(&mut producer, &module, &stock[..]).unwrap();
     let mut lane = input();
     lane.name_native_module(1, module.name).unwrap();
     assert_eq!(
@@ -241,7 +257,7 @@ fn bootstrap_preserves_kernel_packages_and_unsafe_mutual_blocks() {
         let mut producer = input();
         let module = module(1, "Stock", &[]);
         producer.name_native_module(1, module.name).unwrap();
-        let section = producer.bootstrap_module_artifact(&module, stock).unwrap();
+        let section = commit_stock_fixture(&mut producer, &module, stock).unwrap();
         let mut lane = input();
         lane.name_native_module(1, module.name).unwrap();
         assert_eq!(
@@ -261,7 +277,7 @@ fn import_rejects_relocating_a_reserved_declaration() {
     let build = |module: &Module<'_>| {
         let mut producer = input();
         producer.name_native_module(module.index, module.name).unwrap();
-        producer.bootstrap_module_artifact(module, &stock[..]).unwrap()
+        commit_stock_fixture(&mut producer, module, &stock[..]).unwrap()
     };
     let a = build(&left);
     let b = build(&right);
@@ -281,7 +297,7 @@ fn publication_rejects_a_reserved_declaration_under_an_alias() {
     let stock = module(1, "Stock", &[]);
     producer.name_native_module(stock.index, stock.name).unwrap();
     let fragment = include_bytes!("../../tests/api/quotient.ndjson");
-    producer.bootstrap_module_artifact(&stock, &fragment[..]).unwrap();
+    commit_stock_fixture(&mut producer, &stock, &fragment[..]).unwrap();
 
     let before = (producer.env.decls.len(), producer.name_count(), producer.term_counts());
     let unrelated = module(2, "Unrelated", &[]);
@@ -898,8 +914,7 @@ fn mapped_bootstrap_restores_import_bindings_and_aliases() {
         producer
             .name_native_module(module.index, module.name)
             .unwrap();
-        producer
-            .bootstrap_module_artifact(module, BOOTSTRAP_FOUNDATION.as_bytes())
+        commit_stock_fixture(&mut producer, module, BOOTSTRAP_FOUNDATION.as_bytes())
             .unwrap()
     };
     let a = stock(&first);
@@ -919,8 +934,7 @@ fn mapped_bootstrap_restores_import_bindings_and_aliases() {
     producer
         .import_module_artifact(&first, &a.bytes, a.hash)
         .unwrap();
-    let c = producer
-        .bootstrap_module_artifact(&dependent, BOOTSTRAP_DEPENDENT.as_bytes())
+    let c = commit_stock_fixture(&mut producer, &dependent, BOOTSTRAP_DEPENDENT.as_bytes())
         .unwrap();
     let sections = [
         (first.index, a.hash),
@@ -1047,8 +1061,7 @@ fn mapped_dependency_image_retains_mixed_section_provenance() {
     producer
         .name_native_module(stock.index, stock.name)
         .unwrap();
-    let stock_section = producer
-        .bootstrap_module_artifact(&stock, BOOTSTRAP_FOUNDATION.as_bytes())
+    let stock_section = commit_stock_fixture(&mut producer, &stock, BOOTSTRAP_FOUNDATION.as_bytes())
         .unwrap();
 
     let stock_imports = [Import { module: stock.index, hash: stock_section.hash }];

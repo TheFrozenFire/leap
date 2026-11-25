@@ -4,6 +4,7 @@
 use super::*;
 use std::sync::Arc;
 
+#[cfg(test)]
 mod plan;
 
 impl Input {
