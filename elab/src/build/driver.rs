@@ -306,13 +306,17 @@ pub fn build(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse:
     // Whether each module is in the environment (ours or its stand-in), and whether its import closure holds a stand-in.
     let mut present = vec![false; layout.names.len()];
     let mut on_stand_ins = vec![false; layout.names.len()];
+    // A dependency is on stand-ins when its set holds a stand-in for it or for a module of its import closure.
+    for (k, module) in set.modules.iter().enumerate() {
+        on_stand_ins[k] = module.header.origin == crate::artifact::Origin::StandIn || layout.imports[k].iter().any(|&(j, _)| on_stand_ins[j]);
+    }
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
     let mut sequential = order.clone().into_iter();
     while let Some(k) = match (&stripe, &mut lane) { (Some(stripe), Some(lane)) => lane.next(stripe), _ => sequential.next() } {
         let m = &layout.names[k];
         let project_imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
         let blocker = project_imports().find(|&j| !present[j]);
-        let upstream = project_imports().any(|j| on_stand_ins[j]);
+        let upstream = layout.imports[k].iter().any(|&(j, _)| on_stand_ins[j]);
         let failure = recovery.failure(m);
         let cached = stripe.as_ref().and_then(|stripe| stripe.load(k, !lane.as_ref().expect("a lane").owned[k]));
         if let Some(row) = &cached {
