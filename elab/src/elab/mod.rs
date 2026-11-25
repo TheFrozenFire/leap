@@ -326,6 +326,9 @@ pub struct Elab<C: Core> {
     commands_running: usize,
     pending_diagnostics: lean_meta::Captures,
     traces: lean_meta::traces::Traces,
+    /// The traces before the innermost open trace node's: those of its body come after (Lean's `withTraceNode`
+    /// runs its body on traces of its own).
+    trace_floor: usize,
     module_messages: log::ModuleMessages,
     /// Where each declaration the module added was added (`addDecl`'s reference), for the kernel's later refusal.
     decl_refs: rustc_hash::FxHashMap<Name, Syntax>,
@@ -701,6 +704,7 @@ impl<C: Core> Elab<C> {
             commands_running: 0,
             pending_diagnostics: Default::default(),
             traces: Default::default(),
+            trace_floor: 0,
             module_messages: Default::default(),
             decl_refs: Default::default(),
             k,
