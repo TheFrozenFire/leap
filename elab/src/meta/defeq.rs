@@ -1852,8 +1852,8 @@ impl Meta {
     }
 
     /// Lean's `evalNat`: the value of a `Nat` expression of literals, `Nat.zero`, `Nat.succ` and the
-    /// arithmetic operations at the `Nat` instances (tested structurally), powers up to the
-    /// exponent 256 (`exponentiation.threshold`).
+    /// arithmetic operations at the `Nat` instances (tested structurally), powers whose exponent passes
+    /// `check_exponent`.
     pub(crate) fn eval_nat(&mut self, e: Expr) -> Option<BigUint> {
         match self.st.get(e) {
             E::MData(_, x) => return self.eval_nat(x),
@@ -1916,8 +1916,8 @@ impl Meta {
         };
         if op == '^' {
             let n = self.eval_nat(b)?;
-            let n = u32::try_from(&n).ok().filter(|&n| n <= 256)?;
-            return Some(self.eval_nat(a)?.pow(n));
+            if !self.check_exponent(&n, true) { return None; }
+            return Some(self.eval_nat(a)?.pow(u32::try_from(&n).ok()?));
         }
         let (x, y) = bin(self, a, b)?;
         Some(match op {
