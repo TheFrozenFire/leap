@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# deps-daily.sh [SHA]: run or resume the daily dependency validation. An unfinished run resumes when it is of main's
+# deps-run.sh [SHA]: run or resume the dependency validation. An unfinished run resumes when it is of main's
 # head and started today; otherwise it is marked abandoned and a run of main's head starts.
 set -euo pipefail
 repo=$HOME/code/leap
