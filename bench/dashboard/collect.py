@@ -363,13 +363,12 @@ AGENT_HOURS_PER_COLLECTION = 3
 
 def agent_hours(seen):
     """Hourly records of the teams' agents (their sessions in TEAMS' T3 projects): each session's seconds per category
-    in the hour, from agent_time.py. The complete hours since AGENTS_SINCE not in SEEN, oldest first, at most
+    in the hour, from agent_time.py. The complete hours since AGENTS_SINCE not in SEEN, newest first, at most
     AGENT_HOURS_PER_COLLECTION per collection (each takes agent_time.py some 20 seconds)."""
-    hour = AGENTS_SINCE
-    last = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    end = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
     done = 0
-    while hour < last and done < AGENT_HOURS_PER_COLLECTION:
-        end = hour + timedelta(hours=1)
+    while end > AGENTS_SINCE and done < AGENT_HOURS_PER_COLLECTION:
+        hour = end - timedelta(hours=1)
         if ('agents', hour.isoformat()) not in seen:
             rows = json.loads(subprocess.run([sys.executable, '-B', str(AGENT_TIME), 'all', '--json', '--since', hour.isoformat(),
                                               '--until', end.isoformat()], capture_output=True, text=True, check=True).stdout)
@@ -377,7 +376,7 @@ def agent_hours(seen):
                    'sessions': [{'id': r['id'], 'session': r['session'], 'team': TEAMS[r['project']], 'seconds': r['seconds']}
                                 for r in rows if r['project'] in TEAMS]}
             done += 1
-        hour = end
+        end = hour
 
 
 def finished_runs():
