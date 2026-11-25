@@ -267,6 +267,8 @@ fn release_empty_chunks(f: &mut Free) -> usize {
             }
         }
         let empty = f.chunks.iter().filter(|&&chunk| {
+            #[cfg(feature = "heap-check")]
+            if (*chunk).free > (*chunk).used { heap_check::overfull(chunk as *mut u8, (*chunk).free, (*chunk).used); }
             debug_assert!((*chunk).free <= (*chunk).used);
             (*chunk).free == (*chunk).used
         }).count();
@@ -379,6 +381,15 @@ pub mod heap_check {
         if class >= 2 && !unsafe { holds_free_marks(cell, class) } {
             report("was written after it was freed", cell, class);
         }
+    }
+
+    /// Chunk reclamation found more free bytes on this thread's lists in the chunk at `chunk` than it ever handed out:
+    /// a cell of it is on the lists twice.
+    #[cold]
+    pub fn overfull(chunk: *mut u8, free: usize, used: usize) -> ! {
+        eprintln!("heap-check: the chunk at {chunk:?} has {free} bytes on the free lists of the {used} it handed out (a cell \
+            listed twice)\nin {}:\n{}", crate::segv::frames(), std::backtrace::Backtrace::force_capture());
+        std::process::abort()
     }
 
     /// `cell`, of `8 * class` bytes, links to another cell now: its check word follows.
