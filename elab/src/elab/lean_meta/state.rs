@@ -1044,7 +1044,8 @@ pub fn callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<
     let point = rt.elab().m.point();
     let n = rt.elab().m.num_mvars();
     let pending = pending_of(rt);
-    let old = std::mem::replace(&mut versions[0], Version { obj: base, point: Some(point), seq: versions[0].seq, mvars: n,
+    let seq = versions[0].seq;
+    let old = std::mem::replace(&mut versions[0], Version { obj: base, point: Some(point), seq, mvars: n,
         open: IdSet::default(), lmvars: IdSet::default(), lopen: IdSet::default(), llog: 0, depth, declared: IdSet::default(),
         renamed: rt.host.hs.renamed.clone(), pending });
     dec(old.obj);
