@@ -93,11 +93,11 @@ impl<C: Core> Elab<C> {
         let reference = if reference.is_missing() { self.get_ref().clone() } else { reference.clone() };
         let Some(mut meta) = Meta::enter(self) else { return Ok(()); };
         let rt = &mut meta.rt;
-        let result = (|| {
-            let env = env::environment(rt, module)?;
+        let result = (|| -> R<()> {
+            let env = env::environment(rt, module).map_err(crate::meta::Ex::trap)?;
             let name = syntax::lean_name(&mut rt.host, name);
             let lookup = fun(rt, "Leap.isDeprecatedDecl");
-            if rt.call_borrowing(lookup, &[env.0 as u64, name as u64])? == 0 { return Ok(()); }
+            if rt.call_borrowing(lookup, &[env.0 as u64, name as u64]).map_err(crate::meta::Ex::trap)? == 0 { return Ok(()); }
             let none = || Obj::scalar(0);
             let component = component.map_or_else(none, |component| {
                 let fields = component.fields.map_or_else(none, |n| Obj::ctor(1, [Obj::scalar(n)], 0));
@@ -110,7 +110,7 @@ impl<C: Core> Elab<C> {
             }).map(drop)
         })();
         drop(meta);
-        result.map_err(|Trap(msg)| crate::meta::Ex::error(msg))
+        result
     }
 
     pub(in crate::elab) fn report_reduction_diagnostics(&mut self) -> R<()> {
@@ -126,6 +126,6 @@ impl<C: Core> Elab<C> {
             rt.call_borrowing(f, &[spec as u64, events.borrow().raw() as u64, bx(0) as u64])
         });
         drop(meta);
-        result.map(drop).map_err(|Trap(msg)| crate::meta::Ex::error(msg))
+        result.map(drop)
     }
 }

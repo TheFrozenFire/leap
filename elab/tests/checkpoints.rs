@@ -495,6 +495,17 @@ fn messages_format_in_their_logged_scope() {
     assert_eq!(messages, include_str!("fixtures/scoped_notation_messages.messages"));
 }
 
+/// An exception a Lean term elaborator throws keeps its message data and reference in the native elaborator: logged at
+/// the command for a reference with no position, at its reference otherwise, its terms printed by Lean's formatter.
+#[test]
+fn thrown_term_errors_keep_message_and_reference() {
+    let project = fixture(&[("CompPoly", include_str!("fixtures/thrown_term_errors.lean"))]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "CompPoly", &[]);
+    let messages = std::fs::read_to_string(out.join("CompPoly.messages")).expect(&stderr);
+    assert_eq!(messages, include_str!("fixtures/thrown_term_errors.messages"));
+}
+
 /// A fixture is a `module` file as its header says, though the module it stands in for is one.
 #[test]
 fn fixture_header_decides_module_file() {

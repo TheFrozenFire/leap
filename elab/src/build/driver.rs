@@ -1280,7 +1280,7 @@ fn decode_lossy_utf8(b: &[u8]) -> String {
 /// (`whnf`) met first, is Lean's `checkSystem "whnf"`.
 fn lean_exception(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> crate::meta::Ex {
     match x {
-        crate::meta::Ex::Error(s) if e.m.hb.timeout.is_some() && !s.starts_with("(deterministic) timeout") => e.m.limit_error("whnf"),
+        crate::meta::Ex::Error(s) if e.m.hb.timeout.is_some() && !s.formatted().is_some_and(|s| s.starts_with("(deterministic) timeout")) => e.m.limit_error("whnf"),
         x => x,
     }
 }
@@ -1292,7 +1292,7 @@ fn message(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> 
         return "declined: recursion depth".to_string();
     }
     match lean_exception(e, x) {
-        Ex::Error(s) => s.into_text(),
+        Ex::Error(s) => e.error_text(&s).to_owned(),
         Ex::Postpone => "postponed".to_string(),
         Ex::Stuck => "stuck".to_string(),
         Ex::Internal(ex) => ex.name,

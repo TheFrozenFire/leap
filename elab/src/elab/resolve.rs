@@ -362,6 +362,7 @@ impl<C: Core> Elab<C> {
                 }
                 Err(ex @ crate::meta::Ex::Error(_)) if !ex.is_runtime() => {
                     let crate::meta::Ex::Error(m) = &ex else { unreachable!() };
+                    let m = self.error_text(m).to_owned();
                     let text = format!("Failed to realize constant {}:\n  {}", self.m.st_ref().names.display(n), m.replace('\n', "\n  "));
                     let r = self.get_ref().clone();
                     self.log_at(&r, super::log::Severity::Error, text.into())?;

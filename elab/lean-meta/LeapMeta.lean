@@ -246,6 +246,13 @@ def messageText (m : Message) : BaseIO String := do
     | .error e => toString e
   return if m.caption == "" then text else m.caption ++ ":\n" ++ text
 
+/-- The text of a thrown exception's message, formatted when native code reads it. -/
+def messageDataText (d : MessageData) : BaseIO String := do
+  let r : Except IO.Error String ← EIO.toBaseIO d.toString
+  return match r with
+    | .ok t => t
+    | .error e => toString e
+
 private def messageSeverity (n : Nat) : MessageSeverity :=
   match n with | 0 => .information | 1 => .warning | _ => .error
 
@@ -1104,12 +1111,12 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
       nextMacroScope := s.nextMacroScope, levelNames := s.levelNames, pending := #[], infoTrees := #[],
       postponed := s.postponed }
 
-/-- What exception `e` is, for the native caller: an error (0) with its message, a postponement (1), a stuck
-unification (2), a rejected syntax (3), a command abort after logged errors (4), another internal exception (5), named, a
-tactic abort (6) or a term abort (7). -/
+/-- What exception `e` is, for the native caller: an error (0), a postponement (1), a stuck unification (2), a rejected
+syntax (3), a command abort after logged errors (4), another internal exception (5), named, a tactic abort (6), a term
+abort (7) or a runtime error (8) with its message. -/
 def exceptionInfo (e : Exception) : IO (Nat × String) := do
   match e with
-  | .error .. => return (0, ← e.toMessageData.toString)
+  | .error .. => if e.isRuntime then return (8, ← e.toMessageData.toString) else return (0, "")
   | .internal id _ =>
     if id == postponeExceptionId then return (1, "")
     if id == isDefEqStuckExceptionId then return (2, "")
@@ -1976,6 +1983,9 @@ def mkStuckException (_ : Unit) : Exception :=
 /-- The internal exception an elaborator throws to postpone (`tryPostpone`). -/
 def mkPostponeException (_ : Unit) : Exception :=
   .internal postponeExceptionId
+
+def mkUnsupportedSyntaxException (_ : Unit) : Exception :=
+  .internal unsupportedSyntaxExceptionId
 
 /-- The internal exception that stops tactic execution after diagnostics have been logged. -/
 def mkAbortTacticException (_ : Unit) : Exception :=

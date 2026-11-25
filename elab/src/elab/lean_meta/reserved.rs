@@ -26,7 +26,7 @@ impl<C: Core> crate::elab::Elab<C> {
             Some((0..unsafe { array_size(names) }).map(|i| {
                 native_name(&mut rt.host, unsafe { array_get(names, i) })
             }).collect())
-        }).map_err(|lean_rt::interp::Trap(t)| crate::meta::Ex::error(t));
+        });
         drop(meta);
         Some(result)
     }

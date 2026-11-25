@@ -162,12 +162,22 @@ impl MsgData {
         }
     }
 
+    /// Call `f` on each captured message.
+    pub fn for_each_captured(&self, f: &mut impl FnMut(&super::ErrMsg)) {
+        match self {
+            MsgData::Captured(msg) => f(msg),
+            MsgData::Nest(_, m) | MsgData::Tagged(_, m) => m.for_each_captured(f),
+            MsgData::Compose(ms) | MsgData::Note(ms) => ms.iter().for_each(|m| m.for_each_captured(f)),
+            _ => {}
+        }
+    }
+
     /// The engine's rendering, for its own error matching and debugging: terms shown by `show`.
     pub fn render(&self, show: &mut impl FnMut(Expr) -> String, st: &crate::env::Store, out: &mut String) {
         let names = &st.names;
         match self {
             MsgData::Text(s) => out.push_str(s),
-            MsgData::Captured(msg) => out.push_str(msg),
+            MsgData::Captured(msg) => out.push_str(msg.formatted().expect("a captured message is formatted before rendering (`Elab::msg`)")),
             MsgData::Expr(e) => out.push_str(&show(*e)),
             MsgData::Level(l) => out.push_str(&st.lv.display(names, *l)),
             MsgData::InlineExpr(e) => {
