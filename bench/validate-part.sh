@@ -154,7 +154,7 @@ PY
       for p in aeneas comppoly compstark; do
         # shellcheck disable=SC2086
         file_build "$tree/elab/target/rc/release/leap-elab" "$p" "$d/$p" ${rc_modules[$p]}
-        sed -nE '/^(rc-check: |segmentation fault in the meta layer|Stack overflow detected)/,$p' "$d/$p.log" | head -80 > "$d/$p.report"
+        sed -nE '/^(rc-check: |Stack overflow detected|\[segv\] )/,$p' "$d/$p.log" | head -80 > "$d/$p.report"
         [ -s "$d/$p.report" ] || rm "$d/$p.report"
       done
     else

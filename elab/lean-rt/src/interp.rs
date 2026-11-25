@@ -2242,10 +2242,9 @@ pub fn unbox_scalar(ty: &Ty, o: O) -> u64 {
 }
 
 impl<H: Host> Rt<H> {
-    /// Report a stack overflow on this thread as stock Lean does, with its running IR functions, and let any other
-    /// segmentation fault take its default action, printing native backtraces when `backtraces` ([`crate::segv`]);
-    /// `self` must stay in place.
-    pub fn install_segv_handler(&self, backtraces: bool) {
+    /// Report a segmentation fault on this thread with its running IR functions, a stack overflow as stock Lean does,
+    /// and let any other take its default action ([`crate::segv`]); `self` must stay in place.
+    pub fn install_segv_handler(&self) {
         fn names<H: Host>(p: *const ()) -> String {
             let rt = unsafe { &*(p as *const Rt<H>) };
             rt.frames.iter().rev().take(12).map(|&f| rt.name_of(f)).collect::<Vec<_>>().join(" < ")
@@ -2257,7 +2256,7 @@ impl<H: Host> Rt<H> {
                 WATCH.store(usize::from_str_radix(w.trim_start_matches("0x"), 16).unwrap(), std::sync::atomic::Ordering::Relaxed);
             }
         }
-        crate::segv::install(self as *const Self as *const (), names::<H>, backtraces);
+        crate::segv::install(self as *const Self as *const (), names::<H>);
     }
 }
 
@@ -2273,8 +2272,7 @@ mod tests {
     }
 
     /// A child process of [`segmentation_faults_other_than_stack_overflows_take_their_default_action`] runs the scenario
-    /// `LEAN_RT_SEGV` names on a runtime with the handler installed, printing native backtraces when it ends in
-    /// `backtraces`.
+    /// `LEAN_RT_SEGV` names on a runtime with the handler installed.
     fn segv_scenario(scenario: &str) -> ! {
         fn deep(n: u64) -> u64 {
             let frame = [n; 512];
@@ -2283,8 +2281,7 @@ mod tests {
         }
         let run = |scenario: String| {
             let rt = Rt::new(TestHost);
-            let (scenario, backtraces) = match scenario.strip_suffix(" backtraces") { Some(s) => (s.to_string(), true), None => (scenario, false) };
-            rt.install_segv_handler(backtraces);
+            rt.install_segv_handler();
             match scenario.as_str() {
                 "null" => unsafe { std::ptr::write_volatile(std::ptr::null_mut::<u64>(), 1) },
                 "kill" => unsafe { libc::kill(libc::getpid(), libc::SIGSEGV); },
@@ -2307,24 +2304,19 @@ mod tests {
     fn segmentation_faults_other_than_stack_overflows_take_their_default_action() {
         use std::os::unix::process::ExitStatusExt;
         if let Ok(s) = std::env::var("LEAN_RT_SEGV") { segv_scenario(&s); }
-        // Each scenario: whether it is an overflow, and what its report says.
-        for (scenario, overflow, report) in [
-            ("null", false, None),
-            ("kill", false, None),
-            ("null backtraces", false, Some("segmentation fault in the meta layer")),
-            ("overflow", true, Some("Stack overflow detected. Aborting.")),
-            ("fiber guard backtraces", true, Some("Stack overflow detected. Aborting.")),
-        ] {
+        // Each scenario: whether it is an overflow, and whether the kernel raised it (and the handler reports it).
+        for (scenario, overflow, reported) in [("null", false, true), ("kill", false, false), ("overflow", true, true), ("fiber guard", true, true)] {
             let out = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "interp::tests::segmentation_faults_other_than_stack_overflows_take_their_default_action", "--nocapture"])
                 .env("LEAN_RT_SEGV", scenario).output().unwrap();
             let stderr = String::from_utf8_lossy(&out.stderr);
             let signal = if overflow { libc::SIGABRT } else { libc::SIGSEGV };
             assert_eq!(out.status.signal(), Some(signal), "{scenario}: {} {stderr}", out.status);
-            match report {
-                Some(r) => assert!(stderr.contains(r), "{scenario}: {stderr}"),
-                None => assert!(!stderr.contains("meta layer") && !stderr.contains("Stack overflow"), "{scenario}: {stderr}"),
+            assert_eq!(stderr.contains("Stack overflow detected. Aborting."), overflow, "{scenario}: {stderr}");
+            for line in ["[segv] fault at ", "[segv] ip 0x", "[segv] Lean frames: ", "[segv] backtrace:"] {
+                assert_eq!(stderr.contains(line), reported, "{scenario}: {line}: {stderr}");
             }
+            if scenario == "null" { assert!(stderr.contains("[segv] fault at 0x0 (si_code 1)"), "{stderr}"); }
         }
     }
 
