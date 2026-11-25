@@ -381,7 +381,9 @@ vm_release() {
   ! is_host "$1" || return 0
   lease_log release "$1" "${LEASE_SLOT:-0}"
   vm_ssh "$1" "rm -f /home/agent/.remote-jobs/slot-${LEASE_SLOT:-0}/lease" 2> /dev/null || true
+  # A worker's own VM (REMOTE_VM), and a VM taken out of the pool while leased (given to a worker), keep their disk.
   [ -z "${REMOTE_VM:-}" ] || return 0
+  awk -v id="$1" '$1 == id {f = 1} END {exit !f}' "$R/pool.tsv" || return 0
   (flock 9 && { vm_disk_has_room "$1" 2> /dev/null || vm_setup "$1" || say "could not trim the disk of $1"; }) 9>> "$R/lock/$1.setup"
 }
 
