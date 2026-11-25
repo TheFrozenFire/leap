@@ -504,7 +504,7 @@ lease() {
     if [ -z "$home" ] || ! pool "$role" | grep -qx "$home"; then
       home=$(homes "$role" | grep -v '^host-' | head -1 || true)
       [ -n "$home" ] || home=$(pool "$role" | head -1)
-      [ -n "$home" ] || { say "no VM of role $role in $R/pool.tsv"; return 1; }
+      [ -n "$home" ] || { say "no VM of role $role in $R/pool.tsv: the pool serves the lanes; run your jobs on your own VM with REMOTE_VM=ID (WORKER-RULES.md, 'Your VM')"; return 1; }
       echo "$home" > "$R/affinity/$key"
     fi
     # The host's slots first (no VM to pay for or wait on), then the key's home VM, then the others.
