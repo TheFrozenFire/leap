@@ -1566,16 +1566,25 @@ def reportSimpDiag (s : FrameSpec) (usedCounts triedCounts : Array (Meta.Origin 
         thms.push { origin, keys, proof, rfl := false, backwardRfl := false }) {} }
 
 /-- Print and log a native placeholder or implicit-argument diagnostic in its registration context. -/
-def logUnassignedMVar (s : FrameSpec) (lead : String) (goal : MVarId) (app? : Option Expr) (extra : String) :
+def logUnassignedMVar (s : FrameSpec) (lead : String) (goal : MVarId) (app? : Option Expr) (extra? : Option NativeMsg) :
     IO (Out Unit) :=
   runFrame s do
     let mut msg : MessageData := lead
     if let some app := app? then
       msg := msg ++ indentExpr app.setAppPPExplicitForExposingMVars
     msg := msg ++ Format.line ++ "context:" ++ Format.line ++ MessageData.ofGoal goal
-    if !extra.isEmpty then msg := msg.composePreservingKind extra
+    if let some extra := extra? then msg := msg.composePreservingKind (← extra.toMessageData)
     if app?.isNone then msg := .tagged `Elab.synthPlaceholder msg
     logErrorAt s.ref msg
+
+/-- `LevelMVarErrorInfo.logError` of a registration made by Lean code, for the native registry. -/
+def logUnassignedLevels (s : FrameSpec) (msg? : Option NativeMsg) (e : Expr) : IO (Out Unit) :=
+  runFrame s do
+    let e' ← Term.exposeLevelMVars (← instantiateMVars e)
+    let msg ← match msg? with
+      | some msg => msg.toMessageData
+      | none => pure m!"don't know how to synthesize universe level metavariables"
+    logErrorAt s.ref m!"{msg}{indentExpr e'}"
 
 /-- Goal diagnostics use Lean's delaborator and formatter, independently of the imported environment's printer. -/
 def diagnosticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) := do
