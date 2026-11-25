@@ -1782,8 +1782,9 @@ pub(super) fn hint_action<C: Core>(rt: &mut Rt<H<C>>, message: &crate::meta::Err
         let preview = State(suggestion.preview.as_ref().map_or(bx(0), |s| super::env::some(super::syntax::to_lean(&mut rt.host, s))));
         let title = State(suggestion.title.as_ref().map_or(bx(0), |t| super::env::some(mk_string(t))));
         let label = State(suggestion.constant_label.map_or(bx(0), |n| super::env::some(super::syntax::lean_name(&mut rt.host, n))));
+        let pre_info = State(suggestion.pre_info.as_ref().map_or(bx(0), |t| super::env::some(mk_string(t))));
         suggestions.push(State(rt.call_borrowing(f, &[replacement.0 as u64, span.0 as u64, preview.0 as u64, title.0 as u64,
-            label.0 as u64, u64::from(suggestion.without_diff)])? as O));
+            label.0 as u64, u64::from(suggestion.without_diff), pre_info.0 as u64])? as O));
     }
     let edits = suggestions.into_iter().map(State::into_object).collect::<Vec<_>>();
     let mut args = vec![k, State(super::syntax::to_lean(&mut rt.host, &hint.reference)),
