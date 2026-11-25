@@ -5,8 +5,9 @@ public meta import Lean.Elab.Declaration
 
 /-! A structure's default field filled by `aesop` over the instance's locals, elaborated natively and by Lean's
 `elabDeclaration` as Lean code (Mathlib's `suppress_compilation`). Lean's declaration elaborator binds the definition's
-own local (`withAuxDecl`, with its full name); the goal Lean code gets back from the native tactic runner has it with
-that name, so `instantiateMVars` on the goal keeps its local context. -/
+own local (`withAuxDecl`, with its full name, and no local instance); the goal Lean code gets back from the native
+tactic runner has it with that name, so `instantiateMVars` on the goal keeps its local context, and instance search in
+the body does not find the instance being defined. -/
 
 open Lean Elab Command
 
@@ -45,5 +46,15 @@ run_cmd elabDeclaration (← `(def nrmSelf (x : Hom E F) : Nat := by
   exact Nrm.nrm x))
 
 example (x : Hom E F) : nrmSelf x = 0 := rfl
+
+class Normable (α : Type) where
+  bound : Nat
+
+instance instNormable [Nrm E] : Normable E := ⟨0⟩
+
+set_option hygiene false in
+run_cmd elabDeclaration (← `(instance instNormableHom : Normable (Hom E F) := by infer_instance))
+
+example : (instNormableHom : Normable (Hom E F)).bound = 0 := rfl
 
 end Hom

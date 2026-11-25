@@ -828,18 +828,15 @@ fn extend_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O, mut c: Ctx, decls: &[O]) 
         if let Some(&x) = rt.host.hs.fvar_of.get(&NameKey(id))
             && rt.elab().m.fdecl(x).home == crate::meta::UNDECLARED
         {
-            rt.elab().m.declare_fvar(x, un, ty, val, bi, nondep);
             let kind = local_kind(rt, l, d)?;
-            rt.elab().m.set_local_kind(x, kind);
+            rt.elab().m.declare_fvar(x, un, ty, val, bi, nondep, kind);
             rt.host.hs.set_fvar_decl(x, unsafe { Ref::from_raw(d) });
             c = rt.elab().m.lctx();
             continue;
         }
-        // A local of a class type is a local instance, as Lean's `withLocalDecl` and `intro` make it.
-        let fv = rt.elab().m.push_local(un, ty, val, bi, nondep);
-        let x = rt.elab().m.fvar_id(fv);
         let kind = local_kind(rt, l, d)?;
-        rt.elab().m.set_local_kind(x, kind);
+        let fv = rt.elab().m.push_lean_local(un, ty, val, bi, nondep, kind);
+        let x = rt.elab().m.fvar_id(fv);
         rt.host.hs.retain_variable_name(unsafe { Ref::from_raw(id) });
         rt.host.hs.fvar_name.insert(x, id);
         // Lean replaced the declaration of a known ID (`replaceLocalDeclDefEq`): both stay, each in its contexts.
