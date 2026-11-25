@@ -855,6 +855,17 @@ fn replace_with<T>(path: &Path, write: impl FnOnce(&mut std::fs::File) -> std::i
     result
 }
 
+/// Whether `tmp` is a temporary of `replace_with` (`NAME.PID.SERIAL.new`) whose process has exited, so that no rename
+/// will publish it.
+fn abandoned(tmp: &Path) -> bool {
+    let Some(name) = tmp.file_name().and_then(|n| n.to_str()) else { return false };
+    let mut parts = name.rsplitn(4, '.');
+    let (Some("new"), Some(serial), Some(pid), Some(_)) = (parts.next(), parts.next(), parts.next(), parts.next()) else { return false };
+    let (Ok(_), Ok(pid)) = (serial.parse::<u64>(), pid.parse::<libc::pid_t>()) else { return false };
+    let signalled = unsafe { libc::kill(pid, 0) };
+    signalled != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
 #[repr(align(64))]
 struct AlignedEmpty([u8; 64]);
 static ALIGNED_EMPTY: AlignedEmpty = AlignedEmpty([0; 64]);
