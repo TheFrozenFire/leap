@@ -5,7 +5,7 @@ For each part that ran (OUT/complete.txt; a part whose remote-run failed twice d
 the build recorded exactly the expected modules) and, per package, the modules expected (owners.json), recorded, built
 and compatible with stock on own imports (built, compatible and not on stand-ins). Writes OUT/board.txt, OUT/passes.txt
 (`PART PACKAGE MODULE`, one compatible module on own imports each) and, against the run of the closest earlier
-revision beside OUT that has passes.txt (OUT/previous), OUT/newly-failing.txt: its passes among the modules both runs recorded
+revision beside OUT that has passes.txt and ran a part this one ran (OUT/previous), OUT/newly-failing.txt: its passes among the modules both runs recorded
 that this run lacks. The progress board reports completed parts and durably copied module checkpoints while a
 build runs. Prints the board."""
 import json, re, subprocess, sys
@@ -88,7 +88,7 @@ def depth(p):
 
 
 runs = [(d, p) for p in out.parent.iterdir() if p != out and (p / 'passes.txt').exists() and (p / 'revision').exists()
-        for d in [depth(p)] if d is not None]
+        and ran(p) & ran(out) for d in [depth(p)] if d is not None]
 if runs:
     prev = max(runs, key=lambda x: x[0])[1]
     both = ran(out) & ran(prev)

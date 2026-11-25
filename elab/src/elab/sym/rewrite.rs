@@ -396,7 +396,7 @@ impl<C: Core> Elab<C> {
         if expr == e {
             return Ok(SymRes::rfl_cd(is_cd));
         }
-        if thm.perm && !self.ac_lt(expr, e)? {
+        if thm.perm && !self.ac_lt_unreduced(expr, e)? {
             return Ok(SymRes::rfl_cd(is_cd));
         }
         Ok(SymRes::step_cd(expr, proof, is_cd))

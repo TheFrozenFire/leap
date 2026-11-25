@@ -67,7 +67,7 @@ impl<C: Core> Host for ElabHost<'_, C> {
             }
         }
         self.e.apply_out(std::mem::take(out)).and_then(|()| self.e.finish_command()).map_err(|e| match e {
-            crate::meta::Ex::Error(m) => m.to_string().into(),
+            crate::meta::Ex::Error(m) => super::Error { at: None, message: m },
             _ => "syntax command elaboration postponed or out of fuel".into(),
         })
     }
@@ -162,7 +162,7 @@ impl<C: Core> Elab<C> {
         })();
         let mut x = match r {
             Ok(x) => self.m.instantiate_mvars(x),
-            Err(crate::meta::Ex::Error(m)) => return Err(format!("elaboration: {m}").into()),
+            Err(crate::meta::Ex::Error(m)) => return Err(format!("elaboration: {}", self.error_text(&m)).into()),
             Err(_) => return Err("elaboration: postponed or out of fuel".into()),
         };
         let (mut lparams, mut ty, mut aux_before, mut custom_hints) = (Vec::new(), ty, None, None);
@@ -185,10 +185,11 @@ impl<C: Core> Elab<C> {
                 },
                 termination: crate::elab::predef::TerminationHints::none(),
             };
-            let elab = self.let_rec_closure(vec![main]).map_err(|e| match e {
-                crate::meta::Ex::Error(m) => format!("elaboration: {m}"),
-                _ => "elaboration: postponed or out of fuel".into(),
-            })?;
+            let elab = match self.let_rec_closure(vec![main]) {
+                Ok(elab) => elab,
+                Err(crate::meta::Ex::Error(m)) => return Err(format!("elaboration: {}", self.error_text(&m)).into()),
+                Err(_) => return Err("elaboration: postponed or out of fuel".into()),
+            };
             lparams = elab.lparams;
             ty = elab.ty;
             x = elab.value;
@@ -347,8 +348,8 @@ impl<C: Core> Elab<C> {
     /// A syntax command's error, at its syntax.
     pub(crate) fn syntax_error<T>(&mut self, e: super::Error) -> crate::meta::R<T> {
         match &e.at {
-            Some(at) => self.with_ref(at, |_| crate::meta::err(e.message)),
-            None => crate::meta::err(e.message),
+            Some(at) => self.with_ref(at, |_| Err(crate::meta::Ex::Error(e.message))),
+            None => Err(crate::meta::Ex::Error(e.message)),
         }
     }
 
@@ -477,7 +478,7 @@ impl<C: Core> Elab<C> {
         // What the command made stays, after the errors Lean logs, each at its syntax.
         for e in out.errors {
             let at = e.at.unwrap_or_else(|| self.get_ref().clone());
-            self.log_at(&at, crate::elab::log::Severity::Error, e.message.into())?;
+            self.log_at(&at, crate::elab::log::Severity::Error, e.message)?;
         }
         Ok(())
     }

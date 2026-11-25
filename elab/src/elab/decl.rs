@@ -482,6 +482,7 @@ impl<C: Core> Elab<C> {
             let axiom = Const { ty, ..axiom };
             self.effects.consts[last] = axiom.clone();
             self.m.kernel_holds(axiom);
+            self.refused_consts.push(name);
         } else {
             self.publish_lean_const(axiom, crate::modules::Exported::AsIs)?;
         }
@@ -989,7 +990,7 @@ impl<C: Core> Elab<C> {
                                 self.m.set_lctx(lctx);
                                 if let Err(e) = r {
                                     let x = self.m.st_ref().names.display(id.ident_name().unwrap_or(Name::ANON));
-                                    let msg = match e { crate::meta::Ex::Error(m) => m.to_string(), other => format!("{other:?}") };
+                                    let msg = self.ex_text(&e);
                                     return err(format!("cannot update binder annotation of variable `{x}` to instance implicit:\n{msg}"));
                                 }
                             }
