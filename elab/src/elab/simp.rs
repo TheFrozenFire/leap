@@ -13,6 +13,7 @@ use crate::syntax::Syntax;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::level::{Level, Levels};
+use crate::meta::defeq::Cfg;
 use crate::meta::discr::{SimpMatch, SimpMatchTree, Trie};
 use crate::meta::{Ex, R, Transparency as T, err};
 use crate::name::Name;
@@ -3394,18 +3395,37 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `acLt rhs e .reduceSimpleOnly`: an AC-compatible term order for permutation lemmas, each compared
-    /// term first reduced by `DiscrTree.reduce` at reducible transparency without iota or projection reduction.
+    /// term first reduced by `DiscrTree.reduce` under the configuration `{ transparency := .reducible, iota := false,
+    /// proj := .no }`. That configuration replaces simp's, so whnf has Lean's defaults otherwise: it unfolds let
+    /// variables (`zetaDelta`), `let`s and beta-redexes, with structure eta.
     pub(super) fn ac_lt(&mut self, a: Expr, b: Expr) -> R<bool> {
         let t = self.m.transparency();
         self.m.set_transparency(T::Reducible);
-        let (proj_none, no_iota) = (self.m.cfg_mut().proj_none, self.m.cfg_mut().no_iota);
-        self.m.cfg_mut().proj_none = true;
-        self.m.cfg_mut().no_iota = true;
-        let r = self.lpo_lt(a, b);
-        self.m.cfg_mut().proj_none = proj_none;
-        self.m.cfg_mut().no_iota = no_iota;
+        let cfg = *self.m.cfg_mut();
+        *self.m.cfg_mut() = Cfg {
+            proj_none: true,
+            no_iota: true,
+            proj_i: false,
+            proj_yes: false,
+            no_beta: false,
+            no_zeta: false,
+            no_zeta_have: false,
+            no_zeta_unused: false,
+            eta_not_classes: false,
+            ..cfg
+        };
+        let zeta = self.m.enter_zeta_delta(true, Default::default());
+        let eta = self.m.enter_eta_struct(true);
+        let r = self.lpo_lt(a, b, true);
+        self.m.exit_eta_struct(eta);
+        self.m.exit_zeta_delta(zeta);
+        *self.m.cfg_mut() = cfg;
         self.m.set_transparency(t);
         r
+    }
+    /// Lean's `acLt a b` (`ReduceMode.none`): the same order on the terms as they are.
+    pub(super) fn ac_lt_unreduced(&mut self, a: Expr, b: Expr) -> R<bool> {
+        self.lpo_lt(a, b, false)
     }
     /// `ACLt.reduce` (`DiscrTree.reduce`): terms under binders stay as they are.
     fn ac_reduce(&mut self, e: Expr) -> Expr {
@@ -3440,37 +3460,37 @@ impl<C: Core> Elab<C> {
             E::Let(..) => 11,
         }
     }
-    fn lpo_lt(&mut self, a: Expr, b: Expr) -> R<bool> {
+    fn lpo_lt(&mut self, a: Expr, b: Expr, reduce: bool) -> R<bool> {
         if a == b {
             return Ok(false);
         }
         // Metadata is ignored.
         if let E::MData(_, x) = self.m.st_ref().get(a) {
-            return self.lpo_lt(x, b);
+            return self.lpo_lt(x, b, reduce);
         }
         if let E::MData(_, y) = self.m.st_ref().get(b) {
-            return self.lpo_lt(a, y);
+            return self.lpo_lt(a, y, reduce);
         }
-        let (a, b) = (self.ac_reduce(a), self.ac_reduce(b));
+        let (a, b) = if reduce { (self.ac_reduce(a), self.ac_reduce(b)) } else { (a, b) };
         // `lpo`'s `checkSystem "Lean.Meta.acLt"`, each step charged the heartbeats Lean's `lpo` step allocates.
         lean_rt::obj::add_heartbeats(AC_LT_STEP_HEARTBEATS);
         if !self.m.tick() {
             return Err(self.m.limit_error("«Lean.Meta.acLt»"));
         }
-        if !self.all_children_lt(b, a)? {
+        if !self.all_children_lt(b, a, reduce)? {
             return Ok(true);
         }
         let (wa, wb) = (self.ctor_weight(a), self.ctor_weight(b));
         if wa > wb {
             return Ok(false);
         }
-        if !self.all_children_lt(a, b)? {
+        if !self.all_children_lt(a, b, reduce)? {
             return Ok(false);
         }
         if wa < wb {
             return Ok(true);
         }
-        self.lex_same_ctor(a, b)
+        self.lex_same_ctor(a, b, reduce)
     }
     fn inst_params(&mut self, f: Expr, n: usize) -> Vec<bool> {
         if self.m.st_ref().ex.lbr(f) > 0 {
@@ -3478,9 +3498,9 @@ impl<C: Core> Elab<C> {
         }
         self.m.fun_info(f, n).iter().map(|p| p.is_inst).collect()
     }
-    fn all_children_lt(&mut self, a: Expr, b: Expr) -> R<bool> {
+    fn all_children_lt(&mut self, a: Expr, b: Expr, reduce: bool) -> R<bool> {
         match self.m.st_ref().get(a) {
-            E::Proj(_, _, x) => self.lpo_lt(x, b),
+            E::Proj(_, _, x) => self.lpo_lt(x, b, reduce),
             E::App(..) => {
                 let (f, args) = self.m.st_ref().app_args(a);
                 let infos = self.inst_params(f, args.len());
@@ -3488,27 +3508,27 @@ impl<C: Core> Elab<C> {
                     if infos.get(i).copied().unwrap_or(false) {
                         continue;
                     }
-                    if !self.lpo_lt(x, b)? {
+                    if !self.lpo_lt(x, b, reduce)? {
                         return Ok(false);
                     }
                 }
                 Ok(true)
             }
-            E::Lam(_, _, d, e) | E::Pi(_, _, d, e) => Ok(self.lpo_lt(d, b)? && self.lpo_lt(e, b)?),
-            E::Let(_, _, v, e, _) => Ok(self.lpo_lt(v, b)? && self.lpo_lt(e, b)?),
+            E::Lam(_, _, d, e) | E::Pi(_, _, d, e) => Ok(self.lpo_lt(d, b, reduce)? && self.lpo_lt(e, b, reduce)?),
+            E::Let(_, _, v, e, _) => Ok(self.lpo_lt(v, b, reduce)? && self.lpo_lt(e, b, reduce)?),
             _ => Ok(true),
         }
     }
-    fn lt_pair(&mut self, a1: Expr, a2: Expr, b1: Expr, b2: Expr) -> R<bool> {
-        if self.lpo_lt(a1, b1)? {
+    fn lt_pair(&mut self, a1: Expr, a2: Expr, b1: Expr, b2: Expr, reduce: bool) -> R<bool> {
+        if self.lpo_lt(a1, b1, reduce)? {
             return Ok(true);
         }
-        if self.lpo_lt(b1, a1)? {
+        if self.lpo_lt(b1, a1, reduce)? {
             return Ok(false);
         }
-        self.lpo_lt(a2, b2)
+        self.lpo_lt(a2, b2, reduce)
     }
-    fn lex_same_ctor(&mut self, a: Expr, b: Expr) -> R<bool> {
+    fn lex_same_ctor(&mut self, a: Expr, b: Expr, reduce: bool) -> R<bool> {
         let st = self.m.st_ref();
         Ok(match (st.get(a), st.get(b)) {
             (E::BVar(i), E::BVar(j)) => i < j,
@@ -3522,22 +3542,22 @@ impl<C: Core> Elab<C> {
                 if i != j {
                     i < j
                 } else {
-                    return self.lpo_lt(x, y);
+                    return self.lpo_lt(x, y, reduce);
                 }
             }
-            (E::App(..), E::App(..)) => return self.lt_app(a, b),
-            (E::Lam(_, _, d1, e1), E::Lam(_, _, d2, e2)) | (E::Pi(_, _, d1, e1), E::Pi(_, _, d2, e2)) => return self.lt_pair(d1, e1, d2, e2),
-            (E::Let(_, _, v1, e1, _), E::Let(_, _, v2, e2, _)) => return self.lt_pair(v1, e1, v2, e2),
+            (E::App(..), E::App(..)) => return self.lt_app(a, b, reduce),
+            (E::Lam(_, _, d1, e1), E::Lam(_, _, d2, e2)) | (E::Pi(_, _, d1, e1), E::Pi(_, _, d2, e2)) => return self.lt_pair(d1, e1, d2, e2, reduce),
+            (E::Let(_, _, v1, e1, _), E::Let(_, _, v2, e2, _)) => return self.lt_pair(v1, e1, v2, e2, reduce),
             _ => false,
         })
     }
-    fn lt_app(&mut self, a: Expr, b: Expr) -> R<bool> {
+    fn lt_app(&mut self, a: Expr, b: Expr, reduce: bool) -> R<bool> {
         let (af, aa) = self.m.st_ref().app_args(a);
         let (bf, ba) = self.m.st_ref().app_args(b);
-        if self.lpo_lt(af, bf)? {
+        if self.lpo_lt(af, bf, reduce)? {
             return Ok(true);
         }
-        if self.lpo_lt(bf, af)? {
+        if self.lpo_lt(bf, af, reduce)? {
             return Ok(false);
         }
         if aa.len() != ba.len() {
@@ -3548,10 +3568,10 @@ impl<C: Core> Elab<C> {
             if infos.get(i).copied().unwrap_or(false) {
                 continue;
             }
-            if self.lpo_lt(aa[i], ba[i])? {
+            if self.lpo_lt(aa[i], ba[i], reduce)? {
                 return Ok(true);
             }
-            if self.lpo_lt(ba[i], aa[i])? {
+            if self.lpo_lt(ba[i], aa[i], reduce)? {
                 return Ok(false);
             }
         }
@@ -4427,8 +4447,12 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `mkSimpTheoremFromExpr origin ps h inv`: the theorems of the term `h` over the universe parameters `ps`,
-    /// indexed under `ctx`'s index configuration.
+    /// indexed under `ctx`'s index configuration. A constant (`@thm`, its universes abstracted) is the declaration's
+    /// theorems (`mkSimpTheoremFromConst`), of the declaration's origin.
     pub(crate) fn mk_simp_theorems_from_expr(&mut self, ctx: &SimpCtx, origin: super::simp_stats::Origin, h: Expr, ps: Levels, post: bool, inv: bool, prio: u32) -> R<Vec<LocalThm>> {
+        if let E::Const(c, _) = self.m.st_ref().get(h) {
+            return self.mk_simp_theorems_from_const(c, post, inv, prio);
+        }
         let mut out = Vec::new();
         for (p, _) in self.preprocess(h, inv, false)? {
             let Some((keys, perm)) = self.thm_keys(p, ctx.cfg, ctx.index_zeta_set.clone())? else { continue };
