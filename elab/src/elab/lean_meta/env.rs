@@ -3709,22 +3709,46 @@ pub(super) fn hold_logged<C: Core>(rt: &mut Rt<H<C>>, versions: &[usize]) {
 }
 
 /// The `RecordEntry`s of the current module's records logged after revision `since`, in order.
-pub(super) fn recent_entries<C: Core>(rt: &mut Rt<H<C>>, since: usize) -> R<State> {
+/// The `RecordEntry`s of the current module's records logged after revision `since`, in order, and those of them
+/// whose records environment `env` (borrowed) holds (`holds_records`).
+pub(super) fn recent_entries<C: Core>(rt: &mut Rt<H<C>>, since: usize, env: O) -> R<(State, State)> {
     let module = rt.elab().module;
-    let recs = super::records_after(&rt.elab().m.st_ref().names.display(module), since);
-    let mut out = Vec::new();
+    let name = rt.elab().m.st_ref().names.display(module).to_string();
+    let recs = super::records_after(&name, since);
+    let (mut all, mut held) = (Vec::new(), Vec::new());
     if !recs.is_empty() {
+        let holds = holds_records(rt, env, &name, since)?;
         let env_root = environment(rt, module)?;
         for rec in &recs {
             let es = State(record_entries(rt, env_root.0, rec)?);
+            let in_env = holds(rec.id);
             for k in 0..unsafe { array_size(es.0) } {
                 let e = unsafe { array_get(es.0, k) };
                 inc(e);
-                out.push(e);
+                all.push(e);
+                if in_env {
+                    inc(e);
+                    held.push(e);
+                }
             }
         }
     }
-    Ok(State(lean_rt::prims::array::mk_array(&out)))
+    let array = lean_rt::prims::array::mk_array;
+    Ok((State(array(&all)), State(array(&held))))
+}
+
+/// Which of module `module`'s records logged after revision `since` environment `env` (borrowed) holds, by id: a
+/// version of the running context holds those through its revision (`sync_version`), and a frozen environment of
+/// another context (a message's, a saved branch's) those of that context's log when it was frozen.
+fn holds_records<C: Core>(rt: &mut Rt<H<C>>, env: O, module: &str, since: usize) -> R<impl Fn(u64) -> bool + use<C>> {
+    let v = exts_version(env_exts(env)?)?;
+    let frozen = v & realize::FROZEN != 0 && v & !realize::FROZEN != rt.host.exts.realizations.active();
+    let ids: Option<rustc_hash::FxHashSet<u64>> = frozen.then(|| realize::context_record_ids(rt, v & !realize::FROZEN, module, since));
+    let through = if v == 0 || v & realize::FROZEN != 0 { usize::MAX } else {
+        sync_version(rt, v)?;
+        rt.host.exts.version_records[v - 1]
+    };
+    Ok(move |id: u64| match &ids { Some(ids) => ids.contains(&id), None => id as usize <= through })
 }
 
 /// A saved journal owns the Lean objects that cannot be reconstructed from a native record.
