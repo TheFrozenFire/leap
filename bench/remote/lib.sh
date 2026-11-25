@@ -203,7 +203,7 @@ vm_setup() {
 # lease_min_gb ID: the disk a lease of VM ID needs free, in GB: a whole-VM job's builds and outputs (a validation
 # lane's take about 25 GB), a slot's on a shared VM, whose other slot's job writes its outputs meanwhile, or a kernel
 # job's (a focused Lake build of the proof; the kernel session's cache and checkouts fill the rest of the disk).
-lease_min_gb() { case $(awk -v id="$1" '$1 == id {print $2; exit}' "$R/pool.tsv") in shared|kernel) echo 25 ;; *) echo 35 ;; esac; }
+lease_min_gb() { case $(awk -v id="$1" '$1 == id {print $2; exit}' "$R/pool.tsv") in shared|kernel) echo 25 ;; *) echo 40 ;; esac; }
 
 vm_disk_has_room() {
   local id=$1 free min
@@ -505,6 +505,9 @@ sync_shared() {
   # One rsync per top-level directory, each on a connection of its own (one ssh connection carries ~40 MB/s), six at a
   # time: sshd drops new connections at random beyond ten being set up at once.
   rm -f "$R/shared/$id"
+  local missing
+  missing=$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | while read -r root; do [ -e "$src/$root" ] || echo "$root"; done)
+  [ -z "$missing" ] || { say "generation $gen has no $(echo $missing), which this checkout's shared.filter names: merge main"; return 1; }
   sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u |
     (cd "$src" && xargs -P 6 -I{} rsync -e "ssh -F $R/ssh/$id -o ControlPath=none" -aHR --chmod=u+w --delete --no-owner \
       --no-group --filter="merge $REMOTE_DIR/shared.filter" "./{}" "$id:/home/agent/code/leap-scratch/") || return 1
@@ -664,6 +667,20 @@ shared_publish() {
   # change every generation holding it, fails instead.
   (cd "$HOME/code/leap-scratch" && rsync -aH --filter="merge $REMOTE_DIR/shared.filter" \
     --link-dest="$HOME/code/leap-scratch/" ./ "$GENERATIONS/$new.tmp/")
+  # A top-level directory of the previous generation that this checkout's shared.filter does not name (one another
+  # branch's filter adds) carries over as it is, hard-linked: a publication through one filter keeps the others' data.
+  local d root
+  for d in "$GENERATIONS/$cur"/*/; do
+    [ -d "$d" ] || continue
+    d=${d%/}
+    [ -e "$GENERATIONS/$new.tmp/${d##*/}" ] || cp -al "$d" "$GENERATIONS/$new.tmp/"
+  done
+  for root in $(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u); do
+    [ -e "$GENERATIONS/$new.tmp/$root" ] && continue
+    say "the working copy has no $root, which shared.filter names; generation $new is not published"
+    rm -rf "$GENERATIONS/$new.tmp" "$copied"
+    return 1
+  done
   find "$GENERATIONS/$new.tmp" -type f -perm /222 -exec chmod a-w {} +
   # $R/generations.log: per generation, when, the regeneration that made it, and its files that differ from the
   # previous generation's, counted per directory two levels down.

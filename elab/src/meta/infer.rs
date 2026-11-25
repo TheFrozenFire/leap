@@ -512,7 +512,7 @@ impl Meta {
 
     /// The class at the head of `ty` (after binders), if any (Lean's `isClass?`).
     pub fn is_class(&mut self, ty: Expr) -> Option<Name> {
-        if let Some(&r) = self.caches.is_class.get(&ty) {
+        if let Some(&(generation, r)) = self.caches.is_class.get(&ty) && generation == self.environment_generation {
             return r;
         }
         // `isClassQuick?` can look under binders without introducing locals. Reduction, on the other
@@ -555,7 +555,7 @@ impl Meta {
             }
         };
         if !self.st.has_mvar(ty) {
-            self.caches.is_class.insert(ty, r);
+            self.caches.is_class.insert(ty, (self.environment_generation, r));
         }
         r
     }

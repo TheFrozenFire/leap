@@ -42,8 +42,9 @@ part() {
   done
   echo "$p: exit $s, $(( $(date +%s) - t )) s" >> "$out/timing.txt"
 }
+# The xlarge parts take `deps` VMs (remote-run); mathlib, the Mathlib closure Aeneas end to end waits on, leases first.
 part core REMOTE_EXCLUSIVE=1 &
-part mathlib REMOTE_TYPE=xlarge "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib" &
+part mathlib REMOTE_TYPE=xlarge REMOTE_PRIORITY=1 "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib" &
 part small REMOTE_EXCLUSIVE=1 &
 part mathlib-all REMOTE_TYPE=xlarge "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib-all" &
 part lean REMOTE_TYPE=xlarge &
