@@ -1,0 +1,86 @@
+//! The checking threads. Each is a long-lived thread with a stack of
+//! [`super::STACK_BYTES`] that runs one batch worker at a time and then waits
+//! for the next, so a thread and its allocator heap serve batch after batch.
+
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Mutex, PoisonError};
+
+/// Work for a checking thread, given the thread to return to the idle list
+/// once the work is done.
+struct Task(Box<dyn FnOnce(&Thread) + Send>);
+
+/// A checking thread, addressed by the channel of its tasks.
+#[derive(Clone)]
+struct Thread(Sender<Task>);
+
+/// The idle checking threads, the most recently idle last.
+static IDLE: Mutex<Vec<Thread>> = Mutex::new(Vec::new());
+
+impl Thread {
+    fn idle(&self) {
+        IDLE.lock().unwrap_or_else(PoisonError::into_inner).push(self.clone());
+    }
+}
+
+/// Run `work` on the most recently idle checking thread, or on a new one when
+/// none is idle. The receiver yields the value of `work`, or reports
+/// disconnection when `work` panicked.
+pub(super) fn run<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> std::io::Result<Receiver<T>> {
+    let (sender, receiver) = channel();
+    let mut task = Task(Box::new(move |thread: &Thread| {
+        let value = work();
+        // Idle before the value is sent, so that whoever receives it finds
+        // this thread available for its next batch.
+        thread.idle();
+        let _ = sender.send(value);
+    }));
+    loop {
+        let idle = IDLE.lock().unwrap_or_else(PoisonError::into_inner).pop();
+        let Some(thread) = idle else { break };
+        // An idle thread waits for tasks until the process ends. A send fails
+        // only to a thread that has ended, and hands the task back.
+        match thread.0.send(task) {
+            Ok(()) => return Ok(receiver),
+            Err(returned) => task = returned.0,
+        }
+    }
+    let (tasks, queue) = channel::<Task>();
+    let thread = Thread(tasks);
+    // The queue is alive, so the send succeeds.
+    let _ = thread.0.send(task);
+    std::thread::Builder::new()
+        .name("check".into())
+        .stack_size(super::STACK_BYTES)
+        .spawn(move || {
+            while let Ok(Task(task)) = queue.recv() {
+                task(&thread);
+            }
+        })?;
+    Ok(receiver)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn work_runs_on_a_checking_thread_and_panics_disconnect() {
+        let name = super::run(|| std::thread::current().name().map(str::to_owned)).unwrap();
+        assert_eq!(name.recv().unwrap().as_deref(), Some("check"));
+        let panicked = super::run(|| -> u32 { panic!("checking thread test") }).unwrap();
+        assert!(panicked.recv().is_err());
+        let value = super::run(|| 7).unwrap();
+        assert_eq!(value.recv().unwrap(), 7);
+    }
+
+    #[test]
+    fn an_idle_thread_runs_the_next_work() {
+        let first = super::run(|| std::thread::current().id()).unwrap().recv().unwrap();
+        // Other tests share the idle list, so the thread may serve one of
+        // theirs in between; it is idle again once each of them is received.
+        let reused = (0..64).any(|_| {
+            super::run(|| std::thread::current().id()).unwrap().recv().unwrap() == first
+        });
+        assert!(reused);
+    }
+}

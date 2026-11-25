@@ -192,7 +192,8 @@ pub struct Input {
     pub(crate) count: usize,
     threads: NonZeroUsize,
     jobs: Vec<Job>,
-    pending: Vec<std::thread::JoinHandle<Outcome>>,
+    /// The outcomes of the workers of the batch being checked.
+    pending: Vec<std::sync::mpsc::Receiver<Outcome>>,
     large_checking_release: bool,
     /// Value stores kept from batch to batch, one per worker.
     stores: Vec<Store>,
@@ -1265,7 +1266,7 @@ impl Input {
     fn finish(&mut self) -> Result<()> {
         let mut result = crate::verified_driver::Results::default();
         for handle in std::mem::take(&mut self.pending) {
-            match handle.join() {
+            match handle.recv() {
                 Ok((r, store, large_release)) => {
                     self.large_checking_release |= large_release;
                     result.add(r);
@@ -1334,50 +1335,47 @@ impl Input {
             // A store refers only to frozen terms and its own universe levels,
             // so it keeps its values and caches from one batch to the next.
             let mut store = self.stores.pop().unwrap_or_default();
-            let handle = std::thread::Builder::new()
-                .name("check".into())
-                .stack_size(STACK_BYTES)
-                .spawn(move || {
-                    let base = terms.checkpoint();
-                    // The first job of the run being checked.
-                    let mut at = 0;
-                    let mut budget = CheckingBudget { bytes: store_budget, large_release: false };
-                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        loop {
-                            // Long runs while much of the batch is left, short
-                            // ones towards its end, so that workers finish together.
-                            let claim = next.fetch_update(
-                                std::sync::atomic::Ordering::Relaxed,
-                                std::sync::atomic::Ordering::Relaxed,
-                                |start| {
-                                    let left = jobs.len().saturating_sub(start);
-                                    (left > 0).then(|| {
-                                        start + (left / (4 * workers)).clamp(MIN_RUN, MAX_RUN)
-                                    })
-                                },
-                            );
-                            let Ok(start) = claim else { break };
-                            at = start;
-                            let left = jobs.len() - start;
-                            let end =
-                                start + (left / (4 * workers)).clamp(MIN_RUN, MAX_RUN).min(left);
-                            check_run(&mut terms, &env, &mut store, &jobs[start..end], base, &mut budget)?;
-                        }
-                        Ok(())
-                    }));
-                    // Runs are claimed in increasing order, and each worker
-                    // checks its runs in order and stops at its first error,
-                    // which it reports keyed by the first job of its run. So
-                    // every run before the earliest of the reported errors was
-                    // claimed and checked without error, and that error is the
-                    // one of the first failing job, as one worker would find.
-                    match r {
-                        Ok(r) => (r.map_err(|e| (at, e)), store, budget.large_release),
-                        // A store left by a panic is not kept.
-                        Err(_) => (Err((at, "worker panic".into())), Store::default(), budget.large_release),
+            let handle = checkers::run(move || {
+                let base = terms.checkpoint();
+                // The first job of the run being checked.
+                let mut at = 0;
+                let mut budget = CheckingBudget { bytes: store_budget, large_release: false };
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    loop {
+                        // Long runs while much of the batch is left, short
+                        // ones towards its end, so that workers finish together.
+                        let claim = next.fetch_update(
+                            std::sync::atomic::Ordering::Relaxed,
+                            std::sync::atomic::Ordering::Relaxed,
+                            |start| {
+                                let left = jobs.len().saturating_sub(start);
+                                (left > 0).then(|| {
+                                    start + (left / (4 * workers)).clamp(MIN_RUN, MAX_RUN)
+                                })
+                            },
+                        );
+                        let Ok(start) = claim else { break };
+                        at = start;
+                        let left = jobs.len() - start;
+                        let end =
+                            start + (left / (4 * workers)).clamp(MIN_RUN, MAX_RUN).min(left);
+                        check_run(&mut terms, &env, &mut store, &jobs[start..end], base, &mut budget)?;
                     }
-                })
-                .map_err(|e| e.to_string())?;
+                    Ok(())
+                }));
+                // Runs are claimed in increasing order, and each worker
+                // checks its runs in order and stops at its first error,
+                // which it reports keyed by the first job of its run. So
+                // every run before the earliest of the reported errors was
+                // claimed and checked without error, and that error is the
+                // one of the first failing job, as one worker would find.
+                match r {
+                    Ok(r) => (r.map_err(|e| (at, e)), store, budget.large_release),
+                    // A store left by a panic is not kept.
+                    Err(_) => (Err((at, "worker panic".into())), Store::default(), budget.large_release),
+                }
+            })
+            .map_err(|e| e.to_string())?;
             self.pending.push(handle);
         }
         Ok(())
@@ -2074,6 +2072,8 @@ mod views;
 mod query;
 #[path = "parse/pages.rs"]
 pub(crate) mod pages;
+#[path = "parse/checkers.rs"]
+mod checkers;
 pub use transaction::Checkpoint;
 #[cfg(test)]
 #[path = "parse/closed_tests.rs"]

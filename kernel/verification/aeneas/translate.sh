@@ -16,7 +16,8 @@ mkdir -p "$(dirname "$llbc")"
 # - main: process entry, thread and exit-status plumbing;
 # - ingest::lines: the reader thread handing blocks of lines to the line consumer in order;
 # - Input::submit and Input::finish: scheduling runs of jobs on worker threads (each run is
-#   checked by check_run) and joining the workers' results.
+#   checked by check_run) and joining the workers' results. The checking
+#   threads (parse::checkers) run the workers of batch after batch.
 # - snapshot and flat: trusted base production, file I/O, envelope validation,
 #   record codecs and allocation. Their entry points do not check declarations.
 # - parse::trusted: stock NDJSON ingestion for bootstrap sections and export bases.
@@ -63,6 +64,7 @@ cd "$kernel"
   --exclude=leap_kernel::parse::artifact::io \
   --exclude=leap_kernel::parse::views::bootstrap \
   --exclude=leap_kernel::parse::trusted \
+  --exclude=leap_kernel::parse::checkers \
   "${opaque[@]/#/--opaque=}" --include=core::result::_::and_then --dest-file "$llbc"
 # Aeneas translates the function bodies sequentially: in parallel the translation takes several
 # times longer.
