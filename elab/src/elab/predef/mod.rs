@@ -151,6 +151,22 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `checkAllDeclNamesDistinct`: two declarations of the block with one user name (a private one counting
+    /// as its user name) are an error, logged at the first and thrown at the second.
+    fn check_all_decl_names_distinct(&mut self, preds: &[PreDef]) -> R<()> {
+        let mut names: rustc_hash::FxHashMap<Name, Syntax> = Default::default();
+        for p in preds {
+            let user = self.private_to_user(p.name);
+            if let Some(dup) = names.get(&user).cloned() {
+                let msg = format!("`mutual` block contains two declarations of the same name `{}`", self.m.st_ref().names.display(user));
+                self.log_at(&dup, super::log::Severity::Error, msg.clone().into())?;
+                return self.with_ref(&p.ref_, |_| err(msg));
+            }
+            names.insert(user, p.ref_.clone());
+        }
+        Ok(())
+    }
+
     /// Lean's `ensureReservedNameAvailable`: the reserved name `decl.suffix` is not declared already.
     pub(super) fn ensure_reserved_name_available(&mut self, decl: Name, suffix: &str) -> R<()> {
         let reserved = self.m.st().names.str(decl, suffix);
@@ -173,6 +189,9 @@ impl<C: Core> Elab<C> {
     /// constant made goes through `add_aux_decl` except the declaration being elaborated (`decl_name`), which is
     /// returned.
     pub fn add_pre_definitions(&mut self, preds: Vec<PreDef>) -> R<Elaborated> {
+        // `elabMutualDef`'s `checkAllDeclNamesDistinct` on `MutualClosure.main`'s pre-definitions, `let rec`s and `where`
+        // declarations included.
+        self.check_all_decl_names_distinct(&preds)?;
         let target = self.decl_name;
         if self.m.opts().trace_definition_body {
             let lctx = self.m.lctx();
