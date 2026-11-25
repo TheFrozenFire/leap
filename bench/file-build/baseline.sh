@@ -2,7 +2,7 @@
 # baseline.sh PROJECT NAME OUT: stock Lean's baseline of a built Lean 4.35 project.
 # Rebuilds each file with a built .olean using its Lake target's Lean options and one Lean thread.
 # Reports each module's instructions, user and kernel cycles (the speed number's weight) and build verdict in
-# OUT/NAME/baseline.jsonl (with its kernel instructions and CPU time, diagnostics for bench/wall-report.py's models),
+# OUT/NAME/baseline.jsonl (with its kernel instructions and CPU time, diagnostics for models of the speed number),
 # refusing counts perf time-shared, and measures
 # peak PSS of a project build. Modules already measured are skipped.
 set -euo pipefail
