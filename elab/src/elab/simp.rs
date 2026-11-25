@@ -19,6 +19,8 @@ use crate::name::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 const GROUND_TRACE: &str = "Meta.Tactic.simp.ground";
+/// The heartbeats a step of Lean's `ACLt.lpo` allocates: 24–27 by `IO.getNumHeartbeats` per step on stock.
+const AC_LT_STEP_HEARTBEATS: u64 = 26;
 
 /// A simplification result: the new term and a proof of `e = expr`, if not by reflexivity.
 #[derive(Clone, Copy, Debug)]
@@ -403,7 +405,7 @@ impl SimpCtx {
 impl<C: Core> Elab<C> {
     // Proof terms.
 
-    fn eq_parts(&mut self, t: Expr) -> Option<(Expr, Expr, Expr, crate::level::Levels)> {
+    pub(super) fn eq_parts(&mut self, t: Expr) -> Option<(Expr, Expr, Expr, crate::level::Levels)> {
         let t = self.m.whnf_r(t);
         let (f, args) = self.m.st_ref().app_args(t);
         let E::Const(c, us) = self.m.st_ref().get(f) else { return None };
@@ -452,7 +454,52 @@ impl<C: Core> Elab<C> {
         };
         Ok(SRes { expr: r2.expr, proof })
     }
+    /// `isRefl?`: `a` of `@Eq.refl α a`.
+    fn is_refl(&mut self, e: Expr) -> Option<Expr> {
+        let refl = self.m.n("Eq.refl");
+        let (f, args) = self.m.st_ref().app_args(e);
+        (args.len() == 2 && self.m.st_ref().const_name(f) == Some(refl)).then(|| args[1])
+    }
+
+    /// `congrArg?`: `α`, `f` and `h` of `@congrArg α β a b f h`, or of a `congrFun` read as one.
+    fn congr_arg_parts(&mut self, e: Expr) -> Option<(Expr, Expr, Expr)> {
+        let (head, args) = self.m.st_ref().app_args(e);
+        let name = self.m.st_ref().const_name(head)?;
+        if args.len() != 6 {
+            return None;
+        }
+        if name == self.m.n("congrArg") {
+            return Some((args[0], args[4], args[5]));
+        }
+        if name == self.m.n("congrFun") {
+            let (alpha, beta, h, a) = (args[0], args[1], args[4], args[5]);
+            let x = self.m.n("x");
+            let b0 = self.m.st().bvar(0);
+            let body = self.m.st().beta(beta, &[b0]);
+            let alpha2 = self.m.st().pi(x, BI::Default, alpha, body);
+            let f = self.m.n("f");
+            let b0 = self.m.st().bvar(0);
+            let app = self.m.st().app(b0, a);
+            let f2 = self.m.st().lam(f, BI::Default, alpha2, app);
+            return Some((alpha2, f2, h));
+        }
+        None
+    }
+
+    /// `Meta.mkCongrArg`: `f a = f b` from `h : a = b`, a reflexivity when `h` is one, nested `congrArg`s fused.
     pub(super) fn mk_congr_arg(&mut self, f: Expr, h: Expr) -> R<Expr> {
+        if let Some(a) = self.is_refl(h) {
+            let fa = self.m.st().app(f, a);
+            return self.mk_eq_refl(fa);
+        }
+        if let Some((alpha, f1, h1)) = self.congr_arg_parts(h) {
+            let b0 = self.m.st().bvar(0);
+            let inner = self.m.st().beta(f1, &[b0]);
+            let body = self.m.st().beta(f, &[inner]);
+            let x = self.m.n("x");
+            let f2 = self.m.st().lam(x, BI::Default, alpha, body);
+            return self.mk_congr_arg(f2, h1);
+        }
         let ht = self.m.infer(h)?;
         let Some((a, x, y, _)) = self.eq_parts(ht) else { return err("congrArg: equality expected") };
         let fx = self.m.st().app(f, x);
@@ -461,7 +508,19 @@ impl<C: Core> Elab<C> {
         let v = self.m.get_level(b)?;
         Ok(self.mk_const_app("congrArg", &[u, v], &[a, b, x, y, f, h]))
     }
+    /// `Meta.mkCongrFun`: `f a = g a` from `h : f = g`, a reflexivity when `h` is one, a `congrArg` fused.
     pub(super) fn mk_congr_fun(&mut self, h: Expr, a: Expr) -> R<Expr> {
+        if let Some(f) = self.is_refl(h) {
+            let fa = self.m.st().app(f, a);
+            return self.mk_eq_refl(fa);
+        }
+        if let Some((alpha, f1, h1)) = self.congr_arg_parts(h) {
+            let b0 = self.m.st().bvar(0);
+            let body = self.m.st().beta(f1, &[b0, a]);
+            let x = self.m.n("x");
+            let f2 = self.m.st().lam(x, BI::Default, alpha, body);
+            return self.mk_congr_arg(f2, h1);
+        }
         let ht = self.m.infer(h)?;
         let Some((ft, f, g, _)) = self.eq_parts(ht) else { return err("congrFun: equality expected") };
         let ft = self.whnf_d(ft);
@@ -473,7 +532,17 @@ impl<C: Core> Elab<C> {
         let v = self.m.get_level(ty)?;
         Ok(self.mk_const_app("congrFun", &[u, v], &[d, beta, f, g, h, a]))
     }
+    /// `Meta.mkCongr`: `f a = g b`, a `congrArg` or `congrFun` when one side is a reflexivity.
     pub(super) fn mk_congr(&mut self, h1: Expr, h2: Expr) -> R<Expr> {
+        let refl = self.m.n("Eq.refl");
+        let is_refl_app = |me: &Self, e: Expr| me.m.st_ref().const_name(me.m.st_ref().app_fn(e)) == Some(refl);
+        // `appArg!`: the last argument.
+        if is_refl_app(self, h1) && let E::App(_, f) = self.m.st_ref().get(h1) {
+            return self.mk_congr_arg(f, h2);
+        }
+        if is_refl_app(self, h2) && let E::App(_, a) = self.m.st_ref().get(h2) {
+            return self.mk_congr_fun(h1, a);
+        }
         let t1 = self.m.infer(h1)?;
         let t2 = self.m.infer(h2)?;
         let (Some((_, f, g, _)), Some((a, x, y, _))) = (self.eq_parts(t1), self.eq_parts(t2)) else { return err("congr: equalities expected") };
@@ -1367,18 +1436,7 @@ impl<C: Core> Elab<C> {
                 let r = self.simp(ctx, x)?;
                 Ok(SRes { expr: self.m.st().mdata(kv, r.expr), proof: r.proof })
             }
-            E::FVar(x) => {
-                // `reduceFVar`: a let variable unfolded because it was given is recorded as used.
-                if !ctx.cfg.zeta_delta && ctx.unfold_fvars.contains(&x) {
-                    self.record_simp_theorem(ctx, super::simp_stats::Origin::Fvar(x));
-                }
-                let d = self.m.fdecl(x);
-                match d.val {
-                    // `getValue?`: not the value of a nondependent `let` (`have`).
-                    Some(v) if (ctx.cfg.zeta_delta || ctx.unfold_fvars.contains(&x)) && !d.nondep => Ok(SRes::same(v)),
-                    _ => Ok(SRes::same(e)),
-                }
-            }
+            E::FVar(x) => Ok(SRes::same(self.reduce_fvar(ctx, e, x))),
             _ => Ok(SRes::same(e)),
         }
     }
@@ -1882,10 +1940,12 @@ impl<C: Core> Elab<C> {
     /// `arg_zero` selects the first argument with the kinds of `getCongrSimpKindsForArgZero` (the arguments past the
     /// function's arity by `mkCongrFun`); otherwise the explicit arguments the congruence kinds equate (those past
     /// the arity by a congruence step of their own). `arg` preserves `tag`; `congr` appends each argument binder
-    /// name. Returns the step and the new goals.
-    pub(super) fn conv_congr(&mut self, f: Expr, args: &[Expr], arg_zero: bool, tag: Name) -> R<(SRes, Vec<Expr>)> {
+    /// name. Returns the proof of the step and the new goals; `tactic` names the conv tactic in errors.
+    pub(super) fn conv_congr(&mut self, tactic: &str, f: Expr, args: &[Expr], arg_zero: bool, tag: Name) -> R<(Expr, Vec<Expr>)> {
         let infos = self.param_deps(f, args.len());
-        let fail = || err("conv: failed to create congruence theorem");
+        let fail_msg = if arg_zero { format!("`{tactic}` conv tactic failed to create congruence theorem") } else { "'congr' conv tactic failed to create congruence theorem".to_string() };
+        let fail = || err(fail_msg.clone());
+        let cannot_select = || err(format!("`{tactic}` conv tactic failed, cannot select argument"));
         let mut kinds = if arg_zero {
             let mut kinds: Vec<Kind> = Vec::with_capacity(infos.len());
             for (i, p) in infos.iter().enumerate() {
@@ -1922,7 +1982,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(saved);
         let Some((_, mut proof)) = thm? else { return fail() };
         if arg_zero && kinds.first() != Some(&Kind::Eq) {
-            return err("conv: cannot select argument");
+            return cannot_select();
         }
         let mut e_new = f;
         let mut goals = Vec::new();
@@ -1935,6 +1995,9 @@ impl<C: Core> Elab<C> {
                     proof = self.m.st().app(proof, arg);
                 }
                 Kind::Eq if arg_zero || infos[i].explicit => {
+                    if arg_zero && !goals.is_empty() {
+                        return cannot_select();
+                    }
                     let tag = if arg_zero {
                         tag
                     } else {
@@ -1975,21 +2038,15 @@ impl<C: Core> Elab<C> {
             if kinds.is_empty() {
                 return fail();
             }
-            let (r, more) = self.conv_congr(e_new, rest, false, tag)?;
+            let (p2, more) = self.conv_congr(tactic, e_new, rest, false, tag)?;
             for &a in rest {
                 proof = self.mk_congr_fun(proof, a)?;
             }
-            let p2 = r.proof.expect("a congruence step has a proof");
             proof = self.mk_eq_trans(proof, p2)?;
             goals.extend(more);
         }
         goals.extend(insts);
-        // `resolveRhsFromProof`: the right-hand side of the step's type (a cast argument keeps its old value in
-        // the applied function, not in the theorem's right-hand side).
-        let ty = self.m.infer(proof)?;
-        let ty = self.m.whnf(ty);
-        let Some((_, _, rhs)) = self.match_eq(ty) else { return err("conv: equality expected") };
-        Ok((SRes { expr: rhs, proof: Some(proof) }, goals))
+        Ok((proof, goals))
     }
 
     /// Lean's `mkConvGoalFor arg tag`: a new `?r` of `arg`'s type and the goal `?g : arg = ?r` (annotated as a
@@ -3094,6 +3151,22 @@ impl<C: Core> Elab<C> {
             TracePart::Text(" ==> "), TracePart::Expr(r)])
     }
 
+    /// Lean's `reduceFVar`: the value of the let variable `x` (`e`) under `zetaDelta`, when it is one to unfold, or
+    /// when it is an implementation detail; one unfolded because it was given is recorded as used.
+    fn reduce_fvar(&mut self, ctx: &mut SimpCtx, e: Expr, x: u32) -> Expr {
+        let given = ctx.unfold_fvars.contains(&x);
+        let d = self.m.fdecl(x);
+        if !(ctx.cfg.zeta_delta || given || d.is_implementation_detail()) {
+            return e;
+        }
+        // `getValue?`: not the value of a nondependent `let` (`have`).
+        let v = d.val.filter(|_| !d.nondep);
+        if !ctx.cfg.zeta_delta && given {
+            self.record_simp_theorem(ctx, super::simp_stats::Origin::Fvar(x));
+        }
+        v.unwrap_or(e)
+    }
+
     /// The run's theorem traces (rewrite, unify, discharge), read once.
     fn simp_theorem_traces(&mut self, ctx: &mut SimpCtx) -> R<TheoremTraces> {
         if let Some(t) = ctx.theorem_traces {
@@ -3332,7 +3405,7 @@ impl<C: Core> Elab<C> {
         self.m.cfg_mut().proj_none = proj_none;
         self.m.cfg_mut().no_iota = no_iota;
         self.m.set_transparency(t);
-        Ok(r)
+        r
     }
     /// `ACLt.reduce` (`DiscrTree.reduce`): terms under binders stay as they are.
     fn ac_reduce(&mut self, e: Expr) -> Expr {
@@ -3367,9 +3440,9 @@ impl<C: Core> Elab<C> {
             E::Let(..) => 11,
         }
     }
-    fn lpo_lt(&mut self, a: Expr, b: Expr) -> bool {
+    fn lpo_lt(&mut self, a: Expr, b: Expr) -> R<bool> {
         if a == b {
-            return false;
+            return Ok(false);
         }
         // Metadata is ignored.
         if let E::MData(_, x) = self.m.st_ref().get(a) {
@@ -3379,18 +3452,23 @@ impl<C: Core> Elab<C> {
             return self.lpo_lt(a, y);
         }
         let (a, b) = (self.ac_reduce(a), self.ac_reduce(b));
-        if !self.all_children_lt(b, a) {
-            return true;
+        // `lpo`'s `checkSystem "Lean.Meta.acLt"`, each step charged the heartbeats Lean's `lpo` step allocates.
+        lean_rt::obj::add_heartbeats(AC_LT_STEP_HEARTBEATS);
+        if !self.m.tick() {
+            return Err(self.m.limit_error("«Lean.Meta.acLt»"));
+        }
+        if !self.all_children_lt(b, a)? {
+            return Ok(true);
         }
         let (wa, wb) = (self.ctor_weight(a), self.ctor_weight(b));
         if wa > wb {
-            return false;
+            return Ok(false);
         }
-        if !self.all_children_lt(a, b) {
-            return false;
+        if !self.all_children_lt(a, b)? {
+            return Ok(false);
         }
         if wa < wb {
-            return true;
+            return Ok(true);
         }
         self.lex_same_ctor(a, b)
     }
@@ -3400,7 +3478,7 @@ impl<C: Core> Elab<C> {
         }
         self.m.fun_info(f, n).iter().map(|p| p.is_inst).collect()
     }
-    fn all_children_lt(&mut self, a: Expr, b: Expr) -> bool {
+    fn all_children_lt(&mut self, a: Expr, b: Expr) -> R<bool> {
         match self.m.st_ref().get(a) {
             E::Proj(_, _, x) => self.lpo_lt(x, b),
             E::App(..) => {
@@ -3410,29 +3488,29 @@ impl<C: Core> Elab<C> {
                     if infos.get(i).copied().unwrap_or(false) {
                         continue;
                     }
-                    if !self.lpo_lt(x, b) {
-                        return false;
+                    if !self.lpo_lt(x, b)? {
+                        return Ok(false);
                     }
                 }
-                true
+                Ok(true)
             }
-            E::Lam(_, _, d, e) | E::Pi(_, _, d, e) => self.lpo_lt(d, b) && self.lpo_lt(e, b),
-            E::Let(_, _, v, e, _) => self.lpo_lt(v, b) && self.lpo_lt(e, b),
-            _ => true,
+            E::Lam(_, _, d, e) | E::Pi(_, _, d, e) => Ok(self.lpo_lt(d, b)? && self.lpo_lt(e, b)?),
+            E::Let(_, _, v, e, _) => Ok(self.lpo_lt(v, b)? && self.lpo_lt(e, b)?),
+            _ => Ok(true),
         }
     }
-    fn lt_pair(&mut self, a1: Expr, a2: Expr, b1: Expr, b2: Expr) -> bool {
-        if self.lpo_lt(a1, b1) {
-            return true;
+    fn lt_pair(&mut self, a1: Expr, a2: Expr, b1: Expr, b2: Expr) -> R<bool> {
+        if self.lpo_lt(a1, b1)? {
+            return Ok(true);
         }
-        if self.lpo_lt(b1, a1) {
-            return false;
+        if self.lpo_lt(b1, a1)? {
+            return Ok(false);
         }
         self.lpo_lt(a2, b2)
     }
-    fn lex_same_ctor(&mut self, a: Expr, b: Expr) -> bool {
+    fn lex_same_ctor(&mut self, a: Expr, b: Expr) -> R<bool> {
         let st = self.m.st_ref();
-        match (st.get(a), st.get(b)) {
+        Ok(match (st.get(a), st.get(b)) {
             (E::BVar(i), E::BVar(j)) => i < j,
             (E::FVar(i), E::FVar(j)) => i < j,
             (E::MVar(i), E::MVar(j)) => i < j,
@@ -3444,40 +3522,40 @@ impl<C: Core> Elab<C> {
                 if i != j {
                     i < j
                 } else {
-                    self.lpo_lt(x, y)
+                    return self.lpo_lt(x, y);
                 }
             }
-            (E::App(..), E::App(..)) => self.lt_app(a, b),
-            (E::Lam(_, _, d1, e1), E::Lam(_, _, d2, e2)) | (E::Pi(_, _, d1, e1), E::Pi(_, _, d2, e2)) => self.lt_pair(d1, e1, d2, e2),
-            (E::Let(_, _, v1, e1, _), E::Let(_, _, v2, e2, _)) => self.lt_pair(v1, e1, v2, e2),
+            (E::App(..), E::App(..)) => return self.lt_app(a, b),
+            (E::Lam(_, _, d1, e1), E::Lam(_, _, d2, e2)) | (E::Pi(_, _, d1, e1), E::Pi(_, _, d2, e2)) => return self.lt_pair(d1, e1, d2, e2),
+            (E::Let(_, _, v1, e1, _), E::Let(_, _, v2, e2, _)) => return self.lt_pair(v1, e1, v2, e2),
             _ => false,
-        }
+        })
     }
-    fn lt_app(&mut self, a: Expr, b: Expr) -> bool {
+    fn lt_app(&mut self, a: Expr, b: Expr) -> R<bool> {
         let (af, aa) = self.m.st_ref().app_args(a);
         let (bf, ba) = self.m.st_ref().app_args(b);
-        if self.lpo_lt(af, bf) {
-            return true;
+        if self.lpo_lt(af, bf)? {
+            return Ok(true);
         }
-        if self.lpo_lt(bf, af) {
-            return false;
+        if self.lpo_lt(bf, af)? {
+            return Ok(false);
         }
         if aa.len() != ba.len() {
-            return aa.len() < ba.len();
+            return Ok(aa.len() < ba.len());
         }
         let infos = self.inst_params(af, aa.len());
         for i in 0..aa.len() {
             if infos.get(i).copied().unwrap_or(false) {
                 continue;
             }
-            if self.lpo_lt(aa[i], ba[i]) {
-                return true;
+            if self.lpo_lt(aa[i], ba[i])? {
+                return Ok(true);
             }
-            if self.lpo_lt(ba[i], aa[i]) {
-                return false;
+            if self.lpo_lt(ba[i], aa[i])? {
+                return Ok(false);
             }
         }
-        false
+        Ok(false)
     }
 
     // Definitional simplification.
@@ -3606,16 +3684,12 @@ impl<C: Core> Elab<C> {
                 let x2 = self.dsimp_go(ctx, x, depth + 1, cache)?;
                 if x2 == x { e } else { self.m.st().mdata(kv, x2) }
             }
-            // `reduceFVar`: a `let` variable given as an argument.
-            E::FVar(x) if ctx.unfold_fvars.contains(&x) => {
-                if !ctx.cfg.zeta_delta {
-                    self.record_simp_theorem(ctx, super::simp_stats::Origin::Fvar(x));
+            E::FVar(x) => {
+                let v = self.reduce_fvar(ctx, e, x);
+                if v != e {
+                    return self.dsimp_go(ctx, v, depth + 1, cache);
                 }
-                let d = self.m.fdecl(x);
-                match d.val {
-                    Some(v) if !d.nondep => return self.dsimp_go(ctx, v, depth + 1, cache),
-                    _ => e,
-                }
+                e
             }
             _ => e,
         };
@@ -4296,7 +4370,9 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             let ty = self.replace_mvars(ty, &map);
-            let xn = self.m.n("x");
+            // `AbstractMVars`: the metavariable's user name, else `x` with the number of variables so far.
+            let user = self.m.mdecl(m).user_name;
+            let xn = if user.is_anon() { self.m.n(&format!("x_{}", xs.len())) } else { user };
             let x = self.m.push_local(xn, ty, None, BI::Default, false);
             map.insert(m, x);
             xs.push(x);

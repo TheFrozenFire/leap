@@ -27,6 +27,8 @@ if [ ! -x $H/.elan/bin/elan ]; then
   curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none --no-modify-path
 fi
 [ -d $H/.elan/toolchains/leanprover--lean4---v4.35.0 ] || $H/.elan/bin/elan toolchain install leanprover/lean4:v4.35.0
+# The default for a Lean process run outside a directory with a lean-toolchain file (one Lake spawns, say).
+$H/.elan/bin/elan default leanprover/lean4:v4.35.0 > /dev/null 2>&1
 # elan's proxies (lake, lean, ...) are hard links to elan, which a Boat disk restore can lose; elan runs as any of them
 # through a symlink too.
 for p in lake lean leanc leanchecker leanmake leanpkg; do [ -e $H/.elan/bin/$p ] || ln -s elan $H/.elan/bin/$p; done
@@ -122,7 +124,8 @@ PY
 # ~/code/leap-scratch's entries outside the shared data (job outputs, which remote-run copied back to the host, and
 # caches), ~/validate's outputs and this user's files in /tmp.
 free_gb() { df -BG --output=avail $H | tail -1 | tr -dc 0-9; }
-if [ "$(free_gb)" -lt 45 ] && [ -d $H/rk-lake/artifacts ]; then
+# Not while another slot's job runs: its build reads cache artifacts nothing pins yet.
+if [ "$(free_gb)" -lt 45 ] && [ -d $H/rk-lake/artifacts ] && [ "${BUSY:-0}" != 1 ]; then
   (
     set +e
     keep=$(mktemp)

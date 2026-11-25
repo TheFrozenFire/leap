@@ -20,10 +20,19 @@ cd "$(git rev-parse --show-toplevel)"
 dirty=$(git status --porcelain)
 [ -z "$dirty" ] || { echo "land: commit or remove these first:"; echo "$dirty"; exit 1; } >&2
 sources='\.(rs|lean)$|(^|/)(Cargo\.(toml|lock)|build\.rs|lakefile\.(lean|toml)|lake-manifest\.json|lean-toolchain)$'
+# merge: merge origin/main into HEAD. A merge that fails leaves the checkout as it was: one that stopped on conflicts
+# is aborted, and tracked files changed since land began (land's checkout is clean then) stop it before merging.
 merge() {
+  local dirty
   git fetch -q origin
   checked=$(git rev-parse origin/main)
-  git merge -q --no-edit "$checked" || { echo "land: merging origin/main conflicts; resolve, commit and run land again" >&2; exit 1; }
+  dirty=$(git status --porcelain --untracked-files=no)
+  [ -z "$dirty" ] || { echo "land: these tracked files changed while land ran; check them, restore or commit them, and run land again:" >&2; echo "$dirty" >&2; exit 1; }
+  git merge -q --no-edit "$checked" || {
+    git merge --abort 2> /dev/null || true
+    echo "land: merging origin/main conflicts; the merge was aborted: merge origin/main yourself, resolve, commit and run land again" >&2
+    exit 1
+  }
 }
 check() {
   echo "land: checking that $(git rev-parse --short HEAD) compiles" >&2

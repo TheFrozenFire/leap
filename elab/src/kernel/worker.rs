@@ -204,7 +204,7 @@ impl BuildKernel {
         let mut worker = Worker {
             output: BufReader::new(child.stdout.take().expect("piped stdout")),
             input: BufWriter::new(child.stdin.take().expect("piped stdin")), child, pending: None, deferred_failure: None,
-            kept: Kept::default(), report: None, refused: Vec::new(),
+            kept: Kept::default(), report: None, refused: Vec::new(), refused_before: Default::default(),
         };
         worker.read_done()??;
         Ok(Self::Background(worker))
@@ -268,6 +268,17 @@ impl BuildKernel {
         let kept: Vec<&Const> = retracted.iter().filter_map(|&n| env.get(n)).collect();
         if kept.is_empty() { return Ok(()) }
         self.submit(st, env, &kept)
+    }
+
+    /// A declaration the elaborator refuses before the kernel sees it, as the kernel refuses one it checks after its
+    /// command (`addDeclCore`'s checking task): its error `message`, and `fallback` with the constant the kernel takes
+    /// instead (`replacement`; none when the declaration's own constant, an axiom at its type, is the replacement).
+    pub fn refuse(&mut self, n: Name, message: String, fallback: Fallback, replacement: Option<Const>) {
+        match self {
+            Self::Background(w) => { w.refused_before.insert(n, (message, fallback, replacement)); }
+            #[cfg(test)]
+            Self::Local(_) => {}
+        }
     }
 
     /// Queue completed declarations while elaboration continues. `finish` is required before accepting the module.
@@ -506,6 +517,9 @@ pub struct Worker {
     refused: Vec<Refusal>,
     /// The structured exception of the last refusal.
     report: Option<super::report::Report>,
+    /// Declarations the elaborator refused before the kernel saw them (`BuildKernel::refuse`): their message,
+    /// replacement, and the constant the kernel takes instead (none for the declaration's own axiom view).
+    refused_before: rustc_hash::FxHashMap<Name, (String, Fallback, Option<Const>)>,
 }
 
 /// A constant the kernel has: by its position in the elaborator's environment (modules that do not see each other
@@ -524,7 +538,23 @@ impl Worker {
     fn submit(&mut self, st: &Store, env: &Env, cs: &[&Const]) -> Result<(), String> {
         self.finish()?;
         self.kept.resolve(env);
-        let cs = self.kept.unchecked(cs, env);
+        // A declaration the elaborator refused is the refusal it recorded, and the kernel checks its replacement.
+        let mut replacements = Vec::new();
+        let mut kept_cs = Vec::with_capacity(cs.len());
+        for &c in cs {
+            match self.refused_before.remove(&c.name) {
+                Some((message, fallback, replacement)) => {
+                    self.refused.push(Refusal { name: name(st, c.name), message, report: None, fallback });
+                    match replacement {
+                        Some(r) => replacements.push(r),
+                        None => kept_cs.push(c),
+                    }
+                }
+                None => kept_cs.push(c),
+            }
+        }
+        let cs: Vec<&Const> = kept_cs.into_iter().chain(replacements.iter()).collect();
+        let cs = self.kept.unchecked(&cs, env);
         if cs.is_empty() { return Ok(()) }
         self.request(&Request::Check(Writer::transport(st, &cs)));
         self.pending = Some(cs.iter().map(|c| (c.name, key(env, c.name), name(st, c.name))).collect());
