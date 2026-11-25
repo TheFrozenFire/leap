@@ -672,6 +672,31 @@ mod tests {
         assert!(!modules.exposed(0, Some(&modules.visible(reexport))));
         assert!(modules.contains_public(0, Some(&modules.visible(reexport))));
     }
+
+    /// A type that was not a class reads as one once its class record is in force in the same command, and not once a
+    /// restored environment drops the record, whatever was asked of it before.
+    #[test]
+    fn a_class_recorded_mid_command_is_a_class_to_later_queries() {
+        use crate::meta::Meta;
+        let mut meta = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let current = meta.st.names.of("Current");
+        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(),
+            by_name: FxHashMap::default().into(), imports: vec![].into(), is_module: vec![].into(), of_const: vec![].into(),
+            form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+        modules.add_module(current, &[], true);
+        meta.modules = Some(modules);
+        meta.enter_module(current);
+        let foo = meta.st.names.of("Foo");
+        let ty = meta.st.prop();
+        meta.add_const(Const { name: foo, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
+        let class = meta.st.cnst(foo, &[]);
+        assert_eq!(meta.is_class(class), None);
+        let before = meta.environment_checkpoint();
+        meta.add_entry(&crate::record::Record::Class { name: foo, out_params: vec![], out_level_params: vec![] });
+        assert_eq!(meta.is_class(class), Some(foo));
+        meta.restore_environment(&before);
+        assert_eq!(meta.is_class(class), None);
+    }
 }
 
 fn has(s: &[u64], m: u32) -> bool {
