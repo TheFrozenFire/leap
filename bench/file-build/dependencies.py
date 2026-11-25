@@ -269,11 +269,12 @@ def main():
         if args.modules:
             targets = args.modules
         else:
+            # Every module of the projects' import closures that Mathlib's closure has: the projects import modules of
+            # Mathlib's own dependencies (Batteries, …) that Mathlib does not.
             union = set()
             for p in PROJECTS:
-                union.update(m for m in (SCRATCH / f'verif-elab/{p}-env/modules/modules.txt').read_text().splitlines()
-                             if m == 'Mathlib' or m.startswith('Mathlib.'))
-            targets = [m for m in (export / 'modules.txt').read_text().splitlines() if m in union]
+                union.update((SCRATCH / f'verif-elab/{p}-env/modules/modules.txt').read_text().splitlines())
+            targets = [m for m in (export / 'modules.txt').read_text().splitlines() if m in union and m not in in_set]
     else:
         packages = [p for p in LIBRARIES if p != 'mathlib'] if args.project == 'small' else [args.project]
         # Default Lean libraries, excluding test, demo and executable targets.
