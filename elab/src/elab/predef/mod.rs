@@ -5,7 +5,7 @@ use super::decl::PreDefRealization::{Enable, SaveOptions};
 use super::Elab;
 use super::lean_meta::traces::Part;
 use crate::core::Core;
-use crate::env::{Block, Hints};
+use crate::env::{Block, Const, Hints, Kind};
 use crate::expr::{E, Expr};
 use crate::meta::{Ctx, R, err};
 use crate::name::Name;
@@ -668,8 +668,13 @@ impl<C: Core> Elab<C> {
             })();
             self.m.set_lctx(saved);
             let q = PreDef { kind: DeclKind::Opaque, value: value?, ..p.clone() };
+            let unsafe_ = q.modifiers.unsafe_;
             // `addNonRec` under `withRef preDef.ref`.
             if let Some(e) = self.with_ref(&p.ref_, |me| me.add_non_rec(q, target, all.clone(), true, false, false))? {
+                // `addNonRec` adds the declaration to the environment at once; the command's own one is published
+                // when it ends, so the compilation of `addAndCompilePartialRec` finds it meanwhile.
+                let c = Const { name: p.name, lparams: e.lparams.clone(), ty: e.ty, kind: Kind::Opaque { value: e.value, all: e.all.clone() }, unsafe_ };
+                self.m.add_aux(c, e.exported);
                 out = Some(e);
             }
         }
