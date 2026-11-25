@@ -570,10 +570,15 @@ impl<C: Core> Elab<C> {
     /// Lean's `substVar`: eliminate `x` by a hypothesis `x = t` or `t = x`.
     pub(super) fn subst_var(&mut self, g: u32, x: u32) -> R<u32> {
         self.goal_type(g);
+        let var = self.m.st().fvar(x);
         if self.m.fdecl(x).val.is_some() {
-            return err("subst: the variable is a let-declaration");
+            return self.throw_tactic_ex("subst", g, crate::md!["variable '", var, "' is a let-declaration"]);
         }
         for y in self.m.ctx_fvars(self.m.lctx()) {
+            // An auxiliary declaration (a recursive reference to the declaration being defined) is no equation.
+            if self.m.fdecl(y).is_implementation_detail() {
+                continue;
+            }
             let t = self.m.fdecl(y).ty;
             let Some((_, lhs, rhs)) = self.match_eq(t) else { continue };
             let lhs = self.m.instantiate_mvars(lhs);
@@ -585,7 +590,7 @@ impl<C: Core> Elab<C> {
                 return Ok(self.subst_core(g, y, false, FVarSubst::default(), true)?.1);
             }
         }
-        err("subst: did not find an equation for eliminating the variable")
+        self.throw_tactic_ex("subst", g, crate::md!["did not find equation for eliminating '", var, "'"])
     }
 
     /// The tactic-level `subst` let case: zeta-delta the definition and restore its forward
