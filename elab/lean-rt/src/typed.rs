@@ -60,19 +60,19 @@ pub trait Param: Sized {
     unsafe fn take(x: u64) -> Self;
 }
 
-impl Param for Ref<'_> {
+impl<T> Param for Ref<'_, T> {
     const PASS: Pass = Pass::Borrowed;
     #[inline(always)]
     unsafe fn take(x: u64) -> Self {
-        unsafe { Ref::from_raw(x as O) }
+        unsafe { Ref::from_raw(x as O).cast() }
     }
 }
 
-impl Param for Obj {
+impl<T> Param for Obj<T> {
     const PASS: Pass = Pass::Owned;
     #[inline(always)]
     unsafe fn take(x: u64) -> Self {
-        unsafe { Obj::from_raw(x as O) }
+        unsafe { Obj::from_raw(x as O).cast() }
     }
 }
 
@@ -136,7 +136,7 @@ pub trait Give {
     fn give(self) -> u64;
 }
 
-impl Give for Obj {
+impl<T> Give for Obj<T> {
     const PASS: Pass = Pass::Owned;
     #[inline(always)]
     fn give(self) -> u64 {
@@ -149,7 +149,7 @@ pub struct Lent(O);
 
 impl Lent {
     #[inline(always)]
-    pub fn of(r: Ref<'_>) -> Lent {
+    pub fn of<T>(r: Ref<'_, T>) -> Lent {
         Lent(r.raw())
     }
 }

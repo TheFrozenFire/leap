@@ -57,6 +57,8 @@ mod tactic_dispatch;
 mod syntax;
 mod terms;
 mod trie;
+#[cfg(test)]
+mod views_current;
 
 use super::Elab;
 use super::tactic::Goals;
