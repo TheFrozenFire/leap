@@ -15,7 +15,7 @@ modules its module imports, directly or not, that another core built or restored
 the build parallelizes and to its critical path when it serializes.
 
 A span can also weigh units otherwise than by their user instructions, for comparing models of the speed number with
-wall time (bench/wall-report.py): `weigh` gives a record's weight, or None for one without the data it needs
+wall time (validation's full builds against stock's): `weigh` gives a record's weight, or None for one without the data it needs
 (native compiles in child processes, startup, restores), which then counts its instructions scaled by the weighed
 records' weight per instruction. CPU_TIME weighs by the user and kernel CPU time the trace records per unit.
 
