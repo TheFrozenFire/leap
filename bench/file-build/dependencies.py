@@ -199,7 +199,7 @@ def parallel_build(cmd, env, build, names, owners, first):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('out', type=Path, help='new output directory')
-    parser.add_argument('project', choices=['core', *CORE, 'small', *LIBRARIES, *PROJECTS])
+    parser.add_argument('project', choices=['core', *CORE, 'small', *LIBRARIES, *PROJECTS, 'compstark-deps'])
     parser.add_argument('modules', nargs='*', help='focused modules; mathlib defaults to the three projects\' union import closure')
     parser.add_argument('--deps', type=Path, help='the dependency set the build imports (a part\'s OUT/set); core takes none')
     args = parser.parse_intermixed_args()
@@ -215,6 +215,10 @@ def main():
     is_core = args.project == 'core' or args.project in CORE
     if (args.deps is None) != (args.project in ('core', 'init', 'std')):
         raise ValueError('Lean core\'s Init and Std build without a dependency set; every other part takes one (--deps)')
+    # The dependency set's modules are the build's dependencies, though their source is in a checkout here too.
+    in_set = set() if args.deps is None else set(
+        line.split(' ')[0] for line in (args.deps / 'modules.txt').read_text().splitlines())
+    sources = CORE_PACKAGES if is_core else SOURCES
     parser_bootstrap = None
     if is_core:
         env['LEAN_PATH'] = str(LEAN.parent.parent / 'lib/lean')
@@ -226,6 +230,16 @@ def main():
         run([exporter, f'--modules={export}', 'Lean', *targets], env)
         run([LEAN, '--run', ROOT / 'bench/term-elab/TermElab.lean', 'meta', meta, 'Lean', *targets], env)
         parser_bootstrap = export
+    elif args.project == 'compstark-deps':
+        # CompStark's own packages (its CompPoly, VCVio, Arklib and the rest), from its checkout's, over the set of
+        # the Mathlib it shares with the other projects.
+        envdir = SCRATCH / 'verif-elab/compstark-env'
+        export, meta = envdir / 'modules', envdir / 'meta'
+        env['LEAN_PATH'] = (envdir / 'lean-path.txt').read_text().strip()
+        packages = PROJECTS['compstark'] / '.lake/packages'
+        sources = {p.name: p for p in sorted(packages.iterdir()) if p.is_dir()}
+        targets = [m for m in (export / 'modules.txt').read_text().splitlines()
+                   if m not in in_set and any(owns(p, root, m) for p, root in sources.items())]
     elif args.project in PROJECTS:
         envdir = SCRATCH / f'verif-elab/{args.project}-env'
         export, meta = envdir / 'modules', envdir / 'meta'
@@ -254,10 +268,6 @@ def main():
         run([exporter, f'--modules={export}', 'Lean', *targets], env, PROJECTS['comppoly'])
         run([LEAN, '--run', ROOT / 'bench/term-elab/TermElab.lean', 'meta', meta, 'Lean', *targets], env, PROJECTS['comppoly'])
     names, imports = filter_inputs(export, meta, inputs, targets, include_core_bootstrap=not is_core)
-    sources = CORE_PACKAGES if is_core else SOURCES
-    # The dependency set's modules are the build's dependencies, though their source is in a checkout here too.
-    in_set = set() if args.deps is None else set(
-        line.split(' ')[0] for line in (args.deps / 'modules.txt').read_text().splitlines())
     owners = {}
     checkout = inputs / 'source'
     checkout.mkdir()
@@ -298,7 +308,7 @@ def main():
     if parser_bootstrap is not None:
         build_cmd.extend(['--parser-bootstrap', parser_bootstrap])
     if not is_core:
-        build_cmd.extend(['--lake-workspace', PROJECTS.get(args.project, PROJECTS['comppoly'])])
+        build_cmd.extend(['--lake-workspace', PROJECTS.get(args.project.removesuffix('-deps'), PROJECTS['comppoly'])])
     build_cmd.extend(targets)
     try:
         if 'LEAP_BUILD_CHECKPOINTS' in env:
