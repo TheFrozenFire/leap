@@ -181,13 +181,11 @@ fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
 fn replay_after(result: ExitStatus, timed_out: bool, oom_before: Option<u64>, panic_file: &Path, active_file: &Path,
     failures: &mut Failures, out: &Path) -> std::io::Result<Option<i32>> {
     let code = result.code().unwrap_or_else(|| 128 + result.signal().unwrap_or(0));
-    // The runtime's diagnostic SIGSEGV handler exits with 128 + SIGSEGV.
     // A cancellation or an external kill still terminates the entire build.
     let cause = if timed_out { Cause::Timeout } else { match (result.signal(), result.code()) {
         (Some(libc::SIGKILL), _) if oom_before.zip(oom_kills()).is_some_and(|(a, b)| b > a) => Cause::OutOfMemory,
         (Some(libc::SIGABRT), _) | (None, Some(101)) if panic_file.exists() => Cause::Panic(fs::read_to_string(panic_file)?),
         (Some(sig @ (libc::SIGSEGV | libc::SIGBUS | libc::SIGABRT | libc::SIGFPE | libc::SIGILL)), _) => Cause::Signal(sig),
-        (None, Some(n)) if n == 128 + libc::SIGSEGV => Cause::Signal(libc::SIGSEGV),
         _ => {
             if !result.success() { eprintln!("file build worker terminated: {result}"); }
             return Ok(Some(code));

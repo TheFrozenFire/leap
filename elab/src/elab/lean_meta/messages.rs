@@ -14,6 +14,7 @@ pub(super) struct Functions {
     set: u32,
     parts: u32,
     text: u32,
+    data_text: u32,
     force: u32,
     core_get: u32,
     core_set: u32,
@@ -35,6 +36,7 @@ impl Functions {
             set: fun(rt, "Leap.setMessage"),
             parts: fun(rt, "Leap.messageParts"),
             text: fun(rt, "Leap.messageText"),
+            data_text: fun(rt, "Leap.messageDataText"),
             force: fun(rt, "Leap.forceDiagnostic"),
             core_get: fun(rt, "Leap.coreStateMessages"),
             core_set: fun(rt, "Leap.setCoreMessages"),
@@ -63,6 +65,9 @@ enum Diagnostic {
     Deferred(Rc<Deferred>),
     Pending(Rc<Captured>),
     Ready(env::State),
+    /// An exception's `MessageData` Lean code threw, with the live environment it was thrown in, in which it is
+    /// formatted, as Lean's message keeps its environment value.
+    Thrown(env::State, Rc<LiveEnvironment>),
     Invalid(String),
 }
 
@@ -236,6 +241,38 @@ impl StructuredMessage {
         Ok(Self(Rc::new(std::cell::RefCell::new(Diagnostic::Ready(data)))))
     }
 
+    /// The `MessageData` (borrowed) of an exception Lean code threw, in the live environment it was thrown in.
+    pub(super) fn thrown<C: Core>(rt: &mut Rt<MetaHost<C>>, data: O) -> RuntimeResult<Self> {
+        let data = env::State(env::retain_value(rt, data)?);
+        let environment = Rc::new(LiveEnvironment::capture(&mut rt.host.exts));
+        Ok(Self(Rc::new(std::cell::RefCell::new(Diagnostic::Thrown(data, environment)))))
+    }
+
+    /// The live environment a thrown exception's message is formatted in.
+    pub(super) fn environment(&self) -> Option<Rc<LiveEnvironment>> {
+        match &*self.0.borrow() {
+            Diagnostic::Thrown(_, environment) => Some(environment.clone()),
+            _ => None,
+        }
+    }
+
+    /// The message's text (`Leap.messageDataText`), in the environment it was thrown in; a formatter that fails leaves
+    /// its error as the text, as for a logged message.
+    pub(super) fn text<C: Core>(&self, rt: &mut Rt<MetaHost<C>>) -> String {
+        let formatted = (|| {
+            let data = self.data(rt)?;
+            let f = rt.host.fns.messages.data_text;
+            let format = |rt: &mut Rt<MetaHost<C>>| rt.call_borrowing(f, &[data.0 as u64, bx(0) as u64]);
+            let text = match self.environment() {
+                Some(environment) => environment.with(rt, format),
+                None => format(rt),
+            };
+            let text = env::State(text? as O);
+            Ok(unsafe { str_ref(text.0) }.to_owned())
+        })();
+        formatted.unwrap_or_else(|Trap(error)| error)
+    }
+
     pub(super) fn capture<C: Core>(
         rt: &mut Rt<MetaHost<C>>, reference: crate::syntax::Syntax, action: NativeAction,
     ) -> RuntimeResult<Self> {
@@ -320,7 +357,7 @@ impl StructuredMessage {
         self.materialize(rt)?;
         let pending = match &*self.0.borrow() {
             Diagnostic::Native(..) | Diagnostic::Deferred(_) => unreachable!("materialized diagnostic"),
-            Diagnostic::Ready(data) => return Ok(data.clone()),
+            Diagnostic::Ready(data) | Diagnostic::Thrown(data, _) => return Ok(data.clone()),
             Diagnostic::Pending(pending) => pending.clone(),
             Diagnostic::Invalid(error) => return Err(Trap(error.clone())),
         };
@@ -457,11 +494,12 @@ pub(super) fn finish_core<C: Core>(rt: &mut Rt<MetaHost<C>>, initial: Resumed, c
     Ok(())
 }
 
-/// Run a diagnostic at its source location and keep the resulting message log and info leaves.
+/// Run a diagnostic at its source location and keep the resulting message log and info leaves: its value, or the
+/// exception it threw.
 pub(super) fn run_frame<C: Core>(
     rt: &mut Rt<MetaHost<C>>, reference: &crate::syntax::Syntax, lctx: crate::meta::Ctx, roots: &[Expr],
     run: impl FnOnce(&mut Rt<MetaHost<C>>, O) -> RuntimeResult<u64>,
-) -> RuntimeResult<env::State> {
+) -> crate::meta::R<env::State> {
     let caller = rt.host.sync.suspend();
     let result = (|| {
         let ref_stx = syntax::to_lean(&mut rt.host, reference);
@@ -470,13 +508,10 @@ pub(super) fn run_frame<C: Core>(
         let out = run(rt, spec.0)? as O;
         let env0 = env::State::retain(unsafe { ctor_get(spec.0, frame::SPEC_ENV) });
         let ran = frame::finish(rt, &env0, out, epoch0)?;
-        match ran.result {
-            Ok(value) => Ok(env::State::retain(value)),
-            Err(ex) => Err(Trap(thrown_message(rt, ex))),
-        }
+        Ok(ran.result.map(env::State::retain))
     })();
     rt.host.sync.resume(caller);
-    result
+    result.unwrap_or_else(|t| Err(crate::meta::Ex::trap(t)))
 }
 
 impl<C: Core> Elab<C> {
@@ -740,7 +775,7 @@ fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, log: O) -> RuntimeResult<()> {
     // A log's messages are its only parts that can hold declaration-local handles: lazy printers can close over them,
     // including through a saved metavariable context.
     let mut log = env::State::retain(log);
-    let environment = Rc::new(LiveEnvironment::capture(&mut rt.host.exts));
+    let environment = logging_environment(rt);
     for i in shared..sequence::len(log.0) {
         let message = sequence::message(log.0, i);
         let kept = env::State(env::publish_value(rt, message)?);
@@ -794,6 +829,36 @@ lean_rt::prim! {
     }
 }
 
+/// The text of `msg`: a Lean exception's formatted on first use (`StructuredMessage::text`).
+pub(super) fn error_text<'a, C: Core>(rt: &mut Rt<MetaHost<C>>, msg: &'a crate::meta::ErrMsg) -> &'a str {
+    msg.text_or_format(|data| data.text(rt))
+}
+
+/// What `ex` says, for a failure that is not an elaboration error (a diagnostic's renderer that threw, a trace).
+pub(super) fn ex_text<C: Core>(rt: &mut Rt<MetaHost<C>>, ex: &crate::meta::Ex) -> String {
+    match ex {
+        crate::meta::Ex::Error(msg) => error_text(rt, msg).to_owned(),
+        ex => format!("{ex:?}"),
+    }
+}
+
+/// The live environment a message logged now is formatted in: a Lean exception's that native code logs, the one it was
+/// thrown in; else the current one.
+fn logging_environment<C: Core>(rt: &mut Rt<MetaHost<C>>) -> Rc<LiveEnvironment> {
+    match &rt.host.thrown_environment {
+        Some(environment) => environment.clone(),
+        None => Rc::new(LiveEnvironment::capture(&mut rt.host.exts)),
+    }
+}
+
+/// Run `log`, which logs `data`'s message, with its messages formatted in the environment `data` was thrown in.
+pub(super) fn logging<C: Core, T>(rt: &mut Rt<MetaHost<C>>, data: &StructuredMessage, log: impl FnOnce(&mut Rt<MetaHost<C>>) -> T) -> T {
+    let outer = std::mem::replace(&mut rt.host.thrown_environment, data.environment());
+    let out = log(rt);
+    rt.host.thrown_environment = outer;
+    out
+}
+
 pub(super) fn append<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> RuntimeResult<()> {
     let old = current(rt)?;
     let new = env::State(rt.call_borrowing(rt.host.fns.messages.add, &[message as u64, old.0 as u64])? as O);
@@ -801,7 +866,7 @@ pub(super) fn append<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> RuntimeRe
     if rt.host.message_scope.is_some() && rt.elab().messages.lean.is_none() {
         return install(rt, new.0);
     }
-    let environment = Rc::new(LiveEnvironment::capture(&mut rt.host.exts));
+    let environment = logging_environment(rt);
     let item = render(rt, message, &environment, false)?;
     let log = &mut rt.elab().messages;
     log.push_shared(item);
@@ -879,7 +944,7 @@ mod tests {
             let capture = |el: &mut Elab<Native>| el.structured_message("annotation mismatch".to_owned(),
                 Msg::Throw { lean: LeanThrow::IntroAnnotation, args: vec![var, sort, prop] });
             let record = |el: &mut Elab<Native>, msg: crate::meta::ErrMsg| {
-                assert!(msg.structure().is_some(), "{msg}");
+                assert!(msg.structure().is_some(), "{msg:?}");
                 el.log_at(&Syntax::missing(), Severity::Error, msg).unwrap();
                 el.command_logged_errors().pop().unwrap()
             };
