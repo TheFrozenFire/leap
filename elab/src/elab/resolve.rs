@@ -351,6 +351,7 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             if self.m.find(c).is_some() {
+                self.replay_realization_of(c);
                 out.push((c, fs));
                 continue;
             }
