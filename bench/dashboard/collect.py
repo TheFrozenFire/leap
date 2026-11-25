@@ -5,7 +5,7 @@
 ~/sites/leap/data/history.ndjson, and regenerates the page from the whole history into the web root
 ~/sites/leap/current (index.html beside this script, and data.json). Every lane runs it at its end; a first run
 backfills every finished run on disk. Reads nothing but those directories' boards and outputs."""
-import fcntl, json, re, statistics, subprocess, sys, time
+import fcntl, json, re, statistics, subprocess, sys, time, urllib.error, urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -309,6 +309,47 @@ def kernel_proof_records(seen):
                'generatedLines': sum(blobs.count(files[f]) for f in GENERATED if f in files)}
 
 
+def arena(out):
+    """leap-kernel's daily Kernel Arena run (kernel-arena/daily.sh): its exit status, user instructions, wall time and
+    peak resident set on the arena's Mathlib export, the export's sha256, the processor and, when it did not accept,
+    the start of its output."""
+    r = json.loads(text(out / 'result.json'))
+    sha = text(out / 'revision').strip()
+    return {'source': 'arena', 'run': out.name, 'time': iso(out / 'result.json'), 'revision': sha,
+            'commitTime': commit_time(sha), 'input': text(out / 'input.sha256').split()[0], **r}
+
+
+LEADERBOARD = 'https://arena.lean-lang.org/results.json'
+LEADERBOARD_CHECKERS = ('official', 'con-ron', 'nano-lean')
+
+
+def leaderboard(records):
+    """The Kernel Arena leaderboard's published Mathlib figures of LEADERBOARD_CHECKERS (instructions, wall time, peak
+    resident set, and when each was measured), as a record when they differ from the last one in RECORDS. Fetched
+    only when the published results changed since the last fetch (their ETag, kept beside the history); a fetch that
+    fails leaves the figures to the next collection."""
+    etag = HISTORY.parent / 'leaderboard.etag'
+    request = urllib.request.Request(LEADERBOARD, headers={'If-None-Match': text(etag).strip()} if text(etag) else {})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            published = json.load(response)
+            tag = response.headers.get('ETag')
+    except (urllib.error.URLError, TimeoutError):  # unchanged (304), or unreachable this time
+        return None
+    results = {r['checker']: r for r in published['results'] if r['test'] == 'mathlib' and r['checker'] in LEADERBOARD_CHECKERS}
+    test = next(t for t in (published['tests'].values() if isinstance(published['tests'], dict) else published['tests'])
+                if t['name'] == 'mathlib')
+    checkers = {c: {'status': r['status'], 'instructions': r['instructions'], 'wall': r['wall_time'],
+                    'maxRssKiB': r['max_rss'] // 1024, 'date': r['date']} for c, r in results.items()}
+    last = next((r for r in reversed(records) if r['source'] == 'leaderboard'), None)
+    if tag:
+        atomic_write(etag, tag + '\n')
+    if last and last['checkers'] == checkers and last['input'] == test['sha256']:
+        return None
+    return {'source': 'leaderboard', 'run': published['meta']['git_revision'], 'revision': published['meta']['git_revision'],
+            'time': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'input': test['sha256'], 'checkers': checkers}
+
+
 def finished_runs():
     """(source, directory, reader) of every finished run on disk."""
     now = time.time()
@@ -321,6 +362,9 @@ def finished_runs():
         if RUN.match(d.name) and board.is_file() and \
                 ((d / 'finished').exists() or (str(d) != pending and now - board.stat().st_mtime > DAILY_DONE)):
             yield 'deps', d, deps
+    for d in sorted((SCRATCH / 'kernel-arena/runs').glob('*')):
+        if RUN.match(d.name) and (d / 'finished').exists():
+            yield 'arena', d, arena
     for d in sorted((SCRATCH / 'lean-tests/runs').iterdir()):
         board = d / 'board.md'
         if RUN.match(d.name) and board.is_file() and \
@@ -350,6 +394,9 @@ def main():
                 records.append(record)
                 print(f'collected {source} {d.name}')
             for record in kernel_proof_records(seen):
+                history.write(json.dumps(record, sort_keys=True) + '\n')
+                records.append(record)
+            if (record := leaderboard(records)):
                 history.write(json.dumps(record, sort_keys=True) + '\n')
                 records.append(record)
         records.sort(key=lambda r: (r['time'], r['source'], r['run']))
@@ -384,7 +431,7 @@ def main():
             atomic_write(WEBROOT / 'aeneas-e2e.json', json.dumps(
                 {k: c[k] for k in ('validation', 'revision', 'sources', 'roots')}, indent=1) + '\n')
         records.sort(key=lambda r: (r['time'], r['source'], r['run']))
-        data = {s: [r for r in records if r['source'] == s] for s in ('validate', 'deps', 'tests', 'wall', 'e2e', 'kernel')}
+        data = {s: [r for r in records if r['source'] == s] for s in ('validate', 'deps', 'tests', 'wall', 'e2e', 'kernel', 'arena', 'leaderboard')}
         atomic_write(WEBROOT / 'data.json', json.dumps(data, sort_keys=True, separators=(',', ':')))
         atomic_write(WEBROOT / 'index.html', (HERE / 'index.html').read_text())
 

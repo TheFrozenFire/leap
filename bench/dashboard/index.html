@@ -416,6 +416,37 @@ function render() {
   c = card(kg, 'Kernel check, stock ÷ leap', 'Instructions of stock\'s kernel replaying each module\'s constants over leap-kernel\'s check of them; higher is faster.');
   lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => { const k = r.kernel && r.kernel[s.key]; return [s.key, k ? k.stock / k.ours : null]; })),
     note: Object.fromEntries(PS.map(s => { const k = r.kernel && r.kernel[s.key]; return [s.key, k ? `${k.modules} modules` : '']; })) })), PS, ratio);
+
+  // Lean Kernel Arena, Mathlib: leap-kernel's daily run against the arena leaderboard's published figures, each
+  // leaderboard figure holding until the leaderboard changes it.
+  const LB = [{ key: 'nano-lean', name: 'nano-lean (arena leaderboard)', color: '--s2' }, { key: 'con-ron', name: 'con-ron (arena leaderboard)', color: '--s3' },
+    { key: 'official', name: 'stock (arena leaderboard)', color: '--s4' }];
+  const AC = [{ key: 'leap-kernel', name: 'leap-kernel', color: '--s1' }, ...LB];
+  const minutes = n => n / 6e9 / 60;
+  const said = x => x.exit === 1 ? 'rejects' : x.exit === 2 ? 'declines' : `exits with ${x.exit} on`;
+  const arenaRows = [];
+  let board = null;
+  for (const r of [...(DATA.arena || []), ...(DATA.leaderboard || [])].sort((a, b) => a.time < b.time ? -1 : 1)) {
+    if (r.source === 'leaderboard') board = r.checkers;
+    const row = { ...at(r), values: {}, note: {} };
+    if (r.source === 'arena') {
+      row.values['leap-kernel'] = r.exit === 0 ? r.instructions : null;
+      row.note['leap-kernel'] = r.exit === 0 ? `${fmt(r.wall)} s wall, ${fmt(r.maxRssKiB / 2 ** 20, 1)} GiB peak` : said(r);
+    }
+    for (const s of LB) {
+      const x = board && board[s.key];
+      if (x && x.status === 'accepted') { row.values[s.key] = x.instructions; row.note[s.key] = `measured ${x.date.slice(0, 10)}`; }
+    }
+    arenaRows.push(row);
+  }
+  const la = (DATA.arena || []).slice(-1)[0];
+  c = card(kg, 'Kernel Arena, Mathlib: virtual time (minutes)', 'User instructions at the leaderboard\'s 6.0 G per second, four checking threads; leap-kernel measured daily on a pool VM' + (la ? `, input sha256 ${la.input.slice(0, 12)}…` : '') + '.');
+  lineChart(c, arenaRows.map(r => ({ ...r, values: Object.fromEntries(Object.entries(r.values).map(([k, v]) => [k, v == null ? null : minutes(v)])) })),
+    AC, { min: 0, value: v => fmt(v, v < 10 ? 2 : 1) });
+  if (la && la.exit !== 0) el('p', { class: 'sub' }, c, `leap-kernel ${said(la)} this export: ${(la.output || '').split('\n')[0].slice(0, 160)}`);
+  c = card(kg, 'Kernel Arena, Mathlib: stock ÷ checker', 'Stock\'s instructions on the leaderboard over each checker\'s; higher is faster.');
+  lineChart(c, arenaRows.map(r => ({ ...r, values: Object.fromEntries(AC.slice(0, 3).map(s => [s.key, r.values[s.key] && r.values.official ? r.values.official / r.values[s.key] : null])) })),
+    AC.slice(0, 3), ratio);
 }
 
 function rangeButtons() {
