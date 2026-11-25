@@ -366,7 +366,7 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) dropped_realized: rustc_hash::FxHashSet<Name>,
     /// The parser state the current command was parsed in, for the syntax commands and quotations.
     /// The macro scope the command being elaborated runs under (`elabCommand`'s `withFreshMacroScope`), which its
-    /// quotations take.
+    /// quotations take; outside a command, the frontend's.
     pub command_scope: u64,
     /// The macro scope a deriving handler's quotations take: a `withFreshMacroScope`'s, the command's outside one.
     pub(super) deriving_quot_scope: Option<u64>,
@@ -719,7 +719,7 @@ impl<C: Core> Elab<C> {
             command_aux_name_idx: 1,
             effects: command::CommandEffects::default(),
             dropped_realized: Default::default(),
-            command_scope: 0,
+            command_scope: hygiene::FRONTEND_SCOPE,
             deriving_quot_scope: None,
             parser_view: None,
             file_text: "".into(),
