@@ -513,16 +513,19 @@ fn rows(out: &std::path::Path) -> Vec<serde_json::Value> {
 }
 
 /// Lanes build the modules between them: one status row and one set of trace units per module, and a startup unit
-/// charged per core.
+/// charged per core. The importer's two imports wait for each other (`LEAP_TEST_LANE_BARRIER`), so each lane builds
+/// one, and the importer's lane restores the other's.
 #[test]
 fn lanes_build_each_module_once() {
     let project = fixture(&[
-        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/checkpoint_duplicate_a.lean")),
-        ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/checkpoint_duplicate_b.lean")),
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/lanes_split_a.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/lanes_split_b.lean")),
         ("CompPoly", include_str!("fixtures/checkpoint_duplicate_importer.lean")),
     ]);
     let out = project.0.join("out");
-    let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "2".into())]);
+    let barrier = project.0.join("barrier");
+    std::fs::create_dir(&barrier).unwrap();
+    let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "2".into()), ("LEAP_TEST_LANE_BARRIER", barrier.clone())]);
     // Each lane's log reaches the build's whole: no line of one lane runs into another's.
     let loaded: Vec<&str> = stderr.lines().filter(|l| l.contains("dependencies loaded:")).collect();
     assert_eq!(loaded.len(), 2, "{stderr}");
