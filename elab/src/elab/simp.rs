@@ -1871,10 +1871,12 @@ impl<C: Core> Elab<C> {
     /// `arg_zero` selects the first argument with the kinds of `getCongrSimpKindsForArgZero` (the arguments past the
     /// function's arity by `mkCongrFun`); otherwise the explicit arguments the congruence kinds equate (those past
     /// the arity by a congruence step of their own). `arg` preserves `tag`; `congr` appends each argument binder
-    /// name. Returns the step and the new goals.
-    pub(super) fn conv_congr(&mut self, f: Expr, args: &[Expr], arg_zero: bool, tag: Name) -> R<(SRes, Vec<Expr>)> {
+    /// name. Returns the proof of the step and the new goals; `tactic` names the conv tactic in errors.
+    pub(super) fn conv_congr(&mut self, tactic: &str, f: Expr, args: &[Expr], arg_zero: bool, tag: Name) -> R<(Expr, Vec<Expr>)> {
         let infos = self.param_deps(f, args.len());
-        let fail = || err("conv: failed to create congruence theorem");
+        let fail_msg = if arg_zero { format!("`{tactic}` conv tactic failed to create congruence theorem") } else { "'congr' conv tactic failed to create congruence theorem".to_string() };
+        let fail = || err(fail_msg.clone());
+        let cannot_select = || err(format!("`{tactic}` conv tactic failed, cannot select argument"));
         let mut kinds = if arg_zero {
             let mut kinds: Vec<Kind> = Vec::with_capacity(infos.len());
             for (i, p) in infos.iter().enumerate() {
@@ -1911,7 +1913,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(saved);
         let Some((_, mut proof)) = thm? else { return fail() };
         if arg_zero && kinds.first() != Some(&Kind::Eq) {
-            return err("conv: cannot select argument");
+            return cannot_select();
         }
         let mut e_new = f;
         let mut goals = Vec::new();
@@ -1924,6 +1926,9 @@ impl<C: Core> Elab<C> {
                     proof = self.m.st().app(proof, arg);
                 }
                 Kind::Eq if arg_zero || infos[i].explicit => {
+                    if arg_zero && !goals.is_empty() {
+                        return cannot_select();
+                    }
                     let tag = if arg_zero {
                         tag
                     } else {
@@ -1964,21 +1969,15 @@ impl<C: Core> Elab<C> {
             if kinds.is_empty() {
                 return fail();
             }
-            let (r, more) = self.conv_congr(e_new, rest, false, tag)?;
+            let (p2, more) = self.conv_congr(tactic, e_new, rest, false, tag)?;
             for &a in rest {
                 proof = self.mk_congr_fun(proof, a)?;
             }
-            let p2 = r.proof.expect("a congruence step has a proof");
             proof = self.mk_eq_trans(proof, p2)?;
             goals.extend(more);
         }
         goals.extend(insts);
-        // `resolveRhsFromProof`: the right-hand side of the step's type (a cast argument keeps its old value in
-        // the applied function, not in the theorem's right-hand side).
-        let ty = self.m.infer(proof)?;
-        let ty = self.m.whnf(ty);
-        let Some((_, _, rhs)) = self.match_eq(ty) else { return err("conv: equality expected") };
-        Ok((SRes { expr: rhs, proof: Some(proof) }, goals))
+        Ok((proof, goals))
     }
 
     /// Lean's `mkConvGoalFor arg tag`: a new `?r` of `arg`'s type and the goal `?g : arg = ?r` (annotated as a
