@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from performance import (Change, build_span, comparable_projects, compare, full_changes, full_projects, gate_override,
-                         memory_trade, project_changes, regression, stock_costs)
+                         measured, memory_trade, project_changes, regression, stock_costs)
 
 
 def measurements(total, peak):
@@ -95,21 +95,30 @@ class PerformanceTest(unittest.TestCase):
             changes = list(project_changes(before, after, {'comppoly'}, {memory_trade('aeneas'): (1000*mib, 'lanes')}))
             self.assertEqual([c.item for c in changes if regression(c)], ['memory comppoly'])
 
-    def test_closure_memory_is_each_processs_own_peak_not_the_cgroups(self):
-        # The cgroup's peak, the processes' sum at one instant, moves with how they overlap; the gate scores the
-        # elaborator's own peak, and the kernel worker's at a looser bound.
+    def test_memory_is_the_cgroup_peak_not_the_sampled_one(self):
+        # A short child peak one run's samples caught and the other's missed, and the processes' own peaks, which the
+        # guard only reports: the cgroup's peaks decide.
         mib = 1 << 20
         with tempfile.TemporaryDirectory() as tmp:
             before, after = Path(tmp) / 'before', Path(tmp) / 'after'
             rows = {'M': measurements(200_000_000, 800*mib)}
             regressed = lambda: [c.item for c in project_changes(before, after, {'comppoly'}, {}) if regression(c)]
-            result(before, rows, [('M', 800*mib)], cgroup=1000*mib, elaborator=780*mib, kernel=200*mib)
-            result(after, rows, [('M', 800*mib)], cgroup=1060*mib, elaborator=780*mib, kernel=215*mib)
+            result(before, rows, [('M', 800*mib)], cgroup=1024*mib, elaborator=780*mib, kernel=200*mib)
+            result(after, rows, [('M', 1000*mib)], cgroup=1024*mib, elaborator=810*mib, kernel=240*mib)
             self.assertEqual(regressed(), [])
-            result(after, rows, [('M', 800*mib)], cgroup=1000*mib, elaborator=810*mib, kernel=200*mib)
+            result(after, rows, [('M', 800*mib)], cgroup=1124*mib, elaborator=780*mib, kernel=200*mib)
             self.assertEqual(regressed(), ['memory comppoly'])
-            result(after, rows, [('M', 800*mib)], cgroup=1000*mib, elaborator=780*mib, kernel=240*mib)
-            self.assertEqual(regressed(), ['kernel memory comppoly'])
+
+    def test_a_side_without_a_metric_is_told_apart(self):
+        # guard-results.py warns about a reference without a closure metric and fails a candidate without one.
+        with tempfile.TemporaryDirectory() as tmp:
+            side = Path(tmp) / 'side'
+            result(side, {'M': measurements(200_000_000, 100 << 20)}, [('M', 100 << 20)])
+            data = side / 'files/comppoly'
+            self.assertTrue(measured(data, 'span') and measured(data, 'memory'))
+            (data / 'memory.json').write_text(json.dumps({'peakPss': 100 << 20}))
+            (data / 'trace.jsonl').unlink()
+            self.assertFalse(measured(data, 'span') or measured(data, 'memory'))
 
     def test_requires_same_cpu_and_runtime(self):
         with tempfile.TemporaryDirectory() as tmp:
