@@ -1132,6 +1132,7 @@ impl Undone {
     }
     /// Whether ID `id` was undone.
     pub fn contains(&self, id: u32) -> bool {
+        if self.0.last().is_none_or(|&(_, e)| e <= id) { return false; }
         let i = self.0.partition_point(|&(_, e)| e <= id);
         self.0.get(i).is_some_and(|&(s, _)| s <= id)
     }

@@ -124,6 +124,13 @@ PY
 # ~/code/leap-scratch's entries outside the shared data (job outputs, which remote-run copied back to the host, and
 # caches), ~/validate's outputs and this user's files in /tmp.
 free_gb() { df -BG --output=avail $H | tail -1 | tr -dc 0-9; }
+# Dependency term indexes of the LEXIDX02 format, which older binaries write and nothing removes, outlive the
+# snapshots they index (about 366 MB for each of a fixture build's); one is safe to remove while jobs run (a reader
+# keeps its mapping, a miss makes it again). Later formats' publishers remove their own stale indexes.
+magic=$(mktemp)
+printf LEXIDX02 > $magic
+find $H/leap-cache/term-index -maxdepth 1 -type f -mmin +20 -exec cmp -s -n 8 {} $magic \; -delete 2> /dev/null || true
+rm -f $magic
 # Not while another slot's job runs: its build reads cache artifacts nothing pins yet.
 if [ "$(free_gb)" -lt 45 ] && [ -d $H/rk-lake/artifacts ] && [ "${BUSY:-0}" != 1 ]; then
   (
