@@ -900,7 +900,7 @@ fn term_difference_in(st: Store, reference: &crate::env::Env, stock: &[u8], ours
     let free=if corpus {Default::default()} else {[body_proofs(&st,&s),body_proofs(&st,&o)]};
     let mut rn=Renaming::new(&st,&stock_by_name,&free);
     if !corpus {
-        for (x,y) in declarations(&st,&s,&o).renamed {rn.name(x,y);}
+        for (x,y) in declarations(&st,&s,&o,&[]).renamed {rn.name(x,y);}
     }
     rn.map.insert(sn,on);
     rn.inv.insert(on,sn);
@@ -1166,7 +1166,7 @@ mod diagnostic_tests {
         for reverse in [false, true] {
             let mut ordered = ours.clone();
             if reverse { ordered.reverse(); }
-            let report = declarations(&st, &stock, &ordered);
+            let report = declarations(&st, &stock, &ordered, &[]);
             assert!(report.first_difference(&st.names).is_none());
             assert_eq!(report.matched_renames.len(), 4);
             for i in 0..2 {
@@ -1183,7 +1183,7 @@ mod diagnostic_tests {
         let mut ours = ours;
         stock.push(public(a[0].name));
         ours.push(public(x[0].name));
-        let report = declarations(&st, &stock, &ours);
+        let report = declarations(&st, &stock, &ours, &[]);
         assert!(report.differ.contains(&(a[1].name, "type")));
         assert!(!report.matched_renames.contains(&(a[1].name, x[1].name)));
     }
@@ -1204,7 +1204,7 @@ mod diagnostic_tests {
         let types = ["Int8", "Int16", "Int32"];
         let stock: Vec<Const> = types.iter().enumerate().map(|(i, ty)| def(&mut st, &format!("{ty}.isValue._@.M.{i}._hygCtx._hyg.9"), tru)).collect();
         let ours: Vec<Const> = types.iter().enumerate().rev().map(|(i, ty)| def(&mut st, &format!("{ty}.isValue._@.M.{i}._hygCtx._hyg.6"), tru)).collect();
-        let report = declarations(&st, &stock, &ours);
+        let report = declarations(&st, &stock, &ours, &[]);
         assert!(report.first_difference(&st.names).is_none());
         for (a, b) in stock.iter().zip(ours.iter().rev()) {
             assert!(report.renamed.contains(&(a.name, b.name)), "{} unpaired", st.names.display(a.name));
@@ -1222,9 +1222,9 @@ mod diagnostic_tests {
         };
         let stock = [stock.clone(), uses(&mut st, &stock)].concat();
         let mut ours = [ours.clone(), uses(&mut st, &ours)].concat();
-        assert!(declarations(&st, &stock, &ours).first_difference(&st.names).is_none());
+        assert!(declarations(&st, &stock, &ours, &[]).first_difference(&st.names).is_none());
         if let Kind::Def { value, .. } = &mut ours[0].kind { *value = fls; }
-        let report = declarations(&st, &stock, &ours);
+        let report = declarations(&st, &stock, &ours, &[]);
         assert!(report.first_difference(&st.names).is_some());
     }
 
@@ -1248,7 +1248,7 @@ mod diagnostic_tests {
         };
         let left = declarations_for(stock, prop);
         let right = declarations_for(ours, ty);
-        let report = declarations(&st, &left, &right);
+        let report = declarations(&st, &left, &right, &[]);
         assert_eq!(report.renamed.len(), 3);
         assert_eq!(report.differ, [(stock[1], "type")]);
         assert_eq!(report.matched_renames, [(stock[0], ours[0])]);
