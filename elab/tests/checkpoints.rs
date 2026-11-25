@@ -301,6 +301,13 @@ fn structure_handlers_take_their_command_records() {
     assert!(reason.starts_with("Type mismatch") && !reason.contains("meta layer"), "{reason}");
 }
 
+/// A command that gives a simp set two simprocs runs Lean's handler twice; the second run's records leave out the
+/// first one's simproc, logged in the same command, whose entry carries the simproc as the extension's state adds it.
+#[test]
+fn two_simprocs_in_one_command() {
+    check_project(&[("CompPoly", include_str!("fixtures/two_simprocs_one_command.lean"))]);
+}
+
 #[test]
 fn declarations_compile_in_their_own_module() {
     let project = check_project(&[
@@ -523,6 +530,14 @@ fn messages_format_in_their_logged_scope() {
     let project = check_project(&[("CompPoly", include_str!("fixtures/scoped_notation_messages.lean"))]);
     let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
     assert_eq!(messages, include_str!("fixtures/scoped_notation_messages.messages"));
+}
+
+/// An exception a Lean term elaborator throws keeps its message data and reference in the native elaborator: logged at
+/// the command for a reference with no position, at its reference otherwise, its terms printed by Lean's formatter. The
+/// fixture's `#guard_msgs` hold stock's messages and positions.
+#[test]
+fn thrown_term_errors_keep_message_and_reference() {
+    check_project(&[("CompPoly", include_str!("fixtures/thrown_term_errors.lean"))]);
 }
 
 /// A fixture is a `module` file as its header says, though the module it stands in for is one.
