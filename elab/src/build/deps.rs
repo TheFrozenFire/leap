@@ -90,9 +90,9 @@ impl DependencySet {
         }).collect()
     }
 
-    /// Write the dependency set `dir`: the set `base` (none for a build without dependencies) followed by `modules`,
-    /// each a module and its artifact in `store`, with `head` as its `head.jsonl`. Artifacts are hard links.
-    pub fn write(dir: &Path, base: Option<&DependencySet>, store: &Path, modules: &[(String, Hash)], head: &Path) {
+    /// Write the dependency set `dir`: the set `base` followed by `modules`, each a module and its artifact in `store`,
+    /// with `head` as its `head.jsonl`. Artifacts are hard links.
+    pub fn write(dir: &Path, base: &DependencySet, store: &Path, modules: &[(String, Hash)], head: &Path) {
         let artifacts = dir.join("artifacts");
         std::fs::create_dir_all(&artifacts).expect("create the dependency set");
         let mut manifest = String::new();
@@ -100,7 +100,7 @@ impl DependencySet {
             let to = crate::artifact::path(&artifacts, hash);
             if !to.exists() { std::fs::hard_link(from, &to).unwrap_or_else(|e| panic!("{}: {e}", to.display())); }
         };
-        for a in base.into_iter().flat_map(|b| &b.artifacts) {
+        for a in &base.artifacts {
             link(&a.path, &a.hash);
             manifest.push_str(&format!("{} {}\n", a.header.module, crate::artifact::hex(&a.hash)));
         }
@@ -112,4 +112,24 @@ impl DependencySet {
         std::fs::write(dir.join("modules.txt"), manifest).expect("write the dependency set's modules.txt");
         DependencySet::load(dir);
     }
+}
+
+/// `deps-set OUT BASE SET`: the dependency set SET of the build in OUT and its own dependency set BASE: BASE's modules,
+/// then each module the build made (built or stood in) in build order, with BASE's `head.jsonl`. Every module of the
+/// build has an artifact; one without (a blocked module) fails, naming it.
+pub fn from_build(out: &Path, base: &Path, set: &Path) {
+    let base = DependencySet::load(base);
+    let rows = std::fs::read_to_string(out.join("status.jsonl")).unwrap_or_else(|e| panic!("{}: {e}", out.join("status.jsonl").display()));
+    let mut modules = Vec::new();
+    let mut missing = Vec::new();
+    for line in rows.lines() {
+        let row: serde_json::Value = serde_json::from_str(line).expect("a status row");
+        let module = row["module"].as_str().expect("a status row's module").to_string();
+        match row["artifact"].as_str() {
+            Some(hash) => modules.push((module, crate::artifact::of_hex(hash).unwrap_or_else(|e| panic!("{e}")))),
+            None => missing.push(module),
+        }
+    }
+    assert!(missing.is_empty(), "{} has no artifact for {} module(s): {}", out.display(), missing.len(), missing.join(", "));
+    DependencySet::write(set, &base, &out.join("artifacts"), &modules, &base.dir.join("head.jsonl"));
 }

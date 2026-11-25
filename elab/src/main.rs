@@ -67,6 +67,11 @@ fn command() {
             let status = build::recovery::supervise(&args[2..]);
             std::process::exit(status);
         }
+        Some("deps-set") => {
+            // deps-set OUT BASE SET: the dependency set of the build in OUT over its dependency set BASE (build/deps.rs).
+            let p = |i: usize| std::path::Path::new(&args[i]);
+            build::deps::from_build(p(2), p(3), p(4));
+        }
         Some("build-worker") => {
             lean_rt::obj::prepare_file_build_allocator();
             // build PROJECT DEPS EXPORT META PARSE OUT [--parser-bootstrap EXPORT] [MODULE…]: build every module of
