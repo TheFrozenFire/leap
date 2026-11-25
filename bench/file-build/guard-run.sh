@@ -43,7 +43,7 @@ guard_inputs() {
   local view=$work/$side-inputs exporter=$checkout/bench/term-elab/export paths
   local -a roots
   mkdir -p "$view/verif-elab"
-  for paths in projects aeneas-lib parse heavy-run; do ln -s "$scratch/$paths" "$view/"; done
+  for paths in projects aeneas-lib parse heavy-run deps; do ln -s "$scratch/$paths" "$view/"; done
   if [ "${want%/*}" != "${have%/*}" ]; then (cd "$exporter" && lake build -q leapexport) >&2; fi
   for project in comppoly compstark aeneas; do
     envdir=$view/verif-elab/$project-env
