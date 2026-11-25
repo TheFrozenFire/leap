@@ -22,6 +22,8 @@ pub struct LetRecToLift {
     decl_name: Name,
     /// The name it is declared with (Lean's `shortDeclName`).
     short: Name,
+    /// The doc comment (`docString?`).
+    doc: Option<Syntax>,
     lctx: Ctx,
     ty: Expr,
     pub(super) parent_name: Name,
@@ -64,6 +66,7 @@ struct LetRecDeclView {
     decl_id: Syntax,
     attrs: Vec<Syntax>,
     short: Name,
+    doc: Option<Syntax>,
     decl_name: Name,
     binders: Syntax,
     nbinders: usize,
@@ -148,6 +151,7 @@ impl<C: Core> Elab<C> {
                     attrs: v.attrs.clone(),
                     decl_name: v.decl_name,
                     short: v.short,
+                    doc: v.doc.clone(),
                     parent_name: self.decl_name,
                     lctx,
                     ty: v.ty,
@@ -173,6 +177,7 @@ impl<C: Core> Elab<C> {
             if d.atom_val().is_some() {
                 continue;
             }
+            let doc = (d.arg(0).nargs() > 0).then(|| d.arg(0).arg(0));
             let attrs = self.elab_attr_instances(d.arg(1).arg(0).arg(1).args())?;
             let decl = d.arg(2).arg(0);
             if decl.kind() == self.k.let_pat_decl {
@@ -206,7 +211,7 @@ impl<C: Core> Elab<C> {
             let mvar = self.m.new_mvar(ty, MKind::SyntheticOpaque);
             let val_stx = if decl.kind() == self.k.let_id_decl { decl.arg(4) } else { self.expand_match_alts_into_match(&decl, &decl.arg(3), true) };
             let termination = self.termination_suffix(&d.arg(3))?;
-            views.push(LetRecDeclView { decl_id: decl.arg(0).arg(0), attrs, short, decl_name, binders: decl.arg(1), nbinders, ty, mvar, val_stx, termination });
+            views.push(LetRecDeclView { decl_id: decl.arg(0).arg(0), attrs, short, doc, decl_name, binders: decl.arg(1), nbinders, ty, mvar, val_stx, termination });
         }
         Ok(views)
     }
@@ -393,7 +398,7 @@ impl<C: Core> Elab<C> {
                 ref_: c.to_lift.ref_.clone(),
                 kind,
                 lparams: Vec::new(),
-                modifiers: Modifiers { attrs: c.to_lift.attrs.clone(), ..modifiers.clone() },
+                modifiers: Modifiers { attrs: c.to_lift.attrs.clone(), doc: c.to_lift.doc.clone(), ..modifiers.clone() },
                 name: c.to_lift.decl_name,
                 binders: c.to_lift.binders.clone(),
                 num_section_vars: 0,
@@ -627,7 +632,7 @@ mod tests {
         el.m.set_lctx(Ctx(0));
         let alias = el.m.push_local_alias(ctx, root, ty, None, false);
         let lr = LetRecToLift {
-            ref_: Syntax::missing(), fvar, attrs: Vec::new(), decl_name: Name::ANON, short: Name::ANON,
+            ref_: Syntax::missing(), fvar, attrs: Vec::new(), decl_name: Name::ANON, short: Name::ANON, doc: None,
             lctx: ctx, ty, parent_name: Name::ANON, val: alias, mvar: 0,
             termination: TerminationHints::none(), binders: Syntax::missing(),
         };

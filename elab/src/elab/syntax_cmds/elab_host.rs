@@ -429,7 +429,9 @@ impl<C: Core> Elab<C> {
         // The doc comments, as the elaboration of the definitions the command expands to adds them.
         for (decl, doc) in out.docs {
             let doc = self.command_syntax(&doc)?;
-            self.add_markdown_doc_comment(decl, doc)?;
+            // A syntax declaration's comment documents no parameters.
+            let binders = Syntax::node(self.k.null, Vec::new());
+            self.add_doc_comment(decl, doc, binders)?;
         }
         // The declarations' other attributes after type checking, before the parser attributes (applied after
         // compilation) register the parsers and their kinds.
