@@ -329,6 +329,9 @@ pub struct Elab<C: Core> {
     module_messages: log::ModuleMessages,
     /// Where each declaration the module added was added (`addDecl`'s reference), for the kernel's later refusal.
     decl_refs: rustc_hash::FxHashMap<Name, Syntax>,
+    /// The declarations added while elaboration errors were suppressed (after a parse error), whose kernel refusal
+    /// Lean's `addDecl` logs into the suppressed log.
+    suppressed_decls: rustc_hash::FxHashSet<Name>,
     pub k: Kinds,
     pub scope: Scope,
     /// Command-line options used to import the environment.
@@ -703,6 +706,7 @@ impl<C: Core> Elab<C> {
             traces: Default::default(),
             module_messages: Default::default(),
             decl_refs: Default::default(),
+            suppressed_decls: Default::default(),
             k,
             scope: Scope::default(),
             project_options: Vec::new(),
