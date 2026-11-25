@@ -2579,6 +2579,14 @@ impl<C: Core> Elab<C> {
         self.m.settle_record_layers();
         super::lean_meta::settle_record_layers::<C>();
         let mut effects = std::mem::take(&mut self.effects);
+        // A name Lean code declared again after going back from the environment of its earlier constant
+        // (`supersede_hidden`): its last constant is the module's.
+        let mut later = rustc_hash::FxHashSet::default();
+        let last: Vec<bool> = effects.consts.iter().rev().map(|c| later.insert(c.name)).collect();
+        if last.contains(&false) {
+            let mut last = last.into_iter().rev();
+            effects.consts.retain(|_| last.next().expect("a flag per constant"));
+        }
         // The held realizations a request replayed into the module's environment are exported now.
         if !self.held_realizations.is_empty() {
             self.held_realizations.retain(|n, _| !effects.consts.iter().any(|c| c.name == *n));
