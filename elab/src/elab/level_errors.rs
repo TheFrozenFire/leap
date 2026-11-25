@@ -13,23 +13,44 @@ pub(super) struct LevelError {
     ctx: Ctx,
     expr: Expr,
     reference: Syntax,
-    site: LevelErrorSite,
+    message: LevelMessage,
+}
+
+/// A `LevelMVarErrorInfo`'s message: a native elaborator's site, or the `msgData?` of a Lean registration.
+#[derive(Clone)]
+pub(super) enum LevelMessage {
+    Site(LevelErrorSite),
+    Lean(Option<std::rc::Rc<crate::meta::msg_data::MsgData>>),
 }
 
 pub(super) type LevelErrors = im::Vector<LevelError>;
 
 impl<C: Core> Elab<C> {
     pub(super) fn register_level_error(&mut self, expr: Expr, reference: &Syntax, site: LevelErrorSite) {
+        let ctx = self.m.lctx();
+        self.register_level_message(ctx, expr, reference, LevelMessage::Site(site));
+    }
+
+    fn register_level_message(&mut self, ctx: Ctx, expr: Expr, reference: &Syntax, message: LevelMessage) {
+        let at = self.level_errors.len();
+        self.insert_level_message(at, ctx, expr, reference, message);
+    }
+
+    /// Lean's `registerLevelMVarErrorInfo`, at position `at` of the registry: whether it was registered.
+    pub(super) fn insert_level_message(&mut self, at: usize, ctx: Ctx, expr: Expr, reference: &Syntax, message: LevelMessage) -> bool {
         // An expression metavariable may later be assigned a type containing a universe metavariable.
-        if self.m.st_ref().ex.has_any_mvar(expr) {
-            self.level_errors.push_back(LevelError { ctx: self.m.lctx(), expr, reference: reference.clone(), site });
+        let registered = self.m.st_ref().ex.has_any_mvar(expr);
+        if registered {
+            self.level_errors.insert(at, LevelError { ctx, expr, reference: reference.clone(), message });
         }
+        registered
     }
 
     /// Term.logUnassignedLevelMVarsUsingErrorInfos. A prior error suppresses duplicate diagnostics
     /// but still counts as a match when the caller chooses its recovery action.
     pub(super) fn log_unassigned_levels(&mut self, pending: &[u32]) -> R<bool> {
         if pending.is_empty() { return Ok(false); }
+        self.take_lean_registrations()?;
         let suppress = self.has_errors()?;
         let mut matched = false;
         for entry in self.level_errors.clone().iter().rev() {
@@ -39,13 +60,18 @@ impl<C: Core> Elab<C> {
             if ids.iter().any(|id| pending.contains(id)) {
                 matched = true;
                 if !suppress {
-                    let outer = self.m.lctx();
-                    self.m.set_lctx(entry.ctx);
-                    let text = entry.site.label(&self.m.st_ref().names);
-                    let msg = Msg::Throw { lean: LeanThrow::UnassignedLevels(entry.site), args: vec![expr] };
-                    let message = self.with_ref(&entry.reference, |me| Ok(me.structured_message(text, msg)));
-                    self.m.set_lctx(outer);
-                    self.log_at(&entry.reference, Severity::Error, message?)?;
+                    match &entry.message {
+                        LevelMessage::Site(site) => {
+                            let outer = self.m.lctx();
+                            self.m.set_lctx(entry.ctx);
+                            let text = site.label(&self.m.st_ref().names);
+                            let msg = Msg::Throw { lean: LeanThrow::UnassignedLevels(*site), args: vec![expr] };
+                            let message = self.with_ref(&entry.reference, |me| Ok(me.structured_message(text, msg)));
+                            self.m.set_lctx(outer);
+                            self.log_at(&entry.reference, Severity::Error, message?)?;
+                        }
+                        LevelMessage::Lean(data) => self.log_unassigned_levels_lean(&entry.reference, entry.ctx, data.as_deref(), expr)?,
+                    }
                 }
             }
         }

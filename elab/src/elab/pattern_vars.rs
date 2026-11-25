@@ -31,11 +31,12 @@ impl<C: Core> Elab<C> {
         Ok((out, vars))
     }
 
+    /// Lean's `collect`, under `withRef stx`: the syntax it quotes has `stx`'s synthetic position.
     pub(super) fn collect_pattern(&mut self, stx: &Syntax, vars: &mut Vec<Syntax>) -> R<Syntax> {
         self.with_ref(stx, |me| {
             me.fresh_macro_scope();
             me.collect_pattern_at(stx, vars)
-        })
+        }).map(|r| r.with_ref_info(stx.synth_info()))
     }
 
     fn collect_pattern_at(&mut self, stx: &Syntax, vars: &mut Vec<Syntax>) -> R<Syntax> {
@@ -52,7 +53,7 @@ impl<C: Core> Elab<C> {
             for a in stx.arg(1).args() {
                 elems.push(if a.atom_val() == Some(",") { a.clone() } else { self.collect_pattern(a, vars)? });
             }
-            return Ok(Syntax::node(k, vec![stx.arg(0), Syntax::node(self.k.null, elems), stx.arg(2)]));
+            return Ok(stx.set_arg(1, Syntax::node(self.k.null, elems)));
         }
         if k == kk.dot_ident || k == kk.inaccessible || k == kk.str || k == kk.num || k == kk.char_lit || k == kk.scientific
             || k == kk.quoted_name || k == kk.double_quoted_name

@@ -142,6 +142,16 @@ impl MsgData {
         }
     }
 
+    /// `MessageData.hasTag p`: whether a tag of the message (through compositions, nesting and tags) satisfies `p`.
+    pub fn has_tag(&self, p: &mut impl FnMut(Name) -> bool) -> bool {
+        match self {
+            MsgData::Nest(_, m) => m.has_tag(p),
+            MsgData::Compose(ms) | MsgData::Note(ms) => ms.iter().any(|m| m.has_tag(p)),
+            MsgData::Tagged(n, m) => p(*n) || m.has_tag(p),
+            _ => false,
+        }
+    }
+
     /// `mkTacticExMsg tactic goal msg`.
     pub fn tactic_ex(tactic: &str, goal: u32, msg: MsgData) -> MsgData {
         MsgData::Compose(vec![MsgData::Text(format!("Tactic `{tactic}` failed: ")), msg, MsgData::from("\n\n"), MsgData::Goal(goal)])

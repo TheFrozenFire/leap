@@ -1,0 +1,7 @@
+25:0-25:6: info: double_eq._simp_1 : ∀ (n : Nat), twice n = double n
+26:0-26:6: info: both._simp_1 : ∀ (n : Nat), add2 n = plus2 n
+27:0-27:6: info: both._simp_2 : ∀ (n : Nat), add2 (n + 1) = plus2 n + 1
+28:0-28:6: info: both._simp_3 : ∀ (n : Nat), plus2 n = add2 n
+29:0-29:6: info: both._simp_4 : ∀ (n : Nat), plus2 n + 1 = add2 (n + 1)
+30:0-30:6: info: both'._simp_1 : ∀ (n : Nat), plus2 (n + 1) = add2 n + 1
+31:0-31:6: info: both'._simp_2 : ∀ (n : Nat), add2 n + 1 = plus2 (n + 1)
