@@ -19,6 +19,10 @@
 #                   the meta layer or a stack overflow (each ends the build), with its stack; a failed build of that
 #                   elaborator is every project's report.
 #   rc-check-interp the same with LEAP_NATIVE=off (the interpreter): OUT/rc-check-interp/...
+#   heap-check      the same modules by the elaborator built with lean-rt's `heap-check` feature (elab/target/heap: the
+#                   free lists' integrity checked where cells are freed and taken, native code's inline allocation
+#                   included): OUT/heap-check/P, heap-check/P.log, and heap-check/P.report when the run reported a double
+#                   free or a write to a freed cell (it aborts the build) or a segmentation fault in the meta layer
 #   interp          the interpreter as the reference tier: Aeneas's verification lines and the file build of Aeneas's
 #                   CoInd and its imports, with native code (the default) and with LEAP_NATIVE=off on the same VM:
 #                   OUT/interp/{native,off}/{verification,files}, and OUT/interp/ITEM.report (ITEM verification or
@@ -146,19 +150,20 @@ PY
     grep -q '^file build: ' "$dest.log"
     ! grep -q '^build failed: ' "$dest.log"
     ;;
-  rc-check|rc-check-interp)
+  rc-check|rc-check-interp|heap-check)
     d=$out/$part
     mkdir -p "$d"
     if [ "$part" = rc-check-interp ]; then export LEAP_NATIVE=off; fi
-    if (cd "$tree/elab" && cargo build --release -q --features lean-rt/rc-check --target-dir target/rc) > "$d/build.log" 2>&1; then
+    if [ "$part" = heap-check ]; then feature=heap-check target=heap; else feature=rc-check target=rc; fi
+    if (cd "$tree/elab" && cargo build --release -q --features "lean-rt/$feature" --target-dir "target/$target") > "$d/build.log" 2>&1; then
       for p in aeneas comppoly compstark; do
         # shellcheck disable=SC2086
-        file_build "$tree/elab/target/rc/release/leap-elab" "$p" "$d/$p" ${rc_modules[$p]}
-        sed -nE '/^(rc-check: |Stack overflow detected|\[segv\] )/,$p' "$d/$p.log" | head -80 > "$d/$p.report"
+        file_build "$tree/elab/target/$target/release/leap-elab" "$p" "$d/$p" ${rc_modules[$p]}
+        sed -nE '/^(rc-check: |heap-check: |Stack overflow detected|\[segv\] )/,$p' "$d/$p.log" | head -80 > "$d/$p.report"
         [ -s "$d/$p.report" ] || rm "$d/$p.report"
       done
     else
-      for p in aeneas comppoly compstark; do { echo "the rc-check build failed:"; tail -40 "$d/build.log"; } > "$d/$p.report"; done
+      for p in aeneas comppoly compstark; do { echo "the $feature build failed:"; tail -40 "$d/build.log"; } > "$d/$p.report"; done
     fi
     ;;
   interp)

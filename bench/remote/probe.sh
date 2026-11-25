@@ -61,7 +61,9 @@ build() {
   run_on 2400 "$1" <<'EOF'
 [ ! -e /home/agent/.remote-env ] || . /home/agent/.remote-env
 export RUSTFLAGS=-Ctarget-cpu=x86-64-v3
-cd "$1/elab" && cargo build --release -q && (cd lean-meta && lake build -q) && { [ ! -e native.sh ] || ./native.sh; }
+# The measured build, where validate-part.sh runs the elaborator (target/release), as validation's part VMs have it.
+cd "$1/elab" && cargo build --profile measure -q && (cd lean-meta && lake build -q) && { [ ! -e native.sh ] || ./native.sh target/measure/leap-elab; } &&
+  mkdir -p target/release && cp -a target/measure/leap-elab target/measure/native target/release/
 EOF
 }
 build "$tree" > "$out/build.log" 2>&1 || exit 3
