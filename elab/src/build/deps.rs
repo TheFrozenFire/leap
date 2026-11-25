@@ -132,7 +132,10 @@ impl DependencySet {
     /// with `head` as its `head.jsonl`. An artifact is a hard link to its source on the same filesystem, a copy across
     /// filesystems (a set built in a job's scratch over one in the shared data).
     pub fn write(dir: &Path, base: &DependencySet, store: &Path, modules: &[(String, Hash)], head: &Path) {
-        let artifacts = dir.join("artifacts");
+        // Written beside its place and renamed into it, so that a set exists only complete.
+        let staging = dir.with_file_name(format!("{}.tmp", dir.file_name().expect("a set directory").to_string_lossy()));
+        let _ = std::fs::remove_dir_all(&staging);
+        let artifacts = staging.join("artifacts");
         std::fs::create_dir_all(&artifacts).expect("create the dependency set");
         let mut manifest = String::new();
         let link = |from: &Path, hash: &Hash| {
@@ -154,10 +157,11 @@ impl DependencySet {
             link(&crate::artifact::path(store, hash), hash);
             manifest.push_str(&format!("{module} {}\n", crate::artifact::hex(hash)));
         }
-        std::fs::copy(head, dir.join("head.jsonl")).expect("copy head.jsonl");
-        std::fs::write(dir.join("format"), format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).expect("write the dependency set's format");
-        std::fs::write(dir.join("modules.txt"), manifest).expect("write the dependency set's modules.txt");
-        DependencySet::load(dir);
+        std::fs::copy(head, staging.join("head.jsonl")).expect("copy head.jsonl");
+        std::fs::write(staging.join("format"), format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).expect("write the dependency set's format");
+        std::fs::write(staging.join("modules.txt"), manifest).expect("write the dependency set's modules.txt");
+        DependencySet::load(&staging);
+        std::fs::rename(&staging, dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     }
 }
 

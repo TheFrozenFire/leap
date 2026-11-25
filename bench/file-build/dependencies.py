@@ -126,6 +126,9 @@ def parallel_build(cmd, env, build, names, owners, first):
     memory = proc_value('meminfo', 'MemTotal:')
     workers = max(1, min(len(os.sched_getaffinity(0)), (memory - 4 * gib) // (10 * gib)))
     build.mkdir()
+    # The build's artifacts are the workers' shared store, as a build in lanes has them.
+    (checkpoints / 'artifacts').mkdir(exist_ok=True)
+    (build / 'artifacts').symlink_to(checkpoints / 'artifacts')
     start = time.monotonic()
     while True:
         # A lane takes back only the claims of its own index: the claims of a set of lanes that stopped would hold
