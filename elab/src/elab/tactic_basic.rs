@@ -232,6 +232,33 @@ impl<C: Core> Elab<C> {
         Ok(g3)
     }
 
+    /// `getCaseGoals`' `notFound`: the error for the missing tag `tag` (written `tag_stx`), with the goals' tags as
+    /// suggestions.
+    fn case_tag_not_found(&mut self, goals: &Goals, tag: Name, tag_stx: &Syntax) -> crate::meta::Ex {
+        use crate::meta::{HintSuggestion, msg_data::MsgData};
+        let show = |me: &Self, n: Name| format!("`{}`", me.m.st_ref().names.display(n));
+        let first = format!("Case tag {} not found.", show(self, tag));
+        let original = matches!(tag_stx.head_info(), Some(crate::syntax::Info::Orig { .. }));
+        // An anonymous goal is not offered: users should not be encouraged to write `case anonymous`.
+        let available: Vec<Name> = goals.iter().map(|&g| self.m.mdecl(g).user_name).filter(|n| !n.is_anon()).collect();
+        let suggestion = |me: &Self, n: Name, many: bool| {
+            let text = me.m.st_ref().names.display(n).to_string();
+            let s = HintSuggestion::at_reference(text.clone()).with_title(format!("Change case name: {text}"));
+            if many { s.with_pre_info(format!("`{text}`: ")) } else { s }
+        };
+        let (text, suggestions) = match available.as_slice() {
+            [] => return crate::meta::Ex::Error(self.msg(crate::md![first, MsgData::note("There are no cases to select.")])),
+            [n] => (format!("The only available case tag is {}.", show(self, *n)), vec![suggestion(self, *n, false)]),
+            ns => ("Available tags:".to_string(), ns.iter().map(|&n| suggestion(self, n, true)).collect()),
+        };
+        if !original {
+            let list = if available.len() > 1 { format!(" {}", available.iter().map(|&n| show(self, n)).collect::<Vec<_>>().join(", ")) } else { String::new() };
+            return crate::meta::Ex::Error(self.msg(crate::md![first, MsgData::Hint(format!("{text}{list}"))]));
+        }
+        let msg = self.msg(crate::md![first]);
+        crate::meta::Ex::Error(self.with_message_hint(msg, tag_stx.clone(), text, suggestions))
+    }
+
     /// Lean's `case` (`closed`) and `case'`: for each `tag hs*`, the goal it names (`findTag?`, the main goal for
     /// `_`) with its inaccessible hypotheses renamed `hs`, the tactic run on it alone, and for `case` the goal
     /// required to be closed; `case'` keeps what the tactic leaves, before the other goals.
@@ -249,7 +276,7 @@ impl<C: Core> Elab<C> {
                     let t = self.m.st().names.erase_macro_scopes(t);
                     match self.find_tag(goals, t) {
                         Some(i) => i,
-                        None => return err(format!("Case tag `{}` not found.", self.m.st_ref().names.display(t))),
+                        None => return Err(self.case_tag_not_found(goals, t, &tag)),
                     }
                 }
                 None => {
