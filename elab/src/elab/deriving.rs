@@ -151,8 +151,9 @@ impl<C: Core> Elab<C> {
         self.scope.expose |= cls.arg(0).nargs() > 0;
         let class = cls.arg(1);
         let outer_ref = std::mem::replace(&mut self.deriving_ref, class.clone());
-        let r = self.resolve_deriving_ident(&class)
-            .and_then(|class| self.derive_targets(class, types.to_vec().into_iter()));
+        // `DerivingClassView.applyHandlers` under `withRef view.ref`.
+        let r = self.with_ref(&class, |me| me.resolve_deriving_ident(&class)
+            .and_then(|class| me.derive_targets(class, types.to_vec().into_iter())));
         self.deriving_ref = outer_ref;
         self.scope.expose = expose;
         self.scope.meta = meta;
