@@ -100,6 +100,7 @@ lane() {
     vm_failed "$id" "preparing it for validation lane $i failed"
     vm_release "$id"
     exec {LEASE_FD}>&-
+    lease_key_release
     if [ "$try" = 2 ]; then
       for part in ${parts//+/ }; do echo "$part: its lane's slots failed to come up" >> "$out/incomplete.txt"; done
       [ "$i" != 0 ] || touch "$products/failed"

@@ -386,11 +386,11 @@ def finished_runs():
     for d in sorted((SCRATCH / 'validate').iterdir()):
         if RUN.match(d.name) and (d / 'passes.txt').is_file() and (d / 'revision').is_file():
             yield 'validate', d, validation
-    pending = text(SCRATCH / 'remote/deps-pending').strip()
+    pending = {text(f).strip() for f in (SCRATCH / 'remote/deps-pending').glob('*')}
     for d in sorted((SCRATCH / 'validate-deps').iterdir()):
         board = d / 'board.txt'
         if RUN.match(d.name) and board.is_file() and \
-                ((d / 'finished').exists() or (str(d) != pending and now - board.stat().st_mtime > DAILY_DONE)):
+                ((d / 'finished').exists() or (str(d) not in pending and now - board.stat().st_mtime > DAILY_DONE)):
             yield 'deps', d, deps
     for d in sorted((SCRATCH / 'kernel-arena/runs').glob('*')):
         if RUN.match(d.name) and (d / 'finished').exists():
