@@ -149,6 +149,12 @@ impl<C: Core> Elab<C> {
 
     /// A user-visible message: Lean's `MessageData` `data` in the current local context, which Lean renders.
     pub(crate) fn msg(&mut self, data: crate::meta::msg_data::MsgData) -> MessageData {
+        self.msg_about(data, Vec::new())
+    }
+
+    /// `msg` with the declarations of the metavariables `context` in the message's metavariable context, as a
+    /// message made under their `withContext` has them.
+    pub(crate) fn msg_about(&mut self, data: crate::meta::msg_data::MsgData, context: Vec<u32>) -> MessageData {
         let m = &self.m;
         let mut text = String::new();
         data.render(&mut |e| crate::pp::pp(m, e, 8), m.st_ref(), &mut text);
@@ -157,7 +163,7 @@ impl<C: Core> Elab<C> {
         let kept = data.has_tag(&mut |n| {
             matches!(names.display(n).to_string().as_str(), "Elab.synthPlaceholder" | "Tactic.unsolvedGoals" | "lean.inductionWithNoAlts._namedError" | "trace")
         });
-        self.structured_message(text, crate::meta::Msg::Data { data: Rc::new(data) }).keep_on_partial_syntax(kept)
+        self.structured_message(text, crate::meta::Msg::Data { data: Rc::new(data), context }).keep_on_partial_syntax(kept)
     }
 
     /// `throwError data`.

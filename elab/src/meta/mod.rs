@@ -195,8 +195,9 @@ pub enum Msg {
     /// The exception Lean's function `lean` throws on the terms `args` (its explicit arguments, in order;
     /// metavariables instantiated).
     Throw { lean: LeanThrow, args: Vec<crate::expr::Expr> },
-    /// `throwError data`, with the terms `data` mentions.
-    Data { data: std::rc::Rc<msg_data::MsgData> },
+    /// `throwError data`, with the terms `data` mentions and the metavariables `context` (whose declarations Lean's
+    /// metavariable context must have, as `withContext` of a metavariable gives a message about it).
+    Data { data: std::rc::Rc<msg_data::MsgData>, context: Vec<u32> },
 }
 
 impl Msg {
@@ -207,9 +208,10 @@ impl Msg {
             Msg::ForwardHint { ty, .. } => Cow::Borrowed(ty.as_slice()),
             Msg::Throw { args, .. } | Msg::Instance { args, .. } => Cow::Borrowed(args),
             Msg::ResolveLVal { args, .. } => Cow::Borrowed(args),
-            Msg::Data { data } => {
+            Msg::Data { data, context } => {
                 let mut roots = Vec::new();
                 data.roots(st, &mut roots);
+                roots.extend(context.iter().map(|&g| st.mvar(g)));
                 Cow::Owned(roots)
             }
         }
