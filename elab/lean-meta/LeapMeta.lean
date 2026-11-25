@@ -767,6 +767,10 @@ def termReaderFields (t : Term.Context) (c : Core.Context) :
   let flags : UInt8 := (if t.saveRecAppSyntax then 1 else 0) + (if t.isNoncomputableSection then 2 else 0)
   (t.declName?, c.openDecls, t.macroStack, t.fixedTermElabs, flags)
 
+/-- `Term.Context.sectionFVars`: the section variables' unique names and their locals, as `runTermElabM` binds them. -/
+def termSectionFVars (t : Term.Context) : Array (Name × Expr) :=
+  t.sectionFVars.foldl (init := #[]) fun a n e => a.push (n, e)
+
 /-- The noncomputable tag visible in the caller's environment. -/
 def isNoncomputableDecl (env : Environment) (declName : Name) : Bool :=
   Lean.isNoncomputable env declName
@@ -3645,6 +3649,12 @@ def traceInstanceName : Command.CommandElab := fun stx => withRef stx[0] do
 /-- Save the Markdown comment of a native declaration in the current module's documentation extension. -/
 def markdownDocCommand : Command.CommandElab := fun stx =>
   addMarkdownDocString stx[0].getId ⟨stx[1]⟩
+
+/-- Elaborate the Verso comment of a native declaration (`addVersoDocString`) with the declaration's parameter
+binders, and save it in the current module's documentation extension. The section variables are in scope, as in
+`addPreDefDocs`' local context. -/
+def versoDocCommand : Command.CommandElab := fun stx =>
+  Command.runTermElabM fun _ => addVersoDocString stx[0].getId stx[2] ⟨stx[1]⟩
 
 /-- Lean's delta deriving for the definition `declName` (`elabMutualDef`'s `processDeriving`): each class of its
 `deriving` clause (`classes`, `derivingClass` syntax), as a command. -/

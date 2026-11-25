@@ -88,7 +88,17 @@ pub(super) fn with_caller<C: Core, T>(rt: &mut Rt<MetaHost<C>>, term: O, core: O
     };
     let check = super::fun(rt, "Leap.termChecksDeprecation");
     let check = rt.call_borrowing(check, &[term as u64])? != 0;
+    // `Term.Context.sectionFVars`: a quotation's identifier pre-resolved to a section variable's unique name captures
+    // the caller's local for it (`resolveName`).
+    let section = super::fun(rt, "Leap.termSectionFVars");
+    let section = State(rt.call_borrowing(section, &[term as u64])? as O);
+    let section = (0..unsafe { array_size(section.0) }).map(|i| unsafe {
+        let pair = Ref::from_raw(section.0).array_get(i);
+        let uid = syntax::native_name(&mut rt.host, ctor_get(pair.raw(), 0));
+        Ok((uid, super::handles::to_expr(&mut rt.host, Ref::from_raw(ctor_get(pair.raw(), 1)))?))
+    }).collect::<R<Vec<_>>>()?;
     let e = rt.elab();
+    let section = std::mem::replace(&mut e.section_fvars, section);
     let check = std::mem::replace(&mut e.check_deprecated, check);
     let name = std::mem::replace(&mut e.decl_name, name);
     let opens = std::mem::replace(&mut e.scope.opens, Rc::new(opens));
@@ -97,6 +107,7 @@ pub(super) fn with_caller<C: Core, T>(rt: &mut Rt<MetaHost<C>>, term: O, core: O
     let noncomputable = std::mem::replace(&mut e.scope.noncomputable, flags & 2 != 0);
     let result = f(rt);
     let e = rt.elab();
+    e.section_fvars = section;
     e.save_rec_app_syntax = save_rec_app_syntax;
     e.scope.noncomputable = noncomputable;
     e.term_reader = reader;
