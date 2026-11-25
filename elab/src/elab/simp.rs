@@ -4303,7 +4303,9 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             let ty = self.replace_mvars(ty, &map);
-            let xn = self.m.n("x");
+            // `AbstractMVars`: the metavariable's user name, else `x` with the number of variables so far.
+            let user = self.m.mdecl(m).user_name;
+            let xn = if user.is_anon() { self.m.n(&format!("x_{}", xs.len())) } else { user };
             let x = self.m.push_local(xn, ty, None, BI::Default, false);
             map.insert(m, x);
             xs.push(x);

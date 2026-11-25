@@ -50,6 +50,7 @@ pub(super) struct NativeTermState {
     synth: crate::elab::Synth,
     synth_refs: crate::elab::SynthRefs,
     level_errors: crate::elab::level_errors::LevelErrors,
+    mvar_errors: crate::elab::mvar_errors::MVarErrors,
 }
 
 impl NativeTermState {
@@ -59,6 +60,7 @@ impl NativeTermState {
             synth: el.synth.clone(),
             synth_refs: el.synth_refs.clone(),
             level_errors: el.level_errors.clone(),
+            mvar_errors: el.mvar_errors.clone(),
         }
     }
 
@@ -75,6 +77,7 @@ impl NativeTermState {
         std::mem::swap(&mut self.synth, &mut el.synth);
         std::mem::swap(&mut self.synth_refs, &mut el.synth_refs);
         std::mem::swap(&mut self.level_errors, &mut el.level_errors);
+        std::mem::swap(&mut self.mvar_errors, &mut el.mvar_errors);
         self
     }
 }
@@ -584,7 +587,7 @@ fn enter_aux_decls<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O) -> R<usize> {
 }
 
 /// The engine term of Lean code's `o` (borrowed) in the current context (`in_context`).
-fn to_expr_here<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<Expr> {
+pub(super) fn to_expr_here<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<Expr> {
     let e = to_expr(&mut rt.host, unsafe { Ref::from_raw(o) })?;
     Ok(in_context(rt, e))
 }
@@ -1841,8 +1844,9 @@ pub(super) fn hint_action<C: Core>(rt: &mut Rt<H<C>>, message: &crate::meta::Err
         let preview = State(suggestion.preview.as_ref().map_or(bx(0), |s| super::env::some(super::syntax::to_lean(&mut rt.host, s))));
         let title = State(suggestion.title.as_ref().map_or(bx(0), |t| super::env::some(mk_string(t))));
         let label = State(suggestion.constant_label.map_or(bx(0), |n| super::env::some(super::syntax::lean_name(&mut rt.host, n))));
+        let pre_info = State(suggestion.pre_info.as_ref().map_or(bx(0), |t| super::env::some(mk_string(t))));
         suggestions.push(State(rt.call_borrowing(f, &[replacement.0 as u64, span.0 as u64, preview.0 as u64, title.0 as u64,
-            label.0 as u64, u64::from(suggestion.without_diff)])? as O));
+            label.0 as u64, u64::from(suggestion.without_diff), pre_info.0 as u64])? as O));
     }
     let edits = suggestions.into_iter().map(State::into_object).collect::<Vec<_>>();
     let mut args = vec![k, State(super::syntax::to_lean(&mut rt.host, &hint.reference)),
@@ -1851,7 +1855,7 @@ pub(super) fn hint_action<C: Core>(rt: &mut Rt<H<C>>, message: &crate::meta::Err
 }
 
 /// `Leap.NativeMsg` of `m` (owned).
-fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::MsgData) -> R<Obj> {
+pub(super) fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::MsgData) -> R<Obj> {
     use crate::meta::msg_data::MsgData;
     let name = |rt: &mut Rt<H<C>>, n| {
         unsafe { Ref::from_raw(super::syntax::lean_name(&mut rt.host, n)) }.to_owned()
@@ -2327,6 +2331,55 @@ fn synthesize_in<C: Core>(rt: &mut Rt<H<C>>, c: &[u64], postpone: crate::elab::P
     hand_info_trees(rt, trees0, c[5] as O, c[3] as O)?;
     match r {
         Ok(()) => ok(bx(0)),
+        Err(e) => ex_error(rt, e),
+    }
+}
+
+/// A `TermElabM` read of the term state's error registries: `f` on the arguments `a` before the Term context (whose
+/// Meta and Core contexts and state references start at `a[ctx]`), under the caller's term reader and Core context.
+fn term_registry_in<C: Core, T>(
+    rt: &mut Rt<H<C>>, a: &[u64], ctx: usize, f: impl FnOnce(&mut Rt<H<C>>) -> R<crate::meta::R<T>>,
+) -> R<crate::meta::R<T>> {
+    let (meta_ctx, ms_ref, core_ctx, cs_ref) = (a[ctx + 2] as O, a[ctx + 3] as O, a[ctx + 4] as O, a[ctx + 5] as O);
+    let old = enter_elaborator(rt, meta_ctx, ms_ref, core_ctx, cs_ref)?;
+    let r = super::term_reader::with_caller(rt, a[ctx] as O, core_ctx, |rt|
+        super::options::with_core_rt(rt, core_ctx, cs_ref, f)).and_then(|r| r);
+    let r = entered_try!(rt, ms_ref, old, r);
+    leave(rt, ms_ref, old, &[])?;
+    Ok(r)
+}
+
+/// A registration of Lean code (`registerMVarErrorInfo`, `registerMVarArgName`, `registerLevelMVarErrorInfo`, each
+/// variant of which passes the term state `ts_ref`) in that term state's registries.
+fn register_in<C: Core>(rt: &mut Rt<H<C>>, ts_ref: O, make: impl FnOnce(&mut Rt<H<C>>) -> R<super::LeanRegistration>) -> R<u64> {
+    with_term_state(rt, ts_ref, |rt| {
+        let registration = make(rt)?;
+        rt.elab().push_lean_registration(registration);
+        ok(bx(0))
+    })
+}
+
+/// `Term.logUnassignedUsingErrorInfos (pendingMVarIds) (extraMsg?)`.
+fn log_unassigned_using_error_infos_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let r = term_registry_in(rt, a, 2, |rt| {
+        let pending = objs(a[0] as O).iter().map(|&n| super::registry::mvar_of(rt, n, false)).collect::<R<Vec<_>>>()?;
+        let extra = if is_scalar(a[1] as O) { None } else { Some(super::registry::lean_message(rt, unsafe { ctor_get(a[1] as O, 0) })?) };
+        Ok(rt.elab().log_unassigned_using_error_infos(&pending, extra))
+    })?;
+    match r {
+        Ok(logged) => ok(bx(usize::from(logged))),
+        Err(e) => ex_error(rt, e),
+    }
+}
+
+/// `Term.logUnassignedLevelMVarsUsingErrorInfos (pendingLevelMVarIds)`.
+fn log_unassigned_levels_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let r = term_registry_in(rt, a, 1, |rt| {
+        let pending = objs(a[0] as O).iter().map(|&n| super::registry::mvar_of(rt, n, true)).collect::<R<Vec<_>>>()?;
+        Ok(rt.elab().log_unassigned_levels(&pending))
+    })?;
+    match r {
+        Ok(logged) => ok(bx(usize::from(logged))),
         Err(e) => ex_error(rt, e),
     }
 }
@@ -3078,6 +3131,62 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
+    /// `Term.registerMVarErrorInfo (info)` in `TermElabM`.
+    fn register_mvar_error_info[C: Core](rt: H<C>, info: Obj, _tctx: Ref, tsref: Ref, _ctx: Ref, _sref: Ref, _cctx: Ref, _csref: Ref, _w: Erased) -> Obj {
+        owned(register_in(rt, tsref.raw(), |rt| super::LeanRegistration::mvar_error(rt, info.borrow().raw())))
+    }
+}
+
+lean_rt::prim! {
+    /// `Term.registerMVarErrorInfo._redArg (info) (tsref : @&)`.
+    fn register_mvar_error_info_red[C: Core](rt: H<C>, info: Obj, tsref: Ref, _w: Erased) -> Obj {
+        owned(register_in(rt, tsref.raw(), |rt| super::LeanRegistration::mvar_error(rt, info.borrow().raw())))
+    }
+}
+
+lean_rt::prim! {
+    /// `Term.registerMVarArgName (mvarId) (argName)` in `TermElabM`.
+    fn register_mvar_arg_name[C: Core](rt: H<C>, id: Obj, name: Obj, _tctx: Ref, tsref: Ref, _ctx: Ref, _sref: Ref, _cctx: Ref, _csref: Ref, _w: Erased) -> Obj {
+        owned(register_in(rt, tsref.raw(), |rt| super::LeanRegistration::arg_name(rt, id.borrow().raw(), name.borrow().raw())))
+    }
+}
+
+lean_rt::prim! {
+    /// `Term.registerMVarArgName._redArg (mvarId) (argName) (tsref : @&)`.
+    fn register_mvar_arg_name_red[C: Core](rt: H<C>, id: Obj, name: Obj, tsref: Ref, _w: Erased) -> Obj {
+        owned(register_in(rt, tsref.raw(), |rt| super::LeanRegistration::arg_name(rt, id.borrow().raw(), name.borrow().raw())))
+    }
+}
+
+lean_rt::prim! {
+    /// `Term.registerLevelMVarErrorInfo (info)` in `TermElabM`.
+    fn register_level_mvar_error_info[C: Core](rt: H<C>, info: Obj, _tctx: Ref, tsref: Ref, _ctx: Ref, _sref: Ref, _cctx: Ref, _csref: Ref, _w: Erased) -> Obj {
+        owned(register_in(rt, tsref.raw(), |rt| super::LeanRegistration::level(rt, info.borrow().raw())))
+    }
+}
+
+lean_rt::prim! {
+    /// `Term.registerLevelMVarErrorInfo._redArg (info) (tsref : @&)`.
+    fn register_level_mvar_error_info_red[C: Core](rt: H<C>, info: Obj, tsref: Ref, _w: Erased) -> Obj {
+        owned(register_in(rt, tsref.raw(), |rt| super::LeanRegistration::level(rt, info.borrow().raw())))
+    }
+}
+
+lean_rt::prim! {
+    /// `Term.logUnassignedUsingErrorInfos (pendingMVarIds : @&) (extraMsg?)` in `TermElabM`.
+    fn log_unassigned_using_error_infos[C: Core](rt: H<C>, pending: Ref, extra: Obj, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
+        elaborator_in(rt, csref, tsref, &[pending.raw() as u64, extra.borrow().raw() as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], log_unassigned_using_error_infos_in)
+    }
+}
+
+lean_rt::prim! {
+    /// `Term.logUnassignedLevelMVarsUsingErrorInfos (pendingLevelMVarIds : @&)` in `TermElabM`.
+    fn log_unassigned_levels[C: Core](rt: H<C>, pending: Ref, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
+        elaborator_in(rt, csref, tsref, &[pending.raw() as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], log_unassigned_levels_in)
+    }
+}
+
+lean_rt::prim! {
     /// `mkLambdaFVars (xs : @&) (e) (usedOnly usedLetOnly etaReduce generalizeNondepLet) (binderInfoForMVars)` in `MetaM`.
     fn mk_lambda_fvars[C: Core](rt: H<C>, xs: Ref, e: Obj, used: u8, used_let: u8, eta: u8, nondep: u8, bi: u8, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
         in_core_environment(rt, csref.raw(), &[xs.raw() as u64, e.borrow().raw() as u64, used as u64, used_let as u64, eta as u64, nondep as u64, bi as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], mk_lambda_fvars_in)
@@ -3169,6 +3278,14 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Elab.Command.elabCommand", elab_command::<C>()),
         ("Lean.Elab.Term.synthesizeSyntheticMVars", synthesize::<C>()),
         ("Lean.Elab.Term.synthesizeSyntheticMVarsNoPostponing", synthesize_no_postponing::<C>()),
+        ("Lean.Elab.Term.registerMVarErrorInfo", register_mvar_error_info::<C>()),
+        ("Lean.Elab.Term.registerMVarErrorInfo._redArg", register_mvar_error_info_red::<C>()),
+        ("Lean.Elab.Term.registerMVarArgName", register_mvar_arg_name::<C>()),
+        ("Lean.Elab.Term.registerMVarArgName._redArg", register_mvar_arg_name_red::<C>()),
+        ("Lean.Elab.Term.logUnassignedUsingErrorInfos", log_unassigned_using_error_infos::<C>()),
+        ("Lean.Elab.Term.registerLevelMVarErrorInfo", register_level_mvar_error_info::<C>()),
+        ("Lean.Elab.Term.registerLevelMVarErrorInfo._redArg", register_level_mvar_error_info_red::<C>()),
+        ("Lean.Elab.Term.logUnassignedLevelMVarsUsingErrorInfos", log_unassigned_levels::<C>()),
         ("Lean.Meta.mkLambdaFVars", mk_lambda_fvars::<C>()),
         ("Lean.Meta.mkForallFVars", mk_forall_fvars::<C>()),
         ("Lean.Meta.mkAuxTheorem", mk_aux_theorem::<C>()),
