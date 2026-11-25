@@ -15,6 +15,10 @@ ROOT = HERE.parent.parent
 SCRATCH = Path(os.environ.get('SCRATCH', Path.home() / 'code/leap-scratch'))
 LEAN = Path.home() / '.elan/toolchains/leanprover--lean4---v4.35.0/bin/lean'
 CORE = {'init': 'Init', 'std': 'Std', 'lean': 'Lean', 'lake': 'Lake'}
+# The first name components of each core package's modules: Lean's include the `LeanExport` library (which Lake's CLI
+# uses), and Lake's its executable's root module `LakeMain`.
+CORE_ROOTS = {'init': {'Init'}, 'std': {'Std'}, 'lean': {'Lean', 'LeanExport'}, 'lake': {'Lake', 'LakeMain'}}
+CORE_MODULE_ROOTS = set().union(*CORE_ROOTS.values())
 CORE_ROOT = SCRATCH / 'projects/lean4-core'
 # Lean's and Lake's own sources are the toolchain's, the same version as the pinned Init and Std.
 CORE_PACKAGES = {'init': CORE_ROOT, 'std': CORE_ROOT, 'lean': LEAN.parent.parent / 'src/lean',
@@ -33,7 +37,7 @@ def source(root, module):
 
 
 def owns(package, root, module):
-    if package in CORE and module != CORE[package] and not module.startswith(CORE[package] + '.'):
+    if package in CORE and module.split('.')[0] not in CORE_ROOTS[package]:
         return False
     return source(root, module).is_file()
 
@@ -67,7 +71,7 @@ def filter_inputs(export, meta, destination, targets, include_core_bootstrap=Tru
     # Builtin parser initializers come from Lean's frontend even when a source imports a smaller core subset.
     todo = [by_name[name] for name in targets]
     if include_core_bootstrap:
-        todo.extend(i for i, name in enumerate(names) if name.split('.')[0] in {'Init', 'Std', 'Lean', 'Lake'})
+        todo.extend(i for i, name in enumerate(names) if name.split('.')[0] in CORE_MODULE_ROOTS)
     while todo:
         i = todo.pop()
         if i in keep:
@@ -215,8 +219,9 @@ def main():
     parser_bootstrap = None
     if is_core:
         env['LEAN_PATH'] = str(LEAN.parent.parent / 'lib/lean')
-        # The lean part builds Lake with Lean: projects import it (Aeneas's closure has Lake.Util.String).
-        targets = args.modules or {'core': ['Init', 'Std'], 'lean': ['Lean', 'Lake']}.get(args.project) or [CORE[args.project]]
+        # The lean part builds all of Lake with Lean, as Lean's own build does (`Lake.All` and the executable's
+        # `LakeMain`): projects import it (Aeneas's closure has Lake.Util.String).
+        targets = args.modules or {'core': ['Init', 'Std'], 'lean': ['Lean', 'Lake.All', 'LakeMain']}.get(args.project) or [CORE[args.project]]
         stock = inputs / 'stock'
         stock.mkdir()
         export, meta = stock / 'modules', stock / 'meta'
@@ -267,7 +272,7 @@ def main():
             path.symlink_to(source(sources[package], name))
     external = sorted({names[j] for i, name in enumerate(names) if name in owners
                        for j, _ in imports[i] if names[j] not in owners})
-    unexpected = [m for m in external if m.split('.')[0] not in {'Init', 'Std', 'Lean', 'Lake'}]
+    unexpected = [m for m in external if m.split('.')[0] not in CORE_MODULE_ROOTS]
     if unexpected:
         raise ValueError(f'non-bootstrap imports have no source: {unexpected}')
     (inputs / 'external-roots.txt').write_text(''.join(m + '\n' for m in external))

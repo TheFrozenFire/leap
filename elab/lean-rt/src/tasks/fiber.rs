@@ -29,6 +29,10 @@ impl Stack {
     pub fn top(&self) -> usize {
         self.base as usize + GUARD_BYTES + STACK_BYTES
     }
+    /// The guard below the stack, `[low, high)`.
+    pub fn guard(&self) -> (usize, usize) {
+        (self.base as usize, self.base as usize + GUARD_BYTES)
+    }
     /// Give the pages a finished fiber touched back to the system, keeping the reservation.
     pub fn release(&self) {
         unsafe { libc::madvise(self.base.add(GUARD_BYTES) as *mut libc::c_void, STACK_BYTES, libc::MADV_DONTNEED) };

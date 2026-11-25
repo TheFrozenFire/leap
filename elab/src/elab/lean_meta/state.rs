@@ -190,32 +190,70 @@ pub struct Sync<C: Core> {
     pub f: Fns,
 }
 
-/// Lean assigns the index when it declares the metavariable, including declarations a caller
-/// cannot reach from its result. Native IDs grow in declaration order. Reserve their indices
-/// together at each handoff and keep the original indices of declarations arriving from Lean.
+/// Lean gives a metavariable the index its context's counter has when it declares it
+/// (`MetavarContext.addExprMVarDecl`), and the counter goes back with the context; Lean code tells the metavariables
+/// a step made by their indices against the counter before it (`filterOldMVars`). A native metavariable takes its index
+/// from the counter of the context the native step that made it runs in, in the order the engine made them: when the
+/// step's context is written back, its counter moves past them. One a restore undid takes the index before the counter
+/// without moving it, as Lean's restored counter forgets it: older than what Lean code makes later. Those that exist when
+/// a frame's base context is made take theirs then, after every index given before (`next`), and the base's counter
+/// follows them. Declarations arriving from Lean keep their index.
 #[derive(Clone, Default)]
 struct DeclarationIndices {
-    by_native_id: Vec<usize>,
+    /// Indices given one native ID at a time: by a step's write-back, or by Lean's declaration.
+    single: FxHashMap<u32, usize>,
+    /// Native IDs `start..end` numbered together from `index` (a frame's base context), in order.
+    ranges: Vec<(u32, u32, usize)>,
+    /// Every native ID below has an index.
+    reserved: usize,
     next: usize,
 }
 
 impl DeclarationIndices {
-    fn reserve_native(&mut self, count: usize) {
-        if count <= self.by_native_id.len() { return; }
-        let end = self.next + (count - self.by_native_id.len());
-        self.by_native_id.extend(self.next..end);
-        self.next = end;
+    fn get(&self, id: u32) -> Option<usize> {
+        if let Some(&index) = self.single.get(&id) { return Some(index); }
+        let k = self.ranges.partition_point(|&(_, end, _)| end <= id);
+        self.ranges.get(k).filter(|&&(start, _, _)| start <= id).map(|&(start, _, index)| index + (id - start) as usize)
     }
 
-    fn imported(&mut self, id: u32, index: usize) {
-        let slot = id as usize;
-        self.reserve_native(slot);
-        if slot == self.by_native_id.len() {
-            self.by_native_id.push(index);
-        } else {
-            self.by_native_id[slot] = index;
+    /// Number the native IDs below `count` that have no index together, after every index given before: the counter
+    /// after them.
+    fn reserve_base(&mut self, count: usize) -> usize {
+        if count > self.reserved {
+            self.ranges.push((self.reserved as u32, count as u32, self.next));
+            self.next += count - self.reserved;
+            self.reserved = count;
         }
+        self.next
+    }
+
+    /// Give the native IDs below `count` that have no index one, in order, from `counter`, which moves past those a
+    /// restore did not undo (those take the index before it): the counter after them.
+    fn reserve_step(&mut self, count: usize, mut counter: usize, undone: impl Fn(u32) -> bool) -> usize {
+        for id in self.reserved.min(count) as u32..count as u32 {
+            if self.single.contains_key(&id) { continue; }
+            if undone(id) {
+                self.single.insert(id, counter.saturating_sub(1));
+            } else {
+                self.single.insert(id, counter);
+                counter += 1;
+            }
+        }
+        self.reserved = self.reserved.max(count);
+        self.next = self.next.max(counter);
+        counter
+    }
+
+    fn set(&mut self, id: u32, index: usize) {
+        self.single.insert(id, index);
         self.next = self.next.max(index + 1);
+    }
+
+    /// The index of native metavariable `id` declared in a context whose counter is `counter`, which moves past it.
+    fn declare(&mut self, id: u32, counter: &mut usize) -> usize {
+        let index = self.get(id).expect("a native metavariable numbered when its step was written back");
+        *counter = (*counter).max(index + 1);
+        index
     }
 }
 
@@ -734,16 +772,19 @@ fn same_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, x: u32, d: O) -> R<bool> {
 pub(super) fn captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: &crate::meta::projection::DiagnosticContext) -> R<O> {
     let mut m = unsafe { exclusive(empty_context(rt)?) };
     unsafe { ctor_set(m, mctx::DEPTH, bx(ctx.depth as usize)); }
+    let (mut counter, mut lcounter) = unsafe { (unbx(ctor_get(m, mctx::MVAR_COUNTER)), unbx(ctor_get(m, mctx::LMVAR_COUNTER))) };
     for &(i, depth, value) in &ctx.levels {
         let id = super::handles::lmvar_name(&mut rt.host, i);
-        m = add_level_decl(m, id.borrow().raw(), depth, rt.host.sync.level_indices.by_native_id[i as usize]);
+        let index = rt.host.sync.level_indices.declare(i, &mut lcounter);
+        m = add_level_decl(m, id.borrow().raw(), depth, index);
         if let Some(v) = value {
             let value = super::handles::level(&mut rt.host, v);
             m = assign_field(m, mctx::LASSIGNMENT, id.borrow().raw(), value.into_raw());
         }
     }
     for (i, decl, value, delayed) in &ctx.exprs {
-        m = add_captured_decl(rt, m, *i, decl)?;
+        let index = rt.host.sync.expr_indices.declare(*i, &mut counter);
+        m = add_captured_decl(rt, m, *i, decl, index)?;
         if let Some(d) = delayed {
             m = add_delayed_value(rt, m, *i, d)?;
         }
@@ -753,18 +794,17 @@ pub(super) fn captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: &crate::m
             m = assign_field(m, mctx::EASSIGNMENT, id.borrow().raw(), value.into_raw());
         }
     }
-    Ok(m)
+    Ok(with_counters(m, counter, lcounter))
 }
 
-/// Counter values for all native declarations, including those a projection omits.
+/// The counters of a frame's base context: every native metavariable made so far has its index.
 fn projection_counters<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (usize, usize) {
     let (exprs, levels) = {
         let m = &rt.elab().m;
         (m.num_mvars(), m.num_lmvars())
     };
-    rt.host.sync.expr_indices.reserve_native(exprs);
-    rt.host.sync.level_indices.reserve_native(levels);
-    (rt.host.sync.expr_indices.next, rt.host.sync.level_indices.next)
+    let sync = &mut rt.host.sync;
+    (sync.expr_indices.reserve_base(exprs), sync.level_indices.reserve_base(levels))
 }
 
 /// An empty projection at the native depth, with the next indices available to Lean.
@@ -932,9 +972,9 @@ fn add_expr_decl(m: O, id: O, user_name: O, lctx: O, insts: O, ty: O, kind: u8, 
     }
 }
 
-/// Declare the universe metavariables named since the version `v` describes and write the assignments of `check`, its
-/// open ones assigned since, and of those named.
-fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, v: (IdSet, IdSet, usize), mut check: Vec<u32>) -> R<(O, IdSet, IdSet, usize)> {
+/// Declare the universe metavariables named since the version `v` describes, at indices from the context's universe
+/// counter `counter`, and write the assignments of `check`, its open ones assigned since, and of those named.
+fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, v: (IdSet, IdSet, usize), mut check: Vec<u32>, counter: &mut usize) -> R<(O, IdSet, IdSet, usize)> {
     let f = rt.host.sync.f;
     let (mut m, (mut lmvars, mut lopen, mut llog)) = (m, v);
     // Assigned values may name further universe metavariables, which the log then lists.
@@ -944,7 +984,8 @@ fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, v: (IdSet, IdSet, usize),
             llog += 1;
             if lmvars.insert(i) {
                 let depth = rt.elab().m.lmvar_depth(i);
-                m = add_level_decl(m, rt.host.hs.lmvar_name[&i], depth, rt.host.sync.level_indices.by_native_id[i as usize]);
+                let index = rt.host.sync.level_indices.declare(i, counter);
+                m = add_level_decl(m, rt.host.hs.lmvar_name[&i], depth, index);
                 lopen.insert(i);
                 check.push(i);
             }
@@ -1009,13 +1050,13 @@ fn add_delayed_value<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32, d: &crate:
     }
 }
 
-/// Add engine metavariable `i`'s declaration to `m` (consumed).
-fn add_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32) -> R<O> {
+/// Add engine metavariable `i`'s declaration to `m` (consumed) at `index`.
+fn add_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32, index: usize) -> R<O> {
     let d = rt.elab().m.mdecl(i).clone();
-    add_captured_decl(rt, m, i, &d)
+    add_captured_decl(rt, m, i, &d, index)
 }
 
-fn add_captured_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32, d: &crate::meta::MVarDecl) -> R<O> {
+fn add_captured_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32, d: &crate::meta::MVarDecl, index: usize) -> R<O> {
     let name = mvar_name(&mut rt.host, i);
     let un = lean_name(&mut rt.host, d.user_name);
     let lctx = lean_lctx(rt, d.lctx)?;
@@ -1023,7 +1064,7 @@ fn add_captured_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32, d: &crate:
     let ty = expr(&mut rt.host, d.ty).into_raw();
     inc(lctx);
     inc(insts);
-    Ok(add_expr_decl(m, name.borrow().raw(), un, lctx, insts, ty, kind_byte(d.kind) as u8, d.num_scope_args as usize, d.depth, rt.host.sync.expr_indices.by_native_id[i as usize]))
+    Ok(add_expr_decl(m, name.borrow().raw(), un, lctx, insts, ty, kind_byte(d.kind) as u8, d.num_scope_args as usize, d.depth, index))
 }
 
 /// The entries of map `new` that map `old` lacks or maps to another value (keys are names, with `old`'s value);
@@ -1286,7 +1327,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 let binding = super::phm::id_value(unsafe { ctor_get(m, mctx::LASSIGNMENT) }, k)?;
                 let value = binding.map(|v| super::handles::to_level(&mut rt.host, unsafe { Ref::from_raw(v) })).transpose()?;
                 rt.elab().m.set_level_assignment(j, value);
-                rt.host.sync.level_indices.imported(j, index);
+                rt.host.sync.level_indices.set(j, index);
                 lmvars.insert(j);
                 if value.is_some() { lopen.remove(&j); } else { lopen.insert(j); }
                 continue;
@@ -1302,7 +1343,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         rt.host.hs.retain_variable_name(unsafe { Ref::from_raw(k) });
         rt.host.hs.lmvar_name.insert(j, k);
         rt.host.hs.lmvar_logged.insert(j);
-        rt.host.sync.level_indices.imported(j, index);
+        rt.host.sync.level_indices.set(j, index);
         if let Some(prev) = rt.host.hs.lmvar_of.insert(NameKey(k), j) {
             rt.host.hs.renamed.push(k, Some(prev), j, true);
         }
@@ -1355,7 +1396,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         // gcongr's `setMCtx`, then extended).
         let lean_index = unbx(unsafe { ctor_get(d, 6) });
         if let Some(j) = before
-            && (undeclared || rt.host.hs.generated_mvar_name(j, unsafe { Ref::from_raw(k) }) || rt.host.sync.expr_indices.by_native_id.get(j as usize) == Some(&lean_index))
+            && (undeclared || rt.host.hs.generated_mvar_name(j, unsafe { Ref::from_raw(k) }) || rt.host.sync.expr_indices.get(j) == Some(lean_index))
         {
             let c = to_ctx(rt, unsafe { ctor_get(d, 1) })?;
             let ty = to_expr_moved(rt, c, unsafe { ctor_get(d, 2) }, &moved)?;
@@ -1363,7 +1404,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             let kind = kind_of(unsafe { *ctor_scalar(d, 7, 0) });
             let mdepth = unbx(unsafe { ctor_get(d, 3) }) as u32;
             rt.elab().m.redeclare_mvar(j, ty, c, kind, mdepth, user_name);
-            rt.host.sync.expr_indices.imported(j, lean_index);
+            rt.host.sync.expr_indices.set(j, lean_index);
             open.insert(j);
             declared.insert(j);
             continue;
@@ -1378,7 +1419,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             // (a restarted name generator declares a name again for another metavariable). Comparing types
             // cannot tell a re-declaration of the same metavariable (Aesop's proof extraction) from another
             // metavariable (universe metavariables, bare-metavariable types), so the name alone decides.
-            rt.host.sync.expr_indices.imported(j, lean_index);
+            rt.host.sync.expr_indices.set(j, lean_index);
             rt.host.hs.retired.remove(&NameKey(k));
             let c = to_ctx(rt, unsafe { ctor_get(d, 1) })?;
             let ty = to_expr_moved(rt, c, unsafe { ctor_get(d, 2) }, &moved)?;
@@ -1417,7 +1458,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         };
         rt.host.hs.retain_variable_name(unsafe { Ref::from_raw(k) });
         rt.host.hs.mvar_name.insert(idx, k);
-        rt.host.sync.expr_indices.imported(idx, lean_index);
+        rt.host.sync.expr_indices.set(idx, lean_index);
         let prev = rt.host.hs.mvar_of.insert(NameKey(k), idx);
         rt.host.hs.renamed.push(k, prev, idx, false);
         if let Some(prev) = prev {
@@ -1512,7 +1553,7 @@ fn record_now<C: Core>(rt: &mut Rt<MetaHost<C>>, c: O) {
     rt.host.sync.scanned_revision = None;
 }
 
-/// Keep both counters current even when this projection only exposes a subset of declarations.
+/// `m` (consumed) with the counters `exprs` and `levels`.
 fn with_counters(m: O, exprs: usize, levels: usize) -> O {
     unsafe {
         if unbx(ctor_get(m, mctx::MVAR_COUNTER)) == exprs && unbx(ctor_get(m, mctx::LMVAR_COUNTER)) == levels {
@@ -1528,10 +1569,32 @@ fn with_counters(m: O, exprs: usize, levels: usize) -> O {
 /// After an engine call, add what the caller reaches while retaining each declaration's index.
 pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O> {
     let t = rt.profile.is_some().then(crate::instr::count);
-    let (exprs, levels) = projection_counters(rt);
-    let m = with_counters(m, exprs, levels);
+    // The native metavariables the step made take their indices after those of the context it ran in and of the last
+    // context the engine synchronized (Lean code the step called may have made metavariables since its entry context).
+    let (exprs, levels) = { let m = &rt.elab().m; (m.num_mvars(), m.num_lmvars()) };
+    let last = rt.host.sync.versions.last().expect("synchronized context").obj;
+    let (counter, lcounter) = unsafe {
+        (unbx(ctor_get(m, mctx::MVAR_COUNTER)).max(unbx(ctor_get(last, mctx::MVAR_COUNTER))),
+            unbx(ctor_get(m, mctx::LMVAR_COUNTER)).max(unbx(ctor_get(last, mctx::LMVAR_COUNTER))))
+    };
+    let (el, sync) = rt.host.elab_and_sync();
+    let m = with_counters(m, sync.expr_indices.reserve_step(exprs, counter, |i| el.m.undone_mvar(i)),
+        sync.level_indices.reserve_step(levels, lcounter, |i| el.m.undone_lmvar(i)));
     let r = write_back_go(rt, m, roots)?;
-    if rt.host.sync.versions.last().expect("synchronized context").obj != r { record_now(rt, r); }
+    // A version stands for the engine's term state as well (restoring a context Lean saved brings back the pending
+    // synthetic metavariables it was saved with): a call that changed only the term state gives the caller a context
+    // of its own.
+    let current = rt.host.term_states.current;
+    let (el, sync) = rt.host.elab_and_sync();
+    let last = sync.versions.last().expect("synchronized context");
+    let new = if last.obj != r {
+        Some(r)
+    } else if last.pending.0 != current || !last.pending.1.holds(el) {
+        Some(unsafe { exclusive(r) })
+    } else {
+        None
+    };
+    let r = new.map_or(r, |r| { record_now(rt, r); r });
     if let Some(t) = t { rt.host.sync_instr += crate::instr::count() - t; }
     Ok(r)
 }
@@ -1605,8 +1668,10 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     }
     let f = rt.host.sync.f;
     let mut m = m;
+    let (mut counter, mut lcounter) = unsafe { (unbx(ctor_get(m, mctx::MVAR_COUNTER)), unbx(ctor_get(m, mctx::LMVAR_COUNTER))) };
     for &i in &decls {
-        m = add_decl(rt, m, i)?;
+        let index = rt.host.sync.expr_indices.declare(i, &mut counter);
+        m = add_decl(rt, m, i, index)?;
     }
     for &i in &decls {
         open.insert(i);
@@ -1626,7 +1691,8 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
         let v = expr(&mut rt.host, v).into_raw();
         m = assign_field(m, mctx::EASSIGNMENT, name.borrow().raw(), v);
     }
-    let (m, lmvars, lopen, llog) = add_levels(rt, m, lv, lfresh)?;
+    let (m, lmvars, lopen, llog) = add_levels(rt, m, lv, lfresh, &mut lcounter)?;
+    let m = with_counters(m, counter, lcounter);
     let depth = rt.host.sync.versions[top].depth;
     let point = rt.elab().m.point();
     inc(m);
