@@ -568,8 +568,9 @@ pub struct Exts {
     /// ended at (`Out.env`): what Lean code the native elaborator ran for its Lean caller added and kept. Each
     /// native callback and each Lean command counts afresh, and restoring an extension view brings back the view's.
     pub frames_epoch: usize,
-    /// `ConstantInfo`s by constant name.
-    pub consts: FxHashMap<u32, O>,
+    /// `ConstantInfo`s by constant name, each with the version of the constant it encodes: a later declaration of
+    /// the name (a recursive function's definition after its provisional axiom) is encoded anew.
+    pub consts: FxHashMap<u32, (ConstVersion, O)>,
     /// The last view `hidden_constants` gave: of which hidden constants, with how many realizations then.
     realized_view: Option<(crate::meta::BranchView, (usize, usize, usize, usize), crate::meta::BranchView)>,
     /// `lookup_constant`'s answers for constants of imported modules in the current declaration.
@@ -814,7 +815,7 @@ impl Exts {
         self.pinned_catch_ups.clear();
         self.checked_env = None;
         self.find_memo.clear();
-        for (_, o) in self.consts.drain() { dec(o); }
+        for (_, (_, o)) in self.consts.drain() { dec(o); }
         // A view only the table holds is out of Lean code's reach.
         self.async_views.retain(|v| unsafe { (*v.0).rc } > 1);
         loop {
@@ -1471,20 +1472,21 @@ fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
 
 fn indexed_constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
     // The engine's lookup decides visibility (the hidden target) on every access; the cache only keeps objects.
-    let imported = {
+    let (imported, version) = {
         let m = &h.elab_held().m;
         let c = m.find(n)?;
-        m.env().get_indexed(n).and_then(|(i, original)| {
+        let imported = m.env().get_indexed(n).and_then(|(i, original)| {
             (std::ptr::eq(c, original) || (matches!(c.kind, Kind::Axiom) && c.ty == original.ty
                 && c.lparams == original.lparams && c.unsafe_ == original.unsafe_))
                 .then_some((i, matches!(c.kind, Kind::Axiom)))
-        })
+        });
+        (imported, ConstVersion::of(c))
     };
     let cached = match imported {
-        Some(key) => h.exts.imported_consts.get(&key),
-        None => h.exts.consts.get(&n.0),
+        Some(key) => h.exts.imported_consts.get(&key).copied(),
+        None => h.exts.consts.get(&n.0).filter(|(v, _)| *v == version).map(|&(_, o)| o),
     };
-    if let Some(&o) = cached {
+    if let Some(o) = cached {
         return Some(o);
     }
     let c = h.elab_held().m.find(n)?.clone();
@@ -1493,9 +1495,25 @@ fn indexed_constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
     // of the current declaration; their cache is released before those handles are invalidated.
     match imported {
         Some(key) => { h.exts.imported_consts.insert(key, o); }
-        None => { h.exts.consts.insert(n.0, o); }
+        None => {
+            if let Some((_, stale)) = h.exts.consts.insert(n.0, (version, o)) { dec(stale); }
+        }
     }
     Some(o)
+}
+
+/// The version of a constant a cached `ConstantInfo` encodes: its kind, type and value.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ConstVersion {
+    kind: usize,
+    ty: crate::expr::Expr,
+    value: Option<crate::expr::Expr>,
+}
+
+impl ConstVersion {
+    fn of(c: &crate::env::Const) -> Self {
+        ConstVersion { kind: constant_kind(&c.kind), ty: c.ty, value: c.value() }
+    }
 }
 
 fn encode_constant_info<C: Core>(h: &mut H<C>, c: &Const) -> O {
@@ -2088,7 +2106,7 @@ fn retire_binding<C: Core>(rt: &mut Rt<H<C>>, n: Name, binding: &Binding) -> R<(
         let _ = binding.retired.set([private, public]);
     }
     if let Some(o) = rt.host.exts.public_axioms.remove(&n.0) { dec(o); }
-    if let Some(o) = rt.host.exts.consts.remove(&n.0) { dec(o); }
+    if let Some((_, o)) = rt.host.exts.consts.remove(&n.0) { dec(o); }
     Ok(())
 }
 
@@ -4282,7 +4300,7 @@ fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
         dec(p);
     }
     // A constant's form (a hidden body is an axiom's) depends on the module.
-    for (_, o) in rt.host.exts.consts.drain().chain(rt.host.exts.public_axioms.drain()) {
+    for o in rt.host.exts.consts.drain().map(|(_, (_, o))| o).chain(rt.host.exts.public_axioms.drain().map(|(_, o)| o)) {
         dec(o);
     }
 }
