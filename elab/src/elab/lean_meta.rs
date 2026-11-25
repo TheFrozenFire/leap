@@ -35,6 +35,8 @@ pub(crate) use traces::finish_profile;
 pub(super) use options::SavedOptions;
 
 pub(crate) use messages::StructuredMessage;
+mod registry;
+pub(crate) use registry::LeanRegistration;
 pub(super) use messages::Captures;
 pub(super) use messages::{LeanMessage, LeanMessageLog, LeanSnapshotTasks, has_errors};
 mod options;
@@ -687,10 +689,10 @@ pub(in crate::elab) struct EnvironmentCheckpoint {
     runtime: Option<(env::Checkpoint, Option<(O, env::State)>)>,
 }
 
-/// What the module's environment objects read at one point: they have the live extension view (version 0), whose
+/// What the module's environment objects read live at one point: they have the live extension view (version 0), whose
 /// states hold the scope changes so far (a scoped extension's activations of an `open … in` among them), and the
 /// record logs. A logged message keeps the one it was logged in, as Lean's `MessageData.withContext` keeps its
-/// environment value.
+/// environment value. An environment object's constants are its own (`env::swap_checkpoint_extensions`).
 pub(super) struct LiveEnvironment {
     records: Records,
     view: env::Checkpoint,
@@ -703,15 +705,15 @@ impl LiveEnvironment {
 
     /// Run `f` with this live environment the current one, then go back to the current one, as it was.
     pub(super) fn with<C: Core, T>(&self, rt: &mut Rt<MetaHost<C>>, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> T) -> T {
-        if env::checkpoint_is_current(&rt.host.exts, &self.view) && RECORDS.with(|r| r.borrow().ptr_eq(&self.records)) {
+        if env::checkpoint_extensions_current(&rt.host.exts, &self.view) && RECORDS.with(|r| r.borrow().ptr_eq(&self.records)) {
             return f(rt);
         }
         let mut view = self.view.clone();
-        env::swap_checkpoint(&mut rt.host.exts, &mut view);
+        env::swap_checkpoint_extensions(&mut rt.host.exts, &mut view);
         let records = RECORDS.with(|r| r.replace(self.records.clone()));
         let out = f(rt);
         RECORDS.with(|r| r.replace(records));
-        env::swap_checkpoint(&mut rt.host.exts, &mut view);
+        env::swap_checkpoint_extensions(&mut rt.host.exts, &mut view);
         out
     }
 }
@@ -3561,8 +3563,8 @@ impl<C: Core> Elab<C> {
     ) -> R<()> {
         use super::log::{Message, Severity};
         self.log_refused_exponents()?;
-        // Native messages carry no tag that `logMessage` keeps under `suppressElabErrors`.
-        if self.suppress_elab_errors {
+        // `CoreM`'s `logMessage` under `suppressElabErrors`: only a message with a tag it keeps.
+        if self.suppress_elab_errors && !msg.kept_on_partial_syntax() {
             return Ok(());
         }
         let lctx = self.m.lctx();
@@ -3870,17 +3872,41 @@ impl<C: Core> Elab<C> {
     }
 
     /// Render the original goal even when assignment has moved its unsolved holes into another goal.
-    pub(super) fn log_unassigned_mvar(&mut self, reference: &Stx, lead: &str, goal: u32, ctx: crate::meta::Ctx, app: Option<crate::expr::Expr>, extra: &str) -> R<()> {
-        let roots: Vec<_> = std::iter::once(self.m.st().mvar(goal)).chain(app).collect();
+    pub(super) fn log_unassigned_mvar(&mut self, reference: &Stx, lead: &str, goal: u32, ctx: crate::meta::Ctx, app: Option<crate::expr::Expr>, extra: Option<&crate::meta::msg_data::MsgData>) -> R<()> {
+        let mut roots: Vec<_> = std::iter::once(self.m.st().mvar(goal)).chain(app).collect();
+        if let Some(extra) = extra { extra.roots(self.m.st(), &mut roots); }
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("metavariable diagnostics require the Lean pretty printer"))?;
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, reference, ctx, &roots, |rt, spec| {
             let f = rt.find_str("Leap.logUnassignedMVar").expect("Leap.logUnassignedMVar");
             let app = env::State(app.map_or(bx(0), |e| env::some(handles::expr(&mut rt.host, e).into_raw())));
             let lead = env::State(mk_string(lead));
-            let extra = env::State(mk_string(extra));
+            let extra = env::State(match extra {
+                Some(extra) => env::some(boundary::native_msg(rt, extra)?.into_raw()),
+                None => bx(0),
+            });
             let goal = handles::mvar_name(&mut rt.host, goal);
             rt.call_borrowing(f, &[spec as u64, lead.0 as u64, goal.borrow().raw() as u64, app.0 as u64, extra.0 as u64, bx(0) as u64])
+        });
+        drop(meta);
+        result.map(drop).map_err(|Trap(msg)| crate::meta::Ex::error(msg))
+    }
+
+    /// `LevelMVarErrorInfo.logError` of a Lean registration: `data` (else Lean's default text) and `expr` with its
+    /// universe metavariables exposed, in the registration context `ctx`.
+    pub(super) fn log_unassigned_levels_lean(&mut self, reference: &Stx, ctx: crate::meta::Ctx, data: Option<&crate::meta::msg_data::MsgData>, expr: crate::expr::Expr) -> R<()> {
+        let mut roots = vec![expr];
+        if let Some(data) = data { data.roots(self.m.st(), &mut roots); }
+        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("universe diagnostics require the Lean pretty printer"))?;
+        let rt = &mut meta.rt;
+        let result = messages::run_frame(rt, reference, ctx, &roots, |rt, spec| {
+            let f = rt.find_str("Leap.logUnassignedLevels").expect("Leap.logUnassignedLevels");
+            let data = env::State(match data {
+                Some(data) => env::some(boundary::native_msg(rt, data)?.into_raw()),
+                None => bx(0),
+            });
+            let e = handles::expr(&mut rt.host, expr);
+            rt.call_borrowing(f, &[spec as u64, data.0 as u64, e.borrow().raw() as u64, bx(0) as u64])
         });
         drop(meta);
         result.map(drop).map_err(|Trap(msg)| crate::meta::Ex::error(msg))

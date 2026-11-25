@@ -190,6 +190,7 @@ impl<C: Core> Elab<C> {
         // failed command's are dropped with it.
         self.pending = super::Pending::new();
         self.level_errors.clear();
+        self.mvar_errors = Default::default();
         // Messages and info trees are per command.
         self.info = super::info_tree::State { enabled: self.info.enabled, ..Default::default() };
         let span = source_span(stx);
