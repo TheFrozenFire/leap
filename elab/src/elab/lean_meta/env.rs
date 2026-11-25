@@ -517,7 +517,7 @@ pub struct Exts {
     version_records: Vec<Marks>,
     /// Each extension's `PersistentEnvExtension` and name when its states take the module's records (`decoded`), by
     /// extension index.
-    record_takers: FxHashMap<usize, Option<(O, String)>>,
+    record_takers: FxHashMap<usize, Option<(O, std::rc::Rc<str>)>>,
     dead_versions: std::rc::Rc<std::cell::RefCell<Vec<usize>>>,
     retired_objects: std::rc::Rc<std::cell::RefCell<Vec<O>>>,
     /// The imports of each module's environment, with its header.
@@ -991,10 +991,12 @@ fn caught_up_pins<C: Core>(rt: &mut Rt<H<C>>, pinned: &PinnedStates) -> R<(Exten
     let behind: Vec<usize> = pinned.states.keys().copied()
         .filter(|i| pinned.scope_seen.get(i).copied().unwrap_or(0) < pinned.scope_log).collect();
     let mut states = pinned.states.clone();
-    let now = super::record_revision();
-    let mut marks: FxHashMap<usize, usize> = pinned.states.keys().filter_map(|i| pinned.applied.get(i).map(|&(_, taken)| (*i, taken))).collect();
     let module = { let e = rt.elab(); e.m.st_ref().names.display(e.module).to_string() };
     let records = record_key(&module);
+    // The states that had not taken the module's latest records, through the last they had.
+    let last = super::last_record(&module);
+    let mut marks: FxHashMap<usize, usize> = pinned.applied.iter()
+        .filter(|&(i, &(_, taken))| taken < last && pinned.states.contains_key(i)).map(|(&i, &(_, taken))| (i, taken)).collect();
     for i in behind {
         let Some(from) = rt.host.exts.base.get(&i).cloned() else { continue };
         let exts = &rt.host.exts;
@@ -1014,12 +1016,11 @@ fn caught_up_pins<C: Core>(rt: &mut Rt<H<C>>, pinned: &PinnedStates) -> R<(Exten
         };
         states.insert(i, caught_up);
         match applied {
-            Some(taken) => marks.insert(i, taken),
-            None => marks.remove(&i),
+            Some(taken) if taken < last => marks.insert(i, taken),
+            _ => marks.remove(&i),
         };
     }
-    marks.retain(|_, taken| *taken < now);
-    Ok((states, Marks::pinned(now, marks)))
+    Ok((states, Marks::pinned(super::record_revision(), marks)))
 }
 
 /// Own the saved environment and its declaration-local terms. A live extension view
@@ -3756,12 +3757,12 @@ fn sync_version<C: Core>(rt: &mut Rt<H<C>>, v: usize) -> R<()> {
 }
 
 /// Extension `i`'s `PersistentEnvExtension` and name when its states take the module's records (`decoded`).
-fn record_taker<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<(O, String)>> {
+fn record_taker<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<(O, std::rc::Rc<str>)>> {
     if let Some(known) = rt.host.exts.record_takers.get(&i) { return Ok(known.clone()); }
     let taker = match persistent_ext(rt, i)? {
         Some(p) => {
             let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
-            (super::file_build() && decoded(rt, &name)?).then_some((p, name))
+            (super::file_build() && decoded(rt, &name)?).then(|| (p, name.into()))
         }
         None => None,
     };
@@ -3862,7 +3863,7 @@ fn holds_records<C: Core>(rt: &mut Rt<H<C>>, env: O, module: &str, since: usize)
     Ok(move |id: u64, e: O| match &ids {
         Some(ids) => ids.contains(&id),
         None if behind.is_empty() => id as usize <= marks.all,
-        None => id as usize <= behind.get(&lean_rt::name::name_string(unsafe { ctor_get(e, 0) })).copied().unwrap_or(marks.all),
+        None => id as usize <= behind.get(lean_rt::name::name_string(unsafe { ctor_get(e, 0) }).as_str()).copied().unwrap_or(marks.all),
     })
 }
 
