@@ -319,6 +319,10 @@ fn build_with(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pa
         };
         // The lane: its own counters, persisted terms, recovery state, sampler and kernel worker, and its plan.
         crate::instr::after_fork();
+        // Fresh allocation areas: a lane that filled the inherited pages' free space would copy them.
+        unsafe extern "C" { fn leap_lane_heap(); }
+        unsafe { leap_lane_heap() };
+        lean_rt::obj::after_fork();
         startup = crate::instr::count_with_workers();
         startup_cycles = crate::instr::cycles_with_workers();
         lane_out = lanes.root.join(index.to_string());
