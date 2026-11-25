@@ -99,7 +99,7 @@ pub struct SimpCx<'a, C: Core> {
 /// Whether `e` is one of Lean's runtime exceptions (recursion depth, heartbeats), which `try … catch` lets through.
 pub fn is_runtime(e: &Ex) -> bool {
     match e {
-        Ex::Error(m) => m.contains("maximum recursion depth") || m.contains("heartbeats"),
+        Ex::Error(m) => m.formatted().is_some_and(|m| m.contains("maximum recursion depth") || m.contains("heartbeats")),
         _ => true,
     }
 }
