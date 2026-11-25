@@ -2314,36 +2314,51 @@ impl<C: Core> Elab<C> {
         out
     }
 
+    /// The left-hand side of the equation `h` proves: what `mkAppM` assigns to a congruence lemma's `p₁` from `h`.
+    fn proof_lhs(&mut self, h: Expr) -> R<Expr> {
+        let ht = self.m.infer(h)?;
+        let ht = self.m.instantiate_mvars(ht);
+        let Some((_, lhs, _, _)) = self.eq_parts(ht) else { return err("congruence: equality proof expected") };
+        Ok(lhs)
+    }
+    /// `Simp.mkImpCongr`: `p' → q'` from results for `p` and `q`, by `implies_congr` stated at the proofs' sides.
+    fn mk_imp_congr(&mut self, x: Name, bi: BI, rp: SRes, rq: SRes) -> R<SRes> {
+        let e_new = self.m.st().pi(x, bi, rp.expr, rq.expr);
+        if rp.proof.is_none() && rq.proof.is_none() {
+            return Ok(SRes { expr: e_new, proof: None });
+        }
+        let (p2, q2) = (rp.expr, rq.expr);
+        let hp = self.get_proof(rp)?;
+        let hq = self.get_proof(rq)?;
+        let p1 = self.proof_lhs(hp)?;
+        let q1 = self.proof_lhs(hq)?;
+        let u = self.m.get_level(p1)?;
+        let v = self.m.get_level(q1)?;
+        let proof = self.mk_const_app("implies_congr", &[u, v], &[p1, p2, q1, q2, hp, hq]);
+        Ok(SRes { expr: e_new, proof: Some(proof) })
+    }
     /// Lean's `simpArrow` under `contextual`: `q` simplified with `h : p'` as a local theorem, by
-    /// `implies_congr_ctx`, or `implies_dep_congr_ctx` when the result mentions `h`.
-    fn simp_arrow_ctx(&mut self, ctx: &mut SimpCtx, x: Name, p: Expr, q: Expr, rp: SRes) -> R<SRes> {
+    /// `implies_congr_ctx`, or `implies_dep_congr_ctx` when the result mentions `h`, both stated at the proofs' sides.
+    fn simp_arrow_ctx(&mut self, ctx: &mut SimpCtx, x: Name, bi: BI, q: Expr, rp: SRes) -> R<SRes> {
         let saved = self.m.lctx();
         let r = (|| {
             let h = self.m.push_local(x, rp.expr, None, BI::Default, false);
             let rq = self.with_new_lemmas(ctx, &[h], |me, ctx| me.simp(ctx, q))?;
-            let u = self.m.get_level(p)?;
-            let v = self.m.get_level(q)?;
-            let Some(hq) = rq.proof else {
-                let e_new = self.m.st().pi(x, BI::Default, rp.expr, rq.expr);
-                if rp.proof.is_none() {
-                    return Ok(SRes { expr: e_new, proof: None });
-                }
-                let hp = self.get_proof(rp)?;
-                let hq = self.get_proof(rq)?;
-                let proof = self.mk_const_app("implies_congr", &[u, v], &[p, rp.expr, q, rq.expr, hp, hq]);
-                return Ok(SRes { expr: e_new, proof: Some(proof) });
-            };
+            let Some(hq) = rq.proof else { return self.mk_imp_congr(x, bi, rp, rq) };
+            let q1 = self.proof_lhs(hq)?;
+            let p2 = rp.expr;
             let hp = self.get_proof(rp)?;
+            let p1 = self.proof_lhs(hp)?;
             let hq = self.m.mk_lambda(&[h], hq)?;
             let hid = self.m.fvar_id(h);
             if self.depends_on(rq.expr, hid) {
                 let e_new = self.m.mk_forall(&[h], rq.expr)?;
                 let q2 = self.m.mk_lambda(&[h], rq.expr)?;
-                let proof = self.mk_const_app("implies_dep_congr_ctx", &[], &[p, rp.expr, q, hp, q2, hq]);
+                let proof = self.mk_const_app("implies_dep_congr_ctx", &[], &[p1, p2, q1, hp, q2, hq]);
                 Ok(SRes { expr: e_new, proof: Some(proof) })
             } else {
-                let e_new = self.m.st().pi(x, BI::Default, rp.expr, rq.expr);
-                let proof = self.mk_const_app("implies_congr_ctx", &[], &[p, rp.expr, q, rq.expr, hp, hq]);
+                let e_new = self.m.st().pi(x, bi, p2, rq.expr);
+                let proof = self.mk_const_app("implies_congr_ctx", &[], &[p1, p2, q1, rq.expr, hp, hq]);
                 Ok(SRes { expr: e_new, proof: Some(proof) })
             }
         })();
@@ -2389,20 +2404,10 @@ impl<C: Core> Elab<C> {
             // `p → q`.
             let rp = self.simp(ctx, d)?;
             if ctx.cfg.contextual && self.m.is_prop(d) && self.m.is_prop(b) {
-                return self.simp_arrow_ctx(ctx, x, d, b, rp);
+                return self.simp_arrow_ctx(ctx, x, bi, b, rp);
             }
             let rq = self.simp(ctx, b)?;
-            let e_new = self.m.st().pi(x, bi, rp.expr, rq.expr);
-            if rp.proof.is_none() && rq.proof.is_none() {
-                return Ok(SRes { expr: e_new, proof: None });
-            }
-            let hp = self.get_proof(rp)?;
-            let hq = self.get_proof(rq)?;
-            let (p1, p2, q1, q2) = (d, rp.expr, b, rq.expr);
-            let u = self.m.get_level(p1)?;
-            let v = self.m.get_level(q1)?;
-            let proof = self.mk_const_app("implies_congr", &[u, v], &[p1, p2, q1, q2, hp, hq]);
-            return Ok(SRes { expr: e_new, proof: Some(proof) });
+            return self.mk_imp_congr(x, bi, rp, rq);
         }
         if !self.m.is_prop(e) {
             return Ok(SRes { expr: self.dsimp(ctx, e)?, proof: None });
