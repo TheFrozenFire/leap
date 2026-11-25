@@ -30,7 +30,7 @@ out=$(cd "$2" && pwd)
 part=$3
 shift 3
 s=${SCRATCH:-$HOME/code/leap-scratch}
-bin=$tree/elab/target/measure/leap-elab
+bin=$tree/elab/target/release/leap-elab
 image=$tree/elab/lean-meta/.lake/build/lib/lean
 # The modules the rc-check part builds: Aeneas's ITreeWP tests, and per project the five modules whose meta layer ran
 # the largest share of their instructions in IR (metaRuns.irRuntime of a full file build under LEAP_PROFILE_BUILD)

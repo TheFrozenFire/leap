@@ -134,15 +134,15 @@ lane() {
   else
     until [ -e "$products/built" ] || [ -e "$products/failed" ]; do sleep 5; done
     [ -e "$products/built" ] || return 0
-    vm_ssh "$id" "mkdir -p $tree/elab/target/measure"
-    vm_rsync "$id" -a "$products/leap-elab" "$products/native" "$id:$tree/elab/target/measure/"
+    vm_ssh "$id" "mkdir -p $tree/elab/target/release"
+    vm_rsync "$id" -a "$products/leap-elab" "$products/native" "$id:$tree/elab/target/release/"
     vm_rsync "$id" -a --delete "$products/.lake" "$id:$tree/elab/lean-meta/"
   fi
   [ -e "$products/built" ] || return 0
   if [ -s "$products/leap-elab-perf" ]; then
-    vm_ssh "$id" "rm -rf $perf_tree && mkdir -p $perf_tree/elab/target/measure && ln -s $tree/elab/lean-meta $perf_tree/elab/lean-meta"
-    vm_rsync "$id" -a "$products/leap-elab-perf" "$id:$perf_tree/elab/target/measure/leap-elab"
-    vm_rsync "$id" -a "$products/native-perf/" "$id:$perf_tree/elab/target/measure/native/"
+    vm_ssh "$id" "rm -rf $perf_tree && mkdir -p $perf_tree/elab/target/release && ln -s $tree/elab/lean-meta $perf_tree/elab/lean-meta"
+    vm_rsync "$id" -a "$products/leap-elab-perf" "$id:$perf_tree/elab/target/release/leap-elab"
+    vm_rsync "$id" -a "$products/native-perf/" "$id:$perf_tree/elab/target/release/native/"
   fi
   for group in $parts; do
     for part in ${group//+/ }; do
