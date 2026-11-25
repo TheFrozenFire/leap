@@ -54,7 +54,14 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     let ns = rt.elab().scope.ns;
     let ns = syntax::lean_name(&mut rt.host, ns);
     let opens = super::open_decls(&mut rt.host);
-    let scope = crate::elab::hygiene::next_scope() as usize;
+    // A command's code runs in the command's scope, which its `elabCommand` took (`withFreshMacroScope`); other code
+    // runs in a fresh scope of its own.
+    let (curr, next) = if input.command {
+        (rt.elab().command_scope as usize, crate::elab::hygiene::next_scope() as usize)
+    } else {
+        let k = crate::elab::hygiene::next_scope() as usize;
+        (k, k + 1)
+    };
     rt.host.runs += 1;
     let prefix = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_uniq"), rt.host.runs);
     let config_key = rt.elab().m.meta_config_key();
@@ -103,7 +110,7 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     let flags = [e.may_postpone, e.err_to_sorry, e.heed_elab_as_elim, e.save_rec_app_syntax, e.in_pattern, e.scope.noncomputable, e.scope.meta, e.scope.public, e.scope.expose, e.exporting(), e.check_deprecated];
     let env = super::env::environment(rt, module_n)?;
     let mut args = vec![env.argument(rt, f, 0), opts, super::trace_classes() as u64, main_module as u64, ns as u64,
-        opens as u64, bx(scope) as u64, prefix as u64, input.ref_stx as u64, lctx as u64, insts as u64, mctx as u64,
+        opens as u64, bx(curr) as u64, bx(next) as u64, prefix as u64, input.ref_stx as u64, lctx as u64, insts as u64, mctx as u64,
         config_key, decl_name as u64, levels as u64, autos as u64, section as u64];
     args.extend(var_arrays);
     args.push(super::term_reader::macro_stack(rt) as u64);
