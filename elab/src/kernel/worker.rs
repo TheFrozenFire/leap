@@ -1307,6 +1307,75 @@ mod tests {
         assert_eq!(kernel.input.count(), 1);
     }
 
+    /// A module that declares a name an unrelated module already declared gets its own copy. Once a tentative layer
+    /// installs that copy, retracting a later layer keeps it, and the module's batch resubmits the declaration as an
+    /// identical one.
+    #[test]
+    fn a_kept_copy_is_redeclared_after_a_later_layer_is_retracted() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let x = Const { name: st.names.of("x"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let other = Const { name: st.names.of("other"), ..x.clone() };
+        let packet = |c: &Const| Writer::transport(&st, &[c]);
+        let mut input = Vec::new();
+        for request in [register(0), register(1),
+            Request::BeginModule(native(0)), Request::Check(packet(&x)), Request::CommitModule(Provenance::Source),
+            Request::BeginModule(native(1)), Request::Tentative(packet(&x)), Request::Tentative(packet(&other)), Request::Retract(1),
+            Request::Check(packet(&x)), Request::CommitModule(Provenance::Source), Request::Quit] {
+            send(&mut input, &request).unwrap();
+        }
+        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut output = Vec::new();
+        requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
+        let mut output = output.as_slice();
+        for i in 0..11 {
+            let Response { result, .. } = receive(&mut output).unwrap();
+            let bytes = result.unwrap_or_else(|e| panic!("response {i}: {e}"));
+            // Responses 3 and 9 are the checks: no refusals. 4 and 10 are sections.
+            if i == 3 || i == 9 { assert!(bytes.is_empty(), "response {i} refused: {:?}", bincode::deserialize::<Vec<Refusal>>(&bytes).map(|r| r.len())); }
+        }
+        assert!(output.is_empty());
+    }
+
+    /// A module whose import holds a copy of a name (the import declared it outside the first declarer's closure)
+    /// and that declares the name again redeclares that copy, identically.
+    #[test]
+    fn an_imported_copy_is_redeclared_by_an_importer() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let x = Const { name: st.names.of("x"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let packet = |c: &Const| Writer::transport(&st, &[c]);
+        let section = |result: Result<Vec<u8>, String>| { let mut bytes = result.unwrap(); let rest = bytes.split_off(32); (<[u8; 32]>::try_from(bytes).unwrap(), rest) };
+        let mut first = Vec::new();
+        for request in [register(0), register(1), register(2),
+            Request::BeginModule(native(0)), Request::Check(packet(&x)), Request::CommitModule(Provenance::Source),
+            Request::BeginModule(native(1)), Request::Check(packet(&x)), Request::CommitModule(Provenance::Source), Request::Quit] {
+            send(&mut first, &request).unwrap();
+        }
+        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut output = Vec::new();
+        requests(&mut kernel, &mut first.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
+        let mut output = output.as_slice();
+        for i in 0..8 {
+            let Response { result, .. } = receive(&mut output).unwrap();
+            if let Err(e) = result { panic!("response {i}: {e}") }
+        }
+        let copy = section(receive::<Response>(&mut output).unwrap().result);
+        let module2 = NativeModule { index: 2, name: "Module2".into(), imports: vec![(1, copy.0)] };
+        let mut second = Vec::new();
+        for request in [Request::BeginModule(module2), Request::Check(packet(&x)), Request::CommitModule(Provenance::Source), Request::Quit] {
+            send(&mut second, &request).unwrap();
+        }
+        let mut output = Vec::new();
+        requests(&mut kernel, &mut second.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
+        let mut output = output.as_slice();
+        for i in 0..3 {
+            let Response { result, .. } = receive(&mut output).unwrap();
+            let bytes = result.unwrap_or_else(|e| panic!("module 2, response {i}: {e}"));
+            if i == 1 { assert!(bytes.is_empty(), "module 2's check refused its redeclaration: {:?}", bincode::deserialize::<Vec<Refusal>>(&bytes).map(|r| r.len())); }
+        }
+    }
+
     #[test]
     fn a_refused_declaration_is_replaced_as_add_as_axiom_does_and_the_batch_goes_on() {
         let mut st = Store::empty();

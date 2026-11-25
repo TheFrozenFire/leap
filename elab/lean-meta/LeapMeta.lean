@@ -1165,6 +1165,10 @@ def throwSimpaMismatch (term target actual h : Expr) : MetaM Unit :=
 
 def instanceNoteOfString (s : String) : MessageData := .ofFormat (.text s)
 
+/-- `elabNumLit`'s note on the instance `OfNat typeMVar val`. -/
+def numeralInstanceNote (val : String) (typeMVar : Expr) : MessageData :=
+  m!"numerals are polymorphic in Lean, but the numeral `{val}` cannot be used in a context where the expected type is{indentExpr typeMVar}\ndue to the absence of the instance above"
+
 def throwMissingInstance (type : Expr) (extra? : Option MessageData) : MetaM Unit := do
   let extra := Term.extraMsgToMsg extra?
   let msg ← match type with
@@ -1261,6 +1265,9 @@ def nativeStructuredMessage (s : FrameSpec) (severity : Nat) (linter? : Option N
     match linter? with
     | some opt => Linter.logLint ⟨opt, true⟩ (← getRef) data
     | none => logAt (← getRef) data (messageSeverity severity)
+
+/-- The warning `checkExponent` logs for an exponent the native engine refused, at the frame's reference. -/
+def nativeExponentWarning (s : FrameSpec) (n : Nat) : IO (Out Unit) := runFrame s (discard <| checkExponent n)
 
 /-- Report the inductive universe inference warning with the command's pretty-printing options. -/
 def inductiveUniverseWarning (s : FrameSpec) (levels : Array Level) : IO (Out Unit) := runFrame s do
@@ -2994,39 +3001,42 @@ def matcherRecord (n : Name) (m : Meta.MatcherInfo) : String :=
 
 /-- The records of the entries Lean code added to extension `ext` from environment `env₀` to `env`, whose current
 module's entries are `e₀` and `e` (`records` makes the records of entries, oldest first). `recent` holds the entries of
-the records logged since the command began, native work's and those earlier frames took up: both environments hold
-them, `env₀` after all its others, and `env` holds them interleaved with Lean code's, in the order they were made.
-Lean code's entries are `env`'s beyond `env₀`'s others, without one entry of the same record for each recent one. -/
-unsafe def addedRecords {α} (recent : Array RecordEntry) (ext : Name) (e₀ e : ModuleEntries α)
+the records logged since the command began, native work's and those earlier frames took up: `env₀` holds them after
+all its others. `held` holds those of them whose records `env` holds (an environment Lean code kept from before some
+were logged, a message's, holds fewer), interleaved with Lean code's entries in the order they were made, after the
+others `env₀` has. Lean code's entries are `env`'s beyond those others, without one entry of the same record for each
+held one. -/
+unsafe def addedRecords {α} (recent held : Array RecordEntry) (ext : Name) (e₀ e : ModuleEntries α)
     (records : List α → IO (Array (String × Array RecordEntry))) : IO (Array (String × Array RecordEntry)) := do
-  let recent : List α := recent.toList.filterMap fun r => if r.ext == ext then some (unsafeCast r.entry) else none
+  let ofExt (rs : Array RecordEntry) : List α :=
+    rs.toList.filterMap fun r => if r.ext == ext then some (unsafeCast r.entry) else none
+  let (recent, held) := (ofExt recent, ofExt held)
   let n := recent.length
   let mut out ← records (e.top (e.size + n - e₀.size))
   if n == 0 then return out
-  let logged ← records recent
   let sorted (rs : Array (String × Array RecordEntry)) := (rs.map (·.1)).qsort (· < ·)
-  unless e₀.size ≥ n && sorted (← records (e₀.top n)) == sorted logged do
+  unless e₀.size ≥ n && sorted (← records (e₀.top n)) == sorted (← records recent) do
     throw <| IO.userError s!"meta layer: extension {ext}'s entries in the environment a frame began with do not end with those of the records logged since its command began"
-  for (r, _) in logged do
+  for (r, _) in ← records held do
     let some i := out.findIdx? (·.1 == r)
-      | throw <| IO.userError s!"meta layer: extension {ext}'s entries in a frame's environment lack a record logged since its command began: {r}"
+      | throw <| IO.userError s!"meta layer: extension {ext}'s entries in a frame's environment lack a record it holds: {r}"
     out := out.eraseIdx! i
   return out
 
 /-- The records of what `env` adds beyond `env₀` to the extensions named `changed`, each with the entries it holds of
 the extensions whose module states take the module's records (`decodedExtensions`); `recent` are the entries of the
-records logged since the command began (`addedRecords`). -/
-unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent : Array RecordEntry) :
+records logged since the command began and `held` those of them `env` holds (`addedRecords`). -/
+unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent held : Array RecordEntry) :
     IO (Array (String × Array RecordEntry)) := do
   if changed.isEmpty then return #[]
   let mut out := #[]
   -- The records Lean code added to scoped extension `ext` and to the persistent extension named `n`.
   let scopedRecords {α β σ} [Inhabited σ] (ext : ScopedEnvExtension α β σ)
       (records : List (ScopedEnvExtension.Entry α) → IO (Array (String × Array RecordEntry))) :=
-    addedRecords recent ext.ext.name (scopedEntries ext env₀) (scopedEntries ext env) records
+    addedRecords recent held ext.ext.name (scopedEntries ext env₀) (scopedEntries ext env) records
   let persistentRecords (n : Name) (records : List EnvExtensionEntry → IO (Array (String × Array RecordEntry))) := do
     let (e₀, e) ← persistentEntries env₀ env n
-    addedRecords recent n e₀ e records
+    addedRecords recent held n e₀ e records
   for (attr, ext) in ← simpSets do
     unless changed.contains ext.ext.name do continue
     out := out ++ (← scopedRecords ext fun es => return es.toArray.map fun entry =>
@@ -3043,7 +3053,7 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
       return (record [("simproc", nameToJson e.declName), ("set", nameToJson attr), ("post", toJson e.post),
         ("keys", toJson (e.keys.map keyToString)), ("scope", scope)], #[⟨ext.ext.name, unsafeCast added⟩]))
   if changed.contains classExtension.name then
-    out := out ++ (← addedRecords recent classExtension.name (.ofList (classExtension.getEntries env₀))
+    out := out ++ (← addedRecords recent held classExtension.name (.ofList (classExtension.getEntries env₀))
       (.ofList (classExtension.getEntries env)) fun es => return es.toArray.map fun entry =>
         (record [("class", nameToJson entry.name), ("outParams", toJson entry.outParams),
           ("outLevelParams", toJson entry.outLevelParams)], #[recordEntry classExtension.name entry]))
@@ -3256,13 +3266,13 @@ unsafe def unificationHintScopeViews (env₀ env : Environment) : Array (Nat × 
 
 /-- What the environment `env` of Lean code has beyond the module's `env₀` that the native elaborator takes up for a
 run the Lean code calls: the records of the entries `newRecords` finds in the extensions named `changed` (but the simp
-sets'), with the entries `recent` of the records logged since the command began; the records of every theorem and declaration to unfold a simp set's state in `env` has beyond its state in
+sets'), with the entries `recent` of the records logged since the command began and `held` those `env` holds; the records of every theorem and declaration to unfold a simp set's state in `env` has beyond its state in
 `env₀`, local, scoped and activated ones too; and the namespaces whose scoped entries `env` activated beyond `env₀`'s
 (`activateScoped`, as `open … in` does). -/
-unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) (recent : Array RecordEntry) : IO (Array String) := do
+unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) (recent held : Array RecordEntry) : IO (Array String) := do
   let sets ← simpSets
   let changed := changed.filter fun n => !sets.any (·.2.ext.name == n)
-  let mut out := (← newRecords env₀ env changed recent).map (·.1)
+  let mut out := (← newRecords env₀ env changed recent held).map (·.1)
   for (attr, ext) in sets do
     let s₀ := ext.getState env₀
     let s := ext.getState env
@@ -3511,6 +3521,27 @@ def nativeMetaTrace (ref : Syntax) (cls : Name) (msg : MessageData) (outcome sta
 
 def appendNativeMetaTraces (state : Core.State) (entries : Array TraceElem) : Core.State :=
   { state with traceState.traces := entries.foldl (·.push ·) state.traceState.traces }
+
+/-- Where `s`'s traces and messages stand when a realization begins, for `realizationOutput`. -/
+def realizationOutputStart (s : Core.State) : Nat × Nat :=
+  (s.traceState.traces.size, s.messages.unreported.size)
+
+/-- The traces and messages a realization that began at `start` added to `s`: its output, which every later request
+reports again, as `realizeValue` reports the realization's snapshot at each caller. -/
+def realizationOutput (s : Core.State) (start : Nat × Nat) : Array TraceElem × Array Message :=
+  (s.traceState.traces.toArray.extract start.1 s.traceState.traces.size,
+    s.messages.unreported.toArray.extract start.2 s.messages.unreported.size)
+
+/-- `s` with a memoized realization's output `out` reported again at `ctx`'s reference (`setAllDiagRanges`). -/
+def replayRealizationOutput (ctx : Core.Context) (s : Core.State) (out : Array TraceElem × Array Message) : Core.State :=
+  let ref := ctx.ref
+  let msgs := match ref.getPos?, ref.getTailPos? with
+    | some pos, some endPos => out.2.map fun (m : Message) =>
+      { m with pos := ctx.fileMap.toPosition pos, endPos := some (ctx.fileMap.toPosition endPos) }
+    | _, _ => out.2
+  { s with
+    traceState.traces := out.1.foldl (fun ts t => ts.push { t with ref }) s.traceState.traces
+    messages := msgs.foldl (·.add ·) s.messages }
 
 def flushNativeTraces (s : FrameSpec) (entries : Array TraceElem) : IO (Out Unit) :=
   runFrame s <| withOptions (fun _ => s.opts) do
@@ -3958,6 +3989,8 @@ def throwInterrupt : CoreM Unit := throwInterruptException
 def throwHeartbeats (moduleName : String) (max : Nat) : CoreM Unit :=
   Core.throwMaxHeartbeat (.mkSimple moduleName) `maxHeartbeats max
 def recordUnfoldAxiomOf (n : Name) : MetaM Unit := recordUnfoldAxiom n
+/-- The warning `checkExponent` logs for an exponent the native implementation refused. -/
+def warnExponent (n : Nat) : CoreM Unit := discard <| checkExponent n
 
 /-- `s` with `n` names drawn from its name generator, as Lean's implementation of an engine call would have. -/
 def advanceNGen (s : Core.State) (n : Nat) : Core.State :=

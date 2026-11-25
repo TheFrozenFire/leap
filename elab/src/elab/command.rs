@@ -231,6 +231,7 @@ impl<C: Core> Elab<C> {
     /// Lean's nested `elabCommand` returns after its deriving handlers. The next sibling or the
     /// Lean caller can immediately refer to their declarations, in the enclosing command's scope.
     pub(super) fn elab_nested_command(&mut self, stx: &Stx) -> R<()> {
+        let outer_records = self.begin_command_records();
         let outer = std::mem::take(&mut self.effects.commands);
         let info_start = self.info.trees.len();
         let result = self.elab_command(stx).and_then(|()| {
@@ -242,8 +243,15 @@ impl<C: Core> Elab<C> {
             Ok(())
         });
         self.effects.commands = outer;
+        self.command_records = outer_records;
         self.complete_command_info(info_start, &stx.to_syntax());
         result
+    }
+
+    /// A command begins, with the commands it elaborates next (its deriving handlers'): the records logged from now
+    /// on are its (`command_records`). The previous command's revision, for a nested command's caller.
+    pub(crate) fn begin_command_records(&mut self) -> usize {
+        std::mem::replace(&mut self.command_records, crate::elab::lean_meta::record_revision())
     }
 
     pub(super) fn queue_handler_command(&mut self, cmd: HandlerCommand) {
@@ -287,7 +295,6 @@ impl<C: Core> Elab<C> {
         // outside any declaration (`declName?` none); declarations enter them (`elabDeclaration`).
         self.set_exporting(self.command_exporting);
         self.decl_name = Name::ANON;
-        let outer_records = std::mem::replace(&mut self.command_records, crate::elab::lean_meta::record_revision());
         // Each command lifts term elaboration into a fresh Meta.State, even when it declares no constants.
         self.m.reset_command_caches();
         // A command of the file sees no auxiliary declaration of an earlier command's overlay, as a declaration starts
@@ -317,7 +324,6 @@ impl<C: Core> Elab<C> {
             }),
             |_, cs| super::info_tree::Tree::Context(super::info_tree::Context::Command, Box::new(super::info_tree::Tree::Node(super::info_tree::Info::Command { elaborator: el, stx: s }, cs))),
         );
-        self.command_records = outer_records;
         self.commands_running -= 1;
         let traces = std::mem::replace(&mut self.traces, outer_traces);
         self.flush_traces(&reference, traces)?;
@@ -524,6 +530,7 @@ impl<C: Core> Elab<C> {
         self.realized_by.clear();
         self.realized_consts.clear();
         self.held_realizations.clear();
+        self.held_records.clear();
         self.file_namespaces.clear();
         self.new_namespaces.clear();
         self.new_entries.clear();

@@ -36,7 +36,7 @@ fn extension_versions_live_with_their_environments_and_release_nested_branches()
     let mut exts = Exts::default();
     let state = mk_string("shared extension state");
     inc(state);
-    let mut states = im::HashMap::new();
+    let mut states = ExtensionStates::default();
     states.insert(0, State(state));
     let first = exts.push_version(states.clone(), 0);
     let first_index = exts_version(first).unwrap();
@@ -50,7 +50,7 @@ fn extension_versions_live_with_their_environments_and_release_nested_branches()
     exts.collect_versions();
     assert!(exts.versions[first_index - 1].is_empty());
     assert_eq!(exts.versions[second_index - 1][&0].0, state);
-    let mut nested = im::HashMap::new();
+    let mut nested = ExtensionStates::default();
     nested.insert(1, State(mk(0, &[second], 0)));
     let outer = exts.push_version(nested, 0);
     let outer_index = exts_version(outer).unwrap();
@@ -82,7 +82,7 @@ fn owned_extension_updates_reuse_unique_versions_and_preserve_shared_branches() 
         }
         let ext = mk(0, &[bx(7), bx(0), bx(0)], 0);
         let first = mk_string("first"); inc(first);
-        let mut states = im::HashMap::new(); states.insert(7, State(first));
+        let mut states = ExtensionStates::default(); states.insert(7, State(first));
         let original = rt.host.exts.push_version(states, 0);
         let next = mk_string("next"); inc(next);
         let unique = rt.call(set, &[bx(0) as u64, ext as u64, original as u64, next as u64]).unwrap() as O;
@@ -234,7 +234,7 @@ fn declaration_reset_releases_only_dead_extension_versions() {
     // Keep a reference outside the environment so the last map release is observable.
     let root = mk(0, &[lean_rt::prims::array::mk_array(&[bx(7); 64])], 0);
     inc(root);
-    let mut first = im::HashMap::new();
+    let mut first = ExtensionStates::default();
     first.insert(3, State(root));
     let mut exts = Exts::default();
     let dead = exts.push_version(first.clone(), 0);
@@ -263,10 +263,10 @@ fn declaration_reset_releases_only_dead_extension_versions() {
 #[test]
 fn extension_version_slots_are_reused_only_after_the_last_reference_dies() {
     let mut exts = Exts::default();
-    let live = exts.push_version(im::HashMap::new(), 0);
+    let live = exts.push_version(ExtensionStates::default(), 0);
     let live_index = exts_version(live).unwrap();
     for _ in 0..1000 {
-        let version = exts.push_version(im::HashMap::new(), 0);
+        let version = exts.push_version(ExtensionStates::default(), 0);
         let index = exts_version(version).unwrap();
         assert_ne!(index, live_index);
         assert_eq!(exts.version_scopes[index - 1], 0);
