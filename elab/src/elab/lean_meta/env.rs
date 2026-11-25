@@ -517,7 +517,7 @@ pub struct Exts {
     version_records: Vec<Marks>,
     /// Each extension's `PersistentEnvExtension` and name when its states take the module's records (`decoded`), by
     /// extension index.
-    record_takers: FxHashMap<usize, Option<(O, std::rc::Rc<str>)>>,
+    record_takers: FxHashMap<usize, Option<(State, std::rc::Rc<str>)>>,
     dead_versions: std::rc::Rc<std::cell::RefCell<Vec<usize>>>,
     retired_objects: std::rc::Rc<std::cell::RefCell<Vec<O>>>,
     /// The imports of each module's environment, with its header.
@@ -3755,17 +3755,19 @@ fn sync_version<C: Core>(rt: &mut Rt<H<C>>, v: usize) -> R<()> {
 }
 
 /// Extension `i`'s `PersistentEnvExtension` and name when its states take the module's records (`decoded`).
+/// The descriptor (borrowed) lives as long as the cache, which holds it.
 fn record_taker<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<(O, std::rc::Rc<str>)>> {
-    if let Some(known) = rt.host.exts.record_takers.get(&i) { return Ok(known.clone()); }
+    if let Some(known) = rt.host.exts.record_takers.get(&i) { return Ok(known.as_ref().map(|(p, name)| (p.0, name.clone()))); }
     let taker = match persistent_ext(rt, i)? {
         Some(p) => {
             let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
-            (super::file_build() && decoded(rt, &name)?).then(|| (p, name.into()))
+            (super::file_build() && decoded(rt, &name)?).then(|| (State::retain(p), std::rc::Rc::<str>::from(name)))
         }
         None => None,
     };
-    rt.host.exts.record_takers.insert(i, taker.clone());
-    Ok(taker)
+    let out = taker.as_ref().map(|(p, name)| (p.0, name.clone()));
+    rt.host.exts.record_takers.insert(i, taker);
+    Ok(out)
 }
 
 /// The entries (borrowed) of the extension named `name` (borrowed) among the `RecordEntry`s `es` (borrowed; an
