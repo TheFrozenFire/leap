@@ -61,7 +61,7 @@ build() {
   run_on 2400 "$1" <<'EOF'
 [ ! -e /home/agent/.remote-env ] || . /home/agent/.remote-env
 export RUSTFLAGS=-Ctarget-cpu=x86-64-v3
-cd "$1/elab" && cargo build --release -q && (cd lean-meta && lake build -q) && { [ ! -e native.sh ] || ./native.sh; }
+cd "$1/elab" && cargo build --profile measure -q && (cd lean-meta && lake build -q) && { [ ! -e native.sh ] || ./native.sh target/measure/leap-elab; }
 EOF
 }
 build "$tree" > "$out/build.log" 2>&1 || exit 3
@@ -131,11 +131,11 @@ if ! "$partsh" "$tree" "$out" "$part" ${modules//,/ }; then
   esac
 fi
 if [ "$part" = term ] && grep -q 'rebuild it with build-meta' "$out/term.log"; then
-  snap=$snaps/$(md5sum < "$tree/elab/target/release/leap-elab" | cut -c1-16)
+  snap=$snaps/$(md5sum < "$tree/elab/target/measure/leap-elab" | cut -c1-16)
   if [ ! -d "$snap" ]; then
     rm -rf "$snaps"; mkdir -p "$snaps"
     cp -a /home/agent/code/leap-scratch/snap/mathlib "$snap.tmp"
-    "$tree/elab/target/release/leap-elab" build-meta /home/agent/code/leap-scratch/term-elab/meta "$snap.tmp"
+    "$tree/elab/target/measure/leap-elab" build-meta /home/agent/code/leap-scratch/term-elab/meta "$snap.tmp"
     mv "$snap.tmp" "$snap"
   fi
   rm -rf "$out/term"
