@@ -530,6 +530,8 @@ pub struct Exts {
     extra_owners: FxHashMap<NameKey, usize>,
     /// The build modules whose IR (`declMapExt` entries) declares each name, in the order they were added.
     build_ir_owners: FxHashMap<NameKey, Vec<ModuleId>>,
+    /// The IR declarations the build's finished modules export, by name.
+    build_ir: FxHashMap<String, State>,
     /// Changes of `build_ir_owners` and of the modules' headers, which `lean_module_idx` answers from.
     owners_revision: usize,
     /// `lean_module_idx`'s answers by native name, with the module, view and owners revision they hold for.
@@ -725,7 +727,7 @@ impl Exts {
             "scopedFinalized": self.scoped_imports.values().map(|i| i.finalized.len()).sum::<usize>(),
             "orderedEntries": self.ordered_entries.len(), "irStates": self.ir_states.len(),
             "entrySources": self.entry_sources.len(),
-            "buildIRModules": self.build_ir_owners.len(), "buildData": self.build_data.len()})
+            "buildIRModules": self.build_ir.len(), "buildData": self.build_data.len()})
     }
     /// Retain the immutable dependency folds. Live environments own any project states they still need;
     /// another import view can replay its project entries over the dependency prefix.
@@ -3427,10 +3429,7 @@ fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], op: crate::kernel::Op) ->
         Ok(crate::kernel::Answer::Whnf(e)) => mk(1, &[expr(&mut rt.host, e).into_raw()], 0) as u64,
         Ok(crate::kernel::Answer::IsDefEq(b)) => mk(1, &[bx(usize::from(b))], 0) as u64,
         Err(e) => {
-            let text = match e {
-                crate::meta::Ex::Error(s) => s.into_text(),
-                e => format!("{e:?}"),
-            };
+            let text = super::messages::ex_text(rt, &e);
             let ex = super::kernel_exception::exception_object(rt, None, &text)?;
             mk(0, &[ex], 0) as u64
         }
@@ -4648,6 +4647,11 @@ fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, memo: &mut FxHashMap<Na
     Ok(axs)
 }
 
+/// The IR declaration named `n` (borrowed) that a finished build module exports.
+pub fn build_ir_decl<C: Core>(rt: &Rt<H<C>>, n: O) -> Option<O> {
+    rt.host.exts.build_ir.get(&lean_rt::name::name_string(n)).map(|d| d.0)
+}
+
 /// How build module `module`'s IR (its exported `.ir` entries, `exportIREntries`) differs from stock's `.ir` of the
 /// module: the IR declarations (`declMapExt`, by name) stock has that ours lacks, ours has that stock lacks, and those
 /// both have that differ, and the other extensions whose entries differ. Empty when they are the same Lean objects
@@ -4898,6 +4902,8 @@ pub fn add_stand_in_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) {
 }
 
 /// Build module `module`'s IR entries (by extension) for its importers, and the owners of its IR declarations' names.
+/// Its IR declarations are also found by name, for the interpreter running a closure that an earlier module's
+/// initializers registered in the build's process ([`build_ir_decl`]).
 fn add_module_ir<C: Core>(rt: &mut Rt<H<C>>, module: &str, entries: FxHashMap<String, O>) {
     let id = rt.host.exts.intern_module(module);
     if let Some(&decls) = rt.host.exts.module_ir_entries.get(module).and_then(|old| old.get("Lean.IR.declMapExt")) {
@@ -4911,6 +4917,7 @@ fn add_module_ir<C: Core>(rt: &mut Rt<H<C>>, module: &str, entries: FxHashMap<St
     if let Some(&decls) = entries.get("Lean.IR.declMapExt") {
         for k in 0..unsafe { array_size(decls) } {
             let d = unsafe { array_get(decls, k) };
+            rt.host.exts.build_ir.entry(lean_rt::name::name_string(unsafe { ctor_get(d, 0) })).or_insert_with(|| State::retain(d));
             rt.host.exts.build_ir_owners.entry(NameKey(unsafe { ctor_get(d, 0) })).or_default().push(id);
         }
     }
@@ -4919,6 +4926,13 @@ fn add_module_ir<C: Core>(rt: &mut Rt<H<C>>, module: &str, entries: FxHashMap<St
 }
 
 /// The value of an `IO` result (consumed), or a trap with its error.
+/// Run the Lean function `f` of an `IO` (`EStateM`) type on `args`: its value (owned), or its `IO.Error` as a trap
+/// naming `what`. Host code reads a Lean IO function's result only through this, never the result's fields.
+pub(super) fn call_io<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64], what: &str) -> R<O> {
+    let out = rt.call(f, args)? as O;
+    est_value(rt, out, what)
+}
+
 pub(super) fn est_value<C: Core>(rt: &mut Rt<H<C>>, out: O, what: &str) -> R<O> {
     unsafe {
         if tag(out) != 0 {
@@ -5532,7 +5546,7 @@ fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<()> {
             continue;
         }
         let loaded = match find(rt, env, m)? {
-            Some(d) if env != module_env && find(rt, module_env, m)?.map(dec).is_none() => {
+            Some(d) if env != module_env && build_ir_decl(rt, m).is_none() && find(rt, module_env, m)?.map(dec).is_none() => {
                 mark_persistent(d);
                 rt.replace_decl(d);
                 true
@@ -5826,10 +5840,7 @@ fn add_decl_to<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64> 
             Ok(mk(1, &[out], 0) as u64)
         }
         Err(e) => {
-            let text = match e {
-                crate::meta::Ex::Error(s) => s.into_text(),
-                e => format!("{e:?}"),
-            };
+            let text = super::messages::ex_text(rt, &e);
             let report = rt.elab().m.take_kernel_report();
             let ex = super::kernel_exception::exception_object(rt, report.as_ref(), &text)?;
             Ok(mk(0, &[ex], 0) as u64)
@@ -5845,7 +5856,7 @@ fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type's parameter count");
     };
     if let Err(e) = super::boundary::commit_command_aux(rt, a[2] as O, a[3] as O)? {
-        return super::boundary::meta_error(rt, &format!("{e:?}"));
+        return super::boundary::ex_error(rt, e);
     }
     match rt.elab().add_lean_inductive(lparams, nparams, types, unsafe_) {
         Ok(names) => {
@@ -5853,10 +5864,7 @@ fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
         }
         Err(e) => {
-            let msg = match e {
-                crate::meta::Ex::Error(s) => s.into_text(),
-                e => format!("{e:?}"),
-            };
+            let msg = super::messages::ex_text(rt, &e);
             super::boundary::meta_error(rt, &msg)
         }
     }
@@ -5886,10 +5894,7 @@ fn mk_cases_on<C: Core>(rt: &mut Rt<H<C>>, decl_name: O) -> R<u64> {
             mk(1, &[mk(1, &[v], 0)], 0) as u64
         }
         Err(e) => {
-            let msg = match e {
-                crate::meta::Ex::Error(s) => s.into_text(),
-                e => format!("{e:?}"),
-            };
+            let msg = super::messages::ex_text(rt, &e);
             mk(0, &[mk(12, &[mk_string(&msg)], 0)], 0) as u64
         }
     })
@@ -6073,7 +6078,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         // The auxiliary declarations the native elaborator made for the command's Lean code so far are in Lean's
         // environment already, as Lean's `addDecl` of an auxiliary lemma or matcher puts them there.
         if let Err(e) = super::boundary::commit_command_aux(rt, a[2] as O, state)? {
-            return super::boundary::meta_error(rt, &format!("{e:?}"));
+            return super::boundary::ex_error(rt, e);
         }
         let force = a[1] & 1 != 0;
         let env = unsafe { ctor_get(*cell_val(state), 0) };
@@ -6126,10 +6131,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             Ok(())
         })();
         if let Err(e) = result {
-            let msg = match e {
-                crate::meta::Ex::Error(s) => s.into_text(),
-                e => format!("{e:?}"),
-            };
+            let msg = super::messages::ex_text(rt, &e);
             if let Some((report, recovered)) = refused {
                 if let Some(name) = recovered {
                     added_constants(rt, &[name], state);

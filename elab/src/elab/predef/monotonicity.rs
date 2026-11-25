@@ -84,7 +84,7 @@ impl<C: Core> Elab<C> {
         let e = self.const_fresh(n);
         let cfg = crate::elab::tactic::ApplyConfig { synth_assigned_instances: false, ..Default::default() };
         self.apply_core_cfg(g, e, cfg, crate::meta::ApplySubject::Constant).map_err(|ex| match ex {
-            Ex::Error(m) => Ex::Error(format!("Could not apply {c}:\n{m}").into()),
+            Ex::Error(m) => Ex::Error(format!("Could not apply {c}:\n{}", self.error_text(&m)).into()),
             ex => ex,
         })
     }
