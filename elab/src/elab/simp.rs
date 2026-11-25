@@ -2099,7 +2099,7 @@ impl<C: Core> Elab<C> {
         if let E::Let(_, _, _, _, true) = self.m.st_ref().get(e) {
             return self.simp_have_telescope(ctx, e);
         }
-        let e2 = if ctx.cfg.let_to_have { self.let_to_have(e)? } else { e };
+        let e2 = if ctx.cfg.let_to_have { self.m.let_to_have(e)? } else { e };
         if let E::Let(_, _, _, _, true) = self.m.st_ref().get(e2) {
             return self.simp_have_telescope(ctx, e2);
         }

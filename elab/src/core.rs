@@ -451,6 +451,8 @@ pub trait Core: 'static {
     fn get_level(&mut self, ty: Expr) -> R<Level>;
     fn is_type(&mut self, e: Expr) -> bool;
     fn is_type_correct(&mut self, e: Expr) -> bool;
+    /// Lean's `Meta.letToHave`.
+    fn let_to_have(&mut self, e: Expr) -> R<Expr>;
     fn is_class(&mut self, ty: Expr) -> Option<Name>;
     fn fun_info(&mut self, f: Expr, nargs: usize) -> FunInfo;
     fn instantiate_mvars(&mut self, e: Expr) -> Expr;
@@ -1399,6 +1401,9 @@ impl Core for Meta {
     }
     fn is_type_correct(&mut self, e: Expr) -> bool {
         Meta::is_type_correct(self, e)
+    }
+    fn let_to_have(&mut self, e: Expr) -> R<Expr> {
+        Meta::let_to_have(self, e)
     }
     fn is_class(&mut self, ty: Expr) -> Option<Name> {
         Meta::is_class(self, ty)

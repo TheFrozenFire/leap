@@ -237,7 +237,7 @@ impl<C: Core> Elab<C> {
         } else {
             None
         };
-        let ty = self.let_to_have(ty)?;
+        let ty = self.m.let_to_have(ty)?;
         if let Some(value) = proof {
             self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
         } else {
@@ -257,7 +257,7 @@ impl<C: Core> Elab<C> {
             let lhs = self.m.st().apps(head, &xs);
             let eq = self.mk_eq(lhs, rhs)?;
             let ty = self.m.mk_forall(&xs, eq)?;
-            let ty = self.let_to_have(ty)?;
+            let ty = self.m.let_to_have(ty)?;
             let proof = self.mk_eq_refl(lhs)?;
             Ok((ty, self.m.mk_lambda(&xs, proof)?))
         })();
@@ -279,7 +279,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn realize_unfold_eq_statement(&mut self, p: &super::PreDef) -> R<()> {
         let name = self.eq_like_name(p.name, "eq_def");
         let (ty, rfl) = self.unfold_eq_type(p.name, &p.lparams, p.value, false)?;
-        let ty = self.let_to_have(ty)?;
+        let ty = self.m.let_to_have(ty)?;
         self.realize_eqn(name, p.lparams.clone(), ty, rfl);
         Ok(())
     }

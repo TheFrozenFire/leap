@@ -19,13 +19,16 @@ pub(crate) enum Class {
     AssignCheckTypes,
     AssignBeforeMkLambda,
     AssignTypeError,
+    LetToHave,
+    LetToHaveDebug,
 }
 
 impl Class {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 16] = [
         Self::Synth, Self::Apply, Self::Instances, Self::TryResolve, Self::Answer,
         Self::Resume, Self::UnusedArgs, Self::NewAnswer, Self::Cache, Self::Pending,
         Self::Assign, Self::AssignCheckTypes, Self::AssignBeforeMkLambda, Self::AssignTypeError,
+        Self::LetToHave, Self::LetToHaveDebug,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -44,6 +47,8 @@ impl Class {
             Self::AssignCheckTypes => "Meta.isDefEq.assign.checkTypes",
             Self::AssignBeforeMkLambda => "Meta.isDefEq.assign.beforeMkLambda",
             Self::AssignTypeError => "Meta.isDefEq.assign.typeError",
+            Self::LetToHave => "Meta.letToHave",
+            Self::LetToHaveDebug => "Meta.letToHave.debug",
         }
     }
 
