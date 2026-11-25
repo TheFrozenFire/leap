@@ -155,6 +155,7 @@ impl<C: Core> Elab<C> {
     /// `msg` with the declarations of the metavariables `context` in the message's metavariable context, as a
     /// message made under their `withContext` has them.
     pub(crate) fn msg_about(&mut self, data: crate::meta::msg_data::MsgData, context: Vec<u32>) -> MessageData {
+        data.for_each_captured(&mut |msg| { self.error_text(msg); });
         let m = &self.m;
         let mut text = String::new();
         data.render(&mut |e| crate::pp::pp(m, e, 8), m.st_ref(), &mut text);
@@ -214,7 +215,10 @@ impl<C: Core> Elab<C> {
     }
 
     pub(crate) fn log_lint(&mut self, option: crate::name::Name, reference: &Syntax, msg: MessageData) -> R<()> {
-        let msg = if msg.structure().is_some() || msg.deferred().is_some() { msg } else { self.structured_message(msg.into_text(), crate::meta::Msg::Text) };
+        let msg = match msg.formatted() {
+            Some(text) if msg.structure().is_none() && msg.deferred().is_none() => self.structured_message(text.to_owned(), crate::meta::Msg::Text),
+            _ => msg,
+        };
         self.emit_message(reference, Severity::Warning, msg, Some(option))
     }
 
