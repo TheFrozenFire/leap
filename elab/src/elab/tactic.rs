@@ -893,14 +893,22 @@ impl<C: Core> Elab<C> {
                 let t = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), t]);
                 let mut main = vec![self.main_goal(goals)?];
                 self.tac_refine(&t, &mut main)?;
-                // `case body => tacs`: the goal tagged `body`.
+                // `case body =>%byTk with_annotate_state byTk (tacs)`, the `case` syntax at `by` (`withRef byTk`): the
+                // goal tagged `body`, untagged, closed by the tactics or admitted with their unsolved goals reported
+                // from `by` to the end of the tactics (`withCaseRef arr tac <| closeUsingOrAdmit`).
                 let i = self.find_tag(&main, body_id).ok_or_else(|| crate::meta::Ex::Error("Case tag `body` not found.".into()))?;
-                let mut gs = vec![main.remove(i)];
-                self.eval_tactic(&decl.arg(4).arg(1), &mut gs)?;
-                self.prune(&mut gs);
-                if !gs.is_empty() {
-                    return self.throw_msg(crate::md!["unsolved goals\n", MsgData::goals(&gs)]);
-                }
+                let g = main.remove(i);
+                self.m.set_mvar_user_name(g, Name::ANON);
+                let (by_tk, tacs) = (decl.arg(4).arg(0), decl.arg(4).arg(1));
+                let at_by = Syntax(by_tk.0.clone(), by_tk.synth_info());
+                let case_tokens = Syntax::node(self.k.null, vec![at_by.clone(), at_by.clone()]);
+                let case_ref = Syntax::node(self.k.null, vec![at_by, by_tk.clone(), tacs.clone()]);
+                let annotate = self.m.n("Lean.Parser.Tactic.withAnnotateState");
+                let case = self.k.tactic_case;
+                let mut gs = vec![g];
+                self.with_ref(&case_ref, |me| me.close_using_or_admit(&mut gs, |me, gs| {
+                    me.with_tactic_info(&case_tokens, case, gs, |me, gs| me.with_tactic_info(&by_tk, annotate, gs, |me, gs| me.eval_tactic(&tacs, gs)))
+                }))?;
                 // `refine_lift`'s `rotate_right`: the main goal first.
                 if !main.is_empty() { main.rotate_right(1); }
                 goals.splice(0..1, main);
