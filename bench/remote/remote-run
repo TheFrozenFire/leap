@@ -100,6 +100,7 @@ hold_until_idle() {
     lease_log release "$vm" "${LEASE_SLOT:-0}"
   ) > /dev/null 2>&1 &
   exec {LEASE_FD}>&-
+  lease_key_release
 }
 finish() {
   local status=$?
