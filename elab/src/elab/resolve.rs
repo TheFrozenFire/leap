@@ -200,7 +200,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `withAuxDecl`: `x` is the local of the declaration `full` (`LocalDeclKind.auxDecl`, its full name in
     /// `auxDeclToFullName`).
     pub(super) fn register_aux_decl(&mut self, x: u32, full: Name) {
-        self.m.set_local_kind(x, crate::meta::LocalKind::AuxDecl);
+        self.m.set_local_kind(x, crate::meta::LocalKind::AuxDecl(Some(full)));
         std::rc::Rc::make_mut(&mut self.aux_rec_decls).push((x, full));
     }
 
