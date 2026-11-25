@@ -711,8 +711,8 @@ impl<C: Core> Elab<C> {
             hty = self.mk_eq(l, r)?;
         }
         let Some((_, a, b)) = self.match_eq(hty) else { return err("injection: equality expected") };
-        // Recognize literals before WHNF can unfold their instance projections.
-        let (Some(ac), Some(bc)) = (self.ctor_app_pub(a), self.ctor_app_pub(b)) else {
+        // `isConstructorApp'?` of each side.
+        let (Some((ac, _)), Some((bc, _))) = (self.ctor_args(a), self.ctor_args(b)) else {
             return err("injection: equality of constructor applications expected");
         };
         let (nparams, nfields) = match self.m.const_kind(ac) {
