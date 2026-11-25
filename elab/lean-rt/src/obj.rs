@@ -272,14 +272,17 @@ fn release_empty_chunks(f: &mut Free) -> usize {
         }).count();
         if empty == 0 { return 0; }
         // Unlink every cell of an empty chunk before returning any chunk to the allocator.
-        for head in &mut f.heads {
+        for (_class, head) in f.heads.iter_mut().enumerate() {
             let mut link = head as *mut *mut u8;
-            let mut cell = *head;
+            let _list = link;
+            let mut cell = *link;
             while !cell.is_null() {
                 let next = *(cell as *const *mut u8);
                 let chunk = (cell as usize & !(chunk_size - 1)) as *mut Chunk;
                 if (*chunk).owner == f.owner && (*chunk).free == (*chunk).used {
                     *link = next;
+                    #[cfg(feature = "heap-check")]
+                    if link != _list { heap_check::relinked(link as *mut u8, _class); }
                 } else {
                     link = cell as *mut *mut u8;
                 }
@@ -329,6 +332,63 @@ pub fn set_heartbeats(n: u64) {
     FREE.with(|f| unsafe { (*f.get()).beats = n })
 }
 
+/// Under `heap-check`: the integrity of the small-object free lists. A free cell of `8 * class` bytes, `class` at least 2,
+/// holds after its link a check word of its address and link, and [`heap_check::FILL`] in its other words.
+#[cfg(feature = "heap-check")]
+pub mod heap_check {
+    const KEY: usize = 0x9e37_79b9_7f4a_7c15;
+    pub const FILL: usize = 0xf7ee_f7ee_f7ee_f7ee;
+
+    fn check_word(cell: usize, next: usize) -> usize {
+        next ^ cell.rotate_left(17) ^ KEY
+    }
+
+    unsafe fn holds_free_marks(cell: *mut u8, class: usize) -> bool {
+        let w = cell as *const usize;
+        unsafe { *w.add(1) == check_word(cell as usize, *w) && (2..class).all(|i| *w.add(i) == FILL) }
+    }
+
+    #[cold]
+    fn report(what: &str, cell: *mut u8, class: usize) -> ! {
+        let w = cell as *const usize;
+        let words: Vec<String> = (0..class.min(16)).map(|i| format!("{:#018x}", unsafe { *w.add(i) })).collect();
+        eprintln!("heap-check: a free cell of {} bytes at {cell:?} {what}; its words: {}\nin {}:\n{}", 8 * class,
+            words.join(" "), crate::segv::frames(), std::backtrace::Backtrace::force_capture());
+        std::process::abort()
+    }
+
+    /// Before `cell` of `8 * class` bytes joins a free list: it is not free already.
+    pub unsafe fn freeing(cell: *mut u8, class: usize) {
+        if class >= 2 && unsafe { holds_free_marks(cell, class) } {
+            report("is freed again", cell, class);
+        }
+    }
+
+    /// `cell`, of `8 * class` bytes, is free with the link it now holds.
+    pub unsafe fn mark(cell: *mut u8, class: usize) {
+        if class < 2 { return; }
+        let w = cell as *mut usize;
+        unsafe {
+            *w.add(1) = check_word(cell as usize, *w);
+            for i in 2..class { *w.add(i) = FILL; }
+        }
+    }
+
+    /// `cell`, of `8 * class` bytes, leaves its free list: it holds what freeing it left.
+    pub unsafe fn taking(cell: *mut u8, class: usize) {
+        if class >= 2 && !unsafe { holds_free_marks(cell, class) } {
+            report("was written after it was freed", cell, class);
+        }
+    }
+
+    /// `cell`, of `8 * class` bytes, links to another cell now: its check word follows.
+    pub unsafe fn relinked(cell: *mut u8, class: usize) {
+        if class < 2 { return; }
+        let w = cell as *mut usize;
+        unsafe { *w.add(1) = check_word(cell as usize, *w) }
+    }
+}
+
 #[inline(always)]
 unsafe fn raw_alloc(sz: usize) -> O {
     if sz > SMALL {
@@ -340,6 +400,8 @@ unsafe fn raw_alloc(sz: usize) -> O {
         f.beats += 1;
         let h = f.heads[c];
         if !h.is_null() {
+            #[cfg(feature = "heap-check")]
+            heap_check::taking(h, c);
             f.heads[c] = *(h as *mut *mut u8);
             return h as O;
         }
@@ -423,9 +485,13 @@ unsafe fn raw_free(o: O, sz: usize) {
             return;
         }
         let c = (sz + 7) / 8;
+        #[cfg(feature = "heap-check")]
+        heap_check::freeing(o as *mut u8, c);
         FREE.with(|f| {
             let f = &mut *f.get();
             *(o as *mut *mut u8) = f.heads[c];
+            #[cfg(feature = "heap-check")]
+            heap_check::mark(o as *mut u8, c);
             f.heads[c] = o as *mut u8;
         });
     }

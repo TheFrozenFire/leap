@@ -43,13 +43,12 @@ const APP_DATA: u32 = std::mem::offset_of!(NativeCtx, app_data) as u32;
 const HEADS: u32 = std::mem::offset_of!(NativeCtx, heads) as u32;
 const BEATS: u32 = std::mem::offset_of!(NativeCtx, beats) as u32;
 const EXPR_APP: u32 = std::mem::offset_of!(NativeCtx, expr_app) as u32;
-const INC: u32 = std::mem::offset_of!(NativeCtx, inc) as u32;
 const LIVE: u32 = std::mem::offset_of!(NativeCtx, live) as u32;
+const POP_CHECK: u32 = std::mem::offset_of!(NativeCtx, pop_check) as u32;
 
-/// Code for a runtime that checks reference counts (`rc-check`, [`lean_rt::native::CHECKED`]): every reference count
-/// operation and allocation goes to the runtime's, an object's liveness is checked before native code reads or writes
-/// its header or fields and at function entry, and calls that the interpreter would check (primitives and every
-/// function the inline forms replace) go through the runtime.
+/// Code for a runtime that checks reference counts (`rc-check`, [`lean_rt::native::CHECKED`]): the same code, inline
+/// forms, counting and allocation included, with an object's liveness checked before native code changes its count,
+/// reads or writes its header or fields, and at function entry.
 const CHECKED: bool = lean_rt::native::CHECKED;
 
 const MAX_SMALL_NAT: u64 = (usize::MAX >> 1) as u64;
@@ -125,9 +124,6 @@ impl Form {
 /// whatever implements them; the forms on objects mirror the runtime's primitives of the name, and the functions must
 /// take their arguments as [`Form::rule`] says.
 fn inline_form(name: &str, nargs: usize) -> Option<Form> {
-    if CHECKED {
-        return None;
-    }
     match name {
         "String.decEq" if nargs == 2 => return Some(Form::StrEq),
         "String.Pos.Raw.next" | "String.Internal.next" if nargs == 2 => return Some(Form::StrNext),
@@ -331,19 +327,11 @@ impl Fun<'_> {
         a
     }
     fn inc_n(&mut self, o: &str, n: u32) {
-        if CHECKED {
-            let f = self.rt_fn(INC);
-            self.line(&format!("call void {f}(i64 {o}, i32 {n})"));
-            return;
-        }
+        self.live(o);
         self.line(&format!("call void @lean_inc(i64 {o}, i32 {n})"));
     }
     fn dec(&mut self, o: &str) {
-        if CHECKED {
-            let f = self.rt_fn(FREE);
-            self.line(&format!("call void {f}(i64 {o})"));
-            return;
-        }
+        self.live(o);
         self.line(&format!("call void @lean_dec(ptr %ctx, i64 {o})"));
     }
     /// With [`CHECKED`], that `o` (an object or a scalar) is not freed.
@@ -476,7 +464,7 @@ impl Fun<'_> {
             me.line(&format!("{o} = call i64 {f}(i64 {tag}, i64 {objs}, i64 {scalars})"));
             o
         };
-        if CHECKED || sz > lean_rt::obj::SMALL_BYTES as u64 {
+        if sz > lean_rt::obj::SMALL_BYTES as u64 {
             return slow_call(self);
         }
         let hp = self.t();
@@ -492,6 +480,12 @@ impl Fun<'_> {
         let (fast, slow, done) = (self.l(), self.l(), self.l());
         self.line(&format!("br i1 {none}, label %{slow}, label %{fast}, !prof !0"));
         self.begin(&fast);
+        if lean_rt::native::HEAP_CHECK {
+            let f = self.rt_fn(POP_CHECK);
+            let w = self.t();
+            self.line(&format!("{w} = ptrtoint ptr {cell} to i64"));
+            self.line(&format!("call void {f}(i64 {w}, i64 {})", sz / 8));
+        }
         let next = self.t();
         self.line(&format!("{next} = load ptr, ptr {cell}"));
         self.line(&format!("store ptr {next}, ptr {list}"));

@@ -11,6 +11,10 @@ pub const PRIM_BIT: u64 = 1 << 63;
 /// (`lean-native`), its libraries kept apart from the others by the compiler's hash.
 pub const CHECKED: bool = cfg!(feature = "rc-check");
 
+/// Whether this runtime checks its free lists (`heap-check`): native code for it checks each cell it takes from one
+/// (`NativeCtx::pop_check`), its libraries kept apart from the others by the compiler's hash.
+pub const HEAP_CHECK: bool = cfg!(feature = "heap-check");
+
 /// The version of the descriptor layout and of the native calling convention; a library of another is refused.
 pub const VERSION: u64 = 10;
 
@@ -78,13 +82,15 @@ pub struct NativeCtx {
     pub beats: *mut u64,
     /// `expr_app(ctx, f, a)`: `Expr.app._override` on owned arguments ([`crate::interp::Rt::expr_app`]), for those of the host.
     pub expr_app: unsafe extern "C" fn(*mut NativeCtx, Obj, Obj) -> u64,
-    /// `inc(o, n)` and `live(o)`: the runtime's `inc_n` and `check_live`, which [`CHECKED`] code calls for every
-    /// reference count increment and before it reads or writes an object.
-    pub inc: unsafe extern "C" fn(Ref<'_>, u32),
+    /// `live(o)`: the runtime's `check_live`, which [`CHECKED`] code calls before it changes an object's count or
+    /// reads or writes the object.
     pub live: unsafe extern "C" fn(Ref<'_>),
     /// `name_eq(a, b)`: `Name.beq` of two names of the same cached hash, which the code of the form compares inline
     /// otherwise.
     pub name_eq: unsafe extern "C" fn(Ref<'_>, Ref<'_>) -> u64,
+    /// `pop_check(cell, class)`: under [`HEAP_CHECK`], that the cell of `8 * class` bytes native code takes from its
+    /// free list holds what freeing it left (`obj::heap_check`).
+    pub pop_check: unsafe extern "C" fn(u64, u64),
 }
 
 /// A function's native code: the entry native code calls (`tailcc`, the context then the arguments as words) and the
