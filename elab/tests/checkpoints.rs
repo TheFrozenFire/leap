@@ -1006,3 +1006,10 @@ fn grind_and_simp_share_aux_lemmas() {
     let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
     assert_eq!(messages, include_str!("fixtures/inverted_aux_lemmas.messages"));
 }
+
+/// A constant's `FunInfo` is the environment's, made in a fresh `Meta.Context` (`realizeValue`): the caller's
+/// unfolding predicate does not hide a `Decidable` instance parameter behind `DecidableLT`.
+#[test]
+fn fun_info_of_a_constant_is_made_in_a_fresh_context() {
+    check_project(&[("CompPoly", include_str!("fixtures/fun_info_default_context.lean"))]);
+}
