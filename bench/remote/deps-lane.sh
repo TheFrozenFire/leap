@@ -42,11 +42,13 @@ part() {
   done
   echo "$p: exit $s, $(( $(date +%s) - t )) s" >> "$out/timing.txt"
 }
-part core REMOTE_EXCLUSIVE=1 &
+# Core and Lean build in one lane: in lanes, the kernel worker runs out of memory on Init.Data.UInt.Lemmas, even on
+# 32 GB, and blocks everything after it.
+part core REMOTE_EXCLUSIVE=1 LEAP_BUILD_LANES=1 &
 part mathlib REMOTE_TYPE=xlarge "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib" &
 part small REMOTE_EXCLUSIVE=1 &
 part mathlib-all REMOTE_TYPE=xlarge "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib-all" &
-part lean REMOTE_TYPE=xlarge &
+part lean REMOTE_TYPE=xlarge LEAP_BUILD_LANES=1 &
 while [ -n "$(jobs -pr)" ]; do
   python3 -B "$board" "$out" --progress >/dev/null
   sleep 60
