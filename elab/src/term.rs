@@ -172,7 +172,7 @@ impl Store {
         }
     }
     pub fn is_exported_mdata(&self, kv: KV) -> bool {
-        matches!(self.annotation_key(kv), Some("borrowed" | "noindex" | "sunfoldMatch" | "sunfoldMatchAlt"))
+        matches!(self.annotation_key(kv), Some("borrowed" | "noindex" | "sunfoldMatch" | "sunfoldMatchAlt" | "_inaccessible"))
     }
     /// Whether `kv` is the compiler's `borrowed` annotation (`@&`), as Lean's `isMarkedBorrowed` reads it.
     pub fn is_borrowed(&self, kv: KV) -> bool {

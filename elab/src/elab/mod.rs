@@ -2577,8 +2577,6 @@ fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32, coe: Name, names: &mut
 pub(in crate::elab) struct Realization {
     pub(in crate::elab) consts: std::rc::Rc<[Name]>,
     records: std::rc::Rc<command::TaggedEntries>,
-    /// The traces and messages a realization Lean code ran added, which every later request reports again.
-    pub(in crate::elab) output: Option<lean_meta::RealizationOutput>,
 }
 
 /// Where the module's lists of constants, auxiliary declarations and records, and the replayed realizations, stood
@@ -2624,7 +2622,7 @@ impl<C: Core> Elab<C> {
             .filter(|&n| seen.insert(n)).collect();
         let records = std::rc::Rc::new(self.effects.entries.since(start.records.min(self.effects.entries.len())));
         self.realized_consts.extend(consts.iter().copied());
-        self.realized_by.insert(key, Realization { consts, records, output: None });
+        self.realized_by.insert(key, Realization { consts, records });
     }
 
     /// The realizations among the module's constants that the environment Lean code goes on with left (`held`): their

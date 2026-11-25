@@ -52,7 +52,6 @@ mod scopes;
 mod simp;
 pub use simp::{LeanDisch, LeanEnv, LeanSimpOptions, LeanSimproc, LeanThms};
 pub use env::ScopeOp;
-pub(in crate::elab) use env::RealizationOutput;
 mod state;
 mod tactic_dispatch;
 mod syntax;
@@ -963,7 +962,7 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
 
 /// The records (`Leap.newRecords`'s array, owned) of what Lean code changed from `env0_root` to `env1` (borrowed)
 /// in the extensions `taken`, besides those of the records logged since the command began.
-fn new_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State, env1: O, taken: &[(String, O, usize)]) -> lean_rt::interp::R<env::State> {
+pub(super) fn new_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State, env1: O, taken: &[(String, O, usize)]) -> lean_rt::interp::R<env::State> {
     let names = env::State(lean_rt::prims::array::mk_array(&taken.iter().map(|&(_, o, _)| {
         inc(o);
         o
@@ -3016,6 +3015,14 @@ impl<C: Core> Meta<C> {
 }
 
 impl<C: Core> Elab<C> {
+    /// A native request found `n` made: the memoized realization that made it is replayed into the Lean environment
+    /// the native elaborator works in, as Lean's `realizeConst` replays it into its caller's.
+    pub(in crate::elab) fn replay_realization_of(&mut self, n: crate::name::Name) {
+        let Some(made) = self.realization_of(n) else { return };
+        let Some(mut meta) = Meta::enter(self) else { return };
+        env::replayed_natively(&mut meta.rt, &made);
+    }
+
     /// Lean's `compileDecls` on the definitions the command compiles (`compile_queue`), now in the environment: in a
     /// file build, which runs their code; a corpus run gates declarations without it.
     pub(super) fn lean_meta_compile(&mut self) -> R<()> {
