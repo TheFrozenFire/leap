@@ -144,17 +144,12 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pat
     let memory = super::memory::Tracker::start(out, recovery.replaying());
     // Bootstrap the kernel before retaining the elaborator's imported environment and parser state.
     let kernel_start = crate::instr::count_with_workers();
-    let kernel_worker = if crate::tactic_dump::enabled() { None } else {
-        let worker = crate::kernel::worker::BuildKernel::start();
-        if let Err(e) = &worker { eprintln!("kernel check: {e}"); }
-        Some(worker)
-    };
+    // A probe checks too: Lean code that catches the kernel's refusal of a declaration takes another path.
+    let kernel_worker = crate::kernel::worker::BuildKernel::start();
+    if let Err(e) = &kernel_worker { eprintln!("kernel check: {e}"); }
     let dependency_start = crate::instr::count_with_workers();
-    let kernel_setup = if kernel_worker.is_some() {
-        let instructions = dependency_start - kernel_start;
-        eprintln!("kernel base loaded: {:.3} G instructions (setup)", instructions as f64 / 1e9);
-        instructions
-    } else { 0 };
+    let kernel_setup = dependency_start - kernel_start;
+    eprintln!("kernel base loaded: {:.3} G instructions (setup)", kernel_setup as f64 / 1e9);
     let mut phase = crate::instr::raw();
     let mut layout = Layout::new(export, project);
     if crate::tactic_dump::enabled() { layout.stock_imports(&only[0]); }
@@ -278,12 +273,10 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pat
     startup_phase("parser binding", &mut phase);
     let load = crate::instr::raw() - i0;
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", cx.e.m.env.len(), load as f64 / 1e9);
-    if let Some(kernel_worker) = kernel_worker {
-        cx.unloaded = match kernel_worker {
-            Ok(kernel) => { cx.e.m.kernel = Some(kernel); None }
-            Err(reason) => Some(reason),
-        };
-    }
+    cx.unloaded = match kernel_worker {
+        Ok(kernel) => { cx.e.m.kernel = Some(kernel); None }
+        Err(reason) => Some(reason),
+    };
     // Held to the end of the build, as the dependency snapshot's lease is.
     let _bootstrap_lease = cx.e.m.kernel.is_some().then(|| install_dependencies(&mut cx, layout.deps, &dexport, &dmeta, export));
     if let Some(kernel) = &mut cx.e.m.kernel {
