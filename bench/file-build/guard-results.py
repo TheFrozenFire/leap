@@ -6,7 +6,7 @@ import sys
 
 here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here.parent))
-from performance import (LIMITS, compare, files, gate_override, lanes, memory_trade, own, peak, peak_module, project_changes,
+from performance import (LIMITS, compare, files, gate_override, lanes, measured, memory_trade, own, peak, peak_module, project_changes,
                          regression, stock_allowance, stock_costs)
 
 out = Path(sys.argv[1])
@@ -48,8 +48,13 @@ for project, targets in want.items():
     for metric in LIMITS:
         change = scores.get(f'{metric} {project}')
         if change is None:
-            print(f'  {project}: missing comparable closure {metric}')
-            bad += 1
+            # A reference without the metric (measured before it was recorded) says nothing about the candidate; a
+            # candidate without it, where the reference has it, fails as a regression would.
+            if not measured(out / 'reference' / 'files' / project, metric):
+                print(f'  warning: {project}: the reference has no closure {metric}; not compared')
+            else:
+                print(f'  {"(overridden) " if override else ""}{project}: the candidate has no comparable closure {metric}')
+                slow += not override
         else:
             failed = regression(change)
             print(f'  {"regression " if failed else ""}{"(overridden) " if failed and override else ""}{change.report()}')

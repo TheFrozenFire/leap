@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from performance import (Change, build_span, comparable_projects, compare, full_changes, full_projects, gate_override,
-                         memory_trade, project_changes, regression, stock_costs)
+                         measured, memory_trade, project_changes, regression, stock_costs)
 
 
 def measurements(total, peak):
@@ -108,6 +108,17 @@ class PerformanceTest(unittest.TestCase):
             self.assertEqual(regressed(), [])
             result(after, rows, [('M', 800*mib)], cgroup=1124*mib, elaborator=780*mib, kernel=200*mib)
             self.assertEqual(regressed(), ['memory comppoly'])
+
+    def test_a_side_without_a_metric_is_told_apart(self):
+        # guard-results.py warns about a reference without a closure metric and fails a candidate without one.
+        with tempfile.TemporaryDirectory() as tmp:
+            side = Path(tmp) / 'side'
+            result(side, {'M': measurements(200_000_000, 100 << 20)}, [('M', 100 << 20)])
+            data = side / 'files/comppoly'
+            self.assertTrue(measured(data, 'span') and measured(data, 'memory'))
+            (data / 'memory.json').write_text(json.dumps({'peakPss': 100 << 20}))
+            (data / 'trace.jsonl').unlink()
+            self.assertFalse(measured(data, 'span') or measured(data, 'memory'))
 
     def test_requires_same_cpu_and_runtime(self):
         with tempfile.TemporaryDirectory() as tmp:

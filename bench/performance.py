@@ -101,6 +101,11 @@ def peak(directory, key):
     return value if type(value) is int and value > 0 else None
 
 
+def measured(directory, metric):
+    """Whether the build in `directory` has the closure metric `metric` (LIMITS) at all."""
+    return (build_span(directory) if metric == 'span' else peak(directory, 'peakCgroup')) is not None
+
+
 def peak_module(directory):
     """The module the build was at when its cgroup's peak was reached (memory-samples.jsonl's row at that time)."""
     memory, samples = directory / 'memory.json', directory / 'memory-samples.jsonl'
