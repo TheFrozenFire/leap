@@ -289,7 +289,8 @@ impl<C: Core> Elab<C> {
                         body_ty = Some(b2);
                     }
                 }
-                let t = self.m.instantiate_mvars(t);
+                // The declaration keeps the elaborated type, as Lean's: abstracting the binder head-beta-reduces
+                // that type before instantiating its metavariables, so an assigned redex domain stays a redex.
                 let x = self.m.push_binder(v.id, t, None, v.bi, false);
                 self.add_local_var_info(&v.stx, x);
                 xs.push(x);

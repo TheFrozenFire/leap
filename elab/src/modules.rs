@@ -672,6 +672,31 @@ mod tests {
         assert!(!modules.exposed(0, Some(&modules.visible(reexport))));
         assert!(modules.contains_public(0, Some(&modules.visible(reexport))));
     }
+
+    /// A type that was not a class reads as one once its class record is in force in the same command, and not once a
+    /// restored environment drops the record, whatever was asked of it before.
+    #[test]
+    fn a_class_recorded_mid_command_is_a_class_to_later_queries() {
+        use crate::meta::Meta;
+        let mut meta = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let current = meta.st.names.of("Current");
+        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(),
+            by_name: FxHashMap::default().into(), imports: vec![].into(), is_module: vec![].into(), of_const: vec![].into(),
+            form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+        modules.add_module(current, &[], true);
+        meta.modules = Some(modules);
+        meta.enter_module(current);
+        let foo = meta.st.names.of("Foo");
+        let ty = meta.st.prop();
+        meta.add_const(Const { name: foo, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
+        let class = meta.st.cnst(foo, &[]);
+        assert_eq!(meta.is_class(class), None);
+        let before = meta.environment_checkpoint();
+        meta.add_entry(&crate::record::Record::Class { name: foo, out_params: vec![], out_level_params: vec![] });
+        assert_eq!(meta.is_class(class), Some(foo));
+        meta.restore_environment(&before);
+        assert_eq!(meta.is_class(class), None);
+    }
 }
 
 fn has(s: &[u64], m: u32) -> bool {
@@ -1055,6 +1080,18 @@ impl Modules {
         if export == Exported::Axiom {
             self.axioms.insert(i as u32, Const { kind: Kind::Axiom, ..c.clone() });
         }
+    }
+    /// The environment's `i`-th constant, `c`, just added, is the `old`-th constant's module's in its place, exported
+    /// as that one is: the `old`-th is none of the module's constants.
+    pub fn replace_const(&mut self, old: usize, i: usize, c: &Const) {
+        let m = self.of_const[old];
+        let export = *self.form.get(old).expect("a noted constant");
+        self.push_const(m, i, c, export);
+        let mut kept = crate::shared::AppendVec::default();
+        for &j in self.by_module[&m].iter().filter(|&&j| j as usize != old) {
+            kept.push(j);
+        }
+        self.by_module.insert(m, kept);
     }
     /// Slots allocated on other environment branches have no declaration in this branch.
     pub(crate) fn reserve_constants(&mut self, len: usize) {
