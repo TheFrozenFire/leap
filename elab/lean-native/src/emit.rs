@@ -93,6 +93,11 @@ enum Form {
     StrAtEnd,
     RefGet,
     RefTake,
+    /// `ByteArray.size` and, with `string`, `String.utf8ByteSize`.
+    BytesSize { string: bool },
+    /// `ByteArray.get` (`usize`: `ByteArray.uget`) and, with `string`, `String.getUTF8Byte`: the byte at an index
+    /// the caller's proof keeps within the bytes.
+    ByteGet { string: bool, usize: bool },
     Push,
     Set { usize: bool },
     GetD { owned: bool },
@@ -113,7 +118,9 @@ impl Form {
         }
         Some(match self {
             Form::Bi(Bi::ArraySize | Bi::ArrayUSize | Bi::Get { .. }) | Form::PtrAddr | Form::NameEq | Form::StrEq
-            | Form::StrNext | Form::StrGet | Form::StrAtEnd | Form::RefGet | Form::RefTake | Form::GetD { .. } => "B",
+            | Form::StrNext | Form::StrGet | Form::StrAtEnd | Form::RefGet | Form::RefTake | Form::GetD { .. }
+            | Form::BytesSize { .. } | Form::ByteGet { string: false, .. } => "B",
+            Form::ByteGet { string: true, .. } => "bo-",
             Form::Push => "-oo",
             Form::Set { .. } => "-o-o",
             _ => return None,
@@ -135,6 +142,11 @@ fn inline_form(name: &str, nargs: usize) -> Option<Form> {
         "String.Pos.Raw.get" | "String.Internal.get" if nargs == 2 => return Some(Form::StrGet),
         "String.Pos.Raw.get'" if nargs == 3 => return Some(Form::StrGet),
         "String.Pos.Raw.atEnd" | "String.Internal.atEnd" if nargs == 2 => return Some(Form::StrAtEnd),
+        "ByteArray.size" if nargs == 1 => return Some(Form::BytesSize { string: false }),
+        "String.utf8ByteSize" if nargs == 1 => return Some(Form::BytesSize { string: true }),
+        "ByteArray.get" if nargs == 3 => return Some(Form::ByteGet { string: false, usize: false }),
+        "ByteArray.uget" if nargs == 3 => return Some(Form::ByteGet { string: false, usize: true }),
+        "String.getUTF8Byte" if nargs == 3 => return Some(Form::ByteGet { string: true, usize: false }),
         "UInt8.ofNat" | "UInt16.ofNat" | "UInt32.ofNat" | "UInt64.ofNat" | "USize.ofNat" if nargs == 1 => {
             let bits = match name { "UInt8.ofNat" => 8, "UInt16.ofNat" => 16, "UInt32.ofNat" => 32, _ => 64 };
             return Some(Form::OfNat(bits));
@@ -763,6 +775,55 @@ impl Fun<'_> {
     fn inline_obj(&mut self, form: Form, k: u32, vs: &[String]) -> String {
         match form {
             Form::PtrAddr => return vs[1].clone(),
+            Form::BytesSize { string } => {
+                // `lean_byte_array_size`, `lean_string_utf8_byte_size`: the size field, a string's without its
+                // terminator.
+                let n = self.load("i64", &vs[0], 8);
+                let size = if string {
+                    let m = self.t();
+                    self.line(&format!("{m} = sub i64 {n}, 1"));
+                    m
+                } else {
+                    n
+                };
+                return self.bx(&size);
+            }
+            Form::ByteGet { string, usize } => {
+                // `lean_byte_array_fget`, `lean_byte_array_uget`, `lean_string_get_byte_fast`: the byte at the index,
+                // which the caller's proof keeps within the bytes; a boxed index that is not a small number goes to
+                // the runtime.
+                let (b, p) = (&vs[0], &vs[1]);
+                let data = if string { 32 } else { 24 };
+                if usize {
+                    let base = self.at(b, data);
+                    let q = self.t();
+                    self.line(&format!("{q} = getelementptr i8, ptr {base}, i64 {p}"));
+                    let c8 = self.t();
+                    self.line(&format!("{c8} = load i8, ptr {q}"));
+                    let c = self.t();
+                    self.line(&format!("{c} = zext i8 {c8} to i64"));
+                    return c;
+                }
+                let (fast, slow, done) = (self.l(), self.l(), self.l());
+                let small = self.is_scalar(p);
+                self.line(&format!("br i1 {small}, label %{fast}, label %{slow}"));
+                self.begin(&fast);
+                let i = self.unbx(p);
+                let base = self.at(b, data);
+                let q = self.t();
+                self.line(&format!("{q} = getelementptr i8, ptr {base}, i64 {i}"));
+                let c8 = self.t();
+                self.line(&format!("{c8} = load i8, ptr {q}"));
+                let c = self.t();
+                self.line(&format!("{c} = zext i8 {c8} to i64"));
+                self.line(&format!("br label %{done}"));
+                self.begin(&slow);
+                let r = self.call_slot(k, vs, false);
+                let slow_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                return self.phi((&c, &fast), (&r, &slow_end));
+            }
             Form::StrAtEnd => {
                 // `lean_string_utf8_at_end`: a position past the bytes; one that is not a small number is.
                 let (s, p) = (&vs[0], &vs[1]);
