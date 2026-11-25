@@ -807,7 +807,7 @@ impl<C: Core> Elab<C> {
         let el = el?;
         let ty = crate::env::strip_unexported_mdata(self.m.st(), el.ty);
         let value = crate::env::strip_unexported_mdata(self.m.st(), el.value);
-        let theorem = el.kind == super::decl::DeclKind::Theorem || (el.kind == super::decl::DeclKind::Instance && self.m.is_prop(ty));
+        let theorem = el.kind == super::decl::DeclKind::Theorem || (el.kind == super::decl::DeclKind::Instance && self.m.is_prop(ty)?);
         let kind = match el.kind {
             _ if theorem => crate::env::Kind::Thm { value, all: el.all },
             super::decl::DeclKind::Abbrev => crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev, all: el.all, partial: false },

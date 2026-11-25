@@ -426,7 +426,7 @@ impl<C: Core> Elab<C> {
         }
         self.add_and_compile_partial_rec(clique)?;
         for (p, &pos) in clique.iter().zip(&nr.rec_arg_pos) {
-            if p.kind == DeclKind::Theorem || self.m.is_prop(p.ty) {
+            if p.kind == DeclKind::Theorem || self.m.is_prop(p.ty)? {
                 continue;
             }
             let mut p = p.clone();
@@ -461,7 +461,14 @@ impl<C: Core> Elab<C> {
         for &n in &names {
             self.ensure_eqn_reserved_names_available(n)?;
         }
-        if !clique.iter().all(|p| p.kind == DeclKind::Theorem) && !clique.iter().all(|p| self.m.is_prop(p.ty)) {
+        let mut all_props = true;
+        for p in clique {
+            if !self.m.is_prop(p.ty)? {
+                all_props = false;
+                break;
+            }
+        }
+        if !clique.iter().all(|p| p.kind == DeclKind::Theorem) && !all_props {
             for &n in &names {
                 self.rec_eqn_infos.insert(n, info.clone());
             }
@@ -501,7 +508,7 @@ impl<C: Core> Elab<C> {
             self.clean_pre_def(&mut q, false)?;
             clean.push(q);
         }
-        if !self.m.is_prop(unary_pre.ty) {
+        if !self.m.is_prop(unary_pre.ty)? {
             // `WF.mkUnfoldEq` and `mkBinaryUnfoldEq`, at the reference recursion runs at.
             (|me: &mut Self| -> R<()> {
                 let proved = me.wf_mk_unfold_eq(&unary_pre, unary_name, unary_value, unary_value, &preprocessed)?;
@@ -510,7 +517,7 @@ impl<C: Core> Elab<C> {
                 }
                 let pending: Vec<(Name, Expr)> = clean.iter().map(|p| p.name).zip(values.iter().copied()).collect();
                 for (p, &v) in clean.iter().zip(&values) {
-                    if p.name != unary_name && p.kind != DeclKind::Theorem && !me.m.is_prop(p.ty) {
+                    if p.name != unary_name && p.kind != DeclKind::Theorem && !me.m.is_prop(p.ty)? {
                         if proved {
                             me.wf_mk_binary_unfold_eq(p, v, unary_name, &pending)?;
                         } else {
@@ -549,7 +556,7 @@ impl<C: Core> Elab<C> {
     fn add_non_rec(&mut self, p: PreDef, target: Name, all: Block, cache_proofs: bool, compile: bool, cleanup_value: bool) -> R<Option<Elaborated>> {
         let mut p = p;
         p.value = self.abstract_nested_proofs_pre_def(&p, cache_proofs)?;
-        if cleanup_value && self.m.opts().cleanup_let_to_have && !p.modifiers.unsafe_ && !matches!(p.kind, DeclKind::Theorem | DeclKind::Opaque) && !self.m.is_prop(p.ty) {
+        if cleanup_value && self.m.opts().cleanup_let_to_have && !p.modifiers.unsafe_ && !matches!(p.kind, DeclKind::Theorem | DeclKind::Opaque) && !self.m.is_prop(p.ty)? {
             p.value = self.let_to_have(p.value)?;
         }
         self.add_decl_non_rec(p, target, all, compile)
@@ -566,7 +573,7 @@ impl<C: Core> Elab<C> {
             DeclKind::Theorem => AuxKind::Thm,
             DeclKind::Opaque => AuxKind::Opaque,
             DeclKind::Abbrev => AuxKind::Def(Hints::Abbrev),
-            DeclKind::Instance if self.m.is_prop(p.ty) => AuxKind::Thm,
+            DeclKind::Instance if self.m.is_prop(p.ty)? => AuxKind::Thm,
             DeclKind::Def | DeclKind::Instance => AuxKind::Def(Hints::Regular(self.max_height(p.value) + 1)),
         };
         let compiled = compile && p.kind != DeclKind::Theorem && p.modifiers.compute_kind != ComputeKind::Noncomputable;

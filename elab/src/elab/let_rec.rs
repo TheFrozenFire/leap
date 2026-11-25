@@ -381,7 +381,7 @@ impl<C: Core> Elab<C> {
             let ty = self.close_decls(false, &c.locals, c.to_lift.ty);
             let val = self.close_decls(true, &c.locals, c.to_lift.val);
             self.m.set_lctx(c.to_lift.lctx);
-            let prop = self.m.is_prop(c.to_lift.ty);
+            let prop = self.m.is_prop(c.to_lift.ty)?;
             self.m.set_lctx(saved_lctx);
             let kind = match kind0 {
                 DeclKind::Def | DeclKind::Instance | DeclKind::Opaque | DeclKind::Abbrev if prop => DeclKind::Theorem,

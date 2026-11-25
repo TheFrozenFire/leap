@@ -264,7 +264,7 @@ impl<C: Core> Elab<C> {
     fn split_monad_app(&mut self, ty: Expr) -> R<Option<(MonadInfo, Expr)>> {
         let t = self.consume_mdata(ty);
         let E::App(m, r) = self.m.st_ref().get(t) else { return Ok(None) };
-        if !self.m.is_type(r) {
+        if !self.m.is_type(r)? {
             return Ok(None);
         }
         let u = self.dec_level_of(r)?;

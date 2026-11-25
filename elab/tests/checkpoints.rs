@@ -1013,3 +1013,10 @@ fn grind_and_simp_share_aux_lemmas() {
 fn fun_info_of_a_constant_is_made_in_a_fresh_context() {
     check_project(&[("CompPoly", include_str!("fixtures/fun_info_default_context.lean"))]);
 }
+
+/// `isDefEq` fails with the error inferring a type raises in its proof irrelevance check, as Lean's `isProof` does:
+/// under an unfolding predicate that hides `DecidableLT`, `inst 1 2` has no type.
+#[test]
+fn defeq_fails_with_the_type_inference_error() {
+    check_project(&[("CompPoly", include_str!("fixtures/defeq_infer_error.lean"))]);
+}
