@@ -89,6 +89,8 @@ pub trait Core: 'static {
     fn find_revision(&self) -> (&crate::meta::Found, crate::meta::FindRevision);
     /// Whether a constant named `n` is in the current module's import closure or the module itself.
     fn sees_name(&self, n: Name) -> bool;
+    /// See `BuildKernel::refuse`: a declaration the elaborator refuses before the kernel sees it.
+    fn kernel_refuse(&mut self, n: Name, message: String, fallback: crate::kernel::worker::Fallback, replacement: Option<crate::env::Const>);
     /// See `Meta::loaded_copy`.
     fn loaded_copy(&self, n: Name) -> Option<usize>;
     /// Starts a computation whose result may be shared with later declarations, ended by `shared_end` with
@@ -357,6 +359,9 @@ pub trait Core: 'static {
     fn point(&mut self) -> Self::Point;
     fn goto_point(&mut self, p: &Self::Point) -> bool;
     fn point_saved(p: &Self::Point) -> &Self::Saved;
+    /// Whether a restore undid metavariable or universe metavariable `id` (`Meta::undone`).
+    fn undone_mvar(&self, id: u32) -> bool;
+    fn undone_lmvar(&self, id: u32) -> bool;
     fn snapshot(&self, base: &Self::Saved) -> Self::Snap;
     fn goto(&mut self, base: &Self::Saved, snap: &Self::Snap);
     /// `Meta::origin`, `Meta::adopt_snapshot`.
@@ -610,6 +615,11 @@ impl Core for Meta {
     }
     fn sees_name(&self, n: Name) -> bool {
         Meta::sees_name(self, n)
+    }
+    fn kernel_refuse(&mut self, n: Name, message: String, fallback: crate::kernel::worker::Fallback, replacement: Option<crate::env::Const>) {
+        if let Some(kernel) = &mut self.kernel {
+            kernel.refuse(n, message, fallback, replacement);
+        }
     }
     fn loaded_copy(&self, n: Name) -> Option<usize> {
         Meta::loaded_copy(self, n)
@@ -1142,6 +1152,12 @@ impl Core for Meta {
     }
     fn point_saved(p: &std::rc::Rc<crate::meta::Point>) -> &Saved {
         p.saved()
+    }
+    fn undone_mvar(&self, id: u32) -> bool {
+        self.undone.0.contains(id)
+    }
+    fn undone_lmvar(&self, id: u32) -> bool {
+        self.undone.1.contains(id)
     }
     fn snapshot(&self, base: &Saved) -> Snap {
         Meta::snapshot(self, base)
