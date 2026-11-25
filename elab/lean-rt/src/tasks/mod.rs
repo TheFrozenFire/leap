@@ -13,7 +13,7 @@
 //! A `TASK` cell holds a value (null until resolved) and an action (its source, function and priority).
 //! While its action runs, or while its promise is unresolved, the action field holds `Unit`. A pending task waiting on another is one of its dependents ([`Tasks::dependents`]); resolving a task
 //! runs its `sync` dependents at once and queues the others, as stock's `resolve` does.
-mod fiber;
+pub(crate) mod fiber;
 mod sync;
 mod blocking;
 
@@ -202,6 +202,7 @@ fn switch_to<H: Host>(rt: &mut Rt<H>, next: usize) {
     rt.tasks.sched.current = next;
     let save: *mut fiber::Sp = &mut rt.tasks.sched.fibers[cur].as_mut().unwrap().sp;
     let to = rt.tasks.sched.fibers[next].as_ref().unwrap().sp;
+    crate::segv::run_on(rt.tasks.sched.fibers[next].as_ref().unwrap().stack.as_ref().map(|s| s.guard()));
     unsafe { fiber::switch(save, to) };
     resumed(rt);
 }
