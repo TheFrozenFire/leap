@@ -592,9 +592,6 @@ pub struct Exts {
     /// The axiom forms the public environment has of constants without an exposed value, by constant name.
     public_axioms: FxHashMap<u32, O>,
     module_indices: FxHashMap<String, usize>,
-    /// The names of the images the runtime loaded, which ran their initializers when it started; built modules among
-    /// them (the dependency set's, loaded with the images its stand-ins import) are not initialized again.
-    image_names: FxHashSet<String>,
     module_names: ModuleNames,
     imports: ImportLayers,
     import_plan: lifetimes::ImportPlan,
@@ -1206,6 +1203,12 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
             }).collect();
             (h.is_module, imports)
         }
+        // Outside a file build, an environment of all images. A file build's environments are its modules': the images
+        // are only those of its dependencies' stand-ins and stock's modules.
+        None if super::file_build() => {
+            let name = rt.elab().m.st_ref().names.display(module).to_string();
+            return Err(lean_rt::interp::Trap(format!("meta layer: an environment of `{name}`, which is not a module of the file build")));
+        }
         None => {
             for i in 0..rt.host.im.modules.len() {
                 mods.push((Src::Image(u32::try_from(i).expect("image module index")), rt.host.im.modules[i].name, true, true, false, IrPhases::All, true));
@@ -1273,8 +1276,8 @@ fn install_dependency<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> R<()> {
     if rt.host.exts.module_entries.contains_key(module) {
         return Ok(());
     }
-    if let Some(root) = super::dependency_entries(module) {
-        index_module_entries(rt, module, root.map_err(lean_rt::interp::Trap)?);
+    if let Some(region) = super::dependency_entries(module) {
+        install_module_entries(rt, module, region.map_err(lean_rt::interp::Trap)?, false);
     }
     Ok(())
 }
@@ -4877,8 +4880,16 @@ pub fn build_imports<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Vec<String>>
     Ok(builds.into_iter().map(|n| lean_rt::name::name_string(lean_name(&mut rt.host, n))).collect())
 }
 
+/// Install a module built on our stack, from the entries region of its artifact (the mapped result of `module_export`),
+/// for its importers: this process's own, a lane's or the dependency set's. A region this process compacted without
+/// mutable cells (`immutable`) is registered as an exported image.
+pub fn install_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, region: lean_rt::region::Region, immutable: bool) {
+    if immutable { rt.host.hs.register_export(region); }
+    add_module_entries(rt, module, region.root);
+}
+
 /// Take what build module `module` exports (the mapped result of `module_export`) for its importers.
-pub fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) {
+fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) {
     super::drop_records(module);
     forget_record_entries(rt);
     index_module_entries(rt, module, root);
@@ -5630,8 +5641,8 @@ fn regular_init_fn<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<bool> {
     Ok(some)
 }
 /// Lean's `runInitAttrs` on module `module`'s environment for the build's modules it imports (`Leap.runModuleInits`,
-/// each `[init]` declaration at most once in the process): the runtime's images, stock's modules and those of the
-/// dependency set's built modules, ran theirs when the runtime started, as their native code does. What the initializers register (extensions, attributes) is in the states computed afterwards.
+/// each `[init]` declaration at most once in the process): stock's modules ran theirs when the runtime started, as their
+/// native code does; the modules the dependency set built run theirs here, from their artifacts' IR. What the initializers register (extensions, attributes) is in the states computed afterwards.
 pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
     let env_root = environment(rt, module)?;
     let (header, srcs) = {
@@ -5641,24 +5652,14 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
     if !srcs.iter().any(|(s, _)| matches!(s, Src::Build(_))) {
         return Ok(());
     }
-    if rt.host.exts.image_names.is_empty() {
-        rt.host.exts.image_names = rt.host.im.modules.iter().map(|m| lean_rt::name::name_string(m.name)).collect();
-    }
-    let started: Vec<bool> = srcs.iter().map(|(src, _)| match src {
-        Src::Build(n) => {
-            let name = rt.elab().m.st_ref().names.display(*n).to_string();
-            rt.host.exts.image_names.contains(&name)
-        }
-        Src::Image(_) => true,
-    }).collect();
     let f = rt.host.fns.run_module_inits;
     let opts = super::options::header(rt)?;
     let modules = unsafe { ctor_get(header, 3) };
     let registered = registered_extensions(rt)?;
     rt.initializing += 1;
     let r = (|| {
-        for k in 0..srcs.len() {
-            if started[k] {
+        for (k, (src, _)) in srcs.iter().enumerate() {
+            if !matches!(src, Src::Build(_)) {
                 continue;
             }
             let m = unsafe { array_get(modules, k) };

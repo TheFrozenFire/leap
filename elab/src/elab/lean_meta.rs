@@ -1309,7 +1309,10 @@ fn load_rt<C: Core>(path: &str, mut names: Vec<String>) -> (Rt<MetaHost<C>>, Ima
         lean_parsers: Vec::new(),
     };
     let images = image_index::imported(path.split(':').map(Into::into).collect(), &roots);
-    lean_rt::load::load(host, images, |rt| {
+    // The modules the dependency set built run their `[init]` initializers from their artifacts' IR when imported, as
+    // the build's own modules do: their images, loaded for the stand-ins that import them, run none at startup.
+    let built_dependencies: rustc_hash::FxHashSet<String> = DEPENDENCY_ARTIFACTS.with(|d| d.borrow().keys().cloned().collect());
+    lean_rt::load::load(host, images, &built_dependencies, |rt| {
         rt.over("leap.macro.expandMacro?", m_expand_macro::<C>, Own::Decl);
         rt.over("leap.macro.getCurrNamespace", m_curr_namespace::<C>, Own::Decl);
         rt.over("leap.macro.hasDecl", m_has_decl::<C>, Own::Decl);
@@ -2398,22 +2401,13 @@ fn map_entries(module: &str, artifact: &crate::artifact::Artifact) -> Result<lea
         .map_err(|e| format!("{module}: mapping its entries: {e}"))
 }
 
-/// Install the entries of the module this process just built, from its artifact, for the modules after it; `immutable`
-/// when the region holds no mutable cells ([`lean_rt::region::Compacted`]).
+/// Install the entries of a module built on our stack, from its artifact, for the modules after it
+/// ([`env::install_module_entries`]): the module this process just built, `immutable` when its region holds no mutable
+/// cells ([`lean_rt::region::Compacted`]), or another process's, whose artifact does not say.
 pub(crate) fn install_module_entries<C: Core>(e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact, immutable: bool) -> Result<(), String> {
-    let mut meta = Meta::enter(e).ok_or("a file build without the meta layer")?;
-    let region = map_entries(module, artifact)?;
-    let rt = &mut meta.rt;
-    if immutable { rt.host.hs.register_export(region); }
-    env::add_module_entries(rt, module, region.root);
-    Ok(())
-}
-
-/// Install another process's module from its artifact as an import.
-pub(crate) fn restore_module_entries<C: Core>(e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact) -> Result<(), String> {
     let Some(mut meta) = Meta::enter(e) else { return Ok(()); };
     let region = map_entries(module, artifact)?;
-    env::add_module_entries(&mut meta.rt, module, region.root);
+    env::install_module_entries(&mut meta.rt, module, region, immutable);
     Ok(())
 }
 
@@ -2573,9 +2567,9 @@ pub fn set_build_imports(names: &[String], build_modules: &[String], dependencie
 }
 
 /// The entries region of `module`'s artifact, mapped, when the build's dependency set built `module`.
-pub(self) fn dependency_entries(module: &str) -> Option<Result<lean_rt::obj::O, String>> {
+pub(self) fn dependency_entries(module: &str) -> Option<Result<lean_rt::region::Region, String>> {
     let path = DEPENDENCY_ARTIFACTS.with(|d| d.borrow().get(module).cloned())?;
-    Some(crate::artifact::Artifact::map(&path).and_then(|a| map_entries(module, &a)).map(|region| region.root))
+    Some(crate::artifact::Artifact::map(&path).and_then(|a| map_entries(module, &a)))
 }
 
 pub(self) fn is_build_module(name: &str) -> bool {
