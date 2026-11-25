@@ -47,16 +47,17 @@ part() {
   echo "$p: exit $s, $(( $(date +%s) - t )) s" >> "$out/timing.txt"
 }
 
-# deps_stale: whether the run's complete sets differ from the published ones (deps/P for each project: comppoly and
-# aeneas mathlib's set, compstark compstark-deps's), in their format or their modules.
+# deps_sets: the published sets, one NAME PART line each: deps/NAME is part PART's set (core and lean for Lean core's
+# own builds, such as the Lean test suite's; mathlib's for CompPoly and Aeneas; compstark-deps's for CompStark).
+deps_sets() { printf '%s\n' 'core core' 'lean lean' 'comppoly mathlib' 'aeneas mathlib' 'compstark compstark-deps'; }
+
+# deps_stale: whether the run's sets are all complete and any differs from the published one in format or modules.
 deps_stale() {
-  local p part
-  for p in comppoly aeneas compstark; do
-    part=mathlib
-    [ "$p" != compstark ] || part=compstark-deps
+  local p part stale=1
+  while read -r p part; do
     [ -e "$out/$part.done" ] || return 1
     [ "$(cat "$out/$part/set/format" "$out/$part/set/modules.txt" | sha256sum)" = \
-      "$(cat "$HOME/code/leap-scratch/deps/$p/format" "$HOME/code/leap-scratch/deps/$p/modules.txt" 2> /dev/null | sha256sum)" ] || return 0
-  done
-  return 1
+      "$(cat "$HOME/code/leap-scratch/deps/$p/format" "$HOME/code/leap-scratch/deps/$p/modules.txt" 2> /dev/null | sha256sum)" ] || stale=0
+  done < <(deps_sets)
+  return $stale
 }
