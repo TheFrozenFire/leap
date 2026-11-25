@@ -31,6 +31,10 @@ pub struct LexError {
     pub msg: &'static str,
     /// Whether `msg` is what was expected (`mkErrorAt`) rather than what was unexpected (`mkUnexpectedErrorAt`).
     pub expected: bool,
+    /// Whether the error pushes a missing node (`mkUnexpectedError`'s `pushMissing`): `whitespace`'s errors do not.
+    pub push_missing: bool,
+    /// The token lexed before its trailing whitespace failed, which Lean pushes before the error (`mkNodeToken`).
+    pub token: Option<Tok>,
 }
 
 type R<T> = Result<T, LexError>;
@@ -56,15 +60,19 @@ impl<'a> Lexer<'a> {
         i + self.get(i).map_or(1, |c| c.len_utf8())
     }
     fn err<T>(pos: usize, msg: &'static str) -> R<T> {
-        Err(LexError { pos, msg, expected: false })
+        Err(LexError { pos, msg, expected: false, push_missing: true, token: None })
     }
 
-    /// Whitespace and comments from `i` (Lean's `whitespace`): `/--` and `/-!` are tokens, not comments.
-    pub fn whitespace(&self, mut i: usize) -> R<usize> {
+    /// Whitespace and comments from `i` (Lean's `whitespace`): `/--` and `/-!` are tokens, not comments. Its errors push
+    /// no missing node.
+    pub fn whitespace(&self, i: usize) -> R<usize> {
+        self.whitespace_from(i).map_err(|e| LexError { push_missing: false, ..e })
+    }
+    fn whitespace_from(&self, mut i: usize) -> R<usize> {
         loop {
             let Some(c) = self.get(i) else { return Ok(i) };
             if c == '\t' {
-                return Self::err(i, "tabs are not allowed");
+                return Self::err(i, "tabs are not allowed; please configure your editor to expand them");
             } else if c == '\r' {
                 return Self::err(i, "isolated carriage returns are not allowed");
             } else if is_whitespace(c) {
@@ -120,13 +128,16 @@ impl<'a> Lexer<'a> {
     /// The body of a doc or module comment after its `/--` or `/-!` (Lean's `commentBody`), as an atom.
     pub fn comment_body(&self, start: usize) -> R<Tok> {
         let stop = self.finish_comment_block(start, 1)?;
-        let trail = self.whitespace(stop)?;
-        Ok(Tok { kind: Kind::Atom, start, stop, trail })
+        self.mk(Kind::Atom, start, stop)
     }
 
+    /// The token from `start` to `stop` with its trailing whitespace; when the whitespace fails, the error carries the
+    /// token with the whitespace up to it.
     fn mk(&self, kind: Kind, start: usize, stop: usize) -> R<Tok> {
-        let trail = self.whitespace(stop)?;
-        Ok(Tok { kind, start, stop, trail })
+        match self.whitespace(stop) {
+            Ok(trail) => Ok(Tok { kind, start, stop, trail }),
+            Err(e) => Err(LexError { token: Some(Tok { kind, start, stop, trail: e.pos }), ..e }),
+        }
     }
 
     /// The token at `i` (Lean's `tokenFn`).
@@ -158,7 +169,7 @@ impl<'a> Lexer<'a> {
                 match tk {
                     Some(n) => self.mk(Kind::Atom, i, i + n),
                     // `mkTokenAndFixPos` without a token.
-                    None => Err(LexError { pos: i, msg: "token", expected: true }),
+                    None => Err(LexError { pos: i, msg: "token", expected: true, push_missing: true, token: None }),
                 }
             }
         }
@@ -185,7 +196,9 @@ impl<'a> Lexer<'a> {
                     }
                     parts.push((start, i));
                 }
-                _ => return Self::err(i, "identifier expected"),
+                // `mkTokenAndFixPos` without a token (reached only at the identifier's start), or `mkEOIError`.
+                Some(_) => return Err(LexError { pos: i, msg: "token", expected: true, push_missing: true, token: None }),
+                None => return Self::err(i, "unexpected end of input"),
             }
             // A `.` followed by the start of another part continues the identifier.
             if self.get(i) == Some('.') && self.get(i + 1).is_some_and(|d| is_id_first(d) || d == ID_BEGIN_ESCAPE) {
@@ -276,7 +289,8 @@ impl<'a> Lexer<'a> {
             i = self.quoted_char(i, false)?;
         }
         if self.get(i) != Some('\'') {
-            return Self::err(i, "missing end of character literal");
+            // Lean consumes the character before reporting it.
+            return Self::err(self.next(i), "missing end of character literal");
         }
         self.mk(Kind::Char, start, i + 1)
     }
@@ -359,12 +373,12 @@ impl<'a> Lexer<'a> {
                             j += 1;
                         }
                         if !self.get(j).is_some_and(|c| c.is_ascii_digit()) {
-                            return Self::err(j, "missing exponent digits in scientific literal");
+                            return Self::err(i, "missing exponent digits in scientific literal");
                         }
                         i = self.take_digits(j, dec, false)?;
                     }
                     Some(c) if bare_dot && (is_id_first(c) || c == ID_BEGIN_ESCAPE) => {
-                        return Self::err(start, "unexpected identifier after decimal point");
+                        return Self::err(start, "unexpected identifier after decimal point; consider parenthesizing the number");
                     }
                     _ => {}
                 }
