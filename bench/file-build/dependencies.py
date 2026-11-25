@@ -92,8 +92,9 @@ def filter_inputs(export, meta, destination, targets, include_core_bootstrap=Tru
     return [names[i] for i in order], [[(index[j], flags) for j, flags in imports[i]] for i in order]
 
 
-def parallel_build(cmd, env, build, names, owners):
-    """Run the native build's import-ordered workers against one module checkpoint store."""
+def parallel_build(cmd, env, build, names, owners, first):
+    """Run the native build's import-ordered workers against one module checkpoint store. The build's modules have
+    checkpoint indices from `first`, the number of modules in its dependency set."""
     checkpoints = Path(env['LEAP_BUILD_CHECKPOINTS'])
     checkpoints.mkdir(parents=True, exist_ok=True)
     for entry in checkpoints.iterdir():
@@ -105,7 +106,6 @@ def parallel_build(cmd, env, build, names, owners):
                 checkpoints / 'artifacts' / f"{row.get('artifact')}.leap").is_file():
             shutil.rmtree(entry)
     modules = [name for name in names if name in owners]
-    first = len(names) - len(modules)
 
     # Reserve room for the VM and concurrent compiler processes. When pressure grows,
     # keep committed modules and restart with fewer workers.
@@ -201,6 +201,7 @@ def main():
     parser.add_argument('out', type=Path, help='new output directory')
     parser.add_argument('project', choices=['core', *CORE, 'small', *LIBRARIES, *PROJECTS])
     parser.add_argument('modules', nargs='*', help='focused modules; mathlib defaults to the three projects\' union import closure')
+    parser.add_argument('--deps', type=Path, help='the dependency set the build imports (a part\'s OUT/set); core takes none')
     args = parser.parse_intermixed_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -212,6 +213,8 @@ def main():
     exporter = ROOT / 'bench/term-elab/export/.lake/build/bin/leapexport'
     run([LEAN.parent / 'lake', 'build', '-q'], env, ROOT / 'bench/term-elab/export')
     is_core = args.project == 'core' or args.project in CORE
+    if (args.deps is None) != (args.project in ('core', 'init', 'std')):
+        raise ValueError('Lean core\'s Init and Std build without a dependency set; every other part takes one (--deps)')
     parser_bootstrap = None
     if is_core:
         env['LEAN_PATH'] = str(LEAN.parent.parent / 'lib/lean')
@@ -277,7 +280,15 @@ def main():
     run([LEAN, '--run', HERE / 'ParseExport.lean', inputs / 'parse.jsonl', *targets], env)
     env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(ROOT / 'elab/lean-meta/.lake/build/lib/lean')
     build = out / 'build'
-    build_cmd = [ROOT / 'elab/target/release/leap-elab', 'build', checkout, inputs / 'modules', inputs / 'meta',
+    if args.deps is None:
+        # Lean core's first modules import nothing: the empty set, with the toolchain's builtin entries.
+        deps = inputs / 'deps'
+        (deps / 'artifacts').mkdir(parents=True)
+        (deps / 'modules.txt').write_text('')
+        shutil.copy(inputs / 'meta' / 'head.jsonl', deps / 'head.jsonl')
+    else:
+        deps = args.deps.resolve()
+    build_cmd = [ROOT / 'elab/target/release/leap-elab', 'build', checkout, deps, inputs / 'modules', inputs / 'meta',
                  inputs / 'parse.jsonl', build]
     if parser_bootstrap is not None:
         build_cmd.extend(['--parser-bootstrap', parser_bootstrap])
@@ -286,7 +297,7 @@ def main():
     build_cmd.extend(targets)
     try:
         if 'LEAP_BUILD_CHECKPOINTS' in env:
-            parallel_build(build_cmd, env, build, names, owners)
+            parallel_build(build_cmd, env, build, names, owners, len((deps / 'modules.txt').read_text().splitlines()))
         else:
             run(build_cmd, env)
     finally:
@@ -315,6 +326,9 @@ def main():
             summary['compatibleOnOwnImports'] = sum(r['status'] == 'built' and r.get('compatible', False)
                                                     and not r['onStandIns'] for r in records)
             (out / 'summary.json').write_text(json.dumps(summary) + '\n')
+            if summary['complete']:
+                # The dependency set of the parts above this one: its own and this build's modules.
+                run([ROOT / 'elab/target/release/leap-elab', 'deps-set', build, deps, out / 'set'], env)
             # The shared build owns every module artifact; package columns retain the original rows.
             print(f"Compatible modules built on own imports: {summary['compatibleOnOwnImports']} / {summary['expected']} (including dependencies)", flush=True)
             run([sys.executable, HERE / 'board.py', out / 'packages', SCRATCH / 'baseline-run/out'], env)
