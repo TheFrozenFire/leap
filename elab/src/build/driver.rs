@@ -876,8 +876,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
             } else { r };
             stages.elaborated(i0, meta0, kernel0);
             if profiling { profile_command(m, cmd_line, false); }
-            // `withLogging`: the command's exception is logged, and the next command elaborates.
-            if let Err(x) = r {
+            // `withLoggingExceptions`: the command's exception is logged, an interrupt silently, and the next command
+            // elaborates.
+            if let Err(x) = r.or_else(|x| if matches!(&x, crate::meta::Ex::Internal(i) if i.is_interrupt()) { Ok(()) } else { Err(x) }) {
                 if crate::stack::take_exceeded() {
                     return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason: "declined: recursion depth".into() });
                 }
