@@ -15,9 +15,9 @@
 #   rc-check        the elaborator built with lean-rt's `rc-check` feature (elab/target/rc), file-building for each
 #                   project the modules of rc_modules below and the project modules they import, with native code
 #                   (compiled checked, as rc-check's runtime is): OUT/rc-check/P, rc-check/P.log, and
-#                   rc-check/P.report when the run reported a reference-counting violation or a segmentation fault in
-#                   the meta layer (either ends the build), with its stack; a failed build of that elaborator is every
-#                   project's report.
+#                   rc-check/P.report when the run reported a reference-counting violation, a segmentation fault in
+#                   the meta layer or a stack overflow (each ends the build), with its stack; a failed build of that
+#                   elaborator is every project's report.
 #   rc-check-interp the same with LEAP_NATIVE=off (the interpreter): OUT/rc-check-interp/...
 #   heap-check      the same modules by the elaborator built with lean-rt's `heap-check` feature (elab/target/heap: the
 #                   free lists' integrity checked where cells are freed and taken, native code's inline allocation
@@ -159,7 +159,7 @@ PY
       for p in aeneas comppoly compstark; do
         # shellcheck disable=SC2086
         file_build "$tree/elab/target/$target/release/leap-elab" "$p" "$d/$p" ${rc_modules[$p]}
-        sed -nE '/^(rc-check: |heap-check: |segmentation fault in the meta layer)/,$p' "$d/$p.log" | head -80 > "$d/$p.report"
+        sed -nE '/^(rc-check: |heap-check: |Stack overflow detected|\[segv\] )/,$p' "$d/$p.log" | head -80 > "$d/$p.report"
         [ -s "$d/$p.report" ] || rm "$d/$p.report"
       done
     else
