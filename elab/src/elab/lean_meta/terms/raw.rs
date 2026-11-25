@@ -41,6 +41,11 @@ pub(crate) fn nat_lt(x: Ref, y: Ref) -> bool {
     unsafe { x.cast::<Nat>() }.lt(unsafe { y.cast() })
 }
 
+/// The term `o`, which the caller's Lean code passed as one, owned.
+pub(super) fn term_obj(o: Obj) -> Obj<lean::Expr> {
+    unsafe { o.cast() }
+}
+
 /// The term `o`, which the caller's Lean code passed as one.
 pub(super) fn term<'a>(o: Ref<'a>) -> E<'a> {
     unsafe { o.cast() }

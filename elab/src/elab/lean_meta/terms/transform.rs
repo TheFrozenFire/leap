@@ -13,7 +13,7 @@ pub(in super::super) fn callbacks<C: Core>(rt: &mut Rt<H<C>>) -> [u32; 3] {
 
 /// The value `cache` (a `Raw₀` keyed by `ExprStructEq`) has for `e`, borrowed from the cache.
 fn cached<'a, C: Core>(rt: &mut Rt<H<C>>, cache: Ref<'a>, e: Ref) -> R<Option<Ref<'a>>> {
-    let hash = expr_data(rt, e)? as u32;
+    let hash = expr_data(rt, term(e))? as u32;
     let buckets = cache.field(1);
     // ExprStructEq uses Expr.data.hash; Raw₀ folds its upper sixteen bits into the bucket index.
     let i = ((hash ^ (hash >> 16)) as usize) & (buckets.array_size() - 1);

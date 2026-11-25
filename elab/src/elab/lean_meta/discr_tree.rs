@@ -440,7 +440,7 @@ mod tests {
                         }
                         dec(output); dec(state); dec(core);
                     }
-                    assert!(terms::eq(rt, unsafe { Ref::from_raw(results[0]) }, unsafe { Ref::from_raw(results[1]) }, false).unwrap());
+                    assert!(terms::eq(rt, unsafe { Ref::from_raw(results[0]).cast() }, unsafe { Ref::from_raw(results[1]).cast() }, false).unwrap());
                     assert_eq!(matches[0], matches[1]);
                     assert!(!super::super::simp::trie::key_lt(root_matches[0].0.0, root_matches[1].0.0));
                     assert!(!super::super::simp::trie::key_lt(root_matches[1].0.0, root_matches[0].0.0));
@@ -453,7 +453,7 @@ mod tests {
                         assert!(!super::super::simp::trie::key_lt(a, b) && !super::super::simp::trie::key_lt(b, a));
                         let (a, b) = (ctor_get(left, 1), ctor_get(right, 1));
                         assert_eq!(array_size(a), array_size(b));
-                        for i in 0..array_size(a) { assert!(terms::eq(rt, unsafe { Ref::from_raw(array_get(a, i)) }, unsafe { Ref::from_raw(array_get(b, i)) }, false).unwrap()); }
+                        for i in 0..array_size(a) { assert!(terms::eq(rt, unsafe { Ref::from_raw(array_get(a, i)).cast() }, unsafe { Ref::from_raw(array_get(b, i)).cast() }, false).unwrap()); }
                     } }
 
                     for value in results { dec(value); }

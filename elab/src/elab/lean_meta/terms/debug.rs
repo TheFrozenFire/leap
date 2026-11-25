@@ -100,7 +100,7 @@ impl<C: Core> Printer<'_, C> {
     fn arrow(&mut self, e: Ref) -> R<bool> {
         if self.tag(e)? != FORALL || binder_byte(self.rt, e, 3)? != 0 { return Ok(false); }
         let body = self.get(e, 2)?;
-        Ok(!has_loose_bvar(self.rt, body, 0)?)
+        Ok(!has_loose_bvar(self.rt, term(body), 0)?)
     }
 
     fn bound_name(&self, idx: usize) -> Option<Ref<'_>> {

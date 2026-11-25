@@ -4,7 +4,7 @@
 //! handles, read through the same views as the interpreter's `case` and `proj`.
 use crate::elab::lean_meta::lend::Lend as _;
 use super::MetaHost;
-use super::handles::{expr, expr_data, known_expr};
+use super::handles::term as expr;
 use crate::core::Core;
 use lean_rt::interp::{Host, R, Rt};
 use lean_rt::obj::*;
@@ -110,11 +110,23 @@ pub fn field<'a, H: Host>(rt: &mut Rt<H>, o: Ref<'a>, i: usize) -> R<Ref<'a>> {
     if o.is_external() { H::ext_proj(rt, o.raw(), i).map(|f| unsafe { Ref::from_raw(f) }) } else { Ok(o.field(i)) }
 }
 
+/// Lean's `Expr.data` of a term, a handle or one of Lean's objects.
+fn expr_data<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<u64> {
+    super::handles::expr_data(rt, e.erase())
+}
+/// The term's variable flags and loose bound variable range, in `Expr.data`'s layout without its hash.
+fn expr_flags<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<u64> {
+    super::handles::expr_flags(rt, e.erase())
+}
+/// The engine's term for `e`, when it has a variable for each `e` mentions.
+fn known_expr<C: Core>(h: &mut MetaHost<C>, e: E) -> R<Option<crate::expr::Expr>> {
+    super::handles::known_expr(h, e.erase())
+}
 fn has_fvar<C: Core>(rt: &mut Rt<H<C>>, o: E) -> R<bool> {
-    Ok((super::handles::expr_flags(rt, o)? >> 40) & 1 == 1)
+    Ok((expr_flags(rt, o)? >> 40) & 1 == 1)
 }
 fn has_mvar<C: Core>(rt: &mut Rt<H<C>>, o: E) -> R<bool> {
-    Ok((super::handles::expr_flags(rt, o)? >> 41) & 1 == 1)
+    Ok((expr_flags(rt, o)? >> 41) & 1 == 1)
 }
 
 /// `Expr.bvar i`.
@@ -133,6 +145,7 @@ fn mk_proj<C: Core>(rt: &mut Rt<H<C>>, s: Obj<lean::Name>, i: Obj<Nat>, e: Obj<l
     rt.call_fn(f, (s, i, e))
 }
 use constructors::{mk_app, mk_binding, mk_let, mk_mvar};
+pub(super) use queries::expr_eq;
 
 /// `EST.Out.ok v`.
 fn io_ok<T>(v: Obj<T>) -> Obj<lean_rt::view::IoResult<T>> {
@@ -563,7 +576,7 @@ fn expr_kind(v: ExprView) -> usize {
 fn name_cmp(a: Ref<lean::Name>, b: Ref<lean::Name>) -> std::cmp::Ordering {
     use lean_rt::name::{Comp, components};
     use std::cmp::Ordering;
-    let (x, y) = (components(a.erase()), components(b.erase()));
+    let (x, y) = unsafe { (components(a.raw()), components(b.raw())) };
     for (p, q) in x.iter().zip(&y) {
         let c = match (p, q) {
             (Comp::Num(m), Comp::Num(n)) => m.cmp(n),
@@ -668,7 +681,7 @@ fn kvmap_lt(mut a: Ref<lean::KVMap>, mut b: Ref<lean::KVMap>) -> bool {
 
 
 fn range<C: Core>(rt: &mut Rt<H<C>>, o: E) -> R<u32> {
-    super::handles::expr_range(rt, o)
+    super::handles::expr_range(rt, o.erase())
 }
 
 /// The application spine of `e`: its head and arguments, in order.
@@ -686,7 +699,7 @@ fn spine<'a, C: Core>(rt: &mut Rt<H<C>>, e: E<'a>) -> R<(E<'a>, Vec<E<'a>>)> {
 /// `instantiateMVars e`: each largest subterm with metavariables that the engine knows instantiated by the engine.
 pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<Obj<lean::Expr>> {
     replace(rt, e, &mut |rt, m, _| {
-        if (super::handles::expr_flags(rt, m)? >> 41) & 3 == 0 {
+        if (expr_flags(rt, m)? >> 41) & 3 == 0 {
             return keep(m);
         }
         if let Some(x) = known_expr(&mut rt.host, m)? {
@@ -933,7 +946,7 @@ mod tests {
             nodes.push(mk_binding(rt, LAM, anonymous(), ty.clone(), var.clone(), 1).unwrap());
             nodes.push(mk_binding(rt, FORALL, anonymous(), ty.clone(), var.clone(), 2).unwrap());
             nodes.push(mk_let(rt, anonymous(), ty.clone(), var.clone(), var.clone(), false).unwrap());
-            nodes.push(mk_mdata(rt, Obj::of(std::iter::empty()), var.clone()).unwrap());
+            nodes.push(mk_mdata(rt, Obj::list_of(std::iter::empty()), var.clone()).unwrap());
             nodes.push(mk_proj(rt, anonymous(), Obj::small(1), var.clone()).unwrap());
             for node in &nodes {
                 for shared in [false, true] {

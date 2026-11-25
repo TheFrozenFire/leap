@@ -34,7 +34,7 @@ pub(super) fn visit<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         if preprocessed.borrow().tag() != 0 { return done(preprocessed); }
         let constant = owned(rt.call_borrowing(fs[if kind == 1 { 5 } else { 6 }], &[]))?;
         let argument = preprocessed.borrow().field(0);
-        let f = apply(rt, constant, &[argument, e])?;
+        let f = apply(rt, term_obj(constant), &[term(argument), term(e)])?.erase();
         cache(map, e, f.clone());
         return done(io_ok(f));
     }
@@ -60,8 +60,8 @@ pub(super) fn visit<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 values.push(value);
             }
             let result = if changed {
-                let values: Vec<Ref> = values.iter().map(Obj::borrow).collect();
-                apply(rt, head.to_owned(), &values)
+                let values: Vec<E> = values.iter().map(|v| term(v.borrow())).collect();
+                apply(rt, term_obj(head.to_owned()), &values).map(Obj::erase)
             } else { Ok(e.to_owned()) };
             drop(values);
             result?

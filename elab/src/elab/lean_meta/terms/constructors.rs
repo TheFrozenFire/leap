@@ -276,12 +276,12 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::super::super::handles::expr;
+    use super::super::super::handles::term as expr;
     use lean_rt::typed::Fun;
 
     type Native = crate::meta::Meta;
 
-    fn typed<A: lean_rt::typed::Args, T: lean_rt::typed::Param>(rt: &mut Rt<H<Native>>, f: u32) -> Fun<A, T> {
+    fn typed<A: lean_rt::typed::Args, T: lean_rt::typed::Param>(rt: &Rt<H<Native>>, f: u32) -> Fun<A, T> {
         rt.typed_fn(f)
     }
 
@@ -317,7 +317,7 @@ mod tests {
                     let actual = rt.mk_app(function.clone(), arg.clone()).unwrap();
                     assert!(eq(rt, actual.borrow(), expected.borrow(), false).unwrap());
                     assert_eq!(expr_data(rt, actual.borrow()).unwrap(), expr_data(rt, expected.borrow()).unwrap());
-                    let native = super::super::super::handles::to_expr(&mut rt.host, actual.borrow()).unwrap();
+                    let native = super::super::super::handles::to_expr(&mut rt.host, actual.borrow().erase()).unwrap();
                     assert_eq!(native, rt.elab().m.st().app(prop, prop));
                     if actual.borrow().is_external() {
                         let object = super::super::super::handles::native_expr(rt, actual.borrow()).unwrap();
@@ -344,13 +344,16 @@ mod tests {
             let name = Obj::<lean::Name>::of_str("Constructor.x");
             let mut pairs = Vec::new();
             for wrapper in ["Lean.mkFVar", "Lean.mkMVar"] {
-                let f: Fun<(Obj<lean::Name>,), Obj<lean::Expr>> = typed(rt, super::super::super::fun(rt, wrapper));
+                let f = super::super::super::fun(rt, wrapper);
+                let f: Fun<(Obj<lean::Name>,), Obj<lean::Expr>> = typed(rt, f);
                 pairs.push((rt.call_fn(f, (name.clone(),)).unwrap(), rt.call_fn_ir(f, (name.clone(),)).unwrap()));
             }
-            let f: Fun<(Obj<lean::Level>,), Obj<lean::Expr>> = typed(rt, super::super::super::fun(rt, "Lean.mkSort"));
+            let f = super::super::super::fun(rt, "Lean.mkSort");
+                let f: Fun<(Obj<lean::Level>,), Obj<lean::Expr>> = typed(rt, f);
             pairs.push((rt.call_fn(f, (Obj::<lean::Level>::zero_impl(),)).unwrap(), rt.call_fn_ir(f, (Obj::<lean::Level>::zero_impl(),)).unwrap()));
-            let f: Fun<(Obj<lean::Name>, Obj<List<lean::Level>>), Obj<lean::Expr>> = typed(rt, super::super::super::fun(rt, "Lean.mkConst"));
-            pairs.push((rt.call_fn(f, (name.clone(), Obj::of(std::iter::empty()))).unwrap(), rt.call_fn_ir(f, (name.clone(), Obj::of(std::iter::empty()))).unwrap()));
+            let f = super::super::super::fun(rt, "Lean.mkConst");
+                let f: Fun<(Obj<lean::Name>, Obj<List<lean::Level>>), Obj<lean::Expr>> = typed(rt, f);
+            pairs.push((rt.call_fn(f, (name.clone(), Obj::list_of(std::iter::empty()))).unwrap(), rt.call_fn_ir(f, (name.clone(), Obj::list_of(std::iter::empty()))).unwrap()));
             for (actual, expected) in pairs {
                 assert!(eq(rt, actual.borrow(), expected.borrow(), false).unwrap());
                 assert_eq!(expr_data(rt, actual.borrow()).unwrap(), expr_data(rt, expected.borrow()).unwrap());
@@ -381,7 +384,7 @@ mod tests {
                 pool.push(mk_app(rt, e.clone(), handle.clone()).unwrap());
                 for kind in [LAM, FORALL] { pool.push(mk_binding(rt, kind, name.clone(), handle.clone(), e.clone(), 0).unwrap()); }
                 pool.push(mk_let(rt, name.clone(), handle.clone(), handle.clone(), e.clone(), false).unwrap());
-                pool.push(mk_mdata(rt, Obj::<lean::KVMap>::of(std::iter::empty()), e.clone()).unwrap());
+                pool.push(mk_mdata(rt, Obj::<lean::KVMap>::list_of(std::iter::empty()), e.clone()).unwrap());
                 pool.push(mk_proj(rt, name.clone(), Obj::small(0), e.clone()).unwrap());
             }
             let mut queries = vec![
@@ -449,7 +452,7 @@ mod tests {
             names.push("Lean.Name.appendCore".to_string());
             names.push("Lean.Name.append".to_string());
             let fs: Vec<_> = names.iter().map(|n| super::super::super::fun(rt, n)).collect();
-            let strings: Vec<_> = ["", "Lean", "λ", "a.b", "_hyg", "x", "123", "last"].into_iter().map(Obj::<Str>::of).collect();
+            let strings: Vec<_> = ["", "Lean", "λ", "a.b", "_hyg", "x", "123", "last"].into_iter().map(Obj::<Str>::string_of).collect();
             let max = Obj::<Nat>::of_big(u64::MAX.into());
             let large = Obj::<Nat>::of_big(max.borrow().big() + 1);
             let numbers = [Obj::small(0), Obj::small(usize::MAX >> 1), max, large];
@@ -488,8 +491,10 @@ mod tests {
                 let tail = suffixes.last().unwrap().clone();
                 suffixes.push(Obj::num(Obj::str(tail, s.clone()), n.clone()));
             }
-            let lt: Fun<(Ref<lean::Name>, Ref<lean::Name>), u8> = typed(rt, super::super::super::fun(rt, "Lean.Name.quickLt"));
-            let cmp: Fun<(Ref<lean::Name>, Ref<lean::Name>), u8> = typed(rt, super::super::super::fun(rt, "_private.Lean.Data.Name.0.Lean.Name.quickCmpImpl"));
+            let lt = super::super::super::fun(rt, "Lean.Name.quickLt");
+            let lt: Fun<(Ref<lean::Name>, Ref<lean::Name>), u8> = typed(rt, lt);
+            let cmp = super::super::super::fun(rt, "_private.Lean.Data.Name.0.Lean.Name.quickCmpImpl");
+            let cmp: Fun<(Ref<lean::Name>, Ref<lean::Name>), u8> = typed(rt, cmp);
             for prefix in &suffixes {
                 for suffix in &suffixes {
                     compare(rt, 10, &|rt, f, ir| {
@@ -545,7 +550,7 @@ mod tests {
             let sort_ir: Fun<(Obj<lean::Level>,), Obj<lean::Expr>> = typed(rt, rt.host.hs.expr_ctor[SORT]);
             let const_ir: Fun<(Obj<lean::Name>, Obj<List<lean::Level>>), Obj<lean::Expr>> = typed(rt, rt.host.hs.expr_ctor[CONST]);
             let var_ir: [Fun<(Obj<lean::Name>,), Obj<lean::Expr>>; 2] = [typed(rt, rt.host.hs.expr_ctor[FVAR]), typed(rt, rt.host.hs.expr_ctor[MVAR])];
-            let mut lists = vec![Obj::<List<lean::Level>>::of(std::iter::empty())];
+            let mut lists = vec![Obj::<List<lean::Level>>::list_of(std::iter::empty())];
             for u in &levels {
                 lists.push(Obj::<List<lean::Level>>::cons(u.clone(), lists.last().unwrap().clone()));
                 same_node(rt.call_fn_ir(sort_ir, (u.clone(),)).unwrap().borrow(), mk_sort(rt, u.clone()).unwrap().borrow());

@@ -448,7 +448,7 @@ fn grind_quick<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
                     let levels = field(rt, head, 1)?;
                     let ty = owned(rt.call_borrowing(rt.host.fns.grind_classify[1], &[value.raw() as u64, levels.raw() as u64]))?;
                     drop(info);
-                    io_ok(ty)
+                    io_ok(ty).erase()
                 } else if t == FVAR {
                     let mut a = [0; 6]; a[0] = field(rt, head, 0)?.raw() as u64; a[1..].copy_from_slice(&args[1..]);
                     owned(rt.call_borrowing(rt.host.fns.grind_classify[2], &a))?
@@ -540,7 +540,7 @@ mod tests {
     }
 
     fn eq_raw<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O, binders: bool) -> R<bool> {
-        eq(rt, unsafe { Ref::from_raw(a) }, unsafe { Ref::from_raw(b) }, binders)
+        eq(rt, term(unsafe { Ref::from_raw(a) }), term(unsafe { Ref::from_raw(b) }), binders)
     }
     use lean_rt::interp::{Kind, Prim};
 

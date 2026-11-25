@@ -279,7 +279,7 @@ impl<A, B> Obj<Prod<A, B>> {
 }
 
 impl<T> Obj<Array<T>> {
-    pub fn of(items: impl ExactSizeIterator<Item = Obj<T>>) -> Self {
+    pub fn array_of(items: impl ExactSizeIterator<Item = Obj<T>>) -> Self {
         unsafe { Obj::array(items.map(Obj::erase)).cast() }
     }
     /// `Array.push`: in place when exclusive.
@@ -293,7 +293,7 @@ impl<T> Obj<Array<T>> {
 }
 
 impl<T> Obj<List<T>> {
-    pub fn of(items: impl DoubleEndedIterator<Item = Obj<T>>) -> Self {
+    pub fn list_of(items: impl DoubleEndedIterator<Item = Obj<T>>) -> Self {
         unsafe { Obj::list(items.map(Obj::erase)).cast() }
     }
     /// `head :: tail`.
@@ -354,7 +354,7 @@ impl<'a> Ref<'a, crate::views::Name> {
 }
 
 impl Obj<Bool> {
-    pub fn of(b: bool) -> Self {
+    pub fn bool_of(b: bool) -> Self {
         unsafe { Obj::scalar(b as usize).cast() }
     }
 }
@@ -367,7 +367,7 @@ impl<'a> Ref<'a, Bool> {
 }
 
 impl Obj<Str> {
-    pub fn of(s: &str) -> Self {
+    pub fn string_of(s: &str) -> Self {
         unsafe { Obj::string(s).cast() }
     }
 }

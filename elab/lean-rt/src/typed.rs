@@ -91,6 +91,7 @@ pub unsafe fn take(args: &[u64], i: usize) -> Obj {
 }
 
 /// An erased parameter (a type or a proof), which the IR passes as a boxed zero.
+#[derive(Clone, Copy)]
 pub struct Erased;
 
 impl Param for Erased {

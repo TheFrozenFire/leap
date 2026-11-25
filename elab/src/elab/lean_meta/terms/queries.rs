@@ -72,7 +72,7 @@ fn children<'a, C: Core>(rt: &mut Rt<H<C>>, v: ExprView<'a>) -> R<smallvec::Smal
 lean_rt::prim! {
     /// `FunInfo.collectDeps` returns the sorted indices of free variables occurring in the expression.
     fn collect_deps[C: Core](rt: H<C>, fvars: Ref<Array<lean::Expr>>, root: Ref<lean::Expr>) -> Obj<Array<Nat>> {
-        if !has_fvar(rt, root)? { return Ok(Obj::of(std::iter::empty())); }
+        if !has_fvar(rt, root)? { return Ok(Obj::<Array<Nat>>::array_of(std::iter::empty())); }
         let mut indices = FxHashMap::default();
         for (i, e) in fvars.iter().enumerate() {
             if let ExprView::Fvar(v) = e.view(rt)? {
@@ -92,7 +92,7 @@ lean_rt::prim! {
         }
         let mut deps: Vec<_> = deps.into_iter().collect();
         deps.sort_unstable();
-        Ok(Obj::of(deps.into_iter().map(Obj::small)))
+        Ok(Obj::<Array<Nat>>::array_of(deps.into_iter().map(Obj::small)))
     }
 }
 
@@ -137,7 +137,7 @@ lean_rt::prim! {
 
 /// Term equality, `Expr.equal` with `binders` and `Expr.eqv` without: identical objects, then equal hashes, then the
 /// engine's equality on terms it has, else the structural one.
-pub(super) fn expr_eq<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, binders: bool) -> R<bool> {
+pub(in super::super) fn expr_eq<C: Core>(rt: &mut Rt<H<C>>, a: E, b: E, binders: bool) -> R<bool> {
     if a.same(b) {
         return Ok(true);
     }
@@ -325,12 +325,12 @@ fn is_grind_internal(name: Ref<lean::Name>) -> bool {
 
 lean_rt::prim! {
     fn unfold_target_full[C: Core](rt: H<C>, e: Ref<lean::Expr>, _ctx: Ref<Any>, state: Ref<StRef<lean::CoreState>>, _w: Erased) -> Obj<IoResult<Bool>> {
-        Ok(io_ok(Obj::<Bool>::of(unfold_target(rt, e, state)?)))
+        Ok(io_ok(Obj::<Bool>::bool_of(unfold_target(rt, e, state)?)))
     }
 }
 lean_rt::prim! {
     fn unfold_target_reduced[C: Core](rt: H<C>, e: Ref<lean::Expr>, state: Ref<StRef<lean::CoreState>>, _w: Erased) -> Obj<IoResult<Bool>> {
-        Ok(io_ok(Obj::<Bool>::of(unfold_target(rt, e, state)?)))
+        Ok(io_ok(Obj::<Bool>::bool_of(unfold_target(rt, e, state)?)))
     }
 }
 
@@ -402,14 +402,14 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::super::super::handles::expr;
+    use super::super::super::handles::term as expr;
     use super::super::testing::{lean, lean_and_host};
     use lean_rt::typed::Fun;
     use lean_rt::views::{PhmEntry, PhmNode};
 
     type Native = crate::meta::Meta;
 
-    fn load() -> super::super::super::Meta<Native> {
+    fn load() -> Box<super::super::super::Meta<Native>> {
         super::super::super::set_imports(&["Lean".into()]);
         super::super::super::Meta::<Native>::load().expect("meta image")
     }
@@ -452,7 +452,7 @@ mod tests {
                     let tail = std::mem::replace(&mut buckets[index], Obj::<lean::AssocList<lean::FVarId, Any>>::nil());
                     buckets[index] = Obj::<lean::AssocList<lean::FVarId, Any>>::cons(k.clone(), Obj::ctor(0, [Obj::scalar(i)], 0), tail);
                 }
-                let map = Obj::<lean::HashMapRaw<lean::FVarId, Any>>::new(Obj::small(128), Obj::of(buckets.into_iter()));
+                let map = Obj::<lean::HashMapRaw<lean::FVarId, Any>>::new(Obj::small(128), Obj::array_of(buckets.into_iter()));
                 for i in 0..keys.len() {
                     // A distinct allocation checks structural Name equality.
                     let query = key(i);
@@ -492,7 +492,7 @@ mod tests {
                 let (mut map, mut set) = (empty(), empty());
                 for j in 0..names.len() {
                     let i = if reverse { names.len() - 1 - j } else { j };
-                    let value = Obj::str(names[i].clone(), Obj::<lean_rt::view::Str>::of("value")).erase();
+                    let value = Obj::str(names[i].clone(), Obj::<lean_rt::view::Str>::string_of("value")).erase();
                     map = rt.call_fn(insert, (Erased, map, names[i].clone(), value)).unwrap();
                     set = rt.call_fn(set_insert, (set, names[i].clone())).unwrap();
                     if j % 9 == 0 || j + 1 == names.len() { trees.push((map.clone(), set.clone())); }
@@ -518,14 +518,14 @@ mod tests {
 
     /// An empty `PersistentHashMap` node.
     fn empty_map<K, V>() -> Obj<PhmNode<K, V>> {
-        Obj::<PhmNode<K, V>>::entries(Obj::of((0..32).map(|_| Obj::<PhmEntry<K, V, PhmNode<K, V>>>::null())))
+        Obj::<PhmNode<K, V>>::entries(Obj::array_of((0..32).map(|_| Obj::<PhmEntry<K, V, PhmNode<K, V>>>::null())))
     }
 
     /// A Core state of environment `env` and the given type cache, its other fields empty.
     fn core_state(env: Obj, cache: Obj<lean::PhmNode<lean::Name, Prod<List<lean::Level>, lean::Expr>>>) -> Obj<StRef<lean::CoreState>> {
         let caches = Obj::<lean::CoreCache>::new(cache, empty_map());
         let z = || Obj::scalar(0);
-        Obj::new(Obj::<lean::CoreState>::new(env, Obj::small(0), z(), z(), z(), caches, z(), z(), Obj::of(std::iter::empty())))
+        Obj::<StRef<lean::CoreState>>::new(Obj::<lean::CoreState>::new(env, Obj::small(0), z(), z(), z(), caches, z(), z(), Obj::array_of(std::iter::empty())))
     }
 
     #[test]
@@ -553,7 +553,7 @@ mod tests {
             let mut pool = vec![native, mk_bvar(rt, 0).unwrap()];
             for n in &names {
                 let u = constructors::mk_level_param(n.clone());
-                for us in [Obj::<List<lean::Level>>::of(std::iter::empty()), Obj::<List<lean::Level>>::of([u].into_iter())] {
+                for us in [Obj::<List<lean::Level>>::list_of(std::iter::empty()), Obj::<List<lean::Level>>::list_of([u].into_iter())] {
                     pool.push(constructors::mk_const(rt, n.clone(), us).unwrap());
                 }
             }
@@ -562,16 +562,16 @@ mod tests {
                 pool.push(mk_app(rt, e.clone(), e.clone()).unwrap());
                 for kind in [LAM, FORALL] { pool.push(mk_binding(rt, kind, names[0].clone(), e.clone(), pool[1].clone(), 0).unwrap()); }
                 pool.push(mk_let(rt, names[0].clone(), pool[1].clone(), e.clone(), pool[1].clone(), false).unwrap());
-                pool.push(mk_mdata(rt, Obj::<lean::KVMap>::of(std::iter::empty()), e.clone()).unwrap());
+                pool.push(mk_mdata(rt, Obj::<lean::KVMap>::list_of(std::iter::empty()), e.clone()).unwrap());
                 pool.push(mk_proj(rt, names[0].clone(), Obj::small(0), e.clone()).unwrap());
             }
             for source in [&initial, &env, &extended, &env, &initial] {
                 let state = core_state(source.clone(), empty_map());
                 for e in &pool {
                     let (expected, actual) = lean_and_host(rt, target, &[], (e.borrow(), state.borrow(), Erased)).unwrap();
-                    assert_eq!(expected.borrow().ok().map(Ref::get), actual.borrow().ok().map(Ref::get));
+                    assert_eq!(expected.borrow().ok().map(|b| b.get()), actual.borrow().ok().map(|b| b.get()));
                     let (expected, actual) = lean_and_host(rt, full, &[], (e.borrow(), Ref::scalar(0), state.borrow(), Erased)).unwrap();
-                    assert_eq!(expected.borrow().ok().map(Ref::get), actual.borrow().ok().map(Ref::get));
+                    assert_eq!(expected.borrow().ok().map(|b| b.get()), actual.borrow().ok().map(|b| b.get()));
                 }
             }
             drop(pool);
@@ -598,7 +598,7 @@ mod tests {
                     entries.push(Obj::<Entry>::pair(name.clone(), unsafe { Obj::scalar(i * 2 + j).cast() }));
                 }
             }
-            let array = Obj::<Array<Entry>>::of(entries.iter().cloned());
+            let array = Obj::<Array<Entry>>::array_of(entries.iter().cloned());
             for lo in [0, entries.len() / 3, entries.len() - 1] {
                 for hi in [lo, (lo + entries.len() - 1) / 2, entries.len() - 1] {
                     for key in &entries {
@@ -616,7 +616,7 @@ mod tests {
             let mut pool = vec![mk_bvar(rt, 0).unwrap(), mk_bvar(rt, 0).unwrap(), mk_bvar(rt, 1).unwrap()];
             pool.push(constructors::mk_sort(rt, Obj::<lean::Level>::zero_impl()).unwrap());
             for name in [&x, &y] {
-                pool.push(constructors::mk_const(rt, name.clone(), Obj::of(std::iter::empty())).unwrap());
+                pool.push(constructors::mk_const(rt, name.clone(), Obj::list_of(std::iter::empty())).unwrap());
                 for bi in [0, 1] {
                     for kind in [LAM, FORALL] { pool.push(mk_binding(rt, kind, name.clone(), pool[0].clone(), pool[2].clone(), bi).unwrap()); }
                 }
@@ -628,9 +628,9 @@ mod tests {
                 pool.push(mk_app(rt, pool[i].clone(), pool[2].clone()).unwrap());
                 for nd in [false, true] { pool.push(mk_let(rt, x.clone(), pool[i].clone(), pool[0].clone(), pool[2].clone(), nd).unwrap()); }
             }
-            for i in 0..3 { pool.push(mk_mdata(rt, Obj::<lean::KVMap>::of(std::iter::empty()), pool[i].clone()).unwrap()); }
+            for i in 0..3 { pool.push(mk_mdata(rt, Obj::<lean::KVMap>::list_of(std::iter::empty()), pool[i].clone()).unwrap()); }
             // Include repeated variables, non-variables and structurally equal but distinct terms.
-            let vars = Obj::<Array<lean::Expr>>::of(pool.iter().chain(pool.iter().rev()).cloned().collect::<Vec<_>>().into_iter());
+            let vars = Obj::<Array<lean::Expr>>::array_of(pool.iter().chain(pool.iter().rev()).cloned().collect::<Vec<_>>().into_iter());
             let mut applications = Vec::new();
             for e in &pool {
                 for a in &pool { applications.push(mk_app(rt, e.clone(), a.clone()).unwrap()); }
@@ -649,14 +649,14 @@ mod tests {
             let find_entry: Fun<(Ref<AlphaMap>, usize, Ref<lean::Expr>), Obj<Opt<Prod<lean::Expr, Any>>>> = typed(rt, "Lean.PersistentHashMap.findEntryAux._at_.Lean.PersistentHashMap.findEntry?._at_._private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.go.spec_0.spec_0._redArg");
             // Collision order, empty slots, direct entries, and shared nested references.
             for length in [0, 1, pool.len() / 2, pool.len()] {
-                let keys = Obj::<Array<lean::Expr>>::of(pool[..length].iter().cloned());
-                let values = Obj::<Array<Any>>::of((0..length).map(Obj::scalar));
+                let keys = Obj::<Array<lean::Expr>>::array_of(pool[..length].iter().cloned());
+                let values = Obj::<Array<Any>>::array_of((0..length).map(Obj::scalar));
                 let collision = Obj::<AlphaMap>::collision(keys, values);
                 let direct = Obj::<PhmEntry<lean::Expr, Any, AlphaMap>>::entry(pool[0].clone(), Obj::scalar(17));
                 let reference = Obj::<PhmEntry<lean::Expr, Any, AlphaMap>>::ref_(collision.clone());
                 let mut slots: Vec<_> = (0..32).map(|_| Obj::<PhmEntry<lean::Expr, Any, AlphaMap>>::null()).collect();
                 slots[3] = direct; slots[7] = reference;
-                let branch = Obj::<AlphaMap>::entries(Obj::of(slots.into_iter()));
+                let branch = Obj::<AlphaMap>::entries(Obj::array_of(slots.into_iter()));
                 for (root, hash) in [(&collision, 0), (&branch, 3), (&branch, 7), (&branch, 15)] {
                     for key in &pool {
                         let (expected, actual) = lean_and_host(rt, find_key, &[], (root.borrow(), hash, key.borrow(), pool[0].borrow())).unwrap();
@@ -683,9 +683,9 @@ mod tests {
                     assert!(same_option(expected.borrow(), actual.borrow()));
                 }
             }
-            let mut xs = Obj::<List<lean::Expr>>::of(std::iter::empty());
+            let mut xs = Obj::<List<lean::Expr>>::list_of(std::iter::empty());
             for a in &pool {
-                xs = Obj::cons(a.clone(), xs);
+                xs = Obj::<List<lean::Expr>>::cons(a.clone(), xs);
                 for b in &pool {
                     let (expected, actual) = lean_and_host(rt, member, &[], (b.borrow(), xs.borrow())).unwrap();
                     assert_eq!(expected, actual);
@@ -693,8 +693,8 @@ mod tests {
             }
             let (u, v) = (constructors::mk_level_param(x.clone()), constructors::mk_level_param(y.clone()));
             let max = constructors::mk_level_max(rt, false, u.clone(), v.clone()).unwrap();
-            let mut lists = vec![Obj::<List<lean::Level>>::of(std::iter::empty())];
-            for a in [Obj::<lean::Level>::zero_impl(), u.clone(), v.clone(), max] { lists.push(Obj::of([a].into_iter())); }
+            let mut lists = vec![Obj::<List<lean::Level>>::list_of(std::iter::empty())];
+            for a in [Obj::<lean::Level>::zero_impl(), u.clone(), v.clone(), max] { lists.push(Obj::list_of([a].into_iter())); }
             for us in &lists { pool.push(constructors::mk_const(rt, x.clone(), us.clone()).unwrap()); }
             for e in &pool {
                 let (expected, actual) = lean_and_host(rt, normalized, &[], (e.borrow(),)).unwrap();
@@ -710,7 +710,7 @@ mod tests {
             let cache = empty_map::<lean::Name, Prod<List<lean::Level>, lean::Expr>>();
             let (expected_state, actual_state) = (core_state(Obj::scalar(0), cache.clone()), core_state(Obj::scalar(0), cache));
             let ty = constructors::mk_sort(rt, u.clone()).unwrap();
-            let cv = Obj::<lean::ConstantVal>::new(x.clone(), Obj::of([x.clone()].into_iter()), ty);
+            let cv = Obj::<lean::ConstantVal>::new(x.clone(), Obj::list_of([x.clone()].into_iter()), ty);
             for us in lists.iter().chain(lists.iter().rev()).chain(lists.iter()) {
                 let expected = lean(rt, instantiate, &[], (cv.clone(), us.clone(), expected_state.borrow(), Erased)).unwrap();
                 let actual = rt.call_fn(instantiate, (cv.clone(), us.clone(), actual_state.borrow(), Erased)).unwrap();

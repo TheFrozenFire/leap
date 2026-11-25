@@ -701,7 +701,13 @@ fn retain_expr_lmvars<C: Core>(h: &mut MetaHost<C>, e: Expr, retained: &mut FxHa
 
 /// The handle of store term `e`.
 #[inline]
-pub fn expr<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Obj<lean_rt::views::Expr> {
+pub fn expr<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Obj {
+    term(h, e).erase()
+}
+
+/// The handle of store term `e`, a Lean `Expr`.
+#[inline]
+pub fn term<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Obj<lean_rt::views::Expr> {
     let _meter = super::meters::enter(super::meters::Kind::Terms);
     let lasting = h.elab_held().m.st_ref().ex.is_lasting(e);
     let map = if lasting { &h.hs.lasting } else { &h.hs.local };
@@ -729,11 +735,7 @@ fn expr_uncached<C: Core>(h: &mut MetaHost<C>, e: Expr, lasting: bool) -> Obj {
     new_handle(&mut h.hs, K_EXPR, e.0, lasting, t)
 }
 
-pub fn level<C: Core>(h: &mut MetaHost<C>, l: Level) -> Obj<lean_rt::views::Level> {
-    unsafe { level_any(h, l).cast() }
-}
-
-fn level_any<C: Core>(h: &mut MetaHost<C>, l: Level) -> Obj {
+pub fn level<C: Core>(h: &mut MetaHost<C>, l: Level) -> Obj {
     // Lean IR can copy a known nullary constructor without retaining it.
     if l == crate::level::LevelStore::ZERO { return Obj::scalar(0); }
     let _meter = super::meters::enter(super::meters::Kind::Terms);
@@ -1036,8 +1038,7 @@ pub fn app_spine<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, mdata: bool) -> R<(E
 }
 
 /// Variable flags and the loose bound variable range in Lean's `Expr.data` layout, without its hash.
-pub fn expr_flags<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<lean_rt::views::Expr>) -> R<u64> {
-    let o = o.erase();
+pub fn expr_flags<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
     if !o.is_external() {
         return Ok(o.scalar_field::<u64>(o.num_objs(), 0) & (u64::MAX << 40));
     }
@@ -1049,8 +1050,7 @@ pub fn expr_flags<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<lean_rt::views::Expr
 }
 
 /// The loose bound variable range, read from the representation that already holds the expression.
-pub fn expr_range<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<lean_rt::views::Expr>) -> R<u32> {
-    let o = o.erase();
+pub fn expr_range<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u32> {
     if !o.is_external() {
         return Ok((o.scalar_field::<u64>(o.num_objs(), 0) >> 44) as u32);
     }
@@ -1061,8 +1061,7 @@ pub fn expr_range<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<lean_rt::views::Expr
 }
 
 /// Lean's `Expr.data` of a term, a handle or one of Lean's objects.
-pub fn expr_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<lean_rt::views::Expr>) -> R<u64> {
-    let o = o.erase();
+pub fn expr_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
     if !o.is_external() {
         return Ok(o.scalar_field::<u64>(o.num_objs(), 0));
     }
@@ -1130,8 +1129,7 @@ pub fn native_expr<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<lean_rt::views::Exp
 }
 
 /// Lean's `Level.data` of a level handle: that of Lean's constructor applied to its fields.
-pub fn level_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<lean_rt::views::Level>) -> R<u64> {
-    let o = o.erase();
+pub fn level_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
     let (_, d) = live(o)?;
     if let Some(v) = rt.host.hs.slot(d).data {
         return Ok(v);
@@ -1158,8 +1156,7 @@ pub fn level_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<lean_rt::views::Leve
 
 /// The store term of a Lean `Expr` (a handle or Lean's object, borrowed). `mdata` is dropped: the engine
 /// has no metadata, and Lean's `whnf`, `isDefEq` and `inferType` look through it.
-pub fn to_expr<C: Core>(h: &mut MetaHost<C>, o: Ref<lean_rt::views::Expr>) -> R<Expr> {
-    let o = o.erase();
+pub fn to_expr<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
     let _meter = super::meters::enter(super::meters::Kind::Terms);
     if o.is_external() {
         let (kind, slot) = live(o)?;
@@ -1178,7 +1175,7 @@ pub fn to_expr<C: Core>(h: &mut MetaHost<C>, o: Ref<lean_rt::views::Expr>) -> R<
 /// The store term of `o` when the engine has a variable for each it mentions; `None` for a term of Lean code's own
 /// variables (a telescope's), which Lean's term operations then work on as Lean objects (`terms`), without engine
 /// variables of their own.
-pub fn known_expr<C: Core>(h: &mut MetaHost<C>, o: Ref<lean_rt::views::Expr>) -> R<Option<Expr>> {
+pub fn known_expr<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Option<Expr>> {
     h.hs.known_only = true;
     let r = to_expr(h, o);
     h.hs.known_only = false;
@@ -1192,9 +1189,9 @@ pub fn known_expr<C: Core>(h: &mut MetaHost<C>, o: Ref<lean_rt::views::Expr>) ->
 const UNKNOWN: &str = "a variable the engine has none for";
 
 /// The engine's level for `o` (borrowed), or `None` for one with a metavariable the engine has none for.
-pub fn known_level<C: Core>(h: &mut MetaHost<C>, o: Ref<lean_rt::views::Level>) -> R<Option<Level>> {
+pub fn known_level<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Option<Level>> {
     h.hs.known_only = true;
-    let r = to_level(h, o.erase());
+    let r = to_level(h, o);
     h.hs.known_only = false;
     match r {
         Ok(l) => Ok(Some(l)),

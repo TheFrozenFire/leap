@@ -2036,15 +2036,15 @@ impl<'a> Ref<'a, MetaContext> {
     /// `local_instances : Lean.LocalInstances`
     #[inline(always)]
     pub fn local_instances(self) -> Ref<'a, Array<Any>> { unsafe { self.obj_field(0, 7, 3) } }
-    /// `field5 : Option Lean.Meta.DefEqContext`
+    /// `def_eq_ctx : Option Lean.Meta.DefEqContext`
     #[inline(always)]
-    pub fn field5(self) -> Ref<'a, Opt<Any>> { unsafe { self.obj_field(0, 7, 4) } }
+    pub fn def_eq_ctx(self) -> Ref<'a, Opt<Any>> { unsafe { self.obj_field(0, 7, 4) } }
     /// `synth_pending_depth : Nat`
     #[inline(always)]
     pub fn synth_pending_depth(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 7, 5) } }
-    /// `field7 : Option (Lean.Meta.Config → Lean.ConstantInfo → Lean.Core.CoreM Bool)`
+    /// `custom_can_unfold_predicate : Option (Lean.Meta.Config → Lean.ConstantInfo → Lean.Core.CoreM Bool)`
     #[inline(always)]
-    pub fn field7(self) -> Ref<'a, Opt<Any>> { unsafe { self.obj_field(0, 7, 6) } }
+    pub fn custom_can_unfold_predicate(self) -> Ref<'a, Opt<Any>> { unsafe { self.obj_field(0, 7, 6) } }
     /// `univ_approx : Bool`
     #[inline(always)]
     pub fn univ_approx(self) -> bool { unsafe { self.scalar_at(0, 7, 7, 1) } }
@@ -2058,8 +2058,8 @@ impl<'a> Ref<'a, MetaContext> {
 
 impl Obj<MetaContext> {
     /// `Lean.Meta.Context.mk`
-    pub fn new(keyed_config: Obj<Any>, track_zeta_delta: bool, zeta_delta_set: Obj<TreeImpl<FVarId, Any>>, lctx: Obj<Any>, local_instances: Obj<Array<Any>>, field5: Obj<Opt<Any>>, synth_pending_depth: Obj<Nat>, field7: Obj<Opt<Any>>, univ_approx: bool, in_type_class_resolution: bool, cache_infer_type: bool) -> Self {
-        let mut o = Obj::ctor::<7>(0, [keyed_config.erase(), zeta_delta_set.erase(), lctx.erase(), local_instances.erase(), field5.erase(), synth_pending_depth.erase(), field7.erase()], 4);
+    pub fn new(keyed_config: Obj<Any>, track_zeta_delta: bool, zeta_delta_set: Obj<TreeImpl<FVarId, Any>>, lctx: Obj<Any>, local_instances: Obj<Array<Any>>, def_eq_ctx: Obj<Opt<Any>>, synth_pending_depth: Obj<Nat>, custom_can_unfold_predicate: Obj<Opt<Any>>, univ_approx: bool, in_type_class_resolution: bool, cache_infer_type: bool) -> Self {
+        let mut o = Obj::ctor::<7>(0, [keyed_config.erase(), zeta_delta_set.erase(), lctx.erase(), local_instances.erase(), def_eq_ctx.erase(), synth_pending_depth.erase(), custom_can_unfold_predicate.erase()], 4);
         o.set_scalar_field(7, 0, track_zeta_delta);
         o.set_scalar_field(7, 1, univ_approx);
         o.set_scalar_field(7, 2, in_type_class_resolution);

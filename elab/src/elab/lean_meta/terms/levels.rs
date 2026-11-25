@@ -64,7 +64,7 @@ impl<const CACHE: bool> Subst<'_, CACHE> {
     }
 
     fn expr<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: E) -> R<Obj<lean::Expr>> {
-        if (super::super::handles::expr_flags(rt, e)? >> 43) & 1 == 0 { return Ok(e.to_owned()); }
+        if (expr_flags(rt, e)? >> 43) & 1 == 0 { return Ok(e.to_owned()); }
         if CACHE && let Some(r) = self.exprs.get(&e.addr()) { return Ok(r.clone()); }
         // A child substituted, and whether it changed.
         macro_rules! sub {
@@ -89,7 +89,7 @@ impl<const CACHE: bool> Subst<'_, CACHE> {
                     drop(levels);
                     e.to_owned()
                 } else {
-                    let ls = Obj::<List<lean::Level>>::of(levels.into_iter());
+                    let ls = Obj::<List<lean::Level>>::list_of(levels.into_iter());
                     let name = v.decl_name(rt)?.to_owned();
                     constructors::mk_const(rt, name, ls)?
                 }
@@ -141,16 +141,16 @@ fn substitute<C: Core, const CACHE: bool>(rt: &mut Rt<H<C>>, e: E, params: Param
     if params.is_empty() { return Ok(e.to_owned()); }
     // On the engine's terms, its substitution is Lean's: its `max` and `imax` are `mkLevelMax'` and `mkLevelIMax'`,
     // and interned levels make the `update*!` functions' pointer tests identities.
-    if e.is_external() && let Some(native) = super::super::handles::known_expr(&mut rt.host, e)? {
+    if e.is_external() && let Some(native) = known_expr(&mut rt.host, e)? {
         let mut ps = smallvec::SmallVec::<[crate::name::Name; 4]>::new();
         let mut us = smallvec::SmallVec::<[crate::level::Level; 4]>::new();
         for &(p, u) in &params {
-            let Some(u) = super::super::handles::known_level(&mut rt.host, u)? else { return Subst::<CACHE>::new(params).expr(rt, e) };
+            let Some(u) = super::super::handles::known_level(&mut rt.host, u.erase())? else { return Subst::<CACHE>::new(params).expr(rt, e) };
             ps.push(super::super::syntax::native_name(&mut rt.host, p.raw()));
             us.push(u);
         }
         let r = rt.elab().m.st().instantiate_lparams(native, &ps, &us);
-        return Ok(if r == native { e.to_owned() } else { super::super::handles::expr(&mut rt.host, r) });
+        return Ok(if r == native { e.to_owned() } else { super::super::handles::term(&mut rt.host, r) });
     }
     Subst::<CACHE>::new(params).expr(rt, e)
 }
@@ -161,7 +161,7 @@ impl<'a, const CACHE: bool> Subst<'a, CACHE> {
 
 /// `instantiateLevelParams e ps us` on the lists `ps` and `us`.
 fn instantiate_list<C: Core, const CACHE: bool>(rt: &mut Rt<H<C>>, e: E, ps: Ref<List<lean::Name>>, us: Ref<List<lean::Level>>) -> R<Obj<lean::Expr>> {
-    if ps.is_scalar() || us.is_scalar() || (super::super::handles::expr_flags(rt, e)? >> 43) & 1 == 0 {
+    if ps.is_scalar() || us.is_scalar() || (expr_flags(rt, e)? >> 43) & 1 == 0 {
         return Ok(e.to_owned());
     }
     substitute::<C, CACHE>(rt, e, ps.iter().zip(us.iter()).collect())
@@ -170,7 +170,7 @@ fn instantiate_list<C: Core, const CACHE: bool>(rt: &mut Rt<H<C>>, e: E, ps: Ref
 /// `instantiateLevelParamsArray e ps us` on the arrays `ps` and `us`.
 fn instantiate_array<C: Core>(rt: &mut Rt<H<C>>, e: E, ps: Ref<Array<lean::Name>>, us: Ref<Array<lean::Level>>) -> R<Obj<lean::Expr>> {
     let n = ps.len().min(us.len());
-    if n == 0 || (super::super::handles::expr_flags(rt, e)? >> 43) & 1 == 0 {
+    if n == 0 || (expr_flags(rt, e)? >> 43) & 1 == 0 {
         return Ok(e.to_owned());
     }
     substitute::<C, true>(rt, e, ps.iter().zip(us.iter()).collect())
@@ -241,7 +241,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::super::super::handles::expr;
+    use super::super::super::handles::term as expr;
     use lean_rt::typed::Fun;
 
     #[test]
@@ -275,7 +275,7 @@ mod tests {
             }
             let mut roots = Vec::new();
             for u in &levels { roots.push(constructors::mk_sort(rt, u.clone()).unwrap()); }
-            let ls = Obj::<List<lean::Level>>::of(levels.iter().cloned());
+            let ls = Obj::<List<lean::Level>>::list_of(levels.iter().cloned());
             roots.push(constructors::mk_const(rt, names[0].clone(), ls).unwrap());
             let last = roots.len() - 1;
             roots.push(mk_app(rt, roots[last].clone(), roots[1].clone()).unwrap());
@@ -284,21 +284,21 @@ mod tests {
             roots.push(mk_proj(rt, names[0].clone(), Obj::small(0), roots[last].clone()).unwrap());
             let ordinary = roots.clone();
             for e in ordinary {
-                let native = super::super::super::handles::to_expr(&mut rt.host, e.borrow()).unwrap();
+                let native = super::super::super::handles::to_expr(&mut rt.host, e.borrow().erase()).unwrap();
                 roots.push(expr(&mut rt.host, native));
             }
             for (p, q) in [(0, 1), (1, 2), (0, 0)] {
                 for us in [vec![], vec![0], vec![2, 1], vec![4, 0, 3]] {
                     let ps = [names[p].clone(), names[q].clone()];
                     let us: Vec<Obj<lean::Level>> = us.into_iter().map(|i| levels[i].clone()).collect();
-                    let (pl, ul) = (Obj::<List<lean::Name>>::of(ps.iter().cloned()), Obj::<List<lean::Level>>::of(us.iter().cloned()));
-                    let (pa, ua) = (Obj::<Array<lean::Name>>::of(ps.iter().cloned()), Obj::<Array<lean::Level>>::of(us.iter().cloned()));
+                    let (pl, ul) = (Obj::<List<lean::Name>>::list_of(ps.iter().cloned()), Obj::<List<lean::Level>>::list_of(us.iter().cloned()));
+                    let (pa, ua) = (Obj::<Array<lean::Name>>::array_of(ps.iter().cloned()), Obj::<Array<lean::Level>>::array_of(us.iter().cloned()));
                     for e in &roots {
                         let cv = || Obj::<lean::ConstantVal>::new(names[0].clone(), pl.clone(), e.clone());
                         for info in [
                             Obj::<lean::ConstantInfo>::axiom_info(Obj::<lean::AxiomVal>::new(cv(), false)),
-                            Obj::<lean::ConstantInfo>::thm_info(Obj::<lean::TheoremVal>::new(cv(), e.clone(), Obj::of(std::iter::empty()))),
-                            Obj::<lean::ConstantInfo>::opaque_info(Obj::<lean::OpaqueVal>::new(cv(), e.clone(), false, Obj::of(std::iter::empty()))),
+                            Obj::<lean::ConstantInfo>::thm_info(Obj::<lean::TheoremVal>::new(cv(), e.clone(), Obj::list_of(std::iter::empty()))),
+                            Obj::<lean::ConstantInfo>::opaque_info(Obj::<lean::OpaqueVal>::new(cv(), e.clone(), false, Obj::list_of(std::iter::empty()))),
                             Obj::<lean::ConstantInfo>::quot_info(Obj::<lean::QuotVal>::new(cv(), 0)),
                         ] {
                             let expected = rt.call_fn(fc, (info.borrow(), ul.clone())).unwrap();
