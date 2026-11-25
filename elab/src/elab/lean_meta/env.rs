@@ -509,7 +509,7 @@ pub struct Exts {
     version_records: Vec<Marks>,
     /// Each extension's `PersistentEnvExtension` and name when its states take the module's records (`decoded`), by
     /// extension index.
-    record_takers: FxHashMap<usize, Option<(O, String)>>,
+    record_takers: FxHashMap<usize, Option<(State, String)>>,
     dead_versions: std::rc::Rc<std::cell::RefCell<Vec<usize>>>,
     retired_objects: std::rc::Rc<std::cell::RefCell<Vec<O>>>,
     /// The imports of each module's environment, with its header.
@@ -3768,17 +3768,20 @@ fn sync_version<C: Core>(rt: &mut Rt<H<C>>, v: usize) -> R<()> {
 }
 
 /// Extension `i`'s `PersistentEnvExtension` and name when its states take the module's records (`decoded`).
+/// The descriptor (borrowed) lives as long as the cache, which holds it: the registry of persistent extensions can
+/// replace and release it.
 fn record_taker<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<(O, String)>> {
-    if let Some(known) = rt.host.exts.record_takers.get(&i) { return Ok(known.clone()); }
+    if let Some(known) = rt.host.exts.record_takers.get(&i) { return Ok(known.as_ref().map(|(p, name)| (p.0, name.clone()))); }
     let taker = match persistent_ext(rt, i)? {
         Some(p) => {
             let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
-            (super::file_build() && decoded(rt, &name)?).then_some((p, name))
+            (super::file_build() && decoded(rt, &name)?).then(|| (State::retain(p), name))
         }
         None => None,
     };
-    rt.host.exts.record_takers.insert(i, taker.clone());
-    Ok(taker)
+    let out = taker.as_ref().map(|(p, name)| (p.0, name.clone()));
+    rt.host.exts.record_takers.insert(i, taker);
+    Ok(out)
 }
 
 /// The entries (borrowed) of extension `name` among the `RecordEntry`s `es` (borrowed; an extension's name and its
@@ -6006,10 +6009,12 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if aux.iter().any(|x| elab.has_sorry(x.ty) || elab.has_sorry(x.value)) && let Some(error) = warn_if_uses_sorry(rt, a)? {
         return Ok(error);
     }
-    // Attributes use the native declaration's equations, while realizations for an already visible
-    // declaration run in the attribute's context and keep their original proofs and export metadata.
+    // An attribute's realizations for a declaration the current command hides (its equations) are the native
+    // elaborator's. Realizations for an already visible declaration run in the attribute's context and keep their
+    // original proofs and export metadata, and the handler's own declarations (`mkAuxLemma`) are added as any
+    // command's.
     let older = rt.host.realizing.last().copied().flatten();
-    if let Some(attr) = rt.host.adds_native.clone().filter(|_| older.is_none()) {
+    if let Some(attr) = rt.host.adds_native.clone().filter(|_| rt.host.realizing.last() == Some(&None)) {
         let names: Vec<String> = aux.iter().map(|x| rt.elab().m.st_ref().names.display(x.name).to_string()).collect();
         let msg = format!("attribute {attr}: Lean's code adds {}, which must be the native elaborator's", names.join(", "));
         return super::boundary::meta_error(rt, &msg);

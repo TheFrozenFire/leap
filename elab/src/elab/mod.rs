@@ -552,6 +552,9 @@ pub struct Elab<C: Core> {
     equation_views: predef::EquationViews,
     /// The realizations on the current declaration's branch.
     pub(in crate::elab) branch_realized: rustc_hash::FxHashSet<Name>,
+    /// The command's constants Lean code declared again after going back from the environment of their earlier
+    /// constant (`supersede_hidden`).
+    pub(in crate::elab) superseded: rustc_hash::FxHashSet<Name>,
     /// Realization marks changed since the declaration began, for restoring failed branches.
     pub(in crate::elab) realized_undo: Vec<(Name, bool, bool)>,
     /// What each realization key made: `realizeConst`'s memoized result.
@@ -805,6 +808,7 @@ impl<C: Core> Elab<C> {
             private_realizations: Default::default(),
             unsafe_cliques: Default::default(),
             branch_realized: Default::default(),
+            superseded: Default::default(),
             realized_undo: Vec::new(),
             realized_by: Default::default(),
             proof_branch_starts: Default::default(),
