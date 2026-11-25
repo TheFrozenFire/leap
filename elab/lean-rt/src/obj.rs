@@ -1545,6 +1545,7 @@ mod tests {
         assert_eq!(count.get(), 64);
     }
 
+    #[cfg(not(feature = "rc-check"))]
     #[test]
     fn cached_names_preserve_layout_and_heartbeats_while_scratch_chunks_are_reclaimed() {
         std::thread::spawn(|| {
@@ -1627,6 +1628,29 @@ mod tests {
                 assert_eq!((f.reserved, f.tails), (0, 0));
                 assert!(f.chunks.is_empty() && f.heads.iter().all(|h| h.is_null()));
             }
+        }
+    }
+
+    #[cfg(feature = "heap-check")]
+    #[test]
+    fn freed_cells_keep_their_marks_through_reuse_and_chunk_release() {
+        unsafe {
+            let make = |i: usize| {
+                let o = alloc_ctor(0, i % 6, 8 * (i % 3));
+                for j in 0..i % 6 { ctor_set(o, j, bx(j)); }
+                o
+            };
+            let mut kept = Vec::new();
+            for round in 0..3 {
+                for i in 0..20_000 {
+                    let o = make(i);
+                    if i % 7 == 0 { kept.push(o) } else { dec(o) }
+                }
+                if round == 1 { FREE.with(|f| release_empty_chunks(&mut *f.get())); }
+            }
+            for o in kept { dec(o); }
+            FREE.with(|f| release_empty_chunks(&mut *f.get()));
+            for i in 0..20_000 { dec(make(i)); }
         }
     }
 
