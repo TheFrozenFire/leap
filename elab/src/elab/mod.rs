@@ -580,8 +580,9 @@ pub struct Elab<C: Core> {
     /// The caller's `zetaDelta` of the arithmetic simprocs' atom comparisons (`simp_arith`), outside `simp`'s own.
     pub(super) arith_atom_zeta: Option<(bool, rustc_hash::FxHashSet<u32>)>,
     pub in_example: bool,
-    /// The revision of the record logs when the innermost command being elaborated began: the environments its Lean
-    /// code works in hold the records logged since then (`LeapMeta.addedRecords`).
+    /// The revision of the record logs when the innermost command being elaborated began (a top-level command or one
+    /// Lean code elaborates, each with the commands its deriving handlers elaborate next, or a realization's run): the
+    /// environments its Lean code works in hold the records logged since then (`LeapMeta.addedRecords`).
     pub(crate) command_records: usize,
     /// Whether a command starts in the public scope: its caller's environment `isExporting` (a command Lean code
     /// elaborates under `withExporting`); a command of the file starts outside it.
