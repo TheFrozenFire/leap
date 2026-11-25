@@ -191,7 +191,7 @@ impl Drop for State {
 
 /// Extension roots owned by the module environment. A realization retains the same
 /// persistent map. Replacing one entry leaves the other roots and all older views shared.
-type ExtensionStates = im::HashMap<usize, State>;
+type ExtensionStates = im::HashMap<usize, State, rustc_hash::FxBuildHasher>;
 
 struct Version {
     index: usize,
@@ -507,11 +507,11 @@ pub struct Exts {
     ordered_entries: FxHashMap<(u32, usize, EntrySource), OrderedEntries>,
     /// The header-sized table shared by extensions with no entries in any import.
     empty_import_entries: Option<State>,
-    versions: Vec<im::HashMap<usize, State>>,
+    versions: Vec<ExtensionStates>,
     /// Slots whose last environment reference has been released.
     free_versions: Vec<usize>,
     /// Retired version slots share one empty trie.
-    empty_version: im::HashMap<usize, State>,
+    empty_version: ExtensionStates,
     checked_extensions: rustc_hash::FxHashSet<usize>,
     /// Environment objects by module, of the current constants epoch.
     pub envs: FxHashMap<u32, State>,
@@ -744,7 +744,7 @@ impl Exts {
         unsafe { alloc_external_owned(K_EXTS, payload as usize, drop_version) }
     }
 
-    fn push_version(&mut self, states: im::HashMap<usize, State>, scope: usize) -> O {
+    fn push_version(&mut self, states: ExtensionStates, scope: usize) -> O {
         let collect = self.dead_versions.borrow().len() >= 64;
         if collect { self.collect_versions(); }
         // The states come from versions read (`sync_version`) or from the module's: they hold its records so far.
@@ -4935,7 +4935,7 @@ fn set_version<C: Core>(rt: &mut Rt<H<C>>, exts: O, ext: O, s: O) -> R<O> {
     let v = exts_version(exts)?;
     sync_version(rt, v)?;
     let scope = realize::extension_scope(rt, v);
-    let mut m = if v == 0 || v & (1 << 63) != 0 { im::HashMap::new() } else { rt.host.exts.versions[v - 1].clone() };
+    let mut m = if v == 0 || v & (1 << 63) != 0 { ExtensionStates::default() } else { rt.host.exts.versions[v - 1].clone() };
     m.insert(ext_idx(ext), State(s));
     Ok(rt.host.exts.push_version(m, scope))
 }

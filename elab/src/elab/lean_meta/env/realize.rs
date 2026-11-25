@@ -412,8 +412,8 @@ pub(super) fn version_state<C: Core>(rt: &Rt<H<C>>, v: usize, i: usize) -> Optio
     }
 }
 
-pub(super) fn version_states<C: Core>(rt: &Rt<H<C>>, v: usize) -> im::HashMap<usize, State> {
-    if v == 0 { im::HashMap::new() }
+pub(super) fn version_states<C: Core>(rt: &Rt<H<C>>, v: usize) -> ExtensionStates {
+    if v == 0 { ExtensionStates::default() }
     else if v & FROZEN != 0 {
         let id = v & !FROZEN;
         let context;
@@ -938,7 +938,7 @@ mod tests {
             dec(changed); dec(opts);
             let state = mk_string("retained extension state");
             inc(state);
-            let mut states = im::HashMap::new();
+            let mut states = ExtensionStates::default();
             states.insert(0, State(state));
             let version = rt.host.exts.push_version(states, 0);
             let index = exts_version(version).unwrap();
