@@ -16,6 +16,7 @@ public import Lean.Compiler.Options
 public import Lean.Elab.PreDefinition.Structural.Eqns
 public import Lean.Meta.Tactic.Cbv.CbvSimproc
 import all Lean.Meta.Tactic.Cbv.Main
+import all Lean.Meta.Eqns
 public import Lean.Meta.Tactic.Cbv.Opaque
 public import Lean.Meta.Tactic.Cbv.CbvEvalExt
 
@@ -3434,9 +3435,14 @@ def equationOptions (env : Environment) (decl : Name) : Array (String × String)
     opts := opts.insert key value
   return Meta.eqnAffectingOptions.map fun o => (o.name.toString, toString (o.get opts))
 
-/-- Query this runtime's registered equation getters, newest first. -/
+/-- Query this runtime's registered equation getters, newest first (`getEqnsFor?Core`'s loop, in `getEqnsFor?`'s
+empty local context and the declaration's equation options); the engine registers what they return. -/
 def queryEqns (s : FrameSpec) (decl : Name) : IO (Out (Option (Array Name))) :=
-  runFrame s do Meta.getEqnsFor? decl
+  runFrame s <| withLCtx {} {} <| Meta.withEqnOptions decl do
+    for f in (← Meta.getEqnsFnsRef.get) do
+      if let some r ← f decl then
+        return some r
+    return none
 
 /-- Save equation-affecting options and enable the clique's realizations in elaboration order. -/
 def finishPreDefRealizations : Command.CommandElab := fun actions => Command.liftTermElabM do
