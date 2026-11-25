@@ -454,7 +454,52 @@ impl<C: Core> Elab<C> {
         };
         Ok(SRes { expr: r2.expr, proof })
     }
+    /// `isRefl?`: `a` of `@Eq.refl α a`.
+    fn is_refl(&mut self, e: Expr) -> Option<Expr> {
+        let refl = self.m.n("Eq.refl");
+        let (f, args) = self.m.st_ref().app_args(e);
+        (args.len() == 2 && self.m.st_ref().const_name(f) == Some(refl)).then(|| args[1])
+    }
+
+    /// `congrArg?`: `α`, `f` and `h` of `@congrArg α β a b f h`, or of a `congrFun` read as one.
+    fn congr_arg_parts(&mut self, e: Expr) -> Option<(Expr, Expr, Expr)> {
+        let (head, args) = self.m.st_ref().app_args(e);
+        let name = self.m.st_ref().const_name(head)?;
+        if args.len() != 6 {
+            return None;
+        }
+        if name == self.m.n("congrArg") {
+            return Some((args[0], args[4], args[5]));
+        }
+        if name == self.m.n("congrFun") {
+            let (alpha, beta, h, a) = (args[0], args[1], args[4], args[5]);
+            let x = self.m.n("x");
+            let b0 = self.m.st().bvar(0);
+            let body = self.m.st().beta(beta, &[b0]);
+            let alpha2 = self.m.st().pi(x, BI::Default, alpha, body);
+            let f = self.m.n("f");
+            let b0 = self.m.st().bvar(0);
+            let app = self.m.st().app(b0, a);
+            let f2 = self.m.st().lam(f, BI::Default, alpha2, app);
+            return Some((alpha2, f2, h));
+        }
+        None
+    }
+
+    /// `Meta.mkCongrArg`: `f a = f b` from `h : a = b`, a reflexivity when `h` is one, nested `congrArg`s fused.
     pub(super) fn mk_congr_arg(&mut self, f: Expr, h: Expr) -> R<Expr> {
+        if let Some(a) = self.is_refl(h) {
+            let fa = self.m.st().app(f, a);
+            return self.mk_eq_refl(fa);
+        }
+        if let Some((alpha, f1, h1)) = self.congr_arg_parts(h) {
+            let b0 = self.m.st().bvar(0);
+            let inner = self.m.st().beta(f1, &[b0]);
+            let body = self.m.st().beta(f, &[inner]);
+            let x = self.m.n("x");
+            let f2 = self.m.st().lam(x, BI::Default, alpha, body);
+            return self.mk_congr_arg(f2, h1);
+        }
         let ht = self.m.infer(h)?;
         let Some((a, x, y, _)) = self.eq_parts(ht) else { return err("congrArg: equality expected") };
         let fx = self.m.st().app(f, x);
@@ -463,7 +508,19 @@ impl<C: Core> Elab<C> {
         let v = self.m.get_level(b)?;
         Ok(self.mk_const_app("congrArg", &[u, v], &[a, b, x, y, f, h]))
     }
+    /// `Meta.mkCongrFun`: `f a = g a` from `h : f = g`, a reflexivity when `h` is one, a `congrArg` fused.
     pub(super) fn mk_congr_fun(&mut self, h: Expr, a: Expr) -> R<Expr> {
+        if let Some(f) = self.is_refl(h) {
+            let fa = self.m.st().app(f, a);
+            return self.mk_eq_refl(fa);
+        }
+        if let Some((alpha, f1, h1)) = self.congr_arg_parts(h) {
+            let b0 = self.m.st().bvar(0);
+            let body = self.m.st().beta(f1, &[b0, a]);
+            let x = self.m.n("x");
+            let f2 = self.m.st().lam(x, BI::Default, alpha, body);
+            return self.mk_congr_arg(f2, h1);
+        }
         let ht = self.m.infer(h)?;
         let Some((ft, f, g, _)) = self.eq_parts(ht) else { return err("congrFun: equality expected") };
         let ft = self.whnf_d(ft);
@@ -475,7 +532,17 @@ impl<C: Core> Elab<C> {
         let v = self.m.get_level(ty)?;
         Ok(self.mk_const_app("congrFun", &[u, v], &[d, beta, f, g, h, a]))
     }
+    /// `Meta.mkCongr`: `f a = g b`, a `congrArg` or `congrFun` when one side is a reflexivity.
     pub(super) fn mk_congr(&mut self, h1: Expr, h2: Expr) -> R<Expr> {
+        let refl = self.m.n("Eq.refl");
+        let is_refl_app = |me: &Self, e: Expr| me.m.st_ref().const_name(me.m.st_ref().app_fn(e)) == Some(refl);
+        // `appArg!`: the last argument.
+        if is_refl_app(self, h1) && let E::App(_, f) = self.m.st_ref().get(h1) {
+            return self.mk_congr_arg(f, h2);
+        }
+        if is_refl_app(self, h2) && let E::App(_, a) = self.m.st_ref().get(h2) {
+            return self.mk_congr_fun(h1, a);
+        }
         let t1 = self.m.infer(h1)?;
         let t2 = self.m.infer(h2)?;
         let (Some((_, f, g, _)), Some((a, x, y, _))) = (self.eq_parts(t1), self.eq_parts(t2)) else { return err("congr: equalities expected") };
@@ -4303,7 +4370,9 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             let ty = self.replace_mvars(ty, &map);
-            let xn = self.m.n("x");
+            // `AbstractMVars`: the metavariable's user name, else `x` with the number of variables so far.
+            let user = self.m.mdecl(m).user_name;
+            let xn = if user.is_anon() { self.m.n(&format!("x_{}", xs.len())) } else { user };
             let x = self.m.push_local(xn, ty, None, BI::Default, false);
             map.insert(m, x);
             xs.push(x);

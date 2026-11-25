@@ -35,6 +35,8 @@ pub(crate) use traces::finish_profile;
 pub(super) use options::SavedOptions;
 
 pub(crate) use messages::StructuredMessage;
+mod registry;
+pub(crate) use registry::LeanRegistration;
 pub(super) use messages::Captures;
 pub(super) use messages::{LeanMessage, LeanMessageLog, LeanSnapshotTasks, has_errors};
 mod options;
@@ -266,7 +268,7 @@ pub struct MetaHost<C: Core> {
     command_aux: usize,
     /// The extensions whose entries become records (`LeapMeta.recordExtensions`), on first use.
     record_exts: Option<Vec<String>>,
-    /// The Lean attribute running whose declarations must be native, except realizations for visible declarations.
+    /// The Lean attribute running whose realizations for declarations the current command hides must be native.
     adds_native: Option<String>,
     /// The tasks running (`Host::task_begin`), each with the declaration's auxiliary declarations, cached lemmas and
     /// name generator as it began, and the parent's heartbeat budgets for scheduled tasks.
@@ -277,6 +279,8 @@ pub struct MetaHost<C: Core> {
     /// The environments of `eval_envs` the running task began with, held for it.
     eval_envs_held: Vec<Obj>,
     /// The pending synthetic metavariables of Lean's term states.
+    /// The Lean macro stacks of the native expansions, shared by the frames that have them.
+    macro_stacks: term_reader::MacroStacks,
     term_states: boundary::TermStates,
     /// The exception a custom unfolding predicate of Lean code's (`customCanUnfoldPredicate?`) threw in the running
     /// engine call.
@@ -1283,6 +1287,7 @@ fn load_rt<C: Core>(path: &str, mut names: Vec<String>) -> (Rt<MetaHost<C>>, Ima
         eval_envs: Vec::new(),
         eval_envs_held: Vec::new(),
         term_states: Default::default(),
+        macro_stacks: Default::default(),
         unfold_failure: None,
         fresh_marks: Vec::new(),
         message_scope: None,
@@ -2690,6 +2695,7 @@ pub fn forget_terms<C: Core>() {
         m.rt.host.hs.end_declaration();
         m.rt.host.sync.end_declaration();
         m.rt.host.term_states.clear();
+        m.rt.host.macro_stacks.clear();
     }
 }
 
@@ -2816,6 +2822,7 @@ pub fn end_declaration<C: Core>() {
         m.rt.host.exts.found.clear();
         m.rt.host.sync.end_declaration();
         m.rt.host.term_states.clear();
+        m.rt.host.macro_stacks.clear();
         m.rt.host.exts.end_declaration();
         m.rt.tasks.end_declaration();
         m.rt.io.end_declaration();
@@ -3556,8 +3563,8 @@ impl<C: Core> Elab<C> {
     ) -> R<()> {
         use super::log::{Message, Severity};
         self.log_refused_exponents()?;
-        // Native messages carry no tag that `logMessage` keeps under `suppressElabErrors`.
-        if self.suppress_elab_errors {
+        // `CoreM`'s `logMessage` under `suppressElabErrors`: only a message with a tag it keeps.
+        if self.suppress_elab_errors && !msg.kept_on_partial_syntax() {
             return Ok(());
         }
         let lctx = self.m.lctx();
@@ -3865,17 +3872,41 @@ impl<C: Core> Elab<C> {
     }
 
     /// Render the original goal even when assignment has moved its unsolved holes into another goal.
-    pub(super) fn log_unassigned_mvar(&mut self, reference: &Stx, lead: &str, goal: u32, ctx: crate::meta::Ctx, app: Option<crate::expr::Expr>, extra: &str) -> R<()> {
-        let roots: Vec<_> = std::iter::once(self.m.st().mvar(goal)).chain(app).collect();
+    pub(super) fn log_unassigned_mvar(&mut self, reference: &Stx, lead: &str, goal: u32, ctx: crate::meta::Ctx, app: Option<crate::expr::Expr>, extra: Option<&crate::meta::msg_data::MsgData>) -> R<()> {
+        let mut roots: Vec<_> = std::iter::once(self.m.st().mvar(goal)).chain(app).collect();
+        if let Some(extra) = extra { extra.roots(self.m.st(), &mut roots); }
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("metavariable diagnostics require the Lean pretty printer"))?;
         let rt = &mut meta.rt;
         let result = messages::run_frame(rt, reference, ctx, &roots, |rt, spec| {
             let f = rt.find_str("Leap.logUnassignedMVar").expect("Leap.logUnassignedMVar");
             let app = env::State(app.map_or(bx(0), |e| env::some(handles::expr(&mut rt.host, e).into_raw())));
             let lead = env::State(mk_string(lead));
-            let extra = env::State(mk_string(extra));
+            let extra = env::State(match extra {
+                Some(extra) => env::some(boundary::native_msg(rt, extra)?.into_raw()),
+                None => bx(0),
+            });
             let goal = handles::mvar_name(&mut rt.host, goal);
             rt.call_borrowing(f, &[spec as u64, lead.0 as u64, goal.borrow().raw() as u64, app.0 as u64, extra.0 as u64, bx(0) as u64])
+        });
+        drop(meta);
+        result.map(drop).map_err(|Trap(msg)| crate::meta::Ex::error(msg))
+    }
+
+    /// `LevelMVarErrorInfo.logError` of a Lean registration: `data` (else Lean's default text) and `expr` with its
+    /// universe metavariables exposed, in the registration context `ctx`.
+    pub(super) fn log_unassigned_levels_lean(&mut self, reference: &Stx, ctx: crate::meta::Ctx, data: Option<&crate::meta::msg_data::MsgData>, expr: crate::expr::Expr) -> R<()> {
+        let mut roots = vec![expr];
+        if let Some(data) = data { data.roots(self.m.st(), &mut roots); }
+        let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("universe diagnostics require the Lean pretty printer"))?;
+        let rt = &mut meta.rt;
+        let result = messages::run_frame(rt, reference, ctx, &roots, |rt, spec| {
+            let f = rt.find_str("Leap.logUnassignedLevels").expect("Leap.logUnassignedLevels");
+            let data = env::State(match data {
+                Some(data) => env::some(boundary::native_msg(rt, data)?.into_raw()),
+                None => bx(0),
+            });
+            let e = handles::expr(&mut rt.host, expr);
+            rt.call_borrowing(f, &[spec as u64, data.0 as u64, e.borrow().raw() as u64, bx(0) as u64])
         });
         drop(meta);
         result.map(drop).map_err(|Trap(msg)| crate::meta::Ex::error(msg))

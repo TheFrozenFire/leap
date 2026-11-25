@@ -653,7 +653,17 @@ impl Meta {
     // Assignment.
 
     pub(crate) fn check_types_and_assign(&mut self, mvar: Expr, v: Expr) -> R<bool> {
-        let E::MVar(m) = self.st.get(mvar) else { return Ok(false) };
+        self.trace_node_before(super::trace::Class::AssignCheckTypes, |me| {
+            let (mt, vt) = (me.infer(mvar)?, me.infer(v)?);
+            Ok(crate::md!["(", mvar, " : ", mt, ") := (", v, " : ", vt, ")"])
+        }, |me| me.check_types_and_assign_core(mvar, v))
+    }
+
+    fn check_types_and_assign_core(&mut self, mvar: Expr, v: Expr) -> R<bool> {
+        let E::MVar(m) = self.st.get(mvar) else {
+            self.trace_leaf(super::trace::Class::AssignCheckTypes, |_| "metavariable expected".into());
+            return Ok(false);
+        };
         let mt = self.mvars[m as usize].ty;
         if self.opts.respect_instance_search_types && self.mvars[m as usize].instance_typed {
             // The value must have the instance's type up to instances transparency, or be the synthesized
@@ -1330,7 +1340,13 @@ impl Meta {
         self.check_go(body, &mut seen)
     }
 
+    /// Lean's `processAssignment`: `?m a₁ … aₙ =?= v` by assigning `?m`, which is unassigned.
     fn process_assignment(&mut self, mvar_app: Expr, v: Expr) -> R<bool> {
+        self.trace_node_before(super::trace::Class::Assign, |_| Ok(crate::md![mvar_app, " := ", v]),
+            |me| me.process_assignment_core(mvar_app, v))
+    }
+
+    fn process_assignment_core(&mut self, mvar_app: Expr, v: Expr) -> R<bool> {
         let (mvar, args) = self.st.app_args(mvar_app);
         let E::MVar(m) = self.st.get(mvar) else { return Ok(false) };
         let lctx = self.mvars[m as usize].lctx;
@@ -1379,12 +1395,23 @@ impl Meta {
         match self.check_assignment(m, &args, v)? {
             None => use_fo(self, &args, i),
             Some(v2) => {
+                self.trace_leaf(super::trace::Class::AssignBeforeMkLambda, |_| {
+                    // `{mvar} {args} := {v}`, the arguments as Lean shows an array (`MessageData.ofList`).
+                    let mut parts = vec![super::msg_data::MsgData::Expr(mvar), " [".into()];
+                    for (k, &a) in args.iter().enumerate() {
+                        if k != 0 { parts.push(", ".into()); }
+                        parts.push(super::msg_data::MsgData::Expr(a));
+                    }
+                    parts.extend(["] := ".into(), super::msg_data::MsgData::Expr(v2)]);
+                    super::msg_data::MsgData::Compose(parts)
+                });
                 let lam = self.mk_lambda_with_let_deps(&args, v2)?;
                 let has_ctx = args.iter().any(|&a| self.local_fvar(lctx, self.fvar_id(a)).is_some());
                 if has_ctx {
                     if self.is_type_correct(lam) {
                         self.check_types_and_assign(mvar, lam)
                     } else {
+                        self.trace_leaf(super::trace::Class::AssignTypeError, |_| crate::md![mvar, " := ", lam]);
                         use_fo(self, &args, i)
                     }
                 } else {
