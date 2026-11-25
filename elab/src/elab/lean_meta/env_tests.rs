@@ -429,6 +429,27 @@ fn forwarding_an_installation_keeps_the_inner_snapshot_and_reuse_gets_a_new_bind
     assert!(!std::rc::Rc::ptr_eq(&inner_binding.retired, &exts.added_at[&name.0].retired));
 }
 
+/// A realization an earlier module of the process bound on a branch its last environment does not see (an asynchronous
+/// proof's, an `example`'s) is the next module's import: neither hidden from its environments nor in their branch view.
+#[test]
+fn an_earlier_modules_branch_binding_is_not_hidden_from_the_next_module() {
+    let mut exts = Exts::default();
+    let (earlier, next, name) = (Name(2), Name(3), Name(42));
+    let main = exts.enter_constants_epoch(earlier, 0, &[]);
+    let branch = exts.enter_constants_epoch(earlier, 0, &[(name, Some(7))]);
+    let end = exts.enter_constants_epoch(earlier, main, &[]);
+    assert!(exts.hidden_at(State(constants_object(&exts, end, &exts.added_at)).0, name));
+    assert!(exts.hidden_from(end).get(&name).is_some());
+    exts.epochs.begin_module();
+    let start = exts.enter_constants_epoch(next, end, &[]);
+    let fork = exts.enter_constants_epoch(next, end, &[]);
+    for epoch in [start, fork] {
+        assert!(!exts.hidden_at(State(constants_object(&exts, epoch, &exts.added_at)).0, name));
+        assert!(exts.hidden_from(epoch).get(&name).is_none());
+    }
+    assert!(!exts.sees_epoch(fork, start) && exts.sees_epoch(fork, branch));
+}
+
 #[test]
 fn discarding_realization_aliases_preserves_live_installations() {
     let mut exts = Exts::default();
