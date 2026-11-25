@@ -4916,6 +4916,13 @@ fn add_module_ir<C: Core>(rt: &mut Rt<H<C>>, module: &str, entries: FxHashMap<St
 }
 
 /// The value of an `IO` result (consumed), or a trap with its error.
+/// Run the Lean function `f` of an `IO` (`EStateM`) type on `args`: its value (owned), or its `IO.Error` as a trap
+/// naming `what`. Host code reads a Lean IO function's result only through this, never the result's fields.
+pub(super) fn call_io<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64], what: &str) -> R<O> {
+    let out = rt.call(f, args)? as O;
+    est_value(rt, out, what)
+}
+
 pub(super) fn est_value<C: Core>(rt: &mut Rt<H<C>>, out: O, what: &str) -> R<O> {
     unsafe {
         if tag(out) != 0 {

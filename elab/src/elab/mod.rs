@@ -552,6 +552,9 @@ pub struct Elab<C: Core> {
     /// The command's constants Lean code declared again after going back from the environment of their earlier
     /// constant (`supersede_hidden`).
     pub(in crate::elab) superseded: rustc_hash::FxHashSet<Name>,
+    /// The module's declarations the kernel refused that Lean's environment keeps as their preliminary constants
+    /// (`publish_refused`): the module's constant of each is `addAsAxiom`'s axiom.
+    pub(crate) refused_consts: Vec<Name>,
     /// Realization marks changed since the declaration began, for restoring failed branches.
     pub(in crate::elab) realized_undo: Vec<(Name, bool, bool)>,
     /// What each realization key made: `realizeConst`'s memoized result.
@@ -805,6 +808,7 @@ impl<C: Core> Elab<C> {
             unsafe_cliques: Default::default(),
             branch_realized: Default::default(),
             superseded: Default::default(),
+            refused_consts: Vec::new(),
             realized_undo: Vec::new(),
             realized_by: Default::default(),
             proof_branch_starts: Default::default(),

@@ -1143,13 +1143,12 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
         let entry = rt.host.fns.simp_callback_env;
         let args = [config.argument(rt, entry, 0), user.argument(rt, entry, 1), full.argument(rt, entry, 2), cached.argument(rt, entry, 3),
             mk.argument(rt, entry, 4), spec.argument(rt, entry, 5), bx(0) as u64];
-        let out = rt.call(entry, &args)? as O;
+        let ex = env::call_io(rt, entry, &args, "simp's callback environment")?;
         drop(spec);
-        // `EST.Out.ok (Except String (MethodsRef × Context × … × IO.Ref Core.State × SimpTheoremsArray × SimpTheoremsArray))`.
-        let ex = unsafe { ctor_get(out, 0) };
+        // `Except String (MethodsRef × Context × … × IO.Ref Core.State × SimpTheoremsArray × SimpTheoremsArray)`.
         if unsafe { tag(ex) } == 0 {
             let msg = unsafe { str_ref(ctor_get(ex, 0)) }.to_string();
-            dec(out);
+            dec(ex);
             return Ok(Err(crate::meta::Ex::error(msg)));
         }
         let mut objs = [bx(0); 7];
@@ -1166,7 +1165,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
                 sets: ctx.sets.clone(), base: ctx.base, thms: env::State::retain(base), version: ctx.overlay_version, full: env::State::retain(thms),
             });
         }
-        dec(out);
+        dec(ex);
         let entry = rt.host.sync.versions.last().expect("the callback's entry state").obj;
         inc(entry);
         let senv = Rc::new(SimpEnv { objs, versions: rt.host.sync.versions.len(), mctx: entry });
@@ -1403,11 +1402,11 @@ impl<C: Core> Elab<C> {
                 p
             }).collect();
             let listed = lean_rt::prims::array::mk_array(&listed);
-            let out = rt.call(rt.host.fns.simprocs_array, &[(!only) as u64, sets as u64, listed as u64, env_root.argument(rt, rt.host.fns.simprocs_array, 3), opts, bx(0) as u64])? as O;
-            let ex = unsafe { ctor_get(out, 0) };
+            let f = rt.host.fns.simprocs_array;
+            let ex = env::call_io(rt, f, &[(!only) as u64, sets as u64, listed as u64, env_root.argument(rt, f, 3), opts, bx(0) as u64], "the simprocs array")?;
             if unsafe { tag(ex) } == 0 {
                 let msg = unsafe { str_ref(ctor_get(ex, 0)) }.to_string();
-                dec(out);
+                dec(ex);
                 return Ok(Err(crate::meta::Ex::error(msg)));
             }
             let simprocs = unsafe { ctor_get(ex, 0) };
@@ -1417,7 +1416,7 @@ impl<C: Core> Elab<C> {
                 let s = match cached_simprocs_of(rt, sp, &sp_bases) {
                     Ok(s) => s,
                     Err(m) => {
-                        dec(out);
+                        dec(ex);
                         return Ok(Err(crate::meta::Ex::error(m)));
                     }
                 };
@@ -1428,7 +1427,7 @@ impl<C: Core> Elab<C> {
                 let procs: Vec<String> = ctx.lean_simprocs.iter().map(|s| names.display(s.name).to_string()).collect();
                 eprintln!("[simp] simprocs (only {only}, sets {}, listed {}): {}", sets_n, listed_n, procs.join(" "));
             }
-            dec(out);
+            dec(ex);
             Ok(Ok(()))
         })();
         drop(meta);

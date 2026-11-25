@@ -1084,6 +1084,10 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
         pure (.error (.error ref (MessageData.withNamingContext nc (← addMessageContext msg))))
       | ex => pure (.error ex)
     return r
+  -- An interrupt, which `tryCatchRuntimeEx` lets through, goes to the native caller as the exception, with the state
+  -- it leaves.
+  let x : TermElabM (Except Exception α) := fun tc tr mc mr cc cr =>
+    EIO.catchExceptions (x tc tr mc mr cc cr) fun ex => pure (.error ex)
   let st ← s.coreState
   let initial := st.messages
   let initialTasks := st.snapshotTasks
@@ -1110,11 +1114,7 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
       pending := pendingOuts ts,
       infoTrees := cs.infoState.trees.toArray.map (·.substitute cs.infoState.assignment),
       postponed := ms.postponed.toArray, diagnostics?, traces := cs.traceState.traces.toArray }
-  | .error e =>
-    return {
-      result := .error (.error .missing (toString e)), env := s.env, mctx := s.mctx,
-      nextMacroScope := s.nextMacroScope, levelNames := s.levelNames, pending := #[], infoTrees := #[],
-      postponed := s.postponed }
+  | .error _ => unreachable!
 
 /-- What exception `e` is, for the native caller: an error (0), a postponement (1), a stuck unification (2), a rejected
 syntax (3), a command abort after logged errors (4), another internal exception (5), named, a tactic abort (6), a term
@@ -2116,6 +2116,9 @@ def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
       logException ex
       pure true
   let run : Command.CommandElabM Bool := tryFinally body addTraceAsMessages
+  -- `withLoggingExceptions`: an exception `try … catch` lets through (an interrupt) ends the command silently, with
+  -- the state it leaves.
+  let run : Command.CommandElabM Bool := fun ctx ref => EIO.catchExceptions (run ctx ref) fun _ => pure true
   match ← (run.run ctx |>.run st).toBaseIO with
   | .ok (false, _) => return none
   | .ok (true, st) =>
@@ -2126,10 +2129,7 @@ def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
     -- The scopes the command leaves, when it changed them (`modifyScope`, scope commands it ran).
     let scopes := if sameScopes st.scopes scopes0 then none else some st.scopes
     return some (st.env, st.nextMacroScope, st.infoState.trees.toArray.map (·.substitute st.infoState.assignment), scopes)
-  | .error e =>
-    let msg : Message := { fileName := ctx.fileName, pos := ⟨1, 0⟩, severity := .error, data := e.toMessageData }
-    commitMessages initial (initial.add msg)
-    return some (s.env, s.nextMacroScope, #[], none)
+  | .error _ => unreachable!
 
 /-! Records of what a command adds to extensions, in the format of the term-elab exporter's `meta` records
 (`bench/term-elab/TermElab.lean`), which the engine takes up. -/
