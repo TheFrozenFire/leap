@@ -118,6 +118,29 @@ fn retried_declaration_replaces_the_refused_one() {
     check_project(&[("CompPoly", include_str!("fixtures/retried_add_decl.lean"))]);
 }
 
+/// An attribute's handler that adds a declaration under `Elab.async := false` gets the kernel's refusal as an exception
+/// at once, and the corrected declaration it adds next under the same name is the constant of the name, for importers
+/// too.
+#[test]
+fn attribute_sees_the_kernel_refuse_its_declaration() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/retried_attribute_producer.lean")),
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/retried_attribute_consumer.lean")),
+        ("CompPoly", include_str!("fixtures/retried_attribute_import.lean")),
+    ]);
+}
+
+/// Lean code that catches the kernel's refusal of declarations it adds under `Elab.async := false` goes on in an
+/// environment that keeps their names, and the module builds; a corrected declaration it adds under a refused name in
+/// the environment from before is the constant its importers see.
+#[test]
+fn caught_kernel_refusal_leaves_the_module_building() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/caught_kernel_refusal.lean")),
+        ("CompPoly", include_str!("fixtures/caught_kernel_refusal_use.lean")),
+    ]);
+}
+
 /// A file that sets `Elab.async` itself runs Lean code outside the native elaborator's frames (its linters' tasks).
 #[test]
 fn file_setting_elab_async_builds() {
@@ -566,20 +589,25 @@ fn lanes_build_each_module_once() {
     let barrier = project.0.join("barrier");
     std::fs::create_dir(&barrier).unwrap();
     let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "2".into()), ("LEAP_TEST_LANE_BARRIER", barrier.clone())]);
-    // Each lane's log reaches the build's whole: no line of one lane runs into another's.
+    // The lanes are forked from the process that loaded the dependencies once. Each lane's log reaches the build's
+    // whole: no line of one lane runs into another's.
     let loaded: Vec<&str> = stderr.lines().filter(|l| l.contains("dependencies loaded:")).collect();
-    assert_eq!(loaded.len(), 2, "{stderr}");
-    for line in loaded {
-        let rest = line.strip_prefix("dependencies loaded: ").unwrap_or_else(|| panic!("an interleaved line: {line}"));
-        let (constants, instructions) = rest.split_once(" constants, ").unwrap_or_else(|| panic!("an interleaved line: {line}"));
-        assert!(constants.parse::<u64>().is_ok() && instructions.strip_suffix(" G instructions").is_some_and(|g| g.parse::<f64>().is_ok()), "{line}");
+    assert_eq!(loaded.len(), 1, "{stderr}");
+    let built_lines: Vec<&str> = stderr.lines().filter(|l| l.contains("file build: ")).collect();
+    assert_eq!(built_lines.len(), 2, "{stderr}");
+    for line in built_lines {
+        let rest = line.strip_prefix("file build: ").unwrap_or_else(|| panic!("an interleaved line: {line}"));
+        assert!(rest.strip_suffix(" G instructions").is_some_and(|g| g.parse::<f64>().is_ok()), "{line}");
     }
     let mut built = statuses(&out, &stderr);
     built.sort();
     assert_eq!(built, ["CompPoly", "CompPoly.Data.Bytes.Bias", "CompPoly.Data.Classes.LawfulBEq"]);
     let units = trace(&out);
+    // The shared load once, then the largest lane's own setup, charged per core.
     assert_eq!(units[0]["unit"], "startup");
-    assert_eq!(units[0]["perCore"], true);
+    assert_eq!(units[0].get("perCore"), None);
+    assert_eq!(units[1]["unit"], "lane-startup");
+    assert_eq!(units[1]["perCore"], true);
     for module in ["CompPoly.Data.Bytes.Bias", "CompPoly.Data.Classes.LawfulBEq", "CompPoly"] {
         for stage in ["elaborate", "check", "compile", "write"] {
             let name = format!("{module}/{stage}");

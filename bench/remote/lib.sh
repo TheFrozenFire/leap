@@ -420,15 +420,22 @@ priority_waiting_for_slot() {
 # id) and LEASE_SLOT (one of role_slots), and keeps the slot's lock on descriptor LEASE_FD
 # until the process exits.
 lease() {
-  local role=$1 key=$2 home id ids waited= mark=
+  local role=$1 key=$2 home id ids waited= mark= since=$SECONDS
   # A priority lease (REMOTE_PRIORITY=1, for jobs others wait on, such as shared-data regeneration) marks itself as
-  # waiting; ordinary leases of the role hold back while a live one waits.
+  # waiting; ordinary leases of the role hold back while a live one waits, and one that has waited an hour becomes a
+  # priority lease itself, so that a steady stream of priority jobs cannot hold it back for ever.
   if [ -n "${REMOTE_PRIORITY:-}" ]; then
     mkdir -p "$R/priority"
     mark=$R/priority/$role.$$
     touch "$mark"
   fi
   while :; do
+    if [ -z "$mark" ] && [ $((SECONDS - since)) -ge 3600 ]; then
+      say "waited an hour for a $role VM; leasing as a priority job"
+      mkdir -p "$R/priority"
+      mark=$R/priority/$role.$$
+      touch "$mark"
+    fi
     if [ -z "$mark" ] && priority_waiting "$role"; then
       [ -n "$waited" ] || { say "a priority job waits for a $role VM; waiting"; waited=1; }
       sleep 10
