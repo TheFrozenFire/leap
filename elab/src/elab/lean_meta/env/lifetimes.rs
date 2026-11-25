@@ -26,17 +26,26 @@ impl LayerKeys {
 pub(super) struct ImportPlan {
     modules: FxHashMap<String, usize>,
     current: usize,
+    /// Each planned layer's last reader.
     last: FxHashMap<usize, usize>,
     occurrences: FxHashMap<(usize, bool), Vec<(usize, usize)>>,
     boundaries: FxHashMap<usize, Vec<usize>>,
+    /// The layers of the readers' scoped chains that a reader's chain ends at or that readers leave by different
+    /// sources: their folds serve more than one reader.
+    branches: FxHashSet<usize>,
 }
 
 impl ImportPlan {
+    fn read(&mut self, layer: usize, reader: usize) {
+        let last = self.last.entry(layer).or_default();
+        *last = (*last).max(reader);
+    }
+
     fn chain(&mut self, imports: &mut ImportLayers, sources: impl IntoIterator<Item = ImportSource>, reader: usize) -> usize {
         let mut layer = 0;
         for source in sources {
             layer = imports.extend(layer, source);
-            self.last.insert(layer, reader);
+            self.read(layer, reader);
         }
         layer
     }
@@ -47,9 +56,13 @@ impl ImportPlan {
             let ImportSource::Image(m, private) = source else { unreachable!("dependency import plan") };
             self.occurrences.entry((m, private)).or_default().push((reader, position));
             layer = imports.extend(layer, ImportSource::Image(m, private));
-            self.last.insert(layer, reader);
+            self.read(layer, reader);
         }
     }
+
+    /// Layer `layer`'s last reader, when the plan has it.
+    pub(super) fn last_reader(&self, layer: usize) -> Option<usize> { self.last.get(&layer).copied() }
+    pub(super) fn branches_at(&self, layer: usize) -> bool { self.branches.contains(&layer) }
 }
 
 #[derive(Default)]
@@ -64,6 +77,9 @@ impl ScopedPlan {
     pub(super) fn checkpoint(&self, key: usize, depth: usize) -> bool {
         if self.planned { self.checkpoints.contains(&key) } else { depth % 32 == 0 }
     }
+    /// Whether the build plans key `key`'s fold, or its completed view, for a later reader.
+    pub(super) fn planned_key(&self, key: usize) -> bool { self.planned && self.last.contains_key(&key) }
+    pub(super) fn planned_view(&self, key: usize) -> bool { self.planned && self.finalized_last.contains_key(&key) }
 }
 
 pub(in crate::elab::lean_meta) fn plan<C: Core>(rt: &mut Rt<H<C>>, e: &crate::elab::Elab<crate::meta::Meta>, targets: impl IntoIterator<Item = u32>) {
@@ -75,29 +91,46 @@ pub(in crate::elab::lean_meta) fn plan<C: Core>(rt: &mut Rt<H<C>>, e: &crate::el
         Some((native, image))
     }).collect();
     let modules = e.m.modules.as_ref().expect("the build's modules");
-    let views = targets.into_iter().map(|target| {
+    // Each target's scoped import chain as `ensure_import_layers` makes it when the target is entered: its imports in
+    // import order, the build's modules by the entries they export, the target itself left out.
+    let views: Vec<_> = targets.into_iter().map(|target| {
         let visible = modules.visible(target);
-        let mut sources = Vec::new();
-        let mut cuts = Vec::new();
-        for (module, private) in modules.import_order(target, &visible) {
-            if let Some(&image) = images.get(&module) { sources.push((image, private)); }
-            else { cuts.push(sources.len()); }
-        }
-        cuts.dedup();
-        (names.display(modules.name(target)), sources, cuts)
-    });
+        let chain = modules.import_order(target, &visible).into_iter().filter(|&(module, _)| module != modules.name(target))
+            .map(|(module, private)| match images.get(&module) {
+                Some(&image) => ImportSource::Image(image, private),
+                None => ImportSource::Entries(rt.host.exts.intern_module(&names.display(module)), private),
+            }).collect();
+        (names.display(modules.name(target)), chain)
+    }).collect();
     rt.host.exts.import_plan = plan_views(&mut rt.host.exts.imports, views);
     if rt.host.exts.import_plan.modules.len() > 1 { rt.host.exts.imported_paths = Some(Default::default()); }
 }
 
 /// Readers with the same ordered dependency images and build-module boundaries use the same
-/// extension fold and checkpoints. Its last reader covers every earlier use of that view.
-fn plan_views(imports: &mut ImportLayers, views: impl IntoIterator<Item = (String, Vec<(usize, bool)>, Vec<usize>)>) -> ImportPlan {
+/// extension fold and checkpoints. Its last reader covers every earlier use of that view. Each reader's whole
+/// scoped chain, the build's modules included, gives its layers their last readers and the branch points where
+/// readers share a fold; the folds of a build module's entries exist once it is built (`plan_project_key`).
+fn plan_views(imports: &mut ImportLayers, views: impl IntoIterator<Item = (String, Vec<ImportSource>)>) -> ImportPlan {
     let mut plan = ImportPlan::default();
     let mut last_reader = FxHashMap::default();
-    for (index, (module, sources, boundaries)) in views.into_iter().enumerate() {
+    let mut children = FxHashMap::default();
+    for (index, (module, chain)) in views.into_iter().enumerate() {
         let reader = index + 1;
         plan.modules.insert(module, reader);
+        let mut layer = 0;
+        let (mut sources, mut boundaries) = (Vec::new(), Vec::new());
+        for source in chain {
+            match source {
+                ImportSource::Image(m, private) => sources.push((m, private)),
+                ImportSource::Entries(..) => boundaries.push(sources.len()),
+            }
+            let next = imports.extend(layer, source);
+            if children.insert(layer, next).is_some_and(|previous| previous != next) { plan.branches.insert(layer); }
+            plan.read(next, reader);
+            layer = next;
+        }
+        plan.branches.insert(layer);
+        boundaries.dedup();
         last_reader.insert((sources, boundaries), reader);
     }
     let mut unique: Vec<_> = last_reader.into_iter().collect();
@@ -124,6 +157,23 @@ impl Exts {
             if project || self.project_entry_keys.contains(&parent) { self.project_entry_keys.insert(key); }
         }
         key
+    }
+
+    /// A build module's entries exist once it is built: the folds of the planned layers that read them (`project`
+    /// keys) take their last readers and branch points when extension `i`'s chain first maps layer `layer` to key
+    /// `key`, the completed view's when `layer` ends the chain.
+    pub(super) fn plan_project_key(&mut self, i: usize, layer: usize, key: usize, view: bool) {
+        if key == 0 || !self.project_entry_keys.contains(&key) { return; }
+        let Some(reader) = self.import_plan.last_reader(layer) else { return };
+        let lifetime = &mut self.scoped_imports.get_mut(&i).expect("scoped extension").lifetime;
+        if !lifetime.planned { return; }
+        let last = lifetime.last.entry(key).or_default();
+        *last = (*last).max(reader);
+        if view {
+            let last = lifetime.finalized_last.entry(key).or_default();
+            *last = (*last).max(reader);
+        }
+        if self.import_plan.branches_at(layer) { lifetime.checkpoints.insert(key); }
     }
 
     /// Cache roots can die when the build has passed their last reader. Environments saved by Lean code
@@ -220,12 +270,9 @@ mod tests {
 
     #[test]
     fn repeated_views_share_occurrences_only_with_identical_boundaries() {
-        let sources = vec![(0, false), (1, true)];
-        let views = [
-            ("first".into(), sources.clone(), vec![]),
-            ("cut".into(), sources.clone(), vec![1]),
-            ("last".into(), sources, vec![]),
-        ];
+        let sources = vec![ImportSource::Image(0, false), ImportSource::Image(1, true)];
+        let cut = vec![ImportSource::Image(0, false), ImportSource::Entries(ModuleId(0), false), ImportSource::Image(1, true)];
+        let views = [("first".into(), sources.clone()), ("cut".into(), cut), ("last".into(), sources)];
         let mut imports = ImportLayers::default();
         let plan = plan_views(&mut imports, views);
         assert_eq!(plan.modules["first"], 1);
@@ -234,6 +281,29 @@ mod tests {
         assert_eq!(plan.boundaries[&2], [1]);
         assert!(plan.boundaries[&3].is_empty());
         assert!(!plan.boundaries.contains_key(&1));
+    }
+
+    /// The layers of a build module's entries get the last reader of every chain through them, and the points where
+    /// chains part or end are branches.
+    #[test]
+    fn project_layers_take_their_last_reader_and_branch_points() {
+        let (image, project) = (ImportSource::Image(0, false), ImportSource::Entries(ModuleId(0), false));
+        let views = [
+            ("Project".into(), vec![image]),
+            ("Left".into(), vec![image, project, ImportSource::Image(1, false)]),
+            ("Right".into(), vec![image, project, ImportSource::Image(2, false)]),
+            ("Prefix".into(), vec![image, project]),
+        ];
+        let mut imports = ImportLayers::default();
+        let plan = plan_views(&mut imports, views);
+        let first = imports.extend(0, image);
+        let shared = imports.extend(first, project);
+        let (left, right) = (imports.extend(shared, ImportSource::Image(1, false)), imports.extend(shared, ImportSource::Image(2, false)));
+        assert_eq!(plan.last_reader(first), Some(4));
+        assert_eq!(plan.last_reader(shared), Some(4));
+        assert_eq!((plan.last_reader(left), plan.last_reader(right)), (Some(2), Some(3)));
+        assert!(plan.branches_at(shared) && plan.branches_at(first) && plan.branches_at(left) && plan.branches_at(right));
+        assert!(!plan.branches_at(0));
     }
 
     #[test]
@@ -320,8 +390,9 @@ mod tests {
                 ("Last", vec![("A", false)], vec![a.0]),
             ];
             let planned = views.iter().map(|(module, order, _)| {
-                let sources = order.iter().map(|&(n, private)| (rt.host.exts.module_indices[n], private)).collect();
-                ((*module).into(), sources, if *module == "Reverse" { vec![1] } else { vec![] })
+                let mut chain: Vec<_> = order.iter().map(|&(n, private)| ImportSource::Image(rt.host.exts.module_indices[n], private)).collect();
+                if *module == "Reverse" { chain.insert(1, ImportSource::Entries(ModuleId(0), false)); }
+                ((*module).into(), chain)
             }).collect::<Vec<_>>();
             rt.host.exts.import_plan = plan_views(&mut rt.host.exts.imports, planned);
             let table = image_entry_table(rt, i, &name).unwrap();
