@@ -759,7 +759,8 @@ impl<C: Core> Elab<C> {
         let E::Const(iname, us) = self.m.st_ref().get(ind) else { return err("noConfusion: inductive type expected") };
         let us = self.m.st_ref().lv.list_get(us).to_vec();
         let u = self.m.get_level(target)?;
-        let (Some((ca, fa)), Some((cb, fb))) = (self.ctor_app(a), self.ctor_app(b)) else {
+        // `constructorApp'?` of each side: a `Nat` offset is `Nat.succ` of its predecessor.
+        let (Some((ca, fa)), Some((cb, fb))) = (self.ctor_args(a), self.ctor_args(b)) else {
             return err("noConfusion: no manifest constructors");
         };
         let (Some(crate::env::Kind::Ctor { cidx: ia, nparams, .. }), Some(crate::env::Kind::Ctor { cidx: ib, .. })) =

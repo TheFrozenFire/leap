@@ -1080,7 +1080,7 @@ impl<C: Core> Elab<C> {
         Syntax::node(self.k.do_let_arrow, vec![Syntax::atom("let"), self.null(vec![]), self.empty_let_config(), decl])
     }
 
-    fn empty_let_config(&self) -> Syntax {
+    pub(in crate::elab) fn empty_let_config(&self) -> Syntax {
         Syntax::node(self.k.let_config, vec![self.null(vec![])])
     }
 
