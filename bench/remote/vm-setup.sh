@@ -124,6 +124,9 @@ PY
 # ~/code/leap-scratch's entries outside the shared data (job outputs, which remote-run copied back to the host, and
 # caches), ~/validate's outputs and this user's files in /tmp.
 free_gb() { df -BG --output=avail $H | tail -1 | tr -dc 0-9; }
+# Dependency term indexes outlive the snapshots they index (about 366 MB for each of a fixture build's); one is safe to
+# remove while jobs run (a reader keeps its mapping, a miss makes it again).
+find $H/leap-cache/term-index -maxdepth 1 -type f -mmin +20 -delete 2> /dev/null || true
 # Not while another slot's job runs: its build reads cache artifacts nothing pins yet.
 if [ "$(free_gb)" -lt 45 ] && [ -d $H/rk-lake/artifacts ] && [ "${BUSY:-0}" != 1 ]; then
   (
