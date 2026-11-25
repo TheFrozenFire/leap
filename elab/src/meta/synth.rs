@@ -24,6 +24,8 @@ pub struct State {
     /// `synthInstance` cache.
     pub view: u64,
     pub pending_depth: u32,
+    /// Searches started (`synth_core` calls), counted to tell whether a search ran others inside it.
+    searches: u64,
     alpha_keys: super::termcache::ShapeKeys<true>,
     /// The candidate caches of one instance scope, one per environment view (index: `Meta::exporting`), so
     /// switching the view and back keeps both.
@@ -163,6 +165,7 @@ impl Meta {
     }
 
     fn synth_core(&mut self, ty: Expr) -> R<Option<Expr>> {
+        self.synth.searches += 1;
         let ty = self.instantiate_mvars(ty);
         let (ty, key_ty, has_outs) = self.tc_preprocess(ty)?;
         let insts = self.ctx_insts(self.lctx);
@@ -183,6 +186,7 @@ impl Meta {
             return self.trace_cached(ty, c);
         }
         self.trace_leaf(Class::Cache, |_| crate::md!["new: ", ty]);
+        let searches = self.synth.searches;
         let saved = self.save();
         let old_allow = self.allow_level_assign;
         self.depth += 1;
@@ -211,9 +215,13 @@ impl Meta {
             (Some(c), None) if c.num_mvars == 0 && c.lparams.is_empty() && !has_outs => Some(None),
             (Some(c), _) => Some(Some(c.clone())),
         };
+        // A search that ran others inside it (`synthPending` while unifying) read or filled this declaration's cache,
+        // whose answers later searches here reuse up to binder names: replaying its answer elsewhere would skip that.
+        let nested = self.synth.searches != searches;
         if let Some(v) = cache_val {
             if let Some(k) = xk
                 && !searched_hidden
+                && !nested
             {
                 self.xcache_put(k, &v);
             }

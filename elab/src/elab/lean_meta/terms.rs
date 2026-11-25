@@ -608,13 +608,34 @@ pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: Ref) -> R<Obj> {
         if (super::handles::expr_flags(rt, m)? >> 41) & 3 == 0 {
             return keep(m);
         }
-        match known_expr(&mut rt.host, m)? {
-            Some(x) => {
-                let r = rt.elab().m.instantiate_mvars(x);
-                Ok(Some(expr(&mut rt.host, r)))
-            }
-            None => Ok(None),
+        if let Some(x) = known_expr(&mut rt.host, m)? {
+            let r = rt.elab().m.instantiate_mvars(x);
+            return Ok(Some(expr(&mut rt.host, r)));
         }
+        // An application of a metavariable the engine assigned, over terms of Lean code's own: the value applied to
+        // the instantiated arguments, beta-reduced (`instantiateMVars`' `betaRev`).
+        if tag_of(rt, m)? != APP {
+            return Ok(None);
+        }
+        let mut args = Vec::new();
+        let mut h = m;
+        while tag_of(rt, h)? == APP {
+            args.push(field(rt, h, 1)?);
+            h = field(rt, h, 0)?;
+        }
+        if tag_of(rt, h)? != MVAR {
+            return Ok(None);
+        }
+        let Some(x) = known_expr(&mut rt.host, h)? else { return Ok(None) };
+        let r = rt.elab().m.instantiate_mvars(x);
+        if r == x {
+            return Ok(None);
+        }
+        let head = expr(&mut rt.host, r);
+        args.reverse();
+        let args = args.iter().map(|&a| instantiate_mvars(rt, a)).collect::<R<Vec<Obj>>>()?;
+        let args: Vec<Ref> = args.iter().map(Obj::borrow).collect();
+        beta(rt, head.borrow(), &args).map(Some)
     })
 }
 

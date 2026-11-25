@@ -1109,7 +1109,8 @@ impl<H: Host> Rt<H> {
 
     fn inline_body_of(&mut self, g: u32) -> Option<Code> {
         let fun = &self.fns[g as usize];
-        if !matches!(fun.kind, Kind::Ir) || core_builtin(fun.name).is_some() {
+        // A callee with native code runs faster called than interpreted inline.
+        if !matches!(fun.kind, Kind::Ir) || core_builtin(fun.name).is_some() || fun.native.is_some() {
             return None;
         }
         let h = fun.head.as_ref()?;
@@ -2240,39 +2241,22 @@ pub fn unbox_scalar(ty: &Ty, o: O) -> u64 {
     }
 }
 
-static mut SEGV_RT: *const () = std::ptr::null();
-static mut SEGV_NAMES: Option<fn(*const ()) -> String> = None;
-
 impl<H: Host> Rt<H> {
-    /// Print a backtrace and the running IR functions on a segmentation fault (debugging); `self` must stay
-    /// in place.
+    /// Report a stack overflow on this thread with its running IR functions, and let any other segmentation fault
+    /// take its default action ([`crate::segv`]); `self` must stay in place.
     pub fn install_segv_backtrace(&self) {
         fn names<H: Host>(p: *const ()) -> String {
             let rt = unsafe { &*(p as *const Rt<H>) };
             rt.frames.iter().rev().take(12).map(|&f| rt.name_of(f)).collect::<Vec<_>>().join(" < ")
         }
-        extern "C" fn handler(_: libc::c_int) {
-            let frames = unsafe { SEGV_NAMES.map(|f| f(SEGV_RT)).unwrap_or_default() };
-            eprintln!("segmentation fault in the meta layer, in {frames}:\n{}", std::backtrace::Backtrace::force_capture());
-            unsafe { libc::_exit(139) };
-        }
-        fn now<H: Host>() -> String {
-            unsafe { SEGV_NAMES.map(|f| f(SEGV_RT)).unwrap_or_default() }
-        }
         #[cfg(feature = "rc-check")]
         unsafe {
-            WATCH_FRAMES = Some(now::<H>);
+            WATCH_FRAMES = Some(crate::segv::frames);
             if let Ok(w) = std::env::var("LEAN_RT_WATCH") {
                 WATCH.store(usize::from_str_radix(w.trim_start_matches("0x"), 16).unwrap(), std::sync::atomic::Ordering::Relaxed);
             }
         }
-        #[cfg(not(feature = "rc-check"))]
-        let _ = now::<H>;
-        unsafe {
-            SEGV_RT = self as *const Self as *const ();
-            SEGV_NAMES = Some(names::<H>);
-            libc::signal(libc::SIGSEGV, handler as *const () as libc::sighandler_t);
-        }
+        crate::segv::install(self as *const Self as *const (), names::<H>);
     }
 }
 
@@ -2285,6 +2269,54 @@ mod tests {
         fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
         fn ext_proj(_: &mut Rt<Self>, _: O, _: usize) -> R<O> { unreachable!() }
         fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
+    }
+
+    /// A child process of [`segmentation_faults_other_than_stack_overflows_take_their_default_action`] runs the scenario
+    /// `LEAN_RT_SEGV` names on a runtime with the handler installed.
+    fn segv_scenario(scenario: &str) -> ! {
+        fn deep(n: u64) -> u64 {
+            let frame = [n; 512];
+            std::hint::black_box(&frame);
+            deep(n + 1) + std::hint::black_box(frame[0])
+        }
+        let run = |scenario: String| {
+            let rt = Rt::new(TestHost);
+            rt.install_segv_backtrace();
+            match scenario.as_str() {
+                "null" => unsafe { std::ptr::write_volatile(std::ptr::null_mut::<u64>(), 1) },
+                "kill" => unsafe { libc::kill(libc::getpid(), libc::SIGSEGV); },
+                "overflow" => { deep(0); }
+                "fiber guard" => {
+                    let stack = crate::tasks::fiber::Stack::new();
+                    crate::segv::run_on(Some(stack.guard()));
+                    unsafe { std::ptr::write_volatile((stack.guard().1 - 8) as *mut u64, 1) };
+                }
+                s => panic!("no scenario {s}"),
+            }
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        };
+        let scenario = scenario.to_string();
+        std::thread::Builder::new().stack_size(8 << 20).spawn(move || run(scenario)).unwrap().join().unwrap();
+        std::process::exit(0)
+    }
+
+    #[test]
+    fn segmentation_faults_other_than_stack_overflows_take_their_default_action() {
+        use std::os::unix::process::ExitStatusExt;
+        if let Ok(s) = std::env::var("LEAN_RT_SEGV") { segv_scenario(&s); }
+        for (scenario, overflow) in [("null", false), ("kill", false), ("overflow", true), ("fiber guard", true)] {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "interp::tests::segmentation_faults_other_than_stack_overflows_take_their_default_action", "--nocapture"])
+                .env("LEAN_RT_SEGV", scenario).output().unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if overflow {
+                assert_eq!(out.status.code(), Some(128 + libc::SIGSEGV), "{scenario}: {stderr}");
+                assert!(stderr.contains("stack overflow in the meta layer"), "{scenario}: {stderr}");
+            } else {
+                assert_eq!(out.status.signal(), Some(libc::SIGSEGV), "{scenario}: {}", out.status);
+                assert!(!stderr.contains("stack overflow"), "{scenario}: {stderr}");
+            }
+        }
     }
 
     #[test]
