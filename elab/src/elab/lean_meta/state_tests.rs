@@ -14,8 +14,27 @@ fn declaration(m: O) -> O {
 #[test]
 fn context_maps_release_each_owned_reference_at_declaration_end() {
     let mut sync = Sync::<crate::meta::Meta>::new(Fns::default());
-    let lctx = unsafe { alloc_ctor(0, 0, 0) };
+    // A `LocalContext` with one declaration slot: `decls` is a `PersistentArray` (root, tail, size, tailOff, shift).
+    let slot = unsafe { alloc_ctor(1, 1, 0) };
+    unsafe { ctor_set(slot, 0, bx(0)) };
+    let lctx = unsafe {
+        let root = alloc_ctor(0, 1, 0);
+        ctor_set(root, 0, lean_rt::prims::array::mk_array(&[]));
+        let decls = alloc_ctor(0, 4, 8);
+        ctor_set(decls, 0, root);
+        ctor_set(decls, 1, lean_rt::prims::array::mk_array(&[slot]));
+        ctor_set(decls, 2, bx(1));
+        ctor_set(decls, 3, bx(0));
+        let l = alloc_ctor(0, 3, 0);
+        ctor_set(l, 0, bx(0));
+        ctor_set(l, 1, decls);
+        ctor_set(l, 2, bx(0));
+        l
+    };
     sync.cache_context(lctx, Ctx(1));
+    assert_eq!(sync.converted_prefix(&[slot]), Some((1, Ctx(1))));
+    assert_eq!(sync.converted_prefix(&[slot, slot]), Some((1, Ctx(1))));
+    assert_eq!(sync.converted_prefix(&[bx(0), slot]), None);
     assert_eq!(unsafe { (*lctx).rc }, 2);
     sync.cache_context(lctx, Ctx(2));
     assert_eq!(unsafe { (*lctx).rc }, 2);
@@ -25,6 +44,7 @@ fn context_maps_release_each_owned_reference_at_declaration_end() {
     sync.end_declaration();
     assert_eq!(unsafe { (*lctx).rc }, 1);
     assert!(sync.ctx_of.is_empty());
+    assert_eq!(sync.converted_prefix(&[slot]), None);
     sync.end_declaration();
     assert_eq!(unsafe { (*lctx).rc }, 1);
     dec(lctx);

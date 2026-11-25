@@ -65,8 +65,12 @@ struct Trace {
 }
 
 impl Trace {
-    fn start(out: &Path, striped: bool, startup: u64, startup_cycles: u64) -> Self {
-        let file = std::fs::File::create(out.join("trace.jsonl")).expect("trace.jsonl");
+    /// A lane that replays after a fault keeps the units it wrote before: it restores the modules it built then, which
+    /// other lanes' units wait on. A sequential replay builds every module again.
+    fn start(out: &Path, striped: bool, replaying: bool, startup: u64, startup_cycles: u64) -> Self {
+        let append = striped && replaying;
+        let file = std::fs::File::options().create(true).write(true).append(append).truncate(!append)
+            .open(out.join("trace.jsonl")).expect("trace.jsonl");
         let mut trace = Trace { file, striped };
         let mut unit = json!({"unit": "startup", "module": null, "stage": "startup", "instructions": startup, "cycles": startup_cycles,
             "after": [], "resource": null});
@@ -349,7 +353,7 @@ fn build_with(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pa
     }
     // Each line one write, so a build that aborts leaves whole lines.
     let mut status = std::fs::File::create(out.join("status.jsonl")).expect("status.jsonl");
-    let mut trace = Trace::start(out, stripe.is_some(), crate::instr::count_with_workers() - startup,
+    let mut trace = Trace::start(out, stripe.is_some(), recovery.replaying(), crate::instr::count_with_workers() - startup,
         crate::instr::cycles_with_workers() - startup_cycles);
     // Whether each module is in the environment (ours or its stand-in), and whether its import closure holds a stand-in.
     let mut present = vec![false; layout.names.len()];
@@ -823,8 +827,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
         if Frontend::is_eoi(&cx.ps, &stx) {
             e.enter_top_level_command(&stx, &fe.file.src);
             let eoi = stx.to_syntax();
-            e.elab_eoi(&eoi);
-            if let Err(x) = e.lean_meta_frontend_linters(&eoi) {
+            if let Err(x) = e.elab_eoi(&eoi).and_then(|()| e.lean_meta_frontend_linters(&eoi)) {
                 return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: None, kind: None, reason: message(e, x) });
             }
             let errors = e.command_logged_errors();
@@ -953,7 +956,8 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
     if let Some(failed) = first_error {
         return failed;
     }
-    let entries = module_records(e, entries);
+    let own: rustc_hash::FxHashSet<crate::name::Name> = consts.iter().map(|c| c.name).collect();
+    let entries = module_records(e, entries, &own);
     let refs: Vec<&crate::env::Const> = consts.iter().collect();
     if !refs.is_empty() {
         // The kernel checks while the caller writes the module's persistent-extension entries.
@@ -1014,8 +1018,11 @@ fn kernel_refusals(e: &mut crate::elab::Elab<crate::meta::Meta>, consts: &mut Ve
 }
 
 /// Serialize extension entries in registration order. Environment queries used by the stock exporter
-/// (including field defaults) see all declarations in the completed module.
-fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crate::record::Record>) -> Vec<serde_json::Value> {
+/// (including field defaults) see all declarations in the completed module. A congruence theorem's kinds are
+/// exported with the theorem, by the module whose constant it is (`own`), as `congrKindsExt`, a
+/// `MapDeclarationExtension`, takes entries only for the module's own declarations.
+fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crate::record::Record>,
+    own: &rustc_hash::FxHashSet<crate::name::Name>) -> Vec<serde_json::Value> {
     use crate::record::{Record, Tag};
     let mut last_reducibility = rustc_hash::FxHashMap::default();
     let mut last_decl_range = rustc_hash::FxHashMap::default();
@@ -1032,6 +1039,7 @@ fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crat
         match &mut rec {
             Record::Reducibility { name, status, scope: None } if last_reducibility[name] != i || status == "semireducible" => continue,
             Record::DeclRanges { name, .. } if last_decl_range[name] != i => continue,
+            Record::CongrKinds { name, .. } if !own.contains(name) => continue,
             Record::Structure { fields, .. } => {
                 // TermElab.emitConstant queries the completed module, including private constants.
                 let auxiliary = |projection, suffix| {
