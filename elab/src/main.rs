@@ -47,7 +47,7 @@ fn command() {
         Some("native-env") => elab::lean_meta::native_env(&args[2..]),
         Some("tactic-dump") => {
             // tactic-dump PROJECT DEPS EXPORT META PARSE OUT MODULE START END [--parser-bootstrap EXPORT] [TRACE…]:
-            // MODULE's tactic trace, over the dependency set DEPS, which holds the modules MODULE imports.
+            // MODULE's tactic trace in a build of MODULE and the project modules it imports over the dependency set DEPS.
             lean_rt::obj::prepare_file_build_allocator();
             let p = |i: usize| std::path::Path::new(&args[i]);
             let (bootstrap, traces) = match &args[11..] {
@@ -70,6 +70,10 @@ fn command() {
         Some("artifact-format") => {
             // artifact-format: the artifact toolchain identity, a dependency set's `format` (build/deps.rs).
             println!("{}", artifact::hex(&artifact::toolchain()));
+        }
+        Some("deps-empty") => {
+            // deps-empty HEAD SET: the empty dependency set, with HEAD as its head.jsonl (build/deps.rs).
+            build::deps::empty(std::path::Path::new(&args[2]), std::path::Path::new(&args[3]));
         }
         Some("deps-set") => {
             // deps-set OUT BASE SET: the dependency set of the build in OUT over its dependency set BASE (build/deps.rs).

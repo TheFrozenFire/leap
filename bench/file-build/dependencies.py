@@ -296,11 +296,7 @@ def main():
     if args.deps is None:
         # Lean core's first modules import nothing: the empty set, with the toolchain's builtin entries.
         deps = inputs / 'deps'
-        (deps / 'artifacts').mkdir(parents=True)
-        (deps / 'modules.txt').write_text('')
-        shutil.copy(inputs / 'meta' / 'head.jsonl', deps / 'head.jsonl')
-        (deps / 'format').write_text(subprocess.run([ROOT / 'elab/target/release/leap-elab', 'artifact-format'],
-                                                    check=True, capture_output=True, text=True).stdout)
+        run([ROOT / 'elab/target/release/leap-elab', 'deps-empty', inputs / 'meta' / 'head.jsonl', deps], env)
     else:
         deps = args.deps.resolve()
     build_cmd = [ROOT / 'elab/target/release/leap-elab', 'build', checkout, deps, inputs / 'modules', inputs / 'meta',

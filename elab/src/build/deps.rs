@@ -164,3 +164,12 @@ pub fn from_build(out: &Path, base: &Path, set: &Path) {
     assert!(missing.is_empty(), "{} has no artifact for {} module(s): {}", out.display(), missing.len(), missing.join(", "));
     DependencySet::write(set, &base, &out.join("artifacts"), &modules, &base.dir.join("head.jsonl"));
 }
+
+/// `deps-empty HEAD SET`: the empty dependency set SET, of a build whose modules import nothing outside it (Lean core's
+/// first), with HEAD as its `head.jsonl`.
+pub fn empty(head: &Path, set: &Path) {
+    std::fs::create_dir_all(set.join("artifacts")).expect("create the dependency set");
+    std::fs::write(set.join("modules.txt"), "").expect("write the dependency set's modules.txt");
+    std::fs::copy(head, set.join("head.jsonl")).expect("copy head.jsonl");
+    std::fs::write(set.join("format"), format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).expect("write the dependency set's format");
+}

@@ -742,6 +742,7 @@ fn run_build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&s
     let mut command = Command::new(env!("CARGO_BIN_EXE_leap-elab"));
     command.arg("build")
         .arg(&project.0)
+        .arg(scratch.join(format!("deps/{}", project.1)))
         .arg(project.0.join("export"))
         .arg(project.0.join("meta"))
         .arg(project.0.join("parse.jsonl"))
