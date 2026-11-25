@@ -47,6 +47,7 @@ mod overlay;
 pub mod parser;
 mod phm;
 mod postponed;
+pub mod precompiled;
 mod records;
 mod scopes;
 mod simp;
@@ -1364,7 +1365,7 @@ impl<C: Core> Meta<C> {
             let images: FxHashMap<NameKey, lean_rt::native::Image> = im.modules.iter().zip(&prepared).map(|(m, p)| {
                 (NameKey(m.name), lean_rt::native::Image { hash: p.hash, begin: p.begin })
             }).collect();
-            let mut image = |n: O| images.get(&NameKey(n)).map(|p| lean_rt::native::Image { hash: p.hash, begin: p.begin });
+            let mut image = |n: O| images.get(&NameKey(n)).map(|p| lean_rt::native::ModuleSource::Image(lean_rt::native::Image { hash: p.hash, begin: p.begin }));
             let before = lean_rt::native::resident();
             let loaded = rt.load_native(&lib, &mut image).unwrap_or_else(|e| panic!("native code: {e}"));
             if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {

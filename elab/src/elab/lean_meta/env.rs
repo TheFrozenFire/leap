@@ -1296,6 +1296,12 @@ fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<St
     unsafe { *ctor_scalar(d, 5, 0) = is_module as u8 };
     let d = State(d);
     rt.host.exts.build_data.insert((m.0, private), d.clone());
+    // A module Lake precompiles runs from its native code in its importers.
+    if let Some(decls) = module_ir_entries(rt, &text, "Lean.IR.declMapExt") {
+        let n = lean_name(&mut rt.host, m);
+        super::precompiled::load(rt, &text, n, decls);
+        dec(n);
+    }
     Ok(d)
 }
 
