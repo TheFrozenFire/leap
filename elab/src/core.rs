@@ -156,6 +156,9 @@ pub trait Core: 'static {
     /// the kernel takes them back and does not check them, the native index keeping them for the environments that
     /// have them.
     fn supersede_consts(&mut self, names: &[Name]) -> R<()>;
+    /// The kernel holds `replacement` (`addAsAxiom`'s axiom) for the current module's constant of its name, a refused
+    /// declaration Lean's environment keeps (`BuildKernel::hold`).
+    fn kernel_holds(&mut self, replacement: Const);
     /// The structured exception of the last declaration the kernel refused, once.
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report>;
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
@@ -774,6 +777,11 @@ impl Core for Meta {
     fn supersede_consts(&mut self, names: &[Name]) -> R<()> {
         self.kernel_pending.retain(|n| !names.contains(n));
         self.retract_declarations(names)
+    }
+    fn kernel_holds(&mut self, replacement: Const) {
+        if let Some(kernel) = self.kernel.as_mut() {
+            kernel.hold(&self.env, replacement.name, replacement);
+        }
     }
     fn check_declarations(&mut self, cs: &[&Const]) -> R<()> {
         // The declaration corpus checks the whole block in its gate. Diagnostic prefix builds run
