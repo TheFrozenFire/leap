@@ -12,6 +12,9 @@ mod flagged_literal_dependency;
 #[path = "../tests/internal/inductive_literal_recursion.rs"]
 mod inductive_literal_recursion;
 #[cfg(test)]
+#[path = "../tests/internal/k_point_firing.rs"]
+mod k_point_firing;
+#[cfg(test)]
 #[path = "../tests/internal/kernel_exception.rs"]
 mod kernel_exception;
 #[cfg(test)]

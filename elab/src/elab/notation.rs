@@ -1013,7 +1013,12 @@ impl<C: Core> Elab<C> {
         let ofnat = self.m.k().of_nat_class;
         let c = self.m.st().cnst(ofnat, &[u]);
         let ity = self.m.st().apps(c, &[ty, lit]);
-        let inst = self.mk_inst_mvar(ity)?;
+        let val = match self.m.st_ref().get(lit) {
+            E::Nat(n) => n.to_string(),
+            E::BigNat(i) => self.m.st_ref().ex.bignats[i as usize].to_string(),
+            _ => unreachable!("a numeral's literal"),
+        };
+        let inst = self.mk_inst_mvar_with_note(ity, Some(crate::meta::InstanceNote::Numeral(val, ty)))?;
         let f = self.m.k().of_nat;
         let f = self.m.st().cnst(f, &[u]);
         let app = self.m.st().apps(f, &[ty, lit, inst]);
@@ -1503,19 +1508,20 @@ impl<C: Core> Elab<C> {
 
     fn elab_binrel(&mut self, stx: &Syntax, expected: Option<Expr>, no_prop: bool) -> R<Expr> {
         let f = self.resolve_op(&stx.arg(1))?;
+        let (lhs_stx, rhs_stx) = (stx.arg(2), stx.arg(3));
         self.with_synthesize_light(|me| {
-            let lhs = me.to_tree(&stx.arg(2))?;
-            let rhs = me.to_tree(&stx.arg(3))?;
+            let lhs = me.with_ref(&lhs_stx, |me| me.to_tree(&lhs_stx))?;
+            let rhs = me.with_ref(&rhs_stx, |me| me.to_tree(&rhs_stx))?;
             let tree = Tree::BinOp(stx.clone(), OpKind::Regular, f, Box::new(lhs), Box::new(rhs));
             let a = me.analyze(&tree, None)?;
             let Tree::BinOp(_, _, _, lhs, rhs) = tree else { unreachable!() };
             if a.uncomparable || a.max.is_none() {
                 let l = me.to_expr_core(*lhs)?;
                 let r = me.to_expr_core(*rhs)?;
-                let l = me.to_bool_if_necessary(l, no_prop)?;
-                let r = me.to_bool_if_necessary(r, no_prop)?;
+                let l = me.with_ref(&lhs_stx, |me| me.to_bool_if_necessary(l, no_prop))?;
+                let r = me.with_ref(&rhs_stx, |me| me.to_bool_if_necessary(r, no_prop))?;
                 let lt = me.m.infer(l)?;
-                let r = me.ensure_has_type(Some(lt), r)?;
+                let r = me.with_ref(&rhs_stx, |me| me.ensure_has_type(Some(lt), r))?;
                 return me.elab_app_args(f, Vec::new(), vec![Arg::Expr(l), Arg::Expr(r)], expected, false, false, false);
             }
             let mut max = a.max.unwrap();

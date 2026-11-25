@@ -183,7 +183,9 @@ pub struct Handles {
     /// A conversion for `known_expr`: a variable the engine has none for fails it.
     known_only: bool,
     /// The engine's free variables of an ID Lean declared again with another type or value, oldest first.
-    pub fvar_alts: FxHashMap<NameKey, Vec<u32>>,
+    fvar_alts: FxHashMap<NameKey, Vec<u32>>,
+    /// Changes with every variable `fvar_alts` gains, unique among all handles' (`next_alts_generation`).
+    alts_generation: u64,
     /// The Lean local declaration each free variable last matched.
     pub fvar_decl: FxHashMap<u32, Obj>,
     pub mvar_name: FxHashMap<u32, O>,
@@ -238,7 +240,7 @@ impl Handles {
     pub(crate) fn swap_context(&mut self, other: &mut Self) {
         self.swap_metavariable_context(other);
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
-        fields!(fvar_name, fvar_of, fvar_alts, fvar_decl, variable_names);
+        fields!(fvar_name, fvar_of, fvar_alts, alts_generation, fvar_decl, variable_names);
     }
     /// `swap_context` of the metavariable handles and the term conversions that may hold them, the free variables'
     /// handles kept: terms of the live local context still name their variables.
@@ -316,6 +318,7 @@ impl Handles {
         crate::shared::clear_map(&mut self.fvar_name);
         crate::shared::clear_map(&mut self.fvar_of);
         crate::shared::clear_map(&mut self.fvar_alts);
+        self.alts_generation = next_alts_generation();
         self.fvar_decl.clear();
         crate::shared::clear_map(&mut self.fvar_decl);
         crate::shared::clear_map(&mut self.mvar_name);
@@ -353,6 +356,23 @@ impl Handles {
             self.release_conversions();
         }
         old
+    }
+
+    /// The engine's free variables of each ID Lean declared again, oldest first.
+    pub fn fvar_alts(&self) -> &FxHashMap<NameKey, Vec<u32>> {
+        &self.fvar_alts
+    }
+
+    /// The generation of `fvar_alts`: equal generations have the same variables.
+    pub fn alts_generation(&self) -> u64 {
+        self.alts_generation
+    }
+
+    /// `x` is another engine variable of Lean's ID `id`, whose variable was `first` (the ID's first, if it has none
+    /// besides).
+    pub fn add_fvar_alt(&mut self, id: NameKey, first: u32, x: u32) {
+        self.fvar_alts.entry(id).or_insert_with(|| vec![first]).push(x);
+        self.alts_generation = next_alts_generation();
     }
 
     /// Forget the converted objects, releasing them.
@@ -763,6 +783,12 @@ fn levels<C: Core>(h: &mut MetaHost<C>, ls: Levels) -> Obj {
     l
 }
 
+/// A generation of `Handles::fvar_alts` no handles had before.
+fn next_alts_generation() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The Lean name of an engine free variable, metavariable or universe metavariable.
 fn var_name(map: &mut FxHashMap<u32, O>, back: &mut FxHashMap<NameKey, u32>, generated: &mut FxHashMap<u32, O>, prefix_obj: &mut O, prefix: &str, i: u32) -> O {
     if let Some(&o) = map.get(&i) {
@@ -800,7 +826,7 @@ pub fn fvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj {
         &mut h.hs.generated_prefixes[0], "_leap_fvar", root);
     if i != root {
         h.hs.fvar_name.insert(i, name);
-        h.hs.fvar_alts.entry(NameKey(name)).or_insert_with(|| vec![root]).push(i);
+        h.hs.add_fvar_alt(NameKey(name), root, i);
     }
     unsafe { Ref::from_raw(name) }.to_owned()
 }
@@ -1027,14 +1053,6 @@ pub fn app_spine<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, mdata: bool) -> R<(E
     }
 }
 
-/// `Expr.isAppOfArity` (`isAppOfArity'` when `mdata`, which skips metadata) of an expression handle: an application
-/// of exactly `arity` arguments to the constant `name` (a Lean `Name`, borrowed), read from the native term.
-pub fn app_of_arity<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, name: Ref, arity: usize, mdata: bool) -> R<bool> {
-    let (head, n) = app_spine(rt, o, mdata)?;
-    let st = rt.elab().m.st_ref();
-    Ok(n == arity && matches!(st.get(head), E::Const(c, _) if super::syntax::same_name(&st.names, c, name.raw())))
-}
-
 /// Variable flags and the loose bound variable range in Lean's `Expr.data` layout, without its hash.
 pub fn expr_flags<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
     if !o.is_external() {
@@ -1160,6 +1178,18 @@ pub fn known_expr<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Option<Expr>> {
 }
 
 const UNKNOWN: &str = "a variable the engine has none for";
+
+/// The engine's level for `o` (borrowed), or `None` for one with a metavariable the engine has none for.
+pub fn known_level<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Option<Level>> {
+    h.hs.known_only = true;
+    let r = to_level(h, o);
+    h.hs.known_only = false;
+    match r {
+        Ok(l) => Ok(Some(l)),
+        Err(lean_rt::interp::Trap(t)) if t == UNKNOWN => Ok(None),
+        Err(e) => Err(e),
+    }
+}
 
 /// The engine's free variable for Lean's `id`, which no context the engine was given declares (Lean code made it):
 /// undeclared until one does (`state::to_ctx`). Lean shows it as `_fvar.N` (`delabFVar`).

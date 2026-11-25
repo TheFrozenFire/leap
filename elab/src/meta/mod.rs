@@ -66,6 +66,8 @@ struct ErrBody {
     /// A Lean throw that reads no local or metavariable context, made into the structure only when the message is
     /// observed (logged, or raised into Lean code), so errors the elaborator catches and discards cost no Lean call.
     deferred: Option<Msg>,
+    /// Whether `CoreM`'s `logMessage` logs the message while elaboration errors are suppressed (after a parse error).
+    kept_on_partial_syntax: bool,
 }
 
 #[derive(Clone)]
@@ -90,16 +92,18 @@ pub struct HintSuggestion {
     pub(crate) preview: Option<crate::syntax::Syntax>,
     pub(crate) constant_label: Option<Name>,
     pub(crate) without_diff: bool,
+    /// `preInfo?`: text shown before the suggestion.
+    pub(crate) pre_info: Option<String>,
 }
 
 impl HintSuggestion {
     pub fn text(text: impl Into<String>, span: std::ops::Range<u32>) -> Self {
-        Self { replacement: SuggestionReplacement::Text(text.into()), span: Some(span), title: None, preview: None, constant_label: None, without_diff: false }
+        Self { replacement: SuggestionReplacement::Text(text.into()), span: Some(span), title: None, preview: None, constant_label: None, without_diff: false, pre_info: None }
     }
 
     /// Use Lean's category printer for the replacement and the hint's reference for the edit.
     pub fn syntax(category: crate::name::Name, replacement: crate::syntax::Syntax) -> Self {
-        Self { replacement: SuggestionReplacement::Syntax(category, replacement), span: None, title: None, preview: None, constant_label: None, without_diff: false }
+        Self { replacement: SuggestionReplacement::Syntax(category, replacement), span: None, title: None, preview: None, constant_label: None, without_diff: false, pre_info: None }
     }
 
     /// Replace a term with a qualified constant, displaying a link to its declaration.
@@ -113,6 +117,16 @@ impl HintSuggestion {
 
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    /// Lean's `Hint.Suggestion` replacing the hint's reference with `text`.
+    pub fn at_reference(text: impl Into<String>) -> Self {
+        Self { replacement: SuggestionReplacement::Text(text.into()), span: None, title: None, preview: None, constant_label: None, without_diff: false, pre_info: None }
+    }
+
+    pub fn with_pre_info(mut self, pre_info: impl Into<String>) -> Self {
+        self.pre_info = Some(pre_info.into());
         self
     }
 
@@ -132,6 +146,8 @@ impl HintSuggestion {
 pub enum InstanceNote {
     Text(&'static str),
     Lean(lean_rt::obj::Obj),
+    /// `elabNumLit`'s: the numeral and the type it is expected at.
+    Numeral(String, Expr),
 }
 
 impl std::fmt::Debug for InstanceNote {
@@ -139,6 +155,7 @@ impl std::fmt::Debug for InstanceNote {
         match self {
             Self::Text(s) => f.debug_tuple("Text").field(s).finish(),
             Self::Lean(_) => f.write_str("MessageData"),
+            Self::Numeral(v, e) => f.debug_tuple("Numeral").field(v).field(e).finish(),
         }
     }
 }
@@ -424,10 +441,17 @@ impl ErrMsg {
     }
     /// The message `text` whose structure is the context-free throw `msg`, made when observed.
     pub(crate) fn deferred_throw(text: String, msg: Msg) -> Self {
-        ErrMsg(Box::new(ErrBody { reference: None, text, structure: None, deferred: Some(msg) }))
+        ErrMsg(Box::new(ErrBody { reference: None, text, structure: None, deferred: Some(msg), kept_on_partial_syntax: false }))
     }
     pub(crate) fn deferred(&self) -> Option<&Msg> {
         self.0.deferred.as_ref()
+    }
+    pub(crate) fn kept_on_partial_syntax(&self) -> bool {
+        self.0.kept_on_partial_syntax
+    }
+    pub(crate) fn keep_on_partial_syntax(mut self, kept: bool) -> Self {
+        self.0.kept_on_partial_syntax = kept;
+        self
     }
     pub fn into_text(self) -> String {
         self.0.text
@@ -439,7 +463,7 @@ impl ErrMsg {
 
 impl From<String> for ErrMsg {
     fn from(text: String) -> ErrMsg {
-        ErrMsg(Box::new(ErrBody { reference: None, text, structure: None, deferred: None }))
+        ErrMsg(Box::new(ErrBody { reference: None, text, structure: None, deferred: None, kept_on_partial_syntax: false }))
     }
 }
 
@@ -680,6 +704,8 @@ pub struct Opts {
     pub relaxed_auto_implicit: bool,
     /// `match.ignoreUnusedAlts`
     pub match_ignore_unused_alts: bool,
+    /// `backward.match.rowMajor`
+    pub match_row_major: bool,
     /// `backward.inferInstanceAs.wrap`
     pub wrap_inferred_instances: bool,
     /// `backward.inferInstanceAs.wrap.instances`
@@ -735,6 +761,7 @@ pub struct Opts {
     pub trace_resolution_order: bool,
     pub trace_definition_body: bool,
     pub trace_structure: bool,
+    pub trace_elab_command: bool,
     pub trace_struct_inst: bool,
     pub trace_modify_op: bool,
     pub(crate) trace_meta: trace::Options,
@@ -746,6 +773,8 @@ pub struct Opts {
     pub gen_ctor_idx: bool,
     /// `genSizeOf`
     pub gen_size_of: bool,
+    /// `genSizeOfSpec`
+    pub gen_size_of_spec: bool,
     /// `genInjectivity`
     pub gen_injectivity: bool,
     /// `bootstrap.genMatcherCode`
@@ -780,6 +809,7 @@ impl Default for Opts {
             auto_lift: true,
             relaxed_auto_implicit: true,
             match_ignore_unused_alts: false,
+            match_row_major: true,
             wrap_inferred_instances: true,
             wrap_instance_definitions: true,
             wrap_instance_data: true,
@@ -813,6 +843,7 @@ impl Default for Opts {
             trace_resolution_order: false,
             trace_definition_body: false,
             trace_structure: false,
+            trace_elab_command: false,
             trace_struct_inst: false,
             trace_modify_op: false,
             trace_meta: Default::default(),
@@ -822,6 +853,7 @@ impl Default for Opts {
             trace_instance_name: false,
             gen_ctor_idx: true,
             gen_size_of: true,
+            gen_size_of_spec: true,
             gen_injectivity: true,
             bootstrap_gen_matcher_code: true,
             backward_linear_no_confusion_type: true,
@@ -886,6 +918,7 @@ impl Opts {
             "autoLift" => self.auto_lift = on,
             "relaxedAutoImplicit" => self.relaxed_auto_implicit = on,
             "match.ignoreUnusedAlts" => self.match_ignore_unused_alts = on,
+            "backward.match.rowMajor" => self.match_row_major = on,
             "backward.inferInstanceAs.wrap" => self.wrap_inferred_instances = on,
             "backward.inferInstanceAs.wrap.instances" => self.wrap_instance_definitions = on,
             "backward.inferInstanceAs.wrap.data" => self.wrap_instance_data = on,
@@ -923,9 +956,11 @@ impl Opts {
             "trace.Elab.structInst.modifyOp" => self.trace_modify_op = on,
             "trace.Elab.definition.body" => self.trace_definition_body = on,
             "trace.Elab.structure" => self.trace_structure = on,
+            "trace.Elab.command" => self.trace_elab_command = on,
             "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
             "genCtorIdx" => self.gen_ctor_idx = on,
             "genSizeOf" => self.gen_size_of = on,
+            "genSizeOfSpec" => self.gen_size_of_spec = on,
             "genInjectivity" => self.gen_injectivity = on,
             "bootstrap.genMatcherCode" => self.bootstrap_gen_matcher_code = on,
             "backward.linearNoConfusionType" => self.backward_linear_no_confusion_type = on,
@@ -1044,6 +1079,9 @@ pub struct Saved {
     postponed: Vec<Postponed>,
     /// `undo_epoch` when saved: while it is unchanged, the trail past `trail` is what happened since.
     undo: u64,
+    /// How many metavariables and universe metavariables existed: restoring undoes those made since.
+    mvars: u32,
+    lmvars: u32,
     /// The length of `refused_exponents` for a state of `save`: Lean's `SavedState.restore` restores the message log,
     /// `withNewMCtxDepth` only the metavariable context.
     exponents: Option<usize>,
@@ -1065,6 +1103,37 @@ struct Branch {
 impl Point {
     pub fn saved(&self) -> &Saved {
         &self.saved
+    }
+}
+
+/// Ranges of metavariable IDs, disjoint and in order: those a restore undid.
+#[derive(Clone, Default, Debug)]
+pub struct Undone(Vec<(u32, u32)>);
+
+impl Undone {
+    /// The IDs from `from` to `to`, the newest ones, were undone.
+    fn undo(&mut self, from: u32, to: u32) {
+        if from >= to { return; }
+        let mut start = from;
+        while let Some(&(s, e)) = self.0.last() {
+            if e < start { break; }
+            start = start.min(s);
+            self.0.pop();
+        }
+        self.0.push((start, to));
+    }
+    /// The IDs from `from` on are made anew (the metavariables are dropped): none of them was undone.
+    pub fn forget_from(&mut self, from: u32) {
+        while let Some(last) = self.0.last_mut() {
+            if last.1 <= from { break; }
+            if last.0 < from { last.1 = from; break; }
+            self.0.pop();
+        }
+    }
+    /// Whether ID `id` was undone.
+    pub fn contains(&self, id: u32) -> bool {
+        let i = self.0.partition_point(|&(_, e)| e <= id);
+        self.0.get(i).is_some_and(|&(s, _)| s <= id)
     }
 }
 
@@ -1306,6 +1375,8 @@ pub struct Meta {
     snap_path: (usize, Vec<(Rc<Snap>, usize)>),
     /// The held points the trail keeps, by their trail length: when a restore leaves one, it becomes a branch.
     points: Vec<(usize, std::rc::Weak<Point>)>,
+    /// The metavariables and universe metavariables a restore undid: made after its save point.
+    pub undone: (Undone, Undone),
     /// Changes whenever an assignment is made or undone (not when one is replaced by an equivalent one).
     assign_epoch: u64,
     /// Results of `instantiate_mvars` by term, with the assignment and undo epochs they were computed in.
@@ -1509,6 +1580,7 @@ impl Meta {
             fresh: 0,
             snap_path: (0, Vec::new()),
             points: Vec::new(),
+            undone: Default::default(),
             assign_epoch: 1,
             // These integer tables also use epoch zero for empty entries.
             imv_memo: unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() },
@@ -1586,6 +1658,7 @@ impl Meta {
         crate::shared::clear_vec(&mut self.trail);
         self.diagnostic_versions = Default::default();
         self.points.clear();
+        self.undone = Default::default();
         self.snap_path.1.clear();
         self.assign_epoch += 1;
         self.undo_epoch += 1;
@@ -2344,7 +2417,7 @@ impl Meta {
     }
     pub fn save(&self) -> Saved {
         Saved { trail: self.trail.len(), user_names: self.user_names.clone(), postponed: self.postponed.clone(), undo: self.undo_epoch,
-            exponents: Some(self.refused_exponents.len()) }
+            mvars: self.mvars.len() as u32, lmvars: self.lmvars.len() as u32, exponents: Some(self.refused_exponents.len()) }
     }
     /// Lean's `checkExponent`: whether `n` is within `exponentiation.threshold`. A refused exponent with `warning`
     /// waits in `refused_exponents` for its warning.
@@ -2400,7 +2473,7 @@ impl Meta {
             chain.push(b);
             kept = &b.base;
         }
-        self.restore(kept.saved.clone());
+        self.go_to_trail(kept.saved.clone());
         if chain.is_empty() { return false; }
         for b in chain.into_iter().rev() {
             for e in b.entries.iter() {
@@ -2434,7 +2507,14 @@ impl Meta {
             let _ = p.branch.set(Branch { base, entries });
         }
     }
+    /// Undo what happened since `s` was saved, the metavariables made since included (`undone`).
     pub fn restore(&mut self, s: Saved) {
+        self.undone.0.undo(s.mvars, self.mvars.len() as u32);
+        self.undone.1.undo(s.lmvars, self.lmvars.len() as u32);
+        self.go_to_trail(s);
+    }
+    /// Return the assignments to `s` (a world switch: the metavariables made since stay).
+    fn go_to_trail(&mut self, s: Saved) {
         if self.points.last().is_some_and(|&(t, _)| t > s.trail) {
             self.branch_points(&s);
         }
@@ -2539,7 +2619,7 @@ impl Meta {
     }
     /// The state of the declaration before any assignment, which every later state extends.
     pub fn origin(&self) -> Saved {
-        Saved { trail: 0, user_names: Default::default(), postponed: Vec::new(), undo: 0, exponents: None }
+        Saved { trail: 0, user_names: Default::default(), postponed: Vec::new(), undo: 0, mvars: 0, lmvars: 0, exponents: None }
     }
     /// Take `snap`, just returned by `snapshot(base)`, as the state's last level: the state is `base` extended by
     /// it, so that the next `snapshot` is a delta on it and a `goto` to it or past it replays nothing it holds.
@@ -2660,7 +2740,7 @@ impl Meta {
             chain.push(s);
         }
         let trail = if k == 0 { base.trail } else { self.snap_path.1[k - 1].1 };
-        self.restore(Saved { trail, user_names: base.user_names.clone(), postponed: base.postponed.clone(), undo: base.undo, exponents: None });
+        self.go_to_trail(Saved { trail, user_names: base.user_names.clone(), postponed: base.postponed.clone(), undo: base.undo, mvars: base.mvars, lmvars: base.lmvars, exponents: None });
         if k == 0 {
             self.snap_path = (base.trail, Vec::new());
         } else {
@@ -3024,16 +3104,18 @@ impl Meta {
     }
     /// Start a fresh metavariable scope with read-only outer variables and no postponed levels.
     pub fn enter_depth_scope(&mut self) -> DepthScope {
-        let saved = Saved { trail: self.trail.len(), user_names: self.user_names.clone(), postponed: self.take_postponed(), undo: self.undo_epoch, exponents: None };
+        let saved = Saved { trail: self.trail.len(), user_names: self.user_names.clone(), postponed: self.take_postponed(), undo: self.undo_epoch,
+            mvars: self.mvars.len() as u32, lmvars: self.lmvars.len() as u32, exponents: None };
         let allow_level_assign = std::mem::replace(&mut self.allow_level_assign, false);
         self.depth += 1;
         DepthScope { saved, allow_level_assign }
     }
 
+    /// Leave the scope: its assignments are undone, its metavariables stay made (`withNewMCtxDepth`).
     pub fn exit_depth_scope(&mut self, scope: DepthScope) {
         self.depth -= 1;
         self.allow_level_assign = scope.allow_level_assign;
-        self.restore(scope.saved);
+        self.go_to_trail(scope.saved);
     }
 
     pub fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {

@@ -48,12 +48,13 @@ budget_check() {
 
 vm_state() { bo info "$1" | jq -r .sandbox.state; }
 
-# role_slots ROLE: the jobs a VM of ROLE runs at once. `shared` VMs (large: 8 cores, 16 GB, cheaper per slot than an
-# xlarge) run two light jobs (focused builds, probes, samples: remote-run's default; a third filled their disks and
-# memory); the other roles' jobs take a whole VM, since they measure
-# wall time or peak memory (remote-run's REMOTE_EXCLUSIVE=1 on a `worker`, large: 8 cores, 16 GB; REMOTE_TYPE=xlarge on
-# a `worker-xl`), or are the validation's parts (`validate`) or the kernel session's builds (`kernel`).
-role_slots() { case $1 in shared) echo 2 ;; *) echo 1 ;; esac; }
+# role_slots ROLE: the slots of a VM of ROLE, the jobs it runs at once; slot 0's lock is lock/ID, slot N's lock/ID.N.
+# `shared` VMs (large: 8 cores, 16 GB, cheaper per slot than an xlarge) run two light jobs (focused builds, probes,
+# samples: remote-run's default; a third filled their disks and memory); the other roles' jobs take a whole VM, since
+# they measure wall time or peak memory (remote-run's REMOTE_EXCLUSIVE=1 on a `worker`, large: 8 cores, 16 GB;
+# REMOTE_TYPE=xlarge on a `worker-xl`), or are the validation's parts (`validate`) or the kernel session's Lake builds
+# (`kernel`: each runs a Lean process per core, and two builds together overran the VM's memory cap).
+role_slots() { case $1 in shared) echo 1 2 ;; *) echo 0 ;; esac; }
 
 # The host's slots in the pool (ids host-*): each runs one job in place on the host, in a slice with a memory cap, so
 # that the host's own sessions keep room: host-1 and host-2 for compile checks (role `check`, remote-run's
@@ -161,13 +162,15 @@ vm_prepare_disk() {
   vm_prune_worktrees "$id" || return 1
   if [ "$role" = kernel ]; then
     [ -n "$(find "$R/rk-keep.txt" -mmin -60 2>/dev/null)" ] || python3 "$REMOTE_DIR/rk-keep.py" "$R/rk-keep.txt" || return 1
-    # A disk too full for the list first loses its least recently used kernel build.
+    # A disk too full for the list first loses its least recently used kernel build (never while the other slot's job
+    # runs: its build and the cache artifacts it reads stay, vm-setup.sh leaving the cache alone too).
     vm_rsync "$id" -a "$R/rk-keep.txt" "$id:/home/agent/rk-lake/.keep" 2> /dev/null ||
-      { vm_ssh "$id" 'rm -rf "$(ls -td /home/agent/kp-wt/*/kernel/verification/aeneas/lean/.lake/build | tail -1)"' &&
+      { ! vm_busy "$id" && vm_ssh "$id" 'rm -rf "$(ls -td /home/agent/kp-wt/*/kernel/verification/aeneas/lean/.lake/build | tail -1)"' &&
         vm_rsync "$id" -a "$R/rk-keep.txt" "$id:/home/agent/rk-lake/.keep"; } || { say "$id: could not hand over the cache's keep list"; return 1; }
-    # Below the lease minimum after setup, a kernel VM loses its least recently used kernel builds, one at a time.
+    # Below the lease minimum after setup, a kernel VM no other job uses loses its least recently used kernel builds,
+    # one at a time.
     local k
-    for k in 1 2 3; do
+    vm_busy "$id" || for k in 1 2 3; do
       vm_setup "$id" 2> /dev/null && return 0
       vm_ssh "$id" 'rm -rf "$(ls -td /home/agent/kp-wt/*/kernel/verification/aeneas/lean/.lake/build | tail -1)"' || break
     done
@@ -179,9 +182,10 @@ vm_prepare_disk() {
 # saying so, when it has less than its lease minimum free after that.
 # vm_busy ID: whether another slot of VM ID than this process's is leased.
 vm_busy() {
-  local lock
-  for lock in "$R/lock/$1".[1-9]; do
-    [ -e "$lock" ] && [ "$lock" != "$R/lock/$1.${LEASE_SLOT:-0}" ] && ! flock -n "$lock" true && return 0
+  local lock own=$R/lock/$1
+  [ "${LEASE_SLOT:-0}" = 0 ] || own+=.$LEASE_SLOT
+  for lock in "$R/lock/$1" "$R/lock/$1".[1-9]; do
+    [ -e "$lock" ] && [ "$lock" != "$own" ] && ! flock -n "$lock" true && return 0
   done
   return 1
 }
@@ -413,18 +417,25 @@ priority_waiting_for_slot() {
 # lease ROLE KEY: take a slot of a VM of ROLE for KEY (a checkout, a validation lane), waiting while all are leased.
 # KEY's home VM comes first, so its builds and caches stay warm on one VM; a new KEY gets the VM that is home to the
 # fewest keys. While the home is full, the free VM that is home to the fewest keys stands in. Sets LEASED (the VM's
-# id) and LEASE_SLOT (0 on a VM of one slot, else 1 to role_slots), and keeps the slot's lock on descriptor LEASE_FD
+# id) and LEASE_SLOT (one of role_slots), and keeps the slot's lock on descriptor LEASE_FD
 # until the process exits.
 lease() {
-  local role=$1 key=$2 home id ids waited= mark=
+  local role=$1 key=$2 home id ids waited= mark= since=$SECONDS
   # A priority lease (REMOTE_PRIORITY=1, for jobs others wait on, such as shared-data regeneration) marks itself as
-  # waiting; ordinary leases of the role hold back while a live one waits.
+  # waiting; ordinary leases of the role hold back while a live one waits, and one that has waited an hour becomes a
+  # priority lease itself, so that a steady stream of priority jobs cannot hold it back for ever.
   if [ -n "${REMOTE_PRIORITY:-}" ]; then
     mkdir -p "$R/priority"
     mark=$R/priority/$role.$$
     touch "$mark"
   fi
   while :; do
+    if [ -z "$mark" ] && [ $((SECONDS - since)) -ge 3600 ]; then
+      say "waited an hour for a $role VM; leasing as a priority job"
+      mkdir -p "$R/priority"
+      mark=$R/priority/$role.$$
+      touch "$mark"
+    fi
     if [ -z "$mark" ] && priority_waiting "$role"; then
       [ -n "$waited" ] || { say "a priority job waits for a $role VM; waiting"; waited=1; }
       sleep 10
@@ -448,8 +459,7 @@ lease() {
     avoid=$(printf '%s\n' ${REMOTE_LOST:-} ${LEASE_AVOID:-})
     others=$(tr ' ' '\n' <<< "$ids" | grep -v '^$' | grep -vxF "$avoid" | tr '\n' ' ' || true)
     [ -z "$avoid" ] || [ -z "${others// }" ] || ids=$others
-    local slots slot lock
-    slots=$(role_slots "$role")
+    local slot lock
     for id in $ids; do
       if [[ $id == host-* ]] && [ -z "$mark" ] && priority_waiting_for_slot "$id"; then
         continue
@@ -460,7 +470,7 @@ lease() {
         priority_waiting "$(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv")"; then
         continue
       fi
-      for slot in $( [ "$slots" = 1 ] && echo 0 || seq "$slots"); do
+      for slot in $(role_slots "$role"); do
         lock=$R/lock/$id
         [ "$slot" = 0 ] || lock+=.$slot
         exec {LEASE_FD}>> "$lock"
@@ -484,19 +494,24 @@ lease() {
 # sync_shared ID GENERATION: the VM's copy of the shared data made generation GENERATION's (a no-op when it is already),
 # or with GENERATION `live` the host's working copy's (a regeneration's own jobs read what it has written so far).
 sync_shared() {
-  local id=$1 gen=$2 src
+  local id=$1 gen=$2 src synced
+  # A VM's copy is of a generation through a filter: a checkout whose shared.filter names other roots syncs again.
+  synced="$gen $(sha256sum < "$REMOTE_DIR/shared.filter" | cut -c1-16)"
   if [ "$gen" = live ]; then src=$HOME/code/leap-scratch; else
-    [ "$(cat "$R/shared/$id" 2>/dev/null)" != "$gen" ] || return 0
+    [ "$(cat "$R/shared/$id" 2>/dev/null)" != "$synced" ] || return 0
     src=$GENERATIONS/$gen
   fi
   say "syncing shared data (generation $gen) to $id"
   # One rsync per top-level directory, each on a connection of its own (one ssh connection carries ~40 MB/s), six at a
   # time: sshd drops new connections at random beyond ten being set up at once.
   rm -f "$R/shared/$id"
+  local missing
+  missing=$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | while read -r root; do [ -e "$src/$root" ] || echo "$root"; done)
+  [ -z "$missing" ] || { say "generation $gen has no $(echo $missing), which this checkout's shared.filter names: merge main"; return 1; }
   sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u |
     (cd "$src" && xargs -P 6 -I{} rsync -e "ssh -F $R/ssh/$id -o ControlPath=none" -aHR --chmod=u+w --delete --no-owner \
       --no-group --filter="merge $REMOTE_DIR/shared.filter" "./{}" "$id:/home/agent/code/leap-scratch/") || return 1
-  echo "$gen" > "$R/shared/$id"
+  echo "$synced" > "$R/shared/$id"
 }
 
 # sync_packages ID PROJECT: the Lake project PROJECT's dependencies (.lake/packages, builds included) on the VM as on
@@ -652,6 +667,20 @@ shared_publish() {
   # change every generation holding it, fails instead.
   (cd "$HOME/code/leap-scratch" && rsync -aH --filter="merge $REMOTE_DIR/shared.filter" \
     --link-dest="$HOME/code/leap-scratch/" ./ "$GENERATIONS/$new.tmp/")
+  # A top-level directory of the previous generation that this checkout's shared.filter does not name (one another
+  # branch's filter adds) carries over as it is, hard-linked: a publication through one filter keeps the others' data.
+  local d root
+  for d in "$GENERATIONS/$cur"/*/; do
+    [ -d "$d" ] || continue
+    d=${d%/}
+    [ -e "$GENERATIONS/$new.tmp/${d##*/}" ] || cp -al "$d" "$GENERATIONS/$new.tmp/"
+  done
+  for root in $(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u); do
+    [ -e "$GENERATIONS/$new.tmp/$root" ] && continue
+    say "the working copy has no $root, which shared.filter names; generation $new is not published"
+    rm -rf "$GENERATIONS/$new.tmp" "$copied"
+    return 1
+  done
   find "$GENERATIONS/$new.tmp" -type f -perm /222 -exec chmod a-w {} +
   # $R/generations.log: per generation, when, the regeneration that made it, and its files that differ from the
   # previous generation's, counted per directory two levels down.
@@ -689,7 +718,8 @@ budget_warn() {
 # its module's other outputs and trace (lake-hashes.lean checks both, with Lake's hash).
 kernel_verify_build() {
   local id=$1 project=$2 r
-  vm_rsync "$id" "$REMOTE_DIR/lake-hashes.lean" "$id:/home/agent/.local/lake-hashes.lean" || return 1
+  vm_rsync "$id" "$REMOTE_DIR/lake-hashes.lean" "$id:/home/agent/.local/lake-hashes.lean" ||
+    { say "$id: could not copy lake-hashes.lean for the cache check"; return 1; }
   r=$(vm_ssh "$id" bash -s -- "$project" <<'SH'
 p=$1 A=/home/agent/rk-lake/artifacts
 check() { /home/agent/.elan/toolchains/leanprover--lean4---v4.35.0/bin/lean --run /home/agent/.local/lake-hashes.lean "$@"; }
@@ -712,7 +742,7 @@ fi
 [ ! -d $p/.lake ] || echo "$restore" > $m
 echo "$bad $outs"
 SH
-) || return 1
+) || { say "$id: checking the kernel cache and $project's build outputs against their hashes failed"; return 1; }
   read -r bad outs <<< "$r"
   [ "$bad" = 0 ] || say "$id: removed $bad cache artifacts whose content does not match their names"
   [ "$outs" = 0 ] || say "$id: removed $outs build outputs of $project that differ from their .hash; Lake builds them again"

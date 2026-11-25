@@ -16,7 +16,8 @@ mkdir -p "$(dirname "$llbc")"
 # - main: process entry, thread and exit-status plumbing;
 # - ingest::lines: the reader thread handing blocks of lines to the line consumer in order;
 # - Input::submit and Input::finish: scheduling runs of jobs on worker threads (each run is
-#   checked by check_run) and joining the workers' results.
+#   checked by check_run) and joining the workers' results. The checking
+#   threads (parse::checkers) run the workers of batch after batch.
 # - snapshot and flat: trusted base production, file I/O, envelope validation,
 #   record codecs and allocation. Their entry points do not check declarations.
 # - parse::trusted: stock NDJSON ingestion for bootstrap sections and export bases.
@@ -34,6 +35,7 @@ opaque=(
   leap_kernel::ingest::lines
   leap_kernel::parse::_::submit
   leap_kernel::parse::_::finish
+  leap_kernel::parse::checkers
   leap_kernel::snapshot
   leap_kernel::snapshot::create
   leap_kernel::snapshot::write

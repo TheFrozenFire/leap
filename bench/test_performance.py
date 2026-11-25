@@ -13,12 +13,13 @@ def measurements(total, peak):
             'instructions': {'total': total, 'elaborate': 100}, 'memory': {'peakPss': peak}}
 
 
-def result(directory, rows, samples, cgroup=None):
+def result(directory, rows, samples, cgroup=None, elaborator=None, kernel=100 << 20):
     data = directory / 'files/comppoly'
     data.mkdir(parents=True, exist_ok=True)
     (data / 'status.jsonl').write_text(''.join(json.dumps(dict(row, module=module)) + '\n' for module, row in rows.items()))
     peak = max(pss for _, pss in samples)
-    (data / 'memory.json').write_text(json.dumps({'peakPss': peak, 'peakCgroup': cgroup or peak}))
+    (data / 'memory.json').write_text(json.dumps({'peakPss': peak, 'peakCgroup': cgroup or peak,
+                                                  'peakElaborator': elaborator or cgroup or peak, 'peakKernelWorker': kernel}))
     # A one-lane build's trace of modules that each import the one before: its span in lanes is their total.
     modules = list(rows)
     (data / 'trace.jsonl').write_text(''.join(json.dumps({'unit': f'{m}/elaborate', 'module': m, 'stage': 'elaborate',
@@ -94,18 +95,21 @@ class PerformanceTest(unittest.TestCase):
             changes = list(project_changes(before, after, {'comppoly'}, {memory_trade('aeneas'): (1000*mib, 'lanes')}))
             self.assertEqual([c.item for c in changes if regression(c)], ['memory comppoly'])
 
-    def test_memory_is_the_cgroup_peak_not_the_sampled_one(self):
-        # A short child peak one run's samples caught and the other's missed: the cgroup's peaks are equal.
+    def test_closure_memory_is_each_processs_own_peak_not_the_cgroups(self):
+        # The cgroup's peak, the processes' sum at one instant, moves with how they overlap; the gate scores the
+        # elaborator's own peak, and the kernel worker's at a looser bound.
         mib = 1 << 20
         with tempfile.TemporaryDirectory() as tmp:
             before, after = Path(tmp) / 'before', Path(tmp) / 'after'
             rows = {'M': measurements(200_000_000, 800*mib)}
-            result(before, rows, [('M', 800*mib)], cgroup=1024*mib)
-            result(after, rows, [('M', 1000*mib)], cgroup=1024*mib)
-            self.assertEqual([c.item for c in project_changes(before, after, {'comppoly'}, {}) if regression(c)], [])
-            result(after, rows, [('M', 800*mib)], cgroup=1124*mib)
-            self.assertEqual([c.item for c in project_changes(before, after, {'comppoly'}, {}) if regression(c)],
-                             ['memory comppoly'])
+            regressed = lambda: [c.item for c in project_changes(before, after, {'comppoly'}, {}) if regression(c)]
+            result(before, rows, [('M', 800*mib)], cgroup=1000*mib, elaborator=780*mib, kernel=200*mib)
+            result(after, rows, [('M', 800*mib)], cgroup=1060*mib, elaborator=780*mib, kernel=215*mib)
+            self.assertEqual(regressed(), [])
+            result(after, rows, [('M', 800*mib)], cgroup=1000*mib, elaborator=810*mib, kernel=200*mib)
+            self.assertEqual(regressed(), ['memory comppoly'])
+            result(after, rows, [('M', 800*mib)], cgroup=1000*mib, elaborator=780*mib, kernel=240*mib)
+            self.assertEqual(regressed(), ['kernel memory comppoly'])
 
     def test_requires_same_cpu_and_runtime(self):
         with tempfile.TemporaryDirectory() as tmp:

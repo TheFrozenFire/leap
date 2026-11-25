@@ -326,6 +326,9 @@ pub struct Elab<C: Core> {
     commands_running: usize,
     pending_diagnostics: lean_meta::Captures,
     traces: lean_meta::traces::Traces,
+    /// The traces before the innermost open trace node's: those of its body come after (Lean's `withTraceNode`
+    /// runs its body on traces of its own).
+    trace_floor: usize,
     module_messages: log::ModuleMessages,
     /// Where each declaration the module added was added (`addDecl`'s reference), for the kernel's later refusal.
     decl_refs: rustc_hash::FxHashMap<Name, Syntax>,
@@ -546,6 +549,9 @@ pub struct Elab<C: Core> {
     equation_views: predef::EquationViews,
     /// The realizations on the current declaration's branch.
     pub(in crate::elab) branch_realized: rustc_hash::FxHashSet<Name>,
+    /// The command's constants Lean code declared again after going back from the environment of their earlier
+    /// constant (`supersede_hidden`).
+    pub(in crate::elab) superseded: rustc_hash::FxHashSet<Name>,
     /// Realization marks changed since the declaration began, for restoring failed branches.
     pub(in crate::elab) realized_undo: Vec<(Name, bool, bool)>,
     /// What each realization key made: `realizeConst`'s memoized result.
@@ -580,8 +586,9 @@ pub struct Elab<C: Core> {
     /// The caller's `zetaDelta` of the arithmetic simprocs' atom comparisons (`simp_arith`), outside `simp`'s own.
     pub(super) arith_atom_zeta: Option<(bool, rustc_hash::FxHashSet<u32>)>,
     pub in_example: bool,
-    /// The revision of the record logs when the innermost command being elaborated began: the environments its Lean
-    /// code works in hold the records logged since then (`LeapMeta.addedRecords`).
+    /// The revision of the record logs when the innermost command being elaborated began (a top-level command or one
+    /// Lean code elaborates, each with the commands its deriving handlers elaborate next, or a realization's run): the
+    /// environments its Lean code works in hold the records logged since then (`LeapMeta.addedRecords`).
     pub(crate) command_records: usize,
     /// Whether a command starts in the public scope: its caller's environment `isExporting` (a command Lean code
     /// elaborates under `withExporting`); a command of the file starts outside it.
@@ -700,6 +707,7 @@ impl<C: Core> Elab<C> {
             commands_running: 0,
             pending_diagnostics: Default::default(),
             traces: Default::default(),
+            trace_floor: 0,
             module_messages: Default::default(),
             decl_refs: Default::default(),
             k,
@@ -796,6 +804,7 @@ impl<C: Core> Elab<C> {
             private_realizations: Default::default(),
             unsafe_cliques: Default::default(),
             branch_realized: Default::default(),
+            superseded: Default::default(),
             realized_undo: Vec::new(),
             realized_by: Default::default(),
             proof_branch_starts: Default::default(),
@@ -1007,11 +1016,22 @@ impl<C: Core> Elab<C> {
             InstanceFailure::Types => "synthesized instance has an unexpected type",
             InstanceFailure::Stuck => "typeclass instance problem is stuck",
         });
-        if let Some(crate::meta::InstanceNote::Text(s)) = note {
-            text.push('\n');
-            text.push_str(s);
+        // A numeral's note shows its expected type as the message's terms are shown, instantiated.
+        let note = note.map(|n| match n {
+            crate::meta::InstanceNote::Numeral(v, ty) => crate::meta::InstanceNote::Numeral(v.clone(), self.m.instantiate_mvars(*ty)),
+            other => other.clone(),
+        });
+        match &note {
+            Some(crate::meta::InstanceNote::Text(s)) => {
+                text.push('\n');
+                text.push_str(s);
+            }
+            Some(crate::meta::InstanceNote::Numeral(v, ty)) => {
+                text.push_str(&format!("\nnumerals are polymorphic in Lean, but the numeral `{v}` cannot be used in a context where the expected type is\n  {}\ndue to the absence of the instance above", self.show(*ty)));
+            }
+            _ => {}
         }
-        let msg = crate::meta::Msg::Instance { kind, args, note: note.cloned() };
+        let msg = crate::meta::Msg::Instance { kind, args, note };
         Ex::Error(self.structured_message(text, msg))
     }
 
@@ -1892,8 +1912,20 @@ impl<C: Core> Elab<C> {
                 t = self.m.st().instantiate1(b, h);
             }
             let body = self.elab_term_scoped(stx, Some(t), catch_postpone, false)?;
-            let body = self.ensure_has_type(Some(t), body)?;
-            self.m.mk_lambda(&xs, body)
+            // `elabImplicitLambdaAux`: `decorateErrorMessageWithLambdaImplicitVars` on what fails after the body.
+            match self.ensure_has_type(Some(t), body).and_then(|body| self.m.mk_lambda(&xs, body)) {
+                Err(Ex::Error(m)) if !xs.is_empty() => {
+                    use crate::meta::msg_data::MsgData;
+                    let mut parts = vec![MsgData::Captured(m), "\nthe following variables have been introduced by the implicit lambda feature".into()];
+                    for &x in &xs {
+                        let ty = self.m.infer(x)?;
+                        parts.push(MsgData::indent_d(crate::md![x, " : ", ty]));
+                    }
+                    parts.push("\nyou can disable implicit lambdas using `@` or writing a lambda expression with `{}` or `[]` binder annotations.".into());
+                    self.throw_msg(MsgData::Compose(parts))
+                }
+                r => r,
+            }
         })();
         self.m.set_lctx(saved);
         r.map(ImplicitLambda::Done)
@@ -2541,8 +2573,6 @@ fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32, coe: Name, names: &mut
 pub(in crate::elab) struct Realization {
     pub(in crate::elab) consts: std::rc::Rc<[Name]>,
     records: std::rc::Rc<command::TaggedEntries>,
-    /// The traces and messages a realization Lean code ran added, which every later request reports again.
-    pub(in crate::elab) output: Option<lean_meta::RealizationOutput>,
 }
 
 /// Where the module's lists of constants, auxiliary declarations and records, and the replayed realizations, stood
@@ -2588,7 +2618,7 @@ impl<C: Core> Elab<C> {
             .filter(|&n| seen.insert(n)).collect();
         let records = std::rc::Rc::new(self.effects.entries.since(start.records.min(self.effects.entries.len())));
         self.realized_consts.extend(consts.iter().copied());
-        self.realized_by.insert(key, Realization { consts, records, output: None });
+        self.realized_by.insert(key, Realization { consts, records });
     }
 
     /// The realizations among the module's constants that the environment Lean code goes on with left (`held`): their
