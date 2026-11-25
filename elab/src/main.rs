@@ -38,7 +38,7 @@ fn main() {
 fn command() {
     let args: Vec<String> = std::env::args().collect();
     let command = args.get(1).map(String::as_str);
-    if matches!(command, Some("build-worker" | "kernel-worker")) {
+    if matches!(command, Some("build" | "build-worker" | "kernel-worker")) {
         unsafe extern "C" { fn leap_configure_build_allocator(); }
         unsafe { leap_configure_build_allocator(); }
     }

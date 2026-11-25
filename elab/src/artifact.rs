@@ -63,8 +63,6 @@ pub enum Origin {
     /// Stock's declarations, records and extension entries, standing in for a module the stack failed to build; the
     /// kernel checked the declarations.
     StandIn = 1,
-    /// Stock's declarations of a dependency the build does not make, which the kernel took as trusted.
-    Bootstrap = 2,
 }
 
 /// An import in a module's closure.
@@ -286,7 +284,6 @@ impl Artifact {
         let origin = match r.take(8)?[0] {
             0 => Origin::Built,
             1 => Origin::StandIn,
-            2 => Origin::Bootstrap,
             o => return Err(format!("artifact origin {o}")),
         };
         let base = r.hash()?;

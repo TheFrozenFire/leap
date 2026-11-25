@@ -204,7 +204,7 @@ impl BuildKernel {
         let mut worker = Worker {
             output: BufReader::new(child.stdout.take().expect("piped stdout")),
             input: BufWriter::new(child.stdin.take().expect("piped stdin")), child, pending: None, deferred_failure: None,
-            kept: Kept::default(), report: None, refused: Vec::new(), refused_before: Default::default(),
+            kept: Kept::default(), report: None, refused: Vec::new(), refused_before: Default::default(), held: Default::default(),
         };
         worker.read_done()??;
         Ok(Self::Background(worker))
@@ -230,7 +230,9 @@ impl BuildKernel {
             Self::Background(w) => {
                 w.finish()?;
                 w.kept.resolve(env);
-                let mut batch = w.kept.unchecked(pending, env);
+                let forms = w.kernel_forms(env, pending);
+                let pending: Vec<&Const> = pending.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
+                let mut batch = w.kept.unchecked(&pending, env);
                 batch.extend_from_slice(candidates);
                 w.request(&Request::Tentative(Writer::transport(st, &batch)));
                 w.done()?;
@@ -276,6 +278,17 @@ impl BuildKernel {
     pub fn refuse(&mut self, n: Name, message: String, fallback: Fallback, replacement: Option<Const>) {
         match self {
             Self::Background(w) => { w.refused_before.insert(n, (message, fallback, replacement)); }
+            #[cfg(test)]
+            Self::Local(_) => {}
+        }
+    }
+
+    /// The kernel holds `replacement` (`addAsAxiom`'s axiom) for the constant of name `n` that `env` has, a
+    /// declaration the kernel refused that the elaborator keeps as Lean's preliminary constant: that installation is
+    /// `replacement` wherever the kernel checks it again.
+    pub fn hold(&mut self, env: &Env, n: Name, replacement: Const) {
+        match self {
+            Self::Background(w) => { w.held.insert(env.index_of(n).expect("an installed constant"), replacement); }
             #[cfg(test)]
             Self::Local(_) => {}
         }
@@ -406,6 +419,7 @@ impl BuildKernel {
                 w.request(&Request::BeginModule(module));
                 w.done()?;
                 w.kept.begin_module();
+                w.held.clear();
                 Ok(())
             }
             #[cfg(test)]
@@ -520,6 +534,9 @@ pub struct Worker {
     /// Declarations the elaborator refused before the kernel saw them (`BuildKernel::refuse`): their message,
     /// replacement, and the constant the kernel takes instead (none for the declaration's own axiom view).
     refused_before: rustc_hash::FxHashMap<Name, (String, Fallback, Option<Const>)>,
+    /// The constants the kernel holds for installations of the module's environment, by their positions
+    /// (`BuildKernel::hold`).
+    held: rustc_hash::FxHashMap<usize, Const>,
 }
 
 /// A constant the kernel has: by its position in the elaborator's environment (modules that do not see each other
@@ -535,13 +552,20 @@ fn key(env: &Env, n: Name) -> Confirmed {
 }
 
 impl Worker {
+    /// The constants the kernel holds instead of the installations among `cs` (`BuildKernel::hold`).
+    fn kernel_forms(&self, env: &Env, cs: &[&Const]) -> Vec<Option<Const>> {
+        cs.iter().map(|&c| env.index_of(c.name).filter(|&i| std::ptr::eq(env.at(i), c)).and_then(|i| self.held.get(&i)).cloned()).collect()
+    }
+
     fn submit(&mut self, st: &Store, env: &Env, cs: &[&Const]) -> Result<(), String> {
         self.finish()?;
         self.kept.resolve(env);
+        let forms = self.kernel_forms(env, cs);
+        let cs: Vec<&Const> = cs.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
         // A declaration the elaborator refused is the refusal it recorded, and the kernel checks its replacement.
         let mut replacements = Vec::new();
         let mut kept_cs = Vec::with_capacity(cs.len());
-        for &c in cs {
+        for &c in &cs {
             match self.refused_before.remove(&c.name) {
                 Some((message, fallback, replacement)) => {
                     self.refused.push(Refusal { name: name(st, c.name), message, report: None, fallback });
