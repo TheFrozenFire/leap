@@ -348,19 +348,14 @@ impl Input {
 
     /// False denotes a fresh name. An occupied name must match every source
     /// field; partial blocks and conflicting names fail before any mutation.
-    pub(super) fn identical_redeclaration(&mut self, new: &Declaration) -> Result<bool> {
-        let mut f = std::mem::take(&mut self.fingerprints);
-        let r = self.identical_redeclaration_with(&mut f, new);
-        self.fingerprints = f;
-        r
-    }
-
-    fn identical_redeclaration_with(&self, f: &mut Fingerprints, new: &Declaration) -> Result<bool> {
+    /// A redeclared theorem is fingerprinted with fingerprints of its own,
+    /// so that the check leaves the input unchanged.
+    pub(super) fn identical_redeclaration(&self, new: &Declaration) -> Result<bool> {
         if let Declaration::Inductive(block) = new {
             return self.identical_block(block);
         }
         if let Declaration::MutualDefinitions { defs, safety } = new {
-            return self.identical_mutual_definitions(f, defs, *safety);
+            return self.identical_mutual_definitions(defs, *safety);
         }
         let signature = match new {
             Declaration::Axiom { signature, .. }
@@ -411,7 +406,7 @@ impl Input {
                                 theorem: true,
                             }) => eq.expr(&self.t, *value, *old_value),
                             Some(Identity::Theorem { fingerprint }) => {
-                                f.expr(self, *value).is_ok_and(|f| f == *fingerprint)
+                                Fingerprints::default().expr(self, *value).is_ok_and(|f| f == *fingerprint)
                             }
                             _ => false,
                         }
@@ -447,7 +442,7 @@ impl Input {
     /// A block is new when none of its names is occupied, identical when every
     /// member matches an existing definition of the same safety, and an error
     /// otherwise.
-    fn identical_mutual_definitions(&self, f: &mut Fingerprints, defs: &[MutualDefinition], safety: Safety) -> Result<bool> {
+    fn identical_mutual_definitions(&self, defs: &[MutualDefinition], safety: Safety) -> Result<bool> {
         let names: Vec<Name> = defs.iter().map(|d| d.signature.name).collect();
         if crate::parse::has_duplicates(&names) {
             return Err(crate::error::duplicate_mutual(&self.env, &names));
@@ -463,7 +458,7 @@ impl Input {
             return Err("partially present mutual definition block".into());
         }
         for d in defs {
-            self.identical_redeclaration_with(f, &Declaration::Definition {
+            self.identical_redeclaration(&Declaration::Definition {
                 signature: d.signature.clone(),
                 value: d.value,
                 hints: d.hints,
