@@ -198,7 +198,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     if stripe.is_some() && order.is_empty() { return None; }
     let targets: Vec<_> = (layout.deps..layout.names.len()).filter(|&k| selected[k]).map(|k| layout.names[k].as_str()).collect();
     let deps = out.join("deps");
-    let (dexport, dmeta) = set.view(&deps);
+    std::fs::create_dir_all(&deps).expect("create OUT/deps");
     let visibility = layout.project_visibility(export);
     let mut settings = super::options::resolve(project, lake_workspace, &deps, &targets);
     let roots: Vec<String> = layout.roots(&order).into_iter().map(str::to_owned).collect();
@@ -207,7 +207,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     startup_phase("input plan", &mut phase);
     let snap = deps.join("snap");
     // Held to the end of the build, so that no other process prunes the snapshot meanwhile.
-    let _cache_lease = deps_snapshot(&dexport, &dmeta, &snap, export);
+    let _cache_lease = deps_snapshot(&set, &snap, export);
     // The dependencies' environment is their dependency set's.
     let base = set.key();
     let artifacts = super::artifacts::Artifacts::new(stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts), base, &layout);
@@ -600,22 +600,27 @@ fn profile_command(module: &str, line: usize, entering: bool) {
 }
 
 /// Hold the published dependency snapshot for the duration of the build.
-pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path, source: &Path) -> super::cache::Lease {
+/// The dependency set's snapshot in the build cache, keyed by the set, linked at `snap`. It is made from the set's
+/// view ([`super::deps::DependencySet::view`]), written beside it in the cache's staging directory and dropped once
+/// the snapshot holds it.
+pub(crate) fn deps_snapshot(set: &super::deps::DependencySet, snap: &Path, source: &Path) -> super::cache::Lease {
     let mut phase = crate::instr::raw();
-    let key = super::cache::dependencies(&[export, meta]);
-    startup_phase("cache input identities", &mut phase);
+    let key = super::cache::dependency_set(&set.key());
     let mut lease = super::cache::Lease::acquire(source, &key);
     startup_phase("cache retention", &mut phase);
     lease.prepare_snapshot(|temp| {
-        let (mut st, env, modules, table, dups) = crate::ingest::build(export, temp);
+        let view = temp.join("view");
+        let (export, meta) = set.view(&view);
+        startup_phase("cache dependency view", &mut phase);
+        let (mut st, env, modules, table, dups) = crate::ingest::build(&export, temp);
         startup_phase("cache export ingest", &mut phase);
         let env_names = st.names.len() as u32;
-        let info = crate::info::Info::load(&mut st.names, meta);
+        let info = crate::info::Info::load(&mut st.names, &meta);
         startup_phase("cache metadata ingest", &mut phase);
-        let stamp = crate::env::save(temp, &st, &env, env_names, export, &modules, &table, &dups).expect("save the dependencies' snapshot");
+        let stamp = crate::env::save(temp, &st, &env, env_names, &export, &modules, &table, &dups).expect("save the dependencies' snapshot");
         info.save(temp, stamp).expect("save the dependencies' elaboration data");
+        std::fs::remove_dir_all(&view).expect("drop the dependency view");
         startup_phase("cache snapshot write", &mut phase);
-        assert_eq!(super::cache::dependencies(&[export, meta]), key, "dependency inputs changed while snapshotting");
     }).expect("prepare dependency snapshot");
     let target = std::fs::canonicalize(&lease.path).expect("dependency cache path");
     if snap.is_symlink() && std::fs::read_link(snap).is_ok_and(|p| p == target) {
