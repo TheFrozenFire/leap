@@ -510,9 +510,13 @@ impl<C: Core> Elab<C> {
         if self.scope_command(&c)? {
             return Ok(());
         }
-        // Lean's `addMainModuleDoc`: the docstring extension only, which the build's records do not carry.
+        // Lean's `elabModuleDoc`: a Markdown or Verso module doc in the docstring extension, which the build's records
+        // do not carry.
         if c.kind() == self.k.module_doc {
-            return Ok(());
+            if !super::lean_meta::in_file_build() {
+                return Ok(());
+            }
+            return self.with_ref(&c, |me| me.lean_builtin_command("Lean.Elab.Command.elabModuleDoc", "module doc", false, &c.to_stx()));
         }
         if c.kind() == self.k.declaration {
             return self.file_declaration(&c);
@@ -884,15 +888,19 @@ impl<C: Core> Elab<C> {
                     }
                 }
                 self.finish_predef_realizations(&group.realizations)?;
-                // `addAndCompileNonRec` compiles a clique before the next one's attributes apply; the command's last
-                // is compiled when it ends.
-                if i + 1 < cliques {
+                // `addAndCompileNonRec` compiles a clique before the next one's attributes apply, and before its
+                // docstrings (`addPreDefDocs`), whose Verso code may run it; the command's last is otherwise compiled when
+                // it ends.
+                let verso = self.m.n("Lean.Parser.Command.versoCommentBody");
+                let verso_doc = group.docs.iter().any(|(_, doc, _)| doc.arg(1).kind() == verso);
+                if i + 1 < cliques || verso_doc {
                     self.compile_queued(group.compile_end - compiled)?;
                     compiled = group.compile_end;
                 }
                 for (name, attrs) in &group.members {
-                    if let Some(cmd) = source(*name) {
-                        self.add_markdown_doc(*name, &cmd.arg(0))?;
+                    // `addPreDefDocs`, lifted definitions' (`where`, `let rec`) included.
+                    if let Some((_, doc, binders)) = group.docs.iter().find(|(n, _, _)| n == name) {
+                        self.add_doc_comment(*name, doc.clone(), binders.clone())?;
                     }
                     self.apply_decl_attrs_at(*name, attrs, true)?;
                     if let Some(cmd) = source(*name) {
@@ -1012,19 +1020,38 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// The Markdown branch of Lean's `addDocString` for the doc comment of the declaration modifiers `mods`, which
-    /// later commands can look up by declaration name.
-    pub(super) fn add_markdown_doc(&mut self, name: Name, mods: &Syntax) -> R<()> {
-        self.add_markdown_doc_comment(name, mods.arg(0).arg(0))
+    /// Lean's `addDocString'` for the doc comment of the declaration modifiers `mods`, which later commands can look up
+    /// by declaration name; `binders` are the declaration's parameters, for a Verso comment.
+    pub(super) fn add_doc(&mut self, name: Name, mods: &Syntax, binders: Syntax) -> R<()> {
+        self.add_doc_comment(name, mods.arg(0).arg(0), binders)
     }
 
-    /// The Markdown branch of Lean's `addDocString` for the doc comment `doc` (missing when the declaration has none).
-    pub(super) fn add_markdown_doc_comment(&mut self, name: Name, doc: Syntax) -> R<()> {
-        if doc.arg(1).atom_val().is_none() || !super::lean_meta::in_file_build() {
+    /// Lean's `addDocString` for the doc comment `doc` (missing when the declaration has none): a Verso comment
+    /// (`isVersoDocComment`, parsed under `doc.verso`) elaborated with the declaration's parameters `binders`, else
+    /// Markdown.
+    pub(super) fn add_doc_comment(&mut self, name: Name, doc: Syntax, binders: Syntax) -> R<()> {
+        if !super::lean_meta::in_file_build() {
+            return Ok(());
+        }
+        let body = doc.arg(1);
+        if body.kind() == self.m.n("Lean.Parser.Command.versoCommentBody") {
+            let args = Syntax::node(self.k.null, vec![Syntax::ident(name), doc, binders]);
+            return self.lean_builtin_command("Leap.versoDocCommand", "addVersoDocString", false, &Stx::of_syntax(&args));
+        }
+        if body.atom_val().is_none() {
             return Ok(());
         }
         let args = Syntax::node(self.k.null, vec![Syntax::ident(name), doc]);
         self.lean_builtin_command("Leap.markdownDocCommand", "addMarkdownDocString", false, &Stx::of_syntax(&args))
+    }
+
+    /// The parameter binders of the declaration command `cmd` (`header.binders`), for its Verso comment.
+    pub(super) fn decl_binders(&mut self, cmd: &Syntax) -> Syntax {
+        let d = cmd.arg(1);
+        // `def`, `theorem`, `abbrev`, `opaque`, `axiom`, `example`: the signature after the name; `instance`: after
+        // its optional name.
+        let sig = if d.kind() == self.k.instance { d.arg(4) } else if d.kind() == self.m.n("Lean.Parser.Command.example") { d.arg(1) } else { d.arg(2) };
+        sig.arg(0)
     }
 
     /// `elabVisibility`'s `linter.redundantVisibility` (off by default) for the declaration modifiers `mods`, as
@@ -2557,7 +2584,10 @@ impl<C: Core> Elab<C> {
         }
         match (&found[..], &errs[..]) {
             ([], [e]) => self.with_ref(id, |_| Err(Ex::Error(e.clone()))),
-            ([], _) => self.with_ref(id, |_| err(format!("failed to open: {}", errs.iter().map(|e| e.text()).collect::<Vec<_>>().join("; ")))),
+            ([], _) => {
+                let texts: Vec<String> = errs.iter().map(|e| self.error_text(e).to_owned()).collect();
+                self.with_ref(id, |_| err(format!("failed to open: {}", texts.join("; "))))
+            }
             ([n], _) => Ok(*n),
             _ => {
                 use crate::meta::msg_data::MsgData;

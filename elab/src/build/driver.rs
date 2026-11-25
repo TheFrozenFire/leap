@@ -804,6 +804,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
     for k in 0.. {
         let i0 = crate::instr::raw();
         let start = fe.file.pos as usize;
+        // The parser reads the scope's `doc.verso` options.
+        fe.file.verso = e.scope_option("doc.verso").as_deref() == Some("true");
+        fe.file.verso_module = e.scope_option("doc.verso.module").map(|v| v == "true");
         let stx = {
             let mut src = Src::new(&mut *e, boot);
             fe.next_command(&mut cx.ps, &mut src)
@@ -1357,7 +1360,7 @@ fn decode_lossy_utf8(b: &[u8]) -> String {
 /// (`whnf`) met first, is Lean's `checkSystem "whnf"`.
 fn lean_exception(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> crate::meta::Ex {
     match x {
-        crate::meta::Ex::Error(s) if e.m.hb.timeout.is_some() && !s.starts_with("(deterministic) timeout") => e.m.limit_error("whnf"),
+        crate::meta::Ex::Error(s) if e.m.hb.timeout.is_some() && !s.formatted().is_some_and(|s| s.starts_with("(deterministic) timeout")) => e.m.limit_error("whnf"),
         x => x,
     }
 }
@@ -1369,7 +1372,7 @@ fn message(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> 
         return "declined: recursion depth".to_string();
     }
     match lean_exception(e, x) {
-        Ex::Error(s) => s.into_text(),
+        Ex::Error(s) => e.error_text(&s).to_owned(),
         Ex::Postpone => "postponed".to_string(),
         Ex::Stuck => "stuck".to_string(),
         Ex::Internal(ex) => ex.name,

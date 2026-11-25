@@ -56,6 +56,8 @@ pub struct Modifiers {
     pub nonrec: bool,
     /// The attribute instances, as written.
     pub attrs: Vec<Syntax>,
+    /// The doc comment (`docString?`), which `addPreDefDocs` adds once the definition is compiled.
+    pub doc: Option<Syntax>,
 }
 
 /// A `termination_by` clause (Lean's `TerminationBy`).
@@ -205,7 +207,8 @@ impl<C: Core> Elab<C> {
         for clique in self.partition_pre_defs(&preds) {
             let clique: Vec<PreDef> = clique.into_iter().map(|i| preds[i].clone()).collect();
             let members = clique.iter().map(|p| (p.name, p.modifiers.attrs.clone())).collect();
-            let mut group = PreDefGroup { members, ..Default::default() };
+            let docs = clique.iter().filter_map(|p| p.modifiers.doc.clone().map(|d| (p.name, d, p.binders.clone()))).collect();
+            let mut group = PreDefGroup { members, docs, ..Default::default() };
             if clique.len() == 1 && !self.mentions_any(clique[0].value, &[clique[0].name]) {
                 let mut p = clique.into_iter().next().unwrap();
                 // The declaration may refer to a different member of the original mutual block.

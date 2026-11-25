@@ -145,6 +145,7 @@ impl<C: Core> Elab<C> {
             partial: mods.has_atom("partial"),
             nonrec: mods.has_atom("nonrec"),
             attrs,
+            doc: (mods.arg(0).nargs() > 0).then(|| mods.arg(0).arg(0)),
         };
         Ok(MutualView { name, private, example, kind, short, decl: d, sig, decl_id, val, unsafe_: modifiers.unsafe_, modifiers, termination })
     }
