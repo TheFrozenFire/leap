@@ -43,17 +43,15 @@ for item in worktrees.split(b'\0'):
         debug = target/'debug'
         if 'heldout' not in str(worktree) and not target.is_symlink() and not debug.is_symlink() and (debug/'.cargo-lock').is_file():
             locks[debug] = slots
-# A superseded daily run keeps its board and logs. The pending run keeps its checkpoints across service restarts.
-pending_file = s/'remote/deps-pending'
-def pending_run():
-    try: return pending_file.read_text().strip()
-    except FileNotFoundError: return ''
+# A superseded dependency run keeps its board and logs. A pending run keeps its checkpoints across service restarts.
+def pending_runs():
+    return {f.read_text().strip() for f in (s/'remote/deps-pending').glob('*')}
 
-pending = pending_run()
+pending = pending_runs()
 for run in (s/'validate-deps').glob('*'):
     checkpoints = run/'checkpoints'
     guard = run/'.lock'
-    if (re.fullmatch(r'[0-9]{4}-[0-9]{4}-[0-9a-f]{9}', run.name) and str(run) != pending and guard.is_file()
+    if (re.fullmatch(r'[0-9]{4}-[0-9]{4}-[0-9a-f]{9}', run.name) and str(run) not in pending and guard.is_file()
             and checkpoints.is_dir() and newest(checkpoints) < time.time() - 7 * 86400):
         locks[checkpoints] = (guard,)
 cands += locks.keys()
@@ -87,7 +85,7 @@ def remove(p):
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 return False
-        if p.name == 'checkpoints' and str(p.parent) == pending_run():
+        if p.name == 'checkpoints' and str(p.parent) in pending_runs():
             return False
         if p.is_dir() and subprocess.run(['lsof', '+D', str(p)], capture_output=True).stdout.strip():
             return False
