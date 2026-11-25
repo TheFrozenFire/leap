@@ -86,7 +86,7 @@ if [ "${#tests[@]}" -gt 0 ]; then
   echo "guards: ${#tests[@]} Lean tests"
   python3 -B "$tree/bench/lean-tests/run.py" build "$out/lean-tests" 0/1 "${tests[@]}" > "$out/lean-tests.log" 2>&1 || true
   reference=$scratch/guard-reference/$refkey
-  if [ ! -s "$reference/complete" ]; then
+  if [ ! -e "$reference/complete" ]; then
     if ! git cat-file -e "$base^{commit}" 2>/dev/null; then git fetch -q origin "$base"; fi
     git worktree add -q --detach "$work/base" "$base"
     mkdir -p "$HOME/.cache/leap/guard-target"
