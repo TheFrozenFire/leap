@@ -118,6 +118,29 @@ fn retried_declaration_replaces_the_refused_one() {
     check_project(&[("CompPoly", include_str!("fixtures/retried_add_decl.lean"))]);
 }
 
+/// An attribute's handler that adds a declaration under `Elab.async := false` gets the kernel's refusal as an exception
+/// at once, and the corrected declaration it adds next under the same name is the constant of the name, for importers
+/// too.
+#[test]
+fn attribute_sees_the_kernel_refuse_its_declaration() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/retried_attribute_producer.lean")),
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/retried_attribute_consumer.lean")),
+        ("CompPoly", include_str!("fixtures/retried_attribute_import.lean")),
+    ]);
+}
+
+/// Lean code that catches the kernel's refusal of declarations it adds under `Elab.async := false` goes on in an
+/// environment that keeps their names, and the module builds; a corrected declaration it adds under a refused name in
+/// the environment from before is the constant its importers see.
+#[test]
+fn caught_kernel_refusal_leaves_the_module_building() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/caught_kernel_refusal.lean")),
+        ("CompPoly", include_str!("fixtures/caught_kernel_refusal_use.lean")),
+    ]);
+}
+
 /// A file that sets `Elab.async` itself runs Lean code outside the native elaborator's frames (its linters' tasks).
 #[test]
 fn file_setting_elab_async_builds() {
@@ -876,4 +899,14 @@ fn check_project(files: &[(&str, &str)]) -> Project {
 #[test]
 fn size_of_spec_theorems_follow_gen_size_of_spec() {
     check_project(&[("CompPoly", include_str!("fixtures/size_of_spec_option.lean"))]);
+}
+
+/// Lean's `grind norm` handler and the native `simp` attribute make a preprocessed or inverted statement's auxiliary
+/// lemma as stock does: Lean code's lemmas are the module's, the two share the lemma cache, and each names its new
+/// lemmas past those the other made.
+#[test]
+fn grind_and_simp_share_aux_lemmas() {
+    let project = check_project(&[("CompPoly", include_str!("fixtures/inverted_aux_lemmas.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    assert_eq!(messages, include_str!("fixtures/inverted_aux_lemmas.messages"));
 }
