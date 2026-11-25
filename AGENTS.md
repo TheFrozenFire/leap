@@ -1,5 +1,7 @@
 # Agents
 
+Leap main's workers work under `~/code/leap-scratch/handoff/WORKER-RULES.md`: read it at the start of every task and again after every context compaction.
+
 Every compile and every run of `cargo build`, `leap-elab`, `lean` or `lake` goes through `bench/remote/remote-run CMD...` (see `bench/remote/README.md`). To check that the tree compiles: `REMOTE_BUILD=check bench/remote/remote-run true`.
 
 ## Pitfalls
