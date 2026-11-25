@@ -530,6 +530,13 @@ fn self_referential_parser_fn_reads() {
     check_project(&[("AeneasMeta", include_str!("fixtures/recursive_parser_fn.lean"))]);
 }
 
+/// The formatter and parenthesizer the parser attribute hooks generate for a parser compile with the `where` helper
+/// they call.
+#[test]
+fn parser_hooks_where_helper_compiles() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/parser_hooks_where_helper.lean"))]);
+}
+
 /// A fixture imports any module of its pinned project's environment, aggregators such as `Lean` included.
 #[test]
 fn fixture_imports_lean() {

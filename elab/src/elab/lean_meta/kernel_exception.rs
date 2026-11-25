@@ -206,7 +206,7 @@ fn release<C: Core>(rt: &mut Rt<H<C>>, r: Read) {
     rt.elab().m.set_lctx(r.saved);
     rt.elab().m.truncate_aux(r.aux);
     for n in r.provisional {
-        if let Some(o) = rt.host.exts.consts.remove(&n.0) {
+        if let Some((_, o)) = rt.host.exts.consts.remove(&n.0) {
             dec(o);
         }
     }

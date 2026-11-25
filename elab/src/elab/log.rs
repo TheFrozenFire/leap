@@ -153,7 +153,12 @@ impl<C: Core> Elab<C> {
         let m = &self.m;
         let mut text = String::new();
         data.render(&mut |e| crate::pp::pp(m, e, 8), m.st_ref(), &mut text);
-        self.structured_message(text, crate::meta::Msg::Data { data: Rc::new(data) })
+        // `CoreM`'s `logMessage` under `suppressElabErrors` keeps these, as important and unlikely to mislead.
+        let names = &m.st_ref().names;
+        let kept = data.has_tag(&mut |n| {
+            matches!(names.display(n).to_string().as_str(), "Elab.synthPlaceholder" | "Tactic.unsolvedGoals" | "lean.inductionWithNoAlts._namedError" | "trace")
+        });
+        self.structured_message(text, crate::meta::Msg::Data { data: Rc::new(data) }).keep_on_partial_syntax(kept)
     }
 
     /// `throwError data`.

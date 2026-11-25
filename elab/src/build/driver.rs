@@ -766,8 +766,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
         if Frontend::is_eoi(&cx.ps, &stx) {
             e.enter_top_level_command(&stx, &fe.file.src);
             let eoi = stx.to_syntax();
-            e.elab_eoi(&eoi);
-            if let Err(x) = e.lean_meta_frontend_linters(&eoi) {
+            if let Err(x) = e.elab_eoi(&eoi).and_then(|()| e.lean_meta_frontend_linters(&eoi)) {
                 return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: None, kind: None, reason: message(e, x) });
             }
             let errors = e.command_logged_errors();
@@ -896,7 +895,8 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
     if let Some(failed) = first_error {
         return failed;
     }
-    let entries = module_records(e, entries);
+    let own: rustc_hash::FxHashSet<crate::name::Name> = consts.iter().map(|c| c.name).collect();
+    let entries = module_records(e, entries, &own);
     let refs: Vec<&crate::env::Const> = consts.iter().collect();
     if !refs.is_empty() {
         // The kernel checks while the caller writes the module's persistent-extension entries.
@@ -957,8 +957,11 @@ fn kernel_refusals(e: &mut crate::elab::Elab<crate::meta::Meta>, consts: &mut Ve
 }
 
 /// Serialize extension entries in registration order. Environment queries used by the stock exporter
-/// (including field defaults) see all declarations in the completed module.
-fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crate::record::Record>) -> Vec<serde_json::Value> {
+/// (including field defaults) see all declarations in the completed module. A congruence theorem's kinds are
+/// exported with the theorem, by the module whose constant it is (`own`), as `congrKindsExt`, a
+/// `MapDeclarationExtension`, takes entries only for the module's own declarations.
+fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crate::record::Record>,
+    own: &rustc_hash::FxHashSet<crate::name::Name>) -> Vec<serde_json::Value> {
     use crate::record::{Record, Tag};
     let mut last_reducibility = rustc_hash::FxHashMap::default();
     let mut last_decl_range = rustc_hash::FxHashMap::default();
@@ -975,6 +978,7 @@ fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crat
         match &mut rec {
             Record::Reducibility { name, status, scope: None } if last_reducibility[name] != i || status == "semireducible" => continue,
             Record::DeclRanges { name, .. } if last_decl_range[name] != i => continue,
+            Record::CongrKinds { name, .. } if !own.contains(name) => continue,
             Record::Structure { fields, .. } => {
                 // TermElab.emitConstant queries the completed module, including private constants.
                 let auxiliary = |projection, suffix| {

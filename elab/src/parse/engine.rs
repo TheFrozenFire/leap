@@ -1061,13 +1061,16 @@ impl<'a> Engine<'a> {
                     match lx.ident_parts(i as usize) {
                         Ok((stop, parts)) => {
                             let tok = Tok { kind: Kind::Ident, start: i as usize, stop, trail: 0 };
-                            match lx.whitespace(stop) {
-                                Ok(trail) => {
-                                    let stx = self.ident_stx(Tok { trail, ..tok }, &parts);
-                                    s.pos = trail as u32;
-                                    s.stack.push(stx);
-                                }
-                                Err(e) => self.lex_error(e, s),
+                            // `mkIdResult`: the identifier pushed, then the whitespace's error if any.
+                            let (trail, failed) = match lx.whitespace(stop) {
+                                Ok(trail) => (trail, None),
+                                Err(e) => (e.pos, Some(e)),
+                            };
+                            let stx = self.ident_stx(Tok { trail, ..tok }, &parts);
+                            s.pos = trail as u32;
+                            s.stack.push(stx);
+                            if let Some(e) = failed {
+                                self.lex_error(e, s);
                             }
                         }
                         Err(e) => self.lex_error(e, s),
@@ -1118,13 +1121,17 @@ impl<'a> Engine<'a> {
             }
             P::CommentBody => {
                 let lx = Lexer::new(self.src, &c.scope.tokens);
-                match lx.comment_body(s.pos as usize) {
-                    Ok(t) => {
-                        let info = Info::Orig { lead: t.start as u32, pos: t.start as u32, trail: t.trail as u32, end: t.stop as u32 };
-                        s.pos = t.trail as u32;
-                        s.stack.push(Stx::Atom(info, self.src[t.start..t.stop].into()));
-                    }
-                    Err(e) => self.lex_error(e, s),
+                // `rawAux`: the atom pushed after its whitespace, also when the whitespace fails.
+                let (t, failed) = match lx.comment_body(s.pos as usize) {
+                    Ok(t) => (t, None),
+                    Err(LexError { token: Some(t), msg, .. }) => (t, Some(msg)),
+                    Err(e) => return self.lex_error(e, s),
+                };
+                let info = Info::Orig { lead: t.start as u32, pos: t.start as u32, trail: t.trail as u32, end: t.stop as u32 };
+                s.pos = t.trail as u32;
+                s.stack.push(Stx::Atom(info, self.src[t.start..t.stop].into()));
+                if let Some(msg) = failed {
+                    s.mk_unexpected(msg, false);
                 }
             }
             P::CheckWsBefore(m) => {
@@ -1946,8 +1953,13 @@ impl<'a> Engine<'a> {
             return;
         }
         let lx = Lexer::new(self.src, &c.scope.tokens);
-        match lx.token(i as usize) {
-            Ok(t) => {
+        let (t, failed) = match lx.token(i as usize) {
+            Ok(t) => (t, None),
+            Err(LexError { token: Some(t), msg, .. }) => (t, Some(msg)),
+            Err(e) => return self.lex_error(e, s),
+        };
+        {
+            {
                 let stx = match t.kind {
                     Kind::Atom => {
                         let v = &self.src[t.start..t.stop];
@@ -1969,11 +1981,15 @@ impl<'a> Engine<'a> {
                 };
                 s.pos = t.trail as u32;
                 s.stack.push(stx.clone());
+                // `mkNodeToken`: the token pushed, then its whitespace's error (`updateTokenCache` caches no error).
+                if let Some(msg) = failed {
+                    s.mk_unexpected(msg, false);
+                    return;
+                }
                 if s.size() > 0 {
                     s.tk_cache = TokenCache { start: i, stop: s.pos, token: stx };
                 }
             }
-            Err(e) => self.lex_error(e, s),
         }
     }
 
@@ -1982,7 +1998,7 @@ impl<'a> Engine<'a> {
             s.mk_error_at(e.msg, e.pos as u32, None);
         } else {
             s.pos = e.pos as u32;
-            s.mk_unexpected(e.msg, true);
+            s.mk_unexpected(e.msg, e.push_missing);
         }
     }
 
@@ -1996,7 +2012,11 @@ impl<'a> Engine<'a> {
     fn push_lit_token(&self, k: Name, start: u32, stop: u32, lx: &Lexer, s: &mut St) {
         match lx.whitespace(stop as usize) {
             Ok(trail) => self.push_lit(k, Tok { kind: Kind::Num, start: start as usize, stop: stop as usize, trail }, s),
-            Err(e) => self.lex_error(e, s),
+            // `mkNodeToken`: the literal pushed, then the whitespace's error.
+            Err(e) => {
+                self.push_lit(k, Tok { kind: Kind::Num, start: start as usize, stop: stop as usize, trail: e.pos }, s);
+                self.lex_error(e, s);
+            }
         }
     }
 
