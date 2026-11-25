@@ -24,6 +24,40 @@ pub(super) struct MVarErrors {
     arg_names: im::HashMap<u32, Name, rustc_hash::FxBuildHasher>,
 }
 
+/// A position in the registrations: those made after it are handed to a Lean caller (`MVarErrors::since`).
+#[derive(Clone)]
+pub(in crate::elab) struct MVarErrorsMark {
+    infos: usize,
+    arg_names: im::HashMap<u32, Name, rustc_hash::FxBuildHasher>,
+}
+
+/// A registration as Lean's `Term.MVarErrorInfo` has it: the metavariable, the reference and the kind.
+pub(in crate::elab) enum ExportedKind {
+    Hole,
+    ImplicitArg(Ctx, Expr),
+    Custom(std::rc::Rc<MsgData>),
+}
+
+impl MVarErrors {
+    pub(in crate::elab) fn mark(&self) -> MVarErrorsMark {
+        MVarErrorsMark { infos: self.infos.len(), arg_names: self.arg_names.clone() }
+    }
+
+    /// The registrations and argument names made since `mark`, in registration order.
+    pub(in crate::elab) fn since(&self, mark: &MVarErrorsMark) -> (Vec<(u32, Syntax, ExportedKind)>, Vec<(u32, Name)>) {
+        let infos = self.infos.iter().skip(mark.infos).map(|i| {
+            let kind = match &i.kind {
+                Kind::Hole => ExportedKind::Hole,
+                Kind::ImplicitArg(ctx, app) => ExportedKind::ImplicitArg(*ctx, *app),
+                Kind::Custom(data) => ExportedKind::Custom(data.clone()),
+            };
+            (i.id, i.reference.clone(), kind)
+        }).collect();
+        let names = self.arg_names.iter().filter(|(id, n)| mark.arg_names.get(*id) != Some(*n)).map(|(&id, &n)| (id, n)).collect();
+        (infos, names)
+    }
+}
+
 impl<C: Core> Elab<C> {
     pub(super) fn register_hole_error(&mut self, e: Expr, reference: &Syntax) {
         let id = self.mvar_id(e);

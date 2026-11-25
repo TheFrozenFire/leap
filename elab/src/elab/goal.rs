@@ -50,6 +50,20 @@ impl<C: Core> Elab<C> {
         Ok(self.mvar_id(next))
     }
 
+    /// Lean's `MVarId.replaceTargetDefEq`: `g` itself when its target is `target_new`, else a goal of the
+    /// definitionally equal `target_new` with `g`'s tag, assigned to `g` under `mkExpectedTypeHint`.
+    pub(super) fn replace_target_def_eq(&mut self, g: u32, target_new: Expr) -> R<u32> {
+        let target = self.goal_type(g);
+        if target == target_new {
+            return Ok(g);
+        }
+        let ng = self.new_goal_of(g, target_new);
+        let u = self.m.get_level(target)?;
+        let value = self.mk_const_app("id", &[u], &[target, ng]);
+        self.m.assign(g, value);
+        Ok(self.mvar_id(ng))
+    }
+
     /// The goal's instantiated type, with the local context set to the goal's.
     pub(super) fn goal_type(&mut self, g: u32) -> Expr {
         let d = self.m.mdecl(g);
