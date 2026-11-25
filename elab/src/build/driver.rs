@@ -141,20 +141,45 @@ impl Stages {
 }
 
 pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>) {
-    let startup = crate::instr::count_with_workers();
-    let startup_cycles = crate::instr::cycles_with_workers();
-    let recovery = Recovery::start();
+    build_with(project, export, meta, parse, out, only, parser_bootstrap, lake_workspace, None);
+}
+
+/// Build in `lanes` forked from this process once it has loaded the dependencies, which the lanes then share: the
+/// build's exit code. A lane process ends inside, with its own.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_lanes(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>, lanes: &recovery::Lanes) -> i32 {
+    let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        build_with(project, export, meta, parse, out, only, parser_bootstrap, lake_workspace, Some(lanes))
+    }));
+    match built {
+        Ok(Some(code)) => code,
+        Ok(None) => std::process::exit(0),
+        // A lane must end here: its thread is the process's only one, and a panic ending it would exit with success.
+        // The panic hook recorded the panic for the parent.
+        Err(_) if recovery::in_lane() => std::process::exit(101),
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
+/// A build; with `lanes`, the shared dependency load of lanes forked from this process, whose exit code it returns,
+/// and in each lane, its share of the modules.
+#[allow(clippy::too_many_arguments)]
+fn build_with(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>, lanes: Option<&recovery::Lanes>) -> Option<i32> {
+    let mut startup = crate::instr::count_with_workers();
+    let mut startup_cycles = crate::instr::cycles_with_workers();
+    // The lanes' parent starts no thread, kernel worker or memory sampler: each lane starts its own after the fork.
+    let mut recovery = if lanes.is_some() { Recovery::default() } else { Recovery::start() };
     std::fs::create_dir_all(out).expect("create OUT");
-    let memory = super::memory::Tracker::start(out, recovery.replaying());
+    let mut memory = lanes.is_none().then(|| super::memory::Tracker::start(out, recovery.replaying()));
     // Bootstrap the kernel before retaining the elaborator's imported environment and parser state.
     let kernel_start = crate::instr::count_with_workers();
-    let kernel_worker = if crate::tactic_dump::enabled() { None } else {
+    let mut kernel_worker = if crate::tactic_dump::enabled() || lanes.is_some() { None } else {
         let worker = crate::kernel::worker::BuildKernel::start();
         if let Err(e) = &worker { eprintln!("kernel check: {e}"); }
         Some(worker)
     };
     let dependency_start = crate::instr::count_with_workers();
-    let kernel_setup = if kernel_worker.is_some() {
+    let mut kernel_setup = if kernel_worker.is_some() {
         let instructions = dependency_start - kernel_start;
         eprintln!("kernel base loaded: {:.3} G instructions (setup)", instructions as f64 / 1e9);
         instructions
@@ -163,12 +188,12 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pat
     let mut layout = Layout::new(export, project);
     if crate::tactic_dump::enabled() { layout.stock_imports(&only[0]); }
     let selected = layout.closure(only);
-    let stripe = Stripe::from_env();
+    let mut stripe = Stripe::from_env();
     let (order, mut lane) = stripe.as_ref().map_or_else(
         || ((layout.deps..layout.names.len()).filter(|&k| selected[k]).collect(), None),
         |stripe| { let (order, lane) = stripe.plan(&layout, &selected, project); (order, Some(lane)) },
     );
-    if stripe.is_some() && order.is_empty() { return; }
+    if stripe.is_some() && order.is_empty() { return None; }
     let targets: Vec<_> = (layout.deps..layout.names.len()).filter(|&k| selected[k]).map(|k| layout.names[k].as_str()).collect();
     let deps = out.join("deps");
     let (dexport, dmeta, visibility) = layout.deps_dirs(export, meta, &deps);
@@ -282,14 +307,44 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pat
     startup_phase("parser binding", &mut phase);
     let load = crate::instr::raw() - i0;
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", cx.e.m.env.len(), load as f64 / 1e9);
+    // Held to the end of the build, as the dependency snapshot's lease is.
+    let bootstrap_lease = (lanes.is_some() || matches!(kernel_worker, Some(Ok(_)))).then(|| prepare_dependencies(&mut cx, layout.deps, &dexport, &dmeta, export));
+    let lane_out;
+    let out: &Path = if let Some(lanes) = lanes {
+        assert!(kernel_worker.is_none() && memory.is_none(), "the lanes' parent forks before starting a kernel worker or a sampler");
+        let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
+        let index = match recovery::fork_lanes(lanes, out, shared) {
+            recovery::Fork::Parent(code) => return Some(code),
+            recovery::Fork::Lane(index) => index,
+        };
+        // The lane: its own counters, persisted terms, recovery state, sampler and kernel worker, and its plan.
+        crate::instr::after_fork();
+        startup = crate::instr::count_with_workers();
+        startup_cycles = crate::instr::cycles_with_workers();
+        lane_out = lanes.root.join(index.to_string());
+        std::fs::create_dir_all(&lane_out).expect("create the lane's output directory");
+        cx.out = lane_out.clone();
+        cx.e.m.st.ex.back_persisted_terms(&lane_out).expect("back the lane's persisted terms");
+        recovery = Recovery::start();
+        memory = Some(super::memory::Tracker::start(&lane_out, recovery.replaying()));
+        let kernel_start = crate::instr::count_with_workers();
+        let worker = crate::kernel::worker::BuildKernel::start();
+        if let Err(e) = &worker { eprintln!("kernel check: {e}"); }
+        kernel_worker = Some(worker);
+        kernel_setup = crate::instr::count_with_workers() - kernel_start;
+        stripe = Stripe::from_env();
+        lane = Some(stripe.as_ref().expect("a lane's stripe").plan(&layout, &selected, project).1);
+        &lane_out
+    } else { out };
     if let Some(kernel_worker) = kernel_worker {
         cx.unloaded = match kernel_worker {
             Ok(kernel) => { cx.e.m.kernel = Some(kernel); None }
             Err(reason) => Some(reason),
         };
     }
-    // Held to the end of the build, as the dependency snapshot's lease is.
-    let _bootstrap_lease = cx.e.m.kernel.is_some().then(|| install_dependencies(&mut cx, layout.deps, &dexport, &dmeta, export));
+    if cx.e.m.kernel.is_some() {
+        install_dependencies(&mut cx, layout.deps, bootstrap_lease.as_ref().expect("the dependencies' kernel image"));
+    }
     if let Some(kernel) = &mut cx.e.m.kernel {
         // The kernel knows the build's own modules by their index here, which their sections name.
         for k in layout.deps..layout.names.len() {
@@ -337,7 +392,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pat
             }
         }
         if profiling { profile_module(m, true); }
-        let memory_before = memory.begin_module(m);
+        let memory_before = memory.as_ref().expect("the build's sampler").begin_module(m);
         let meta_start = meta_instructions();
         let module_start = crate::instr::count_with_workers();
         let kernel_start = crate::instr::background();
@@ -452,7 +507,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pat
             line["elaborationRuns"] = json!({"native": stages.meta[0], "irRuntime": stages.meta[1]});
             line["compileRuns"] = json!({"native": stages.compile_meta[0], "irRuntime": stages.compile_meta[1]});
         }
-        let (memory_after, peak_pss) = memory.end_module();
+        let (memory_after, peak_pss) = memory.as_ref().expect("the build's sampler").end_module();
         let growth = memory_after.total().zip(memory_before.total()).map(|(after, before)| after as i64 - before as i64);
         line["memory"] = json!({"before": memory_before, "after": memory_after, "peakPss": peak_pss, "growth": growth});
         if profiling {
@@ -503,6 +558,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pat
         let (reserved, live) = lean_rt::obj::small_object_memory();
         eprintln!("runtime small objects: {reserved} bytes reserved, {live} bytes live");
     }
+    None
 }
 
 fn compare_ir(e: &mut crate::elab::Elab<crate::meta::Meta>, module: &str) -> (Option<String>, serde_json::Value) {
@@ -563,11 +619,12 @@ pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path, source: &Pa
     lease
 }
 
-/// Install the dependencies in the kernel: their kernel image, the replay of their bootstrap sections (one artifact per
-/// dependency module, origin [`crate::artifact::Origin::Bootstrap`]), mapped. Sections and image are kept in the build
-/// cache beside the dependency snapshot, for this kernel and toolchain; when missing, they are made from stock's
-/// declarations in the dependency snapshot, each module's constants as a trusted fragment (`kernel::fragment`).
-fn install_dependencies(cx: &mut Cx, deps: usize, export: &Path, meta: &Path, source: &Path) -> super::cache::Lease {
+/// The dependencies' kernel image, the replay of their bootstrap sections (one artifact per dependency module, origin
+/// [`crate::artifact::Origin::Bootstrap`]), which [`install_dependencies`] maps. Sections and image are kept in the
+/// build cache beside the dependency snapshot, for this kernel and toolchain; when missing, a kernel worker of their
+/// own makes them from stock's declarations in the dependency snapshot, each module's constants as a trusted fragment
+/// (`kernel::fragment`). Lanes share it from the process they are forked from.
+fn prepare_dependencies(cx: &mut Cx, deps: usize, export: &Path, meta: &Path, source: &Path) -> super::cache::Lease {
     // The kernel's ABI, as the name of its base for an export says it; the sections' toolchain identity.
     let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().into_owned();
     let key = format!("{}-bootstrap{abi}-{}", super::cache::dependencies(&[export, meta]), &crate::artifact::hex(&crate::artifact::toolchain())[..16]);
@@ -593,7 +650,8 @@ fn install_dependencies(cx: &mut Cx, deps: usize, export: &Path, meta: &Path, so
                 }
             }
         }
-        let kernel = cx.e.m.kernel.as_mut().expect("the build's kernel");
+        let mut kernel = crate::kernel::worker::BuildKernel::start()
+            .unwrap_or_else(|e| panic!("a kernel worker for the dependencies' sections: {e}"));
         for k in 0..deps {
             kernel.register_module(k as u32, cx.artifacts.name(k)).expect("register a dependency");
         }
@@ -605,7 +663,6 @@ fn install_dependencies(cx: &mut Cx, deps: usize, export: &Path, meta: &Path, so
                 crate::kernel::fragment::module_fragment(&cx.e.m.st, &consts)
             };
             let native = cx.artifacts.native(k);
-            let kernel = cx.e.m.kernel.as_mut().expect("the build's kernel");
             let (hash, bytes) = kernel.bootstrap_module(native.clone(), fragment)
                 .unwrap_or_else(|e| panic!("bootstrap section of {}: {e}", cx.artifacts.name(k)));
             let header = cx.artifacts.header(k, crate::artifact::Origin::Bootstrap);
@@ -617,9 +674,15 @@ fn install_dependencies(cx: &mut Cx, deps: usize, export: &Path, meta: &Path, so
             sections.push((native, crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash }));
         }
         std::fs::write(staging.join("bootstrap.txt"), manifest).expect("write the bootstrap manifest");
-        cx.e.m.kernel.as_mut().expect("the build's kernel").write_bootstrap_image(&staging.join("kernel.image"), sections)
+        kernel.write_bootstrap_image(&staging.join("kernel.image"), sections)
             .unwrap_or_else(|e| panic!("writing the dependencies' kernel image: {e}"));
     }).expect("prepare the dependencies' kernel image");
+    lease.published();
+    lease
+}
+
+/// Install the dependencies in the build's kernel from their image in `lease` ([`prepare_dependencies`]).
+fn install_dependencies(cx: &mut Cx, deps: usize, lease: &super::cache::Lease) {
     let manifest = std::fs::read_to_string(lease.path.join("bootstrap.txt")).expect("the bootstrap manifest");
     let sections: Vec<(u32, crate::artifact::Hash)> = manifest.lines().enumerate().map(|(k, line)| {
         let (_, hash) = line.split_once(' ').expect("an artifact and its kernel section");
@@ -629,8 +692,6 @@ fn install_dependencies(cx: &mut Cx, deps: usize, export: &Path, meta: &Path, so
     for &(k, hash) in &sections { cx.artifacts.set_kernel(k as usize, hash); }
     cx.e.m.kernel.as_mut().expect("the build's kernel").load_bootstrap_image(&lease.path.join("kernel.image"), sections)
         .unwrap_or_else(|e| panic!("loading the dependencies' kernel image: {e}"));
-    lease.published();
-    lease
 }
 
 /// Load stock `Lean` declarations into a separate expression store and environment sharing `names`,
