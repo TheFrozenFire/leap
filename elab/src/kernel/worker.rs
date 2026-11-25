@@ -1624,13 +1624,15 @@ mod tests {
         let value = Const { name: instance, ty, kind: Kind::Axiom, ..block.clone() };
         let cs = [&block, &constructor, &value];
         let env = Env::new(cs.iter().map(|c| (*c).clone()).collect());
-        let confirmed = [key(&env, root), key(&env, ctor)].into_iter().collect();
-        let pending = unchecked(&cs, &env, &confirmed);
+        let at = |n| Confirmed::At(env.index_of(n).unwrap());
+        let mut kept = Kept { confirmed: [at(root), at(ctor)].into_iter().collect(), ..Kept::default() };
+        let pending = kept.unchecked(&cs, &env);
         assert_eq!(pending.iter().map(|c| c.name).collect::<Vec<_>>(), [instance]);
-        assert!(unchecked(&cs[..2], &env, &confirmed).is_empty());
+        assert!(kept.unchecked(&cs[..2], &env).is_empty());
 
         // An incomplete confirmation still has to transmit a decodable, whole inductive block.
-        let partial = unchecked(&cs, &env, &[key(&env, root)].into_iter().collect());
+        kept.confirmed = [at(root)].into_iter().collect();
+        let partial = kept.unchecked(&cs, &env);
         let (_, decoded) = crate::ingest::read_module(Store::empty(), &Writer::transport(&st, &partial));
         assert_eq!(decoded.len(), 3);
         let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
