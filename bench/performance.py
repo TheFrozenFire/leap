@@ -1,5 +1,6 @@
 """Compare the 8-core span (span.py) and peak memory (the build cgroup's peak anonymous memory) of guard closures and full
-projects. Per-module instructions and peak PSS are diagnostics, and what stock-cost trailers name."""
+projects. Per-module instructions and peak PSS, and the own peaks of a closure's elaborator and kernel worker, are
+diagnostics; the first two are what stock-cost trailers name."""
 from dataclasses import dataclass
 import json
 import subprocess
@@ -92,12 +93,17 @@ def build_span(directory):
     return span.span(span.in_lanes(span.read(path)))
 
 
-def peak(directory):
-    """A build's peak memory: the peak anonymous memory of its cgroup (validate-part.sh's file_build), sampled every
-    10 ms."""
+def peak(directory, key):
+    """A build's peak memory under `key` of its memory.json (validate-part.sh's file_build, sampled every 10 ms):
+    `peakCgroup`, its cgroup's peak anonymous memory, or `peakElaborator` or `peakKernelWorker`, that process's own."""
     path = directory / 'memory.json'
-    value = json.loads(path.read_text()).get('peakCgroup') if path.is_file() else None
+    value = json.loads(path.read_text()).get(key) if path.is_file() else None
     return value if type(value) is int and value > 0 else None
+
+
+def measured(directory, metric):
+    """Whether the build in `directory` has the closure metric `metric` (LIMITS) at all."""
+    return (build_span(directory) if metric == 'span' else peak(directory, 'peakCgroup')) is not None
 
 
 def peak_module(directory):
@@ -143,9 +149,9 @@ def project_changes(before_dir, after_dir, projects, costs):
         if old is not None and new is not None:
             yield Change('span', project, None, old, new, span_allowance(modules, costs, new - old))
 
-        before_peak = peak(before_dir / 'files' / project)
+        before_peak = peak(before_dir / 'files' / project, 'peakCgroup')
         directory = after_dir / 'files' / project
-        after_peak = peak(directory)
+        after_peak = peak(directory, 'peakCgroup')
         if before_peak is not None and after_peak is not None:
             bound, _ = costs.get(memory_trade(project), (0, ''))
             if after_peak <= bound:
@@ -175,7 +181,7 @@ def full_changes(before_dir, after_dir, projects, costs):
         old, new = build_span(before_dir / 'files' / project), build_span(directory)
         if old is not None and new is not None:
             yield Change(PROJECT_SPAN, project, None, old, new, span_allowance(modules, costs, new - old))
-        old, new = peak(before_dir / 'files' / project), peak(directory)
+        old, new = peak(before_dir / 'files' / project, 'peakCgroup'), peak(directory, 'peakCgroup')
         if old is not None and new is not None:
             allowances = {c.module: stock_allowance(c, costs) for c in modules if c.metric == 'memory'}
             yield Change(PROJECT_MEMORY, project, None, old, new, peak_allowance(directory, allowances))

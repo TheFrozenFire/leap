@@ -156,6 +156,9 @@ pub trait Core: 'static {
     /// the kernel takes them back and does not check them, the native index keeping them for the environments that
     /// have them.
     fn supersede_consts(&mut self, names: &[Name]) -> R<()>;
+    /// The kernel holds `replacement` (`addAsAxiom`'s axiom) for the current module's constant of its name, a refused
+    /// declaration Lean's environment keeps (`BuildKernel::hold`).
+    fn kernel_holds(&mut self, replacement: Const);
     /// The structured exception of the last declaration the kernel refused, once.
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report>;
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
@@ -457,6 +460,9 @@ pub trait Core: 'static {
     fn instantiate_value(&mut self, n: Name, us: Levels) -> Option<Expr>;
     fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>>;
     fn take_meta_traces(&mut self) -> Vec<crate::meta::trace::Event>;
+    /// `Meta::suspend_can_unfold`, and `exit_can_unfold` to restore what it suspended.
+    fn suspend_can_unfold(&mut self) -> Option<crate::meta::CanUnfoldSaved>;
+    fn resume_can_unfold(&mut self, saved: Option<crate::meta::CanUnfoldSaved>);
     /// Lean's `checkExponent` (`Meta::check_exponent`).
     fn check_exponent(&mut self, n: &BigUint, warning: bool) -> bool;
     /// The exponents refused with a warning since the last call, for the caller's message log.
@@ -734,7 +740,7 @@ impl Core for Meta {
                 self.environment_generation += 1;
                 continue;
             }
-            if !self.kernel_pending.contains(&n) && self.kernel.as_mut().is_some_and(|k| k.declared(&self.st, &self.env, n)) {
+            if !self.kernel_pending.contains(&n) && self.kernel.as_mut().is_some_and(|k| k.declared(&self.st, n)) {
                 return Err(format!("{} was dropped with its environment after the kernel declared it", self.st.names.display(n)));
             }
             self.kernel_pending.retain(|&x| x != n);
@@ -774,6 +780,11 @@ impl Core for Meta {
     fn supersede_consts(&mut self, names: &[Name]) -> R<()> {
         self.kernel_pending.retain(|n| !names.contains(n));
         self.retract_declarations(names)
+    }
+    fn kernel_holds(&mut self, replacement: Const) {
+        if let Some(kernel) = self.kernel.as_mut() {
+            kernel.hold(&self.env, replacement.name, replacement);
+        }
     }
     fn check_declarations(&mut self, cs: &[&Const]) -> R<()> {
         // The declaration corpus checks the whole block in its gate. Diagnostic prefix builds run
@@ -1309,7 +1320,11 @@ impl Core for Meta {
             zeta: (self.zeta_delta != zeta_on || !zeta_set.is_empty() || !self.zeta_delta_set.is_empty())
                 .then(|| self.enter_zeta_delta(zeta_on, zeta_set)),
             at_matcher: std::mem::replace(&mut self.at_matcher, b(23)),
-            can_unfold: can_unfold.map(|p| self.enter_can_unfold(p)),
+            // The Lean context's predicate, or none: a context without one unfolds by the transparency alone.
+            can_unfold: match can_unfold {
+                Some(p) => Some(self.enter_can_unfold(p)),
+                None => self.suspend_can_unfold(),
+            },
             track: track_zeta.then(|| self.enter_zeta_tracking()),
         }
     }
@@ -1412,6 +1427,14 @@ impl Core for Meta {
     }
     fn instantiate_value(&mut self, n: Name, us: Levels) -> Option<Expr> {
         Meta::instantiate_value(self, n, us)
+    }
+    fn suspend_can_unfold(&mut self) -> Option<crate::meta::CanUnfoldSaved> {
+        Meta::suspend_can_unfold(self)
+    }
+    fn resume_can_unfold(&mut self, saved: Option<crate::meta::CanUnfoldSaved>) {
+        if let Some(saved) = saved {
+            Meta::exit_can_unfold(self, saved);
+        }
     }
     fn take_meta_traces(&mut self) -> Vec<crate::meta::trace::Event> {
         self.trace_journal.take()

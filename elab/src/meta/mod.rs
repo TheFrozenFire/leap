@@ -54,18 +54,26 @@ pub enum Transparency {
 }
 
 /// An error message: its text, and for a message made of terms, its structure in the local context it was made in,
-/// from which Lean code receives the error as Lean raises it, for Lean's pretty printer to render.
+/// from which Lean code receives the error as Lean raises it, for Lean's pretty printer to render. An exception Lean
+/// code threw keeps its `MessageData` and its reference as thrown; its text is formatted when native code reads it
+/// (`Elab::error_text`).
 #[derive(Clone)]
 pub struct ErrMsg(Box<ErrBody>);
 
 #[derive(Clone)]
 struct ErrBody {
+    /// The reference the error was raised at: none until the native scope it leaves gives it one (`set_ref`); a Lean
+    /// exception's as thrown, which a reference without a position (`.missing`) leaves to the enclosing one when it is
+    /// logged, as Lean's `logAt` does.
     reference: Option<crate::syntax::Syntax>,
-    text: String,
+    /// A Lean exception's text is formatted from its structure when first read.
+    text: std::cell::OnceCell<String>,
     structure: Option<crate::elab::lean_meta::StructuredMessage>,
     /// A Lean throw that reads no local or metavariable context, made into the structure only when the message is
     /// observed (logged, or raised into Lean code), so errors the elaborator catches and discards cost no Lean call.
     deferred: Option<Msg>,
+    /// Whether `CoreM`'s `logMessage` logs the message while elaboration errors are suppressed (after a parse error).
+    kept_on_partial_syntax: bool,
 }
 
 #[derive(Clone)]
@@ -90,16 +98,18 @@ pub struct HintSuggestion {
     pub(crate) preview: Option<crate::syntax::Syntax>,
     pub(crate) constant_label: Option<Name>,
     pub(crate) without_diff: bool,
+    /// `preInfo?`: text shown before the suggestion.
+    pub(crate) pre_info: Option<String>,
 }
 
 impl HintSuggestion {
     pub fn text(text: impl Into<String>, span: std::ops::Range<u32>) -> Self {
-        Self { replacement: SuggestionReplacement::Text(text.into()), span: Some(span), title: None, preview: None, constant_label: None, without_diff: false }
+        Self { replacement: SuggestionReplacement::Text(text.into()), span: Some(span), title: None, preview: None, constant_label: None, without_diff: false, pre_info: None }
     }
 
     /// Use Lean's category printer for the replacement and the hint's reference for the edit.
     pub fn syntax(category: crate::name::Name, replacement: crate::syntax::Syntax) -> Self {
-        Self { replacement: SuggestionReplacement::Syntax(category, replacement), span: None, title: None, preview: None, constant_label: None, without_diff: false }
+        Self { replacement: SuggestionReplacement::Syntax(category, replacement), span: None, title: None, preview: None, constant_label: None, without_diff: false, pre_info: None }
     }
 
     /// Replace a term with a qualified constant, displaying a link to its declaration.
@@ -113,6 +123,16 @@ impl HintSuggestion {
 
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    /// Lean's `Hint.Suggestion` replacing the hint's reference with `text`.
+    pub fn at_reference(text: impl Into<String>) -> Self {
+        Self { replacement: SuggestionReplacement::Text(text.into()), span: None, title: None, preview: None, constant_label: None, without_diff: false, pre_info: None }
+    }
+
+    pub fn with_pre_info(mut self, pre_info: impl Into<String>) -> Self {
+        self.pre_info = Some(pre_info.into());
         self
     }
 
@@ -413,6 +433,12 @@ impl LeanThrow {
 
 impl ErrMsg {
     pub(crate) fn reference(&self) -> Option<&crate::syntax::Syntax> { self.0.reference.as_ref() }
+    /// The exception Lean code threw at `reference` with message `data`, whose text is `text` when the boundary
+    /// formatted it (a runtime error's, which native code tells by its text), else formatted when first read.
+    pub(crate) fn thrown(reference: crate::syntax::Syntax, data: crate::elab::lean_meta::StructuredMessage, text: Option<String>) -> Self {
+        let body = ErrBody { reference: Some(reference), text: text.map(std::cell::OnceCell::from).unwrap_or_default(), structure: Some(data), deferred: None, kept_on_partial_syntax: false };
+        ErrMsg(Box::new(body))
+    }
     pub(crate) fn set_ref(&mut self, reference: &crate::syntax::Syntax) {
         if self.0.reference.is_none() && reference.head_pos().is_some() {
             self.0.reference = Some(reference.clone());
@@ -427,22 +453,35 @@ impl ErrMsg {
     }
     /// The message `text` whose structure is the context-free throw `msg`, made when observed.
     pub(crate) fn deferred_throw(text: String, msg: Msg) -> Self {
-        ErrMsg(Box::new(ErrBody { reference: None, text, structure: None, deferred: Some(msg) }))
+        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: Some(msg), kept_on_partial_syntax: false }))
     }
     pub(crate) fn deferred(&self) -> Option<&Msg> {
         self.0.deferred.as_ref()
     }
-    pub fn into_text(self) -> String {
-        self.0.text
+    pub(crate) fn kept_on_partial_syntax(&self) -> bool {
+        self.0.kept_on_partial_syntax
     }
-    pub fn text(&self) -> &str {
-        &self.0.text
+    pub(crate) fn keep_on_partial_syntax(mut self, kept: bool) -> Self {
+        self.0.kept_on_partial_syntax = kept;
+        self
+    }
+    /// The text, unless it is a Lean exception's not formatted yet (`Elab::error_text` formats it).
+    pub fn formatted(&self) -> Option<&str> {
+        self.0.text.get().map(String::as_str)
+    }
+    /// The text of an error the engine raised, which is native.
+    pub fn native_text(&self) -> &str {
+        self.formatted().expect("an engine error's text is native")
+    }
+    /// A Lean exception's text, formatted from its structure (`format`) on first use.
+    pub(crate) fn text_or_format(&self, format: impl FnOnce(&crate::elab::lean_meta::StructuredMessage) -> String) -> &str {
+        self.0.text.get_or_init(|| format(self.0.structure.as_ref().expect("an unformatted message is a Lean exception's")))
     }
 }
 
 impl From<String> for ErrMsg {
     fn from(text: String) -> ErrMsg {
-        ErrMsg(Box::new(ErrBody { reference: None, text, structure: None, deferred: None }))
+        ErrMsg(Box::new(ErrBody { reference: None, text: text.into(), structure: None, deferred: None, kept_on_partial_syntax: false }))
     }
 }
 
@@ -452,22 +491,12 @@ impl From<&str> for ErrMsg {
     }
 }
 
-impl std::ops::Deref for ErrMsg {
-    type Target = String;
-    fn deref(&self) -> &String {
-        &self.0.text
-    }
-}
-
-impl std::fmt::Display for ErrMsg {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0.text)
-    }
-}
-
 impl std::fmt::Debug for ErrMsg {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Debug::fmt(&self.0.text, f)
+        match self.formatted() {
+            Some(text) => std::fmt::Debug::fmt(text, f),
+            None => f.write_str("<a Lean exception's message>"),
+        }
     }
 }
 
@@ -475,6 +504,11 @@ impl Ex {
     /// `Ex::Error` of a message's text, for `map_err`.
     pub fn error(text: impl Into<ErrMsg>) -> Ex {
         Ex::Error(text.into())
+    }
+
+    /// A failure of the Lean runtime as an error, for `map_err`.
+    pub fn trap(lean_rt::interp::Trap(text): lean_rt::interp::Trap) -> Ex {
+        Ex::error(text)
     }
 }
 
@@ -506,7 +540,8 @@ impl Ex {
     /// `try … catch` lets through.
     pub fn is_runtime(&self) -> bool {
         match self {
-            Ex::Error(m) => m.starts_with("(deterministic) timeout") || m.contains("maximum recursion depth") || crate::stack::exceeded(),
+            // A Lean exception's text is formatted at the boundary when it is a runtime error.
+            Ex::Error(m) => m.formatted().is_some_and(|m| m.starts_with("(deterministic) timeout") || m.contains("maximum recursion depth")) || crate::stack::exceeded(),
             _ => false,
         }
     }
@@ -683,6 +718,8 @@ pub struct Opts {
     pub relaxed_auto_implicit: bool,
     /// `match.ignoreUnusedAlts`
     pub match_ignore_unused_alts: bool,
+    /// `backward.match.rowMajor`
+    pub match_row_major: bool,
     /// `backward.inferInstanceAs.wrap`
     pub wrap_inferred_instances: bool,
     /// `backward.inferInstanceAs.wrap.instances`
@@ -738,6 +775,7 @@ pub struct Opts {
     pub trace_resolution_order: bool,
     pub trace_definition_body: bool,
     pub trace_structure: bool,
+    pub trace_elab_command: bool,
     pub trace_struct_inst: bool,
     pub trace_modify_op: bool,
     pub(crate) trace_meta: trace::Options,
@@ -785,6 +823,7 @@ impl Default for Opts {
             auto_lift: true,
             relaxed_auto_implicit: true,
             match_ignore_unused_alts: false,
+            match_row_major: true,
             wrap_inferred_instances: true,
             wrap_instance_definitions: true,
             wrap_instance_data: true,
@@ -818,6 +857,7 @@ impl Default for Opts {
             trace_resolution_order: false,
             trace_definition_body: false,
             trace_structure: false,
+            trace_elab_command: false,
             trace_struct_inst: false,
             trace_modify_op: false,
             trace_meta: Default::default(),
@@ -892,6 +932,7 @@ impl Opts {
             "autoLift" => self.auto_lift = on,
             "relaxedAutoImplicit" => self.relaxed_auto_implicit = on,
             "match.ignoreUnusedAlts" => self.match_ignore_unused_alts = on,
+            "backward.match.rowMajor" => self.match_row_major = on,
             "backward.inferInstanceAs.wrap" => self.wrap_inferred_instances = on,
             "backward.inferInstanceAs.wrap.instances" => self.wrap_instance_definitions = on,
             "backward.inferInstanceAs.wrap.data" => self.wrap_instance_data = on,
@@ -929,6 +970,7 @@ impl Opts {
             "trace.Elab.structInst.modifyOp" => self.trace_modify_op = on,
             "trace.Elab.definition.body" => self.trace_definition_body = on,
             "trace.Elab.structure" => self.trace_structure = on,
+            "trace.Elab.command" => self.trace_elab_command = on,
             "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
             "genCtorIdx" => self.gen_ctor_idx = on,
             "genSizeOf" => self.gen_size_of = on,
@@ -1104,6 +1146,7 @@ impl Undone {
     }
     /// Whether ID `id` was undone.
     pub fn contains(&self, id: u32) -> bool {
+        if self.0.last().is_none_or(|&(_, e)| e <= id) { return false; }
         let i = self.0.partition_point(|&(_, e)| e <= id);
         self.0.get(i).is_some_and(|&(s, _)| s <= id)
     }
@@ -2867,6 +2910,17 @@ impl Meta {
         let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
         let infer_memo = std::mem::replace(&mut self.infer_memo, empty_infer_memo());
         CanUnfoldSaved { p: self.can_unfold_custom.replace(p), caches, memo, infer_memo }
+    }
+    /// Unfold definitions by the transparency alone until `exit_can_unfold` restores the custom predicate, if any, on
+    /// fresh caches (Lean's fresh `Meta.Context` of a `realizeValue`).
+    pub fn suspend_can_unfold(&mut self) -> Option<CanUnfoldSaved> {
+        self.can_unfold_custom.as_ref()?;
+        let ticks = self.caches.ticks;
+        let caches = std::mem::take(&mut self.caches);
+        self.caches.ticks = ticks;
+        let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
+        let infer_memo = std::mem::replace(&mut self.infer_memo, empty_infer_memo());
+        Some(CanUnfoldSaved { p: self.can_unfold_custom.take(), caches, memo, infer_memo })
     }
     pub fn exit_can_unfold(&mut self, saved: CanUnfoldSaved) {
         let ticks = self.caches.ticks;

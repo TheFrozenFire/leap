@@ -72,28 +72,7 @@ impl<C: Core> Elab<C> {
             register_pending(rt, unsafe { ctor_get(ran.out.0, frame::OUT_PENDING) }).map_err(trap)?;
             match ran.result {
                 Ok(value) => decode(rt, value).map_err(trap),
-                Err(kind) => {
-                    let exception = unsafe { ctor_get(ctor_get(ran.out.0, 0), 0) };
-                    Err(match kind {
-                        frame::Thrown::Postpone => Ex::Postpone,
-                        frame::Thrown::Stuck => Ex::Stuck,
-                        frame::Thrown::Abort => Ex::Abort,
-                        frame::Thrown::AbortTerm => Ex::AbortTerm,
-                        frame::Thrown::AbortTactic => Ex::AbortTactic,
-                        frame::Thrown::AutoBound(n) => Ex::AutoBound(n),
-                        frame::Thrown::Error(text) => {
-                            let (reference, data) = unsafe { (ctor_get(exception, 0), ctor_get(exception, 1)) };
-                            let data = StructuredMessage::retained(rt, data).map_err(trap)?;
-                            let mut msg = crate::meta::ErrMsg::from(text).with_structure(data);
-                            msg.set_ref(&syntax::of_lean(&mut rt.host, reference));
-                            Ex::Error(msg)
-                        }
-                        other => Ex::Internal(InternalException {
-                            name: super::thrown_message(rt, other),
-                            value: env::State(env::retain_value(rt, exception).map_err(trap)?),
-                        }),
-                    })
-                }
+                Err(ex) => Err(ex),
             }
         })();
         let el = rt.elab();

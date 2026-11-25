@@ -270,9 +270,11 @@ impl<C: Core> Elab<C> {
         };
         self.retain_meta_traces()?;
         let from = self.traces.0.as_ref().map_or(0, |t| t.entries.len());
+        let floor = std::mem::replace(&mut self.trace_floor, from);
         let start = measure(self);
         let result = body(self);
         let stop = measure(self);
+        self.trace_floor = floor;
         self.retain_meta_traces()?;
         let unit = if opts.trace_profiler_heartbeats { 1 } else { 1_000_000 };
         if !enabled && stop.saturating_sub(start) <= opts.trace_profiler_threshold.saturating_mul(unit) { return result; }
@@ -353,10 +355,23 @@ impl<C: Core> Elab<C> {
             let copied = captured.objects.copy(rt, unsafe { Ref::from_raw(value.0) })
                 .map(|copy| captured.entries.push(env::State(copy.into_raw())));
             rt.elab().traces.0 = Some(captured);
-            copied
+            copied.map_err(crate::meta::Ex::trap)
         });
         drop(meta);
-        result.map_err(|Trap(s)| crate::meta::Ex::error(s))
+        result
+    }
+
+    /// Lean's `addTraceAsMessages` at the end of an `elabCommand`: the traces of the innermost open trace node's
+    /// body (all of them outside one) become messages.
+    pub(in crate::elab) fn add_traces_as_messages(&mut self, reference: &Syntax) -> crate::meta::R<()> {
+        self.retain_meta_traces()?;
+        let floor = self.trace_floor;
+        let Some(captured) = self.traces.0.as_mut() else { return Ok(()) };
+        if captured.entries.len() <= floor {
+            return Ok(());
+        }
+        let entries = captured.entries.split_off(floor);
+        self.flush_traces(reference, Traces(Some(Box::new(Captured { entries, objects: Default::default() }))))
     }
 
     pub(in crate::elab) fn flush_traces(&mut self, reference: &Syntax, traces: Traces) -> crate::meta::R<()> {
@@ -371,6 +386,6 @@ impl<C: Core> Elab<C> {
             rt.call_borrowing(f, &[spec as u64, entries.0 as u64, bx(0) as u64])
         });
         drop(meta);
-        result.map(drop).map_err(|Trap(s)| crate::meta::Ex::error(s))
+        result.map(drop)
     }
 }

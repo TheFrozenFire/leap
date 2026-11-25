@@ -12,28 +12,31 @@ use crate::meta::{R, err};
 use crate::name::Name;
 
 impl<C: Core> Elab<C> {
-    /// Lean's `isInductName` (not `strong`): `f.coinduct` of a `coinductive_fixpoint`, `f.induct` of an
-    /// `inductive_fixpoint`, `f.mutual_induct` of the first function of a clique of them; `f.fixpoint_induct` of a
-    /// clique of `partial_fixpoint`s, `f.mutual_fixpoint_induct` of its first function. The name's function and
-    /// whether the principle is the clique's.
-    pub(in crate::elab) fn reserved_fixpoint_induct_name(&mut self, name: Name) -> Option<(Name, bool)> {
+    /// Lean's `isInductName`: `f.coinduct` and `f.strong_coinduct` of a `coinductive_fixpoint`, `f.induct` and
+    /// `f.strong_induct` of an `inductive_fixpoint`, `f.mutual_induct` and `f.strong_mutual_induct` of the first
+    /// function of a clique of them; `f.fixpoint_induct` of a clique of `partial_fixpoint`s, `f.mutual_fixpoint_induct`
+    /// of its first function. The name's function, whether the principle is the clique's, and whether it is strong.
+    pub(in crate::elab) fn reserved_fixpoint_induct_name(&mut self, name: Name) -> Option<(Name, bool, bool)> {
         let names = &self.m.st_ref().names;
         let s = names.last_str(name)?.to_string();
-        if !matches!(s.as_str(), "coinduct" | "induct" | "mutual_induct" | "fixpoint_induct" | "mutual_fixpoint_induct") {
+        if !matches!(s.as_str(), "coinduct" | "strong_coinduct" | "induct" | "strong_induct" | "mutual_induct" | "strong_mutual_induct"
+            | "fixpoint_induct" | "mutual_fixpoint_induct") {
             return None;
         }
         let p = names.prefix(name);
         let info = self.pf_eqn_info(p)?;
         let s = s.as_str();
         let idx = info.decl_names.iter().position(|&d| d == p)?;
-        match s {
-            "coinduct" => (info.types[idx] == FixpointType::Coinductive).then_some((p, false)),
-            "induct" => (info.types[idx] == FixpointType::Inductive).then_some((p, false)),
-            "mutual_induct" => (info.decl_names[0] == p && info.decl_names.len() > 1 && info.types.iter().all(|&t| t != FixpointType::Partial)).then_some((p, true)),
-            "fixpoint_induct" => info.types.iter().all(|&t| t == FixpointType::Partial).then_some((p, false)),
-            "mutual_fixpoint_induct" => (info.decl_names[0] == p && info.decl_names.len() > 1 && info.types.iter().all(|&t| t == FixpointType::Partial)).then_some((p, true)),
-            _ => None,
-        }
+        let strong = s.starts_with("strong_");
+        let mutual = s.ends_with("mutual_induct") || s.ends_with("mutual_fixpoint_induct");
+        let ok = match s {
+            "coinduct" | "strong_coinduct" => info.types[idx] == FixpointType::Coinductive,
+            "induct" | "strong_induct" => info.types[idx] == FixpointType::Inductive,
+            "mutual_induct" | "strong_mutual_induct" => info.decl_names[0] == p && info.decl_names.len() > 1 && info.types.iter().all(|&t| t != FixpointType::Partial),
+            "fixpoint_induct" => info.types.iter().all(|&t| t == FixpointType::Partial),
+            _ => info.decl_names[0] == p && info.decl_names.len() > 1 && info.types.iter().all(|&t| t == FixpointType::Partial),
+        };
+        ok.then_some((p, mutual, strong))
     }
 
     /// Lean's `isPartialCorrectnessName`: the first member of an Option-valued fixpoint clique.
@@ -84,13 +87,13 @@ impl<C: Core> Elab<C> {
             let suffix = if mutual { "mutual_fixpoint_induct" } else { "fixpoint_induct" };
             let induct = me.m.st().names.str(name, suffix);
             if me.m.find(induct).is_none() {
-                me.derive_fixpoint_induction(name, mutual)?;
+                me.derive_fixpoint_induction(name, mutual, false)?;
             }
             let ctx = me.m.lctx();
             let result = me.partial_correctness_decl(name, theorem, induct);
             me.m.set_lctx(ctx);
             let decl = result.map_err(|e| match e {
-                crate::meta::Ex::Error(m) => crate::meta::Ex::Error(format!("Cannot derive partial correctness theorem (please report this issue)\n{m}").into()),
+                crate::meta::Ex::Error(m) => crate::meta::Ex::Error(format!("Cannot derive partial correctness theorem (please report this issue)\n{}", me.error_text(&m)).into()),
                 e => e,
             })?;
             me.add_realized_const(name, decl)
@@ -187,25 +190,29 @@ impl<C: Core> Elab<C> {
         result
     }
 
-    /// Lean's `deriveInduction` (not `strong`).
-    pub(in crate::elab) fn derive_fixpoint_induction(&mut self, name: Name, mutual: bool) -> R<()> {
+    /// Lean's `deriveInduction`.
+    pub(in crate::elab) fn derive_fixpoint_induction(&mut self, name: Name, mutual: bool, strong: bool) -> R<()> {
         let Some(info) = self.pf_eqn_info(name) else {
-            return err(format!("{} is not defined by partial_fixpoint", self.m.st_ref().names.display(name)));
+            return err(format!("{} is not defined by partial_fixpoint, inductive_fixpoint, nor coinductive_fixpoint", self.m.st_ref().names.display(name)));
         };
         let idx = info.decl_names.iter().position(|&d| d == name).expect("a clique function");
         // `getInductionPrinciplePostfix`.
-        let suffix = match (info.types[idx], mutual) {
-            (FixpointType::Partial, true) => "mutual_fixpoint_induct",
-            (_, true) => "mutual_induct",
-            (FixpointType::Coinductive, false) => "coinduct",
-            (FixpointType::Inductive, false) => "induct",
-            (FixpointType::Partial, false) => "fixpoint_induct",
+        let suffix = match (info.types[idx], mutual, strong) {
+            (FixpointType::Partial, _, true) => return err("There is no strong induction principle for functions defined by partial_fixpoint"),
+            (FixpointType::Partial, true, false) => "mutual_fixpoint_induct",
+            (_, true, false) => "mutual_induct",
+            (_, true, true) => "strong_mutual_induct",
+            (FixpointType::Coinductive, false, false) => "coinduct",
+            (FixpointType::Inductive, false, false) => "induct",
+            (FixpointType::Coinductive, false, true) => "strong_coinduct",
+            (FixpointType::Inductive, false, true) => "strong_induct",
+            (FixpointType::Partial, false, false) => "fixpoint_induct",
         };
         let induct = self.m.st().names.str(name, suffix);
-        self.realize_const(induct, |me| me.fixpoint_induction(&info, idx, induct, mutual))
+        self.realize_const(induct, |me| me.fixpoint_induction(&info, idx, induct, mutual, strong))
     }
 
-    fn fixpoint_induction(&mut self, info: &EqnInfo, idx: usize, induct: Name, mutual: bool) -> R<()> {
+    fn fixpoint_induction(&mut self, info: &EqnInfo, idx: usize, induct: Name, mutual: bool, strong: bool) -> R<()> {
         let n = info.decl_names.len();
         let mut infos = Vec::with_capacity(n);
         for &d in &info.decl_names {
@@ -215,14 +222,17 @@ impl<C: Core> Elab<C> {
             }
         }
         let saved = self.m.lctx();
-        let r = if info.types.iter().all(|&t| t != FixpointType::Partial) {
-            self.fixpoint_induction_value(info, idx, &infos, mutual)
+        let lattice = info.types.iter().all(|&t| t != FixpointType::Partial);
+        let r = if strong && !lattice {
+            err("strong induction principles are only supported for inductive_fixpoint and coinductive_fixpoint")
+        } else if lattice {
+            self.fixpoint_induction_value(info, idx, &infos, mutual, strong)
         } else {
             self.fix_induction_value(info, idx, &infos, mutual)
         };
         self.m.set_lctx(saved);
         let value = r.map_err(|e| match e {
-            crate::meta::Ex::Error(m) => crate::meta::Ex::Error(format!("Cannot derive fixpoint induction principle (please report this issue)\n{m}").into()),
+            crate::meta::Ex::Error(m) => crate::meta::Ex::Error(format!("Cannot derive fixpoint induction principle (please report this issue)\n{}", self.error_text(&m)).into()),
             e => e,
         })?;
         let ty = self.m.infer(value)?;
@@ -235,7 +245,7 @@ impl<C: Core> Elab<C> {
 
     /// The principle's value: Park induction on the packed fixpoint, its premise and conclusion unfolded into
     /// quantified implications per predicate.
-    fn fixpoint_induction_value(&mut self, info: &EqnInfo, idx: usize, infos: &[Const], mutual: bool) -> R<Expr> {
+    fn fixpoint_induction_value(&mut self, info: &EqnInfo, idx: usize, infos: &[Const], mutual: bool, strong: bool) -> R<Expr> {
         let n = infos.len();
         let xs = self.fixed_forall_telescope(&info.perms.perms[0], infos[0].ty)?;
         let v0 = infos[0].value().expect("a definition");
@@ -260,6 +270,9 @@ impl<C: Core> Elab<C> {
             preds.push(self.m.push_local(nm, t, None, BI::Default, false));
         }
         let pred = self.pprod_mk(LevelStore::ZERO, &preds)?;
+        if strong {
+            return self.strong_induction_value(info, idx, &xs, &finsts, packed_conclusion, &pred_types, &preds, pred, [alpha, inst, f, hmono], mutual);
+        }
         let e = self.app_opt_m("Lean.Order.lfp_le_of_le_monotone", &[Some(alpha), Some(inst), Some(f), Some(hmono)])?;
         // The type, its conclusion about the clique's functions.
         let et = self.m.infer(e)?;
@@ -311,6 +324,125 @@ impl<C: Core> Elab<C> {
         let ids: Vec<u32> = xs.iter().map(|&x| self.m.fvar_id(x)).collect();
         let e = self.m.mk_binding(true, &ids, e, true)?;
         Ok(self.m.instantiate_mvars(e))
+    }
+
+    /// The strong principle's value: Park induction against the pointwise meet `w` of the candidate predicates and the
+    /// defined ones (`predᵢ xs ∨ fᵢ xs` for a coinductive component, `∧` for an inductive one,
+    /// `lfp_le_of_le_meet_monotone`), its premise unfolded into the hypotheses and its conclusion about the clique's
+    /// functions.
+    #[allow(clippy::too_many_arguments)]
+    fn strong_induction_value(
+        &mut self, info: &EqnInfo, idx: usize, xs: &[Expr], finsts: &[Expr], packed_conclusion: Expr, pred_types: &[Expr],
+        preds: &[Expr], pred: Expr, [alpha, inst, f, hmono]: [Expr; 4], mutual: bool,
+    ) -> R<Expr> {
+        let n = preds.len();
+        let mut w_comps = Vec::with_capacity(n);
+        for i in 0..n {
+            let saved = self.m.lctx();
+            let (ts, _) = self.m.forall_telescope_reducing(pred_types[i]);
+            let conn = if info.types[i] == FixpointType::Coinductive { "Or" } else { "And" };
+            let a = self.m.st().apps(preds[i], &ts);
+            let b = self.m.st().beta(finsts[i], &ts);
+            let body = self.mk_const_app(conn, &[], &[a, b]);
+            let w = self.m.mk_lambda(&ts, body);
+            self.m.set_lctx(saved);
+            w_comps.push(w?);
+        }
+        let w_packed = self.pprod_mk(LevelStore::ZERO, &w_comps)?;
+        let hw = self.is_meet_proof(info, pred_types, preds, &w_comps, finsts)?;
+        // `hw`'s type has the folded predicates where the lemma's has the `lfp_monotone` application: equal only to
+        // the kernel, so `hw` is applied unchecked.
+        let e = self.app_opt_m("Lean.Order.lfp_le_of_le_meet_monotone", &[Some(alpha), Some(inst), Some(f), Some(hmono), Some(pred), Some(w_packed)])?;
+        let e = self.m.st().app(e, hw);
+        // `F w ⊑ pred → lfp F hmono ⊑ pred`: the premise unfolded into per-predicate implications.
+        let et = self.m.infer(e)?;
+        let E::Pi(_, _, premise, _) = self.m.st_ref().get(et) else {
+            return err("Unexpected type of strong induction principle");
+        };
+        let premises = self.unfold_pred_rel_mutual(info, premise, true)?;
+        let mut hyps = Vec::with_capacity(n);
+        for (i, p) in premises.into_iter().enumerate() {
+            let p = self.reduce_pprod_projs(p);
+            let p = self.beta_reduce(p);
+            let nm = self.number_name(n, i, "hyp");
+            hyps.push(self.m.push_local(nm, p, None, BI::Default, false));
+        }
+        let packed_hyp = self.pprod_mk(LevelStore::ZERO, &hyps)?;
+        let e = self.m.st().app(e, packed_hyp);
+        // The conclusion about the folded predicates, unfolded.
+        let concl = self.m.infer(e)?;
+        let (h, cargs) = self.m.st_ref().app_args(concl);
+        let rel = self.m.n("Lean.Order.PartialOrder.rel");
+        let (&[c_type, pord, _, c_pred], true) = (&cargs[..], self.m.st_ref().const_name(h) == Some(rel)) else {
+            return self.throw_msg(crate::md!["Unexpected conclusion ", concl, ", not an application of PartialOrder.rel"]);
+        };
+        let new_concl = self.app_opt_m("Lean.Order.PartialOrder.rel", &[Some(c_type), Some(pord), Some(packed_conclusion), Some(c_pred)])?;
+        let unfolded = self.unfold_pred_rel_mutual(info, new_concl, false)?;
+        let unfolded: Vec<Expr> = unfolded.into_iter().map(|u| self.beta_reduce(u)).collect();
+        let packed = self.pprod_pack(LevelStore::ZERO, &unfolded)?;
+        let concl_ty = self.reduce_pprod_projs(packed);
+        let mut e = self.fixpoint_type_hint(e, concl_ty)?;
+        if !mutual {
+            e = self.pprod_proj_m(n, idx, e)?;
+        }
+        let e = self.m.mk_lambda(&hyps, e)?;
+        let e = self.m.mk_lambda(preds, e)?;
+        let ids: Vec<u32> = xs.iter().map(|&x| self.m.fvar_id(x)).collect();
+        let e = self.m.mk_binding(true, &ids, e, true)?;
+        Ok(self.m.instantiate_mvars(e))
+    }
+
+    /// Lean's `mkIsMeetProof`: `is_meet pred f w` for the tuples of candidate predicates, defined predicates and their
+    /// pointwise meets, from `ReverseImplicationOrder.is_meet_or` (coinductive) or `ImplicationOrder.is_meet_and`
+    /// (inductive) under `is_meet_pi` per parameter, and `is_meet_pprod` along the tuple.
+    fn is_meet_proof(&mut self, info: &EqnInfo, pred_types: &[Expr], preds: &[Expr], w_comps: &[Expr], finsts: &[Expr]) -> R<Expr> {
+        let n = preds.len();
+        let is_meet = self.m.n("Lean.Order.is_meet");
+        let meet_args = |me: &mut Self, proof: Expr| -> R<[Expr; 5]> {
+            let ty = me.m.infer(proof)?;
+            let (h, args) = me.m.st_ref().app_args(ty);
+            match (&args[..], me.m.st_ref().const_name(h) == Some(is_meet)) {
+                (&[a, b, c, d, e], true) => Ok([a, b, c, d, e]),
+                _ => me.throw_msg(crate::md!["mkIsMeetProof: unexpected proof type", crate::meta::msg_data::MsgData::Indent(ty)]),
+            }
+        };
+        let mut components = Vec::with_capacity(n);
+        for i in 0..n {
+            let saved = self.m.lctx();
+            let r = (|| {
+                let (ts, _) = self.m.forall_telescope_reducing(pred_types[i]);
+                let leaf = if info.types[i] == FixpointType::Coinductive {
+                    "Lean.Order.ReverseImplicationOrder.is_meet_or"
+                } else {
+                    "Lean.Order.ImplicationOrder.is_meet_and"
+                };
+                let a = self.m.st().apps(preds[i], &ts);
+                let b = self.m.st().beta(finsts[i], &ts);
+                let mut proof = self.mk_const_app(leaf, &[], &[a, b]);
+                for &t in ts.iter().rev() {
+                    let [sigma, inst, a, b, w] = meet_args(self, proof)?;
+                    let tt = self.m.infer(t)?;
+                    let mut lam = |x: Expr| self.m.mk_lambda(&[t], x);
+                    let parts = [lam(sigma)?, lam(inst)?, lam(a)?, lam(b)?, lam(w)?, lam(proof)?];
+                    let [s, i, a, b, w, h] = parts;
+                    proof = self.app_opt_m("Lean.Order.is_meet_pi", &[Some(tt), Some(s), Some(i), Some(a), Some(b), Some(w), Some(h)])?;
+                }
+                Ok(proof)
+            })();
+            self.m.set_lctx(saved);
+            components.push(r?);
+        }
+        let mut proof = *components.last().expect("a clique function");
+        for j in (0..n - 1).rev() {
+            let [s2, i2, _, _, _] = meet_args(self, proof)?;
+            let [s1, i1, _, _, _] = meet_args(self, components[j])?;
+            let sub_x = self.pprod_mk(LevelStore::ZERO, &preds[j..])?;
+            let sub_y = self.pprod_mk(LevelStore::ZERO, &finsts[j..])?;
+            let sub_w = self.pprod_mk(LevelStore::ZERO, &w_comps[j..])?;
+            proof = self.app_opt_m("Lean.Order.is_meet_pprod",
+                &[Some(s1), Some(s2), Some(i1), Some(i2), Some(sub_x), Some(sub_y), Some(sub_w), Some(components[j]), Some(proof)])?;
+        }
+        Ok(proof)
     }
 
     /// The definitions of the clique, eta-expanded, folded and instantiated at the fixed parameters `xs`.

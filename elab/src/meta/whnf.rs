@@ -838,7 +838,9 @@ impl Meta {
         if !self.is_proj_inst(c) {
             return None;
         }
-        if self.info.red(c) == Red::Irreducible {
+        // Lean's `withDefault <| unfoldDefinition? e`: the default transparency, under any custom unfolding
+        // predicate (`withCanUnfoldPred`) in force.
+        if !self.with_transparency(T::Default, |m| m.can_unfold_name(c)) {
             return None;
         }
         let (_, args) = self.st.app_args(e);

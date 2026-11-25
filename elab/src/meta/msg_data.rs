@@ -142,6 +142,16 @@ impl MsgData {
         }
     }
 
+    /// `MessageData.hasTag p`: whether a tag of the message (through compositions, nesting and tags) satisfies `p`.
+    pub fn has_tag(&self, p: &mut impl FnMut(Name) -> bool) -> bool {
+        match self {
+            MsgData::Nest(_, m) => m.has_tag(p),
+            MsgData::Compose(ms) | MsgData::Note(ms) => ms.iter().any(|m| m.has_tag(p)),
+            MsgData::Tagged(n, m) => p(*n) || m.has_tag(p),
+            _ => false,
+        }
+    }
+
     /// `mkTacticExMsg tactic goal msg`.
     pub fn tactic_ex(tactic: &str, goal: u32, msg: MsgData) -> MsgData {
         MsgData::Compose(vec![MsgData::Text(format!("Tactic `{tactic}` failed: ")), msg, MsgData::from("\n\n"), MsgData::Goal(goal)])
@@ -162,12 +172,22 @@ impl MsgData {
         }
     }
 
+    /// Call `f` on each captured message.
+    pub fn for_each_captured(&self, f: &mut impl FnMut(&super::ErrMsg)) {
+        match self {
+            MsgData::Captured(msg) => f(msg),
+            MsgData::Nest(_, m) | MsgData::Tagged(_, m) => m.for_each_captured(f),
+            MsgData::Compose(ms) | MsgData::Note(ms) => ms.iter().for_each(|m| m.for_each_captured(f)),
+            _ => {}
+        }
+    }
+
     /// The engine's rendering, for its own error matching and debugging: terms shown by `show`.
     pub fn render(&self, show: &mut impl FnMut(Expr) -> String, st: &crate::env::Store, out: &mut String) {
         let names = &st.names;
         match self {
             MsgData::Text(s) => out.push_str(s),
-            MsgData::Captured(msg) => out.push_str(msg),
+            MsgData::Captured(msg) => out.push_str(msg.formatted().expect("a captured message is formatted before rendering (`Elab::msg`)")),
             MsgData::Expr(e) => out.push_str(&show(*e)),
             MsgData::Level(l) => out.push_str(&st.lv.display(names, *l)),
             MsgData::InlineExpr(e) => {

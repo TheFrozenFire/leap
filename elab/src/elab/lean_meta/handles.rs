@@ -1157,6 +1157,18 @@ pub fn known_expr<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Option<Expr>> {
 
 const UNKNOWN: &str = "a variable the engine has none for";
 
+/// The engine's level for `o` (borrowed), or `None` for one with a metavariable the engine has none for.
+pub fn known_level<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Option<Level>> {
+    h.hs.known_only = true;
+    let r = to_level(h, o);
+    h.hs.known_only = false;
+    match r {
+        Ok(l) => Ok(Some(l)),
+        Err(lean_rt::interp::Trap(t)) if t == UNKNOWN => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// The engine's free variable for Lean's `id`, which no context the engine was given declares (Lean code made it):
 /// undeclared until one does (`state::to_ctx`). Lean shows it as `_fvar.N` (`delabFVar`).
 pub(super) fn undeclared_fvar<C: Core>(h: &mut MetaHost<C>, id: Ref) -> Expr {
@@ -1397,9 +1409,9 @@ mod tests {
 
     /// The words an `EXTERNAL_FIELDS` handle carries: its tag plus one and its fields.
     fn carried(o: O) -> [usize; 5] {
-        use lean_rt::native::{EXTERNAL_FIELDS_OFFSET, EXTERNAL_TAG_OFFSET};
-        let w = |off: usize| unsafe { *((o as *mut u8).add(off) as *const usize) };
-        [w(EXTERNAL_TAG_OFFSET), w(EXTERNAL_FIELDS_OFFSET), w(EXTERNAL_FIELDS_OFFSET + 8), w(EXTERNAL_FIELDS_OFFSET + 16), w(EXTERNAL_FIELDS_OFFSET + 24)]
+        use lean_rt::layout;
+        let w = |off: u64| unsafe { *((o as *mut u8).add(off as usize) as *const usize) };
+        [w(layout::EXTERNAL_TAG), w(layout::EXTERNAL_FIELDS), w(layout::EXTERNAL_FIELDS + 8), w(layout::EXTERNAL_FIELDS + 16), w(layout::EXTERNAL_FIELDS + 24)]
     }
 
     #[test]

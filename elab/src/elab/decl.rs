@@ -462,7 +462,8 @@ impl<C: Core> Elab<C> {
 
     /// Lean code's synchronous `addDecl` of `decls` that the kernel refused: `addAsAxiom`'s axiom published. A single
     /// declaration stays for elaboration (Lean's main environment has its preliminary constant), the module's constant
-    /// being the axiom; a mutual block's only constant is the axiom. Return the published name for the Lean environment.
+    /// being the axiom, which the kernel holds for it; a mutual block's only constant is the axiom. The refusal fails the
+    /// module only as the error Lean code logs. Return the published name for the Lean environment.
     pub(crate) fn publish_refused(&mut self, decls: Vec<(crate::env::Const, crate::modules::Exported)>) -> R<Option<Name>> {
         use crate::env::{Const, Kind};
         let names: Vec<Name> = decls.iter().map(|(c, _)| c.name).collect();
@@ -478,7 +479,10 @@ impl<C: Core> Elab<C> {
             self.publish_lean_const(c, export)?;
             let ty = self.m.st().persist(axiom.ty).expect("the persistent segment is full");
             let last = self.effects.consts.iter().rposition(|c| c.name == axiom.name).expect("the published declaration's entry");
-            self.effects.consts[last] = Const { ty, ..axiom };
+            let axiom = Const { ty, ..axiom };
+            self.effects.consts[last] = axiom.clone();
+            self.m.kernel_holds(axiom);
+            self.refused_consts.push(name);
         } else {
             self.publish_lean_const(axiom, crate::modules::Exported::AsIs)?;
         }
@@ -986,7 +990,7 @@ impl<C: Core> Elab<C> {
                                 self.m.set_lctx(lctx);
                                 if let Err(e) = r {
                                     let x = self.m.st_ref().names.display(id.ident_name().unwrap_or(Name::ANON));
-                                    let msg = match e { crate::meta::Ex::Error(m) => m.to_string(), other => format!("{other:?}") };
+                                    let msg = self.ex_text(&e);
                                     return err(format!("cannot update binder annotation of variable `{x}` to instance implicit:\n{msg}"));
                                 }
                             }

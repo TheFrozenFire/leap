@@ -27,6 +27,8 @@ if [ ! -x $H/.elan/bin/elan ]; then
   curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none --no-modify-path
 fi
 [ -d $H/.elan/toolchains/leanprover--lean4---v4.35.0 ] || $H/.elan/bin/elan toolchain install leanprover/lean4:v4.35.0
+# The default for a Lean process run outside a directory with a lean-toolchain file (one Lake spawns, say).
+$H/.elan/bin/elan default leanprover/lean4:v4.35.0 > /dev/null 2>&1
 # elan's proxies (lake, lean, ...) are hard links to elan, which a Boat disk restore can lose; elan runs as any of them
 # through a symlink too.
 for p in lake lean leanc leanchecker leanmake leanpkg; do [ -e $H/.elan/bin/$p ] || ln -s elan $H/.elan/bin/$p; done
@@ -70,6 +72,10 @@ export PATH=$H/.local/remote-bin:$H/.elan/bin:$H/.cargo/bin:/usr/local/bin:/usr/
 # Every build on a VM is for one target, whichever processor the VM runs on (elab/build.sh sets the same).
 export RUSTFLAGS=-Ctarget-cpu=x86-64-v3
 SH
+# A worker's own VM (OWN=1, remote-run's REMOTE_VM; marked by $H/.worker-vm) keeps its disk as the worker keeps it,
+# whatever setup runs on it, a pool lease's taken before the VM went to the worker included.
+[ "${OWN:-0}" != 1 ] || touch $H/.worker-vm
+[ ! -e $H/.worker-vm ] || exit 0
 # Disk, so that the shared data fits a `large` VM's 147 GB: the kernel's base files of older kernel ABIs untouched for
 # a day (the gate rebuilds a missing one) and file-build cache entries untouched for two days.
 (
@@ -122,6 +128,13 @@ PY
 # ~/code/leap-scratch's entries outside the shared data (job outputs, which remote-run copied back to the host, and
 # caches), ~/validate's outputs and this user's files in /tmp.
 free_gb() { df -BG --output=avail $H | tail -1 | tr -dc 0-9; }
+# Dependency term indexes of the LEXIDX02 format, which older binaries write and nothing removes, outlive the
+# snapshots they index (about 366 MB for each of a fixture build's); one is safe to remove while jobs run (a reader
+# keeps its mapping, a miss makes it again). Later formats' publishers remove their own stale indexes.
+magic=$(mktemp)
+printf LEXIDX02 > $magic
+find $H/leap-cache/term-index -maxdepth 1 -type f -mmin +20 -exec cmp -s -n 8 {} $magic \; -delete 2> /dev/null || true
+rm -f $magic
 # Not while another slot's job runs: its build reads cache artifacts nothing pins yet.
 if [ "$(free_gb)" -lt 45 ] && [ -d $H/rk-lake/artifacts ] && [ "${BUSY:-0}" != 1 ]; then
   (

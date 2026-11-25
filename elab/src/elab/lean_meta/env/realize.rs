@@ -15,6 +15,10 @@ pub(super) struct Scopes {
     expired: Rc<std::cell::RefCell<Vec<usize>>>,
     retired: Rc<std::cell::RefCell<Vec<Rc<Context>>>>,
     imported: FxHashMap<u32, State>,
+    /// The realization contexts of the module's constants the native elaborator declared, by constant: made on the first
+    /// `realizeValue` for one, as Lean's `enableRealizationsForConst` makes them when the declaration is added, and kept
+    /// with their memo for the rest of the module.
+    declared: FxHashMap<u32, State>,
     active: usize,
     invocation: usize,
     next_invocation: usize,
@@ -133,7 +137,7 @@ pub(super) struct View {
     forwarded_prefix: Option<usize>,
     forwarded_exts: Option<State>,
     added_at: BoundConstants,
-    consts: FxHashMap<u32, O>,
+    consts: FxHashMap<u32, (super::ConstVersion, O)>,
     dependency_layer: usize,
     layers_ready: bool,
     main_module: Option<ModuleId>,
@@ -170,14 +174,14 @@ impl Clone for View {
             applied: self.applied.clone(), found: self.found.clone(), checked_env: self.checked_env.clone(),
             record_layers: self.record_layers.clone(), layered_bases: self.layered_bases.clone(),
         };
-        for &s in out.consts.values() { inc(s); }
+        for &(_, s) in out.consts.values() { inc(s); }
         out
     }
 }
 
 impl Drop for View {
     fn drop(&mut self) {
-        for &s in self.consts.values() { dec(s); }
+        for &(_, s) in self.consts.values() { dec(s); }
     }
 }
 
@@ -209,6 +213,34 @@ impl View {
             applied: exts.applied.clone(), found: Default::default(), checked_env: None,
             record_layers: exts.record_layers.clone(), layered_bases: exts.layered_bases.clone(),
         }
+    }
+    /// Make this view's extension states the current ones and keep the current ones here: the extension states and
+    /// scope changes, the record bookkeeping, the import view they are of, and the environment objects made from them.
+    /// The constants view (the epochs, the bindings and the lookups made of them) stays: an environment object's
+    /// constants are its own, its epoch and bindings, and a constant it saw that left the engine since is a retired
+    /// form of its binding. Swapping again goes back.
+    pub(super) fn swap_extensions(&mut self, exts: &mut Exts) {
+        macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut exts.$f);)* } }
+        fields!(base, envs, forwarded_exts, dependency_layer, layers_ready, main_module, order, scoped_dependency_layer,
+            scoped_entries_layer, scope_log, scope_seen, initial, replay_local, record_module, visible, module_error, project,
+            carried, entries_layer, applied, record_layers, layered_bases);
+    }
+    /// Whether the current extension states (`swap_extensions`) are this view's, captured and not changed since.
+    pub(super) fn extensions_current(&self, exts: &Exts) -> bool {
+        let same = |a: &Option<Shared<FxHashMap<usize, bool>>>, b: &Option<Shared<FxHashMap<usize, bool>>>| match (a, b) {
+            (Some(a), Some(b)) => Shared::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        self.base.ptr_eq(&exts.base) && self.forwarded_exts == exts.forwarded_exts
+            && self.dependency_layer == exts.dependency_layer && self.layers_ready == exts.layers_ready
+            && self.main_module == exts.main_module && Shared::ptr_eq(&self.order, &exts.order) && self.scoped_dependency_layer == exts.scoped_dependency_layer
+            && self.scoped_entries_layer == exts.scoped_entries_layer && Shared::ptr_eq(&self.scope_log, &exts.scope_log)
+            && Shared::ptr_eq(&self.scope_seen, &exts.scope_seen) && Shared::ptr_eq(&self.initial, &exts.initial)
+            && Shared::ptr_eq(&self.replay_local, &exts.replay_local) && self.record_module == exts.record_module
+            && same(&self.visible, &exts.visible) && self.module_error == exts.module_error
+            && Shared::ptr_eq(&self.project, &exts.project) && Shared::ptr_eq(&self.carried, &exts.carried)
+            && self.entries_layer == exts.entries_layer && Shared::ptr_eq(&self.applied, &exts.applied)
+            && Shared::ptr_eq(&self.record_layers, &exts.record_layers) && Shared::ptr_eq(&self.layered_bases, &exts.layered_bases)
     }
     /// Whether the current view is this one, captured and not changed since.
     pub(super) fn is_current(&self, exts: &Exts) -> bool {
@@ -307,10 +339,14 @@ impl Scopes {
     pub(super) fn end_declaration(&mut self) { self.objects.end_declaration(); }
     pub(super) fn active(&self) -> usize { self.active }
     pub(super) fn finish_initializers(&mut self, module: Name) { self.imported.remove(&module.0); }
-    pub(super) fn end_module(&mut self) { self.objects.end_module(); }
+    pub(super) fn end_module(&mut self) {
+        self.objects.end_module();
+        self.declared.clear();
+    }
     pub(super) fn forget_imported(&mut self) {
         self.objects.end_declaration();
         self.imported.clear();
+        self.declared.clear();
     }
     pub(super) fn collect(&mut self) -> bool {
         let mut collected = false;
@@ -700,7 +736,7 @@ lean_rt::prim! {
         let out = context_lookup(rt, unsafe { ctor_get(env, 6) }, name)?;
         let enabled = !is_scalar(out);
         dec(out);
-        Ok(enabled as u8)
+        Ok((enabled || declared_realizes(rt, name)) as u8)
     }
 }
 
@@ -748,6 +784,45 @@ pub(super) fn modules_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> 
     with_scope(rt, id, |rt| Ok(lean_module_idx(rt, name)?.is_some() as u64))
 }
 
+/// Whether `name` (borrowed) is a constant of the module the native elaborator declared with a realization context
+/// (`Elab::can_realize_for`).
+fn declared_realizes<C: Core>(rt: &mut Rt<H<C>>, name: O) -> bool {
+    let n = native_name(&mut rt.host, name);
+    let e = rt.elab();
+    e.m.find(n).is_some() && e.can_realize_for(n)
+}
+
+/// `env` (borrowed) with the realization context of the module's natively declared constant `name` (borrowed) when its
+/// context map lacks one (owned), else none: the context's environment the frozen `env`, its options the caller's, its
+/// memo shared by every later `realizeValue` for `name`.
+fn with_declared_context<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<Option<O>> {
+    if with_environment(rt, env, |rt| lean_module_idx(rt, name))?.is_some() { return Ok(None); }
+    let map = unsafe { ctor_get(env, 6) };
+    let out = context_lookup(rt, map, name)?;
+    let present = !is_scalar(out);
+    dec(out);
+    if present || !declared_realizes(rt, name) { return Ok(None); }
+    let n = native_name(&mut rt.host, name);
+    let context = match rt.host.exts.realizations.declared.get(&n.0) {
+        Some(ctx) => ctx.0,
+        None => {
+            let saved = freeze(rt, env, false)?;
+            let opts = super::super::options::caller(rt)? as O;
+            let f = rt.host.fns.realization_helpers[1];
+            let empty = helper(rt, f, &[bx(0)])?;
+            let ref_ = unsafe { alloc_cell(REF, empty, bx(0)) };
+            let ctx = mk(0, &[saved, opts, ref_], 0);
+            rt.host.exts.realizations.declared.insert(n.0, State(ctx));
+            ctx
+        }
+    };
+    let f = rt.host.fns.realization_helpers[3];
+    for x in [map, name, context] { inc(x); }
+    let map = helper(rt, f, &[map, name, context])?;
+    let copy = unsafe { let c = copy_ctor(env); dec(ctor_get(c, 6)); ctor_set(c, 6, map); c };
+    Ok(Some(copy))
+}
+
 pub(super) fn value<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // Specialization can remove dictionaries; the environment, constant, key, action and world remain.
     // Closed values and internal lambdas share the specialization prefix, but are not cache calls.
@@ -767,9 +842,12 @@ pub(super) fn value<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let mut args = a.to_vec();
     args[key_index] = key as u64;
     args[action_index] = closure as u64;
+    let declared = with_declared_context(rt, env, a[a.len() - 4] as O)?;
+    if let Some(env) = declared { args[a.len() - 5] = env as u64; }
     // Lean selects the declaration-time context, owns the promise map, and resets the heartbeat count.
     let result = rt.fallback(&args);
     dec(key); dec(closure);
+    if let Some(env) = declared { dec(env); }
     result
 }
 
@@ -866,7 +944,7 @@ mod tests {
         for _ in 0..7 { exts.enter_constants_epoch(Name(2), exts.epoch(), &[]); }
         exts.added_at.insert(10, Binding::new(Name(2), 3, None), 7);
         exts.envs.insert(1, State(bx(11)));
-        exts.consts.insert(2, bx(12));
+        exts.consts.insert(2, (super::ConstVersion { kind: 2, ty: crate::expr::Expr(0), value: None }, bx(12)));
         let found = lean_rt::name::mk_name_str(bx(0), "found");
         exts.found.insert(found);
         let checked = State(mk_string("checked environment"));
@@ -881,7 +959,7 @@ mod tests {
         assert!(captured.found.is_empty());
         assert!(captured.checked_env.is_none());
         assert_eq!(exts.envs[&1].0, bx(11));
-        assert_eq!(exts.consts[&2], bx(12));
+        assert_eq!(exts.consts[&2].1, bx(12));
         assert!(exts.found.contains(found));
         dec(found);
         assert_eq!(exts.checked_env.as_ref().map(|s| s.object.0), Some(checked.0));
@@ -1032,7 +1110,7 @@ mod tests {
             let temporary = mk_string("isolated constant cache");
             inc(temporary);
             with_scope(rt, scope(frozen), |rt| {
-                assert!(rt.host.exts.consts.insert(u32::MAX, temporary).is_none());
+                assert!(rt.host.exts.consts.insert(u32::MAX, (super::ConstVersion { kind: 2, ty: crate::expr::Expr(0), value: None }, temporary)).is_none());
                 Ok(())
             }).unwrap();
             assert_eq!(unsafe { (*temporary).rc }, 1);

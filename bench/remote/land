@@ -13,17 +13,31 @@
 # a push rejected for another reason.
 # The whole script is one compound command, which bash reads in full before running it: an update of this file
 # (a pull, a merge) then cannot change what a running copy executes next.
+# It runs on the caller's own VM (REMOTE_VM, remote-run's), and refuses to run without one.
 {
 set -euo pipefail
+[ -n "${REMOTE_VM:-}" ] ||
+  { echo "land runs on your own VM: REMOTE_VM=<your VM> bench/remote/land (VM list in WORKER-RULES.md, 'Your VM')" >&2; exit 2; }
 remote=$(dirname "$(readlink -f "$0")")
 cd "$(git rev-parse --show-toplevel)"
 dirty=$(git status --porcelain)
 [ -z "$dirty" ] || { echo "land: commit or remove these first:"; echo "$dirty"; exit 1; } >&2
+# The fixture suite writes about 30 GB to /tmp: on one VM, the landings' suites run one at a time.
+fixtures=/home/agent/.remote-jobs/fixture-suite.lock
 sources='\.(rs|lean)$|(^|/)(Cargo\.(toml|lock)|build\.rs|lakefile\.(lean|toml)|lake-manifest\.json|lean-toolchain)$'
+# merge: merge origin/main into HEAD. A merge that fails leaves the checkout as it was: one that stopped on conflicts
+# is aborted, and tracked files changed since land began (land's checkout is clean then) stop it before merging.
 merge() {
+  local dirty
   git fetch -q origin
   checked=$(git rev-parse origin/main)
-  git merge -q --no-edit "$checked" || { echo "land: merging origin/main conflicts; resolve, commit and run land again" >&2; exit 1; }
+  dirty=$(git status --porcelain --untracked-files=no)
+  [ -z "$dirty" ] || { echo "land: these tracked files changed while land ran; check them, restore or commit them, and run land again:" >&2; echo "$dirty" >&2; exit 1; }
+  git merge -q --no-edit "$checked" || {
+    git merge --abort 2> /dev/null || true
+    echo "land: merging origin/main conflicts; the merge was aborted: merge origin/main yourself, resolve, commit and run land again" >&2
+    exit 1
+  }
 }
 check() {
   echo "land: checking that $(git rev-parse --short HEAD) compiles" >&2
@@ -47,7 +61,7 @@ tests_regressions() {
   echo "land: ${#failed[@]} tests failed; running them on main ${checked:0:12}" >&2
   base=$(mktemp -d /tmp/land-base.XXXXXX) base_log=$(mktemp)
   git worktree add -q --detach "$base" "$checked"
-  (cd "$base/elab" && REMOTE_EXCLUSIVE=1 "$remote/remote-run" cargo test --release -- --exact "${failed[@]}") > "$base_log" 2>&1 || true
+  (cd "$base/elab" && REMOTE_EXCLUSIVE=1 "$remote/remote-run" flock "$fixtures" cargo test --release -- --exact "${failed[@]}") > "$base_log" 2>&1 || true
   for t in "${failed[@]}"; do
     if grep -qxF "test $t ... FAILED" "$base_log"; then still+=("$t"); else regressed+=("$t"); fi
   done
@@ -55,7 +69,8 @@ tests_regressions() {
   rm -f "$base_log"
   [ "${#still[@]}" = 0 ] || echo "land: warning: these tests fail on main ${checked:0:12} too: ${still[*]}" >&2
   [ "${#regressed[@]}" = 0 ] || {
-    grep -E '^test .* FAILED$|panicked at' "$tests_log" | head -40
+    # A panic's message is on the line after its location.
+    grep -A1 -E '^test .* FAILED$|panicked at' "$tests_log" | grep -v '^--$' | head -60
     echo "land: these tests pass on main (or are new) and fail here: ${regressed[*]}; fix them and run land again" >&2
     return 1
   }
@@ -65,7 +80,7 @@ trap 'rm -f "$err" "$tests_log"; [ -z "${tests_pid:-}" ] || kill "$tests_pid" 2>
 merge
 check
 # remote-run itself is the background job, so that stopping it (land failing or interrupted) stops the tests' job.
-(cd elab && REMOTE_EXCLUSIVE=1 exec "$remote/remote-run" cargo test --release > "$tests_log" 2>&1) &
+(cd elab && REMOTE_EXCLUSIVE=1 exec "$remote/remote-run" flock "$fixtures" cargo test --release > "$tests_log" 2>&1) &
 tests_pid=$!
 guard
 wait "$tests_pid" || tests_regressions || exit 1

@@ -327,6 +327,7 @@ kinds! {
     conv_ext = "Lean.Parser.Tactic.Conv.ext",
     binder_ident = "Lean.binderIdent",
     conv_congr = "Lean.Parser.Tactic.Conv.congr",
+    conv_fun = "Lean.Parser.Tactic.Conv.fun",
     conv_rewrite = "Lean.Parser.Tactic.Conv.rewrite",
     conv_rw = "Lean.Parser.Tactic.Conv.convRw__",
     conv_erw = "Lean.Parser.Tactic.Conv.convErw__",

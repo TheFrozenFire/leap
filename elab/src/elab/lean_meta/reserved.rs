@@ -26,7 +26,7 @@ impl<C: Core> crate::elab::Elab<C> {
             Some((0..unsafe { array_size(names) }).map(|i| {
                 native_name(&mut rt.host, unsafe { array_get(names, i) })
             }).collect())
-        }).map_err(|lean_rt::interp::Trap(t)| crate::meta::Ex::error(t));
+        });
         drop(meta);
         Some(result)
     }
@@ -166,6 +166,77 @@ fn generate_eqns_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     }
 }
 
+/// `getEqnsFor? (declName)` in `MetaM`: the engine's `eqns_for`, which registers what it finds as the equation
+/// theorems `isEqnThm?` reads, for Lean callers as for native ones.
+fn get_eqns_for_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
+    if !super::file_build() {
+        return rt.fallback(a);
+    }
+    let name = native_name(&mut rt.host, a[0] as O);
+    let state = a[4] as O;
+    let env = unsafe { ctor_get(*cell_val(state), 0) };
+    if !super::env::engine_environment(env) || super::env::hidden(rt, env, name) {
+        return rt.fallback(a);
+    }
+    match realize(rt, a[3] as O, state, |e| e.eqns_for(name))? {
+        Ok(Some(names)) => {
+            let names: Vec<_> = names.into_iter().map(|name| lean_name(&mut rt.host, name)).collect();
+            let names = lean_rt::prims::array::mk_array(&names);
+            Ok(io_ok(super::env::some(names)) as u64)
+        }
+        Ok(None) => Ok(io_ok(bx(0)) as u64),
+        Err(e) => super::boundary::ex_error(rt, e),
+    }
+}
+
+/// `isEqnThm? (thmName)` (`opt`) or `isEqnThm (thmName)` with the Core state reference `a[cs]`: the definition whose
+/// registered equation theorem `thmName` is (`eqnsExt`'s `mapInv`, the engine's registry), in an environment the
+/// engine's `getEqnsFor?` serves; Lean's own reading otherwise.
+fn is_eqn_thm_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64], cs: usize, opt: bool) -> R<u64> {
+    let env = unsafe { ctor_get(*cell_val(a[cs] as O), 0) };
+    if !super::file_build() || !super::env::engine_environment(env) {
+        return rt.fallback(a);
+    }
+    let thm = native_name(&mut rt.host, a[0] as O);
+    let owner = rt.elab().is_eqn_thm(thm);
+    let r = if opt { owner.map_or(bx(0), |n| super::env::some(lean_name(&mut rt.host, n))) } else { bx(usize::from(owner.is_some())) };
+    Ok(io_ok(r) as u64)
+}
+
+lean_rt::prim! {
+    fn get_eqns_for[C: Core](rt: MetaHost<C>, name: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
+        super::owned(get_eqns_for_in(rt, &[name.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+    }
+}
+
+lean_rt::prim! {
+    /// `isEqnThm? (thmName : @&)` in `CoreM`.
+    fn is_eqn_thm_opt[C: Core](rt: MetaHost<C>, thm: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
+        super::owned(is_eqn_thm_in(rt, &[thm.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], 2, true))
+    }
+}
+
+lean_rt::prim! {
+    /// `isEqnThm?._redArg (thmName : @&) (csref : @&)`.
+    fn is_eqn_thm_opt_red[C: Core](rt: MetaHost<C>, thm: Ref, csref: Ref, _w: Erased) -> Obj {
+        super::owned(is_eqn_thm_in(rt, &[thm.raw() as u64, csref.raw() as u64, bx(0) as u64], 1, true))
+    }
+}
+
+lean_rt::prim! {
+    /// `isEqnThm (thmName : @&)` in `CoreM`.
+    fn is_eqn_thm_bool[C: Core](rt: MetaHost<C>, thm: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
+        super::owned(is_eqn_thm_in(rt, &[thm.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], 2, false))
+    }
+}
+
+lean_rt::prim! {
+    /// `isEqnThm._redArg (thmName : @&) (csref : @&)`.
+    fn is_eqn_thm_bool_red[C: Core](rt: MetaHost<C>, thm: Ref, csref: Ref, _w: Erased) -> Obj {
+        super::owned(is_eqn_thm_in(rt, &[thm.raw() as u64, csref.raw() as u64, bx(0) as u64], 1, false))
+    }
+}
+
 // `isReservedName (env) (name)`: a name the native elaborator reserves, or one Lean's registered predicates reserve.
 fn is_reserved_name_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     let name = native_name(&mut rt.host, a[1] as O);
@@ -217,4 +288,9 @@ pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     rt.over_typed("Lean.Meta.getConstUnfoldEqnFor?", get_const_unfold_eqn_for::<C>());
     rt.over_typed("Lean.Meta.getUnfoldEqnFor?", get_unfold_eqn_for::<C>());
     rt.over_typed("_private.Lean.Elab.PreDefinition.Eqns.0.Lean.Elab.Eqns.getEqnsFor?", generate_eqns::<C>());
+    rt.over_typed("Lean.Meta.getEqnsFor?", get_eqns_for::<C>());
+    rt.over_typed("Lean.Meta.isEqnThm?", is_eqn_thm_opt::<C>());
+    rt.over_typed("Lean.Meta.isEqnThm?._redArg", is_eqn_thm_opt_red::<C>());
+    rt.over_typed("Lean.Meta.isEqnThm", is_eqn_thm_bool::<C>());
+    rt.over_typed("Lean.Meta.isEqnThm._redArg", is_eqn_thm_bool_red::<C>());
 }

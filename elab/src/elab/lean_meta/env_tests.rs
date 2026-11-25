@@ -166,7 +166,7 @@ fn tag_attributes_match_lean_for_present_absent_and_local_names() {
 
 #[test]
 #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
-fn grind_attributes_admit_visible_realizations_only() {
+fn grind_attributes_refuse_hidden_realizations() {
     std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(check_attribute_declarations).unwrap().join().unwrap();
 }
 
@@ -202,8 +202,8 @@ fn check_attribute_declarations() {
     let args = [decl as u64, bx(0) as u64, bx(0) as u64, state as u64, bx(0) as u64];
     rt.host.adds_native = Some("grind".into());
     rt.host.command = true;
-    // Neither an ordinary attribute addition nor a realization for a hidden current declaration is admitted.
-    for context in [vec![], vec![None], vec![Some(parent), None]] {
+    // A realization for a declaration the current command hides is the native elaborator's.
+    for context in [vec![None], vec![Some(parent), None]] {
         rt.host.realizing = context;
         let result = add_decl_in(rt, &args).unwrap() as O;
         assert_eq!(unsafe { tag(result) }, 1);
@@ -290,7 +290,7 @@ fn reset_releases_auxiliary_constant_objects_and_keeps_imported_constant_version
     let imported = mk_string("imported constant");
     let mut exts = Exts::default();
     inc(local);
-    exts.consts.insert(1, local);
+    exts.consts.insert(1, (ConstVersion { kind: 2, ty: crate::expr::Expr(0), value: None }, local));
     exts.imported_consts.insert((2, false), imported);
     exts.forget_terms();
     assert!(exts.consts.is_empty());
@@ -517,4 +517,140 @@ fn restoring_a_view_keeps_the_epochs_of_the_branch_it_drops() {
     let resumed = exts.enter_constants_epoch(module, dropped_tip, &[(Name(14), None)]);
     assert!(exts.sees_epoch(resumed, dropped) && exts.sees_epoch(resumed, base) && !exts.sees_epoch(resumed, after));
     assert!(!exts.sees_epoch(after, dropped) && exts.sees_epoch(after, base));
+}
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn a_pinned_diagnostic_environment_takes_the_records_its_states_had_not() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| check_diagnostic_records(false)).unwrap().join().unwrap();
+}
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn a_version_takes_the_records_of_extensions_outside_the_module_states() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| check_diagnostic_records(true)).unwrap().join().unwrap();
+}
+
+/// A record logged after a diagnostic pinned the module's states reads in its environment: logged before the pin, which
+/// the pinned state had not taken yet, or, with `outside`, after it while the module has no state of the extension.
+fn check_diagnostic_records(outside: bool) {
+    type Native = crate::meta::Meta;
+    super::super::set_imports(&["Lean".into()]);
+    let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
+    let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+    elab.in_file = true;
+    layer.rt.host.set_test_elab(&mut elab);
+    let rt = &mut layer.rt;
+    let module = rt.elab().module;
+    let is_aux = super::super::fun(rt, "Lean.isAuxRecursor");
+    let recursor = |rt: &mut Rt<H<Native>>, name: &str| {
+        let name = rt.elab().m.st().names.of(name);
+        crate::record::Record::Tag(crate::record::Tag::AuxRecursor, name)
+    };
+    let log = |rt: &mut Rt<H<Native>>, r: &crate::record::Record| {
+        let name = rt.elab().m.st_ref().names.display(module).to_string();
+        super::super::log_record(|| name, r, crate::record::MODULE_LAYER);
+    };
+    let holds = |rt: &mut Rt<H<Native>>, env: O, name: &str| {
+        let name = lean_rt::images::mk_name(name);
+        let held = rt.call_borrowing(is_aux, &[env as u64, name as u64]).unwrap();
+        dec(name);
+        held
+    };
+    // The module's state of `auxRecExt`, built.
+    let env_root = environment(rt, module).unwrap();
+    let absent = holds(rt, env_root.0, "DiagnosticRecords.absent");
+    let early = recursor(rt, "DiagnosticRecords.early");
+    let late = recursor(rt, "DiagnosticRecords.late");
+    if !outside { log(rt, &early); }
+    let pinned = capture_diagnostic_environment(rt, module).unwrap();
+    assert!(pinned.base.is_some());
+    let env = own_diagnostic_environment(rt, pinned, module, &[]).unwrap();
+    if outside {
+        let i = rt.host.exts.applied.keys().copied().find(|&i| {
+            let p = rt.host.exts.applied[&i].0;
+            lean_rt::name::name_string(unsafe { ctor_get(p, 1) }) == "Lean.auxRecExt"
+        }).expect("the module's state of auxRecExt");
+        let (p, _) = rt.host.exts.applied.remove(&i).unwrap();
+        dec(p);
+        rt.host.exts.base.remove(&i);
+        log(rt, &late);
+    }
+    let name = if outside { "DiagnosticRecords.late" } else { "DiagnosticRecords.early" };
+    let in_diagnostic = holds(rt, env.0, name);
+    let module_env = environment(rt, module).unwrap();
+    let present = holds(rt, module_env.0, name);
+    assert_ne!(present, absent);
+    assert_eq!(in_diagnostic, present, "{name} in the diagnostic's environment");
+    rt.host.set_test_elab(std::ptr::null_mut());
+}
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn a_version_takes_records_after_the_registry_replaces_the_extension_descriptor() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(check_replaced_descriptor).unwrap().join().unwrap();
+}
+
+/// A version's state of an extension takes the module's records with the extension's descriptor after the registry of
+/// persistent extensions replaced the descriptor and released the one a version took records with before.
+fn check_replaced_descriptor() {
+    type Native = crate::meta::Meta;
+    super::super::set_imports(&["Lean".into()]);
+    let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
+    let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+    elab.in_file = true;
+    layer.rt.host.set_test_elab(&mut elab);
+    let rt = &mut layer.rt;
+    let module = rt.elab().module;
+    let is_aux = super::super::fun(rt, "Lean.isAuxRecursor");
+    let log = |rt: &mut Rt<H<Native>>, name: &str| {
+        let name = rt.elab().m.st().names.of(name);
+        let r = crate::record::Record::Tag(crate::record::Tag::AuxRecursor, name);
+        let module = rt.elab().m.st_ref().names.display(module).to_string();
+        super::super::log_record(|| module, &r, crate::record::MODULE_LAYER);
+    };
+    let holds = |rt: &mut Rt<H<Native>>, env: O, name: &str| {
+        let name = lean_rt::images::mk_name(name);
+        let held = rt.call_borrowing(is_aux, &[env as u64, name as u64]).unwrap();
+        dec(name);
+        held
+    };
+    // The registry's descriptor of extension `i` replaced by a copy only the registry holds, and the registry's array
+    // before released.
+    let replace = |rt: &mut Rt<H<Native>>, i: usize| unsafe {
+        let r = rt.call(rt.host.fns.pexts_ref, &[]).unwrap() as O;
+        let registry = *cell_val(r);
+        let k = (0..array_size(registry)).find(|&k| ext_idx(ctor_get(array_get(registry, k), 0)) == i).expect("the descriptor");
+        let old = array_get(registry, k);
+        let fields: Vec<O> = (0..ctor_num_objs(old)).map(|f| { let o = ctor_get(old, f); inc(o); o }).collect();
+        let copy = mk(tag(old), &fields, 0);
+        inc(registry);
+        let next = lean_rt::prims::array::exclusive(registry, 0);
+        assert_ne!(next, registry);
+        dec(*array_data(next).add(k));
+        *array_data(next).add(k) = copy;
+        *cell_val(r) = next;
+        dec(registry);
+        // The registry the extensions' descriptors are read from now, which releases the one before.
+        assert_eq!(persistent_ext(rt, i).unwrap(), Some(copy));
+    };
+    let env_root = environment(rt, module).unwrap();
+    let absent = holds(rt, env_root.0, "DescriptorRecords.absent");
+    let i = rt.host.exts.applied.keys().copied().find(|&i| {
+        lean_rt::name::name_string(unsafe { ctor_get(rt.host.exts.applied[&i].0, 1) }) == "Lean.auxRecExt"
+    }).expect("the module's state of auxRecExt");
+    replace(rt, i);
+    let pinned = capture_diagnostic_environment(rt, module).unwrap();
+    let env = own_diagnostic_environment(rt, pinned, module, &[]).unwrap();
+    // The version's state, not the module's, takes the records.
+    let (p, _) = rt.host.exts.applied.remove(&i).unwrap();
+    dec(p);
+    rt.host.exts.base.remove(&i);
+    log(rt, "DescriptorRecords.first");
+    let first = holds(rt, env.0, "DescriptorRecords.first");
+    assert_ne!(first, absent);
+    replace(rt, i);
+    log(rt, "DescriptorRecords.second");
+    assert_eq!(holds(rt, env.0, "DescriptorRecords.second"), first);
+    rt.host.set_test_elab(std::ptr::null_mut());
 }

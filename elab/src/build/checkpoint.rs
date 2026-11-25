@@ -25,7 +25,12 @@ impl Stripe {
         let count = count.parse().expect("stripe count");
         assert!(index < count, "stripe index must be below count");
         let dir = std::env::var_os("LEAP_BUILD_CHECKPOINTS").expect("shared module checkpoint directory").into();
-        Some(Self { dir, index, count, restores: Default::default() })
+        Some(Self::lane(dir, index, count))
+    }
+
+    /// Lane `index` of `count` sharing the checkpoints in `dir`.
+    pub(super) fn lane(dir: PathBuf, index: usize, count: usize) -> Self {
+        Self { dir, index, count, restores: Default::default() }
     }
 
     /// The lane's plan: every selected module in build order (the imports it plans views and the meta layer for), and
@@ -35,7 +40,7 @@ impl Stripe {
         (order, Lane::new(self, layout, selected, project))
     }
 
-    fn published(&self, k: usize) -> bool { self.dir.join(k.to_string()).join("status.json").is_file() }
+    fn published(&self, k: usize) -> bool { published(&self.dir, k) }
 
     /// Claim module `k` for this lane: false when another lane has.
     fn claim(&self, k: usize) -> bool {
@@ -48,6 +53,30 @@ impl Stripe {
 
     fn claimed_by(&self, k: usize) -> Option<usize> {
         fs::read_to_string(self.dir.join(format!("claim-{k}"))).ok()?.trim().parse().ok()
+    }
+
+    /// Whether lane `i` ended for good, or retired: it builds nothing more, and holds no claim.
+    fn gone(&self, i: usize) -> bool { self.dir.join(format!("gone-{i}")).exists() }
+
+    /// Mark this lane gone, which wakes the others.
+    fn mark_gone(&self) {
+        fs::write(self.dir.join(format!("gone-{}", self.index)), "").expect("mark a lane gone");
+    }
+
+    /// This lane ended for good, as its supervisor saw: publish `failed`, the status row of the module it ended in
+    /// (`(k, row)`), release its other claims, which the other lanes then take, and mark it gone, so that no lane waits
+    /// for it.
+    pub(super) fn abandon(&self, failed: Option<(usize, Value)>) {
+        if let Some((k, row)) = failed && !self.published(k) {
+            self.publish(k, &row);
+        }
+        for entry in fs::read_dir(&self.dir).expect("lane checkpoints").flatten() {
+            let Some(k) = entry.file_name().to_str().and_then(|n| n.strip_prefix("claim-")?.parse::<usize>().ok()) else { continue };
+            if self.claimed_by(k) == Some(self.index) && !self.published(k) {
+                fs::remove_file(entry.path()).expect("release a claim");
+            }
+        }
+        self.mark_gone();
     }
 
     /// The store of the build's artifacts.
@@ -146,13 +175,70 @@ impl Stripe {
     }
 
     /// Publish module `k`'s status row, which names its artifact when it is built.
-    pub(super) fn publish(&self, k: usize, row: &Value) {
-        let staging = self.dir.join(format!(".{k}"));
-        if staging.exists() { fs::remove_dir_all(&staging).expect("discard an incomplete checkpoint"); }
-        fs::create_dir(&staging).expect("stage module checkpoint");
-        fs::write(staging.join("status.json"), format!("{row}\n")).expect("write checkpoint status");
-        fs::rename(staging, self.dir.join(k.to_string())).expect("publish module checkpoint");
+    pub(super) fn publish(&self, k: usize, row: &Value) { publish(&self.dir, k, row) }
+
+    pub(super) fn index(&self) -> usize { self.index }
+}
+
+fn published(dir: &Path, k: usize) -> bool { dir.join(k.to_string()).join("status.json").is_file() }
+
+/// Publish module `k`'s status row in the checkpoints `dir`.
+fn publish(dir: &Path, k: usize, row: &Value) {
+    let staging = dir.join(format!(".{k}"));
+    if staging.exists() { fs::remove_dir_all(&staging).expect("discard an incomplete checkpoint"); }
+    fs::create_dir(&staging).expect("stage module checkpoint");
+    fs::write(staging.join("status.json"), format!("{row}\n")).expect("write checkpoint status");
+    fs::rename(staging, dir.join(k.to_string())).expect("publish module checkpoint");
+}
+
+/// Once every lane of a build ended: publish `row(name)` for each selected module (by build index) that no lane
+/// published, so that the build has a status row for every module.
+pub(super) fn publish_unbuilt(dir: &Path, names: &[String], selected: &[bool], row: impl Fn(&str) -> Value) {
+    for (k, name) in names.iter().enumerate() {
+        if selected[k] && !published(dir, k) { publish(dir, k, &row(name)); }
     }
+}
+
+/// The memory a lane needs to start a module (see [`admits`]): a build near its memory limit holds lanes back rather than
+/// have the kernel kill one.
+const ADMISSION_MARGIN: u64 = 1 << 30;
+/// How often a lane held back for memory looks again.
+const ADMISSION_POLL: Duration = Duration::from_millis(250);
+/// How long a lane other than lane 0 stays held back, with at most one other lane building, before it retires and gives
+/// its memory back: memory that stays short without the modules of several lanes in flight is the lanes' retained
+/// memory, and the build goes on in fewer lanes.
+const RETIRE_AFTER: Duration = Duration::from_secs(30);
+
+/// What a lane does about the next module it could start, by the build's memory.
+enum Admission { Start, Wait, Retire }
+
+/// The memory the build can still take: the system's available memory, within the limit of each cgroup it runs in (its
+/// headroom there counts the inactive file pages, which the kernel reclaims first).
+fn available_memory() -> u64 {
+    let meminfo = fs::read_to_string("/proc/meminfo").expect("read /proc/meminfo");
+    let mut available = meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.split_whitespace().next()?.parse::<u64>().ok())
+        .expect("MemAvailable") * 1024;
+    let cgroup = fs::read_to_string("/proc/self/cgroup").expect("read /proc/self/cgroup");
+    let mut dir = Path::new("/sys/fs/cgroup").join(cgroup.trim().split_once("::").expect("a cgroup v2 path").1.trim_start_matches('/'));
+    loop {
+        let read = |f: &str| fs::read_to_string(dir.join(f)).ok();
+        if let (Some(max), Some(current), Some(stat)) = (read("memory.max"), read("memory.current"), read("memory.stat"))
+            && let (Ok(max), Ok(current)) = (max.trim().parse::<u64>(), current.trim().parse::<u64>())
+        {
+            let inactive_file = stat.lines().find_map(|l| l.strip_prefix("inactive_file ")?.parse::<u64>().ok()).unwrap_or(0);
+            available = available.min((max + inactive_file).saturating_sub(current));
+        }
+        if !dir.pop() || dir == Path::new("/sys/fs") { return available; }
+    }
+}
+
+/// Whether lane `index` starts a module, with `available` memory, the lanes `gone` and the other lanes `building` one:
+/// with [`ADMISSION_MARGIN`] available; with less, only the first lane not gone and only while no other lane builds,
+/// so that the build goes on one module at a time whatever its memory. A lane holds no unpublished claim while it
+/// waits, and the first lane not gone always runs (its supervisor forks it again after a crash, and marks it gone when
+/// it ends for good, which makes the next lane the first).
+fn admits(index: usize, available: u64, gone: &[bool], building: &std::collections::BTreeSet<usize>) -> bool {
+    available >= ADMISSION_MARGIN || building.is_empty() && (0..gone.len()).find(|&i| !gone[i]) == Some(index)
 }
 
 /// One lane's share of a build with others: it claims the ready module with the longest remaining import path, then
@@ -173,6 +259,12 @@ pub(super) struct Lane {
     claimed: Vec<bool>,
     /// Wakes the lane when another lane claims or publishes a module.
     watch: Watch,
+    /// The lanes known gone: those only ever become gone.
+    gone: Vec<bool>,
+    /// Whether the lane is held back for memory, which it reported.
+    held: bool,
+    /// Since when it is held back with at most one other lane building.
+    starved: Option<std::time::Instant>,
 }
 
 /// An inotify watch on the checkpoint directory for created claims and published modules.
@@ -196,10 +288,11 @@ impl Watch {
         while unsafe { libc::read(std::os::fd::AsRawFd::as_raw_fd(&self.0), buf.as_mut_ptr().cast(), buf.len()) } > 0 {}
     }
 
-    /// Block until an event arrives after the last drain.
-    fn wait(&self) {
+    /// Block until an event arrives after the last drain, or `timeout` passes.
+    fn wait(&self, timeout: Option<Duration>) {
         let mut pfd = libc::pollfd { fd: std::os::fd::AsRawFd::as_raw_fd(&self.0), events: libc::POLLIN, revents: 0 };
-        while unsafe { libc::poll(&mut pfd, 1, -1) } < 0 {
+        let timeout = timeout.map_or(-1, |t| t.as_millis() as libc::c_int);
+        while unsafe { libc::poll(&mut pfd, 1, timeout) } < 0 {
             let err = std::io::Error::last_os_error();
             assert_eq!(err.kind(), std::io::ErrorKind::Interrupted, "poll checkpoint watch: {err}");
         }
@@ -223,7 +316,7 @@ impl Lane {
         }
         let mut lane = Lane { selected: selected.to_vec(), priority, owned: vec![false; n], local: vec![false; n],
             queue: Default::default(), deps: layout.deps, imports, published: vec![false; n], claimed: vec![false; n],
-            watch: Watch::new(&stripe.dir) };
+            watch: Watch::new(&stripe.dir), gone: vec![false; stripe.count], held: false, starved: None };
         // A restarted lane takes back the modules it claimed and has not published.
         for k in layout.deps..n {
             if selected[k] && !stripe.published(k) && stripe.claimed_by(k) == Some(stripe.index) { lane.enqueue(k); }
@@ -248,11 +341,17 @@ impl Lane {
         self.queue.push_back(k);
     }
 
-    /// The next module to restore or build, waiting for other lanes' checkpoints; none once every module is published.
+    /// The next module to restore or build, waiting for other lanes' checkpoints; none once every module is published, or
+    /// when the lane retires for want of memory.
     pub(super) fn next(&mut self, stripe: &Stripe) -> Option<usize> {
         loop {
             if let Some(k) = self.queue.pop_front() { return Some(k); }
             self.watch.drain();
+            // A lane gone releases its claims: what this lane knew claimed may be free again.
+            if (0..stripe.count).any(|i| !self.gone[i] && stripe.gone(i)) {
+                for i in 0..stripe.count { self.gone[i] = stripe.gone(i); }
+                self.claimed.fill(false);
+            }
             let mut best: Option<usize> = None;
             let mut unfinished = false;
             for k in self.deps..self.selected.len() {
@@ -262,12 +361,47 @@ impl Lane {
                 if best.is_none_or(|b| self.priority[k] > self.priority[b]) { best = Some(k); }
             }
             match best {
-                Some(k) if stripe.claim(k) => self.enqueue(k),
-                Some(k) => self.claimed[k] = true,
-                None if unfinished => self.watch.wait(),
+                Some(k) => match self.admission(stripe) {
+                    Admission::Start => if stripe.claim(k) { self.enqueue(k) } else { self.claimed[k] = true },
+                    Admission::Wait => self.watch.wait(Some(ADMISSION_POLL)),
+                    // A lane holds no unpublished claim here: what it built, the others restore.
+                    Admission::Retire => {
+                        eprintln!("lane {} retires: the build's memory stayed short for {} s with at most one other lane building",
+                            stripe.index, RETIRE_AFTER.as_secs());
+                        stripe.mark_gone();
+                        return None;
+                    }
+                },
+                None if unfinished => self.watch.wait(None),
                 None => return None,
             }
         }
+    }
+
+    /// Whether the lane starts a module ([`admits`]), waits, or retires after [`RETIRE_AFTER`] held back with at most
+    /// one other lane building, unless it is the first lane not gone, which never retires.
+    fn admission(&mut self, stripe: &Stripe) -> Admission {
+        let available = available_memory();
+        let mut building: std::collections::BTreeSet<usize> = (self.deps..self.selected.len())
+            .filter(|&j| self.selected[j] && !self.is_published(stripe, j))
+            .filter_map(|j| stripe.claimed_by(j)).collect();
+        building.retain(|&i| i != stripe.index && !self.gone[i]);
+        if admits(stripe.index, available, &self.gone, &building) {
+            self.held = false;
+            self.starved = None;
+            return Admission::Start;
+        }
+        if !self.held {
+            eprintln!("lane {} holds back: {:.2} GiB of memory available", stripe.index, available as f64 / f64::from(1 << 30));
+            self.held = true;
+        }
+        if building.len() > 1 {
+            self.starved = None;
+            return Admission::Wait;
+        }
+        let since = *self.starved.get_or_insert_with(std::time::Instant::now);
+        let first = (0..stripe.count).find(|&i| !self.gone[i]);
+        if first != Some(stripe.index) && since.elapsed() >= RETIRE_AFTER { Admission::Retire } else { Admission::Wait }
     }
 
     fn is_published(&mut self, stripe: &Stripe, k: usize) -> bool {
@@ -278,5 +412,23 @@ impl Lane {
     fn is_claimed(&mut self, stripe: &Stripe, k: usize) -> bool {
         self.claimed[k] = self.claimed[k] || stripe.claimed_by(k).is_some();
         self.claimed[k]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Short of memory, the first lane not gone builds alone: when lane 0 ended for good, lane 1 takes over.
+    #[test]
+    fn the_first_lane_not_gone_builds_alone_short_of_memory() {
+        let none = std::collections::BTreeSet::new();
+        let low = ADMISSION_MARGIN - 1;
+        assert!(admits(0, low, &[false, false, false], &none));
+        assert!(!admits(1, low, &[false, false, false], &none));
+        assert!(admits(1, low, &[true, false, false], &none));
+        assert!(!admits(2, low, &[true, false, false], &none));
+        assert!(!admits(1, low, &[true, false, false], &[2].into()));
+        assert!(admits(2, ADMISSION_MARGIN, &[false, false, false], &[0, 1].into()));
     }
 }

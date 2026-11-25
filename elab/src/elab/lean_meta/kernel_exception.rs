@@ -206,7 +206,7 @@ fn release<C: Core>(rt: &mut Rt<H<C>>, r: Read) {
     rt.elab().m.set_lctx(r.saved);
     rt.elab().m.truncate_aux(r.aux);
     for n in r.provisional {
-        if let Some(o) = rt.host.exts.consts.remove(&n.0) {
+        if let Some((_, o)) = rt.host.exts.consts.remove(&n.0) {
             dec(o);
         }
     }
@@ -321,13 +321,13 @@ pub(super) fn kernel_error<C: Core>(rt: &mut Rt<H<C>>, rep: Option<&Report>, tex
 pub(in crate::elab) fn log_refusal<C: Core>(e: &mut crate::elab::Elab<C>, reference: &crate::syntax::Syntax, rep: &Report) -> crate::meta::R<()> {
     let mut meta = super::Meta::enter(e).expect("a file build's meta layer");
     let rt = &mut meta.rt;
-    let result = (|| -> R<()> {
+    let result = (|| -> crate::meta::R<()> {
         let r = read(rt, rep);
         let lctx_native = rt.elab().m.lctx();
-        let out = (|| {
+        let out = (|| -> crate::meta::R<()> {
             let module = rt.elab().module;
-            let env_root = env::environment(rt, module)?;
-            let lctx = env::State::retain(state::lean_lctx(rt, lctx_native)?);
+            let env_root = env::environment(rt, module).map_err(crate::meta::Ex::trap)?;
+            let lctx = env::State::retain(state::lean_lctx(rt, lctx_native).map_err(crate::meta::Ex::trap)?);
             let lean_exprs: Vec<O> = r.exprs.iter().map(|&x| handles::expr(&mut rt.host, x).into_raw()).collect();
             let lean_names: Vec<O> = r.name.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
             let (exprs, names) = (env::State(lean_rt::prims::array::mk_array(&lean_exprs)), env::State(lean_rt::prims::array::mk_array(&lean_names)));
@@ -342,7 +342,7 @@ pub(in crate::elab) fn log_refusal<C: Core>(e: &mut crate::elab::Elab<C>, refere
         out
     })();
     drop(meta);
-    result.map_err(|lean_rt::interp::Trap(text)| crate::meta::Ex::error(text))
+    result
 }
 
 #[cfg(test)]
