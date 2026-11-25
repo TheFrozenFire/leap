@@ -301,6 +301,13 @@ fn structure_handlers_take_their_command_records() {
     assert!(reason.starts_with("Type mismatch") && !reason.contains("meta layer"), "{reason}");
 }
 
+/// A command that gives a simp set two simprocs runs Lean's handler twice; the second run's records leave out the
+/// first one's simproc, logged in the same command, whose entry carries the simproc as the extension's state adds it.
+#[test]
+fn two_simprocs_in_one_command() {
+    check_project(&[("CompPoly", include_str!("fixtures/two_simprocs_one_command.lean"))]);
+}
+
 #[test]
 fn declarations_compile_in_their_own_module() {
     let project = check_project(&[

@@ -2255,6 +2255,12 @@ def scopedEntries {α β σ} [Inhabited σ] (ext : ScopedEnvExtension α β σ) 
     ModuleEntries (ScopedEnvExtension.Entry α) :=
   .ofList (ext.ext.getState env).newEntries
 
+/-- The entry of the current module's entries (`scopedEntries`) that scoped extension `ext`'s state adds for its entry
+`e` (`ScopedEnvExtension.addEntryFn`): a simproc extension's entry carries the simproc, its module entry does not. -/
+def scopedModuleEntry {α β σ} (ext : ScopedEnvExtension α β σ) : ScopedEnvExtension.Entry β → ScopedEnvExtension.Entry α
+  | .global b => .global (ext.descr.toOLeanEntry b)
+  | .scoped ns b => .scoped ns (ext.descr.toOLeanEntry b)
+
 /-- The simp sets, `norm_cast`'s three simp sets among them. -/
 def simpSets : IO (Array (Name × SimpExtension)) := do
   let sets := (← simpExtensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1)
@@ -3047,11 +3053,12 @@ the records logged since the command began, native work's and those earlier fram
 all its others. `held` holds those of them whose records `env` holds (an environment Lean code kept from before some
 were logged, a message's, holds fewer), interleaved with Lean code's entries in the order they were made, after the
 others `env₀` has. Lean code's entries are `env`'s beyond those others, without one entry of the same record for each
-held one. -/
+held one. `ofEntry` is the module entry the extension's state adds for a record's entry (`RecordEntry.entry`). -/
 unsafe def addedRecords {α} (recent held : Array RecordEntry) (ext : Name) (e₀ e : ModuleEntries α)
+    (ofEntry : EnvExtensionEntry → α)
     (records : List α → IO (Array (String × Array RecordEntry))) : IO (Array (String × Array RecordEntry)) := do
   let ofExt (rs : Array RecordEntry) : List α :=
-    rs.toList.filterMap fun r => if r.ext == ext then some (unsafeCast r.entry) else none
+    rs.toList.filterMap fun r => if r.ext == ext then some (ofEntry r.entry) else none
   let (recent, held) := (ofExt recent, ofExt held)
   let n := recent.length
   let mut out ← records (e.top (e.size + n - e₀.size))
@@ -3075,10 +3082,11 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
   -- The records Lean code added to scoped extension `ext` and to the persistent extension named `n`.
   let scopedRecords {α β σ} [Inhabited σ] (ext : ScopedEnvExtension α β σ)
       (records : List (ScopedEnvExtension.Entry α) → IO (Array (String × Array RecordEntry))) :=
-    addedRecords recent held ext.ext.name (scopedEntries ext env₀) (scopedEntries ext env) records
+    addedRecords recent held ext.ext.name (scopedEntries ext env₀) (scopedEntries ext env)
+      (fun r => scopedModuleEntry ext (unsafeCast r)) records
   let persistentRecords (n : Name) (records : List EnvExtensionEntry → IO (Array (String × Array RecordEntry))) := do
     let (e₀, e) ← persistentEntries env₀ env n
-    addedRecords recent held n e₀ e records
+    addedRecords recent held n e₀ e id records
   for (attr, ext) in ← simpSets do
     unless changed.contains ext.ext.name do continue
     out := out ++ (← scopedRecords ext fun es => return es.toArray.map fun entry =>
@@ -3096,7 +3104,7 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
         ("keys", toJson (e.keys.map keyToString)), ("scope", scope)], #[⟨ext.ext.name, unsafeCast added⟩]))
   if changed.contains classExtension.name then
     out := out ++ (← addedRecords recent held classExtension.name (.ofList (classExtension.getEntries env₀))
-      (.ofList (classExtension.getEntries env)) fun es => return es.toArray.map fun entry =>
+      (.ofList (classExtension.getEntries env)) unsafeCast fun es => return es.toArray.map fun entry =>
         (record [("class", nameToJson entry.name), ("outParams", toJson entry.outParams),
           ("outLevelParams", toJson entry.outLevelParams)], #[recordEntry classExtension.name entry]))
   if changed.contains Rfl.reflExt.ext.name then
