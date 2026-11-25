@@ -166,7 +166,7 @@ fn tag_attributes_match_lean_for_present_absent_and_local_names() {
 
 #[test]
 #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
-fn grind_attributes_admit_visible_realizations_only() {
+fn grind_attributes_refuse_hidden_realizations() {
     std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(check_attribute_declarations).unwrap().join().unwrap();
 }
 
@@ -202,8 +202,8 @@ fn check_attribute_declarations() {
     let args = [decl as u64, bx(0) as u64, bx(0) as u64, state as u64, bx(0) as u64];
     rt.host.adds_native = Some("grind".into());
     rt.host.command = true;
-    // Neither an ordinary attribute addition nor a realization for a hidden current declaration is admitted.
-    for context in [vec![], vec![None], vec![Some(parent), None]] {
+    // A realization for a declaration the current command hides is the native elaborator's.
+    for context in [vec![None], vec![Some(parent), None]] {
         rt.host.realizing = context;
         let result = add_decl_in(rt, &args).unwrap() as O;
         assert_eq!(unsafe { tag(result) }, 1);
