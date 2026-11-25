@@ -35,6 +35,7 @@ opaque=(
   leap_kernel::ingest::lines
   leap_kernel::parse::_::submit
   leap_kernel::parse::_::finish
+  leap_kernel::parse::checkers
   leap_kernel::snapshot
   leap_kernel::snapshot::create
   leap_kernel::snapshot::write
@@ -64,7 +65,6 @@ cd "$kernel"
   --exclude=leap_kernel::parse::artifact::io \
   --exclude=leap_kernel::parse::views::bootstrap \
   --exclude=leap_kernel::parse::trusted \
-  --exclude=leap_kernel::parse::checkers \
   "${opaque[@]/#/--opaque=}" --include=core::result::_::and_then --dest-file "$llbc"
 # Aeneas translates the function bodies sequentially: in parallel the translation takes several
 # times longer.

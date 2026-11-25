@@ -193,7 +193,7 @@ pub struct Input {
     threads: NonZeroUsize,
     jobs: Vec<Job>,
     /// The outcomes of the workers of the batch being checked.
-    pending: Vec<std::sync::mpsc::Receiver<Outcome>>,
+    pending: Vec<checkers::Handle<Outcome>>,
     large_checking_release: bool,
     /// Value stores kept from batch to batch, one per worker.
     stores: Vec<Store>,
@@ -1266,7 +1266,7 @@ impl Input {
     fn finish(&mut self) -> Result<()> {
         let mut result = crate::verified_driver::Results::default();
         for handle in std::mem::take(&mut self.pending) {
-            match handle.recv() {
+            match handle.wait() {
                 Ok((r, store, large_release)) => {
                     self.large_checking_release |= large_release;
                     result.add(r);
@@ -1528,7 +1528,7 @@ mod tests {
         let panicked = PANICKED.lock().unwrap().clone();
         assert!(!panicked.is_empty());
         for _ in 0..64 {
-            let id = checkers::run(|| (std::thread::current().id(), true)).unwrap().recv().unwrap();
+            let id = checkers::run(|| (std::thread::current().id(), true)).unwrap().wait().unwrap();
             assert!(!panicked.contains(&id));
         }
     }
