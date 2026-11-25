@@ -47,6 +47,15 @@ impl Syntax {
     pub fn with_info(node: Node, info: Info) -> Syntax {
         Syntax(Rc::new(node), info)
     }
+    /// The tree with `info` as the information of each atom, identifier and node that has none, as a quotation's
+    /// syntax has `SourceInfo.fromRef` of its reference.
+    pub fn with_ref_info(&self, info: Info) -> Syntax {
+        let own = if matches!(self.1, Info::None) { info } else { self.1 };
+        match &*self.0 {
+            Node::Node(k, args) => Syntax::with_info(Node::Node(*k, args.iter().map(|a| a.with_ref_info(info)).collect()), own),
+            _ => Syntax(self.0.clone(), own),
+        }
+    }
     pub(crate) fn range_with_trailing(&self) -> Option<std::ops::Range<u32>> {
         let start = self.head_pos()?;
         match self.tail_info()? {
