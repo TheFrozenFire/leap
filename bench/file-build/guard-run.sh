@@ -20,11 +20,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The production runtime and compiler target.
+# The production runtime.
 while IFS='=' read -r name _; do
   case $name in LEAP_*|KERNEL_*|LEAN_*|RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS|SCRATCH) unset "$name" ;; esac
 done < <(env)
-export RUSTFLAGS=-Ctarget-cpu=x86-64-v3
 mkdir -p "$out"
 
 # An export-format landing reads the stock export of the same pinned objects in its own format: the published files

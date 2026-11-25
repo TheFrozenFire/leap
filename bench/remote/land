@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# land: land this checkout's HEAD on origin/main. Merges origin/main into it, checks that the merged tree compiles
-# (`REMOTE_BUILD=check remote-run true`: cargo check of elab and lean-meta's lake build, on the checkout's own slot,
-# whose builds are warm), runs the compatibility guard (guards.sh, its Lean-test sample against that main head) while
-# the elaborator's tests run (`cargo test --release` in elab, the fixture builds included, on a VM of its own: they
-# write many GB; a test failing on that main head too only warns), and pushes HEAD to main. If main moves,
+# land VM: land this checkout's HEAD on origin/main, building and testing on VM, the caller's own Boat VM. Merges
+# origin/main into it, checks that the merged tree builds (`REMOTE_VM=VM remote-run true`: the incremental development
+# build on VM), runs the compatibility guard (guards.sh, its Lean-test sample against that main head) while
+# the elaborator's tests run (`cargo test --release` in elab, the fixture builds included, on VM too; a test failing on
+# that main head too only warns), and pushes HEAD to main. If main moves,
 # merges again and repeats the compile check when the new commits change source or build files. Speed and memory are
 # not landing checks: validation measures each batch of landings, and its bisector names the commit behind a
 # regression.
@@ -16,6 +16,8 @@
 # (a pull, a merge) then cannot change what a running copy executes next.
 {
 set -euo pipefail
+[ $# = 1 ] || { echo "usage: land VM (your own Boat VM, where the build, the guard and the tests run)" >&2; exit 2; }
+export REMOTE_VM=$1
 remote=$(dirname "$(readlink -f "$0")")
 cd "$(git rev-parse --show-toplevel)"
 dirty=$(git status --porcelain)
@@ -36,8 +38,8 @@ merge() {
   }
 }
 check() {
-  echo "land: checking that $(git rev-parse --short HEAD) compiles" >&2
-  REMOTE_BUILD=check "$remote/remote-run" true || { echo "land: the merged tree does not compile (above); fix it and run land again" >&2; exit 1; }
+  echo "land: checking that $(git rev-parse --short HEAD) builds on $REMOTE_VM" >&2
+  "$remote/remote-run" true || { echo "land: the merged tree does not build (above); fix it and run land again" >&2; exit 1; }
 }
 guard() {
   "$PWD/bench/file-build/guards.sh" "$checked" ||
@@ -57,7 +59,7 @@ tests_regressions() {
   echo "land: ${#failed[@]} tests failed; running them on main ${checked:0:12}" >&2
   base=$(mktemp -d /tmp/land-base.XXXXXX) base_log=$(mktemp)
   git worktree add -q --detach "$base" "$checked"
-  (cd "$base/elab" && REMOTE_EXCLUSIVE=1 "$remote/remote-run" cargo test --release -- --exact "${failed[@]}") > "$base_log" 2>&1 || true
+  (cd "$base/elab" && "$remote/remote-run" cargo test --release -- --exact "${failed[@]}") > "$base_log" 2>&1 || true
   for t in "${failed[@]}"; do
     if grep -qxF "test $t ... FAILED" "$base_log"; then still+=("$t"); else regressed+=("$t"); fi
   done
@@ -75,7 +77,7 @@ trap 'rm -f "$err" "$tests_log"; [ -z "${tests_pid:-}" ] || kill "$tests_pid" 2>
 merge
 check
 # remote-run itself is the background job, so that stopping it (land failing or interrupted) stops the tests' job.
-(cd elab && REMOTE_EXCLUSIVE=1 exec "$remote/remote-run" cargo test --release > "$tests_log" 2>&1) &
+(cd elab && exec "$remote/remote-run" cargo test --release > "$tests_log" 2>&1) &
 tests_pid=$!
 guard
 wait "$tests_pid" || tests_regressions || exit 1

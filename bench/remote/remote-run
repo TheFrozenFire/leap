@@ -36,6 +36,13 @@ esac
 if [ "$role" = shared ]; then
   for a in "$@"; do case $a in diverge.py | */diverge.py) role=worker ;; esac; done
 fi
+# A worker's own VM (REMOTE_VM=ID, out of the pool: land's guard and tests run there): no lease, a job directory per
+# run, and the incremental development build without LTO, which the job's cargo commands share.
+dev_profile='CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_INCREMENTAL=1'
+if [ -n "${REMOTE_VM:-}" ]; then
+  role=own
+  cargo="$dev_profile cargo build --release -q"
+fi
 if [ "$role" = worker-xl ]; then
   for a in "$@"; do case $a in deps-part.sh | */deps-part.sh) role=deps ;; esac; done
 fi
@@ -111,6 +118,8 @@ finish() {
   # A job followed until its connection was lost (follow.py's 255) may still run: its lease is held until it ends.
   if [ -n "$held" ] && [ -n "$ran" ] && [ "$status" = 255 ] && ! is_host "$held"; then hold_until_idle "$held"
   elif [ -n "$held" ]; then vm_release "$held"; fi
+  # An own VM's run leaves no job directory behind.
+  [ "$role" != own ] || [ -z "${jobs:-}" ] || vm_ssh "$REMOTE_VM" "rm -rf $jobs" 2> /dev/null || true
   [ -z "${SHARED_PINNED:-}" ] || shared_unpin
   rm -f "${tmps[@]}"
   exit "$status"
@@ -125,6 +134,7 @@ trap 'before_command="cancelled by SIGTERM before running the command"; exit 143
 lost() {
   local vm=$held
   [ -z "${REMOTE_LOST:-}" ] || { say "the $1 was lost again; giving up"; exit 255; }
+  [ "$role" != own ] || { say "the $1 was lost with $REMOTE_VM, your own VM; run it again once it is up"; exit 255; }
   say "the $1 was lost with $vm (Boat's last reboot of it: $(bo info "$vm" | jq -r '.sandbox.lastReboot | "\(.at // "none") \(.reason // "")"')); running everything again, on another slot when the role has one"
   trap - EXIT INT TERM HUP
   vm_failed "$vm" "a remote-run $1 was lost with it"
@@ -134,11 +144,20 @@ lost() {
   rm -f "${tmps[@]}"
   REMOTE_LOST=$vm exec "$0" "${args[@]}"
 }
-lease_up "$role" "$key"
-held=$LEASED
-# The job's directories on the VM are its slot's.
-jobs=/home/agent/.remote-jobs/slot-${LEASE_SLOT:-0}
-id=$LEASED
+if [ "$role" = own ]; then
+  id=$REMOTE_VM
+  jobs=/home/agent/.remote-jobs/own-$$
+  # One run's checkout sync, shared-data sync and build at a time on the VM (land's guard and tests start together);
+  # the next run's are then no-ops. (A lock of its own: the setup lock below is taken again inside.)
+  exec {own_lock}>> "$R/lock/$id.own"
+  flock "$own_lock"
+else
+  lease_up "$role" "$key"
+  held=$LEASED
+  # The job's directories on the VM are its slot's.
+  jobs=/home/agent/.remote-jobs/slot-${LEASE_SLOT:-0}
+  id=$LEASED
+fi
 say "$id ($role) for $top at ${sha:0:12}"
 # The lease's mark (its checkout; its time, the lease's start): while it stands, the disk trim of another slot's lease
 # keeps the checkout and what was used since (vm-setup.sh). vm_release removes it.
@@ -259,6 +278,7 @@ EOF
   [ "$build" != 255 ] || exit 255
   [ "$build" = 0 ] || { say "the build on $id failed"; exit 1; }
 fi
+[ -z "${own_lock:-}" ] || exec {own_lock}>&-
 
 # The environment the job inherits: the variables leap's scripts and Lean read, and those CMD hands to systemd-run
 # with -E.
@@ -270,6 +290,7 @@ for a in "$@"; do
   prev=$a
 done
 exports="export REMOTE_SHARED_GENERATION=${generation:-none}"$'\n'
+[ "$role" != own ] || exports+="export $dev_profile"$'\n'
 for v in $(echo "$vars" | sort -u); do
   [ -n "${!v+x}" ] && exports+="export $v=$(printf %q "${!v}")"$'\n'
 done
@@ -328,8 +349,12 @@ say "peak memory $(( ${peak:-0} / 1048576 )) GiB on $id ($type)"
 # A job that failed for want of disk failed through the VM: remote-run exits 255 as for a lost job, and the VM frees
 # its disk now (vm_setup) or records the failure.
 if [ "$status" != 0 ] && vm_ssh "$id" "grep -qs 'No space left on device' $J/err $J/out"; then
-  say "the job failed because $id ran out of disk, which is the VM's failure, not the job's; run it again"
-  vm_setup "$id" || vm_failed "$id" "out of disk after a job"
+  if [ "$role" = own ]; then
+    say "the job failed because $id, your own VM, ran out of disk; free some and run it again"
+  else
+    say "the job failed because $id ran out of disk, which is the VM's failure, not the job's; run it again"
+    vm_setup "$id" || vm_failed "$id" "out of disk after a job"
+  fi
   status=255
 fi
 outs=$(mktemp)

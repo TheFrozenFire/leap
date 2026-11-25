@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# guards.sh [BASE]: the landing guard (guard-run.sh, guard-results.py): build the named guard modules and their import
-# closures, and Lean core's, on this checkout, and run the Lean-test sample here and on BASE. BASE is by default the main
-# this checkout last merged (its merge base with origin/main), as land's is (land passes the main it merged).
+# REMOTE_VM=VM guards.sh [BASE]: the landing guard (guard-run.sh, guard-results.py), on VM, your own Boat VM: build the
+# named guard modules and their import closures, and Lean core's, on this checkout, and run the Lean-test sample here
+# and on BASE. BASE is by default the main this checkout last merged (its merge base with origin/main), as land's is
+# (land passes the main it merged).
 set -euo pipefail
+: "${REMOTE_VM:?guards.sh runs on your own VM: REMOTE_VM=ID}"
 here=$(cd "$(dirname "$0")" && pwd)
 top=$(git -C "$here" rev-parse --show-toplevel)
 cd "$top"
@@ -47,8 +49,7 @@ else
   stage=$(mktemp -d "$(dirname "$out")/.guard.XXXXXXXX")
   trap 'rm -rf "$stage"; shared_unpin' EXIT
   status=0
-  env -u REMOTE_SHARED_WRITER -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS \
-    RUSTFLAGS=-Ctarget-cpu=x86-64-v3 REMOTE_BUILD=release REMOTE_EXCLUSIVE=1 REMOTE_INPUT="$refs" \
+  env -u REMOTE_SHARED_WRITER -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS REMOTE_INPUT="$refs" \
     "$top/bench/remote/remote-run" "$here/guard-run.sh" "$stage" "$base" "$refkey" "${tests[@]}" 8>&- || status=$?
   if [ "$status" = 0 ] && [ "$clean" = true ]; then printf '%s\n' "$key" > "$stage/key"; fi
   rm -rf "$out"
