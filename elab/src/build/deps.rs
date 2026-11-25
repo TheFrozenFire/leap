@@ -121,14 +121,22 @@ impl DependencySet {
     }
 
     /// Write the dependency set `dir`: the set `base` followed by `modules`, each a module and its artifact in `store`,
-    /// with `head` as its `head.jsonl`. Artifacts are hard links.
+    /// with `head` as its `head.jsonl`. An artifact is a hard link to its source on the same filesystem, a copy across
+    /// filesystems (a set built in a job's scratch over one in the shared data).
     pub fn write(dir: &Path, base: &DependencySet, store: &Path, modules: &[(String, Hash)], head: &Path) {
         let artifacts = dir.join("artifacts");
         std::fs::create_dir_all(&artifacts).expect("create the dependency set");
         let mut manifest = String::new();
         let link = |from: &Path, hash: &Hash| {
             let to = crate::artifact::path(&artifacts, hash);
-            if !to.exists() { std::fs::hard_link(from, &to).unwrap_or_else(|e| panic!("{}: {e}", to.display())); }
+            if to.exists() { return; }
+            match std::fs::hard_link(from, &to) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+                    std::fs::copy(from, &to).unwrap_or_else(|e| panic!("{}: {e}", to.display()));
+                }
+                Err(e) => panic!("{}: {e}", to.display()),
+            }
         };
         for a in &base.modules {
             link(&a.path, &a.hash);
