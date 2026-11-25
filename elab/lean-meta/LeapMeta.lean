@@ -209,13 +209,27 @@ def realizationState (s : Core.State) : Core.State :=
 
 open Language in
 /-- The caller's Core state after a realization that ran in `inner` (from `realizationState outer`): `outer`'s message
-log, traces and snapshot tasks, with a snapshot task of what the realization logged (`realizeConst`'s
-`logSnapshotTask`). -/
+log, traces and snapshot tasks, with a snapshot task of what the realization logged, its traces as messages
+(`realizeConst`'s `realizeAndReport`, `addTraceAsMessages`, and its `logSnapshotTask`). -/
 def endRealizationState (outer inner : Core.State) (ctx : Core.Context) : BaseIO Core.State := do
+  let inner ← match ← ((addTraceAsMessages : CoreM Unit).run ctx inner).toBaseIO with
+    | .ok ((), st) => pure st
+    | .error _ => pure inner
   let s := { inner with messages := outer.messages, traceState := outer.traceState, snapshotTasks := outer.snapshotTasks }
   match ← Core.mkSnapshot? "" ctx inner (desc := "Lean.Meta.realizeConst") with
   | some snap => return { s with snapshotTasks := s.snapshotTasks.push (.finished none snap) }
   | none => return s
+
+open Language in
+/-- The snapshot task of the realization `endRealizationState` added to `s` over `outer`'s, if it added one. -/
+def realizationSnapshot? (outer s : Core.State) : Option (SnapshotTask SnapshotTree) :=
+  if s.snapshotTasks.size > outer.snapshotTasks.size then s.snapshotTasks.back? else none
+
+open Language in
+/-- `s` with the snapshot task `task` of a memoized realization it replays (`realizeConst`'s `logSnapshotTask` of the
+realization's `snap?`, for each request). -/
+def replayRealizationSnapshot (s : Core.State) (task : SnapshotTask SnapshotTree) : Core.State :=
+  { s with snapshotTasks := s.snapshotTasks.push task }
 
 open Language in
 /-- The messages the snapshot tasks `tasks` report, waiting for each, in tree preorder (`SnapshotTree.runAndReport`). -/
