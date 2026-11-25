@@ -1120,6 +1120,8 @@ enum TermOut {
     Postponed,
     AbortTerm,
     AbortTactic,
+    /// Another internal exception, carried back to an enclosing Lean handler.
+    Internal(InternalException),
 }
 
 /// State and exception from an interpreted tactic handler.
@@ -1133,6 +1135,11 @@ struct TacticOut {
 pub struct InternalException {
     value: env::State,
     pub(crate) name: String,
+}
+
+impl InternalException {
+    /// Lean's `Exception.isInterrupt` (`exceptionInfo` names `interruptExceptionId` so).
+    pub(crate) fn is_interrupt(&self) -> bool { self.name == "internal exception interrupt" }
 }
 
 impl std::fmt::Debug for InternalException {
@@ -1912,6 +1919,10 @@ impl<C: Core> Meta<C> {
             Err(frame::Thrown::AbortTactic) => return Ok(TermOut::AbortTactic),
             Err(frame::Thrown::AbortTerm) => return Ok(TermOut::AbortTerm),
             Err(frame::Thrown::Unsupported) => return Ok(TermOut::Unsupported),
+            Err(frame::Thrown::Internal(name)) => {
+                let ex = unsafe { ctor_get(ctor_get(ran.out.0, 0), 0) };
+                return Ok(TermOut::Internal(InternalException { value: env::State(env::retain_value(rt, ex).map_err(tr)?), name }));
+            }
             Err(t) => return Err(thrown_message(rt, t)),
         };
         unsafe {
@@ -1974,6 +1985,12 @@ impl<C: Core> Meta<C> {
         let gs = match ran.result {
             Ok(gs) => gs,
             Err(frame::Thrown::Unsupported) => return Ok(None),
+            // An exception Lean's `try … catch` lets through (an interrupt), carried on to the enclosing handlers.
+            Err(frame::Thrown::Internal(name)) => {
+                let ex = unsafe { ctor_get(ctor_get(ran.out.0, 0), 0) };
+                let value = env::State(env::retain_value(rt, ex).map_err(tr)?);
+                return Ok(Some(TacticOut { goals: goals.clone(), result: Err(crate::meta::Ex::Internal(InternalException { value, name })) }));
+            }
             Err(t) => return Err(thrown_message(rt, t)),
         };
         let result = if unsafe { tag(gs) } == 0 {
@@ -2914,6 +2931,7 @@ impl<C: Core> Meta<C> {
                 Ok(TermOut::AbortTactic) => out = Some(Err(crate::meta::Ex::AbortTactic)),
                 Ok(TermOut::AbortTerm) => out = Some(Err(crate::meta::Ex::AbortTerm)),
                 Ok(TermOut::Postponed) => out = Some(Err(crate::meta::Ex::Postpone)),
+                Ok(TermOut::Internal(ex)) => out = Some(Err(crate::meta::Ex::Internal(ex))),
                 Err(msg) => {
                     if self.rt.trace_frames {
                         eprintln!("[meta] {kind} failed: {}", msg.chars().take(600).collect::<String>());
