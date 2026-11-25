@@ -52,7 +52,6 @@ mod scopes;
 mod simp;
 pub use simp::{LeanDisch, LeanEnv, LeanSimpOptions, LeanSimproc, LeanThms};
 pub use env::ScopeOp;
-pub(in crate::elab) use env::RealizationOutput;
 mod state;
 mod tactic_dispatch;
 mod syntax;
@@ -279,6 +278,8 @@ pub struct MetaHost<C: Core> {
     /// The environments of `eval_envs` the running task began with, held for it.
     eval_envs_held: Vec<Obj>,
     /// The pending synthetic metavariables of Lean's term states.
+    /// The Lean macro stacks of the native expansions, shared by the frames that have them.
+    macro_stacks: term_reader::MacroStacks,
     term_states: boundary::TermStates,
     /// The exception a custom unfolding predicate of Lean code's (`customCanUnfoldPredicate?`) threw in the running
     /// engine call.
@@ -609,15 +610,8 @@ impl<C: Core> Host for MetaHost<C> {
         let n = rt.fns[f as usize].name;
         inc(n);
         let d = rt.call(rt.host.fns.find_ir_decl, &[env.argument(rt, rt.host.fns.find_ir_decl, 0), n as u64])? as O;
-        // Code in the build's IR closure may be absent from the calling environment's declarations.
-        let decl = if is_scalar(d) {
-            match env::build_ir_decl(rt, rt.fns[f as usize].name) {
-                Some(decl) => decl,
-                None => return Ok(false),
-            }
-        } else {
-            unsafe { ctor_get(d, 0) }
-        };
+        if is_scalar(d) { return Ok(false); }
+        let decl = unsafe { ctor_get(d, 0) };
         mark_persistent(decl);
         rt.add_decl(decl);
         rt.refuse_signature_errors();
@@ -961,7 +955,7 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
 
 /// The records (`Leap.newRecords`'s array, owned) of what Lean code changed from `env0_root` to `env1` (borrowed)
 /// in the extensions `taken`, besides those of the records logged since the command began.
-fn new_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State, env1: O, taken: &[(String, O, usize)]) -> lean_rt::interp::R<env::State> {
+pub(super) fn new_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State, env1: O, taken: &[(String, O, usize)]) -> lean_rt::interp::R<env::State> {
     let names = env::State(lean_rt::prims::array::mk_array(&taken.iter().map(|&(_, o, _)| {
         inc(o);
         o
@@ -1292,6 +1286,7 @@ fn load_rt<C: Core>(path: &str, mut names: Vec<String>) -> (Rt<MetaHost<C>>, Ima
         eval_envs: Vec::new(),
         eval_envs_held: Vec::new(),
         term_states: Default::default(),
+        macro_stacks: Default::default(),
         unfold_failure: None,
         fresh_marks: Vec::new(),
         message_scope: None,
@@ -2266,6 +2261,7 @@ pub(super) fn supersede_hidden<C: Core>(rt: &mut Rt<MetaHost<C>>, names: &[Name]
         return Ok(());
     }
     env::supersede_bindings(rt, &hidden).map_err(|Trap(t)| t)?;
+    rt.elab().superseded.extend(hidden.iter().copied());
     rt.elab().m.supersede_consts(&hidden).map_err(|e| format!("{e:?}"))
 }
 
@@ -2709,6 +2705,7 @@ pub fn forget_terms<C: Core>() {
         m.rt.host.hs.end_declaration();
         m.rt.host.sync.end_declaration();
         m.rt.host.term_states.clear();
+        m.rt.host.macro_stacks.clear();
     }
 }
 
@@ -2835,6 +2832,7 @@ pub fn end_declaration<C: Core>() {
         m.rt.host.exts.found.clear();
         m.rt.host.sync.end_declaration();
         m.rt.host.term_states.clear();
+        m.rt.host.macro_stacks.clear();
         m.rt.host.exts.end_declaration();
         m.rt.tasks.end_declaration();
         m.rt.io.end_declaration();
@@ -3028,6 +3026,14 @@ impl<C: Core> Meta<C> {
 }
 
 impl<C: Core> Elab<C> {
+    /// A native request found `n` made: the memoized realization that made it is replayed into the Lean environment
+    /// the native elaborator works in, as Lean's `realizeConst` replays it into its caller's.
+    pub(in crate::elab) fn replay_realization_of(&mut self, n: crate::name::Name) {
+        let Some(made) = self.realization_of(n) else { return };
+        let Some(mut meta) = Meta::enter(self) else { return };
+        env::replayed_natively(&mut meta.rt, &made);
+    }
+
     /// Lean's `compileDecls` on the definitions the command compiles (`compile_queue`), now in the environment: in a
     /// file build, which runs their code; a corpus run gates declarations without it.
     pub(super) fn lean_meta_compile(&mut self) -> R<()> {

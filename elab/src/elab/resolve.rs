@@ -351,6 +351,7 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             if self.m.find(c).is_some() {
+                self.replay_realization_of(c);
                 out.push((c, fs));
                 continue;
             }
@@ -406,11 +407,11 @@ impl<C: Core> Elab<C> {
             }
             ns = self.m.st().names.prefix(ns);
         }
-        // Lean's `resolveNamespaceUsingOpenDecls`: the simple `open`s without exceptions, most recent first.
+        // Lean's `resolveNamespaceUsingOpenDecls`: the simple `open`s whose exceptions leave `x` out, most recent first.
         let opens = self.scope.opens.clone();
         for o in opens.iter().rev() {
             if let OpenDecl::Simple(ns, exs) = o
-                && exs.is_empty()
+                && !exs.contains(&x)
             {
                 let c = self.m.st().names.append(*ns, x);
                 if self.is_namespace(c) {
