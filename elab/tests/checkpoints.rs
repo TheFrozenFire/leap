@@ -152,6 +152,19 @@ fn section_instances_check_with_kernel() {
     check_project(&[("CompPoly", include_str!("fixtures/section_instance_kernel_check.lean"))]);
 }
 
+/// A fresh `MetaM` names its metavariables from its own context's counters, as stock's does (`#eval`, `run_meta`).
+#[test]
+fn fresh_contexts_name_metavariables_from_their_counters() {
+    check_project(&[("CompPoly", include_str!("fixtures/fresh_context_names.lean"))]);
+}
+
+/// Restoring a saved state brings back its pending synthetic metavariables when the metavariable context is unchanged
+/// (`#eval`'s retry of a term in an unknown monad with `CommandElabM`).
+#[test]
+fn restored_states_bring_back_their_pending_metavariables() {
+    check_project(&[("CompPoly", include_str!("fixtures/restored_term_state.lean"))]);
+}
+
 /// Aesop restores the goal states of its search tree: each comes back with its own branch's assignments only.
 #[test]
 fn aesop_branches_keep_their_assignments() {
@@ -242,6 +255,20 @@ fn frame_order_reaches_importers() {
 #[test]
 fn lean_code_goes_on_after_native_backtracking_drops_its_declarations() {
     check_project(&[("CompPoly", include_str!("fixtures/epoch_restored_branch.lean"))]);
+}
+
+/// A failing structure command's handlers take up the records logged since it began, not its predecessors': the
+/// module fails with the command's own error.
+#[test]
+fn structure_handlers_take_their_command_records() {
+    // The module fails, so it is no reference of its own: it is compared with the pinned project's.
+    let project = fixture_on_stock(&[("CompPoly", include_str!("fixtures/structure_handler_records.lean"))], &["CompPoly"]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "CompPoly", &[]);
+    let row = rows(&out).into_iter().find(|r| r["module"] == "CompPoly").unwrap_or_else(|| panic!("{stderr}"));
+    assert_eq!(row["status"], "failed", "{row}\n{stderr}");
+    let reason = row["reason"].as_str().unwrap();
+    assert!(reason.starts_with("Type mismatch") && !reason.contains("meta layer"), "{reason}");
 }
 
 #[test]
@@ -469,6 +496,22 @@ fn fixture_header_decides_module_file() {
     assert_eq!(messages, include_str!("fixtures/print_header.messages"));
 }
 
+/// `#check` of a realized equation lemma prints the lemma its environment saw, though the command goes back from that
+/// environment before the message is reported, with the scoped notation of the `open … in` it was logged under.
+#[test]
+fn messages_print_realized_constants_of_their_environment() {
+    let project = check_project(&[("CompPoly", include_str!("fixtures/realized_equation_messages.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    assert_eq!(messages, include_str!("fixtures/realized_equation_messages.messages"));
+}
+
+/// A parser function defined by a `partial def` that refers to itself through the parser it is the function of
+/// reads as a cyclic parser, which quotations of it parse with.
+#[test]
+fn self_referential_parser_fn_reads() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/recursive_parser_fn.lean"))]);
+}
+
 /// A fixture imports any module of its pinned project's environment, aggregators such as `Lean` included.
 #[test]
 fn fixture_imports_lean() {
@@ -489,16 +532,19 @@ fn rows(out: &std::path::Path) -> Vec<serde_json::Value> {
 }
 
 /// Lanes build the modules between them: one status row and one set of trace units per module, and a startup unit
-/// charged per core.
+/// charged per core. The importer's two imports wait for each other (`LEAP_TEST_LANE_BARRIER`), so each lane builds
+/// one, and the importer's lane restores the other's.
 #[test]
 fn lanes_build_each_module_once() {
     let project = fixture(&[
-        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/checkpoint_duplicate_a.lean")),
-        ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/checkpoint_duplicate_b.lean")),
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/lanes_split_a.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/lanes_split_b.lean")),
         ("CompPoly", include_str!("fixtures/checkpoint_duplicate_importer.lean")),
     ]);
     let out = project.0.join("out");
-    let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "2".into())]);
+    let barrier = project.0.join("barrier");
+    std::fs::create_dir(&barrier).unwrap();
+    let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "2".into()), ("LEAP_TEST_LANE_BARRIER", barrier.clone())]);
     // Each lane's log reaches the build's whole: no line of one lane runs into another's.
     let loaded: Vec<&str> = stderr.lines().filter(|l| l.contains("dependencies loaded:")).collect();
     assert_eq!(loaded.len(), 2, "{stderr}");

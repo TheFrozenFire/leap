@@ -231,6 +231,7 @@ impl<C: Core> Elab<C> {
     /// Lean's nested `elabCommand` returns after its deriving handlers. The next sibling or the
     /// Lean caller can immediately refer to their declarations, in the enclosing command's scope.
     pub(super) fn elab_nested_command(&mut self, stx: &Stx) -> R<()> {
+        let outer_records = self.begin_command_records();
         let outer = std::mem::take(&mut self.effects.commands);
         let info_start = self.info.trees.len();
         let result = self.elab_command(stx).and_then(|()| {
@@ -242,8 +243,15 @@ impl<C: Core> Elab<C> {
             Ok(())
         });
         self.effects.commands = outer;
+        self.command_records = outer_records;
         self.complete_command_info(info_start, &stx.to_syntax());
         result
+    }
+
+    /// A command begins, with the commands it elaborates next (its deriving handlers'): the records logged from now
+    /// on are its (`command_records`). The previous command's revision, for a nested command's caller.
+    pub(crate) fn begin_command_records(&mut self) -> usize {
+        std::mem::replace(&mut self.command_records, crate::elab::lean_meta::record_revision())
     }
 
     pub(super) fn queue_handler_command(&mut self, cmd: HandlerCommand) {
@@ -287,7 +295,6 @@ impl<C: Core> Elab<C> {
         // outside any declaration (`declName?` none); declarations enter them (`elabDeclaration`).
         self.set_exporting(self.command_exporting);
         self.decl_name = Name::ANON;
-        let outer_records = std::mem::replace(&mut self.command_records, crate::elab::lean_meta::record_revision());
         // Each command lifts term elaboration into a fresh Meta.State, even when it declares no constants.
         self.m.reset_command_caches();
         // A command of the file sees no auxiliary declaration of an earlier command's overlay, as a declaration starts
@@ -317,7 +324,6 @@ impl<C: Core> Elab<C> {
             }),
             |_, cs| super::info_tree::Tree::Context(super::info_tree::Context::Command, Box::new(super::info_tree::Tree::Node(super::info_tree::Info::Command { elaborator: el, stx: s }, cs))),
         );
-        self.command_records = outer_records;
         self.commands_running -= 1;
         let traces = std::mem::replace(&mut self.traces, outer_traces);
         self.flush_traces(&reference, traces)?;
@@ -928,6 +934,13 @@ impl<C: Core> Elab<C> {
         }
         let name = names.erase_macro_scopes(name);
         names.prefix(name) != Name::ANON && names.last_str(name).is_some()
+    }
+
+    /// `FileMap.toPosition`: the line (from 1) and column (in codepoints) of the file's byte `offset`.
+    pub(super) fn file_position(&self, offset: u32) -> Option<(u32, u32)> {
+        let line = self.file_lines.partition_point(|&start| start <= offset).checked_sub(1)?;
+        let text = self.file_text.get(self.file_lines[line] as usize..offset as usize)?;
+        Some((line as u32 + 1, text.chars().count() as u32))
     }
 
     /// `getDeclarationRange?` (`DeclarationRange.ofStringPositions`): the line, column and UTF-16 column of the start

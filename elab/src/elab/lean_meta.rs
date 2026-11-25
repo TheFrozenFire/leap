@@ -685,10 +685,10 @@ pub(in crate::elab) struct EnvironmentCheckpoint {
     runtime: Option<(env::Checkpoint, Option<(O, env::State)>)>,
 }
 
-/// What the module's environment objects read at one point: they have the live extension view (version 0), whose
+/// What the module's environment objects read live at one point: they have the live extension view (version 0), whose
 /// states hold the scope changes so far (a scoped extension's activations of an `open … in` among them), and the
 /// record logs. A logged message keeps the one it was logged in, as Lean's `MessageData.withContext` keeps its
-/// environment value.
+/// environment value. An environment object's constants are its own (`env::swap_checkpoint_extensions`).
 pub(super) struct LiveEnvironment {
     records: Records,
     view: env::Checkpoint,
@@ -701,15 +701,15 @@ impl LiveEnvironment {
 
     /// Run `f` with this live environment the current one, then go back to the current one, as it was.
     pub(super) fn with<C: Core, T>(&self, rt: &mut Rt<MetaHost<C>>, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> T) -> T {
-        if env::checkpoint_is_current(&rt.host.exts, &self.view) && RECORDS.with(|r| r.borrow().ptr_eq(&self.records)) {
+        if env::checkpoint_extensions_current(&rt.host.exts, &self.view) && RECORDS.with(|r| r.borrow().ptr_eq(&self.records)) {
             return f(rt);
         }
         let mut view = self.view.clone();
-        env::swap_checkpoint(&mut rt.host.exts, &mut view);
+        env::swap_checkpoint_extensions(&mut rt.host.exts, &mut view);
         let records = RECORDS.with(|r| r.replace(self.records.clone()));
         let out = f(rt);
         RECORDS.with(|r| r.replace(records));
-        env::swap_checkpoint(&mut rt.host.exts, &mut view);
+        env::swap_checkpoint_extensions(&mut rt.host.exts, &mut view);
         out
     }
 }
@@ -965,11 +965,11 @@ fn new_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State, env1: 
         o
     }).collect::<Vec<_>>()));
     let since = rt.elab().command_records;
-    let recent = env::recent_entries(rt, since)?;
+    let (recent, held) = env::recent_entries(rt, since, env1)?;
     inc(env1);
     let f = rt.host.fns.new_records;
     let out = env::State(rt.call(f, &[env0_root.argument(rt, f, 0), env1 as u64, names.argument(rt, f, 2),
-        recent.argument(rt, f, 3), bx(0) as u64])? as O);
+        recent.argument(rt, f, 3), held.argument(rt, f, 4), bx(0) as u64])? as O);
     let arr = unsafe { ctor_get(out.0, 0) };
     inc(arr);
     Ok(env::State(arr))
@@ -4026,24 +4026,83 @@ impl<C: Core> Elab<C> {
     /// to importers as `addDeclCore` exports it (`exporting` is the environment's `isExporting`, `force` the
     /// call's `forceExpose`). Its terms keep their metadata in the environment, as Lean's do; the module writer
     /// leaves out what exports do not carry.
+    /// The kernel's check of a declaration's terms, its type and then its value: the first one with metavariables
+    /// (`declHasMVars`, kind 3) or free variables (`declHasFVars`, kind 4).
+    pub(super) fn lean_const_term_fault(&mut self, d: &super::decl::AuxDecl) -> Option<(usize, crate::expr::Expr)> {
+        for e in [d.ty, d.value] {
+            let e = self.m.instantiate_mvars(e);
+            let st = self.m.st_ref();
+            if st.has_mvar(e) {
+                return Some((3, e));
+            }
+            if st.has_fvar(e) {
+                return Some((4, e));
+            }
+        }
+        None
+    }
+
     fn prepare_lean_const(&mut self, d: super::decl::AuxDecl, exporting: bool, force: bool) -> R<(crate::env::Const, crate::modules::Exported)> {
         let (ty, value) = (self.m.instantiate_mvars(d.ty), self.m.instantiate_mvars(d.value));
         let st = self.m.st_ref();
         if [ty, value].iter().any(|&e| st.has_fvar(e) || st.has_mvar(e)) {
             return err(format!("addDecl from Lean code: {} has free variables or metavariables", st.names.display(d.name)));
         }
-        let thm = matches!(d.kind, super::decl::AuxKind::Thm);
         let kind = d.const_kind(value);
+        let export = self.lean_const_export(&d, exporting, force);
+        let c = crate::env::Const { name: d.name, lparams: d.lparams, ty, kind, unsafe_: d.unsafe_ };
+        Ok((c, export))
+    }
+
+    /// How `addDeclCore` exports a constant Lean code adds: `exporting` is the environment's `isExporting`, `force` the
+    /// call's `forceExpose`.
+    fn lean_const_export(&self, d: &super::decl::AuxDecl, exporting: bool, force: bool) -> crate::modules::Exported {
+        let thm = matches!(d.kind, super::decl::AuxKind::Thm);
         let private = self.m.st_ref().names.display(self.m.st_ref().names.root(d.name)) == "_private";
-        let export = match () {
+        match () {
             _ if !self.module_file => crate::modules::Exported::AsIs,
             _ if private => crate::modules::Exported::Absent,
             _ if matches!(d.kind, super::decl::AuxKind::Axiom) => crate::modules::Exported::AsIs,
             _ if !force && (thm || !exporting) => crate::modules::Exported::Axiom,
             _ => crate::modules::Exported::AsIs,
-        };
-        let c = crate::env::Const { name: d.name, lparams: d.lparams, ty, kind, unsafe_: d.unsafe_ };
-        Ok((c, export))
+        }
+    }
+
+    /// The preliminary constant `addDeclCore` adds for a declaration the kernel will refuse (`lean_const_term_fault`):
+    /// an axiom at its type, which the elaborator goes on with, and `addAsAxiom`'s replacement for the kernel (the
+    /// same axiom for a definition or a theorem whose type the kernel takes, else `axiom n : sorryAx.{1} Prop true`,
+    /// which is also the preliminary constant when the type itself is refused).
+    pub(super) fn provisional_lean_const(&mut self, d: super::decl::AuxDecl, exporting: bool, force: bool)
+        -> (crate::env::Const, crate::modules::Exported, crate::kernel::worker::Fallback, Option<crate::env::Const>)
+    {
+        use crate::kernel::worker::Fallback;
+        let export = self.lean_const_export(&d, exporting, force);
+        let ty = self.m.instantiate_mvars(d.ty);
+        let clean_type = { let st = self.m.st_ref(); !st.has_mvar(ty) && !st.has_fvar(ty) };
+        if !clean_type {
+            let c = self.sorry_axiom(d.name);
+            return (c.clone(), export, Fallback::Sorry, Some(c));
+        }
+        let c = crate::env::Const { name: d.name, lparams: d.lparams.clone(), ty, kind: crate::env::Kind::Axiom, unsafe_: false };
+        if matches!(d.kind, super::decl::AuxKind::Def(_) | super::decl::AuxKind::Thm | super::decl::AuxKind::ExposedThm) {
+            (c, export, Fallback::AtType, None)
+        } else {
+            let sorry = self.sorry_axiom(d.name);
+            (c, export, Fallback::Sorry, Some(sorry))
+        }
+    }
+
+    /// `axiom name : sorryAx.{1} Prop true`, `addAsAxiom`'s last replacement.
+    fn sorry_axiom(&mut self, name: crate::name::Name) -> crate::env::Const {
+        let st = self.m.st();
+        let sorry = st.names.of("sorryAx");
+        let one = st.lv.succ(crate::level::LevelStore::ZERO);
+        let f = st.cnst(sorry, &[one]);
+        let prop = st.prop();
+        let tt = st.names.of("Bool.true");
+        let tt = st.cnst(tt, &[]);
+        let ty = st.apps(f, &[prop, tt]);
+        crate::env::Const { name, lparams: Vec::new(), ty, kind: crate::env::Kind::Axiom, unsafe_: false }
     }
 
     /// `supersede_hidden` of the constants the engine's view hides among `names`, which the elaborator adds next.
