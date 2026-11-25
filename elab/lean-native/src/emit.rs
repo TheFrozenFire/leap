@@ -427,7 +427,7 @@ impl Fun<'_> {
         self.line(&format!("{fc} = icmp eq i64 {other}, {EXTERNAL_FIELDS}"));
         self.line(&format!("br i1 {fc}, label %{check}, label %{ask}, !prof !2"));
         self.begin(&check);
-        let w = self.load("i64", v as u64);
+        let w = self.load("i64", v, layout::EXTERNAL_TAG);
         let known = self.t();
         self.line(&format!("{known} = icmp ne i64 {w}, 0"));
         self.line(&format!("br i1 {known}, label %{got}, label %{ask}, !prof !2"));
