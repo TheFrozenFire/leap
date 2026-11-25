@@ -296,6 +296,22 @@ mod tests {
     }
 
     #[test]
+    fn import_order_and_rank_follow_the_modules_import_loads() {
+        let mut st = Store::empty();
+        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
+            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+        let dep = modules.add_module(st.names.of("Dep"), &[], true);
+        let lib = modules.add_module(st.names.of("Lib"), &[(dep, false, false, false)], true);
+        let other = modules.add_module(st.names.of("Other"), &[(dep, true, false, false)], true);
+        let main = modules.add_module(st.names.of("Main"), &[(lib, true, false, false), (other, true, false, false)], true);
+        // `Lib`'s private import loads nothing: `Dep` is loaded through `Other`, after `Lib`.
+        let rank = modules.import_rank(main);
+        assert_eq!([lib, dep, other, main].map(|m| rank[m as usize]), [0, 1, 2, 3]);
+        let order: Vec<_> = modules.import_order(main, &modules.visible(main)).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(order, [lib, dep, other, main].map(|m| modules.name(m)));
+    }
+
+    #[test]
     fn access_levels_survive_word_boundaries_and_removal_of_the_root() {
         let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(),
             names: vec![].into(), by_name: Default::default(), imports: vec![].into(), is_module: vec![].into(),
@@ -1188,45 +1204,23 @@ impl Modules {
             .map(|m| (self.names[m as usize], v.private(m) || !self.is_module[m as usize]))
             .collect()
     }
-    /// The modules of `v` in the order Lean's `importModules` gives module `m`'s environment (`header.moduleNames`):
-    /// depth first along each module's imports in order, a module after its imports, `m` last.
-    pub fn import_order(&self, m: u32, v: &ModuleSet) -> Vec<(Name, bool)> {
-        let mut seen = vec![false; self.imports.len()];
-        let mut order = Vec::new();
-        let mut stack = vec![(m, 0usize)];
-        seen[m as usize] = true;
-        while let Some((x, k)) = stack.pop() {
-            if let Some(i) = self.imports[x as usize].get(k) {
-                stack.push((x, k + 1));
-                if !seen[i.module as usize] {
-                    seen[i.module as usize] = true;
-                    stack.push((i.module, 0));
-                }
-            } else {
-                order.push(x);
-            }
-        }
-        order.into_iter().filter(|&x| v.contains(x)).map(|x| (self.names[x as usize], v.private(x) || !self.is_module[x as usize])).collect()
+    /// The modules module `m`'s environment has, in the order Lean's import adds them and their entries
+    /// (`importModulesCore`'s `header.modules`, `effective_imports`), `m` last.
+    pub fn header_modules(&self, m: u32) -> Vec<u32> {
+        let mut order: Vec<u32> = self.effective_imports(m).iter().map(|e| e.module).collect();
+        order.push(m);
+        order
     }
-    /// The position of each module in module `m`'s import order (`import_order`), `u32::MAX` for one `m` does not
-    /// import.
+    /// The modules of `v` in module `m`'s `header_modules` order, each with whether `v` sees its private part.
+    pub fn import_order(&self, m: u32, v: &ModuleSet) -> Vec<(Name, bool)> {
+        self.header_modules(m).into_iter().filter(|&x| v.contains(x)).map(|x| (self.names[x as usize], v.private(x) || !self.is_module[x as usize])).collect()
+    }
+    /// The position of each module in module `m`'s `header_modules` order, `u32::MAX` for a module `m`'s import does
+    /// not load.
     pub fn import_rank(&self, m: u32) -> Vec<u32> {
         let mut rank = vec![u32::MAX; self.imports.len()];
-        let mut next = 0;
-        let mut stack = vec![(m, 0usize)];
-        let mut seen = vec![false; self.imports.len()];
-        seen[m as usize] = true;
-        while let Some((x, k)) = stack.pop() {
-            if let Some(i) = self.imports[x as usize].get(k) {
-                stack.push((x, k + 1));
-                if !seen[i.module as usize] {
-                    seen[i.module as usize] = true;
-                    stack.push((i.module, 0));
-                }
-            } else {
-                rank[x as usize] = next;
-                next += 1;
-            }
+        for (k, x) in self.header_modules(m).into_iter().enumerate() {
+            rank[x as usize] = k as u32;
         }
         rank
     }
