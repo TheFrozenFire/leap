@@ -1369,10 +1369,10 @@ impl Input {
                 // every run before the earliest of the reported errors was
                 // claimed and checked without error, and that error is the
                 // one of the first failing job, as one worker would find.
+                // A store left by a panic is not kept, nor its thread.
                 match r {
-                    Ok(r) => (r.map_err(|e| (at, e)), store, budget.large_release),
-                    // A store left by a panic is not kept.
-                    Err(_) => (Err((at, "worker panic".into())), Store::default(), budget.large_release),
+                    Ok(r) => ((r.map_err(|e| (at, e)), store, budget.large_release), true),
+                    Err(_) => ((Err((at, "worker panic".into())), Store::default(), budget.large_release), false),
                 }
             })
             .map_err(|e| e.to_string())?;
@@ -1468,6 +1468,8 @@ fn check_job(
     store: Store,
     job: &Job,
 ) -> (Terms, Store, Result<()>) {
+    #[cfg(test)]
+    tests::panic_probe(env, job);
     if let Err(e) = crate::builtins::validate(&mut t, env, &job.decl) {
         return (t, store, Err(e));
     }
@@ -1480,6 +1482,55 @@ mod tests {
 
     fn input_with(threads: usize) -> Input {
         Input::new(NonZeroUsize::new(threads).unwrap())
+    }
+
+    /// The name of a declaration whose check panics, and the checking threads
+    /// it panicked on.
+    const PANIC_PROBE: &str = "checking_thread_panic_probe";
+    static PANICKED: std::sync::Mutex<Vec<std::thread::ThreadId>> = std::sync::Mutex::new(Vec::new());
+
+    pub(super) fn panic_probe(env: &Environment, job: &Job) {
+        if *env.names[job.decl.name as usize] == *PANIC_PROBE {
+            PANICKED.lock().unwrap().push(std::thread::current().id());
+            panic!("checking thread panic probe");
+        }
+    }
+
+    /// Declare identity functions `names` on `Prop`, those marked `false` at
+    /// the type `Prop`, and check them as one batch.
+    fn identity_batch(input: &mut Input, names: &[(&str, bool)]) -> Result<()> {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        let prop = input.t.node(Node::Sort(0));
+        let bound = input.t.node(Node::Bound(0));
+        let value = input.t.node(Node::Lam(prop, bound));
+        let arrow = input.t.node(Node::Pi(prop, prop));
+        for &(name, accepted) in names {
+            let name = input.env.name(name);
+            let ty = if accepted { arrow } else { prop };
+            input.declare(Declaration::Definition {
+                signature: Signature { name, params: vec![], ty }, value,
+                hints: Hints::Abbrev, safety: Safety::Safe,
+            })?;
+        }
+        input.flush()
+    }
+
+    #[test]
+    fn a_batch_after_a_worker_panic_checks_as_on_new_threads() {
+        let batch = [("before", true), ("wrong", false), ("after", true)];
+        let fresh = identity_batch(&mut input_with(2), &batch).unwrap_err().to_string();
+        let panic = identity_batch(&mut input_with(2), &[("first", true), (PANIC_PROBE, true)]).unwrap_err();
+        assert!(panic.to_string().contains("worker panic"), "{panic}");
+        assert_eq!(identity_batch(&mut input_with(2), &batch).unwrap_err().to_string(), fresh);
+        identity_batch(&mut input_with(2), &[("before", true), ("after", true)]).unwrap();
+        // The thread a check panicked on runs no later work.
+        let panicked = PANICKED.lock().unwrap().clone();
+        assert!(!panicked.is_empty());
+        for _ in 0..64 {
+            let id = checkers::run(|| (std::thread::current().id(), true)).unwrap().recv().unwrap();
+            assert!(!panicked.contains(&id));
+        }
     }
 
     #[test]

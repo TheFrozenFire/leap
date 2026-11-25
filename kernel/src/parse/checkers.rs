@@ -6,8 +6,8 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Mutex, PoisonError};
 
 /// Work for a checking thread, given the thread to return to the idle list
-/// once the work is done.
-struct Task(Box<dyn FnOnce(&Thread) + Send>);
+/// once the work is done; it yields whether the thread may run later work.
+struct Task(Box<dyn FnOnce(&Thread) -> bool + Send>);
 
 /// A checking thread, addressed by the channel of its tasks.
 #[derive(Clone)]
@@ -23,18 +23,22 @@ impl Thread {
 }
 
 /// Run `work` on the most recently idle checking thread, or on a new one when
-/// none is idle. The receiver yields the value of `work`, or reports
-/// disconnection when `work` panicked.
+/// none is idle. `work` yields its value and whether its thread may run later
+/// work; a thread that may not ends after it. The receiver yields the value,
+/// or reports disconnection when `work` panicked, which also ends the thread.
 pub(super) fn run<T: Send + 'static>(
-    work: impl FnOnce() -> T + Send + 'static,
+    work: impl FnOnce() -> (T, bool) + Send + 'static,
 ) -> std::io::Result<Receiver<T>> {
     let (sender, receiver) = channel();
     let mut task = Task(Box::new(move |thread: &Thread| {
-        let value = work();
+        let (value, reusable) = work();
         // Idle before the value is sent, so that whoever receives it finds
         // this thread available for its next batch.
-        thread.idle();
+        if reusable {
+            thread.idle();
+        }
         let _ = sender.send(value);
+        reusable
     }));
     loop {
         let idle = IDLE.lock().unwrap_or_else(PoisonError::into_inner).pop();
@@ -55,7 +59,9 @@ pub(super) fn run<T: Send + 'static>(
         .stack_size(super::STACK_BYTES)
         .spawn(move || {
             while let Ok(Task(task)) = queue.recv() {
-                task(&thread);
+                if !task(&thread) {
+                    break;
+                }
             }
         })?;
     Ok(receiver)
@@ -65,21 +71,21 @@ pub(super) fn run<T: Send + 'static>(
 mod tests {
     #[test]
     fn work_runs_on_a_checking_thread_and_panics_disconnect() {
-        let name = super::run(|| std::thread::current().name().map(str::to_owned)).unwrap();
+        let name = super::run(|| (std::thread::current().name().map(str::to_owned), true)).unwrap();
         assert_eq!(name.recv().unwrap().as_deref(), Some("check"));
-        let panicked = super::run(|| -> u32 { panic!("checking thread test") }).unwrap();
+        let panicked = super::run(|| -> (u32, bool) { panic!("checking thread test") }).unwrap();
         assert!(panicked.recv().is_err());
-        let value = super::run(|| 7).unwrap();
+        let value = super::run(|| (7, true)).unwrap();
         assert_eq!(value.recv().unwrap(), 7);
     }
 
     #[test]
     fn an_idle_thread_runs_the_next_work() {
-        let first = super::run(|| std::thread::current().id()).unwrap().recv().unwrap();
+        let first = super::run(|| (std::thread::current().id(), true)).unwrap().recv().unwrap();
         // Other tests share the idle list, so the thread may serve one of
         // theirs in between; it is idle again once each of them is received.
         let reused = (0..64).any(|_| {
-            super::run(|| std::thread::current().id()).unwrap().recv().unwrap() == first
+            super::run(|| (std::thread::current().id(), true)).unwrap().recv().unwrap() == first
         });
         assert!(reused);
     }
