@@ -1623,17 +1623,31 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// The parameters of `f` applied to `n` arguments (Lean's `FunInfo`).
+    /// The parameters of `f` applied to `n` arguments (Lean's `FunInfo`). A constant's is the environment's
+    /// (`realizeValue`), made in a fresh `Meta.Context`: at default transparency, without the caller's unfolding
+    /// predicate.
     pub(super) fn param_deps(&mut self, f: Expr, n: usize) -> std::rc::Rc<Vec<ParamDeps>> {
         if self.m.st_ref().ex.has_any_mvar(f) {
             return self.param_deps_core(f, n).into();
         }
-        let key = (f, n, self.m.transparency().max(T::Default));
+        let constant = matches!(self.m.st_ref().get(f), E::Const(..));
+        let transparency = if constant { T::Default } else { self.m.transparency().max(T::Default) };
+        let key = (f, n, transparency);
         self.sync_simp_reducibility();
         if let Some(r) = self.simp_param_deps.get(&key) {
             return r.clone();
         }
-        let r: std::rc::Rc<Vec<ParamDeps>> = self.param_deps_core(f, n).into();
+        let r: std::rc::Rc<Vec<ParamDeps>> = if constant {
+            let outer = self.m.transparency();
+            self.m.set_transparency(T::Default);
+            let suspended = self.m.suspend_can_unfold();
+            let r = self.param_deps_core(f, n);
+            self.m.resume_can_unfold(suspended);
+            self.m.set_transparency(outer);
+            r.into()
+        } else {
+            self.param_deps_core(f, n).into()
+        };
         self.simp_param_deps.insert(key, r.clone());
         r
     }
