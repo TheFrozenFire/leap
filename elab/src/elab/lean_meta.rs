@@ -2252,6 +2252,7 @@ pub(super) fn supersede_hidden<C: Core>(rt: &mut Rt<MetaHost<C>>, names: &[Name]
         return Ok(());
     }
     env::supersede_bindings(rt, &hidden).map_err(|Trap(t)| t)?;
+    rt.elab().superseded.extend(hidden.iter().copied());
     rt.elab().m.supersede_consts(&hidden).map_err(|e| format!("{e:?}"))
 }
 
