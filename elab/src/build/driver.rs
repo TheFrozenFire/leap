@@ -572,9 +572,10 @@ fn install_dependencies(cx: &mut Cx, set: &super::deps::DependencySet, source: &
     use crate::artifact::Section;
     // The kernel's ABI, as the name of its base for an export says it.
     let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().trim_start_matches(".kernelbase-").to_string();
-    let mut placed = Vec::with_capacity(set.artifacts.len());
+    let mut placed = Vec::with_capacity(set.modules.len());
     let mut sections_hash = blake3::Hasher::new();
-    for (k, a) in set.artifacts.iter().enumerate() {
+    for (k, module) in set.modules.iter().enumerate() {
+        let a = module.open();
         let (offset, len, hash) = a.place(Section::Kernel).unwrap_or_else(|e| panic!("{}: {e}", a.header.module));
         cx.artifacts.set_kernel(k, hash);
         sections_hash.update(&hash);

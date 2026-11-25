@@ -49,7 +49,7 @@ impl Layout {
             imports.push(own);
             stock.push(i);
         }
-        Layout { deps: deps.artifacts.len(), names, imports, stock }
+        Layout { deps: deps.modules.len(), names, imports, stock }
     }
 
     /// Stock's visibility rows of the project's modules (the stock export's `visibility.jsonl`), by stock index, to
