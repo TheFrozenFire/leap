@@ -215,8 +215,7 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: O, core_r
     let result = super::env::State(state::isolated(rt, |rt| rt.call_borrowing(f, &args))? as O);
     if unsafe { tag(result.0) } == 0 { return Ok(Ok(())); }
     let ex = unsafe { ctor_get(result.0, 0) };
-    let thrown = super::frame::classify(rt, ex)?;
-    Ok(Err(crate::meta::Ex::error(super::thrown_message(rt, thrown))))
+    Ok(Err(super::frame::exception(rt, ex)?))
 }
 
 /// `Meta.Context`'s fields.
@@ -1816,7 +1815,7 @@ pub(super) fn ambiguity_action<C: Core>(rt: &mut Rt<H<C>>, messages: &[crate::me
     use super::env::State;
     let mut data = Vec::with_capacity(messages.len());
     for msg in messages {
-        let message = observed_structure(rt, msg)?.ok_or_else(|| lean_rt::interp::Trap(msg.to_string()))?;
+        let message = observed_structure(rt, msg)?.ok_or_else(|| lean_rt::interp::Trap(super::messages::error_text(rt, msg).to_owned()))?;
         data.push(message.data(rt)?);
     }
     let data = data.into_iter().map(State::into_object).collect::<Vec<_>>();
@@ -1834,7 +1833,8 @@ pub(super) fn wrap_diagnostic<C: Core>(rt: &mut Rt<H<C>>, msg: &crate::meta::Err
         let arguments = roots.iter().map(|&e| State(expr(&mut rt.host, e).into_raw())).collect();
         return Ok(Action::Rewrite { cause: cause.clone(), function, arguments });
     }
-    let mut args = vec![throw_action(rt, msg, &crate::meta::Msg::Text)?];
+    let text = super::messages::error_text(rt, msg);
+    let mut args = vec![throw_action(rt, text, &crate::meta::Msg::Text)?];
     args.extend(roots.iter().map(|&e| State(expr(&mut rt.host, e).into_raw())));
     meta_action(rt, function, &mut args).map(Action::Throw)
 }
@@ -1847,7 +1847,10 @@ pub(super) fn hint_action<C: Core>(rt: &mut Rt<H<C>>, message: &crate::meta::Err
             let data = data.data(rt)?;
             meta_action(rt, "Leap.raiseDiagnostic", &mut vec![data])?
         }
-        None => throw_action(rt, message, &crate::meta::Msg::Text)?,
+        None => {
+            let text = super::messages::error_text(rt, message);
+            throw_action(rt, text, &crate::meta::Msg::Text)?
+        }
     };
     let f = super::fun(rt, "Leap.nativeHintSuggestion");
     let mut suggestions = Vec::with_capacity(hint.suggestions.len());
@@ -1902,7 +1905,7 @@ pub(super) fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::
         }))], 0),
         MsgData::Captured(msg) => match observed_structure(rt, msg)? {
             Some(data) => Obj::ctor(16, [unsafe { Obj::from_raw(data.data(rt)?.into_object()) }], 0),
-            None => Obj::ctor(0, [Obj::string(msg)], 0),
+            None => Obj::ctor(0, [Obj::string(super::messages::error_text(rt, msg))], 0),
         },
         MsgData::Syntax(stx) => Obj::ctor(17, [unsafe { Obj::from_raw(super::syntax::to_lean(&mut rt.host, stx)) }], 0),
         MsgData::AutoImplicitFailure { name: id, expected } => Obj::ctor(18, [name(rt, *id), Obj::string(expected)], 0),
@@ -1933,9 +1936,10 @@ pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64>
         crate::meta::Ex::Error(msg) => {
             let Some(data) = observed_structure(rt, &msg)? else {
                 // A plain error at the reference it has.
-                let Some(reference) = msg.reference().cloned() else { return meta_error(rt, &msg) };
+                let text = super::messages::error_text(rt, &msg).to_owned();
+                let Some(reference) = msg.reference().cloned() else { return meta_error(rt, &text) };
                 let reference = super::syntax::to_lean(&mut rt.host, &reference);
-                let m = mk_string(&msg);
+                let m = mk_string(&text);
                 let ex = rt.call(rt.host.fns.mk_error_at, &[reference as u64, m as u64])? as O;
                 return Ok(super::syntax::mk(1, &[ex]) as u64);
             };
@@ -1972,7 +1976,11 @@ pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64>
             }
         }
         crate::meta::Ex::Internal(ex) => Ok(super::syntax::mk(1, &[ex.value.into_object()]) as u64),
-        crate::meta::Ex::UnsupportedSyntax => unreachable!("elab_term takes up a term no native elaborator takes"),
+        crate::meta::Ex::UnsupportedSyntax => {
+            let f = rt.find_str("Leap.mkUnsupportedSyntaxException").expect("unsupported-syntax exception constructor");
+            let ex = rt.call(f, &[bx(0) as u64])? as O;
+            Ok(super::syntax::mk(1, &[ex]) as u64)
+        }
     }
 }
 
@@ -2577,7 +2585,7 @@ fn set_computed_fields_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter_elaborator(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
     if let Err(e) = entered_try!(rt, a[2] as O, old, commit_command_aux(rt, a[3] as O, a[4] as O)) {
         leave(rt, a[2] as O, old, &[])?;
-        return meta_error(rt, &format!("{e:?}"));
+        return ex_error(rt, e);
     }
     let arr = a[0] as O;
     let mut blocks = Vec::new();
