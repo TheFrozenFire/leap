@@ -6,7 +6,7 @@ import sys
 
 here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here.parent))
-from performance import (LIMITS, compare, files, gate_override, lanes, memory_trade, own, peak_module, project_changes,
+from performance import (LIMITS, compare, files, gate_override, lanes, memory_trade, own, peak, peak_module, project_changes,
                          regression, stock_allowance, stock_costs)
 
 out = Path(sys.argv[1])
@@ -55,8 +55,11 @@ for project, targets in want.items():
             print(f'  {"regression " if failed else ""}{"(overridden) " if failed and override else ""}{change.report()}')
             failed = failed and not override
             if metric == 'memory':
-                print(f'    peak while building {peak_module(out / "files" / project)} '
-                      f'(reference: {peak_module(out / "reference" / "files" / project)})')
+                old, new = (peak(side / 'files' / project, 'peakCgroup') for side in (out / 'reference', out))
+                if old and new:
+                    print(f'    cgroup peak, the processes together: {old:,} → {new:,} ({100 * (new - old) / old:+.2f}%), '
+                          f'while building {peak_module(out / "files" / project)} '
+                          f'(reference: {peak_module(out / "reference" / "files" / project)})')
                 if trade := costs.get(memory_trade(project)):
                     print(f'    memory trade: peak up to {trade[0]:,} bytes accepted. {trade[1]}')
             slow += failed
