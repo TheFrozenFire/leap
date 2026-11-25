@@ -1,5 +1,6 @@
 //! Lean's alpha-sharing traversal, retaining its persistent set, pointer cache and admission checks.
 use super::*;
+use super::raw::*;
 use lean_rt::interp::Own;
 use lean_rt::typed::{arg, take};
 

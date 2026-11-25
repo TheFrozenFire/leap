@@ -1,5 +1,6 @@
 //! Lean's size-balanced name trees (`Std.Data.DTreeMap.Internal.Operations.insert`).
 use super::*;
+use super::raw::*;
 use lean_rt::interp::Own;
 use lean_rt::typed::take;
 use std::cmp::Ordering;

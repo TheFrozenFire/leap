@@ -285,6 +285,10 @@ args!(9, A0, A1, A2, A3, A4, A5, A6, A7, A8);
 args!(10, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9);
 args!(11, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10);
 args!(12, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11);
+args!(13, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12);
+args!(14, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13);
+args!(15, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14);
+args!(16, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15);
 
 /// A Lean function the host calls, taking `A` and giving `T` as its declaration does ([`Rt::typed_fn`] checks), with
 /// [`Rt::call_fn`].

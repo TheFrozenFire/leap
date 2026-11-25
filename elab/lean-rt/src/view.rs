@@ -22,6 +22,8 @@ pub struct Prod<A, B>(PhantomData<fn() -> (A, B)>);
 pub enum Nat {}
 /// `String`.
 pub enum Str {}
+/// `Bool`, as an object (boxed).
+pub enum Bool {}
 
 /// `ST.Ref σ T` (`IO.Ref T`): a cell.
 pub struct StRef<T>(PhantomData<fn() -> T>);
@@ -124,6 +126,26 @@ impl<'a, T> Ref<'a, Array<T>> {
     pub fn iter(self) -> impl DoubleEndedIterator<Item = Ref<'a, T>> + ExactSizeIterator {
         (0..self.len()).map(move |i| unsafe { Ref::from_raw(*array_data(self.raw()).add(i)).cast() })
     }
+    /// `Array.binSearchAux`: an element between `lo` and `hi` (inclusive, `hi` below the size) that `compare` finds
+    /// equal, halving the range by `compare`'s order.
+    pub fn bin_search(self, mut lo: usize, mut hi: usize, mut compare: impl FnMut(Ref<'a, T>) -> std::cmp::Ordering) -> Option<Ref<'a, T>> {
+        assert!(lo <= hi && hi < self.len(), "a binary search within the array");
+        loop {
+            let mid = lo + (hi - lo) / 2;
+            let entry = self.get(mid).expect("an element within the range");
+            match compare(entry) {
+                std::cmp::Ordering::Less => {
+                    if mid == hi { return None; }
+                    lo = mid + 1;
+                }
+                std::cmp::Ordering::Greater => {
+                    if mid == lo { return None; }
+                    hi = mid - 1;
+                }
+                std::cmp::Ordering::Equal => return Some(entry),
+            }
+        }
+    }
 }
 
 impl<'a, T> Ref<'a, List<T>> {
@@ -169,12 +191,37 @@ impl<'a> Ref<'a, Nat> {
     }
 }
 
+impl<'a> Ref<'a, Nat> {
+    /// The number, small or big.
+    pub fn big(self) -> num_bigint::BigInt {
+        crate::prims::num::big(self.raw())
+    }
+    /// `<` on natural numbers.
+    pub fn lt(self, other: Ref<'_, Nat>) -> bool {
+        match (self.small(), other.small()) {
+            (Some(a), Some(b)) => a < b,
+            _ => self.big() < other.big(),
+        }
+    }
+    /// `==` on natural numbers.
+    pub fn eq(self, other: Ref<'_, Nat>) -> bool {
+        self.same(other) || (!self.is_scalar() && !other.is_scalar() && self.big() == other.big())
+    }
+}
+
 impl<'a> Ref<'a, Str> {
     #[inline(always)]
     pub fn as_str(self) -> &'a str {
         #[cfg(feature = "rc-check")]
         assert!(!is_scalar(self.raw()) && unsafe { tag(self.raw()) } == STRING, "a string view of another value");
         unsafe { str_ref(self.raw()) }
+    }
+    /// The string's bytes, without the terminator.
+    #[inline(always)]
+    pub fn bytes(self) -> &'a [u8] {
+        #[cfg(feature = "rc-check")]
+        assert!(!is_scalar(self.raw()) && unsafe { tag(self.raw()) } == STRING, "a string view of another value");
+        unsafe { str_bytes(self.raw()) }
     }
 }
 
@@ -185,6 +232,13 @@ impl<'a, T> Ref<'a, StRef<T>> {
         #[cfg(feature = "rc-check")]
         assert!(!is_scalar(self.raw()) && unsafe { tag(self.raw()) } == REF, "a cell view of another value");
         unsafe { Ref::from_raw(*cell_val(self.raw())).cast() }
+    }
+}
+
+impl<T> Obj<StRef<T>> {
+    /// A new cell holding `v` (`ST.Ref.mk`).
+    pub fn new(v: Obj<T>) -> Self {
+        unsafe { Obj::from_raw(alloc_cell(REF, v.into_raw(), bx(0))).cast() }
     }
 }
 
@@ -228,11 +282,23 @@ impl<T> Obj<Array<T>> {
     pub fn of(items: impl ExactSizeIterator<Item = Obj<T>>) -> Self {
         unsafe { Obj::array(items.map(Obj::erase)).cast() }
     }
+    /// `Array.push`: in place when exclusive.
+    pub fn push(self, v: Obj<T>) -> Self {
+        unsafe { crate::prims::array::push(self.erase(), v.erase()).cast() }
+    }
+    /// `Array.set!` without its panic: element `i` replaced by `v` (in place when exclusive) when the array has one.
+    pub fn set(self, i: usize, v: Obj<T>) -> Self {
+        unsafe { crate::prims::array::set_core(self.erase(), i, v.erase()).cast() }
+    }
 }
 
 impl<T> Obj<List<T>> {
     pub fn of(items: impl DoubleEndedIterator<Item = Obj<T>>) -> Self {
         unsafe { Obj::list(items.map(Obj::erase)).cast() }
+    }
+    /// `head :: tail`.
+    pub fn cons(head: Obj<T>, tail: Self) -> Self {
+        unsafe { Obj::ctor(1, [head.erase(), tail.erase()], 0).cast() }
     }
 }
 
@@ -241,11 +307,75 @@ impl Obj<Nat> {
         assert!(n <= usize::MAX >> 1, "a small natural number");
         unsafe { Obj::scalar(n).cast() }
     }
+    pub fn of_big(n: num_bigint::BigInt) -> Self {
+        unsafe { Obj::from_raw(crate::prims::num::mk_nat(n)).cast() }
+    }
+}
+
+impl Obj<crate::views::Name> {
+    /// The name of the dotted string `s` (`String.toName`'s components, without escapes).
+    pub fn of_str(s: &str) -> Self {
+        unsafe { Obj::from_raw(crate::images::mk_name(s)).cast() }
+    }
+    /// `Name.str p s`, with its computed hash.
+    pub fn str(p: Obj<crate::views::Name>, s: Obj<Str>) -> Self {
+        unsafe { Obj::from_raw(crate::name::name_node(p.into_raw(), s.into_raw(), 1)).cast() }
+    }
+    /// `Name.num p n`, with its computed hash.
+    pub fn num(p: Obj<crate::views::Name>, n: Obj<Nat>) -> Self {
+        unsafe { Obj::from_raw(crate::name::name_node(p.into_raw(), n.into_raw(), 2)).cast() }
+    }
+}
+
+impl<'a> Ref<'a, crate::views::Name> {
+    /// `Name.hash`.
+    #[inline(always)]
+    pub fn hash(self) -> u64 {
+        crate::name::name_hash(self.erase())
+    }
+    /// `Name.beq`.
+    #[inline(always)]
+    pub fn eq(self, other: Ref<'_, crate::views::Name>) -> bool {
+        crate::name::name_eq(self.erase(), other.erase())
+    }
+    /// `Name.quickCmp`.
+    #[inline(always)]
+    pub fn quick_cmp(self, other: Ref<'_, crate::views::Name>) -> std::cmp::Ordering {
+        crate::name::name_quick_cmp(self.erase(), other.erase())
+    }
+    /// `Name.appendCore self suffix`.
+    pub fn append(self, suffix: Ref<'_, crate::views::Name>) -> Obj<crate::views::Name> {
+        unsafe { Obj::from_raw(crate::name::name_append(self.raw(), suffix.raw())).cast() }
+    }
+    /// The name as Lean prints it.
+    pub fn to_string(self) -> String {
+        crate::name::name_string(self.raw())
+    }
+}
+
+impl Obj<Bool> {
+    pub fn of(b: bool) -> Self {
+        unsafe { Obj::scalar(b as usize).cast() }
+    }
+}
+
+impl<'a> Ref<'a, Bool> {
+    #[inline(always)]
+    pub fn get(self) -> bool {
+        self.unbox() != 0
+    }
 }
 
 impl Obj<Str> {
     pub fn of(s: &str) -> Self {
         unsafe { Obj::string(s).cast() }
+    }
+}
+
+impl<H: Host> Rt<H> {
+    /// `Expr.app f a`: a host handle when either is one (`Host::ext_expr_app`), else Lean's object.
+    pub fn mk_app(&mut self, f: Obj<crate::views::Expr>, a: Obj<crate::views::Expr>) -> R<Obj<crate::views::Expr>> {
+        self.expr_app(f.into_raw(), a.into_raw()).map(|o| unsafe { Obj::from_raw(o).cast() })
     }
 }
 

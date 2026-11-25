@@ -48,7 +48,7 @@ def camel (s : String) : String :=
 /-- An accessor's or builder parameter's name for field `n` (field `i` of its constructor). -/
 def fieldName (n : Name) (i : Nat) : String :=
   let s := match n with
-    | .str .anonymous s => snake s
+    | .str .anonymous s => snake ((s.replace "?" "").replace "!" "" |>.replace "'" "_prime")
     | _ => ""
   if !isIdent s then s!"field{i}"
   else if rustKeywords.contains s || handleMethods.contains s then s ++ "_"

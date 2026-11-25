@@ -1,5 +1,6 @@
 //! Grind's nested-subsingleton traversal, with Lean's pointer map and binder/preprocessing helpers.
 use super::*;
+use super::raw::*;
 use lean_rt::interp::Own;
 use lean_rt::typed::arg;
 

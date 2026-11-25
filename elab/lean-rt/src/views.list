@@ -21,3 +21,14 @@ Lean.KVMap
 Lean.DataValue
 Lean.DelayedMetavarAssignment
 Lean.MetavarContext
+Lean.AxiomVal
+Lean.DefinitionVal
+Lean.TheoremVal
+Lean.OpaqueVal
+Lean.QuotVal
+Lean.InductiveVal
+Lean.ConstructorVal
+Lean.RecursorVal
+Lean.Meta.Context
+Lean.Meta.State
+Lean.Core.Context

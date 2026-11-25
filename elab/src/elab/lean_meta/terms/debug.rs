@@ -1,6 +1,7 @@
 //! Lean's expression debug printer (library/print.cpp). Free variables and metavariables print
 //! with the names in the input term. Printing needs neither declarations nor assignments.
 use super::*;
+use super::raw::*;
 use lean_rt::name::NameKey;
 use lean_rt::prims::num::big;
 use std::fmt::Write;

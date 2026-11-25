@@ -1,5 +1,6 @@
 //! Memoized Meta.transform on the expression cache shared with Lean's binder visitors.
 use super::*;
+use super::raw::*;
 use super::super::{boundary, fun};
 use lean_rt::interp::Own;
 use lean_rt::typed::arg;

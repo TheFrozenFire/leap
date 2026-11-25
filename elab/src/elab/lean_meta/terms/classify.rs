@@ -1,5 +1,6 @@
 //! Lean's approximate proposition and proof classifiers, on immutable expression spines.
 use super::*;
+use super::raw::*;
 use lean_rt::interp::Own;
 use lean_rt::typed::arg;
 

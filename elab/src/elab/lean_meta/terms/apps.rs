@@ -1,5 +1,6 @@
 //! Application-spine array construction through Lean's expression views.
 use super::*;
+use super::raw::*;
 use lean_rt::interp::Own;
 use lean_rt::prims::array::{push, set_core};
 use lean_rt::typed::take;

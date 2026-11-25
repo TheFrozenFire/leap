@@ -902,7 +902,7 @@ impl<'a> ConstantInfoAxiomInfo<'a> {
     pub fn this(self) -> Ref<'a, ConstantInfo> { self.0 }
     /// `val : Lean.AxiomVal`
     #[inline(always)]
-    pub fn val(self) -> Ref<'a, Any> { unsafe { self.0.obj_field(0, 1, 0) } }
+    pub fn val(self) -> Ref<'a, AxiomVal> { unsafe { self.0.obj_field(0, 1, 0) } }
 }
 
 /// A `Lean.ConstantInfo.defnInfo`.
@@ -920,7 +920,7 @@ impl<'a> ConstantInfoDefnInfo<'a> {
     pub fn this(self) -> Ref<'a, ConstantInfo> { self.0 }
     /// `val : Lean.DefinitionVal`
     #[inline(always)]
-    pub fn val(self) -> Ref<'a, Any> { unsafe { self.0.obj_field(1, 1, 0) } }
+    pub fn val(self) -> Ref<'a, DefinitionVal> { unsafe { self.0.obj_field(1, 1, 0) } }
 }
 
 /// A `Lean.ConstantInfo.thmInfo`.
@@ -938,7 +938,7 @@ impl<'a> ConstantInfoThmInfo<'a> {
     pub fn this(self) -> Ref<'a, ConstantInfo> { self.0 }
     /// `val : Lean.TheoremVal`
     #[inline(always)]
-    pub fn val(self) -> Ref<'a, Any> { unsafe { self.0.obj_field(2, 1, 0) } }
+    pub fn val(self) -> Ref<'a, TheoremVal> { unsafe { self.0.obj_field(2, 1, 0) } }
 }
 
 /// A `Lean.ConstantInfo.opaqueInfo`.
@@ -956,7 +956,7 @@ impl<'a> ConstantInfoOpaqueInfo<'a> {
     pub fn this(self) -> Ref<'a, ConstantInfo> { self.0 }
     /// `val : Lean.OpaqueVal`
     #[inline(always)]
-    pub fn val(self) -> Ref<'a, Any> { unsafe { self.0.obj_field(3, 1, 0) } }
+    pub fn val(self) -> Ref<'a, OpaqueVal> { unsafe { self.0.obj_field(3, 1, 0) } }
 }
 
 /// A `Lean.ConstantInfo.quotInfo`.
@@ -974,7 +974,7 @@ impl<'a> ConstantInfoQuotInfo<'a> {
     pub fn this(self) -> Ref<'a, ConstantInfo> { self.0 }
     /// `val : Lean.QuotVal`
     #[inline(always)]
-    pub fn val(self) -> Ref<'a, Any> { unsafe { self.0.obj_field(4, 1, 0) } }
+    pub fn val(self) -> Ref<'a, QuotVal> { unsafe { self.0.obj_field(4, 1, 0) } }
 }
 
 /// A `Lean.ConstantInfo.inductInfo`.
@@ -992,7 +992,7 @@ impl<'a> ConstantInfoInductInfo<'a> {
     pub fn this(self) -> Ref<'a, ConstantInfo> { self.0 }
     /// `val : Lean.InductiveVal`
     #[inline(always)]
-    pub fn val(self) -> Ref<'a, Any> { unsafe { self.0.obj_field(5, 1, 0) } }
+    pub fn val(self) -> Ref<'a, InductiveVal> { unsafe { self.0.obj_field(5, 1, 0) } }
 }
 
 /// A `Lean.ConstantInfo.ctorInfo`.
@@ -1010,7 +1010,7 @@ impl<'a> ConstantInfoCtorInfo<'a> {
     pub fn this(self) -> Ref<'a, ConstantInfo> { self.0 }
     /// `val : Lean.ConstructorVal`
     #[inline(always)]
-    pub fn val(self) -> Ref<'a, Any> { unsafe { self.0.obj_field(6, 1, 0) } }
+    pub fn val(self) -> Ref<'a, ConstructorVal> { unsafe { self.0.obj_field(6, 1, 0) } }
 }
 
 /// A `Lean.ConstantInfo.recInfo`.
@@ -1028,7 +1028,7 @@ impl<'a> ConstantInfoRecInfo<'a> {
     pub fn this(self) -> Ref<'a, ConstantInfo> { self.0 }
     /// `val : Lean.RecursorVal`
     #[inline(always)]
-    pub fn val(self) -> Ref<'a, Any> { unsafe { self.0.obj_field(7, 1, 0) } }
+    pub fn val(self) -> Ref<'a, RecursorVal> { unsafe { self.0.obj_field(7, 1, 0) } }
 }
 
 impl<'a> Ref<'a, ConstantInfo> {
@@ -1051,42 +1051,42 @@ impl<'a> Ref<'a, ConstantInfo> {
 
 impl Obj<ConstantInfo> {
     /// `Lean.ConstantInfo.axiomInfo`
-    pub fn axiom_info(val: Obj<Any>) -> Self {
+    pub fn axiom_info(val: Obj<AxiomVal>) -> Self {
         let mut o = Obj::ctor::<1>(0, [val.erase()], 0);
         unsafe { o.cast() }
     }
     /// `Lean.ConstantInfo.defnInfo`
-    pub fn defn_info(val: Obj<Any>) -> Self {
+    pub fn defn_info(val: Obj<DefinitionVal>) -> Self {
         let mut o = Obj::ctor::<1>(1, [val.erase()], 0);
         unsafe { o.cast() }
     }
     /// `Lean.ConstantInfo.thmInfo`
-    pub fn thm_info(val: Obj<Any>) -> Self {
+    pub fn thm_info(val: Obj<TheoremVal>) -> Self {
         let mut o = Obj::ctor::<1>(2, [val.erase()], 0);
         unsafe { o.cast() }
     }
     /// `Lean.ConstantInfo.opaqueInfo`
-    pub fn opaque_info(val: Obj<Any>) -> Self {
+    pub fn opaque_info(val: Obj<OpaqueVal>) -> Self {
         let mut o = Obj::ctor::<1>(3, [val.erase()], 0);
         unsafe { o.cast() }
     }
     /// `Lean.ConstantInfo.quotInfo`
-    pub fn quot_info(val: Obj<Any>) -> Self {
+    pub fn quot_info(val: Obj<QuotVal>) -> Self {
         let mut o = Obj::ctor::<1>(4, [val.erase()], 0);
         unsafe { o.cast() }
     }
     /// `Lean.ConstantInfo.inductInfo`
-    pub fn induct_info(val: Obj<Any>) -> Self {
+    pub fn induct_info(val: Obj<InductiveVal>) -> Self {
         let mut o = Obj::ctor::<1>(5, [val.erase()], 0);
         unsafe { o.cast() }
     }
     /// `Lean.ConstantInfo.ctorInfo`
-    pub fn ctor_info(val: Obj<Any>) -> Self {
+    pub fn ctor_info(val: Obj<ConstructorVal>) -> Self {
         let mut o = Obj::ctor::<1>(6, [val.erase()], 0);
         unsafe { o.cast() }
     }
     /// `Lean.ConstantInfo.recInfo`
-    pub fn rec_info(val: Obj<Any>) -> Self {
+    pub fn rec_info(val: Obj<RecursorVal>) -> Self {
         let mut o = Obj::ctor::<1>(7, [val.erase()], 0);
         unsafe { o.cast() }
     }
@@ -1775,6 +1775,359 @@ impl Obj<MetavarContext> {
     }
 }
 
+/// `Lean.AxiomVal`
+pub enum AxiomVal {}
+
+impl<'a> Ref<'a, AxiomVal> {
+    /// `to_constant_val : Lean.ConstantVal`
+    #[inline(always)]
+    pub fn to_constant_val(self) -> Ref<'a, ConstantVal> { unsafe { self.obj_field(0, 1, 0) } }
+    /// `is_unsafe : Bool`
+    #[inline(always)]
+    pub fn is_unsafe(self) -> bool { unsafe { self.scalar_at(0, 1, 1, 0) } }
+}
+
+impl Obj<AxiomVal> {
+    /// `Lean.AxiomVal.mk`
+    pub fn new(to_constant_val: Obj<ConstantVal>, is_unsafe: bool) -> Self {
+        let mut o = Obj::ctor::<1>(0, [to_constant_val.erase()], 1);
+        o.set_scalar_field(1, 0, is_unsafe);
+        unsafe { o.cast() }
+    }
+}
+
+/// `Lean.DefinitionVal`
+pub enum DefinitionVal {}
+
+impl<'a> Ref<'a, DefinitionVal> {
+    /// `to_constant_val : Lean.ConstantVal`
+    #[inline(always)]
+    pub fn to_constant_val(self) -> Ref<'a, ConstantVal> { unsafe { self.obj_field(0, 4, 0) } }
+    /// `value : Lean.Expr`
+    #[inline(always)]
+    pub fn value(self) -> Ref<'a, Expr> { unsafe { self.obj_field(0, 4, 1) } }
+    /// `hints : Lean.ReducibilityHints`
+    #[inline(always)]
+    pub fn hints(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 4, 2) } }
+    /// `safety : Lean.DefinitionSafety`
+    #[inline(always)]
+    pub fn safety(self) -> u8 { unsafe { self.scalar_at(0, 4, 4, 0) } }
+    /// `all : List Lean.Name`
+    #[inline(always)]
+    pub fn all(self) -> Ref<'a, List<Name>> { unsafe { self.obj_field(0, 4, 3) } }
+}
+
+impl Obj<DefinitionVal> {
+    /// `Lean.DefinitionVal.mk`
+    pub fn new(to_constant_val: Obj<ConstantVal>, value: Obj<Expr>, hints: Obj<Any>, safety: u8, all: Obj<List<Name>>) -> Self {
+        let mut o = Obj::ctor::<4>(0, [to_constant_val.erase(), value.erase(), hints.erase(), all.erase()], 1);
+        o.set_scalar_field(4, 0, safety);
+        unsafe { o.cast() }
+    }
+}
+
+/// `Lean.TheoremVal`
+pub enum TheoremVal {}
+
+impl<'a> Ref<'a, TheoremVal> {
+    /// `to_constant_val : Lean.ConstantVal`
+    #[inline(always)]
+    pub fn to_constant_val(self) -> Ref<'a, ConstantVal> { unsafe { self.obj_field(0, 3, 0) } }
+    /// `value : Lean.Expr`
+    #[inline(always)]
+    pub fn value(self) -> Ref<'a, Expr> { unsafe { self.obj_field(0, 3, 1) } }
+    /// `all : List Lean.Name`
+    #[inline(always)]
+    pub fn all(self) -> Ref<'a, List<Name>> { unsafe { self.obj_field(0, 3, 2) } }
+}
+
+impl Obj<TheoremVal> {
+    /// `Lean.TheoremVal.mk`
+    pub fn new(to_constant_val: Obj<ConstantVal>, value: Obj<Expr>, all: Obj<List<Name>>) -> Self {
+        let mut o = Obj::ctor::<3>(0, [to_constant_val.erase(), value.erase(), all.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// `Lean.OpaqueVal`
+pub enum OpaqueVal {}
+
+impl<'a> Ref<'a, OpaqueVal> {
+    /// `to_constant_val : Lean.ConstantVal`
+    #[inline(always)]
+    pub fn to_constant_val(self) -> Ref<'a, ConstantVal> { unsafe { self.obj_field(0, 3, 0) } }
+    /// `value : Lean.Expr`
+    #[inline(always)]
+    pub fn value(self) -> Ref<'a, Expr> { unsafe { self.obj_field(0, 3, 1) } }
+    /// `is_unsafe : Bool`
+    #[inline(always)]
+    pub fn is_unsafe(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 0) } }
+    /// `all : List Lean.Name`
+    #[inline(always)]
+    pub fn all(self) -> Ref<'a, List<Name>> { unsafe { self.obj_field(0, 3, 2) } }
+}
+
+impl Obj<OpaqueVal> {
+    /// `Lean.OpaqueVal.mk`
+    pub fn new(to_constant_val: Obj<ConstantVal>, value: Obj<Expr>, is_unsafe: bool, all: Obj<List<Name>>) -> Self {
+        let mut o = Obj::ctor::<3>(0, [to_constant_val.erase(), value.erase(), all.erase()], 1);
+        o.set_scalar_field(3, 0, is_unsafe);
+        unsafe { o.cast() }
+    }
+}
+
+/// `Lean.QuotVal`
+pub enum QuotVal {}
+
+impl<'a> Ref<'a, QuotVal> {
+    /// `to_constant_val : Lean.ConstantVal`
+    #[inline(always)]
+    pub fn to_constant_val(self) -> Ref<'a, ConstantVal> { unsafe { self.obj_field(0, 1, 0) } }
+    /// `kind : Lean.QuotKind`
+    #[inline(always)]
+    pub fn kind(self) -> u8 { unsafe { self.scalar_at(0, 1, 1, 0) } }
+}
+
+impl Obj<QuotVal> {
+    /// `Lean.QuotVal.mk`
+    pub fn new(to_constant_val: Obj<ConstantVal>, kind: u8) -> Self {
+        let mut o = Obj::ctor::<1>(0, [to_constant_val.erase()], 1);
+        o.set_scalar_field(1, 0, kind);
+        unsafe { o.cast() }
+    }
+}
+
+/// `Lean.InductiveVal`
+pub enum InductiveVal {}
+
+impl<'a> Ref<'a, InductiveVal> {
+    /// `to_constant_val : Lean.ConstantVal`
+    #[inline(always)]
+    pub fn to_constant_val(self) -> Ref<'a, ConstantVal> { unsafe { self.obj_field(0, 6, 0) } }
+    /// `num_params : Nat`
+    #[inline(always)]
+    pub fn num_params(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 6, 1) } }
+    /// `num_indices : Nat`
+    #[inline(always)]
+    pub fn num_indices(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 6, 2) } }
+    /// `all : List Lean.Name`
+    #[inline(always)]
+    pub fn all(self) -> Ref<'a, List<Name>> { unsafe { self.obj_field(0, 6, 3) } }
+    /// `ctors : List Lean.Name`
+    #[inline(always)]
+    pub fn ctors(self) -> Ref<'a, List<Name>> { unsafe { self.obj_field(0, 6, 4) } }
+    /// `num_nested : Nat`
+    #[inline(always)]
+    pub fn num_nested(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 6, 5) } }
+    /// `is_rec : Bool`
+    #[inline(always)]
+    pub fn is_rec(self) -> bool { unsafe { self.scalar_at(0, 6, 6, 0) } }
+    /// `is_unsafe : Bool`
+    #[inline(always)]
+    pub fn is_unsafe(self) -> bool { unsafe { self.scalar_at(0, 6, 6, 1) } }
+    /// `is_reflexive : Bool`
+    #[inline(always)]
+    pub fn is_reflexive(self) -> bool { unsafe { self.scalar_at(0, 6, 6, 2) } }
+}
+
+impl Obj<InductiveVal> {
+    /// `Lean.InductiveVal.mk`
+    pub fn new(to_constant_val: Obj<ConstantVal>, num_params: Obj<Nat>, num_indices: Obj<Nat>, all: Obj<List<Name>>, ctors: Obj<List<Name>>, num_nested: Obj<Nat>, is_rec: bool, is_unsafe: bool, is_reflexive: bool) -> Self {
+        let mut o = Obj::ctor::<6>(0, [to_constant_val.erase(), num_params.erase(), num_indices.erase(), all.erase(), ctors.erase(), num_nested.erase()], 3);
+        o.set_scalar_field(6, 0, is_rec);
+        o.set_scalar_field(6, 1, is_unsafe);
+        o.set_scalar_field(6, 2, is_reflexive);
+        unsafe { o.cast() }
+    }
+}
+
+/// `Lean.ConstructorVal`
+pub enum ConstructorVal {}
+
+impl<'a> Ref<'a, ConstructorVal> {
+    /// `to_constant_val : Lean.ConstantVal`
+    #[inline(always)]
+    pub fn to_constant_val(self) -> Ref<'a, ConstantVal> { unsafe { self.obj_field(0, 5, 0) } }
+    /// `induct : Lean.Name`
+    #[inline(always)]
+    pub fn induct(self) -> Ref<'a, Name> { unsafe { self.obj_field(0, 5, 1) } }
+    /// `cidx : Nat`
+    #[inline(always)]
+    pub fn cidx(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 5, 2) } }
+    /// `num_params : Nat`
+    #[inline(always)]
+    pub fn num_params(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 5, 3) } }
+    /// `num_fields : Nat`
+    #[inline(always)]
+    pub fn num_fields(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 5, 4) } }
+    /// `is_unsafe : Bool`
+    #[inline(always)]
+    pub fn is_unsafe(self) -> bool { unsafe { self.scalar_at(0, 5, 5, 0) } }
+}
+
+impl Obj<ConstructorVal> {
+    /// `Lean.ConstructorVal.mk`
+    pub fn new(to_constant_val: Obj<ConstantVal>, induct: Obj<Name>, cidx: Obj<Nat>, num_params: Obj<Nat>, num_fields: Obj<Nat>, is_unsafe: bool) -> Self {
+        let mut o = Obj::ctor::<5>(0, [to_constant_val.erase(), induct.erase(), cidx.erase(), num_params.erase(), num_fields.erase()], 1);
+        o.set_scalar_field(5, 0, is_unsafe);
+        unsafe { o.cast() }
+    }
+}
+
+/// `Lean.RecursorVal`
+pub enum RecursorVal {}
+
+impl<'a> Ref<'a, RecursorVal> {
+    /// `to_constant_val : Lean.ConstantVal`
+    #[inline(always)]
+    pub fn to_constant_val(self) -> Ref<'a, ConstantVal> { unsafe { self.obj_field(0, 7, 0) } }
+    /// `all : List Lean.Name`
+    #[inline(always)]
+    pub fn all(self) -> Ref<'a, List<Name>> { unsafe { self.obj_field(0, 7, 1) } }
+    /// `num_params : Nat`
+    #[inline(always)]
+    pub fn num_params(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 7, 2) } }
+    /// `num_indices : Nat`
+    #[inline(always)]
+    pub fn num_indices(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 7, 3) } }
+    /// `num_motives : Nat`
+    #[inline(always)]
+    pub fn num_motives(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 7, 4) } }
+    /// `num_minors : Nat`
+    #[inline(always)]
+    pub fn num_minors(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 7, 5) } }
+    /// `rules : List Lean.RecursorRule`
+    #[inline(always)]
+    pub fn rules(self) -> Ref<'a, List<Any>> { unsafe { self.obj_field(0, 7, 6) } }
+    /// `k : Bool`
+    #[inline(always)]
+    pub fn k(self) -> bool { unsafe { self.scalar_at(0, 7, 7, 0) } }
+    /// `is_unsafe : Bool`
+    #[inline(always)]
+    pub fn is_unsafe(self) -> bool { unsafe { self.scalar_at(0, 7, 7, 1) } }
+}
+
+impl Obj<RecursorVal> {
+    /// `Lean.RecursorVal.mk`
+    pub fn new(to_constant_val: Obj<ConstantVal>, all: Obj<List<Name>>, num_params: Obj<Nat>, num_indices: Obj<Nat>, num_motives: Obj<Nat>, num_minors: Obj<Nat>, rules: Obj<List<Any>>, k: bool, is_unsafe: bool) -> Self {
+        let mut o = Obj::ctor::<7>(0, [to_constant_val.erase(), all.erase(), num_params.erase(), num_indices.erase(), num_motives.erase(), num_minors.erase(), rules.erase()], 2);
+        o.set_scalar_field(7, 0, k);
+        o.set_scalar_field(7, 1, is_unsafe);
+        unsafe { o.cast() }
+    }
+}
+
+/// `Lean.Meta.Context`
+pub enum MetaContext {}
+
+impl<'a> Ref<'a, MetaContext> {
+    /// `keyed_config : Lean.Meta.ConfigWithKey`
+    #[inline(always)]
+    pub fn keyed_config(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 7, 0) } }
+    /// `track_zeta_delta : Bool`
+    #[inline(always)]
+    pub fn track_zeta_delta(self) -> bool { unsafe { self.scalar_at(0, 7, 7, 0) } }
+    /// `zeta_delta_set : Lean.FVarIdSet`
+    #[inline(always)]
+    pub fn zeta_delta_set(self) -> Ref<'a, TreeImpl<FVarId, Any>> { unsafe { self.obj_field(0, 7, 1) } }
+    /// `lctx : Lean.LocalContext`
+    #[inline(always)]
+    pub fn lctx(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 7, 2) } }
+    /// `local_instances : Lean.LocalInstances`
+    #[inline(always)]
+    pub fn local_instances(self) -> Ref<'a, Array<Any>> { unsafe { self.obj_field(0, 7, 3) } }
+    /// `field5 : Option Lean.Meta.DefEqContext`
+    #[inline(always)]
+    pub fn field5(self) -> Ref<'a, Opt<Any>> { unsafe { self.obj_field(0, 7, 4) } }
+    /// `synth_pending_depth : Nat`
+    #[inline(always)]
+    pub fn synth_pending_depth(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 7, 5) } }
+    /// `field7 : Option (Lean.Meta.Config → Lean.ConstantInfo → Lean.Core.CoreM Bool)`
+    #[inline(always)]
+    pub fn field7(self) -> Ref<'a, Opt<Any>> { unsafe { self.obj_field(0, 7, 6) } }
+    /// `univ_approx : Bool`
+    #[inline(always)]
+    pub fn univ_approx(self) -> bool { unsafe { self.scalar_at(0, 7, 7, 1) } }
+    /// `in_type_class_resolution : Bool`
+    #[inline(always)]
+    pub fn in_type_class_resolution(self) -> bool { unsafe { self.scalar_at(0, 7, 7, 2) } }
+    /// `cache_infer_type : Bool`
+    #[inline(always)]
+    pub fn cache_infer_type(self) -> bool { unsafe { self.scalar_at(0, 7, 7, 3) } }
+}
+
+impl Obj<MetaContext> {
+    /// `Lean.Meta.Context.mk`
+    pub fn new(keyed_config: Obj<Any>, track_zeta_delta: bool, zeta_delta_set: Obj<TreeImpl<FVarId, Any>>, lctx: Obj<Any>, local_instances: Obj<Array<Any>>, field5: Obj<Opt<Any>>, synth_pending_depth: Obj<Nat>, field7: Obj<Opt<Any>>, univ_approx: bool, in_type_class_resolution: bool, cache_infer_type: bool) -> Self {
+        let mut o = Obj::ctor::<7>(0, [keyed_config.erase(), zeta_delta_set.erase(), lctx.erase(), local_instances.erase(), field5.erase(), synth_pending_depth.erase(), field7.erase()], 4);
+        o.set_scalar_field(7, 0, track_zeta_delta);
+        o.set_scalar_field(7, 1, univ_approx);
+        o.set_scalar_field(7, 2, in_type_class_resolution);
+        o.set_scalar_field(7, 3, cache_infer_type);
+        unsafe { o.cast() }
+    }
+}
+
+/// `Lean.Meta.State`
+pub enum MetaState {}
+
+impl<'a> Ref<'a, MetaState> {
+    /// `mctx : Lean.MetavarContext`
+    #[inline(always)]
+    pub fn mctx(self) -> Ref<'a, MetavarContext> { unsafe { self.obj_field(0, 5, 0) } }
+    /// `cache : Lean.Meta.Cache`
+    #[inline(always)]
+    pub fn cache(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 5, 1) } }
+    /// `zeta_delta_f_var_ids : Lean.FVarIdSet`
+    #[inline(always)]
+    pub fn zeta_delta_f_var_ids(self) -> Ref<'a, TreeImpl<FVarId, Any>> { unsafe { self.obj_field(0, 5, 2) } }
+    /// `postponed : Lean.PersistentArray Lean.Meta.PostponedEntry`
+    #[inline(always)]
+    pub fn postponed(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 5, 3) } }
+    /// `diag : Lean.Meta.Diagnostics`
+    #[inline(always)]
+    pub fn diag(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 5, 4) } }
+}
+
+impl Obj<MetaState> {
+    /// `Lean.Meta.State.mk`
+    pub fn new(mctx: Obj<MetavarContext>, cache: Obj<Any>, zeta_delta_f_var_ids: Obj<TreeImpl<FVarId, Any>>, postponed: Obj<Any>, diag: Obj<Any>) -> Self {
+        let mut o = Obj::ctor::<5>(0, [mctx.erase(), cache.erase(), zeta_delta_f_var_ids.erase(), postponed.erase(), diag.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// `Lean.Core.Context`
+pub enum CoreContext {}
+
+impl<'a> Ref<'a, CoreContext> {
+    /// `to_cold : Lean.Core.Context.Cold`
+    #[inline(always)]
+    pub fn to_cold(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 3, 0) } }
+    /// `curr_rec_depth : Nat`
+    #[inline(always)]
+    pub fn curr_rec_depth(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 3, 1) } }
+    /// `ref_ : Lean.Syntax`
+    #[inline(always)]
+    pub fn ref_(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 3, 2) } }
+    /// `diag : Bool`
+    #[inline(always)]
+    pub fn diag(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 0) } }
+    /// `suppress_elab_errors : Bool`
+    #[inline(always)]
+    pub fn suppress_elab_errors(self) -> bool { unsafe { self.scalar_at(0, 3, 3, 1) } }
+}
+
+impl Obj<CoreContext> {
+    /// `Lean.Core.Context.mk`
+    pub fn new(to_cold: Obj<Any>, curr_rec_depth: Obj<Nat>, ref_: Obj<Any>, diag: bool, suppress_elab_errors: bool) -> Self {
+        let mut o = Obj::ctor::<3>(0, [to_cold.erase(), curr_rec_depth.erase(), ref_.erase()], 2);
+        o.set_scalar_field(3, 0, diag);
+        o.set_scalar_field(3, 1, suppress_elab_errors);
+        unsafe { o.cast() }
+    }
+}
+
 /// The constructors these views read, as every compiled use must build them.
 pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Name.anonymous._impl", cidx: 0, size: 0, usize: 0, ssize: 0 },
@@ -1838,4 +2191,15 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.DataValue.ofSyntax", cidx: 5, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Lean.DelayedMetavarAssignment.mk", cidx: 0, size: 2, usize: 0, ssize: 0 },
     Layout { name: "Lean.MetavarContext.mk", cidx: 0, size: 11, usize: 0, ssize: 0 },
+    Layout { name: "Lean.AxiomVal.mk", cidx: 0, size: 1, usize: 0, ssize: 1 },
+    Layout { name: "Lean.DefinitionVal.mk", cidx: 0, size: 4, usize: 0, ssize: 1 },
+    Layout { name: "Lean.TheoremVal.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
+    Layout { name: "Lean.OpaqueVal.mk", cidx: 0, size: 3, usize: 0, ssize: 1 },
+    Layout { name: "Lean.QuotVal.mk", cidx: 0, size: 1, usize: 0, ssize: 1 },
+    Layout { name: "Lean.InductiveVal.mk", cidx: 0, size: 6, usize: 0, ssize: 3 },
+    Layout { name: "Lean.ConstructorVal.mk", cidx: 0, size: 5, usize: 0, ssize: 1 },
+    Layout { name: "Lean.RecursorVal.mk", cidx: 0, size: 7, usize: 0, ssize: 2 },
+    Layout { name: "Lean.Meta.Context.mk", cidx: 0, size: 7, usize: 0, ssize: 4 },
+    Layout { name: "Lean.Meta.State.mk", cidx: 0, size: 5, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Core.Context.mk", cidx: 0, size: 3, usize: 0, ssize: 2 },
 ];

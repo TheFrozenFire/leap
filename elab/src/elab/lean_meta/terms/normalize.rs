@@ -1,5 +1,6 @@
 //! Core expression transformations, using Lean's level normalizer, head beta reduction and system checks.
 use super::*;
+use super::raw::*;
 use lean_rt::interp::Own;
 use lean_rt::typed::arg;
 
