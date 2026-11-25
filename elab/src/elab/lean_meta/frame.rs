@@ -25,6 +25,16 @@ pub(super) struct FrameIn<'a> {
 
 /// `Leap.mkFrameSpec` for the current module and the native elaborator's scope, declaration and term settings.
 pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
+    spec_with(rt, input, state::initial)
+}
+
+/// `spec` for a native simp callback, whose metavariable context continues the last callback's
+/// (`state::callback_context`).
+pub(super) fn callback_spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
+    spec_with(rt, input, state::callback_context)
+}
+
+fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C>>, &[Expr]) -> R<O>) -> R<O> {
     let f = rt.host.fns.mk_frame_spec;
     // Lean code can inspect a local's type or let value even when the expression it
     // received contains only the free variable. Project assignments reachable there too.
@@ -40,7 +50,7 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     if !input.command {
         super::postponed::extend_roots(&mut rt.elab().m, &mut roots);
     }
-    let mctx = state::initial(rt, &roots)?;
+    let mctx = mctx_of(rt, &roots)?;
     let lctx = state::lean_lctx(rt, input.lctx)?;
     inc(lctx);
     // `Meta.Context.localInstances`: the context's instances, as Lean elaborates in it.

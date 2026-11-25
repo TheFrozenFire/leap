@@ -1123,7 +1123,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
             }
         };
         let c = rt.elab().m.lctx();
-        let spec = env::State(super::frame::spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0), command: false })?);
+        let spec = env::State(super::frame::callback_spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0), command: false })?);
         let config = env::State(lean_config(&ctx.cfg));
         let user = match &ctx.user_config {
             Some(options) => options.0.clone(),
@@ -1172,7 +1172,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
         super::messages::finish_core(rt, initial_messages, objs[6])?;
         result
     })();
-    rt.host.sync.resume(outer);
+    state::stash_callback(rt, outer);
     r
 }
 
