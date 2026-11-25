@@ -3533,13 +3533,11 @@ impl<C: Core> Elab<C> {
         Ok(match (st.get(a), st.get(b)) {
             (E::BVar(i), E::BVar(j)) => i < j,
             // Lean sorts free variables by declaration order (`LocalDecl.index`), which is not the order the
-            // engine first met them in for variables Lean code declared.
+            // engine first met them in for variables Lean code declared. A variable outside the context has
+            // `findDecl?.get!`'s default declaration, index 0.
             (E::FVar(i), E::FVar(j)) => {
                 let lctx = self.m.lctx();
-                match (self.m.local_index(lctx, i), self.m.local_index(lctx, j)) {
-                    (Some(a), Some(b)) => a < b,
-                    _ => i < j,
-                }
+                self.m.local_index(lctx, i).unwrap_or(0) < self.m.local_index(lctx, j).unwrap_or(0)
             }
             (E::MVar(i), E::MVar(j)) => i < j,
             (E::Sort(_), E::Sort(_)) => false,

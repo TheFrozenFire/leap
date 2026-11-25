@@ -1991,7 +1991,6 @@ impl Meta {
         }
         false
     }
-    /// The immutable declaration representing this Lean FVarId in `ctx`.
     /// The position of `x`'s declaration in `ctx` (Lean's `LocalDecl.index`, declaration order), a declaration for
     /// the same Lean free variable included.
     pub fn local_index(&self, ctx: Ctx, x: u32) -> Option<u32> {
@@ -2004,6 +2003,7 @@ impl Meta {
         }
         None
     }
+    /// The immutable declaration representing this Lean FVarId in `ctx`.
     pub fn local_fvar(&self, ctx: Ctx, x: u32) -> Option<u32> {
         if ctx == UNDECLARED { return None; }
         if self.ctx_contains(ctx, x) { return Some(x); }
