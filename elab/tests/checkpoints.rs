@@ -188,6 +188,13 @@ fn restored_states_bring_back_their_pending_metavariables() {
     check_project(&[("CompPoly", include_str!("fixtures/restored_term_state.lean"))]);
 }
 
+/// `all_goals` that fails on a goal restores the metavariable context it started from for the next goal's Lean code,
+/// also after a nested `by` assigned a metavariable of it.
+#[test]
+fn all_goals_restores_for_the_next_goal() {
+    check_project(&[("CompPoly", include_str!("fixtures/all_goals_restore.lean"))]);
+}
+
 /// Aesop restores the goal states of its search tree: each comes back with its own branch's assignments only.
 #[test]
 fn aesop_branches_keep_their_assignments() {
