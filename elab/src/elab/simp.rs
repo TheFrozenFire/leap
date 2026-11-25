@@ -3512,7 +3512,15 @@ impl<C: Core> Elab<C> {
         let st = self.m.st_ref();
         Ok(match (st.get(a), st.get(b)) {
             (E::BVar(i), E::BVar(j)) => i < j,
-            (E::FVar(i), E::FVar(j)) => i < j,
+            // Lean sorts free variables by declaration order (`LocalDecl.index`), which is not the order the
+            // engine first met them in for variables Lean code declared.
+            (E::FVar(i), E::FVar(j)) => {
+                let lctx = self.m.lctx();
+                match (self.m.local_index(lctx, i), self.m.local_index(lctx, j)) {
+                    (Some(a), Some(b)) => a < b,
+                    _ => i < j,
+                }
+            }
             (E::MVar(i), E::MVar(j)) => i < j,
             (E::Sort(_), E::Sort(_)) => false,
             (E::Const(c, _), E::Const(d, _)) => crate::level::name_lt(&st.names, c, d),
