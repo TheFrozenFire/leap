@@ -89,6 +89,8 @@ pub trait Core: 'static {
     fn find_revision(&self) -> (&crate::meta::Found, crate::meta::FindRevision);
     /// Whether a constant named `n` is in the current module's import closure or the module itself.
     fn sees_name(&self, n: Name) -> bool;
+    /// See `BuildKernel::refuse`: a declaration the elaborator refuses before the kernel sees it.
+    fn kernel_refuse(&mut self, n: Name, message: String, fallback: crate::kernel::worker::Fallback, replacement: Option<crate::env::Const>);
     /// See `Meta::loaded_copy`.
     fn loaded_copy(&self, n: Name) -> Option<usize>;
     /// Starts a computation whose result may be shared with later declarations, ended by `shared_end` with
@@ -613,6 +615,11 @@ impl Core for Meta {
     }
     fn sees_name(&self, n: Name) -> bool {
         Meta::sees_name(self, n)
+    }
+    fn kernel_refuse(&mut self, n: Name, message: String, fallback: crate::kernel::worker::Fallback, replacement: Option<crate::env::Const>) {
+        if let Some(kernel) = &mut self.kernel {
+            kernel.refuse(n, message, fallback, replacement);
+        }
     }
     fn loaded_copy(&self, n: Name) -> Option<usize> {
         Meta::loaded_copy(self, n)

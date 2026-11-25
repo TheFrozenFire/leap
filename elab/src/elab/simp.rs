@@ -1367,18 +1367,7 @@ impl<C: Core> Elab<C> {
                 let r = self.simp(ctx, x)?;
                 Ok(SRes { expr: self.m.st().mdata(kv, r.expr), proof: r.proof })
             }
-            E::FVar(x) => {
-                // `reduceFVar`: a let variable unfolded because it was given is recorded as used.
-                if !ctx.cfg.zeta_delta && ctx.unfold_fvars.contains(&x) {
-                    self.record_simp_theorem(ctx, super::simp_stats::Origin::Fvar(x));
-                }
-                let d = self.m.fdecl(x);
-                match d.val {
-                    // `getValue?`: not the value of a nondependent `let` (`have`).
-                    Some(v) if (ctx.cfg.zeta_delta || ctx.unfold_fvars.contains(&x)) && !d.nondep => Ok(SRes::same(v)),
-                    _ => Ok(SRes::same(e)),
-                }
-            }
+            E::FVar(x) => Ok(SRes::same(self.reduce_fvar(ctx, e, x))),
             _ => Ok(SRes::same(e)),
         }
     }
@@ -3094,6 +3083,22 @@ impl<C: Core> Elab<C> {
             TracePart::Text(" ==> "), TracePart::Expr(r)])
     }
 
+    /// Lean's `reduceFVar`: the value of the let variable `x` (`e`) under `zetaDelta`, when it is one to unfold, or
+    /// when it is an implementation detail; one unfolded because it was given is recorded as used.
+    fn reduce_fvar(&mut self, ctx: &mut SimpCtx, e: Expr, x: u32) -> Expr {
+        let given = ctx.unfold_fvars.contains(&x);
+        let d = self.m.fdecl(x);
+        if !(ctx.cfg.zeta_delta || given || d.is_implementation_detail()) {
+            return e;
+        }
+        // `getValue?`: not the value of a nondependent `let` (`have`).
+        let v = d.val.filter(|_| !d.nondep);
+        if !ctx.cfg.zeta_delta && given {
+            self.record_simp_theorem(ctx, super::simp_stats::Origin::Fvar(x));
+        }
+        v.unwrap_or(e)
+    }
+
     /// The run's theorem traces (rewrite, unify, discharge), read once.
     fn simp_theorem_traces(&mut self, ctx: &mut SimpCtx) -> R<TheoremTraces> {
         if let Some(t) = ctx.theorem_traces {
@@ -3606,16 +3611,12 @@ impl<C: Core> Elab<C> {
                 let x2 = self.dsimp_go(ctx, x, depth + 1, cache)?;
                 if x2 == x { e } else { self.m.st().mdata(kv, x2) }
             }
-            // `reduceFVar`: a `let` variable given as an argument.
-            E::FVar(x) if ctx.unfold_fvars.contains(&x) => {
-                if !ctx.cfg.zeta_delta {
-                    self.record_simp_theorem(ctx, super::simp_stats::Origin::Fvar(x));
+            E::FVar(x) => {
+                let v = self.reduce_fvar(ctx, e, x);
+                if v != e {
+                    return self.dsimp_go(ctx, v, depth + 1, cache);
                 }
-                let d = self.m.fdecl(x);
-                match d.val {
-                    Some(v) if !d.nondep => return self.dsimp_go(ctx, v, depth + 1, cache),
-                    _ => e,
-                }
+                e
             }
             _ => e,
         };
