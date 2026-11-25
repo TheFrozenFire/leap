@@ -119,20 +119,17 @@ impl DependencySet {
         (e, m)
     }
 
-    /// Each module's renames of stock's auxiliary declarations to its own (its module data's checked pairs), in build
-    /// order: stock data that names a set module's declarations (the parser export's builtin state, `head.jsonl`,
-    /// stock's terms and records of the modules over the set) names stock's.
-    pub fn renames(&self, names: &mut crate::name::Names) -> Vec<Vec<(crate::name::Name, crate::name::Name)>> {
+    /// Each module's data (its artifact's module section), in build order.
+    pub(crate) fn module_data(&self) -> Vec<ModuleData> {
         self.modules.iter().map(|module| {
             let a = module.open();
-            let data: ModuleData = serde_json::from_slice(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module))).expect("module data");
-            data.renames.iter().map(|(stock, ours)| (crate::info::name(names, stock), crate::info::name(names, ours))).collect()
+            serde_json::from_slice(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module))).expect("module data")
         }).collect()
     }
 
-    /// The renaming of stock's auxiliary declarations to the set's modules' own ([`DependencySet::renames`]).
+    /// The renaming of stock's auxiliary declarations to the set's modules' own ([`renames`]).
     pub fn renaming(&self, names: &mut crate::name::Names) -> super::equiv::RecordRenaming {
-        let pairs: Vec<_> = self.renames(names).into_iter().flatten().collect();
+        let pairs: Vec<_> = renames(&self.module_data(), names).into_iter().flatten().collect();
         super::equiv::RecordRenaming::new(names, &pairs)
     }
 
@@ -211,4 +208,11 @@ pub fn empty(head: &Path, set: &Path) {
     std::fs::write(set.join("modules.txt"), "").expect("write the dependency set's modules.txt");
     std::fs::copy(head, set.join("head.jsonl")).expect("copy head.jsonl");
     std::fs::write(set.join("format"), format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).expect("write the dependency set's format");
+}
+
+/// Each module's renames of stock's auxiliary declarations to its own (`data`, its module data's checked pairs), in build
+/// order: stock data that names a set module's declarations (the parser export's builtin state, `head.jsonl`, stock's
+/// terms and records of the modules over the set) names stock's.
+pub(crate) fn renames(data: &[ModuleData], names: &mut crate::name::Names) -> Vec<Vec<(crate::name::Name, crate::name::Name)>> {
+    data.iter().map(|d| d.renames.iter().map(|(stock, ours)| (crate::info::name(names, stock), crate::info::name(names, ours))).collect()).collect()
 }

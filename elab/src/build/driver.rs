@@ -220,8 +220,9 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     let mut m = crate::load(snap.to_str().expect("a path in UTF-8"));
     m.st.ex.back_persisted_terms(out).expect("back persisted file-build terms");
     startup_phase("native environment", &mut phase);
+    let set_data = set.module_data();
     // The set's modules' renames, by module, as the project's built modules add theirs.
-    let set_renames: FxHashMap<u32, Vec<(Name, Name)>> = set.renames(&mut m.st.names).into_iter().enumerate()
+    let set_renames: FxHashMap<u32, Vec<(Name, Name)>> = super::deps::renames(&set_data, &mut m.st.names).into_iter().enumerate()
         .filter(|(_, pairs)| !pairs.is_empty()).map(|(k, pairs)| (k as u32, pairs)).collect();
     let mut modules = crate::modules::Modules::load_cached(&snap, &mut m.st.names, &m.env);
     #[derive(serde::Deserialize)]
@@ -284,6 +285,11 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     }
     startup_phase("parser import plan", &mut phase);
     let mut e = crate::elab::Elab::new(m);
+    // The set's modules' recursion (functional induction, equations), as a restored module's.
+    for data in &set_data {
+        e.restore_recursion(&data.recursion);
+    }
+    drop(set_data);
     let parser_boot = parser_bootstrap.map(|dir| load_parser_bootstrap(dir, &mut e.m.st.names));
     let boot_key = parser_bootstrap.map(|dir| super::cache::dependencies(&[dir]));
     let first_parser_name = e.m.st.names.len();
