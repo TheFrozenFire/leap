@@ -484,6 +484,7 @@ impl<C: Core> Elab<C> {
             let axiom = Const { ty, ..axiom };
             self.effects.consts[last] = axiom.clone();
             self.m.kernel_holds(axiom);
+            self.refused_consts.push(name);
         } else {
             self.publish_lean_const(axiom, crate::modules::Exported::AsIs)?;
         }

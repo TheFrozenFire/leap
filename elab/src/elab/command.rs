@@ -202,7 +202,8 @@ impl<C: Core> Elab<C> {
             }
             HandlerCommand::Derive { class, targets, reference } => {
                 let outer = std::mem::replace(&mut self.deriving_ref, reference.clone());
-                let r = self.with_handler_traces(&reference, |me| me.derive_targets(class, targets));
+                // The remaining handlers at their class, as `applyHandlers`' `withRef view.ref`.
+                let r = self.with_handler_traces(&reference, |me| me.with_ref(&reference, |me| me.derive_targets(class, targets)));
                 self.deriving_ref = outer;
                 r
             }
