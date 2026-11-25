@@ -777,8 +777,22 @@ impl Fun<'_> {
             Form::PtrAddr => return vs[1].clone(),
             Form::BytesSize { string } => {
                 // `lean_byte_array_size`, `lean_string_utf8_byte_size`: the size field, a string's without its
-                // terminator.
-                let n = self.load("i64", &vs[0], 8);
+                // terminator, of an object of that kind; another goes to the runtime.
+                let (b, kind) = (&vs[0], if string { STRING } else { SCALAR_ARRAY });
+                let (fast, slow, done) = (self.l(), self.l(), self.l());
+                let obj = self.t();
+                self.line(&format!("{obj} = and i64 {b}, 1"));
+                let heap = self.t();
+                self.line(&format!("{heap} = icmp eq i64 {obj}, 0"));
+                let tagged = self.l();
+                self.line(&format!("br i1 {heap}, label %{tagged}, label %{slow}"));
+                self.begin(&tagged);
+                let tag = self.load("i8", b, 7);
+                let is = self.t();
+                self.line(&format!("{is} = icmp eq i64 {tag}, {kind}"));
+                self.line(&format!("br i1 {is}, label %{fast}, label %{slow}"));
+                self.begin(&fast);
+                let n = self.load("i64", b, 8);
                 let size = if string {
                     let m = self.t();
                     self.line(&format!("{m} = sub i64 {n}, 1"));
@@ -786,7 +800,14 @@ impl Fun<'_> {
                 } else {
                     n
                 };
-                return self.bx(&size);
+                let v = self.bx(&size);
+                self.line(&format!("br label %{done}"));
+                self.begin(&slow);
+                let r = self.call_slot(k, vs, false);
+                let slow_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                return self.phi((&v, &fast), (&r, &slow_end));
             }
             Form::ByteGet { string, usize } => {
                 // `lean_byte_array_fget`, `lean_byte_array_uget`, `lean_string_get_byte_fast`: the byte at the index,
