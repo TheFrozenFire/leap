@@ -581,7 +581,7 @@ fn lane_trace_keeps_its_units_across_a_crash() {
     let project = fixture(&[
         ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/lanes_split_a.lean")),
         ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/lanes_split_b.lean")),
-        ("CompPoly.Data.List.BatchInv", include_str!("fixtures/lanes_crash_once.lean")),
+        ("CompPoly.Data.Option.Lemmas", include_str!("fixtures/lanes_crash_once.lean")),
         ("CompPoly", include_str!("fixtures/lanes_crash_importer.lean")),
     ]);
     let out = project.0.join("out");
@@ -592,7 +592,7 @@ fn lane_trace_keeps_its_units_across_a_crash() {
         ("LEAP_TEST_CRASH_ONCE", crash.clone())]);
     assert!(crash.join("crashed").is_file(), "{stderr}");
     let rows = rows(&out);
-    let crashed = rows.iter().find(|r| r["module"] == "CompPoly.Data.List.BatchInv").expect("the crashed module's row");
+    let crashed = rows.iter().find(|r| r["module"] == "CompPoly.Data.Option.Lemmas").expect("the crashed module's row");
     assert_eq!((&crashed["status"], &crashed["stage"]), (&serde_json::json!("failed"), &serde_json::json!("crash")), "{crashed}\n{stderr}");
     let units = trace(&out);
     let names: std::collections::HashSet<&str> = units.iter().filter(|u| u["stage"] != "restore").map(|u| u["unit"].as_str().unwrap()).collect();
@@ -601,7 +601,7 @@ fn lane_trace_keeps_its_units_across_a_crash() {
             assert!(names.contains(after.as_str().unwrap()), "{} waits on {after}, which the trace lacks: {units:?}", u["unit"]);
         }
     }
-    for module in ["CompPoly.Data.Bytes.Bias", "CompPoly.Data.Classes.LawfulBEq", "CompPoly.Data.List.BatchInv", "CompPoly"] {
+    for module in ["CompPoly.Data.Bytes.Bias", "CompPoly.Data.Classes.LawfulBEq", "CompPoly.Data.Option.Lemmas", "CompPoly"] {
         assert_eq!(units.iter().filter(|u| u["unit"] == format!("{module}/write").as_str()).count(), 1, "{module}: {units:?}");
     }
 }

@@ -1,6 +1,6 @@
 module
 
-public import CompPoly.Data.List.BatchInv
+public import CompPoly.Data.Option.Lemmas
 
 public section
 
