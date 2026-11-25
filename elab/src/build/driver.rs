@@ -173,7 +173,8 @@ fn build_with(project: &Path, export: &Path, meta: &Path, parse: &Path, out: &Pa
     let mut memory = lanes.is_none().then(|| super::memory::Tracker::start(out, recovery.replaying()));
     // Bootstrap the kernel before retaining the elaborator's imported environment and parser state.
     let kernel_start = crate::instr::count_with_workers();
-    let mut kernel_worker = if crate::tactic_dump::enabled() || lanes.is_some() { None } else {
+    // A probe checks too: Lean code that catches the kernel's refusal of a declaration takes another path.
+    let mut kernel_worker = if lanes.is_some() { None } else {
         let worker = crate::kernel::worker::BuildKernel::start();
         if let Err(e) = &worker { eprintln!("kernel check: {e}"); }
         Some(worker)
@@ -738,6 +739,7 @@ pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
     cx.e.m.opts = cx.e.m.project_opts;
     let name = cx.e.m.st.names.of(m);
     cx.e.m.enter_module(name);
+    cx.e.refused_consts.clear();
     // Lean code run for the module sees what a build of it imports, as the engine does.
     let (view, order) = (cx.e.m.module_view(), cx.e.m.module_import_order());
     crate::elab::lean_meta::enter_module(&cx.e, &view, &order);
@@ -802,6 +804,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
     for k in 0.. {
         let i0 = crate::instr::raw();
         let start = fe.file.pos as usize;
+        // The parser reads the scope's `doc.verso` options.
+        fe.file.verso = e.scope_option("doc.verso").as_deref() == Some("true");
+        fe.file.verso_module = e.scope_option("doc.verso.module").map(|v| v == "true");
         let stx = {
             let mut src = Src::new(&mut *e, boot);
             fe.next_command(&mut cx.ps, &mut src)
@@ -874,8 +879,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
             } else { r };
             stages.elaborated(i0, meta0, kernel0);
             if profiling { profile_command(m, cmd_line, false); }
-            // `withLogging`: the command's exception is logged, and the next command elaborates.
-            if let Err(x) = r {
+            // `withLoggingExceptions`: the command's exception is logged, an interrupt silently, and the next command
+            // elaborates.
+            if let Err(x) = r.or_else(|x| if matches!(&x, crate::meta::Ex::Internal(i) if i.is_interrupt()) { Ok(()) } else { Err(x) }) {
                 if crate::stack::take_exceeded() {
                     return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason: "declined: recursion depth".into() });
                 }
@@ -970,6 +976,15 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
         stages.check += crate::instr::count_with_workers() - i0;
         if let Err(reason) = r {
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
+        }
+    }
+    // The module's checked constants are what its exported entries are made from and what importers load: one Lean's
+    // environment kept as the preliminary constant of a declaration the kernel refused is `addAsAxiom`'s axiom (unless
+    // Lean code declared the name again). The kernel has the module's constants already.
+    for n in std::mem::take(&mut cx.e.refused_consts) {
+        let Some(c) = consts.iter().rev().find(|c| c.name == n) else { continue };
+        if cx.e.m.env.get(n).is_some_and(|e| std::mem::discriminant(&e.kind) != std::mem::discriminant(&c.kind)) {
+            cx.e.m.install_checked_const(c.clone());
         }
     }
     let i0 = crate::instr::raw();
@@ -1345,7 +1360,7 @@ fn decode_lossy_utf8(b: &[u8]) -> String {
 /// (`whnf`) met first, is Lean's `checkSystem "whnf"`.
 fn lean_exception(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> crate::meta::Ex {
     match x {
-        crate::meta::Ex::Error(s) if e.m.hb.timeout.is_some() && !s.starts_with("(deterministic) timeout") => e.m.limit_error("whnf"),
+        crate::meta::Ex::Error(s) if e.m.hb.timeout.is_some() && !s.formatted().is_some_and(|s| s.starts_with("(deterministic) timeout")) => e.m.limit_error("whnf"),
         x => x,
     }
 }
@@ -1357,7 +1372,7 @@ fn message(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> 
         return "declined: recursion depth".to_string();
     }
     match lean_exception(e, x) {
-        Ex::Error(s) => s.into_text(),
+        Ex::Error(s) => e.error_text(&s).to_owned(),
         Ex::Postpone => "postponed".to_string(),
         Ex::Stuck => "stuck".to_string(),
         Ex::Internal(ex) => ex.name,

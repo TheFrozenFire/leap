@@ -332,6 +332,9 @@ pub struct Elab<C: Core> {
     module_messages: log::ModuleMessages,
     /// Where each declaration the module added was added (`addDecl`'s reference), for the kernel's later refusal.
     decl_refs: rustc_hash::FxHashMap<Name, Syntax>,
+    /// The declarations added while elaboration errors were suppressed (after a parse error), whose kernel refusal
+    /// Lean's `addDecl` logs into the suppressed log.
+    suppressed_decls: rustc_hash::FxHashSet<Name>,
     pub k: Kinds,
     pub scope: Scope,
     /// Command-line options used to import the environment.
@@ -369,7 +372,7 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) dropped_realized: rustc_hash::FxHashSet<Name>,
     /// The parser state the current command was parsed in, for the syntax commands and quotations.
     /// The macro scope the command being elaborated runs under (`elabCommand`'s `withFreshMacroScope`), which its
-    /// quotations take.
+    /// quotations take; outside a command, the frontend's.
     pub command_scope: u64,
     /// The macro scope a deriving handler's quotations take: a `withFreshMacroScope`'s, the command's outside one.
     pub(super) deriving_quot_scope: Option<u64>,
@@ -552,6 +555,9 @@ pub struct Elab<C: Core> {
     /// The command's constants Lean code declared again after going back from the environment of their earlier
     /// constant (`supersede_hidden`).
     pub(in crate::elab) superseded: rustc_hash::FxHashSet<Name>,
+    /// The module's declarations the kernel refused that Lean's environment keeps as their preliminary constants
+    /// (`publish_refused`): the module's constant of each is `addAsAxiom`'s axiom.
+    pub(crate) refused_consts: Vec<Name>,
     /// Realization marks changed since the declaration began, for restoring failed branches.
     pub(in crate::elab) realized_undo: Vec<(Name, bool, bool)>,
     /// What each realization key made: `realizeConst`'s memoized result.
@@ -710,6 +716,7 @@ impl<C: Core> Elab<C> {
             trace_floor: 0,
             module_messages: Default::default(),
             decl_refs: Default::default(),
+            suppressed_decls: Default::default(),
             k,
             scope: Scope::default(),
             project_options: Vec::new(),
@@ -726,7 +733,7 @@ impl<C: Core> Elab<C> {
             command_aux_name_idx: 1,
             effects: command::CommandEffects::default(),
             dropped_realized: Default::default(),
-            command_scope: 0,
+            command_scope: hygiene::FRONTEND_SCOPE,
             deriving_quot_scope: None,
             parser_view: None,
             file_text: "".into(),
@@ -805,6 +812,7 @@ impl<C: Core> Elab<C> {
             unsafe_cliques: Default::default(),
             branch_realized: Default::default(),
             superseded: Default::default(),
+            refused_consts: Vec::new(),
             realized_undo: Vec::new(),
             realized_by: Default::default(),
             proof_branch_starts: Default::default(),

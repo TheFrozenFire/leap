@@ -31,8 +31,18 @@ leap-kernel = { path = "../kernel" }
 blake3 = "1"
 cc = "1"
 
+# Development builds (`cargo build --release`, `cargo test --release`): optimized, compiled in parallel and
+# incrementally, so that an edit rebuilds in seconds to a minute.
 [profile.release]
 debug = 1
+codegen-units = 256
+incremental = true
+panic = "abort"
+
+# Builds whose speed is measured (`cargo build --profile measure`: validation and its bisector, A/Bs): one codegen
+# unit and fat LTO.
+[profile.measure]
+inherits = "release"
 codegen-units = 1
 lto = "fat"
-panic = "abort"
+incremental = false

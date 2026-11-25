@@ -963,6 +963,7 @@ impl<C: Core> Elab<C> {
             // A gap in native coverage would otherwise surface only as a later, different failure.
             if self.trace
                 && let crate::meta::Ex::Error(msg) = e
+                && let msg = self.error_text(msg)
                 && msg.contains("not supported")
             {
                 eprintln!("{:w$}backtracked over: {msg}", "", w = self.depth * 2);
