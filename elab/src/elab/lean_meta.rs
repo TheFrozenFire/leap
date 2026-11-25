@@ -964,11 +964,9 @@ pub(super) fn new_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::St
     let (recent, held) = env::recent_entries(rt, since, env1)?;
     inc(env1);
     let f = rt.host.fns.new_records;
-    let out = env::State(rt.call(f, &[env0_root.argument(rt, f, 0), env1 as u64, names.argument(rt, f, 2),
-        recent.argument(rt, f, 3), held.argument(rt, f, 4), bx(0) as u64])? as O);
-    let arr = unsafe { ctor_get(out.0, 0) };
-    inc(arr);
-    Ok(env::State(arr))
+    let args = [env0_root.argument(rt, f, 0), env1 as u64, names.argument(rt, f, 2), recent.argument(rt, f, 3),
+        held.argument(rt, f, 4), bx(0) as u64];
+    Ok(env::State(env::call_io(rt, f, &args, "the records of Lean code's changes")?))
 }
 
 /// The records of `newRecords`' array `arr`.
@@ -1013,10 +1011,9 @@ pub(super) fn take_up_before_native<C: Core>(rt: &mut Rt<MetaHost<C>>, state_ref
 /// Whether the engine takes up extension `name`'s entries as records (`LeapMeta.recordExtensions`).
 fn record_extension<C: Core>(rt: &mut Rt<MetaHost<C>>, name: &str) -> lean_rt::interp::R<bool> {
     if rt.host.record_exts.is_none() {
-        let out = rt.call(rt.host.fns.record_extensions, &[bx(0) as u64])? as O;
-        let arr = unsafe { ctor_get(out, 0) };
+        let arr = env::call_io(rt, rt.host.fns.record_extensions, &[bx(0) as u64], "the recorded extensions")?;
         let names = (0..unsafe { array_size(arr) }).map(|i| lean_rt::name::name_string(unsafe { array_get(arr, i) })).collect();
-        dec(out);
+        dec(arr);
         rt.host.record_exts = Some(names);
     }
     Ok(rt.host.record_exts.as_ref().expect("record extensions").iter().any(|n| n == name))
@@ -1120,6 +1117,8 @@ enum TermOut {
     Postponed,
     AbortTerm,
     AbortTactic,
+    /// Another internal exception, carried back to an enclosing Lean handler.
+    Internal(InternalException),
 }
 
 /// State and exception from an interpreted tactic handler.
@@ -1133,6 +1132,11 @@ struct TacticOut {
 pub struct InternalException {
     value: env::State,
     pub(crate) name: String,
+}
+
+impl InternalException {
+    /// Lean's `Exception.isInterrupt` (`exceptionInfo` names `interruptExceptionId` so).
+    pub(crate) fn is_interrupt(&self) -> bool { self.name == "internal exception interrupt" }
 }
 
 impl std::fmt::Debug for InternalException {
@@ -1520,9 +1524,7 @@ impl<C: Core> Meta<C> {
             .unwrap_or_else(|t| panic!("meta layer: {}", t.0));
         rt.host.exts.finish_bootstrap();
         let m = Box::new(Meta { rt });
-        if std::env::var_os("LEAP_META_SEGV").is_some() {
-            m.rt.install_segv_backtrace();
-        }
+        m.rt.install_segv_handler();
         Some(m)
     }
 
@@ -1914,6 +1916,10 @@ impl<C: Core> Meta<C> {
             Err(frame::Thrown::AbortTactic) => return Ok(TermOut::AbortTactic),
             Err(frame::Thrown::AbortTerm) => return Ok(TermOut::AbortTerm),
             Err(frame::Thrown::Unsupported) => return Ok(TermOut::Unsupported),
+            Err(frame::Thrown::Internal(name)) => {
+                let ex = unsafe { ctor_get(ctor_get(ran.out.0, 0), 0) };
+                return Ok(TermOut::Internal(InternalException { value: env::State(env::retain_value(rt, ex).map_err(tr)?), name }));
+            }
             Err(t) => return Err(thrown_message(rt, t)),
         };
         unsafe {
@@ -1976,6 +1982,12 @@ impl<C: Core> Meta<C> {
         let gs = match ran.result {
             Ok(gs) => gs,
             Err(frame::Thrown::Unsupported) => return Ok(None),
+            // An exception Lean's `try … catch` lets through (an interrupt), carried on to the enclosing handlers.
+            Err(frame::Thrown::Internal(name)) => {
+                let ex = unsafe { ctor_get(ctor_get(ran.out.0, 0), 0) };
+                let value = env::State(env::retain_value(rt, ex).map_err(tr)?);
+                return Ok(Some(TacticOut { goals: goals.clone(), result: Err(crate::meta::Ex::Internal(InternalException { value, name })) }));
+            }
             Err(t) => return Err(thrown_message(rt, t)),
         };
         let result = if unsafe { tag(gs) } == 0 {
@@ -2916,6 +2928,7 @@ impl<C: Core> Meta<C> {
                 Ok(TermOut::AbortTactic) => out = Some(Err(crate::meta::Ex::AbortTactic)),
                 Ok(TermOut::AbortTerm) => out = Some(Err(crate::meta::Ex::AbortTerm)),
                 Ok(TermOut::Postponed) => out = Some(Err(crate::meta::Ex::Postpone)),
+                Ok(TermOut::Internal(ex)) => out = Some(Err(crate::meta::Ex::Internal(ex))),
                 Err(msg) => {
                     if self.rt.trace_frames {
                         eprintln!("[meta] {kind} failed: {}", msg.chars().take(600).collect::<String>());
@@ -4440,12 +4453,11 @@ impl<C: Core> Elab<C> {
         let module = rt.elab().module;
         let r = env::environment(rt, module).and_then(|env| {
             let ln = syntax::lean_name(&mut rt.host, n);
-            rt.call(rt.host.fns.attribute_kind, &[env.argument(rt, rt.host.fns.attribute_kind, 0), ln as u64, bx(0) as u64])
+            let f = rt.host.fns.attribute_kind;
+            env::call_io(rt, f, &[env.argument(rt, f, 0), ln as u64, bx(0) as u64], "an attribute's kind")
         });
         drop(meta);
-        let out = r.unwrap_or_else(|Trap(t)| panic!("meta layer: attributeKind: {t}")) as O;
-        let k = unsafe { unbx(ctor_get(out, 0)) };
-        dec(out);
+        let k = unbx(r.unwrap_or_else(|Trap(t)| panic!("meta layer: attributeKind: {t}")));
         match k {
             1 => Some(AttrKind::Simp),
             2 => Some(AttrKind::Other),
