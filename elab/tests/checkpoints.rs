@@ -848,8 +848,11 @@ fn fixture(files: &[(&str, &str)]) -> Project {
 /// A project of the fixture modules `files`, in import order, whose modules `on_stock` have stock's real version and
 /// the others are their own stock version.
 fn fixture_on_stock(files: &[(&str, &str)], on_stock: &[&str]) -> Project {
+    // Tests run in parallel: each project's directory is unique within the process as well as across runs.
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let project = Project(std::env::temp_dir().join(format!("leap-checkpoints-{}-{nonce}", std::process::id())), pinned_project(files[0].0));
+    let k = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let project = Project(std::env::temp_dir().join(format!("leap-checkpoints-{}-{k}-{nonce}", std::process::id())), pinned_project(files[0].0));
     std::fs::create_dir(&project.0).unwrap();
     for &(name, source) in files {
         let path = project.0.join(name.replace('.', "/")).with_extension("lean");
