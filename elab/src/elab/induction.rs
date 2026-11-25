@@ -1103,7 +1103,9 @@ impl<C: Core> Elab<C> {
         }
         // `elabTermForElim`: without `errToSorry` and `heedElabAsElim`.
         let saved = std::mem::replace(&mut self.heed_elab_as_elim, false);
-        let r = self.without_err_to_sorry(|me| me.with_synthesize_as(super::Postpone::Partial, |me| me.elab_term(&term, None, true, false)));
+        // `synthesizeSyntheticMVars (postpone := .no) (ignoreStuckTC := true)`: a stuck instance problem is dropped, its
+        // metavariable abstracted with the others.
+        let r = self.without_err_to_sorry(|me| me.with_synthesize_stuck_tc(super::Postpone::No, true, |me| me.elab_term(&term, None, true, false)));
         self.heed_elab_as_elim = saved;
         let e = self.m.instantiate_mvars(r?);
         let e = self.eta_elim(e);
