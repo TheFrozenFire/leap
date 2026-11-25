@@ -69,7 +69,8 @@ tests_regressions() {
   rm -f "$base_log"
   [ "${#still[@]}" = 0 ] || echo "land: warning: these tests fail on main ${checked:0:12} too: ${still[*]}" >&2
   [ "${#regressed[@]}" = 0 ] || {
-    grep -E '^test .* FAILED$|panicked at' "$tests_log" | head -40
+    # A panic's message is on the line after its location.
+    grep -A1 -E '^test .* FAILED$|panicked at' "$tests_log" | grep -v '^--$' | head -60
     echo "land: these tests pass on main (or are new) and fail here: ${regressed[*]}; fix them and run land again" >&2
     return 1
   }
