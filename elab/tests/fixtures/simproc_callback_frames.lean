@@ -2,26 +2,31 @@ import Lean
 
 open Lean Meta Simp
 
-/-! A simproc that one `simp` run calls several times runs each time in the run's metavariable context as it is then:
-the metavariables its earlier calls made are there, and new ones take the next names. A simproc that discharges
-through the run's methods has simprocs called again inside its own call. -/
+/-! A simproc that one `simp` run calls several times runs each time in the run's metavariable context as it is then,
+with the metavariables its earlier calls made. A simproc that discharges through the run's methods has simprocs
+called again inside its own call. -/
 
 set_option linter.unusedSimpArgs false
 
 def wrap (n : Nat) : Nat := n
 
+/-- How many metavariables earlier calls made. -/
+meta def earlier : MetaM Nat := do
+  return (← getMCtx).decls.foldl (init := 0) fun n _ d => if d.userName == `made then n + 1 else n
+
 dsimproc_decl showWrap (wrap _) := fun e => do
   let_expr wrap n ← e | return .continue
-  let m ← mkFreshExprMVar (mkConst ``Nat)
-  logInfo m!"{e}: {m}"
+  let k ← earlier
+  discard <| mkFreshExprMVar (mkConst ``Nat) (userName := `made)
+  logInfo m!"{e} after {k} calls"
   return .done n
 
 /--
-info: wrap 1: ?m.31
+info: wrap 1 after 0 calls
 ---
-info: wrap 2: ?m.32
+info: wrap 2 after 1 calls
 ---
-info: wrap 3: ?m.33
+info: wrap 3 after 2 calls
 -/
 #guard_msgs in
 example : wrap 1 + wrap 2 + wrap 3 = 1 + 2 + 3 := by
@@ -35,11 +40,11 @@ simproc_decl dischargeWrap (wrap (wrap _)) := fun e => do
   return .continue
 
 /--
-info: wrap 4: ?m.7
+info: wrap 4 after 0 calls
 ---
 info: discharged wrap 4 = 4: true
 ---
-info: wrap 4: ?m.8
+info: wrap 4 after 1 calls
 -/
 #guard_msgs in
 example : wrap (wrap 4) = 4 := by

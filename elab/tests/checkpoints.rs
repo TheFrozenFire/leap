@@ -200,8 +200,8 @@ fn sibling_branch_states_keep_their_assignments() {
     check_project(&[("CompPoly", include_str!("fixtures/sibling_branch_states.lean"))]);
 }
 
-/// A simproc that one native `simp` run calls several times makes its metavariables after its earlier calls', as in
-/// stock's one `MetaM`, and one that discharges through the run's methods has the run call simprocs again inside it.
+/// A simproc that one native `simp` run calls several times sees the metavariables its earlier calls made, as in
+/// stock's one `MetaM`, also when one discharges through the run's methods and the run calls simprocs inside it.
 #[test]
 fn simproc_callbacks_continue_the_run_metavariable_context() {
     check_project(&[("AeneasMeta", include_str!("fixtures/simproc_callback_frames.lean"))]);
