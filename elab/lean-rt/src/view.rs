@@ -354,6 +354,7 @@ impl<T> Obj<Array<T>> {
     /// Append borrowed elements, reserving room for the whole source before copying.
     pub fn extend_from(self, values: Ref<'_, Array<T>>) -> Self {
         let n = values.len();
+        if n == 0 { return self; }
         let source = unsafe { array_data(values.raw()) };
         let array = unsafe { crate::prims::array::exclusive(self.into_raw(), n) };
         unsafe {
