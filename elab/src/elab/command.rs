@@ -560,6 +560,7 @@ impl<C: Core> Elab<C> {
     /// scopes open, no options set, and none of the module's matchers or auxiliary lemmas made yet.
     pub fn new_file(&mut self, module: Name, module_file: bool) {
         self.in_file = true;
+        self.declaration_options.clear();
         self.module = module;
         self.module_file = module_file;
         self.scope = Scope::default();
@@ -679,7 +680,7 @@ impl<C: Core> Elab<C> {
                 if me.scope.ns == scope.as_ref().unwrap().ns {
                     me.scope = scope.take().unwrap();
                 }
-                me.file_declaration_add(std::slice::from_ref(c), &[name], r)
+                me.file_declaration_add(std::slice::from_ref(c), &[name], &[false], r)
             });
             let r = r.and_then(|()| me.def_deriving(c, name)).map(|()| me.log_goals_accomplished_fork());
             // The inner `elabCommand` of `expandNamespacedDeclaration` ends inside namespace `A`: its traces become
@@ -797,7 +798,7 @@ impl<C: Core> Elab<C> {
             me.with_command_aux_names(|me| {
                 let r = me.elab_mutual_defs(&mut views, &vars);
                 me.scope = scope;
-                me.file_declaration_add(&cmds, &names, r)?;
+                me.file_declaration_add(&cmds, &names, examples, r)?;
                 for (i, d) in cmds.iter().enumerate() {
                     me.def_deriving(d, names[i])?;
                 }
@@ -809,12 +810,15 @@ impl<C: Core> Elab<C> {
 
     /// The declaration `name` that `elab_declaration` gave `el` added, with its auxiliary constants, then its
     /// attributes applied.
-    pub(super) fn file_declaration_add(&mut self, commands: &[Syntax], names: &[Name], el: R<super::decl::Elaborated>) -> R<()> {
+    pub(super) fn file_declaration_add(&mut self, commands: &[Syntax], names: &[Name], examples: &[bool], el: R<super::decl::Elaborated>) -> R<()> {
         // The declaration enters the environment with its hints: its height is the environment's from here on, as
         // `getMaxHeight` reads it, under the exporting rules of whatever computes a height next.
         self.target_height = None;
         let mods = commands[0].arg(0);
         let name = names[0];
+        for &n in names {
+            self.declaration_options.insert(n, (*self.m.opts(), self.scope.options.clone()));
+        }
         let el = el?;
         let ty = crate::env::strip_unexported_mdata(self.m.st(), el.ty);
         let value = crate::env::strip_unexported_mdata(self.m.st(), el.value);
@@ -876,7 +880,7 @@ impl<C: Core> Elab<C> {
         self.branch_realized.retain(|n| !self.async_realized.contains(n));
         // The declaration is the module's now: the commands after it see it.
         self.m.set_hidden(&[]);
-        let source = |name: Name| names.iter().position(|&n| n == name).map(|i| &commands[i]);
+        let source = |name: Name| names.iter().position(|&n| n == name).map(|i| (&commands[i], examples[i]));
         let previous = std::mem::replace(&mut self.decl_attrs, true);
         let result = (|| {
             let cliques = el.groups.len();
@@ -884,11 +888,11 @@ impl<C: Core> Elab<C> {
             for (i, group) in el.groups.into_iter().enumerate() {
                 self.begin_predef_group(&group)?;
                 for (name, attrs) in &group.members {
-                    if let Some(cmd) = source(*name) {
-                        self.decl_modifiers(cmd, *name)?;
+                    if let Some((cmd, example)) = source(*name) {
+                        self.decl_modifiers(cmd, *name, example)?;
                     }
                     self.apply_decl_attrs_at(*name, attrs, false)?;
-                    if source(*name).is_some_and(|cmd| cmd.arg(1).kind() == self.k.abbrev) {
+                    if source(*name).is_some_and(|(cmd, _)| cmd.arg(1).kind() == self.k.abbrev) {
                         let rec = crate::record::Record::Reducibility { name: *name, status: "reducible".into(), scope: None };
                         self.m.add_entry(&rec);
                         self.effects.entries.push(rec);
@@ -910,7 +914,7 @@ impl<C: Core> Elab<C> {
                         self.add_doc_comment(*name, doc.clone(), binders.clone())?;
                     }
                     self.apply_decl_attrs_at(*name, attrs, true)?;
-                    if let Some(cmd) = source(*name) {
+                    if let Some((cmd, _)) = source(*name) {
                         let selection = self.declaration_selection_ref(&cmd.arg(1));
                         self.add_decl_binder_info(&selection, *name, true)?;
                     }
@@ -1007,7 +1011,8 @@ impl<C: Core> Elab<C> {
         Some([a[0], a[1], a[2], b[0], b[1], b[2]])
     }
 
-    fn decl_modifiers(&mut self, c: &Syntax, name: Name) -> R<()> {
+    /// `example`: the declaration is an `example`'s, which Lean elaborates as a definition of `DefKind.example`.
+    fn decl_modifiers(&mut self, c: &Syntax, name: Name, example: bool) -> R<()> {
         let mods = c.arg(0);
         // Lean.isAuxRecursor includes these equality eliminators independently of the tag extension.
         let names = &self.m.st_ref().names;
@@ -1021,7 +1026,7 @@ impl<C: Core> Elab<C> {
             self.effects.entries.push(rec);
         }
         // `elabMutualDef`'s check of `header.kind == .def`: an `example`, elaborated as a definition, is not one.
-        if c.arg(1).kind() == self.k.definition && !self.in_example && self.m.opts().warn_class_def_reducibility {
+        if c.arg(1).kind() == self.k.definition && !example && self.m.opts().warn_class_def_reducibility {
             self.class_def_checks.push((name, c.arg(1)));
         }
         self.publish_pending_entries();
