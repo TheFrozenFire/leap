@@ -456,10 +456,10 @@ pub trait Core: 'static {
     fn reduce_matcher(&mut self, e: Expr) -> crate::meta::whnf::Matcher;
     fn infer(&mut self, e: Expr) -> R<Expr>;
     fn get_level(&mut self, ty: Expr) -> R<Level>;
-    fn is_type(&mut self, e: Expr) -> bool;
+    fn is_type(&mut self, e: Expr) -> R<bool>;
     fn is_type_correct(&mut self, e: Expr) -> bool;
     fn is_class(&mut self, ty: Expr) -> Option<Name>;
-    fn fun_info(&mut self, f: Expr, nargs: usize) -> FunInfo;
+    fn fun_info(&mut self, f: Expr, nargs: usize) -> R<FunInfo>;
     fn instantiate_mvars(&mut self, e: Expr) -> Expr;
     fn instantiate_level(&mut self, l: Level) -> Level;
     fn normalize_level(&mut self, l: Level) -> Level;
@@ -516,7 +516,7 @@ pub trait Core: 'static {
     }
 
     // For tactics.
-    fn is_prop(&mut self, e: Expr) -> bool;
+    fn is_prop(&mut self, e: Expr) -> R<bool>;
     /// Lean's `evalNat`.
     fn eval_nat(&mut self, e: Expr) -> Option<num_bigint::BigUint>;
     /// Lean's `isOffset?`: `e` as `a + k`.
@@ -524,7 +524,7 @@ pub trait Core: 'static {
     /// Lean's `withCanUnfoldAtMatcherPred` on (`true`) or off: `canUnfoldAtMatcher` in place of the transparency's and
     /// any custom predicate. Returns the previous setting.
     fn set_at_matcher(&mut self, on: bool) -> bool;
-    fn is_proof(&mut self, e: Expr) -> bool;
+    fn is_proof(&mut self, e: Expr) -> R<bool>;
     /// Field `i` of a constructor application.
     fn project_core(&mut self, e: Expr, i: u32) -> Option<Expr>;
     fn is_constructor_app(&mut self, e: Expr) -> Option<Name>;
@@ -1420,7 +1420,7 @@ impl Core for Meta {
     fn get_level(&mut self, ty: Expr) -> R<Level> {
         Meta::get_level(self, ty)
     }
-    fn is_type(&mut self, e: Expr) -> bool {
+    fn is_type(&mut self, e: Expr) -> R<bool> {
         Meta::is_type(self, e)
     }
     fn is_type_correct(&mut self, e: Expr) -> bool {
@@ -1429,7 +1429,7 @@ impl Core for Meta {
     fn is_class(&mut self, ty: Expr) -> Option<Name> {
         Meta::is_class(self, ty)
     }
-    fn fun_info(&mut self, f: Expr, nargs: usize) -> FunInfo {
+    fn fun_info(&mut self, f: Expr, nargs: usize) -> R<FunInfo> {
         Meta::fun_info(self, f, nargs)
     }
     fn instantiate_mvars(&mut self, e: Expr) -> Expr {
@@ -1540,10 +1540,10 @@ impl Core for Meta {
     fn set_at_matcher(&mut self, on: bool) -> bool {
         std::mem::replace(&mut self.at_matcher, on)
     }
-    fn is_prop(&mut self, e: Expr) -> bool {
+    fn is_prop(&mut self, e: Expr) -> R<bool> {
         Meta::is_prop(self, e)
     }
-    fn is_proof(&mut self, e: Expr) -> bool {
+    fn is_proof(&mut self, e: Expr) -> R<bool> {
         Meta::is_proof(self, e)
     }
     fn project_core(&mut self, e: Expr, i: u32) -> Option<Expr> {

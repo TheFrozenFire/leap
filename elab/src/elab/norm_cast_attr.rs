@@ -159,7 +159,7 @@ impl<C: Core> Elab<C> {
             let f = self.m.st_ref().app_fn(e);
             let f = self.m.instantiate_mvars(f);
             let f = self.cleanup_annotations(f);
-            let eqs = self.congr_simp_eq_args(f);
+            let eqs = self.congr_simp_eq_args(f)?;
             let mut n = 0;
             for (i, &a) in args.iter().enumerate() {
                 if eqs.get(i).copied().unwrap_or(false) {
