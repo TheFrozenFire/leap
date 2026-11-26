@@ -515,16 +515,8 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `getEqnsFor?`: `c.eq_1`, `c.eq_2`, …, the ones in the environment or realized.
     pub fn eqns_for(&mut self, c: Name) -> R<Option<Vec<Name>>> {
-        // One `realizeConst` for each equation; `alreadyGenerated?` sees the branch only, so lemmas an earlier
-        // declaration's asynchronous proof made are realized again.
-        let eq1 = self.eq_like_name(c, "eq_1");
-        let realizes = self.realizes(eq1);
-        let start = self.realization_start();
         let r = self.in_empty_lctx(|me| me.eqns_for_core(c))?;
         if let Some(eqs) = &r {
-            for &n in eqs {
-                if realizes { self.realized_on_branch(n, start); } else { self.note_replay(n); }
-            }
             self.register_eqn_thms(c, eqs);
         }
         Ok(r)
@@ -541,7 +533,8 @@ impl<C: Core> Elab<C> {
         // `mkEqns` runs again, realizing the unfolding lemma and the matchers' equations here.
         let eq1 = self.eq_like_name(c, "eq_1");
         if self.m.find(eq1).is_some() {
-            if self.realizes(eq1) {
+            let start = self.realizes(eq1).then(|| self.realization_start());
+            if start.is_some() {
                 self.with_equation_options(c, |me| me.eqn_realization_value(|me| me.eqn_statements(c)))?;
             }
             let mut eqs = vec![eq1];
@@ -552,6 +545,7 @@ impl<C: Core> Elab<C> {
                 }
                 eqs.push(n);
             }
+            self.finish_generated_eqns(&eqs, start);
             return Ok(Some(eqs));
         }
         if let Some(result) = self.registered_eqns(c) {
@@ -566,10 +560,31 @@ impl<C: Core> Elab<C> {
 
     /// Lean's default registered getter, run with the definition's equation options.
     pub(in crate::elab) fn generate_eqns(&mut self, c: Name) -> R<Option<Vec<Name>>> {
+        let eq1 = self.eq_like_name(c, "eq_1");
+        let start = self.realizes(eq1).then(|| self.realization_start());
+        let result = self.generate_eqns_core(c, eq1)?;
+        if let Some(eqs) = &result {
+            self.finish_generated_eqns(eqs, start);
+        }
+        Ok(result)
+    }
+
+    /// Track this branch's requests for native equation realizations. Custom getters
+    /// and stored equation metadata can return the names of existing declarations.
+    fn finish_generated_eqns(&mut self, eqs: &[Name], start: Option<crate::elab::RealizationStart>) {
+        for &n in eqs {
+            if let Some(start) = start {
+                self.realized_on_branch(n, start);
+            } else {
+                self.note_replay(n);
+            }
+        }
+    }
+
+    fn generate_eqns_core(&mut self, c: Name, eq1: Name) -> R<Option<Vec<Name>>> {
         let Some(info) = self.m.find(c) else { return Ok(None) };
         let lparams = info.lparams.clone();
         if !self.m.opts().nonrecursive_eqns && !self.is_recursive_definition(c) {
-            let eq1 = self.eq_like_name(c, "eq_1");
             // `mkSimpleEqThm`'s `realizeConst`.
             self.check_realization_owner(c)?;
             self.simple_equation(c, eq1)?;

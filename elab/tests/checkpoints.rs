@@ -530,6 +530,13 @@ fn realizations_replay_their_constants_and_records() {
     check_project(&[("CompPoly", include_str!("fixtures/realization_replay.lean"))]);
 }
 
+/// An equation getter can return a previously declared theorem. Using it on a proof branch
+/// leaves the theorem visible from other branches.
+#[test]
+fn registered_equation_remains_visible_after_async_proof() {
+    check_project(&[("CompPoly", include_str!("fixtures/registered_equation_visibility.lean"))]);
+}
+
 /// Natively realized equation lemmas are visible to Lean code's `contains` and `find?` where Lean's `realizeConst`
 /// makes them visible: not after the command that realized them left its environment, and once Lean code asks.
 #[test]
