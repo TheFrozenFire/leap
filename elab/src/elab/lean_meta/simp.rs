@@ -6,7 +6,23 @@
 use crate::elab::lean_meta::lend::Lend as _;
 use super::handles::{expr, to_expr};
 use super::syntax::native_name;
-use super::phm::{phm_all, phm_diff, phm_empty, phm_extension};
+/// The persistent hash maps' entries, as the untyped words this module reads them by.
+unsafe fn phm_all(n: O, out: &mut Vec<(O, O)>) {
+    let mut entries = Vec::new();
+    super::phm::phm_all::<Any, Any>(unsafe { Ref::from_raw(n).cast() }, &mut entries);
+    out.extend(entries.into_iter().map(|(k, v)| (k.raw(), v.raw())));
+}
+unsafe fn phm_empty(n: O) -> bool {
+    super::phm::phm_empty::<Any, Any>(unsafe { Ref::from_raw(n).cast() })
+}
+unsafe fn phm_diff(old: Option<O>, new: O, eq: &impl Fn(O, O) -> bool, out: &mut Vec<(O, O, Option<O>)>, removed: &mut bool) {
+    let mut changes = Vec::new();
+    super::phm::phm_diff::<Any, Any>(old.map(|o| unsafe { Ref::from_raw(o).cast() }), unsafe { Ref::from_raw(new).cast() }, &|a, b| eq(a.raw(), b.raw()), &mut changes, removed);
+    out.extend(changes.into_iter().map(|(k, v, o)| (k.raw(), v.raw(), o.map(Ref::raw))));
+}
+unsafe fn phm_extension(old: O, new: O, eq: &impl Fn(O, O) -> bool, limit: usize, changes: &mut usize) -> bool {
+    super::phm::phm_extension::<Any, Any>(unsafe { Ref::from_raw(old).cast() }, unsafe { Ref::from_raw(new).cast() }, &|a, b| eq(a.raw(), b.raw()), limit, changes)
+}
 use super::{MetaHost, boundary, env, owned, state};
 use crate::core::Core;
 use crate::elab::Elab;
