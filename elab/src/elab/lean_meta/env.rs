@@ -106,7 +106,7 @@ struct ModuleNames {
     images: Vec<Option<usize>>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum ImportSource {
     Image(usize, bool),
     /// A build module's exported entries (`Exts::module_entries`).
@@ -115,23 +115,54 @@ enum ImportSource {
 
 #[derive(Default)]
 struct ImportLayers {
+    /// Import edges planned before the lanes fork; they remain shared and read-only in each lane.
     edges: FxHashMap<(usize, ImportSource), usize>,
     nodes: Vec<(usize, ImportSource)>,
     project: Vec<bool>,
+    frozen: bool,
+    /// Import views created by one lane after the fork.
+    lane_edges: FxHashMap<(usize, ImportSource), usize>,
+    lane_nodes: Vec<(usize, ImportSource)>,
+    lane_project: Vec<bool>,
 }
 
 impl ImportLayers {
-    fn extend(&mut self, parent: usize, source: ImportSource) -> usize {
-        let next = self.nodes.len() + 1;
-        let project = self.is_project(parent) || !matches!(source, ImportSource::Image(..));
-        *self.edges.entry((parent, source)).or_insert_with(|| {
-            self.nodes.push((parent, source));
-            self.project.push(project);
-            next
-        })
+    fn freeze(&mut self) {
+        assert!(self.lane_edges.is_empty() && self.lane_nodes.is_empty() && self.lane_project.is_empty());
+        self.frozen = true;
     }
-    fn node(&self, layer: usize) -> &(usize, ImportSource) { &self.nodes[layer - 1] }
-    fn is_project(&self, layer: usize) -> bool { layer != 0 && self.project[layer - 1] }
+
+    fn extend(&mut self, parent: usize, source: ImportSource) -> usize {
+        let edge = (parent, source);
+        if !self.frozen {
+            let next = self.nodes.len() + 1;
+            let project = self.is_project(parent) || !matches!(source, ImportSource::Image(..));
+            return *self.edges.entry(edge).or_insert_with(|| {
+                self.nodes.push(edge);
+                self.project.push(project);
+                next
+            });
+        }
+        if let Some(&layer) = self.edges.get(&edge).or_else(|| self.lane_edges.get(&edge)) { return layer; }
+        let next = self.nodes.len() + self.lane_nodes.len() + 1;
+        let project = self.is_project(parent) || !matches!(source, ImportSource::Image(..));
+        self.lane_edges.insert(edge, next);
+        self.lane_nodes.push(edge);
+        self.lane_project.push(project);
+        next
+    }
+    fn node(&self, layer: usize) -> &(usize, ImportSource) {
+        if layer <= self.nodes.len() { &self.nodes[layer - 1] } else { &self.lane_nodes[layer - self.nodes.len() - 1] }
+    }
+    fn is_project(&self, layer: usize) -> bool {
+        if layer == 0 { false }
+        else if layer <= self.project.len() { self.project[layer - 1] }
+        else { self.lane_project[layer - self.project.len() - 1] }
+    }
+}
+
+pub(super) fn freeze_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.host.exts.imports.freeze();
 }
 
 /// The accumulator of `ScopedEnvExtension.addImportedFn`, before `finalizeImport` runs. Keeping the raw

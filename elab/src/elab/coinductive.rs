@@ -441,6 +441,8 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkSumOfProducts` for the inductive predicate `ind`: `ind.existential_equiv : ∀ xs, ind xs ↔ ⋁ᵢ ∃ bs,
     /// ⋀ eqs` and the definition `ind.existential` of the right-hand side.
     fn mk_sum_of_products(&mut self, ind: Name, exported: crate::modules::Exported) -> R<()> {
+        use crate::meta::{msg_data::MsgData, trace::Class};
+        self.m.trace_data(Class::MkIffOfInductiveProp, crate::md!["Generating existential form of ", MsgData::Name(ind)]);
         let k = self.m.env().get(ind).cloned().expect("an inductive type");
         let Kind::Induct { nparams, ctors, .. } = k.kind.clone() else { return err("Needs to be a definition") };
         let us: Vec<Level> = k.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
@@ -466,6 +468,8 @@ impl<C: Core> Elab<C> {
             let existential_ty = self.m.infer(existential)?;
             let iff = self.mk_const_app("Iff", &[], &[lhs, or_list]);
             let thm_ty = self.m.mk_forall(&fvars, iff)?;
+            self.m.trace_data(Class::MkIffOfInductiveProp, crate::md!["Existential form is: ", existential]);
+            self.m.trace_data(Class::MkIffOfInductiveProp, crate::md!["The type of proof of equivalence: ", thm_ty]);
             let proof = self.iff_of_inductive_proof(&k, &us, &params, lhs, or_list, &shapes)?;
             let proof = self.m.mk_lambda(&fvars, proof)?;
             Ok((thm_ty, proof, existential_ty, existential))
