@@ -540,6 +540,13 @@ fn realizations_replay_their_constants_and_records() {
     check_project(&[("CompPoly", include_str!("fixtures/realization_replay.lean"))]);
 }
 
+/// An equation getter can return a previously declared theorem. Using it on a proof branch
+/// leaves the theorem visible from other branches.
+#[test]
+fn registered_equation_remains_visible_after_async_proof() {
+    check_project(&[("CompPoly", include_str!("fixtures/registered_equation_visibility.lean"))]);
+}
+
 /// Natively realized equation lemmas are visible to Lean code's `contains` and `find?` where Lean's `realizeConst`
 /// makes them visible: not after the command that realized them left its environment, and once Lean code asks.
 #[test]
@@ -1284,4 +1291,11 @@ fn postpone_at_reducible_mvar_head() {
 #[test]
 fn lean_mvar_decl_keeps_scope_args() {
     check_project(&[("CompPoly", include_str!("fixtures/qq_match_scope_args.lean"))]);
+}
+
+/// `dsimp` visits the goal's target with its assigned metavariables uninstantiated, so it rewrites the binder domain
+/// of a lambda assigned to an applied metavariable before the lambda's body.
+#[test]
+fn dsimp_visits_assigned_metavariable_lambdas() {
+    check_project(&[("CompPoly", include_str!("fixtures/dsimp_binder_domain_backward_rfl.lean"))]);
 }

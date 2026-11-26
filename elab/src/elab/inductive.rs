@@ -1171,9 +1171,10 @@ impl<C: Core> Elab<C> {
                 }
                 let prior = self.m.fdecl(self.m.fvar_id(x)).ty;
                 if !self.m.is_def_eq(ty, prior)? {
-                    let names = &self.m.st_ref().names;
-                    let prefix = format!("Field type mismatch: Field `{}` from parent `{}`", names.display(name), names.display(s));
-                    return Err(self.struct_field_type_error(prefix, crate::meta::LeanThrow::InheritedFieldType { field: name, parent: s }, ty, prior));
+                    return self.throw_msg(crate::md![
+                        "Field type mismatch: Field `", MsgData::Name(name), "` from parent `", MsgData::ConstName(s), "` ",
+                        MsgData::HasTypeButIsExpected(ty, prior),
+                    ]);
                 }
                 x
             } else {
@@ -1278,7 +1279,7 @@ impl<C: Core> Elab<C> {
             }
             let prior = self.m.fdecl(id).ty;
             if !self.m.is_def_eq(t, prior)? {
-                return Err(self.struct_field_type_error("Parent type mismatch:".to_owned(), crate::meta::LeanThrow::ParentTypeMismatch, t, prior));
+                return self.throw_msg(crate::md!["Parent type mismatch: ", MsgData::HasTypeButIsExpected(t, prior)]);
             }
             return Ok(Some(x));
         }
