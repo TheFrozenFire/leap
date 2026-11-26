@@ -1215,6 +1215,44 @@ mod tests {
         NativeModule { index, name: format!("Module{index}"), imports: Vec::new() }
     }
 
+    /// The kernel section's fixture for the artifacts' format (`artifact::FORMAT`): an axiom, a definition, a theorem,
+    /// an opaque constant with universe parameters, and an inductive type whose recursor the kernel makes, committed.
+    #[test]
+    fn kernel_section_format() {
+        let mut st = Store::empty();
+        let u = st.names.of("u");
+        let lu = st.lv.param(u);
+        let level = st.lv.succ(lu);
+        let sort = st.sort(level);
+        let prop = st.prop();
+        let root = st.names.of("Format.Unit");
+        let ctor = st.names.str(root, "mk");
+        let unit = st.cnst(root, &[]);
+        let ax = Const { name: st.names.of("Format.ax"), lparams: vec![u], ty: sort, kind: Kind::Axiom, unsafe_: false };
+        let ax_ref = st.cnst(ax.name, &[lu]);
+        let def = Const { name: st.names.of("Format.def"), lparams: vec![u], ty: sort, kind: Kind::Def { value: ax_ref, hints: Hints::Regular(2), all: Block::Alone, partial: false }, unsafe_: false };
+        let p = Const { name: st.names.of("Format.p"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let p_ref = st.cnst(p.name, &[]);
+        let h = Const { name: st.names.of("Format.h"), lparams: vec![], ty: p_ref, kind: Kind::Axiom, unsafe_: false };
+        let h_ref = st.cnst(h.name, &[]);
+        let thm = Const { name: st.names.of("Format.thm"), lparams: vec![], ty: p_ref, kind: Kind::Thm { value: h_ref, all: Block::Alone }, unsafe_: false };
+        let opaque = Const { name: st.names.of("Format.opaque"), lparams: vec![u], ty: sort, kind: Kind::Opaque { value: ax_ref, all: Block::Alone }, unsafe_: false };
+        let one = st.lv.succ(crate::level::LevelStore::ZERO);
+        let type0 = st.sort(one);
+        let block = Const { name: root, lparams: vec![], ty: type0,
+            kind: Kind::Induct { nparams: 0, nindices: 0, all: vec![root], ctors: vec![ctor], is_rec: false, reflexive: false, nnested: 0 }, unsafe_: false };
+        let constructor = Const { name: ctor, lparams: vec![], ty: unit, kind: Kind::Ctor { induct: root, cidx: 0, nparams: 0, nfields: 0 }, unsafe_: false };
+        // The section names the toolchain identity, which the format's hashes make: the fixture names none.
+        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        kernel.input.name_native_module(0, "Module0").unwrap();
+        let module = leap_kernel::parse::artifact::Module { index: 0, name: "Module0", toolchain: [0; 32], imports: &[] };
+        let checkpoint = kernel.input.begin_module_artifact(&module).unwrap();
+        assert!(check_recovering(&mut kernel, &mut st, &[&ax, &def, &p, &h, &thm, &opaque]).unwrap().is_empty());
+        kernel.inductive(&mut st, &[block, constructor]).unwrap();
+        let section = kernel.input.commit_module_artifact(checkpoint, &module, Provenance::Source.kernel()).unwrap();
+        crate::artifact::assert_format("kernel", &section.bytes);
+    }
+
     /// A dependency, a module checked over it, and both installed again by a fresh kernel from their sections alone.
     #[test]
     fn sections_install_what_their_modules_committed() {

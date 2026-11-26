@@ -102,7 +102,7 @@ impl<'a> Writer<'a> {
     }
 
     /// The declarations and equation sources needed to reconstruct a checked module.
-    pub(super) fn checkpoint(st: &'a Store, cs: &[&Const], env: &crate::env::Env) -> Vec<u8> {
+    pub(crate) fn checkpoint(st: &'a Store, cs: &[&Const], env: &crate::env::Env) -> Vec<u8> {
         let mut w = Writer::new(st);
         w.metadata = true;
         w.constants(cs);

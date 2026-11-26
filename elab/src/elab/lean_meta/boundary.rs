@@ -1218,6 +1218,10 @@ pub(super) fn decl_ngen_to_core<C: Core>(h: &mut MetaHost<C>, state: O) {
 }
 /// Set the generator of the Core state `state` (an `ST.Ref`, borrowed) to `g` (consumed).
 pub(super) fn set_core_decl_ngen(state: O, g: O) {
+    set_decl_ngen_field(state, 3, g);
+}
+
+fn set_decl_ngen_field(state: O, field: usize, g: O) {
     unsafe {
         let mut st = *cell_val(state);
         if !is_exclusive(st) {
@@ -1225,8 +1229,8 @@ pub(super) fn set_core_decl_ngen(state: O, g: O) {
             dec(st);
             st = c;
         }
-        dec(ctor_get(st, 3));
-        ctor_set(st, 3, g);
+        dec(ctor_get(st, field));
+        ctor_set(st, field, g);
         *cell_val(state) = st;
     }
 }
@@ -1985,13 +1989,19 @@ pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64>
     }
 }
 
-// `Command.elabCommand (stx)` and the command context and state reference: the native command elaborator, for
-// Lean code of a dependency's command that elaborates a command. The macro scopes continue from the Lean code's
-// and back; a command the native elaborator runs in turn through the meta layer has metavariable versions of its
-// own.
-fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+#[derive(Clone, Copy)]
+enum CommandEntry {
+    Command,
+    Declaration,
+}
+
+// A Lean command calls a native elaborator in its own scope and environment. The macro scopes continue from the
+// caller and back; the native elaborator and the Lean code it runs have metavariable versions of their own.
+fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], entry: CommandEntry) -> R<u64> {
     let s_ref = a[2] as O;
     let stx = super::parser::decode_stx(&mut rt.host, a[0] as O)?;
+    let f = rt.find_str("Leap.commandSuppressElabErrors").expect("Leap.commandSuppressElabErrors");
+    let suppress = rt.call_borrowing(f, &[a[1]])? != 0;
     // `Command.State`: env, messages, scopes, usedQuotCtxts, nextMacroScope, ….
     let next = unbx(unsafe { ctor_get(*cell_val(s_ref), 4) });
     crate::elab::hygiene::advance_next_scope(next as u64);
@@ -2000,15 +2010,13 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let outer = rt.host.sync.suspend();
     let command = std::mem::replace(&mut rt.host.command, false);
     // The caller's `suppressElabErrors` (`Command.Context`) is the command's.
-    let f = rt.find_str("Leap.commandSuppressElabErrors").expect("Leap.commandSuppressElabErrors");
-    let suppress = rt.call_borrowing(f, &[a[1]])? != 0;
     let outer_suppress = std::mem::replace(&mut rt.elab().suppress_elab_errors, suppress);
     let outer_parser_entries = std::mem::take(&mut rt.host.forwarded_parser_entries);
     let forward_depth = rt.host.forward_depth;
     rt.host.forward_depth += 1;
     let scope = super::messages::enter(rt, super::messages::Caller::Command(s_ref));
     let outer_view = super::enter_caller(rt, s_ref);
-    let r = forwarded_command(rt, a, &stx);
+    let r = forwarded_command(rt, a, &stx, entry);
     super::leave_caller(rt, outer_view);
     let messages = super::messages::leave(rt, scope);
     rt.host.forward_depth = forward_depth;
@@ -2024,7 +2032,7 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             dec(e);
         }
     }
-    // The scopes the command leaves are the caller's (`elabCommand` runs it on `Command.State.scopes`).
+    // The scopes the elaborator leaves are the caller's.
     let scopes = super::scopes::all(rt);
     unsafe {
         let mut st = *cell_val(s_ref);
@@ -2043,7 +2051,13 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     scopes?;
     messages?;
     match r? {
-        Ok(Some(report)) => super::kernel_exception::log(rt, a, &report),
+        Ok(Some(report)) => match entry {
+            CommandEntry::Command => super::kernel_exception::log(rt, a, &report),
+            CommandEntry::Declaration => {
+                let opts = super::env::State(rt.call_borrowing(rt.host.fns.command_options, &[unsafe { *cell_val(s_ref) } as u64])? as O);
+                super::kernel_exception::kernel_error(rt, Some(&report), "", opts.0)
+            }
+        },
         Ok(None) => ok(bx(0)),
         Err(ex) => ex_error(rt, ex),
     }
@@ -2052,7 +2066,7 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// The command `stx` elaborated for the Lean caller of `elab_command` (its arguments `a`), in the namespace and
 /// visibility of the caller's innermost scope: its kernel diagnostic, if the kernel refused a declaration.
 /// Its info trees and parser entries are the caller's.
-fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::stx::Stx) -> R<crate::meta::R<Option<crate::kernel::report::Report>>> {
+fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::stx::Stx, entry: CommandEntry) -> R<crate::meta::R<Option<crate::kernel::report::Report>>> {
     let s_ref = a[2] as O;
     super::take_up_before_native(rt, s_ref)?;
     let state = super::env::State::retain(unsafe { *cell_val(s_ref) });
@@ -2086,14 +2100,18 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
                     // In the caller's environment's scope, public when it `isExporting` (`withExporting`).
                     let exporting = el.exporting();
                     let outer = std::mem::replace(&mut el.command_exporting, super::env::exporting(unsafe { ctor_get(state.0, 0) }));
-                    let r = el.elab_nested_command(stx);
+                    let r = elaborate_forwarded(rt, a, stx, entry).map_err(crate::meta::Ex::trap);
+                    let el = rt.elab();
                     el.command_exporting = outer;
                     el.set_exporting(exporting);
-                    if let Err(ex) = r {
+                    if let Err(ex) = r? {
                         if let crate::meta::Ex::Error(_) = ex && let Some(report) = el.m.take_kernel_report() {
                             return Ok(Some(report));
                         }
-                        el.with_ref(&stx.to_syntax(), |el| el.log_exception(&ex))?;
+                        match entry {
+                            CommandEntry::Command => el.with_ref(&stx.to_syntax(), |el| el.log_exception(&ex))?,
+                            CommandEntry::Declaration => return Err(ex),
+                        }
                     }
                     el.report_command_kernel_refusals(consts0)?;
                     Ok(None)
@@ -2146,6 +2164,45 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
         }
     }
     Ok(r)
+}
+
+fn elaborate_forwarded<C: Core>(
+    rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::stx::Stx, entry: CommandEntry,
+) -> R<crate::meta::R<()>> {
+    match entry {
+        CommandEntry::Command => Ok(rt.elab().elab_nested_command(stx)),
+        CommandEntry::Declaration => {
+            let f = super::fun(rt, "Leap.commandDeclarationContext");
+            let context = super::env::State(rt.call_borrowing(f, &[a[1]])? as O);
+            let reference = super::syntax::of_lean(&mut rt.host, unsafe { ctor_get(context.0, 0) });
+            let state = a[2] as O;
+            let reader = unsafe { ctor_get(context.0, 1) };
+            let scope = nat(unsafe { ctor_get(reader, 0) })? as u64;
+            let depth = crate::core::RecursionDepth {
+                current: u32::try_from(nat(unsafe { ctor_get(reader, 1) })?).unwrap_or(u32::MAX),
+                limit: Some(u32::try_from(nat(unsafe { ctor_get(*cell_val(state), 5) })?).unwrap_or(u32::MAX)),
+            };
+            let el = rt.elab();
+            let saved = (el.aux_name_base, el.aux_name_idx, std::mem::take(&mut el.aux_name_parents));
+            // `Command.State.auxDeclNGen`.
+            let generator_field = 7;
+            let result = set_decl_ngen(&mut rt.host, unsafe { ctor_get(*cell_val(state), generator_field) }).and_then(|()| {
+                let outer = std::mem::replace(&mut rt.elab().command_scope, scope);
+                let outer_depth = rt.elab().m.replace_recursion_depth(depth);
+                let result = super::traces::with_command_traces(rt, state, |rt| {
+                    rt.elab().elab_nested_declaration(stx, &reference)
+                });
+                rt.elab().m.replace_recursion_depth(outer_depth);
+                rt.elab().command_scope = outer;
+                let generator = decl_ngen(&mut rt.host);
+                set_decl_ngen_field(state, generator_field, generator);
+                result
+            });
+            let el = rt.elab();
+            (el.aux_name_base, el.aux_name_idx, el.aux_name_parents) = saved;
+            result
+        }
+    }
 }
 
 /// The scalar offset of `Term.Context.holesAsSyntheticOpaque` among the context's `Bool`s (`mayPostpone`, `errToSorry`,
@@ -2590,17 +2647,30 @@ fn set_computed_fields_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         return ex_error(rt, e);
     }
     let arr = a[0] as O;
+    let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
+    let get_inline = rt.find_str("Lean.Compiler.getInlineAttribute?").expect("Lean.Compiler.getInlineAttribute?");
     let mut blocks = Vec::new();
+    let mut inlines = rustc_hash::FxHashMap::default();
     for i in 0..unsafe { array_size(arr) } {
         let pair = unsafe { array_get(arr, i) };
         let ind = super::syntax::native_name(&mut rt.host, unsafe { ctor_get(pair, 0) });
         let fs = unsafe { ctor_get(pair, 1) };
-        let fields = (0..unsafe { array_size(fs) }).map(|k| super::syntax::native_name(&mut rt.host, unsafe { array_get(fs, k) })).collect();
+        let mut fields = Vec::with_capacity(unsafe { array_size(fs) });
+        for k in 0..unsafe { array_size(fs) } {
+            let name = unsafe { array_get(fs, k) };
+            let field = super::syntax::native_name(&mut rt.host, name);
+            // The fields' definitions can already have attributes in this Lean command's environment.
+            let inline = entered_try!(rt, a[2] as O, old, rt.call_borrowing(get_inline, &[env as u64, name as u64])) as O;
+            if !is_scalar(inline) {
+                inlines.insert(field, unbx(unsafe { ctor_get(inline, 0) }) as u8);
+            }
+            dec(inline);
+            fields.push(field);
+        }
         blocks.push((ind, fields));
     }
-    let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
     let before = rt.elab().effects.consts.len();
-    let r = entered_try!(rt, a[2] as O, old, for_core_state(rt, a[4] as O, |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().lean_computed_fields(&blocks)))).and_then(|r| r));
+    let r = entered_try!(rt, a[2] as O, old, for_core_state(rt, a[4] as O, |rt| super::overlay::with(rt, env, |rt| Ok(rt.elab().lean_computed_fields(&blocks, &inlines)))).and_then(|r| r));
     let names: Vec<crate::name::Name> = rt.elab().effects.consts[before..].iter().map(|c| c.name).collect();
     super::env::added_constants(rt, &names, a[4] as O);
     if let Err(e) = engine_err(rt, r) {
@@ -3144,7 +3214,18 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `Command.elabCommand (stx)` in `CommandElabM`.
     fn elab_command[C: Core](rt: H<C>, stx: Obj, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        in_core_environment(rt, csref.raw(), &[stx.borrow().raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], elab_command_in)
+        in_core_environment(rt, csref.raw(), &[stx.borrow().raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], |rt, a| {
+            elab_command_in(rt, a, CommandEntry::Command)
+        })
+    }
+}
+
+lean_rt::prim! {
+    /// `Command.elabDeclaration (stx)` in `CommandElabM`.
+    fn elab_declaration[C: Core](rt: H<C>, stx: Obj, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
+        in_core_environment(rt, csref.raw(), &[stx.borrow().raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], |rt, a| {
+            elab_command_in(rt, a, CommandEntry::Declaration)
+        })
     }
 }
 
@@ -3310,6 +3391,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Leap.runFixedTerm", run_fixed_term::<C>()),
         ("Leap.runNativeDoAction", run_native_do_action::<C>()),
         ("Lean.Elab.Command.elabCommand", elab_command::<C>()),
+        ("Lean.Elab.Command.elabDeclaration", elab_declaration::<C>()),
         ("Lean.Elab.Term.synthesizeSyntheticMVars", synthesize::<C>()),
         ("Lean.Elab.Term.synthesizeSyntheticMVarsNoPostponing", synthesize_no_postponing::<C>()),
         ("Lean.Elab.Term.registerMVarErrorInfo", register_mvar_error_info::<C>()),

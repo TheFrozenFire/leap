@@ -4874,9 +4874,13 @@ pub fn ir_difference<C: Core>(
             cmp::same_init(a, b, |a, b| { roots.push((a, b)); true });
         }
     }
-    let mappings: FxHashMap<_, _> = known.iter().map(|&(a, b)| {
+    let mut mappings: FxHashMap<_, _> = known.iter().map(|&(a, b)| {
         (NameKey(lean_name(&mut rt.host, a)), NameKey(lean_name(&mut rt.host, b)))
     }).collect();
+    // Declaration compatibility can collapse equivalent stock auxiliaries; IR requires a bijection.
+    let mut unique = FxHashSet::default();
+    let shared: FxHashSet<_> = mappings.values().copied().filter(|n| !unique.insert(*n)).collect();
+    mappings.retain(|_, ours| !shared.contains(ours));
     for (&stock, &ours) in &mappings {
         if left.find(ours).is_some() && right.find(stock).is_some() {
             roots.push((ours, stock));

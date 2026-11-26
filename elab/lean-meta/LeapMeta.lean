@@ -154,6 +154,10 @@ def commandOptions (s : Command.State) : Options := s.scopes.head!.opts
 /-- `Command.Context.suppressElabErrors`. -/
 def commandSuppressElabErrors (ctx : @& Command.Context) : Bool := ctx.suppressElabErrors
 
+/-- The reference, macro scope and recursion depth a declaration elaborator inherits from its caller. -/
+def commandDeclarationContext (ctx : @& Command.Context) : Syntax × Nat × Nat :=
+  (ctx.ref, ctx.currMacroScope, ctx.currRecDepth)
+
 /-- The native elaborator's declaration name generator (`Core.State.auxDeclNGen`), which Lean code run on its behalf
 continues. -/
 @[extern "leap_aux_decl_ngen"] opaque auxDeclNGen : BaseIO DeclNameGenerator
@@ -287,10 +291,6 @@ def throwInductiveParamMismatch (e arg param : Expr) : MetaM Unit := do
   let (arg, param) ← Meta.addPPExplicitToExposeDiff arg param
   let msg := m!"Mismatched inductive type parameter in{indentExpr e}\nThe provided argument{indentExpr arg}\nis not definitionally equal to the expected parameter{indentExpr param}"
   throwNamedError lean.inductiveParamMismatch (msg ++ .note m!"The value of parameter `{param}` must be fixed throughout the inductive declaration. Consider making this parameter an index if it must vary.")
-
-def throwInductiveParamMissing (parent e expected : Expr) : MetaM Unit := do
-  let msg := m!"Missing parameter(s) in occurrence of inductive type: In the expression{indentExpr parent}\nfound{indentExpr e}\nbut expected all parameters to be specified:{indentExpr expected}"
-  throwNamedError lean.inductiveParamMissing (msg ++ .note m!"All occurrences of an inductive type in the types of its constructors must specify its fixed parameters. Only indices can be omitted in a partial application of the type constructor.")
 
 private def throwUnassignedLevels (msg : MessageData) (e : Expr) : MetaM Unit := do
   throwError "{msg}{indentExpr (← Term.exposeLevelMVars e)}"
@@ -1215,9 +1215,6 @@ def throwRewriteEquations (decl : Name) (hint : Bool) : MetaM Unit := do
 def throwRwaTypeMismatch (hyp actual target : Expr) : MetaM Unit := do
   throwError "Type mismatch: The rewritten hypothesis{indentExpr hyp}\n{← Meta.mkHasTypeButIsExpectedMsg actual target}"
 
-def throwLocationFVar (e : Expr) : MetaM Unit :=
-  throwError "Unexpected term `{e}`; expected single reference to variable"
-
 /-- The error raised by the final type check of a native `simpa using`. -/
 def throwSimpaMismatch (term target actual h : Expr) : MetaM Unit :=
   Term.throwTypeMismatchError target actual h
@@ -1519,18 +1516,6 @@ def throwMutualCodomain (first lhs other rhs : Expr) : MetaM Unit := do
 def throwIntroAnnotation (fvar actual annotated : Expr) : MetaM Unit := do
   throwError m!"Type mismatch: Hypothesis `{fvar}` " ++
     (← mkHasTypeButIsExpectedMsg actual annotated (trailing? := "due to the provided type annotation"))
-
-def throwProjectedFieldType (field parent : Name) (actual expected : Expr) : MetaM Unit := do
-  throwError m!"type of field `{field}` from structure `{.ofConstName parent}` " ++ (← mkHasTypeButIsExpectedMsg actual expected)
-
-def throwInheritedFieldType (field parent : Name) (actual expected : Expr) : MetaM Unit := do
-  throwError m!"Field type mismatch: Field `{field}` from parent `{.ofConstName parent}` " ++ (← mkHasTypeButIsExpectedMsg actual expected)
-
-def throwParentTypeMismatch (actual expected : Expr) : MetaM Unit := do
-  throwError m!"Parent type mismatch: {← mkHasTypeButIsExpectedMsg actual expected}"
-
-def throwInferredFieldType (field : Name) (actual expected : Expr) : MetaM Unit := do
-  throwError m!"field `{field}` inferred from a parent class " ++ (← mkHasTypeButIsExpectedMsg actual expected)
 
 def throwAssumptionFailed (goal : Expr) : MetaM Unit := do
   goal.mvarId!.checkNotAssigned `assumption
@@ -1998,6 +1983,12 @@ def simpCallbackEnv (config : Simp.Config) (userConfig : Options) (full : Option
   | .ok (sctx, metaCtx, thms, base) =>
     return .ok (nativeMethods.toMethodsRef, sctx, ← IO.mkRef {}, metaCtx, metaRef, coreCtx, coreRef, thms, base)
   | .error e => return .error (← e.toMessageData.toString)
+
+def simpCongrTheoremsIn (env : Environment) : SimpCongrTheorems :=
+  congrExtension.getState env
+
+def simpCongrEntries (theorems : SimpCongrTheorems) : Array (Name × List SimpCongrTheorem) :=
+  theorems.lemmas.fold (fun entries name lemmas => entries.push (name, lemmas)) #[]
 
 /-- The exception `throwError msg` raises. -/
 def mkError (msg : String) : Exception :=
@@ -3418,6 +3409,35 @@ unsafe def envOverlay (env₀ env : Environment) (changed : Array Name) (recent 
         out := out.push (simpRecord attr Json.null (.toUnfoldThms n thms))
   return out
 
+/-- The records of the entries Lean code added to the simp sets of `env` beyond `env₀` as local ones
+(`ScopedEnvExtension.addLocalEntry`, an attribute applied `local`): what the innermost scope's state has beyond `env₀`'s
+that the module entries `env` added (`newEntries`) do not hold. -/
+unsafe def localSimpRecords (env₀ env : Environment) : IO (Array String) := do
+  let mut out := #[]
+  for (attr, ext) in ← simpSets do
+    let s₀ := ext.getState env₀
+    let s := ext.getState env
+    if ptrAddrUnsafe s == ptrAddrUnsafe s₀ then continue
+    let entries := (ext.ext.getState env).newEntries
+    let module := (entries.take (entries.length - (ext.ext.getState env₀).newEntries.length)).map
+      fun | .global e | .scoped _ e => e
+    let isModule (e : SimpEntry) : Bool := module.any fun m => match m, e with
+      | .thm t, .thm u => t.origin == u.origin
+      | .toUnfold n, .toUnfold n' => n == n'
+      | .toUnfoldThms n _, .toUnfoldThms n' _ => n == n'
+      | _, _ => false
+    let mut added := (simpTreeAdded s₀.lemmaNames s₀.pre s.pre (simpTreeAdded s₀.lemmaNames s₀.post s.post #[])).map .thm
+    for n in s.toUnfold.toList do
+      unless s₀.toUnfold.contains n || s.toUnfoldThms.contains n do
+        added := added.push (.toUnfold n)
+    for (n, thms) in s.toUnfoldThms.toList do
+      unless s₀.toUnfoldThms.contains n do
+        added := added.push (.toUnfoldThms n thms)
+    for e in added do
+      unless isModule e do
+        out := out.push (simpRecord attr Json.null e)
+  return out
+
 /-- This file's text as it was built, which the meta layer checks against the text it was compiled with. -/
 def sourceText : String := include_str "LeapMeta.lean"
 
@@ -3659,6 +3679,9 @@ def nativeMetaTrace (ref : Syntax) (cls : Name) (msg : MessageData) (outcome sta
 def appendNativeMetaTraces (state : Core.State) (entries : Array TraceElem) : Core.State :=
   { state with traceState.traces := entries.foldl (·.push ·) state.traceState.traces }
 
+def appendNativeCommandTraces (state : Command.State) (entries : Array TraceElem) : Command.State :=
+  { state with traceState.traces := entries.foldl (·.push ·) state.traceState.traces }
+
 
 def flushNativeTraces (s : FrameSpec) (entries : Array TraceElem) : IO (Out Unit) :=
   runFrame s <| withOptions (fun _ => s.opts) do
@@ -3853,6 +3876,7 @@ def insertRealizationContext (m : NameMap α) (n : Name) (ctx : α) : NameMap α
 
 /-- The option values used by native primitives in a realization's fresh meta state. -/
 def realizationNativeOptions (opts : Options) : Array String := #[
+  toString (Lean.Meta.debug.terminalTacticsAsSorry.get opts),
   toString (backward.isDefEq.respectTransparency.get opts),
   toString (backward.isDefEq.respectTransparency.types.get opts),
   toString (maxSynthPendingDepth.get opts), toString (autoImplicit.get opts),

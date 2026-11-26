@@ -15,6 +15,13 @@ verus! {
             match self.0 {None=>Seq::empty(),Some(values)=>(*values)@}
         }
     }
+    impl UniverseArgs {
+        /// A present payload is never empty, so the sequence determines the representation.
+        #[verifier::type_invariant]
+        closed spec fn canonical(self) -> bool {
+            match self.0 {None=>true,Some(values)=>(*values)@.len()>0}
+        }
+    }
 }
 verified_impl! {
     [impl UniverseArgs] {
@@ -25,6 +32,32 @@ verified_impl! {
         pub fn as_slice(&self) -> (result:&[u32])
         [ensures result@==self@,]
         {match &self.0 {Some(values)=>values.as_slice(),None=>&[]}}
+
+        pub fn same(&self,other:&Self) -> (result:bool)
+        [ensures result==(self@==other@),]
+        {
+            proof! {use_type_invariant(self);use_type_invariant(other);}
+            match &self.0 {
+                None=>match &other.0 {None=>true,Some(_)=>false},
+                Some(a)=>match &other.0 {
+                    None=>false,
+                    Some(b)=>{
+                        proof! {assert(self@==a@);assert(other@==b@);}
+                        if a.len()!=b.len() {return false;}
+                        let mut i=0usize;
+                        verified_while! {(i<a.len()) [invariant i<=a.len(),a.len()==b.len(),self@==a@,other@==b@,forall |j:int| 0<=j<i ==> #[trigger] a@[j]==b@[j],decreases a.len()-i,] {
+                            if a[i]!=b[i] {
+                                proof! {assert(self@[i as int]!=other@[i as int]);}
+                                return false;
+                            }
+                            i+=1;
+                        }}
+                        proof! {assert(a@ =~= b@);}
+                        true
+                    },
+                },
+            }
+        }
 
         pub fn from_slice(values:&[u32]) -> (result:Self)
         [ensures result@==values@,]
@@ -45,7 +78,10 @@ verified_impl! {
     [impl Clone for UniverseArgs] {
         fn clone(&self) -> (result:Self)
         [ensures result@==self@,]
-        {Self(match &self.0 {Some(values)=>Some(values.clone()),None=>None})}
+        {
+            proof! {use_type_invariant(self);}
+            Self(match &self.0 {Some(values)=>Some(values.clone()),None=>None})
+        }
     }
 }
 verified_impl! {
@@ -67,5 +103,17 @@ verified_impl! {
 impl From<Vec<u32>> for UniverseArgs {
     fn from(values: Vec<u32>) -> Self {
         Self::new(values)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::UniverseArgs;
+
+    #[test]
+    fn same_compares_universe_sequences() {
+        assert!(UniverseArgs::new(Vec::new()).same(&UniverseArgs::from_slice(&[])));
+        assert!(UniverseArgs::from_slice(&[3, 5]).same(&UniverseArgs::new(vec![3, 5])));
+        assert!(!UniverseArgs::from_slice(&[3]).same(&UniverseArgs::new(Vec::new())));
+        assert!(!UniverseArgs::from_slice(&[3, 5]).same(&UniverseArgs::from_slice(&[3, 6])));
     }
 }

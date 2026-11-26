@@ -361,6 +361,8 @@ pub struct SimpCtx {
     pub wf_param: bool,
     /// Whether the `@[congr]` theorems apply (Lean's `Simp.Context.congrTheorems`, empty in `WF.preprocess`).
     pub user_congr: bool,
+    /// The selected congruence extension view, including local and activated scoped entries.
+    pub(crate) congr_view: Option<super::lean_meta::CongrView>,
     pub(crate) discharge_depth: u32,
     /// The reader's mode while `dsimp` visits a term, including in its Lean callbacks.
     pub(super) in_dsimp: bool,
@@ -443,6 +445,7 @@ impl SimpCtx {
             lean_simproc_post: Trie::new(),
             wf_param: false,
             user_congr: true,
+            congr_view: None,
             discharge_depth: 0,
             in_dsimp: false,
             cache: SimpCache::default(),
@@ -648,14 +651,13 @@ impl<C: Core> Elab<C> {
                 match &ex {
                     Ex::Error(m) if ex.is_runtime() => {
                         use crate::meta::msg_data::MsgData;
-                        let m = self.error_text(m).to_owned();
-                        let tag = if m.contains(crate::meta::MAX_REC_DEPTH_MESSAGE) {
+                        let tag = if self.error_text(m).contains(crate::meta::MAX_REC_DEPTH_MESSAGE) {
                             "nested.runtime.maxRecDepth"
                         } else {
                             "nested.runtime.maxHeartbeats"
                         };
                         let tag = self.m.n(tag);
-                        let message = crate::md!["Tactic `simp` failed with a nested error:\n", m.as_str()];
+                        let message = crate::md!["Tactic `simp` failed with a nested error:\n", MsgData::Captured(m.clone())];
                         self.throw_msg(MsgData::Tagged(tag, Box::new(message)))
                     }
                     _ => Err(ex),
@@ -1534,9 +1536,13 @@ impl<C: Core> Elab<C> {
     fn user_congr(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Option<SRes>> {
         let f = self.m.st_ref().app_fn(e);
         let Some(c) = self.m.st_ref().const_name(f) else { return Ok(None) };
-        let Some(thms) = self.m.info().congr_thms.get(&c).cloned() else { return Ok(None) };
-        for t in thms {
-            let r = self.with_new_mctx_depth(|me| me.with_parent(ctx, e, |me, ctx| me.try_simp_congr(ctx, e, &t)))?;
+        let thms = match &ctx.congr_view {
+            Some(view) => view.get(&c).cloned(),
+            None => self.m.info().congr_thms.get(&c).map(|thms| std::rc::Rc::<[_]>::from(thms.clone())),
+        };
+        let Some(thms) = thms else { return Ok(None) };
+        for t in thms.iter() {
+            let r = self.with_new_mctx_depth(|me| me.with_parent(ctx, e, |me, ctx| me.try_simp_congr(ctx, e, t)))?;
             if r.is_some() {
                 return Ok(r);
             }
@@ -1554,8 +1560,9 @@ impl<C: Core> Elab<C> {
         self.record_congr_theorem(ctx, t.name);
         let thm = self.const_fresh(t.name);
         let ty = self.m.infer(thm)?;
-        let n = self.expected_num_args(ty)?.0;
-        let (xs, bis, ty) = self.meta_telescope(ty, n)?;
+        let hint = self.m.n("binderNameHint");
+        let has_binder_name_hint = self.mentions_any(ty, &[hint]);
+        let (xs, bis, ty) = self.meta_telescope(ty, usize::MAX)?;
         if t.hyps.iter().any(|&i| i as usize >= xs.len()) {
             return Ok(None);
         }
@@ -1568,11 +1575,11 @@ impl<C: Core> Elab<C> {
         let (lhs, rhs) = (targs[targs.len() - 2], targs[targs.len() - 1]);
         let num = self.m.st_ref().app_args(lhs).1.len();
         let (f, args) = self.m.st_ref().app_args(e);
-        if args.len() < num {
-            return Ok(None);
-        }
-        let core = self.m.st().apps(f, &args[..num]);
-        let extra: Vec<Expr> = args[num..].to_vec();
+        let (core, extra) = if args.len() > num {
+            (self.m.st().apps(f, &args[..num]), &args[num..])
+        } else {
+            (e, &[][..])
+        };
         if !self.simp_def_eq(&ctx.cfg, lhs, core)? {
             return Ok(None);
         }
@@ -1581,9 +1588,11 @@ impl<C: Core> Elab<C> {
             let h = xs[i as usize];
             let ht = self.m.infer(h)?;
             let ht = self.m.instantiate_mvars(ht);
+            let ht = if has_binder_name_hint { self.resolve_binder_name_hint(ht) } else { ht };
             match self.process_congr_hyp(ctx, h, ht) {
                 Ok(true) => modified = true,
                 Ok(false) => {}
+                Err(ex) if ex.is_runtime() => return Err(ex),
                 Err(_) => return Ok(None),
             }
         }
@@ -1601,12 +1610,36 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         }
         // `congrArgs` with the extra arguments.
-        let mut r = SRes::new(e_new, Some(proof));
-        for a in extra {
-            let ra = self.simp(ctx, a)?;
-            r = self.congr_app(r, ra)?;
+        self.simp_congr_args(ctx, SRes::new(e_new, Some(proof)), extra).map(Some)
+    }
+
+    /// Lean's `congrArgs`: simplify the arguments left over after a congruence theorem applies.
+    fn simp_congr_args(&mut self, ctx: &mut SimpCtx, mut r: SRes, args: &[Expr]) -> R<SRes> {
+        if args.is_empty() {
+            return Ok(r);
         }
-        Ok(Some(r))
+        let infos = self.param_deps(r.expr, args.len())?;
+        for (i, &arg) in args.iter().enumerate() {
+            let info = infos.get(i);
+            if info.is_some_and(|p| p.inst) && (!ctx.cfg.instances || ctx.cfg.ground) {
+                r = self.congr_fun_res(r, arg)?;
+                continue;
+            }
+            let mut independent = info.is_some_and(|p| !p.fwd);
+            if !independent {
+                let ty = self.m.infer(r.expr)?;
+                let ty = self.m.with_transparency(T::Default, |m| m.whnf(ty))?;
+                independent = matches!(self.m.st_ref().get(ty), E::Pi(_, _, _, b) if !self.m.st_ref().has_loose_bvar(b, 0));
+            }
+            r = if independent {
+                let result = self.simp(ctx, arg)?;
+                self.congr_app(r, result)?
+            } else {
+                let arg = self.dsimp(ctx, arg)?;
+                self.congr_fun_res(r, arg)?
+            };
+        }
+        Ok(r)
     }
 
     /// Lean's `processCongrHypothesis`: for `h : ∀ xs, lhs = ?m zs`, `lhs` simplified, `?m` assigned
@@ -4786,12 +4819,29 @@ impl<C: Core> Elab<C> {
     pub(crate) fn simp_location(&mut self, ctx: &mut SimpCtx, loc: &Syntax, goals: &mut Vec<u32>) -> R<super::simp_stats::SimpStats> {
         let g = self.main_goal_pub(goals)?;
         let (hyps, target) = self.simp_location_targets(&self.expand_location(loc), g)?;
-        let (r, stats) = self.simp_goal(ctx, g, target, &hyps, Default::default())?;
+        let (r, stats) = self.with_goal_type_check_note(g, |me| me.simp_goal(ctx, g, target, &hyps, Default::default()))?;
         match r {
             Some((_, ng)) => goals[0] = ng,
             None => { goals.remove(0); }
         }
         Ok(stats)
+    }
+
+    /// `withInstancesTypeCheckNote`: on failure check the original goal lazily in its own local context.
+    fn with_goal_type_check_note<T>(&mut self, g: u32, run: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let goal = self.m.mdecl(g);
+        let (target, lctx) = (goal.ty, goal.lctx);
+        match run(self) {
+            Err(ex @ Ex::Error(_)) if !ex.is_runtime() => {
+                let Ex::Error(msg) = ex else { unreachable!() };
+                let outer = self.m.lctx();
+                self.m.set_lctx(lctx);
+                let msg = self.with_rewrite_diagnostic(msg, "Leap.withInstancesNote", &[target]);
+                self.m.set_lctx(outer);
+                Err(Ex::Error(msg))
+            }
+            result => result,
+        }
     }
 
     /// Lean's `simpGoal`: the hypotheses `hyps` and (when `target`) the target of `g` simplified, the statistics
@@ -4999,6 +5049,10 @@ impl<C: Core> Elab<C> {
     /// changed one) are asserted anew and the old ones cleared where possible.
     pub(super) fn tac_simp_all(&mut self, stx: &Syntax, goals: &mut Vec<u32>) -> R<()> {
         let g = self.main_goal_pub(goals)?;
+        self.with_goal_type_check_note(g, |me| me.tac_simp_all_at(stx, g, goals))
+    }
+
+    fn tac_simp_all_at(&mut self, stx: &Syntax, g: u32, goals: &mut Vec<u32>) -> R<()> {
         let only = stx.arg(3).nargs() > 0;
         if Self::discharger(&stx.arg(2)).is_some() {
             return err("Tactic `simp_all` does not support the `discharger` option");
@@ -5258,11 +5312,13 @@ impl<C: Core> Elab<C> {
     /// one becomes `False`, a hypothesis cleared when it becomes `True`, its type replaced otherwise;
     /// then the target as `dsimp` does it.
     fn dsimp_at(&mut self, ctx: &mut SimpCtx, loc: &Syntax, goals: &mut Vec<u32>) -> R<()> {
-        let mut g = self.main_goal_pub(goals)?;
-        self.goal_type(g);
-        // Lean's `dsimpLocation`/`dsimpGoal`: the hypotheses by their place in the context, which
-        // `replace_local_defeq` keeps.
+        let g = self.main_goal_pub(goals)?;
         let (xs, target) = self.simp_location_targets(&self.expand_location(loc), g)?;
+        self.with_goal_type_check_note(g, |me| me.dsimp_at_core(ctx, g, &xs, target, goals))
+    }
+
+    fn dsimp_at_core(&mut self, ctx: &mut SimpCtx, mut g: u32, xs: &[u32], target: bool, goals: &mut Vec<u32>) -> R<()> {
+        // `dsimpGoal`: the hypotheses by their place in the context, which `replace_local_defeq` keeps.
         let order = self.m.ctx_fvars(self.m.lctx());
         let places: Vec<usize> = xs.iter().filter_map(|x| order.iter().position(|y| y == x)).collect();
         let mut progress = false;
@@ -5298,9 +5354,13 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `dsimpGoal` on the main goal's target: closed when it becomes `True` or an equation
     /// whose sides are defeq at reducible transparency, else replaced. Whether the goal changed.
+    /// The target is taken as stored, its assigned metavariables uninstantiated: an applied one's head reduces to its
+    /// value after `dsimp` visits it, so a lambda assigned to it has its binder domain visited before its body.
     fn dsimp_target(&mut self, ctx: &mut SimpCtx, goals: &mut Vec<u32>) -> R<bool> {
         let g = goals[0];
-        let t = self.goal_type(g);
+        let d = self.m.mdecl(g);
+        let (t, lctx) = (d.ty, d.lctx);
+        self.m.set_lctx(lctx);
         let t2 = self.dsimp(ctx, t)?;
         if self.is_true(t2) {
             let v = self.mk_const_app("True.intro", &[], &[]);

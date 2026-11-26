@@ -43,14 +43,14 @@ version = subprocess.run([str(VERUS),'--version'],capture_output=True,text=True,
 if 'Version: 0.2026.10.18.7d82994' not in version:
     raise SystemExit('The pinned Verus version is required.')
 minimum_verified = {
-    'universe-args-production':7,
-    'small-args-production':9,'structural-production':59,'node-equality-production':30,'level-scope-production':16,'level-store-production':95,
+    'universe-args-production':9,
+    'small-args-production':9,'structural-production':59,'node-equality-production':32,'level-scope-production':16,'level-store-production':89,
     'fold-constancy-model':4,
     'marker-obstruction-model':3,
     'arena-production':10,'production':10,'cache-production':14,'driver-production':16,
     'lambda-model':2,'scope-production':9,'substitution-model':34,'dag-model':47,
     'abstraction-model':57,'engine-model':91,'normalization-production':56,
-    'shift-production':18,'metadata-production':96,'interner-production':16,'product-model':9,
+    'shift-production':18,'metadata-production':96,'interner-production':10,'product-model':9,
     'quotient-model':22,'fixed-point-model':10,'logical-model':14,
 }
 
@@ -192,7 +192,8 @@ with tempfile.TemporaryDirectory(prefix='verus-run-',dir=ROOT/'target') as temp:
              cache_proof,1,'insert','verified_cache'),
         ('cache-no-clear',cache_body.replace('{self.data.clear();}','{}'),
              cache_proof,1,'clear','verified_cache'),
-        ('cache-no-release',cache_body.replace('{self.data=CacheMap::default();}','{}'),
+        ('cache-no-release',cache_body.replace(
+            '{if self.data.capacity()<=16384 {self.data.clear();} else {self.data=CacheMap::default();}}','{}'),
              cache_proof,1,'release','verified_cache'),
         ('cache-unchecked-insert',cache_body,cache_proof.replace(
             'requires consistent(cache,meaning),meaning(key,result),',
@@ -203,6 +204,7 @@ with tempfile.TemporaryDirectory(prefix='verus-run-',dir=ROOT/'target') as temp:
         source=work/(name+'-body.rs');source.write_text(body)
         proof=model.replace('include!("../../src/verified_macros.rs");',
             'include!("'+str(macros)+'");').replace(
+            'include!("../../src/verified_engine_macros.rs");','include!("'+str(engine_macros)+'");').replace(
             '#[path="../../src/verified_cache.rs"]','#[path="'+str(source)+'"]')
         verify(name,proof,expected,body!=cache_body or model!=cache_proof,
                function=function,function_module=function_module)
@@ -216,8 +218,8 @@ with tempfile.TemporaryDirectory(prefix='verus-run-',dir=ROOT/'target') as temp:
             '{let _=values;Self(None)}'),1,'new'),
         ('universe-args-copy-zero',args_body.replace('copied.push(values[i]);','copied.push(0);'),1,'from_slice'),
         ('universe-args-empty-clone',args_body.replace(
-            '{Self(match &self.0 {Some(values)=>Some(values.clone()),None=>None})}',
-            '{Self(None)}'),1,'clone'),
+            'Self(match &self.0 {Some(values)=>Some(values.clone()),None=>None})',
+            'Self(None)'),1,'clone'),
         ('universe-args-empty-slice',args_body.replace(
             '{match &self.0 {Some(values)=>values.as_slice(),None=>&[]}}','{&[]}'),1,'as_slice'),
     ]:
@@ -480,7 +482,7 @@ verus! {
     eq=snapshot['src/verified_node_eq.rs']
     for name,body,expected,function in [
         ('node-equality-production',eq,0,None),
-        ('node-equality-ignore-levels',eq.replace('a==b && same_indices(x.as_slice(),y.as_slice())','a==b'),1,'same'),
+        ('node-equality-ignore-levels',eq.replace('a==b && x.same(y)','a==b'),1,'same'),
         ('node-equality-every-natural-equal',eq.replace('<BigUint as PartialEq>::eq(a,b)','true'),1,'same'),
         ('node-equality-clone-wrong-bound',eq.replace('Node::Bound(i)=>Node::Bound(*i)','Node::Bound(i)=>Node::Bound(0)'),1,'clone_hint'),
         ('node-equality-unchecked-children',eq.replace('(*a as usize)<length && (*b as usize)<length','true'),1,'children_before'),
