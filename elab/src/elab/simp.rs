@@ -657,7 +657,7 @@ impl<C: Core> Elab<C> {
                 use super::simp_stats::Origin;
                 // `updateUsedSimpsWithZetaDelta` appends argument-construction uses before uses within the run.
                 for set in [&ctx.init_used_zeta_delta, &used] {
-                    for &var in ctx.zeta_delta_args.iter().filter(|x| set.contains(x)) {
+                    for var in ctx.zeta_delta_args.iter().copied().filter(|x| set.contains(x)) {
                         ctx.stats.used.insert(Origin::Fvar(var));
                     }
                 }
