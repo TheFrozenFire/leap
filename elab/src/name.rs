@@ -65,60 +65,62 @@ struct Base {
 
 /// A growable array of plain values in one reserved mapping, starting with a snapshot file's values mapped
 /// copy-on-write: the file is not copied, and appending never moves the values.
-pub(crate) struct MapVec<T: bytemuck::Pod> {
+pub(crate) struct MapVec<T: Copy, const CAP: usize = MAPVEC_CAP> {
     mapping: Arc<MapAllocation<T>>,
     ptr: *mut T,
     len: usize,
 }
 
-struct MapAllocation<T: bytemuck::Pod>(*mut T);
+struct MapAllocation<T: Copy> { ptr: *mut T, bytes: usize }
 
 // SAFETY: owning a reservation confers no access. An array writes its own cells,
 // and a published prefix only borrows initialized cells that the writer never changes.
-unsafe impl<T: bytemuck::Pod + Send> Send for MapAllocation<T> {}
-unsafe impl<T: bytemuck::Pod + Sync> Sync for MapAllocation<T> {}
+unsafe impl<T: Copy + Send> Send for MapAllocation<T> {}
+unsafe impl<T: Copy + Sync> Sync for MapAllocation<T> {}
 
-impl<T: bytemuck::Pod> Drop for MapAllocation<T> {
+impl<T: Copy> Drop for MapAllocation<T> {
     fn drop(&mut self) {
-        unsafe { libc::munmap(self.0.cast(), MAPVEC_CAP * size_of::<T>()); }
+        unsafe { libc::munmap(self.ptr.cast(), self.bytes); }
     }
 }
 
 #[derive(Clone)]
-pub(crate) struct MapPrefix<T: bytemuck::Pod> {
+pub(crate) struct MapPrefix<T: Copy> {
     mapping: Arc<MapAllocation<T>>,
     len: usize,
 }
 
-impl<T: bytemuck::Pod> MapPrefix<T> {
+impl<T: Copy> MapPrefix<T> {
     pub(crate) fn as_slice(&self) -> &[T] {
         // SAFETY: publication requires the writer to leave the prefix initialized and immutable.
-        unsafe { std::slice::from_raw_parts(self.mapping.0, self.len) }
+        unsafe { std::slice::from_raw_parts(self.mapping.ptr, self.len) }
     }
 }
 
 /// The number of values a [`MapVec`] holds at most.
 const MAPVEC_CAP: usize = 1 << 30;
 
-impl<T: bytemuck::Pod> MapVec<T> {
-    fn reserve() -> *mut T {
+impl<T: Copy, const CAP: usize> MapVec<T, CAP> {
+    fn reserve() -> Arc<MapAllocation<T>> {
+        let bytes = CAP.checked_mul(size_of::<T>()).expect("mapped array size");
         // SAFETY: an anonymous private mapping, owned by the array; pages are committed when written.
         let p = unsafe {
-            libc::mmap(std::ptr::null_mut(), MAPVEC_CAP * size_of::<T>(), libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0)
+            libc::mmap(std::ptr::null_mut(), bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0)
         };
         assert!(p != libc::MAP_FAILED, "reserving a name array");
-        p as *mut T
+        Arc::new(MapAllocation { ptr: p.cast(), bytes })
     }
     /// The values of the file at `path`, then room for more.
-    pub(crate) fn of_file(path: &Path) -> MapVec<T> {
+    pub(crate) fn of_file(path: &Path) -> Self where T: bytemuck::Pod {
         let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         Self::from_file(&file)
     }
 
-    pub(crate) fn from_file(file: &std::fs::File) -> MapVec<T> {
-        let ptr = Self::reserve();
+    pub(crate) fn from_file(file: &std::fs::File) -> Self where T: bytemuck::Pod {
+        let mapping = Self::reserve();
+        let ptr = mapping.ptr;
         let bytes = file.metadata().expect("snapshot file").len() as usize;
-        assert!(bytes % size_of::<T>() == 0 && bytes / size_of::<T>() <= MAPVEC_CAP, "bad mapped array length");
+        assert!(bytes % size_of::<T>() == 0 && bytes / size_of::<T>() <= CAP, "bad mapped array length");
         if bytes > 0 {
             // SAFETY: replaces the start of the reservation by a private copy-on-write mapping of the file, which
             // is only ever replaced (`env::replace`), never modified in place.
@@ -127,7 +129,7 @@ impl<T: bytemuck::Pod> MapVec<T> {
             };
             assert!(p == ptr as *mut libc::c_void, "mapping a snapshot array");
         }
-        MapVec { mapping: Arc::new(MapAllocation(ptr)), ptr, len: bytes / size_of::<T>() }
+        Self { mapping, ptr, len: bytes / size_of::<T>() }
     }
     #[inline]
     pub(crate) fn len(&self) -> usize {
@@ -135,12 +137,12 @@ impl<T: bytemuck::Pod> MapVec<T> {
     }
     #[inline]
     pub(crate) fn push(&mut self, x: T) {
-        assert!(self.len < MAPVEC_CAP, "more than {MAPVEC_CAP} names or symbol bytes");
+        assert!(self.len < CAP, "mapped array exceeds its capacity of {CAP}");
         // SAFETY: inside the reservation.
         unsafe { self.ptr.add(self.len).write(x) };
         self.len += 1;
     }
-    fn extend_from_slice(&mut self, xs: &[T]) {
+    pub(crate) fn extend_from_slice(&mut self, xs: &[T]) {
         for &x in xs {
             self.push(x);
         }
@@ -150,9 +152,15 @@ impl<T: bytemuck::Pod> MapVec<T> {
         // SAFETY: the first `len` values are written or mapped.
         unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
-    /// Publish a prefix only for an array whose initialized cells are never overwritten.
-    pub(crate) unsafe fn publish(&self) -> MapPrefix<T> {
-        MapPrefix { mapping: self.mapping.clone(), len: self.len }
+    /// Keep a prefix initialized and immutable for the lifetime of the returned view.
+    pub(crate) unsafe fn publish_prefix(&self, len: usize) -> MapPrefix<T> {
+        assert!(len <= self.len);
+        MapPrefix { mapping: self.mapping.clone(), len }
+    }
+
+    pub(crate) fn truncate(&mut self, len: usize) {
+        debug_assert!(len <= self.len);
+        self.len = len;
     }
 
     /// Replace the `i`-th value (a mapped file's page is copied on the first write).
@@ -163,14 +171,15 @@ impl<T: bytemuck::Pod> MapVec<T> {
     }
 }
 
-impl<T: bytemuck::Pod> Default for MapVec<T> {
-    fn default() -> MapVec<T> {
-        let ptr = Self::reserve();
-        MapVec { mapping: Arc::new(MapAllocation(ptr)), ptr, len: 0 }
+impl<T: Copy, const CAP: usize> Default for MapVec<T, CAP> {
+    fn default() -> Self {
+        let mapping = Self::reserve();
+        let ptr = mapping.ptr;
+        Self { mapping, ptr, len: 0 }
     }
 }
 
-impl<T: bytemuck::Pod> std::ops::Index<usize> for MapVec<T> {
+impl<T: Copy, const CAP: usize> std::ops::Index<usize> for MapVec<T, CAP> {
     type Output = T;
     #[inline]
     fn index(&self, i: usize) -> &T {
@@ -269,7 +278,9 @@ impl Names {
     pub(crate) fn publish(&self) -> PublishedNames {
         // SAFETY: names, symbol bytes and symbol ends are append-only.
         unsafe {
-            PublishedNames { nodes: self.nodes.publish(), bytes: self.sym_bytes.publish(), ends: self.sym_end.publish() }
+            PublishedNames { nodes: self.nodes.publish_prefix(self.nodes.len()),
+                bytes: self.sym_bytes.publish_prefix(self.sym_bytes.len()),
+                ends: self.sym_end.publish_prefix(self.sym_end.len()) }
         }
     }
 

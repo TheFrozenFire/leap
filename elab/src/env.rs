@@ -525,7 +525,7 @@ impl Env {
     }
     pub(crate) fn publish(&self) -> PublishedConstants {
         // SAFETY: the journal only appends. Selecting a branch changes the current index and cursor.
-        let revisions = unsafe { self.revisions.publish() };
+        let revisions = unsafe { self.revisions.publish_prefix(self.revisions.len()) };
         PublishedConstants { imported: self.imported.clone(), local: self.consts.0.clone(),
             base: self.index_base.clone(), revisions, revision: self.revision }
     }
