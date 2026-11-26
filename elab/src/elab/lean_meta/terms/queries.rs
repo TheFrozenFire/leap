@@ -636,7 +636,7 @@ mod tests {
             }
             for e in pool.iter().chain(&applications) {
                 let (expected, actual) = lean_and_host(rt, dependencies, &[], (vars.borrow(), e.borrow())).unwrap();
-                assert_eq!(expected.borrow().iter().map(Ref::unbox).collect::<Vec<_>>(), actual.borrow().iter().map(Ref::unbox).collect::<Vec<_>>());
+                assert_eq!(expected.borrow().iter().map(|n| n.to_machine::<usize>().unwrap()).collect::<Vec<_>>(), actual.borrow().iter().map(|n| n.to_machine::<usize>().unwrap()).collect::<Vec<_>>());
             }
             for a in &pool {
                 for b in &pool {
