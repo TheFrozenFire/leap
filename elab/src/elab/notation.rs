@@ -850,7 +850,7 @@ impl<C: Core> Elab<C> {
     /// `isSubstCandidate`: `lhs` a local that `rhs` does not depend on.
     fn is_subst_candidate(&mut self, lhs: Expr, rhs: Expr) -> bool {
         match self.m.st_ref().get(lhs) {
-            E::FVar(x) => !self.depends_on(rhs, x),
+            E::FVar(x) => !self.expr_depends_on(rhs, x),
             _ => false,
         }
     }

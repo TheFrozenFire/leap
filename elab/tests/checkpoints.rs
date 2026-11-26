@@ -1479,3 +1479,9 @@ fn tactic_steps_are_traced() {
 fn extra_ctor_params_except_ctor_params() {
     check_project(&[("CompPoly", include_str!("fixtures/ctor_param_mvar_field.lean"))]);
 }
+
+/// `match`'s `withToClear` keeps a generalized variable the alternative's type may depend on through a metavariable.
+#[test]
+fn match_keeps_variables_the_type_may_depend_on() {
+    check_project(&[("CompPoly", include_str!("fixtures/match_keeps_generalized_var.lean"))]);
+}
