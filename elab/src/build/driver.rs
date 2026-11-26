@@ -1409,21 +1409,10 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
     let names = &cx.e.m.st.names;
     let stock_parser = cx.stock_parse.get(m).map_or(json!([]), |p| super::equiv::parser_entries(names, p));
     let our_parser = super::equiv::parser_entries(names, parser);
-    // Which subterms of our values are proofs, by the module's environment: our constants' values by name, the
-    // output's names displayed, made on the first difference.
-    let meta = &mut cx.e.m;
-    let mut values: Option<FxHashMap<String, crate::expr::Expr>> = None;
-    let mut proofs = |n: crate::name::Name, path: &[super::equiv::Step]| {
-        let values = values.get_or_insert_with(|| consts.iter().filter_map(|c| match &c.kind {
-            crate::env::Kind::Def { value, .. } | crate::env::Kind::Opaque { value, .. } => Some((meta.st.names.display(c.name).to_string(), *value)),
-            _ => None,
-        }).collect());
-        let value = *values.get(&st.names.display(n).to_string())?;
-        super::equiv::proof_prefix(meta, value, path)
-    };
-    let mut r = super::equiv::declarations(&st, &stock_consts, &our_consts, Some(&mut proofs));
+    let mut env = super::equiv::BuiltModule::new(&mut cx.e.m, consts, &st.names);
+    let mut r = super::equiv::declarations(&st, &stock_consts, &our_consts, Some(&mut env));
     super::equiv::records(&st.names, &stock_jsonl, &jsonl, &mut r);
-    let incompatibility = super::equiv::incompatibility(&st, &stock_consts, &our_consts, &r, [&stock_visibility, &our_visibility], [&stock_parser, &our_parser], Some(&mut proofs));
+    let incompatibility = super::equiv::incompatibility(&st, &stock_consts, &our_consts, &r, [&stock_visibility, &our_visibility], [&stock_parser, &our_parser], Some(&mut env));
     stages.compare += crate::instr::raw() - i0;
     let display = |ns: &[crate::name::Name]| ns.iter().map(|n| st.names.display(*n)).collect::<Vec<_>>();
     let diff = |ir: serde_json::Value| json!({"missing": display(&r.missing), "extra": display(&r.extra), "ir": ir,

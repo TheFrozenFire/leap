@@ -146,7 +146,7 @@ impl<C: Core> Elab<C> {
         let t = self.m.whnf(t);
         let (tf, targs) = self.m.st_ref().app_args(t);
         let E::Const(d, us) = self.m.st_ref().get(tf) else { return None };
-        if d != ind || self.m.is_prop(t) {
+        if d != ind || self.m.is_prop(t).ok()? {
             return None;
         }
         let params = targs[..nparams as usize].to_vec();
