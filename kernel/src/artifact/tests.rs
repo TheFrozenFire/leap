@@ -1056,3 +1056,18 @@ fn bootstrap_image_writer_refuses_source_and_stand_in_sections() {
         assert!(!file.0.exists());
     }
 }
+
+#[test]
+fn a_term_table_literal_requires_its_support_package_even_when_no_root_reaches_it() {
+    let mut reader_input = input();
+    let mut table = Writer { bytes: Vec::new() };
+    table.count(1).unwrap();
+    table.byte(9);
+    table.blob(b"orphan").unwrap();
+    let mut reader = Reader::new(&table.bytes);
+    let mut rows = arena::Rows::default();
+    let error = arena::read_terms(&mut reader_input, &mut reader, &[], &mut rows, &[], &[])
+        .map(|_| ())
+        .unwrap_err();
+    assert!(error.to_string().contains("missing literal support"), "{error}");
+}

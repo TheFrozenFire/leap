@@ -43,8 +43,8 @@ version = subprocess.run([str(VERUS),'--version'],capture_output=True,text=True,
 if 'Version: 0.2026.10.18.7d82994' not in version:
     raise SystemExit('The pinned Verus version is required.')
 minimum_verified = {
-    'universe-args-production':7,
-    'small-args-production':9,'structural-production':59,'node-equality-production':30,'level-scope-production':16,'level-store-production':95,
+    'universe-args-production':9,
+    'small-args-production':9,'structural-production':59,'node-equality-production':32,'level-scope-production':16,'level-store-production':95,
     'fold-constancy-model':4,
     'marker-obstruction-model':3,
     'arena-production':10,'production':10,'cache-production':14,'driver-production':16,
@@ -216,8 +216,8 @@ with tempfile.TemporaryDirectory(prefix='verus-run-',dir=ROOT/'target') as temp:
             '{let _=values;Self(None)}'),1,'new'),
         ('universe-args-copy-zero',args_body.replace('copied.push(values[i]);','copied.push(0);'),1,'from_slice'),
         ('universe-args-empty-clone',args_body.replace(
-            '{Self(match &self.0 {Some(values)=>Some(values.clone()),None=>None})}',
-            '{Self(None)}'),1,'clone'),
+            'Self(match &self.0 {Some(values)=>Some(values.clone()),None=>None})',
+            'Self(None)'),1,'clone'),
         ('universe-args-empty-slice',args_body.replace(
             '{match &self.0 {Some(values)=>values.as_slice(),None=>&[]}}','{&[]}'),1,'as_slice'),
     ]:
@@ -480,7 +480,7 @@ verus! {
     eq=snapshot['src/verified_node_eq.rs']
     for name,body,expected,function in [
         ('node-equality-production',eq,0,None),
-        ('node-equality-ignore-levels',eq.replace('a==b && same_indices(x.as_slice(),y.as_slice())','a==b'),1,'same'),
+        ('node-equality-ignore-levels',eq.replace('a==b && x.same(y)','a==b'),1,'same'),
         ('node-equality-every-natural-equal',eq.replace('<BigUint as PartialEq>::eq(a,b)','true'),1,'same'),
         ('node-equality-clone-wrong-bound',eq.replace('Node::Bound(i)=>Node::Bound(*i)','Node::Bound(i)=>Node::Bound(0)'),1,'clone_hint'),
         ('node-equality-unchecked-children',eq.replace('(*a as usize)<length && (*b as usize)<length','true'),1,'children_before'),

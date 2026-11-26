@@ -68,9 +68,7 @@ verified_fn! {
     {
         match (a,b) {
             (Node::Bound(a),Node::Bound(b))|(Node::Free(a),Node::Free(b))|(Node::Sort(a),Node::Sort(b))=>a==b,
-            (Node::Const(a,x),Node::Const(b,y))=>{
-                a==b && same_indices(x.as_slice(),y.as_slice())
-            },
+            (Node::Const(a,x),Node::Const(b,y))=>a==b && x.same(y),
             (Node::App(a,b),Node::App(c,d))|(Node::Lam(a,b),Node::Lam(c,d))|(Node::Pi(a,b),Node::Pi(c,d))=>a==c && b==d,
             (Node::Let(a,v,b),Node::Let(c,w,d))=>a==c && v==w && b==d,
             (Node::Proj(n,i,a),Node::Proj(m,j,b))=>n==m && i==j && a==b,
