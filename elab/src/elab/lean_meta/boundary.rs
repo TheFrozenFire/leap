@@ -1392,7 +1392,7 @@ pub(super) fn abstract_range_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64>
 pub(super) fn lift_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let e = unsafe { arg(a, 0) };
     let (s, d): (Ref<Nat>, Ref<Nat>) = unsafe { (arg(a, 1).cast(), arg(a, 2).cast()) };
-    let Some(s) = s.to_machine::<u32>().filter(|_| d.small().is_some_and(|d| d != 0)) else {
+    let Some(s) = s.to_machine::<u32>().filter(|_| d.to_machine::<u64>() != Some(0)) else {
         return Ok(e.to_owned().into_raw() as u64);
     };
     let range = handles::expr_range(rt, e)?;
@@ -2185,7 +2185,7 @@ fn elaborate_forwarded<C: Core>(
         CommandEntry::Declaration => {
             let f = super::fun(rt, "Leap.commandDeclarationContext");
             let context = super::env::State(rt.call_borrowing(f, &[a[1]])? as O);
-            let reference = super::syntax::of_lean(&mut rt.host, unsafe { ctor_get(context.0, 0) });
+            let reference = super::syntax::of_lean(&mut rt.host, unsafe { ctor_get(context.0, 0) })?;
             let state = a[2] as O;
             let reader = unsafe { ctor_get(context.0, 1) };
             let scope = nat(unsafe { ctor_get(reader, 0) })? as u64;
@@ -3678,6 +3678,7 @@ mod expression_tests {
                     assert!(lowered.borrow().same(term.borrow()));
                 }
                 assert!(lift_loose_in(rt, &[value, bx(0) as u64, bx(wide) as u64]).is_err());
+                assert!(lift_loose_in(rt, &[value, bx(0) as u64, heap.borrow().raw() as u64]).is_err());
                 assert!(lift_loose_in(rt, &[value, bx(0) as u64, bx(MAX_BVAR_RANGE as usize) as u64]).is_err());
                 let unchanged = owned(lift_loose_in(rt, &[value, bx(wide) as u64, bx(1) as u64])).unwrap();
                 assert!(unchanged.borrow().same(term.borrow()));
