@@ -522,10 +522,10 @@ mod tests {
     }
 
     /// A Core state of environment `env` and the given type cache, its other fields empty.
-    fn core_state(env: Obj, cache: Obj<lean::PhmNode<lean::Name, Prod<List<lean::Level>, lean::Expr>>>) -> Obj<StRef<lean::CoreState>> {
+    fn core_state(rt: &mut Rt<H<Native>>, env: Obj, cache: Obj<lean::PhmNode<lean::Name, Prod<List<lean::Level>, lean::Expr>>>) -> Obj<StRef<lean::CoreState>> {
         let caches = Obj::<lean::CoreCache>::new(cache, empty_map());
         let z = || Obj::scalar(0);
-        Obj::<StRef<lean::CoreState>>::new(Obj::<lean::CoreState>::new(env, Obj::small(0), z(), z(), z(), caches, z(), z(), Obj::array_of(std::iter::empty())))
+        rt.new_ref(Obj::<lean::CoreState>::new(env, Obj::small(0), z(), z(), z(), caches, z(), z(), Obj::array_of(std::iter::empty())))
     }
 
     #[test]
@@ -566,7 +566,7 @@ mod tests {
                 pool.push(mk_proj(rt, names[0].clone(), Obj::small(0), e.clone()).unwrap());
             }
             for source in [&initial, &env, &extended, &env, &initial] {
-                let state = core_state(source.clone(), empty_map());
+                let state = core_state(rt, source.clone(), empty_map());
                 for e in &pool {
                     let (expected, actual) = lean_and_host(rt, target, &[], (e.borrow(), state.borrow(), Erased)).unwrap();
                     assert_eq!(expected.borrow().ok().map(|b| b.get()), actual.borrow().ok().map(|b| b.get()));
@@ -708,7 +708,7 @@ mod tests {
             }
             let instantiate: Fun<(Obj<lean::ConstantVal>, Obj<List<lean::Level>>, Ref<StRef<lean::CoreState>>, Erased), Obj<IoResult<lean::Expr>>> = typed(rt, "Lean.Core.instantiateTypeLevelParams._redArg");
             let cache = empty_map::<lean::Name, Prod<List<lean::Level>, lean::Expr>>();
-            let (expected_state, actual_state) = (core_state(Obj::scalar(0), cache.clone()), core_state(Obj::scalar(0), cache));
+            let (expected_state, actual_state) = (core_state(rt, Obj::scalar(0), cache.clone()), core_state(rt, Obj::scalar(0), cache));
             let ty = constructors::mk_sort(rt, u.clone()).unwrap();
             let cv = Obj::<lean::ConstantVal>::new(x.clone(), Obj::list_of([x.clone()].into_iter()), ty);
             for us in lists.iter().chain(lists.iter().rev()).chain(lists.iter()) {
