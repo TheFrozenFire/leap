@@ -154,6 +154,10 @@ def commandOptions (s : Command.State) : Options := s.scopes.head!.opts
 /-- `Command.Context.suppressElabErrors`. -/
 def commandSuppressElabErrors (ctx : @& Command.Context) : Bool := ctx.suppressElabErrors
 
+/-- The reference, macro scope and recursion depth a declaration elaborator inherits from its caller. -/
+def commandDeclarationContext (ctx : @& Command.Context) : Syntax × Nat × Nat :=
+  (ctx.ref, ctx.currMacroScope, ctx.currRecDepth)
+
 /-- The native elaborator's declaration name generator (`Core.State.auxDeclNGen`), which Lean code run on its behalf
 continues. -/
 @[extern "leap_aux_decl_ngen"] opaque auxDeclNGen : BaseIO DeclNameGenerator
@@ -1683,6 +1687,14 @@ def rewriteConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover 
     let config ← run.run { elaborator := ``Tactic.evalRewriteSeq, recover } |>.run' { goals }
     return (config.transparency, config.offsetCnstrs, config.occs)
 
+/-- Evaluate constructor's generated configuration elaborator in the calling tactic context. -/
+def constructorFirst (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover : Bool) :
+    IO (Out Bool) :=
+  runFrame s do
+    let run := Tactic.elabConstructorConfig cfg
+    let config ← run.run { elaborator := ``Tactic.evalConstructor, recover } |>.run' { goals }
+    return config.first
+
 def omegaConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover : Bool) :
     IO (Out (Bool × Bool × Bool × Bool)) :=
   runFrame s do
@@ -1709,6 +1721,20 @@ def runTerm (s : FrameSpec) (elabFn : Term.TermElab) (stx : Syntax) (expectedTyp
       | .internal id _ =>
         if (← read).errToSorry && id == abortTermExceptionId then Term.exceptionToSorry ex expectedType? else throw ex
     instantiateMVars e
+
+/-- Compile and run the sequence of a `by_elab` term in the active elaborator. -/
+unsafe def evalTermElabSequence : Term.TermElab := fun stx _ => do
+  let cmds : TSyntax `Lean.Parser.Term.doSeq := ⟨stx[1]⟩
+  (← Term.evalTerm (TermElabM Expr) (mkApp (Lean.mkConst ``TermElabM) (Lean.mkConst ``Expr))
+    (← `(do $cmds)))
+
+/-- Compile a `by_elab` lambda and apply it to the expected type. -/
+unsafe def evalTermElabFunction : Term.TermElab := fun value expectedType? => do
+  let expr := Lean.mkConst ``Expr
+  let type := Lean.mkForall `x .default (mkApp (Lean.mkConst ``Option) expr)
+    (mkApp (Lean.mkConst ``TermElabM) expr)
+  let action ← Term.evalTerm (Option Expr → TermElabM Expr) type value
+  action expectedType?
 
 /-- Control effects returned by a source-defined do element's handler. -/
 structure DoControlResult where
@@ -3685,6 +3711,9 @@ def nativeMetaTrace (ref : Syntax) (cls : Name) (msg : MessageData) (outcome sta
   { ref, msg }
 
 def appendNativeMetaTraces (state : Core.State) (entries : Array TraceElem) : Core.State :=
+  { state with traceState.traces := entries.foldl (·.push ·) state.traceState.traces }
+
+def appendNativeCommandTraces (state : Command.State) (entries : Array TraceElem) : Command.State :=
   { state with traceState.traces := entries.foldl (·.push ·) state.traceState.traces }
 
 

@@ -55,15 +55,19 @@ impl<C: Core> Elab<C> {
 
     /// A declaration whose `declId` is a bare identifier (as a quotation `$id` puts it, which `expandDeclId` accepts)
     /// with the identifier in a `declId` node.
-    fn with_decl_id_node(&mut self, c: &Syntax) -> Syntax {
+    pub(super) fn with_decl_id_node(&mut self, c: &Syntax) -> Syntax {
         let d = c.arg(1);
-        let kinds = [self.k.definition, self.k.theorem, self.k.abbrev, self.k.opaque, self.k.inductive, self.k.class_inductive, self.k.coinductive, self.k.structure];
-        if c.kind() != self.k.declaration || !kinds.contains(&d.kind()) || !d.arg(1).is_ident() {
+        let kinds = [self.k.definition, self.k.theorem, self.k.abbrev, self.k.opaque, self.k.axiom, self.k.inductive,
+            self.k.class_inductive, self.k.coinductive, self.k.structure];
+        let instance = d.kind() == self.k.instance;
+        let id = if instance { d.arg(3).arg(0) } else { d.arg(1) };
+        if c.kind() != self.k.declaration || !(instance || kinds.contains(&d.kind())) || !id.is_ident() {
             return c.clone();
         }
         let decl_id = self.m.st().names.of("Lean.Parser.Command.declId");
-        let id = Syntax::node(decl_id, vec![d.arg(1), Syntax::node(self.k.null, vec![])]);
-        c.set_arg(1, d.set_arg(1, id))
+        let id = Syntax::node(decl_id, vec![id, Syntax::node(self.k.null, vec![])]);
+        let d = if instance { d.set_arg(3, d.arg(3).set_arg(0, id)) } else { d.set_arg(1, id) };
+        c.set_arg(1, d)
     }
 
     /// Lean's `getDeclName?`: the `declId` naming the declaration command `cmd` (an instance's optional one) and its
