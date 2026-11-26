@@ -29,7 +29,7 @@ use std::path::Path;
 /// How far a module got.
 enum Status {
     Probed,
-    Built { compatible: bool, first_difference: Option<String>, ir_difference: Option<String> },
+    Built { compatible: bool, first_difference: Option<String>, ir_compatible: Option<bool>, ir_difference: serde_json::Value },
     /// Built, but its output differs from stock's (`first_difference`): the build stands stock's version in for it, so
     /// that its importers build on imports equivalent to stock's.
     Incompatible { first_difference: String },
@@ -523,12 +523,12 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         }
         let line = match s {
             Status::Probed => json!({"module": m, "status": "probed"}),
-            Status::Built { compatible, first_difference, ir_difference } => {
-                json!({"module": m, "status": "built", "compatible": compatible, "firstDifference": first_difference, "irDifference": ir_difference,
+            Status::Built { compatible, first_difference, ir_compatible, ir_difference } => {
+                json!({"module": m, "status": "built", "compatible": compatible, "firstDifference": first_difference, "irCompatible": ir_compatible, "irDifference": ir_difference,
                     "artifact": crate::artifact::hex(&cx.artifacts.hash(k))})
             }
             Status::Incompatible { first_difference } => {
-                json!({"module": m, "status": "built", "compatible": false, "firstDifference": first_difference, "irDifference": null})
+                json!({"module": m, "status": "built", "compatible": false, "firstDifference": first_difference, "irCompatible": null, "irDifference": null})
             }
             Status::Failed { stage, command, line, kind, reason } => {
                 json!({"module": m, "status": "failed", "stage": stage, "command": command, "line": line, "kind": kind, "reason": reason})
@@ -612,11 +612,21 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     None
 }
 
-fn compare_ir(e: &mut crate::elab::Elab<crate::meta::Meta>, module: &str) -> (Option<String>, serde_json::Value) {
-    match crate::elab::lean_meta::module_ir_difference(e, module) {
+fn compare_ir(
+    e: &mut crate::elab::Elab<crate::meta::Meta>, module: &str, known: &[(Name, Name)],
+) -> (Option<bool>, serde_json::Value) {
+    match crate::elab::lean_meta::module_ir_difference(e, module, known) {
         None => (None, serde_json::Value::Null),
-        Some(Err(e)) => (Some(format!("IR: {e}")), serde_json::Value::Null),
-        Some(Ok(d)) => (d.summary(), serde_json::to_value(&d).expect("an IR difference")),
+        Some(Err(error)) => (None, json!({ "error": error })),
+        Some(Ok(diff)) => {
+            let compatible = diff.is_empty();
+            let json = if compatible && diff.renamed.is_empty() {
+                serde_json::Value::Null
+            } else {
+                serde_json::to_value(diff).expect("an IR difference")
+            };
+            (Some(compatible), json)
+        }
     }
 }
 
@@ -1475,12 +1485,13 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
     let (st, stock_consts) = crate::ingest::read_module(crate::env::Store::empty(), &read(cx.stock_export.join(format!("{stock}.bin"))));
     let (mut st, our_consts) = crate::ingest::read_module(st, &bin);
     // Stock's terms name stock's auxiliary declarations of the imports: compare them as the imports' own.
+    let modules = cx.e.m.modules.as_ref().expect("the build's modules");
+    let visible = modules.visible(modules.current.expect("the built module"));
+    let mut known: Vec<_> = imported_renames(cx, |owner| visible.contains(owner)).into_iter().collect();
     let imported: Vec<(Name, Name)> = {
-        let modules = cx.e.m.modules.as_ref().expect("the build's modules");
-        let visible = modules.visible(modules.current.expect("the built module"));
         let live = &cx.e.m.st.names;
         // Only the stock names the two modules' outputs hold can be met: looked up, not interned.
-        let pairs: Vec<(Name, Name)> = imported_renames(cx, |owner| visible.contains(owner)).into_iter()
+        let pairs: Vec<(Name, Name)> = known.iter().copied()
             .filter_map(|(a, b)| Some((find_name(&st.names, live, a)?, b))).collect();
         pairs.into_iter().map(|(a, b)| (a, crate::info::name(&mut st.names, &crate::record::name_json(live, b)))).collect()
     };
@@ -1510,7 +1521,8 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
     if !r.matched_renames.is_empty() {
         let live = &mut cx.e.m.st.names;
         let mut intern = |n| crate::info::name(live, &crate::record::name_json(&st.names, n));
-        let pairs = r.matched_renames.iter().map(|&(a, b)| (intern(a), intern(b))).collect();
+        let pairs: Vec<_> = r.matched_renames.iter().map(|&(a, b)| (intern(a), intern(b))).collect();
+        known.extend_from_slice(&pairs);
         let owner = cx.e.m.modules.as_ref().expect("the build's modules").current.expect("the built module");
         cx.renamed.insert(owner, pairs);
     }
@@ -1528,10 +1540,10 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
     stages.write += crate::instr::raw() - i0;
     let i0 = crate::instr::raw();
     // The IR the module exports, which importers' Lean code runs, against stock's `.ir`.
-    let (ir_difference, ir_json) = compare_ir(&mut cx.e, m);
-    std::fs::write(cx.out.join(format!("{m}.diff.json")), format!("{}\n", diff(ir_json))).expect("write the module's differences");
+    let (ir_compatible, ir_difference) = compare_ir(&mut cx.e, m, &known);
+    std::fs::write(cx.out.join(format!("{m}.diff.json")), format!("{}\n", diff(ir_difference.clone()))).expect("write the module's differences");
     stages.compare += crate::instr::raw() - i0;
-    Status::Built { compatible: incompatibility.is_none(), first_difference: incompatibility, ir_difference }
+    Status::Built { compatible: incompatibility.is_none(), first_difference: incompatibility, ir_compatible, ir_difference }
 }
 
 /// Store the artifact of module `m`, module `k` of the build, whose constants start at `start` in the environment, and

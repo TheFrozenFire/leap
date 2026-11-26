@@ -4226,25 +4226,32 @@ private def usesExpr (acc : Uses) : IR.Expr → Uses
   | .reset _ x | .proj _ x | .uproj _ x | .sproj _ _ x | .box _ x | .unbox x | .isShared x => useVar acc x
   | .lit _ => acc
 
-/-- The variables `b` uses, positioned in the order it first uses them, after `acc`'s. -/
-private partial def usesBody (acc : Uses) : FnBody → Uses
-  | .vdecl _ _ e b => usesBody (usesExpr acc e) b
-  | .jdecl _ _ v b => usesBody (usesBody acc v) b
-  | .set x _ y b => usesBody (useArg (useVar acc x) y) b
-  | .setTag x _ b | .del x b | .inc x _ _ _ b | .dec x _ _ _ b => usesBody (useVar acc x) b
-  | .uset x _ y b | .sset x _ _ y _ b => usesBody (useVar (useVar acc x) y) b
+/-- The variables used by the body, in first-use order. The first pass excludes the
+reference-count operations whose positions in an increment or decrement run may vary. -/
+private partial def usesBody (includeRC : Bool) (acc : Uses) : FnBody → Uses
+  | .vdecl _ _ e b => usesBody includeRC (usesExpr acc e) b
+  | .jdecl _ _ v b => usesBody includeRC (usesBody includeRC acc v) b
+  | .set x _ y b => usesBody includeRC (useArg (useVar acc x) y) b
+  | .setTag x _ b | .del x b => usesBody includeRC (useVar acc x) b
+  | .inc x _ _ _ b | .dec x _ _ _ b =>
+    usesBody includeRC (if includeRC then useVar acc x else acc) b
+  | .uset x _ y b | .sset x _ _ y _ b => usesBody includeRC (useVar (useVar acc x) y) b
   | .case _ x _ cs => cs.foldl (init := useVar acc x) fun acc c => match c with
-    | .ctor _ b | .default b => usesBody acc b
+    | .ctor _ b | .default b => usesBody includeRC acc b
   | .ret a => useArg acc a
   | .jmp _ ys => ys.foldl useArg acc
   | .unreachable => acc
 
-/-- The positions of the parameters `xs` of a join point with body `v` that `v` uses, in the order it first uses
-them. A parameter it does not use (neither read nor released) cannot change what the code does. -/
+/-- Put a join point's parameters in first-use order. An increment or decrement must
+not determine the order of parameters also used by other instructions. -/
 private def paramOrder (xs : Array Param) (v : FnBody) : Array Nat :=
-  let uses := usesBody {} v
-  let used := (Array.range xs.size).filter fun i => uses.contains xs[i]!.x.idx
-  used.qsort fun i j => uses[xs[i]!.x.idx]! < uses[xs[j]!.x.idx]!
+  let uses := usesBody false {} v
+  let allUses := if xs.all (fun p => uses.contains p.x.idx) then uses else usesBody true {} v
+  let order := fun i =>
+    let x := xs[i]!.x.idx
+    (uses[x]?).getD (uses.size + allUses[x]!)
+  let used := (Array.range xs.size).filter fun i => allUses.contains xs[i]!.x.idx
+  used.qsort fun i j => order i < order j
 
 /-- `b` with each join point's used parameters in `paramOrder` of its canonical body, the jumps to it passing those
 alike (`perms`: the orders of the join points in scope). -/
@@ -4298,6 +4305,9 @@ private partial def sortRC : FnBody → FnBody
     | .default b => .default (sortRC b))
   | b => b
 
+private def canonParams (params : Array Param) : Array Param :=
+  params.mapIdx fun i param => { param with x := ⟨i + 1⟩ }
+
 end IRCanon
 
 /-- IR declaration `d` with its join points' used parameters ordered by first use, its variables numbered as
@@ -4306,8 +4316,8 @@ def canonIRDecl (d : IR.Decl) : IR.Decl :=
   match d with
   | .fdecl f xs ty b info =>
     match (IR.Decl.fdecl f xs ty (IRCanon.canonBody {} b) info).normalizeIds with
-    | .fdecl f xs ty b info => .fdecl f xs ty (IRCanon.sortRC b) info
+    | .fdecl f xs ty b info => .fdecl f (IRCanon.canonParams xs) ty (IRCanon.sortRC b) info
     | d => d
-  | d => d
+  | .extern f xs ty ext => .extern f (IRCanon.canonParams xs) ty ext
 
 end Leap
