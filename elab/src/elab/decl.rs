@@ -763,7 +763,7 @@ impl<C: Core> Elab<C> {
                 }
                 // An imported declaration given a non-local attribute: its uses depend on this module too.
                 if self.m.module_of(decl).is_some()
-                    && let Some(kind) = global.and_then(|a| self.attr_name(a))
+                    && let Some(kind) = global.and_then(|a| self.elab_attr_name(a))
                 {
                     self.record_indirect_mod_use(kind, decl);
                 }

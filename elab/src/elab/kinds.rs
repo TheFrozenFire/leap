@@ -254,6 +254,7 @@ kinds! {
     omit = "Lean.Parser.Command.omit",
     attribute = "Lean.Parser.Command.attribute",
     attr_instance = "Lean.Parser.Term.attrInstance",
+    attr_simple = "Lean.Parser.Attr.simple",
     erase_attr = "Lean.Parser.Command.eraseAttr",
     ext_binder = "Batteries.ExtendedBinder.extBinder",
     binder_pred_mem = "Lean.binderPred∈_",

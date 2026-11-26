@@ -701,6 +701,17 @@ impl<C: Core> Elab<C> {
     pub(crate) fn attr_named(&self, a: &Syntax, n: &str) -> bool {
         self.attr_name(a).is_some_and(|x| x == n)
     }
+    /// The name `elabAttr` gives attribute instance `a`: a simple attribute's identifier with its macro scopes erased,
+    /// else the last component of the attribute syntax's kind.
+    pub(crate) fn elab_attr_name(&self, a: &Syntax) -> Option<String> {
+        let attr = a.arg(1);
+        let names = &self.m.st_ref().names;
+        if attr.kind() == self.k.attr_simple {
+            let x = attr.arg(0).ident_name()?;
+            return Some(names.display(names.erase_macro_scopes(x)).to_string());
+        }
+        names.last_str(attr.kind()).map(str::to_owned)
+    }
     /// The name of attribute instance `a` (`getAttrName`): the first token of the attribute, an identifier's with its
     /// macro scopes erased.
     pub(crate) fn attr_name(&self, a: &Syntax) -> Option<String> {
