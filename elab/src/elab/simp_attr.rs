@@ -306,6 +306,9 @@ impl<C: Core> Elab<C> {
             self.warn_simp_head(keys.first().copied())?;
             let keys = keys.iter().map(|&k| self.key_string(k)).collect::<R<Vec<_>>>()?;
             let rfl = self.m.info().defeq.contains(&proof);
+            if rfl && self.m.opts().simp_rfl_check_transparency {
+                self.check_const_simp_rfl(decl, proof)?;
+            }
             let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
             let rec = crate::record::Record::SimpThm { set, thm: Some(decl), proof: Some(proof), level_params: Vec::new(), inv, keys, priority: prio, post, perm, rfl, scope };
             self.add_simp_record(set, rec, kind)?;

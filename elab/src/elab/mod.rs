@@ -1305,8 +1305,8 @@ impl<C: Core> Elab<C> {
                 if ignore_stuck_tc || self.has_errors()? {
                     return Ok(());
                 }
-                let ty = self.m.instantiate_mvars(d.ty);
-                Err(self.inst_error(crate::meta::InstanceFailure::Stuck, vec![ty], note.as_ref()))
+                // `explainStuckTypeclassProblem` inspects the declared type before instantiating its arguments.
+                Err(self.inst_error(crate::meta::InstanceFailure::Stuck, vec![d.ty], note.as_ref()))
             }
             Some(SynthKind::Coe { e, expected, header, f, calc }) => {
                 if let Some(ends) = calc { return self.calc_failure(&ends, expected, e); }
