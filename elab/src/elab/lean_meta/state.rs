@@ -213,11 +213,11 @@ impl<P> Chain<P> {
     }
 }
 
-/// A native simp run's Lean callbacks (one `SimpEnv`, by address): the versions they start above, and the contexts
-/// they left.
+/// The contexts of a simp run or nested step. Its entry context stays live while callbacks add versions above it.
 struct RunContext<P> {
     env: usize,
     base: usize,
+    entry: Obj,
     chain: Chain<P>,
 }
 
@@ -1195,8 +1195,11 @@ pub(super) fn callback_context_after<C: Core>(rt: &mut Rt<MetaHost<C>>, caller: 
 
 /// Start a simp run or a nested step of a run. Its callbacks start above the current versions.
 pub(super) fn run_entered<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize) {
-    let base = rt.host.sync.versions.len();
-    rt.host.sync.runs.push(RunContext { env, base, chain: Chain::default() });
+    let sync = &mut rt.host.sync;
+    let base = sync.versions.len();
+    let entry = sync.versions.last().expect("the simp run's entry context").obj;
+    let entry = unsafe { Ref::from_raw(entry) }.to_owned();
+    sync.runs.push(RunContext { env, base, entry, chain: Chain::default() });
 }
 
 fn run_index<C: Core>(rt: &Rt<MetaHost<C>>, env: usize) -> usize {
@@ -1218,7 +1221,7 @@ fn run_continued<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize) -> O {
             sync.continue_version(last);
             obj
         }
-        None => sync.versions[base - 1].obj,
+        None => sync.runs[i].entry.borrow().raw(),
     };
     inc(obj);
     obj

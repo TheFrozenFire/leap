@@ -67,8 +67,6 @@ pub struct LeanThms {
 /// run of the synchronization (`state::run_entered`), by its address (`SimpEnv::id`).
 struct SimpEnv {
     objs: [O; 7],
-    /// Pin the entry checkpoint while callbacks refer to its version index.
-    mctx: O,
 }
 
 impl SimpEnv {
@@ -79,7 +77,6 @@ impl SimpEnv {
 
 impl Drop for SimpEnv {
     fn drop(&mut self) {
-        dec(self.mctx);
         for &o in &self.objs {
             dec(o);
         }
@@ -873,9 +870,7 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         inc(o);
     }
     let old = boundary::enter(rt, a[4] as O, a[5] as O, a[6] as O, a[7] as O)?;
-    let mctx = rt.host.sync.versions.last().expect("simp's entry state").obj;
-    inc(mctx);
-    let senv = Rc::new(SimpEnv { objs, mctx });
+    let senv = Rc::new(SimpEnv { objs });
     let t0 = crate::instr::count();
     let mapped = map(rt, a, &senv, cfg);
     rt.host.simp_counts.mapping += crate::instr::count() - t0;
@@ -1186,9 +1181,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
             });
         }
         dec(ex);
-        let entry = rt.host.sync.versions.last().expect("the callback's entry state").obj;
-        inc(entry);
-        let senv = Rc::new(SimpEnv { objs, mctx: entry });
+        let senv = Rc::new(SimpEnv { objs });
         state::run_entered(rt, senv.id());
         let result = callback_in(rt, f, &senv, ctx, root);
         state::run_dropped(rt, senv.id());

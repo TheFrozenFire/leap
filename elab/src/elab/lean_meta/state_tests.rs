@@ -790,6 +790,16 @@ fn callback_frames_continue_while_the_engine_grew() {
         stash_callback(rt, outer);
         elab.m.exit_depth_scope(sibling);
         for o in [c1, c2, c3, c4, inner, next] { dec(o); }
+
+        let entry = initial(rt, &[first]).unwrap();
+        run_entered(rt, 0);
+        let advanced = hand_over(rt, entry, &[first]).unwrap();
+        dec(advanced);
+        rt.host.sync.collect_versions();
+        let resumed = run_left(rt, 0);
+        assert_eq!(resumed, entry, "the run keeps its entry context through version collection");
+        dec(resumed);
+
         rt.host.sync.end_declaration();
         rt.host.set_test_elab(std::ptr::null_mut());
     }).unwrap().join().unwrap();
