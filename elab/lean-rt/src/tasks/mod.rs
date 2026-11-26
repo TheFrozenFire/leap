@@ -17,7 +17,7 @@ pub(crate) mod fiber;
 mod sync;
 mod blocking;
 
-pub use blocking::blocking;
+pub use blocking::{WorkReceiver, WorkSender, background_work, blocking};
 
 use crate::interp::{Host, R, Rt, Trap, trap};
 use crate::obj::*;
