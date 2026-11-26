@@ -333,6 +333,9 @@ pub struct SimpCtx {
     pub may_close_goal: bool,
     /// The discharger of Lean code that calls `Simp.main` (`lean_meta`), which replaces the default one.
     pub lean_disch: Option<super::lean_meta::LeanDisch>,
+    /// `Simp.Methods.wellBehavedDischarge` of the Lean code's methods that calls `Simp.main` (`lean_meta`): whether its
+    /// discharger leaves alone the local declarations simp introduces; true for a native simp tactic's run.
+    pub lean_well_behaved_discharge: bool,
     /// The context of the `mainCore` call the run stands for, where its Lean simprocs and discharger run; none for a
     /// native simp tactic's run.
     pub lean_env: Option<super::lean_meta::LeanEnv>,
@@ -382,6 +385,12 @@ impl SimpCtx {
         self.cache.stage1 = stage1;
         r
     }
+    /// `Simp.Methods.wellBehavedDischarge`: false for a tactic discharger (`simpLocation`'s discharger) and as the
+    /// methods of the Lean code that calls `Simp.main` say.
+    fn well_behaved_discharge(&self) -> bool {
+        self.disch.is_none() && self.lean_well_behaved_discharge
+    }
+
     pub fn add_lean_simproc(&mut self, sp: super::lean_meta::LeanSimproc) {
         let i = self.lean_simprocs.len() as u32;
         if sp.post { self.lean_simproc_post.insert(&sp.keys, i) } else { self.lean_simproc_pre.insert(&sp.keys, i) }
@@ -419,6 +428,7 @@ impl SimpCtx {
             split_disch: None,
             may_close_goal: true,
             lean_disch: None,
+            lean_well_behaved_discharge: true,
             lean_env: None,
             lean_thms: None,
             overlay_version: 0,
@@ -2316,11 +2326,10 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `withNewLemmas`: under `contextual`, `f` with the proofs among `xs` added as local
     /// theorems and a fresh cache (`withFreshCache`, the dsimp cache kept), both restored after; otherwise a fresh
-    /// cache when the discharger is not well behaved (a tactic, which may use the new variables: Lean's
-    /// `wellBehavedDischarge := false`).
+    /// cache when the discharger is not well behaved (`Methods.wellBehavedDischarge`: it may use the new variables).
     fn with_new_lemmas<T>(&mut self, ctx: &mut SimpCtx, xs: &[Expr], f: impl FnOnce(&mut Self, &mut SimpCtx) -> R<T>) -> R<T> {
         if !ctx.cfg.contextual {
-            if ctx.disch.is_none() {
+            if ctx.well_behaved_discharge() {
                 return f(self, ctx);
             }
             let cache = std::mem::take(&mut ctx.cache);
