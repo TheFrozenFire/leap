@@ -92,6 +92,13 @@ struct TermStateSlot {
     suspended: NativeTermState,
 }
 
+/// Pending work outside a `withSynthesize` body is hidden while the body runs, including across context restores.
+#[derive(Clone)]
+struct SynthesisScope {
+    owner: usize,
+    saved: rustc_hash::FxHashSet<u32>,
+}
+
 /// A root `runTerm` or `runTactic` shares the native caller's term state. A nested
 /// `TermElabM.run'` gets its own state for the lifetime of its reference.
 #[derive(Default)]
@@ -100,6 +107,7 @@ pub(super) struct TermStates {
     own: rustc_hash::FxHashMap<usize, TermStateSlot>,
     /// The term state whose list the engine's is: a reference of Lean code's own, 0 for the native caller's.
     pub current: usize,
+    synthesis_scopes: Vec<SynthesisScope>,
 }
 
 impl TermStates {
@@ -114,12 +122,20 @@ impl TermStates {
     }
     pub fn clear(&mut self) {
         self.own.clear();
+        self.synthesis_scopes.clear();
+    }
+    fn scope_pending(&self, owner: usize, pending: &mut crate::elab::Pending) {
+        for scope in &self.synthesis_scopes {
+            if scope.owner == owner {
+                pending.retain(|id| !scope.saved.contains(id));
+            }
+        }
     }
     /// The term states of a task that starts now in Lean code of the running one: the running one's, without the
     /// roots of its native calls.
     pub fn fork(&self) -> Self {
         let own = self.own.iter().map(|(&k, slot)| (k, TermStateSlot { _reference: slot._reference.clone(), suspended: slot.suspended.clone() })).collect();
-        TermStates { roots: Vec::new(), own, current: self.current }
+        TermStates { roots: Vec::new(), own, current: self.current, synthesis_scopes: self.synthesis_scopes.clone() }
     }
 }
 
@@ -139,13 +155,16 @@ fn term_state_root_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// Install an owner's pending work and keep the outgoing state available to metavariable-context restores.
 fn switch_term_state<C: Core>(rt: &mut Rt<H<C>>, owner: usize) -> usize {
     let outgoing = std::mem::replace(&mut rt.host.term_states.current, owner);
-    let next = std::mem::take(&mut rt.host.term_states.own.get_mut(&owner).expect("term state slot").suspended);
+    let mut next = std::mem::take(&mut rt.host.term_states.own.get_mut(&owner).expect("term state slot").suspended);
+    rt.host.term_states.scope_pending(owner, &mut next.pending);
     let saved = next.swap(rt.elab());
     rt.host.term_states.own.entry(outgoing).or_default().suspended = saved;
     outgoing
 }
 
 pub(super) fn restore_term_state<C: Core>(rt: &mut Rt<H<C>>, owner: usize, saved: NativeTermState) {
+    let mut saved = saved;
+    rt.host.term_states.scope_pending(owner, &mut saved.pending);
     if owner == rt.host.term_states.current {
         saved.swap(rt.elab());
     } else {
@@ -711,9 +730,19 @@ fn with_synthesis_scope<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let tsref = a[a.len() - 6] as O;
     with_term_state(rt, tsref, |rt| {
         let saved = std::mem::take(&mut rt.elab().pending);
+        let owner = rt.host.term_states.current;
+        rt.host.term_states.synthesis_scopes.push(SynthesisScope {
+            owner,
+            saved: saved.iter().copied().collect(),
+        });
         let r = rt.fallback(a);
+        let scope = rt.host.term_states.synthesis_scopes.pop().expect("synthesis scope");
+        assert_eq!(scope.owner, owner);
         let e = rt.elab();
-        let new = std::mem::replace(&mut e.pending, saved);
+        let mut new = std::mem::replace(&mut e.pending, saved);
+        new.retain(|id| !scope.saved.contains(id));
+        rt.host.term_states.scope_pending(owner, &mut new);
+        let e = rt.elab();
         e.pending.extend(new);
         r
     })

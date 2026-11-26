@@ -1,7 +1,6 @@
 //! Scope commands and declarations (Lean's `Command.lean`, `MutualDef.lean`).
 use crate::core::Core;
 use super::{Elab, OpenDecl, Postpone};
-use super::command::DeclarationInput;
 use super::predef::ComputeKind;
 use crate::expr::{E, Expr, BI};
 use crate::info::Red;
@@ -167,18 +166,21 @@ enum Binder {
 impl<C: Core> Elab<C> {
     /// Lean's `mkDeclName` short name after namespaced declaration expansion, at the declaration's identifier
     /// `decl_id` (`withRef declId`). A protected declaration's recursive local includes the last namespace component.
-    pub(super) fn short_decl_name(&mut self, decl_id: &Syntax, id: Name, namespaced: bool, protected: bool) -> R<Name> {
-        self.with_ref(decl_id, |me| me.short_decl_name_core(id, namespaced, protected))
+    pub(super) fn short_decl_name(&mut self, decl_id: &Syntax, id: Name, protected: bool) -> R<Name> {
+        self.with_ref(decl_id, |me| me.short_decl_name_core(id, protected))
     }
 
-    fn short_decl_name_core(&mut self, id: Name, namespaced: bool, protected: bool) -> R<Name> {
+    fn short_decl_name_core(&mut self, id: Name, protected: bool) -> R<Name> {
         let (base, scopes) = self.split_macro_scopes(id);
         let root = self.m.k().root_prefix;
         let rooted = self.m.st_ref().names.root(base) == root;
         if base == root { return err("invalid declaration name `_root_`, `_root_` is a prefix used to refer to the 'root' namespace"); }
-        let part = self.m.st_ref().names.part(base);
-        let short = if rooted || namespaced { self.m.st().names.mk(Name::ANON, part) } else { base };
-        let short = if rooted { short } else { self.review(short, scopes) };
+        let short = if rooted {
+            let part = self.m.st_ref().names.part(base);
+            self.m.st().names.mk(Name::ANON, part)
+        } else {
+            self.review(base, scopes)
+        };
         if !protected { return Ok(short); }
         let ns = if rooted {
             let prefix = self.m.st_ref().names.prefix(base);
@@ -1052,14 +1054,6 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// The declaration's work outside `withDeclName` uses the enclosing command's name generator.
-    pub(super) fn with_declaration_command_names<T>(&mut self, input: DeclarationInput, f: impl FnOnce(&mut Self) -> T) -> T {
-        match input {
-            DeclarationInput::Command => self.with_command_aux_names(f),
-            DeclarationInput::Elaborator => f(self),
-        }
-    }
-
     fn section_var_types_core(&mut self, vars: &[Var]) -> R<Vec<Syntax>> {
         let r = (|| {
             let mut declared: Vec<(usize, Name)> = Vec::new();
@@ -1119,7 +1113,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Elaborate a declaration of the corpus.
-    pub(crate) fn elab_declaration(&mut self, stx: &Syntax, vars: &[Var], input: DeclarationInput) -> R<Elaborated> {
+    pub(crate) fn elab_declaration(&mut self, stx: &Syntax, vars: &[Var]) -> R<Elaborated> {
         self.decl_short = Name::ANON;
         std::rc::Rc::make_mut(&mut self.aux_rec_decls).clear();
         self.section_fvars.clear();
@@ -1147,31 +1141,16 @@ impl<C: Core> Elab<C> {
             _ => (d.arg(1), d.arg(2), d.arg(3)),
         };
         let unsafe_ = stx.arg(0).arg(5).nargs() > 0;
-        // `def A.b` elaborates inside namespace `A`.
-        if !decl_id.is_missing() {
-            let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
-            let base = self.m.st().names.erase_macro_scopes(id);
-            let root = self.m.k().root_prefix;
-            let namespaced = input.expands_namespace() && !self.m.st().names.prefix(base).is_anon() && self.m.st().names.root(base) != root;
-            if namespaced {
-                let pre = self.m.st().names.prefix(base);
-                for p in self.m.st().names.parts(pre) {
-                    self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
-                    let ns = self.scope.ns;
-                    self.scope_open(ns);
-                    // `namespace A` registers it (`addNamespace`).
-                    self.register_namespace(ns)?;
-                }
-                // The namespace's scoped instances and unification hints, in force for the declaration.
-                self.scope.sync(&mut self.m);
-            }
-            self.decl_short = self.short_decl_name(&decl_id, id, namespaced, stx.arg(0).arg(3).has_atom("protected"))?;
-        }
-        // The corpus supplies the expanded target name for an anonymous instance.
-        if self.decl_short.is_anon() {
+        self.decl_short = if let Some(id) = decl_id.arg(0).ident_name() {
+            self.short_decl_name(&decl_id, id, stx.arg(0).arg(3).has_atom("protected"))?
+        } else {
+            // The corpus supplies the expanded target name for an anonymous instance.
             let user = self.private_to_user_name(self.decl_name);
-            self.decl_short = self.short_decl_name(&decl_id, user, true, false)?;
-        }
+            let (base, scopes) = self.split_macro_scopes(user);
+            let part = self.m.st_ref().names.part(base);
+            let short = self.m.st().names.mk(Name::ANON, part);
+            self.review(short, scopes)
+        };
         let header_ref = self.header_ref(&d);
         self.check_not_section_var(&header_ref, self.decl_short)?;
         self.level_names = self.scope.univs.clone();
@@ -1463,6 +1442,9 @@ impl<C: Core> Elab<C> {
         } else { None };
         // Body.
         let saved = self.m.lctx();
+        // The header's binders: the values are elaborated in a telescope of their own, and the pre-definitions are
+        // added outside it (`elabMutualDef`), so a goal they report does not show them.
+        let header_ids: Vec<u32> = bfvars.iter().map(|&x| self.m.fvar_id(x)).collect();
         if let Some(used) = &used_for_thm {
             let erase: Vec<u32> = var_ids.iter().copied().filter(|x| !used.contains(x)).collect();
             let c = self.m.ctx_erase(self.m.lctx(), &erase);
@@ -1570,7 +1552,8 @@ impl<C: Core> Elab<C> {
             if fork {
                 this.truncate_module_lists(this.aux_decls.len(), aux_lemmas, matchers);
             }
-            this.m.set_lctx(saved);
+            let outer = this.m.ctx_erase(saved, &header_ids);
+            this.m.set_lctx(outer);
             let header = this.m.instantiate_mvars(header);
             let value = match body {
                 Ok(body) => {

@@ -128,11 +128,13 @@ fn meta_instructions() -> [u64; 2] {
 }
 
 impl Stages {
-    fn elaborated(&mut self, start: u64, meta: [u64; 2], kernel: u64) {
-        self.check += crate::instr::background() - kernel;
+    /// The stages since `start` (this thread's instructions), `meta` and `workers` (the checker process's and the native
+    /// compiler's tools' totals then): the checker's instructions are the check, the tools' are compiling.
+    fn elaborated(&mut self, start: u64, meta: [u64; 2], workers: (u64, u64)) {
+        self.check += crate::instr::background() - workers.0;
         let compile = crate::elab::lean_meta::take_compile_instructions();
         self.elaborate += (crate::instr::raw() - start).saturating_sub(compile.total);
-        self.compile += compile.total;
+        self.compile += compile.total + (crate::instr::tools() - workers.1);
         let end = meta_instructions();
         for i in 0..2 {
             self.meta[i] += end[i].saturating_sub(meta[i]).saturating_sub(compile.runs[i]);
@@ -254,8 +256,8 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     #[derive(serde::Deserialize)]
     struct VisibilityHeader { module: bool }
     for k in layout.deps..layout.names.len() {
-        let name = crate::info::name(&mut m.st.names, &serde_json::Value::Array(
-            layout.names[k].split('.').map(|c| serde_json::Value::String(c.into())).collect()));
+        // A module name as `Name.toString` writes it (`elab.«13407»`).
+        let name = crate::meta::discr::parse_name(&mut m.st.names, &layout.names[k]);
         let imports: Vec<(u32, bool, bool, bool)> =
             layout.imports[k].iter().map(|(j, f)| (*j as u32, f.contains('p'), f.contains('a'), f.contains('m'))).collect();
         let header: VisibilityHeader = serde_json::from_str(&visibility[&layout.stock[k]]).expect("module flag in visibility.jsonl");
@@ -517,7 +519,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         // Completed module outputs and extension entries own their persistent terms. Discard the final
         // command's scratch state before retaining the module or starting its successor.
         let meta0 = meta_instructions();
-        let kernel0 = crate::instr::background();
+        let workers0 = (crate::instr::background(), crate::instr::tools());
         let i0 = crate::instr::raw();
         cx.e.reset();
         // The module's discarded terms: their pages, reused by each declaration of the module, go back at its end.
@@ -526,7 +528,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         // Module exports own their live allocations; return the completed command's free pages.
         unsafe extern "C" { fn mi_collect(force: bool); }
         unsafe { mi_collect(true); }
-        stages.elaborated(i0, meta0, kernel0);
+        stages.elaborated(i0, meta0, workers0);
         if recovery.replaying() && !matches!(s, Status::Built { .. }) {
             recovery::remove_outputs(out, m).expect("remove incomplete module outputs");
         }
@@ -795,7 +797,7 @@ pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
     cx.e.m.project_opts = Default::default();
     cx.e.project_options.clear();
     cx.e.m.opts = cx.e.m.project_opts;
-    let name = cx.e.m.st.names.of(m);
+    let name = crate::meta::discr::parse_name(&mut cx.e.m.st.names, m);
     cx.e.m.enter_module(name);
     cx.e.refused_consts.clear();
     // Lean code run for the module sees what a build of it imports, as the engine does.
@@ -919,7 +921,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
         while let Some((cmd, text, hscope)) = todo.pop_front() {
             if profiling { profile_command(m, cmd_line, true); }
             let meta0 = meta_instructions();
-            let kernel0 = crate::instr::background();
+            let workers0 = (crate::instr::background(), crate::instr::tools());
             let i0 = crate::instr::raw();
             e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text.clone() });
             e.parser_frontend = Some(Box::new(CommandParser {
@@ -936,7 +938,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
                 let uses = e.record_used_syntax_kinds(&stx, &cx.ps.builtin.kinds);
                 r.and(uses)
             } else { r };
-            stages.elaborated(i0, meta0, kernel0);
+            stages.elaborated(i0, meta0, workers0);
             if profiling { profile_command(m, cmd_line, false); }
             // `withLoggingExceptions`: the command's exception is logged, an interrupt silently, and the next command
             // elaborates.
@@ -1011,10 +1013,10 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
         if terminal { break; }
     }
     let meta0 = meta_instructions();
-    let kernel0 = crate::instr::background();
+    let workers0 = (crate::instr::background(), crate::instr::tools());
     let i0 = crate::instr::raw();
     let end = e.end_file();
-    stages.elaborated(i0, meta0, kernel0);
+    stages.elaborated(i0, meta0, workers0);
     if let Err(x) = end {
         return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: None, line: None, kind: None, reason: message(e, x) });
     }
@@ -1174,7 +1176,7 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
         meta.env.wf.remove(&n);
         meta.env.structural.remove(&n);
     }
-    let name = meta.st.names.of(m);
+    let name = crate::meta::discr::parse_name(&mut meta.st.names, m);
     let modules = meta.modules.as_ref().expect("the build's modules");
     let ours = modules.index(name).expect("a project module");
     let visible = modules.visible(ours);
