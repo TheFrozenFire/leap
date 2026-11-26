@@ -648,6 +648,7 @@ inductive NativeMsg where
   | inlineExprTrailing (e : Expr)
   | level (l : Level)
   | exprList (es : Array Expr)
+  | exprDiff (before : String) (lhs : Expr) (between : String) (rhs : Expr)
 
 private def mkAutoImplicitFailureHint (name : Name) (expected : String) : MetaM MessageData := do
   let message := m!"The identifier `{.ofName name}` is unknown, \
@@ -687,6 +688,10 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .inlineExprTrailing e => pure (Lean.inlineExprTrailing e)
   | .level l => pure (.ofLevel l)
   | .exprList es => pure (Lean.toMessageData es.toList)
+  | .exprDiff before lhs between rhs =>
+    pure <| MessageData.ofLazyM (es := #[lhs, rhs]) do
+      let (lhs, rhs) ← addPPExplicitToExposeDiff lhs rhs
+      return m!"{before}{indentExpr lhs}{between}{indentExpr rhs}"
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=
@@ -1489,23 +1494,6 @@ def hintTerm (s : FrameSpec) (value : Expr) : IO (Out String) :=
   runFrame s do
     let stx ← withOptions (pp.mvars.set · false) <| PrettyPrinter.delab value
     pure (← PrettyPrinter.ppCategory `term stx).pretty
-
-def throwDefEqAttr (privateCheck : Bool) (lhs rhs : Expr) : MetaM Unit := do
-  let explanation := MessageData.ofLazyM (es := #[lhs, rhs]) do
-    let (lhs, rhs) ← addPPExplicitToExposeDiff lhs rhs
-    let msg := m!"Not a definitional equality: the left-hand side{indentExpr lhs}\nis \
-      not definitionally equal to the right-hand side{indentExpr rhs}"
-    if privateCheck then
-      return msg ++ .note m!"This theorem is exported from the current module. \
-        This requires that all definitions that need to be unfolded to prove this theorem must be exposed."
-    return msg
-  throwError explanation
-
-def throwInferredDefEqAttr (cause : MetaM Unit) (decl : Expr) : MetaM Unit := do
-  try cause
-  catch e =>
-    throwError m!"Theorem {decl.constName!} has a `rfl`-proof but could not be validated \
-      as a definitional equality:{indentD e.toMessageData}"
 
 def throwMutualCodomain (first lhs other rhs : Expr) : MetaM Unit := do
   withOptions (pp.sanitizeNames.set · false) do
