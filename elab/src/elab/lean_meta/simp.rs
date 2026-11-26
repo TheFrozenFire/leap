@@ -55,7 +55,7 @@ fn congr_view<C: Core>(rt: &mut Rt<H<C>>, state: env::State) -> R<CongrView> {
     let f = super::fun(rt, "Leap.simpCongrEntries");
     let entries = env::State(rt.call_borrowing(f, &[state.0 as u64])? as O);
     let entries: Ref<'_, CongrEntries> = unsafe { Ref::from_raw(entries.0).cast() };
-    let to_u32 = |n: Ref<'_, Nat>| nat_value(n.raw()).and_then(|n| u32::try_from(n).ok()).unwrap_or(u32::MAX);
+    let to_u32 = |n: Ref<'_, Nat>| n.to_machine::<u32>().unwrap_or(u32::MAX);
     let mut view = FxHashMap::default();
     for pair in entries.iter() {
         let head = super::syntax::native_name_ref(&mut rt.host, pair.fst());
