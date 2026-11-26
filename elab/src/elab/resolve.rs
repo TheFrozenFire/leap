@@ -189,7 +189,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `withAuxDecl`: `x` is the local of the declaration `full` (`LocalDeclKind.auxDecl`, its full name in
     /// `auxDeclToFullName`).
     pub(super) fn register_aux_decl(&mut self, x: u32, full: Name) {
-        self.m.set_local_kind(x, crate::meta::LocalKind::AuxDecl);
+        self.m.set_local_kind(x, crate::meta::LocalKind::AuxDecl(Some(full)));
         std::rc::Rc::make_mut(&mut self.aux_rec_decls).push((x, full));
     }
 
@@ -273,7 +273,8 @@ impl<C: Core> Elab<C> {
     }
 
     pub fn mk_const(&mut self, c: Name, explicit: &[Level]) -> R<Expr> {
-        let Some(ci) = self.m.find(c) else { return err(format!("unknown constant {}", self.m.st().names.display(c))) };
+        // `getConstVal`'s `throwUnknownConstant`.
+        let Some(ci) = self.m.find(c) else { return Err(crate::meta::Ex::Error(self.unknown_constant(c))) };
         let n = ci.lparams.len();
         if explicit.len() > n {
             return err(format!("too many explicit universe levels for {}", self.m.st().names.display(c)));
@@ -325,9 +326,12 @@ impl<C: Core> Elab<C> {
         let cands = if pres.is_empty() {
             self.realize_global_name(n)?
         } else {
-            let pres: Vec<(Name, Vec<Name>)> = pres.into_iter().filter(|(c, _)| self.exists(*c)).collect();
+            // `mkConsts preresolved`: every candidate, one that is no constant here an error (a section variable's
+            // unique name outside its section).
             for (c, _) in &pres {
-                self.realize_reserved(*c)?;
+                if self.exists(*c) {
+                    self.realize_reserved(*c)?;
+                }
             }
             pres
         };
@@ -363,6 +367,7 @@ impl<C: Core> Elab<C> {
                 }
                 Err(ex @ crate::meta::Ex::Error(_)) if !ex.is_runtime() => {
                     let crate::meta::Ex::Error(m) = &ex else { unreachable!() };
+                    let m = self.error_text(m).to_owned();
                     let text = format!("Failed to realize constant {}:\n  {}", self.m.st_ref().names.display(n), m.replace('\n', "\n  "));
                     let r = self.get_ref().clone();
                     self.log_at(&r, super::log::Severity::Error, text.into())?;

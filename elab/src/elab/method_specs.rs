@@ -79,7 +79,7 @@ impl<C: Core> Elab<C> {
             let args = args[args.len().saturating_sub(fields.len())..].to_vec();
             let mut info = MethodSpecsInfo { class, private_specs: false, field_impls: Vec::new(), thms: Vec::new() };
             for (field, arg) in fields.iter().zip(args) {
-                if self.m.is_proof(arg) {
+                if self.m.is_proof(arg)? {
                     continue;
                 }
                 let arg = self.expr_eta(arg);

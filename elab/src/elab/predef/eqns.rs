@@ -63,10 +63,10 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `shouldGenerateEqnThms`: a definition, not a matcher, whose type is not a proposition.
-    fn should_generate_eqn_thms(&mut self, c: Name) -> bool {
-        let Some(k) = self.m.find(c) else { return false };
+    fn should_generate_eqn_thms(&mut self, c: Name) -> R<bool> {
+        let Some(k) = self.m.find(c) else { return Ok(false) };
         let ty = k.ty;
-        matches!(k.kind, Kind::Def { .. }) && !self.m.info().matchers.contains_key(&c) && !self.m.is_prop(ty)
+        Ok(matches!(k.kind, Kind::Def { .. }) && !self.m.info().matchers.contains_key(&c) && !self.m.is_prop(ty)?)
     }
 
     /// Whether `c` is defined by recursion (Lean's `isRecursiveDefinition`).
@@ -183,7 +183,7 @@ impl<C: Core> Elab<C> {
         if self.m.find(name).is_some() {
             return Ok(Some(name));
         }
-        if !self.should_generate_eqn_thms(c) {
+        if !self.should_generate_eqn_thms(c)? {
             return Ok(None);
         }
         if self.is_recursive_definition(c) {
@@ -531,7 +531,7 @@ impl<C: Core> Elab<C> {
         // getEqnsFor? checks findAsync? in the caller's environment. An unexposed
         // definition is an axiom there when exporting, even with an `import all`.
         // getUnfoldEqnFor?, by contrast, checks the private environment.
-        if self.exporting() && !self.has_exposed_body(c) || !self.should_generate_eqn_thms(c) {
+        if self.exporting() && !self.has_exposed_body(c) || !self.should_generate_eqn_thms(c)? {
             return Ok(None);
         }
         // `alreadyGenerated?`. Equations an earlier declaration's asynchronous proof realized are not on this branch:
@@ -684,7 +684,7 @@ impl<C: Core> Elab<C> {
             ctx.user_congr = false;
             for x in self.m.ctx_fvars(self.m.lctx()) {
                 let ty = self.m.fdecl(x).ty;
-                if self.m.is_prop(ty) {
+                if self.m.is_prop(ty)? {
                     let h = self.m.st().fvar(x);
                     self.add_hyp_thm_pub(&mut ctx, h)?;
                 }

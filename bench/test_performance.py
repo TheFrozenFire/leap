@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from performance import (Change, build_span, comparable_projects, compare, full_changes, full_projects, gate_override,
-                         memory_trade, project_changes, regression, stock_costs)
+from performance import (Change, build_span, comparable_projects, compare, full_changes, full_projects, project_changes,
+                         regression, stock_costs)
 
 
 def measurements(total, peak):
@@ -13,13 +13,12 @@ def measurements(total, peak):
             'instructions': {'total': total, 'elaborate': 100}, 'memory': {'peakPss': peak}}
 
 
-def result(directory, rows, samples, cgroup=None, elaborator=None, kernel=100 << 20):
+def result(directory, rows, samples, cgroup=None):
     data = directory / 'files/comppoly'
     data.mkdir(parents=True, exist_ok=True)
     (data / 'status.jsonl').write_text(''.join(json.dumps(dict(row, module=module)) + '\n' for module, row in rows.items()))
     peak = max(pss for _, pss in samples)
-    (data / 'memory.json').write_text(json.dumps({'peakPss': peak, 'peakCgroup': cgroup or peak,
-                                                  'peakElaborator': elaborator or cgroup or peak, 'peakKernelWorker': kernel}))
+    (data / 'memory.json').write_text(json.dumps({'peakPss': peak, 'peakCgroup': cgroup or peak}))
     # A one-lane build's trace of modules that each import the one before: its span in lanes is their total.
     modules = list(rows)
     (data / 'trace.jsonl').write_text(''.join(json.dumps({'unit': f'{m}/elaborate', 'module': m, 'stage': 'elaborate',
@@ -83,33 +82,18 @@ class PerformanceTest(unittest.TestCase):
             self.assertEqual(memory.item, 'memory comppoly')
             self.assertEqual(memory.after - memory.allowed, 225*mib)
 
-    def test_a_memory_trade_accepts_the_closure_peak_up_to_its_bound(self):
-        mib = 1 << 20
-        with tempfile.TemporaryDirectory() as tmp:
-            before, after = Path(tmp) / 'before', Path(tmp) / 'after'
-            result(before, {'M': measurements(50_000_000, 200*mib)}, [('M', 200*mib)])
-            result(after, {'M': measurements(50_000_000, 900*mib)}, [(None, 900*mib)])
-            for bound, regressed in [(1000*mib, []), (800*mib, ['memory comppoly'])]:
-                changes = list(project_changes(before, after, {'comppoly'}, {memory_trade('comppoly'): (bound, 'lanes')}))
-                self.assertEqual([c.item for c in changes if regression(c)], regressed)
-            changes = list(project_changes(before, after, {'comppoly'}, {memory_trade('aeneas'): (1000*mib, 'lanes')}))
-            self.assertEqual([c.item for c in changes if regression(c)], ['memory comppoly'])
-
-    def test_closure_memory_is_each_processs_own_peak_not_the_cgroups(self):
-        # The cgroup's peak, the processes' sum at one instant, moves with how they overlap; the gate scores the
-        # elaborator's own peak, and the kernel worker's at a looser bound.
+    def test_memory_is_the_cgroup_peak_not_the_sampled_one(self):
+        # A short child peak one run's samples caught and the other's missed: the cgroup's peaks are equal.
         mib = 1 << 20
         with tempfile.TemporaryDirectory() as tmp:
             before, after = Path(tmp) / 'before', Path(tmp) / 'after'
             rows = {'M': measurements(200_000_000, 800*mib)}
-            regressed = lambda: [c.item for c in project_changes(before, after, {'comppoly'}, {}) if regression(c)]
-            result(before, rows, [('M', 800*mib)], cgroup=1000*mib, elaborator=780*mib, kernel=200*mib)
-            result(after, rows, [('M', 800*mib)], cgroup=1060*mib, elaborator=780*mib, kernel=215*mib)
-            self.assertEqual(regressed(), [])
-            result(after, rows, [('M', 800*mib)], cgroup=1000*mib, elaborator=810*mib, kernel=200*mib)
-            self.assertEqual(regressed(), ['memory comppoly'])
-            result(after, rows, [('M', 800*mib)], cgroup=1000*mib, elaborator=780*mib, kernel=240*mib)
-            self.assertEqual(regressed(), ['kernel memory comppoly'])
+            result(before, rows, [('M', 800*mib)], cgroup=1024*mib)
+            result(after, rows, [('M', 1000*mib)], cgroup=1024*mib)
+            self.assertEqual([c.item for c in project_changes(before, after, {'comppoly'}, {}) if regression(c)], [])
+            result(after, rows, [('M', 800*mib)], cgroup=1124*mib)
+            self.assertEqual([c.item for c in project_changes(before, after, {'comppoly'}, {}) if regression(c)],
+                             ['memory comppoly'])
 
     def test_requires_same_cpu_and_runtime(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -178,8 +162,6 @@ class PerformanceTest(unittest.TestCase):
             base = git('rev-parse', 'HEAD')
             git('commit', '--allow-empty', '-qm', 'Add a check\n\nStock-Cost: aeneas M memory 100 stock checks the new declaration')
             self.assertEqual(stock_costs(repo, base, 'HEAD'), {'memory aeneas M': (100, 'stock checks the new declaration')})
-            self.assertIsNone(gate_override(repo, base, 'HEAD'))
-            git('commit', '--allow-empty', '-qm', 'Build in lanes\n\nMemory-Trade: comppoly 2000 lanes by default, 2x stock wall')
-            self.assertEqual(stock_costs(repo, base, 'HEAD')[memory_trade('comppoly')], (2000, 'lanes by default, 2x stock wall'))
-            git('commit', '--allow-empty', '-qm', 'Record the native tier\n\nGate-Override: no behaviour change, noise approved')
-            self.assertEqual(gate_override(repo, base, 'HEAD'), 'no behaviour change, noise approved')
+            # A trailer other than Stock-Cost is no cost.
+            git('commit', '--allow-empty', '-qm', 'Build in lanes\n\nMemory-Trade: comppoly 2000 lanes by default')
+            self.assertEqual(stock_costs(repo, base, 'HEAD'), {'memory aeneas M': (100, 'stock checks the new declaration')})

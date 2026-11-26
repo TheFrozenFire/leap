@@ -11,8 +11,12 @@ pub const PRIM_BIT: u64 = 1 << 63;
 /// (`lean-native`), its libraries kept apart from the others by the compiler's hash.
 pub const CHECKED: bool = cfg!(feature = "rc-check");
 
+/// Whether this runtime checks its free lists (`heap-check`): native code for it checks each cell it takes from one
+/// (`NativeCtx::pop_check`), its libraries kept apart from the others by the compiler's hash.
+pub const HEAP_CHECK: bool = cfg!(feature = "heap-check");
+
 /// The version of the descriptor layout and of the native calling convention; a library of another is refused.
-pub const VERSION: u64 = 10;
+pub const VERSION: u64 = 11;
 
 /// The symbol of a library's index of module descriptors.
 pub const INDEX_SYMBOL: &str = "leap_native_index";
@@ -23,12 +27,10 @@ pub const INDEX_SYMBOL: &str = "leap_native_index";
 pub const SLOT_WORDS: usize = 4;
 
 /// An external object's header `other` byte when it carries what the host knows of it as a constructor value
-/// (`crate::obj::alloc_external_fields`): its tag plus one at byte `EXTERNAL_TAG_OFFSET` and up to `EXTERNAL_FIELD_COUNT`
-/// of its fields from byte `EXTERNAL_FIELDS_OFFSET`, each borrowed from the host, 0 where it knows none. Native code
+/// (`crate::obj::alloc_external_fields`): its tag plus one at byte `layout::EXTERNAL_TAG` and up to `EXTERNAL_FIELD_COUNT`
+/// of its fields from byte `layout::EXTERNAL_FIELDS`, each borrowed from the host, 0 where it knows none. Native code
 /// reads them without calling the host.
 pub const EXTERNAL_FIELDS: u8 = 2;
-pub const EXTERNAL_TAG_OFFSET: usize = 24;
-pub const EXTERNAL_FIELDS_OFFSET: usize = 32;
 pub const EXTERNAL_FIELD_COUNT: usize = 4;
 
 /// What native code is passed: the field offsets are part of the calling convention (`lean-native` emits them).
@@ -78,13 +80,15 @@ pub struct NativeCtx {
     pub beats: *mut u64,
     /// `expr_app(ctx, f, a)`: `Expr.app._override` on owned arguments ([`crate::interp::Rt::expr_app`]), for those of the host.
     pub expr_app: unsafe extern "C" fn(*mut NativeCtx, Obj, Obj) -> u64,
-    /// `inc(o, n)` and `live(o)`: the runtime's `inc_n` and `check_live`, which [`CHECKED`] code calls for every
-    /// reference count increment and before it reads or writes an object.
-    pub inc: unsafe extern "C" fn(Ref<'_>, u32),
+    /// `live(o)`: the runtime's `check_live`, which [`CHECKED`] code calls before it changes an object's count or
+    /// reads or writes the object.
     pub live: unsafe extern "C" fn(Ref<'_>),
     /// `name_eq(a, b)`: `Name.beq` of two names of the same cached hash, which the code of the form compares inline
     /// otherwise.
     pub name_eq: unsafe extern "C" fn(Ref<'_>, Ref<'_>) -> u64,
+    /// `pop_check(cell, class)`: under [`HEAP_CHECK`], that the cell of `8 * class` bytes native code takes from its
+    /// free list holds what freeing it left (`obj::heap_check`).
+    pub pop_check: unsafe extern "C" fn(u64, u64),
 }
 
 /// A function's native code: the entry native code calls (`tailcc`, the context then the arguments as words) and the
@@ -111,7 +115,9 @@ pub struct Index {
 pub struct Desc {
     /// The module's index in the process, which its code reads (written by the first loader).
     pub index: *mut u64,
-    /// The module's name ([`encode_name`]) and the hash of its IR image ([`super::image_hash`]), whose objects its literals are.
+    /// The module's name ([`encode_name`]) and the hash of its IR image ([`super::image_hash`]), whose objects its
+    /// literals are; zero for a module compiled from its declarations, whose library is chosen by the LLVM IR they
+    /// compile to.
     pub name: *const u8,
     pub image_hash: *const [u8; 32],
     pub nfuns: u64,
@@ -131,11 +137,14 @@ pub struct Desc {
 
 #[repr(C)]
 pub struct FunDesc {
-    /// The function's IR declaration: its offset in the module's IR image.
+    /// The function's IR declaration: its offset in the module's IR image (a module compiled from an image).
     pub decl: u64,
     pub direct: i64,
     pub adapter: i64,
     pub nparams: u64,
+    /// The function's name ([`encode_name`], self-relative) in a module compiled from its declarations, which it is
+    /// installed by; 0 in a module compiled from an image.
+    pub name: i64,
 }
 
 /// The address a self-relative offset at `p` refers to (null for offset 0).

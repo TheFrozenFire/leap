@@ -78,7 +78,7 @@ impl<C: Core> Elab<C> {
     fn process_param_let(&mut self, e: Expr) -> R<Expr> {
         let E::Let(n, t, v, b, nd) = self.m.st_ref().get(e) else { return Ok(e) };
         if let Some(v2) = self.is_wf_param(v) {
-            if self.m.is_prop(t) {
+            if self.m.is_prop(t)? {
                 let r = self.m.st().mk(E::Let(n, t, v2, b, nd));
                 return self.process_param_let(r);
             }
@@ -246,7 +246,7 @@ impl<C: Core> Elab<C> {
     /// `WF.preprocess`'s `nonPropHaveToLet`: proofs kept as they are, and the `have`s of non-propositions made
     /// `let`s.
     fn non_prop_have_to_let(&mut self, e: Expr) -> R<Expr> {
-        if !self.has_let(e) || self.m.is_proof(e) {
+        if !self.has_let(e) || self.m.is_proof(e)? {
             return Ok(e);
         }
         Ok(match self.m.st_ref().get(e) {
@@ -271,7 +271,7 @@ impl<C: Core> Elab<C> {
             E::Let(n, t, v, b, nd) => {
                 let t = self.non_prop_have_to_let(t)?;
                 let v = self.non_prop_have_to_let(v)?;
-                let nondep = nd && self.m.is_prop(t);
+                let nondep = nd && self.m.is_prop(t)?;
                 let saved = self.m.lctx();
                 let r = (|| {
                     let x = self.m.push_local(n, t, Some(v), BI::Default, nondep);

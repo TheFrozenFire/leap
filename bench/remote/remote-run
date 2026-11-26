@@ -11,19 +11,21 @@ args=("$@")
 
 cwd=$(pwd -P)
 top=$(git -C "$cwd" rev-parse --show-toplevel)
-# The build before CMD: the release build CMD runs (default), or with REMOTE_BUILD=check only the check that the tree
-# compiles (cargo check, lean-meta's lake build), which `land` runs, on a host slot (role `check`: it reads no shared
-# data).
+# The build before CMD: the release build CMD runs (default; elab/Cargo.toml's development profile, the binary at
+# elab/target/release), with REMOTE_BUILD=measure the build whose speed is measured (the `measure` profile, fat LTO,
+# at elab/target/measure), or with REMOTE_BUILD=check only the check that the tree compiles (cargo check, lean-meta's
+# lake build), which `land` runs, on a host slot (role `check`: it reads no shared data).
 case ${REMOTE_BUILD:-release} in
-  release) cargo='cargo build --release -q' ;;
+  release) cargo='cargo build --release -q' bin=target/release/leap-elab ;;
+  measure) cargo='cargo build --profile measure -q' bin=target/measure/leap-elab ;;
   check) ;;
-  *) echo "remote-run: REMOTE_BUILD is release, check or unset" >&2; exit 2 ;;
+  *) echo "remote-run: REMOTE_BUILD is release, measure, check or unset" >&2; exit 2 ;;
 esac
 # The slot: a light job (the default) shares a `shared` VM with another; a job that measures wall time or peak
 # memory takes a whole VM: REMOTE_EXCLUSIVE=1 a `worker` (16 GB), REMOTE_TYPE=xlarge a `worker-xl` (32 GB). With
 # REMOTE_VM=ID the job runs on the caller's own VM ID instead, outside the pool (a compile check still on a host slot). A run of
 # diverge.py, which holds its slot for an hour or more, takes a `worker` too: light jobs then do not queue behind it. The
-# dependency validation's xlarge parts (deps-part.sh) take a `deps` VM, kept for them.
+# dependency validation's mathlib part (`deps-part.sh OUT mathlib`) takes the `deps` VM, kept for it.
 case $top in
   "$HOME"/kp-wt/*) role=kernel ;;
   *) case ${REMOTE_BUILD:-release}/${REMOTE_TYPE:-}/${REMOTE_EXCLUSIVE:-} in
@@ -37,8 +39,8 @@ esac
 if [ "$role" = shared ]; then
   for a in "$@"; do case $a in diverge.py | */diverge.py) role=worker ;; esac; done
 fi
-if [ "$role" = worker-xl ]; then
-  for a in "$@"; do case $a in deps-part.sh | */deps-part.sh) role=deps ;; esac; done
+if [ "$role" = worker-xl ] && [ $# = 3 ] && [ "${1##*/}" = deps-part.sh ] && [ "$3" = mathlib ]; then
+  role=deps
 fi
 sha=$(git -C "$top" rev-parse HEAD)
 key=$(echo "$top" | sha256sum | cut -c1-16)
@@ -249,7 +251,7 @@ flock 9
 # A release build's link takes several GB: beside another slot's job it starts once 8 GB are available (at most 20
 # minutes later), so that neither is killed at the VM's memory cap.
 for i in \$(seq 120); do [ \$(awk '/^MemAvailable/ {print int(\$2 / 1048576)}' /proc/meminfo) -ge 8 ] && break; sleep 10; done
-cd '$top/elab' && { $cargo && (cd lean-meta && lake build -q) && { [ ! -e native.sh ] || ./native.sh; }; } > $B/log 2>&1 || { cat $B/log >&2; false; }
+cd '$top/elab' && { $cargo && (cd lean-meta && lake build -q) && { [ ! -e native.sh ] || ./native.sh $bin; }; } > $B/log 2>&1 || { cat $B/log >&2; false; }
 echo \$? > $B/status.tmp && mv $B/status.tmp $B/status
 EOF
   trap 'before_command="cancelled before running the command"; vm_ssh "$id" "kill -- -\$(cat $B/pgid)" 2>/dev/null || true; exit 130' INT TERM HUP
@@ -278,13 +280,23 @@ done
 # The job: CMD in the same directory, detached on the VM (its own session, so a dropped connection does not end it),
 # its stdout and stderr in the job directory J, which follow.py streams here, reconnecting when the connection drops.
 # When CMD exits, J/outputs lists the files and symbolic links it wrote under /home/agent (outside build directories,
-# toolchains and caches) and J/status holds its exit status; then they are copied back to the same paths here.
+# toolchains, caches and the other slots' jobs' claims) and J/status holds its exit status; then they are copied back to the same paths here.
 J=$jobs/current
 if [ -n "${REMOTE_DEPS_CHECKPOINT:-}" ]; then
   exports+="export LEAP_BUILD_CHECKPOINTS=$J/checkpoints"$'\n'
 fi
 { echo '. /home/agent/.remote-env'; echo "$exports"; printf 'cd %q\n' "$cwd"; printf 'exec'; printf ' %q' "$@"; echo; } |
   vm_ssh "$id" "rm -rf $J && mkdir -p $J && cat > $J/job.sh"
+# The paths under /home/agent that the job's arguments name (its OUT, a guard's stage) are its claims: another slot's
+# job on the VM leaves them out of its outputs (below), so that it copies back none of this job's files, finished or
+# not. On a worker's own VM (REMOTE_VM), where the worker's own processes write too, the job's outputs are only what
+# lies in its checkout and its claims (J/keep), and for a shared-data regeneration's job the shared scratch directory.
+claims=$(for a in "$@"; do case $a in /home/agent/?*) printf '%s\n' "$a" ;; esac; done)
+printf '%s' "${claims:+$claims$'\n'}" | vm_ssh "$id" "cat > $J/claims"
+if [ -n "${REMOTE_VM:-}" ]; then
+  { printf '%s\n' "$top"; printf '%s' "${claims:+$claims$'\n'}"; [ -z "${REMOTE_SHARED_WRITER:-}" ] || echo /home/agent/code/leap-scratch; } |
+    vm_ssh "$id" "cat > $J/keep"
+fi
 # The directory the job reads besides its checkout and the shared data (REMOTE_INPUT: a dependency set another job
 # made), at the same path on the VM; its files keep their times, so copy-back leaves them alone.
 if [ -n "${REMOTE_INPUT:-}" ]; then
@@ -304,13 +316,28 @@ oom=$(awk '$1 == "oom_kill" {print $2}' /proc/vmstat)
 /usr/bin/time -o $J/peak -f %M bash $J/job.sh > $J/out 2> $J/err < /dev/null
 status=$?
 [ "$(awk '$1 == "oom_kill" {print $2}' /proc/vmstat)" = "$oom" ] || touch $J/oom
+skip=()
+for c in /home/agent/.remote-jobs/slot-*/current/claims; do
+  [ "$c" != "$J/claims" ] && [ -f "$c" ] || continue
+  while IFS= read -r p; do skip+=(-o -path "$p"); done < "$c"
+done
 find /home/agent -mount \( -path /home/agent/.elan -o -path /home/agent/.cargo -o -path /home/agent/.rustup \
   -o -path /home/agent/.cache -o -path /home/agent/rk-lake -o -path /home/agent/leap-cache -o -path /home/agent/.local -o -path /home/agent/.remote-jobs \
   -o -path /home/agent/code/leap-scratch/env-cache -o -path /home/agent/code/leap-scratch/validate-target \
   -o -path /home/agent/code/leap-scratch/build-cache -o -path '/home/agent/code/leap-scratch/snap/*/term-index.bin' \
   -o -path /home/agent/validate \
-  -o -name target -o -name .lake -o -name .git \) -prune \
+  -o -name target -o -name .lake -o -name .git "${skip[@]}" \) -prune \
   -o \( -type f -o -type l \) -newer $J/marker ! -name '*.kernelbase*' ! -name '*.gatesnap' -print0 > $J/outputs
+if [ -e $J/keep ]; then
+  python3 - $J/outputs $J/keep <<'PY'
+import sys
+outputs, keep = sys.argv[1:]
+roots = [r.rstrip('/') for r in open(keep).read().split('\n') if r]
+paths = [p for p in open(outputs, 'rb').read().decode('utf-8', 'surrogateescape').split('\0') if p]
+kept = [p for p in paths if any(p == r or p.startswith(r + '/') for r in roots)]
+open(outputs, 'wb').write(''.join(p + '\0' for p in kept).encode('utf-8', 'surrogateescape'))
+PY
+fi
 echo $status > $J/status.tmp && mv $J/status.tmp $J/status
 EOF
 # Stopping remote-run stops the job.
@@ -328,7 +355,7 @@ say "peak memory $(( ${peak:-0} / 1048576 )) GiB on $id ($type)"
 [ -z "$oom" ] || say "the job ran out of memory on $id ($type); run it again with REMOTE_EXCLUSIVE=1 for a whole 16 GB VM, or REMOTE_TYPE=xlarge for a whole 32 GB one"
 # A job that failed for want of disk failed through the VM: remote-run exits 255 as for a lost job, and the VM frees
 # its disk now (vm_setup) or records the failure.
-if [ "$status" != 0 ] && vm_ssh "$id" "grep -qs 'No space left on device' $J/err $J/out"; then
+if [ "$status" != 0 ] && [ -z "${REMOTE_VM:-}" ] && vm_ssh "$id" "grep -qs 'No space left on device' $J/err $J/out"; then
   say "the job failed because $id ran out of disk, which is the VM's failure, not the job's; run it again"
   vm_setup "$id" || vm_failed "$id" "out of disk after a job"
   status=255
@@ -348,7 +375,8 @@ for delay in 0 10 30 60 120; do
     # When some lay in the shared data's directories, its next lease syncs the shared data again.
     tr '\0' '\n' < "$outs" | grep -q "^/home/agent/code/leap-scratch/\($(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | paste -sd'|' | sed 's/|/\\|/g')\)/" &&
       rm -f "$R/shared/$id"
-    [ "$(role_slots "$role")" != 0 ] ||
+    # A worker's own VM keeps them: they are the worker's.
+    [ "$(role_slots "$role")" != 0 ] || [ -n "${REMOTE_VM:-}" ] ||
       vm_ssh "$id" "tr '\\0' '\\n' < $J/outputs | grep '^/home/agent/code/leap-scratch/' | tr '\\n' '\\0' | xargs -0 -r rm -f" ||
       say "removing the job's outputs from $id failed (the disk guard removes them later)"
     exit $status

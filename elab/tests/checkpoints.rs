@@ -118,6 +118,15 @@ fn retried_declaration_replaces_the_refused_one() {
     check_project(&[("CompPoly", include_str!("fixtures/retried_add_decl.lean"))]);
 }
 
+/// Lean code's declarations in the environment right after import (`Environment.importEnv?`, a value of its own) are
+/// that environment's: replaying the module's constants into it gives them back there, and the module's environment
+/// stays as it was. An inductive type Lean code adds, drops with its environment and adds again is the type of the
+/// name, recursors included.
+#[test]
+fn import_env_takes_declarations_of_its_own() {
+    check_project(&[("CompPoly", include_str!("fixtures/import_env_replay.lean"))]);
+}
+
 /// An attribute's handler that adds a declaration under `Elab.async := false` gets the kernel's refusal as an exception
 /// at once, and the corrected declaration it adds next under the same name is the constant of the name, for importers
 /// too.
@@ -188,6 +197,13 @@ fn restored_states_bring_back_their_pending_metavariables() {
     check_project(&[("CompPoly", include_str!("fixtures/restored_term_state.lean"))]);
 }
 
+/// `all_goals` that fails on a goal restores the metavariable context it started from for the next goal's Lean code,
+/// also after a nested `by` assigned a metavariable of it.
+#[test]
+fn all_goals_restores_for_the_next_goal() {
+    check_project(&[("CompPoly", include_str!("fixtures/all_goals_restore.lean"))]);
+}
+
 /// Aesop restores the goal states of its search tree: each comes back with its own branch's assignments only.
 #[test]
 fn aesop_branches_keep_their_assignments() {
@@ -198,6 +214,21 @@ fn aesop_branches_keep_their_assignments() {
 #[test]
 fn sibling_branch_states_keep_their_assignments() {
     check_project(&[("CompPoly", include_str!("fixtures/sibling_branch_states.lean"))]);
+}
+
+/// A structure default filled by `aesop` over an instance's locals, also in declarations Lean's `elabDeclaration`
+/// elaborates: the declaration's own local reaches Lean code with its full name, so instantiating the metavariables
+/// of a goal keeps the goal's local context.
+#[test]
+fn aux_decls_reach_lean_code_with_their_full_names() {
+    check_project(&[("CompPoly", include_str!("fixtures/aesop_struct_default.lean"))]);
+}
+
+/// A simproc that one native `simp` run calls several times sees the metavariables its earlier calls made, as in
+/// stock's one `MetaM`, also when one discharges through the run's methods and the run calls simprocs inside it.
+#[test]
+fn simproc_callbacks_continue_the_run_metavariable_context() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/simproc_callback_frames.lean"))]);
 }
 
 /// Proofs and definitions that run within about 15% of the heartbeats stock spends on them, the first of the module
@@ -299,6 +330,23 @@ fn structure_handlers_take_their_command_records() {
     assert_eq!(row["status"], "failed", "{row}\n{stderr}");
     let reason = row["reason"].as_str().unwrap();
     assert!(reason.starts_with("Type mismatch") && !reason.contains("meta layer"), "{reason}");
+}
+
+/// A command that gives a simp set two simprocs runs Lean's handler twice; the second run's records leave out the
+/// first one's simproc, logged in the same command, whose entry carries the simproc as the extension's state adds it.
+#[test]
+fn two_simprocs_in_one_command() {
+    check_project(&[("CompPoly", include_str!("fixtures/two_simprocs_one_command.lean"))]);
+}
+
+/// One command adding several simprocs to a simproc set Lean code registered in an import: each addition's frame takes
+/// up the records the earlier ones logged, which hold the simprocs themselves (`SimprocEntry`), not their olean entries.
+#[test]
+fn simproc_set_additions_take_up_logged_simprocs() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/simproc_set_producer.lean")),
+        ("CompPoly", include_str!("fixtures/simproc_set_importer.lean")),
+    ]);
 }
 
 #[test]
@@ -525,6 +573,14 @@ fn messages_format_in_their_logged_scope() {
     assert_eq!(messages, include_str!("fixtures/scoped_notation_messages.messages"));
 }
 
+/// An exception a Lean term elaborator throws keeps its message data and reference in the native elaborator: logged at
+/// the command for a reference with no position, at its reference otherwise, its terms printed by Lean's formatter. The
+/// fixture's `#guard_msgs` hold stock's messages and positions.
+#[test]
+fn thrown_term_errors_keep_message_and_reference() {
+    check_project(&[("CompPoly", include_str!("fixtures/thrown_term_errors.lean"))]);
+}
+
 /// A fixture is a `module` file as its header says, though the module it stands in for is one.
 #[test]
 fn fixture_header_decides_module_file() {
@@ -661,6 +717,40 @@ fn lane_trace_keeps_its_units_across_a_crash() {
     }
     for module in ["CompPoly.Data.Bytes.Bias", "CompPoly.Data.Classes.LawfulBEq", "CompPoly.Data.Option.Lemmas", "CompPoly"] {
         assert_eq!(units.iter().filter(|u| u["unit"] == format!("{module}/write").as_str()).count(), 1, "{module}: {units:?}");
+    }
+}
+
+/// A lane that ends for good never stalls the build: lane 0, the lane that also builds alone when the build is short of
+/// memory, exits in the module it builds. Its supervisor publishes that module as failed, releases its claims and marks
+/// it gone; the other lane builds the rest (the importer, blocked by the failed module) and the build ends, failing.
+#[test]
+fn a_lane_that_ends_for_good_leaves_its_modules_to_the_others() {
+    let project = fixture(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/lanes_split_a.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/lanes_split_b.lean")),
+        ("CompPoly", include_str!("fixtures/checkpoint_duplicate_importer.lean")),
+    ]);
+    let out = project.0.join("out");
+    let barrier = project.0.join("barrier");
+    std::fs::create_dir(&barrier).unwrap();
+    let result = build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "2".into()), ("LEAP_TEST_LANE_BARRIER", barrier),
+        ("LEAP_TEST_LANE_EXIT", "1".into())]);
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert_eq!(result.status.code(), Some(3), "{stderr}");
+    assert!(stderr.contains("lane 0 ended for good with exit code 3"), "{stderr}");
+    let rows = rows(&out);
+    let row = |m: &str| rows.iter().find(|r| r["module"] == m).unwrap_or_else(|| panic!("{m}: {rows:?}\n{stderr}")).clone();
+    let (a, b) = (row("CompPoly.Data.Bytes.Bias"), row("CompPoly.Data.Classes.LawfulBEq"));
+    let [failed, built]: [&serde_json::Value; 2] = if a["status"] == "failed" { [&a, &b] } else { [&b, &a] };
+    assert_eq!((&failed["status"], &failed["stage"]), (&"failed".into(), &"lane".into()), "{rows:?}");
+    assert_eq!(built["status"], "built", "{rows:?}");
+    assert_eq!(row("CompPoly")["status"], "blocked", "{rows:?}");
+    let units = trace(&out);
+    let names: std::collections::HashSet<&str> = units.iter().filter(|u| u["stage"] != "restore").map(|u| u["unit"].as_str().unwrap()).collect();
+    for u in &units {
+        for after in u["after"].as_array().into_iter().flatten() {
+            assert!(names.contains(after.as_str().unwrap()), "{} waits on {after}, which the trace lacks: {units:?}", u["unit"]);
+        }
     }
 }
 
@@ -868,6 +958,14 @@ fn fixture_on_stock(files: &[(&str, &str)], on_stock: &[&str]) -> Project {
 
 /// Build `project` into `out` with the environment variables `vars`; its standard error.
 fn run_build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&str, PathBuf)]) -> String {
+    let result = build(project, out, target, vars);
+    let stderr = String::from_utf8_lossy(&result.stderr).into_owned();
+    assert!(result.status.success(), "fixture build aborted: {stderr}");
+    stderr
+}
+
+/// The build of `target` in `project` into `out`, with the environment `vars`, however it ends.
+fn build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&str, PathBuf)]) -> std::process::Output {
     let scratch = scratch();
     let dependencies = scratch.join(format!("verif-elab/{}-env", project.1));
     let lean_path = std::fs::read_to_string(dependencies.join("lean-path.txt"))
@@ -894,10 +992,7 @@ fn run_build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&s
     let result = command.output();
     *RUNNING.lock().unwrap() -= 1;
     FINISHED.notify_one();
-    let result = result.unwrap();
-    let stderr = String::from_utf8_lossy(&result.stderr).into_owned();
-    assert!(result.status.success(), "fixture build aborted: {stderr}");
-    stderr
+    result.unwrap()
 }
 
 /// The modules of `out`'s status rows, each built on own imports.
@@ -951,4 +1046,41 @@ fn grind_and_simp_share_aux_lemmas() {
     let project = check_project(&[("CompPoly", include_str!("fixtures/inverted_aux_lemmas.lean"))]);
     let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
     assert_eq!(messages, include_str!("fixtures/inverted_aux_lemmas.messages"));
+}
+
+/// A constant's `FunInfo` is the environment's, made in a fresh `Meta.Context` (`realizeValue`): the caller's
+/// unfolding predicate does not hide a `Decidable` instance parameter behind `DecidableLT`.
+#[test]
+fn fun_info_of_a_constant_is_made_in_a_fresh_context() {
+    check_project(&[("CompPoly", include_str!("fixtures/fun_info_default_context.lean"))]);
+}
+
+/// A definition's inline proofs compare free, as a theorem's proof does: the fixture's build adopted as stock's, the
+/// same definition with another inline proof in its structural recursion's functional (`_f`) is compatible with it,
+/// though the proofs mention other definitions and so give the functional and the definition other heights.
+#[test]
+fn inline_proofs_compare_free() {
+    let source = include_str!("fixtures/inline_proof_free.lean");
+    let project = fixture(&[("CompPoly", source)]);
+    let variant = source.replace("by have := (inlineProofDown n).2; omega", "Nat.le_succ_of_le (inlineProofDown n).2");
+    assert_ne!(variant, source);
+    std::fs::write(project.0.join("CompPoly.lean"), variant).unwrap();
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "CompPoly", &[]);
+    let row = rows(&out).into_iter().find(|r| r["module"] == "CompPoly").unwrap_or_else(|| panic!("{stderr}"));
+    assert_eq!(row["compatible"], true, "{row}\n{stderr}");
+}
+
+/// `isDefEq` fails with the error inferring a type raises in its proof irrelevance check, as Lean's `isProof` does:
+/// under an unfolding predicate that hides `DecidableLT`, `inst 1 2` has no type.
+#[test]
+fn defeq_fails_with_the_type_inference_error() {
+    check_project(&[("CompPoly", include_str!("fixtures/defeq_infer_error.lean"))]);
+}
+
+/// The declaration ranges of the macros `macro_rules`, `macro`, `notation` and `infixl` declare: a `macro_rules`'s and
+/// a `macro`'s start at their keyword, past their documentation and modifiers; a notation's cover the whole command.
+#[test]
+fn macro_declaration_ranges() {
+    check_project(&[("CompPoly", include_str!("fixtures/macro_rules_decl_ranges.lean"))]);
 }

@@ -3,7 +3,7 @@
 passes(out) returns the passing items, one string each: `term NAME` (a term-elab line the gate accepts),
 `verification PROJECT NAME` (a verification line that elaborates and that the gate accepts), `built PROJECT MODULE` (a
 module built on own imports), `compatible PROJECT MODULE` (one of those, compatible with stock's), `rc-check PROJECT`
-(the rc-check part's build of the project ended without a report; `rc-check-interp PROJECT` the same interpreted)
+(the rc-check part's build of the project ended without a report; `rc-check-interp PROJECT` the same interpreted, `heap-check PROJECT` with lean-rt's heap-check)
 and `interp ITEM` (the interp part's native and
 interpreted outputs of ITEM, verification or files, are the same), and the headline numbers of the parts present. `passes.py OUT` prints the items."""
 import json, os, sys
@@ -41,7 +41,7 @@ def passes(out):
             if r['compatible']:
                 items.add(f'compatible {d.name} {r["module"]}')
         heads.append(f'{d.name}: {len(rows)} built on own imports, {sum(r["compatible"] for r in rows)} compatible')
-    for kind in ('rc-check', 'rc-check-interp'):
+    for kind in ('rc-check', 'rc-check-interp', 'heap-check'):
         rc = sorted(p.stem for p in (out / kind).glob('*.log') if p.stem != 'build')
         if rc:
             clean = [p for p in rc if not (out / kind / f'{p}.report').exists()

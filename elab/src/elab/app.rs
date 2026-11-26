@@ -989,9 +989,9 @@ impl<C: Core> Elab<C> {
     fn mk_proj_and_check(&mut self, s: Name, idx: u32, e: Expr) -> R<Expr> {
         let r = self.m.st().mk(E::Proj(s, idx, e));
         let et = self.m.infer(e)?;
-        if self.m.is_prop(et) {
+        if self.m.is_prop(et)? {
             let rt = self.m.infer(r)?;
-            if !self.m.is_prop(rt) {
+            if !self.m.is_prop(rt)? {
                 use crate::meta::msg_data::MsgData;
                 return self.throw_named("lean.projNonPropFromProp", crate::md!["Invalid projection: Cannot project a value of non-propositional type", MsgData::Indent(rt),
                     "\nfrom the expression", MsgData::Indent(e), "\nwhich has propositional type", MsgData::Indent(et)]);
@@ -1146,7 +1146,10 @@ impl<C: Core> Elab<C> {
                 Ok(r) => return Ok((e, r)),
                 Err(Ex::Error(msg)) => match self.m.unfold_definition(et2) {
                     Some(u) => et = u,
-                    None => return self.throw_resolve_lval_error(msg.into_text(), e, et2, lval),
+                    None => {
+                        let text = self.error_text(&msg).to_owned();
+                        return self.throw_resolve_lval_error(text, e, et2, lval);
+                    }
                 },
                 Err(x) => return Err(x),
             }
