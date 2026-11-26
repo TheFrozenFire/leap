@@ -1039,17 +1039,24 @@ fn fun_info_of_a_constant_is_made_in_a_fresh_context() {
 }
 
 /// A definition's inline proofs compare free, as a theorem's proof does: the fixture's build adopted as stock's, the
-/// same definition with another inline proof in its structural recursion's functional (`_f`) is compatible with it.
+/// same definition with another inline proof in its structural recursion's functional (`_f`) is compatible with it,
+/// though the proofs mention other definitions and so give the functional and the definition other heights.
 #[test]
 fn inline_proofs_compare_free() {
     let source = include_str!("fixtures/inline_proof_free.lean");
     let project = fixture(&[("CompPoly", source)]);
-    // Another proof by theorems only, so that the definitions' heights are the same.
-    let variant = source.replace("Nat.le_succ_of_le (inlineProofDown n).2", "Nat.le_trans (inlineProofDown n).2 (Nat.le_succ n)");
+    let variant = source.replace("by have := (inlineProofDown n).2; omega", "Nat.le_succ_of_le (inlineProofDown n).2");
     assert_ne!(variant, source);
     std::fs::write(project.0.join("CompPoly.lean"), variant).unwrap();
     let out = project.0.join("out");
     let stderr = run_build(&project, &out, "CompPoly", &[]);
     let row = rows(&out).into_iter().find(|r| r["module"] == "CompPoly").unwrap_or_else(|| panic!("{stderr}"));
     assert_eq!(row["compatible"], true, "{row}\n{stderr}");
+}
+
+/// `isDefEq` fails with the error inferring a type raises in its proof irrelevance check, as Lean's `isProof` does:
+/// under an unfolding predicate that hides `DecidableLT`, `inst 1 2` has no type.
+#[test]
+fn defeq_fails_with_the_type_inference_error() {
+    check_project(&[("CompPoly", include_str!("fixtures/defeq_infer_error.lean"))]);
 }

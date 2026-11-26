@@ -633,7 +633,7 @@ impl<C: Core> Elab<C> {
         for (i, &x) in fields.iter().enumerate() {
             let dependent = self.occurs_or_in_type(x, ty);
             let xt = self.m.infer(x)?;
-            let prop = self.m.is_prop(xt);
+            let prop = self.m.is_prop(xt)?;
             let head = self.m.st_ref().head_const(xt);
             let mut used_later = false;
             for &y in &fields[i + 1..] {
@@ -852,7 +852,7 @@ impl<C: Core> Elab<C> {
                 args1.push(a.clone());
                 args2.push(b.clone());
                 let xt = self.m.infer(x)?;
-                if self.m.is_prop(xt) {
+                if self.m.is_prop(xt)? {
                     continue;
                 }
                 let own = (self.m.st_ref().head_const(xt) == Some(ind.name)).then_some(aux);
@@ -1110,7 +1110,7 @@ impl<C: Core> Elab<C> {
                 args1.push(a.clone());
                 args2.push(b.clone());
                 let xt = self.m.infer(x)?;
-                if self.m.is_prop(xt) {
+                if self.m.is_prop(xt)? {
                     continue;
                 }
                 let own = (self.m.st_ref().head_const(xt) == Some(ind.name)).then_some(aux);
@@ -1183,7 +1183,7 @@ impl<C: Core> Elab<C> {
                 args2.push(b.clone());
                 let xt = self.m.infer(x)?;
                 let rec_field = ctx.aux_of(self.m.st_ref().head_const(xt));
-                let prop = self.m.is_prop(xt);
+                let prop = self.m.is_prop(xt)?;
                 todo.push((a, b, rec_field, prop));
             }
             self.m.set_lctx(lctx);
@@ -1337,8 +1337,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// Whether `x` is a type or a proof (`isType x <||> isProof x`).
-    fn type_or_proof(&mut self, x: Expr) -> bool {
-        self.m.is_type(x) || self.m.is_proof(x)
+    fn type_or_proof(&mut self, x: Expr) -> R<bool> {
+        Ok(self.m.is_type(x)? || self.m.is_proof(x)?)
     }
 
     /// Lean's `Repr` handler (`mkReprInstanceHandler`) for `t`: `@[no_expose] def instReprT.repr … (prec : Nat) :
@@ -1397,7 +1397,7 @@ impl<C: Core> Elab<C> {
                 }
                 let x = xs[ind.nparams + i];
                 let assign = self.ds_str(" := ");
-                fields = if self.type_or_proof(x) {
+                fields = if self.type_or_proof(x)? {
                     let u = self.ds_str("_");
                     concat(self, vec![fields, lit, assign, u])
                 } else {
@@ -1444,7 +1444,7 @@ impl<C: Core> Elab<C> {
                         let last = if self.m.st_ref().head_const(xt) == Some(t) {
                             let max = self.ds_tactic_kind("termMax_prec", "max_prec");
                             self.ds_app(Syntax::ident(aux), vec![a, max])
-                        } else if self.type_or_proof(x) {
+                        } else if self.type_or_proof(x)? {
                             self.ds_str("_")
                         } else {
                             let repr_arg = self.ds_q("reprArg", &["reprArg"]);

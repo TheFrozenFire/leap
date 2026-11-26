@@ -53,7 +53,7 @@ impl<C: Core> Elab<C> {
                 }
                 neg.insert(p, x);
             }
-            if self.m.is_prop(t) {
+            if self.m.is_prop(t)? {
                 if let Some(&y) = neg.get(&t) {
                     self.close_absurd(g, target, x, y)?;
                     return Ok(true);

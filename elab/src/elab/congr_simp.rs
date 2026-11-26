@@ -63,7 +63,9 @@ impl<C: Core> Elab<C> {
             Some(recorded) => recorded.clone(),
             None => {
                 let Some((head, _)) = self.congr_simp_generic_head(c) else { return Ok(None) };
-                Self::congr_kinds(&self.param_deps(head, usize::MAX)).iter().map(|k| k.arg_kind()).collect()
+                // `mkCongrSimpForConst?` answers `none` on any error.
+                let Ok(infos) = self.param_deps(head, usize::MAX) else { return Ok(None) };
+                Self::congr_kinds(&infos).iter().map(|k| k.arg_kind()).collect()
             }
         };
         if !recorded.iter().copied().eq(kinds.iter().map(|k| k.arg_kind())) {
@@ -79,7 +81,7 @@ impl<C: Core> Elab<C> {
         if self.m.st_ref().const_name(f).is_some_and(|c| self.m.info().matchers.contains_key(&c)) {
             return Ok(None);
         }
-        let infos = self.param_deps(f, usize::MAX);
+        let infos = self.param_deps(f, usize::MAX)?;
         let mut kinds = Self::congr_kinds(&infos);
         if kinds.iter().all(|k| matches!(k, Kind::Fixed | Kind::Eq)) {
             return Ok(None);
@@ -136,7 +138,7 @@ impl<C: Core> Elab<C> {
         // Simp requests a theorem at the application's universes. The reserved-name
         // action constructs it at the declaration's universes, where a proof argument
         // at the call site can be an ordinary argument.
-        let actual = self.param_deps(f, usize::MAX);
+        let actual = self.param_deps(f, usize::MAX)?;
         if Self::congr_kinds(&actual).iter().all(|k| matches!(k, Kind::Fixed | Kind::Eq)) {
             return Ok(());
         }
@@ -154,7 +156,10 @@ impl<C: Core> Elab<C> {
         let Some((fc, lparams)) = self.congr_simp_generic_head(c) else { return Ok(()) };
         let transparency = self.m.transparency();
         self.m.set_transparency(crate::meta::Transparency::Default);
-        let infos = self.param_deps(fc, usize::MAX);
+        let Ok(infos) = self.param_deps(fc, usize::MAX) else {
+            self.m.set_transparency(transparency);
+            return Ok(());
+        };
         let mut kinds = Self::congr_kinds(&infos);
         let backs: Vec<Vec<usize>> = infos.iter().map(|p| p.back.clone()).collect();
         let saved = self.m.lctx();
@@ -216,7 +221,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn realize_simp_congrs_go(&mut self, e: Expr, stop: MatcherStop, seen: &mut rustc_hash::FxHashSet<Expr>) -> R<()> {
-        if !seen.insert(e) || self.m.is_proof(e) {
+        if !seen.insert(e) || self.m.is_proof(e)? {
             return Ok(());
         }
         match self.m.st_ref().get(e) {
@@ -235,8 +240,8 @@ impl<C: Core> Elab<C> {
                 if self.m.st_ref().const_name(f).is_some() {
                     self.realize_congr_simp(f)?;
                 }
-                let infos = self.param_deps(f, args.len());
-                let full = self.param_deps(f, usize::MAX);
+                let infos = self.param_deps(f, args.len())?;
+                let full = self.param_deps(f, usize::MAX)?;
                 let kinds = Self::congr_kinds(&full);
                 let auto = !kinds.iter().all(|k| matches!(k, Kind::Fixed | Kind::Eq)) && kinds.len() == args.len();
                 for (i, &a) in args.iter().enumerate() {

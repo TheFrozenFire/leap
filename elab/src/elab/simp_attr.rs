@@ -195,7 +195,7 @@ impl<C: Core> Elab<C> {
         let inv = attr.arg(2).nargs() > 0;
         let prio = if attr.arg(3).nargs() > 0 { self.priority(&attr.arg(3).arg(0))? } else { 1000 };
         let ty = self.const_type(decl)?;
-        if !self.m.is_prop(ty) {
+        if !self.m.is_prop(ty)? {
             return self.add_decl_to_unfold(set, decl, post, inv, prio, kind);
         }
         self.add_simp_theorem(set, decl, post, inv, prio, kind)
