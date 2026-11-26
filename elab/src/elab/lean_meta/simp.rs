@@ -1055,8 +1055,8 @@ fn recorded<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped) -> [O; 6] {
     [mk_array(&used), used_counts, tried_counts, mk_array(&congr), bad_key_entries(rt, &st.diag, |rt, o| lean_origin(rt, &m.term_origins.0, o)), bx(m.ctx.steps as usize)]
 }
 
-/// The native simp of `e` (borrowed) with the theorems `m` adds.
-fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta::R<SRes> {
+/// Reindex the theorems of the caller's already constructed simp context.
+fn install_mapped_theorems<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped) -> crate::meta::R<()> {
     let tr = |t: lean_rt::interp::Trap| crate::meta::Ex::Error(format!("meta layer: {}", t.0).into());
     let mut decls = Vec::new();
     let mut aux = Vec::new();
@@ -1083,7 +1083,18 @@ fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta:
         rt.elab().apply_simp_entry(&mut m.ctx, crate::elab::simp_args::SimpEntry::Thm(thm));
     }
     m.ctx.erased.extend(m.erased.iter().copied());
-    let e = to_expr(&mut rt.host, unsafe { Ref::from_raw(e) }).map_err(tr)?;
+    Ok(())
+}
+
+/// The native simp of `e` (borrowed) with the theorems `m` adds.
+fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta::R<SRes> {
+    // The linter checks theorem construction, which the caller has already done.
+    let check_rfl = std::mem::replace(&mut rt.elab().m.opts_mut().simp_rfl_check_transparency, false);
+    let installed = install_mapped_theorems(rt, m);
+    rt.elab().m.opts_mut().simp_rfl_check_transparency = check_rfl;
+    installed?;
+    let e = to_expr(&mut rt.host, unsafe { Ref::from_raw(e) })
+        .map_err(|e| crate::meta::Ex::error(format!("meta layer: {}", e.0)))?;
     rt.elab().simp_catching_runtime(&mut m.ctx, e)
 }
 
