@@ -13,7 +13,7 @@ nat_lor_perturbed.ndjson	accept	the perturbed operation is checked by unfolding 
 nat_xor_perturbed.ndjson	accept	the perturbed operation is checked by unfolding its stored definition; native arithmetic is authorized only for the pinned definitions
 nat_shiftleft_perturbed.ndjson	accept	the perturbed operation is checked by unfolding its stored definition; native arithmetic is authorized only for the pinned definitions
 nat_shiftright_perturbed.ndjson	accept	the perturbed operation is checked by unfolding its stored definition; native arithmetic is authorized only for the pinned definitions
-indexed_one_ctor_proj.ndjson	accept	projection on a one-constructor indexed type, typed as the official kernel types it; con-leche declines conservatively
+indexed_one_ctor_proj.ndjson	reject	projection from an indexed family is refused even with a single constructor, a deliberate deviation from stock Lean aligned with lean4#14977
 level_fuel_const.ndjson	accept	universe levels are normalized without a fuel limit
 level_fuel_sort.ndjson	accept	universe levels are normalized without a fuel limit
 level_fuel_mutual.ndjson	accept	universe levels are normalized without a fuel limit
