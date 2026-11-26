@@ -1020,7 +1020,8 @@ impl<C: Core> Elab<C> {
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
-        if c.arg(1).kind() == self.k.definition && self.m.opts().warn_class_def_reducibility {
+        // `elabMutualDef`'s check of `header.kind == .def`: an `example`, elaborated as a definition, is not one.
+        if c.arg(1).kind() == self.k.definition && !self.in_example && self.m.opts().warn_class_def_reducibility {
             self.class_def_checks.push((name, c.arg(1)));
         }
         self.publish_pending_entries();
