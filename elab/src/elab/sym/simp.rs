@@ -99,7 +99,7 @@ pub struct SimpCx<'a, C: Core> {
 /// Whether `e` is one of Lean's runtime exceptions (recursion depth, heartbeats), which `try … catch` lets through.
 pub fn is_runtime(e: &Ex) -> bool {
     match e {
-        Ex::Error(m) => m.contains("maximum recursion depth") || m.contains("heartbeats"),
+        Ex::Error(m) => m.formatted().is_some_and(|m| m.contains("maximum recursion depth") || m.contains("heartbeats")),
         _ => true,
     }
 }
@@ -313,7 +313,7 @@ impl<C: Core> Elab<C> {
                 let ft = self.whnf_d(ft);
                 let E::Pi(_, _, alpha, beta) = self.m.st_ref().get(ft) else { return err("simpOverApplied: function expected") };
                 if !self.m.st_ref().has_loose_bvar(beta, 0) {
-                    let ar = if self.m.is_prop(alpha) { SymRes::RFL } else { self.sym_simp(cx, a)? };
+                    let ar = if self.m.is_prop(alpha)? { SymRes::RFL } else { self.sym_simp(cx, a)? };
                     self.sym_mk_congr(cx, e, f, a, fr, ar)
                 } else {
                     match fr {
@@ -612,7 +612,7 @@ impl<C: Core> Elab<C> {
             let ft = self.whnf_d(ft);
             let E::Pi(_, _, alpha, beta) = self.m.st_ref().get(ft) else { return err("simpAppArgRange: function expected") };
             if !self.m.st_ref().has_loose_bvar(beta, 0) {
-                let ar = if self.m.is_prop(alpha) { SymRes::RFL } else { self.sym_simp(cx, a)? };
+                let ar = if self.m.is_prop(alpha)? { SymRes::RFL } else { self.sym_simp(cx, a)? };
                 return self.sym_mk_congr(cx, e, f, a, fr, ar);
             }
         }
@@ -634,10 +634,10 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkCongrInfo`.
     fn mk_congr_info(&mut self, f: Expr) -> R<CongrInfo> {
-        if self.m.is_proof(f) {
+        if self.m.is_proof(f)? {
             return Ok(CongrInfo::None);
         }
-        let infos = self.param_deps(f, usize::MAX);
+        let infos = self.param_deps(f, usize::MAX)?;
         let kinds = Self::congr_kinds(&infos);
         if kinds.iter().all(|k| matches!(k, Kind::Fixed | Kind::Eq)) {
             if kinds.iter().all(|&k| k == Kind::Fixed) {

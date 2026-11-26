@@ -80,6 +80,8 @@ pub struct Elaborated {
 #[derive(Default)]
 pub struct PreDefGroup {
     pub members: Vec<(Name, Vec<Syntax>)>,
+    /// The members' doc comments with their parameter binders, which `addPreDefDocs` adds after the clique compiles.
+    pub docs: Vec<(Name, Syntax, Syntax)>,
     pub realizations: Vec<PreDefRealization>,
     /// Structural and fixed-point translations mark their source definitions as recursive.
     pub recursive: bool,
@@ -482,6 +484,7 @@ impl<C: Core> Elab<C> {
             let axiom = Const { ty, ..axiom };
             self.effects.consts[last] = axiom.clone();
             self.m.kernel_holds(axiom);
+            self.refused_consts.push(name);
         } else {
             self.publish_lean_const(axiom, crate::modules::Exported::AsIs)?;
         }
@@ -489,20 +492,20 @@ impl<C: Core> Elab<C> {
     }
 
     /// Whether a declaration would be exposed in this scope, without an explicit attribute.
-    pub(super) fn default_decl_exposure(&mut self, kind: DeclKind, ty: Expr, modifiers: &super::predef::Modifiers) -> bool {
-        match kind {
+    pub(super) fn default_decl_exposure(&mut self, kind: DeclKind, ty: Expr, modifiers: &super::predef::Modifiers) -> R<bool> {
+        Ok(match kind {
             DeclKind::Abbrev => true,
-            DeclKind::Instance => !self.m.is_prop(ty),
+            DeclKind::Instance => !self.m.is_prop(ty)?,
             DeclKind::Def => self.scope.expose && (modifiers.compute_kind != ComputeKind::Meta || self.scope.meta),
             DeclKind::Theorem | DeclKind::Opaque => false,
-        }
+        })
     }
 
     /// The synchronous declaration view consumes exposure attributes before handler application.
     pub(super) fn take_decl_exposure(
         &mut self, kind: DeclKind, ty: Expr, modifiers: &mut super::predef::Modifiers,
     ) -> R<bool> {
-        let default = self.default_decl_exposure(kind, ty, modifiers);
+        let default = self.default_decl_exposure(kind, ty, modifiers)?;
         self.warn_expose_attributes(modifiers, default)?;
         let mut expose = false;
         let mut no_expose = false;
@@ -989,7 +992,7 @@ impl<C: Core> Elab<C> {
                                 self.m.set_lctx(lctx);
                                 if let Err(e) = r {
                                     let x = self.m.st_ref().names.display(id.ident_name().unwrap_or(Name::ANON));
-                                    let msg = match e { crate::meta::Ex::Error(m) => m.to_string(), other => format!("{other:?}") };
+                                    let msg = self.ex_text(&e);
                                     return err(format!("cannot update binder annotation of variable `{x}` to instance implicit:\n{msg}"));
                                 }
                             }
@@ -1167,6 +1170,7 @@ impl<C: Core> Elab<C> {
             partial: mods.has_atom("partial"),
             nonrec: mods.has_atom("nonrec"),
             attrs,
+            doc: (mods.arg(0).nargs() > 0).then(|| mods.arg(0).arg(0)),
         };
         // Lean's `elabMutualDef` tags a `meta` or `noncomputable` definition before elaborating it.
         self.mark_compute_kind(self.decl_name, modifiers.compute_kind);
@@ -1430,7 +1434,7 @@ impl<C: Core> Elab<C> {
         }
         let checked = HeaderCheck::new(kind, &modifiers, self.level_names.clone(), self.in_example);
         self.check_def_header(&header_ref, &checked, None)?;
-        self.instance_header_reducibility(kind, decl_name, header, &modifiers.attrs);
+        self.instance_header_reducibility(kind, decl_name, header, &modifiers.attrs)?;
         // Lean's `allUserLevelNames`: the universe names once the header is elaborated.
         let user_univs = self.level_names.clone();
         // Section variables of the declaration.
@@ -1610,7 +1614,7 @@ impl<C: Core> Elab<C> {
 
     /// `pushMain` checks a theorem's type once its body and section variables have been elaborated.
     pub(super) fn check_theorem_type(&mut self, kind: DeclKind, name: Name, ty: Expr, reference: &Syntax) -> R<()> {
-        if kind != DeclKind::Theorem || self.m.is_prop(ty) {
+        if kind != DeclKind::Theorem || self.m.is_prop(ty)? {
             return Ok(());
         }
         use crate::meta::msg_data::MsgData;

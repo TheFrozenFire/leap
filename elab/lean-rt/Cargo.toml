@@ -22,6 +22,9 @@ smallvec = "1"
 # Freed objects keep their memory with a poisoned header, and reference counting, field reads, `case` and borrowed
 # parameters check that the objects they touch are live (a violation raises SIGSEGV for the frame report).
 rc-check = []
+# Free-list integrity: a freed small cell holds a check word and a fill pattern, and freeing a cell that holds them (a
+# double free) or taking one from a free list that no longer does (a write to a freed cell) reports it and aborts.
+heap-check = []
 
 [profile.release]
 debug = 1

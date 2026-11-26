@@ -69,6 +69,8 @@ table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 th, td { text-align: left; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--grid); }
 th { color: var(--ink-2); font-weight: 500; }
 td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+td.agent { max-width: 300px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+td.n, th.n { white-space: nowrap; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 a { color: var(--ink); }
 </style>
@@ -92,6 +94,9 @@ a { color: var(--ink); }
 
   <h2 id="kernel">Kernel</h2>
   <div class="grid" id="kernel-grid"></div>
+
+  <h2 id="agents">Agents</h2>
+  <div class="grid" id="agents-grid"></div>
 </main>
 <script>
 'use strict';
@@ -447,6 +452,39 @@ function render() {
   c = card(kg, 'Kernel Arena, Mathlib: stock ÷ checker', 'Stock\'s instructions on the arena leaderboard over each checker\'s; higher is faster.');
   lineChart(c, arenaRows.map(r => ({ ...r, values: Object.fromEntries(AC.slice(0, 3).map(s => [s.key, r.values[s.key] && r.values.official ? r.values.official / r.values[s.key] : null])) })),
     AC.slice(0, 3), ratio);
+
+  // Agents: model time over wall time, the share of time agents spend generating or writing, per team and hour.
+  const ag = document.getElementById('agents-grid'); ag.replaceChildren();
+  const H = DATA.agents || [];
+  const teams = [{ key: 'leap', name: 'Leap', color: '--s1' }, { key: 'kernel', name: 'Leap kernel', color: '--s2' }];
+  const secs = s => Object.values(s.seconds).reduce((a, x) => a + x, 0);
+  const teamShare = (sessions, team) => { const t = sessions.filter(s => s.team === team); const w = t.reduce((a, s) => a + secs(s), 0);
+    return w ? 100 * t.reduce((a, s) => a + s.seconds.model, 0) / w : null; };
+  c = card(ag, 'Model time ÷ wall time', 'Each team\'s agents together, per hour.');
+  lineChart(c, H.map(r => ({ t: Date.parse(r.run), label: `${new Date(r.run).getHours()}:00`, values: Object.fromEntries(teams.map(s => [s.key, teamShare(r.sessions, s.key)])),
+    note: Object.fromEntries(teams.map(s => [s.key, `${r.sessions.filter(x => x.team === s.key).length} agents`])) })), teams, { min: 0, value: pct, tick: v => v + '%' });
+  if (H.length) {
+    c = card(ag, 'Per agent', 'Model time ÷ wall time in the latest hour and today, and today\'s wall time.');
+    const latest = H[H.length - 1], midnight = new Date(); midnight.setHours(0, 0, 0, 0);
+    const day = new Map();
+    for (const r of H.filter(r => Date.parse(r.run) >= midnight.getTime())) for (const s of r.sessions) {
+      const d = day.get(s.id) || { session: s.session, team: s.team, model: 0, wall: 0 };
+      d.model += s.seconds.model; d.wall += secs(s); day.set(s.id, d);
+    }
+    const now = new Map(latest.sessions.map(s => [s.id, s]));
+    const t = el('table', {}, el('div', { class: 'scroll' }, c)), hr = el('tr', {}, el('thead', {}, t));
+    for (const [x, n] of [['agent', 0], ['latest hour', 1], ['today', 1], ['wall h today', 1]]) el('th', n ? { class: 'n' } : {}, hr, x);
+    const body = el('tbody', {}, t);
+    for (const team of teams) {
+      el('th', { colspan: 4, style: 'padding-top:10px' }, el('tr', {}, body), team.name);
+      for (const [id, d] of [...day].filter(([, d]) => d.team === team.key).sort((a, b) => b[1].wall - a[1].wall)) {
+      const tr = el('tr', {}, body), s = now.get(id);
+      el('td', { class: 'agent', title: d.session }, tr, d.session);
+      el('td', { class: 'n' }, tr, s ? pct(100 * s.seconds.model / secs(s)) : '');
+      el('td', { class: 'n' }, tr, pct(100 * d.model / d.wall)); el('td', { class: 'n' }, tr, fmt(d.wall / 3600, 1));
+      }
+    }
+  }
 }
 
 function rangeButtons() {

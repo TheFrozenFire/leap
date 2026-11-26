@@ -55,6 +55,9 @@ vm_state() { bo info "$1" | jq -r .sandbox.state; }
 # REMOTE_TYPE=xlarge on a `worker-xl`), or are the validation's parts (`validate`) or the kernel session's Lake builds
 # (`kernel`: each runs a Lean process per core, and two builds together overran the VM's memory cap).
 role_slots() { case $1 in shared) echo 1 2 ;; *) echo 0 ;; esac; }
+# vm_slots ID: the slots of VM ID, its own role's (pool.tsv's second column): a VM serving another role besides its own
+# (a validation xlarge serving shared jobs) runs that role's jobs one at a time, in its own slots.
+vm_slots() { role_slots "$(awk -v id="$1" '$1 == id {print $2; exit}' "$R/pool.tsv")"; }
 
 # The host's slots in the pool (ids host-*): each runs one job in place on the host, in a slice with a memory cap, so
 # that the host's own sessions keep room: host-1 and host-2 for compile checks (role `check`, remote-run's
@@ -78,6 +81,34 @@ host_run() {
     LEAN_NUM_THREADS="$(host_jobs "$slot")" CARGO_BUILD_JOBS="$(host_jobs "$slot")" \
     /usr/bin/systemd-run --user --scope -q --collect --unit="remote-$slot-$$-$(date +%s%N)" --slice="$(host_slice "$slot")" -p MemoryMax="$(host_memory "$slot")" \
     -p MemorySwapMax=0 "$@"
+}
+
+# shared_roots ID: what of the shared data (paths under ~/code/leap-scratch) VM ID gets: every top-level directory
+# shared.filter names, or the entries $R/shared-roots/ID lists under those (a worker's VM, whose land reads a few of
+# them, and whose disk has no room for the rest): a top-level directory, or a path below one, synced alone.
+shared_roots() {
+  local all e
+  all=$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u)
+  if [ -s "$R/shared-roots/$1" ]; then
+    while read -r e; do [ -n "$e" ] && grep -qxF "${e%%/*}" <<< "$all" && echo "$e"; done < "$R/shared-roots/$1"
+  else
+    echo "$all"
+  fi
+}
+
+# of_roots ID: of the paths on stdin, those outside the shared data and those within VM ID's shared roots.
+of_roots() {
+  local roots e r
+  roots=$(shared_roots "$1")
+  tr ' ' '\n' | while read -r p; do
+    [ -n "$p" ] || continue
+    case $p in
+      /home/agent/code/leap-scratch/*/*)
+        r=${p#/home/agent/code/leap-scratch/}
+        while read -r e; do [ "$r" = "$e" ] || [[ $r == "$e"/* ]] && { echo "$p"; break; }; done <<< "$roots" ;;
+      *) echo "$p" ;;
+    esac
+  done
 }
 
 # seed_paths ROLE: what a VM of ROLE must have on its disk: the leap clone and the toolchains, and the shared data
@@ -122,25 +153,41 @@ vm_up() {
   # A resumed VM downloads its disk in the background and swaps directories in place when done, under any job working
   # in them: until then (the home directory is not yet on the local disk) it takes no job.
   missing=$(vm_ssh "$id" "[ \$(stat -f -c %T /home/agent) = ext2/ext3 ] || echo 'its disk (still downloading)'
-    for f in $(seed_paths "$role" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") ||
+    for f in $(seed_paths "$role" | of_roots "$id" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") ||
     { say "$id: no ssh for the seed check"; return 1; }
   [ -z "$missing" ] || { say "$id is not seeded: missing $(echo $missing)"; return 1; }
-  # A build or job the slot's previous lease left running (its remote-run went away, or lost the connection) stops
-  # first: it would compete with this one, and the setup's disk trim may remove what it uses.
-  vm_ssh "$id" "for J in /home/agent/.remote-jobs/slot-${LEASE_SLOT:-0}/build /home/agent/.remote-jobs/slot-${LEASE_SLOT:-0}/current; do
-    [ ! -s \$J/pgid ] || [ -e \$J/status ] || kill -- -\$(cat \$J/pgid) 2> /dev/null || true; done" ||
-    { say "$id: no ssh to stop the slot's previous job"; return 1; }
-  # A shared VM's other slots may be setting it up too.
-  (flock 9 && vm_prepare_disk "$id" "$role") 9>> "$R/lock/$id.setup" || return 1
+  # A build or job a lease left running (its remote-run went away, or lost the connection) stops first, on this slot and
+  # on the VM's slots no lease holds (their locks held meanwhile): it would compete with this one, it may be of this
+  # job's checkout, whose tree this job's sync rewrites, and the setup's disk trim may remove what it uses.
+  local s lock fd free=${LEASE_SLOT:-0} held=()
+  for s in $(if [ -n "${REMOTE_VM:-}" ]; then echo "$OWN_SLOTS"; else vm_slots "$id"; fi); do
+    [ "$s" != "${LEASE_SLOT:-0}" ] || continue
+    lock=$R/lock/$id
+    [ "$s" = 0 ] || lock+=.$s
+    exec {fd}>> "$lock"
+    if flock -n "$fd"; then free+=" $s"; held+=("$fd"); else exec {fd}>&-; fi
+  done
+  vm_ssh "$id" "for s in $free; do for J in /home/agent/.remote-jobs/slot-\$s/build /home/agent/.remote-jobs/slot-\$s/current; do
+    [ ! -s \$J/pgid ] || [ -e \$J/status ] || kill -- -\$(cat \$J/pgid) 2> /dev/null || true; done; done" ||
+    { say "$id: no ssh to stop the slots' previous jobs"; for fd in "${held[@]}"; do exec {fd}>&-; done; return 1; }
+  for fd in "${held[@]}"; do exec {fd}>&-; done
+  # A shared VM's other slots may be setting it up too. A worker's own VM (REMOTE_VM) gets the job environment only: its
+  # disk and checkouts are the worker's.
+  if [ -n "${REMOTE_VM:-}" ]; then
+    vm_ssh "$id" "OWN=1 CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
+      { say "$id: vm-setup.sh failed"; return 1; }
+  else
+    (flock 9 && vm_prepare_disk "$id" "$role") 9>> "$R/lock/$id.setup" || return 1
+  fi
   # What a job runs must run: the toolchains' commands, and for the roles with the shared data Mathlib's builds.
   missing=$(vm_ssh "$id" ". /home/agent/.remote-env && cd /home/agent/code/leap/elab/lean-meta && for c in lake lean cargo rustc; do \$c --version > /dev/null 2>&1 || echo \$c; done
-    for f in $(ready_paths "$role" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") || { say "$id: no ssh for the check after setup"; return 1; }
+    for f in $(ready_paths "$role" | of_roots "$id" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") || { say "$id: no ssh for the check after setup"; return 1; }
   [ -z "$missing" ] || { say "$id is not ready after setup: $(echo $missing)"; return 1; }
 }
 
 # vm_prune_worktrees ID: remove VM ID's checkouts whose path no longer exists on the host (nothing runs in them again,
 # and their builds take most of a disk): the worktrees of its clone, which remote-run makes at the callers' paths, and
-# the directories under ~/kp-wt.
+# the directories under ~/kp-wt. The validation's own checkout on the VM (~/validate/tree) has no host path and stays.
 vm_prune_worktrees() {
   local id=$1 checkouts p gone=()
   # Another slot's job may have made a checkout on the VM alone (a same-VM A/B's base): pruning waits for a VM no other
@@ -149,7 +196,7 @@ vm_prune_worktrees() {
   checkouts=$(vm_ssh "$id" 'git -C /home/agent/code/leap worktree list --porcelain | sed -n "s/^worktree //p"
       ls -d /home/agent/kp-wt/*/ 2> /dev/null | sed "s|/\$||"') || { say "$id: could not list its checkouts"; return 1; }
   for p in $checkouts; do
-    case $p in /home/agent/code/leap) ;; /home/agent/?*) [ -e "$p" ] || gone+=("$p") ;; esac
+    case $p in /home/agent/code/leap | /home/agent/validate/tree) ;; /home/agent/?*) [ -e "$p" ] || gone+=("$p") ;; esac
   done
   [ "${#gone[@]}" = 0 ] || vm_ssh "$id" "rm -rf -- $(printf '%q ' "${gone[@]}") && git -C /home/agent/code/leap worktree prune" ||
     { say "$id: could not remove its checkouts of deleted worktrees"; return 1; }
@@ -195,7 +242,7 @@ vm_setup() {
   # On a VM of several slots, another slot's job may be running: the trim then leaves what its lease uses (vm-setup.sh,
   # from the slots' lease marks).
   ! vm_busy "$id" || busy=1
-  vm_ssh "$id" "BUSY=$busy SLOT=${LEASE_SLOT:-0} FLOOR=$(lease_min_gb "$id") SHARED_ROOTS='$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | tr '\n' ' ')' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
+  vm_ssh "$id" "BUSY=$busy SLOT=${LEASE_SLOT:-0} FLOOR=$(lease_min_gb "$id") SHARED_ROOTS='$(shared_roots "$id" | tr '\n' ' ')' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
     { say "$id: vm-setup.sh failed"; return 1; }
   vm_disk_has_room "$id"
 }
@@ -203,7 +250,7 @@ vm_setup() {
 # lease_min_gb ID: the disk a lease of VM ID needs free, in GB: a whole-VM job's builds and outputs (a validation
 # lane's take about 25 GB), a slot's on a shared VM, whose other slot's job writes its outputs meanwhile, or a kernel
 # job's (a focused Lake build of the proof; the kernel session's cache and checkouts fill the rest of the disk).
-lease_min_gb() { case $(awk -v id="$1" '$1 == id {print $2; exit}' "$R/pool.tsv") in shared|kernel) echo 25 ;; *) echo 35 ;; esac; }
+lease_min_gb() { case $(awk -v id="$1" '$1 == id {print $2; exit}' "$R/pool.tsv") in shared|kernel) echo 25 ;; *) echo 40 ;; esac; }
 
 vm_disk_has_room() {
   local id=$1 free min
@@ -267,6 +314,8 @@ lease_up() {
     vm_up "$LEASED" "$1" || status=$?
     [ "$status" != 0 ] || return 0
     exec {LEASE_FD}>&-
+    lease_key_release
+    [ -z "${REMOTE_VM:-}" ] || { say "$LEASED (REMOTE_VM) did not come up"; return 1; }
     if ! boat_answers; then
       say "the Boat API does not answer; waiting two minutes"
       sleep 120
@@ -364,6 +413,9 @@ vm_release() {
   ! is_host "$1" || return 0
   lease_log release "$1" "${LEASE_SLOT:-0}"
   vm_ssh "$1" "rm -f /home/agent/.remote-jobs/slot-${LEASE_SLOT:-0}/lease" 2> /dev/null || true
+  # A worker's own VM (REMOTE_VM), and a VM taken out of the pool while leased (given to a worker), keep their disk.
+  [ -z "${REMOTE_VM:-}" ] || return 0
+  awk -v id="$1" '$1 == id {f = 1} END {exit !f}' "$R/pool.tsv" || return 0
   (flock 9 && { vm_disk_has_room "$1" 2> /dev/null || vm_setup "$1" || say "could not trim the disk of $1"; }) 9>> "$R/lock/$1.setup"
 }
 
@@ -414,13 +466,48 @@ priority_waiting_for_slot() {
   return 1
 }
 
+# lease_key_release: give up the VM's lock for the lease's checkout (lease's LEASE_KEY_FD), if it holds one.
+lease_key_release() {
+  [ -z "${LEASE_KEY_FD:-}" ] || exec {LEASE_KEY_FD}>&-
+  LEASE_KEY_FD=
+}
+
+# The slots of a worker's own VM (REMOTE_VM): its jobs of different checkouts run side by side.
+OWN_SLOTS="1 2 3 4 5 6 7 8"
+
+# lease_own KEY: lease a slot of the caller's own VM REMOTE_VM, outside the pool, for KEY, waiting while KEY holds one
+# there already (lease's lock for KEY) or all its slots are leased. Sets what lease sets.
+lease_own() {
+  local key=$1 slot waited=
+  mkdir -p "$R/lock/checkout"
+  exec {LEASE_KEY_FD}>> "$R/lock/checkout/$REMOTE_VM.$key"
+  flock "$LEASE_KEY_FD"
+  while :; do
+    for slot in $OWN_SLOTS; do
+      exec {LEASE_FD}>> "$R/lock/$REMOTE_VM.$slot"
+      if flock -n "$LEASE_FD"; then
+        LEASED=$REMOTE_VM LEASE_SLOT=$slot
+        lease_log lease "$REMOTE_VM" "$slot" own "$key"
+        return 0
+      fi
+      exec {LEASE_FD}>&-
+    done
+    [ -n "$waited" ] || { say "all slots of $REMOTE_VM are leased; waiting"; waited=1; }
+    sleep 10
+  done
+}
+
 # lease ROLE KEY: take a slot of a VM of ROLE for KEY (a checkout, a validation lane), waiting while all are leased.
 # KEY's home VM comes first, so its builds and caches stay warm on one VM; a new KEY gets the VM that is home to the
-# fewest keys. While the home is full, the free VM that is home to the fewest keys stands in. Sets LEASED (the VM's
-# id) and LEASE_SLOT (one of role_slots), and keeps the slot's lock on descriptor LEASE_FD
-# until the process exits.
+# fewest keys. While the home is full, the free VM that is home to the fewest keys stands in. A VM where KEY holds a
+# lease already is not leased for KEY again: both jobs would use the one checkout at KEY's path on the VM, each sync
+# rewriting the other's tree. Sets LEASED (the VM's id) and LEASE_SLOT (one of vm_slots), and keeps the slot's lock
+# on descriptor LEASE_FD and the VM's lock for KEY (lock/checkout/ID.KEY) on LEASE_KEY_FD until the process exits.
 lease() {
   local role=$1 key=$2 home id ids waited= mark= since=$SECONDS
+  LEASE_KEY_FD=
+  # A compile check runs on a host slot whatever VM the job's other runs use.
+  [ -z "${REMOTE_VM:-}" ] || [ "$role" = check ] || { lease_own "$key"; return; }
   # A priority lease (REMOTE_PRIORITY=1, for jobs others wait on, such as shared-data regeneration) marks itself as
   # waiting; ordinary leases of the role hold back while a live one waits, and one that has waited an hour becomes a
   # priority lease itself, so that a steady stream of priority jobs cannot hold it back for ever.
@@ -446,7 +533,7 @@ lease() {
     if [ -z "$home" ] || ! pool "$role" | grep -qx "$home"; then
       home=$(homes "$role" | grep -v '^host-' | head -1 || true)
       [ -n "$home" ] || home=$(pool "$role" | head -1)
-      [ -n "$home" ] || { say "no VM of role $role in $R/pool.tsv"; return 1; }
+      [ -n "$home" ] || { say "no VM of role $role in $R/pool.tsv: the pool serves the lanes; run your jobs on your own VM with REMOTE_VM=ID (WORKER-RULES.md, 'Your VM')"; return 1; }
       echo "$home" > "$R/affinity/$key"
     fi
     # The host's slots first (no VM to pay for or wait on), then the key's home VM, then the others.
@@ -470,7 +557,13 @@ lease() {
         priority_waiting "$(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv")"; then
         continue
       fi
-      for slot in $(role_slots "$role"); do
+      # A host slot runs in the caller's checkout itself.
+      if ! is_host "$id"; then
+        mkdir -p "$R/lock/checkout"
+        exec {LEASE_KEY_FD}>> "$R/lock/checkout/$id.$key"
+        flock -n "$LEASE_KEY_FD" || { lease_key_release; continue; }
+      fi
+      for slot in $(vm_slots "$id"); do
         lock=$R/lock/$id
         [ "$slot" = 0 ] || lock+=.$slot
         exec {LEASE_FD}>> "$lock"
@@ -485,18 +578,20 @@ lease() {
         fi
         exec {LEASE_FD}>&-
       done
+      lease_key_release
     done
     [ -n "$waited" ] || { say "all $role VMs are leased; waiting"; waited=1; }
     sleep 10
   done
 }
 
-# sync_shared ID GENERATION: the VM's copy of the shared data made generation GENERATION's (a no-op when it is already),
+# sync_shared ID GENERATION: the VM's copy of the shared data (its shared_roots) made generation GENERATION's (a no-op
+# when it is already),
 # or with GENERATION `live` the host's working copy's (a regeneration's own jobs read what it has written so far).
 sync_shared() {
   local id=$1 gen=$2 src synced
   # A VM's copy is of a generation through a filter: a checkout whose shared.filter names other roots syncs again.
-  synced="$gen $(sha256sum < "$REMOTE_DIR/shared.filter" | cut -c1-16)"
+  synced="$gen $(sha256sum < "$REMOTE_DIR/shared.filter" | cut -c1-16) $(shared_roots "$id" | paste -sd,)"
   if [ "$gen" = live ]; then src=$HOME/code/leap-scratch; else
     [ "$(cat "$R/shared/$id" 2>/dev/null)" != "$synced" ] || return 0
     src=$GENERATIONS/$gen
@@ -506,9 +601,9 @@ sync_shared() {
   # time: sshd drops new connections at random beyond ten being set up at once.
   rm -f "$R/shared/$id"
   local missing
-  missing=$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | while read -r root; do [ -e "$src/$root" ] || echo "$root"; done)
+  missing=$(shared_roots "$id" | while read -r root; do [ -e "$src/$root" ] || echo "$root"; done)
   [ -z "$missing" ] || { say "generation $gen has no $(echo $missing), which this checkout's shared.filter names: merge main"; return 1; }
-  sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u |
+  shared_roots "$id" |
     (cd "$src" && xargs -P 6 -I{} rsync -e "ssh -F $R/ssh/$id -o ControlPath=none" -aHR --chmod=u+w --delete --no-owner \
       --no-group --filter="merge $REMOTE_DIR/shared.filter" "./{}" "$id:/home/agent/code/leap-scratch/") || return 1
   echo "$synced" > "$R/shared/$id"
@@ -628,12 +723,15 @@ shared_gc() {
   # Only generations older than the current one go: a newer one is being published.
   cur=$(shared_generation)
   keep=" "
-  pending=$(cat "$R/deps-pending" 2>/dev/null || true)
-  if [ -n "$pending" ] && [ -f "$pending/generation" ]; then keep+="$(cat "$pending/generation") "; fi
+  for f in "$R"/deps-pending/*; do
+    pending=$(cat "$f" 2>/dev/null || true)
+    if [ -n "$pending" ] && [ -f "$pending/generation" ]; then keep+="$(cat "$pending/generation") "; fi
+  done
   for f in "$R"/pins/*; do
     [ -e "$f" ] || continue
     pid=${f##*/}
-    if kill -0 "$pid" 2> /dev/null; then keep+="$(cat "$f") "; else rm -f "$f"; fi
+    # A pin goes when its process unpins, which may be between the two lines.
+    if kill -0 "$pid" 2> /dev/null; then keep+="$(cat "$f" 2> /dev/null || true) "; else rm -f "$f"; fi
   done
   for d in "$GENERATIONS"/*; do
     n=${d##*/}

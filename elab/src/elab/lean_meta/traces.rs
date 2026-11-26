@@ -355,10 +355,10 @@ impl<C: Core> Elab<C> {
             let copied = captured.objects.copy(rt, unsafe { Ref::from_raw(value.0) })
                 .map(|copy| captured.entries.push(env::State(copy.into_raw())));
             rt.elab().traces.0 = Some(captured);
-            copied
+            copied.map_err(crate::meta::Ex::trap)
         });
         drop(meta);
-        result.map_err(|Trap(s)| crate::meta::Ex::error(s))
+        result
     }
 
     /// Lean's `addTraceAsMessages` at the end of an `elabCommand`: the traces of the innermost open trace node's
@@ -386,6 +386,6 @@ impl<C: Core> Elab<C> {
             rt.call_borrowing(f, &[spec as u64, entries.0 as u64, bx(0) as u64])
         });
         drop(meta);
-        result.map(drop).map_err(|Trap(s)| crate::meta::Ex::error(s))
+        result.map(drop)
     }
 }

@@ -530,14 +530,16 @@ pub struct Exts {
     extra_owners: FxHashMap<NameKey, usize>,
     /// The build modules whose IR (`declMapExt` entries) declares each name, in the order they were added.
     build_ir_owners: FxHashMap<NameKey, Vec<ModuleId>>,
+    /// The IR declarations the build's finished modules export, by name.
+    build_ir: FxHashMap<String, State>,
     /// Changes of `build_ir_owners` and of the modules' headers, which `lean_module_idx` answers from.
     owners_revision: usize,
     /// `lean_module_idx`'s answers by native name, with the module, view and owners revision they hold for.
     module_idx_memo: Option<ModuleIdxMemo>,
-    /// The position of each module in the current view's build modules (`project`), for the view it was made of.
-    project_rank: Option<(crate::shared::Shared<Vec<(ModuleId, bool)>>, FxHashMap<ModuleId, usize>)>,
     /// The current view's IR extension states (`irBaseExts`), by module and extension index.
     ir_states: FxHashMap<(u32, usize), State>,
+    /// The current module's sources of its IR extension states (`ir_sources`), with the owners revision they hold for.
+    ir_sources: Option<std::rc::Rc<IrSources>>,
     server_states: FxHashMap<(Name, usize, OLeanLevel), State>,
     /// Immutable image entries by physical `ModuleData` root, shared between module views.
     server_images: FxHashMap<usize, FxHashMap<String, O>>,
@@ -612,8 +614,6 @@ pub struct Exts {
     dependency_states: FxHashMap<(usize, usize), O>,
     /// Arbitrary import folds can depend on module indices and the importing environment.
     imported_states: FxHashMap<(u32, usize), State>,
-    /// The IR declarations the build's finished modules export, by name.
-    build_ir: FxHashMap<String, State>,
     /// The current module's constants at an epoch as a `PersistentHashMap` (`SMap.map₂`), for the last epoch and native
     /// index revision asked.
     module_constant_map: Option<(u32, usize, usize, State)>,
@@ -662,6 +662,9 @@ pub struct Exts {
     module_entries: FxHashMap<String, [FxHashMap<String, O>; 3]>,
     /// The entries each build module's `.ir` holds, by extension name.
     module_ir_entries: FxHashMap<String, FxHashMap<String, O>>,
+    /// The content hash of each build module's entries (its artifact's section), which its precompiled library is kept
+    /// by.
+    module_entries_content: FxHashMap<String, [u8; 32]>,
     /// The import layer of the dependencies and the current module's imports among the build's modules, for
     /// extensions without records.
     entries_layer: usize,
@@ -697,8 +700,9 @@ pub struct Exts {
     /// Changes of `retired`, which the views made from it follow.
     retired_revision: usize,
     /// Extension states with the retired records an epoch sees (`retired_view`), by extension index and epoch: the
-    /// module state they were made from, the `retired` revision, and the state.
-    retired_views: FxHashMap<(usize, usize), (usize, usize, State)>,
+    /// module state they were made from (held, so that it is the same state while the entry lasts), the `retired`
+    /// revision, and the state.
+    retired_views: FxHashMap<(usize, usize), (State, usize, State)>,
     /// The constants of discarded native branches (an `example`'s) by name, each with the branch's constants epoch and
     /// its private and public forms: the environments that saw the branch keep them (`retire_discarded`).
     discarded: FxHashMap<u32, Vec<(usize, [Option<State>; 2])>>,
@@ -1298,6 +1302,12 @@ fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<St
     unsafe { *ctor_scalar(d, 5, 0) = is_module as u8 };
     let d = State(d);
     rt.host.exts.build_data.insert((m.0, private), d.clone());
+    // A module Lake precompiles runs from its native code in its importers.
+    if let (Some(decls), Some(&content)) = (module_ir_entries(rt, &text, "Lean.IR.declMapExt"), rt.host.exts.module_entries_content.get(&text)) {
+        let n = lean_name(&mut rt.host, m);
+        super::precompiled::load(rt, &text, n, decls, content);
+        dec(n);
+    }
     Ok(d)
 }
 
@@ -2484,13 +2494,13 @@ fn retired_view<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: State, seen: usize) -> 
     let Some(&(p, _)) = rt.host.exts.applied.get(&i) else { return Ok(s) };
     let exts = &rt.host.exts;
     let revision = exts.retired_revision;
-    if let Some((from, made, view)) = exts.retired_views.get(&(i, seen)) && *from == s.0 as usize && *made == revision {
+    if let Some((from, made, view)) = exts.retired_views.get(&(i, seen)) && from.0 == s.0 && *made == revision {
         return Ok(view.clone());
     }
     let mut visible: Vec<std::rc::Rc<super::Logged>> = exts.retired.iter()
         .filter(|r| r.epochs.iter().any(|&e| exts.sees_epoch(seen, e))).map(|r| r.record.clone()).collect();
     if visible.is_empty() {
-        rt.host.exts.retired_views.insert((i, seen), (s.0 as usize, revision, s.clone()));
+        rt.host.exts.retired_views.insert((i, seen), (s.clone(), revision, s.clone()));
         return Ok(s);
     }
     visible.sort_by_key(|r| r.id);
@@ -2515,7 +2525,7 @@ fn retired_view<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: State, seen: usize) -> 
         inc(imported);
         State(mk(0, &[imported, st], 0))
     };
-    rt.host.exts.retired_views.insert((i, seen), (s.0 as usize, revision, view.clone()));
+    rt.host.exts.retired_views.insert((i, seen), (s.clone(), revision, view.clone()));
     Ok(view)
 }
 
@@ -3241,10 +3251,7 @@ fn module_idx_of<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O, c: Name) -> R<O
         // An auxiliary declaration of the compiler: the module whose IR has it (`extraConstNames`).
         None => match extra_owner(rt, n) {
             Some(i) => Some(i),
-            None => {
-                let owner = build_ir_owner(rt, n).map(|m| rt.elab().m.st().names.of(&m));
-                return Ok(owner.and_then(|m| rt.host.exts.headers[&module.0].by_native_module.get(&m).copied()));
-            }
+            None => return Ok(build_ir_owner(rt, module, n)),
         },
     };
     let r = i.and_then(|i| rt.host.exts.headers[&module.0].image_pos.get(&i).copied());
@@ -3264,17 +3271,13 @@ pub fn is_build_constant<C: Core>(rt: &mut Rt<H<C>>, n: O) -> bool {
     }
 }
 
-/// The build module among the current module's imports whose IR declares `n` (a Lean name, borrowed).
-fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<String> {
-    let exts = &mut rt.host.exts;
-    let owners = exts.build_ir_owners.get(&NameKey(n))?;
-    if exts.project_rank.as_ref().is_none_or(|(view, _)| !crate::shared::Shared::ptr_eq(view, &exts.project)) {
-        let rank = exts.project.iter().enumerate().map(|(k, &(m, _))| (m, k)).rev().collect();
-        exts.project_rank = Some((exts.project.clone(), rank));
-    }
-    let rank = &exts.project_rank.as_ref().expect("the view's module ranks").1;
-    let owner = *owners.iter().filter(|m| rank.contains_key(m)).min_by_key(|m| rank[m])?;
-    Some(exts.module_name(owner).to_string())
+/// The position among module `module`'s imports of the first build module whose IR declares `n` (a Lean name,
+/// borrowed).
+fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O) -> Option<usize> {
+    let owners: Vec<String> = rt.host.exts.build_ir_owners.get(&NameKey(n))?.iter().map(|&m| rt.host.exts.module_name(m).to_string()).collect();
+    let owners: Vec<Name> = owners.iter().map(|m| rt.elab().m.st().names.of(m)).collect();
+    let header = &rt.host.exts.headers[&module.0];
+    owners.iter().filter_map(|m| header.by_native_module.get(m).copied()).min()
 }
 
 /// The image whose IR lists `n` (a Lean name, borrowed) among its `extraConstNames`, the first in the images' order.
@@ -3438,10 +3441,7 @@ fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], op: crate::kernel::Op) ->
         Ok(crate::kernel::Answer::Whnf(e)) => mk(1, &[expr(&mut rt.host, e).into_raw()], 0) as u64,
         Ok(crate::kernel::Answer::IsDefEq(b)) => mk(1, &[bx(usize::from(b))], 0) as u64,
         Err(e) => {
-            let text = match e {
-                crate::meta::Ex::Error(s) => s.into_text(),
-                e => format!("{e:?}"),
-            };
+            let text = super::messages::ex_text(rt, &e);
             let ex = super::kernel_exception::exception_object(rt, None, &text)?;
             mk(0, &[ex], 0) as u64
         }
@@ -4310,6 +4310,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
 /// Imported extension states and constants share their import layers; declaration-local extension versions and
 /// temporary constants belong to this view.
 pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: &[(String, bool)]) {
+    rt.host.exts.epochs.begin_module();
     rt.host.exts.diagnostic_env = None;
     module_indices(rt);
     let mut visible = FxHashMap::default();
@@ -4871,8 +4872,10 @@ pub fn build_imports<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Vec<String>>
     Ok(builds.into_iter().map(|n| lean_rt::name::name_string(lean_name(&mut rt.host, n))).collect())
 }
 
-/// Take what build module `module` exports (the mapped result of `module_export`) for its importers.
-pub fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) {
+/// Take what build module `module` exports (the mapped result of `module_export`, of content hash `content`) for its
+/// importers.
+pub fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O, content: [u8; 32]) {
+    rt.host.exts.module_entries_content.insert(module.to_string(), content);
     super::drop_records(module);
     forget_record_entries(rt);
     index_module_entries(rt, module, root);
@@ -4913,9 +4916,9 @@ pub fn add_stand_in_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) {
     index_module_entries(rt, module, root);
 }
 
-/// Build module `module`'s IR entries (by extension) for its importers. Its IR declarations are also found by name,
-/// for the interpreter of a module that has `module` only in its IR closure: one that reaches it through a private
-/// import of a `meta import`ed module, which Lean's import loads at the IR phase only.
+/// Build module `module`'s IR entries (by extension) for its importers, and the owners of its IR declarations' names.
+/// Its IR declarations are also found by name, for the interpreter running a closure that an earlier module's
+/// initializers registered in the build's process ([`build_ir_decl`]).
 fn add_module_ir<C: Core>(rt: &mut Rt<H<C>>, module: &str, entries: FxHashMap<String, O>) {
     let id = rt.host.exts.intern_module(module);
     if let Some(&decls) = rt.host.exts.module_ir_entries.get(module).and_then(|old| old.get("Lean.IR.declMapExt")) {
@@ -4935,6 +4938,13 @@ fn add_module_ir<C: Core>(rt: &mut Rt<H<C>>, module: &str, entries: FxHashMap<St
     }
     rt.host.exts.module_ir_entries.insert(module.to_string(), entries);
     rt.host.exts.owners_revision += 1;
+}
+
+/// Run the Lean function `f` of an `IO` (`EStateM`) type on `args`: its value (owned), or its `IO.Error` as a trap
+/// naming `what`. Host code reads a Lean IO function's result only through this, never the result's fields.
+pub(super) fn call_io<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64], what: &str) -> R<O> {
+    let out = rt.call(f, args)? as O;
+    est_value(rt, out, what)
 }
 
 /// The value of an `IO` result (consumed), or a trap with its error.
@@ -4973,37 +4983,19 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     }
     let Some(p) = persistent_ext(rt, i)? else { return trap("IR extension state of an extension that is not persistent") };
     let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
-    // `ImportedModule.irData?`: a module's `.ir` when the import needs its IR (reached through a `meta` import,
-    // imported with `import all`, or imported by a file that is not a `module`, which imports at the private level),
-    // else its exported data; a file that is not a `module` has no `.ir` and gives its data. Lean's `mkIRData` makes
-    // the `.ir` of the IR declarations, initializers and package names (`exportIREntries`) alone, so other extensions
-    // have no entries in it. Without a header every module's IR is imported.
-    let ir_modules: Option<FxHashSet<String>> = rt.elab().m.module_header(module).filter(|h| h.is_module).map(|h| {
-        let names = &rt.elab().m.st_ref().names;
-        h.modules.iter().filter(|(_, e)| e.needs_ir_trans || e.import_all).map(|(n, _)| names.display(*n).to_string()).collect()
-    });
-    let needs_ir = |text: &str| ir_modules.as_ref().is_none_or(|s| s.contains(text));
+    let sources = ir_sources(rt, module)?;
     let mut build = FxHashMap::default();
-    for (m, _) in rt.host.exts.project.clone().iter().copied() {
-        let text = rt.host.exts.module_name(m).to_string();
-        let n = rt.elab().m.st().names.of(&text);
-        let is_module = rt.elab().m.module_imports(n).is_some_and(|(is_module, _)| is_module);
-        let es = if !needs_ir(&text) {
-            module_entries(rt, m, false, &name)
-        } else if !is_module {
-            module_entries(rt, m, true, &name)
-        } else {
-            module_ir_entries(rt, &text, &name).unwrap_or_else(empty_array_literal)
+    for (m, text, source) in &sources.build {
+        let es = match source {
+            BuildIr::Exported => module_entries(rt, *m, false, &name),
+            BuildIr::Data => module_entries(rt, *m, true, &name),
+            BuildIr::Ir => module_ir_entries(rt, text, &name).unwrap_or_else(empty_array_literal),
         };
-        build.insert(text, es);
+        build.insert(text.clone(), es);
     }
     let image_table = image_entry_table(rt, i, &name)?;
-    // The images whose IR the module imports, and those that can have entries: theirs, and those of the data.
-    let ir_images: Option<FxHashSet<usize>> = ir_modules.as_ref().map(|texts| {
-        let indices = module_indices(rt);
-        texts.iter().filter_map(|text| indices.get(text).copied()).collect()
-    });
-    let present: Vec<usize> = match &ir_images {
+    let ir_images = &sources.ir_images;
+    let present: Vec<usize> = match ir_images {
         Some(images) => image_table.present().iter().copied().chain(images.iter().copied()).collect(),
         None => (0..rt.host.im.modules.len()).collect(),
     };
@@ -5014,6 +5006,56 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     let object = s.0;
     rt.host.exts.ir_states.insert((module.0, i), s);
     Ok(object)
+}
+
+/// Where a build module's entries of an IR extension state come from (`ImportedModule.irData?`): its exported data,
+/// its private data (a file that is not a `module`, which has no `.ir`), or its `.ir`.
+enum BuildIr { Exported, Data, Ir }
+
+/// What module `module`'s IR extension states take from its header, the same for every extension: each build module
+/// it imports with where its entries come from, and the images whose IR it imports (none when every module's is).
+pub(super) struct IrSources {
+    module: Name,
+    owners_revision: usize,
+    build: Vec<(ModuleId, String, BuildIr)>,
+    ir_images: Option<FxHashSet<usize>>,
+}
+
+fn ir_sources<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<std::rc::Rc<IrSources>> {
+    if let Some(s) = &rt.host.exts.ir_sources
+        && s.module == module && s.owners_revision == rt.host.exts.owners_revision
+    {
+        return Ok(s.clone());
+    }
+    // `ImportedModule.irData?`: a module's `.ir` when the import needs its IR (reached through a `meta` import,
+    // imported with `import all`, or imported by a file that is not a `module`, which imports at the private level),
+    // else its exported data; a file that is not a `module` has no `.ir` and gives its data. Lean's `mkIRData` makes
+    // the `.ir` of the IR declarations, initializers and package names (`exportIREntries`) alone, so other extensions
+    // have no entries in it. Without a header every module's IR is imported.
+    let ir_modules: Option<FxHashSet<String>> = rt.elab().m.module_header(module).filter(|h| h.is_module).map(|h| {
+        let names = &rt.elab().m.st_ref().names;
+        h.modules.iter().filter(|(_, e)| e.needs_ir_trans || e.import_all).map(|(n, _)| names.display(*n).to_string()).collect()
+    });
+    let needs_ir = |text: &str| ir_modules.as_ref().is_none_or(|s| s.contains(text));
+    // Every build module the module imports, its IR alone included: a module reached through a private import of a
+    // `meta import`ed module has no data in the importer's view, only the IR its header names.
+    let mut build = Vec::new();
+    for (src, _) in imported(rt, module)?.srcs.clone() {
+        let Src::Build(n) = src else { continue };
+        let text = rt.elab().m.st_ref().names.display(n).to_string();
+        let m = rt.host.exts.intern_module(&text);
+        let is_module = rt.elab().m.module_imports(n).is_some_and(|(is_module, _)| is_module);
+        let source = if !needs_ir(&text) { BuildIr::Exported } else if !is_module { BuildIr::Data } else { BuildIr::Ir };
+        build.push((m, text, source));
+    }
+    // The images whose IR the module imports, and those that can have entries: theirs, and those of the data.
+    let ir_images = ir_modules.as_ref().map(|texts| {
+        let indices = module_indices(rt);
+        texts.iter().filter_map(|text| indices.get(text).copied()).collect()
+    });
+    let sources = std::rc::Rc::new(IrSources { module, owners_revision: rt.host.exts.owners_revision, build, ir_images });
+    rt.host.exts.ir_sources = Some(sources.clone());
+    Ok(sources)
 }
 
 /// Lean's `setImportedEntries` leaves the extension's initial state intact and installs the
@@ -5789,8 +5831,13 @@ lean_rt::prim! {
 /// has no exported view). With `check`, the kernel checks it once (a layer, or an inductive block at once); without, it
 /// checks the published constants with the module's (our builds check every declaration). Accepted, its constants are
 /// published at a new constants epoch and the environment at that epoch is returned (one that drops it gives them up,
-/// `forget_unseen`); refused, the kernel's exception.
+/// `forget_unseen`); refused, the kernel's exception. A saved environment's value (`importEnv?`'s) takes the
+/// declaration in its own context (`realize::add_to_saved`).
 fn add_decl_to<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64> {
+    realize::add_to_saved(rt, env, |rt| add_decl_here(rt, env, d, check))
+}
+
+fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64> {
     let added: crate::meta::R<Vec<Name>> = match if is_scalar(d) { 4 } else { unsafe { tag(d) } } {
         0..=3 | 5 => {
             let aux = decode_decls(rt, d)?;
@@ -5842,10 +5889,7 @@ fn add_decl_to<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64> 
             Ok(mk(1, &[out], 0) as u64)
         }
         Err(e) => {
-            let text = match e {
-                crate::meta::Ex::Error(s) => s.into_text(),
-                e => format!("{e:?}"),
-            };
+            let text = super::messages::ex_text(rt, &e);
             let report = rt.elab().m.take_kernel_report();
             let ex = super::kernel_exception::exception_object(rt, report.as_ref(), &text)?;
             Ok(mk(0, &[ex], 0) as u64)
@@ -5861,7 +5905,7 @@ fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type's parameter count");
     };
     if let Err(e) = super::boundary::commit_command_aux(rt, a[2] as O, a[3] as O)? {
-        return super::boundary::meta_error(rt, &format!("{e:?}"));
+        return super::boundary::ex_error(rt, e);
     }
     match rt.elab().add_lean_inductive(lparams, nparams, types, unsafe_) {
         Ok(names) => {
@@ -5869,10 +5913,7 @@ fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
         }
         Err(e) => {
-            let msg = match e {
-                crate::meta::Ex::Error(s) => s.into_text(),
-                e => format!("{e:?}"),
-            };
+            let msg = super::messages::ex_text(rt, &e);
             super::boundary::meta_error(rt, &msg)
         }
     }
@@ -5902,10 +5943,7 @@ fn mk_cases_on<C: Core>(rt: &mut Rt<H<C>>, decl_name: O) -> R<u64> {
             mk(1, &[mk(1, &[v], 0)], 0) as u64
         }
         Err(e) => {
-            let msg = match e {
-                crate::meta::Ex::Error(s) => s.into_text(),
-                e => format!("{e:?}"),
-            };
+            let msg = super::messages::ex_text(rt, &e);
             mk(0, &[mk(12, &[mk_string(&msg)], 0)], 0) as u64
         }
     })
@@ -6089,7 +6127,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         // The auxiliary declarations the native elaborator made for the command's Lean code so far are in Lean's
         // environment already, as Lean's `addDecl` of an auxiliary lemma or matcher puts them there.
         if let Err(e) = super::boundary::commit_command_aux(rt, a[2] as O, state)? {
-            return super::boundary::meta_error(rt, &format!("{e:?}"));
+            return super::boundary::ex_error(rt, e);
         }
         let force = a[1] & 1 != 0;
         let env = unsafe { ctor_get(*cell_val(state), 0) };
@@ -6142,10 +6180,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             Ok(())
         })();
         if let Err(e) = result {
-            let msg = match e {
-                crate::meta::Ex::Error(s) => s.into_text(),
-                e => format!("{e:?}"),
-            };
+            let msg = super::messages::ex_text(rt, &e);
             if let Some((report, recovered)) = refused {
                 if let Some(name) = recovered {
                     added_constants(rt, &[name], state);

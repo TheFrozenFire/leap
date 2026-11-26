@@ -189,7 +189,7 @@ impl<C: Core> Elab<C> {
         let is_val = self.sym_is_val(cx.sym, e);
         Ok(or_else!(self, cx, e,
             SymRes::rfl(is_val, false),
-            |me: &mut Self, _cx: &mut SimpCx<'_, C>, e| -> R<SymRes> { Ok(SymRes::rfl(me.m.is_proof(e), false)) },
+            |me: &mut Self, _cx: &mut SimpCx<'_, C>, e| -> R<SymRes> { Ok(SymRes::rfl(me.m.is_proof(e)?, false)) },
             |me: &mut Self, cx: &mut SimpCx<'_, C>, e| me.cbv_dispatch(cbv, cx, 0, e),
             |me: &mut Self, cx: &mut SimpCx<'_, C>, e| me.cbv_pre_step(cbv, cx, e),
         ))
@@ -835,7 +835,7 @@ impl<C: Core> Elab<C> {
         let loc = self.expand_location(&stx.arg(1));
         let wildcard = if matches!(loc, super::location::Location::Wildcard) {
             let g = self.main_goal(goals)?;
-            Some(self.nondep_prop_hyps(g))
+            Some(self.nondep_prop_hyps(g)?)
         } else { None };
         self.with_location(&loc, goals, |el, hyp, gs| match hyp {
             Some(x) if wildcard.as_ref().is_some_and(|xs| !xs.iter().any(|&y|

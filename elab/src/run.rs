@@ -187,7 +187,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
                 crate::tactic_dump::terms(e);
                 let msg = match x {
                     _ if crate::stack::take_exceeded() => "declined: recursion depth".to_string(),
-                    Ex::Error(s) => s.into_text(),
+                    Ex::Error(s) => e.error_text(&s).to_owned(),
                     Ex::Postpone => "postponed".to_string(),
                     Ex::Stuck => "stuck".to_string(),
                     Ex::Internal(ex) => ex.name,

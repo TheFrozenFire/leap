@@ -134,6 +134,7 @@ pub enum Prim {
     WithOpenDecl,
     ParserOfStack,
     WithoutVerso,
+    WithSetOption(bool),
     AndThenFn,
     TakeUntilFn,
     TakeWhileFn,
@@ -247,8 +248,8 @@ fn prim_table(n: &mut Names) -> FxHashMap<Name, (Prim, usize)> {
         ("Command.commentBody", CommentBody, 0),
         ("evalInsideQuot", Identity, 2),
         ("dbgTraceState", Identity, 2),
-        ("withSetOption", Identity, 1),
-        ("withSetOptionValue", Identity, 1),
+        ("withSetOption", WithSetOption(false), 1),
+        ("withSetOptionValue", WithSetOption(true), 1),
         ("fieldIdxFn", FieldIdxFn, 0),
         ("withForbiddens", WithForbiddens, 3),
         ("withOpen", WithOpen, 1),
@@ -515,7 +516,7 @@ impl<'a, 'b> Eval<'a, 'b> {
     }
 
     /// The node of the parser written in Lean `c` applied to `ps`, made once.
-    fn lean_parser(&mut self, c: Name, ps: Vec<Pid>) -> R<Pid> {
+    pub(super) fn lean_parser(&mut self, c: Name, ps: Vec<Pid>) -> R<Pid> {
         if let Some(&p) = self.g.lean_apps.get(&(c, ps.clone())) {
             return Ok(p);
         }
@@ -1125,6 +1126,10 @@ impl<'a, 'b> Eval<'a, 'b> {
                 let x = self.parser(&a[0])?;
                 return self.add(P::WithoutVerso(x));
             }
+            WithSetOption(value) => {
+                let x = self.parser(&a[0])?;
+                return self.add(P::WithSetOption(x, value));
+            }
             AndThenFn => {
                 let (x, y) = (self.fnp(&a[0])?, self.fnp(&a[1])?);
                 V::Fn(self.g.add(P::AndThen(x, y)))
@@ -1292,6 +1297,9 @@ impl<'a, 'b> Rt<'a, 'b> {
 }
 
 impl Interp for Rt<'_, '_> {
+    fn runs_lean(&self) -> bool {
+        self.src.runs_lean()
+    }
     fn names(&self) -> &Names {
         self.src.names()
     }

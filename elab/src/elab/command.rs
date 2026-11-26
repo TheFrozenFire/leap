@@ -510,9 +510,13 @@ impl<C: Core> Elab<C> {
         if self.scope_command(&c)? {
             return Ok(());
         }
-        // Lean's `addMainModuleDoc`: the docstring extension only, which the build's records do not carry.
+        // Lean's `elabModuleDoc`: a Markdown or Verso module doc in the docstring extension, which the build's records
+        // do not carry.
         if c.kind() == self.k.module_doc {
-            return Ok(());
+            if !super::lean_meta::in_file_build() {
+                return Ok(());
+            }
+            return self.with_ref(&c, |me| me.lean_builtin_command("Lean.Elab.Command.elabModuleDoc", "module doc", false, &c.to_stx()));
         }
         if c.kind() == self.k.declaration {
             return self.file_declaration(&c);
@@ -671,6 +675,9 @@ impl<C: Core> Elab<C> {
                 me.file_declaration_add(std::slice::from_ref(c), &[name], r)
             });
             let r = r.and_then(|()| me.def_deriving(c, name)).map(|()| me.log_goals_accomplished_fork());
+            // The inner `elabCommand` of `expandNamespacedDeclaration` ends inside namespace `A`: its traces become
+            // messages there (`addTraceAsMessages`), in that naming context.
+            let r = if scope.is_some() { let flushed = me.add_traces_as_messages(source); r.and(flushed) } else { r };
             if let Some(scope) = scope {
                 let added = me.scope.local_attrs_since(locals);
                 me.scope = scope;
@@ -804,7 +811,7 @@ impl<C: Core> Elab<C> {
         let el = el?;
         let ty = crate::env::strip_unexported_mdata(self.m.st(), el.ty);
         let value = crate::env::strip_unexported_mdata(self.m.st(), el.value);
-        let theorem = el.kind == super::decl::DeclKind::Theorem || (el.kind == super::decl::DeclKind::Instance && self.m.is_prop(ty));
+        let theorem = el.kind == super::decl::DeclKind::Theorem || (el.kind == super::decl::DeclKind::Instance && self.m.is_prop(ty)?);
         let kind = match el.kind {
             _ if theorem => crate::env::Kind::Thm { value, all: el.all },
             super::decl::DeclKind::Abbrev => crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev, all: el.all, partial: false },
@@ -881,15 +888,19 @@ impl<C: Core> Elab<C> {
                     }
                 }
                 self.finish_predef_realizations(&group.realizations)?;
-                // `addAndCompileNonRec` compiles a clique before the next one's attributes apply; the command's last
-                // is compiled when it ends.
-                if i + 1 < cliques {
+                // `addAndCompileNonRec` compiles a clique before the next one's attributes apply, and before its
+                // docstrings (`addPreDefDocs`), whose Verso code may run it; the command's last is otherwise compiled when
+                // it ends.
+                let verso = self.m.n("Lean.Parser.Command.versoCommentBody");
+                let verso_doc = group.docs.iter().any(|(_, doc, _)| doc.arg(1).kind() == verso);
+                if i + 1 < cliques || verso_doc {
                     self.compile_queued(group.compile_end - compiled)?;
                     compiled = group.compile_end;
                 }
                 for (name, attrs) in &group.members {
-                    if let Some(cmd) = source(*name) {
-                        self.add_markdown_doc(*name, &cmd.arg(0))?;
+                    // `addPreDefDocs`, lifted definitions' (`where`, `let rec`) included.
+                    if let Some((_, doc, binders)) = group.docs.iter().find(|(n, _, _)| n == name) {
+                        self.add_doc_comment(*name, doc.clone(), binders.clone())?;
                     }
                     self.apply_decl_attrs_at(*name, attrs, true)?;
                     if let Some(cmd) = source(*name) {
@@ -1009,19 +1020,38 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// The Markdown branch of Lean's `addDocString` for the doc comment of the declaration modifiers `mods`, which
-    /// later commands can look up by declaration name.
-    pub(super) fn add_markdown_doc(&mut self, name: Name, mods: &Syntax) -> R<()> {
-        self.add_markdown_doc_comment(name, mods.arg(0).arg(0))
+    /// Lean's `addDocString'` for the doc comment of the declaration modifiers `mods`, which later commands can look up
+    /// by declaration name; `binders` are the declaration's parameters, for a Verso comment.
+    pub(super) fn add_doc(&mut self, name: Name, mods: &Syntax, binders: Syntax) -> R<()> {
+        self.add_doc_comment(name, mods.arg(0).arg(0), binders)
     }
 
-    /// The Markdown branch of Lean's `addDocString` for the doc comment `doc` (missing when the declaration has none).
-    pub(super) fn add_markdown_doc_comment(&mut self, name: Name, doc: Syntax) -> R<()> {
-        if doc.arg(1).atom_val().is_none() || !super::lean_meta::in_file_build() {
+    /// Lean's `addDocString` for the doc comment `doc` (missing when the declaration has none): a Verso comment
+    /// (`isVersoDocComment`, parsed under `doc.verso`) elaborated with the declaration's parameters `binders`, else
+    /// Markdown.
+    pub(super) fn add_doc_comment(&mut self, name: Name, doc: Syntax, binders: Syntax) -> R<()> {
+        if !super::lean_meta::in_file_build() {
+            return Ok(());
+        }
+        let body = doc.arg(1);
+        if body.kind() == self.m.n("Lean.Parser.Command.versoCommentBody") {
+            let args = Syntax::node(self.k.null, vec![Syntax::ident(name), doc, binders]);
+            return self.lean_builtin_command("Leap.versoDocCommand", "addVersoDocString", false, &Stx::of_syntax(&args));
+        }
+        if body.atom_val().is_none() {
             return Ok(());
         }
         let args = Syntax::node(self.k.null, vec![Syntax::ident(name), doc]);
         self.lean_builtin_command("Leap.markdownDocCommand", "addMarkdownDocString", false, &Stx::of_syntax(&args))
+    }
+
+    /// The parameter binders of the declaration command `cmd` (`header.binders`), for its Verso comment.
+    pub(super) fn decl_binders(&mut self, cmd: &Syntax) -> Syntax {
+        let d = cmd.arg(1);
+        // `def`, `theorem`, `abbrev`, `opaque`, `axiom`, `example`: the signature after the name; `instance`: after
+        // its optional name.
+        let sig = if d.kind() == self.k.instance { d.arg(4) } else if d.kind() == self.m.n("Lean.Parser.Command.example") { d.arg(1) } else { d.arg(2) };
+        sig.arg(0)
     }
 
     /// `elabVisibility`'s `linter.redundantVisibility` (off by default) for the declaration modifiers `mods`, as
@@ -1222,10 +1252,10 @@ impl<C: Core> Elab<C> {
             Ok(super::inductive::IndView { d: d.clone(), ctors, name: names[i], user_name: users[i], short, unsafe_: cmds[i].arg(0).arg(5).nargs() != 0,
                 deprecated: attrs[i].iter().any(|a| self.attr_named(a, "deprecated")) })
         }).collect::<R<_>>()?;
-        let declaration_namespace = self.scope.ns;
         let before_aux = self.aux_decls.len();
         let command_lctx = self.m.lctx();
         let r = (|| {
+            self.check_no_inductive_name_conflicts(&views, coinductive)?;
             for ((&user, a), d) in users.iter().zip(&mut attrs).zip(&ds) {
                 if d.kind() == self.k.coinductive && self.m.st_ref().names.has_macro_scopes(user) {
                     return err("Coinductive predicates are not allowed inside of macro scopes");
@@ -1252,12 +1282,27 @@ impl<C: Core> Elab<C> {
             }
             self.elab_inductives(&views, &vars, unsafe_ && !coinductive)
         })();
+        // The block is declared, given its constructions, attributes and deriving handlers inside the declaration's
+        // namespace too: `expandNamespacedDeclaration` elaborates the whole command there.
+        let r = r.and_then(|block| self.declare_inductive_block(cmds, &ds, users, names, attrs, block, &views[0].d, private, coinductive, command_view, command_lctx, before_aux));
         // `end_local_scope`: what local attributes added inside the declaration's namespace stays.
         let added = self.scope.local_attrs_since(scope.local_attrs_len());
         self.scope = scope;
         self.scope.add_local_attrs(added);
         self.scope.sync(&mut self.m);
-        let super::inductive::InductiveBlock { constants: block, mut structures, structure_parameters } = r?;
+        r
+    }
+
+    /// `elabInductiveViews` after the views' elaboration: the block `block` declared through the kernel, its
+    /// constructions, each type's attributes and the deriving handlers.
+    #[allow(clippy::too_many_arguments)]
+    fn declare_inductive_block(
+        &mut self, cmds: &[Syntax], ds: &[Syntax], users: Vec<Name>, names: Vec<Name>, attrs: Vec<Vec<Syntax>>,
+        block: super::inductive::InductiveBlock, view_ref: &Syntax, private: bool, coinductive: bool, command_view: bool,
+        command_lctx: crate::meta::Ctx, before_aux: usize,
+    ) -> R<()> {
+        let name = names[0];
+        let super::inductive::InductiveBlock { constants: block, mut structures, structure_parameters } = block;
         self.commit_aux_since(before_aux)?;
         let block = if coinductive { self.flat_inductive(block)? } else { block };
         // `addDecl`: the kernel declares the block and adds its types, constructors and recursors.
@@ -1278,7 +1323,7 @@ impl<C: Core> Elab<C> {
             }
         }
         // `elabInductiveViews` adds the block and its constructions at the first type's view.
-        let view_ref = views[0].d.clone();
+        let view_ref = view_ref.clone();
         self.warn_if_uses_sorry(&view_ref, &block.iter().collect::<Vec<_>>())?;
         if let Err(e) = self.m.declare_inductive(&block) {
             // `addDecl` throws the kernel's exception (`KernelException.toMessageData`), from its report in a file
@@ -1362,7 +1407,7 @@ impl<C: Core> Elab<C> {
         self.set_exporting(command_view);
         if coinductive {
             self.elab_coinductive(cmds, &users, &types, &attrs, exported)?;
-            return self.postprocess_inductives(cmds, users, attrs, declaration_namespace);
+            return self.postprocess_inductives(cmds, users, attrs);
         }
         if ds.iter().any(|d| d.kind() != self.k.structure && d.arg(5).nargs() > 0) {
             let block = ds.iter().zip(&names).map(|(d, &name)| {
@@ -1372,10 +1417,7 @@ impl<C: Core> Elab<C> {
             let mut fields = Syntax::node(self.k.null, block);
             fields.1 = self.get_ref().synth_info();
             let fields = fields.to_stx();
-            let namespace = std::mem::replace(&mut self.scope.ns, declaration_namespace);
-            let result = self.lean_builtin_command("Leap.computedFieldsCommand", "computed fields", false, &fields);
-            self.scope.ns = namespace;
-            result?;
+            self.lean_builtin_command("Leap.computedFieldsCommand", "computed fields", false, &fields)?;
         }
         let mut projections = Vec::with_capacity(structures.len());
         for (name, state) in &mut structures {
@@ -1383,7 +1425,7 @@ impl<C: Core> Elab<C> {
         }
         // `elabInductiveViewsFinalize` and `elabInductiveViewsPostprocessing`: each type's attributes applied after
         // type checking, the deriving handlers, then the attributes applied after compilation.
-        for ((&n, a), d) in names.iter().zip(&attrs).zip(&ds) {
+        for ((&n, a), d) in names.iter().zip(&attrs).zip(ds) {
             self.decl_attrs = true;
             let applied = self.with_ref(&d.arg(1), |me| me.apply_decl_attrs_at(n, a, false));
             self.decl_attrs = false;
@@ -1427,13 +1469,12 @@ impl<C: Core> Elab<C> {
                 })?;
             }
         }
-        self.postprocess_inductives(cmds, users, attrs, declaration_namespace)
+        self.postprocess_inductives(cmds, users, attrs)
     }
 
     /// Lean runs deriving through the generated commands, then checks doc comments in
     /// the extended environment, then runs the after-compilation attributes.
-    fn postprocess_inductives(&mut self, cmds: &[Syntax], names: Vec<Name>, attrs: Vec<Vec<Syntax>>, ns: Name) -> R<()> {
-        let original = std::mem::replace(&mut self.scope.ns, ns);
+    fn postprocess_inductives(&mut self, cmds: &[Syntax], names: Vec<Name>, attrs: Vec<Vec<Syntax>>) -> R<()> {
         let result = (|| {
             self.derive_block(cmds, &names)?;
             let mut docs = Vec::new();
@@ -1478,7 +1519,6 @@ impl<C: Core> Elab<C> {
                 Ok(())
             }
         })();
-        self.scope.ns = original;
         result
     }
 
@@ -2554,7 +2594,10 @@ impl<C: Core> Elab<C> {
         }
         match (&found[..], &errs[..]) {
             ([], [e]) => self.with_ref(id, |_| Err(Ex::Error(e.clone()))),
-            ([], _) => self.with_ref(id, |_| err(format!("failed to open: {}", errs.iter().map(|e| e.text()).collect::<Vec<_>>().join("; ")))),
+            ([], _) => {
+                let texts: Vec<String> = errs.iter().map(|e| self.error_text(e).to_owned()).collect();
+                self.with_ref(id, |_| err(format!("failed to open: {}", texts.join("; "))))
+            }
             ([n], _) => Ok(*n),
             _ => {
                 use crate::meta::msg_data::MsgData;

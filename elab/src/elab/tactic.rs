@@ -75,7 +75,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkTacticMVar`: a metavariable of type `ty` solved by the `by` block `stx` later.
     pub(super) fn mk_tactic_mvar(&mut self, stx: &Syntax, ty: Expr, kind: TacticKind, delay_on_mvars: bool) -> R<Expr> {
-        if self.scope_option("debug.byAsSorry").as_deref() == Some("true") && self.m.is_prop(ty) {
+        if self.scope_option("debug.byAsSorry").as_deref() == Some("true") && self.m.is_prop(ty)? {
             return self.with_ref(stx, |me| me.mk_labeled_sorry(ty, false, true));
         }
         let mv = self.m.new_mvar(ty, MKind::SyntheticOpaque);
@@ -113,7 +113,7 @@ impl<C: Core> Elab<C> {
         let d = self.m.mdecl(mvar).clone();
         let saved_lctx = self.m.lctx();
         self.m.set_lctx(d.lctx);
-        let leaving = self.module_file && self.exporting() && !self.m.opts().proofs_in_public && self.m.is_prop(d.ty);
+        let leaving = self.module_file && self.exporting() && !self.m.opts().proofs_in_public && self.m.is_prop(d.ty)?;
         self.m.set_lctx(saved_lctx);
         self.m.instantiate_mvar_decl_mvars(mvar);
         let d = self.m.mdecl(mvar).clone();
@@ -521,7 +521,7 @@ impl<C: Core> Elab<C> {
             } else {
                 rhs.arg(1)
             };
-            let t = Syntax::node(self.k.have_, vec![Syntax::atom("have"), Syntax::node(self.k.null, vec![]), decl, Syntax::node(self.k.null, vec![]), body]);
+            let t = Syntax::node(self.k.have_, vec![Syntax::atom("have"), self.empty_let_config(), decl, Syntax::node(self.k.null, vec![]), body]);
             let t = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), t]);
             return self.tac_refine(&t, goals);
         }
@@ -544,8 +544,7 @@ impl<C: Core> Elab<C> {
                     olds.push(self.m.fvar_id(x));
                 }
             }
-            let config = Syntax::node(self.k.let_config, vec![Syntax::node(self.k.null, vec![])]);
-            let have = Syntax::node(self.k.tactic_have, vec![Syntax::atom("have"), config, stx.arg(1)]);
+            let have = Syntax::node(self.k.tactic_have, vec![Syntax::atom("have"), self.empty_let_config(), stx.arg(1)]);
             self.eval_tactic(&have, goals)?;
             for x in olds {
                 let g = self.main_goal(goals)?;
@@ -964,6 +963,7 @@ impl<C: Core> Elab<C> {
             // A gap in native coverage would otherwise surface only as a later, different failure.
             if self.trace
                 && let crate::meta::Ex::Error(msg) = e
+                && let msg = self.error_text(msg)
                 && msg.contains("not supported")
             {
                 eprintln!("{:w$}backtracked over: {msg}", "", w = self.depth * 2);
@@ -1268,15 +1268,21 @@ impl<C: Core> Elab<C> {
             return Ok(value);
         }
         let was_exporting = self.module_file && self.exporting();
-        let private_proofs = was_exporting && goals.iter().all(|&g| {
-            let d = self.m.mdecl(g).clone();
-            let saved = self.m.lctx();
-            self.m.set_lctx(d.lctx);
-            let ty = self.m.instantiate_mvars(d.ty);
-            let p = self.m.is_prop(ty);
-            self.m.set_lctx(saved);
-            p
-        });
+        let mut private_proofs = was_exporting;
+        if was_exporting {
+            for &g in &goals {
+                let d = self.m.mdecl(g).clone();
+                let saved = self.m.lctx();
+                self.m.set_lctx(d.lctx);
+                let ty = self.m.instantiate_mvars(d.ty);
+                let p = self.m.is_prop(ty);
+                self.m.set_lctx(saved);
+                if !p? {
+                    private_proofs = false;
+                    break;
+                }
+            }
+        }
         let goals_run: Vec<u32> = if private_proofs {
             let saved = self.m.lctx();
             let gs = goals.iter().map(|&g| {
@@ -2427,24 +2433,27 @@ impl<C: Core> Elab<C> {
     }
 
     /// Proof side goals become synthetic opaque in place after term synthesis.
-    pub(super) fn finish_rewrite_goals(&mut self, mut goals: Goals) -> Goals {
+    pub(super) fn finish_rewrite_goals(&mut self, mut goals: Goals) -> R<Goals> {
         goals.retain(|&m| !self.m.is_assigned(m));
         let saved = self.m.lctx();
-        for &m in &goals {
-            let d = self.m.mdecl(m);
-            let (ty, ctx) = (d.ty, d.lctx);
-            self.m.set_lctx(ctx);
-            if self.m.is_prop(ty) { self.m.set_mvar_kind(m, MKind::SyntheticOpaque); }
-        }
+        let r = (|| {
+            for &m in &goals {
+                let d = self.m.mdecl(m);
+                let (ty, ctx) = (d.ty, d.lctx);
+                self.m.set_lctx(ctx);
+                if self.m.is_prop(ty)? { self.m.set_mvar_kind(m, MKind::SyntheticOpaque); }
+            }
+            Ok(())
+        })();
         self.m.set_lctx(saved);
-        goals
+        r.map(|()| goals)
     }
 
     pub(super) fn rewrite_target(&mut self, rule: &Syntax, symm: bool, cfg: &RewriteConfig, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let target = self.enter_goal(g);
         let (t_new, prf, new) = self.with_synthesize(|el| el.elab_rewrite(g, target, rule, symm, cfg))?;
-        let new = self.finish_rewrite_goals(new);
+        let new = self.finish_rewrite_goals(new)?;
         self.replace_target_eq(g, target, t_new, prf, new, goals)
     }
 
@@ -2476,7 +2485,7 @@ impl<C: Core> Elab<C> {
         self.enter_goal(g);
         let xty = self.m.fdecl(x).ty;
         let (t_new, prf, new) = self.with_synthesize(|el| el.elab_rewrite(g, xty, rule, symm, cfg))?;
-        let new = self.finish_rewrite_goals(new);
+        let new = self.finish_rewrite_goals(new)?;
         self.replace_hyp_eq(g, x, t_new, prf, new, goals)
     }
 
