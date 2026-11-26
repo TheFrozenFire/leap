@@ -1,19 +1,59 @@
-use std::cell::Cell;
-use std::rc::{Rc, Weak};
+use rustc_hash::FxHashMap;
+use std::cell::RefCell;
+use std::rc::Rc;
 
-pub(super) type TaskEntryMark = Rc<Cell<[usize; 3]>>;
+pub(super) enum ListKind { Declarations, Lemmas, Matchers }
+
+#[derive(Default)]
+struct Marks {
+    next: usize,
+    active: FxHashMap<usize, [usize; 3]>,
+}
+
+/// The marks held by the running tasks, including tasks suspended on other fibers.
+#[derive(Clone, Default)]
+pub(super) struct ModuleMarks(Rc<RefCell<Marks>>);
+
+impl ModuleMarks {
+    pub(super) fn mark(&self, lengths: [usize; 3]) -> TaskEntryMark {
+        let mut marks = self.0.borrow_mut();
+        let id = marks.next;
+        marks.next += 1;
+        marks.active.insert(id, lengths);
+        TaskEntryMark { marks: self.clone(), id }
+    }
+
+    fn update(&self, list: &ListKind, update: impl Fn(usize) -> usize) {
+        let index = match list { ListKind::Declarations => 0, ListKind::Lemmas => 1, ListKind::Matchers => 2 };
+        for positions in self.0.borrow_mut().active.values_mut() {
+            positions[index] = update(positions[index]);
+        }
+    }
+}
+
+pub(super) struct TaskEntryMark {
+    marks: ModuleMarks,
+    id: usize,
+}
+
+impl TaskEntryMark {
+    pub(super) fn positions(&self) -> [usize; 3] {
+        self.marks.0.borrow().active[&self.id]
+    }
+}
+
+impl Drop for TaskEntryMark {
+    fn drop(&mut self) {
+        self.marks.0.borrow_mut().active.remove(&self.id);
+    }
+}
 
 /// A list of module entries. Each running task keeps a mark separating the entries it began with from later ones.
 /// Removing an entry also removes it from the prefix of every live mark that included it.
 pub struct ModuleList<T> {
     entries: Vec<T>,
-    marks: Vec<(Weak<Cell<[usize; 3]>>, usize)>,
-}
-
-impl<T> Default for ModuleList<T> {
-    fn default() -> Self {
-        Self { entries: Vec::new(), marks: Vec::new() }
-    }
+    marks: ModuleMarks,
+    kind: ListKind,
 }
 
 impl<T> std::ops::Deref for ModuleList<T> {
@@ -25,9 +65,8 @@ impl<T> std::ops::Deref for ModuleList<T> {
 }
 
 impl<T> ModuleList<T> {
-    pub(super) fn track(&mut self, mark: &TaskEntryMark, index: usize) {
-        self.marks.retain(|(mark, _)| mark.strong_count() != 0);
-        self.marks.push((Rc::downgrade(mark), index));
+    pub(super) fn new(marks: &ModuleMarks, kind: ListKind) -> Self {
+        Self { entries: Vec::new(), marks: marks.clone(), kind }
     }
 
     pub fn push(&mut self, entry: T) {
@@ -44,26 +83,27 @@ impl<T> ModuleList<T> {
 
     pub(super) fn truncate(&mut self, len: usize) {
         self.entries.truncate(len);
-        Self::update_marks(&mut self.marks, |mark| mark.min(len));
+        self.marks.update(&self.kind, |mark| mark.min(len));
     }
 
     pub(crate) fn take(&mut self) -> Vec<T> {
-        Self::update_marks(&mut self.marks, |_| 0);
+        self.marks.update(&self.kind, |_| 0);
         std::mem::take(&mut self.entries)
     }
 
     pub(super) fn drain_from(&mut self, start: usize) -> std::vec::Drain<'_, T> {
         let drain = self.entries.drain(start..);
-        Self::update_marks(&mut self.marks, |mark| mark.min(start));
+        self.marks.update(&self.kind, |mark| mark.min(start));
         drain
     }
 
     pub(super) fn extract_from(&mut self, start: usize, mut remove: impl FnMut(&T) -> bool) -> impl Iterator<Item = T> {
         let mut position = start;
-        let marks = &mut self.marks;
+        let marks = &self.marks;
+        let kind = &self.kind;
         self.entries.extract_if(start.., move |entry| {
             if remove(entry) {
-                Self::update_marks(marks, |mark| mark - usize::from(mark > position));
+                marks.update(kind, |mark| mark - usize::from(mark > position));
                 true
             } else {
                 position += 1;
@@ -72,15 +112,6 @@ impl<T> ModuleList<T> {
         })
     }
 
-    fn update_marks(marks: &mut Vec<(Weak<Cell<[usize; 3]>>, usize)>, update: impl Fn(usize) -> usize) {
-        marks.retain(|(mark, index)| {
-            let Some(mark) = mark.upgrade() else { return false; };
-            let mut positions = mark.get();
-            positions[*index] = update(positions[*index]);
-            mark.set(positions);
-            true
-        });
-    }
 }
 
 #[cfg(test)]
@@ -89,20 +120,19 @@ mod tests {
 
     #[test]
     fn task_marks_follow_entries_removed_while_either_task_runs() {
-        let mut entries = ModuleList::default();
+        let marks = ModuleMarks::default();
+        let mut entries = ModuleList::new(&marks, ListKind::Declarations);
         entries.extend([1, 2, 3]);
-        let first = Rc::new(Cell::new([entries.len(), 0, 0]));
-        entries.track(&first, 0);
+        let first = marks.mark([entries.len(), 0, 0]);
         entries.extend([4, 5]);
-        let second = Rc::new(Cell::new([entries.len(), 0, 0]));
-        entries.track(&second, 0);
+        let second = marks.mark([entries.len(), 0, 0]);
 
         drop(first);
         entries.extract_from(3, |entry| *entry == 4).for_each(drop);
-        assert_eq!(second.get()[0], 4);
+        assert_eq!(second.positions()[0], 4);
         entries.truncate(2);
-        assert_eq!(second.get()[0], 2);
+        assert_eq!(second.positions()[0], 2);
         entries.push(6);
-        assert_eq!(&entries[second.get()[0]..], &[6]);
+        assert_eq!(&entries[second.positions()[0]..], &[6]);
     }
 }

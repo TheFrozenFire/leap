@@ -581,7 +581,7 @@ impl<C: Core> Host for MetaHost<C> {
     }
     fn task_end(rt: &mut Rt<Self>) {
         let (mark, idx, parents, hb) = rt.host.tasks.pop().expect("a task began");
-        let [decls, lemmas, matchers] = mark.get();
+        let [decls, lemmas, matchers] = mark.positions();
         drop(mark);
         let made: Vec<crate::name::Name> = {
             let e = rt.elab();

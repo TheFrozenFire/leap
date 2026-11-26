@@ -95,7 +95,7 @@ use crate::name::Name;
 use crate::syntax::Syntax;
 use kinds::Kinds;
 use local_entries::LocalEntries;
-use module_list::{ModuleList, TaskEntryMark};
+use module_list::{ListKind, ModuleList, ModuleMarks, TaskEntryMark};
 use crate::record::RecordLayer;
 use rustc_hash::FxHashSet;
 
@@ -503,6 +503,7 @@ pub struct Elab<C: Core> {
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
     /// `matcherExt` and `sparseCasesOnCacheExt`), from the corpus line.
     pub module_matchers: ModuleList<matcher::ModuleMatcher>,
+    module_marks: ModuleMarks,
     /// The equation theorems registered for their definitions by `getEqnsFor?` in the module's environment, each
     /// with its definition (Lean's `eqnsExt` `mapInv`, not exported).
     pub(in crate::elab) eqn_thm_owner: im::HashMap<Name, Name>,
@@ -637,14 +638,10 @@ impl<C: Core> Elab<C> {
         self.module_matchers.truncate(matchers);
     }
 
-    fn mark_task_entries(&mut self) -> TaskEntryMark {
-        let mark = std::rc::Rc::new(std::cell::Cell::new([
+    fn mark_task_entries(&self) -> TaskEntryMark {
+        self.module_marks.mark([
             self.aux_decls.len(), self.module_aux_lemmas.len(), self.module_matchers.len(),
-        ]));
-        self.aux_decls.track(&mark, 0);
-        self.module_aux_lemmas.track(&mark, 1);
-        self.module_matchers.track(&mark, 2);
-        mark
+        ])
     }
 
     /// `withNewMCtxDepth`: nested assignments and postponed universe constraints are local
@@ -718,6 +715,7 @@ impl<C: Core> Elab<C> {
 
     pub fn new(mut m: C) -> Self {
         let k = Kinds::new(&mut m.st().names);
+        let module_marks = ModuleMarks::default();
         Self::with_kinds(m, k)
     }
 
@@ -799,7 +797,7 @@ impl<C: Core> Elab<C> {
             term_reader: Default::default(),
             auto_bound: None,
             auto_bound_forbidden: Vec::new(),
-            aux_decls: ModuleList::default(),
+            aux_decls: ModuleList::new(&module_marks, ListKind::Declarations),
             compile_queue: Vec::new(),
             after_compile: Vec::new(),
             class_def_checks: Vec::new(),
@@ -809,11 +807,12 @@ impl<C: Core> Elab<C> {
             after_compile_parsers: Vec::new(),
             marked_meta: Default::default(),
             aux_restore: Vec::new(),
-            module_matchers: ModuleList::default(),
+            module_matchers: ModuleList::new(&module_marks, ListKind::Matchers),
             eqn_thm_owner: Default::default(),
             module_macros: LocalEntries::default(),
             macro_seq: 0,
-            module_aux_lemmas: ModuleList::default(),
+            module_aux_lemmas: ModuleList::new(&module_marks, ListKind::Lemmas),
+            module_marks,
             rec_eqn_infos: Default::default(),
             pf_eqn_infos: Default::default(),
             app_builder_fresh: 0,
