@@ -15,9 +15,9 @@ pub(super) struct Scopes {
     expired: Rc<std::cell::RefCell<Vec<usize>>>,
     retired: Rc<std::cell::RefCell<Vec<Rc<Context>>>>,
     imported: FxHashMap<u32, State>,
-    /// The realization contexts of the module's constants the native elaborator declared, by constant: made on the first
-    /// `realizeValue` for one, as Lean's `enableRealizationsForConst` makes them when the declaration is added, and kept
-    /// with their memo for the rest of the module.
+    /// The realization contexts `enableRealizationsForConst` made for the module's constants when they were declared, by
+    /// constant, kept with their memo for the rest of the module: the environments the native elaborator gives Lean
+    /// code later do not carry them.
     declared: FxHashMap<u32, State>,
     active: usize,
     invocation: usize,
@@ -808,6 +808,9 @@ fn enable_after<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O, result: O) -> R<O> 
         c
     };
     dec(out);
+    let n = native_name(&mut rt.host, name);
+    inc(context);
+    rt.host.exts.realizations.declared.insert(n.0, State(context));
     let f = rt.host.fns.realization_helpers[3];
     for x in [after, name] { inc(x); }
     let map = helper(rt, f, &[after, name, context])?;
@@ -827,38 +830,24 @@ pub(super) fn modules_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> 
     with_scope(rt, id, |rt| Ok(lean_module_idx(rt, name)?.is_some() as u64))
 }
 
-/// Whether `name` (borrowed) is a constant of the module the native elaborator declared with a realization context
-/// (`Elab::can_realize_for`).
+/// Whether `enableRealizationsForConst` made a realization context for the module's constant `name` (borrowed).
 fn declared_realizes<C: Core>(rt: &mut Rt<H<C>>, name: O) -> bool {
     let n = native_name(&mut rt.host, name);
-    let e = rt.elab();
-    e.m.find(n).is_some() && e.can_realize_for(n)
+    rt.host.exts.realizations.declared.contains_key(&n.0)
 }
 
-/// `env` (borrowed) with the realization context of the module's natively declared constant `name` (borrowed) when its
-/// context map lacks one (owned), else none: the context's environment the frozen `env`, its options the caller's, its
-/// memo shared by every later `realizeValue` for `name`.
+/// `env` (borrowed) with the realization context `enableRealizationsForConst` made for the module's constant `name`
+/// (borrowed) when `env`'s context map lacks it (owned), else none: the declaration's frozen environment and options,
+/// and its memo, which every later `realizeValue` for `name` shares.
 fn with_declared_context<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<Option<O>> {
     if with_environment(rt, env, |rt| lean_module_idx(rt, name))?.is_some() { return Ok(None); }
     let map = unsafe { ctor_get(env, 6) };
     let out = context_lookup(rt, map, name)?;
     let present = !is_scalar(out);
     dec(out);
-    if present || !declared_realizes(rt, name) { return Ok(None); }
+    if present { return Ok(None); }
     let n = native_name(&mut rt.host, name);
-    let context = match rt.host.exts.realizations.declared.get(&n.0) {
-        Some(ctx) => ctx.0,
-        None => {
-            let saved = freeze(rt, env, false)?;
-            let opts = super::super::options::caller(rt)? as O;
-            let f = rt.host.fns.realization_helpers[1];
-            let empty = helper(rt, f, &[bx(0)])?;
-            let ref_ = unsafe { alloc_cell(REF, empty, bx(0)) };
-            let ctx = mk(0, &[saved, opts, ref_], 0);
-            rt.host.exts.realizations.declared.insert(n.0, State(ctx));
-            ctx
-        }
-    };
+    let Some(context) = rt.host.exts.realizations.declared.get(&n.0).map(|ctx| ctx.0) else { return Ok(None) };
     let f = rt.host.fns.realization_helpers[3];
     for x in [map, name, context] { inc(x); }
     let map = helper(rt, f, &[map, name, context])?;
@@ -940,7 +929,7 @@ fn native_options<C: Core>(rt: &mut Rt<H<C>>, opts: O) -> R<crate::meta::Opts> {
         "backward.inferInstanceAs.wrap.instances", "backward.inferInstanceAs.wrap.data", "autoLift",
         "backward.isDefEq.lazyWhnfCore", "backward.isDefEq.lazyProjDelta", "backward.isDefEq.implicitBump",
         "backward.isDefEq.throwOnStuckAfterApp", "backward.isDefEq.respectTransparency.instanceSearchTypes",
-        "backward.whnf.reducibleClassField", "backward.synthInstance.canonInstances"].iter().enumerate() {
+        "backward.whnf.reducibleClassField", "backward.synthInstance.canonInstances", "simp.rfl.checkTransparency"].iter().enumerate() {
         value.set(key, unsafe { str_ref(array_get(values, i)) });
     }
     dec(values);
