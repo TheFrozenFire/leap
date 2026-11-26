@@ -35,6 +35,25 @@ struct State {
     next: u32,
 }
 
+impl State {
+    /// A hash of the state that does not depend on the maps' order: two paths reaching a join point in one state check
+    /// its body once.
+    fn key(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        fn sorted<T: Ord + Clone>(it: impl Iterator<Item = T>) -> Vec<T> { let mut v: Vec<T> = it.collect(); v.sort(); v }
+        let mut h = rustc_hash::FxHasher::default();
+        sorted(self.value.iter().map(|(a, b)| (*a, *b))).hash(&mut h);
+        sorted(self.owned.iter().filter(|(_, n)| **n > 0).map(|(a, b)| (*a, *b))).hash(&mut h);
+        sorted(self.from.iter().map(|(a, b)| (*a, *b))).hash(&mut h);
+        sorted(self.field.iter().map(|(a, b)| (*a, *b))).hash(&mut h);
+        sorted(self.known.iter().map(|(a, b)| (*a, *b))).hash(&mut h);
+        sorted(self.free.iter().copied()).hash(&mut h);
+        sorted(self.exclusive.iter().copied()).hash(&mut h);
+        sorted(self.holes.iter().map(|(a, b)| (*a, sorted(b.iter().copied())))).hash(&mut h);
+        h.finish()
+    }
+}
+
 struct Check<'a> {
     code: &'a Code,
     counted: FxHashSet<u32>,
@@ -44,6 +63,8 @@ struct Check<'a> {
     depth: u32,
     /// Blocks left to check: paths multiply through `case`s and join points.
     budget: u32,
+    /// The join points checked, each in the states it was entered in.
+    seen: FxHashSet<(u32, u64)>,
 }
 
 /// Blocks the check of one function visits at most.
@@ -77,7 +98,8 @@ pub fn check(code: &Code, params: &[Param], callee: &dyn Fn(u32) -> Option<Vec<P
         for p in &jp.params { if counted(&p.ty) { counted_vars.insert(p.x); } }
         collect(&jp.body, &mut counted_vars);
     }
-    Check { code, counted: counted_vars, shared: FxHashMap::default(), params: callee, name, depth: 0, budget: BUDGET }.block(&code.body, st)
+    Check { code, counted: counted_vars, shared: FxHashMap::default(), params: callee, name, depth: 0, budget: BUDGET, seen: FxHashSet::default() }
+        .block(&code.body, st)
 }
 
 impl Check<'_> {
@@ -293,6 +315,7 @@ impl Check<'_> {
                         st.value.insert(p.x, v);
                     }
                 }
+                if !self.seen.insert((*j, st.key())) { return Ok(()); }
                 self.depth += 1;
                 if self.depth > 64 { return Err("join points nest more than 64 deep".into()); }
                 let r = self.block(&jp.body, st);
