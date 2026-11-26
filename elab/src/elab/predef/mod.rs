@@ -580,7 +580,7 @@ impl<C: Core> Elab<C> {
         let mut p = p;
         p.value = self.abstract_nested_proofs_pre_def(&p, cache_proofs)?;
         if cleanup_value && self.m.opts().cleanup_let_to_have && !p.modifiers.unsafe_ && !matches!(p.kind, DeclKind::Theorem | DeclKind::Opaque) && !self.m.is_prop(p.ty)? {
-            p.value = self.let_to_have(p.value)?;
+            p.value = self.m.let_to_have(p.value)?;
         }
         self.add_decl_non_rec(p, target, all, compile)
     }
@@ -590,7 +590,7 @@ impl<C: Core> Elab<C> {
     fn add_decl_non_rec(&mut self, p: PreDef, target: Name, all: Block, compile: bool) -> R<Option<Elaborated>> {
         let mut p = p;
         if self.m.opts().cleanup_let_to_have {
-            p.ty = self.let_to_have(p.ty)?;
+            p.ty = self.m.let_to_have(p.ty)?;
         }
         let kind = match p.kind {
             DeclKind::Theorem => AuxKind::Thm,
