@@ -1454,6 +1454,13 @@ fn eta_arguments_take_fresh_names() {
     check_project(&[("CompPoly", include_str!("fixtures/eta_arg_fresh_name.lean"))]);
 }
 
+/// `deprecated_syntax`'s warning at each elaboration step of a deprecated kind, in terms, tactics and commands: at the
+/// syntax the user wrote, else at the macro that produced it.
+#[test]
+fn deprecated_syntax_warns_at_each_step() {
+    check_project(&[("Aeneas", include_str!("fixtures/deprecated_syntax_steps.lean"))]);
+}
+
 /// GuessLex's tactic runs on a recursive call's goal after `MVarId.cleanup`.
 #[test]
 fn guess_lex_tactic_goal_is_cleaned_up() {

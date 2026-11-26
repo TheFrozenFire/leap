@@ -581,13 +581,18 @@ impl<C: Core> Elab<C> {
     /// `(e)` and `(e : T)`, a `·` function of `e` when it has `·`s for the parenthesis' hygiene info.
     fn elab_paren_or_ascription(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let info = self.hygiene_info_of(&stx.arg(0));
-        let e = self.expand_cdot(&stx.arg(1), info)?.unwrap_or_else(|| stx.arg(1));
+        let cdot = self.expand_cdot(&stx.arg(1), info)?;
+        // `expandParen` and, for a `·` function, `expandTypeAscription` are macros: their expansion is on the macro
+        // stack while it elaborates.
         if stx.kind() == self.k.paren {
-            return self.elab_term(&e, expected, true, true);
+            let e = cdot.unwrap_or_else(|| stx.arg(1));
+            return self.with_macro_stack_entry(stx, &e, |me| me.elab_term(&e, expected, true, true));
         }
+        let Some(e) = cdot else { return self.elab_type_ascription(stx, expected) };
         let mut args = stx.args().to_vec();
         args[1] = e;
-        self.elab_type_ascription(&Syntax::node(stx.kind(), args), expected)
+        let expansion = Syntax::node(stx.kind(), args);
+        self.with_macro_stack_entry(stx, &expansion, |me| me.elab_type_ascription(&expansion, expected))
     }
 
     /// The name of the `hygieneInfo` in `stx` (`hygienicLParen`'s or a `·`'s second argument).

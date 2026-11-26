@@ -1471,6 +1471,11 @@ def deprecatedArgsOf (s : FrameSpec) (declName : Name) : IO (Out (Array (Name ×
     let some m := deprecatedArgExt.getState (← getEnv) |>.find? declName | return #[]
     return m.foldl (init := #[]) fun acc old e => acc.push (old, e.newArg?)
 
+/-- The syntax kinds `deprecated_syntax` deprecates (`deprecatedSyntaxExt`), each with its deprecation text. -/
+def deprecatedSyntaxEntries (s : FrameSpec) : IO (Out (Array (Name × Option String))) :=
+  runFrame s do
+    return (deprecatedSyntaxExt.getState (← getEnv)).foldl (init := #[]) fun acc kind e => acc.push (kind, e.text?)
+
 def matchingReflLemmas (s : FrameSpec) (rel : Expr) : IO (Out (Array Name)) :=
   runFrame s do (Meta.Rfl.reflExt.getState (← getEnv)).getMatch rel
 
@@ -1657,19 +1662,10 @@ def checkTermDeprecation (s : FrameSpec) (name : Name) (component : Option (Nat 
 def termChecksDeprecation (ctx : Term.Context) : Bool :=
   ctx.checkDeprecated
 
-def isDeprecatedSyntax (env : Environment) (kind : SyntaxNodeKind) : Bool :=
-  (deprecatedSyntaxExt.getState env).contains kind
-
 /-- `liftMacroM`'s traces of an expansion's `Macro.State.traceMsgs` (newest first): each as `trace` adds it. -/
 def macroTraces (s : FrameSpec) (msgs : List (Name × String)) : IO (Out Unit) :=
   runFrame s do
     msgs.reverse.forM fun (cls, msg) => trace cls fun _ => msg
-
-def checkTacticSyntaxDeprecation (s : FrameSpec) : IO (Out Unit) :=
-  runFrame s do
-    let ctx ← readThe Term.Context
-    if ctx.checkDeprecated then
-      checkDeprecatedSyntax s.ref ctx.macroStack
 
 /-- A tactic handler returns the goal list at the point where it succeeded or threw. -/
 inductive TacticResult where

@@ -474,6 +474,9 @@ impl<C: Core> Elab<C> {
         let outer = std::mem::replace(&mut self.command_scope, k);
         let r = self.with_command_trace(&stx.to_syntax(), |me| me.with_inc_rec_depth(|me| me.elab_command_scoped(stx)));
         self.command_scope = outer;
+        if stx.node_kind() == Some(self.k.deprecated_syntax_cmd) {
+            self.forget_deprecated_syntax();
+        }
         r
     }
 
@@ -513,6 +516,7 @@ impl<C: Core> Elab<C> {
             }
             return Ok(());
         }
+        self.check_deprecated_syntax(&stx.to_syntax())?;
         // The `Lean.Elab.ConfigEval` commands, ported natively.
         if let Some(r) = self.config_eval_command(&stx.to_syntax()) {
             return r;
