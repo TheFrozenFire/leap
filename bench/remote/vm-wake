@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# vm-wake ID: resume VM ID when stop_idle stopped it, and return once it runs with its disk local (5 to 10 minutes);
+# run it before working on a kernel team VM over ssh. Returns at once for a VM that runs.
+set -euo pipefail
+source "$(dirname "$(readlink -f "$0")")/lib.sh"
+[ ! -e "$R/stopped/$1" ] || vm_resume "$1"
