@@ -91,6 +91,30 @@ mod tests {
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn a_second_runtime_uses_the_same_imports_and_extension_indices() {
+        use std::thread::Builder;
+
+        Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            type Layer = super::super::super::Meta<Native>;
+
+            let path = std::env::var("LEAP_LEAN_PATH").unwrap();
+            let imports = super::super::super::load_images(&path, vec!["Lean".into()]);
+            let mut main = Layer::from_images(&path, imports.clone());
+            let expected = extension_names(&mut main.rt).unwrap();
+            assert!(!expected.is_empty());
+            let modules = imports.modules().as_ptr() as usize;
+            let names = Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(move || {
+                let mut worker = Layer::from_images(&path, imports);
+                assert_eq!(worker.rt.host.im.modules().as_ptr() as usize, modules);
+                extension_names(&mut worker.rt).unwrap()
+            }).unwrap().join().unwrap();
+            assert_eq!(names, expected);
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn never_extract_matches_lean_for_internal_prefixes_and_local_tags() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;

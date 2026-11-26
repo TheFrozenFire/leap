@@ -1226,11 +1226,15 @@ fn closure<C: Core>(rt: &mut Rt<MetaHost<C>>, f: u32) -> lean_rt::interp::R<O> {
     Ok(unsafe { alloc_closure(f as usize, arity as u16, 0) })
 }
 
-/// The meta layer's runtime over the images of the modules `names`, `LeapMeta` and their imports, found on the Lean
-/// path `path`, with the host's functions registered: its Lean code loaded, not yet initialized.
-fn load_rt<C: Core>(path: &str, mut names: Vec<String>) -> (Rt<MetaHost<C>>, Images) {
+/// The images of the requested modules, `LeapMeta` and their imports, found on the Lean path.
+fn load_images(path: &str, mut names: Vec<String>) -> Images {
     names.push("LeapMeta".to_string());
     let roots: Vec<O> = names.iter().map(|n| mk_name(n)).collect();
+    image_index::imported(path.split(':').map(Into::into).collect(), &roots, &mut artifact_image)
+}
+
+/// Load the runtime's code and register its host functions before running Lean's initializers.
+fn load_rt<C: Core>(images: Images) -> (Rt<MetaHost<C>>, Images) {
     let host = MetaHost {
         elab: lend::ElabSlot::empty(),
         console_to_process: false,
@@ -1308,7 +1312,6 @@ fn load_rt<C: Core>(path: &str, mut names: Vec<String>) -> (Rt<MetaHost<C>>, Ima
         parsing_fns: parser::Fns::default(),
         lean_parsers: Vec::new(),
     };
-    let images = image_index::imported(path.split(':').map(Into::into).collect(), &roots, &mut artifact_image);
     lean_rt::load::load(host, images, |rt| {
         rt.over("leap.macro.expandMacro?", m_expand_macro::<C>, Own::Decl);
         rt.over("leap.macro.getCurrNamespace", m_curr_namespace::<C>, Own::Decl);
@@ -1347,7 +1350,11 @@ impl<C: Core> Meta<C> {
                 std::fs::read_to_string(&imports).unwrap_or_else(|e| panic!("{imports}: {e}")).lines().filter(|l| !l.is_empty()).map(String::from).collect()
             }
         };
-        let (mut rt, mut im) = load_rt::<C>(&path, names);
+        Some(Self::from_images(&path, load_images(&path, names)))
+    }
+
+    fn from_images(path: &str, images: Images) -> Box<Self> {
+        let (mut rt, mut im) = load_rt::<C>(images);
         // Code prepared ahead of time, by content in this machine's cache: native code compiled from the IR of the
         // closure's modules (`lean-native`), and the interpreter's prepared code for the rest.
         let cache = cache_dir();
@@ -1367,7 +1374,7 @@ impl<C: Core> Meta<C> {
         if mode != NativeMode::Off {
             // The toolchain's library compiles Lean's own modules and the meta layer's, as stock ships its own compiled;
             // the dependencies' code and the build's own run interpreted, as in stock.
-            let lib = crate::instr::uncharged(|| toolchain_library(&path, &mut hashes, mode == NativeMode::Profile));
+            let lib = crate::instr::uncharged(|| toolchain_library(path, &mut hashes, mode == NativeMode::Profile));
             hashes.save();
             let images: FxHashMap<NameKey, lean_rt::native::Image> = im.modules().iter().zip(&prepared).map(|(m, p)| {
                 (NameKey(m.name), lean_rt::native::Image { hash: p.hash, begin: p.begin })
@@ -1534,7 +1541,7 @@ impl<C: Core> Meta<C> {
         rt.host.exts.finish_bootstrap();
         let m = Box::new(Meta { rt });
         m.rt.install_segv_handler();
-        Some(m)
+        m
     }
 
     /// `Macro.Context` for a macro expansion at `stx`.
@@ -2541,7 +2548,7 @@ pub fn native_env(args: &[String]) {
     if !lean_native::used(&lib) {
         let names: Vec<String> = toolchain_images(&path).into_iter().map(|(name, _)| name).collect();
         // The functions the runtime does not run from their IR: those the meta layer registers, over every toolchain module.
-        let (rt, _) = load_rt::<crate::meta::Meta>(&path, names.clone());
+        let (rt, _) = load_rt::<crate::meta::Meta>(load_images(&path, names.clone()));
         let indirect = rt.not_from_ir().into_iter().collect();
         drop(rt);
         let roots: Vec<O> = names.iter().map(|n| mk_name(n)).collect();
