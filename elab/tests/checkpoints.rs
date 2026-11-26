@@ -1557,6 +1557,7 @@ fn partial_fixpoint_hint_outside_parameters() {
 #[test]
 fn exposed_body_hides_definitions() {
     check_project(&[("CompPoly", include_str!("fixtures/exposed_body_hides_definitions.lean"))]);
+}
 
 /// The existential form of a coinductive predicate's functor is traced under `trace.Meta.MkIffOfInductiveProp`.
 #[test]
