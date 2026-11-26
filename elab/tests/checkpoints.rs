@@ -96,6 +96,11 @@ fn evaluated_command_actions_elaborate_in_the_restored_environment() {
     check_project(&[("CompPoly", include_str!("fixtures/eval_generated_commands.lean"))]);
 }
 
+#[test]
+fn by_elab_runs_bracketed_and_indented_sequences() {
+    check_project(&[("Aeneas", include_str!("fixtures/by_elab.lean"))]);
+}
+
 /// Lean tactic code that realizes a definition's equations natively, restores the state from before it and uses them
 /// natively again finds the realization.
 #[test]
@@ -193,6 +198,11 @@ fn kernel_rejects_projection_indices_wider_than_u32() {
 #[test]
 fn fresh_contexts_name_metavariables_from_their_counters() {
     check_project(&[("CompPoly", include_str!("fixtures/fresh_context_names.lean"))]);
+}
+
+#[test]
+fn forwarded_declarations_have_fresh_metavariable_counters() {
+    check_project(&[("CompPoly", include_str!("fixtures/forwarded_declaration_indices.lean"))]);
 }
 
 /// Restoring a saved state brings back its pending synthetic metavariables when the metavariable context is unchanged

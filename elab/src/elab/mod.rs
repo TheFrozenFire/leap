@@ -925,6 +925,7 @@ impl<C: Core> Elab<C> {
         // A command Lean code has the engine elaborate keeps the engine's terms: the Lean code holds some.
         if forwarded {
             self.m.reset_settings();
+            lean_meta::reset_forwarded_indices(self);
         } else {
             self.m.reset();
             self.reset_generation += 1;
