@@ -318,6 +318,29 @@ fn lean_code_goes_on_after_native_backtracking_drops_its_declarations() {
     check_project(&[("CompPoly", include_str!("fixtures/epoch_restored_branch.lean"))]);
 }
 
+/// A double-quoted name in an exported declaration resolves outside the exporting scope, as stock's does: it may name
+/// a constant the module only meta-imports.
+#[test]
+fn quoted_names_resolve_outside_the_exporting_scope() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/quoted_name_meta_import_producer.lean")),
+        ("CompPoly", include_str!("fixtures/quoted_name_meta_import.lean")),
+    ]);
+}
+
+/// A pattern variable a match leaves inaccessible, in a later field's type inside a `let`, is erased of its annotation
+/// as Lean's `eraseInaccessibleAnnotations` erases every subterm's: Qq unquotes its occurrences as one term.
+#[test]
+fn inaccessible_annotations_are_erased_inside_lets() {
+    check_project(&[("CompPoly", include_str!("fixtures/inaccessible_in_let.lean"))]);
+}
+
+/// `@(t)` elaborates `t`, a macro's expansion included, without implicit lambdas.
+#[test]
+fn explicit_terms_expand_macros_without_implicit_lambdas() {
+    check_project(&[("CompPoly", include_str!("fixtures/explicit_macro_expansion.lean"))]);
+}
+
 /// A failing structure command's handlers take up the records logged since it began, not its predecessors': the
 /// module fails with the command's own error.
 #[test]
@@ -1071,6 +1094,26 @@ fn inline_proofs_compare_free() {
     assert_eq!(row["compatible"], true, "{row}\n{stderr}");
 }
 
+/// `convert` resumes the term elaborators it postponed, also those unification assigned to a hole meanwhile: each
+/// `(↑)` in a named argument elaborates to `Subtype.val`.
+#[test]
+fn convert_resumes_postponed_coe() {
+    check_project(&[("CompPoly", include_str!("fixtures/convert_postponed_coe.lean"))]);
+}
+
+/// A structure named `A.B` elaborates inside namespace `A` through its last attribute: `mk_iff` names its theorem
+/// there.
+#[test]
+fn structure_attributes_run_in_its_namespace() {
+    check_project(&[("CompPoly", include_str!("fixtures/structure_namespace_attrs.lean"))]);
+}
+
+/// An `ext` theorem's `ext_iff` proves each hypothesis's converse by `rfl`, `@[refl]` relations included, or `simp`.
+#[test]
+fn ext_iff_converse_by_rfl_or_simp() {
+    check_project(&[("CompPoly", include_str!("fixtures/ext_iff_refl_simp.lean"))]);
+}
+
 /// `isDefEq` fails with the error inferring a type raises in its proof irrelevance check, as Lean's `isProof` does:
 /// under an unfolding predicate that hides `DecidableLT`, `inst 1 2` has no type.
 #[test]
@@ -1083,4 +1126,5 @@ fn defeq_fails_with_the_type_inference_error() {
 #[test]
 fn macro_declaration_ranges() {
     check_project(&[("CompPoly", include_str!("fixtures/macro_rules_decl_ranges.lean"))]);
+}
 }

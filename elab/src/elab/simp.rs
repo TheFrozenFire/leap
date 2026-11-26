@@ -247,6 +247,33 @@ enum RewriteArity {
     TryExtra(Name),
 }
 
+/// Lean's `Simp.Cache`, an `SExprMap`: a hash map, and once switched to its second stage (`withPreservedCache`), a
+/// persistent map that takes the new entries and is found first.
+#[derive(Clone)]
+struct SimpCache {
+    map1: FxHashMap<Expr, SRes>,
+    map2: im::HashMap<Expr, SRes, std::hash::BuildHasherDefault<rustc_hash::FxHasher>>,
+    stage1: bool,
+}
+
+impl Default for SimpCache {
+    fn default() -> Self {
+        SimpCache { map1: FxHashMap::default(), map2: Default::default(), stage1: true }
+    }
+}
+
+impl SimpCache {
+    fn get(&self, e: &Expr) -> Option<&SRes> {
+        if self.stage1 { self.map1.get(e) } else { self.map2.get(e).or_else(|| self.map1.get(e)) }
+    }
+    fn insert(&mut self, e: Expr, r: SRes) {
+        if self.stage1 { self.map1.insert(e, r); } else { self.map2.insert(e, r); }
+    }
+    fn clear(&mut self) {
+        *self = SimpCache::default();
+    }
+}
+
 /// What `simp` rewrites with, and its state during one call.
 #[derive(Clone)]
 pub struct SimpCtx {
@@ -329,7 +356,7 @@ pub struct SimpCtx {
     pub(super) in_dsimp: bool,
     /// Simp's cache, keyed as Lean's `SExprMap` is, by `Expr.eqv` (up to binder names and annotations): the terms
     /// with their binders anonymous and default (`alpha_keys`).
-    cache: FxHashMap<Expr, SRes>,
+    cache: SimpCache,
     /// `Simp.State.dsimpCache`: structural transformation results shared by this simp run.
     dsimp_cache: FxHashMap<Expr, Expr>,
     /// Simp's automatically generated congruence theorems, keyed by their function.
@@ -345,6 +372,15 @@ pub struct SimpCtx {
 }
 
 impl SimpCtx {
+    /// Lean's `withPreservedCache`: `f` sees the cache, and what it adds leaves when it returns.
+    fn with_preserved_cache<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let (map2, stage1) = (self.cache.map2.clone(), self.cache.stage1);
+        self.cache.stage1 = false;
+        let r = f(self);
+        self.cache.map2 = map2;
+        self.cache.stage1 = stage1;
+        r
+    }
     pub fn add_lean_simproc(&mut self, sp: super::lean_meta::LeanSimproc) {
         let i = self.lean_simprocs.len() as u32;
         if sp.post { self.lean_simproc_post.insert(&sp.keys, i) } else { self.lean_simproc_pre.insert(&sp.keys, i) }
@@ -392,7 +428,7 @@ impl SimpCtx {
             user_congr: true,
             discharge_depth: 0,
             in_dsimp: false,
-            cache: FxHashMap::default(),
+            cache: SimpCache::default(),
             dsimp_cache: FxHashMap::default(),
             congr_cache: FxHashMap::default(),
             alpha_keys: FxHashMap::default(),
@@ -2275,23 +2311,21 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `withNewLemmas`: under `contextual`, `f` with the proofs among `xs` added as local
-    /// theorems and a fresh cache, both restored after; otherwise a fresh cache when the discharger is not
-    /// well behaved (a tactic, which may use the new variables: Lean's `wellBehavedDischarge := false`).
+    /// theorems and a fresh cache (`withFreshCache`, the dsimp cache kept), both restored after; otherwise a fresh
+    /// cache when the discharger is not well behaved (a tactic, which may use the new variables: Lean's
+    /// `wellBehavedDischarge := false`).
     fn with_new_lemmas<T>(&mut self, ctx: &mut SimpCtx, xs: &[Expr], f: impl FnOnce(&mut Self, &mut SimpCtx) -> R<T>) -> R<T> {
         if !ctx.cfg.contextual {
             if ctx.disch.is_none() {
                 return f(self, ctx);
             }
             let cache = std::mem::take(&mut ctx.cache);
-            let dsimp_cache = std::mem::take(&mut ctx.dsimp_cache);
             let out = f(self, ctx);
             ctx.cache = cache;
-            ctx.dsimp_cache = dsimp_cache;
             return out;
         }
         let start = ctx.local.len();
         let cache = std::mem::take(&mut ctx.cache);
-        let dsimp_cache = std::mem::take(&mut ctx.dsimp_cache);
         let mut r = Ok(());
         for &x in xs {
             if self.m.is_proof(x)? {
@@ -2310,7 +2344,6 @@ impl<C: Core> Elab<C> {
         ctx.local.truncate(start);
         ctx.overlay_version += 1;
         ctx.cache = cache;
-        ctx.dsimp_cache = dsimp_cache;
         out
     }
 
@@ -3140,10 +3173,20 @@ impl<C: Core> Elab<C> {
             if ctx.discharge_depth >= ctx.cfg.max_discharge_depth {
                 return Ok(Discharged::MaxDepth);
             }
-            Ok(match me.discharge_proof(ctx, ty)? {
+            // The theorems a failed discharge used are not the run's; what it cached leaves with it
+            // (`withPreservedCache`).
+            let used = ctx.stats.used.clone();
+            ctx.discharge_depth += 1;
+            let proof = ctx.with_preserved_cache(|ctx| me.discharge_proof(ctx, ty));
+            ctx.discharge_depth -= 1;
+            let r = match proof? {
                 Some(p) => if me.m.is_def_eq(x, p)? { Discharged::Proved } else { Discharged::FailedAssign },
                 None => Discharged::NotProved,
-            })
+            };
+            if r != Discharged::Proved {
+                ctx.stats.used = used;
+            }
+            Ok(r)
         }, |me, node, result| {
             let mut parts = me.origin_parts(origin);
             parts.push(TracePart::Text(" discharge "));
@@ -3228,22 +3271,9 @@ impl<C: Core> Elab<C> {
         self.capture_trace(class, &parts)
     }
 
-    /// The run's discharger (`Simp.Methods.discharge?`) on the hypothesis `ty`: a proof, found within the discharge
-    /// depth with caches of its own.
+    /// The run's discharger (`Simp.Methods.discharge?`) on the hypothesis `ty`: a proof, in the run's state (its
+    /// caches and discharge depth as they are).
     pub(crate) fn discharge_proof(&mut self, ctx: &mut SimpCtx, ty: Expr) -> R<Option<Expr>> {
-        if ctx.discharge_depth >= ctx.cfg.max_discharge_depth {
-            return Ok(None);
-        }
-        ctx.discharge_depth += 1;
-        let cache = std::mem::take(&mut ctx.cache);
-        let dsimp_cache = std::mem::take(&mut ctx.dsimp_cache);
-        let r = self.discharge_default(ctx, ty);
-        ctx.cache = cache;
-        ctx.dsimp_cache = dsimp_cache;
-        ctx.discharge_depth -= 1;
-        r
-    }
-    fn discharge_default(&mut self, ctx: &mut SimpCtx, ty: Expr) -> R<Option<Expr>> {
         if let Some(h) = ctx.lean_disch.clone() {
             return self.lean_meta_discharge(&h, ctx, ty);
         }
