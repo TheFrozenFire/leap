@@ -1221,3 +1221,15 @@ fn mutual_non_recursive_first_declaration_is_visible_to_later_cliques() {
 fn fun_info_at_level_metavariables() {
     check_project(&[("CompPoly", include_str!("fixtures/fun_info_level_mvars.lean"))]);
 }
+
+/// `split_ifs` does not reuse a then-branch simp result in the else-branch.
+#[test]
+fn split_ifs_does_not_reuse_then_branch_results() {
+    check_project(&[("CompPoly", include_str!("fixtures/split_ifs_branch_cache.lean"))]);
+}
+
+/// `convert` makes the instance it could not synthesize a new goal when its function is an overloaded name.
+#[test]
+fn convert_collects_instance_goals_of_an_overloaded_function() {
+    check_project(&[("CompPoly", include_str!("fixtures/convert_overloaded_instance_goal.lean"))]);
+}

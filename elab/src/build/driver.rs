@@ -354,6 +354,8 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         };
         // The lane: its own counters, persisted terms, recovery state, sampler and kernel worker, and its plan.
         crate::instr::after_fork();
+        // Small objects from chunks of the lane's own: a lane that filled the inherited chunks' free cells would copy them.
+        lean_rt::obj::after_fork();
         startup = crate::instr::count_with_workers();
         startup_cycles = crate::instr::cycles_with_workers();
         lane_out = lanes.root.join(index.to_string());
