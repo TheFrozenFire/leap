@@ -220,6 +220,25 @@ thread_local! {
     static FREE: std::cell::UnsafeCell<Free> = const { std::cell::UnsafeCell::new(Free::new()) };
 }
 
+/// In a forked process: this thread's small objects come from chunks of its own. The inherited chunks, their free cells
+/// and the current chunk's unused rest are left as they are, shared with the processes forked alike: allocating into
+/// them, or counting their cells to release empty ones, would write their pages and so copy them.
+pub fn after_fork() {
+    FREE.with(|f| unsafe {
+        let f = &mut *f.get();
+        f.heads = [ptr::null_mut(); SMALL / 8 + 1];
+        f.next = ptr::null_mut();
+        f.end = ptr::null_mut();
+        f.chunks = Vec::new();
+        f.reserved = 0;
+        f.tails = 0;
+        f.reclaim_at = 64 << 20;
+        // Inherited chunks belong to another owner: this thread neither counts nor releases them.
+        f.owner = NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        f.permanent = Permanent::new();
+    })
+}
+
 /// Bytes reserved by this thread's small-object allocator.
 pub fn small_object_reserved() -> usize { FREE.with(|f| unsafe { let f = &*f.get(); f.reserved + f.permanent.reserved }) }
 
