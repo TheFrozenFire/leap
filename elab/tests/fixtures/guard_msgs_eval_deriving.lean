@@ -1,5 +1,7 @@
 import Lean.Elab.Command
 
+set_option eval.type true
+
 inductive Baz
   | a | b
 
