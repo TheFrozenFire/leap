@@ -150,6 +150,7 @@ ready_paths() {
 # Boat's tunnel to the VM is down, and the ssh below, which goes to the VM's direct address, decides.
 vm_up() {
   local id=$1 role=$2 state
+  [ ! -e "$R/stopped/$id" ] || vm_resume "$id" || return 1
   state=$(vm_state "$id") || return 1
   case $state in ready|idle|running) ;; *) say "$id does not run (state $state)"; return 1 ;; esac
   vm_ssh_config "$id" || return 1
@@ -443,6 +444,45 @@ pool_keepalive() {
   done
 }
 
+# pool_stop_idle: stop each pool VM that no lease has held for 30 minutes (no slot locked, its last lease or release
+# that long ago), its slots' locks held meanwhile so that no lease takes it, and record it in $R/stopped/ID; a lease
+# takes a stopped VM only when no running one is free, and vm_up resumes it.
+pool_stop_idle() {
+  local id lock last fd fds
+  mkdir -p "$R/stopped"
+  for id in $(awk '$1 ~ /^bx_/ {print $1}' "$R/pool.tsv"); do
+    [ ! -e "$R/stopped/$id" ] || continue
+    last=$(tail -n 50000 "$R/leases.log" | awk -v id="$id" '$3 == id {t = $1} END {print t + 0}')
+    [ $(( $(date +%s) - last )) -ge 1800 ] || continue
+    fds=()
+    for lock in "$R/lock/$id" $(for s in $(vm_slots "$id"); do [ "$s" = 0 ] || echo "$R/lock/$id.$s"; done); do
+      exec {fd}>> "$lock"
+      if flock -n "$fd"; then fds+=("$fd"); else exec {fd}>&-; fds+=(busy); fi
+    done
+    if [[ " ${fds[*]} " != *" busy "* ]] && bo stop "$id" > /dev/null 2>&1; then
+      touch "$R/stopped/$id"
+      say "stopped $id: no lease for 30 minutes"
+    fi
+    for fd in "${fds[@]}"; do [ "$fd" = busy ] || exec {fd}>&-; done
+  done
+}
+
+# vm_resume ID: resume stopped pool VM ID and wait (20 minutes at most) until it runs with its disk local.
+vm_resume() {
+  local id=$1 i
+  say "resuming $id, stopped while idle"
+  bo resume "$id" --ttl 2592000 > /dev/null 2>&1 || true
+  for i in $(seq 60); do
+    case $(vm_state "$id") in ready|idle|running)
+      vm_ssh_config "$id" > /dev/null 2>&1 && [ "$(vm_ssh_for 30 "$id" 'stat -f -c %T /home/agent' 2>/dev/null)" = ext2/ext3 ] &&
+        { rm -f "$R/stopped/$id"; return 0; } ;;
+    esac
+    sleep 20
+  done
+  say "$id did not come back within 20 minutes"
+  return 1
+}
+
 # pool ROLE: the VMs of ROLE, one per line.
 pool() { awk -v r="$1" '{for (i = 2; i <= NF; i++) if ($i == r) {print $1; next}}' "$R/pool.tsv"; }
 
@@ -552,6 +592,8 @@ lease() {
     avoid=$(printf '%s\n' ${REMOTE_LOST:-} ${LEASE_AVOID:-})
     others=$(tr ' ' '\n' <<< "$ids" | grep -v '^$' | grep -vxF "$avoid" | tr '\n' ' ' || true)
     [ -z "$avoid" ] || [ -z "${others// }" ] || ids=$others
+    # A VM stopped while idle comes after the running ones: it is resumed only when they are all leased.
+    ids="$(for id in $ids; do [ -e "$R/stopped/$id" ] || echo "$id"; done) $(for id in $ids; do [ ! -e "$R/stopped/$id" ] || echo "$id"; done)"
     local slot lock
     for id in $ids; do
       if [[ $id == host-* ]] && [ -z "$mark" ] && priority_waiting_for_slot "$id"; then

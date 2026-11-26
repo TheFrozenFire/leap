@@ -1370,3 +1370,10 @@ fn tactic_if_tags_its_branches_as_refine() {
 fn replace_clears_the_hypothesis_it_shadows() {
     check_project(&[("CompPoly", include_str!("fixtures/replace_clears_this.lean"))]);
 }
+
+/// Equation statements are made under the options of the caller that first asks for them, with only the equation
+/// options reset (`withEqnOptions`); their proofs under the definition's options.
+#[test]
+fn eqn_statements_use_caller_options() {
+    check_project(&[("CompPoly", include_str!("fixtures/eqn_statement_caller_options.lean"))]);
+}
