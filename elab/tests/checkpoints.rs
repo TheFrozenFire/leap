@@ -197,6 +197,19 @@ fn restored_states_bring_back_their_pending_metavariables() {
     check_project(&[("CompPoly", include_str!("fixtures/restored_term_state.lean"))]);
 }
 
+/// A custom unassigned-metavariable error is Lean's `MessageData`, formatted with the metavariables assigned since.
+#[test]
+fn custom_mvar_errors_show_later_assignments() {
+    check_project(&[("CompPoly", include_str!("fixtures/custom_mvar_error_context.lean"))]);
+}
+
+/// The info trees of a command Lean code elaborates are read in their contexts' metavariable contexts once the
+/// declaration has ended.
+#[test]
+fn frozen_info_trees_keep_their_contexts_assignments() {
+    check_project(&[("CompPoly", include_str!("fixtures/frozen_info_context.lean"))]);
+}
+
 /// `all_goals` that fails on a goal restores the metavariable context it started from for the next goal's Lean code,
 /// also after a nested `by` assigned a metavariable of it.
 #[test]
@@ -318,6 +331,41 @@ fn lean_code_goes_on_after_native_backtracking_drops_its_declarations() {
     check_project(&[("CompPoly", include_str!("fixtures/epoch_restored_branch.lean"))]);
 }
 
+/// A double-quoted name in an exported declaration resolves outside the exporting scope, as stock's does: it may name
+/// a constant the module only meta-imports.
+#[test]
+fn quoted_names_resolve_outside_the_exporting_scope() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/quoted_name_meta_import_producer.lean")),
+        ("CompPoly", include_str!("fixtures/quoted_name_meta_import.lean")),
+    ]);
+}
+
+/// A pattern variable a match leaves inaccessible, in a later field's type inside a `let`, is erased of its annotation
+/// as Lean's `eraseInaccessibleAnnotations` erases every subterm's: Qq unquotes its occurrences as one term.
+#[test]
+fn inaccessible_annotations_are_erased_inside_lets() {
+    check_project(&[("CompPoly", include_str!("fixtures/inaccessible_in_let.lean"))]);
+}
+
+/// `@(t)` elaborates `t`, a macro's expansion included, without implicit lambdas.
+#[test]
+fn explicit_terms_expand_macros_without_implicit_lambdas() {
+    check_project(&[("CompPoly", include_str!("fixtures/explicit_macro_expansion.lean"))]);
+}
+
+/// The tactic `suffices` puts the new goals of its `from` term before the supposed statement's, as `refine_lift` does.
+#[test]
+fn suffices_puts_its_terms_goals_first() {
+    check_project(&[("CompPoly", include_str!("fixtures/suffices_goal_order.lean"))]);
+}
+
+/// The tactics `if` and `by_cases` elaborate their conditions with `Classical` open.
+#[test]
+fn if_and_by_cases_open_classical() {
+    check_project(&[("CompPoly", include_str!("fixtures/classical_if_condition.lean"))]);
+}
+
 /// A failing structure command's handlers take up the records logged since it began, not its predecessors': the
 /// module fails with the command's own error.
 #[test]
@@ -347,6 +395,13 @@ fn simproc_set_additions_take_up_logged_simprocs() {
         ("CompPoly.Bivariate.Bytes", include_str!("fixtures/simproc_set_producer.lean")),
         ("CompPoly", include_str!("fixtures/simproc_set_importer.lean")),
     ]);
+}
+
+/// Lean code in an `example` that matches with a fallback (`let some x := e | alt`) compiles, sparse `casesOn`
+/// auxiliary of the `example`'s private name included.
+#[test]
+fn example_lean_code_with_a_sparse_match_compiles() {
+    check_project(&[("CompPoly", include_str!("fixtures/example_sparse_cases.lean"))]);
 }
 
 #[test]
@@ -1071,6 +1126,26 @@ fn inline_proofs_compare_free() {
     assert_eq!(row["compatible"], true, "{row}\n{stderr}");
 }
 
+/// `convert` resumes the term elaborators it postponed, also those unification assigned to a hole meanwhile: each
+/// `(↑)` in a named argument elaborates to `Subtype.val`.
+#[test]
+fn convert_resumes_postponed_coe() {
+    check_project(&[("CompPoly", include_str!("fixtures/convert_postponed_coe.lean"))]);
+}
+
+/// A structure named `A.B` elaborates inside namespace `A` through its last attribute: `mk_iff` names its theorem
+/// there.
+#[test]
+fn structure_attributes_run_in_its_namespace() {
+    check_project(&[("CompPoly", include_str!("fixtures/structure_namespace_attrs.lean"))]);
+}
+
+/// An `ext` theorem's `ext_iff` proves each hypothesis's converse by `rfl`, `@[refl]` relations included, or `simp`.
+#[test]
+fn ext_iff_converse_by_rfl_or_simp() {
+    check_project(&[("CompPoly", include_str!("fixtures/ext_iff_refl_simp.lean"))]);
+}
+
 /// `isDefEq` fails with the error inferring a type raises in its proof irrelevance check, as Lean's `isProof` does:
 /// under an unfolding predicate that hides `DecidableLT`, `inst 1 2` has no type.
 #[test]
@@ -1083,4 +1158,17 @@ fn defeq_fails_with_the_type_inference_error() {
 #[test]
 fn macro_declaration_ranges() {
     check_project(&[("CompPoly", include_str!("fixtures/macro_rules_decl_ranges.lean"))]);
+}
+
+/// A local notation naming a section variable, elaborated by Lean tactic code, captures the declaration's section
+/// variable.
+#[test]
+fn section_variable_notation_in_lean_tactic() {
+    check_project(&[("CompPoly", include_str!("fixtures/section_var_notation_lean_tactic.lean"))]);
+}
+
+/// A mutual block's non-recursive first declaration is added before the cliques after it are, as `addNonRec` adds it.
+#[test]
+fn mutual_non_recursive_first_declaration_is_visible_to_later_cliques() {
+    check_project(&[("CompPoly", include_str!("fixtures/mutual_nonrec_first.lean"))]);
 }

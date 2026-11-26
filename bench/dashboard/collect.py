@@ -23,7 +23,7 @@ WEBROOT = SITE / 'current'
 PROJECTS = ('aeneas', 'comppoly', 'compstark')
 STAGES = ('load', 'parse', 'elaborate', 'compile', 'check', 'write')
 RUN = re.compile(r'^\d{4}-\d{4}-[0-9a-f]{7,}$')
-# A daily run whose board has not changed for longer than its service may run is over.
+# A dependency run whose board has not changed for longer than its service may run is over.
 DAILY_DONE = 26 * 3600
 
 
@@ -396,8 +396,12 @@ def finished_runs():
             yield 'arena', d, arena
     for d in sorted((SCRATCH / 'lean-tests/runs').iterdir()):
         board = d / 'board.md'
-        if RUN.match(d.name) and board.is_file() and \
-                ((d / 'finished').exists() or now - board.stat().st_mtime > DAILY_DONE):
+        if not RUN.match(d.name) or not board.is_file():
+            continue
+        # Checkpointed runs write progress boards and mark completion explicitly. Legacy boards require both shard outputs.
+        shards = (d / f'ours-{k}.jsonl' for k in range(2))
+        if (d / 'finished').is_file() or (not (d / 'generation').is_file() and
+                                         all(f.is_file() and f.stat().st_size for f in shards)):
             yield 'tests', d, lean_tests
 
 

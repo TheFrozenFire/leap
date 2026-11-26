@@ -502,6 +502,7 @@ impl Input {
         // the remaining suffix before rewinding the exclusive owner.
         self.t.freeze();
         self.t.rewind(checkpoint.terms);
+        self.forget_fingerprints();
         self.env.rollback_transaction(checkpoint.names);
         self.names.rollback();
         self.levels.rollback();

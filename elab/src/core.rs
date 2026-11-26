@@ -210,6 +210,12 @@ pub trait Core: 'static {
     fn exit_smart_unfolding(&mut self, saved: Option<Box<crate::meta::SmartUnfoldingSaved>>);
     fn reduction_diagnostics(&mut self) -> &mut crate::meta::diagnostics::Reduction;
     fn cfg_mut(&mut self) -> &mut Cfg;
+    /// `Meta::trace_open`.
+    fn trace_open(&mut self, class: crate::meta::trace::Class) -> Option<usize>;
+    /// `Meta::trace_close`.
+    fn trace_close(&mut self, class: crate::meta::trace::Class, from: usize, data: crate::meta::msg_data::MsgData, ok: bool);
+    /// A trace leaf of `class`.
+    fn trace_data(&mut self, class: crate::meta::trace::Class, data: crate::meta::msg_data::MsgData);
     /// Periodic checks of Lean's heartbeat budget and the native recursion stack.
     fn tick(&mut self) -> bool;
     /// The error of a heartbeat or recursion check at `site`.
@@ -458,6 +464,8 @@ pub trait Core: 'static {
     fn get_level(&mut self, ty: Expr) -> R<Level>;
     fn is_type(&mut self, e: Expr) -> R<bool>;
     fn is_type_correct(&mut self, e: Expr) -> bool;
+    /// Lean's `Meta.letToHave`.
+    fn let_to_have(&mut self, e: Expr) -> R<Expr>;
     fn is_class(&mut self, ty: Expr) -> Option<Name>;
     fn fun_info(&mut self, f: Expr, nargs: usize) -> R<FunInfo>;
     fn instantiate_mvars(&mut self, e: Expr) -> Expr;
@@ -903,6 +911,15 @@ impl Core for Meta {
     }
     fn reduction_diagnostics(&mut self) -> &mut crate::meta::diagnostics::Reduction {
         &mut self.reduction_diagnostics
+    }
+    fn trace_open(&mut self, class: crate::meta::trace::Class) -> Option<usize> {
+        Meta::trace_open(self, class)
+    }
+    fn trace_close(&mut self, class: crate::meta::trace::Class, from: usize, data: crate::meta::msg_data::MsgData, ok: bool) {
+        Meta::trace_close(self, class, from, data, ok)
+    }
+    fn trace_data(&mut self, class: crate::meta::trace::Class, data: crate::meta::msg_data::MsgData) {
+        Meta::trace_leaf(self, class, |_| data)
     }
     fn cfg_mut(&mut self) -> &mut Cfg {
         &mut self.cfg
@@ -1425,6 +1442,9 @@ impl Core for Meta {
     }
     fn is_type_correct(&mut self, e: Expr) -> bool {
         Meta::is_type_correct(self, e)
+    }
+    fn let_to_have(&mut self, e: Expr) -> R<Expr> {
+        Meta::let_to_have(self, e)
     }
     fn is_class(&mut self, ty: Expr) -> Option<Name> {
         Meta::is_class(self, ty)
