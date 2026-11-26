@@ -212,6 +212,11 @@ fn restored_states_bring_back_their_pending_metavariables() {
     check_project(&[("CompPoly", include_str!("fixtures/restored_term_state.lean"))]);
 }
 
+#[test]
+fn synthesis_scope_keeps_outer_pending_metavariables_out() {
+    check_project(&[("CompPoly", include_str!("fixtures/synthesis_scope_pending.lean"))]);
+}
+
 /// A custom unassigned-metavariable error is Lean's `MessageData`, formatted with the metavariables assigned since.
 #[test]
 fn custom_mvar_errors_show_later_assignments() {
@@ -1310,6 +1315,11 @@ fn convert_orders_holes_by_creation() {
 #[test]
 fn namespaced_instance_selection_covers_universes() {
     check_project(&[("CompPoly", include_str!("fixtures/instance_universe_selection.lean"))]);
+}
+
+#[test]
+fn dotted_declarations_use_their_namespace() {
+    check_project(&[("CompPoly", include_str!("fixtures/dotted_declarations.lean"))]);
 }
 
 /// Lean code's `addDecl` exports a private declaration as is under `backward.privateInPublic`: a private definition's

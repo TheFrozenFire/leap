@@ -161,12 +161,8 @@ impl<C: Core> Elab<C> {
     pub(super) fn instance_decl(&mut self, c: &Syntax) -> R<Syntax> {
         let d = c.arg(1);
         if d.kind() != self.k.instance { return Ok(c.clone()); }
-        // `mkDefViewOfInstance`'s `toAttributeKind`, at the declaration, inside the namespace `expandDeclNamespace?`
-        // enters for an instance named `A.b`.
-        let decl_id = d.arg(3).arg(0);
-        let id = if decl_id.is_ident() { decl_id.ident_name() } else { decl_id.arg(0).ident_name() };
-        let namespaced = id.is_some_and(|n| self.expands_decl_namespace(n));
-        if AttrKind::of(&d.arg(0)) == AttrKind::Scoped && self.scope.ns.is_anon() && !namespaced {
+        // `mkDefViewOfInstance`'s `toAttributeKind` uses the declaration's current namespace.
+        if AttrKind::of(&d.arg(0)) == AttrKind::Scoped && self.scope.ns.is_anon() {
             return self.with_ref(c, |_| err("Scoped attributes must be used inside namespaces"));
         }
         let priority = if d.arg(2).nargs() > 0 { self.priority(&d.arg(2).arg(0).arg(3))? } else { 1000 };
