@@ -378,6 +378,13 @@ fn show_coerces_its_body() {
     check_project(&[("CompPoly", include_str!("fixtures/show_coerced_body.lean"))]);
 }
 
+/// Expected type propagation instantiates the function type before the next explicit argument: a function argument
+/// keeps the beta redex of an earlier argument substituted into its expected type's unfolding.
+#[test]
+fn fun_argument_keeps_beta_redex() {
+    check_project(&[("CompPoly", include_str!("fixtures/fun_arg_beta_redex.lean"))]);
+}
+
 /// A failing structure command's handlers take up the records logged since it began, not its predecessors': the
 /// module fails with the command's own error.
 #[test]
