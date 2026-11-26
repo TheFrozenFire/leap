@@ -1603,3 +1603,10 @@ fn is_def_eq_traces() {
 fn key_names_read_back() {
     check_project(&[("Aeneas", include_str!("fixtures/key_name_escapes.lean"))]);
 }
+
+/// An `#eval`'s matcher is gone with the environment `#eval` goes back from: the next `#eval` makes its own under the
+/// same name.
+#[test]
+fn eval_matcher_reuse() {
+    check_project(&[("CompPoly", include_str!("fixtures/eval_matcher_reuse.lean"))]);
+}

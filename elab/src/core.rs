@@ -787,6 +787,8 @@ impl Core for Meta {
             None => self.env.forget(n),
         }
         self.environment_generation += 1;
+        // The caches keyed by the name or by terms naming it answer for the constant that left.
+        self.caches.clear();
         match self.kernel.as_mut() {
             Some(kernel) => kernel.resubmit(&self.st, &self.env, &retracted),
             None => Ok(()),
@@ -818,6 +820,8 @@ impl Core for Meta {
             self.env.unlist(n, |i| i < imported);
         }
         retracted.retain(|n| !names.contains(n));
+        // The caches keyed by the names or by terms naming them answer for the constants that left.
+        self.caches.clear();
         match self.kernel.as_mut() {
             Some(kernel) => kernel.resubmit(&self.st, &self.env, &retracted),
             None => Ok(()),
@@ -847,6 +851,8 @@ impl Core for Meta {
     }
     fn supersede_consts(&mut self, names: &[Name]) -> R<()> {
         self.kernel_pending.retain(|n| !names.contains(n));
+        // The caches keyed by the names or by terms naming them answer for the constants declared again.
+        self.caches.clear();
         self.retract_declarations(names)
     }
     fn kernel_holds(&mut self, replacement: Const) {
