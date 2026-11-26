@@ -495,9 +495,7 @@ impl<C: Core> Elab<C> {
             let ns = self.scope.ns;
             self.push_scope(Name::ANON, ns)?;
             let r = self.elab_command_core(&stx.args()[0]).and_then(|_| {
-                let layer = self.m.local_entry_layer();
-                self.scope_effect(ParserEffect::EndLocalScope(1, layer));
-                self.scope.simp_depth = self.scopes.last().expect("the in-command scope").saved.simp_depth;
+                self.end_local_scope(1);
                 let before = self.scope.local_attrs_len();
                 self.elab_nested_command(&stx.args()[2])?;
                 Ok(self.scope.local_attrs_since(before))
@@ -505,6 +503,17 @@ impl<C: Core> Elab<C> {
             self.end_scopes(None)?;
             self.scope.add_local_attrs(r?);
             return Ok(());
+        }
+        // Lean's `expandNamespacedDeclaration` expands a declaration named `A.b` before any command elaborator runs:
+        // a dependency's elaborator of declarations gets `b` inside `namespace A`. The native elaborator takes `A.b`
+        // as it is.
+        if stx.node_kind() == Some(self.k.declaration) {
+            let input = stx.to_syntax();
+            if let Some((ns, decl)) = self.expand_decl_namespace(&input)?
+                && self.has_lean_meta_user_command(stx)
+            {
+                return self.elab_namespaced_declaration(&input, ns, decl);
+            }
         }
         // Command elaborators a dependency or the module declares for a kind the native elaborator takes come first.
         if let Some(r) = self.lean_meta_user_command(stx) {
@@ -553,6 +562,27 @@ impl<C: Core> Elab<C> {
             return r;
         }
         err(format!("command not supported: {}", self.m.st_ref().names.display(kind)))
+    }
+
+    /// The expansion `expandNamespacedDeclaration` gives the declaration command `input` named `A.b`:
+    /// `namespace A end_local_scope decl end A`, with `decl` the command named `b`, each command elaborated as
+    /// `elabCommand` elaborates a sequence. `end_local_scope` keeps the namespace's scopes from delimiting local
+    /// entries: what local attributes add inside stays.
+    fn elab_namespaced_declaration(&mut self, input: &Syntax, ns: Name, decl: Syntax) -> R<()> {
+        let open = Syntax::node(self.k.namespace, vec![Syntax::atom("namespace"), Syntax::ident(ns)]);
+        let close = Syntax::node(self.k.end, vec![Syntax::atom("end"), Syntax::node(self.k.null, vec![Syntax::ident(ns)])]);
+        let expansion = Syntax::node(self.k.null, vec![open.clone(), decl.clone(), close]);
+        self.with_macro_expansion_info(input, &expansion, |me| {
+            me.scope_command(&open)?;
+            let depth = me.m.st().names.parts(ns).len();
+            me.end_local_scope(depth);
+            let before = me.scope.local_attrs_len();
+            let r = me.with_command_logging(|me| me.elab_nested_command(&Stx::of_syntax(&decl)));
+            let added = me.scope.local_attrs_since(before);
+            let ended = me.end_scopes(Some(ns));
+            me.scope.add_local_attrs(added);
+            r.and(ended)
+        })
     }
 
     /// Lean's `Frontend` state for a new file: the module `module` (a `module` file when `module_file`), with no
@@ -962,7 +992,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `ensureValidNamespace`: no `_root_` and no numeric component.
-    fn ensure_valid_namespace(&mut self, name: Name) -> R<()> {
+    pub(super) fn ensure_valid_namespace(&mut self, name: Name) -> R<()> {
         if name.is_anon() {
             return Ok(());
         }
@@ -1953,7 +1983,7 @@ impl<C: Core> Elab<C> {
         }
         let Some(c) = self.m.find(decl).cloned() else { return err("unknown declaration") };
         let saved = self.m.lctx();
-        let (xs, _) = self.m.forall_telescope_reducing(c.ty);
+        let (xs, _) = self.m.forall_telescope_reducing(c.ty)?;
         let coercee = xs.iter().position(|&x| self.m.fdecl(self.m.fvar_id(x)).bi == crate::expr::BI::Default);
         self.m.set_lctx(saved);
         let Some(coercee) = coercee else {
@@ -2933,6 +2963,15 @@ impl<C: Core> Elab<C> {
             _ => {}
         }
         self.effects.parser.push(e);
+    }
+
+    /// Lean's `end_local_scope depth`: the innermost `depth` scopes stop delimiting local entries (`setDelimitsLocal`),
+    /// for Lean's scoped extensions and the parser, and the local simp entries added in them belong to the scope
+    /// outside them.
+    fn end_local_scope(&mut self, depth: usize) {
+        let layer = self.m.local_entry_layer();
+        self.scope_effect(ParserEffect::EndLocalScope(depth, layer));
+        self.scope.simp_depth = self.scopes[self.scopes.len() - depth].saved.simp_depth;
     }
 
     /// Lean's `isNamespace`: a namespace of the imports, or one this file registered.
