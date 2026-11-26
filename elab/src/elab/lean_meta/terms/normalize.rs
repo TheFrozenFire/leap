@@ -1,5 +1,6 @@
 //! Core expression transformations, using Lean's level normalizer, head beta reduction and system checks.
 use super::*;
+use super::raw::*;
 use lean_rt::interp::Own;
 use lean_rt::typed::arg;
 
@@ -20,10 +21,10 @@ struct Normalize<'a> {
 
 impl Normalize<'_> {
     fn visit<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Ref, budget: usize) -> R<Step> {
-        let hash = expr_data(rt, e)? as u32;
+        let hash = expr_data(rt, term(e))? as u32;
         if let Some(entries) = self.cache.get(&hash) {
             for (key, value) in entries {
-                let same = if self.beta { super::super::boundary::eq_go(rt, &[key.borrow().raw() as u64, e.raw() as u64], true)? != 0 } else { eq(rt, key.borrow(), e, true)? };
+                let same = if self.beta { super::super::boundary::eq_go(rt, &[key.borrow().raw() as u64, e.raw() as u64], true)? != 0 } else { eq(rt, term(key.borrow()), term(e), true)? };
                 if same { return Ok(Step::Expr(value.clone())); }
             }
         }
@@ -127,7 +128,7 @@ fn beta_reduce<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 fn transform<C: Core, const BETA: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (e, ctx, state) = unsafe { (arg(a, 0), arg(a, 1), arg(a, 2)) };
-    if !BETA && super::queries::levels_normalized(rt, e)? {
+    if !BETA && super::queries::levels_normalized(rt, term(e))? {
         return Ok(io_ok(e.to_owned()).into_raw() as u64);
     }
     let (max, depth) = (ctx.field(0).field(3), ctx.field(1));
@@ -231,7 +232,7 @@ mod tests {
                         unsafe {
                             assert_eq!(tag(actual), tag(expected), "limit {limit}");
                             if tag(actual) == 0 {
-                                assert!(eq(rt, Ref::from_raw(actual).field(0), Ref::from_raw(expected).field(0), true).unwrap());
+                                assert!(eq(rt, term(Ref::from_raw(actual).field(0)), term(Ref::from_raw(expected).field(0)), true).unwrap());
                             } else {
                                 assert_eq!(tag(ctor_get(actual, 0)), tag(ctor_get(expected, 0)));
                             }

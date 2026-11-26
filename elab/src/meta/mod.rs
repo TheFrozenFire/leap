@@ -928,8 +928,8 @@ impl Opts {
     /// Set option `name` to `value` as `set_option` does; options that don't change elaboration are ignored.
     pub fn set(&mut self, name: &str, value: &str) {
         let on = value == "true";
-        if name.starts_with("trace.Meta.") {
-            self.trace_meta.set(&name["trace.".len()..], on);
+        if let Some(class) = name.strip_prefix("trace.") {
+            self.trace_meta.set(class, on);
         }
         match name {
             "backward.isDefEq.respectTransparency" => self.respect_transparency = on,
