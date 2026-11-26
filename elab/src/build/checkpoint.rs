@@ -101,8 +101,11 @@ impl Stripe {
     /// Import module `k`, `module`, from the artifact its status row `row` names.
     pub(super) fn restore(&self, cx: &mut Cx, k: usize, module: &str, row: &Value) -> bool {
         let hash = crate::artifact::of_hex(row["artifact"].as_str().expect("a built module's artifact")).expect("an artifact hash");
+        // A checkpoint's artifacts come from another process's store, often another machine's.
         let artifact = Artifact::open(&cx.artifacts.dir, &hash).unwrap_or_else(|e| panic!("{module}: {e}"));
-        if artifact.header != cx.artifacts.header(k, artifact.header.origin) { return false; }
+        artifact.verify().unwrap_or_else(|e| panic!("{module}: {e}"));
+        if artifact.header != cx.artifacts.header(k, artifact.header.origin)
+            || artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")) != cx.artifacts.manifest(k) { return false; }
         let section = |s| artifact.section(s).unwrap_or_else(|e| panic!("{module}: {e}"));
         let output: ModuleData = serde_json::from_slice(section(Section::Module)).expect("module data");
         if output.visibility["unknown"].as_array().is_some_and(|names| !names.is_empty()) {

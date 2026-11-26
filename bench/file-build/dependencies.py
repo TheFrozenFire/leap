@@ -29,7 +29,9 @@ LIBRARIES = {'batteries': 'Batteries', 'Qq': 'Qq', 'aesop': 'Aesop', 'plausible'
 PROJECTS = {'comppoly': SCRATCH / 'projects/CompPoly', 'compstark': SCRATCH / 'projects/CompStark',
             'aeneas': SCRATCH / 'aeneas-lib/backends/lean'}
 PACKAGES = {p: PROJECTS['comppoly'] / '.lake/packages' / p for p in LIBRARIES}
-SOURCES = {**PACKAGES, **PROJECTS}
+# Leap's meta layer, the LeapMeta library of elab/lean-meta: the toolchain's last part, over our own Lean core.
+LEAPMETA = ROOT / 'elab/lean-meta'
+SOURCES = {**PACKAGES, **PROJECTS, 'leapmeta': LEAPMETA}
 
 
 def source(root, module):
@@ -216,7 +218,7 @@ def parallel_build(cmd, env, build, names, owners, first):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('out', type=Path, help='new output directory')
-    parser.add_argument('project', choices=['toolchain', 'core', *CORE, 'small', *LIBRARIES, *PROJECTS, 'compstark-deps'])
+    parser.add_argument('project', choices=['toolchain', 'core', *CORE, 'small', *LIBRARIES, *PROJECTS, 'compstark-deps', 'leapmeta'])
     parser.add_argument('modules', nargs='*', help='focused modules; mathlib defaults to the three projects\' union import closure')
     parser.add_argument('--deps', type=Path, help='the dependency set the build imports (a part\'s OUT/set); toolchain and core take none')
     args = parser.parse_intermixed_args()
@@ -243,8 +245,8 @@ def main():
         # toolchain part stands in all four, stock's, as Lake builds projects over the toolchain's prebuilt modules.
         libraries = {'toolchain': ['init', 'std', 'lean', 'lake'], 'core': ['init', 'std'], 'lean': ['lean', 'lake']}.get(args.project, [args.project])
         targets = args.modules or [m for package in libraries for m in library_modules(package)
-                                   # The toolchain's libraries, not its executables' main modules (each declares `main`).
-                                   if args.project != 'toolchain' or m.split('.')[0] not in ('LeanExport', 'LakeMain')]
+                                   # Lean core's libraries, not its executables' main modules (each declares `main`).
+                                   if m.split('.')[0] not in ('LeanExport', 'LakeMain')]
         stock = inputs / 'stock'
         stock.mkdir()
         export, meta = stock / 'modules', stock / 'meta'
@@ -267,6 +269,16 @@ def main():
         env['LEAN_PATH'] = (envdir / 'lean-path.txt').read_text().strip()
         targets = args.modules or [m for m in (export / 'modules.txt').read_text().splitlines()
                                    if source(PROJECTS[args.project], m).is_file()]
+    elif args.project == 'leapmeta':
+        # Stock's build of the library is the comparison oracle, as for the packages.
+        env['LEAN_PATH'] = str(LEAN.parent.parent / 'lib/lean') + ':' + str(LEAPMETA / '.lake/build/lib/lean')
+        run([LEAN.parent / 'lake', 'build', '-q', 'LeapMeta'], env, LEAPMETA)
+        targets = args.modules or ['LeapMeta']
+        stock = inputs / 'stock'
+        stock.mkdir()
+        export, meta = stock / 'modules', stock / 'meta'
+        run([exporter, f'--modules={export}', 'Lean', *targets], env, LEAPMETA)
+        run([LEAN, '--run', ROOT / 'bench/term-elab/TermElab.lean', 'meta', meta, 'Lean', *targets], env, LEAPMETA)
     elif args.project == 'mathlib':
         export, meta = SCRATCH / 'term-elab/mathlib-modules', SCRATCH / 'term-elab/meta'
         if args.modules:
@@ -326,7 +338,8 @@ def main():
     if parser_bootstrap is not None:
         build_cmd.extend(['--parser-bootstrap', parser_bootstrap])
     if not is_core:
-        build_cmd.extend(['--lake-workspace', PROJECTS.get(args.project.removesuffix('-deps'), PROJECTS['comppoly'])])
+        workspace = LEAPMETA if args.project == 'leapmeta' else PROJECTS.get(args.project.removesuffix('-deps'), PROJECTS['comppoly'])
+        build_cmd.extend(['--lake-workspace', workspace])
     if args.project == 'toolchain':
         build_cmd.append('--toolchain')
     build_cmd.extend(targets)

@@ -37,9 +37,35 @@ impl<C: Core> Elab<C> {
             self.elab_wait_for_expected_type(stx, expected)
         } else if k == kk.show_term_impl {
             self.elab_show_term(stx, expected)
+        } else if k == kk.by_elab {
+            self.elab_by_elab(stx, expected)
         } else {
             return self.elab_checked_named_error(stx, expected);
         })
+    }
+
+    /// Lean's `elabRunElab`: compile and run a term elaborator.
+    fn elab_by_elab(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let lone_term = |seq: &Syntax| {
+            if seq.kind() != self.k.do_seq_indent {
+                return None;
+            }
+            let items = seq.arg(0);
+            let [item] = items.args() else { return None };
+            let elem = item.arg(0);
+            (elem.kind() == self.k.do_expr && item.arg(1).nargs() == 0).then(|| elem.arg(0))
+        };
+        // The second quotation in `elabRunElab` matches a `doSeq` containing a lambda against the extracted term.
+        if let Some(value) = lone_term(&stx.arg(1))
+            && let Some(term) = lone_term(&value)
+            && term.kind() == self.k.fun_
+        {
+            let lambda = term.arg(1);
+            if lambda.kind() == self.k.basic_fun && lambda.arg(1).nargs() == 0 {
+                return self.lean_builtin_term("Leap.evalTermElabFunction", &value, expected);
+            }
+        }
+        self.lean_builtin_term("Leap.evalTermElabSequence", stx, expected)
     }
 
     /// Lean's `elabCheckedNamedError`: validate the name and elaborate the expanded logging call.
@@ -271,7 +297,7 @@ impl<C: Core> Elab<C> {
         let Some(expected) = expected else {
             return err("invalid 'for_in%' notation, expected type is not available");
         };
-        let expected_whnf = self.m.with_transparency(Transparency::Reducible, |m| m.whnf(expected));
+        let expected_whnf = self.m.with_transparency(Transparency::Reducible, |m| m.whnf(expected))?;
         let E::App(monad, _) = self.m.st_ref().get(expected_whnf) else {
             return self.throw_msg(crate::md![
                 "invalid 'for_in%' notation, expected type is not of the form `M α`",

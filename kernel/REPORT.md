@@ -86,6 +86,10 @@ The acceptance-to-model refinement must distinguish installed entries from check
 
 `tests/polymorphic_iota_eta.rs` declares `polyRecursorAtVariable`, which holds only if `Poly.rec` reduces at a variable `h : Poly.{u}`, where `Poly.{u} : Sort u` has one fieldless constructor. As in con-leche, a structure's major premise is η-expanded for ι only when the instance's result sort is never zero, so the recursor stays stuck and this checker rejects the definition. Stock Lean declines the expansion only at a sort that is definitely `Prop`, and accepts it.
 
+The checker bounds its evaluation depth by a fixed limit (`DEPTH_LIMIT` in `src/nbe.rs`), not by Lean's `maxRecDepth` option. Lean 4.35's `tests/elab/kernelMaxRecDepth.lean` expects `(kernel) deep recursion detected` for a definition nested 8000 deep under `maxRecDepth 256`; this checker accepts it. That is a difference in resource limits, not in typing.
+
+The checker checks every declaration it is given: Lean's `debug.skipKernelTC` option has no counterpart, so Lean 4.35's `tests/elab/kernelProjSname.lean`, which installs a declaration unchecked under that option, does not carry over.
+
 The suite passes all 830 cases. The unit tests (44) cover the JSON reader, the ingest fast path against the general reader, the hash table, the pinned arithmetic references, and finite-model checks of inference and conversion.
 
 On the suite without the slices, sokonanoda (revision `9a021b6`, with the Arena's flags) passes 714 of 828. It accepts 81 inputs that must be rejected: 58 con-leche fixtures, among them recursors with a K flag their inductive does not admit, swapped or missing recursor rules and large elimination from a nested Prop inductive, and 23 soundness witnesses, mostly counterfeit or redefined axioms and `False`, which its all-axioms mode admits. It exits with an internal error on 12 inputs, among them forged Nat and String literal packages.
