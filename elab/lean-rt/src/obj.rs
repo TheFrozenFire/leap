@@ -1208,7 +1208,7 @@ unsafe fn increase_count(o: O, n: u32) {
         let count = ref_count(o);
         if count > 0 {
             // A positive count is owned by this thread.
-            (*o).rc = count + n as i32;
+            (*o).rc += n as i32;
         } else if count < 0 {
             mt_inc(o, n);
         }
@@ -1235,8 +1235,8 @@ unsafe fn release_ref(o: O) -> bool {
         let count = ref_count(o);
         if count <= 0 { return count < 0 && mt_release(o); }
         // A positive count is owned by this thread.
-        (*o).rc = count - 1;
-        count == 1
+        (*o).rc -= 1;
+        (*o).rc == 0
     }
 }
 
