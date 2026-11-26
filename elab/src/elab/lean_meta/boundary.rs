@@ -1392,12 +1392,13 @@ pub(super) fn abstract_range_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64>
 pub(super) fn lift_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let e = unsafe { arg(a, 0) };
     let (s, d): (Ref<Nat>, Ref<Nat>) = unsafe { (arg(a, 1).cast(), arg(a, 2).cast()) };
-    let Some(s) = s.to_machine::<u32>().filter(|_| d.to_machine::<u64>() != Some(0)) else {
+    let Some(d) = d.small() else { return Ok(e.to_owned().into_raw() as u64) };
+    let Some(s) = s.to_machine::<u32>().filter(|_| d != 0) else {
         return Ok(e.to_owned().into_raw() as u64);
     };
     let range = handles::expr_range(rt, e)?;
     if s >= range { return Ok(e.to_owned().into_raw() as u64); }
-    let d: u32 = d.to_machine().filter(|&d: &u32| d <= MAX_BVAR_RANGE.saturating_sub(range))
+    let d: u32 = u32::try_from(d).ok().filter(|&d| d <= MAX_BVAR_RANGE.saturating_sub(range))
         .ok_or_else(|| Trap("too many bound variables".into()))?;
     match handles::known_expr(&mut rt.host, e)? {
         Some(e) => {
@@ -3680,7 +3681,8 @@ mod expression_tests {
                     assert!(lowered.borrow().same(term.borrow()));
                 }
                 assert!(lift_loose_in(rt, &[value, bx(0) as u64, bx(wide) as u64]).is_err());
-                assert!(lift_loose_in(rt, &[value, bx(0) as u64, heap.borrow().raw() as u64]).is_err());
+                let boxed = owned(lift_loose_in(rt, &[value, bx(0) as u64, heap.borrow().raw() as u64])).unwrap();
+                assert!(boxed.borrow().same(term.borrow()));
                 assert!(lift_loose_in(rt, &[value, bx(0) as u64, bx(MAX_BVAR_RANGE as usize) as u64]).is_err());
                 let unchanged = owned(lift_loose_in(rt, &[value, bx(wide) as u64, bx(1) as u64])).unwrap();
                 assert!(unchanged.borrow().same(term.borrow()));
