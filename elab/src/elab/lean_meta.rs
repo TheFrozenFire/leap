@@ -4192,6 +4192,12 @@ impl<C: Core> Elab<C> {
         let entries = entries.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))?;
         let opts = *self.m.opts();
         let outer_scope = self.scope.options.clone();
+        // The realization context's options, those its owner was declared under, and then the saved equation options
+        // over them (`withEqnOptions`), whatever options the caller has.
+        if let Some((declared, scope)) = self.declaration_options.get(&decl).cloned() {
+            *self.m.opts_mut() = declared;
+            self.scope.options = scope;
+        }
         for (key, value) in entries {
             self.m.opts_mut().set(&key, &value);
             self.scope.options.push((key, value));
