@@ -1496,13 +1496,19 @@ impl<C: Core> Elab<C> {
         let t = self.goal_type(g);
         let t = self.m.instantiate_mvars(t);
         let t = self.m.whnf(t)?;
+        let tactic = if right { "right" } else { "left" };
         let f = self.m.st_ref().app_fn(t);
-        let E::Const(c, us) = self.m.st_ref().get(f) else { return err("left/right: target is not an inductive datatype") };
-        let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.const_kind(c).cloned() else { return err("left/right: target is not an inductive datatype") };
-        if ctors.len() != 2 {
-            return err("left/right: the target's type must have exactly 2 constructors");
-        }
-        let ctor = self.m.st().cnst_l(ctors[right as usize], us);
+        let E::Const(c, us) = self.m.st_ref().get(f) else {
+            return self.throw_tactic_ex(tactic, g, "target is not an inductive datatype".into());
+        };
+        let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.const_kind(c) else {
+            return self.throw_tactic_ex(tactic, g, "target is not an inductive datatype".into());
+        };
+        let [left_ctor, right_ctor] = ctors.as_slice() else {
+            return self.throw_tactic_ex(tactic, g, format!("{tactic} tactic works for inductive types with exactly 2 constructors").into());
+        };
+        let ctor = if right { *right_ctor } else { *left_ctor };
+        let ctor = self.m.st().cnst_l(ctor, us);
         let new = self.apply_core(g, ctor)?;
         goals.splice(0..1, new);
         Ok(())
