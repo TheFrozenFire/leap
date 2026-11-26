@@ -989,7 +989,9 @@ impl Obj {
         if self.is_exclusive() {
             return self;
         }
-        unsafe { Obj::from_raw(copy_ctor(self.into_raw())) }
+        let copy = unsafe { copy_ctor(self.0) };
+        drop(self);
+        unsafe { Obj::from_raw(copy) }
     }
     /// Replace field `i` of an exclusive constructor by `v`, releasing the old value.
     #[inline(always)]
@@ -1567,6 +1569,26 @@ pub unsafe fn copy_array(o: O, cap: usize) -> O {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unshared_releases_the_consumed_reference_and_owns_the_copied_fields() {
+        let child = Obj::ctor(0, [], 0);
+        let parent = Obj::ctor(0, [child.clone()], 0);
+        let original = parent.clone();
+        let original_raw = original.borrow().raw();
+        let child_raw = child.borrow().raw();
+        let copy = parent.unshared();
+        unsafe {
+            assert_eq!((*original_raw).rc, 1);
+            assert_eq!((*child_raw).rc, 3);
+        }
+        assert_ne!(copy.borrow().raw(), original_raw);
+        assert!(copy.is_exclusive());
+        drop(copy);
+        unsafe { assert_eq!((*child_raw).rc, 2) };
+        drop(original);
+        unsafe { assert_eq!((*child_raw).rc, 1) };
+    }
 
     unsafe fn recycle(f: &mut Free, cell: O, bytes: usize) {
         unsafe {
