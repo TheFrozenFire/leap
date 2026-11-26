@@ -21,6 +21,7 @@ mod grind;
 mod discr_tree;
 mod handles;
 mod info;
+mod ir_compare;
 mod instances;
 mod kernel_exception;
 mod layers;
@@ -53,6 +54,7 @@ mod records;
 mod scopes;
 mod simp;
 pub use simp::{LeanDisch, LeanEnv, LeanSimpOptions, LeanSimproc, LeanThms};
+pub(crate) use simp::CongrView;
 pub use env::ScopeOp;
 mod state;
 mod tactic_dispatch;
@@ -241,6 +243,8 @@ pub struct MetaHost<C: Core> {
     simp_runs: Vec<simp::ActiveRun>,
     /// Native simproc tables by their immutable roots and their default-set interpretation. Source states are held.
     simprocs_cache: rustc_hash::FxHashMap<([usize; 4], bool), (lean_rt::obj::O, std::rc::Rc<simp::SimprocsOf>)>,
+    /// The last immutable `SimpCongrTheorems` state seen across the Lean boundary.
+    simp_congr_cache: Option<(env::State, simp::CongrView)>,
     grind_simprocs: grind::Simprocs,
     /// Instructions synchronizing the engine and Lean's metavariable contexts in the declaration.
     sync_instr: u64,
@@ -780,6 +784,10 @@ thread_local! {
     static IMPORTS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
     /// The file build's own modules, excluded from stock image extension entries even when loaded by `LeapMeta`.
     static BUILD_MODULES: std::cell::RefCell<rustc_hash::FxHashSet<String>> = std::cell::RefCell::new(Default::default());
+    /// The toolchain our stack built ([`toolchain_set`]), once read.
+    static TOOLCHAIN: std::cell::OnceCell<Option<std::rc::Rc<FxHashMap<String, DependencyImage>>>> = const { std::cell::OnceCell::new() };
+    /// Its modules' renames of stock's auxiliary declarations to their own ([`toolchain_set`]), stock's first.
+    static TOOLCHAIN_RENAMES: std::cell::RefCell<Vec<(serde_json::Value, serde_json::Value)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The modules the build's dependency set built, by module, whose images are made from their artifacts
     /// ([`artifact_image`]).
     static DEPENDENCY_IMAGES: std::cell::RefCell<rustc_hash::FxHashMap<String, DependencyImage>> = std::cell::RefCell::new(Default::default());
@@ -957,6 +965,8 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
                 }, crate::record::MODULE_LAYER);
             }
         }
+        // So does a local simp attribute: its entries are the native elaborator's local ones of the current scope.
+        overlay::take_up_local_simp(rt, env0, env1).map_err(tr)?;
         carried.extend(replayed.into_iter().map(|(_, idx)| idx));
         env::carry(rt, env1, &carried).map_err(tr)?;
         Ok(lean_records(&out))
@@ -1272,6 +1282,7 @@ fn load_rt<C: Core>(path: &str, mut names: Vec<String>) -> (Rt<MetaHost<C>>, Ima
         simp_counts: simp::Counts::default(),
         simp_runs: Vec::new(),
         simprocs_cache: Default::default(),
+        simp_congr_cache: None,
         grind_simprocs: grind::Simprocs::default(),
         sync_instr: 0,
         core_state: Default::default(),
@@ -1348,6 +1359,7 @@ impl<C: Core> Meta<C> {
             }
         };
         let (mut rt, mut im) = load_rt::<C>(&path, names);
+        alias_stock_names(&mut rt);
         // Code prepared ahead of time, by content in this machine's cache: native code compiled from the IR of the
         // closure's modules (`lean-native`), and the interpreter's prepared code for the rest.
         let cache = cache_dir();
@@ -1502,12 +1514,15 @@ impl<C: Core> Meta<C> {
         let builtins = rt.call_borrowing(f, &[bx(0) as u64]).expect("builtin do elaborator table") as O;
         rt.host.do_builtins = Some(env::State(env::est_value(&mut rt, builtins, "builtin do elaborators")
             .expect("builtin do elaborators")));
-        for (attr, table) in [("Lean.Elab.macroAttribute", 0), ("Lean.Elab.Tactic.tacticElabAttribute", 1), ("Lean.Elab.Command.commandElabAttribute", 2)] {
+        for (attr, table) in [("Lean.Elab.macroAttribute", Table::Macros), ("Lean.Elab.Tactic.tacticElabAttribute", Table::Tactics),
+            ("Lean.Elab.Command.commandElabAttribute", Table::Commands), ("Lean.Elab.Term.termElabAttribute", Table::Terms)]
+        {
             let es = builtin_entries(&mut rt, attr);
             let t = match table {
-                0 => &mut rt.host.macros,
-                1 => &mut rt.host.tactics,
-                _ => &mut rt.host.commands,
+                Table::Macros => &mut rt.host.macros,
+                Table::Tactics => &mut rt.host.tactics,
+                Table::Commands => &mut rt.host.commands,
+                Table::Terms => &mut rt.host.terms,
             };
             // Lean's table lists entries added later first, the builtin ones last; ours is in the opposite order.
             for (k, f) in es {
@@ -1570,7 +1585,7 @@ impl<C: Core> Meta<C> {
 
     /// The entries of `table` for `kind` whose scope is active, newest first.
     fn applicable(&mut self, which: Table, table: &FxHashMap<NameKey, Vec<Entry>>, kind: NameKey) -> Vec<u32> {
-        let mut fs = self.build_entries(which, kind);
+        let mut fs = self.build_entries(which, kind, table.get(&kind).map_or(&[][..], |es| es.as_slice()));
         let Some(es) = table.get(&kind) else { return fs };
         let e = self.rt.elab();
         let active: Vec<String> = e.scope.active.iter().map(|n| e.m.st_ref().names.display(*n)).collect();
@@ -1582,10 +1597,12 @@ impl<C: Core> Meta<C> {
         fs
     }
 
-    /// The entries of `which`'s attribute for syntax kind `kind` that the build's modules declare (the current one
-    /// included), as Lean's environment of the current module has them (`Leap.keyedDecls`), the latest first: they
-    /// come after every dependency's.
-    fn build_entries(&mut self, which: Table, kind: NameKey) -> Vec<u32> {
+    /// The entries of `which`'s attribute for syntax kind `kind` that the build's modules and the current one add, as
+    /// Lean's environment of the current module has them (`Leap.keyedDecls`), the latest first: those naming a build
+    /// module's declaration, and those the dependencies' (`imported`) do not hold, whichever module declares the
+    /// elaborator (a `local` attribute of the module's naming a dependency's, as `suppress_compilation` adds). They come
+    /// after every dependency's.
+    fn build_entries(&mut self, which: Table, kind: NameKey, imported: &[Entry]) -> Vec<u32> {
         if !file_build() {
             return Vec::new();
         }
@@ -1599,8 +1616,10 @@ impl<C: Core> Meta<C> {
         let mut fs = Vec::new();
         for i in 0..unsafe { array_size(decls) } {
             let d = unsafe { array_get(decls, i) };
-            if env::is_build_constant(rt, d) {
-                fs.push(rt.fun_id(d));
+            let build = env::is_build_constant(rt, d);
+            let f = rt.fun_id(d);
+            if build || !imported.iter().any(|e| e.0 == f) {
+                fs.push(f);
             }
         }
         dec(decls);
@@ -1720,7 +1739,10 @@ impl<C: Core> Meta<C> {
         }
         if self.rt.host.core_macro_kinds.contains(&native_kind) { return false; }
         let kind = NameKey(syntax::lean_name(&mut self.rt.host, native_kind));
-        if !self.build_entries(Table::Macros, kind).is_empty() {
+        let table = std::mem::take(&mut self.rt.host.macros);
+        let added = self.build_entries(Table::Macros, kind, table.get(&kind).map_or(&[][..], |es| es.as_slice()));
+        self.rt.host.macros = table;
+        if !added.is_empty() {
             return true;
         }
         let core = &self.rt.host.core_modules;
@@ -1791,6 +1813,10 @@ impl<C: Core> Meta<C> {
         // resets the arena, restore the caller's context and metavariable baseline afterward.
         let lctx = rt.elab().m.lctx();
         let generation = rt.elab().reset_generation;
+        // The command's native runs see the scope's instances and unification hints, as a native command's do
+        // (`Scope::sync`): an `open … in` before it has changed them.
+        let e = rt.elab();
+        e.scope.sync(&mut e.m);
         let spec = frame::spec(rt, frame::FrameIn { lctx: crate::meta::Ctx(0), roots: &[], ref_stx, command: true }).map_err(tr)?;
         let mut args = vec![spec as u64];
         args.extend_from_slice(lead);
@@ -2417,12 +2443,12 @@ pub(crate) fn install_module_entries<C: Core>(e: &mut Elab<C>, module: &str, art
 
 /// How the IR a file build exported for `module` differs from stock's `.ir` (`env::ir_difference`); `None` without the
 /// meta layer.
-pub fn module_ir_difference<C: Core>(e: &mut Elab<C>, module: &str) -> Option<Result<env::IrDifference, String>> {
+pub fn module_ir_difference<C: Core>(e: &mut Elab<C>, module: &str, known: &[(crate::name::Name, crate::name::Name)]) -> Option<Result<env::IrDifference, String>> {
     let mut meta = Meta::enter(e)?;
     if !file_build() {
         return None;
     }
-    Some(env::ir_difference(&mut meta.rt, module))
+    Some(env::ir_difference(&mut meta.rt, module, known))
 }
 
 /// How Lean code runs (`LEAP_NATIVE`): from native code where the environment's library has some (unset), from IR
@@ -2465,8 +2491,16 @@ pub(crate) fn cache_dir() -> std::path::PathBuf {
 fn toolchain_images(path: &str) -> Vec<(String, std::path::PathBuf)> {
     let dir_of = |root: &str| path.split(':').map(std::path::Path::new).find(|d| d.join(root).with_extension("olean").exists())
         .unwrap_or_else(|| panic!("no {root}.olean on LEAP_LEAN_PATH {path}"));
-    let mut found = Vec::new();
-    for dir in [dir_of("Init"), dir_of("LeapMeta")] {
+    let mut found: Vec<(String, std::path::PathBuf)> = Vec::new();
+    // Our stack's toolchain is its set's, LeapMeta included once the set has it (the leapmeta part), else on the path.
+    let dirs = match toolchain_set() {
+        Some(set) => {
+            found.extend(set.iter().filter(|(n, _)| toolchain_module(n)).map(|(n, d)| (n.clone(), d.path.clone())));
+            if set.contains_key("LeapMeta") { vec![] } else { vec![dir_of("LeapMeta")] }
+        }
+        None => vec![dir_of("Init"), dir_of("LeapMeta")],
+    };
+    for dir in dirs {
         let mut todo = vec![dir.to_path_buf()];
         while let Some(d) = todo.pop() {
             for e in std::fs::read_dir(&d).unwrap_or_else(|e| panic!("{}: {e}", d.display())).flatten() {
@@ -2510,7 +2544,7 @@ fn toolchain_library_path(path: &str, hashes: &mut lean_rt::native::HashCache, p
     let exe = std::env::current_exe().expect("this executable");
     let binary = hashes.file(&exe).unwrap_or_else(|e| panic!("{}: {e}", exe.display()));
     let images = toolchain_images(path).into_iter().map(|(name, p)| {
-        let hash = hashes.hash(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+        let hash = artifact_ir_hash(&name).unwrap_or_else(|| hashes.hash(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display())));
         (name, hash)
     });
     let key = lean_native::toolchain_key(&binary, images, profile);
@@ -2545,8 +2579,10 @@ pub fn native_env(args: &[String]) {
         let indirect = rt.not_from_ir().into_iter().collect();
         drop(rt);
         let roots: Vec<O> = names.iter().map(|n| mk_name(n)).collect();
-        let images = Images::imported(path.split(':').map(Into::into).collect(), &roots, &mut |_| None).unwrap_or_else(|e| panic!("loading the toolchain's images: {e}"));
-        lean_native::build_env(&images, profile, indirect, &cache.join("native"), &lib).unwrap_or_else(|e| panic!("{e}"));
+        let images = Images::imported(path.split(':').map(Into::into).collect(), &roots, &mut artifact_image).unwrap_or_else(|e| panic!("loading the toolchain's images: {e}"));
+        // An artifact's image is named by its artifact's hash, as the runtime names it.
+        let image_hash = |name: &str, p: &std::path::Path| artifact_ir_hash(name).map_or_else(|| lean_rt::native::image_hash(p).map_err(|e| e.to_string()), Ok);
+        lean_native::build_env(&images, &image_hash, profile, indirect, &cache.join("native"), &lib).unwrap_or_else(|e| panic!("{e}"));
     }
     lean_native::prune_libraries(dir, std::time::Duration::from_secs(3600));
 }
@@ -2581,11 +2617,18 @@ pub fn set_build_imports(names: &[String], build_modules: &[String], dependencie
 
 /// The image of `module`, a module the build's dependency set built, made from its artifact: each `.olean` part a
 /// `ModuleData` of the module's imports and the entries its artifact holds for that part, its constants the native
-/// environment's. Its IR is the artifact's, but for the toolchain's modules, whose IR is the runtime's own program
-/// (stock's `.ir` on the search path), as Lean's executable links them.
+/// environment's. Its IR is the artifact's, but for the modules of stock's toolchain, whose IR is the runtime's own
+/// program (stock's `.ir` on the search path), as Lean's executable links them. Our stack's toolchain ([`toolchain_set`])
+/// is its artifacts' images, IR included.
 fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
-    let d = DEPENDENCY_IMAGES.with(|d| d.borrow().get(module).cloned())?;
-    let artifact = crate::artifact::Artifact::map(&d.path).unwrap_or_else(|e| panic!("{module}: {e}"));
+    let built = toolchain_set().and_then(|t| t.get(module).cloned());
+    let d = match (DEPENDENCY_IMAGES.with(|d| d.borrow().get(module).cloned()), built) {
+        (Some(d), Some(t)) if d.hash != t.hash => panic!("{module}: the dependency set's build ({}) is not the toolchain's ({})",
+            crate::artifact::hex(&d.hash), crate::artifact::hex(&t.hash)),
+        (Some(d), _) | (None, Some(d)) => d,
+        (None, None) => return None,
+    };
+    let artifact = crate::artifact::Artifact::map(&d.path, &d.hash).unwrap_or_else(|e| panic!("{module}: {e}"));
     let (region, _) = map_entries(module, &artifact).unwrap_or_else(|e| panic!("{e}"));
     let arr = lean_rt::prims::array::mk_array;
     let imports: Vec<O> = d.imports.iter().map(|(m, public, all, meta)| env::import_obj(lean_rt::images::mk_name(m), *all, *public, *meta)).collect();
@@ -2601,8 +2644,45 @@ fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
         lean_rt::region::Region { root: data, ..region }
     };
     let olean = [part(0), part(1), part(2)];
-    let ir = (!toolchain_module(module)).then(|| part(3));
+    let ir = artifact_ir(module).then(|| part(3));
     Some(lean_rt::images::Provided { ir, olean, path: d.path })
+}
+
+/// The toolchain our stack built, by module: `LEAP_TOOLCHAIN` names a dependency set of Lean core's modules, whose
+/// images, IR included, are made from their artifacts ([`artifact_image`]), and the native library is compiled from
+/// that IR (`native_env`), so the code run and the entries read are one build's. `None`: stock's toolchain, on
+/// `LEAP_LEAN_PATH`.
+fn toolchain_set() -> Option<std::rc::Rc<FxHashMap<String, DependencyImage>>> {
+    TOOLCHAIN.with(|t| t.get_or_init(|| {
+        let dir = std::env::var_os("LEAP_TOOLCHAIN")?;
+        let set = crate::build::deps::DependencySet::load(std::path::Path::new(&dir));
+        let data = set.module_data();
+        TOOLCHAIN_RENAMES.with(|r| *r.borrow_mut() = data.iter().flat_map(|d| d.renames.iter().cloned()).collect());
+        let images = set.modules.iter().zip(&data).map(|(m, d)| (m.header.module.clone(), DependencyImage {
+            path: m.path.clone(), hash: m.hash,
+            imports: m.header.direct.iter().map(|i| (i.module.clone(), i.public, i.all, i.meta)).collect(),
+            is_module: d.is_module(),
+        })).collect();
+        Some(std::rc::Rc::new(images))
+    }).clone())
+}
+
+/// Code compiled against stock's toolchain (a stock build of LeapMeta, a stand-in) calls stock's names of the auxiliary
+/// declarations our toolchain names otherwise: with our stack's toolchain, each stock name its modules rename that names
+/// no function of its own runs ours.
+fn alias_stock_names<C: Core>(rt: &mut Rt<MetaHost<C>>) {
+    if toolchain_set().is_none() { return; }
+    fn name(v: &serde_json::Value) -> O {
+        v.as_array().expect("a name").iter().fold(lean_rt::obj::bx(0), |n, c| match c {
+            serde_json::Value::String(s) => lean_rt::name::mk_name_str(n, s),
+            c => lean_rt::name::mk_name_num(n, c.as_u64().expect("a name component") as usize),
+        })
+    }
+    let pairs = TOOLCHAIN_RENAMES.with(|r| r.borrow().clone());
+    for (stock, ours) in &pairs {
+        let (f, g) = (rt.fun_id(name(stock)), rt.fun_id(name(ours)));
+        rt.export(f, g);
+    }
 }
 
 /// Whether `module`'s image takes its IR from its artifact ([`artifact_image`]).
@@ -2612,7 +2692,7 @@ pub(self) fn artifact_ir(module: &str) -> bool {
 
 /// The hash of the artifact whose IR is `module`'s image's.
 fn artifact_ir_hash(module: &str) -> Option<[u8; 32]> {
-    if toolchain_module(module) { return None; }
+    if toolchain_module(module) { return toolchain_set().and_then(|t| t.get(module).map(|d| d.hash)); }
     DEPENDENCY_IMAGES.with(|d| d.borrow().get(module).map(|d| d.hash))
 }
 

@@ -899,7 +899,7 @@ impl<C: Core> Elab<C> {
             let t = Syntax::node(self.k.have_, vec![Syntax::atom("have"), stx.arg(1), stx.arg(2), Syntax::node(self.k.null, vec![]), body]);
             return self.refine_lift(t, goals);
         }
-        if k == self.k.tactic_grind || k == self.k.tactic_grind_trace {
+        if (k == self.k.tactic_grind && !self.m.opts().terminal_tactics_as_sorry) || k == self.k.tactic_grind_trace {
             self.realize_grind_param_eqns(&stx.arg(3))?;
         }
         if let Some(r) = self.lean_meta_tactic(stx, goals) {
