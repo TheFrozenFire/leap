@@ -200,7 +200,8 @@ fn rule_patterns<H: Host>(q: &mut Q<'_, H>, alt: &Stx, expected: Name, cmd: &str
 
 /// A `macro_rules` command. Without `(kind := k)`, `expandNoKindMacroRulesAux`: the alternatives of the first
 /// one's kind make a `macro_rules (kind := k)` command, the others again a `macro_rules` command, each with the
-/// command's doc comment and attributes.
+/// command's doc comment and attributes. Lean elaborates each under `withRef (mkNullNode #[tk, …])`, so the macro's
+/// declaration range starts at the `macro_rules` keyword, without the doc comment and attributes.
 pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
     let kind = attr_kind(h, stx, 2)?;
     let alts: Vec<Stx> = arg(&arg(stx, 5), 0).args().to_vec();
@@ -227,7 +228,7 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
         if let Some(quoted) = quoted {
             native(h, kind, k, name, &[(Pat::Var(*binder), quoted)], out);
         }
-        let range = span([&doc, &attrs, &keyword, &rhs].into_iter());
+        let range = span([&keyword, &rhs].into_iter());
         let selection = span([&keyword, &kind_id].into_iter());
         out.ranges.push((name, range, selection));
         out.decorate(h, name, &doc, &attrs);
@@ -259,9 +260,7 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
             compiled.push(Alternative { patterns: pats, rhs, reference: Some(arg(alt, 0).to_syntax()) });
         }
         let name = rules(h, kind, k, compiled, &attrs, out)?;
-        let modifiers = explicit_kind.then_some([&doc, &attrs]);
-        let parts = modifiers.iter().flatten().copied();
-        let range = span(parts.chain(std::iter::once(&keyword)).chain(&alts));
+        let range = span(std::iter::once(&keyword).chain(&alts));
         out.ranges.push((name, range, selection));
         if let Some(alts) = pure {
             native(h, kind, k, name, &alts, out);

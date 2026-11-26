@@ -1044,3 +1044,9 @@ fn inline_proofs_compare_free() {
     let row = rows(&out).into_iter().find(|r| r["module"] == "CompPoly").unwrap_or_else(|| panic!("{stderr}"));
     assert_eq!(row["compatible"], true, "{row}\n{stderr}");
 }
+
+/// A `macro_rules` macro's declaration range starts at its keyword, without the command's doc comment and attributes.
+#[test]
+fn macro_rules_ranges_start_at_the_keyword() {
+    check_project(&[("CompPoly", include_str!("fixtures/macro_rules_ranges.lean"))]);
+}
