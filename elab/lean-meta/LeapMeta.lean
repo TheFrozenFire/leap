@@ -2168,15 +2168,18 @@ where
     | .str p s, acc => go p (Json.str s :: acc)
     | .num p k, acc => go p ((k : Json) :: acc)
 
+/-- A key as text; names are escaped component by component (`toStringWithSep`), with macro scopes too, so that
+the name reads back: `toString` leaves a name with macro scopes unescaped, a digit-only component of its module then
+reading as a number. -/
 def keyToString : DiscrTree.Key → String
-  | .const n a => s!"const:{n}:{a}"
+  | .const n a => s!"const:{n.toStringWithSep "." true}:{a}"
   | .fvar .. => "fvar"
   | .lit (.natVal v) => s!"lit:{v}"
   | .lit (.strVal v) => s!"lit:{v.quote}"
   | .star => "*"
   | .other => "other"
   | .arrow => "arrow"
-  | .proj s i n => s!"proj:{s}:{i}:{n}"
+  | .proj s i n => s!"proj:{s.toStringWithSep "." true}:{i}:{n}"
 
 abbrev InstanceLeafChange := Array String × Array (Name × Nat × Array Nat)
 
