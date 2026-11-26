@@ -19,6 +19,12 @@ struct State {
     /// The constructor (or value) a `case` on the path chose, by variable, carried into join points: the
     /// alternatives the path cannot take are not checked.
     known: FxHashMap<u32, u32>,
+    /// Scalars by the alternative the path took (a constructor without fields): consumed for free.
+    free: FxHashSet<u32>,
+    /// An exclusive cell's fields whose references moved to their projections (expanded reset/reuse), by cell: the
+    /// field and its projection. A `set` fills one; consuming the cell fills the rest from their projections (the
+    /// writes Lean drops as setting a field to itself).
+    holes: FxHashMap<u32, Vec<(u32, u32)>>,
 }
 
 struct Check<'a> {
@@ -28,13 +34,17 @@ struct Check<'a> {
     persistent: FxHashSet<u32>,
     /// `isShared` results: the variable each tests.
     shared: FxHashMap<u32, u32>,
+    /// The field each projection reads.
+    field: FxHashMap<u32, u32>,
+    /// A callee's name, for the calls whose result is borrowed from an argument.
+    name: &'a dyn Fn(u32) -> String,
     /// The parameters of a callee (by function id), when it has a declaration.
     params: &'a dyn Fn(u32) -> Option<Vec<Param>>,
     depth: u32,
 }
 
 /// Check `code`, of parameters `params`; `callee` gives a called function's parameters.
-pub fn check(code: &Code, params: &[Param], callee: &dyn Fn(u32) -> Option<Vec<Param>>) -> Result<(), String> {
+pub fn check(code: &Code, params: &[Param], callee: &dyn Fn(u32) -> Option<Vec<Param>>, name: &dyn Fn(u32) -> String) -> Result<(), String> {
     let mut objects = FxHashSet::default();
     let mut st = State::default();
     for p in params {
@@ -47,7 +57,8 @@ pub fn check(code: &Code, params: &[Param], callee: &dyn Fn(u32) -> Option<Vec<P
         for p in &jp.params { if counted(&p.ty) { objects.insert(p.x); } }
         collect_objects(&jp.body, &mut objects);
     }
-    Check { code, objects, persistent: FxHashSet::default(), shared: FxHashMap::default(), params: callee, depth: 0 }.block(&code.body, st)
+    Check { code, objects, persistent: FxHashSet::default(), shared: FxHashMap::default(), field: FxHashMap::default(), name, params: callee, depth: 0 }
+        .block(&code.body, st)
 }
 
 /// Whether a value of type `ty` may be a reference (`isPossibleRef`): `tagged` is always a scalar.
@@ -86,10 +97,20 @@ impl Check<'_> {
     fn consume(&self, st: &mut State, x: u32, what: &str) -> Result<(), String> {
         if !self.objects.contains(&x) { return Ok(()); }
         match st.owned.get_mut(&x) {
-            Some(n) if *n > 0 => { *n -= 1; Ok(()) }
-            _ if self.persistent.contains(&x) => Ok(()),
-            _ => Err(format!("{what} consumes x_{x}, which owns no reference")),
+            Some(n) if *n > 0 => *n -= 1,
+            _ if self.persistent.contains(&x) || st.free.contains(&x) => {}
+            _ => return Err(format!("{what} consumes x_{x}, which owns no reference")),
         }
+        // A cell passed on holds its fields: those not set again hold their projections' references.
+        if let Some(holes) = st.holes.remove(&x) {
+            for (i, p) in holes {
+                match st.owned.get_mut(&p) {
+                    Some(n) if *n > 0 => *n -= 1,
+                    _ => return Err(format!("{what} consumes x_{x}, whose field {i} lost its reference (x_{p})")),
+                }
+            }
+        }
+        Ok(())
     }
 
     fn consume_args(&self, st: &mut State, args: &[Arg], what: &str) -> Result<(), String> {
@@ -115,11 +136,17 @@ impl Check<'_> {
                             self.own(&mut st, *x);
                         }
                         Expr::Reset(_, y) => { self.consume(&mut st, *y, "reset")?; self.own(&mut st, *x); }
-                        Expr::Proj(_, y) => { self.use_(&st, *y, "proj")?; st.from.insert(*x, *y); }
+                        Expr::Proj(i, y) => { self.use_(&st, *y, "proj")?; st.from.insert(*x, *y); self.field.insert(*x, *i); }
                         Expr::UProj(_, y) | Expr::SProj(_, _, y) | Expr::Unbox(y) => self.use_(&st, *y, "a read")?,
                         Expr::IsShared(y) => { self.use_(&st, *y, "isShared")?; self.shared.insert(*x, *y); }
                         Expr::Fap(_, ys) if ys.is_empty() => { self.persistent.insert(*x); st.from.insert(*x, u32::MAX); }
                         Expr::Fap(f, ys) => {
+                            // `Lean.Compiler.LCNF.ExplicitRC`'s borrowing getters: the result is borrowed from the array.
+                            let from = match (self.name)(*f).as_str() {
+                                "Array.getInternalBorrowed" | "Array.ugetBorrowed" => Some(1),
+                                "Array.get!InternalBorrowed" => Some(2),
+                                _ => None,
+                            };
                             let ps = (self.params)(*f);
                             for (k, a) in ys.iter().enumerate() {
                                 let Arg::Var(y) = a else { continue };
@@ -129,7 +156,10 @@ impl Check<'_> {
                                     self.consume(&mut st, *y, "an owned argument")?;
                                 }
                             }
-                            self.own(&mut st, *x);
+                            match from.and_then(|k| match ys.get(k) { Some(Arg::Var(a)) => Some(*a), _ => None }) {
+                                Some(a) => { st.from.insert(*x, a); }
+                                None => self.own(&mut st, *x),
+                            }
                         }
                         Expr::Pap(_, ys) => { self.consume_args(&mut st, ys, "a closure")?; self.own(&mut st, *x); }
                         Expr::Ap(c, ys) => {
@@ -140,9 +170,10 @@ impl Check<'_> {
                         Expr::Box(_, _) | Expr::Lit(_) => self.own(&mut st, *x),
                     }
                 }
-                Instr::Set(x, _, a) => {
+                Instr::Set(x, i, a) => {
                     self.use_(&st, *x, "set")?;
                     if let Arg::Var(y) = a { self.consume(&mut st, *y, "set")?; }
+                    if let Some(h) = st.holes.get_mut(x) { h.retain(|(f, _)| f != i); }
                 }
                 Instr::SetTag(x, _) | Instr::USet(x, _, _) | Instr::SSet(x, _, _, _, _) => self.use_(&st, *x, "a write")?,
                 Instr::Inc(x, n, _) => {
@@ -162,14 +193,17 @@ impl Check<'_> {
                     if taken.is_some_and(|t| t != Some(i)) { continue; }
                     let mut st = st.clone();
                     if let Some(c) = c { st.known.insert(*x, *c); }
-                    if *scalar { st.owned.remove(x); }
+                    if *scalar { st.owned.remove(x); st.free.insert(*x); }
                     // `false`: the tested variable is exclusive, its projections own what its fields held.
                     if let (Some(0), Some(&y)) = (c, self.shared.get(x)) {
                         let fields: Vec<u32> = st.from.iter().filter(|(_, p)| **p == y).map(|(v, _)| *v).collect();
+                        let mut holes = Vec::new();
                         for v in fields {
                             st.from.remove(&v);
                             *st.owned.entry(v).or_default() += 1;
+                            if let Some(&i) = self.field.get(&v) { holes.push((i, v)); }
                         }
+                        st.holes.insert(y, holes);
                     }
                     self.block(a, st)?;
                 }
@@ -190,6 +224,8 @@ impl Check<'_> {
                         self.use_(&st, *y, "a borrowed join point argument")?;
                         st.from.insert(p.x, *y);
                     } else {
+                        // The cell moves into the join point with its holes.
+                        if let Some(h) = st.holes.remove(y) { st.holes.insert(p.x, h); }
                         self.consume(&mut st, *y, "a join point argument")?;
                         st.owned.insert(p.x, 1);
                     }
@@ -230,7 +266,8 @@ impl<H: crate::interp::Host> crate::interp::Rt<H> {
                 let head = unsafe { decode_head(decl) };
                 let code = unsafe { decode_code(&head, &mut Res(self)) };
                 let params = |g: u32| self.fns[g as usize].head.as_ref().map(|h| h.params.clone());
-                if let Err(e) = check(&code, &head.params, &params) {
+                let name = |g: u32| crate::name::name_string(self.fns[g as usize].name);
+                if let Err(e) = check(&code, &head.params, &params, &name) {
                     out.push(format!("{}: {e}", crate::name::name_string(head.name)));
                 }
             }
