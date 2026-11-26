@@ -57,6 +57,7 @@ kinds! {
     tuple = "Lean.Parser.Term.tuple",
     cdot = "Lean.Parser.Term.cdot",
     type_ascription = "Lean.Parser.Term.typeAscription",
+    assumption_term = "term‹_›",
     anonymous_ctor = "Lean.Parser.Term.anonymousCtor",
     fun_ = "Lean.Parser.Term.fun",
     basic_fun = "Lean.Parser.Term.basicFun",

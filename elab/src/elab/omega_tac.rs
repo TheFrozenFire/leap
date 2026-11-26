@@ -262,7 +262,7 @@ impl<C: Core> Elab<C> {
     fn eq_trans(&mut self, a: Expr, b: Expr) -> R<Expr> {
         let ta = self.m.infer(a)?;
         let tb = self.m.infer(b)?;
-        let (Some((t, x, y)), Some((_, _, z))) = (self.match_eq(ta), self.match_eq(tb)) else { return err("omega: equation expected") };
+        let (Some((t, x, y)), Some((_, _, z))) = (self.match_eq(ta)?, self.match_eq(tb)?) else { return err("omega: equation expected") };
         let u = self.m.get_level(t)?;
         Ok(self.mk_const_app("Eq.trans", &[u], &[t, x, y, z, a, b]))
     }
@@ -276,7 +276,7 @@ impl<C: Core> Elab<C> {
         let mut insts = Vec::new();
         let mut i = 0;
         while i < args.len() {
-            t = self.m.whnf(t);
+            t = self.m.whnf(t)?;
             let E::Pi(_, bi, d, b) = self.m.st_ref().get(t) else { return err("omega: too many arguments") };
             let a = if bi == BI::Default {
                 let a = args[i];
@@ -802,7 +802,7 @@ impl<C: Core> Elab<C> {
     /// Rewrite by `rw : e = e'` and continue with `e'`.
     fn lc_rewrite(&mut self, st: &mut State, rw: Expr, depth: u32) -> R<(Lc, Prf, Vec<Expr>)> {
         let t = self.m.infer(rw)?;
-        let Some((_, _, rhs)) = self.match_eq(t) else { return err("omega: invalid rewrite rule") };
+        let Some((_, _, rhs)) = self.match_eq(t)? else { return err("omega: invalid rewrite rule") };
         let (lc, p, f) = self.as_lc(st, rhs, depth + 1)?;
         Ok((lc, Prf::Rewrite(rw, Rc::new(p)), f))
     }
@@ -931,7 +931,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `pushNot`.
     fn push_not(&mut self, h: Expr, p: Expr) -> R<Option<Expr>> {
-        let p = self.m.whnf_r(p);
+        let p = self.m.whnf_r(p)?;
         if let E::Pi(_, _, t, b) = self.m.st_ref().get(p) {
             if self.m.is_prop(t)? && self.m.st_ref().ex.lbr(b) == 0 && self.m.is_prop(b)? {
                 let d = self.classical(t);
@@ -998,7 +998,7 @@ impl<C: Core> Elab<C> {
             return Ok(0);
         }
         let t = self.m.infer(h)?;
-        let t = self.m.whnf_r(t);
+        let t = self.m.whnf_r(t)?;
         let t = self.m.instantiate_mvars(t);
         // Lean's `match_expr` sees through annotations (`no_index` in instantiated statements) at every subterm, and
         // atoms are compared up to defeq: the fact is read without them.
@@ -1321,7 +1321,7 @@ impl<C: Core> Elab<C> {
     fn split_or(&mut self, g: u32, h: Expr) -> R<(u32, Expr, u32, Expr)> {
         let target = self.goal_type(g);
         let t = self.m.infer(h)?;
-        let t = self.m.whnf(t);
+        let t = self.m.whnf(t)?;
         let (hd, a) = self.head_args(t);
         if hd != "Or" || a.len() != 2 {
             return err("omega: disjunction expected");
@@ -1350,7 +1350,7 @@ impl<C: Core> Elab<C> {
             let t = self.m.instantiate_mvars(ty);
             eprintln!("omega goal: {} (prop {})", self.show(t), self.m.is_prop(t)?);
         }
-        let ty = self.m.whnf_r(ty);
+        let ty = self.m.whnf_r(ty)?;
         if self.m.st_ref().is_const_of(ty, self.m.k().false_) {
             return Ok(g);
         }

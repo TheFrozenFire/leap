@@ -767,13 +767,13 @@ impl Meta {
         self.q_end(Answer::Bool(&r));
         Some(r)
     }
-    pub fn q_whnf(&mut self, e: Expr) -> Option<Expr> {
+    pub fn q_whnf(&mut self, e: Expr) -> Option<R<Expr>> {
         if !self.qlog_armed() {
             return None;
         }
         self.q_begin(Q_WHNF, &[e]);
         let r = self.whnf(e);
-        self.q_end(Answer::Expr(r));
+        self.q_end(Answer::RExpr(&r));
         Some(r)
     }
     pub fn q_infer(&mut self, e: Expr) -> Option<R<Expr>> {
@@ -1508,7 +1508,10 @@ fn run_query(c: &mut Meta, q: &Query, logged: Res, changes: Vec<Change>, lens: &
             Ok(b) => Res::Bool(b),
             Err(x) => Res::Err(err_tag(&x)),
         },
-        Q_WHNF => Res::Expr(Core::whnf(c, q.ins[0])),
+        Q_WHNF => match Core::whnf(c, q.ins[0]) {
+            Ok(e) => Res::Expr(e),
+            Err(x) => Res::Err(err_tag(&x)),
+        },
         Q_INFER => match Core::infer(c, q.ins[0]) {
             Ok(e) => Res::Expr(e),
             Err(x) => Res::Err(err_tag(&x)),

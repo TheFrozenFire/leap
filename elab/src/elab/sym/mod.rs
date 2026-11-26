@@ -154,13 +154,13 @@ impl<C: Core> Elab<C> {
                 }
                 let mut e = e;
                 if red {
-                    e = self.sym_unfold_reducible(e);
+                    e = self.sym_unfold_reducible(e)?;
                 }
                 if proj {
                     e = self.sym_fold_projs(e)?;
                 }
                 if red {
-                    e = self.sym_unfold_reducible(e);
+                    e = self.sym_unfold_reducible(e)?;
                 }
                 Ok(self.sym_share_unchecked(s, e))
             }
@@ -249,11 +249,11 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `Sym.unfoldReducible`: every reducible constant (`isUnfoldReducibleCandidate`) that unfolds unfolded,
     /// as `Meta.transform` with `unfoldReducibleStep` as `pre`.
-    pub(in crate::elab) fn sym_unfold_reducible(&mut self, e: Expr) -> Expr {
+    pub(in crate::elab) fn sym_unfold_reducible(&mut self, e: Expr) -> R<Expr> {
         let ns = Ns::new(&mut self.m.st().names);
         let dummy = SymState::names_only(ns, self);
         if !self.sym_has_unfold_target(&dummy, e) {
-            return e;
+            return Ok(e);
         }
         let mut cache = FxHashMap::default();
         self.unfold_reducible_go(&dummy, e, &mut cache)
@@ -282,55 +282,55 @@ impl<C: Core> Elab<C> {
         false
     }
 
-    fn unfold_reducible_go(&mut self, s: &SymState, e: Expr, cache: &mut FxHashMap<Expr, Expr>) -> Expr {
+    fn unfold_reducible_go(&mut self, s: &SymState, e: Expr, cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
         if let Some(&r) = cache.get(&e) {
-            return r;
+            return Ok(r);
         }
         // `pre`: an application of (or a bare) unfoldable reducible constant is unfolded and visited again.
         let head = self.m.st_ref().app_fn(e);
         if let E::Const(c, _) = self.m.st_ref().get(head)
             && self.sym_is_unfold_reducible_candidate(s, c)
-            && let Some(v) = self.m.unfold_definition(e)
+            && let Some(v) = self.m.unfold_definition(e)?
         {
-            let r = self.unfold_reducible_go(s, v, cache);
+            let r = self.unfold_reducible_go(s, v, cache)?;
             cache.insert(e, r);
-            return r;
+            return Ok(r);
         }
         let r = match self.m.st_ref().get(e) {
             E::App(..) => {
                 let (f, args) = self.m.st_ref().app_args(e);
-                let f2 = self.unfold_reducible_go(s, f, cache);
-                let args2: Vec<Expr> = args.iter().map(|&a| self.unfold_reducible_go(s, a, cache)).collect();
+                let f2 = self.unfold_reducible_go(s, f, cache)?;
+                let args2: Vec<Expr> = args.iter().map(|&a| self.unfold_reducible_go(s, a, cache)).collect::<R<_>>()?;
                 self.m.st().apps(f2, &args2)
             }
             E::Lam(x, bi, d, b) => {
-                let d2 = self.unfold_reducible_go(s, d, cache);
-                let b2 = self.unfold_reducible_go(s, b, cache);
+                let d2 = self.unfold_reducible_go(s, d, cache)?;
+                let b2 = self.unfold_reducible_go(s, b, cache)?;
                 self.m.st().lam(x, bi, d2, b2)
             }
             E::Pi(x, bi, d, b) => {
-                let d2 = self.unfold_reducible_go(s, d, cache);
-                let b2 = self.unfold_reducible_go(s, b, cache);
+                let d2 = self.unfold_reducible_go(s, d, cache)?;
+                let b2 = self.unfold_reducible_go(s, b, cache)?;
                 self.m.st().pi(x, bi, d2, b2)
             }
             E::Let(x, t, v, b, nd) => {
-                let t2 = self.unfold_reducible_go(s, t, cache);
-                let v2 = self.unfold_reducible_go(s, v, cache);
-                let b2 = self.unfold_reducible_go(s, b, cache);
+                let t2 = self.unfold_reducible_go(s, t, cache)?;
+                let v2 = self.unfold_reducible_go(s, v, cache)?;
+                let b2 = self.unfold_reducible_go(s, b, cache)?;
                 self.m.st().mk(E::Let(x, t2, v2, b2, nd))
             }
             E::MData(kv, b) => {
-                let b2 = self.unfold_reducible_go(s, b, cache);
+                let b2 = self.unfold_reducible_go(s, b, cache)?;
                 self.m.st().mdata(kv, b2)
             }
             E::Proj(n, i, b) => {
-                let b2 = self.unfold_reducible_go(s, b, cache);
+                let b2 = self.unfold_reducible_go(s, b, cache)?;
                 self.m.st().mk(E::Proj(n, i, b2))
             }
             _ => e,
         };
         cache.insert(e, r);
-        r
+        Ok(r)
     }
 
     /// Lean's `Sym.foldProjs`: kernel projections of structures folded into projection function applications
@@ -477,7 +477,7 @@ impl<C: Core> Elab<C> {
         let Some(k) = self.m.find(c).cloned() else { return err(format!("unknown constant `{}`", self.m.st_ref().names.display(c))) };
         let ty = self.sym_preprocess_type(s, k.ty, false)?;
         let saved = self.m.lctx();
-        let (xs, _) = self.m.forall_telescope_reducing(ty);
+        let (xs, _) = self.m.forall_telescope_reducing(ty)?;
         let r = self.proof_inst_arg_info(&xs)?;
         self.m.set_lctx(saved);
         Ok(r)
@@ -518,7 +518,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `Sym.preprocessType`: reducible constants unfolded, beta- and zeta-reduced (only the left-hand side
     /// of an equation or `Iff` with `zeta_lhs_only`), and eta-reduced everywhere.
     pub(in crate::elab) fn sym_preprocess_type(&mut self, s: &SymState, ty: Expr, zeta_lhs_only: bool) -> R<Expr> {
-        let ty = self.sym_unfold_reducible(ty);
+        let ty = self.sym_unfold_reducible(ty)?;
         let ty = self.sym_beta_reduce_all(ty);
         let ty = if zeta_lhs_only {
             let saved = self.m.lctx();

@@ -1185,6 +1185,12 @@ fn convert_ignores_instance_failures_in_lean_elaborators() {
     check_project(&[("CompPoly", include_str!("fixtures/convert_ignored_instance_failure.lean"))]);
 }
 
+/// `simp` refuses a rewrite whose proof keeps an assignable universe metavariable.
+#[test]
+fn simp_refuses_rewrites_leaving_universe_metavariables() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_level_mvar_rewrite.lean"))]);
+}
+
 /// A structure named `A.B` elaborates inside namespace `A` through its last attribute: `mk_iff` names its theorem
 /// there.
 #[test]
@@ -1242,4 +1248,11 @@ fn split_ifs_does_not_reuse_then_branch_results() {
 #[test]
 fn convert_collects_instance_goals_of_an_overloaded_function() {
     check_project(&[("CompPoly", include_str!("fixtures/convert_overloaded_instance_goal.lean"))]);
+}
+
+/// Lean code's `addDecl` exports a private declaration as is under `backward.privateInPublic`: a private definition's
+/// `simps` lemma is visible to public declarations.
+#[test]
+fn private_in_public_lean_add_decl() {
+    check_project(&[("CompPoly", include_str!("fixtures/private_in_public_simps.lean"))]);
 }

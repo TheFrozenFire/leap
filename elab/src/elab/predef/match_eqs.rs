@@ -53,7 +53,7 @@ impl<C: Core> Elab<C> {
         let mut args: Vec<Expr> = Vec::new();
         let mut ty;
         if has_unit_thunk {
-            let t = self.m.whnf_forall(alt_type);
+            let t = self.m.whnf_forall(alt_type)?;
             let t = self.unfold_named_pattern(t);
             let unit = self.m.n("Unit.unit");
             let unit = self.cnst(unit, &[]);
@@ -63,7 +63,7 @@ impl<C: Core> Elab<C> {
             ty = alt_type;
             let mut subst: Vec<(Expr, Expr)> = Vec::new();
             for _ in 0..num_fields {
-                let t = self.m.whnf_forall(ty);
+                let t = self.m.whnf_forall(ty)?;
                 let E::Pi(n, _, d, b) = self.m.st_ref().get(t) else { return err("expecting more alternative parameters") };
                 let mut d = self.unfold_named_pattern(d);
                 for &(x, v) in &subst {
@@ -73,7 +73,7 @@ impl<C: Core> Elab<C> {
                 let y = self.m.push_local(n, d, None, BI::Default, false);
                 let mut ty_new = self.m.st().instantiate1(b, y);
                 // A named pattern's equation `h : x = p` eliminates `x` (`x := p`, `h := rfl`).
-                if let Some((_, lhs, rhs)) = self.match_eq(d)
+                if let Some((_, lhs, rhs)) = self.match_eq(d)?
                     && matches!(self.m.st_ref().get(lhs), E::FVar(_))
                     && ys.contains(&lhs)
                     && args.contains(&lhs)
@@ -104,9 +104,9 @@ impl<C: Core> Elab<C> {
         }
         let mut eqs = Vec::new();
         for _ in 0..num_discr_eqs {
-            let t = self.m.whnf_forall(ty);
+            let t = self.m.whnf_forall(ty)?;
             let E::Pi(n, _, d, b) = self.m.st_ref().get(t) else { return err("expecting discriminant equations") };
-            let arg = if let Some((_, _, rhs)) = self.match_eq(d) {
+            let arg = if let Some((_, _, rhs)) = self.match_eq(d)? {
                 self.mk_eq_refl(rhs)?
             } else {
                 let (h, hargs) = self.m.st_ref().app_args(d);
@@ -182,7 +182,7 @@ impl<C: Core> Elab<C> {
         let us: Vec<crate::level::Level> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let saved = self.m.lctx();
         let r = (|| {
-            let (xs, _) = self.m.forall_telescope_reducing(c.ty);
+            let (xs, _) = self.m.forall_telescope_reducing(c.ty)?;
             let np = mi.num_params as usize;
             let nd = mi.num_discrs as usize;
             let params = xs[..np].to_vec();
@@ -325,7 +325,7 @@ impl<C: Core> Elab<C> {
         let us: Vec<crate::level::Level> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let saved = self.m.lctx();
         let r = (|| {
-            let (xs, _) = self.m.forall_telescope_reducing(c.ty);
+            let (xs, _) = self.m.forall_telescope_reducing(c.ty)?;
             let np = mi.num_params as usize;
             let nd = mi.num_discrs as usize;
             let params = xs[..np].to_vec();
@@ -455,7 +455,7 @@ impl<C: Core> Elab<C> {
         let mut eqs_new: Vec<Expr> = Vec::new();
         let heq = self.m.n("HEq");
         while let Some(t) = eqs.pop_front() {
-            if let Some((_, lhs, rhs)) = self.match_eq(t) {
+            if let Some((_, lhs, rhs)) = self.match_eq(t)? {
                 if self.m.with_transparency(crate::meta::Transparency::Default, |m| m.is_def_eq(lhs, rhs))? {
                     continue;
                 }
@@ -495,8 +495,8 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             // `injection`: an equation between constructor applications.
-            if let Some((_, a, b)) = self.match_eq(t)
-                && let (Some((ca, aa)), Some((cb, ba))) = (self.ctor_args(a), self.ctor_args(b))
+            if let Some((_, a, b)) = self.match_eq(t)?
+                && let (Some((ca, aa)), Some((cb, ba))) = (self.ctor_args(a)?, self.ctor_args(b)?)
             {
                 if ca != cb {
                     return Ok(None);
@@ -544,55 +544,55 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `constructorApp'?`: the constructor and arguments of `e`, a `Nat` offset `x + k` as
     /// `Nat.succ (x + (k-1))`, a numeral `n` as `Nat.succ (n-1)` (`litToCtor`), otherwise after `whnf`.
-    pub(in crate::elab) fn ctor_args(&mut self, e: Expr) -> Option<(Name, Vec<Expr>)> {
-        if let Some((base, k)) = self.is_offset(e) {
+    pub(in crate::elab) fn ctor_args(&mut self, e: Expr) -> R<Option<(Name, Vec<Expr>)>> {
+        if let Some((base, k)) = self.is_offset(e)? {
             if k == 0 {
-                return None;
+                return Ok(None);
             }
             let arg = if k == 1 { base } else { let kk = self.mk_nat_lit_of(k - 1); self.m.mk_nat_add(base, kk) };
-            return Some((self.m.k().nat_succ, vec![arg]));
+            return Ok(Some((self.m.k().nat_succ, vec![arg])));
         }
-        if let Some(r) = self.constructor_app(e) {
-            return Some(r);
+        if let Some(r) = self.constructor_app(e)? {
+            return Ok(Some(r));
         }
-        let w = self.m.whnf(e);
+        let w = self.m.whnf(e)?;
         self.constructor_app(w)
     }
 
     /// Lean's `constructorApp?` with `litToCtor`.
-    fn constructor_app(&mut self, e: Expr) -> Option<(Name, Vec<Expr>)> {
+    fn constructor_app(&mut self, e: Expr) -> R<Option<(Name, Vec<Expr>)>> {
         let e = self.m.instantiate_mvars(e);
-        if let Some(n) = self.nat_value(e) {
+        if let Some(n) = self.nat_value(e)? {
             if n == 0 {
-                return Some((self.m.k().nat_zero, Vec::new()));
+                return Ok(Some((self.m.k().nat_zero, Vec::new())));
             }
             let p = self.mk_nat_lit_of(n - 1);
-            return Some((self.m.k().nat_succ, vec![p]));
+            return Ok(Some((self.m.k().nat_succ, vec![p])));
         }
         if let Some(i) = self.lit_int_value(e) {
-            return Some(if i < 0 {
+            return Ok(Some(if i < 0 {
                 let p = self.mk_nat_lit_of((-(i + 1)) as u64);
                 (self.m.n("Int.negSucc"), vec![p])
             } else {
                 let p = self.mk_nat_lit_of(i as u64);
                 (self.m.n("Int.ofNat"), vec![p])
-            });
+            }));
         }
         let (f, args) = self.m.st_ref().app_args(e);
-        let c = self.m.st_ref().const_name(f)?;
-        let Some(Const { kind: Kind::Ctor { nparams, nfields, .. }, .. }) = self.m.find(c) else { return None };
-        ((*nparams + *nfields) as usize == args.len()).then(|| (c, args.to_vec()))
+        let c = crate::or_none!(self.m.st_ref().const_name(f));
+        let Some(Const { kind: Kind::Ctor { nparams, nfields, .. }, .. }) = self.m.find(c) else { return Ok(None) };
+        Ok(((*nparams + *nfields) as usize == args.len()).then(|| (c, args.to_vec())))
     }
 
     /// Lean's `isOffset?`: `(s, k)` for `e` an offset `s + k` with `k > 0` syntactically (`Nat.succ`, `Nat.add`,
     /// `+` at `Nat`).
-    fn is_offset(&mut self, e: Expr) -> Option<(Expr, u64)> {
+    fn is_offset(&mut self, e: Expr) -> R<Option<(Expr, u64)>> {
         let (f, args) = self.m.st_ref().app_args(e);
-        let n = self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c))?;
-        let get_offset = |me: &mut Self, a: Expr| me.is_offset(a).unwrap_or((a, 0));
-        match (n.as_str(), args.len()) {
+        let n = crate::or_none!(self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c)));
+        let get_offset = |me: &mut Self, a: Expr| -> R<(Expr, u64)> { Ok(me.is_offset(a)?.unwrap_or((a, 0))) };
+        Ok(match (n.as_str(), args.len()) {
             ("Nat.succ", 1) => {
-                let (s, k) = get_offset(self, args[0]);
+                let (s, k) = get_offset(self, args[0])?;
                 Some((s, k + 1))
             }
             ("Nat.add", 2) | ("Add.add", 4) | ("HAdd.hAdd", 6) => {
@@ -601,15 +601,15 @@ impl<C: Core> Elab<C> {
                     let nat = self.m.k().nat;
                     let t = args[0];
                     if self.m.st_ref().const_name(t) != Some(nat) {
-                        return None;
+                        return Ok(None);
                     }
                 }
-                let v = self.nat_value(b)?;
-                let (s, k) = get_offset(self, a);
+                let v = crate::or_none!(self.nat_value(b)?);
+                let (s, k) = get_offset(self, a)?;
                 Some((s, k + v))
             }
             _ => None,
-        }
+        })
     }
 
     /// Lean's `getIntValue?`: `OfNat.ofNat Int n _`, or its negation.
