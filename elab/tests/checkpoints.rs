@@ -52,6 +52,11 @@ impl Drop for Project {
 }
 
 #[test]
+fn wide_naturals_do_not_alias_expression_indices_or_parameter_counts() {
+    check_project(&[("CompPoly", include_str!("fixtures/wide_meta_nat.lean"))]);
+}
+
+#[test]
 fn scoped_simp_and_instance_survive_failed_branch() {
     check_project(&[("CompPoly", include_str!("fixtures/scoped_rollback.lean"))]);
 }
@@ -1318,6 +1323,18 @@ fn split_ifs_does_not_reuse_then_branch_results() {
 #[test]
 fn convert_collects_instance_goals_of_an_overloaded_function() {
     check_project(&[("CompPoly", include_str!("fixtures/convert_overloaded_instance_goal.lean"))]);
+}
+
+/// `norm_cast` changes a hypothesis in place when its new type is definitionally equal.
+#[test]
+fn norm_cast_replaces_defeq_hypotheses_in_place() {
+    check_project(&[("CompPoly", include_str!("fixtures/norm_cast_defeq_hyp_in_place.lean"))]);
+}
+
+/// `exact` elaborates against the goal's type with its metavariables uninstantiated.
+#[test]
+fn exact_elaborates_against_the_raw_goal_type() {
+    check_project(&[("CompPoly", include_str!("fixtures/exact_raw_goal_type.lean"))]);
 }
 
 /// `convert` orders holes by creation even when an intervening Lean frame projects the earlier holes.

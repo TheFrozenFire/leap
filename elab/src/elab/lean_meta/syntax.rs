@@ -170,17 +170,17 @@ fn info_to_lean<C: Core>(h: &mut MetaHost<C>, i: Info) -> O {
 }
 
 /// The source information of a Lean `SourceInfo` (borrowed).
-fn info_of_lean(o: O) -> Info {
+pub(super) fn info_of_lean(o: O) -> R<Info> {
     if is_scalar(o) {
-        return Info::None;
+        return Ok(Info::None);
     }
-    let at = |p: O| unbx(p) as u32;
+    let at = |p| super::nat(p, "syntax position out of range");
     unsafe {
         if tag(o) == 0 {
             let (leading, trailing) = (ctor_get(o, 0), ctor_get(o, 2));
-            Info::Orig { lead: at(ctor_get(leading, 1)), pos: at(ctor_get(o, 1)), trail: at(ctor_get(trailing, 2)), end: at(ctor_get(o, 3)) }
+            Ok(Info::Orig { lead: at(ctor_get(leading, 1))?, pos: at(ctor_get(o, 1))?, trail: at(ctor_get(trailing, 2))?, end: at(ctor_get(o, 3))? })
         } else {
-            Info::Synth { pos: at(ctor_get(o, 0)), end: at(ctor_get(o, 1)), canonical: *ctor_scalar(o, 2, 0) != 0 }
+            Ok(Info::Synth { pos: at(ctor_get(o, 0))?, end: at(ctor_get(o, 1))?, canonical: *ctor_scalar(o, 2, 0) != 0 })
         }
     }
 }
@@ -235,19 +235,19 @@ fn ident_raw<C: Core>(h: &mut MetaHost<C>, n: Name) -> O {
 }
 
 /// A Lean `Syntax` (borrowed) as a native syntax tree.
-pub fn of_lean<C: Core>(h: &mut MetaHost<C>, o: O) -> Stx {
+pub fn of_lean<C: Core>(h: &mut MetaHost<C>, o: O) -> R<Stx> {
     if is_scalar(o) {
-        return Stx::missing();
+        return Ok(Stx::missing());
     }
     unsafe {
-        match tag(o) {
+        Ok(match tag(o) {
             1 => {
                 let k = native_name(h, ctor_get(o, 1));
                 let args = ctor_get(o, 2);
-                let v = (0..array_size(args)).map(|i| of_lean(h, array_get(args, i))).collect();
-                Stx::with_info(Node::Node(k, v), info_of_lean(ctor_get(o, 0)))
+                let v = (0..array_size(args)).map(|i| of_lean(h, array_get(args, i))).collect::<R<_>>()?;
+                Stx::with_info(Node::Node(k, v), info_of_lean(ctor_get(o, 0))?)
             }
-            2 => Stx::with_info(Node::Atom(str_ref(ctor_get(o, 1)).into()), info_of_lean(ctor_get(o, 0))),
+            2 => Stx::with_info(Node::Atom(str_ref(ctor_get(o, 1)).into()), info_of_lean(ctor_get(o, 0))?),
             3 => {
                 let n = native_name(h, ctor_get(o, 2));
                 let mut pre = Vec::new();
@@ -268,10 +268,10 @@ pub fn of_lean<C: Core>(h: &mut MetaHost<C>, o: O) -> Stx {
                     }
                     l = ctor_get(l, 1);
                 }
-                Stx::with_info(Node::Ident(n, pre), info_of_lean(ctor_get(o, 0)))
+                Stx::with_info(Node::Ident(n, pre), info_of_lean(ctor_get(o, 0))?)
             }
             _ => Stx::missing(),
-        }
+        })
     }
 }
 
