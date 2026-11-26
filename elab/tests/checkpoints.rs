@@ -1320,6 +1320,13 @@ fn dsimp_visits_assigned_metavariable_lambdas() {
     check_project(&[("CompPoly", include_str!("fixtures/dsimp_binder_domain_backward_rfl.lean"))]);
 }
 
+/// A function's parameter dependencies take its result type unreduced: simp realizes no `congr_simp` theorem for an
+/// abbreviation whose result type mentions its instance argument.
+#[test]
+fn congr_simp_result_dependencies_use_the_unreduced_type() {
+    check_project(&[("CompPoly", include_str!("fixtures/congr_simp_result_type_unreduced.lean"))]);
+}
+
 /// A `simp` argument that fails to elaborate is dropped with the messages its elaboration logged.
 #[test]
 fn failed_simp_argument_drops_its_messages() {
@@ -1370,4 +1377,11 @@ fn tactic_if_tags_its_branches_as_refine() {
 #[test]
 fn replace_clears_the_hypothesis_it_shadows() {
     check_project(&[("CompPoly", include_str!("fixtures/replace_clears_this.lean"))]);
+}
+
+/// Equation statements are made under the options of the caller that first asks for them, with only the equation
+/// options reset (`withEqnOptions`); their proofs under the definition's options.
+#[test]
+fn eqn_statements_use_caller_options() {
+    check_project(&[("CompPoly", include_str!("fixtures/eqn_statement_caller_options.lean"))]);
 }
