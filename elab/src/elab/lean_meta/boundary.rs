@@ -692,7 +692,7 @@ fn lean_throw<C: Core>(rt: &mut Rt<H<C>>, thrower: &str, args: &[u64], ctx: &[u6
 }
 
 fn local_decl(context: O, id: O) -> R<Option<O>> {
-    super::phm::id_value(unsafe { ctor_get(context, 0) }, id)
+    Ok(super::phm::id_value::<Any>(unsafe { Ref::from_raw(ctor_get(context, 0)).cast() }, unsafe { Ref::from_raw(id).cast() }).map(Ref::raw))
 }
 
 /// `withSynthesizeImp k postpone` and `withSynthesizeLightImp k` (any variant; the term state reference is the sixth
@@ -874,7 +874,7 @@ pub(super) fn infer_type_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 local_decl(ctor_get(a[1] as O, MCTX_LCTX), id)?.map(|d| ctor_get(d, 3))
             } else {
                 let mctx = ctor_get(*cell_val(a[2] as O), 0);
-                super::phm::id_value(ctor_get(mctx, state::mctx::DECLS), id)?.map(|d| ctor_get(d, 2))
+                super::phm::id_value::<Any>(Ref::from_raw(ctor_get(mctx, state::mctx::DECLS)).cast(), Ref::from_raw(id).cast()).map(|d| ctor_get(d.raw(), 2))
             }
         };
         if let Some(ty) = ty {
