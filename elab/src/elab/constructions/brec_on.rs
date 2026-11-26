@@ -18,7 +18,7 @@ impl<C: Core> Elab<C> {
         if !is_rec {
             return Ok(None);
         }
-        if self.type_former_level(c.ty) == Some(LevelStore::ZERO) {
+        if self.type_former_level(c.ty)? == Some(LevelStore::ZERO) {
             return Ok(None);
         }
         let all = all.clone();
