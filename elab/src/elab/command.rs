@@ -2291,6 +2291,14 @@ impl<C: Core> Elab<C> {
             "backward_defeq" => return self.backward_defeq_attr(decl),
             "coe" => return self.coe_attr(decl, local),
             "coe_decl" => {
+                self.ensure_attr_no_args(&inst.arg(1))?;
+                super::instances::AttrKind::of(&inst.arg(0)).require_global(&name)?;
+                if self.m.module_of(decl).is_some() {
+                    return self.throw_msg(crate::md![
+                        "Cannot add attribute `[coe_decl]` to declaration `",
+                        crate::meta::msg_data::MsgData::ConstName(decl), "` because it is in an imported module",
+                    ]);
+                }
                 let rec = crate::record::Record::Tag(crate::record::Tag::CoeDecl, decl);
                 self.m.add_entry(&rec);
                 self.effects.entries.push(rec);
