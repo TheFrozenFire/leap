@@ -3,6 +3,7 @@
 //! `entries` (tag 0: an array of `entry k v` (tag 0), `ref node` (tag 1) or `null` (a scalar)) or `collision`
 //! (tag 1: keys, values).
 use lean_rt::obj::*;
+use lean_rt::views::{PhmEntryView, PhmNode, PhmNodeView};
 
 pub trait Keys {
     type Error;
@@ -86,27 +87,28 @@ pub unsafe fn phm_insert<K: Keys>(keys: &mut K, node: O, hash: u64, depth: u64, 
 }
 
 /// A borrowed entry along Lean's five-bit hash path, with collision keys compared in array order.
-pub fn phm_find<'a, E>(mut node: Ref<'a>, mut hash: u64, mut equal: impl FnMut(Ref<'a>) -> Result<bool, E>) -> Result<Option<(Ref<'a>, Ref<'a>)>, E> {
+pub fn phm_find<'a, K, V, E>(mut node: Ref<'a, PhmNode<K, V>>, mut hash: u64, mut equal: impl FnMut(Ref<'a, K>) -> Result<bool, E>) -> Result<Option<(Ref<'a, K>, Ref<'a, V>)>, E> {
     loop {
-        if node.tag() == 0 {
-            let entries = node.field(0);
-            let i = (hash & 31) as usize;
-            assert!(i < entries.array_size());
-            let entry = entries.array_get(i);
-            if entry.is_scalar() { return Ok(None); }
-            if entry.tag() == 0 {
-                let key = entry.field(0);
-                return Ok(if equal(key)? { Some((key, entry.field(1))) } else { None });
+        match node.view() {
+            PhmNodeView::Entries(n) => {
+                let entries = n.es();
+                let entry = entries.get((hash & 31) as usize).expect("a node of 32 entries");
+                match entry.view() {
+                    PhmEntryView::Null => return Ok(None),
+                    PhmEntryView::Entry(e) => {
+                        let key = e.key();
+                        return Ok(if equal(key)? { Some((key, e.val())) } else { None });
+                    }
+                    PhmEntryView::Ref(r) => node = r.node(),
+                }
+                hash >>= 5;
             }
-            node = entry.field(0);
-            hash >>= 5;
-        } else {
-            let (keys, values) = (node.field(0), node.field(1));
-            for i in 0..keys.array_size() {
-                let key = keys.array_get(i);
-                if equal(key)? { return Ok(Some((key, values.array_get(i)))); }
+            PhmNodeView::Collision(n) => {
+                for (key, value) in n.ks().iter().zip(n.vs().iter()) {
+                    if equal(key)? { return Ok(Some((key, value))); }
+                }
+                return Ok(None);
             }
-            return Ok(None);
         }
     }
 }
@@ -116,7 +118,7 @@ pub(super) fn id_value(map: O, id: O) -> lean_rt::interp::R<Option<O>> {
     unsafe {
         let hash = lean_rt::name::mix_hash(0, lean_rt::name::name_hash(Ref::from_raw(id)));
         let id = Ref::from_raw(id);
-        phm_find(Ref::from_raw(map), hash, |other| Ok(lean_rt::name::name_eq(id, other)))
+        phm_find::<Any, Any, _>(Ref::from_raw(map).cast(), hash, |other| Ok(lean_rt::name::name_eq(id, other)))
             .map(|entry| entry.map(|(_, decl)| decl.raw()))
     }
 }

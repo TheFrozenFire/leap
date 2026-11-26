@@ -1565,13 +1565,19 @@ fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, a: &[u64], ctx: *mut SimpCtx, roo
     // The entry checkpoint, pinned while the run adds versions after it.
     let v0 = rt.host.sync.versions[n - 1].obj;
     inc(v0);
+    let base = state::continue_caller_in_callbacks(rt);
     let r = match to_expr(&mut rt.host, unsafe { Ref::from_raw(a[0] as O) }) {
         Ok(e) => f(rt.elab(), unsafe { &mut *ctx }, e),
         Err(t) => Err(crate::meta::Ex::Error(format!("meta layer: {}", t.0).into())),
     };
     state::truncate(rt, n);
+    // The caller continues what the step's callbacks left of its context, else its context at the call.
+    let m = match state::callback_context_after(rt, base, v0) {
+        Some(m) => { dec(v0); m }
+        None => v0,
+    };
     let rs = r.as_ref().map(&roots).unwrap_or_default();
-    boundary::leave_from(rt, a[5] as O, old, &rs, v0)?;
+    boundary::leave_from(rt, a[5] as O, old, &rs, m)?;
     Ok(r)
 }
 

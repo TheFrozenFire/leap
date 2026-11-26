@@ -179,6 +179,8 @@ impl State {
         borrowed_argument(rt, f, index, self.0)
     }
     pub(super) fn into_object(self) -> O { let o = self.0; std::mem::forget(self); o }
+    /// The root, owned.
+    pub(super) fn into_obj(self) -> Obj { unsafe { Obj::from_raw(self.into_object()) } }
 }
 
 pub(super) fn borrowed_argument<C: Core>(rt: &Rt<H<C>>, f: u32, index: usize, o: O) -> u64 {
@@ -2547,6 +2549,8 @@ pub(super) struct Constant(pub O);
 impl Constant {
     fn retain(o: O) -> Self { inc(o); Self(o) }
     pub(super) fn into_object(self) -> O { let o = self.0; std::mem::forget(self); o }
+    /// The constant's `ConstantInfo`, owned.
+    pub(super) fn into_info(self) -> Obj<lean_rt::views::ConstantInfo> { unsafe { Obj::from_raw(self.into_object()).cast() } }
 }
 
 impl Drop for Constant {
@@ -4310,6 +4314,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
 /// Imported extension states and constants share their import layers; declaration-local extension versions and
 /// temporary constants belong to this view.
 pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: &[(String, bool)]) {
+    rt.host.exts.epochs.begin_module();
     rt.host.exts.diagnostic_env = None;
     module_indices(rt);
     let mut visible = FxHashMap::default();
@@ -5830,8 +5835,13 @@ lean_rt::prim! {
 /// has no exported view). With `check`, the kernel checks it once (a layer, or an inductive block at once); without, it
 /// checks the published constants with the module's (our builds check every declaration). Accepted, its constants are
 /// published at a new constants epoch and the environment at that epoch is returned (one that drops it gives them up,
-/// `forget_unseen`); refused, the kernel's exception.
+/// `forget_unseen`); refused, the kernel's exception. A saved environment's value (`importEnv?`'s) takes the
+/// declaration in its own context (`realize::add_to_saved`).
 fn add_decl_to<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64> {
+    realize::add_to_saved(rt, env, |rt| add_decl_here(rt, env, d, check))
+}
+
+fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64> {
     let added: crate::meta::R<Vec<Name>> = match if is_scalar(d) { 4 } else { unsafe { tag(d) } } {
         0..=3 | 5 => {
             let aux = decode_decls(rt, d)?;
