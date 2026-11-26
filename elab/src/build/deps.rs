@@ -24,7 +24,7 @@ pub struct Module {
 
 impl Module {
     pub fn open(&self) -> Artifact {
-        Artifact::map(&self.path).unwrap_or_else(|e| panic!("{}: {e}", self.header.module))
+        Artifact::map(&self.path, &self.hash).unwrap_or_else(|e| panic!("{}: {e}", self.header.module))
     }
 }
 
@@ -57,6 +57,15 @@ impl DependencySet {
             if let Some(d) = m.header.direct.iter().find(|d| !kept.contains(d.module.as_str())) {
                 panic!("{}: {} imports {}, which {} does not list", self.dir.display(), m.header.module, d.module, export.display());
             }
+        }
+        DependencySet { dir: self.dir, modules }
+    }
+
+    /// The set without `module`, which none of its other modules imports: a probe builds it ([`super::layout::Layout::probe`]).
+    pub fn without(self, module: &str) -> DependencySet {
+        let modules: Vec<Module> = self.modules.into_iter().filter(|m| m.header.module != module).collect();
+        if let Some(m) = modules.iter().find(|m| m.header.direct.iter().any(|d| d.module == module)) {
+            panic!("{}: {} imports {module}, which a probe builds", self.dir.display(), m.header.module);
         }
         DependencySet { dir: self.dir, modules }
     }
@@ -119,8 +128,9 @@ impl DependencySet {
         (e, m)
     }
 
-    /// Each module's data (its artifact's module section), in build order.
-    pub(crate) fn module_data(&self) -> Vec<ModuleData> {
+    /// What a build takes of each module's data (its artifact's module section) besides its parser entries, in build
+    /// order.
+    pub(crate) fn module_data(&self) -> Vec<SetModuleData> {
         self.modules.iter().map(|module| {
             let a = module.open();
             serde_json::from_slice(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module))).expect("module data")
@@ -177,6 +187,10 @@ impl DependencySet {
         std::fs::write(staging.join("format"), format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).expect("write the dependency set's format");
         std::fs::write(staging.join("modules.txt"), manifest).expect("write the dependency set's modules.txt");
         DependencySet::load(&staging);
+        // The artifacts enter the set's store here; the base's entered its own.
+        for (module, hash) in modules {
+            Artifact::open(&artifacts, hash).and_then(|a| a.verify()).unwrap_or_else(|e| panic!("{module}: {e}"));
+        }
         std::fs::rename(&staging, dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     }
 }
@@ -210,9 +224,29 @@ pub fn empty(head: &Path, set: &Path) {
     std::fs::write(set.join("format"), format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).expect("write the dependency set's format");
 }
 
+/// The part of a set module's data ([`ModuleData`]) a build reads at startup: its auxiliary renaming, its recursion
+/// metadata and whether it is a module of the module system. The rest of its JSON is skipped, not built.
+#[derive(serde::Deserialize)]
+pub(crate) struct SetModuleData {
+    pub(crate) renames: Vec<(serde_json::Value, serde_json::Value)>,
+    pub(crate) recursion: serde_json::Value,
+    visibility: SetVisibility,
+}
+
+#[derive(serde::Deserialize)]
+struct SetVisibility {
+    module: bool,
+}
+
+impl SetModuleData {
+    pub(crate) fn is_module(&self) -> bool {
+        self.visibility.module
+    }
+}
+
 /// Each module's renames of stock's auxiliary declarations to its own (`data`, its module data's checked pairs), in build
 /// order: stock data that names a set module's declarations (the parser export's builtin state, `head.jsonl`, stock's
 /// terms and records of the modules over the set) names stock's.
-pub(crate) fn renames(data: &[ModuleData], names: &mut crate::name::Names) -> Vec<Vec<(crate::name::Name, crate::name::Name)>> {
+pub(crate) fn renames(data: &[SetModuleData], names: &mut crate::name::Names) -> Vec<Vec<(crate::name::Name, crate::name::Name)>> {
     data.iter().map(|d| d.renames.iter().map(|(stock, ours)| (crate::info::name(names, stock), crate::info::name(names, ours))).collect()).collect()
 }

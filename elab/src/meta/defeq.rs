@@ -1264,7 +1264,9 @@ impl Meta {
                     if !self.is_def_eq(d, at)? {
                         return Err(Ex::Error("application type mismatch".into()));
                     }
-                    ft = Some(self.st.instantiate1(b, a));
+                    // `checkApp` infers each partial application's type, which `instantiateBetaRevRange` beta-reduces
+                    // where an argument lands at an application's head.
+                    ft = Some(self.instantiate_beta_rev(b, &[a]));
                 }
                 Ok(())
             }
