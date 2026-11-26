@@ -251,21 +251,26 @@ impl<C: Core> Elab<C> {
     /// given, with the reducibility `red`): later elaboration sees it in place of the hidden stock constant of the
     /// same name, and the gate checks it.
     pub fn push_aux_decl(&mut self, d: AuxDecl, matcher: Option<crate::info::MatcherInfo>, red: Option<Red>) {
-        // Lean's `addDecl` of it happens here, at the current reference.
+        let name = d.name;
+        self.queue_aux_decl(d);
+        self.lean_code_aux(name);
+        if let Some(mi) = matcher {
+            let prev = self.m.info_mut().matchers.insert(name, mi);
+            self.note_aux_registration(AuxRestore::Matcher(name, prev));
+        }
+        if let Some(r) = red {
+            let prev = self.m.info_mut().red.insert(name, r);
+            self.note_aux_registration(AuxRestore::Red(name, prev));
+        }
+    }
+
+    /// Stage an auxiliary for publication. The code adding it binds it in its environment.
+    pub(super) fn queue_aux_decl(&mut self, d: AuxDecl) {
         self.note_added(d.name);
         if self.async_proof {
             self.branch_decls.insert(d.name);
         }
         self.add_preliminary_aux(d.constant(), d.exported);
-        self.lean_code_aux(d.name);
-        if let Some(mi) = matcher {
-            let prev = self.m.info_mut().matchers.insert(d.name, mi);
-            self.note_aux_registration(AuxRestore::Matcher(d.name, prev));
-        }
-        if let Some(r) = red {
-            let prev = self.m.info_mut().red.insert(d.name, r);
-            self.note_aux_registration(AuxRestore::Red(d.name, prev));
-        }
         self.aux_decls.push(d);
     }
 
