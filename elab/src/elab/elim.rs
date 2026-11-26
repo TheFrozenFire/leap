@@ -281,16 +281,16 @@ impl<C: Core> Elab<C> {
             let mut expected = et;
             let mut f = s.f;
             if !xs.is_empty() {
-                let insufficient = |me: &mut Self, expected| me.throw_msg(crate::md![
-                    "failed to elaborate eliminator, insufficient number of arguments, expected type:", MsgData::Indent(expected),
+                let insufficient = |me: &mut Self| me.throw_msg(crate::md![
+                    "failed to elaborate eliminator, insufficient number of arguments, expected type:", MsgData::Indent(et),
                 ]);
                 // Under-application: specialize the expected type to the remaining binders.
                 for &x in &xs {
                     let w = self.m.whnf(expected)?;
-                    let E::Pi(_, _, t, b) = self.m.st().get(w) else { return insufficient(self, expected) };
+                    let E::Pi(_, _, t, b) = self.m.st().get(w) else { return insufficient(self) };
                     let xt = self.m.infer(x)?;
                     if !self.m.full_approx_def_eq(t, xt)? {
-                        return insufficient(self, expected);
+                        return insufficient(self);
                     }
                     expected = self.m.st().instantiate1(b, x);
                 }
