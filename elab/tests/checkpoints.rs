@@ -1185,6 +1185,12 @@ fn convert_ignores_instance_failures_in_lean_elaborators() {
     check_project(&[("CompPoly", include_str!("fixtures/convert_ignored_instance_failure.lean"))]);
 }
 
+/// The instance check after a `CoeFun` answer compares beta-reduced argument types, as Lean's `checkApp` does.
+#[test]
+fn instance_check_compares_beta_reduced_argument_types() {
+    check_project(&[("CompPoly", include_str!("fixtures/coe_fun_dependent_outer_mvar.lean"))]);
+}
+
 /// `simp` refuses a rewrite whose proof keeps an assignable universe metavariable.
 #[test]
 fn simp_refuses_rewrites_leaving_universe_metavariables() {
