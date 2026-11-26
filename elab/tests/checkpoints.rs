@@ -197,6 +197,19 @@ fn restored_states_bring_back_their_pending_metavariables() {
     check_project(&[("CompPoly", include_str!("fixtures/restored_term_state.lean"))]);
 }
 
+/// A custom unassigned-metavariable error is Lean's `MessageData`, formatted with the metavariables assigned since.
+#[test]
+fn custom_mvar_errors_show_later_assignments() {
+    check_project(&[("CompPoly", include_str!("fixtures/custom_mvar_error_context.lean"))]);
+}
+
+/// The info trees of a command Lean code elaborates are read in their contexts' metavariable contexts once the
+/// declaration has ended.
+#[test]
+fn frozen_info_trees_keep_their_contexts_assignments() {
+    check_project(&[("CompPoly", include_str!("fixtures/frozen_info_context.lean"))]);
+}
+
 /// `all_goals` that fails on a goal restores the metavariable context it started from for the next goal's Lean code,
 /// also after a nested `by` assigned a metavariable of it.
 #[test]
@@ -357,6 +370,12 @@ fn if_and_by_cases_open_classical() {
 #[test]
 fn simprocs_run_in_the_callers_zeta_delta() {
     check_project(&[("CompPoly", include_str!("fixtures/simproc_caller_zeta_delta.lean"))]);
+}
+
+/// `show T from e` coerces its body to the expected type, inside its `have`.
+#[test]
+fn show_coerces_its_body() {
+    check_project(&[("CompPoly", include_str!("fixtures/show_coerced_body.lean"))]);
 }
 
 /// A failing structure command's handlers take up the records logged since it began, not its predecessors': the
