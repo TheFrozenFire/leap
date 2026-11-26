@@ -407,6 +407,13 @@ fn subst_level_keeps_its_instantiation() {
     check_project(&[("CompPoly", include_str!("fixtures/subst_level_unsimplified.lean"))]);
 }
 
+/// A macro of a module with no recorded use records one, which drops the instance cache: the body synthesizes an
+/// instance the header did again.
+#[test]
+fn extra_mod_use_drops_instance_cache() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_use_cache.lean"))]);
+}
+
 /// A failing structure command's handlers take up the records logged since it began, not its predecessors': the
 /// module fails with the command's own error.
 #[test]
@@ -1129,6 +1136,12 @@ fn check_project(files: &[(&str, &str)]) -> Project {
     project
 }
 
+/// Compiled code that applies an erased proof gets the erased value back.
+#[test]
+fn erased_proof_application() {
+    check_project(&[("CompPoly", include_str!("fixtures/erased_proof_application.lean"))]);
+}
+
 /// `suppress_compilation`'s local command elaborator of declarations, a dependency's, elaborates the module's
 /// declarations as stock does: a declaration named `A.b` inside namespace `A`, each `def` noncomputable, and the local
 /// attributes Lean's `elabDeclaration` gives in force.
@@ -1384,4 +1397,28 @@ fn replace_clears_the_hypothesis_it_shadows() {
 #[test]
 fn eqn_statements_use_caller_options() {
     check_project(&[("CompPoly", include_str!("fixtures/eqn_statement_caller_options.lean"))]);
+}
+
+/// A source with CRLF line endings parses as its LF form.
+#[test]
+fn crlf_sources_parse_as_lf() {
+    check_project(&[("CompPoly", include_str!("fixtures/crlf_source.lean"))]);
+}
+
+/// `interpreter.prefer_native` is a known option.
+#[test]
+fn interpreter_prefer_native_is_an_option() {
+    check_project(&[("CompPoly", include_str!("fixtures/interpreter_prefer_native_option.lean"))]);
+}
+
+/// `decide +kernel` gets the kernel's verdict on its lemma within the tactic.
+#[test]
+fn decide_kernel_checks_its_lemma_in_the_tactic() {
+    check_project(&[("CompPoly", include_str!("fixtures/decide_kernel_verdict.lean"))]);
+}
+
+/// `Meta.check`'s application type mismatch prints in the local context it was thrown in.
+#[test]
+fn check_app_type_mismatch_in_its_context() {
+    check_project(&[("CompPoly", include_str!("fixtures/check_app_type_mismatch_context.lean"))]);
 }
