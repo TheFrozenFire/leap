@@ -27,13 +27,9 @@ impl<C: Core> Elab<C> {
         }).collect()
     }
 
+    /// Lean's `getFVarIds`: elaborate each reference in the main goal's context.
     fn local_ids(&mut self, stx: &Syntax) -> R<Vec<u32>> {
-        let mut out = Vec::new();
-        for n in self.ident_list(stx) {
-            let Some((x, _)) = self.resolve_local(n) else { return err(format!("unknown hypothesis {}", self.m.st_ref().names.display(n))) };
-            out.push(self.m.fvar_id(x));
-        }
-        Ok(out)
+        stx.args().iter().map(|id| self.location_fvar(id)).collect()
     }
 
     /// `intros xs*` (all binders, inaccessible, when no names are given).
@@ -514,11 +510,12 @@ impl<C: Core> Elab<C> {
             cs.push(self.resolve_global_const(n)?);
         }
         let names: Vec<String> = cs.iter().map(|&c| self.m.st_ref().names.display(c).to_string()).collect();
-        let names = format!("#[{}]", names.join(", "));
+        // `{declNames}`: an array's message is its list's.
+        let names = format!("[{}]", names.join(", "));
         self.with_location(&self.expand_location(&stx.arg(2)), goals, |el, hyp, gs| match hyp {
             Some(x) => el.delta_local(&cs, &names, x, gs),
             None => el.delta_target(&cs, &names, gs),
-        }, |_, _| err(format!("tactic 'delta' failed, did not delta reduce {names}")))
+        }, |el, g| el.throw_tactic_ex("delta", g, format!("did not delta reduce {names}").into()))
     }
 
     /// Lean's `deltaTarget`: the main target delta-expanded (`replaceTargetDefEq`), or an error if unchanged.
@@ -527,7 +524,7 @@ impl<C: Core> Elab<C> {
         let target = self.goal_type(g);
         let new = self.delta_expand(target, cs, &mut Default::default());
         if new == target {
-            return err(format!("tactic 'delta' failed, did not delta reduce {names}"));
+            return self.throw_tactic_ex("delta", g, format!("did not delta reduce {names}").into());
         }
         let ng = self.new_goal_of(g, new);
         let u = self.m.get_level(target)?;
@@ -545,7 +542,7 @@ impl<C: Core> Elab<C> {
         let new = self.delta_expand(ty, cs, &mut Default::default());
         if new == ty {
             let user = self.m.st_ref().names.display(self.m.local_name(self.m.lctx(), x)).to_string();
-            return err(format!("tactic 'delta' failed, did not delta reduce {names} at {user}"));
+            return self.throw_tactic_ex("delta", g, format!("did not delta reduce {names} at {user}").into());
         }
         let (_, g2) = self.replace_local_defeq(g, x, new)?;
         goals[0] = g2;

@@ -2178,19 +2178,27 @@ impl<C: Core> Elab<C> {
             let body = self.m.st().instantiate_rev(cur, &xs);
             let body_ty = self.m.infer(body)?;
             let u = self.m.get_level(body_ty)?;
-            let fixed: Vec<bool> = xs.iter().map(|&x| self.has_fvar_occ(body_ty, x)).collect();
-            // `zetaUnused` eliminates transitively unused `have`s in one pass.
-            let mut used = vec![true; xs.len()];
+            let indices: FxHashMap<u32, usize> = xs.iter().enumerate().map(|(i, &x)| (self.m.fvar_id(x), i)).collect();
+            let deps = |me: &mut Self, e| me.fvars_of(e).into_iter().filter_map(|x| indices.get(&x).copied());
+            let mut fixed = vec![false; xs.len()];
+            for i in deps(self, body_ty) {
+                fixed[i] = true;
+            }
+            let mut used = vec![!ctx.cfg.zeta_unused; xs.len()];
             if ctx.cfg.zeta_unused {
-                used = xs.iter().map(|&x| self.has_fvar_occ(body, x)).collect();
-                for i in (0..xs.len()).rev() {
-                    if used[i] {
-                        let (_, t, v, _) = decls[i];
-                        for j in 0..i {
-                            if self.has_fvar_occ(t, xs[j]) || self.has_fvar_occ(v, xs[j]) {
-                                used[j] = true;
-                            }
-                        }
+                for i in deps(self, body) {
+                    used[i] = true;
+                }
+            }
+            // `computeFixedUsed`: the type of the result depends on the values of its fixed binders too.
+            // Propagate both sets through each binder's type and value, back through the telescope.
+            for i in (0..xs.len()).rev() {
+                let (is_fixed, track_used) = (fixed[i], ctx.cfg.zeta_unused && used[i]);
+                if is_fixed || track_used {
+                    let (_, t, v, _) = decls[i];
+                    for j in deps(self, t).chain(deps(self, v)) {
+                        fixed[j] |= is_fixed;
+                        used[j] |= track_used;
                     }
                 }
             }
@@ -2207,11 +2215,6 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         r
-    }
-
-    fn has_fvar_occ(&mut self, e: Expr, x: Expr) -> bool {
-        let id = self.m.fvar_id(x);
-        self.depends_on(e, id)
     }
 
     /// `simpHaveTelescopeAux` from `have` `i` on: terms over the locals of the earlier `have`s.
