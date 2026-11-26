@@ -1758,8 +1758,10 @@ impl<C: Core> Meta<C> {
             let out = if is_scalar(v) {
                 Ok(None)
             } else {
-                let at = syntax::of_lean(&mut self.rt.host, ctor_get(v, 0));
-                Err(MacroError { message: str_ref(ctor_get(v, 1)).to_string(), at: Some(at) })
+                match syntax::of_lean(&mut self.rt.host, ctor_get(v, 0)) {
+                    Ok(at) => Err(MacroError { message: str_ref(ctor_get(v, 1)).to_string(), at: Some(at) }),
+                    Err(Trap(message)) => Err(MacroError { message, at: None }),
+                }
             };
             dec(r);
             dec(stx);
@@ -2022,7 +2024,7 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
         let mut reference = None;
         let kind = match unsafe { tag(p) } {
             0 => {
-                reference = Some(syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) }));
+                reference = Some(syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) })?);
                 let opt = unsafe { Ref::from_raw(ctor_get(p, 2)) };
                 let note = if is_scalar(opt.raw()) {
                     None
@@ -2044,7 +2046,7 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
             }
             2 => {
                 // The `by` block (`tacticCode`).
-                let code = syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) });
+                let code = syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) })?;
                 let kind = unsafe { ctor_get(p, 2) };
                 let kind = if is_scalar(kind) {
                     super::tactic::TacticKind::Term
@@ -2058,7 +2060,7 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
                 crate::elab::SynthKind::Tactic { stx: code, lctx, context, kind, delay_on_mvars }
             }
             _ => {
-                let stx = syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) });
+                let stx = syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) })?;
                 let context = term_reader::saved(rt, unsafe { ctor_get(p, 2) })?;
                 crate::elab::SynthKind::Postponed { stx, lctx, context }
             }
@@ -2649,6 +2651,12 @@ pub fn in_file_build() -> bool {
 }
 fn file_build() -> bool {
     IMPORTS.with(|i| i.borrow().is_some())
+}
+
+/// Read a Lean Nat at an erased boundary, checking the destination's range.
+fn nat<T: TryFrom<u64>>(o: O, message: &str) -> lean_rt::interp::R<T> {
+    let n: Ref<lean_rt::view::Nat> = unsafe { Ref::from_raw(o).cast() };
+    n.to_machine().ok_or_else(|| Trap(message.into()))
 }
 
 /// A raw result word the caller owns, as an owned value.
@@ -4303,10 +4311,11 @@ impl<C: Core> Elab<C> {
             let env = env::environment(rt, module)?;
             let f = rt.find_str("Lean.Compiler.getInlineAttribute?").expect("Lean.Compiler.getInlineAttribute?");
             let name = syntax::lean_name(&mut rt.host, n);
-            let out = rt.call(f, &[env.argument(rt, f, 0), name as u64])? as O;
-            let kind = if is_scalar(out) { None } else { Some(unbx(unsafe { ctor_get(out, 0) }) as u8) };
-            dec(out);
-            Ok(kind)
+            let out = owned(rt.call(f, &[env.argument(rt, f, 0), name as u64]))?;
+            let out = out.borrow();
+            if out.is_scalar() { return Ok(None); }
+            let kind = u8::try_from(out.field(0).obj_tag()).map_err(|_| Trap("inline attribute kind out of range".into()))?;
+            Ok(Some(kind))
         })();
         drop(meta);
         r.map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}").into()))
@@ -4481,7 +4490,7 @@ impl<C: Core> Elab<C> {
             Ok(Some(e)) => {
                 let s = syntax::of_lean(&mut meta.rt.host, e);
                 dec(e);
-                Some(Ok(s))
+                Some(s.map_err(|Trap(message)| crate::meta::Ex::error(message)))
             }
             Ok(None) => None,
             Err(e) => Some(Err(e.into_ex())),

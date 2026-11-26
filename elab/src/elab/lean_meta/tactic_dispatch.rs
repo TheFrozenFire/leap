@@ -161,12 +161,13 @@ impl<C: Core> Meta<C> {
                 None => {
                     let input = syntax::to_lean(&mut self.rt.host, stx);
                     match self.core_run(core, kind, |m| m.expand_one(f, input)) {
-                        Ok(out) => Ok(out.map(|out| {
-                            let s = syntax::of_lean(&mut self.rt.host, out);
-                            dec(out);
+                        Ok(out) => out.map(|out| {
+                            let out = super::env::State(out);
+                            let s = syntax::of_lean(&mut self.rt.host, out.0)
+                                .map_err(|Trap(message)| crate::meta::Ex::error(message))?;
                             self.rt.elab().fresh_macro_scope();
-                            s
-                        })),
+                            Ok(s)
+                        }).transpose(),
                         Err(e) if e.is_trap() => return Err(e.into_ex()),
                         Err(e) => Err(e.into_ex()),
                     }

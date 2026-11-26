@@ -10,11 +10,12 @@ use super::handles::{self, expr, level, tags, to_expr, to_level};
 use super::{MetaHost, owned, state, terms};
 use crate::core::Core;
 use crate::expr::{E, Expr};
-use lean_rt::interp::{Own, R, Rt, trap};
+use lean_rt::interp::{Own, R, Rt, Trap, trap};
 #[cfg(test)]
 use lean_rt::interp::Prim;
 use lean_rt::typed::{Erased, Typed, arg};
 use lean_rt::obj::*;
+use lean_rt::view::Nat;
 use lean_rt::prims::sys::io_ok;
 use lean_rt::views::{self as lean, ExprView};
 
@@ -340,7 +341,7 @@ fn enter_caller_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ct
 
 /// The recursion reader of a Lean call, including changes made directly to `Core.Context`.
 pub(super) fn core_recursion_depth(ctx: O) -> crate::core::RecursionDepth {
-    let nat = |o| if is_scalar(o) { u32::try_from(unbx(o)).unwrap_or(u32::MAX) } else { u32::MAX };
+    let nat = |o| unsafe { Ref::from_raw(o).cast::<Nat>() }.to_machine().unwrap_or(u32::MAX);
     unsafe {
         crate::core::RecursionDepth {
             current: nat(ctor_get(ctx, 1)), // Core.Context.currRecDepth
@@ -684,8 +685,11 @@ pub(super) fn check_system<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         return lean_throw(rt, "Leap.throwInterrupt", &[], &a[1..3]);
     }
     // `checkMaxHeartbeats`.
-    let limit = nat(max)? as u64;
-    if limit != 0 && lean_rt::obj::heartbeats().saturating_sub(nat(init)? as u64) > limit {
+    let limit: Ref<Nat> = unsafe { Ref::from_raw(max).cast() };
+    let init: Ref<Nat> = unsafe { Ref::from_raw(init).cast() };
+    if let Some(limit) = limit.to_machine::<u64>() && limit != 0
+        && lean_rt::obj::heartbeats().saturating_sub(init.to_machine().unwrap_or(u64::MAX)) > limit
+    {
         return lean_throw(rt, "Leap.throwHeartbeats", &[a[0], max as u64], &a[1..3]);
     }
     ok(bx(0))
@@ -982,7 +986,7 @@ fn traced_meta<C: Core, T>(rt: &mut Rt<H<C>>, core: O, action: impl FnOnce(&mut 
         if !events.is_empty() {
             let f = super::fun(rt, "Leap.coreReference");
             let reference = super::env::State(rt.call_borrowing(f, &[core as u64])? as O);
-            let reference = super::syntax::of_lean(&mut rt.host, reference.0);
+            let reference = super::syntax::of_lean(&mut rt.host, reference.0)?;
             super::traces::emit_meta(rt, &reference, events)?;
         }
         result
@@ -996,7 +1000,7 @@ pub(super) fn synth_pending_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> 
     let Some(&m) = rt.host.hs.mvar_of.get(&lean_rt::name::NameKey(a[0] as O)) else {
         return trap(format!("synthPending of a metavariable the engine does not know: {}", lean_rt::name::name_string(a[0] as O)));
     };
-    let depth = entered_try!(rt, a[2] as O, old, nat(unsafe { ctor_get(a[1] as O, MCTX_SYNTH_PENDING_DEPTH) })) as u32;
+    let depth = entered_try!(rt, a[2] as O, old, nat(unsafe { ctor_get(a[1] as O, MCTX_SYNTH_PENDING_DEPTH) }));
     let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
     let r = entered_try!(rt, a[2] as O, old, traced_meta(rt, a[3] as O, |rt| {
         super::overlay::with(rt, env, |rt| Ok(rt.elab().m.synth_pending(m, depth)))
@@ -1193,7 +1197,7 @@ pub(super) fn decl_ngen<C: Core>(h: &mut MetaHost<C>) -> O {
 /// Make Lean's `DeclNameGenerator` `g` (borrowed) the native elaborator's.
 pub(super) fn set_decl_ngen<C: Core>(h: &mut MetaHost<C>, g: O) -> R<()> {
     let base = super::syntax::native_name(h, unsafe { ctor_get(g, 0) });
-    let idx = nat(unsafe { ctor_get(g, 1) })?;
+    let idx: usize = nat(unsafe { ctor_get(g, 1) })?;
     let mut parents = Vec::new();
     let mut l = unsafe { ctor_get(g, 2) };
     while !is_scalar(l) {
@@ -1268,10 +1272,12 @@ fn mk_app_n_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(f as u64)
 }
 
+pub(super) const MAX_BVAR_RANGE: u32 = (1 << 20) - 1;
+
 /// `lean_expr_mk_data (hash) (looseBVarRange) (approxDepth) (hasFVar hasExprMVar hasLevelMVar hasLevelParam)`.
 pub(super) fn mk_data_in<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let range = a[1] as O;
-    if !is_scalar(range) || unbx(range) > 1048575 {
+    if !is_scalar(range) || unbx(range) > MAX_BVAR_RANGE as usize {
         return trap("too many bound variables");
     }
     let depth = a[2].min(255);
@@ -1291,8 +1297,8 @@ pub(super) fn level_mk_data_in<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 pub(super) fn objs(arr: O) -> Vec<O> {
     (0..unsafe { array_size(arr) }).map(|i| unsafe { array_get(arr, i) }).collect()
 }
-fn nat(o: O) -> R<usize> {
-    if is_scalar(o) { Ok(unbx(o)) } else { trap("index out of range") }
+fn nat<T: TryFrom<u64>>(o: O) -> R<T> {
+    super::nat(o, "index out of range")
 }
 /// The store terms of `os`, when the engine has a variable for each they mention (`known_expr`).
 fn known_terms<C: Core>(rt: &mut Rt<H<C>>, os: &[O]) -> R<Option<Vec<Expr>>> {
@@ -1334,7 +1340,7 @@ pub(super) fn instantiate_rev_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64
     inst_go(rt, a[0] as O, s, true)
 }
 pub(super) fn instantiate_range_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (b, en) = (nat(a[1] as O)?, nat(a[2] as O)?);
+    let (b, en): (usize, usize) = (nat(a[1] as O)?, nat(a[2] as O)?);
     let s = unsafe { std::slice::from_raw_parts(array_data(a[3] as O), array_size(a[3] as O)) };
     if b > en || en > s.len() {
         return trap("instantiateRange: invalid range");
@@ -1342,7 +1348,7 @@ pub(super) fn instantiate_range_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u
     inst_go(rt, a[0] as O, &s[b..en], false)
 }
 pub(super) fn instantiate_rev_range_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (b, en) = (nat(a[1] as O)?, nat(a[2] as O)?);
+    let (b, en): (usize, usize) = (nat(a[1] as O)?, nat(a[2] as O)?);
     let s = unsafe { std::slice::from_raw_parts(array_data(a[3] as O), array_size(a[3] as O)) };
     if b > en || en > s.len() {
         return trap("instantiateRevRange: invalid range");
@@ -1380,39 +1386,45 @@ pub(super) fn abstract_range_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64>
     abstract_go(rt, a[0] as O, &xs[..n])
 }
 pub(super) fn lift_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (s, d) = (nat(a[1] as O)?, nat(a[2] as O)?);
-    if d == 0 || s >= handles::expr_range(rt, unsafe { arg(a, 0) })? as usize {
-        inc(a[0] as O);
-        return Ok(a[0]);
-    }
-    match handles::known_expr(&mut rt.host, unsafe { arg(a, 0) })? {
+    let e = unsafe { arg(a, 0) };
+    let (s, d): (Ref<Nat>, Ref<Nat>) = unsafe { (arg(a, 1).cast(), arg(a, 2).cast()) };
+    let Some(s) = s.to_machine::<u32>().filter(|_| d.small().is_some_and(|d| d != 0)) else {
+        return Ok(e.to_owned().into_raw() as u64);
+    };
+    let range = handles::expr_range(rt, e)?;
+    if s >= range { return Ok(e.to_owned().into_raw() as u64); }
+    let d: u32 = d.to_machine().filter(|&d: &u32| d <= MAX_BVAR_RANGE.saturating_sub(range))
+        .ok_or_else(|| Trap("too many bound variables".into()))?;
+    match handles::known_expr(&mut rt.host, e)? {
         Some(e) => {
-            let r = rt.elab().m.st().lift_loose(e, s as u32, d as u32);
+            let r = rt.elab().m.st().lift_loose(e, s, d);
             Ok(expr(&mut rt.host, r).into_raw() as u64)
         }
-        None => Ok(terms::lift(rt, unsafe { arg(a, 0).cast() }, s as u32, d as u32)?.into_raw() as u64),
+        None => Ok(terms::lift(rt, unsafe { e.cast() }, s, d)?.into_raw() as u64),
     }
 }
 pub(super) fn lower_loose_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (s, d) = (nat(a[1] as O)?, nat(a[2] as O)?);
-    if d == 0 || s >= handles::expr_range(rt, unsafe { arg(a, 0) })? as usize {
-        inc(a[0] as O);
-        return Ok(a[0]);
-    }
-    match handles::known_expr(&mut rt.host, unsafe { arg(a, 0) })? {
+    let e = unsafe { arg(a, 0) };
+    let (s, d): (Ref<Nat>, Ref<Nat>) = unsafe { (arg(a, 1).cast(), arg(a, 2).cast()) };
+    let Some(s) = s.to_machine::<u32>() else { return Ok(e.to_owned().into_raw() as u64) };
+    let Some(d) = d.to_machine::<u32>().filter(|&d| d != 0 && d <= s) else { return Ok(e.to_owned().into_raw() as u64) };
+    if s >= handles::expr_range(rt, e)? { return Ok(e.to_owned().into_raw() as u64); }
+    match handles::known_expr(&mut rt.host, e)? {
         Some(e) => {
-            let r = rt.elab().m.st().lower_loose(e, s as u32, d as u32);
+            let r = rt.elab().m.st().lower_loose(e, s, d);
             Ok(expr(&mut rt.host, r).into_raw() as u64)
         }
-        None => Ok(terms::lower(rt, unsafe { arg(a, 0).cast() }, s as u32, d as u32)?.into_raw() as u64),
+        None => Ok(terms::lower(rt, unsafe { e.cast() }, s, d)?.into_raw() as u64),
     }
 }
 pub(super) fn has_loose_bvar_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let i = nat(a[1] as O)?;
-    if i >= handles::expr_range(rt, unsafe { arg(a, 0) })? as usize { return Ok(0); }
-    match handles::known_expr(&mut rt.host, unsafe { arg(a, 0) })? {
-        Some(e) => Ok(rt.elab().m.st_ref().has_loose_bvar(e, i as u32) as u64),
-        None => Ok(terms::has_loose_bvar(rt, unsafe { arg(a, 0).cast() }, i as u32)? as u64),
+    let index: Ref<Nat> = unsafe { arg(a, 1).cast() };
+    let Some(i) = index.to_machine::<u32>() else { return Ok(0) };
+    let e = unsafe { arg(a, 0) };
+    if i >= handles::expr_range(rt, e)? { return Ok(0); }
+    match handles::known_expr(&mut rt.host, e)? {
+        Some(e) => Ok(rt.elab().m.st_ref().has_loose_bvar(e, i) as u64),
+        None => Ok(terms::has_loose_bvar(rt, unsafe { e.cast() }, i)? as u64),
     }
 }
 pub(super) fn eq_go<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], binders: bool) -> R<u64> {
@@ -1581,7 +1593,7 @@ pub(super) fn find_ext_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (ts_ref, meta_ctx, ms_ref) = (a[2] as O, a[5] as O, a[6] as O);
     let old = enter_elaborator(rt, meta_ctx, ms_ref, a[7] as O, a[8] as O)?;
-    let stx = super::syntax::of_lean(&mut rt.host, a[0] as O);
+    let stx = entered_try!(rt, ms_ref, old, super::syntax::of_lean(&mut rt.host, a[0] as O));
     // `Tactic.State` has one field, so its reference holds the goal list itself.
     let mut goals = entered_try!(rt, ms_ref, old, super::goals_of(&mut rt.host, unsafe { *cell_val(ts_ref) }));
     let trees0 = rt.elab().info.trees.len();
@@ -2236,7 +2248,7 @@ fn with_term_levels<C: Core, T>(rt: &mut Rt<H<C>>, state: O, f: impl FnOnce(&mut
 fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (meta_ctx, ms_ref) = (a[6] as O, a[7] as O);
     let old = enter_elaborator(rt, meta_ctx, ms_ref, a[8] as O, a[9] as O)?;
-    let stx = super::syntax::of_lean(&mut rt.host, a[0] as O);
+    let stx = entered_try!(rt, ms_ref, old, super::syntax::of_lean(&mut rt.host, a[0] as O));
     let expected = if is_scalar(a[1] as O) { None } else { Some(entered_try!(rt, ms_ref, old, to_expr(&mut rt.host, unsafe { arg(a, 1) }.field(0)))) };
     // `Term.Context.mayPostpone` (its first `Bool`) and `holesAsSyntheticOpaque` (its tenth): the caller's, as Lean's
     // `elabTerm` runs under them.
@@ -2288,7 +2300,7 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// Lean's builtin `do` elaborator (`Term.elabDo`, as Lean code calls it when its own `do` elaborator declines or
 /// delegates): the native one, which stands in for it, under the caller's `Term.Context.mayPostpone`.
 fn elab_do_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let stx = super::syntax::of_lean(&mut rt.host, a[0] as O);
+    let stx = super::syntax::of_lean(&mut rt.host, a[0] as O)?;
     run_term_callback(rt, a, |rt, expected| Ok(rt.elab().elab_do(&stx, expected)))
 }
 
@@ -3556,6 +3568,44 @@ mod expression_tests {
             assert!(instantiate_rev_range_in(rt, &[closed as u64, bx(0) as u64, bx(4) as u64, values as u64]).is_err());
             dec(values);
             for o in locals { dec(o); }
+            rt.host.hs.end_declaration();
+            rt.host.set_test_elab(std::ptr::null_mut());
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn wide_bound_variable_indices_and_shifts_cannot_wrap() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.host.set_test_elab(&mut elab);
+            let rt = &mut layer.rt;
+            let zero = terms::mk_bvar(rt, 0).unwrap();
+            let native_zero = elab.m.st.bvar(0);
+            let external_zero = expr(&mut rt.host, native_zero);
+            let wide = 1usize << 32;
+            let heap = Obj::of_big(num_bigint::BigInt::from(u64::MAX) + 1u32);
+            for term in [zero.erase(), external_zero] {
+                let value = term.borrow().raw() as u64;
+                for index in [bx(wide) as u64, heap.borrow().raw() as u64] {
+                    assert_eq!(has_loose_bvar_in(rt, &[value, index]).unwrap(), 0);
+                    let lowered = owned(lower_loose_in(rt, &[value, bx(0) as u64, index])).unwrap();
+                    assert!(lowered.borrow().same(term.borrow()));
+                }
+                assert!(lift_loose_in(rt, &[value, bx(0) as u64, bx(wide) as u64]).is_err());
+                assert!(lift_loose_in(rt, &[value, bx(0) as u64, bx(MAX_BVAR_RANGE as usize) as u64]).is_err());
+                let unchanged = owned(lift_loose_in(rt, &[value, bx(wide) as u64, bx(1) as u64])).unwrap();
+                assert!(unchanged.borrow().same(term.borrow()));
+            }
+            let invalid = Obj::ctor(tags::BVAR as u8, [Obj::scalar(wide)], 8);
+            unsafe { (ctor_scalar(invalid.borrow().raw(), 1, 0) as *mut u64).write_unaligned(1 << 44); }
+            assert!(matches!(handles::to_expr(&mut rt.host, invalid.borrow()), Err(Trap(message)) if message == "too many bound variables"));
+            let invalid: Ref<lean::Expr> = unsafe { invalid.borrow().cast() };
+            assert!(!terms::has_loose_bvar(rt, invalid, 0).unwrap());
+            assert!(terms::lift(rt, invalid, 0, 1).unwrap().borrow().same(invalid));
             rt.host.hs.end_declaration();
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();

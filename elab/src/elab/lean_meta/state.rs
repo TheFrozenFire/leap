@@ -1384,6 +1384,14 @@ fn depth_of(m: O) -> usize {
     unbx(unsafe { ctor_get(m, mctx::DEPTH) })
 }
 
+fn meta_depth(decl: O, field: usize) -> R<u32> {
+    super::nat(unsafe { ctor_get(decl, field) }, "metavariable depth out of range")
+}
+
+fn meta_index(decl: O, field: usize) -> R<usize> {
+    super::nat(unsafe { ctor_get(decl, field) }, "metavariable index out of range")
+}
+
 /// Put the engine at the synchronized depth `d`.
 fn set_depth<C: Core>(rt: &mut Rt<MetaHost<C>>, d: usize) {
     while rt.host.sync.depth < d {
@@ -1532,10 +1540,12 @@ pub fn sync<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
 }
 
 fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
-    unsafe {
+    {
+        let counter = meta_index(m, mctx::MVAR_COUNTER)?;
+        let lcounter = meta_index(m, mctx::LMVAR_COUNTER)?;
         let sync = &mut rt.host.sync;
-        sync.expr_indices.next = sync.expr_indices.next.max(unbx(ctor_get(m, mctx::MVAR_COUNTER)));
-        sync.level_indices.next = sync.level_indices.next.max(unbx(ctor_get(m, mctx::LMVAR_COUNTER)));
+        sync.expr_indices.next = sync.expr_indices.next.max(counter);
+        sync.level_indices.next = sync.level_indices.next.max(lcounter);
     }
     // Every context Lean code synchronizes extends a version: a native frame's base, or a task's (`switch_task`).
     let Some(top) = rt.host.sync.versions.len().checked_sub(1) else {
@@ -1563,6 +1573,14 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
     let Some((i, added)) = base_of(rt, m, top) else {
         return trap("a metavariable context that extends none synchronized before");
     };
+    let Added { decls, ldecls, .. } = &added;
+    let depth = meta_depth(m, mctx::DEPTH)? as usize;
+    // A declaration's type may mention an earlier metavariable.
+    let mut expr_decls = decls.iter().map(|&(k, d, old)| Ok((k, d, old, meta_index(d, 6)?, meta_depth(d, 3)?)))
+        .collect::<R<Vec<_>>>()?;
+    expr_decls.sort_by_key(|&(_, _, _, index, _)| index);
+    let level_decls = ldecls.iter().map(|&(k, d, _)| Ok((k, meta_index(d, 1)?, meta_depth(d, 0)?)))
+        .collect::<R<Vec<_>>>()?;
     // A context Lean made from nothing (an independent `MetaM` run: a realization's, LazyDiscrTree's indexer's)
     // extends only the frame's empty base. It is a branch of its own: the engine keeps the state the later
     // versions have, which the contexts Lean still holds go back to, and the branch is the newest version. A
@@ -1577,7 +1595,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
     if i < top && (i != 0 || names_engine(&rt.host.hs)) {
         with_postponed(rt, |rt| restore_version(rt, i));
     }
-    let Added { decls, assigns, delayed, ldecls, lassigns } = added;
+    let Added { assigns, delayed, lassigns, .. } = added;
     let mut open = rt.host.sync.versions[i].open.clone();
     let (mut lmvars, mut lopen, llog) = {
         let v = &rt.host.sync.versions[i];
@@ -1587,19 +1605,16 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
     // synchronization makes are Lean's.
     let mut declared = rt.host.sync.versions[i].declared.clone();
     let made_from = rt.elab().m.num_mvars();
-    let depth = depth_of(m);
     set_depth(rt, depth);
     if rt.trace_frames {
-        eprintln!("[sync] base {i} of {top}: {} decls, {} assignments, {} universe decls, {} universe assignments, depth {depth}", decls.len(), assigns.len(), ldecls.len(), lassigns.len());
+        eprintln!("[sync] base {i} of {top}: {} decls, {} assignments, {} universe decls, {} universe assignments, depth {depth}", expr_decls.len(), assigns.len(), level_decls.len(), lassigns.len());
     }
-    for (k, d, _) in ldecls {
-        let index = unbx(unsafe { ctor_get(d, 1) });
-        let lean_depth = unbx(unsafe { ctor_get(d, 0) });
+    for (k, index, lean_depth) in level_decls {
         if let Some(&j) = rt.host.hs.lmvar_of.get(&NameKey(k)) {
             let engine = &mut rt.elab().m;
-            if engine.lmvar_depth(j) == lean_depth as u32 || engine.lassignment(j).is_none() {
-                if engine.lmvar_depth(j) != lean_depth as u32 {
-                    engine.redeclare_lmvar(j, lean_depth as u32);
+            if engine.lmvar_depth(j) == lean_depth || engine.lassignment(j).is_none() {
+                if engine.lmvar_depth(j) != lean_depth {
+                    engine.redeclare_lmvar(j, lean_depth);
                 }
                 // The native caller may have assigned this universe since Lean captured the declaration.
                 let binding = super::phm::id_value::<Any>(unsafe { Ref::from_raw(ctor_get(m, mctx::LASSIGNMENT)).cast() }, unsafe { Ref::from_raw(k).cast() }).map(Ref::raw);
@@ -1613,7 +1628,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         }
         let lean_name = super::syntax::native_name(&mut rt.host, k);
         let order = super::handles::lmvar_order(&mut rt.host, lean_name);
-        set_depth(rt, lean_depth);
+        set_depth(rt, lean_depth as usize);
         let l = rt.elab().m.new_lean_lmvar(order);
         set_depth(rt, depth);
         let j = match rt.elab().m.st_ref().lv.get(l) {
@@ -1640,12 +1655,9 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         }
         lopen.remove(&j);
     }
-    // In the order Lean made them (`MetavarDecl.index`): a type may mention an earlier metavariable.
-    let mut decls = decls;
-    decls.sort_by_key(|(_, d, _)| unbx(unsafe { ctor_get(*d, 6) }));
     // Engine metavariables of names declared anew, and theirs now.
     let mut moved: FxHashMap<Expr, Expr> = FxHashMap::default();
-    for (k, d, old) in decls {
+    for (k, d, old, lean_index, mdepth) in expr_decls {
         let before = rt.host.hs.mvar_of.get(&NameKey(k)).copied();
         let undeclared = before.is_some_and(|j| !rt.elab().m.mdecl(j).declared());
         if let Some(j) = before
@@ -1663,9 +1675,8 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             };
             let user_name = native_name(&mut rt.host, unsafe { ctor_get(d, 0) });
             let kind = kind_of(unsafe { *ctor_scalar(d, 7, 0) });
-            let depth = unbx(unsafe { ctor_get(d, 3) }) as u32;
-            if (ctx, ty, user_name, kind, depth) != (md.lctx, md.ty, md.user_name, md.kind, md.depth) {
-                rt.elab().m.redeclare_mvar(j, ty, ctx, kind, depth, user_name);
+            if (ctx, ty, user_name, kind, mdepth) != (md.lctx, md.ty, md.user_name, md.kind, md.depth) {
+                rt.elab().m.redeclare_mvar(j, ty, ctx, kind, mdepth, user_name);
             }
             continue;
         }
@@ -1674,7 +1685,6 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         // assignments, from a context the engine wrote back to before), and the declaration the engine
         // metavariable was made for entering a context again (its `index`; a context Lean restored, as
         // gcongr's `setMCtx`, then extended).
-        let lean_index = unbx(unsafe { ctor_get(d, 6) });
         if let Some(j) = before
             && (undeclared || rt.host.hs.generated_mvar_name(j, unsafe { Ref::from_raw(k) }) || rt.host.sync.expr_indices.get(j) == Some(lean_index))
         {
@@ -1682,7 +1692,6 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             let ty = to_expr_moved(rt, c, unsafe { ctor_get(d, 2) }, &moved)?;
             let user_name = native_name(&mut rt.host, unsafe { ctor_get(d, 0) });
             let kind = kind_of(unsafe { *ctor_scalar(d, 7, 0) });
-            let mdepth = unbx(unsafe { ctor_get(d, 3) }) as u32;
             rt.elab().m.redeclare_mvar(j, ty, c, kind, mdepth, user_name);
             rt.host.sync.expr_indices.set(j, lean_index);
             open.insert(j);
@@ -1705,7 +1714,6 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             let ty = to_expr_moved(rt, c, unsafe { ctor_get(d, 2) }, &moved)?;
             let user_name = native_name(&mut rt.host, unsafe { ctor_get(d, 0) });
             let kind = kind_of(unsafe { *ctor_scalar(d, 7, 0) });
-            let mdepth = unbx(unsafe { ctor_get(d, 3) }) as u32;
             let m = &mut rt.elab().m;
             let old = m.mdecl(j).clone();
             if (old.lctx, old.kind, old.depth, old.user_name) != (c, kind, mdepth, user_name) || m.instantiate_mvars(old.ty) != m.instantiate_mvars(ty) {
@@ -1728,7 +1736,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         rt.elab().m.set_lctx(c);
         // At the depth Lean declared it (`MetavarDecl.depth`), not the version's: an earlier depth's metavariable
         // that a deeper context first mentions stays assignable at its own depth.
-        set_depth(rt, unbx(unsafe { ctor_get(d, 3) }));
+        set_depth(rt, mdepth as usize);
         let mv = rt.elab().m.new_mvar_named(ty, kind, user_name);
         set_depth(rt, depth);
         rt.elab().m.set_lctx(saved);

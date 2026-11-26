@@ -6,6 +6,20 @@ use crate::info::Info;
 use crate::modules::Exported;
 
 #[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn wide_inductive_parameter_counts_cannot_wrap() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<crate::meta::Meta>::load().expect("meta image");
+        for count in [1u128 << 32, 1u128 << 64] {
+            let count = Obj::of_big(num_bigint::BigInt::from(count)).erase();
+            let declaration = Obj::ctor(6, [Obj::scalar(0), count, Obj::scalar(0)], 1);
+            assert!(decode_inductive(&mut layer.rt, declaration.borrow().raw()).unwrap().is_none());
+        }
+    }).unwrap().join().unwrap();
+}
+
+#[test]
 fn persistent_registry_retains_its_source_and_tracks_replacements() {
     let descriptor = |index, value| mk(0, &[mk(0, &[bx(index)], 0), mk_string(value)], 0);
     let first = descriptor(4, "first");

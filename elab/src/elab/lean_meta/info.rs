@@ -999,8 +999,10 @@ unsafe fn lean_holes(t: O, prefix: O, out: &mut Vec<u32>) {
             }
             _ => {
                 let n = ctor_get(t, 0);
-                if !is_scalar(n) && tag(n) == 2 && ctor_get(n, 0) == prefix && is_scalar(ctor_get(n, 1)) {
-                    out.push(unbx(ctor_get(n, 1)) as u32);
+                if !is_scalar(n) && tag(n) == 2 && ctor_get(n, 0) == prefix
+                    && let Ok(index) = super::nat(ctor_get(n, 1), "hole index out of range")
+                {
+                    out.push(index);
                 }
             }
         }

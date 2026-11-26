@@ -462,7 +462,7 @@ mod tests {
                     assert_eq!(actual.is_some(), i < 128);
                     if let Some(value) = actual {
                         assert!(value.same(expected.borrow().get().unwrap()));
-                        assert_eq!(value.unbox(), i);
+                        assert_eq!(value.to_machine(), Some(i));
                     }
                 }
             }

@@ -327,7 +327,7 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: O) -> R<crate::meta::Ex>
         Ok(match k {
             // An error, or a runtime error (whose text native code reads, `Ex::is_runtime`).
             0 | 8 => {
-                let reference = syntax::of_lean(&mut rt.host, ctor_get(ex, 0));
+                let reference = syntax::of_lean(&mut rt.host, ctor_get(ex, 0))?;
                 let data = super::StructuredMessage::thrown(rt, ctor_get(ex, 1))?;
                 Ex::Error(crate::meta::ErrMsg::thrown(reference, data, (k == 8).then(text)))
             }

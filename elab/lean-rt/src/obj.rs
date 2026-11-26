@@ -5,6 +5,7 @@
 //! start with Lean's header; a reference count of 0 marks a persistent object (from an image, or a
 //! cached constant), which reference counting never touches.
 use num_bigint::BigInt;
+use num_traits::ToPrimitive;
 use std::alloc::{Layout, alloc, dealloc};
 use std::ptr;
 use crate::layout;
@@ -870,6 +871,23 @@ pub fn alloc_mpz(v: BigInt) -> O {
         o
     }
 }
+/// Read the whole value of a nonnegative, one-word big number without allocating.
+#[cold]
+pub(crate) unsafe fn mpz_to_u64(o: O) -> Option<u64> {
+    unsafe {
+        let p = o.cast::<u8>();
+        if (*o).other == MPZ_OURS {
+            return (*p.add(8).cast::<BigInt>()).to_u64();
+        }
+        // GMP stores the signed limb count at byte 12 and the limbs start at byte 24.
+        match *p.add(12).cast::<i32>() {
+            0 => Some(0),
+            1 => Some(*p.add(24).cast::<u64>()),
+            _ => None,
+        }
+    }
+}
+
 /// The value of a big number, from either layout.
 pub unsafe fn mpz_value(o: O) -> BigInt {
     unsafe {
@@ -1073,6 +1091,16 @@ impl<'a> Ref<'a> {
     pub fn scalar(n: usize) -> Ref<'static> {
         Ref(bx(n), std::marker::PhantomData)
     }
+    /// The boxed scalar's value.
+    #[inline(always)]
+    pub fn unbox(self) -> usize {
+        unbx(self.0)
+    }
+    /// A natural number's value when it is a boxed scalar, else `usize::MAX` (a big number is no valid index).
+    #[inline(always)]
+    pub fn index(self) -> usize {
+        if is_scalar(self.0) { unbx(self.0) } else { usize::MAX }
+    }
     /// Field `i` of a constructor.
     #[inline(always)]
     pub fn field(self, i: usize) -> Ref<'a> {
@@ -1148,16 +1176,6 @@ impl<'a, T> Ref<'a, T> {
     #[inline(always)]
     pub fn is_scalar(self) -> bool {
         is_scalar(self.0)
-    }
-    /// The boxed scalar's value.
-    #[inline(always)]
-    pub fn unbox(self) -> usize {
-        unbx(self.0)
-    }
-    /// A natural number's value when it is a boxed scalar, else `usize::MAX` (a big number is no valid index).
-    #[inline(always)]
-    pub fn index(self) -> usize {
-        if is_scalar(self.0) { unbx(self.0) } else { usize::MAX }
     }
     #[inline(always)]
     pub fn tag(self) -> u8 {

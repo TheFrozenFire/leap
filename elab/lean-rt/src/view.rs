@@ -241,11 +241,19 @@ impl<'a> Ref<'a, Nat> {
     /// The number when it is small (a boxed scalar).
     #[inline(always)]
     pub fn small(self) -> Option<usize> {
-        self.is_scalar().then(|| self.unbox())
+        self.is_scalar().then(|| unbx(self.raw()))
     }
-}
 
-impl<'a> Ref<'a, Nat> {
+    /// Convert to a machine integer if the entire natural number fits.
+    #[inline]
+    pub fn to_machine<T: TryFrom<u64>>(self) -> Option<T> {
+        let value = match self.small() {
+            Some(value) => value as u64,
+            None => unsafe { mpz_to_u64(self.raw()) }?,
+        };
+        T::try_from(value).ok()
+    }
+
     /// The number, small or big.
     pub fn big(self) -> num_bigint::BigInt {
         crate::prims::num::big(self.raw())
@@ -260,6 +268,30 @@ impl<'a> Ref<'a, Nat> {
     /// `==` on natural numbers.
     pub fn eq(self, other: Ref<'_, Nat>) -> bool {
         self.same(other) || (!self.is_scalar() && !other.is_scalar() && self.big() == other.big())
+    }
+}
+
+#[cfg(test)]
+mod nat_tests {
+    use super::*;
+    use num_bigint::BigInt;
+
+    #[test]
+    fn wide_nat_conversions_check_the_entire_value() {
+        let max_u32 = Obj::of_big(BigInt::from(u32::MAX));
+        assert_eq!(max_u32.borrow().to_machine(), Some(u32::MAX));
+
+        let more_than_u32 = Obj::of_big(BigInt::from(u32::MAX) + 1u32);
+        assert_eq!(more_than_u32.borrow().to_machine::<u32>(), None);
+        assert_eq!(more_than_u32.borrow().to_machine::<u64>(), Some(1 << 32));
+
+        let max_word = Obj::of_big(BigInt::from(usize::MAX));
+        assert_eq!(max_word.borrow().small(), None);
+        assert_eq!(max_word.borrow().to_machine(), Some(usize::MAX));
+
+        let more_than_u64 = Obj::of_big(BigInt::from(u64::MAX) + 1u32);
+        assert_eq!(more_than_u64.borrow().to_machine::<u64>(), None);
+        assert_eq!(more_than_u64.borrow().to_machine::<usize>(), None);
     }
 }
 
@@ -434,7 +466,7 @@ impl Obj<Bool> {
 impl<'a> Ref<'a, Bool> {
     #[inline(always)]
     pub fn get(self) -> bool {
-        self.unbox() != 0
+        unbx(self.raw()) != 0
     }
 }
 

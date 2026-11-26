@@ -1262,11 +1262,11 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref, memo: &mut FxHashMap<usize, 
     let t = o.tag() as usize;
     let e = match t {
         tags::BVAR => {
-            let i = f(0);
-            if !i.is_scalar() {
-                return trap("bound variable index out of range");
-            }
-            h.elab_held().m.st().bvar(i.unbox() as u32)
+            let index: Ref<lean_rt::view::Nat> = unsafe { f(0).cast() };
+            let Some(i) = index.to_machine::<u32>().filter(|&i| i < super::boundary::MAX_BVAR_RANGE) else {
+                return trap("too many bound variables");
+            };
+            h.elab_held().m.st().bvar(i)
         }
         tags::FVAR => match h.hs.fvar_of.get(&NameKey(f(0).raw())) {
             Some(&x) => h.elab_held().m.st().fvar(x),
