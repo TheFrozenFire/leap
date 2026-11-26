@@ -355,6 +355,7 @@ impl<C: Core> Elab<C> {
             .collect();
         // A section variable a quotation captured (its unique name preresolved), ahead of global declarations.
         if let Some((x, fs)) = pres.iter().find_map(|(d, fs)| self.section_fvars.iter().find(|(u, _)| u == d).map(|&(_, x)| (x, fs.clone()))) {
+            let x = self.m.fvars_in_context(self.m.lctx(), x);
             return process_local(self, x, fs);
         }
         let cands = if pres.is_empty() {
