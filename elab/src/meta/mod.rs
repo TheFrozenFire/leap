@@ -201,8 +201,9 @@ pub enum Msg {
     /// The exception Lean's function `lean` throws on the terms `args` (its explicit arguments, in order;
     /// metavariables instantiated).
     Throw { lean: LeanThrow, args: Vec<crate::expr::Expr> },
-    /// `throwError data`, with the terms `data` mentions.
-    Data { data: std::rc::Rc<msg_data::MsgData> },
+    /// `throwError data`, with the terms `data` mentions and the metavariables `context` (whose declarations Lean's
+    /// metavariable context must have, as `withContext` of a metavariable gives a message about it).
+    Data { data: std::rc::Rc<msg_data::MsgData>, context: Vec<u32> },
 }
 
 impl Msg {
@@ -213,9 +214,10 @@ impl Msg {
             Msg::ForwardHint { ty, .. } => Cow::Borrowed(ty.as_slice()),
             Msg::Throw { args, .. } | Msg::Instance { args, .. } => Cow::Borrowed(args),
             Msg::ResolveLVal { args, .. } => Cow::Borrowed(args),
-            Msg::Data { data } => {
+            Msg::Data { data, context } => {
                 let mut roots = Vec::new();
                 data.roots(st, &mut roots);
+                roots.extend(context.iter().map(|&g| st.mvar(g)));
                 Cow::Owned(roots)
             }
         }
@@ -582,14 +584,25 @@ pub struct FVarDecl {
 
 /// Lean's `LocalDeclKind`, in its constructor order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[repr(u8)]
 pub enum LocalKind {
     #[default]
     Default,
     /// A temporary variable of a macro or tactic: a let variable `whnf` unfolds whatever `zetaDelta` says.
     ImplDetail,
-    /// A recursive declaration's own local (`withAuxDecl`).
-    AuxDecl,
+    /// A recursive declaration's own local (`withAuxDecl`), with the declaration's full name when its context maps
+    /// it to one (`LocalContext.auxDeclToFullName`; a context Lean code assembles from declarations may not).
+    AuxDecl(Option<Name>),
+}
+
+impl LocalKind {
+    /// The constructor index of Lean's `LocalDeclKind`.
+    pub fn lean_index(self) -> u64 {
+        match self {
+            LocalKind::Default => 0,
+            LocalKind::ImplDetail => 1,
+            LocalKind::AuxDecl(_) => 2,
+        }
+    }
 }
 
 impl FVarDecl {
@@ -1144,6 +1157,10 @@ impl Undone {
             self.0.pop();
         }
     }
+    /// The ranges below `n`.
+    fn below(&self, n: u32) -> Vec<(u32, u32)> {
+        self.0.iter().filter(|&&(s, _)| s < n).map(|&(s, e)| (s, e.min(n))).collect()
+    }
     /// Whether ID `id` was undone.
     pub fn contains(&self, id: u32) -> bool {
         if self.0.last().is_none_or(|&(_, e)| e <= id) { return false; }
@@ -1151,6 +1168,10 @@ impl Undone {
         self.0.get(i).is_some_and(|&(s, _)| s <= id)
     }
 }
+
+/// The undone metavariable and universe metavariable IDs among those a saved state had (`Meta::undone_below`).
+#[derive(Clone, PartialEq, Debug)]
+pub struct UndoneBelow(Vec<(u32, u32)>, Vec<(u32, u32)>);
 
 pub struct DepthScope {
     saved: Saved,
@@ -1911,6 +1932,20 @@ impl Meta {
     }
     fn push_local_kind(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) -> Expr {
         let inst = kind == LocalKind::Default && self.is_class(ty).is_some();
+        self.push_decl(name, ty, val, bi, nondep, kind, inst)
+    }
+    /// Add a local Lean code declared to the current context: a local instance when its type is a class, as Lean's
+    /// `withLocalDecl`, `withLetDecl` and `intro` make it whatever its kind, except a recursive declaration's own
+    /// local, which `withAuxDecl` binds as no local instance.
+    pub fn push_lean_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) -> Expr {
+        let inst = Self::lean_local_instance(kind) && self.is_class(ty).is_some();
+        self.push_decl(name, ty, val, bi, nondep, kind, inst)
+    }
+    /// Whether a local of kind `kind` Lean code declared can be a local instance (`push_lean_local`).
+    fn lean_local_instance(kind: LocalKind) -> bool {
+        !matches!(kind, LocalKind::AuxDecl(_))
+    }
+    fn push_decl(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind, inst: bool) -> Expr {
         let id = self.fvars.len() as u32;
         self.fvars.push(FVarDecl { name, ty, val, bi, nondep, home: Ctx(0), inst, kind });
         let c = self.push_node(self.lctx, id);
@@ -1925,11 +1960,12 @@ impl Meta {
         self.fvars.push(FVarDecl { name, ty: e, val: None, bi: BI::Default, nondep: false, home: UNDECLARED, inst: false, kind: LocalKind::Default });
         e
     }
-    /// Give the undeclared free variable `x` its declaration, added to the current context.
-    pub fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) {
+    /// Give the undeclared free variable `x` the declaration of kind `kind` Lean code made, added to the current
+    /// context (a local instance as `push_lean_local` decides).
+    pub fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) {
         debug_assert_eq!(self.fvars[x as usize].home, UNDECLARED);
-        let inst = self.is_class(ty).is_some();
-        self.fvars[x as usize] = FVarDecl { name, ty, val, bi, nondep, home: UNDECLARED, inst, kind: LocalKind::Default };
+        let inst = Self::lean_local_instance(kind) && self.is_class(ty).is_some();
+        self.fvars[x as usize] = FVarDecl { name, ty, val, bi, nondep, home: UNDECLARED, inst, kind };
         let c = self.push_node(self.lctx, x);
         self.fvars[x as usize].home = c;
         self.lctx = c;
@@ -2004,6 +2040,18 @@ impl Meta {
             n = first.prev;
         }
         false
+    }
+    /// The position of `x`'s declaration in `ctx` (Lean's `LocalDecl.index`, declaration order), a declaration for
+    /// the same Lean free variable included.
+    pub fn local_index(&self, ctx: Ctx, x: u32) -> Option<u32> {
+        let root = self.st.fvar_root(x);
+        let mut c = ctx;
+        while c.0 != 0 && c != UNDECLARED {
+            let node = self.ctx_nodes[c.0 as usize];
+            if node.fvar == x || self.st.fvar_root(node.fvar) == root { return Some(node.len); }
+            c = node.prev;
+        }
+        None
     }
     /// The immutable declaration representing this Lean FVarId in `ctx`.
     pub fn local_fvar(&self, ctx: Ctx, x: u32) -> Option<u32> {
@@ -2464,6 +2512,24 @@ impl Meta {
             Undo::LAssign(m, _) | Undo::LReassign(m, _) => Some(m),
             _ => None,
         }).collect())
+    }
+    /// The undone IDs among the metavariables and universe metavariables of `s`, for `grew_since`.
+    pub fn undone_below(&self, s: &Saved) -> UndoneBelow {
+        UndoneBelow(self.undone.0.below(s.mvars), self.undone.1.below(s.lmvars))
+    }
+    /// Whether the state extends `s` by new metavariables and new assignments alone: the trail kept `s`, none of the
+    /// metavariables of `s` was undone since (`undone`, what `undone_below` gave at `s`), and the trail since assigns
+    /// those only anew, without assigning one again, redeclaring, renaming or changing the kind of one.
+    pub fn grew_since(&self, s: &Saved, undone: &UndoneBelow) -> bool {
+        if s.trail > self.trail.len() || self.floor_since(s) != s.trail || self.undone_below(s) != *undone {
+            return false;
+        }
+        self.trail[s.trail..].iter().all(|u| match *u {
+            Undo::Assign(_) | Undo::Zeta(_) | Undo::Delayed(_, None) | Undo::LAssign(_, None) => true,
+            Undo::SetAssignment(m, _) | Undo::Delayed(m, Some(_)) | Undo::Kind(m, _) | Undo::UserName(m, _)
+            | Undo::Reassign(m, _) | Undo::Redeclare(m, _) => m >= s.mvars,
+            Undo::LAssign(m, Some(_)) | Undo::LReassign(m, _) | Undo::LRedeclare(m, _) => m >= s.lmvars,
+        })
     }
     /// The lowest point the trail went down to since `s` was saved.
     fn floor_since(&self, s: &Saved) -> usize {

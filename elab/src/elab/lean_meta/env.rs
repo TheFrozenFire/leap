@@ -662,6 +662,9 @@ pub struct Exts {
     module_entries: FxHashMap<String, [FxHashMap<String, O>; 3]>,
     /// The entries each build module's `.ir` holds, by extension name.
     module_ir_entries: FxHashMap<String, FxHashMap<String, O>>,
+    /// The content hash of each build module's entries (its artifact's section), which its precompiled library is kept
+    /// by.
+    module_entries_content: FxHashMap<String, [u8; 32]>,
     /// The import layer of the dependencies and the current module's imports among the build's modules, for
     /// extensions without records.
     entries_layer: usize,
@@ -697,8 +700,9 @@ pub struct Exts {
     /// Changes of `retired`, which the views made from it follow.
     retired_revision: usize,
     /// Extension states with the retired records an epoch sees (`retired_view`), by extension index and epoch: the
-    /// module state they were made from, the `retired` revision, and the state.
-    retired_views: FxHashMap<(usize, usize), (usize, usize, State)>,
+    /// module state they were made from (held, so that it is the same state while the entry lasts), the `retired`
+    /// revision, and the state.
+    retired_views: FxHashMap<(usize, usize), (State, usize, State)>,
     /// The constants of discarded native branches (an `example`'s) by name, each with the branch's constants epoch and
     /// its private and public forms: the environments that saw the branch keep them (`retire_discarded`).
     discarded: FxHashMap<u32, Vec<(usize, [Option<State>; 2])>>,
@@ -1298,6 +1302,12 @@ fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<St
     unsafe { *ctor_scalar(d, 5, 0) = is_module as u8 };
     let d = State(d);
     rt.host.exts.build_data.insert((m.0, private), d.clone());
+    // A module Lake precompiles runs from its native code in its importers.
+    if let (Some(decls), Some(&content)) = (module_ir_entries(rt, &text, "Lean.IR.declMapExt"), rt.host.exts.module_entries_content.get(&text)) {
+        let n = lean_name(&mut rt.host, m);
+        super::precompiled::load(rt, &text, n, decls, content);
+        dec(n);
+    }
     Ok(d)
 }
 
@@ -2484,13 +2494,13 @@ fn retired_view<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: State, seen: usize) -> 
     let Some(&(p, _)) = rt.host.exts.applied.get(&i) else { return Ok(s) };
     let exts = &rt.host.exts;
     let revision = exts.retired_revision;
-    if let Some((from, made, view)) = exts.retired_views.get(&(i, seen)) && *from == s.0 as usize && *made == revision {
+    if let Some((from, made, view)) = exts.retired_views.get(&(i, seen)) && from.0 == s.0 && *made == revision {
         return Ok(view.clone());
     }
     let mut visible: Vec<std::rc::Rc<super::Logged>> = exts.retired.iter()
         .filter(|r| r.epochs.iter().any(|&e| exts.sees_epoch(seen, e))).map(|r| r.record.clone()).collect();
     if visible.is_empty() {
-        rt.host.exts.retired_views.insert((i, seen), (s.0 as usize, revision, s.clone()));
+        rt.host.exts.retired_views.insert((i, seen), (s.clone(), revision, s.clone()));
         return Ok(s);
     }
     visible.sort_by_key(|r| r.id);
@@ -2515,7 +2525,7 @@ fn retired_view<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: State, seen: usize) -> 
         inc(imported);
         State(mk(0, &[imported, st], 0))
     };
-    rt.host.exts.retired_views.insert((i, seen), (s.0 as usize, revision, view.clone()));
+    rt.host.exts.retired_views.insert((i, seen), (s.clone(), revision, view.clone()));
     Ok(view)
 }
 
@@ -4861,8 +4871,10 @@ pub fn build_imports<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Vec<String>>
     Ok(builds.into_iter().map(|n| lean_rt::name::name_string(lean_name(&mut rt.host, n))).collect())
 }
 
-/// Take what build module `module` exports (the mapped result of `module_export`) for its importers.
-pub fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) {
+/// Take what build module `module` exports (the mapped result of `module_export`, of content hash `content`) for its
+/// importers.
+pub fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O, content: [u8; 32]) {
+    rt.host.exts.module_entries_content.insert(module.to_string(), content);
     super::drop_records(module);
     forget_record_entries(rt);
     index_module_entries(rt, module, root);
@@ -4927,7 +4939,6 @@ fn add_module_ir<C: Core>(rt: &mut Rt<H<C>>, module: &str, entries: FxHashMap<St
     rt.host.exts.owners_revision += 1;
 }
 
-/// The value of an `IO` result (consumed), or a trap with its error.
 /// Run the Lean function `f` of an `IO` (`EStateM`) type on `args`: its value (owned), or its `IO.Error` as a trap
 /// naming `what`. Host code reads a Lean IO function's result only through this, never the result's fields.
 pub(super) fn call_io<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64], what: &str) -> R<O> {
@@ -4935,6 +4946,7 @@ pub(super) fn call_io<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64], what: &s
     est_value(rt, out, what)
 }
 
+/// The value of an `IO` result (consumed), or a trap with its error.
 pub(super) fn est_value<C: Core>(rt: &mut Rt<H<C>>, out: O, what: &str) -> R<O> {
     unsafe {
         if tag(out) != 0 {

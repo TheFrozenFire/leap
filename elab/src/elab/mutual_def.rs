@@ -233,7 +233,7 @@ impl<C: Core> Elab<C> {
             let ty = self.m.instantiate_mvars(ty);
             let header = self.m.mk_forall(&bfvars, ty)?;
             let mut header = self.m.instantiate_mvars(header);
-            if v.kind == DeclKind::Theorem || self.m.is_prop(header) {
+            if v.kind == DeclKind::Theorem || self.m.is_prop(header)? {
                 header = self.level_mvar_to_param(header, true);
             }
             if ty_stx.is_some() {
@@ -247,7 +247,7 @@ impl<C: Core> Elab<C> {
         }
         self.in_example = block_example;
         for (v, &(header, _)) in views.iter().zip(&headers) {
-            self.instance_header_reducibility(v.kind, v.name, header, &v.modifiers.attrs);
+            self.instance_header_reducibility(v.kind, v.name, header, &v.modifiers.attrs)?;
         }
         // Lean's `allUserLevelNames`: the headers' universe names.
         let user_univs = first.map_or(scope_univs, |h| h.levels);

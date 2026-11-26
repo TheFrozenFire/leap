@@ -268,6 +268,8 @@ pub struct State {
     /// Native code of declarations the runtime has not added yet (a build module's, added on their first call), by
     /// the declaration's address: installed when `Rt::add_decl` adds it.
     pending: rustc_hash::FxHashMap<usize, (NativeFn, bool)>,
+    /// The native code of a module compiled from its declarations whose function has no declaration yet, by function.
+    pending_named: rustc_hash::FxHashMap<u32, (NativeFn, bool)>,
     /// The functions that run from IR, by the address of their declaration: a library's function is found from the
     /// declaration compiled, without reading the image. Seeded from the runtime's functions when the first library
     /// loads, then kept by `Rt::add_decl`; a function leaves it when it gets native code.
@@ -304,7 +306,7 @@ impl State {
             name_eq: n_name_eq,
             pop_check: n_pop_check,
         });
-        Box::new(State { ctx, tables, libraries: Vec::new(), modules: Vec::new(), by_index: Default::default(), trap: None, pending: Default::default(), by_decl: Default::default() })
+        Box::new(State { ctx, tables, libraries: Vec::new(), modules: Vec::new(), by_index: Default::default(), trap: None, pending: Default::default(), pending_named: Default::default(), by_decl: Default::default() })
     }
 }
 
@@ -312,6 +314,14 @@ impl State {
 pub struct Image {
     pub hash: [u8; 32],
     pub begin: usize,
+}
+
+/// Where a library's module comes from, as the host knows it: an IR image (its native code matched by the image's
+/// hash and its declarations' offsets), or the declarations of a module the host built, which the library was
+/// chosen for (its native code matched by function name).
+pub enum ModuleSource {
+    Image(Image),
+    Declarations,
 }
 
 /// The process's resident bytes.
@@ -569,7 +579,7 @@ impl<H: Host> Rt<H> {
 
     /// Load the native code of the library at `lib` for the functions of modules whose IR image `image` gives as the
     /// one compiled. Call after the IR is added and the host's replacements are registered.
-    pub fn load_native(&mut self, lib: &std::path::Path, image: &mut dyn FnMut(O) -> Option<Image>) -> Result<Loaded, String> {
+    pub fn load_native(&mut self, lib: &std::path::Path, source: &mut dyn FnMut(O) -> Option<ModuleSource>) -> Result<Loaded, String> {
         if self.native.is_none() {
             let mut st = State::new::<H>();
             st.by_decl.reserve(self.fns.len());
@@ -601,11 +611,12 @@ impl<H: Host> Rt<H> {
         for i in 0..index.n as usize {
             let d = unsafe { &**index.modules.add(i) };
             let name = unsafe { decode_name_temp(d.name) };
-            let im = image(name);
+            let src = source(name);
             let module = crate::name::name_string(name);
             dec(name);
-            match im {
-                Some(im) if im.hash == unsafe { *d.image_hash } => found.push((d, im, i)),
+            match src {
+                Some(ModuleSource::Image(im)) if im.hash == unsafe { *d.image_hash } => found.push((d, Some(im), i)),
+                Some(ModuleSource::Declarations) => found.push((d, None, i)),
                 _ => loaded.stale.push(module),
             }
         }
@@ -621,9 +632,23 @@ impl<H: Host> Rt<H> {
             let mi = module_index(d);
             for k in 0..d.nfuns as usize {
                 let fd = unsafe { &*d.funs.add(k) };
-                let decl = im.begin + fd.decl as usize;
                 let (direct, adapter) = unsafe { (rel(&fd.direct) as *const (), rel(&fd.adapter)) };
                 let n = NativeFn { direct, adapter: unsafe { std::mem::transmute::<*const u8, Adapter>(adapter) } };
+                let Some(im) = &im else {
+                    // A module compiled from its declarations: its functions by name, now or when they are added.
+                    let name = unsafe { decode_name_temp(rel(&fd.name)) };
+                    let f = self.fun_id(name);
+                    dec(name);
+                    let fun = &self.fns[f as usize];
+                    if fun.head.is_some() && matches!(fun.kind, Kind::Ir) && !fun.host {
+                        self.set_native(f, n, fd.nparams > 0);
+                        loaded.functions += 1;
+                    } else {
+                        self.native.as_mut().unwrap().pending_named.insert(f, (n, fd.nparams > 0));
+                    }
+                    continue;
+                };
+                let decl = im.begin + fd.decl as usize;
                 match self.native.as_mut().unwrap().by_decl.remove(&decl) {
                     // A declaration replaced since (`Rt::replace_decl`) runs other code.
                     Some(f) if self.fns[f as usize].head.as_ref().is_some_and(|h| h.source() as usize == decl) => {
@@ -636,7 +661,7 @@ impl<H: Host> Rt<H> {
             let st = self.native.as_mut().unwrap();
             if !st.by_index.contains_key(&mi) {
                 st.by_index.insert(mi, st.modules.len());
-                st.modules.push(Module { desc: d, begin: im.begin, table: None, library, position });
+                st.modules.push(Module { desc: d, begin: im.as_ref().map_or(0, |im| im.begin), table: None, library, position });
             }
             loaded.modules += 1;
         }
@@ -656,6 +681,10 @@ impl<H: Host> Rt<H> {
         let Some(st) = self.native.as_mut() else { return };
         let fun = &self.fns[f as usize];
         if !matches!(fun.kind, Kind::Ir) || fun.host {
+            return;
+        }
+        if let Some((n, params)) = st.pending_named.remove(&f) {
+            self.set_native(f, n, params);
             return;
         }
         let Some((n, params)) = st.pending.remove(&(d as usize)) else {
