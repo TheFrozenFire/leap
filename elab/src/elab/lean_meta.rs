@@ -21,6 +21,7 @@ mod grind;
 mod discr_tree;
 mod handles;
 mod info;
+mod ir_compare;
 mod instances;
 mod kernel_exception;
 mod layers;
@@ -2417,12 +2418,12 @@ pub(crate) fn install_module_entries<C: Core>(e: &mut Elab<C>, module: &str, art
 
 /// How the IR a file build exported for `module` differs from stock's `.ir` (`env::ir_difference`); `None` without the
 /// meta layer.
-pub fn module_ir_difference<C: Core>(e: &mut Elab<C>, module: &str) -> Option<Result<env::IrDifference, String>> {
+pub fn module_ir_difference<C: Core>(e: &mut Elab<C>, module: &str, known: &[(crate::name::Name, crate::name::Name)]) -> Option<Result<env::IrDifference, String>> {
     let mut meta = Meta::enter(e)?;
     if !file_build() {
         return None;
     }
-    Some(env::ir_difference(&mut meta.rt, module))
+    Some(env::ir_difference(&mut meta.rt, module, known))
 }
 
 /// How Lean code runs (`LEAP_NATIVE`): from native code where the environment's library has some (unset), from IR
