@@ -1233,9 +1233,6 @@ impl<C: Core> Elab<C> {
             }
         }
         // `pack`/`unpack`: each pattern variable redeclared, in order, with the earlier ones substituted.
-        let lctx = self.m.lctx();
-        let base = self.m.ctx_erase(lctx, explicit);
-        self.m.set_lctx(base);
         // `pack`/`unpack` abstract the patterns and the match type over the pattern variables, the metavariables of
         // implicit ones among them, and instantiate them with the new variables: substitutions of each, not an
         // assignment of a variable outside a metavariable's context.
@@ -1265,6 +1262,9 @@ impl<C: Core> Elab<C> {
             lambda: true, used_only: false, used_let_only: true, eta_reduce: false, generalize_nondep: true, mvar_bi: BI::Default,
         };
         let packed = self.m.mk_binding_vars(&bounds, packed, opts, &fresh)?;
+        let lctx = self.m.lctx();
+        let base = self.m.ctx_erase(lctx, explicit);
+        self.m.set_lctx(base);
         self.m.check(packed)?;
         for &v in &vars {
             let (name, ty) = match self.m.st_ref().get(v) {
