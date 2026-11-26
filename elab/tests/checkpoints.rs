@@ -1566,6 +1566,12 @@ fn exposed_body_hides_definitions() {
     check_project(&[("CompPoly", include_str!("fixtures/exposed_body_hides_definitions.lean"))]);
 }
 
+/// The native elaborator's info trees name their universe metavariables `_uniq.n`, as Lean's name generator does.
+#[test]
+fn info_tree_variables_take_uniq_names() {
+    check_project(&[("CompPoly", include_str!("fixtures/info_tree_uniq_names.lean"))]);
+}
+
 /// The existential form of a coinductive predicate's functor is traced under `trace.Meta.MkIffOfInductiveProp`.
 #[test]
 fn mk_iff_of_inductive_prop_traces() {
@@ -1577,4 +1583,11 @@ fn mk_iff_of_inductive_prop_traces() {
 #[test]
 fn is_def_eq_traces() {
     check_project(&[("Aeneas", include_str!("fixtures/is_def_eq_traces.lean"))]);
+}
+
+/// A discrimination key names its constant so that the name reads back, a name with macro scopes and a digit-only
+/// component included: its instances are found.
+#[test]
+fn key_names_read_back() {
+    check_project(&[("Aeneas", include_str!("fixtures/key_name_escapes.lean"))]);
 }
