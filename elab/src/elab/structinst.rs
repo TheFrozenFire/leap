@@ -877,9 +877,9 @@ impl<C: Core> Elab<C> {
             let v = if let Some(&value) = values.get(&fname) {
                 let ty = self.m.infer(value)?;
                 if !self.m.is_def_eq(raw, ty)? {
-                    let name = self.m.st_ref().names.display(fname);
-                    let prefix = format!("field `{name}` inferred from a parent class");
-                    return Err(self.struct_field_type_error(prefix, crate::meta::LeanThrow::InferredFieldType(fname), ty, raw));
+                    return self.throw_msg(crate::md![
+                        "field `", MsgData::Name(fname), "` inferred from a parent class ", MsgData::HasTypeButIsExpected(ty, raw),
+                    ]);
                 }
                 value
             } else if let Some(field) = fields.get(&fname) {
@@ -941,15 +941,10 @@ impl<C: Core> Elab<C> {
         let value = self.mk_projection(local, field)?;
         let actual = self.m.infer(value)?;
         if self.m.is_def_eq(actual, expected)? { return Ok(value); }
-        let names = &self.m.st_ref().names;
-        let prefix = format!("type of field `{}` from structure `{}`", names.display(field), names.display(parent));
-        Err(self.struct_field_type_error(prefix, crate::meta::LeanThrow::ProjectedFieldType { field, parent }, actual, expected))
-    }
-
-    pub(super) fn struct_field_type_error(&mut self, prefix: String, lean: crate::meta::LeanThrow, actual: Expr, expected: Expr) -> Ex {
-        let text = format!("{prefix} has type\n  {}\nbut is expected to have type\n  {}", self.show(actual), self.show(expected));
-        let msg = crate::meta::Msg::Throw { lean, args: vec![actual, expected] };
-        Ex::Error(self.structured_message(text, msg))
+        self.throw_msg(crate::md![
+            "type of field `", MsgData::Name(field), "` from structure `", MsgData::ConstName(parent), "` ",
+            MsgData::HasTypeButIsExpected(actual, expected),
+        ])
     }
 
     /// Missing fields come from the first source with the field. Nested fields keep every such
