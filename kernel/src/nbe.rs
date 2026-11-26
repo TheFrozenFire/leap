@@ -3623,15 +3623,21 @@ impl<'a> Engine<'a> {
             params,
             indices,
             ref ctors,
+            result,
             ..
         } = self.view().decl(n)?.kind
         else {
             return Err(self.projection_error(s, n, i, "projection from non-inductive"));
         };
-        if ctors.len() != 1 || self.view().spine_len(sp) as usize != params + indices {
+        if indices != 0 {
+            return Err(self.projection_error(s, n, i, "projection from an indexed family"));
+        }
+        if ctors.len() != 1 || self.view().spine_len(sp) as usize != params {
             return Err(self.projection_error(s, n, i, "invalid structure projection"));
         }
-        let prop = check && self.is_prop_type(st)?;
+        // An owner declared in `Prop` projects as a proposition at every
+        // instance; otherwise the instance's own sort decides.
+        let prop = check && (self.t.level_eq(result, 0) || self.is_prop_type(st)?);
         let mut ty = Ty::Value(self.const_type(ctors[0], ls)?);
         let type_args = self.view().args(sp);
         for &a in &type_args[..params] {
@@ -5645,5 +5651,61 @@ mod tests {
         let field = ck.en.project(proved, ex, 0).ok().unwrap();
         let expected = ck.en.eval_term(proof).unwrap();
         assert_eq!(field, expected);
+    }
+
+    /// Whether a checked projection of field 0 of a local of type `n` succeeds.
+    fn checked_field_projection(input: &mut crate::parse::Input, n: Name) -> bool {
+        let ty = input.t.constant(n, &[]);
+        let mut ck =
+            crate::check::Checker::new(std::mem::take(&mut input.t), &input.env, Store::default(), vec![]);
+        let x = ck.local(ty, None, None);
+        let xv = ck.en.eval_term(x).unwrap();
+        let tv = ck.en.eval_term(ty).unwrap();
+        let projected = ck.en.projection_type(xv, tv, n, 0, true).is_ok();
+        input.t = ck.into_parts().0;
+        projected
+    }
+
+    #[test]
+    fn checked_projection_of_a_declared_prop_owner_keeps_to_proofs() {
+        use crate::declaration::{Constructor, Declaration, Inductive, InductiveBlock, Signature};
+        let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
+        let one = input.t.succ(0);
+        let type_ = input.t.node(Node::Sort(one));
+        let data = input.env.name("N");
+        input
+            .declare(Declaration::Axiom {
+                signature: Signature { name: data, params: vec![], ty: type_ },
+                unsafe_: false,
+            })
+            .unwrap();
+        let field = input.t.constant(data, &[]);
+        let boxed = input.env.name("Box");
+        let mk = input.env.str_name(boxed, "mk");
+        let target = input.t.constant(boxed, &[]);
+        let ctor_ty = input.t.node(Node::Pi(field, target));
+        input
+            .declare(Declaration::Inductive(InductiveBlock {
+                params: 0,
+                types: vec![Inductive {
+                    signature: Signature { name: boxed, params: vec![], ty: type_ },
+                    indices: 0,
+                    constructors: vec![Constructor {
+                        signature: Signature { name: mk, params: vec![], ty: ctor_ty },
+                        fields: 1,
+                        unsafe_: false,
+                    }],
+                    unsafe_: false,
+                }],
+            }))
+            .unwrap();
+        input.flush().unwrap();
+        assert!(checked_field_projection(&mut input, boxed));
+        // An owner whose declared result level is zero projects only proofs, whatever its instance's sort.
+        let mut d = input.env.get(boxed).unwrap().clone();
+        let Kind::Inductive { result, .. } = &mut d.kind else { unreachable!() };
+        *result = 0;
+        copy_on_write(&mut input.env.decls).insert(boxed, Arc::new(d));
+        assert!(!checked_field_projection(&mut input, boxed));
     }
 }

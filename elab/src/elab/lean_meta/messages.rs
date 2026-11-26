@@ -100,6 +100,18 @@ pub(super) enum NativeAction {
 }
 
 impl NativeAction {
+    /// Whether the action shows Lean `MessageData` that Lean code made rather than the engine.
+    fn shows_lean_data(&self) -> bool {
+        let mut lean = false;
+        let mut check = |e: &crate::meta::ErrMsg| lean |= e.structure().is_some_and(StructuredMessage::is_lean_data);
+        match self {
+            Self::Throw(crate::meta::Msg::Data { data, .. }) => data.for_each_captured(&mut check),
+            Self::Hint(message, _) => check(message),
+            Self::Text(_) | Self::Throw(_) | Self::Ambiguity(_) | Self::Rewrite { .. } => {}
+        }
+        lean
+    }
+
     fn roots(&self, st: &mut crate::env::Store) -> std::borrow::Cow<'_, [Expr]> {
         match self {
             Self::Throw(msg) => msg.roots(st),
@@ -232,6 +244,11 @@ impl StructuredMessage {
         Ok(())
     }
 
+    /// Whether the message is Lean code's `MessageData`, formatted in the context of the message that shows it.
+    fn is_lean_data(&self) -> bool {
+        matches!(&*self.0.borrow(), Diagnostic::Ready(_) | Diagnostic::Thrown(..))
+    }
+
     pub(super) fn needs_reader(&self) -> bool {
         matches!(&*self.0.borrow(), Diagnostic::Native(..))
     }
@@ -312,8 +329,19 @@ impl StructuredMessage {
             Diagnostic::Deferred(deferred) => deferred.clone(),
             _ => return Ok(()),
         };
+        // Lean's `MessageData` in the message names metavariables of Lean's whole context, in which Lean formats it
+        // (`addMessageContext`): the context has every metavariable Lean code has a name for.
+        let named = deferred.action.shows_lean_data().then(|| {
+            let hs = &rt.host.hs;
+            (hs.mvar_of.values().copied().collect::<Vec<_>>(), hs.lmvar_of.values().copied().collect::<Vec<_>>())
+        });
         let m = &mut rt.elab().m;
-        let roots = deferred.action.roots(m.st());
+        let mut roots = deferred.action.roots(m.st()).into_owned();
+        if let Some((exprs, levels)) = named {
+            let st = m.st();
+            roots.extend(exprs.into_iter().map(|j| st.mvar(j)));
+            roots.extend(levels.into_iter().map(|j| { let l = st.lv.mvar(j); st.sort(l) }));
+        }
         let ctx = m.project_diagnostic(&deferred.context, &roots);
         let recursive_locals = std::mem::replace(&mut rt.elab().aux_rec_decls, deferred.recursive_locals.clone());
         let context = (|| {
@@ -551,8 +579,39 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Isolate the log of a snapshot task, as `wrapAsyncAsSnapshot` starts one: from the log so far with its messages
+    /// reported, whose errors count for `has_errors` and which the task doesn't report again.
+    pub(in crate::elab) fn isolate_task_messages(&mut self) -> R<()> {
+        let mut log = MessageLog::default();
+        log.reported_errors = has_errors(self)?;
+        if Meta::<C>::loaded() && let Some(mut meta) = Meta::enter(self)
+            && meta.reentered() && meta.rt.host.message_scope.is_some()
+        {
+            let rt = &mut meta.rt;
+            let marked = (|| {
+                let original = current(rt)?;
+                let mark = fun(rt, "Lean.MessageLog.markAllReported");
+                rt.call_borrowing(mark, &[original.0 as u64])
+            })().map_err(|Trap(t)| crate::meta::Ex::error(t))?;
+            log.lean = Some(LeanMessageLog(env::State(marked as O)));
+            log.snapshot_tasks = Some(LeanSnapshotTasks(env::State(lean_rt::prims::array::mk_array(&[]))));
+        }
+        self.messages = log;
+        Ok(())
+    }
+
+    /// Append the messages a snapshot task logged ([`Self::isolate_task_messages`]) to the caller's log: those it
+    /// didn't start with.
+    pub(in crate::elab) fn append_task_messages(&mut self, task: MessageLog) -> R<()> {
+        self.append_with(task, "Leap.appendTaskLog")
+    }
+
     /// Append the messages of an isolated log to the restored caller's log.
     pub(in crate::elab) fn append_messages(&mut self, branch: MessageLog) -> R<()> {
+        self.append_with(branch, "Lean.MessageLog.append")
+    }
+
+    fn append_with(&mut self, branch: MessageLog, append: &str) -> R<()> {
         if branch.len() == 0 {
             return Ok(());
         }
@@ -561,7 +620,7 @@ impl<C: Core> Elab<C> {
             let rt = &mut meta.rt;
             let appended = (|| {
                 let original = current(rt)?;
-                let append = fun(rt, "Lean.MessageLog.append");
+                let append = fun(rt, append);
                 let merged = env::State(rt.call_borrowing(append, &[original.0 as u64, log.0.0 as u64])? as O);
                 install(rt, merged.0)
             })();
