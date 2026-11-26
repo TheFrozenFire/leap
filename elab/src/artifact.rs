@@ -19,16 +19,63 @@ const PAGE: usize = 4096;
 
 pub type Hash = [u8; 32];
 
-/// The toolchain identity every kernel section of the build names: the Lean version the stack implements and the
-/// container's format.
-pub fn toolchain() -> Hash {
+/// What each encoding of an artifact's content writes for its fixtures, as BLAKE3 hashes of the bytes: the container
+/// (header, manifest, directory), the Lean entries region, the constants, the records, the module data and the kernel
+/// section. Each encoding's test (`build::format_fixtures`'s, and the kernel section's beside the kernel worker) writes its
+/// fixtures and fails until its hash here is the bytes'; the fixtures cover every case of their encoding. The hashes
+/// are the artifacts' format: a change that keeps the bytes keeps it, one that changes them makes every dependency set
+/// of the old format unreadable (`bench/remote/artifact-format.py`).
+pub const FORMAT: [(&str, &str); 6] = [
+    ("container", "8e7e48389f46d1891063142a2e108989ff543fe4b6571170cf632527ea85307c"),
+    ("entries", "023cda5b35e25e7810ef29e8dccb2aae370acc5d1692ae97a3f89e8e087a1984"),
+    ("constants", "f5ec1155dbf51fbd815057c1716b3268ee06e1e7e24d904befee9782e41cf331"),
+    ("records", "9f3e7b77b98aa1b32eb62ad58cad0855fae4efe67617c54512daecfa4aabaed1"),
+    ("module", "5384933374ec8314e5b2b49a25beb58ce6e0161ce561664ef6889a219d6776ca"),
+    ("kernel", "389a12c32fa3478993641e9f211e2392efef3d4accb12577918bf8c8fa28f113"),
+];
+
+/// The digest of the artifacts' format: the Lean version the stack implements, the container's version and [`FORMAT`].
+fn format_digest() -> blake3::Hash {
     let mut h = blake3::Hasher::new();
     h.update(b"leap module artifacts");
     h.update(LEAN);
     h.update(&VERSION.to_le_bytes());
-    // The fingerprint of the sources that define the sections' formats (build.rs).
-    h.update(env!("LEAP_ARTIFACT_FORMAT").as_bytes());
-    *h.finalize().as_bytes()
+    for (encoding, bytes) in FORMAT {
+        h.update(encoding.as_bytes());
+        h.update(bytes.as_bytes());
+    }
+    h.finalize()
+}
+
+/// The format's digest ([`format_digest`], which a test checks): what tools without BLAKE3 read of a revision's format
+/// (`bench/remote/artifact-format.py`).
+pub const FORMAT_DIGEST: &str = "e513cb9f1e689d8a8037b158bdb8cf2a167b5feefed557e837794cd3be0bb6e2";
+
+/// A format digest, and the identity the dependency sets of that format carry: the one they were published under
+/// before the format was its fixtures' bytes.
+const BASELINE: (&str, &str) = ("e513cb9f1e689d8a8037b158bdb8cf2a167b5feefed557e837794cd3be0bb6e2", "7da2f06ea6caae95b71c8ef53738bf3a225c3f651b338a928161e3e822b234d5");
+
+/// The toolchain identity every kernel section of the build names and every dependency set records: its format's
+/// digest, or for [`BASELINE`]'s format the identity its sets carry.
+pub fn toolchain() -> Hash {
+    let digest = format_digest();
+    if digest.to_hex().as_str() == BASELINE.0 {
+        return of_hex(BASELINE.1).expect("the baseline identity");
+    }
+    *digest.as_bytes()
+}
+
+#[test]
+fn the_format_digest_is_recorded() {
+    let digest = format_digest().to_hex().to_string();
+    assert_eq!(FORMAT_DIGEST, digest, "FORMAT changed: set FORMAT_DIGEST to {digest}");
+}
+
+/// Check the fixture bytes of `encoding` against [`FORMAT`].
+pub fn assert_format(encoding: &str, bytes: &[u8]) {
+    let recorded = FORMAT.iter().find(|(e, _)| *e == encoding).unwrap_or_else(|| panic!("no format entry {encoding}")).1;
+    let actual = blake3::hash(bytes).to_hex().to_string();
+    assert_eq!(recorded, actual, "the {encoding} encoding writes other bytes for its fixtures: a format change; set its FORMAT entry to {actual}");
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
