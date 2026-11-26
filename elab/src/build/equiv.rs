@@ -9,9 +9,10 @@
 //! refers to, compares up to a renaming of its own declaration that pairs no two of stock's with one of ours; one of
 //! stock's pairs with several of ours only when they differ from each other in their last macro scope alone. The constants compare in their universe parameters, kinds and
 //! fields, types, and values for all but theorems; the auxiliary theorems definition bodies use are proofs, free as a
-//! theorem's proof is, their statements included, and so is a subterm of our definition's value that the built
-//! module's environment finds a proof, with stock's in its place; a definition's reducibility height compares up to
-//! what those proofs mention. Stock's structurally identical copies of an auxiliary
+//! theorem's proof is, their statements included, and so is a subterm of our constant's type or definition's value
+//! that the built module's environment finds a proof, with stock's in its place (the terms around it compare exactly,
+//! so stock's proves the same proposition); a definition's reducibility height compares up to what the value's proofs
+//! mention. Stock's structurally identical copies of an auxiliary
 //! declaration may map to a single one of ours. The elaboration-data records (`TermElab.lean meta`) must be the same
 //! set under the same renaming, a record that mentions an auxiliary constant present on one side only, and the namespace
 //! record of a namespace only auxiliary constants are in, left out.
@@ -122,10 +123,18 @@ struct Renaming<'a, 'p> {
     /// The pairs of terms found equal in the declaration being compared.
     seen: FxHashSet<(Expr, Expr)>,
     trail: Vec<Undo>,
-    /// Our module's environment: which subterms of our definitions' values are proofs, free as a theorem's proof is.
+    /// Our module's environment: which subterms of our constants' types and definitions' values are proofs, free as a
+    /// theorem's proof is.
     env: ModuleEnv<'p>,
     /// The pairs of stock's and our subterms the declaration being compared's value compared free as proofs.
     freed: Vec<(Expr, Expr)>,
+}
+
+/// The term of one of our constants that a path starts from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Root {
+    Type,
+    Value,
 }
 
 /// A step from a term of ours to one of its subterms.
@@ -144,9 +153,9 @@ pub enum Step {
 
 /// What the comparison asks of our module's environment, of names in the comparison's store.
 pub trait Environment {
-    /// Of the subterms on `path` (from its root) into the value of our constant `ours`, the first that is a proof: the
-    /// length of the path's prefix that reaches it (`proof_prefix`).
-    fn proof_prefix(&mut self, ours: Name, path: &[Step]) -> Option<usize>;
+    /// Of the subterms on `path` (from its root) into the type or value of our constant `ours`, the first that is a
+    /// proof: the length of the path's prefix that reaches it (`proof_prefix`).
+    fn proof_prefix(&mut self, ours: Name, root: Root, path: &[Step]) -> Option<usize>;
     /// The height of the imported constant `n` when it is a definition of regular reducibility.
     fn height(&mut self, n: Name) -> Option<u32>;
 }
@@ -288,19 +297,19 @@ impl<'a, 'p> Renaming<'a, 'p> {
     fn expr(&mut self, a: Expr, b: Expr) -> bool {
         self.terms(a, b, None)
     }
-    /// Whether stock's `a` and our `b` compare equal. In the value of our constant `body`, a subterm of ours that is a
-    /// proof compares free, stock's in its place included: where the terms around it agree, stock's is a proof of the
-    /// same proposition.
-    fn terms(&mut self, a: Expr, b: Expr, body: Option<Name>) -> bool {
+    /// Whether stock's `a` and our `b` compare equal. In the type or value `root` of our constant, a subterm of ours
+    /// that is a proof compares free, stock's in its place included: where the terms around it agree, stock's is a
+    /// proof of the same proposition.
+    fn terms(&mut self, a: Expr, b: Expr, root: Option<(Name, Root)>) -> bool {
         // A declaration's type is compared before its value, so the pairs `seen` holds from the value, compared
         // without binder names, never stand in for a type's.
-        let outer = std::mem::replace(&mut self.in_value, body.is_some());
-        let r = self.terms_in(a, b, body);
+        let outer = std::mem::replace(&mut self.in_value, matches!(root, Some((_, Root::Value))));
+        let r = self.terms_in(a, b, root);
         self.in_value = outer;
         r
     }
-    fn terms_in(&mut self, a: Expr, b: Expr, body: Option<Name>) -> bool {
-        let body = body.filter(|_| self.env.is_some());
+    fn terms_in(&mut self, a: Expr, b: Expr, root: Option<(Name, Root)>) -> bool {
+        let body = root.filter(|_| self.env.is_some());
         let mut visits: Vec<Visit> = Vec::new();
         let mut todo = vec![(a, b, usize::MAX, None)];
         while let Some((a, b, parent, step)) = todo.pop() {
@@ -355,7 +364,7 @@ impl<'a, 'p> Renaming<'a, 'p> {
             if ok {
                 continue;
             }
-            let Some(free) = body.and_then(|n| self.proof_around(&visits, at, n)) else { return false };
+            let Some(free) = body.and_then(|root| self.proof_around(&visits, at, root)) else { return false };
             // The proof's comparison is undone: neither its renamings nor its pending subterms count, and the pair is
             // not found equal (with loose bound variables, it may be a proof in this position only).
             let (pair, trail, pending) = (visits[free].pair, visits[free].trail, visits[free].todo);
@@ -414,14 +423,14 @@ impl<'a, 'p> Renaming<'a, 'p> {
         out
     }
     /// The visit, of `at` and those it lies in, whose subterm of ours is the outermost proof, if any.
-    fn proof_around(&mut self, visits: &[Visit], at: usize, body: Name) -> Option<usize> {
+    fn proof_around(&mut self, visits: &[Visit], at: usize, (ours, root): (Name, Root)) -> Option<usize> {
         let mut chain = vec![at];
         while let Some(&i) = chain.last() && visits[i].parent != usize::MAX {
             chain.push(visits[i].parent);
         }
         chain.reverse();
         let path: Vec<Step> = chain.iter().filter_map(|&i| visits[i].step).collect();
-        let k = self.env.as_mut().expect("our module's environment").proof_prefix(body, &path)?;
+        let k = self.env.as_mut().expect("our module's environment").proof_prefix(ours, root, &path)?;
         // The outermost visit at our position `k` steps in.
         let mut depth = 0;
         chain.into_iter().find(|&i| {
@@ -480,13 +489,15 @@ impl<'a, 'p> Renaming<'a, 'p> {
         if !self.names(&a.lparams, &b.lparams) {
             return Some("universe parameters");
         }
-        if !self.expr(a.ty, b.ty) {
+        if !self.terms(a.ty, b.ty, Some((b.name, Root::Type))) {
             return Some("type");
         }
+        // The value's free proofs alone explain a difference in reducibility heights.
+        self.freed.clear();
         let same = match (&a.kind, &b.kind) {
             (Kind::Axiom, Kind::Axiom) => true,
             (Kind::Def { value: v, hints: h, partial: p, .. }, Kind::Def { value: w, hints: g, partial: q, .. }) => {
-                if !self.terms(*v, *w, Some(b.name)) {
+                if !self.terms(*v, *w, Some((b.name, Root::Value))) {
                     return Some("value");
                 }
                 if h != g && !self.heights_explained(*v, *w, *h, *g) {
@@ -500,7 +511,7 @@ impl<'a, 'p> Renaming<'a, 'p> {
             // A theorem's value is its proof, which may differ.
             (Kind::Thm { .. }, Kind::Thm { .. }) => true,
             (Kind::Opaque { value: v, .. }, Kind::Opaque { value: w, .. }) => {
-                if !self.terms(*v, *w, Some(b.name)) {
+                if !self.terms(*v, *w, Some((b.name, Root::Value))) {
                     return Some("value");
                 }
                 true
@@ -744,13 +755,13 @@ pub struct BuiltModule<'a> {
     m: &'a mut crate::meta::Meta,
     consts: &'a [&'a Const],
     names: &'a crate::name::Names,
-    /// Our constants' values by name, made on the first question.
-    values: Option<FxHashMap<Name, Expr>>,
+    /// Our constants' types and values by name, made on the first question.
+    terms: Option<FxHashMap<Name, (Expr, Option<Expr>)>>,
 }
 
 impl<'a> BuiltModule<'a> {
     pub fn new(m: &'a mut crate::meta::Meta, consts: &'a [&'a Const], names: &'a crate::name::Names) -> Self {
-        BuiltModule { m, consts, names, values: None }
+        BuiltModule { m, consts, names, terms: None }
     }
     /// The name of `m`'s store that the comparison's `n` is.
     fn name(&mut self, n: Name) -> Name {
@@ -762,15 +773,19 @@ impl<'a> BuiltModule<'a> {
 }
 
 impl Environment for BuiltModule<'_> {
-    fn proof_prefix(&mut self, ours: Name, path: &[Step]) -> Option<usize> {
+    fn proof_prefix(&mut self, ours: Name, root: Root, path: &[Step]) -> Option<usize> {
         let n = self.name(ours);
         let consts = self.consts;
-        let values = self.values.get_or_insert_with(|| consts.iter().filter_map(|c| match c.kind {
-            Kind::Def { value, .. } | Kind::Opaque { value, .. } => Some((c.name, value)),
+        let terms = self.terms.get_or_insert_with(|| consts.iter().map(|c| (c.name, (c.ty, match c.kind {
+            Kind::Def { value, .. } | Kind::Opaque { value, .. } => Some(value),
             _ => None,
-        }).collect());
-        let value = *values.get(&n)?;
-        proof_prefix(self.m, value, path)
+        }))).collect());
+        let &(ty, value) = terms.get(&n)?;
+        let term = match root {
+            Root::Type => ty,
+            Root::Value => value?,
+        };
+        proof_prefix(self.m, term, path)
     }
     fn height(&mut self, n: Name) -> Option<u32> {
         let n = self.name(n);
@@ -1620,7 +1635,7 @@ mod diagnostic_tests {
     }
 
     impl Environment for ArgumentProofs {
-        fn proof_prefix(&mut self, _: Name, path: &[Step]) -> Option<usize> {
+        fn proof_prefix(&mut self, _: Name, _: Root, path: &[Step]) -> Option<usize> {
             self.asked.push(path.to_vec());
             (path.first() == Some(&Step::Argument)).then_some(1)
         }
@@ -1664,6 +1679,31 @@ mod diagnostic_tests {
         let wrong = [def(&mut st, values[3], Regular(5))];
         assert_eq!(declarations(&st, &stock, &wrong, &[], Some(&mut env)).differ, vec![(stock[0].name, "reducibility hints")]);
         assert_eq!(declarations(&st, &stock, &lower, &[], None).differ, vec![(stock[0].name, "value")]);
+    }
+
+    /// A proof nested in a constant's type compares free, by the proposition it proves alone: stock's and our types
+    /// that differ only in a subterm of ours the module's environment finds a proof compare equal, a statement or
+    /// definition type alike; one whose proposition differs too (a difference outside the proof) does not, and neither
+    /// does a type without the environment.
+    #[test]
+    fn inline_proofs_in_types_are_free() {
+        use crate::env::Hints::Regular;
+        let mut st = Store::empty();
+        let names = ["S", "P", "Q", "p", "q", "h", "t", "d"].map(|n| st.names.of(n));
+        let [s, pp, qq, p, q, h] = [0, 1, 2, 3, 4, 5].map(|i| st.cnst(names[i], &[]));
+        // `S P (q p)` against `S P (p q)`: the proof of `P` differs in shape; `S Q (p q)` proves another proposition.
+        let (qp, pq) = (st.app(q, p), st.app(p, q));
+        let [sp, sq] = [pp, qq].map(|x| st.app(s, x));
+        let [stock_ty, shape_ty, other_ty] = [(sp, qp), (sp, pq), (sq, pq)].map(|(f, x)| st.app(f, x));
+        let thm = |ty| Const { name: names[6], lparams: vec![], ty, kind: Kind::Thm { value: h, all: crate::env::Block::Alone }, unsafe_: false };
+        let def = |ty| Const { name: names[7], lparams: vec![], ty, kind: Kind::Def { value: h, hints: Regular(1), all: crate::env::Block::Alone, partial: false }, unsafe_: false };
+        for mk in [&thm as &dyn Fn(Expr) -> Const, &def] {
+            let [stock, shape, other] = [stock_ty, shape_ty, other_ty].map(|ty| [mk(ty)]);
+            let mut env = ArgumentProofs { asked: Vec::new(), heights: FxHashMap::default() };
+            assert!(declarations(&st, &stock, &shape, &[], Some(&mut env)).first_difference(&st.names).is_none());
+            assert_eq!(declarations(&st, &stock, &other, &[], Some(&mut env)).differ, vec![(stock[0].name, "type")]);
+            assert_eq!(declarations(&st, &stock, &shape, &[], None).differ, vec![(stock[0].name, "type")]);
+        }
     }
 
     /// A definition's value compares up to its binder names (alpha-equivalence); its type does not, since named

@@ -286,7 +286,7 @@ impl<C: Core> Elab<C> {
         let exported = self.aux_export(name, kind);
         self.add_aux_decl(AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind, exported, unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, Some(red))?;
         self.fork_on_add(kind, true);
-        self.compile_queue.push((vec![name], errors));
+        self.queue_compile(vec![name], errors);
         self.set_exporting(exporting);
         let f = self.m.st().cnst(name, &c.level_args);
         Ok(self.m.st().apps(f, &c.expr_args))
