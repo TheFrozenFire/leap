@@ -2349,7 +2349,13 @@ impl<'a> Engine<'a> {
                 let env = self.extend(env, a);
                 self.eval(env, body)
             }
-            Val::LamType(_, env, body) => {
+            Val::LamType(domain, env, body) => {
+                // The argument was compared against this domain: weak head
+                // normalize a reducible one, so its normal form is recorded
+                // with the instantiation. The result is not needed here.
+                if self.view().reducible(domain) {
+                    self.whnf(domain)?;
+                }
                 let env = self.extend(env, a);
                 self.infer(false, env, body)
             }
