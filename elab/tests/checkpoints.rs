@@ -1207,3 +1207,8 @@ fn section_variable_notation_in_lean_tactic() {
 fn mutual_non_recursive_first_declaration_is_visible_to_later_cliques() {
     check_project(&[("CompPoly", include_str!("fixtures/mutual_nonrec_first.lean"))]);
 }
+
+#[test]
+fn split_ifs_does_not_reuse_then_branch_results() {
+    check_project(&[("CompPoly", include_str!("fixtures/split_ifs_branch_cache.lean"))]);
+}
