@@ -465,7 +465,9 @@ impl Meta {
         let (h, targs) = self.st_ref().app_args(sty);
         let targs = targs.to_vec();
         let E::Const(sn, slv) = self.st_ref().get(h) else { return failed(self) };
-        let Some((ctor, nparams, nindices)) = self.is_structure_like(sn) else { return failed(self) };
+        // `matchConstStructure`: any inductive type with one constructor.
+        let Some((ctor, nparams, _)) = self.one_ctor_induct(sn) else { return failed(self) };
+        let Some(&crate::env::Kind::Induct { nindices, .. }) = self.find(sn).map(|c| &c.kind) else { return failed(self) };
         if sn != s || (nparams + nindices) as usize != targs.len() {
             return failed(self);
         }
