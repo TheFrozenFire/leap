@@ -491,20 +491,20 @@ impl<C: Core> Elab<C> {
     }
 
     /// Whether a declaration would be exposed in this scope, without an explicit attribute.
-    pub(super) fn default_decl_exposure(&mut self, kind: DeclKind, ty: Expr, modifiers: &super::predef::Modifiers) -> bool {
-        match kind {
+    pub(super) fn default_decl_exposure(&mut self, kind: DeclKind, ty: Expr, modifiers: &super::predef::Modifiers) -> R<bool> {
+        Ok(match kind {
             DeclKind::Abbrev => true,
-            DeclKind::Instance => !self.m.is_prop(ty),
+            DeclKind::Instance => !self.m.is_prop(ty)?,
             DeclKind::Def => self.scope.expose && (modifiers.compute_kind != ComputeKind::Meta || self.scope.meta),
             DeclKind::Theorem | DeclKind::Opaque => false,
-        }
+        })
     }
 
     /// The synchronous declaration view consumes exposure attributes before handler application.
     pub(super) fn take_decl_exposure(
         &mut self, kind: DeclKind, ty: Expr, modifiers: &mut super::predef::Modifiers,
     ) -> R<bool> {
-        let default = self.default_decl_exposure(kind, ty, modifiers);
+        let default = self.default_decl_exposure(kind, ty, modifiers)?;
         self.warn_expose_attributes(modifiers, default)?;
         let mut expose = false;
         let mut no_expose = false;
@@ -1433,7 +1433,7 @@ impl<C: Core> Elab<C> {
         }
         let checked = HeaderCheck::new(kind, &modifiers, self.level_names.clone(), self.in_example);
         self.check_def_header(&header_ref, &checked, None)?;
-        self.instance_header_reducibility(kind, decl_name, header, &modifiers.attrs);
+        self.instance_header_reducibility(kind, decl_name, header, &modifiers.attrs)?;
         // Lean's `allUserLevelNames`: the universe names once the header is elaborated.
         let user_univs = self.level_names.clone();
         // Section variables of the declaration.
@@ -1612,7 +1612,7 @@ impl<C: Core> Elab<C> {
 
     /// `pushMain` checks a theorem's type once its body and section variables have been elaborated.
     pub(super) fn check_theorem_type(&mut self, kind: DeclKind, name: Name, ty: Expr, reference: &Syntax) -> R<()> {
-        if kind != DeclKind::Theorem || self.m.is_prop(ty) {
+        if kind != DeclKind::Theorem || self.m.is_prop(ty)? {
             return Ok(());
         }
         use crate::meta::msg_data::MsgData;

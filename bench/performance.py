@@ -1,6 +1,6 @@
 """Compare the 8-core span (span.py) and peak memory (the build cgroup's peak anonymous memory) of guard closures and full
-projects. Per-module instructions and peak PSS, and the own peaks of a closure's elaborator and kernel worker, are
-diagnostics; the first two are what stock-cost trailers name."""
+projects, as validation and its bisector do. Per-module instructions and peak PSS are diagnostics, and what stock-cost
+trailers name."""
 from dataclasses import dataclass
 import json
 import subprocess
@@ -93,17 +93,12 @@ def build_span(directory):
     return span.span(span.in_lanes(span.read(path)))
 
 
-def peak(directory, key):
-    """A build's peak memory under `key` of its memory.json (validate-part.sh's file_build, sampled every 10 ms):
-    `peakCgroup`, its cgroup's peak anonymous memory, or `peakElaborator` or `peakKernelWorker`, that process's own."""
+def peak(directory):
+    """A build's peak memory: the peak anonymous memory of its cgroup (validate-part.sh's file_build), sampled every
+    10 ms."""
     path = directory / 'memory.json'
-    value = json.loads(path.read_text()).get(key) if path.is_file() else None
+    value = json.loads(path.read_text()).get('peakCgroup') if path.is_file() else None
     return value if type(value) is int and value > 0 else None
-
-
-def measured(directory, metric):
-    """Whether the build in `directory` has the closure metric `metric` (LIMITS) at all."""
-    return (build_span(directory) if metric == 'span' else peak(directory, 'peakCgroup')) is not None
 
 
 def peak_module(directory):
@@ -149,17 +144,11 @@ def project_changes(before_dir, after_dir, projects, costs):
         if old is not None and new is not None:
             yield Change('span', project, None, old, new, span_allowance(modules, costs, new - old))
 
-        before_peak = peak(before_dir / 'files' / project, 'peakCgroup')
         directory = after_dir / 'files' / project
-        after_peak = peak(directory, 'peakCgroup')
-        if before_peak is not None and after_peak is not None:
-            bound, _ = costs.get(memory_trade(project), (0, ''))
-            if after_peak <= bound:
-                allowed = max(0, after_peak - before_peak)
-            else:
-                allowances = {c.module: stock_allowance(c, costs) for c in modules if c.metric == 'memory'}
-                allowed = peak_allowance(directory, allowances)
-            yield Change('memory', project, None, before_peak, after_peak, allowed)
+        old, new = peak(before_dir / 'files' / project), peak(directory)
+        if old is not None and new is not None:
+            allowances = {c.module: stock_allowance(c, costs) for c in modules if c.metric == 'memory'}
+            yield Change('memory', project, None, old, new, peak_allowance(directory, allowances))
 
 
 def span_allowance(modules, costs, increase):
@@ -181,7 +170,7 @@ def full_changes(before_dir, after_dir, projects, costs):
         old, new = build_span(before_dir / 'files' / project), build_span(directory)
         if old is not None and new is not None:
             yield Change(PROJECT_SPAN, project, None, old, new, span_allowance(modules, costs, new - old))
-        old, new = peak(before_dir / 'files' / project, 'peakCgroup'), peak(directory, 'peakCgroup')
+        old, new = peak(before_dir / 'files' / project), peak(directory)
         if old is not None and new is not None:
             allowances = {c.module: stock_allowance(c, costs) for c in modules if c.metric == 'memory'}
             yield Change(PROJECT_MEMORY, project, None, old, new, peak_allowance(directory, allowances))
@@ -199,46 +188,18 @@ def lanes(directory, project):
     return sum(p.is_dir() for p in (directory / 'files' / project / 'lanes').glob('[0-9]*'))
 
 
-def gate_override(repo, base, head):
-    """The reason a landing's commits give in a `Gate-Override: REASON` trailer for skipping the span and memory
-    thresholds, or None."""
-    messages = subprocess.check_output(['git', '-C', str(repo), 'log', '-z', '--format=%B', f'{base}..{head}'], text=True)
-    for message in messages.split('\0'):
-        if 'Gate-Override:' not in message:
-            continue
-        trailers = subprocess.check_output(['git', 'interpret-trailers', '--parse'], input=message, text=True)
-        for line in trailers.splitlines():
-            if line.startswith('Gate-Override: '):
-                return line.removeprefix('Gate-Override: ').strip()
-    return None
-
-
-def memory_trade(project):
-    """The key of a project's memory trade in stock_costs."""
-    return f'memory-trade {project}'
-
-
 def stock_costs(repo, base, head):
-    """Read the costs commits introduced by a landing accept: bounded, module-specific stock costs
-    (`Stock-Cost: PROJECT MODULE METRIC MAX_EXTRA REASON`), and memory trades (`Memory-Trade: PROJECT MAX_PEAK REASON`),
-    which accept a project's closure peak up to MAX_PEAK bytes for what REASON says the memory buys."""
+    """Read the stock costs the commits from `base` to `head` accept: bounded, module-specific extra cost that stock pays
+    too (`Stock-Cost: PROJECT MODULE METRIC MAX_EXTRA REASON`), which validation's comparison and its bisector credit."""
     messages = subprocess.check_output(['git', '-C', str(repo), 'log', '-z', '--format=%B', f'{base}..{head}'], text=True)
     costs = {}
     for message in messages.split('\0'):
         if not message:
             continue
-        if 'Stock-Cost:' not in message and 'Memory-Trade:' not in message:
+        if 'Stock-Cost:' not in message:
             continue
         trailers = subprocess.check_output(['git', 'interpret-trailers', '--parse'], input=message, text=True)
         for line in trailers.splitlines():
-            if line.startswith('Memory-Trade: '):
-                fields = line.removeprefix('Memory-Trade: ').split(maxsplit=2)
-                if len(fields) != 3 or not fields[1].isascii() or not fields[1].isdecimal() or int(fields[1]) <= 0:
-                    raise ValueError(f'invalid memory trade trailer: {line}')
-                project, amount, reason = fields
-                if int(amount) > costs.get(memory_trade(project), (0, ''))[0]:
-                    costs[memory_trade(project)] = (int(amount), reason)
-                continue
             if not line.startswith('Stock-Cost: '):
                 continue
             fields = line.removeprefix('Stock-Cost: ').split(maxsplit=4)

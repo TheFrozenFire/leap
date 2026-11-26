@@ -201,8 +201,9 @@ pub enum Msg {
     /// The exception Lean's function `lean` throws on the terms `args` (its explicit arguments, in order;
     /// metavariables instantiated).
     Throw { lean: LeanThrow, args: Vec<crate::expr::Expr> },
-    /// `throwError data`, with the terms `data` mentions.
-    Data { data: std::rc::Rc<msg_data::MsgData> },
+    /// `throwError data`, with the terms `data` mentions and the metavariables `context` (whose declarations Lean's
+    /// metavariable context must have, as `withContext` of a metavariable gives a message about it).
+    Data { data: std::rc::Rc<msg_data::MsgData>, context: Vec<u32> },
 }
 
 impl Msg {
@@ -213,9 +214,10 @@ impl Msg {
             Msg::ForwardHint { ty, .. } => Cow::Borrowed(ty.as_slice()),
             Msg::Throw { args, .. } | Msg::Instance { args, .. } => Cow::Borrowed(args),
             Msg::ResolveLVal { args, .. } => Cow::Borrowed(args),
-            Msg::Data { data } => {
+            Msg::Data { data, context } => {
                 let mut roots = Vec::new();
                 data.roots(st, &mut roots);
+                roots.extend(context.iter().map(|&g| st.mvar(g)));
                 Cow::Owned(roots)
             }
         }
@@ -1155,6 +1157,10 @@ impl Undone {
             self.0.pop();
         }
     }
+    /// The ranges below `n`.
+    fn below(&self, n: u32) -> Vec<(u32, u32)> {
+        self.0.iter().filter(|&&(s, _)| s < n).map(|&(s, e)| (s, e.min(n))).collect()
+    }
     /// Whether ID `id` was undone.
     pub fn contains(&self, id: u32) -> bool {
         if self.0.last().is_none_or(|&(_, e)| e <= id) { return false; }
@@ -1162,6 +1168,10 @@ impl Undone {
         self.0.get(i).is_some_and(|&(s, _)| s <= id)
     }
 }
+
+/// The undone metavariable and universe metavariable IDs among those a saved state had (`Meta::undone_below`).
+#[derive(Clone, PartialEq, Debug)]
+pub struct UndoneBelow(Vec<(u32, u32)>, Vec<(u32, u32)>);
 
 pub struct DepthScope {
     saved: Saved,
@@ -1454,6 +1464,13 @@ pub struct Meta {
     pub entry_journals: crate::shared::Shared<Vec<layers::EntryJournal>>,
     /// The modules the current declaration sees, all when none.
     pub visible: Option<crate::modules::ModuleSet>,
+    /// The modules whose constants the current declaration finds: `visible`'s, except in an environment after import
+    /// (`importEnv?`), which has the current module's constants its own lineage added (the constant index from
+    /// `import_revision`) and none of the module's entries.
+    pub visible_constants: Option<crate::modules::ModuleSet>,
+    /// The constant index right after the current module's imports (`enter_module`): its revision and length; before
+    /// a module, every constant is an import.
+    import_revision: Option<(usize, usize)>,
     /// The modules the current module's environment has, all when none (`Modules::loaded`).
     pub loaded: Option<crate::modules::ModuleSet>,
     /// Effective `import all` modules, in environment order, excluding the current module.
@@ -1638,6 +1655,8 @@ impl Meta {
             layer_used: false,
             entry_journals: Default::default(),
             visible: None,
+            visible_constants: None,
+            import_revision: None,
             loaded: None,
             import_all_modules: Vec::new(),
             exporting: true,
@@ -2502,6 +2521,24 @@ impl Meta {
             Undo::LAssign(m, _) | Undo::LReassign(m, _) => Some(m),
             _ => None,
         }).collect())
+    }
+    /// The undone IDs among the metavariables and universe metavariables of `s`, for `grew_since`.
+    pub fn undone_below(&self, s: &Saved) -> UndoneBelow {
+        UndoneBelow(self.undone.0.below(s.mvars), self.undone.1.below(s.lmvars))
+    }
+    /// Whether the state extends `s` by new metavariables and new assignments alone: the trail kept `s`, none of the
+    /// metavariables of `s` was undone since (`undone`, what `undone_below` gave at `s`), and the trail since assigns
+    /// those only anew, without assigning one again, redeclaring, renaming or changing the kind of one.
+    pub fn grew_since(&self, s: &Saved, undone: &UndoneBelow) -> bool {
+        if s.trail > self.trail.len() || self.floor_since(s) != s.trail || self.undone_below(s) != *undone {
+            return false;
+        }
+        self.trail[s.trail..].iter().all(|u| match *u {
+            Undo::Assign(_) | Undo::Zeta(_) | Undo::Delayed(_, None) | Undo::LAssign(_, None) => true,
+            Undo::SetAssignment(m, _) | Undo::Delayed(m, Some(_)) | Undo::Kind(m, _) | Undo::UserName(m, _)
+            | Undo::Reassign(m, _) | Undo::Redeclare(m, _) => m >= s.mvars,
+            Undo::LAssign(m, Some(_)) | Undo::LReassign(m, _) | Undo::LRedeclare(m, _) => m >= s.lmvars,
+        })
     }
     /// The lowest point the trail went down to since `s` was saved.
     fn floor_since(&self, s: &Saved) -> usize {

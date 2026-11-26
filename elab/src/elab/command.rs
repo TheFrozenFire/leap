@@ -811,7 +811,7 @@ impl<C: Core> Elab<C> {
         let el = el?;
         let ty = crate::env::strip_unexported_mdata(self.m.st(), el.ty);
         let value = crate::env::strip_unexported_mdata(self.m.st(), el.value);
-        let theorem = el.kind == super::decl::DeclKind::Theorem || (el.kind == super::decl::DeclKind::Instance && self.m.is_prop(ty));
+        let theorem = el.kind == super::decl::DeclKind::Theorem || (el.kind == super::decl::DeclKind::Instance && self.m.is_prop(ty)?);
         let kind = match el.kind {
             _ if theorem => crate::env::Kind::Thm { value, all: el.all },
             super::decl::DeclKind::Abbrev => crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev, all: el.all, partial: false },
@@ -1256,6 +1256,7 @@ impl<C: Core> Elab<C> {
         let before_aux = self.aux_decls.len();
         let command_lctx = self.m.lctx();
         let r = (|| {
+            self.check_no_inductive_name_conflicts(&views, coinductive)?;
             for ((&user, a), d) in users.iter().zip(&mut attrs).zip(&ds) {
                 if d.kind() == self.k.coinductive && self.m.st_ref().names.has_macro_scopes(user) {
                     return err("Coinductive predicates are not allowed inside of macro scopes");
