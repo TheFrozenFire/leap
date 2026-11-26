@@ -3533,9 +3533,9 @@ mod find_tests {
         m.aux.push(Const { name: aux, ..c }, crate::modules::Exported::AsIs);
         let r2 = revision(&m);
         assert!(r2 != r1);
-        m.exported_lookup = true;
+        m.view = View::Exported;
         assert!(revision(&m) != r2);
-        m.exported_lookup = false;
+        m.view = View::Declaration;
         assert!(revision(&m) == r2);
         let found = m.find_revision().0.clone();
         m.reset();
