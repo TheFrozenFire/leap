@@ -1233,3 +1233,9 @@ fn split_ifs_does_not_reuse_then_branch_results() {
 fn convert_collects_instance_goals_of_an_overloaded_function() {
     check_project(&[("CompPoly", include_str!("fixtures/convert_overloaded_instance_goal.lean"))]);
 }
+
+/// A namespaced instance's selection range is its whole `declId`, universe parameters included.
+#[test]
+fn namespaced_instance_selection_covers_universes() {
+    check_project(&[("CompPoly", include_str!("fixtures/instance_universe_selection.lean"))]);
+}
