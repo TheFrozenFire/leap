@@ -67,6 +67,7 @@ pub mod omega_tac;
 pub mod predef;
 pub mod rcases;
 mod recover;
+mod reducibility;
 pub mod resolve;
 pub mod simp;
 mod simpa;
@@ -128,7 +129,7 @@ pub struct Scope {
     pub simproc_erasures: LocalEntries<(Name, bool)>,
     /// The innermost scope that delimits local simp entries.
     pub simp_depth: usize,
-    pub local_red: LocalEntries<(Name, crate::info::Red)>,
+    pub(crate) red_scope: LocalEntries<crate::info::RedScopeEvent>,
     /// The module's `local` native macros (`syntax_cmds::native_macro`), by declaration order.
     pub local_macros: LocalEntries<(u64, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
     /// Default body exposure from an enclosing `@[expose] section`.
@@ -167,18 +168,20 @@ pub trait ParserFrontend<C: crate::core::Core> {
 pub struct LocalAttrs {
     instances: LocalEntries<crate::info::InstanceScopeEvent>,
     simproc_erasures: LocalEntries<(Name, bool)>,
-    red: LocalEntries<(Name, crate::info::Red)>,
+    red: LocalEntries<crate::info::RedScopeEvent>,
     ext: LocalEntries<crate::info::ExtEntry>,
     ext_erasures: LocalEntries<(Name, bool)>,
 }
 
 /// Definitions `compileDecls` compiles once the command has added them, with what it reports of their errors, at the
-/// reference Lean compiles them at (a definition's `preDef.ref`), which its messages take their position from.
+/// reference Lean compiles them at (a definition's `preDef.ref`), which its messages take their position from. A
+/// realization's (`realizeConst`'s) compiles in the environment of the constant it was realized for.
 #[derive(Clone)]
 struct CompileGroup {
     names: Vec<Name>,
     errors: CompileErrors,
     reference: Syntax,
+    realized_for: Option<Name>,
 }
 
 /// Compiler diagnostics for a declaration group. The variants match `Leap.CompileErrors`.
@@ -194,6 +197,7 @@ impl Scope {
     pub(crate) fn sync<C: crate::core::Core>(&self, m: &mut C) {
         m.set_instance_scope(self.instance_scope.shared());
         m.set_unification_hint_scope(self.unification_hint_scope.shared());
+        m.set_reducibility_scope(self.red_scope.shared());
     }
 
     /// Activate namespace `ns`, in environment layer `layer`.
@@ -201,6 +205,11 @@ impl Scope {
         let action = crate::info::UnificationHintAction::Open(ns);
         self.unification_hint_scope.push(crate::info::UnificationHintScope { after: info.unification_hints.entries.len(), action }, layer);
         self.instance_event(info, crate::info::InstanceScopeAction::Open(ns), layer);
+        if !self.active.contains(&ns) {
+            self.red_scope.push(crate::info::RedScopeEvent {
+                after: info.red.extra_len(), change: crate::info::RedScopeChange::Open(ns),
+            }, layer);
+        }
         self.active.push(ns, layer);
     }
 
@@ -221,7 +230,7 @@ impl Scope {
     }
 
     fn local_attrs_len(&self) -> [usize; 5] {
-        [self.instance_scope.len(), self.simproc_erasures.len(), self.local_red.len(), self.local_ext.len(), self.ext_erasures.len()]
+        [self.instance_scope.len(), self.simproc_erasures.len(), self.red_scope.len(), self.local_ext.len(), self.ext_erasures.len()]
     }
     /// The local attribute entries added since the lengths `local_attrs_len` gave.
     fn local_attrs_since(&self, [a, b, c, d, e]: [usize; 5]) -> LocalAttrs {
@@ -229,7 +238,7 @@ impl Scope {
             instances: self.instance_scope.since(a)
                 .filtered(|event| matches!(event.action, crate::info::InstanceScopeAction::Local(..) | crate::info::InstanceScopeAction::Erase(_))),
             simproc_erasures: self.simproc_erasures.since(b),
-            red: self.local_red.since(c),
+            red: self.red_scope.since(c).filtered(|event| matches!(event.change, crate::info::RedScopeChange::Local(..))),
             ext: self.local_ext.since(d),
             ext_erasures: self.ext_erasures.since(e),
         }
@@ -237,7 +246,7 @@ impl Scope {
     fn add_local_attrs(&mut self, l: LocalAttrs) {
         self.instance_scope.append(&l.instances);
         self.simproc_erasures.append(&l.simproc_erasures);
-        self.local_red.append(&l.red);
+        self.red_scope.append(&l.red);
         self.local_ext.append(&l.ext);
         self.ext_erasures.append(&l.ext_erasures);
     }
@@ -248,7 +257,7 @@ impl Scope {
         self.unification_hint_scope.clone_from(&other.unification_hint_scope);
         self.instance_scope.clone_from(&other.instance_scope);
         self.simproc_erasures.clone_from(&other.simproc_erasures);
-        self.local_red.clone_from(&other.local_red);
+        self.red_scope.clone_from(&other.red_scope);
         self.local_ext.clone_from(&other.local_ext);
         self.ext_erasures.clone_from(&other.ext_erasures);
         self.local_macros.clone_from(&other.local_macros);
@@ -260,7 +269,7 @@ impl Scope {
         self.unification_hint_scope.drop_layers(dropped);
         self.instance_scope.drop_layers(dropped);
         self.simproc_erasures.drop_layers(dropped);
-        self.local_red.drop_layers(dropped);
+        self.red_scope.drop_layers(dropped);
         self.local_ext.drop_layers(dropped);
         self.ext_erasures.drop_layers(dropped);
         self.local_macros.drop_layers(dropped);

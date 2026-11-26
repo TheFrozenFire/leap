@@ -404,6 +404,7 @@ impl<C: Core> Elab<C> {
             preds_non_rec.push(PreDef { value: r?, ..p.clone() });
         }
         // `Mutual.addPreDefsFromUnary`.
+        group.from_unary = true;
         let mut out = None;
         if non_rec_name == clique[0].name {
             out = self.add_non_rec(non_rec, target, Block::Alone, true, false, false)?;
