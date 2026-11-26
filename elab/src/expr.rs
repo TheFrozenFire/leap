@@ -334,6 +334,10 @@ pub struct BaseNodes {
     image: Option<memmap2::Mmap>,
 }
 
+// SAFETY: a base contains immutable nodes, backed by its owned mapping or by a static slice.
+unsafe impl Send for BaseNodes {}
+unsafe impl Sync for BaseNodes {}
+
 impl BaseNodes {
     pub fn from_static(nodes: &'static [Node]) -> Self {
         Self { nodes: std::ptr::NonNull::from(nodes), image: None }
@@ -625,8 +629,33 @@ impl<'a, T> IntoIterator for &'a Pool<T> {
     }
 }
 
+/// The expressions available to a reader at publication. Persistent IDs keep the same meaning
+/// while the writer elaborates later declarations.
+pub(crate) struct PublishedExpressions {
+    base: std::sync::Arc<BaseNodes>,
+    base_info: &'static [Info],
+    base_properties: &'static [u16],
+    persisted: PersistedSlab<StoredNode>,
+    persisted_properties: PersistedSlab<u32>,
+}
+
+impl PublishedExpressions {
+    pub(crate) fn at(&self, expr: Expr) -> Option<(Node, Properties)> {
+        let index = expr.0 as usize;
+        if let Some(&node) = self.base.get(index) {
+            let short = self.base_properties[index];
+            let properties = if short == u16::MAX { self.base_info[index].data } else { u32::from(short) };
+            return Some((node, Properties(properties)));
+        }
+        let index = index.checked_sub(self.base.len() + LOCAL_CAP)?;
+        let node = self.persisted.as_slice().get(index)?.unpack();
+        let properties = self.persisted_properties.as_slice()[index];
+        Some((node, Properties(properties)))
+    }
+}
+
 pub struct Exprs {
-    base_nodes: BaseNodes,
+    base_nodes: std::sync::Arc<BaseNodes>,
     base_info: &'static [Info],
     base_properties: &'static [u16],
     base_table: &'static [u32],
@@ -668,7 +697,7 @@ impl Exprs {
         let persistent_capacity = (EXPR_ID_END - first_persisted) as usize;
         assert!(persistent_capacity > 0, "space for persistent expression IDs");
         let mut e = Exprs {
-            base_nodes: base.nodes,
+            base_nodes: std::sync::Arc::new(base.nodes),
             base_info: base.info,
             base_properties: base.properties,
             base_table: base.table,
@@ -782,6 +811,13 @@ impl Exprs {
         }
         (e, k)
     }
+    pub(crate) fn publish(&self) -> PublishedExpressions {
+        PublishedExpressions {
+            base: self.base_nodes.clone(), base_info: self.base_info, base_properties: self.base_properties,
+            persisted: self.nodes.persisted_prefix(), persisted_properties: self.properties.persisted_prefix(),
+        }
+    }
+
     /// The number of terms in the persistent segment.
     pub fn persisted_len(&self) -> usize {
         self.nodes.plen
@@ -1103,7 +1139,9 @@ impl Exprs {
     }
 
     pub(crate) fn release_file_pages(&mut self) {
-        self.base_nodes.release_pages();
+        if let Some(base) = std::sync::Arc::get_mut(&mut self.base_nodes) {
+            base.release_pages();
+        }
         let Some(page) = self.persistent_page_size else { return; };
         self.nodes.release_persisted(page);
         self.properties.release_persisted(page);
@@ -1395,6 +1433,25 @@ mod tests {
             assert!(table.find(0, &Node::of(E::Nat(u64::MAX)), &nodes).is_err());
             table.rebuild(table.slots.len() * 2, infos.iter().map(|info| info.hash));
         }
+    }
+
+    #[test]
+    fn published_expressions_exclude_local_and_later_ids() {
+        let mut store = crate::env::Store::empty();
+        let scratch = store.bvar(12);
+        let before = store.persist(scratch).unwrap();
+        let expected = store.ex.node(before);
+        let view = store.ex.publish();
+        let later = store.bvar(29);
+        let later = store.persist(later).unwrap();
+        drop(store);
+        std::thread::spawn(move || {
+            let (node, info) = view.at(before).unwrap();
+            assert_eq!(node, expected);
+            assert_eq!(info.lbr(), 13);
+            assert!(view.at(scratch).is_none());
+            assert!(view.at(later).is_none());
+        }).join().unwrap();
     }
 
     #[test]
