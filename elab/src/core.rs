@@ -267,6 +267,8 @@ pub trait Core: 'static {
     fn ctx_tail(&self, c: Ctx) -> Option<(Ctx, u32)>;
     fn ctx_insts(&self, c: Ctx) -> Vec<u32>;
     fn ctx_erase(&mut self, c: Ctx, xs: &[u32]) -> Ctx;
+    /// The context with the types after `base` stripped of binder annotations.
+    fn cleanup_lctx_types(&mut self, c: Ctx, base: Ctx) -> Ctx;
     /// A free variable without a declaration (`meta::UNDECLARED`), `name` in Lean's errors.
     fn undeclared_fvar(&mut self, name: Name) -> Expr;
     /// Give the undeclared free variable `x` its declaration, added to the current context.
@@ -1024,6 +1026,9 @@ impl Core for Meta {
     }
     fn ctx_erase(&mut self, c: Ctx, xs: &[u32]) -> Ctx {
         Meta::ctx_erase(self, c, xs)
+    }
+    fn cleanup_lctx_types(&mut self, c: Ctx, base: Ctx) -> Ctx {
+        Meta::cleanup_lctx_types(self, c, base)
     }
     fn undeclared_fvar(&mut self, name: Name) -> Expr {
         Meta::undeclared_fvar(self, name)

@@ -500,8 +500,19 @@ impl<C: Core> Elab<C> {
                     let val = me.m.new_mvar(ty, crate::meta::MKind::Natural);
                     return Ok((ty, val));
                 }
-                let val = me.elab_ensuring(&val_stx, Some(ty))?;
-                let val = me.m.mk_lambda(&xs, val)?;
+                let original = me.m.lctx();
+                let clean = me.m.cleanup_lctx_types(original, saved);
+                let (body_ty, body_binders) = if clean == original {
+                    (ty, std::borrow::Cow::Borrowed(xs.as_slice()))
+                } else {
+                    let ty = me.m.fvars_in_context(clean, ty);
+                    let binders = xs.iter().map(|&x| me.m.fvars_in_context(clean, x)).collect();
+                    (ty, std::borrow::Cow::Owned(binders))
+                };
+                me.m.set_lctx(clean);
+                let val = me.elab_ensuring(&val_stx, Some(body_ty)).and_then(|val| me.m.mk_lambda(&body_binders, val));
+                me.m.set_lctx(original);
+                let val = val?;
                 let ty = me.m.mk_forall(&xs, ty)?;
                 Ok((ty, val))
             });

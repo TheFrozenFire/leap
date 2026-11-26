@@ -2134,9 +2134,36 @@ impl Meta {
     /// Lean's `instantiateLCtxMVars`. Share the original prefix and retain each Lean FVarId,
     /// including its membership in the metavariable's local instances.
     fn instantiate_lctx_mvars(&mut self, ctx: Ctx) -> (Ctx, FxHashMap<u32, u32>) {
-        let mut nodes = Vec::with_capacity(self.ctx_len(ctx) as usize);
+        self.map_lctx_suffix(ctx, Ctx(0), |me, prefix, ty, val| {
+            (me.instantiate_mvars_in(prefix, ty), val.map(|v| me.instantiate_mvars_in(prefix, v)))
+        })
+    }
+
+    /// Strip binder annotations from the context after `base`, retaining the original declarations in other contexts.
+    pub(crate) fn cleanup_lctx_types(&mut self, ctx: Ctx, base: Ctx) -> Ctx {
+        let mut first = ctx;
+        let mut current = ctx;
+        while current != base {
+            let node = self.ctx_nodes[current.0 as usize];
+            let ty = self.fvars[node.fvar as usize].ty;
+            if self.cleanup_annotations(ty) != ty {
+                first = node.prev;
+            }
+            current = node.prev;
+        }
+        if first == ctx {
+            return ctx;
+        }
+        self.map_lctx_suffix(ctx, first, |me, _, ty, val| (me.cleanup_annotations(ty), val)).0
+    }
+
+    fn map_lctx_suffix(
+        &mut self, ctx: Ctx, base: Ctx,
+        mut f: impl FnMut(&mut Self, Ctx, Expr, Option<Expr>) -> (Expr, Option<Expr>),
+    ) -> (Ctx, FxHashMap<u32, u32>) {
+        let mut nodes = Vec::with_capacity((self.ctx_len(ctx) - self.ctx_len(base)) as usize);
         let mut prefix = ctx;
-        while prefix.0 != 0 {
+        while prefix != base {
             nodes.push(prefix);
             prefix = self.ctx_nodes[prefix.0 as usize].prev;
         }
@@ -2144,12 +2171,9 @@ impl Meta {
         for original in nodes.into_iter().rev() {
             let node = self.ctx_nodes[original.0 as usize];
             let decl = self.fvars[node.fvar as usize].clone();
-            let ty = self.instantiate_mvars_in(prefix, decl.ty);
+            let (ty, val) = f(self, prefix, decl.ty, decl.val);
             let ty = self.st.remap_fvars(ty, &changed);
-            let val = decl.val.map(|v| {
-                let v = self.instantiate_mvars_in(prefix, v);
-                self.st.remap_fvars(v, &changed)
-            });
+            let val = val.map(|v| self.st.remap_fvars(v, &changed));
             if prefix == node.prev && ty == decl.ty && val == decl.val {
                 prefix = original;
                 continue;

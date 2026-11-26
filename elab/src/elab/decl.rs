@@ -1465,15 +1465,18 @@ impl<C: Core> Elab<C> {
         // `.auxDecl` (a tactic may apply it to a recursive goal). The parameters come after it, introduced again from the header (Lean's
         // `forallBoundedTelescope` with `cleanupAnnotations`), so that a parameter of the same name shadows it and
         // the value's binders have no `optParam`/`autoParam` annotations.
-        let fun_local = {
+        let (fun_local, body_lctx) = {
             let short = self.decl_short;
             let t = self.m.instantiate_mvars(header);
             let ids: Vec<u32> = bfvars.iter().map(|&x| self.m.fvar_id(x)).collect();
             let c = self.m.ctx_erase(self.m.lctx(), &ids);
             self.m.set_lctx(c);
             let f = (!modifiers.nonrec).then(|| self.push_fun_local(short, self.decl_name, t));
+            let body_lctx = self.m.lctx();
+            let clean = self.m.cleanup_lctx_types(body_lctx, crate::meta::Ctx(0));
+            self.m.set_lctx(clean);
             let mut xs = Vec::with_capacity(bfvars.len());
-            let mut rest = t;
+            let mut rest = if clean == body_lctx { t } else { self.m.fvars_in_context(clean, t) };
             for _ in 0..bfvars.len() {
                 let E::Pi(x, bi, d, b) = self.m.st_ref().get(rest) else { unreachable!("the header has a binder per parameter") };
                 let d = self.m.st().instantiate_rev(d, &xs);
@@ -1488,7 +1491,7 @@ impl<C: Core> Elab<C> {
                 self.add_local_var_info(id, x);
             }
             bfvars = xs;
-            f
+            (f, (clean != body_lctx).then_some(body_lctx))
         };
         // Under `Elab.async` the theorem's body is elaborated and added in a task (`elabAsync`), whose messages the
         // command reports after its own (attributes are applied on the main branch). The task's exception is among
@@ -1533,7 +1536,10 @@ impl<C: Core> Elab<C> {
             this.m.set_lctx(saved);
             let header = this.m.instantiate_mvars(header);
             let value = match body {
-                Ok(body) => this.m.mk_lambda(&bfvars, body)?,
+                Ok(body) => {
+                    let value = this.m.mk_lambda(&bfvars, body)?;
+                    body_lctx.map_or(value, |ctx| this.m.fvars_in_context(ctx, value))
+                }
                 Err(ex) => {
                     this.log_fun_values_failure(ex)?;
                     this.with_ref(decl_id, |me| me.mk_labeled_sorry(header, true, true))?
