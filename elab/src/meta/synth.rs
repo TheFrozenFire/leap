@@ -1322,9 +1322,10 @@ impl Meta {
         let ty = d.ty;
         let lctx = d.lctx;
         let saved = std::mem::replace(&mut self.lctx, lctx);
-        if self.is_class(ty)?.is_none() {
+        let class = self.is_class(ty);
+        if !matches!(class, Ok(Some(_))) {
             self.lctx = saved;
-            return Ok(false);
+            return class.map(|_| false);
         }
         if self.synth.pending_depth > self.opts.max_synth_pending_depth {
             self.trace_leaf(Class::Pending, |_| "too many nested synthPending invocations".into());
