@@ -1240,3 +1240,9 @@ fn convert_collects_instance_goals_of_an_overloaded_function() {
 fn private_in_public_lean_add_decl() {
     check_project(&[("CompPoly", include_str!("fixtures/private_in_public_simps.lean"))]);
 }
+
+/// A term postpones when its expected type's reducible weak head normal form is a metavariable application.
+#[test]
+fn postpone_at_reducible_mvar_head() {
+    check_project(&[("CompPoly", include_str!("fixtures/postpone_reducible_mvar_head.lean"))]);
+}
