@@ -470,6 +470,19 @@ fn capture_version_state<C: Core>(rt: &mut Rt<H<C>>, base: &mut ExtensionStates,
 
 /// Capture the module's persistent roots with the extension changes visible on this branch.
 pub(super) fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O> {
+    let context = freeze_context(rt, env, imported, environment_template(env))?;
+    Ok(frozen_environment(rt, context._slot.id, env, context.epoch))
+}
+
+/// `freeze` of a kernel environment (borrowed), whose context rebuilds environments from `template`.
+fn freeze_kernel<C: Core>(rt: &mut Rt<H<C>>, kenv: O, template: State) -> R<O> {
+    let context = freeze_context(rt, kenv, false, template)?;
+    Ok(frozen_kernel(rt, context._slot.id, kenv, context.epoch))
+}
+
+/// A context of the current branch for environment `env` (an `Environment` or a `Kernel.Environment`, borrowed), at
+/// the constants epoch of `env`: the registry holds it weakly, so the caller keeps it until an environment does.
+fn freeze_context<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool, template: State) -> R<Rc<Context>> {
     let module = rt.elab().module;
     let native = rt.elab().m.realization_environment(imported);
     let module_file = rt.elab().module_file;
@@ -486,7 +499,8 @@ pub(super) fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O>
             capture_version_state(rt, &mut view.base, i, state)?;
         }
     }
-    let checked = State(checked_exts(rt, env)?);
+    // A kernel environment is the checked one.
+    let checked = if unsafe { ctor_num_objs(env) } == 6 { State::retain(env_exts(env)?) } else { State(checked_exts(rt, env)?) };
     let checked_version = exts_version(checked.0)?;
     sync_version(rt, checked_version)?;
     if checked_version & FROZEN != 0 {
@@ -532,14 +546,14 @@ pub(super) fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O>
     let epoch = env_epoch(env);
     let realization_barriers = if imported { Vec::new() } else { rt.elab().realization_barriers.clone() };
     let context = Rc::new(Context { module, module_file, native, records, view, realization_barriers,
-        epoch, template: environment_template(env), built: Default::default(),
+        epoch, template, built: Default::default(),
         _slot: ContextSlot { id, expired: rt.host.exts.realizations.expired.clone() } });
     if id <= rt.host.exts.realizations.contexts.len() {
         rt.host.exts.realizations.contexts[id - 1] = Rc::downgrade(&context);
     } else {
         rt.host.exts.realizations.contexts.push(Rc::downgrade(&context));
     }
-    Ok(frozen_environment(rt, id, env, epoch))
+    Ok(context)
 }
 
 /// The environment fields not supplied by the saved native view. The template stays internal until
@@ -567,18 +581,25 @@ fn environment_template(env: O) -> State {
     }
 }
 
-fn frozen_environment<C: Core>(rt: &mut Rt<H<C>>, id: usize, env: O, epoch: usize) -> O {
+/// Kernel environment `kenv` (borrowed) as context `id` has it at constants epoch `epoch`.
+fn frozen_kernel<C: Core>(rt: &mut Rt<H<C>>, id: usize, kenv: O, epoch: usize) -> O {
     assert!(epoch <= EPOCH_MASK && id < 1 << 31);
-    let frozen = unsafe {
-        let kenv = ctor_get(ctor_get(env, 0), 0);
+    unsafe {
         let kcopy = copy_ctor(kenv);
         dec(ctor_get(kcopy, 0));
         ctor_set(kcopy, 0, constants_object(&rt.host.exts, id << SCOPE_BITS | epoch, &rt.host.exts.realizations.context(id).view.added_at));
         dec(ctor_get(kcopy, 2));
         ctor_set(kcopy, 2, rt.host.exts.realizations.modules(id));
         dec(ctor_get(kcopy, 3));
-        let exts = rt.host.exts.version_object(FROZEN | id);
-        ctor_set(kcopy, 3, exts);
+        ctor_set(kcopy, 3, rt.host.exts.version_object(FROZEN | id));
+        kcopy
+    }
+}
+
+fn frozen_environment<C: Core>(rt: &mut Rt<H<C>>, id: usize, env: O, epoch: usize) -> O {
+    let kcopy = frozen_kernel(rt, id, unsafe { ctor_get(ctor_get(env, 0), 0) }, epoch);
+    let frozen = unsafe {
+        let exts = ctor_get(kcopy, 3);
         inc(kcopy);
         inc(kcopy);
         let base = mk(0, &[kcopy, kcopy], 0);
@@ -700,6 +721,28 @@ pub(super) fn with_core_environment<C: Core>(rt: &mut Rt<H<C>>, state: O, f: imp
             *cell_val(state) = copy;
         }
         Ok(result)
+    })
+}
+
+/// Lean code's `addDecl` on the value `env` (borrowed) of a saved environment (`Environment.importEnv?`, the
+/// environment after import, or a realization's): Lean's environments are values, so `add` adds to that
+/// environment's declaration-time context, and the environment it returns (`Except.ok`) is a branch of its own.
+pub(super) fn add_to_saved<C: Core>(rt: &mut Rt<H<C>>, env: O, add: impl FnOnce(&mut Rt<H<C>>) -> R<u64>) -> R<u64> {
+    let id = scope(env);
+    if id == 0 || rt.host.exts.realizations.active == id { return add(rt); }
+    let template = rt.host.exts.realizations.context(id).template.clone();
+    isolated_scope(rt, id, |rt| {
+        let r = add(rt)? as O;
+        if unsafe { tag(r) } != 1 { return Ok(r as u64); }
+        let out = unsafe { ctor_get(r, 0) };
+        let branch = if unsafe { ctor_num_objs(out) } == 6 { freeze_kernel(rt, out, template)? } else { freeze(rt, out, false)? };
+        unsafe {
+            let copy = if is_exclusive(r) { r } else { copy_ctor(r) };
+            if copy != r { dec(r); }
+            dec(ctor_get(copy, 0));
+            ctor_set(copy, 0, branch);
+            Ok(copy as u64)
+        }
     })
 }
 

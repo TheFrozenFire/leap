@@ -143,6 +143,17 @@ impl<C: Core> Elab<C> {
         Ok(Syntax::node(self.k.app, vec![Syntax::ident(ap), Syntax::node(self.k.null, vec![ty.clone(), c])]))
     }
 
+    /// Lean's `ensureAtomicBinderName`.
+    fn ensure_atomic_binder_name(&mut self, v: &BinderView) -> R<()> {
+        let names = &self.m.st_ref().names;
+        let n = names.erase_macro_scopes(v.id);
+        if names.prefix(n).is_anon() {
+            return Ok(());
+        }
+        let msg = format!("invalid binder name `{}`, it must be atomic", names.display(n));
+        self.with_ref(&v.stx, |_| err(msg))
+    }
+
     /// Lean's `elabBinders`: `k` on the binders' variables, pushed on the local context (see `elab_binders_ex_then`).
     pub fn elab_binders_then<T>(&mut self, bs: &[Syntax], k: impl FnOnce(&mut Self, Vec<Expr>) -> R<T>) -> R<T> {
         self.elab_binders_ex_then(bs, |me, xs| k(me, xs.into_iter().map(|(_, x)| x).collect()))
@@ -163,16 +174,53 @@ impl<C: Core> Elab<C> {
         for b in bs {
             let mut declared = None;
             for v in self.binder_views(b)? {
+                self.ensure_atomic_binder_name(&v)?;
                 let ty = self.binder_type(&v.ty, &v.tactic, &mut declared)?;
                 let t = self.elab_type(&ty)?;
                 self.register_level_error(t, &v.stx, crate::meta::LevelErrorSite::Binder(v.id));
                 self.register_binder_error(t, &v);
+                // `elabBinderViews`' `checkBinderAnnotations`: an instance-implicit binder's type is a class, a valid
+                // local instance.
+                if v.bi == BI::Inst && self.scope_option("checkBinderAnnotations").as_deref() != Some("false") {
+                    if self.m.is_class(t).is_none() {
+                        return self.with_ref(&ty, |me| me.throw_msg(crate::md![
+                            "invalid binder annotation, type is not a class instance",
+                            crate::meta::msg_data::MsgData::indent_expr(t),
+                            crate::meta::msg_data::MsgData::note("Use the command `set_option checkBinderAnnotations false` to disable the check"),
+                        ]));
+                    }
+                    self.with_ref(&ty, |me| me.check_local_instance_parameters(t))?;
+                }
                 let x = self.m.push_binder(v.id, t, None, v.bi, false);
                 self.add_local_var_info(&v.stx, x);
                 xs.push((v.stx, x));
             }
         }
         Ok(xs)
+    }
+
+    /// Lean's `checkLocalInstanceParameters`: each non-instance parameter of a local instance's type occurs in what
+    /// follows it, else type class resolution could not infer it.
+    fn check_local_instance_parameters(&mut self, ty: Expr) -> R<()> {
+        let saved = self.m.lctx();
+        let r = (|| {
+            let mut ty = ty;
+            loop {
+                let w = self.m.whnf(ty);
+                let E::Pi(n, bi, d, b) = self.m.st_ref().get(w) else { return Ok(()) };
+                if bi != BI::Inst && !self.m.st_ref().has_loose_bvar(b, 0) {
+                    return self.throw_msg(crate::md![
+                        "invalid parametric local instance, parameter with type",
+                        crate::meta::msg_data::MsgData::indent_expr(d),
+                        "\ndoes not have forward dependencies, type class resolution cannot use this kind of local instance because it will not be able to infer a value for this parameter.",
+                    ]);
+                }
+                let x = self.m.push_local(n, d, None, bi, false);
+                ty = self.m.st().instantiate1(b, x);
+            }
+        })();
+        self.m.set_lctx(saved);
+        r
     }
 
     /// `∀ binders, b`; with a type, `∀ x y : T, b` is `∀ (x : T) (y : T), b` (Lean's `expandForall` and
@@ -185,7 +233,7 @@ impl<C: Core> Elab<C> {
             let null = self.k.null;
             for b in bs.iter_mut() {
                 if !(b.is_ident() || b.kind() == self.k.hole) {
-                    return err("unexpected type ascription");
+                    return self.with_ref(&t, |_| err("unexpected type ascription"));
                 }
                 *b = Syntax::node(self.k.explicit_binder, vec![
                     Syntax::atom("("),
@@ -251,6 +299,11 @@ impl<C: Core> Elab<C> {
         // `fun x y : T => b`: the type applies to every binder.
         let mut views = Vec::new();
         for bd in binders {
+            // `expandFun`'s `expandSimpleBinderWithType`: under a type, each binder is an identifier or `_`.
+            if opt_ty.nargs() > 0 && !(bd.is_ident() || bd.kind() == self.k.hole) {
+                let t = opt_ty.arg(0).arg(1);
+                return self.with_ref(&t, |_| err("unexpected type ascription"));
+            }
             if bd.kind() == self.k.tuple {
                 return err("unsupported fun binder pattern");
             }
@@ -273,6 +326,7 @@ impl<C: Core> Elab<C> {
             let mut exp = expected;
             let mut xs = Vec::new();
             for v in views {
+                self.ensure_atomic_binder_name(&v)?;
                 let t = self.elab_type(&v.ty)?;
                 self.register_level_error(t, &v.stx, crate::meta::LevelErrorSite::Binder(v.id));
                 self.register_binder_error(t, &v);
@@ -632,8 +686,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// `show T from e` / `show T by tac`.
-    /// Lean's `elabShow`: `show T from e` is `have this : T := e; this`, whose type is `T`
-    /// structurally (as a `simp` or `rw` argument needs); `show T by tac` is `show T from by tac`.
+    /// Lean's `elabShow`: `show T from e` is `have this : T := e; this` elaborated against the expected type, its
+    /// type `T` structurally (as a `simp` or `rw` argument needs) and a coercion to the expected type applied to its
+    /// body; `show T by tac` is `show T from by tac`.
     pub fn elab_show(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let from = stx.arg(2);
         let val = if from.kind() == self.k.from_term {
@@ -650,10 +705,13 @@ impl<C: Core> Elab<C> {
             }
             Ok(t)
         })?;
-        let v = self.elab_ensuring(&val, Some(ty))?;
-        let this = self.m.n("this");
-        let b = self.m.st().bvar(0);
-        Ok(self.m.st().mk(E::Let(this, ty, v, b, true)))
+        let null = self.k.null;
+        let this = Syntax::with_info(crate::syntax::Node::Ident(self.m.n("this"), Vec::new()), stx.synth_info());
+        let ty = self.expr_syntax(ty);
+        let ty = Syntax::node(null, vec![Syntax::node(null, vec![Syntax::atom(":"), ty])]);
+        let decl = Syntax::node(self.k.let_id_decl, vec![Syntax::node(null, vec![this.clone()]), Syntax::node(null, vec![]), ty, Syntax::atom(":="), val]);
+        let have = Syntax::node(self.k.have_, vec![Syntax::atom("have"), self.empty_let_config(), Syntax::node(null, vec![decl]), Syntax::node(null, vec![]), this]);
+        self.elab_term(&have, expected, true, true)
     }
 
     fn expr_syntax_const(&mut self, c: Name) -> Syntax {

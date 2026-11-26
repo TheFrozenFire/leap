@@ -363,6 +363,13 @@ impl<C: Core> Elab<C> {
             self.report_reduction_diagnostics()?;
             self.reset();
         }
+        self.after_compilation()
+    }
+
+    /// What Lean does once a declaration is added and its attributes applied, inside the environment it was added to
+    /// (an `example`'s, before `withoutModifyingEnv` drops it): compile, then the parser entries and attributes that
+    /// apply after compilation (`AttributeApplicationTime.afterCompilation`), and the class definition checks.
+    pub(super) fn after_compilation(&mut self) -> R<()> {
         self.lean_meta_compile()?;
         let parsers = std::mem::take(&mut self.after_compile_parsers);
         self.lean_meta_parser_entries(&parsers)?;
@@ -1013,7 +1020,8 @@ impl<C: Core> Elab<C> {
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
-        if c.arg(1).kind() == self.k.definition && self.m.opts().warn_class_def_reducibility {
+        // `elabMutualDef`'s check of `header.kind == .def`: an `example`, elaborated as a definition, is not one.
+        if c.arg(1).kind() == self.k.definition && !self.in_example && self.m.opts().warn_class_def_reducibility {
             self.class_def_checks.push((name, c.arg(1)));
         }
         self.publish_pending_entries();
@@ -1252,10 +1260,10 @@ impl<C: Core> Elab<C> {
             Ok(super::inductive::IndView { d: d.clone(), ctors, name: names[i], user_name: users[i], short, unsafe_: cmds[i].arg(0).arg(5).nargs() != 0,
                 deprecated: attrs[i].iter().any(|a| self.attr_named(a, "deprecated")) })
         }).collect::<R<_>>()?;
-        let declaration_namespace = self.scope.ns;
         let before_aux = self.aux_decls.len();
         let command_lctx = self.m.lctx();
         let r = (|| {
+            self.check_no_inductive_name_conflicts(&views, coinductive)?;
             for ((&user, a), d) in users.iter().zip(&mut attrs).zip(&ds) {
                 if d.kind() == self.k.coinductive && self.m.st_ref().names.has_macro_scopes(user) {
                     return err("Coinductive predicates are not allowed inside of macro scopes");
@@ -1282,12 +1290,27 @@ impl<C: Core> Elab<C> {
             }
             self.elab_inductives(&views, &vars, unsafe_ && !coinductive)
         })();
+        // The block is declared, given its constructions, attributes and deriving handlers inside the declaration's
+        // namespace too: `expandNamespacedDeclaration` elaborates the whole command there.
+        let r = r.and_then(|block| self.declare_inductive_block(cmds, &ds, users, names, attrs, block, &views[0].d, private, coinductive, command_view, command_lctx, before_aux));
         // `end_local_scope`: what local attributes added inside the declaration's namespace stays.
         let added = self.scope.local_attrs_since(scope.local_attrs_len());
         self.scope = scope;
         self.scope.add_local_attrs(added);
         self.scope.sync(&mut self.m);
-        let super::inductive::InductiveBlock { constants: block, mut structures, structure_parameters } = r?;
+        r
+    }
+
+    /// `elabInductiveViews` after the views' elaboration: the block `block` declared through the kernel, its
+    /// constructions, each type's attributes and the deriving handlers.
+    #[allow(clippy::too_many_arguments)]
+    fn declare_inductive_block(
+        &mut self, cmds: &[Syntax], ds: &[Syntax], users: Vec<Name>, names: Vec<Name>, attrs: Vec<Vec<Syntax>>,
+        block: super::inductive::InductiveBlock, view_ref: &Syntax, private: bool, coinductive: bool, command_view: bool,
+        command_lctx: crate::meta::Ctx, before_aux: usize,
+    ) -> R<()> {
+        let name = names[0];
+        let super::inductive::InductiveBlock { constants: block, mut structures, structure_parameters } = block;
         self.commit_aux_since(before_aux)?;
         let block = if coinductive { self.flat_inductive(block)? } else { block };
         // `addDecl`: the kernel declares the block and adds its types, constructors and recursors.
@@ -1308,7 +1331,7 @@ impl<C: Core> Elab<C> {
             }
         }
         // `elabInductiveViews` adds the block and its constructions at the first type's view.
-        let view_ref = views[0].d.clone();
+        let view_ref = view_ref.clone();
         self.warn_if_uses_sorry(&view_ref, &block.iter().collect::<Vec<_>>())?;
         if let Err(e) = self.m.declare_inductive(&block) {
             // `addDecl` throws the kernel's exception (`KernelException.toMessageData`), from its report in a file
@@ -1392,7 +1415,7 @@ impl<C: Core> Elab<C> {
         self.set_exporting(command_view);
         if coinductive {
             self.elab_coinductive(cmds, &users, &types, &attrs, exported)?;
-            return self.postprocess_inductives(cmds, users, attrs, declaration_namespace);
+            return self.postprocess_inductives(cmds, users, attrs);
         }
         if ds.iter().any(|d| d.kind() != self.k.structure && d.arg(5).nargs() > 0) {
             let block = ds.iter().zip(&names).map(|(d, &name)| {
@@ -1402,10 +1425,7 @@ impl<C: Core> Elab<C> {
             let mut fields = Syntax::node(self.k.null, block);
             fields.1 = self.get_ref().synth_info();
             let fields = fields.to_stx();
-            let namespace = std::mem::replace(&mut self.scope.ns, declaration_namespace);
-            let result = self.lean_builtin_command("Leap.computedFieldsCommand", "computed fields", false, &fields);
-            self.scope.ns = namespace;
-            result?;
+            self.lean_builtin_command("Leap.computedFieldsCommand", "computed fields", false, &fields)?;
         }
         let mut projections = Vec::with_capacity(structures.len());
         for (name, state) in &mut structures {
@@ -1413,7 +1433,7 @@ impl<C: Core> Elab<C> {
         }
         // `elabInductiveViewsFinalize` and `elabInductiveViewsPostprocessing`: each type's attributes applied after
         // type checking, the deriving handlers, then the attributes applied after compilation.
-        for ((&n, a), d) in names.iter().zip(&attrs).zip(&ds) {
+        for ((&n, a), d) in names.iter().zip(&attrs).zip(ds) {
             self.decl_attrs = true;
             let applied = self.with_ref(&d.arg(1), |me| me.apply_decl_attrs_at(n, a, false));
             self.decl_attrs = false;
@@ -1457,13 +1477,12 @@ impl<C: Core> Elab<C> {
                 })?;
             }
         }
-        self.postprocess_inductives(cmds, users, attrs, declaration_namespace)
+        self.postprocess_inductives(cmds, users, attrs)
     }
 
     /// Lean runs deriving through the generated commands, then checks doc comments in
     /// the extended environment, then runs the after-compilation attributes.
-    fn postprocess_inductives(&mut self, cmds: &[Syntax], names: Vec<Name>, attrs: Vec<Vec<Syntax>>, ns: Name) -> R<()> {
-        let original = std::mem::replace(&mut self.scope.ns, ns);
+    fn postprocess_inductives(&mut self, cmds: &[Syntax], names: Vec<Name>, attrs: Vec<Vec<Syntax>>) -> R<()> {
         let result = (|| {
             self.derive_block(cmds, &names)?;
             let mut docs = Vec::new();
@@ -1508,7 +1527,6 @@ impl<C: Core> Elab<C> {
                 Ok(())
             }
         })();
-        self.scope.ns = original;
         result
     }
 

@@ -1499,12 +1499,31 @@ fn value_fingerprints_follow_declaration_identities() {
         let value = i.t.node(Node::Lam(sort, body));
         let unknown = i.env.name("D");
         let missing = i.t.constant(unknown, &[]);
-        (fingerprint_of(&i, value).unwrap(), fingerprint_of(&i, missing).is_err(), fingerprint_of(&i, constant).unwrap())
+        (fingerprint_of(&mut i, value).unwrap(), fingerprint_of(&mut i, missing).is_err(), fingerprint_of(&mut i, constant).unwrap())
     };
     let (a, missing, constant) = build(true);
     assert!(missing, "a name without a declaration has no identity");
     assert_eq!(a, build(false).0);
     assert_ne!(a, constant);
+}
+
+/// The fingerprints an input keeps are forgotten when a rollback takes back the declarations they read: a constant
+/// declared again after the rollback, or not at all, is fingerprinted anew.
+#[test]
+fn value_fingerprints_are_forgotten_on_rollback() {
+    let mut i = input();
+    i.name_native_module(0, "M").unwrap();
+    let _module = i.checkpoint().unwrap();
+    i.enter_module(0, "M", &[]).unwrap();
+    let prop = i.t.node(Node::Sort(0));
+    let d = i.env.name("D");
+    let checkpoint = i.checkpoint().unwrap();
+    i.declare(Declaration::Axiom { signature: Signature { name: d, params: vec![], ty: prop }, unsafe_: false }).unwrap();
+    let constant = i.t.constant(d, &[]);
+    assert!(fingerprint_of(&mut i, constant).is_ok());
+    i.rollback(checkpoint).unwrap();
+    let constant = i.t.constant(d, &[]);
+    assert!(fingerprint_of(&mut i, constant).is_err());
 }
 
 #[test]

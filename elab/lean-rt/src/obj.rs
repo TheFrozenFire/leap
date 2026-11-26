@@ -874,31 +874,25 @@ pub unsafe fn mpz_value(o: O) -> BigInt {
 
 // Owned and borrowed values.
 
-/// An owned reference to a Lean value: released when dropped, another one taken only by [`Obj::clone`].
+/// The type of a handle whose Lean type is not known to the host: a type parameter's value, or code that has not
+/// moved to typed handles yet. Typed handles name the Lean type with a marker from [`crate::view`] and
+/// [`crate::views`].
+pub enum Any {}
+
+/// An owned reference to a Lean value of type `T`: released when dropped, another one taken only by [`Obj::clone`].
 #[repr(transparent)]
-pub struct Obj(O);
+pub struct Obj<T = Any>(O, std::marker::PhantomData<fn() -> T>);
 
 impl Obj {
     /// Take over the reference `o` its caller owns.
     #[inline(always)]
     pub unsafe fn from_raw(o: O) -> Obj {
-        Obj(o)
-    }
-    /// Hand the reference over to a caller that owns it from now on.
-    #[inline(always)]
-    pub fn into_raw(self) -> O {
-        let o = self.0;
-        std::mem::forget(self);
-        o
+        Obj(o, std::marker::PhantomData)
     }
     /// The scalar `n`, boxed.
     #[inline(always)]
     pub fn scalar(n: usize) -> Obj {
-        Obj(bx(n))
-    }
-    #[inline(always)]
-    pub fn borrow(&self) -> Ref<'_> {
-        Ref(self.0, std::marker::PhantomData)
+        Obj(bx(n), std::marker::PhantomData)
     }
     /// A constructor of tag `tag` with the object fields `fields`, which it takes over, and `scalar_sz` bytes of
     /// scalars, zeroed.
@@ -913,13 +907,13 @@ impl Obj {
             for (i, v) in fields.enumerate() {
                 ctor_set(o, i, v.into_raw());
             }
-            Obj(o)
+            Obj::from_raw(o)
         }
     }
     /// A string object for `s`.
     #[inline(always)]
     pub fn string(s: &str) -> Obj {
-        Obj(mk_string(s))
+        unsafe { Obj::from_raw(mk_string(s)) }
     }
     /// An array of `items`, which it takes over.
     pub fn array(items: impl ExactSizeIterator<Item = Obj>) -> Obj {
@@ -929,27 +923,27 @@ impl Obj {
             for (i, v) in items.enumerate() {
                 *array_data(o).add(i) = v.into_raw();
             }
-            Obj(o)
+            Obj::from_raw(o)
         }
     }
     /// The `List` of `items` in order (`nil` the scalar 0, `cons` constructor 1), which it takes over.
     pub fn list(items: impl DoubleEndedIterator<Item = Obj>) -> Obj {
         items.rev().fold(Obj::scalar(0), |tail, head| Obj::ctor(1, [head, tail], 0))
     }
-    #[inline(always)]
-    pub fn is_exclusive(&self) -> bool {
-        unsafe { is_exclusive(self.0) }
+    /// A closure of function `fun` of `arity` parameters, none of them applied.
+    pub fn closure(fun: u32, arity: u16) -> Obj {
+        unsafe { Obj::from_raw(alloc_closure(fun as usize, arity, 0)) }
     }
     /// The constructor itself when exclusive, else a copy sharing its fields.
     pub fn unshared(self) -> Obj {
         if self.is_exclusive() {
             return self;
         }
-        unsafe { Obj(copy_ctor(self.0)) }
+        unsafe { Obj::from_raw(copy_ctor(self.into_raw())) }
     }
     /// Replace field `i` of an exclusive constructor by `v`, releasing the old value.
     #[inline(always)]
-    pub fn set(&mut self, i: usize, v: Obj) {
+    pub fn set<F>(&mut self, i: usize, v: Obj<F>) {
         debug_assert!(self.is_exclusive());
         unsafe {
             dec(ctor_get(self.0, i));
@@ -963,48 +957,90 @@ impl Obj {
         unsafe {
             let v = ctor_get(self.0, i);
             ctor_set(self.0, i, bx(0));
-            Obj(v)
+            Obj::from_raw(v)
         }
     }
     /// Element `i` of an exclusive array, which keeps the scalar 0 in its place.
     #[inline(always)]
     pub fn array_take(&mut self, i: usize) -> Obj {
         debug_assert!(self.is_exclusive());
-        unsafe { Obj(std::mem::replace(&mut *array_data(self.0).add(i), bx(0))) }
+        unsafe { Obj::from_raw(std::mem::replace(&mut *array_data(self.0).add(i), bx(0))) }
     }
     /// Replace element `i` of an exclusive array by `v`, releasing the old value.
     #[inline(always)]
-    pub fn array_set(&mut self, i: usize, v: Obj) {
+    pub fn array_set<F>(&mut self, i: usize, v: Obj<F>) {
         debug_assert!(self.is_exclusive());
         unsafe { dec(std::mem::replace(&mut *array_data(self.0).add(i), v.into_raw())) }
     }
+    /// Write word `i` (counting the object fields) of an exclusive constructor: a `USize` field.
+    #[inline(always)]
+    pub fn set_usize_field(&mut self, i: usize, v: usize) {
+        debug_assert!(self.is_exclusive());
+        unsafe { *(ctor_objs(self.0).add(i) as *mut usize) = v }
+    }
     /// Write the scalar at byte `off` past the first `n` object fields of an exclusive constructor.
     #[inline(always)]
-    pub fn set_scalar_field<T: Copy>(&mut self, n: usize, off: usize, v: T) {
+    pub fn set_scalar_field<S: Copy>(&mut self, n: usize, off: usize, v: S) {
         debug_assert!(self.is_exclusive());
-        unsafe { (ctor_scalar(self.0, n, off) as *mut T).write_unaligned(v) }
+        unsafe { (ctor_scalar(self.0, n, off) as *mut S).write_unaligned(v) }
     }
 }
 
-impl Drop for Obj {
+impl<T> Obj<T> {
+    /// Hand the reference over to a caller that owns it from now on.
+    #[inline(always)]
+    pub fn into_raw(self) -> O {
+        let o = self.0;
+        std::mem::forget(self);
+        o
+    }
+    #[inline(always)]
+    pub fn borrow(&self) -> Ref<'_, T> {
+        Ref(self.0, std::marker::PhantomData)
+    }
+    #[inline(always)]
+    pub fn is_exclusive(&self) -> bool {
+        unsafe { is_exclusive(self.0) }
+    }
+    /// The same reference, its Lean type forgotten.
+    #[inline(always)]
+    pub fn erase(self) -> Obj {
+        unsafe { Obj::from_raw(self.into_raw()) }
+    }
+    /// The same reference as a value of type `U`, which it is.
+    #[inline(always)]
+    pub unsafe fn cast<U>(self) -> Obj<U> {
+        Obj(self.into_raw(), std::marker::PhantomData)
+    }
+}
+
+impl<T> Drop for Obj<T> {
     #[inline(always)]
     fn drop(&mut self) {
         dec(self.0)
     }
 }
 
-impl Clone for Obj {
+impl<T> Clone for Obj<T> {
     #[inline(always)]
-    fn clone(&self) -> Obj {
+    fn clone(&self) -> Obj<T> {
         inc(self.0);
-        Obj(self.0)
+        Obj(self.0, std::marker::PhantomData)
     }
 }
 
-/// A Lean value borrowed for `'a`: neither released nor kept past it.
+/// A Lean value of type `T` borrowed for `'a`: neither released nor kept past it.
 #[repr(transparent)]
-#[derive(Clone, Copy)]
-pub struct Ref<'a>(O, std::marker::PhantomData<&'a Obj>);
+pub struct Ref<'a, T = Any>(O, std::marker::PhantomData<(&'a Obj, fn() -> T)>);
+
+impl<T> Clone for Ref<'_, T> {
+    #[inline(always)]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Ref<'_, T> {}
 
 impl<'a> Ref<'a> {
     /// Borrow `o` for `'a`, during which its owner keeps it.
@@ -1017,6 +1053,52 @@ impl<'a> Ref<'a> {
     pub fn scalar(n: usize) -> Ref<'static> {
         Ref(bx(n), std::marker::PhantomData)
     }
+    /// Field `i` of a constructor.
+    #[inline(always)]
+    pub fn field(self, i: usize) -> Ref<'a> {
+        Ref(unsafe { ctor_get(self.0, i) }, std::marker::PhantomData)
+    }
+    /// Element `i` of an array, which must have it.
+    #[inline(always)]
+    pub fn array_get(self, i: usize) -> Ref<'a> {
+        Ref(unsafe { array_get(self.0, i) }, std::marker::PhantomData)
+    }
+    #[inline(always)]
+    pub fn array_size(self) -> usize {
+        unsafe { array_size(self.0) }
+    }
+    #[inline(always)]
+    pub fn str(self) -> &'a str {
+        unsafe { str_ref(self.0) }
+    }
+    /// The bytes of a string, without the terminator.
+    #[inline(always)]
+    pub fn bytes(self) -> &'a [u8] {
+        unsafe { str_bytes(self.0) }
+    }
+    #[inline(always)]
+    pub fn num_objs(self) -> usize {
+        unsafe { ctor_num_objs(self.0) }
+    }
+    /// The scalar at byte `off` past the first `n` object fields of a constructor (the IR's `sproj[n, off]`).
+    #[inline(always)]
+    pub fn scalar_field<S: Copy>(self, n: usize, off: usize) -> S {
+        unsafe { (ctor_scalar(self.0, n, off) as *const S).read_unaligned() }
+    }
+    /// The value of a cell (`ST.Ref`, thunk or task), borrowed while the runtime is: nothing replaces it while no
+    /// Lean code runs.
+    #[inline(always)]
+    pub fn cell<'r, H: crate::interp::Host>(self, _rt: &'r crate::interp::Rt<H>) -> Ref<'r> where 'a: 'r {
+        Ref(unsafe { *cell_val(self.0) }, std::marker::PhantomData)
+    }
+    /// Store `v` in a cell (`ST.Ref.set`), giving back the value it held.
+    #[inline(always)]
+    pub fn cell_replace<H: crate::interp::Host>(self, _rt: &mut crate::interp::Rt<H>, v: Obj) -> Obj {
+        unsafe { Obj::from_raw(std::mem::replace(&mut *cell_val(self.0), v.into_raw())) }
+    }
+}
+
+impl<'a, T> Ref<'a, T> {
     /// The borrowed value, for code that has not moved to these types yet.
     #[inline(always)]
     pub fn raw(self) -> O {
@@ -1024,13 +1106,23 @@ impl<'a> Ref<'a> {
     }
     /// A reference of its own to the value.
     #[inline(always)]
-    pub fn to_owned(self) -> Obj {
+    pub fn to_owned(self) -> Obj<T> {
         inc(self.0);
-        Obj(self.0)
+        Obj(self.0, std::marker::PhantomData)
+    }
+    /// The same value, its Lean type forgotten.
+    #[inline(always)]
+    pub fn erase(self) -> Ref<'a> {
+        Ref(self.0, std::marker::PhantomData)
+    }
+    /// The same value as one of type `U`, which it is.
+    #[inline(always)]
+    pub unsafe fn cast<U>(self) -> Ref<'a, U> {
+        Ref(self.0, std::marker::PhantomData)
     }
     /// Whether `self` and `other` are the same object (or the same scalar).
     #[inline(always)]
-    pub fn same(self, other: Ref<'_>) -> bool {
+    pub fn same<U>(self, other: Ref<'_, U>) -> bool {
         self.0 == other.0
     }
     #[inline(always)]
@@ -1051,29 +1143,6 @@ impl<'a> Ref<'a> {
     pub fn tag(self) -> u8 {
         unsafe { tag(self.0) }
     }
-    /// Field `i` of a constructor.
-    #[inline(always)]
-    pub fn field(self, i: usize) -> Ref<'a> {
-        Ref(unsafe { ctor_get(self.0, i) }, std::marker::PhantomData)
-    }
-    #[inline(always)]
-    pub fn array_size(self) -> usize {
-        unsafe { array_size(self.0) }
-    }
-    /// Element `i` of an array, which must have it.
-    #[inline(always)]
-    pub fn array_get(self, i: usize) -> Ref<'a> {
-        Ref(unsafe { array_get(self.0, i) }, std::marker::PhantomData)
-    }
-    #[inline(always)]
-    pub fn str(self) -> &'a str {
-        unsafe { str_ref(self.0) }
-    }
-    /// The bytes of a string, without the terminator.
-    #[inline(always)]
-    pub fn bytes(self) -> &'a [u8] {
-        unsafe { str_bytes(self.0) }
-    }
     /// The constructor index of a boxed scalar or an object (`lean_obj_tag`).
     #[inline(always)]
     pub fn obj_tag(self) -> usize {
@@ -1093,25 +1162,6 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     pub fn addr(self) -> usize {
         self.0 as usize
-    }
-    #[inline(always)]
-    pub fn num_objs(self) -> usize {
-        unsafe { ctor_num_objs(self.0) }
-    }
-    /// The scalar at byte `off` past the first `n` object fields of a constructor (the IR's `sproj[n, off]`).
-    #[inline(always)]
-    pub fn scalar_field<T: Copy>(self, n: usize, off: usize) -> T {
-        unsafe { (ctor_scalar(self.0, n, off) as *const T).read_unaligned() }
-    }
-    /// The value of a cell (`ST.Ref`, thunk or task).
-    #[inline(always)]
-    pub fn cell(self) -> Ref<'a> {
-        Ref(unsafe { *cell_val(self.0) }, std::marker::PhantomData)
-    }
-    /// Store `v` in a cell (`ST.Ref.set`), giving back the value it held.
-    #[inline(always)]
-    pub fn cell_replace(self, v: Obj) -> Obj {
-        unsafe { Obj(std::mem::replace(&mut *cell_val(self.0), v.into_raw())) }
     }
 }
 

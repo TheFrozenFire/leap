@@ -10,9 +10,9 @@ fn added_names(top: O, below: O) -> O {
     let mut changes = Vec::new();
     let mut removed = false;
     unsafe {
-        super::phm::phm_diff(Some(below), top, &|a, b| lean_rt::name::name_eq(Ref::from_raw(a), Ref::from_raw(b)), &mut changes, &mut removed);
+        super::phm::phm_diff::<Any, Any>(Some(Ref::from_raw(below).cast()), Ref::from_raw(top).cast(), &|a, b| lean_rt::name::name_eq(a, b), &mut changes, &mut removed);
         let mut pairs = Vec::new();
-        for (name, entry, old) in changes {
+        for (name, entry, old) in changes.into_iter().map(|(k, v, o)| (k.raw(), v.raw(), o.map(Ref::raw))) {
             if old.is_some() { continue; }
             let priority = ctor_get(entry, 2);
             let pair = alloc_ctor(0, 2, 0);
@@ -117,10 +117,10 @@ mod tests {
     use lean_rt::images::mk_name;
 
     struct NameKeys;
-    impl super::super::phm::Keys for NameKeys {
+    impl super::super::phm::Keys<Any> for NameKeys {
         type Error = std::convert::Infallible;
-        fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok(unsafe { lean_rt::name::name_hash(Ref::from_raw(key)) }) }
-        fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(unsafe { lean_rt::name::name_eq(Ref::from_raw(a), Ref::from_raw(b)) }) }
+        fn hash(&mut self, key: Ref) -> Result<u64, Self::Error> { Ok(lean_rt::name::name_hash(key)) }
+        fn equal(&mut self, a: Ref, b: Ref) -> Result<bool, Self::Error> { Ok(lean_rt::name::name_eq(a, b)) }
     }
 
     fn object(fields: &[O], bytes: usize) -> O {
@@ -145,7 +145,7 @@ mod tests {
             *ctor_scalar(entry, 5, 0) = kind;
             let hash = lean_rt::name::name_hash(Ref::from_raw(name));
             inc(root.0);
-            State(super::super::phm::phm_insert(&mut NameKeys, root.0, hash, 1, name, entry).unwrap())
+            State(super::super::phm::phm_insert::<Any, Any, _>(&mut NameKeys, Obj::from_raw(root.0).cast(), hash, 1, Obj::from_raw(name), Obj::from_raw(entry)).map(Obj::into_raw).unwrap())
         }
     }
 
