@@ -1908,7 +1908,7 @@ pub(super) fn hint_action<C: Core>(rt: &mut Rt<H<C>>, message: &crate::meta::Err
     }
     let edits = suggestions.into_iter().map(State::into_object).collect::<Vec<_>>();
     let mut args = vec![k, State(super::syntax::to_lean(&mut rt.host, &hint.reference)),
-        State(mk_string(&hint.text)), State(lean_rt::prims::array::mk_array(&edits))];
+        State(native_msg(rt, &hint.text)?.into_raw()), State(lean_rt::prims::array::mk_array(&edits))];
     meta_action(rt, "Leap.throwWithHint", &mut args)
 }
 

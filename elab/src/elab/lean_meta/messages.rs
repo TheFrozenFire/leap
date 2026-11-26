@@ -106,7 +106,10 @@ impl NativeAction {
         let mut check = |e: &crate::meta::ErrMsg| lean |= e.structure().is_some_and(StructuredMessage::is_lean_data);
         match self {
             Self::Throw(crate::meta::Msg::Data { data, .. }) => data.for_each_captured(&mut check),
-            Self::Hint(message, _) => check(message),
+            Self::Hint(message, hint) => {
+                check(message);
+                hint.text.for_each_captured(&mut check);
+            }
             Self::Text(_) | Self::Throw(_) | Self::Ambiguity(_) | Self::Rewrite { .. } => {}
         }
         lean
@@ -116,6 +119,11 @@ impl NativeAction {
         match self {
             Self::Throw(msg) => msg.roots(st),
             Self::Rewrite { roots, .. } => std::borrow::Cow::Borrowed(roots),
+            Self::Hint(_, hint) => {
+                let mut roots = Vec::new();
+                hint.text.roots(st, &mut roots);
+                std::borrow::Cow::Owned(roots)
+            }
             _ => std::borrow::Cow::Borrowed(&[]),
         }
     }
