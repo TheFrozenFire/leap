@@ -2156,7 +2156,7 @@ impl<C: Core> Elab<C> {
             self.note_aux_registration(super::decl::AuxRestore::Red(d.name, prev));
         }
         if self.m.opts().bootstrap_gen_matcher_code {
-            self.compile_later(&[d.name]);
+            self.queue_realization_compile(vec![d.name], super::CompileErrors::Report, for_const);
         }
         Ok(())
     }
