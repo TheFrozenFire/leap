@@ -584,14 +584,25 @@ pub struct FVarDecl {
 
 /// Lean's `LocalDeclKind`, in its constructor order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[repr(u8)]
 pub enum LocalKind {
     #[default]
     Default,
     /// A temporary variable of a macro or tactic: a let variable `whnf` unfolds whatever `zetaDelta` says.
     ImplDetail,
-    /// A recursive declaration's own local (`withAuxDecl`).
-    AuxDecl,
+    /// A recursive declaration's own local (`withAuxDecl`), with the declaration's full name when its context maps
+    /// it to one (`LocalContext.auxDeclToFullName`; a context Lean code assembles from declarations may not).
+    AuxDecl(Option<Name>),
+}
+
+impl LocalKind {
+    /// The constructor index of Lean's `LocalDeclKind`.
+    pub fn lean_index(self) -> u64 {
+        match self {
+            LocalKind::Default => 0,
+            LocalKind::ImplDetail => 1,
+            LocalKind::AuxDecl(_) => 2,
+        }
+    }
 }
 
 impl FVarDecl {
@@ -1913,6 +1924,20 @@ impl Meta {
     }
     fn push_local_kind(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) -> Expr {
         let inst = kind == LocalKind::Default && self.is_class(ty).is_some();
+        self.push_decl(name, ty, val, bi, nondep, kind, inst)
+    }
+    /// Add a local Lean code declared to the current context: a local instance when its type is a class, as Lean's
+    /// `withLocalDecl`, `withLetDecl` and `intro` make it whatever its kind, except a recursive declaration's own
+    /// local, which `withAuxDecl` binds as no local instance.
+    pub fn push_lean_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) -> Expr {
+        let inst = Self::lean_local_instance(kind) && self.is_class(ty).is_some();
+        self.push_decl(name, ty, val, bi, nondep, kind, inst)
+    }
+    /// Whether a local of kind `kind` Lean code declared can be a local instance (`push_lean_local`).
+    fn lean_local_instance(kind: LocalKind) -> bool {
+        !matches!(kind, LocalKind::AuxDecl(_))
+    }
+    fn push_decl(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind, inst: bool) -> Expr {
         let id = self.fvars.len() as u32;
         self.fvars.push(FVarDecl { name, ty, val, bi, nondep, home: Ctx(0), inst, kind });
         let c = self.push_node(self.lctx, id);
@@ -1927,11 +1952,12 @@ impl Meta {
         self.fvars.push(FVarDecl { name, ty: e, val: None, bi: BI::Default, nondep: false, home: UNDECLARED, inst: false, kind: LocalKind::Default });
         e
     }
-    /// Give the undeclared free variable `x` its declaration, added to the current context.
-    pub fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) {
+    /// Give the undeclared free variable `x` the declaration of kind `kind` Lean code made, added to the current
+    /// context (a local instance as `push_lean_local` decides).
+    pub fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) {
         debug_assert_eq!(self.fvars[x as usize].home, UNDECLARED);
-        let inst = self.is_class(ty).is_some();
-        self.fvars[x as usize] = FVarDecl { name, ty, val, bi, nondep, home: UNDECLARED, inst, kind: LocalKind::Default };
+        let inst = Self::lean_local_instance(kind) && self.is_class(ty).is_some();
+        self.fvars[x as usize] = FVarDecl { name, ty, val, bi, nondep, home: UNDECLARED, inst, kind };
         let c = self.push_node(self.lctx, x);
         self.fvars[x as usize].home = c;
         self.lctx = c;
@@ -2006,6 +2032,18 @@ impl Meta {
             n = first.prev;
         }
         false
+    }
+    /// The position of `x`'s declaration in `ctx` (Lean's `LocalDecl.index`, declaration order), a declaration for
+    /// the same Lean free variable included.
+    pub fn local_index(&self, ctx: Ctx, x: u32) -> Option<u32> {
+        let root = self.st.fvar_root(x);
+        let mut c = ctx;
+        while c.0 != 0 && c != UNDECLARED {
+            let node = self.ctx_nodes[c.0 as usize];
+            if node.fvar == x || self.st.fvar_root(node.fvar) == root { return Some(node.len); }
+            c = node.prev;
+        }
+        None
     }
     /// The immutable declaration representing this Lean FVarId in `ctx`.
     pub fn local_fvar(&self, ctx: Ctx, x: u32) -> Option<u32> {
