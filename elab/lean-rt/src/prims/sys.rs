@@ -90,7 +90,7 @@ pub fn ref_set<H: Host>(rt: &mut Rt<H>, reference: O, value: O) -> R<()> {
         let p = cell_val(reference);
         let old = *p;
         *p = value;
-        dec(old);
+        if !old.is_null() { dec(old); }
     }
     Ok(())
 }

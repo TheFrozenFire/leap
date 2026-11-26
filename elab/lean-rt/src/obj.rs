@@ -799,7 +799,8 @@ unsafe fn read_shared_ref(o: O, take: bool) -> O {
             if !value.is_null() {
                 if !take {
                     inc(value);
-                    payload.store(value, Ordering::Release);
+                    let empty = payload.swap(value, Ordering::Release);
+                    assert!(empty.is_null(), "the shared reference is empty until its reader restores it");
                 }
                 return value;
             }
