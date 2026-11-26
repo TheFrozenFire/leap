@@ -668,6 +668,10 @@ impl Core for Meta {
     }
     fn kernel_refuse(&mut self, n: Name, message: String, fallback: crate::kernel::worker::Fallback, replacement: Option<crate::env::Const>) {
         if let Some(kernel) = &mut self.kernel {
+            let replacement = replacement.map(|mut c| {
+                c.ty = self.st.persist(c.ty).expect("the persistent segment is full");
+                c
+            });
             kernel.refuse(n, message, fallback, replacement);
         }
     }
