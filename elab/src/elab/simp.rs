@@ -29,11 +29,17 @@ const AC_LT_STEP_HEARTBEATS: u64 = 26;
 pub struct SRes {
     pub expr: Expr,
     pub proof: Option<Expr>,
+    /// Whether the result can be memoized for this expression.
+    pub cache: bool,
 }
 
 impl SRes {
+    pub fn new(expr: Expr, proof: Option<Expr>) -> SRes {
+        SRes { expr, proof, cache: true }
+    }
+
     pub fn same(e: Expr) -> SRes {
-        SRes { expr: e, proof: None }
+        SRes::new(e, None)
     }
 }
 
@@ -500,7 +506,7 @@ impl<C: Core> Elab<C> {
             (Some(p), None) => Some(p),
             (Some(p), Some(q)) => Some(self.mk_eq_trans(p, q)?),
         };
-        Ok(SRes { expr: r2.expr, proof })
+        Ok(SRes { expr: r2.expr, proof, cache: r1.cache && r2.cache })
     }
     /// `isRefl?`: `a` of `@Eq.refl α a`.
     fn is_refl(&mut self, e: Expr) -> Option<Expr> {
@@ -609,7 +615,7 @@ impl<C: Core> Elab<C> {
             (None, Some(h)) => Some(self.mk_congr_arg(rf.expr, h)?),
             (Some(h1), Some(h2)) => Some(self.mk_congr(h1, h2)?),
         };
-        Ok(SRes { expr: e, proof })
+        Ok(SRes::new(e, proof))
     }
     pub(super) fn congr_fun_res(&mut self, rf: SRes, a: Expr) -> R<SRes> {
         let e = self.m.st().app(rf.expr, a);
@@ -617,7 +623,7 @@ impl<C: Core> Elab<C> {
             None => None,
             Some(h) => Some(self.mk_congr_fun(h, a)?),
         };
-        Ok(SRes { expr: e, proof })
+        Ok(SRes::new(e, proof))
     }
 
     // The main loop.
@@ -731,7 +737,7 @@ impl<C: Core> Elab<C> {
             let bad = self.smallest_ill_typed(p);
             eprintln!("ILL-TYPED proof for {} => {}: smallest {}", self.show(e), self.show(r.expr), self.show(bad));
         }
-        if let Some(key) = key {
+        if r.cache && let Some(key) = key {
             ctx.cache.insert(key, r);
         }
         Ok(r)
@@ -827,7 +833,7 @@ impl<C: Core> Elab<C> {
     fn visit_pre_continue(&mut self, ctx: &mut SimpCtx, e: Expr, r: SRes) -> R<SRes> {
         let e_new = self.reduce_step(ctx, r.expr)?;
         if !self.eqv(ctx, e_new, r.expr) {
-            let r = SRes { expr: e_new, proof: r.proof };
+            let r = SRes { expr: e_new, ..r };
             let r2 = self.simp_loop(ctx, e_new)?;
             return self.trans(r, r2);
         }
@@ -906,7 +912,7 @@ impl<C: Core> Elab<C> {
                         crate::meta::whnf::Matcher::Reduced(e) => e,
                         _ => r.expr,
                     };
-                    Step::Done(SRes { expr: reduced, proof: r.proof })
+                    Step::Done(SRes { expr: reduced, ..r })
                 }
                 None => Step::Continue(None),
             });
@@ -920,7 +926,7 @@ impl<C: Core> Elab<C> {
         if matches!(ctx.unfold_pre, Some(UnfoldPre::MatcherPushArg)) {
             let head_beta = self.m.st().head_beta(e);
             if let Some((expr, proof)) = self.push_matcher_arg_step(head_beta)? {
-                return Ok(Step::Continue(Some(SRes { expr, proof: Some(proof) })));
+                return Ok(Step::Continue(Some(SRes::new(expr, Some(proof)))));
             }
         }
         if ctx.wf_param
@@ -1074,7 +1080,7 @@ impl<C: Core> Elab<C> {
                 let rfl = self.mk_const_app("Eq.refl", &[one], &[bool_ty, l]);
                 let p = self.mk_const_app(thm, &[], &[e, inst, rfl]);
                 let t = self.mk_const_app(prop, &[], &[]);
-                return Ok(Some(Step::Done(SRes { expr: t, proof: Some(p) })));
+                return Ok(Some(Step::Done(SRes::new(t, Some(p)))));
             }
         }
         Ok(None)
@@ -1483,7 +1489,7 @@ impl<C: Core> Elab<C> {
             E::MVar(_) => Ok(SRes::same(self.m.instantiate_mvars(e))),
             E::MData(kv, x) => {
                 let r = self.simp(ctx, x)?;
-                Ok(SRes { expr: self.m.st().mdata(kv, r.expr), proof: r.proof })
+                Ok(SRes { expr: self.m.st().mdata(kv, r.expr), ..r })
             }
             E::FVar(x) => Ok(SRes::same(self.reduce_fvar(ctx, e, x))),
             _ => Ok(SRes::same(e)),
@@ -1514,14 +1520,14 @@ impl<C: Core> Elab<C> {
             Ok(self.m.is_type_correct(motive).then_some(motive))
         })();
         self.m.set_lctx(saved);
-        let Some(motive) = motive? else { return Ok(SRes { expr: self.dsimp(ctx, e)?, proof: None }) };
+        let Some(motive) = motive? else { return Ok(SRes::same(self.dsimp(ctx, e)?)) };
         let r = self.simp(ctx, s)?;
         let e_new = self.m.st().mk(E::Proj(sn, i, r.expr));
         let Some(h) = r.proof else { return Ok(SRes::same(e_new)) };
         let refl = self.mk_eq_refl(e)?;
         let u = self.m.get_level(st)?;
         let h_new = self.mk_const_app("Eq.ndrec", &[crate::level::LevelStore::ZERO, u], &[st, s, motive, refl, r.expr, h]);
-        Ok(SRes { expr: e_new, proof: Some(h_new) })
+        Ok(SRes::new(e_new, Some(h_new)))
     }
 
     /// The first `@[congr]` theorem for `e`'s head constant that rewrites a part of `e`.
@@ -1595,7 +1601,7 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         }
         // `congrArgs` with the extra arguments.
-        let mut r = SRes { expr: e_new, proof: Some(proof) };
+        let mut r = SRes::new(e_new, Some(proof));
         for a in extra {
             let ra = self.simp(ctx, a)?;
             r = self.congr_app(r, ra)?;
@@ -1883,7 +1889,7 @@ impl<C: Core> Elab<C> {
         let E::Pi(x, _, _, bx) = self.m.st_ref().get(ft) else { return err("failed to build congruence proof, function expected") };
         let beta = self.m.st().lam(x, BI::Default, alpha, bx);
         let proof = self.mk_const_app("congrFun", &[u, v], &[alpha, beta, f, r.expr, hf, a]);
-        Ok(SRes { expr: e2, proof: Some(proof) })
+        Ok(SRes::new(e2, Some(proof)))
     }
 
     /// `mkCongr'` of `simpAppUsingCongr`: `e`'s function and argument rewritten by `rf` and `ra`, by `congrFun'`,
@@ -1904,7 +1910,7 @@ impl<C: Core> Elab<C> {
             (Some(hf), Some(ha)) => self.mk_const_app("congr", &[u, v], &[alpha, beta, f, rf.expr, a, ra.expr, hf, ha]),
             (None, None) => unreachable!(),
         };
-        Ok(SRes { expr: e2, proof: Some(proof) })
+        Ok(SRes::new(e2, Some(proof)))
     }
 
     /// Lean's `tryAutoCongrTheorem?`: simplify the arguments and instantiate the theorem's
@@ -1980,7 +1986,7 @@ impl<C: Core> Elab<C> {
         let eq = self.m.st().instantiate_rev(ty, &subst);
         let Some((_, _, rhs, _)) = self.eq_parts(eq) else { return err("simp: congruence theorem must conclude an equality") };
         let expr = if has_cast { self.remove_unnecessary_casts(rhs) } else { rhs };
-        Ok(Some(SRes { expr, proof: has_proof.then_some(proof) }))
+        Ok(Some(SRes::new(expr, has_proof.then_some(proof))))
     }
 
     /// Lean's `Result.getProof'`: preserve the expected type of a reflexivity
@@ -2150,7 +2156,7 @@ impl<C: Core> Elab<C> {
                     Some(p)
                 }
             };
-            Ok(SRes { expr: e_new, proof })
+            Ok(SRes::new(e_new, proof))
         })();
         self.m.set_lctx(saved);
         r
@@ -2166,7 +2172,7 @@ impl<C: Core> Elab<C> {
         if let E::Let(_, _, _, _, true) = self.m.st_ref().get(e2) {
             return self.simp_have_telescope(ctx, e2);
         }
-        Ok(SRes { expr: self.dsimp(ctx, e2)?, proof: None })
+        Ok(SRes::same(self.dsimp(ctx, e2)?))
     }
 
     /// Lean's `simpHaveTelescope`: the values of the `have`s of `e` simplified (only `dsimp`ed for those the body's
@@ -2222,7 +2228,7 @@ impl<C: Core> Elab<C> {
             let inner = self.mk_const_app("id", &[zero], &[eq_init, r.proof]);
             let eq_res = self.mk_const_app("Eq", &[u], &[r.ty, e, r.result]);
             let proof = self.mk_const_app("id", &[zero], &[eq_res, inner]);
-            Ok(SRes { expr: r.result, proof: Some(proof) })
+            Ok(SRes::new(r.result, Some(proof)))
         })();
         self.m.set_lctx(saved);
         r
@@ -2371,7 +2377,7 @@ impl<C: Core> Elab<C> {
     fn mk_imp_congr(&mut self, x: Name, bi: BI, rp: SRes, rq: SRes) -> R<SRes> {
         let e_new = self.m.st().pi(x, bi, rp.expr, rq.expr);
         if rp.proof.is_none() && rq.proof.is_none() {
-            return Ok(SRes { expr: e_new, proof: None });
+            return Ok(SRes::same(e_new));
         }
         let (p2, q2) = (rp.expr, rq.expr);
         let hp = self.get_proof(rp)?;
@@ -2381,7 +2387,7 @@ impl<C: Core> Elab<C> {
         let u = self.m.get_level(p1)?;
         let v = self.m.get_level(q1)?;
         let proof = self.mk_const_app("implies_congr", &[u, v], &[p1, p2, q1, q2, hp, hq]);
-        Ok(SRes { expr: e_new, proof: Some(proof) })
+        Ok(SRes::new(e_new, Some(proof)))
     }
     /// Lean's `simpArrow` under `contextual`: `q` simplified with `h : p'` as a local theorem, by
     /// `implies_congr_ctx`, or `implies_dep_congr_ctx` when the result mentions `h`, both stated at the proofs' sides.
@@ -2401,11 +2407,11 @@ impl<C: Core> Elab<C> {
                 let e_new = self.m.mk_forall(&[h], rq.expr)?;
                 let q2 = self.m.mk_lambda(&[h], rq.expr)?;
                 let proof = self.mk_const_app("implies_dep_congr_ctx", &[], &[p1, p2, q1, hp, q2, hq]);
-                Ok(SRes { expr: e_new, proof: Some(proof) })
+                Ok(SRes::new(e_new, Some(proof)))
             } else {
                 let e_new = self.m.st().pi(x, bi, p2, rq.expr);
                 let proof = self.mk_const_app("implies_congr_ctx", &[], &[p1, p2, q1, rq.expr, hp, hq]);
-                Ok(SRes { expr: e_new, proof: Some(proof) })
+                Ok(SRes::new(e_new, Some(proof)))
             }
         })();
         self.m.set_lctx(saved);
@@ -2456,7 +2462,7 @@ impl<C: Core> Elab<C> {
             return self.mk_imp_congr(x, bi, rp, rq);
         }
         if !self.m.is_prop(e)? {
-            return Ok(SRes { expr: self.dsimp(ctx, e)?, proof: None });
+            return Ok(SRes::same(self.dsimp(ctx, e)?));
         }
         // A proposition's domain that simplifies: `forall_prop_domain_congr`, the body taking the new binder through
         // `h₁.substr`.
@@ -2482,7 +2488,7 @@ impl<C: Core> Elab<C> {
                     let q2 = self.m.mk_lambda(&[a], rb_expr)?;
                     let result = self.m.mk_forall(&[a], rb_expr)?;
                     let proof = self.mk_const_app("forall_prop_domain_congr", &[], &[p1, p2, q1, q2, h1, h2]);
-                    Ok(SRes { expr: result, proof: Some(proof) })
+                    Ok(SRes::new(result, Some(proof)))
                 })();
                 self.m.set_lctx(saved);
                 return r;
@@ -2496,7 +2502,7 @@ impl<C: Core> Elab<C> {
             let rb = self.with_new_lemmas(ctx, &[xv], |me, ctx| me.simp(ctx, body))?;
             let e_new = self.m.mk_forall(&[xv], rb.expr)?;
             match rb.proof {
-                None => Ok(SRes { expr: e_new, proof: None }),
+                None => Ok(SRes::same(e_new)),
                 Some(h) => {
                     // `mkForallCongr` is `mkAppM`: `p` and `q` are assigned by unifying with `forall_congr`'s
                     // `∀ a, p a = q a`, as functions of its binder `a`.
@@ -2513,7 +2519,7 @@ impl<C: Core> Elab<C> {
                     let q = motive(self, rhs)?;
                     let hl = self.m.mk_lambda(&[xv], h)?;
                     let u = self.m.get_level(d)?;
-                    Ok(SRes { expr: e_new, proof: Some(self.mk_const_app("forall_congr", &[u], &[d, p, q, hl])) })
+                    Ok(SRes::new(e_new, Some(self.mk_const_app("forall_congr", &[u], &[d, p, q, hl]))))
                 }
             }
         })();
@@ -2863,7 +2869,7 @@ impl<C: Core> Elab<C> {
                 }
                 return Ok(None);
             }
-            Ok(Some((SRes { expr: rhs, proof }, extra_args)))
+            Ok(Some((SRes::new(rhs, proof), extra_args)))
         };
         let extra = match arity {
             RewriteArity::Extra(argc) => argc as usize,
@@ -3981,7 +3987,7 @@ impl<C: Core> Elab<C> {
                     (r, if is_true { "dite_eq_left_of_eq_true" } else { "dite_eq_right_of_eq_false" })
                 };
                 let proof = self.mk_const_app(lemma, &us, &[alpha, cond, inst, t, el, h]);
-                let r = args[5..].iter().try_fold(SRes { expr: res, proof: Some(proof) }, |r, &a| self.congr_fun_res(r, a))?;
+                let r = args[5..].iter().try_fold(SRes::new(res, Some(proof)), |r, &a| self.congr_fun_res(r, a))?;
                 return Ok(Some(Step::Visit(r)));
             }
         }
@@ -3995,7 +4001,7 @@ impl<C: Core> Elab<C> {
         }
         // The `Nat` and `Int` literal simprocs.
         if let Some(v) = self.lit_dsimproc(ctx, e) {
-            return Ok(Some(Step::Done(SRes { expr: v, proof: None })));
+            return Ok(Some(Step::Done(SRes::same(v))));
         }
         if let Some(r) = self.lit_simproc(ctx, e)? {
             return Ok(Some(Step::Done(r)));
@@ -4013,7 +4019,7 @@ impl<C: Core> Elab<C> {
             let lt = self.mk_const_app("LT.lt", &[crate::level::LevelStore::ZERO], &[nat, inst, r, bound]);
             let h = self.decide_proof(lt)?;
             let proof = self.mk_const_app("USize.toNat_ofNat_of_lt_32", &[], &[r, h]);
-            return Ok(Some(Step::Done(SRes { expr: r, proof: Some(proof) })));
+            return Ok(Some(Step::Done(SRes::new(r, Some(proof)))));
         }
         // `reduceCtorEq`: an equation between applications of different constructors is `False`.
         if c == self.m.k().eq && args.len() == 3 && self.native_on(ctx, "reduceCtorEq", true)
@@ -4096,7 +4102,7 @@ impl<C: Core> Elab<C> {
         let proof = self.mk_const_app("eq_false'", &[], &[e, lam?]);
         // Lean's names drawn for it: `h`'s `FVarId` and `mkAppM`'s metavariable for `eq_false'`'s `{p}`.
         self.m.draw_lean_fresh(2);
-        Ok(Some(SRes { expr: fls, proof: Some(proof) }))
+        Ok(Some(SRes::new(fls, Some(proof))))
     }
 
     // Front end.
