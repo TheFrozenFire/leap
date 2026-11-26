@@ -480,7 +480,8 @@ impl<H: crate::interp::Host> crate::interp::Rt<H> {
                 let _ = H::resolve(self, g);
             }
         }
-        let params = |g: u32| self.fns[g as usize].head.as_ref().map(|h| h.params.clone());
+        // `f`'s own head is out of its slot while it is checked.
+        let params = |g: u32| if g == f { Some(head.params.clone()) } else { self.fns[g as usize].head.as_ref().map(|h| h.params.clone()) };
         let callee = |g: u32| crate::name::name_string(self.fns[g as usize].name);
         let r = check(&code, &head.params, &params, &callee);
         self.fns[f as usize].head = Some(head);
