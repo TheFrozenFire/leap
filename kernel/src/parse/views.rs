@@ -172,6 +172,14 @@ impl ModuleViews {
         self.parents.push(parents);
         Ok(ordinal)
     }
+    fn remove_last_module(&mut self, module: u32) {
+        let name = self.names.pop().expect("module was added");
+        self.modules.remove(&module);
+        self.ordinals_by_name.remove(&name);
+        self.identities.pop();
+        self.parents.pop();
+        self.closures.pop();
+    }
     fn visible(&self, n: Name) -> bool {
         let Some(current) = self.current else { return true };
         let Some(&owner) = self.owner.get(&n) else { return true };
@@ -183,6 +191,7 @@ impl ModuleViews {
     }
     /// Build the current view's resolution of every repeated display name.
     fn select_all(&mut self, t: &Terms, env: &Environment) -> Result<()> {
+        let mut local = Map::default();
         let mut i = 0;
         let mut ranks = None;
         while i < self.repeated.len() {
@@ -190,13 +199,14 @@ impl ModuleViews {
             if let Some(chosen) = self.select(t, env, display, &mut ranks)?
                 && chosen != display
             {
-                self.local.insert(display, chosen);
+                local.insert(display, chosen);
             }
             i += 1;
         }
-        if self.local.len() != 0 {
+        if local.len() != 0 {
             self.generation += 1;
         }
+        self.local = local;
         Ok(())
     }
     /// The declaration of `display` the current view sees, as stock's import keeps one of several copies.
@@ -477,7 +487,13 @@ impl Input {
         let mut i = 0;
         while i < modules.len() {
             let (name, imports) = &modules[i];
-            self.views.add_module(i as u32, name, imports)?;
+            if let Err(error) = self.views.add_module(i as u32, name, imports) {
+                while i > 0 {
+                    i -= 1;
+                    self.views.remove_last_module(i as u32);
+                }
+                return Err(error);
+            }
             i += 1;
         }
         self.views.base = modules.len();
@@ -517,11 +533,16 @@ impl Input {
         }
         let ordinal = self.views.add_module(module, name, imports)?;
         self.views.current = Some(ordinal);
+        if let Err(error) = self.views.select_all(&self.t, &self.env) {
+            self.views.current = None;
+            self.views.remove_last_module(module);
+            return Err(error);
+        }
         if self.views.identities[ordinal as usize].is_some() {
             self.views.direct_imports.extend_from_slice(imports);
         }
         self.clear_dependencies();
-        self.views.select_all(&self.t, &self.env)
+        Ok(())
     }
     /// The current view's declaration of display name `n`: the visible copy, else `n`.
     pub fn visible_constant(&self, n: Name) -> Name {
