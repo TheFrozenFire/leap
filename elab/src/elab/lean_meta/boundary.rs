@@ -92,6 +92,13 @@ struct TermStateSlot {
     suspended: NativeTermState,
 }
 
+/// Pending work outside a `withSynthesize` body is hidden while the body runs, including across context restores.
+#[derive(Clone)]
+struct SynthesisScope {
+    owner: usize,
+    saved: rustc_hash::FxHashSet<u32>,
+}
+
 /// A root `runTerm` or `runTactic` shares the native caller's term state. A nested
 /// `TermElabM.run'` gets its own state for the lifetime of its reference.
 #[derive(Default)]
@@ -100,6 +107,7 @@ pub(super) struct TermStates {
     own: rustc_hash::FxHashMap<usize, TermStateSlot>,
     /// The term state whose list the engine's is: a reference of Lean code's own, 0 for the native caller's.
     pub current: usize,
+    synthesis_scopes: Vec<SynthesisScope>,
 }
 
 impl TermStates {
@@ -114,12 +122,20 @@ impl TermStates {
     }
     pub fn clear(&mut self) {
         self.own.clear();
+        self.synthesis_scopes.clear();
+    }
+    fn scope_pending(&self, owner: usize, pending: &mut crate::elab::Pending) {
+        for scope in &self.synthesis_scopes {
+            if scope.owner == owner {
+                pending.retain(|id| !scope.saved.contains(id));
+            }
+        }
     }
     /// The term states of a task that starts now in Lean code of the running one: the running one's, without the
     /// roots of its native calls.
     pub fn fork(&self) -> Self {
         let own = self.own.iter().map(|(&k, slot)| (k, TermStateSlot { _reference: slot._reference.clone(), suspended: slot.suspended.clone() })).collect();
-        TermStates { roots: Vec::new(), own, current: self.current }
+        TermStates { roots: Vec::new(), own, current: self.current, synthesis_scopes: self.synthesis_scopes.clone() }
     }
 }
 
@@ -139,13 +155,16 @@ fn term_state_root_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// Install an owner's pending work and keep the outgoing state available to metavariable-context restores.
 fn switch_term_state<C: Core>(rt: &mut Rt<H<C>>, owner: usize) -> usize {
     let outgoing = std::mem::replace(&mut rt.host.term_states.current, owner);
-    let next = std::mem::take(&mut rt.host.term_states.own.get_mut(&owner).expect("term state slot").suspended);
+    let mut next = std::mem::take(&mut rt.host.term_states.own.get_mut(&owner).expect("term state slot").suspended);
+    rt.host.term_states.scope_pending(owner, &mut next.pending);
     let saved = next.swap(rt.elab());
     rt.host.term_states.own.entry(outgoing).or_default().suspended = saved;
     outgoing
 }
 
 pub(super) fn restore_term_state<C: Core>(rt: &mut Rt<H<C>>, owner: usize, saved: NativeTermState) {
+    let mut saved = saved;
+    rt.host.term_states.scope_pending(owner, &mut saved.pending);
     if owner == rt.host.term_states.current {
         saved.swap(rt.elab());
     } else {
@@ -711,9 +730,19 @@ fn with_synthesis_scope<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let tsref = a[a.len() - 6] as O;
     with_term_state(rt, tsref, |rt| {
         let saved = std::mem::take(&mut rt.elab().pending);
+        let owner = rt.host.term_states.current;
+        rt.host.term_states.synthesis_scopes.push(SynthesisScope {
+            owner,
+            saved: saved.iter().copied().collect(),
+        });
         let r = rt.fallback(a);
+        let scope = rt.host.term_states.synthesis_scopes.pop().expect("synthesis scope");
+        assert_eq!(scope.owner, owner);
         let e = rt.elab();
-        let new = std::mem::replace(&mut e.pending, saved);
+        let mut new = std::mem::replace(&mut e.pending, saved);
+        new.retain(|id| !scope.saved.contains(id));
+        rt.host.term_states.scope_pending(owner, &mut new);
+        let e = rt.elab();
         e.pending.extend(new);
         r
     })
@@ -1444,6 +1473,13 @@ pub(super) fn replace_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if let Some(e) = handles::known_expr(&mut rt.host, unsafe { arg(a, 1) })? {
         let mut memo = rustc_hash::FxHashMap::default();
         if let Some(r) = replace_go(rt, f, e, &mut memo)? {
+            // Nothing replaced: the term itself, as Lean's `replace` gives it back (`update*` keeps what did not
+            // change), which `ptrEq` tells apart from a copy.
+            if r == e {
+                let input = a[1] as O;
+                inc(input);
+                return Ok(input as u64);
+            }
             return Ok(expr(&mut rt.host, r).into_raw() as u64);
         }
     }
@@ -1701,7 +1737,6 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
     let lean = match msg {
         Msg::Text => "Leap.throwText",
         Msg::Instance { kind, .. } => kind.function(),
-        Msg::ForwardHint { .. } => "Leap.throwForwardHint",
         Msg::PatternCount { .. } => "Leap.throwMatchPatternCount",
         Msg::DeprecatedArg { .. } => "Leap.throwDeprecatedArg",
         Msg::InvalidNamedArg { .. } => "Leap.throwInvalidNamedArg",
@@ -1729,10 +1764,6 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
             };
             args.push(State(extra));
             args
-        }
-        Msg::ForwardHint { head, prefix, ty, suffix } => {
-            let arg = ty.map_or(bx(0), |e| super::env::some(expr(&mut rt.host, e).into_raw()));
-            vec![State(super::syntax::to_lean(&mut rt.host, head)), State(mk_string(prefix)), State(arg), State(mk_string(suffix))]
         }
         Msg::PatternCount { expected, patterns } => {
             let pats = patterns.iter().map(|p| super::syntax::to_lean(&mut rt.host, p)).collect::<Vec<_>>();
@@ -2743,15 +2774,8 @@ fn matcher_info_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 lean_rt::prim! {
-    /// `getReducibilityStatusCore (env) (declName)`: Lean's, but for a local attribute of the current scope
-    /// (`attribute [local reducible] n`), which Lean keeps in `reducibilityExtraExt`'s state and the engine in the scope.
+    /// Memoize `getReducibilityStatusCore (env) (declName)` in the caller's environment.
     fn reducibility_status[C: Core](rt: H<C>, env: Obj, name: Obj) -> u8 {
-        if !rt.elab().scope.local_red.is_empty() {
-            let n = super::syntax::native_name(&mut rt.host, name.borrow().raw());
-            if let Some(&(_, r)) = rt.elab().scope.local_red.iter().rev().find(|(m, _)| *m == n) {
-                return Ok(r as u8);
-            }
-        }
         rt.host.reducibility.at(env.borrow().raw());
         if let Some(&value) = rt.host.reducibility.values.get(&lean_rt::name::NameKey(name.borrow().raw())) {
             return Ok(value as u8);
@@ -3562,11 +3586,11 @@ mod expression_tests {
             for (name, query) in [("search_yes", find_in::<Native> as Prim<H<Native>>), ("search_found", find_ext_in::<Native>)] {
                 let function = rt.fun_id(lean_rt::images::mk_name(name));
                 let predicate = unsafe { alloc_closure(function as usize, 1, 0) };
-                let before = unsafe { (*input).rc };
+                let before = unsafe { ref_count(input) };
                 let result = query(rt, &[predicate as u64, input as u64]).unwrap() as O;
                 assert_eq!(unsafe { ctor_get(result, 0) }, input);
                 dec(result);
-                assert_eq!(unsafe { (*input).rc }, before);
+                assert_eq!(unsafe { ref_count(input) }, before);
                 dec(predicate);
             }
             dec(input);
@@ -3747,13 +3771,13 @@ mod expression_tests {
                         inc(module);
                         let expected = rt.call_ir(f, &args).unwrap() as O;
                         lean_rt::obj::set_heartbeats(now);
-                        let references = (*ctx).rc;
+                        let references = ref_count(ctx);
                         let actual = check_system(rt, &args).unwrap() as O;
                         assert_eq!(tag(expected), tag(actual), "cancel {cancel}, init {init}, max {max}, now {now}");
                         if tag(expected) == 0 { assert_eq!(ctor_get(expected, 0), ctor_get(actual, 0)); }
                         else { assert_eq!(obj_tag(ctor_get(expected, 0)), obj_tag(ctor_get(actual, 0))); }
                         dec(actual);
-                        assert_eq!((*ctx).rc, references, "checkSystem retained its caller's context");
+                        assert_eq!(ref_count(ctx), references, "checkSystem retained its caller's context");
                         dec(expected);
                     }
                     ctor_set(cold, 10, bx(0)); dec(value); dec(tk);
@@ -3789,17 +3813,17 @@ mod expression_tests {
             let info = mk(&[ax], 0);
             let env_root = super::super::env::environment(rt, crate::name::Name::ANON).unwrap();
             let env = env_root.0;
-            inc(env);
-            let state = unsafe { alloc_cell(REF, mk(&[env], 0), bx(0)) };
             let cfg = mk(&[], 16);
             let f_name = lean_rt::images::mk_name("Lean.Meta.canUnfoldDefault");
             let f = rt.find(f_name).unwrap();
             dec(f_name);
             rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
             rt.fns[f as usize].host = false;
+            let set = rt.find_str("_private.Lean.ReducibilityAttrs.0.Lean.setReducibilityStatusCore").unwrap();
             for status in [crate::info::Red::Reducible, crate::info::Red::Semireducible, crate::info::Red::Irreducible,
                 crate::info::Red::ImplicitReducible, crate::info::Red::InstanceReducible] {
-                rt.elab().scope.local_red = crate::elab::local_entries::LocalEntries::of_module(vec![(n, status)]);
+                let env = rt.call_borrowing(set, &[env as u64, name as u64, status as u64, 1, bx(0) as u64]).unwrap() as O;
+                let state = unsafe { alloc_cell(REF, mk(&[env], 0), bx(0)) };
                 for mode in 0..6 {
                     unsafe { *ctor_scalar(cfg, 0, 9) = mode; }
                     let args = [cfg as u64, info as u64, bx(0) as u64, state as u64, bx(0) as u64];
@@ -3811,8 +3835,9 @@ mod expression_tests {
                     }
                     dec(actual); dec(expected);
                 }
+                dec(state);
             }
-            dec(info); dec(cfg); dec(state);
+            dec(info); dec(cfg);
             rt.host.set_test_elab(std::ptr::null_mut());
         }).unwrap().join().unwrap();
     }

@@ -25,3 +25,16 @@ example (p q : Prop) : (p ∨ ¬p) ∧ (q ∨ ¬q) := by
     · exact Or.inr h
   · if h : q then exact Or.inl h else _
     exact Or.inr h
+
+namespace Shadow
+
+private theorem Classical.trivial' : True := trivial
+
+/-- The macros' `open Classical` is the root namespace even beside a `Shadow.Classical`
+(`Init.Internal.Order.Basic`'s `flat_csup`). -/
+noncomputable def pick (p : Prop) : Nat := by
+  by_cases h : p
+  · exact 0
+  · exact 1
+
+end Shadow

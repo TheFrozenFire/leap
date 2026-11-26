@@ -348,6 +348,30 @@ function render() {
   lineChart(c, DATA.tests.filter(r => Object.keys(r.dirs).length).map(r => ({ ...at(r), values: Object.fromEntries(ts.map(s => [s.key, share(r.dirs[s.key] && r.dirs[s.key].pass)])),
     note: Object.fromEntries(ts.map(s => [s.key, r.dirs[s.key] ? r.dirs[s.key].pass.join('/') : ''])) })), ts, { min: 0, max: 100, value: pct, tick: v => v + '%' });
 
+  c = card(cov, 'Self-hosted toolchain', 'Reported, not gated.');
+  const selfhost = DATA.validate.filter(r => r.selfhost && inRange(Date.parse(r.time))).reverse();
+  if (!selfhost.length) {
+    el('div', { class: 'empty' }, c, 'No self-hosted runs in this range.');
+  } else {
+    const box = el('div', { class: 'scroll', style: 'max-height: 200px' }, c);
+    const table = el('table', {}, box), header = el('tr', {}, el('thead', {}, table));
+    el('th', { scope: 'col' }, header, 'Validation');
+    el('th', { scope: 'col', class: 'n' }, header, 'Lean tests passed');
+    el('th', { scope: 'col', class: 'n' }, header, 'Core guards compatible');
+    const body = el('tbody', {}, table);
+    for (const r of selfhost) {
+      const row = el('tr', {}, body), { report, tests, core } = r.selfhost;
+      const run = el('td', {}, row, fmtTime(Date.parse(r.time)) + ' ');
+      el('code', { class: 'mono', title: r.revision }, run, short(r));
+      if ('report' in r.selfhost) {
+        el('td', { colspan: 2 }, row, report);
+      } else {
+        el('td', { class: 'n' }, row, `${fmt(tests.pass)} / ${fmt(tests.total)}`);
+        el('td', { class: 'n' }, row, `${fmt(core.compatible)} / ${fmt(core.expected)}`);
+      }
+    }
+  }
+
   more(cov, 'Declaration boards', boards => {
   const c = card(boards, 'Term-elab and verification boards', 'Share of the corpus lines that pass.');
   const bs = [{ key: 'term', name: 'term-elab', color: '--s4' }, ...PS.map(s => ({ ...s, name: `verification ${s.name}` }))];

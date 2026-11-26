@@ -128,11 +128,13 @@ fn meta_instructions() -> [u64; 2] {
 }
 
 impl Stages {
-    fn elaborated(&mut self, start: u64, meta: [u64; 2], kernel: u64) {
-        self.check += crate::instr::background() - kernel;
+    /// The stages since `start` (this thread's instructions), `meta` and `workers` (the checker process's and the native
+    /// compiler's tools' totals then): the checker's instructions are the check, the tools' are compiling.
+    fn elaborated(&mut self, start: u64, meta: [u64; 2], workers: (u64, u64)) {
+        self.check += crate::instr::background() - workers.0;
         let compile = crate::elab::lean_meta::take_compile_instructions();
         self.elaborate += (crate::instr::raw() - start).saturating_sub(compile.total);
-        self.compile += compile.total;
+        self.compile += compile.total + (crate::instr::tools() - workers.1);
         let end = meta_instructions();
         for i in 0..2 {
             self.meta[i] += end[i].saturating_sub(meta[i]).saturating_sub(compile.runs[i]);
@@ -189,6 +191,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     } else { 0 };
     let mut phase = crate::instr::raw();
     let set = super::deps::DependencySet::load(deps_set).within(export);
+    startup_phase("dependency set", &mut phase);
     // A probe builds its module from source, over the set below it.
     let (set, layout) = if crate::tactic_dump::enabled() {
         let set = set.without(&only[0]);
@@ -222,15 +225,19 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     let snap = deps.join("snap");
     // Held to the end of the build, so that no other process prunes the snapshot meanwhile.
     let _cache_lease = deps_snapshot(&set, &snap, export);
+    startup_phase("dependency snapshot", &mut phase);
     // The dependencies' environment is their dependency set's.
     let base = set.key();
     let artifacts = super::artifacts::Artifacts::new(stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts), base, &layout);
-    let set_data = set.module_data();
+    startup_phase("artifact store", &mut phase);
+    let set_data: Vec<super::deps::SetModuleData> = serde_json::from_slice(&std::fs::read(snap.join(SET_DATA)).expect("the set's module data"))
+        .expect("the set's module data");
+    assert_eq!(set_data.len(), set.modules.len(), "the dependency snapshot's module data is the set's");
+    startup_phase("dependency module data", &mut phase);
     // The meta layer's images of the set's modules the stack built are made from their artifacts.
     let images = set.modules.iter().zip(&set_data).filter(|(m, _)| m.header.origin == crate::artifact::Origin::Built).map(|(m, d)| {
         (m.header.module.clone(), crate::elab::lean_meta::DependencyImage {
-            path: m.path.clone(), hash: m.hash,
-            imports: m.header.direct.iter().map(|i| (i.module.clone(), i.public, i.all, i.meta)).collect(),
+            path: m.path.clone(), hash: m.hash, header: m.header.clone(), directory: m.directory.clone(),
             is_module: d.is_module(),
         })
     }).collect();
@@ -249,8 +256,8 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     #[derive(serde::Deserialize)]
     struct VisibilityHeader { module: bool }
     for k in layout.deps..layout.names.len() {
-        let name = crate::info::name(&mut m.st.names, &serde_json::Value::Array(
-            layout.names[k].split('.').map(|c| serde_json::Value::String(c.into())).collect()));
+        // A module name as `Name.toString` writes it (`elab.«13407»`).
+        let name = crate::meta::discr::parse_name(&mut m.st.names, &layout.names[k]);
         let imports: Vec<(u32, bool, bool, bool)> =
             layout.imports[k].iter().map(|(j, f)| (*j as u32, f.contains('p'), f.contains('a'), f.contains('m'))).collect();
         let header: VisibilityHeader = serde_json::from_str(&visibility[&layout.stock[k]]).expect("module flag in visibility.jsonl");
@@ -262,7 +269,8 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         order.iter().map(|&k| k as u32));
     startup_phase("module visibility", &mut phase);
     let first_export_name = m.st.names.len();
-    let plan = bincode::serialize(&(&layout.names, &layout.imports, layout.deps, set.key())).expect("parser module plan");
+    let boot_key = parser_bootstrap.map(|dir| super::cache::dependencies(&[dir]));
+    let plan = bincode::serialize(&(&layout.names, &layout.imports, layout.deps, set.key(), &boot_key)).expect("parser module plan");
     let export_key = super::cache::parser_plan(parse, &plan);
     let plan_cache = snap.join(format!("parser-plan-{export_key}.bin"));
     let mut pexport = crate::parse::cache::load_export(&plan_cache, &mut m.st.names).unwrap_or_else(|| {
@@ -270,8 +278,11 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         // are their artifacts'.
         let mut export = crate::parse::state::Export::load(parse.to_str().expect("parser export path"), &mut m.st.names);
         // Stock's builtin state names stock's auxiliary initializers, which the set's built modules declare as their own.
-        let pairs: Vec<_> = set_renamed.iter().map(|(&a, &b)| (a, b)).collect();
-        export.builtin = super::equiv::RecordRenaming::new(&m.st.names, &pairs).apply(std::mem::take(&mut export.builtin));
+        // A parser bootstrap is stock's environment, which the builtin parsers are read from under stock's names.
+        if parser_bootstrap.is_none() {
+            let pairs: Vec<_> = set_renamed.iter().map(|(&a, &b)| (a, b)).collect();
+            export.builtin = super::equiv::RecordRenaming::new(&m.st.names, &pairs).apply(std::mem::take(&mut export.builtin));
+        }
         for (name, module) in set.parser_modules(&mut m.st.names) {
             export.add(name, module);
         }
@@ -312,7 +323,6 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     }
     drop(set_data);
     let parser_boot = parser_bootstrap.map(|dir| load_parser_bootstrap(dir, &mut e.m.st.names));
-    let boot_key = parser_bootstrap.map(|dir| super::cache::dependencies(&[dir]));
     let first_parser_name = e.m.st.names.len();
     let runtime = crate::elab::lean_meta::cache_inputs::<crate::meta::Meta>();
     startup_phase("Lean runtime load", &mut phase);
@@ -352,6 +362,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", cx.e.m.env.len(), load as f64 / 1e9);
     // Held to the end of the build, as the dependency snapshot's lease is.
     let bootstrap_lease = (lanes.is_some() || matches!(kernel_worker, Some(Ok(_)))).then(|| prepare_dependencies(&mut cx, &set, export));
+    startup_phase("dependencies' kernel image", &mut phase);
     let lane_out;
     let out: &Path = if let Some(lanes) = lanes {
         assert!(kernel_worker.is_none() && memory.is_none(), "the lanes' parent forks before starting a kernel worker or a sampler");
@@ -508,7 +519,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         // Completed module outputs and extension entries own their persistent terms. Discard the final
         // command's scratch state before retaining the module or starting its successor.
         let meta0 = meta_instructions();
-        let kernel0 = crate::instr::background();
+        let workers0 = (crate::instr::background(), crate::instr::tools());
         let i0 = crate::instr::raw();
         cx.e.reset();
         // The module's discarded terms: their pages, reused by each declaration of the module, go back at its end.
@@ -517,7 +528,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
         // Module exports own their live allocations; return the completed command's free pages.
         unsafe extern "C" { fn mi_collect(force: bool); }
         unsafe { mi_collect(true); }
-        stages.elaborated(i0, meta0, kernel0);
+        stages.elaborated(i0, meta0, workers0);
         if recovery.replaying() && !matches!(s, Status::Built { .. }) {
             recovery::remove_outputs(out, m).expect("remove incomplete module outputs");
         }
@@ -632,8 +643,18 @@ fn compare_ir(
 
 fn startup_phase(name: &str, start: &mut u64) {
     let end = crate::instr::raw();
-    eprintln!("startup {name}: {:.3} G instructions", (end - *start) as f64 / 1e9);
+    let (anon, file) = resident();
+    eprintln!("startup {name}: {:.3} G instructions, {} MiB anonymous and {} MiB file-backed resident",
+        (end - *start) as f64 / 1e9, anon >> 20, file >> 20);
     *start = crate::instr::raw();
+}
+
+/// This process's resident anonymous and file-backed memory, in bytes (`/proc/self/status`).
+fn resident() -> (u64, u64) {
+    let status = std::fs::read_to_string("/proc/self/status").expect("/proc/self/status");
+    let field = |key: &str| status.lines().find_map(|l| l.strip_prefix(key))
+        .and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok()).expect("a resident set field") << 10;
+    (field("RssAnon:"), field("RssFile:"))
 }
 
 /// Module boundaries on perf's monotonic clock, for instruction samples attributed to individual modules.
@@ -653,6 +674,10 @@ fn profile_command(module: &str, line: usize, entering: bool) {
 /// The dependency set's snapshot in the build cache, keyed by the set, linked at `snap`. It is made from the set's
 /// view ([`super::deps::DependencySet::view`]), written beside it in the cache's staging directory and dropped once
 /// the snapshot holds it.
+/// The dependency snapshot's file of what a build takes of the set's modules' data ([`super::deps::SetModuleData`]),
+/// in the set's order.
+const SET_DATA: &str = "set-data.json";
+
 pub(crate) fn deps_snapshot(set: &super::deps::DependencySet, snap: &Path, source: &Path) -> super::cache::Lease {
     let mut phase = crate::instr::raw();
     let key = super::cache::dependency_set(&set.key());
@@ -669,6 +694,8 @@ pub(crate) fn deps_snapshot(set: &super::deps::DependencySet, snap: &Path, sourc
         startup_phase("cache metadata ingest", &mut phase);
         let stamp = crate::env::save(temp, &st, &env, env_names, &export, &modules, &table, &dups).expect("save the dependencies' snapshot");
         info.save(temp, stamp).expect("save the dependencies' elaboration data");
+        // What a build takes of the set's modules' data at startup, read once here (`SET_DATA`).
+        std::fs::write(temp.join(SET_DATA), serde_json::to_vec(&set.module_data()).expect("the set's module data")).expect("write the set's module data");
         std::fs::remove_dir_all(&view).expect("drop the dependency view");
         startup_phase("cache snapshot write", &mut phase);
     }).expect("prepare dependency snapshot");
@@ -770,7 +797,7 @@ pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
     cx.e.m.project_opts = Default::default();
     cx.e.project_options.clear();
     cx.e.m.opts = cx.e.m.project_opts;
-    let name = cx.e.m.st.names.of(m);
+    let name = crate::meta::discr::parse_name(&mut cx.e.m.st.names, m);
     cx.e.m.enter_module(name);
     cx.e.refused_consts.clear();
     // Lean code run for the module sees what a build of it imports, as the engine does.
@@ -894,7 +921,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
         while let Some((cmd, text, hscope)) = todo.pop_front() {
             if profiling { profile_command(m, cmd_line, true); }
             let meta0 = meta_instructions();
-            let kernel0 = crate::instr::background();
+            let workers0 = (crate::instr::background(), crate::instr::tools());
             let i0 = crate::instr::raw();
             e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text.clone() });
             e.parser_frontend = Some(Box::new(CommandParser {
@@ -911,7 +938,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
                 let uses = e.record_used_syntax_kinds(&stx, &cx.ps.builtin.kinds);
                 r.and(uses)
             } else { r };
-            stages.elaborated(i0, meta0, kernel0);
+            stages.elaborated(i0, meta0, workers0);
             if profiling { profile_command(m, cmd_line, false); }
             // `withLoggingExceptions`: the command's exception is logged, an interrupt silently, and the next command
             // elaborates.
@@ -986,10 +1013,10 @@ fn module(cx: &mut Cx, project: &Path, m: &str, k: usize, stock: usize, start: u
         if terminal { break; }
     }
     let meta0 = meta_instructions();
-    let kernel0 = crate::instr::background();
+    let workers0 = (crate::instr::background(), crate::instr::tools());
     let i0 = crate::instr::raw();
     let end = e.end_file();
-    stages.elaborated(i0, meta0, kernel0);
+    stages.elaborated(i0, meta0, workers0);
     if let Err(x) = end {
         return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: None, line: None, kind: None, reason: message(e, x) });
     }
@@ -1079,7 +1106,7 @@ fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crat
     let mut last_decl_range = rustc_hash::FxHashMap::default();
     for (i, rec) in records.iter().enumerate() {
         match rec {
-            Record::Reducibility { name, scope: None, .. } => { last_reducibility.insert(*name, i); }
+            Record::Reducibility { name, scope: None, .. } if own.contains(name) => { last_reducibility.insert(*name, i); }
             Record::DeclRanges { name, .. } => { last_decl_range.insert(*name, i); }
             _ => {}
         }
@@ -1088,7 +1115,8 @@ fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crat
     let mut entries = Vec::with_capacity(records.len());
     for (i, mut rec) in records.into_iter().enumerate() {
         match &mut rec {
-            Record::Reducibility { name, status, scope: None } if last_reducibility[name] != i || status == "semireducible" => continue,
+            Record::Reducibility { name, status, scope: None }
+                if own.contains(name) && (last_reducibility[name] != i || status == "semireducible") => continue,
             Record::DeclRanges { name, .. } if last_decl_range[name] != i => continue,
             Record::CongrKinds { name, .. } if !own.contains(name) => continue,
             Record::Structure { fields, .. } => {
@@ -1149,7 +1177,7 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
         meta.env.wf.remove(&n);
         meta.env.structural.remove(&n);
     }
-    let name = meta.st.names.of(m);
+    let name = crate::meta::discr::parse_name(&mut meta.st.names, m);
     let modules = meta.modules.as_ref().expect("the build's modules");
     let ours = modules.index(name).expect("a project module");
     let visible = modules.visible(ours);

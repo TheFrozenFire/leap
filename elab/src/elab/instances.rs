@@ -161,7 +161,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn instance_decl(&mut self, c: &Syntax) -> R<Syntax> {
         let d = c.arg(1);
         if d.kind() != self.k.instance { return Ok(c.clone()); }
-        // `mkDefViewOfInstance`'s `toAttributeKind`, at the declaration.
+        // `mkDefViewOfInstance`'s `toAttributeKind` uses the declaration's current namespace.
         if AttrKind::of(&d.arg(0)) == AttrKind::Scoped && self.scope.ns.is_anon() {
             return self.with_ref(c, |_| err("Scoped attributes must be used inside namespaces"));
         }
@@ -628,8 +628,7 @@ impl<C: Core> Elab<C> {
 
     fn check_instance_reducibility(&mut self, decl: Name) -> R<()> {
         use crate::{env::Kind, info::Red};
-        let status = self.scope.local_red.iter().rev().find(|(n, _)| *n == decl)
-            .map_or_else(|| self.m.info().red(decl), |(_, r)| *r);
+        let status = self.m.info().red(decl);
         if status != Red::Semireducible { return Ok(()); }
         let name = self.m.st_ref().names.display(decl);
         let definition = self.m.find(decl).is_some_and(|c| matches!(c.kind, Kind::Def { .. }));

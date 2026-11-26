@@ -1160,6 +1160,9 @@ fn load_bootstrap_image(path: &std::path::Path, sections: &[(u32, crate::artifac
     let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     // SAFETY: cache entries are replaced only by rename, never written in place.
     let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|e| format!("{}: {e}", path.display()))?;
+    // Checks read the image's records scattered over it: readahead around each fault would leave most of the image
+    // resident in every worker.
+    map.advise(memmap2::Advice::Random).map_err(|e| format!("{}: {e}", path.display()))?;
     leap_kernel::snapshot::load_bootstrap_mapped(std::sync::Arc::new(map), sections, crate::artifact::toolchain(), std::num::NonZeroUsize::MIN)
         .map_err(|e| format!("{}: {e}", path.display()))
 }
