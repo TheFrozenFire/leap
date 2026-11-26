@@ -263,15 +263,9 @@ impl<C: Core> Elab<C> {
             return err("`do←` may only appear as the last argument of a function application inside an enclosing `do` block, optionally inside a `fun` binder");
         }
         if k == kk.term_open {
-            let saved = self.scope.clone();
-            let r = (|| {
-                self.process_open(&stx.arg(1))?;
-                self.scope.sync(&mut self.m);
-                self.elab_term(&stx.arg(3), expected, true, true)
-            })();
-            self.scope = saved;
-            self.scope.sync(&mut self.m);
-            return r;
+            return self.with_open(&stx.arg(1), |me| {
+                me.with_save_info_context(|me| me.elab_term(&stx.arg(3), expected, true, true))
+            });
         }
         if k == kk.term_clear {
             return self.elab_clear(stx, expected);
