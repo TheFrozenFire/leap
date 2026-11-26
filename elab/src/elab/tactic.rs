@@ -354,6 +354,9 @@ impl<C: Core> Elab<C> {
             self.enter_goal(g);
         }
         let k = stx.kind();
+        if k != self.k.null && self.check_deprecated && !stx.is_missing() {
+            self.check_deprecated_syntax(stx)?;
+        }
         let kk = &self.k;
         if k == kk.null {
             // Lean's `evalTactic` runs the tactic sequences built by macros with `mkNullNode`.

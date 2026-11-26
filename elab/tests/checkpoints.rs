@@ -1510,6 +1510,19 @@ fn match_keeps_variables_the_type_may_depend_on() {
     check_project(&[("CompPoly", include_str!("fixtures/match_keeps_generalized_var.lean"))]);
 }
 
+/// `deprecated_syntax`'s warning at each elaboration step of a deprecated kind, in terms, tactics and commands: at the
+/// syntax the user wrote, else at the macro that produced it.
+#[test]
+fn deprecated_syntax_warns_at_each_step() {
+    check_project(&[("Aeneas", include_str!("fixtures/deprecated_syntax_steps.lean"))]);
+}
+
+/// GuessLex's tactic runs on a recursive call's goal after `MVarId.cleanup`.
+#[test]
+fn guess_lex_tactic_goal_is_cleaned_up() {
+    check_project(&[("CompPoly", include_str!("fixtures/guess_lex_cleanup.lean"))]);
+}
+
 /// A `partial_fixpoint` monotonicity term is elaborated without the definition's parameters in context.
 #[test]
 fn partial_fixpoint_hint_outside_parameters() {
