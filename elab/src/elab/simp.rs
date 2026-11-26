@@ -4593,7 +4593,7 @@ impl<C: Core> Elab<C> {
         let zeta = self.m.enter_zeta_delta(cfg.zeta_delta, zeta_set);
         let result = self.with_simp_reductions(cfg, false, |me| {
             let ty = me.m.instantiate_mvars(ty);
-            let (_, conclusion) = me.m.forall_telescope_reducing(ty);
+            let (_, conclusion) = me.m.forall_telescope_reducing(ty)?;
             let (head, args) = me.m.st_ref().app_args(conclusion);
             let name = me.m.st_ref().const_name(head);
             let eq = me.m.k().eq;
