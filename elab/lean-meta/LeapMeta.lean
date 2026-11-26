@@ -4406,9 +4406,9 @@ private def permuteJumpPreparation (ops : Array JumpPreparation) (before after :
     match op with
     | .cast c => casts := casts.push c
     | .refcount _ =>
-      result := (result ++ (sortJumpCasts before after casts).map .cast).push op
+      result := (result ++ (sortJumpCasts before after casts).map JumpPreparation.cast).push op
       casts := #[]
-  return result ++ (sortJumpCasts before after casts).map .cast
+  return result ++ (sortJumpCasts before after casts).map JumpPreparation.cast
 
 /-- Apply the chosen order to a join point's parameters and all the jumps in its scope. -/
 private partial def canonBody (orderFor : JoinPointId → Array Param → FnBody → Option (Array Nat))
