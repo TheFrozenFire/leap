@@ -957,6 +957,8 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
                 }, crate::record::MODULE_LAYER);
             }
         }
+        // So does a local simp attribute: its entries are the native elaborator's local ones of the current scope.
+        overlay::take_up_local_simp(rt, env0, env1).map_err(tr)?;
         carried.extend(replayed.into_iter().map(|(_, idx)| idx));
         env::carry(rt, env1, &carried).map_err(tr)?;
         Ok(lean_records(&out))
@@ -1502,12 +1504,15 @@ impl<C: Core> Meta<C> {
         let builtins = rt.call_borrowing(f, &[bx(0) as u64]).expect("builtin do elaborator table") as O;
         rt.host.do_builtins = Some(env::State(env::est_value(&mut rt, builtins, "builtin do elaborators")
             .expect("builtin do elaborators")));
-        for (attr, table) in [("Lean.Elab.macroAttribute", 0), ("Lean.Elab.Tactic.tacticElabAttribute", 1), ("Lean.Elab.Command.commandElabAttribute", 2)] {
+        for (attr, table) in [("Lean.Elab.macroAttribute", Table::Macros), ("Lean.Elab.Tactic.tacticElabAttribute", Table::Tactics),
+            ("Lean.Elab.Command.commandElabAttribute", Table::Commands), ("Lean.Elab.Term.termElabAttribute", Table::Terms)]
+        {
             let es = builtin_entries(&mut rt, attr);
             let t = match table {
-                0 => &mut rt.host.macros,
-                1 => &mut rt.host.tactics,
-                _ => &mut rt.host.commands,
+                Table::Macros => &mut rt.host.macros,
+                Table::Tactics => &mut rt.host.tactics,
+                Table::Commands => &mut rt.host.commands,
+                Table::Terms => &mut rt.host.terms,
             };
             // Lean's table lists entries added later first, the builtin ones last; ours is in the opposite order.
             for (k, f) in es {
@@ -1570,7 +1575,7 @@ impl<C: Core> Meta<C> {
 
     /// The entries of `table` for `kind` whose scope is active, newest first.
     fn applicable(&mut self, which: Table, table: &FxHashMap<NameKey, Vec<Entry>>, kind: NameKey) -> Vec<u32> {
-        let mut fs = self.build_entries(which, kind);
+        let mut fs = self.build_entries(which, kind, table.get(&kind).map_or(&[][..], |es| es.as_slice()));
         let Some(es) = table.get(&kind) else { return fs };
         let e = self.rt.elab();
         let active: Vec<String> = e.scope.active.iter().map(|n| e.m.st_ref().names.display(*n)).collect();
@@ -1582,10 +1587,11 @@ impl<C: Core> Meta<C> {
         fs
     }
 
-    /// The entries of `which`'s attribute for syntax kind `kind` that the build's modules declare (the current one
-    /// included), as Lean's environment of the current module has them (`Leap.keyedDecls`), the latest first: they
-    /// come after every dependency's.
-    fn build_entries(&mut self, which: Table, kind: NameKey) -> Vec<u32> {
+    /// The entries of `which`'s attribute for syntax kind `kind` that the build's modules and the current one add, as
+    /// Lean's environment of the current module has them (`Leap.keyedDecls`), the latest first: those of its entries
+    /// the dependencies' (`imported`) do not hold, whichever module declares the elaborator (a `local` attribute of the
+    /// module's naming a dependency's, as `suppress_compilation` adds). They come after every dependency's.
+    fn build_entries(&mut self, which: Table, kind: NameKey, imported: &[Entry]) -> Vec<u32> {
         if !file_build() {
             return Vec::new();
         }
@@ -1598,9 +1604,9 @@ impl<C: Core> Meta<C> {
         }).unwrap_or_else(|Trap(t)| panic!("meta layer: keyedDecls: {t}"));
         let mut fs = Vec::new();
         for i in 0..unsafe { array_size(decls) } {
-            let d = unsafe { array_get(decls, i) };
-            if env::is_build_constant(rt, d) {
-                fs.push(rt.fun_id(d));
+            let f = rt.fun_id(unsafe { array_get(decls, i) });
+            if !imported.iter().any(|e| e.0 == f) {
+                fs.push(f);
             }
         }
         dec(decls);
@@ -1720,7 +1726,10 @@ impl<C: Core> Meta<C> {
         }
         if self.rt.host.core_macro_kinds.contains(&native_kind) { return false; }
         let kind = NameKey(syntax::lean_name(&mut self.rt.host, native_kind));
-        if !self.build_entries(Table::Macros, kind).is_empty() {
+        let table = std::mem::take(&mut self.rt.host.macros);
+        let added = self.build_entries(Table::Macros, kind, table.get(&kind).map_or(&[][..], |es| es.as_slice()));
+        self.rt.host.macros = table;
+        if !added.is_empty() {
             return true;
         }
         let core = &self.rt.host.core_modules;
@@ -1791,6 +1800,10 @@ impl<C: Core> Meta<C> {
         // resets the arena, restore the caller's context and metavariable baseline afterward.
         let lctx = rt.elab().m.lctx();
         let generation = rt.elab().reset_generation;
+        // The command's native runs see the scope's instances and unification hints, as a native command's do
+        // (`Scope::sync`): an `open … in` before it has changed them.
+        let e = rt.elab();
+        e.scope.sync(&mut e.m);
         let spec = frame::spec(rt, frame::FrameIn { lctx: crate::meta::Ctx(0), roots: &[], ref_stx, command: true }).map_err(tr)?;
         let mut args = vec![spec as u64];
         args.extend_from_slice(lead);

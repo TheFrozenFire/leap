@@ -3316,19 +3316,6 @@ fn module_idx_of<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O, c: Name) -> R<O
     Ok(r)
 }
 
-/// Whether `n` (a Lean name, borrowed) is a constant of one of the build's modules: one the elaborator has that no
-/// image declares.
-pub fn is_build_constant<C: Core>(rt: &mut Rt<H<C>>, n: O) -> bool {
-    let c = native_name(&mut rt.host, n);
-    match rt.elab().m.module_of(c) {
-        Some(m) => {
-            let m = rt.elab().m.st_ref().names.display(m);
-            !module_indices(rt).contains_key(&m)
-        }
-        None => rt.elab().m.find(c).is_some(),
-    }
-}
-
 /// The position among module `module`'s imports of the first build module whose IR declares `n` (a Lean name,
 /// borrowed).
 fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O) -> Option<usize> {
