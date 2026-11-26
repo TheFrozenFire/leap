@@ -340,6 +340,13 @@ fn simproc_set_additions_take_up_logged_simprocs() {
     ]);
 }
 
+/// Lean code in an `example` that matches with a fallback (`let some x := e | alt`) compiles, sparse `casesOn`
+/// auxiliary of the `example`'s private name included.
+#[test]
+fn example_lean_code_with_a_sparse_match_compiles() {
+    check_project(&[("CompPoly", include_str!("fixtures/example_sparse_cases.lean"))]);
+}
+
 #[test]
 fn declarations_compile_in_their_own_module() {
     let project = check_project(&[
