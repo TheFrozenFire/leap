@@ -286,7 +286,7 @@ impl Meta {
     }
 
     /// Lean's `cleanupAnnotations`: `e` without metadata and type annotations at the root.
-    pub fn cleanup_annotations(&mut self, mut e: Expr) -> Expr {
+    pub fn cleanup_annotations(&self, mut e: Expr) -> Expr {
         loop {
             let mut e2 = e;
             while let E::MData(_, x) = self.st.get(e2) {
@@ -301,17 +301,18 @@ impl Meta {
     }
 
     /// Strip `optParam`, `autoParam`, `outParam` and `semiOutParam`.
-    pub fn consume_type_annotations(&mut self, mut e: Expr) -> Expr {
+    pub fn consume_type_annotations(&self, mut e: Expr) -> Expr {
         loop {
-            let (f, args) = self.st.app_args(e);
-            let Some(c) = self.st.const_name(f) else { return e };
-            if (c == self.k.opt_param || c == self.k.auto_param) && args.len() == 2 {
-                e = args[0];
-            } else if (c == self.k.out_param || c == self.k.semi_out_param) && args.len() == 1 {
-                e = args[0];
+            let Some(c) = self.st.const_name(self.st.app_fn(e)) else { return e };
+            let arity = if c == self.k.opt_param || c == self.k.auto_param {
+                2
+            } else if c == self.k.out_param || c == self.k.semi_out_param {
+                1
             } else {
                 return e;
-            }
+            };
+            if self.st.app_nargs(e) != arity { return e; }
+            e = self.st.app_arg(e, 0);
         }
     }
 

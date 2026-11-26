@@ -186,9 +186,10 @@ impl<C: Core> Elab<C> {
             if !self.m.is_def_eq(ra.expr, rb.expr)? {
                 return Ok(None);
             }
-            let rb_symm = match rb.proof {
-                None => SRes::same(b),
-                Some(p) => SRes { expr: b, proof: Some(self.mk_eq_symm(p)?) },
+            let rb_symm = SRes {
+                expr: b,
+                proof: rb.proof.map(|p| self.mk_eq_symm(p)).transpose()?,
+                ..rb
             };
             Ok(Some(self.trans(ra, rb_symm)?))
         })();
@@ -285,9 +286,10 @@ impl<C: Core> Elab<C> {
         if !self.m.is_def_eq(rt.expr, re.expr)? {
             return self.with_ref(&term, |me| me.throw_type_mismatch("mod_cast", re.expr, rt.expr, e));
         }
-        let re_symm = match re.proof {
-            None => SRes::same(expected),
-            Some(p) => SRes { expr: expected, proof: Some(self.mk_eq_symm(p)?) },
+        let re_symm = SRes {
+            expr: expected,
+            proof: re.proof.map(|p| self.mk_eq_symm(p)).transpose()?,
+            ..re
         };
         let r = self.trans(rt, re_symm)?;
         match r.proof {
