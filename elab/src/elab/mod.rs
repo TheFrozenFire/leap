@@ -715,12 +715,12 @@ impl<C: Core> Elab<C> {
 
     pub fn new(mut m: C) -> Self {
         let k = Kinds::new(&mut m.st().names);
-        let module_marks = ModuleMarks::default();
         Self::with_kinds(m, k)
     }
 
     /// An elaborator on `m` with the syntax kinds `k`, interned in `m`'s name table.
     pub fn with_kinds(m: C, k: Kinds) -> Self {
+        let module_marks = ModuleMarks::default();
         Elab {
             reset_generation: 0,
             m,
