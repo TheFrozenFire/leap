@@ -776,6 +776,8 @@ pub struct Opts {
     pub defeq_use_backward: bool,
     /// `showInferredTerminationBy`
     pub show_inferred_termination_by: bool,
+    /// `trace.Elab.definition.fixedParams`
+    pub trace_fixed_params: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
     /// `maxUniverseOffset`
@@ -862,6 +864,7 @@ impl Default for Opts {
             deep_recursive_split: true,
             defeq_use_backward: false,
             show_inferred_termination_by: false,
+            trace_fixed_params: false,
             max_rec_depth: 512,
             max_universe_offset: 32,
             inductive_auto_promote_indices: true,
@@ -925,8 +928,8 @@ impl Opts {
     /// Set option `name` to `value` as `set_option` does; options that don't change elaboration are ignored.
     pub fn set(&mut self, name: &str, value: &str) {
         let on = value == "true";
-        if name.starts_with("trace.Meta.") {
-            self.trace_meta.set(&name["trace.".len()..], on);
+        if let Some(class) = name.strip_prefix("trace.") {
+            self.trace_meta.set(class, on);
         }
         match name {
             "backward.isDefEq.respectTransparency" => self.respect_transparency = on,
@@ -982,6 +985,7 @@ impl Opts {
             "trace.Elab.structInst" => self.trace_struct_inst = on,
             "trace.Elab.structInst.modifyOp" => self.trace_modify_op = on,
             "trace.Elab.definition.body" => self.trace_definition_body = on,
+            "trace.Elab.definition.fixedParams" => self.trace_fixed_params = on,
             "trace.Elab.structure" => self.trace_structure = on,
             "trace.Elab.command" => self.trace_elab_command = on,
             "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,

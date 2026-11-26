@@ -1,5 +1,6 @@
 //! Memoized Meta.transform on the expression cache shared with Lean's binder visitors.
 use super::*;
+use super::raw::*;
 use super::super::{boundary, fun};
 use lean_rt::interp::Own;
 use lean_rt::typed::arg;
@@ -12,7 +13,7 @@ pub(in super::super) fn callbacks<C: Core>(rt: &mut Rt<H<C>>) -> [u32; 3] {
 
 /// The value `cache` (a `Raw₀` keyed by `ExprStructEq`) has for `e`, borrowed from the cache.
 fn cached<'a, C: Core>(rt: &mut Rt<H<C>>, cache: Ref<'a>, e: Ref) -> R<Option<Ref<'a>>> {
-    let hash = expr_data(rt, e)? as u32;
+    let hash = expr_data(rt, term(e))? as u32;
     let buckets = cache.field(1);
     // ExprStructEq uses Expr.data.hash; Raw₀ folds its upper sixteen bits into the bucket index.
     let i = ((hash ^ (hash >> 16)) as usize) & (buckets.array_size() - 1);
@@ -29,9 +30,11 @@ fn cached<'a, C: Core>(rt: &mut Rt<H<C>>, cache: Ref<'a>, e: Ref) -> R<Option<Re
 
 fn visit<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (expr, cache, context) = unsafe { (arg(a, 5), arg(a, 6), arg(a, 9)) };
-    if let Some(value) = cached(rt, cache.cell(), expr)? {
+    let table = cache.cell(rt).to_owned();
+    if let Some(value) = cached(rt, table.borrow(), expr)? {
         return Ok(io_ok(value.to_owned()).into_raw() as u64);
     }
+    drop(table);
 
     let depth = context.field(1);
     let max_depth = context.field(0).field(3);

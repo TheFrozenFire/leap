@@ -2,7 +2,7 @@
 # probe.sh SHA OUT PART[:MODULE,...]...: a focused run of commit SHA on a worker VM,
 # for bisect.py: SHA's elaborator (a plain release build for the one target, -Ctarget-cpu=x86-64-v3 as elab/build.sh,
 # without its profile-guided passes, which change instruction counts but not results) and meta-layer image, then each
-# validate-part.sh PART (a file build restricted to the MODULEs given). OUT gets the parts' results in validate.sh's
+# validate-part.sh PART (a file build restricted to the MODULEs given, the fixture suite to the tests given). OUT gets the parts' results in validate.sh's
 # layout (passes.py reads them) and build.log; exits 3 when SHA does not build, 4 when the pinned generation of the
 # shared data has another export format than SHA's exporter writes (lib.sh's shared_format_check; nothing runs). The term part runs on a snapshot built
 # by SHA's elaborator (build-meta) when the shared one has other data types.
