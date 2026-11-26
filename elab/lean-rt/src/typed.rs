@@ -60,19 +60,19 @@ pub trait Param: Sized {
     unsafe fn take(x: u64) -> Self;
 }
 
-impl Param for Ref<'_> {
+impl<T> Param for Ref<'_, T> {
     const PASS: Pass = Pass::Borrowed;
     #[inline(always)]
     unsafe fn take(x: u64) -> Self {
-        unsafe { Ref::from_raw(x as O) }
+        unsafe { Ref::from_raw(x as O).cast() }
     }
 }
 
-impl Param for Obj {
+impl<T> Param for Obj<T> {
     const PASS: Pass = Pass::Owned;
     #[inline(always)]
     unsafe fn take(x: u64) -> Self {
-        unsafe { Obj::from_raw(x as O) }
+        unsafe { Obj::from_raw(x as O).cast() }
     }
 }
 
@@ -91,6 +91,7 @@ pub unsafe fn take(args: &[u64], i: usize) -> Obj {
 }
 
 /// An erased parameter (a type or a proof), which the IR passes as a boxed zero.
+#[derive(Clone, Copy)]
 pub struct Erased;
 
 impl Param for Erased {
@@ -136,7 +137,7 @@ pub trait Give {
     fn give(self) -> u64;
 }
 
-impl Give for Obj {
+impl<T> Give for Obj<T> {
     const PASS: Pass = Pass::Owned;
     #[inline(always)]
     fn give(self) -> u64 {
@@ -149,7 +150,7 @@ pub struct Lent(O);
 
 impl Lent {
     #[inline(always)]
-    pub fn of(r: Ref<'_>) -> Lent {
+    pub fn of<T>(r: Ref<'_, T>) -> Lent {
         Lent(r.raw())
     }
 }
@@ -193,6 +194,162 @@ impl Give for bool {
     #[inline(always)]
     fn give(self) -> u64 {
         self as u64
+    }
+}
+
+/// `Bool` (`UInt8` in the IR).
+impl Param for bool {
+    const PASS: Pass = Pass::Scalar;
+    #[inline(always)]
+    unsafe fn take(x: u64) -> Self {
+        x as u8 != 0
+    }
+}
+
+/// A value the host passes to Lean code: lent (a [`Ref`]), given (an [`Obj`]) or a scalar.
+pub trait Arg: Param {
+    /// The argument word, as the IR takes it.
+    fn word(self) -> u64;
+}
+
+impl<T> Arg for Ref<'_, T> {
+    #[inline(always)]
+    fn word(self) -> u64 {
+        self.raw() as u64
+    }
+}
+
+impl<T> Arg for Obj<T> {
+    #[inline(always)]
+    fn word(self) -> u64 {
+        self.into_raw() as u64
+    }
+}
+
+impl Arg for Erased {
+    #[inline(always)]
+    fn word(self) -> u64 {
+        bx(0) as u64
+    }
+}
+
+impl Arg for bool {
+    #[inline(always)]
+    fn word(self) -> u64 {
+        self as u64
+    }
+}
+
+impl Arg for f64 {
+    #[inline(always)]
+    fn word(self) -> u64 {
+        self.to_bits()
+    }
+}
+
+macro_rules! scalar_arg {
+    ($($t:ty),*) => {$(impl Arg for $t { #[inline(always)] fn word(self) -> u64 { self as u64 } })*};
+}
+scalar_arg!(u8, u16, u32, u64, usize);
+
+/// The arguments of a Lean function the host calls, as a tuple.
+pub trait Args {
+    const PASSES: &'static [Pass];
+    type Words: AsRef<[u64]>;
+    fn words(self) -> Self::Words;
+}
+
+macro_rules! args {
+    ($n:literal $(, $a:ident)*) => {
+        impl<$($a: Arg),*> Args for ($($a,)*) {
+            const PASSES: &'static [Pass] = &[$($a::PASS),*];
+            type Words = [u64; $n];
+            #[allow(non_snake_case)]
+            #[inline(always)]
+            fn words(self) -> [u64; $n] {
+                let ($($a,)*) = self;
+                [$($a.word()),*]
+            }
+        }
+    };
+}
+args!(0);
+args!(1, A0);
+args!(2, A0, A1);
+args!(3, A0, A1, A2);
+args!(4, A0, A1, A2, A3);
+args!(5, A0, A1, A2, A3, A4);
+args!(6, A0, A1, A2, A3, A4, A5);
+args!(7, A0, A1, A2, A3, A4, A5, A6);
+args!(8, A0, A1, A2, A3, A4, A5, A6, A7);
+args!(9, A0, A1, A2, A3, A4, A5, A6, A7, A8);
+args!(10, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9);
+args!(11, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10);
+args!(12, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11);
+args!(13, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12);
+args!(14, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13);
+args!(15, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14);
+args!(16, A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15);
+
+/// A Lean function the host calls, taking `A` and giving `T` as its declaration does ([`Rt::typed_fn`] checks), with
+/// [`Rt::call_fn`].
+pub struct Fun<A, T>(u32, std::marker::PhantomData<fn() -> (A, T)>);
+
+impl<A, T> Clone for Fun<A, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<A, T> Copy for Fun<A, T> {}
+
+impl<A, T> Fun<A, T> {
+    /// The function's id.
+    #[inline(always)]
+    pub fn id(self) -> u32 {
+        self.0
+    }
+}
+
+impl<H: Host> crate::interp::Rt<H> {
+    /// Function `f`, which takes `A` and gives `T`: its declaration passes each parameter as `A` does (borrowed for a
+    /// [`Ref`], owned for an [`Obj`], else a scalar) and returns an object exactly when `T` is one.
+    pub fn typed_fn<A: Args, T: Param>(&self, f: u32) -> Fun<A, T> {
+        let head = self.fns[f as usize].head.as_ref().unwrap_or_else(|| panic!("{} has no declaration", self.name_of(f)));
+        let sig = Sig { params: A::PASSES, result: T::PASS };
+        if let Err(e) = sig.check(head) {
+            panic!("the host calls {}: {e}", self.name_of(f));
+        }
+        Fun(f, std::marker::PhantomData)
+    }
+
+    /// Call `f` with `args`, lending its [`Ref`]s and giving its [`Obj`]s.
+    #[inline(always)]
+    pub fn call_fn<A: Args, T: Param>(&mut self, f: Fun<A, T>, args: A) -> crate::interp::R<T> {
+        let words = args.words();
+        self.call(f.0, words.as_ref()).map(|w| unsafe { T::take(w) })
+    }
+
+    /// The code the host's replacement of the running function stands in for ([`Rt::fallback`]), on `args`: the
+    /// replacement's own parameters, as its signature takes them.
+    #[inline(always)]
+    pub fn fallback_fn<A: Args, T: Param>(&mut self, args: A) -> crate::interp::R<T> {
+        let words = args.words();
+        self.fallback_given(words.as_ref()).map(|w| unsafe { T::take(w) })
+    }
+
+    /// The closure `f` applied to `args`, all given.
+    pub fn apply_obj<T: Param>(&mut self, f: Obj, args: impl IntoIterator<Item = Obj>) -> crate::interp::R<T> {
+        let args: smallvec::SmallVec<[O; 4]> = args.into_iter().map(Obj::into_raw).collect();
+        self.apply(f.into_raw(), &args).map(|o| unsafe { T::take(o as u64) })
+    }
+
+    /// [`Rt::call_fn`] of `f`'s IR, not the host's replacement of it: a replacement's path for the cases it leaves to
+    /// Lean's code.
+    #[inline(always)]
+    pub fn call_fn_ir<A: Args, T: Param>(&mut self, f: Fun<A, T>, args: A) -> crate::interp::R<T> {
+        let words = args.words();
+        self.call_ir(f.0, words.as_ref()).map(|w| unsafe { T::take(w) })
     }
 }
 
