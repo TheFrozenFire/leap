@@ -12,6 +12,9 @@ source "$REMOTE_DIR/deps-lib.sh"
 sha=$(git -C "$HOME/code/leap" rev-parse --verify "$1^{commit}")
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
+# One run into OUT at a time: a second landing of the same format waits, then resumes what the first completed.
+exec 8>"$out/.lock"
+flock 8
 key=$(cd "$HOME/code/leap" && python3 -B "$REMOTE_DIR/artifact-format.py" key "$sha")
 if [ -e "$out/format-key" ] && [ "$(cat "$out/format-key")" != "$key" ]; then
   echo "deps-sets.sh: $out holds sets of another artifact format" >&2
