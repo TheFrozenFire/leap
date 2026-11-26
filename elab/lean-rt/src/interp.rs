@@ -2450,6 +2450,38 @@ mod tests {
     static TASK_UV_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
+    fn background_result_starts_before_the_runtime_waits() {
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+
+        let _event_loop = TASK_UV_TEST.lock().unwrap();
+        let mut rt = Rt::new(TestHost);
+        let (sender, result) = crate::tasks::background_work::<u32>().unwrap();
+        let (started, running) = channel();
+        let (finish, release) = channel();
+        let worker = std::thread::spawn(move || {
+            started.send(()).unwrap();
+            sender.finish(release.recv().unwrap());
+        });
+        running.recv_timeout(Duration::from_secs(2)).unwrap();
+        finish.send(41).unwrap();
+        assert_eq!(result.wait(&mut rt).unwrap(), 41);
+        worker.join().unwrap();
+        while crate::prims::uv::run_once(&mut rt).unwrap() {}
+    }
+
+    #[test]
+    fn a_background_notice_can_arrive_while_another_runtime_polls() {
+        let _event_loop = TASK_UV_TEST.lock().unwrap();
+        let (send, result) = crate::tasks::background_work::<u32>().unwrap();
+        std::thread::spawn(move || send.finish(41)).join().unwrap();
+        let mut other = Rt::new(TestHost);
+        while crate::prims::uv::run_once(&mut other).unwrap() {}
+        let mut rt = Rt::new(TestHost);
+        assert_eq!(result.wait(&mut rt).unwrap(), 41);
+    }
+
+    #[test]
     fn task_scheduler_polls_uv_during_blocking_io_with_no_other_fiber() {
         use crate::prims::uv::{self, ffi::*};
         use std::sync::mpsc::{Sender, channel};
