@@ -69,6 +69,9 @@ impl Meta {
     /// `hasDepLet`: a `let` that is not a `have` occurs.
     fn has_dep_let(&self, e: Expr) -> bool {
         let st = self.st_ref();
+        if st.ex.flags(e) & crate::expr::F_LET == 0 {
+            return false;
+        }
         let mut stack = vec![e];
         let mut seen = FxHashSet::default();
         while let Some(x) = stack.pop() {
