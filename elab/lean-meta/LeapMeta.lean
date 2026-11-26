@@ -154,6 +154,10 @@ def commandOptions (s : Command.State) : Options := s.scopes.head!.opts
 /-- `Command.Context.suppressElabErrors`. -/
 def commandSuppressElabErrors (ctx : @& Command.Context) : Bool := ctx.suppressElabErrors
 
+/-- The reference, macro scope and recursion depth a declaration elaborator inherits from its caller. -/
+def commandDeclarationContext (ctx : @& Command.Context) : Syntax × Nat × Nat :=
+  (ctx.ref, ctx.currMacroScope, ctx.currRecDepth)
+
 /-- The native elaborator's declaration name generator (`Core.State.auxDeclNGen`), which Lean code run on its behalf
 continues. -/
 @[extern "leap_aux_decl_ngen"] opaque auxDeclNGen : BaseIO DeclNameGenerator
@@ -1683,6 +1687,14 @@ def rewriteConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover 
     let config ← run.run { elaborator := ``Tactic.evalRewriteSeq, recover } |>.run' { goals }
     return (config.transparency, config.offsetCnstrs, config.occs)
 
+/-- Evaluate constructor's generated configuration elaborator in the calling tactic context. -/
+def constructorFirst (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover : Bool) :
+    IO (Out Bool) :=
+  runFrame s do
+    let run := Tactic.elabConstructorConfig cfg
+    let config ← run.run { elaborator := ``Tactic.evalConstructor, recover } |>.run' { goals }
+    return config.first
+
 def omegaConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover : Bool) :
     IO (Out (Bool × Bool × Bool × Bool)) :=
   runFrame s do
@@ -1709,6 +1721,20 @@ def runTerm (s : FrameSpec) (elabFn : Term.TermElab) (stx : Syntax) (expectedTyp
       | .internal id _ =>
         if (← read).errToSorry && id == abortTermExceptionId then Term.exceptionToSorry ex expectedType? else throw ex
     instantiateMVars e
+
+/-- Compile and run the sequence of a `by_elab` term in the active elaborator. -/
+unsafe def evalTermElabSequence : Term.TermElab := fun stx _ => do
+  let cmds : TSyntax `Lean.Parser.Term.doSeq := ⟨stx[1]⟩
+  (← Term.evalTerm (TermElabM Expr) (mkApp (Lean.mkConst ``TermElabM) (Lean.mkConst ``Expr))
+    (← `(do $cmds)))
+
+/-- Compile a `by_elab` lambda and apply it to the expected type. -/
+unsafe def evalTermElabFunction : Term.TermElab := fun value expectedType? => do
+  let expr := Lean.mkConst ``Expr
+  let type := Lean.mkForall `x .default (mkApp (Lean.mkConst ``Option) expr)
+    (mkApp (Lean.mkConst ``TermElabM) expr)
+  let action ← Term.evalTerm (Option Expr → TermElabM Expr) type value
+  action expectedType?
 
 /-- Control effects returned by a source-defined do element's handler. -/
 structure DoControlResult where
@@ -3675,6 +3701,9 @@ def nativeMetaTrace (ref : Syntax) (cls : Name) (msg : MessageData) (outcome sta
 def appendNativeMetaTraces (state : Core.State) (entries : Array TraceElem) : Core.State :=
   { state with traceState.traces := entries.foldl (·.push ·) state.traceState.traces }
 
+def appendNativeCommandTraces (state : Command.State) (entries : Array TraceElem) : Command.State :=
+  { state with traceState.traces := entries.foldl (·.push ·) state.traceState.traces }
+
 
 def flushNativeTraces (s : FrameSpec) (entries : Array TraceElem) : IO (Out Unit) :=
   runFrame s <| withOptions (fun _ => s.opts) do
@@ -4223,25 +4252,32 @@ private def usesExpr (acc : Uses) : IR.Expr → Uses
   | .reset _ x | .proj _ x | .uproj _ x | .sproj _ _ x | .box _ x | .unbox x | .isShared x => useVar acc x
   | .lit _ => acc
 
-/-- The variables `b` uses, positioned in the order it first uses them, after `acc`'s. -/
-private partial def usesBody (acc : Uses) : FnBody → Uses
-  | .vdecl _ _ e b => usesBody (usesExpr acc e) b
-  | .jdecl _ _ v b => usesBody (usesBody acc v) b
-  | .set x _ y b => usesBody (useArg (useVar acc x) y) b
-  | .setTag x _ b | .del x b | .inc x _ _ _ b | .dec x _ _ _ b => usesBody (useVar acc x) b
-  | .uset x _ y b | .sset x _ _ y _ b => usesBody (useVar (useVar acc x) y) b
+/-- The variables used by the body, in first-use order. The first pass excludes the
+reference-count operations whose positions in an increment or decrement run may vary. -/
+private partial def usesBody (includeRC : Bool) (acc : Uses) : FnBody → Uses
+  | .vdecl _ _ e b => usesBody includeRC (usesExpr acc e) b
+  | .jdecl _ _ v b => usesBody includeRC (usesBody includeRC acc v) b
+  | .set x _ y b => usesBody includeRC (useArg (useVar acc x) y) b
+  | .setTag x _ b | .del x b => usesBody includeRC (useVar acc x) b
+  | .inc x _ _ _ b | .dec x _ _ _ b =>
+    usesBody includeRC (if includeRC then useVar acc x else acc) b
+  | .uset x _ y b | .sset x _ _ y _ b => usesBody includeRC (useVar (useVar acc x) y) b
   | .case _ x _ cs => cs.foldl (init := useVar acc x) fun acc c => match c with
-    | .ctor _ b | .default b => usesBody acc b
+    | .ctor _ b | .default b => usesBody includeRC acc b
   | .ret a => useArg acc a
   | .jmp _ ys => ys.foldl useArg acc
   | .unreachable => acc
 
-/-- The positions of the parameters `xs` of a join point with body `v` that `v` uses, in the order it first uses
-them. A parameter it does not use (neither read nor released) cannot change what the code does. -/
+/-- Put a join point's parameters in first-use order. An increment or decrement must
+not determine the order of parameters also used by other instructions. -/
 private def paramOrder (xs : Array Param) (v : FnBody) : Array Nat :=
-  let uses := usesBody {} v
-  let used := (Array.range xs.size).filter fun i => uses.contains xs[i]!.x.idx
-  used.qsort fun i j => uses[xs[i]!.x.idx]! < uses[xs[j]!.x.idx]!
+  let uses := usesBody false {} v
+  let allUses := if xs.all (fun p => uses.contains p.x.idx) then uses else usesBody true {} v
+  let order := fun i =>
+    let x := xs[i]!.x.idx
+    (uses[x]?).getD (uses.size + allUses[x]!)
+  let used := (Array.range xs.size).filter fun i => allUses.contains xs[i]!.x.idx
+  used.qsort fun i j => order i < order j
 
 /-- `b` with each join point's used parameters in `paramOrder` of its canonical body, the jumps to it passing those
 alike (`perms`: the orders of the join points in scope). -/
@@ -4295,6 +4331,9 @@ private partial def sortRC : FnBody → FnBody
     | .default b => .default (sortRC b))
   | b => b
 
+private def canonParams (params : Array Param) : Array Param :=
+  params.mapIdx fun i param => { param with x := ⟨i + 1⟩ }
+
 end IRCanon
 
 /-- IR declaration `d` with its join points' used parameters ordered by first use, its variables numbered as
@@ -4303,8 +4342,8 @@ def canonIRDecl (d : IR.Decl) : IR.Decl :=
   match d with
   | .fdecl f xs ty b info =>
     match (IR.Decl.fdecl f xs ty (IRCanon.canonBody {} b) info).normalizeIds with
-    | .fdecl f xs ty b info => .fdecl f xs ty (IRCanon.sortRC b) info
+    | .fdecl f xs ty b info => .fdecl f (IRCanon.canonParams xs) ty (IRCanon.sortRC b) info
     | d => d
-  | d => d
+  | .extern f xs ty ext => .extern f (IRCanon.canonParams xs) ty ext
 
 end Leap
