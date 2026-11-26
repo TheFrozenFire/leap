@@ -176,7 +176,15 @@ PY
     # target/release.
     if (cd "$tree/elab" && cargo test --release -q --test checkpoints --no-run --target-dir target/fixtures &&
         ./native.sh target/fixtures/release/leap-elab) > "$d/build.log" 2>&1; then
-      (cd "$tree/elab" && cargo test --release --test checkpoints --target-dir target/fixtures -- ${1:+--exact} "$@") \
+      # The suite's temporary files (its fixture projects, and its run cache of a dependency snapshot per fixture module
+      # set, tens of GB) in a directory of its own, removed when the part ends or is stopped (run_part's limit), and
+      # before it starts after a part that was killed outright.
+      tmp=/tmp/leap-fixtures-part
+      rm -rf "$tmp"
+      mkdir "$tmp"
+      trap 'rm -rf "$tmp"' EXIT
+      trap 'exit 143' TERM INT HUP
+      (cd "$tree/elab" && TMPDIR=$tmp cargo test --release --test checkpoints --target-dir target/fixtures -- ${1:+--exact} "$@") \
         > "$out/fixtures.log" 2>&1 || true
       python3 - "$out/fixtures.log" "$d" <<'EOF'
 # libtest's output: each test's line (`test NAME ... ok` or FAILED), then a failed test's captured output under
