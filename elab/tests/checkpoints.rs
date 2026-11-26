@@ -1452,3 +1452,10 @@ fn macro_trace_messages_are_traced() {
 fn ctor_eq_reads_literals_of_a_reduced_type() {
     check_project(&[("CompPoly", include_str!("fixtures/ctor_eq_literal_reduced_type.lean"))]);
 }
+
+/// An eta argument for a left-out explicit parameter has a fresh name: a named argument's value refers to the outer
+/// local of the parameter's name.
+#[test]
+fn eta_arguments_take_fresh_names() {
+    check_project(&[("CompPoly", include_str!("fixtures/eta_arg_fresh_name.lean"))]);
+}
