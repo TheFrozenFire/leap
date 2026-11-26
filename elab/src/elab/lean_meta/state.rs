@@ -1029,6 +1029,14 @@ fn projection_counters<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (usize, usize) {
     (sync.expr_indices.reserve_base(exprs), sync.level_indices.reserve_base(levels))
 }
 
+/// Finish numbering the retained declarations, then switch the counters without changing their indices.
+pub(super) fn replace_projection_counters<C: Core>(rt: &mut Rt<MetaHost<C>>, counters: (usize, usize)) -> (usize, usize) {
+    let previous = projection_counters(rt);
+    rt.host.sync.expr_indices.next = counters.0;
+    rt.host.sync.level_indices.next = counters.1;
+    previous
+}
+
 /// An empty projection at the native depth, with the next indices available to Lean.
 fn empty_context<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
     let (exprs, levels) = projection_counters(rt);
@@ -1124,7 +1132,10 @@ fn at_engine_depth<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<(O, usize)> {
         Ok(current) => current as usize,
         Err(e) => { dec(m); return Err(e); }
     };
-    if current >= depth { return Ok((m, before)); }
+    if current >= depth {
+        rt.host.sync.depth = depth;
+        return Ok((m, before));
+    }
     let c = unsafe {
         let c = copy_ctor(m);
         dec(m);
