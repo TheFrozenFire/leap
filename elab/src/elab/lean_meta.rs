@@ -780,6 +780,8 @@ thread_local! {
     static IMPORTS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
     /// The file build's own modules, excluded from stock image extension entries even when loaded by `LeapMeta`.
     static BUILD_MODULES: std::cell::RefCell<rustc_hash::FxHashSet<String>> = std::cell::RefCell::new(Default::default());
+    /// The toolchain our stack built ([`toolchain_set`]), once read.
+    static TOOLCHAIN: std::cell::OnceCell<Option<std::rc::Rc<FxHashMap<String, DependencyImage>>>> = const { std::cell::OnceCell::new() };
     /// The modules the build's dependency set built, by module, whose images are made from their artifacts
     /// ([`artifact_image`]).
     static DEPENDENCY_IMAGES: std::cell::RefCell<rustc_hash::FxHashMap<String, DependencyImage>> = std::cell::RefCell::new(Default::default());
@@ -2465,8 +2467,16 @@ pub(crate) fn cache_dir() -> std::path::PathBuf {
 fn toolchain_images(path: &str) -> Vec<(String, std::path::PathBuf)> {
     let dir_of = |root: &str| path.split(':').map(std::path::Path::new).find(|d| d.join(root).with_extension("olean").exists())
         .unwrap_or_else(|| panic!("no {root}.olean on LEAP_LEAN_PATH {path}"));
-    let mut found = Vec::new();
-    for dir in [dir_of("Init"), dir_of("LeapMeta")] {
+    let mut found: Vec<(String, std::path::PathBuf)> = Vec::new();
+    // Our stack's toolchain is its set's, but for LeapMeta, on the path.
+    let dirs = match toolchain_set() {
+        Some(set) => {
+            found.extend(set.iter().filter(|(n, _)| toolchain_module(n)).map(|(n, d)| (n.clone(), d.path.clone())));
+            vec![dir_of("LeapMeta")]
+        }
+        None => vec![dir_of("Init"), dir_of("LeapMeta")],
+    };
+    for dir in dirs {
         let mut todo = vec![dir.to_path_buf()];
         while let Some(d) = todo.pop() {
             for e in std::fs::read_dir(&d).unwrap_or_else(|e| panic!("{}: {e}", d.display())).flatten() {
@@ -2510,7 +2520,7 @@ fn toolchain_library_path(path: &str, hashes: &mut lean_rt::native::HashCache, p
     let exe = std::env::current_exe().expect("this executable");
     let binary = hashes.file(&exe).unwrap_or_else(|e| panic!("{}: {e}", exe.display()));
     let images = toolchain_images(path).into_iter().map(|(name, p)| {
-        let hash = hashes.hash(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+        let hash = artifact_ir_hash(&name).unwrap_or_else(|| hashes.hash(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display())));
         (name, hash)
     });
     let key = lean_native::toolchain_key(&binary, images, profile);
@@ -2545,8 +2555,10 @@ pub fn native_env(args: &[String]) {
         let indirect = rt.not_from_ir().into_iter().collect();
         drop(rt);
         let roots: Vec<O> = names.iter().map(|n| mk_name(n)).collect();
-        let images = Images::imported(path.split(':').map(Into::into).collect(), &roots, &mut |_| None).unwrap_or_else(|e| panic!("loading the toolchain's images: {e}"));
-        lean_native::build_env(&images, profile, indirect, &cache.join("native"), &lib).unwrap_or_else(|e| panic!("{e}"));
+        let images = Images::imported(path.split(':').map(Into::into).collect(), &roots, &mut artifact_image).unwrap_or_else(|e| panic!("loading the toolchain's images: {e}"));
+        // An artifact's image is named by its artifact's hash, as the runtime names it.
+        let image_hash = |name: &str, p: &std::path::Path| artifact_ir_hash(name).map_or_else(|| lean_rt::native::image_hash(p).map_err(|e| e.to_string()), Ok);
+        lean_native::build_env(&images, &image_hash, profile, indirect, &cache.join("native"), &lib).unwrap_or_else(|e| panic!("{e}"));
     }
     lean_native::prune_libraries(dir, std::time::Duration::from_secs(3600));
 }
@@ -2584,7 +2596,13 @@ pub fn set_build_imports(names: &[String], build_modules: &[String], dependencie
 /// environment's. Its IR is the artifact's, but for the toolchain's modules, whose IR is the runtime's own program
 /// (stock's `.ir` on the search path), as Lean's executable links them.
 fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
-    let d = DEPENDENCY_IMAGES.with(|d| d.borrow().get(module).cloned())?;
+    let built = toolchain_set().and_then(|t| t.get(module).cloned());
+    let d = match (DEPENDENCY_IMAGES.with(|d| d.borrow().get(module).cloned()), built) {
+        (Some(d), Some(t)) if d.hash != t.hash => panic!("{module}: the dependency set's build ({}) is not the toolchain's ({})",
+            crate::artifact::hex(&d.hash), crate::artifact::hex(&t.hash)),
+        (Some(d), _) | (None, Some(d)) => d,
+        (None, None) => return None,
+    };
     let artifact = crate::artifact::Artifact::map(&d.path).unwrap_or_else(|e| panic!("{module}: {e}"));
     let (region, _) = map_entries(module, &artifact).unwrap_or_else(|e| panic!("{e}"));
     let arr = lean_rt::prims::array::mk_array;
@@ -2601,8 +2619,26 @@ fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
         lean_rt::region::Region { root: data, ..region }
     };
     let olean = [part(0), part(1), part(2)];
-    let ir = (!toolchain_module(module)).then(|| part(3));
+    let ir = artifact_ir(module).then(|| part(3));
     Some(lean_rt::images::Provided { ir, olean, path: d.path })
+}
+
+/// The toolchain our stack built, by module: `LEAP_TOOLCHAIN` names a dependency set of Lean core's modules, whose
+/// images, IR included, are made from their artifacts ([`artifact_image`]), and the native library is compiled from
+/// that IR (`native_env`), so the code run and the entries read are one build's. `None`: stock's toolchain, on
+/// `LEAP_LEAN_PATH`.
+fn toolchain_set() -> Option<std::rc::Rc<FxHashMap<String, DependencyImage>>> {
+    TOOLCHAIN.with(|t| t.get_or_init(|| {
+        let dir = std::env::var_os("LEAP_TOOLCHAIN")?;
+        let set = crate::build::deps::DependencySet::load(std::path::Path::new(&dir));
+        let data = set.module_data();
+        let images = set.modules.iter().zip(&data).map(|(m, d)| (m.header.module.clone(), DependencyImage {
+            path: m.path.clone(), hash: m.hash,
+            imports: m.header.direct.iter().map(|i| (i.module.clone(), i.public, i.all, i.meta)).collect(),
+            is_module: d.visibility["module"].as_bool().expect("a module's visibility header"),
+        })).collect();
+        Some(std::rc::Rc::new(images))
+    }).clone())
 }
 
 /// Whether `module`'s image takes its IR from its artifact ([`artifact_image`]).
@@ -2612,7 +2648,7 @@ pub(self) fn artifact_ir(module: &str) -> bool {
 
 /// The hash of the artifact whose IR is `module`'s image's.
 fn artifact_ir_hash(module: &str) -> Option<[u8; 32]> {
-    if toolchain_module(module) { return None; }
+    if toolchain_module(module) { return toolchain_set().and_then(|t| t.get(module).map(|d| d.hash)); }
     DEPENDENCY_IMAGES.with(|d| d.borrow().get(module).map(|d| d.hash))
 }
 
