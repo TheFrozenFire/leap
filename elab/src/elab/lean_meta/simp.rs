@@ -440,6 +440,14 @@ fn lean_config(cfg: &SimpCfg) -> O {
 }
 
 impl<C: Core> Elab<C> {
+    pub(crate) fn lean_simp_fvar_name(&mut self, x: u32) -> Name {
+        let local_name = self.m.local_name(self.m.lctx(), x);
+        let Some(mut meta) = super::Meta::enter(self) else { return local_name };
+        let host = &mut meta.rt.host;
+        let name = super::handles::fvar_name(host, x);
+        super::syntax::native_name(host, name.borrow().raw())
+    }
+
     pub(in crate::elab) fn elab_simp_config(
         &mut self, stx: &crate::syntax::Syntax, goals: &[u32], kind: crate::elab::simp_args::SimpKind,
     ) -> crate::meta::R<(SimpCfg, Option<LeanSimpOptions>)> {
