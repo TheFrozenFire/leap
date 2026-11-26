@@ -5,6 +5,8 @@ use crate::level::{LNode, Level, LevelStore, Levels};
 use crate::name::{Name, Names};
 use num_bigint::BigUint;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicPtr, Ordering};
 mod index;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,7 +228,7 @@ fn const_records(dir: &Path) -> &'static [u8] {
 struct ImportedConstants {
     bytes: &'static [u8],
     starts: Vec<usize>,
-    decoded: Box<[std::cell::OnceCell<Box<Const>>]>,
+    decoded: Box<[AtomicPtr<Const>]>,
 }
 
 impl ImportedConstants {
@@ -237,12 +239,43 @@ impl ImportedConstants {
             starts.push(r.1);
             read_const::<false>(&mut r);
         }
-        let decoded = (0..starts.len()).map(|_| std::cell::OnceCell::new()).collect();
+        let decoded = (0..starts.len()).map(|_| AtomicPtr::new(std::ptr::null_mut())).collect();
         Self { bytes, starts, decoded }
     }
 
     fn get(&self, i: usize) -> &Const {
-        self.decoded[i].get_or_init(|| Box::new(read_const::<true>(&mut R(self.bytes, self.starts[i]))))
+        let slot = &self.decoded[i];
+        let mut ptr = slot.load(Ordering::Acquire);
+        if ptr.is_null() {
+            ptr = self.decode(i, slot);
+        }
+        // SAFETY: slots publish a fully decoded constant and keep it alive for this cache's lifetime.
+        unsafe { &*ptr }
+    }
+
+    #[cold]
+    fn decode(&self, i: usize, slot: &AtomicPtr<Const>) -> *mut Const {
+        let decoded = Box::into_raw(Box::new(read_const::<true>(&mut R(self.bytes, self.starts[i]))));
+        match slot.compare_exchange(std::ptr::null_mut(), decoded, Ordering::Release, Ordering::Acquire) {
+            Ok(_) => decoded,
+            Err(published) => {
+                // SAFETY: this decoding was never published and the allocation belongs to this call.
+                drop(unsafe { Box::from_raw(decoded) });
+                published
+            }
+        }
+    }
+}
+
+impl Drop for ImportedConstants {
+    fn drop(&mut self) {
+        for slot in &mut self.decoded {
+            let ptr = *slot.get_mut();
+            if !ptr.is_null() {
+                // SAFETY: the cache owns every published allocation and its final owner is releasing it.
+                drop(unsafe { Box::from_raw(ptr) });
+            }
+        }
     }
 }
 
@@ -256,7 +289,7 @@ pub(crate) struct Walk {
 }
 
 pub struct Env {
-    imported: ImportedConstants,
+    imported: Arc<ImportedConstants>,
     consts: Vec<Const>,
     /// The constant of each name id, `u32::MAX` for names without one: the snapshot's, mapped, then those
     /// [`Env::push`] adds.
@@ -288,7 +321,7 @@ impl Env {
             }
             index.set(c.name.0 as usize, i as u32);
         }
-        Env { imported: ImportedConstants::default(), consts, index, wf: Default::default(), structural: Default::default(), revisions: Vec::new(), revision: 0, last_walk: None, repeated }
+        Env { imported: Arc::default(), consts, index, wf: Default::default(), structural: Default::default(), revisions: Vec::new(), revision: 0, last_walk: None, repeated }
     }
     /// Add a constant, after the environment's; its terms must outlive the declaration (persisted). Its
     /// position among the constants is returned.
@@ -950,7 +983,7 @@ pub fn load(dir: &Path) -> (Store, Env, u64) {
     // that may be there.
     ex.base_limits = [env_names, lv.len() as u32, lv.list_len() as u32, ex.bignats.len() as u32, ex.strs.len() as u32];
     let stamp = u64::from_le_bytes(std::fs::read(dir.join("stamp.bin")).expect("stamp.bin").try_into().expect("stamp"));
-    let env = Env { imported: ImportedConstants::read(const_records(dir)), consts: Vec::new(), index: crate::name::MapVec::of_file(&dir.join("const_index.bin")), wf: read_wf(dir).expect("wf.bin").into(), structural: read_structural(dir).expect("structural.bin").into(), revisions: Vec::new(), revision: 0, last_walk: None, repeated: Default::default() };
+    let env = Env { imported: Arc::new(ImportedConstants::read(const_records(dir))), consts: Vec::new(), index: crate::name::MapVec::of_file(&dir.join("const_index.bin")), wf: read_wf(dir).expect("wf.bin").into(), structural: read_structural(dir).expect("structural.bin").into(), revisions: Vec::new(), revision: 0, last_walk: None, repeated: Default::default() };
     (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default() }, env, stamp)
 }
 
@@ -1136,9 +1169,14 @@ mod structural_source_tests {
         for decl in &cs { write_const(&mut wire, decl); }
         let base = ImportedConstants::read(wire.0.leak());
         assert_eq!(base.starts.len(), cs.len());
-        assert!(base.decoded.iter().all(|cell| cell.get().is_none()));
+        assert!(base.decoded.iter().all(|cell| cell.load(Ordering::Relaxed).is_null()));
         for i in (0..cs.len()).rev() {
-            assert!(base.decoded[i].get().is_none());
+            assert!(base.decoded[i].load(Ordering::Relaxed).is_null());
+            std::thread::scope(|scope| {
+                let reader = scope.spawn(|| base.get(i));
+                let decoded = base.get(i);
+                assert!(std::ptr::eq(reader.join().unwrap(), decoded));
+            });
             let mut encoded = W(Vec::new());
             write_const(&mut encoded, base.get(i));
             let end = base.starts.get(i + 1).copied().unwrap_or(base.bytes.len());
