@@ -252,17 +252,17 @@ fn encode_state<C: Core>(rt: &mut Rt<H<C>>, inp: O, st: &St) -> R<O> {
 /// Read `ParserState` `s` (consumed) into `st`: its stack, precedence, position and errors.
 fn decode_state<C: Core>(rt: &mut Rt<H<C>>, s: O, st: &mut St) -> R<()> {
     let fs = rt.host.parsing_fns;
-    let parts = call(rt, fs.state_parts, &[s as u64])?;
+    let parts = State(call(rt, fs.state_parts, &[s as u64])?);
     unsafe {
-        let (stack, rest) = (ctor_get(parts, 0), ctor_get(parts, 1));
+        let (stack, rest) = (ctor_get(parts.0, 0), ctor_get(parts.0, 1));
         let (lhs, rest) = (ctor_get(rest, 0), ctor_get(rest, 1));
         let (pos, rest) = (ctor_get(rest, 0), ctor_get(rest, 1));
         let (err, recovered) = (ctor_get(rest, 0), ctor_get(rest, 1));
         let raw = ctor_get(stack, 0);
         st.stack = (0..array_size(raw)).map(|i| decode_stx(&mut rt.host, array_get(raw, i))).collect::<R<_>>()?;
         st.drop = nat(ctor_get(stack, 1))?;
-        st.lhs_prec = nat(lhs)? as u32;
-        st.pos = nat(pos)? as u32;
+        st.lhs_prec = nat(lhs)?;
+        st.pos = nat(pos)?;
         st.err = if is_scalar(err) { None } else { Some(decode_error(&mut rt.host, ctor_get(err, 0))?) };
         st.recovered = (0..array_size(recovered))
             .map(|i| {
@@ -273,49 +273,45 @@ fn decode_state<C: Core>(rt: &mut Rt<H<C>>, s: O, st: &mut St) -> R<()> {
                 let raw = ctor_get(stack, 0);
                 at.stack = (0..array_size(raw)).map(|i| decode_stx(&mut rt.host, array_get(raw, i))).collect::<R<_>>()?;
                 at.drop = nat(ctor_get(stack, 1))?;
-                Ok((nat(ctor_get(r, 0))? as u32, at.last_trailing(), decode_error(&mut rt.host, e)?))
+                Ok((nat(ctor_get(r, 0))?, at.last_trailing(), decode_error(&mut rt.host, e)?))
             })
             .collect::<R<_>>()?;
     }
-    dec(parts);
     Ok(())
 }
 
 // `nativeParserFn (id) (c) (s)`: run native parser `id` in the context Lean code gives, on its input.
 fn native_parser_fn_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let fs = rt.host.parsing_fns;
-    let id = nat(a[0] as O)? as u32;
+    let id = nat(a[0] as O)?;
     let Some(&native) = rt.host.parsing.native.last() else {
         return trap("a native parser outside of a parsing call");
     };
     inc(a[1] as O);
-    let parts = call(rt, fs.context_parts, &[a[1]])?;
+    let parts = State(call(rt, fs.context_parts, &[a[1]])?);
     let (input, file, cc, tokens) = unsafe {
-        let rest = ctor_get(parts, 1);
+        let rest = ctor_get(parts.0, 1);
         let rest2 = ctor_get(rest, 1);
-        (str_ref(ctor_get(parts, 0)).to_string(), str_ref(ctor_get(rest, 0)).to_string(), ctor_get(rest2, 0), ctor_get(rest2, 1))
+        (str_ref(ctor_get(parts.0, 0)).to_string(), str_ref(ctor_get(rest, 0)).to_string(), ctor_get(rest2, 0), ctor_get(rest2, 1))
     };
     let Some((_, ctx)) = rt.host.parsing.ctxs.iter().rev().find(|(trie, _)| trie.0 == tokens) else {
-        dec(parts);
         return trap("a native parser called with an unknown token table");
     };
     let mut ctx = ctx.clone();
     inc(cc);
-    let ccp = call(rt, fs.cacheable_parts, &[cc as u64])?;
+    let ccp = State(call(rt, fs.cacheable_parts, &[cc as u64])?);
     unsafe {
-        let r1 = ctor_get(ccp, 1);
+        let r1 = ctor_get(ccp.0, 1);
         let r2 = ctor_get(r1, 1);
         let r3 = ctor_get(r2, 1);
-        ctx.prec = nat(ctor_get(ccp, 0))? as u32;
-        ctx.quot_depth = nat(ctor_get(r1, 0))? as u32;
+        ctx.prec = nat(ctor_get(ccp.0, 0))?;
+        ctx.quot_depth = nat(ctor_get(r1, 0))?;
         ctx.suppress_inside_quot = unbx(ctor_get(r2, 0)) != 0;
         let sp = ctor_get(r3, 0);
-        ctx.saved_pos = if is_scalar(sp) { None } else { Some(nat(ctor_get(sp, 0))? as u32) };
+        ctx.saved_pos = if is_scalar(sp) { None } else { Some(nat(ctor_get(sp, 0))?) };
         let f = ctor_get(r3, 1);
         ctx.forbidden = Rc::new((0..array_size(f)).map(|i| Rc::from(str_ref(array_get(f, i)))).collect());
     }
-    dec(ccp);
-    dec(parts);
     let mut st = St::new(input.len(), 0);
     inc(a[2] as O);
     decode_state(rt, a[2] as O, &mut st)?;
@@ -328,8 +324,8 @@ fn native_parser_fn_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(r as u64)
 }
 
-fn nat(o: O) -> R<usize> {
-    if is_scalar(o) { Ok(unbx(o)) } else { trap("a position or count beyond a machine word") }
+fn nat<T: TryFrom<u64>>(o: O) -> R<T> {
+    super::nat(o, "parser position or count out of range")
 }
 fn pair(a: O, b: O) -> O {
     unsafe {
@@ -417,20 +413,6 @@ pub(super) fn encode_info(inp: O, i: Info) -> O {
         }
     }
 }
-fn decode_info(o: O) -> R<Info> {
-    if is_scalar(o) {
-        return Ok(Info::None);
-    }
-    unsafe {
-        if tag(o) == 0 {
-            let (l, t) = (ctor_get(o, 0), ctor_get(o, 2));
-            Ok(Info::Orig { lead: nat(ctor_get(l, 1))? as u32, pos: nat(ctor_get(o, 1))? as u32, trail: nat(ctor_get(t, 2))? as u32, end: nat(ctor_get(o, 3))? as u32 })
-        } else {
-            Ok(Info::Synth { pos: nat(ctor_get(o, 0))? as u32, end: nat(ctor_get(o, 1))? as u32, canonical: *ctor_scalar(o, 2, 0) != 0 })
-        }
-    }
-}
-
 /// `Syntax`: `missing`, `node` (info, kind, args), `atom` (info, val), `ident` (info, rawVal, val, preresolved).
 pub(super) fn encode_stx<C: Core>(h: &mut H<C>, inp: O, s: &Stx) -> O {
     unsafe {
@@ -500,7 +482,7 @@ pub(super) fn decode_stx<C: Core>(h: &mut H<C>, o: O) -> R<Stx> {
         return Ok(Stx::Missing);
     }
     unsafe {
-        let info = decode_info(ctor_get(o, 0))?;
+        let info = super::syntax::info_of_lean(ctor_get(o, 0))?;
         Ok(match tag(o) {
             1 => {
                 let args = ctor_get(o, 2);
@@ -527,7 +509,7 @@ pub(super) fn decode_stx<C: Core>(h: &mut H<C>, o: O) -> R<Stx> {
                     });
                     l = ctor_get(l, 1);
                 }
-                Stx::Ident(info, (nat(ctor_get(raw, 1))? as u32, nat(ctor_get(raw, 2))? as u32), native_name(h, ctor_get(o, 2)), pre)
+                Stx::Ident(info, (nat(ctor_get(raw, 1))?, nat(ctor_get(raw, 2))?), native_name(h, ctor_get(o, 2)), pre)
             }
             t => return trap(format!("syntax with tag {t}")),
         })
