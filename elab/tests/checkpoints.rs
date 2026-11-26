@@ -1295,3 +1295,10 @@ fn by_cases_refines_with_implicit_lambda() {
     check_project(&[("CompPoly", include_str!("fixtures/by_cases_implicit_lambda.lean"))]);
 }
 
+/// `isDefEq`'s offset check looks at the right side only when the left is an offset or a numeral: the instance check
+/// of an `Add.add` whose instance waits on the search's own instance problem would throw `isDefEqStuck` there, and
+/// type class resolution then report the problem stuck.
+#[test]
+fn offset_check_leaves_the_right_side_alone() {
+    check_project(&[("CompPoly", include_str!("fixtures/offset_stuck_instance.lean"))]);
+}
