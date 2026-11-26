@@ -82,15 +82,25 @@ impl<C: Core> Elab<C> {
         let mut star = false;
         let mut args = Vec::with_capacity(items.len());
         for it in items {
-            // `elabSimpArg`: at the argument, an error logged and the argument dropped under `recover`.
+            // `elabSimpArg`: at the argument, an error logged and the argument dropped under `recover`. Its
+            // `try … catch` is `TacticM`'s, which restores the state before the handler (`tryCatchRestore`): the
+            // messages the failed elaboration logged go with it. A runtime error is not caught.
             let el = erase_local || star;
-            let r = self.with_ref(it, |me| match me.elab_simp_arg(ctx, it, el, kind) {
-                Ok(r) => Ok(r),
-                Err(ex) if me.tactic_recover => {
-                    me.log_exception(&ex)?;
-                    Ok(SimpArgResult::None)
+            let r = self.with_ref(it, |me| {
+                let (saved, lctx) = (me.save_elab(), me.m.lctx());
+                match me.elab_simp_arg(ctx, it, el, kind) {
+                    Ok(r) => Ok(r),
+                    Err(ex) if ex.is_runtime() => Err(ex),
+                    Err(ex) => {
+                        me.restore_elab(&saved);
+                        me.m.set_lctx(lctx);
+                        if !me.tactic_recover {
+                            return Err(ex);
+                        }
+                        me.log_exception(&ex)?;
+                        Ok(SimpArgResult::None)
+                    }
                 }
-                Err(ex) => Err(ex),
             })?;
             star = !ignore_star && (star || matches!(r, SimpArgResult::Star));
             args.push((it.clone(), r));

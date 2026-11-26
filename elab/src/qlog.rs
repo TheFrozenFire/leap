@@ -1494,6 +1494,7 @@ fn run_query(c: &mut Meta, q: &Query, logged: Res, changes: Vec<Change>, lens: &
     m.opts.set_defeq_options_key(q.opts);
     m.opts.canon_instances = q.cfg & (1 << 32) == 0;
     m.depth = q.depth;
+    m.native_mctx_scopes.clear();
     m.allow_level_assign = q.allow_level_assign;
     m.lctx = q.lctx;
     m.synth.pending_depth = q.pending_depth;

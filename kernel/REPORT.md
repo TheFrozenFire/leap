@@ -84,6 +84,10 @@ The acceptance-to-model refinement must distinguish installed entries from check
 
 `tests/lean-deviations/` holds inputs where this checker deliberately differs from Lean's kernel. Theorems are opaque to reduction, so a recursor whose major premise is a theorem does not reduce: `opaque-theorem-major.ndjson.gz`, the gate of Lean 4.35's `tests/elab/kernel_is_prop_issue.lean` (source `Gate.lean`): Lean's kernel converts `GateP` and `GateQ` by unfolding the elaborator-abstracted proof `Issue.gateB._proof_1` to `Acc.intro …` for iota and accepts `Issue.gateT`, which this checker rejects.
 
+The checker bounds its evaluation depth by a fixed limit (`DEPTH_LIMIT` in `src/nbe.rs`), not by Lean's `maxRecDepth` option. Lean 4.35's `tests/elab/kernelMaxRecDepth.lean` expects `(kernel) deep recursion detected` for a definition nested 8000 deep under `maxRecDepth 256`; this checker accepts it. That is a difference in resource limits, not in typing.
+
+The checker checks every declaration it is given: Lean's `debug.skipKernelTC` option has no counterpart, so Lean 4.35's `tests/elab/kernelProjSname.lean`, which installs a declaration unchecked under that option, does not carry over.
+
 The suite passes all 830 cases. The unit tests (44) cover the JSON reader, the ingest fast path against the general reader, the hash table, the pinned arithmetic references, and finite-model checks of inference and conversion.
 
 On the suite without the slices, sokonanoda (revision `9a021b6`, with the Arena's flags) passes 714 of 828. It accepts 81 inputs that must be rejected: 58 con-leche fixtures, among them recursors with a K flag their inductive does not admit, swapped or missing recursor rules and large elimination from a nested Prop inductive, and 23 soundness witnesses, mostly counterfeit or redefined axioms and `False`, which its all-axioms mode admits. It exits with an internal error on 12 inputs, among them forged Nat and String literal packages.

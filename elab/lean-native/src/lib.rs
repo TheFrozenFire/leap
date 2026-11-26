@@ -33,8 +33,9 @@ pub fn toolchain_key<S: AsRef<str>>(binary: &[u8], modules: impl IntoIterator<It
 /// (`Rt::native_ran`), the hot functions ([`HOT`]) placed together otherwise, the modules' calls of one another's
 /// functions direct (`emit::exported`). Each module's object file is kept in `dir/objects` by the hash of this compiler
 /// and of its LLVM IR, so a module is compiled again only when what it compiles to changes. Says on stderr what it
-/// compiled.
-pub fn build_env(images: &Images, profile: bool, indirect: rustc_hash::FxHashSet<String>, dir: &Path, lib: &Path) -> Result<(), String> {
+/// compiled. `image_hash` names each module's image (its name and file) as the runtime loading the library does.
+pub fn build_env(images: &Images, image_hash: &dyn Fn(&str, &Path) -> Result<[u8; 32], String>, profile: bool, indirect: rustc_hash::FxHashSet<String>,
+                 dir: &Path, lib: &Path) -> Result<(), String> {
     let objects_dir = dir.join("objects");
     let work = dir.join("work");
     std::fs::create_dir_all(&objects_dir).map_err(|e| e.to_string())?;
@@ -53,7 +54,7 @@ pub fn build_env(images: &Images, profile: bool, indirect: rustc_hash::FxHashSet
     let mut symbols = Vec::new();
     let mut jobs = Vec::new();
     for (name, n, path, image, decls) in &modules {
-        let image_hash = lean_rt::native::image_hash(path).map_err(|e| format!("{name}: {e}"))?;
+        let image_hash = image_hash(name, path).map_err(|e| format!("{name}: {e}"))?;
         // A module's object depends on the functions of the others it calls directly: it is kept by its LLVM IR.
         let symbol = format!("leap_desc_{}", hex(&blake3::hash(name.as_bytes()).as_bytes()[..16]));
         let ll_text = emit::emit_module(*n, &image_hash, emit::Source::Image(image.0, image.1), decls, &symbol, &layout);
