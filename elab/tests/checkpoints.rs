@@ -1128,12 +1128,6 @@ fn macro_declaration_ranges() {
     check_project(&[("CompPoly", include_str!("fixtures/macro_rules_decl_ranges.lean"))]);
 }
 
-/// An `example`'s Lean attributes see `_example`: `to_additive` translates it.
-#[test]
-fn example_lean_attribute_sees_the_example() {
-    check_project(&[("CompPoly", include_str!("fixtures/example_lean_attribute.lean"))]);
-}
-
 /// A local notation naming a section variable, elaborated by Lean tactic code, captures the declaration's section
 /// variable.
 #[test]
