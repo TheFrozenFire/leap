@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """spend.py [DAY]: the Boat spend of UTC day DAY (YYYY-MM-DD, by default today so far) per VM and per role, with the
-pool VMs' idle hours, into ~/code/leap-scratch/spend/DAY.{md,json}, and today's also into the dashboard's site
-(current/spend.{md,json}). Each VM's dollars and hours are Boat's (`boat usage` over the day). Its role is the pool's
-(pool.tsv), the worker it belongs to (WORKER-RULES.md's 'VMs:' line), kernel (named leap-kernel-* or seeded for
+pool VMs' idle hours, led by the day before's total and split per group, into ~/code/leap-scratch/spend/DAY.{md,json},
+and today's also into the dashboard's site (current/spend.{md,json}). Each VM's dollars and hours are Boat's (`boat
+usage` over the day). Its role is the pool's (pool.tsv), the worker it belongs to (WORKER-RULES.md's 'VMs:' line), kernel (named leap-kernel-* or seeded for
 the kernel, remote/kernel-seed-ID.log) or other. Idle hours, of pool and kernel VMs, are billed hours without a slot
 leased (leases.log). The VMs counted are those Boat lists, those an earlier run saw (spend/vms.tsv) and those
 leased that day. A deleted VM's usage often can't be read: a finished day's 'unread' group is Boat's wallet total
@@ -105,7 +105,13 @@ if span >= 24 and wallet is not None and wallet > counted:
     groups['unread'] = {'hours': 0.0, 'dollars': wallet - counted, 'idleHours': 0.0}
 total = max(counted, wallet or 0) if span >= 24 else counted
 so_far = f', ${total / span * 24:.2f}/day at this rate' if span < 24 else ''
-md = [f'# Boat spend, {day}', '', f'UTC, {span:.1f} h. Total ${total:.2f}{so_far}.', '',
+md = [f'# Boat spend, {day}', '']
+before = OUT / f'{day - datetime.timedelta(days=1)}.json'
+if before.exists():
+    y = json.loads(before.read_text())
+    split = ', '.join(f"{g} ${v['dollars']:.2f}" for g, v in sorted(y['groups'].items(), key=lambda x: -x[1]['dollars']))
+    md += [f"Day before ({y['day']}): ${y['total']:.2f} ({split}).", '']
+md += [f'UTC, {span:.1f} h. Total ${total:.2f}{so_far}.', '',
       '| group | VMs | VM-hours | idle hours | $ |', '| --- | ---: | ---: | ---: | ---: |']
 md += [f"| {g} | {sum(r['role'].split()[0] == g for r in rows)} | {v['hours']:.1f} | "
        f"{v['idleHours']:.1f} | {v['dollars']:.2f} |" for g, v in sorted(groups.items(), key=lambda x: -x[1]['dollars'])]
