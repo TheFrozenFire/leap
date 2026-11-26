@@ -1,23 +1,35 @@
 #!/usr/bin/env bash
-# deps-sets.sh SHA: the projects' dependency sets made again with revision SHA's elaborator and published into the shared
-# data's working copy (deps-publish.sh), for a landing that changes the artifact format (land runs it under
-# shared-write): the dependency lane's chain of the parts the sets need (toolchain, core, mathlib, compstark-deps; no
-# boards), in a worktree at SHA, into ~/code/leap-scratch/validate-deps/sets-SHORT.
+# deps-sets.sh SHA OUT: the projects' dependency sets made with revision SHA's elaborator, for a landing that changes the
+# artifact format (land runs it before its guard): the dependency lane's chain of the parts the sets need (toolchain,
+# core, mathlib, compstark-deps; no boards), in a worktree at SHA, into OUT (a directory under
+# ~/code/leap-scratch/validate-deps), resuming the parts an earlier run into OUT completed. OUT/deps then holds the sets
+# as the shared data's deps directory does (deps-lib.sh's deps_sets, links to OUT/PART/set), which the guard reads and
+# deps-publish.sh OUT publishes. Exits nonzero unless every part completed.
 set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
 source "$REMOTE_DIR/deps-lib.sh"
 sha=$(git -C "$HOME/code/leap" rev-parse --verify "$1^{commit}")
+mkdir -p "$2"
+out=$(cd "$2" && pwd)
+if [ -e "$out/revision" ] && [ "$(cat "$out/revision")" != "$sha" ]; then
+  echo "deps-sets.sh: $out already belongs to a different revision" >&2
+  exit 1
+fi
 tree=$(mktemp -d /tmp/deps-sets.XXXXXX)
 git -C "$HOME/code/leap" worktree add -q --detach "$tree" "$sha"
 trap 'git -C "$HOME/code/leap" worktree remove --force "$tree"' EXIT
-out=$HOME/code/leap-scratch/validate-deps/sets-${sha:0:9}
-mkdir -p "$out"
 printf '%s\n' "$sha" > "$out/revision"
-printf '%s\n' toolchain core mathlib compstark-deps > "$out/parts.txt"
+parts=(toolchain core mathlib compstark-deps)
+printf '%s\n' "${parts[@]}" > "$out/parts.txt"
 rm -f "$out"/*.ended
-part toolchain '' REMOTE_EXCLUSIVE=1
-part core '' REMOTE_EXCLUSIVE=1
-part mathlib toolchain REMOTE_TYPE=xlarge "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib"
-part compstark-deps mathlib REMOTE_TYPE=xlarge
-"$REMOTE_DIR/deps-publish.sh" "$out"
-rm -rf "$out/checkpoints"
+part toolchain '' REMOTE_EXCLUSIVE=1 &
+part core '' REMOTE_EXCLUSIVE=1 &
+part mathlib toolchain REMOTE_TYPE=xlarge "REMOTE_DEPS_CHECKPOINT=$out/checkpoints/mathlib" &
+part compstark-deps mathlib REMOTE_TYPE=xlarge &
+wait
+for p in "${parts[@]}"; do
+  [ -e "$out/$p.done" ] || { echo "deps-sets.sh: part $p did not complete; its log: $out/$p.remote.log" >&2; exit 1; }
+done
+rm -rf "$out/checkpoints" "$out/deps"
+mkdir "$out/deps"
+deps_sets | while read -r p part; do ln -s "../$part/set" "$out/deps/$p"; done

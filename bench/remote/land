@@ -9,7 +9,9 @@
 # landings, and its bisector names the commit behind a regression.
 # When the landing changes the module exports' format (export-format.py), re-exports them and rebuilds the four shared
 # snapshots (export-snapshots.sh); otherwise, when it changes the snapshot's data types, rebuilds the snapshots whole
-# from the published exports (snap-rebuild.sh); in both cases with the landed elaborator, before returning. Needs a clean checkout: the guard sees what the checkout has,
+# from the published exports (snap-rebuild.sh); in both cases with the landed elaborator, before returning. When it
+# changes the module artifacts' format (artifact-format.py), makes the projects' dependency sets with the candidate
+# before the guard (deps-sets.sh, hours), which the guard's builds read, and publishes them after the push. Needs a clean checkout: the guard sees what the checkout has,
 # the push only what is committed. Exits nonzero, saying why, on a merge conflict, a failed check or
 # a push rejected for another reason.
 # The whole script is one compound command, which bash reads in full before running it: an update of this file
@@ -45,8 +47,16 @@ check() {
   "$remote/remote-run" true || { echo "land: the merged tree does not build (above); fix it and run land again" >&2; exit 1; }
 }
 guard() {
-  "$PWD/bench/file-build/guards.sh" "$checked" ||
+  "$PWD/bench/file-build/guards.sh" "$checked" "$deps" ||
     { echo "land: the compatibility guard failed (above)" >&2; exit 1; }
+}
+# sets SHA: the dependency sets made with SHA's elaborator (deps-sets.sh) into $staged, on the pool (the mathlib parts
+# need its xlarge VMs and the deps VM, not the caller's), resuming an earlier land's run of the same revision.
+sets() {
+  staged=$HOME/code/leap-scratch/validate-deps/land-${1:0:9}
+  echo "land: $(git rev-parse --short "$1") changes the module artifacts' format; making the projects' dependency sets with it first, which takes hours: $staged" >&2
+  env -u REMOTE_VM "$remote/deps-sets.sh" "$1" "$staged" ||
+    { echo "land: making the dependency sets failed (above); run land again to resume it" >&2; exit 1; }
 }
 # tests_regressions: after the candidate's tests failed, its failing tests run on the main head it merged (a worktree
 # of its own); land fails on a test that passes there or does not exist there, and warns of those failing there too,
@@ -91,6 +101,13 @@ free=$(source "$remote/lib.sh" && vm_ssh_config "$REMOTE_VM" > /dev/null && vm_s
 [ "$free" -ge 30 ] || { echo "land: $REMOTE_VM has $free GB of disk free, below the 30 GB a landing needs: $free_disk" >&2; exit 1; }
 merge
 check
+# The guard's builds read the published dependency sets, or, for a landing that changes their format, the sets made
+# with the candidate.
+staged= deps=$HOME/code/leap-scratch/deps
+if python3 -B "$remote/artifact-format.py" changed "$checked" HEAD; then
+  sets "$(git rev-parse HEAD)"
+  deps=$staged/deps
+fi
 guard
 (cd elab && "$remote/remote-run" cargo test --release --lib --bins > "$tests_log" 2>&1) || tests_regressions || exit 1
 while ! git push -q origin HEAD:main 2> "$err"; do
@@ -122,12 +139,14 @@ elif git diff --name-only "$checked" "$landed" | grep -qxF -f <(python3 -B "$rem
     { echo "land: the snapshot rebuild failed (above); run bench/remote/shared-write bench/remote/snap-rebuild.sh $landed again" >&2; exit 1; }
 fi
 # A landing that changes the module artifacts' format (artifact-format.py) leaves the published dependency sets
-# unreadable to the landed elaborator: the sets are made again with it (deps-sets.sh: the dependency lane's core, lean,
-# mathlib and compstark-deps parts, some hours) and published under shared-write before land returns.
-if python3 -B "$remote/artifact-format.py" changed "$checked" "$landed"; then
-  echo "land: ${landed:0:12} changes the module artifacts' format; making the projects' dependency sets again with it (hours)" >&2
-  "$remote/shared-write" "$remote/deps-sets.sh" "$landed" ||
-    { echo "land: the dependency sets' rebuild failed (above); run bench/remote/shared-write bench/remote/deps-sets.sh $landed again" >&2; exit 1; }
+# unreadable to the landed elaborator: the sets made before the guard are published under shared-write before land
+# returns, or, when a merge of main since changed the format again, sets made with the landed revision.
+if [ -n "$staged" ]; then
+  if python3 -B "$remote/artifact-format.py" changed "$(cat "$staged/revision")" "$landed"; then
+    sets "$landed"
+  fi
+  "$remote/shared-write" "$remote/deps-publish.sh" "$staged" ||
+    { echo "land: publishing the dependency sets failed (above); run bench/remote/shared-write bench/remote/deps-publish.sh $staged" >&2; exit 1; }
 fi
 exit
 }

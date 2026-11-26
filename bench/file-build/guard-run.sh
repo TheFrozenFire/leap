@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# guard-run.sh OUT BASE KEY [TEST...]: the landing guard's builds of this checkout on one VM: each project's guard modules
-# with their import closures, Lean core's guard modules with theirs, and the Lean-test sample (guards.sh chooses it:
-# test files under lean4-src/tests). The sample's results on BASE, the main the checkout merged, depend only on KEY
+# guard-run.sh OUT BASE KEY DEPS [TEST...]: the landing guard's builds of this checkout on one VM, over the dependency sets
+# in DEPS (guards.sh's): each project's guard modules with their import closures, Lean core's guard modules with theirs,
+# and the Lean-test sample (guards.sh chooses it: test files under lean4-src/tests). The sample's results on BASE, the main the checkout merged, depend only on KEY
 # (guards.sh's: BASE, the shared data's generation, the test runner and the sample), so they are kept in
 # ~/code/leap-scratch/guard-reference/KEY (remote-run's REMOTE_INPUT brings them to the VM), and BASE is built here only
 # when they are not.
 set -euo pipefail
 shopt -s inherit_errexit
-out=$1 base=$2 refkey=$3
-shift 3
+out=$1 base=$2 refkey=$3 deps=$4
+shift 4
 tests=("$@")
 tree=$PWD
 here=$tree/bench/file-build
@@ -26,20 +26,30 @@ while IFS='=' read -r name _; do
 done < <(env)
 mkdir -p "$out"
 
-# An export-format landing reads the stock export of the same pinned objects in its own format: the published files
-# when theirs matches, the job's scratch view of them otherwise.
+# The shared data this checkout's builds read: the published files, but for the dependency sets, DEPS, and for an
+# export-format landing the stock export of the same pinned objects in its own format; a scratch view of the job's
+# when either differs.
 guard_inputs() {
   local checkout=$1 side=$2 want have project envdir
   want=$(python3 "$checkout/bench/remote/export-format.py" rev HEAD)
   have=$(python3 "$checkout/bench/remote/export-format.py" published "$scratch")
-  if [ "$want" = "$have" ]; then
+  if [ "$want" = "$have" ] && [ "$deps" = "$scratch/deps" ]; then
     printf '%s\n' "$scratch"
     return
   fi
   local view=$work/$side-inputs exporter=$checkout/bench/term-elab/export paths
   local -a roots
+  mkdir -p "$view"
+  for paths in "$scratch"/*; do
+    case ${paths##*/} in deps | verif-elab) ;; *) ln -s "$paths" "$view/" ;; esac
+  done
+  ln -s "$deps" "$view/deps"
+  if [ "$want" = "$have" ]; then
+    ln -s "$scratch/verif-elab" "$view/"
+    printf '%s\n' "$view"
+    return
+  fi
   mkdir -p "$view/verif-elab"
-  for paths in projects aeneas-lib parse heavy-run deps; do ln -s "$scratch/$paths" "$view/"; done
   if [ "${want%/*}" != "${have%/*}" ]; then (cd "$exporter" && lake build -q leapexport) >&2; fi
   for project in comppoly compstark aeneas; do
     envdir=$view/verif-elab/$project-env
@@ -84,7 +94,7 @@ for f in summary.json build/status.jsonl; do [ ! -e "$work/dependencies/$f" ] ||
 # here.
 if [ "${#tests[@]}" -gt 0 ]; then
   echo "guards: ${#tests[@]} Lean tests"
-  python3 -B "$tree/bench/lean-tests/run.py" build "$out/lean-tests" 0/1 "${tests[@]}" > "$out/lean-tests.log" 2>&1 || true
+  SCRATCH=$inputs python3 -B "$tree/bench/lean-tests/run.py" build "$out/lean-tests" 0/1 "${tests[@]}" > "$out/lean-tests.log" 2>&1 || true
   reference=$scratch/guard-reference/$refkey
   if [ ! -e "$reference/complete" ]; then
     if ! git cat-file -e "$base^{commit}" 2>/dev/null; then git fetch -q origin "$base"; fi
