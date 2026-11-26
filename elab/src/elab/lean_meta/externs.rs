@@ -84,8 +84,8 @@ mod tests {
         im.load(&["Init", "Std", "Lean"].map(mk_name), &mut |_| None).expect("Lean's images");
         // Each extern's symbols, each constant's `ConstantInfo` tag, and the symbols Lean code exports.
         let (mut externs, mut kinds, mut exported) = (FxHashMap::default(), FxHashMap::default(), FxHashSet::default());
-        for i in 0..im.modules.len() {
-            if let Some(ds) = Images::entries(im.modules[i].ir.root, "Lean.IR.declMapExt") {
+        for i in 0..im.modules().len() {
+            if let Some(ds) = Images::entries(im.modules()[i].ir.root, "Lean.IR.declMapExt") {
                 for k in 0..unsafe { array_size(ds) } {
                     let h = unsafe { lean_rt::ir::decode_head(array_get(ds, k)) };
                     if let Some(syms) = h.ext {

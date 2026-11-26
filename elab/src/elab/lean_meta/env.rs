@@ -1140,7 +1140,7 @@ pub(super) fn import_obj(module: O, all: bool, exported: bool, meta: bool) -> O 
 /// The image index of each dependency module, by name (excluding modules being built from source).
 fn module_indices<C: Core>(rt: &mut Rt<H<C>>) -> &FxHashMap<String, usize> {
     if rt.host.exts.module_indices.is_empty() {
-        rt.host.exts.module_indices = rt.host.im.modules.iter().enumerate()
+        rt.host.exts.module_indices = rt.host.im.modules().iter().enumerate()
             .map(|(i, m)| (lean_rt::name::name_string(m.name), i))
             .filter(|(n, _)| !super::is_build_module(n))
             .collect();
@@ -1202,7 +1202,7 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
                     None => Src::Build(*name),
                 };
                 let n = match src {
-                    Src::Image(i) => rt.host.im.modules[i as usize].name,
+                    Src::Image(i) => rt.host.im.modules()[i as usize].name,
                     Src::Build(n) => lean_name(&mut rt.host, n),
                 };
                 mods.push((src, n, e.import_all, e.is_exported, e.is_meta, e.ir_phases, e.has_data));
@@ -1214,8 +1214,8 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
             (h.is_module, imports)
         }
         None => {
-            for i in 0..rt.host.im.modules.len() {
-                mods.push((Src::Image(u32::try_from(i).expect("image module index")), rt.host.im.modules[i].name, true, true, false, IrPhases::All, true));
+            for i in 0..rt.host.im.modules().len() {
+                mods.push((Src::Image(u32::try_from(i).expect("image module index")), rt.host.im.modules()[i].name, true, true, false, IrPhases::All, true));
             }
             (true, Vec::new())
         }
@@ -1252,7 +1252,7 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
                     let parts = rt.host.im.olean(i).map_err(|e| lean_rt::interp::Trap(format!("{e}")))?;
                     parts[if import_all { 2 } else { 0 }].root
                 } else {
-                    rt.host.im.modules[i].ir.root
+                    rt.host.im.modules()[i].ir.root
                 }
             }
             Src::Build(n) => build_module_data(rt, n, import_all)?.into_object(),
@@ -3342,12 +3342,12 @@ fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O) -> Option<usiz
 fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<usize> {
     if rt.host.exts.extra_owners.is_empty() {
         import_work(rt, |rt| {
-            for i in (0..rt.host.im.modules.len()).rev() {
-                let module = lean_rt::name::name_string(rt.host.im.modules[i].name);
+            for i in (0..rt.host.im.modules().len()).rev() {
+                let module = lean_rt::name::name_string(rt.host.im.modules()[i].name);
                 if super::is_build_module(&module) {
                     continue;
                 }
-                let ir = rt.host.im.modules[i].ir.root;
+                let ir = rt.host.im.modules()[i].ir.root;
                 if super::artifact_ir(&module) {
                     // An artifact's IR has no `extraConstNames`: its declarations without a constant of the
                     // environment are the compiler's auxiliaries.
@@ -3377,7 +3377,7 @@ fn image_entry_table<C: Core>(rt: &mut Rt<H<C>>, extension: usize, name: &str) -
     match slot {
         std::collections::hash_map::Entry::Occupied(e) => Ok(e.get().clone()),
         std::collections::hash_map::Entry::Vacant(e) => {
-            let mut table = vec![[std::ptr::null_mut(); 2]; rt.host.im.modules.len()];
+            let mut table = vec![[std::ptr::null_mut(); 2]; rt.host.im.modules().len()];
             let mut present = Vec::new();
             for &(module, arrays) in rt.host.im.extension_entries(name).map_err(|e| lean_rt::interp::Trap(e.to_string()))? {
                 table[module] = arrays;
@@ -3400,7 +3400,7 @@ fn visible_image_entries<C: Core>(rt: &Rt<H<C>>, module: usize, table: &ImageEnt
 /// An IR image's imported entries are immutable for the lifetime of the runtime.
 fn ir_entries<C: Core>(rt: &mut Rt<H<C>>, module: usize, name: &str) -> Option<O> {
     let entries = rt.host.exts.ir_entries.entry(module).or_insert_with(|| {
-        let root = rt.host.im.modules[module].ir.root;
+        let root = rt.host.im.modules()[module].ir.root;
         Images::index_entries(unsafe { ctor_get(root, lean_rt::region::module_data::ENTRIES) })
     });
     entries.get(name).copied()
@@ -3416,7 +3416,7 @@ fn ensure_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
         return;
     }
     let mut layer = 0;
-    for i in 0..rt.host.im.modules.len() {
+    for i in 0..rt.host.im.modules().len() {
         let private = match &rt.host.exts.visible {
             Some(v) => match v.get(&i) { Some(&p) => p, None => continue },
             None => true,
@@ -4299,7 +4299,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
         if !rt.host.exts.dependency_states.contains_key(&key) {
             // The fold reads a dense table by image index. Only its result is cached. The image
             // mappings and the closed empty-array literal own all the table's fields.
-            let fields: Vec<_> = (0..rt.host.im.modules.len()).map(|m| {
+            let fields: Vec<_> = (0..rt.host.im.modules().len()).map(|m| {
                 visible_image_entries(rt, m, &image_table).unwrap_or_else(empty_array_literal)
             }).collect();
             let entries = OrderedEntries::new(&fields, Vec::new(), true);
@@ -5080,7 +5080,7 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     let ir_images = &sources.ir_images;
     let present: Vec<usize> = match ir_images {
         Some(images) => image_table.present().iter().copied().chain(images.iter().copied()).collect(),
-        None => (0..rt.host.im.modules.len()).collect(),
+        None => (0..rt.host.im.modules().len()).collect(),
     };
     let entries = lean_entries(rt, module, i, EntrySource::Ir, &name, &present, |rt, m| {
         Ok(if ir_images.as_ref().is_none_or(|images| images.contains(&m)) { ir_entries(rt, m, &name) } else { image_table.get(m, false) })

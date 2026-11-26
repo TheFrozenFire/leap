@@ -36,7 +36,7 @@ pub fn load<H: Host>(host: H, mut im: Images, setup: impl FnOnce(&mut Rt<H>)) ->
         rt.fns.finish_imports();
         return Ok((rt, im));
     }
-    for m in &im.modules {
+    for m in im.modules() {
         if let Some(ds) = Images::entries(m.ir.root, "Lean.IR.declMapExt") {
             for i in 0..unsafe { array_size(ds) } {
                 rt.add_decl(unsafe { array_get(ds, i) });
