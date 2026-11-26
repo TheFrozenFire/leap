@@ -1465,3 +1465,9 @@ fn realization_messages_at_caller_reference() {
 fn eta_arguments_take_fresh_names() {
     check_project(&[("CompPoly", include_str!("fixtures/eta_arg_fresh_name.lean"))]);
 }
+
+/// `evalTactic`'s `Elab.step` trace node for each tactic step.
+#[test]
+fn tactic_steps_are_traced() {
+    check_project(&[("CompPoly", include_str!("fixtures/tactic_elab_step_trace.lean"))]);
+}
