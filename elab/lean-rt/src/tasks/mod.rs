@@ -17,7 +17,8 @@ pub(crate) mod fiber;
 mod sync;
 mod blocking;
 
-pub use blocking::{WorkReceiver, WorkSender, background_work, blocking};
+pub use blocking::{WorkReceiver, WorkSender, background_task, background_work, blocking};
+pub(crate) use blocking::Completion;
 
 use crate::interp::{Host, R, Rt, Trap, trap};
 use crate::obj::*;
@@ -507,7 +508,7 @@ fn start_task<H: Host>(rt: &mut Rt<H>, task: Obj) -> bool {
 
 /// Dispatch dependents of promises published by libuv. A continuation can suspend and dispatch further completions.
 pub(crate) fn run_event_completions<H: Host>(rt: &mut Rt<H>) -> R<bool> {
-    let mut dispatched = false;
+    let mut dispatched = blocking::run_completed(rt);
     for i in 0..rt.tasks.sched.fibers.len() {
         if let Some(fiber) = &mut rt.tasks.sched.fibers[i]
             && fiber.io_request.as_ref().is_some_and(|notice| notice.get())
