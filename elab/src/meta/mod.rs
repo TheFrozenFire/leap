@@ -187,7 +187,6 @@ impl InstanceFailure {
 pub enum Msg {
     Text,
     Instance { kind: InstanceFailure, args: Vec<Expr>, note: Option<InstanceNote> },
-    ForwardHint { head: crate::syntax::Syntax, prefix: &'static str, ty: Option<crate::expr::Expr>, suffix: &'static str },
     PatternCount { expected: usize, patterns: Vec<crate::syntax::Syntax> },
     ResolveLVal { args: [Expr; 5], field_ref: crate::syntax::Syntax, full_ref: crate::syntax::Syntax },
     /// `findDeprecatedBinderName?`'s warning (`rename`), or `ElabAppArgs`'s error for a removed parameter, about the
@@ -212,7 +211,6 @@ impl Msg {
         use std::borrow::Cow;
         match self {
             Msg::Text | Msg::PatternCount { .. } | Msg::DeprecatedArg { .. } | Msg::InvalidNamedArg { .. } | Msg::PatternNamedArgs { .. } => Cow::Borrowed(&[]),
-            Msg::ForwardHint { ty, .. } => Cow::Borrowed(ty.as_slice()),
             Msg::Throw { args, .. } | Msg::Instance { args, .. } => Cow::Borrowed(args),
             Msg::ResolveLVal { args, .. } => Cow::Borrowed(args),
             Msg::Data { data, context } => {
@@ -237,8 +235,6 @@ pub enum ApplySubject {
 pub enum LeanThrow {
     /// `throwAppTypeMismatch f a`.
     AppTypeMismatch,
-    DoDependentMatch,
-    DoRefinedResult,
     /// `throwTypeMismatchError header? expectedType eType e`: the header as a one-component name, anonymous for none.
     TypeMismatch(Name),
     /// `decide`'s error on the goal given, whose proposition did not reduce to `true`.
@@ -275,7 +271,6 @@ pub enum LeanThrow {
     SubstInvalidEq,
     ChangeDefEq,
     ShowDefEq { many: bool },
-    MutualCodomain,
     DefEqAttr { private: bool },
     /// `resolveLValAux e eType lval`'s exception (`Leap.throwResolveLVal`).
     ResolveLVal,
@@ -344,8 +339,6 @@ impl LeanThrow {
 
     pub fn name(self) -> &'static str {
         match self {
-            LeanThrow::DoDependentMatch => "Leap.throwDoDependentMatch",
-            LeanThrow::DoRefinedResult => "Leap.throwDoRefinedResult",
             LeanThrow::ApplyUnification { .. } => "Leap.throwApplyUnification",
             LeanThrow::ApplyArity(_) => "Leap.throwApplyArity",
             LeanThrow::ApplyNMismatch(_) => "Leap.throwApplyNMismatch",
@@ -382,7 +375,6 @@ impl LeanThrow {
             LeanThrow::SimpaMismatch => "Leap.throwSimpaMismatch",
             LeanThrow::SimpaOccurs => "Leap.throwSimpaOccurs",
             LeanThrow::SimpaClose => "Leap.throwSimpaClose",
-            LeanThrow::MutualCodomain => "Leap.throwMutualCodomain",
             LeanThrow::DefEqAttr { .. } => "Leap.throwDefEqAttr",
             LeanThrow::ResolveLVal => "Leap.throwResolveLVal",
             LeanThrow::DottedAtomic(_) => "Leap.throwDottedAtomic",
@@ -611,9 +603,14 @@ impl FVarDecl {
     }
 }
 
+struct ZetaTracking {
+    id: u64,
+    fvars: FxHashSet<u32>,
+}
+
 /// The tracking and caches `exit_zeta_tracking` restores.
 pub struct ZetaTrackSaved {
-    outer: Option<FxHashSet<u32>>,
+    outer: Option<ZetaTracking>,
     caches: Box<inst::Caches>,
     transient: FxHashMap<defeq::DefEqKey, bool>,
     memo: Box<[(u32, u32, u64, Transparency)]>,
@@ -773,8 +770,6 @@ pub struct Opts {
     pub check_synth_order: bool,
     pub trace_synth_order: bool,
     pub warn_class_def_reducibility: bool,
-    /// `allowUnsafeReducibility`
-    pub allow_unsafe_reducibility: bool,
     /// `backward.privateInPublic`
     pub private_in_public: bool,
     /// `backward.defeqAttrib.useBackward`: `dsimp` also uses `@[backward_defeq]` theorems.
@@ -869,7 +864,6 @@ impl Default for Opts {
             check_synth_order: true,
             trace_synth_order: false,
             warn_class_def_reducibility: true,
-            allow_unsafe_reducibility: false,
             private_in_public: false,
             nonrecursive_eqns: true,
             deep_recursive_split: true,
@@ -980,7 +974,6 @@ impl Opts {
             "synthInstance.checkSynthOrder" => self.check_synth_order = on,
             "trace.Meta.synthOrder" => self.trace_synth_order = on,
             "warn.classDefReducibility" => self.warn_class_def_reducibility = on,
-            "allowUnsafeReducibility" => self.allow_unsafe_reducibility = on,
             "backward.privateInPublic" => self.private_in_public = on,
             "backward.eqns.nonrecursive" => self.nonrecursive_eqns = on,
             "showInferredTerminationBy" => self.show_inferred_termination_by = on,
@@ -1093,7 +1086,7 @@ enum Undo {
     Redeclare(u32, Box<MVarDecl>),
     LRedeclare(u32, u32),
     /// The let variable newly recorded by zeta-delta tracking.
-    Zeta(u32),
+    Zeta(u64, u32),
 }
 
 pub(crate) const IMV_MEMO_BITS: u32 = 14;
@@ -1151,7 +1144,7 @@ enum SnapEntry {
     Reassign(u32, Expr),
     Redeclare(u32, Box<MVarDecl>),
     LRedeclare(u32, u32),
-    Zeta(u32),
+    Zeta(u64, u32),
 }
 
 #[derive(Clone, Debug)]
@@ -1273,7 +1266,7 @@ pub struct TaskRegisters {
     zeta_delta: bool,
     zeta_delta_set: FxHashSet<u32>,
     zeta_stash: [Option<(Box<inst::Caches>, Box<[(u32, u32, u64, Transparency)]>)>; 2],
-    zeta_tracked: Option<FxHashSet<u32>>,
+    zeta_tracked: Option<ZetaTracking>,
     whnf_let_mvar: bool,
     reduction_diagnostics: diagnostics::Reduction,
     at_matcher: bool,
@@ -1430,7 +1423,8 @@ pub struct Meta {
     /// The caches of each `zeta_delta` setting (with an empty `zeta_delta_set`) while the other one runs.
     zeta_stash: [Option<(Box<inst::Caches>, Box<[(u32, u32, u64, Transparency)]>)>; 2],
     /// Lean's `zetaDeltaFVarIds` under `trackZetaDelta`: the let variables `whnf` unfolded.
-    zeta_tracked: Option<FxHashSet<u32>>,
+    zeta_tracked: Option<ZetaTracking>,
+    next_zeta_tracking_id: u64,
     /// Whether the running `whnf` or `isDefEq` unfolded a let variable whose value has metavariables: its result
     /// then holds only while no assignment changes. Every cache keyed on metavariable-free terms must respect it, as
     /// a let variable reaches a later assignment through its value.
@@ -1676,6 +1670,7 @@ impl Meta {
             zeta_delta_set: FxHashSet::default(),
             zeta_stash: [None, None],
             zeta_tracked: None,
+            next_zeta_tracking_id: 0,
             whnf_let_mvar: false,
             reduction_diagnostics: Default::default(),
             at_matcher: false,
@@ -2670,7 +2665,7 @@ impl Meta {
             return false;
         }
         self.trail[s.trail..].iter().all(|u| match *u {
-            Undo::Assign(_) | Undo::Zeta(_) | Undo::Delayed(_, None) | Undo::LAssign(_, None) => true,
+            Undo::Assign(_) | Undo::Zeta(..) | Undo::Delayed(_, None) | Undo::LAssign(_, None) => true,
             Undo::SetAssignment(m, _) | Undo::Delayed(m, Some(_)) | Undo::Kind(m, _) | Undo::UserName(m, _)
             | Undo::Reassign(m, _) | Undo::Redeclare(m, _) => m >= s.mvars,
             Undo::LAssign(m, Some(_)) | Undo::LReassign(m, _) | Undo::LRedeclare(m, _) => m >= s.lmvars,
@@ -2739,6 +2734,18 @@ impl Meta {
         self.undone.1.undo(s.lmvars, self.lmvars.len() as u32);
         self.go_to_trail(s);
     }
+    pub(crate) fn restore_preserving_zeta(&mut self, s: Saved) {
+        let used: Vec<_> = self.zeta_tracked.as_ref().map(|tracked| {
+            self.trail[s.trail..].iter().filter_map(|undo| match undo {
+                Undo::Zeta(id, x) if *id == tracked.id && tracked.fvars.contains(x) => Some(*x),
+                _ => None,
+            }).collect()
+        }).unwrap_or_default();
+        self.restore(s);
+        for x in used {
+            self.note_zeta(x);
+        }
+    }
     /// Return the assignments to `s` (a world switch: the metavariables made since stay).
     fn go_to_trail(&mut self, s: Saved) {
         if self.points.last().is_some_and(|&(t, _)| t > s.trail) {
@@ -2766,9 +2773,10 @@ impl Meta {
             if let Some(rollback) = &mut diagnostic_rollback { rollback.record(self, &undo); }
             match undo {
                 // Lean's `SavedState.restore` restores `zetaDeltaFVarIds`.
-                Undo::Zeta(x) => {
-                    if let Some(t) = &mut self.zeta_tracked { t.remove(&x); }
-                    zeta_undone = true;
+                Undo::Zeta(id, x) => {
+                    if let Some(t) = &mut self.zeta_tracked && t.id == id {
+                        zeta_undone |= t.fvars.remove(&x);
+                    }
                 }
                 Undo::Assign(m) => {
                     self.massign[m as usize] = None;
@@ -2838,7 +2846,7 @@ impl Meta {
                 Undo::Reassign(m, _) => SnapEntry::Reassign(m, self.massign[m as usize].unwrap()),
                 Undo::Redeclare(m, _) => SnapEntry::Redeclare(m, Box::new(self.mvars[m as usize].clone())),
                 Undo::LRedeclare(m, _) => SnapEntry::LRedeclare(m, self.lmvars[m as usize].depth),
-                Undo::Zeta(x) => SnapEntry::Zeta(x),
+                Undo::Zeta(id, x) => SnapEntry::Zeta(id, x),
             });
         }
         entries
@@ -3011,7 +3019,11 @@ impl Meta {
             SnapEntry::Reassign(m, v) => self.reassign_pub(*m, *v),
             SnapEntry::Redeclare(m, d) => self.redeclare_mvar(*m, d.ty, d.lctx, d.kind, d.depth, d.user_name),
             SnapEntry::LRedeclare(m, depth) => self.redeclare_lmvar(*m, *depth),
-            SnapEntry::Zeta(x) => self.note_zeta(*x),
+            SnapEntry::Zeta(id, x) => {
+                if self.zeta_tracked.as_ref().is_some_and(|t| t.id == *id) {
+                    self.note_zeta(*x);
+                }
+            }
         }
     }
     /// Drop what the reduction, defeq and instance caches hold when the reducibility statuses changed since they
@@ -3323,33 +3335,34 @@ impl Meta {
     /// Record that `whnf` unfolded the let variable `x`, when tracked (`trackZetaDelta`), undone by `restore`.
     pub(crate) fn note_zeta(&mut self, x: u32) {
         if let Some(t) = &mut self.zeta_tracked
-            && t.insert(x)
+            && t.fvars.insert(x)
         {
-            self.trail.push(Undo::Zeta(x));
+            self.trail.push(Undo::Zeta(t.id, x));
         }
     }
     /// Whether the running zeta-delta tracking has seen `whnf` unfold the let variable `x`.
     pub fn zeta_tracked_contains(&self, x: u32) -> bool {
-        self.zeta_tracked.as_ref().is_some_and(|t| t.contains(&x))
+        self.zeta_tracked.as_ref().is_some_and(|t| t.fvars.contains(&x))
     }
     /// Track the let variables `whnf` unfolds until `exit_zeta_tracking`, on fresh caches.
     pub fn enter_zeta_tracking(&mut self) -> ZetaTrackSaved {
         let (caches, memo, infer_memo) = self.reset_reduction_caches();
-        let outer = self.zeta_tracked.replace(FxHashSet::default());
+        self.next_zeta_tracking_id += 1;
+        let outer = self.zeta_tracked.replace(ZetaTracking { id: self.next_zeta_tracking_id, fvars: FxHashSet::default() });
         let transient = std::mem::take(&mut self.dq.transient);
         ZetaTrackSaved { outer, caches, transient, memo, infer_memo }
     }
     /// The let variables `whnf` unfolded since `enter_zeta_tracking`. An enclosing tracking's set is as it was
     /// (`withResetZetaDeltaFVarIds`).
     pub fn exit_zeta_tracking(&mut self, saved: ZetaTrackSaved) -> FxHashSet<u32> {
-        let set = std::mem::replace(&mut self.zeta_tracked, saved.outer).unwrap_or_default();
+        let tracking = std::mem::replace(&mut self.zeta_tracked, saved.outer);
         let ticks = self.caches.ticks;
         self.caches = saved.caches;
         self.caches.ticks = ticks;
         self.whnf_memo = saved.memo;
         self.infer_memo = saved.infer_memo;
         self.dq.transient = saved.transient;
-        set
+        tracking.map(|t| t.fvars).unwrap_or_default()
     }
     /// Run `f` with the current local context restored afterwards.
     pub fn scoped<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
@@ -3480,6 +3493,23 @@ mod find_tests {
 #[cfg(test)]
 mod depth_scope_tests {
     use super::*;
+
+    #[test]
+    fn zeta_rollback_respects_tracking_scopes() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let outer = m.enter_zeta_tracking();
+        m.note_zeta(1);
+        let saved = m.save();
+        let inner = m.enter_zeta_tracking();
+        m.note_zeta(1);
+        m.note_zeta(2);
+        let inner_used = m.exit_zeta_tracking(inner);
+        assert_eq!(inner_used, [1, 2].into_iter().collect());
+        m.note_zeta(3);
+        m.restore(saved);
+        let outer_used = m.exit_zeta_tracking(outer);
+        assert_eq!(outer_used, [1].into_iter().collect());
+    }
 
     #[test]
     fn declaration_resets_drop_native_depth_scopes() {

@@ -204,6 +204,20 @@ def wall(out, files):
         files.setdefault(p, {})['wall'] = r
 
 
+def selfhost(out):
+    """The selfhost part's numbers (reported, not gated): the Lean-test sample's passes and Lean core's guard modules
+    compatible on own imports over the toolchain leap builds, or why that toolchain did not build; None without the part."""
+    d = out / 'selfhost'
+    if not d.is_dir():
+        return None
+    if (d / 'report').exists():
+        return {'report': text(d / 'report').strip()}
+    tests = [json.loads(l) for l in text(d / 'tests/ours-0.jsonl').splitlines() if l.strip()]
+    core = json.loads(text(d / 'core/summary.json') or '{}')
+    return {'tests': {'pass': sum(bool(r.get('pass')) for r in tests), 'total': len(tests)},
+            'core': {'compatible': core.get('compatibleOnOwnImports', 0), 'expected': core.get('expected', 0)}}
+
+
 def validation(out):
     sha = text(out / 'revision').strip()
     complete = set(text(out / 'complete.txt').split())
@@ -214,6 +228,7 @@ def validation(out):
         'source': 'validate', 'run': out.name, 'time': iso(out / 'passes.txt'), 'revision': sha,
         'commitTime': commit_time(sha), 'incomplete': sorted(parts - complete) if parts and complete else [],
         'files': files, 'kernel': kernel_check(out), 'term': term_board(out), 'verification': verif_board(out), 'guards': guards(out, sha),
+        'selfhost': selfhost(out),
     }
 
 

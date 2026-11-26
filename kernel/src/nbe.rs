@@ -4823,6 +4823,28 @@ impl<'a> Engine<'a> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn native_gcd_and_pow_on_two_zeros() {
+        let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
+        input.read(include_bytes!("nat_reference/v4.35.0.ndjson").as_slice(), None).unwrap();
+        let mut engine = Engine::new(
+            std::mem::take(&mut input.t), None, None, &input.env, Store::default(), vec![], false, false,
+        );
+        let zero = engine.nat(BigUint::zero());
+        for (name, expected) in [("Nat.gcd", 0u32), ("Nat.pow", 1u32)] {
+            let name = input.env.name_map[name];
+            let function = engine.named(name, &[]);
+            let left = engine.neutral_apply(function, zero);
+            let application = engine.neutral_apply(left, zero);
+            let Val::Neutral(_, spine) = engine.view().val(application) else { unreachable!() };
+            let Ok(Some(result)) = engine.native_arithmetic(name, spine, true) else {
+                panic!("expected a native arithmetic result");
+            };
+            let Val::Nat(index) = engine.view().val(result) else { unreachable!() };
+            assert_eq!(engine.s.nats[index as usize].as_ref(), &BigUint::from(expected));
+        }
+    }
+
     fn string_iota_is_stuck(ctor_params: usize, positive: bool, k: bool, supported: bool) -> bool {
         use crate::parse::Input;
         use std::num::NonZeroUsize;
