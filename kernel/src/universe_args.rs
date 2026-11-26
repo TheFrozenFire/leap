@@ -37,22 +37,25 @@ verified_impl! {
         [ensures result==(self@==other@),]
         {
             proof! {use_type_invariant(self);use_type_invariant(other);}
-            match (&self.0,&other.0) {
-                (None,None)=>true,
-                (Some(a),Some(b))=>{
-                    if a.len()!=b.len() {return false;}
-                    let mut i=0usize;
-                    verified_while! {(i<a.len()) [invariant i<=a.len(),a.len()==b.len(),forall |j:int| 0<=j<i ==> #[trigger] a@[j]==b@[j],decreases a.len()-i,] {
-                        if a[i]!=b[i] {
-                            proof! {assert(a@[i as int]!=b@[i as int]);assert(self@[i as int]!=other@[i as int]);}
-                            return false;
-                        }
-                        i+=1;
-                    }}
-                    proof! {assert(a@ =~= b@);}
-                    true
+            match &self.0 {
+                None=>match &other.0 {None=>true,Some(_)=>false},
+                Some(a)=>match &other.0 {
+                    None=>false,
+                    Some(b)=>{
+                        proof! {assert(self@==a@);assert(other@==b@);}
+                        if a.len()!=b.len() {return false;}
+                        let mut i=0usize;
+                        verified_while! {(i<a.len()) [invariant i<=a.len(),a.len()==b.len(),self@==a@,other@==b@,forall |j:int| 0<=j<i ==> #[trigger] a@[j]==b@[j],decreases a.len()-i,] {
+                            if a[i]!=b[i] {
+                                proof! {assert(self@[i as int]!=other@[i as int]);}
+                                return false;
+                            }
+                            i+=1;
+                        }}
+                        proof! {assert(a@ =~= b@);}
+                        true
+                    },
                 },
-                _=>false,
             }
         }
 
