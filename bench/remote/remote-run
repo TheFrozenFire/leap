@@ -25,7 +25,8 @@ esac
 # memory takes a whole VM: REMOTE_EXCLUSIVE=1 a `worker` (16 GB), REMOTE_TYPE=xlarge a `worker-xl` (32 GB). With
 # REMOTE_VM=ID the job runs on the caller's own VM ID instead, outside the pool (a compile check still on a host slot). A run of
 # diverge.py, which holds its slot for an hour or more, takes a `worker` too: light jobs then do not queue behind it. The
-# dependency validation's mathlib part (`deps-part.sh OUT mathlib`) takes the `deps` VM, kept for it.
+# dependency validation's back-to-back parts (`deps-part.sh OUT mathlib|compstark-deps ...`) take the `deps` VM, kept
+# for them.
 case $top in
   "$HOME"/kp-wt/*) role=kernel ;;
   *) case ${REMOTE_BUILD:-release}/${REMOTE_TYPE:-}/${REMOTE_EXCLUSIVE:-} in
@@ -39,7 +40,7 @@ esac
 if [ "$role" = shared ]; then
   for a in "$@"; do case $a in diverge.py | */diverge.py) role=worker ;; esac; done
 fi
-if [ "$role" = worker-xl ] && [ $# = 3 ] && [ "${1##*/}" = deps-part.sh ] && [ "$3" = mathlib ]; then
+if [ "$role" = worker-xl ] && [ $# -ge 3 ] && [ "${1##*/}" = deps-part.sh ] && { [ "$3" = mathlib ] || [ "$3" = compstark-deps ]; }; then
   role=deps
 fi
 sha=$(git -C "$top" rev-parse HEAD)
@@ -297,11 +298,15 @@ if [ -n "${REMOTE_VM:-}" ]; then
   { printf '%s\n' "$top"; printf '%s' "${claims:+$claims$'\n'}"; [ -z "${REMOTE_SHARED_WRITER:-}" ] || echo /home/agent/code/leap-scratch; } |
     vm_ssh "$id" "cat > $J/keep"
 fi
-# The directory the job reads besides its checkout and the shared data (REMOTE_INPUT: a dependency set another job
-# made), at the same path on the VM; its files keep their times, so copy-back leaves them alone.
+# The directories the job reads besides its checkout and the shared data (REMOTE_INPUT, separated by colons: a
+# dependency set another job made, a guard's references), each at the same path on the VM; their files keep their
+# times, so copy-back leaves them alone.
 if [ -n "${REMOTE_INPUT:-}" ]; then
-  vm_ssh "$id" "mkdir -p '$REMOTE_INPUT'"
-  vm_rsync "$id" -aH --delete "$REMOTE_INPUT/" "$id:$REMOTE_INPUT/"
+  IFS=: read -ra inputs <<< "$REMOTE_INPUT"
+  for input in "${inputs[@]}"; do
+    vm_ssh "$id" "mkdir -p '$input'"
+    vm_rsync "$id" -aH --delete "$input/" "$id:$input/"
+  done
 fi
 if [ -n "${REMOTE_DEPS_CHECKPOINT:-}" ]; then
   mkdir -p "$REMOTE_DEPS_CHECKPOINT"

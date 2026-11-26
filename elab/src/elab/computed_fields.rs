@@ -11,6 +11,7 @@ use crate::level::Level;
 use crate::meta::msg_data::MsgData;
 use crate::meta::{R, err};
 use crate::name::Name;
+use rustc_hash::FxHashMap;
 
 /// `ComputedFields.Context`: the type, its universe levels as parameters, its parameters and indices and a value `val`
 /// of it as locals, and its computed fields with a local for each field's value.
@@ -34,9 +35,9 @@ impl<C: Core> Elab<C> {
     /// computed fields, the definitions implementing them, then their compilation (`compileDecls` of the `casesOn`
     /// overrides, then of the constructors' and the fields' overrides). The types and the fields' definitions are in
     /// the environment, the fields tagged `@[computed_field]`.
-    pub fn lean_computed_fields(&mut self, blocks: &[(Name, Vec<Name>)]) -> R<()> {
+    pub fn lean_computed_fields(&mut self, blocks: &[(Name, Vec<Name>)], inlines: &FxHashMap<Name, u8>) -> R<()> {
         for (ind, fields) in blocks {
-            self.mk_computed_field_overrides(*ind, fields)?;
+            self.mk_computed_field_overrides(*ind, fields, inlines)?;
         }
         let cases: Vec<Name> = blocks.iter().map(|&(ind, _)| self.suffixed(ind, &["casesOn", "_override"])).collect();
         self.compile_later(&cases);
@@ -67,7 +68,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `mkComputedFieldOverrides`.
-    fn mk_computed_field_overrides(&mut self, ind: Name, comp_fields: &[Name]) -> R<()> {
+    fn mk_computed_field_overrides(&mut self, ind: Name, comp_fields: &[Name], inlines: &FxHashMap<Name, u8>) -> R<()> {
         let Some(c) = self.m.env().get(ind).cloned() else {
             return err(format!("unknown constant '{}'", self.m.st_ref().names.display(ind)));
         };
@@ -106,7 +107,7 @@ impl<C: Core> Elab<C> {
             self.compile_later(&[ty]);
             self.override_cases_on(&cx)?;
             self.override_constructors(&cx)?;
-            self.override_computed_fields(&cx)
+            self.override_computed_fields(&cx, inlines)
         })();
         self.m.set_lctx(lctx);
         r
@@ -222,15 +223,15 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `whnfHeadPred e pred` with `pred` "`x` occurs".
-    fn whnf_head_occurs(&mut self, mut e: Expr, x: Expr) -> Expr {
+    fn whnf_head_occurs(&mut self, mut e: Expr, x: Expr) -> R<Expr> {
         loop {
-            e = self.m.whnf_core(e);
+            e = self.m.whnf_core(e)?;
             if !self.uses_fvar_or_term(e, x) {
-                return e;
+                return Ok(e);
             }
-            match self.m.unfold_definition(e) {
+            match self.m.unfold_definition(e)? {
                 Some(e2) => e = e2,
-                None => return e,
+                None => return Ok(e),
             }
         }
     }
@@ -259,12 +260,12 @@ impl<C: Core> Elab<C> {
                 let value = self.m.st().instantiate_lparams(value, &lps, &us);
                 self.m.st().apps(value, &vargs)
             }
-            None => match self.m.unfold_definition(v) {
+            None => match self.m.unfold_definition(v)? {
                 Some(v) => v,
                 None => return err(format!("failed to unfold '{}'", self.m.st_ref().names.display(cf))),
             },
         };
-        let v = self.whnf_head_occurs(v, ctor_term);
+        let v = self.whnf_head_occurs(v, ctor_term)?;
         if !self.uses_fvar_or_term(v, ctor_term) {
             return Ok(v);
         }
@@ -396,7 +397,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `overrideComputedFields`: each field's `_override`, reading the stored value of a non-scalar
     /// constructor and computing it for a scalar one; an `extern` field is compiled instead.
-    fn override_computed_fields(&mut self, cx: &Ctx) -> R<()> {
+    fn override_computed_fields(&mut self, cx: &Ctx, inlines: &FxHashMap<Name, u8>) -> R<()> {
         let impl_name = self.suffixed(cx.name, &["_impl"]);
         let impl_cases = self.suffixed(impl_name, &["casesOn"]);
         let lctx = self.m.lctx();
@@ -454,13 +455,9 @@ impl<C: Core> Elab<C> {
                 let value = self.m.mk_lambda(&piv, body)?;
                 let name = self.suffixed(cfn, &["_override"]);
                 self.add_unsafe_def(cx, name, ty, value)?;
-                // `getInlineAttribute? env cfn`: this command's mark, else the one an earlier command set (the fields'
-                // definitions are a command of their own).
-                let mark = self.inline_marks.iter().rev().find(|&&(n, _, attr)| n == cfn && attr).map(|&(_, k, _)| k);
-                let inline = match mark {
-                    Some(k) => Some(k),
-                    None => self.lean_inline_attribute(cfn)?,
-                };
+                // Include native attributes queued for this command as well as the caller's Lean attributes.
+                let inline = self.inline_marks.iter().rev().find(|&&(n, _, attr)| n == cfn && attr)
+                    .map(|&(_, k, _)| k).or_else(|| inlines.get(&cfn).copied());
                 if let Some(kind) = inline {
                     self.set_inline(name, kind);
                 }

@@ -361,7 +361,7 @@ impl<C: Core> Elab<C> {
     fn validate_do_forward(&mut self, head: &Syntax, slot: Expr, probe: Expr) -> R<()> {
         let ty = self.m.infer(probe)?;
         let ty = self.m.instantiate_mvars(ty);
-        let ty = self.whnf_d(ty);
+        let ty = self.whnf_d(ty)?;
         let E::App(_, alpha) = self.m.st_ref().get(ty) else {
             return self.reject_forwarder(head, "its return type ", Some(ty), " is not of the form `m α`");
         };
@@ -371,9 +371,9 @@ impl<C: Core> Elab<C> {
         let outer = self.m.lctx();
         let result = (|| {
             let slot_ty = self.m.infer(slot)?;
-            let (inputs, body) = self.m.forall_telescope_reducing(slot_ty);
+            let (inputs, body) = self.m.forall_telescope_reducing(slot_ty)?;
             let body = self.m.instantiate_mvars(body);
-            let body = self.whnf_d(body);
+            let body = self.whnf_d(body)?;
             if !self.m.is_def_eq(ty, body)? {
                 return self.reject_forwarder(head, "the forwarded body's `α` differs from the wrapper's return `α`", None, "");
             }
@@ -385,7 +385,7 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(outer);
             let (f, args) = self.m.st().app_args(probe);
             let f_ty = self.m.infer(f)?;
-            let (params, _) = self.m.forall_telescope_reducing(f_ty);
+            let (params, _) = self.m.forall_telescope_reducing(f_ty)?;
             for (param, arg) in params.into_iter().zip(args) {
                 if self.m.fdecl(self.m.fvar_id(param)).bi != BI::Default { continue; }
                 let arg = self.m.instantiate_mvars(arg);
