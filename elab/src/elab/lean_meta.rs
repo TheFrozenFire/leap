@@ -782,12 +782,11 @@ pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoin
 thread_local! {
     /// The modules a file build's meta layer imports (its dependencies' roots), given before the meta layer loads.
     static IMPORTS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
-    /// The file build's own modules and the modules its dependency set built, excluded from stock image extension
-    /// entries even when loaded by `LeapMeta`.
+    /// The file build's own modules, excluded from stock image extension entries even when loaded by `LeapMeta`.
     static BUILD_MODULES: std::cell::RefCell<rustc_hash::FxHashSet<String>> = std::cell::RefCell::new(Default::default());
-    /// The artifacts of the modules the build's dependency set built, by module, whose entries an environment that
-    /// imports one installs ([`dependency_entries`]).
-    static DEPENDENCY_ARTIFACTS: std::cell::RefCell<rustc_hash::FxHashMap<String, std::path::PathBuf>> = std::cell::RefCell::new(Default::default());
+    /// The modules the build's dependency set built, by module, whose images are made from their artifacts
+    /// ([`artifact_image`]).
+    static DEPENDENCY_IMAGES: std::cell::RefCell<rustc_hash::FxHashMap<String, DependencyImage>> = std::cell::RefCell::new(Default::default());
     /// The records of a file build's own modules whose entries the module states of extensions take (simp sets,
     /// `grind`, `ext`, …), by module, in the order the modules added them.
     static RECORD_REVISION: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -1308,12 +1307,8 @@ fn load_rt<C: Core>(path: &str, mut names: Vec<String>) -> (Rt<MetaHost<C>>, Ima
         parsing_fns: parser::Fns::default(),
         lean_parsers: Vec::new(),
     };
-    let images = image_index::imported(path.split(':').map(Into::into).collect(), &roots);
-    // The modules the dependency set built run their `[init]` initializers from their artifacts' IR when imported, as
-    // the build's own modules do: their images, loaded for the stand-ins that import them, run none at startup. The
-    // toolchain's modules are the runtime's own program, initialized when it starts, as Lean's executable is.
-    let built_dependencies: rustc_hash::FxHashSet<String> = DEPENDENCY_ARTIFACTS.with(|d| d.borrow().keys().filter(|m| !toolchain_module(m)).cloned().collect());
-    lean_rt::load::load(host, images, &built_dependencies, |rt| {
+    let images = image_index::imported(path.split(':').map(Into::into).collect(), &roots, &mut artifact_image);
+    lean_rt::load::load(host, images, |rt| {
         rt.over("leap.macro.expandMacro?", m_expand_macro::<C>, Own::Decl);
         rt.over("leap.macro.getCurrNamespace", m_curr_namespace::<C>, Own::Decl);
         rt.over("leap.macro.hasDecl", m_has_decl::<C>, Own::Decl);
@@ -1358,7 +1353,11 @@ impl<C: Core> Meta<C> {
         std::fs::create_dir_all(&cache).unwrap_or_else(|e| panic!("{}: {e}", cache.display()));
         let mut hashes = lean_rt::native::HashCache::open(cache.join("image-hashes"));
         // Hashing an image is once per file on a machine (`image-hashes`), uncharged as compiling native code is.
-        let hashed: Vec<[u8; 32]> = crate::instr::uncharged(|| im.modules.iter().map(|m| hashes.hash(&m.path).unwrap_or_else(|e| panic!("{}: {e}", m.path.display()))).collect());
+        // An artifact image's IR is its artifact's, which its hash names.
+        let hashed: Vec<[u8; 32]> = crate::instr::uncharged(|| im.modules.iter().map(|m| {
+            artifact_ir_hash(&lean_rt::name::name_string(m.name))
+                .unwrap_or_else(|| hashes.hash(&m.path).unwrap_or_else(|e| panic!("{}: {e}", m.path.display())))
+        }).collect());
         hashes.save();
         let prepared: Vec<_> = im.modules.iter().zip(hashed).map(|(m, hash)| lean_rt::prepared::PreparedImage {
             name: name_string(m.name), begin: m.ir.begin, size: m.ir.size, hash,
@@ -2542,7 +2541,7 @@ pub fn native_env(args: &[String]) {
         let indirect = rt.not_from_ir().into_iter().collect();
         drop(rt);
         let roots: Vec<O> = names.iter().map(|n| mk_name(n)).collect();
-        let images = Images::imported(path.split(':').map(Into::into).collect(), &roots).unwrap_or_else(|e| panic!("loading the toolchain's images: {e}"));
+        let images = Images::imported(path.split(':').map(Into::into).collect(), &roots, &mut |_| None).unwrap_or_else(|e| panic!("loading the toolchain's images: {e}"));
         lean_native::build_env(&images, profile, indirect, &cache.join("native"), &lib).unwrap_or_else(|e| panic!("{e}"));
     }
     lean_native::prune_libraries(dir, std::time::Duration::from_secs(3600));
@@ -2556,21 +2555,61 @@ pub(crate) fn install_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str, a
     Ok(())
 }
 
-/// A file build's imports for the meta layer (the dependencies' modules its project imports; `run` reads them from
-/// `LEAP_LEAN_IMPORTS`), before the meta layer loads. The build's own modules and the modules its dependency set built
-/// (`dependencies`, with their artifacts) are then outside the meta layer's images: entering a module whose view has
-/// them leaves their entries to the engine, and a dependency's other entries are its artifact's. The set's stand-ins
-/// stay stock's images.
-pub fn set_build_imports(names: &[String], build_modules: &[String], dependencies: &[(String, std::path::PathBuf)]) {
-    IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
-    BUILD_MODULES.with(|b| *b.borrow_mut() = build_modules.iter().chain(dependencies.iter().map(|(m, _)| m)).cloned().collect());
-    DEPENDENCY_ARTIFACTS.with(|d| *d.borrow_mut() = dependencies.iter().cloned().collect());
+/// A module of the build's dependency set that the build made: its artifact, and its direct imports (module, public,
+/// import all, meta) and whether it is a module of the module system, as its image's `ModuleData` has them.
+#[derive(Clone)]
+pub struct DependencyImage {
+    pub path: std::path::PathBuf,
+    pub hash: [u8; 32],
+    pub imports: Vec<(String, bool, bool, bool)>,
+    pub is_module: bool,
 }
 
-/// The entries region of `module`'s artifact, mapped, when the build's dependency set built `module`.
-pub(self) fn dependency_entries(module: &str) -> Option<Result<lean_rt::region::Region, String>> {
-    let path = DEPENDENCY_ARTIFACTS.with(|d| d.borrow().get(module).cloned())?;
-    Some(crate::artifact::Artifact::map(&path).and_then(|a| map_entries(module, &a)))
+/// A file build's imports for the meta layer (the dependencies' modules its project imports; `run` reads them from
+/// `LEAP_LEAN_IMPORTS`), before the meta layer loads. The build's own modules are then outside the meta layer's
+/// imports: entering a module whose view has them leaves their entries to the engine. The dependency set's modules
+/// the build made (`dependencies`) are images made from their artifacts; its stand-ins are stock's images.
+pub fn set_build_imports(names: &[String], build_modules: &[String], dependencies: Vec<(String, DependencyImage)>) {
+    IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
+    BUILD_MODULES.with(|b| *b.borrow_mut() = build_modules.iter().cloned().collect());
+    DEPENDENCY_IMAGES.with(|d| *d.borrow_mut() = dependencies.into_iter().collect());
+}
+
+/// The image of `module`, a module the build's dependency set built, made from its artifact: each `.olean` part a
+/// `ModuleData` of the module's imports and the entries its artifact holds for that part, its constants the native
+/// environment's. Its IR is the artifact's, but for the toolchain's modules, whose IR is the runtime's own program
+/// (stock's `.ir` on the search path), as Lean's executable links them.
+fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
+    let d = DEPENDENCY_IMAGES.with(|d| d.borrow().get(module).cloned())?;
+    let artifact = crate::artifact::Artifact::map(&d.path).unwrap_or_else(|e| panic!("{module}: {e}"));
+    let region = map_entries(module, &artifact).unwrap_or_else(|e| panic!("{e}"));
+    let arr = lean_rt::prims::array::mk_array;
+    let imports: Vec<O> = d.imports.iter().map(|(m, public, all, meta)| env::import_obj(lean_rt::images::mk_name(m), *all, *public, *meta)).collect();
+    let imports = arr(&imports);
+    mark_persistent(imports);
+    let part = |k: usize| {
+        let entries = unsafe { ctor_get(region.root, k) };
+        let empty = [arr(&[]), arr(&[]), arr(&[])];
+        // `ModuleData`: imports, constNames, constants, extraConstNames, entries; isModule.
+        let data = env::mk(0, &[imports, empty[0], empty[1], empty[2], entries], 1);
+        unsafe { *ctor_scalar(data, 5, 0) = d.is_module as u8 };
+        mark_persistent(data);
+        lean_rt::region::Region { root: data, ..region }
+    };
+    let olean = [part(0), part(1), part(2)];
+    let ir = (!toolchain_module(module)).then(|| part(3));
+    Some(lean_rt::images::Provided { ir, olean, path: d.path })
+}
+
+/// Whether `module`'s image takes its IR from its artifact ([`artifact_image`]).
+pub(self) fn artifact_ir(module: &str) -> bool {
+    artifact_ir_hash(module).is_some()
+}
+
+/// The hash of the artifact whose IR is `module`'s image's.
+fn artifact_ir_hash(module: &str) -> Option<[u8; 32]> {
+    if toolchain_module(module) { return None; }
+    DEPENDENCY_IMAGES.with(|d| d.borrow().get(module).map(|d| d.hash))
 }
 
 pub(self) fn is_build_module(name: &str) -> bool {

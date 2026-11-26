@@ -116,19 +116,11 @@ struct Directory {
 pub(super) struct Cache { path: PathBuf, pub(super) key: blake3::Hash }
 
 impl Cache {
-    pub(super) fn new<H: Host>(rt: &Rt<H>, images: &Images, imported_later: &rustc_hash::FxHashSet<String>) -> Option<Self> {
+    pub(super) fn new<H: Host>(rt: &Rt<H>, images: &Images) -> Option<Self> {
         if !rt.fns.is_empty() { return None; }
         let (path, identity) = images.registration_cache.as_ref()?;
         let mut h = blake3::Hasher::new();
         h.update(identity.as_bytes());
-        // The initializers listed leave out the `[init]` ones of the images imported later.
-        let mut later: Vec<&String> = imported_later.iter().collect();
-        later.sort_unstable();
-        h.update(&(later.len() as u64).to_le_bytes());
-        for m in later {
-            h.update(&(m.len() as u64).to_le_bytes());
-            h.update(m.as_bytes());
-        }
         for r in rt.registrations() {
             h.update(&(r.len() as u64).to_le_bytes());
             h.update(r.as_bytes());

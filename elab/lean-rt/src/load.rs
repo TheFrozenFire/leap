@@ -25,14 +25,12 @@ fn parametric(im: &mut Images, ext: &str) -> Result<Vec<(usize, O, O)>, region::
 }
 
 /// Build the interpreter for these imported images. `setup` registers the host's overrides. The initializers
-/// (`[builtin_init]`, then `[init]`, each in import order) are listed in `init_order`, for [`Rt::run_inits`], but for
-/// the `[init]` ones of the images named in `imported_later`, which the host runs when it imports those modules, as
-/// Lean's import does.
-pub fn load<H: Host>(host: H, mut im: Images, imported_later: &rustc_hash::FxHashSet<String>, setup: impl FnOnce(&mut Rt<H>)) -> Result<(Rt<H>, Images), region::Error> {
+/// (`[builtin_init]`, then `[init]`, each in import order) are listed in `init_order`, for [`Rt::run_inits`].
+pub fn load<H: Host>(host: H, mut im: Images, setup: impl FnOnce(&mut Rt<H>)) -> Result<(Rt<H>, Images), region::Error> {
     let mut rt = Rt::new(host);
     crate::prims::register(&mut rt);
     setup(&mut rt);
-    let cache = directory::Cache::new(&rt, &im, imported_later);
+    let cache = directory::Cache::new(&rt, &im);
     rt.directory_key = cache.as_ref().map(|c| c.key);
     if let Some(cache) = &cache && cache.restore(&mut rt, &im)? {
         rt.fns.finish_imports();
@@ -64,11 +62,8 @@ pub fn load<H: Host>(host: H, mut im: Images, imported_later: &rustc_hash::FxHas
             }
         }
     }
-    let later: Vec<bool> = im.modules.iter().map(|m| imported_later.contains(&name_string(m.name))).collect();
     for ext in ["Lean.builtinInitAttr", "Lean.regularInitAttr"] {
-        for (module, decl, init) in parametric(&mut im, ext)? {
-            // `[init]` runs at import, `[builtin_init]` at startup only.
-            if ext == "Lean.regularInitAttr" && later[module] { continue; }
+        for (_, decl, init) in parametric(&mut im, ext)? {
             let Some(d) = rt.find(decl) else { continue };
             if is_scalar(init) {
                 rt.init_order.push(d);

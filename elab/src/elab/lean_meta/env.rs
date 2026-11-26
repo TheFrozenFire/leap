@@ -864,7 +864,7 @@ impl Exts {
     }
 }
 
-fn mk(tag: u8, fields: &[O], scalars: usize) -> O {
+pub(super) fn mk(tag: u8, fields: &[O], scalars: usize) -> O {
     unsafe {
         let o = alloc_ctor(tag, fields.len(), scalars);
         for (i, f) in fields.iter().enumerate() {
@@ -1116,7 +1116,7 @@ fn diagnostic_auxiliary_environment<C: Core>(
 }
 
 /// Lean's `Import`.
-fn import_obj(module: O, all: bool, exported: bool, meta: bool) -> O {
+pub(super) fn import_obj(module: O, all: bool, exported: bool, meta: bool) -> O {
     let o = mk(0, &[module], 3);
     unsafe {
         *ctor_scalar(o, 1, 0) = all as u8;
@@ -1188,10 +1188,7 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
                 let text = rt.elab().m.st_ref().names.display(*name);
                 let src = match module_indices(rt).get(&text) {
                     Some(&i) => Src::Image(u32::try_from(i).expect("image module index")),
-                    None => {
-                        install_dependency(rt, &text)?;
-                        Src::Build(*name)
-                    }
+                    None => Src::Build(*name),
                 };
                 let n = match src {
                     Src::Image(i) => rt.host.im.modules[i as usize].name,
@@ -1204,12 +1201,6 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
                 import_obj(m, all, public, meta)
             }).collect();
             (h.is_module, imports)
-        }
-        // Outside a file build, an environment of all images. A file build's environments are its modules': the images
-        // are only those of its dependencies' stand-ins and stock's modules.
-        None if super::file_build() => {
-            let name = rt.elab().m.st_ref().names.display(module).to_string();
-            return Err(lean_rt::interp::Trap(format!("meta layer: an environment of `{name}`, which is not a module of the file build")));
         }
         None => {
             for i in 0..rt.host.im.modules.len() {
@@ -1270,18 +1261,6 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
     let without_image_data = srcs.iter().enumerate()
         .filter(|(_, (src, data))| matches!(src, Src::Build(_)) || data.is_none()).map(|(k, _)| k).collect();
     Ok(Imported { header: State(h), srcs, image_pos, without_image_data, by_native_module })
-}
-
-/// Install the entries of `module`, a module the build's dependency set built, from its artifact, when an environment
-/// first imports it: the set's modules no header imports are never installed.
-fn install_dependency<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> R<()> {
-    if rt.host.exts.module_entries.contains_key(module) {
-        return Ok(());
-    }
-    if let Some(region) = super::dependency_entries(module) {
-        install_module_entries(rt, module, region.map_err(lean_rt::interp::Trap)?, false);
-    }
-    Ok(())
 }
 
 /// The `ModuleData` of build module `m` at the level imported (private or exported): its imports, constants and the
@@ -3296,10 +3275,25 @@ fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<usize> {
     if rt.host.exts.extra_owners.is_empty() {
         import_work(rt, |rt| {
             for i in (0..rt.host.im.modules.len()).rev() {
-                if super::is_build_module(&lean_rt::name::name_string(rt.host.im.modules[i].name)) {
+                let module = lean_rt::name::name_string(rt.host.im.modules[i].name);
+                if super::is_build_module(&module) {
                     continue;
                 }
-                let names = unsafe { ctor_get(rt.host.im.modules[i].ir.root, lean_rt::region::module_data::EXTRA_CONST_NAMES) };
+                let ir = rt.host.im.modules[i].ir.root;
+                if super::artifact_ir(&module) {
+                    // An artifact's IR has no `extraConstNames`: its declarations without a constant of the
+                    // environment are the compiler's auxiliaries.
+                    let Some(decls) = lean_rt::images::Images::entries(ir, "Lean.IR.declMapExt") else { continue };
+                    for k in 0..unsafe { array_size(decls) } {
+                        let n = unsafe { ctor_get(array_get(decls, k), 0) };
+                        let native = native_name(&mut rt.host, n);
+                        if rt.elab().m.env().index_of(native).is_none() {
+                            rt.host.exts.extra_owners.insert(NameKey(n), i);
+                        }
+                    }
+                    continue;
+                }
+                let names = unsafe { ctor_get(ir, lean_rt::region::module_data::EXTRA_CONST_NAMES) };
                 for k in 0..unsafe { array_size(names) } {
                     rt.host.exts.extra_owners.insert(NameKey(unsafe { array_get(names, k) }), i);
                 }
@@ -5672,9 +5666,8 @@ fn regular_init_fn<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<bool> {
     Ok(some)
 }
 /// Lean's `runInitAttrs` on module `module`'s environment for the build's modules it imports (`Leap.runModuleInits`,
-/// each `[init]` declaration at most once in the process): stock's modules and the toolchain's ran theirs when the runtime
-/// started, as their native code does; the other modules the dependency set built run theirs here, from their
-/// artifacts' IR. What the initializers register (extensions, attributes) is in the states computed afterwards.
+/// each `[init]` declaration at most once in the process): the images, stock's modules and those of our dependency set,
+/// ran theirs when the runtime started, as their native code does. What the initializers register (extensions, attributes) is in the states computed afterwards.
 pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
     let env_root = environment(rt, module)?;
     let (header, srcs) = {
@@ -5690,9 +5683,8 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
     let registered = registered_extensions(rt)?;
     rt.initializing += 1;
     let r = (|| {
-        for (k, &(src, _)) in srcs.iter().enumerate() {
-            let Src::Build(n) = src else { continue };
-            if super::toolchain_module(&rt.elab().m.st_ref().names.display(n).to_string()) {
+        for (k, (src, _)) in srcs.iter().enumerate() {
+            if !matches!(src, Src::Build(_)) {
                 continue;
             }
             let m = unsafe { array_get(modules, k) };

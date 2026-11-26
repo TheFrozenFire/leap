@@ -211,16 +211,22 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     // The dependencies' environment is their dependency set's.
     let base = set.key();
     let artifacts = super::artifacts::Artifacts::new(stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts), base, &layout);
-    let built: Vec<(String, std::path::PathBuf)> = set.modules.iter().filter(|m| m.header.origin == crate::artifact::Origin::Built)
-        .map(|m| (m.header.module.clone(), m.path.clone())).collect();
-    crate::elab::lean_meta::set_build_imports(&roots, &layout.names[layout.deps..], &built);
+    let set_data = set.module_data();
+    // The meta layer's images of the set's modules the stack built are made from their artifacts.
+    let images = set.modules.iter().zip(&set_data).filter(|(m, _)| m.header.origin == crate::artifact::Origin::Built).map(|(m, d)| {
+        (m.header.module.clone(), crate::elab::lean_meta::DependencyImage {
+            path: m.path.clone(), hash: m.hash,
+            imports: m.header.direct.iter().map(|i| (i.module.clone(), i.public, i.all, i.meta)).collect(),
+            is_module: d.visibility["module"].as_bool().expect("a module's visibility header"),
+        })
+    }).collect();
+    crate::elab::lean_meta::set_build_imports(&roots, &layout.names[layout.deps..], images);
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
     let i0 = crate::instr::raw();
     phase = i0;
     let mut m = crate::load(snap.to_str().expect("a path in UTF-8"));
     m.st.ex.back_persisted_terms(out).expect("back persisted file-build terms");
     startup_phase("native environment", &mut phase);
-    let set_data = set.module_data();
     // The set's modules' renames, agreed across them once ([`visible_renames`]): every module of the build sees its set.
     let set_renames: FxHashMap<u32, Vec<(Name, Name)>> = super::deps::renames(&set_data, &mut m.st.names).into_iter().enumerate()
         .filter(|(_, pairs)| !pairs.is_empty()).map(|(k, pairs)| (k as u32, pairs)).collect();
