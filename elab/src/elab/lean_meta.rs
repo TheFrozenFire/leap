@@ -2920,7 +2920,7 @@ impl<C: Core> Meta<C> {
         // this one takes macro scopes from where the Lean code is.
         let core_state = self.rt.host.core_state.get();
         if let Some(s) = core_state && let Err(Trap(message)) = frame::take_macro_scope(s) {
-            return Some(Err(Ex::error(message)));
+            return Some(Err(crate::meta::Ex::error(message)));
         }
         let outer = self.rt.host.sync.suspend();
         // An elaborator that rejects the syntax lets the next one run; an error or a postponement decides.
