@@ -62,8 +62,8 @@ fn theorem_insert_in<C: Core>(rt: &mut Rt<H<C>>, state: O, theorem: O) -> R<O> {
         let [smap, origins, erased, omap] = std::array::from_fn(|i| ctor_get(state, i));
         let hash = Names.hash(name).unwrap();
         let origin_hash = Origins.hash(origin).unwrap();
-        let old = phm::phm_find(Ref::from_raw(smap), hash, |k| Names.equal(name, k.raw())).unwrap().map_or(bx(0), |(_, v)| v.raw());
-        let old_origin = phm::phm_find(Ref::from_raw(omap), origin_hash, |k| Origins.equal(origin, k.raw())).unwrap().map_or(bx(0), |(_, v)| v.raw());
+        let old = phm::phm_find::<Any, Any, _>(unsafe { Ref::from_raw(smap).cast() }, hash, |k| Names.equal(name, k.raw())).unwrap().map_or(bx(0), |(_, v)| v.raw());
+        let old_origin = phm::phm_find::<Any, Any, _>(unsafe { Ref::from_raw(omap).cast() }, origin_hash, |k| Origins.equal(origin, k.raw())).unwrap().map_or(bx(0), |(_, v)| v.raw());
         let cons = |list| {
             inc(theorem); inc(list);
             let next = alloc_ctor(1, 2, 0);
@@ -97,7 +97,7 @@ fn retrieve<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         for i in 0..array_size(states) {
             let state = array_get(states, i);
             let smap = ctor_get(state, 0);
-            if let Some((_, list)) = phm::phm_find(Ref::from_raw(smap), hash, |key| Names.equal(name, key.raw())).unwrap() {
+            if let Some((_, list)) = phm::phm_find::<Any, Any, _>(unsafe { Ref::from_raw(smap).cast() }, hash, |key| Names.equal(name, key.raw())).unwrap() {
                 let mut list = list.raw();
                 while !is_scalar(list) {
                     let thm = ctor_get(list, 0); inc(thm); result.push(thm);
@@ -129,7 +129,7 @@ fn is_erased<C: Core, const BOXED: bool>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> 
         let (states, origin) = (a[a.len() - 2] as O, a[a.len() - 1] as O);
         let hash = Origins.hash(origin).unwrap();
         let found = (0..array_size(states)).any(|i| {
-            phm::phm_find(Ref::from_raw(ctor_get(array_get(states, i), 2)), hash, |key| Origins.equal(origin, key.raw())).unwrap().is_some()
+            phm::phm_find::<Any, Any, _>(unsafe { Ref::from_raw(ctor_get(array_get(states, i), 2)).cast() }, hash, |key| Origins.equal(origin, key.raw())).unwrap().is_some()
         });
         Ok(if BOXED { bx(found as usize) as u64 } else { found as u64 })
     }

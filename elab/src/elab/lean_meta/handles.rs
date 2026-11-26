@@ -724,13 +724,19 @@ fn retain_expr_lmvars<C: Core>(h: &mut MetaHost<C>, e: Expr, retained: &mut FxHa
 /// The handle of store term `e`.
 #[inline]
 pub fn expr<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Obj {
+    term(h, e).erase()
+}
+
+/// The handle of store term `e`, a Lean `Expr`.
+#[inline]
+pub fn term<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Obj<lean_rt::views::Expr> {
     let _meter = super::meters::enter(super::meters::Kind::Terms);
     let lasting = h.elab_held().m.st_ref().ex.is_lasting(e);
     let map = if lasting { &h.hs.lasting } else { &h.hs.local };
     if let Some(&o) = map.get(&e.0) {
-        return unsafe { Ref::from_raw(o) }.to_owned();
+        return unsafe { Ref::from_raw(o).cast() }.to_owned();
     }
-    expr_uncached(h, e, lasting)
+    unsafe { expr_uncached(h, e, lasting).cast() }
 }
 
 /// A new handle, which its table keeps (the lasting slot or the local map own one reference).
@@ -1089,10 +1095,21 @@ pub fn expr_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
     let nobj = [1, 1, 1, 1, 2, 2, 3, 3, 4, 1, 2, 3][t];
     let v = match t {
         tags::FVAR | tags::MVAR | tags::SORT | tags::CONST | tags::APP | tags::LAM | tags::FORALL | tags::LET => {
+            use super::terms::constructors as c;
             let mut args = [Ref::scalar(0); 4];
             let first = usize::from(matches!(t, tags::LAM | tags::FORALL | tags::LET));
             for (i, arg) in args.iter_mut().enumerate().take(nobj).skip(first) { *arg = proj(rt, o, i)?; }
-            super::terms::constructors::expression_data(rt, t, &args[..nobj])?
+            // The handle's fields are of the constructor's types.
+            unsafe {
+                match t {
+                    tags::FVAR | tags::MVAR => c::variable_data(args[0].cast(), t),
+                    tags::SORT => c::sort_data(rt, args[0].cast())?,
+                    tags::CONST => c::const_data(rt, args[0].cast(), args[1].cast())?,
+                    tags::APP => c::app_data(rt, args[0].cast(), args[1].cast())?,
+                    tags::LET => c::binding_data(rt, args[1].cast(), Some(args[2].cast()), args[3].cast())?,
+                    _ => c::binding_data(rt, args[1].cast(), None, args[2].cast())?,
+                }
+            }
         }
         _ => {
             let args: Vec<u64> = (0..nobj).map(|i| proj(rt, o, i).map(|x| x.raw() as u64)).collect::<R<_>>()?;
@@ -1128,6 +1145,11 @@ pub fn native_term<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<Obj> {
     super::owned(rt.call_ir(f, &args))
 }
 
+/// Lean's own object for an `Expr` handle.
+pub fn native_expr<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<lean_rt::views::Expr>) -> R<Obj<lean_rt::views::Expr>> {
+    native_term(rt, o.erase()).map(|t| unsafe { t.cast() })
+}
+
 /// Lean's `Level.data` of a level handle: that of Lean's constructor applied to its fields.
 pub fn level_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
     let (_, d) = live(o)?;
@@ -1139,7 +1161,16 @@ pub fn level_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<u64> {
         let nobj = [0, 1, 2, 2, 1, 1][t];
         let mut args = [Ref::scalar(0); 2];
         for (i, arg) in args.iter_mut().enumerate().take(nobj) { *arg = proj(rt, o, i)?; }
-        super::terms::constructors::level_node_data(rt, &args[..nobj], t)?
+        use super::terms::constructors as c;
+        // The handle's fields are of the constructor's types.
+        unsafe {
+            match t {
+                1 => c::level_succ_data(rt, args[0].cast())?,
+                2 | 3 => c::level_max_data(rt, t == 3, args[0].cast(), args[1].cast())?,
+                4 => c::level_param_data(args[0].cast()),
+                _ => c::level_mvar_data(args[0].cast()),
+            }
+        }
     };
     rt.host.hs.slot(d).data = Some(v);
     Ok(v)

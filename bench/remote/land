@@ -2,8 +2,9 @@
 # REMOTE_VM=VM land: land this checkout's HEAD on origin/main, building and testing on VM, the caller's own Boat VM.
 # Merges origin/main into it, checks that the merged tree builds (`remote-run true`: the incremental development build
 # on VM), runs the compatibility guard (guards.sh, its Lean-test sample against that main head) and then the
-# elaborator's tests (`cargo test --release` in elab, the fixture builds included, on VM too; a test failing on that
-# main head too only warns), and pushes HEAD to main. If main moves, merges again and repeats the compile check when the
+# elaborator's unit tests (`cargo test --release --lib --bins` in elab, on VM too; a test failing on that main head too
+# only warns), and pushes HEAD to main. The fixture suite (elab/tests/checkpoints.rs, whose builds make dependency
+# snapshots) is not a landing check: validation runs it on each validated head. If main moves, merges again and repeats the compile check when the
 # new commits change source or build files. Speed and memory are not landing checks: validation measures each batch of
 # landings, and its bisector names the commit behind a regression.
 # When the landing changes the module exports' format (export-format.py), re-exports them and rebuilds the four shared
@@ -22,8 +23,6 @@ remote=$(dirname "$(readlink -f "$0")")
 cd "$(git rev-parse --show-toplevel)"
 dirty=$(git status --porcelain)
 [ -z "$dirty" ] || { echo "land: commit or remove these first:"; echo "$dirty"; exit 1; } >&2
-# The fixture suite writes about 30 GB to /tmp: on one VM, the landings' suites run one at a time.
-fixtures=/home/agent/.remote-jobs/fixture-suite.lock
 # What frees a worker's VM for a landing (WORKER-RULES.md, 'Your VM').
 free_disk="on a large VM, delete ~/code/leap-scratch/{term-elab,snap,deps,pgo} unless your own work reads them (jobs don't re-sync them), and leftovers: ~/code/leap-scratch/build-cache, ~/leap-cache/{startup,guard-target,term-index}, /tmp/leap-* and /tmp/land-base.*"
 sources='\.(rs|lean)$|(^|/)(Cargo\.(toml|lock)|build\.rs|lakefile\.(lean|toml)|lake-manifest\.json|lean-toolchain)$'
@@ -63,7 +62,7 @@ tests_regressions() {
   echo "land: ${#failed[@]} tests failed; running them on main ${checked:0:12}" >&2
   base=$(mktemp -d /tmp/land-base.XXXXXX) base_log=$(mktemp)
   git worktree add -q --detach "$base" "$checked"
-  (cd "$base/elab" && REMOTE_EXCLUSIVE=1 "$remote/remote-run" flock "$fixtures" cargo test --release -- --exact "${failed[@]}") > "$base_log" 2>&1 || true
+  (cd "$base/elab" && "$remote/remote-run" cargo test --release --lib --bins -- --exact "${failed[@]}") > "$base_log" 2>&1 || true
   # A test that failed for want of disk failed through the VM, on either side: the landing stops instead of warning.
   if grep -qE 'No space left on device|os error 28|StorageFull' "$tests_log" "$base_log"; then
     git worktree remove --force "$base"
@@ -92,10 +91,8 @@ free=$(source "$remote/lib.sh" && vm_ssh_config "$REMOTE_VM" > /dev/null && vm_s
 [ "$free" -ge 30 ] || { echo "land: $REMOTE_VM has $free GB of disk free, below the 30 GB a landing needs: $free_disk" >&2; exit 1; }
 merge
 check
-# The guard, then the tests, one after the other on the VM: their disk peaks (the guard's project builds, the fixture
-# suite's /tmp) would add up.
 guard
-(cd elab && REMOTE_EXCLUSIVE=1 "$remote/remote-run" flock "$fixtures" cargo test --release > "$tests_log" 2>&1) || tests_regressions || exit 1
+(cd elab && "$remote/remote-run" cargo test --release --lib --bins > "$tests_log" 2>&1) || tests_regressions || exit 1
 while ! git push -q origin HEAD:main 2> "$err"; do
   git fetch -q origin
   git merge-base --is-ancestor origin/main HEAD && { cat "$err"; echo "land: the push was rejected, not because main moved" >&2; exit 1; } >&2

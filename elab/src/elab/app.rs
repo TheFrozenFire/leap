@@ -731,7 +731,7 @@ impl<C: Core> Elab<C> {
                     me.ensure_has_type(expected, e)
                 } else {
                     match me.elab_dispatch_nonapp(&fs, expected) {
-                        Err(Ex::UnsupportedSyntax) => me.elab_term_without_builtin(&fs, expected, None),
+                        Err(Ex::UnsupportedSyntax) => me.elab_term_without_builtin(&fs, expected, None, true, true),
                         r => r,
                     }
                 }

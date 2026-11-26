@@ -79,7 +79,7 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
         let state = state(rt, ext, version)?;
         let local = unsafe { ctor_get(state.0, 1) };
         let name = unsafe { Ref::from_raw(name) };
-        let entry = super::super::phm::phm_find(unsafe { Ref::from_raw(local) }, lean_rt::name::name_hash(name), |other| {
+        let entry = super::super::phm::phm_find::<Any, Any, _>(unsafe { Ref::from_raw(local).cast() }, lean_rt::name::name_hash(name), |other| {
             Ok::<_, lean_rt::interp::Trap>(lean_rt::name::name_eq(name, other))
         })?;
         Ok(match entry {
