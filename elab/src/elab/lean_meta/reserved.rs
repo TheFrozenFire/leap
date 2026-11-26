@@ -34,12 +34,17 @@ impl<C: Core> crate::elab::Elab<C> {
 
 /// `f` in the caller's Core context and state, the constants it adds published to Lean's environment.
 pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f: impl FnOnce(&mut crate::elab::Elab<C>) -> crate::meta::R<T>) -> R<crate::meta::R<T>> {
+    // `realizeConst` reports the realization's messages at the caller's reference (`setAllDiagRanges` at `getRef`).
+    let core_reference = super::fun(rt, "Leap.coreReference");
+    let reference = super::env::State(rt.call_borrowing(core_reference, &[ctx as u64])? as O);
+    let reference = super::syntax::of_lean(&mut rt.host, reference.0);
     // Marked in the caller's environment, after what it went back from left (`with_core`).
     let mut marks = (0, 0, 0);
     let r = super::options::with_core(rt, ctx, state, |e| {
         marks = (e.effects.consts.len(), e.aux_decls.len(), e.replayed.len());
         let saved_ctx = e.m.lctx();
         let saved_transparency = e.m.transparency();
+        let saved_reference = reference.head_pos().map(|_| std::mem::replace(&mut e.reference, reference.clone()));
         e.m.set_lctx(crate::meta::Ctx(0));
         e.m.set_transparency(crate::meta::Transparency::Default);
         e.m.enter_depth();
@@ -47,6 +52,7 @@ pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f:
         e.m.exit_depth();
         e.m.set_lctx(saved_ctx);
         e.m.set_transparency(saved_transparency);
+        if let Some(outer) = saved_reference { e.reference = outer; }
         r
     })?;
     let (consts, aux, replayed) = marks;
