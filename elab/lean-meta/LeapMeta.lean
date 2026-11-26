@@ -960,6 +960,9 @@ def postponedToArray (entries : PersistentArray Meta.PostponedEntry) : Array Met
 
 def coreReference (context : Core.Context) : Syntax := context.ref
 
+/-- `getCurrNamespace` of a Core reader: the namespace its names resolve in. -/
+def coreNamespace (context : Core.Context) : Name := context.currNamespace
+
 def FrameSpec.metaState (s : FrameSpec) : Meta.State :=
   { mctx := s.mctx, postponed := postponedFromArray s.postponed }
 
