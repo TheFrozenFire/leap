@@ -1752,7 +1752,7 @@ impl<C: Core> Elab<C> {
             }
         });
         let r = match r {
-            Err(Ex::UnsupportedSyntax) => self.elab_term_without_builtin(stx, expected, s.as_ref()),
+            Err(Ex::UnsupportedSyntax) => self.elab_term_without_builtin(stx, expected, s.as_ref(), catch_postpone, implicit_lambda),
             r => r,
         };
         self.depth -= 1;
