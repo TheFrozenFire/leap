@@ -1107,6 +1107,13 @@ fn check_project(files: &[(&str, &str)]) -> Project {
     project
 }
 
+/// A dependency's command elaborator of declarations elaborates a declaration named `A.b` inside namespace `A`, as
+/// `expandNamespacedDeclaration` expands it before command elaborators run.
+#[test]
+fn namespaced_declaration_reaches_user_elaborator_in_its_namespace() {
+    check_project(&[("CompPoly", include_str!("fixtures/namespaced_declaration_user_elab.lean"))]);
+}
+
 /// A synchronous `addDecl` of a decidability instance applied to its arguments in the wrong order is refused, as
 /// stock refuses it, for a concrete instance and for an instance hypothesis over a relation; in order, it is accepted.
 /// Lean code's synchronous `addDecl` of `Nat.decLt` with its arguments swapped, at a `Π` type and at `DecidableRel`,
