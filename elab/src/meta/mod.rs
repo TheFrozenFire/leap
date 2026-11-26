@@ -765,6 +765,8 @@ pub struct Opts {
     pub tactic_hygienic: bool,
     /// `debug.terminalTacticsAsSorry`
     pub terminal_tactics_as_sorry: bool,
+    /// `debug.rawDecreasingByGoal`
+    pub raw_decreasing_by_goal: bool,
     pub legacy_do: bool,
     /// `tactic.simp.trace`
     pub simp_trace: bool,
@@ -865,6 +867,7 @@ impl Default for Opts {
             hygiene: true,
             tactic_hygienic: true,
             terminal_tactics_as_sorry: false,
+            raw_decreasing_by_goal: false,
             legacy_do: false,
             simp_trace: false,
             simp_rfl_check_transparency: false,
@@ -978,6 +981,7 @@ impl Opts {
             "tactic.skipAssignedInstances" => self.skip_assigned_instances = on,
             "tactic.hygienic" => self.tactic_hygienic = on,
             "debug.terminalTacticsAsSorry" => self.terminal_tactics_as_sorry = on,
+            "debug.rawDecreasingByGoal" => self.raw_decreasing_by_goal = on,
             "backward.do.legacy" => self.legacy_do = on,
             "tactic.simp.trace" => self.simp_trace = on,
             "simp.rfl.checkTransparency" => self.simp_rfl_check_transparency = on,
