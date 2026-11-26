@@ -2719,6 +2719,18 @@ impl Meta {
         self.undone.1.undo(s.lmvars, self.lmvars.len() as u32);
         self.go_to_trail(s);
     }
+    pub(crate) fn restore_preserving_zeta(&mut self, s: Saved) {
+        let used: Vec<_> = self.zeta_tracked.as_ref().map(|tracked| {
+            self.trail[s.trail..].iter().filter_map(|undo| match undo {
+                Undo::Zeta(x) if tracked.contains(x) => Some(*x),
+                _ => None,
+            }).collect()
+        }).unwrap_or_default();
+        self.restore(s);
+        for x in used {
+            self.note_zeta(x);
+        }
+    }
     /// Return the assignments to `s` (a world switch: the metavariables made since stay).
     fn go_to_trail(&mut self, s: Saved) {
         if self.points.last().is_some_and(|&(t, _)| t > s.trail) {

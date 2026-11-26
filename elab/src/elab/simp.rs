@@ -4710,7 +4710,12 @@ impl<C: Core> Elab<C> {
             Ok(Some((keys, perm)))
         })();
         self.m.exit_depth();
-        self.m.restore(s);
+        // `mkSimpTheoremKeys`'s depth scope preserves the zeta-delta reductions observed during indexing.
+        if r.is_ok() {
+            self.m.restore_preserving_zeta(s);
+        } else {
+            self.m.restore(s);
+        }
         r
     }
 

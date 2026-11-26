@@ -383,6 +383,8 @@ pub trait Core: 'static {
     fn exit_depth(&mut self);
     fn save(&self) -> Self::Saved;
     fn restore(&mut self, s: Self::Saved);
+    /// Restore temporary metavariables while retaining tracked zeta-delta reductions.
+    fn restore_preserving_zeta(&mut self, s: Self::Saved);
     /// `Meta::point`, `Meta::goto_point`, `Point::saved`.
     fn point(&mut self) -> Self::Point;
     fn goto_point(&mut self, p: &Self::Point) -> bool;
@@ -1244,6 +1246,9 @@ impl Core for Meta {
     }
     fn restore(&mut self, s: Saved) {
         Meta::restore(self, s)
+    }
+    fn restore_preserving_zeta(&mut self, s: Saved) {
+        Meta::restore_preserving_zeta(self, s)
     }
     fn point(&mut self) -> std::rc::Rc<crate::meta::Point> {
         Meta::point(self)

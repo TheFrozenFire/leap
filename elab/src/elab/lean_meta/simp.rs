@@ -690,6 +690,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
         match rt.host.hs.fvar_of.get(&NameKey(x)) {
             Some(&id) => {
                 ctx.unfold_fvars.insert(id);
+                ctx.index_zeta_set.insert(id);
                 ctx.zeta_delta_args.push(id);
             }
             None => return unmapped("an unknown zetaDelta variable"),
