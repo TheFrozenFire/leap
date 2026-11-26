@@ -7,7 +7,7 @@ use super::tactic::Goals;
 use super::stx_tmpl::Bind::One;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
-use crate::meta::{Ex, LeanThrow, MKind, Msg, R, Transparency as T, err};
+use crate::meta::{Ex, MKind, R, Transparency as T, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 use crate::meta::msg_data::MsgData;
@@ -18,6 +18,14 @@ enum GuardKind {
     Syntactic,
     DefEq(T),
     Alpha,
+}
+
+/// The pattern mismatch reported by `elabChange` for each caller.
+#[derive(Clone, Copy)]
+pub(super) enum ChangeError {
+    Change,
+    Show,
+    ShowMany,
 }
 
 impl<C: Core> Elab<C> {
@@ -621,14 +629,14 @@ impl<C: Core> Elab<C> {
     /// `change t (at h)?`: the target (or `h`'s type) replaced by a definitionally
     /// equal `t`, whose holes it fills.
     pub(super) fn tac_change(&mut self, t_stx: &Syntax, loc: &Syntax, goals: &mut Goals) -> R<()> {
-        self.with_location(&self.expand_location(loc), goals, |el, hyp, gs| el.change_at(t_stx, hyp, gs, LeanThrow::ChangeDefEq),
+        self.with_location(&self.expand_location(loc), goals, |el, hyp, gs| el.change_at(t_stx, hyp, gs, ChangeError::Change),
             |_, _| err("'change' tactic failed"))
     }
 
     /// `show` elaborates against each goal in order, restoring the elaboration state between attempts.
     pub(super) fn tac_show(&mut self, t_stx: &Syntax, goals: &mut Goals) -> R<()> {
         self.main_goal_pub(goals)?;
-        let simple = LeanThrow::ShowDefEq { many: false };
+        let simple = ChangeError::Show;
         for i in 0..goals.len() {
             let mut candidate = vec![goals[i]];
             let probe = i + 1 < goals.len() || (i > 0 && self.tactic_recover);
@@ -651,15 +659,15 @@ impl<C: Core> Elab<C> {
                 Err(_) => {}
             }
         }
-        self.change_at(t_stx, None, goals, LeanThrow::ShowDefEq { many: true })
+        self.change_at(t_stx, None, goals, ChangeError::ShowMany)
     }
 
-    fn change_at(&mut self, t_stx: &Syntax, hyp: Option<u32>, goals: &mut Goals, error: LeanThrow) -> R<()> {
+    fn change_at(&mut self, t_stx: &Syntax, hyp: Option<u32>, goals: &mut Goals, error: ChangeError) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         let target = self.goal_type(g);
         let old = hyp.map_or(target, |x| self.m.fdecl(x).ty);
         let mark = self.m.num_mvars() as u32;
-        let label = if matches!(error, LeanThrow::ChangeDefEq) { "change" } else { "show" };
+        let label = if matches!(error, ChangeError::Change) { "change" } else { "show" };
         let t = self.elab_change(t_stx, old, error)?;
         let tag = self.m.mdecl(g).user_name;
         let suffix = self.m.n(label);
@@ -681,7 +689,7 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    pub(super) fn elab_change(&mut self, t_stx: &Syntax, old: Expr, error: LeanThrow) -> R<Expr> {
+    pub(super) fn elab_change(&mut self, t_stx: &Syntax, old: Expr, error: ChangeError) -> R<Expr> {
         use super::Postpone;
         // Lean's `elabChange`: `runTermElab` synthesizes everything (tactic blocks included) after
         // unifying with the old type, retried once after synthesizing with postponement.
@@ -702,9 +710,21 @@ impl<C: Core> Elab<C> {
             r?
         };
         if !ok {
-            let label = if matches!(error, LeanThrow::ChangeDefEq) { "change" } else { "show" };
-            let msg = Msg::Throw { lean: error, args: vec![t, old] };
-            return Err(Ex::Error(self.structured_message(format!("'{label}' tactic failed, pattern is not definitionally equal to target"), msg)));
+            let (before, between) = match error {
+                ChangeError::Change => ("'change' tactic failed, pattern", "\nis not definitionally equal to target"),
+                ChangeError::Show => ("'show' tactic failed, pattern", "\nis not definitionally equal to target"),
+                ChangeError::ShowMany => (
+                    "'show' tactic failed, no goals unify with the given pattern.\n\nIn the first goal, the pattern",
+                    "\nis not definitionally equal to the target",
+                ),
+            };
+            let diff = MsgData::ExprDiff { before, lhs: t, between, rhs: old };
+            let msg = if matches!(error, ChangeError::ShowMany) {
+                crate::md![diff, "\n(Errors for other goals omitted)"]
+            } else {
+                diff
+            };
+            return self.throw_msg(msg);
         }
         Ok(self.m.instantiate_mvars(t))
     }
@@ -1523,13 +1543,19 @@ impl<C: Core> Elab<C> {
         let t = self.goal_type(g);
         let t = self.m.instantiate_mvars(t);
         let t = self.m.whnf(t)?;
+        let tactic = if right { "right" } else { "left" };
         let f = self.m.st_ref().app_fn(t);
-        let E::Const(c, us) = self.m.st_ref().get(f) else { return err("left/right: target is not an inductive datatype") };
-        let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.const_kind(c).cloned() else { return err("left/right: target is not an inductive datatype") };
-        if ctors.len() != 2 {
-            return err("left/right: the target's type must have exactly 2 constructors");
-        }
-        let ctor = self.m.st().cnst_l(ctors[right as usize], us);
+        let E::Const(c, us) = self.m.st_ref().get(f) else {
+            return self.throw_tactic_ex(tactic, g, "target is not an inductive datatype".into());
+        };
+        let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.const_kind(c) else {
+            return self.throw_tactic_ex(tactic, g, "target is not an inductive datatype".into());
+        };
+        let [left_ctor, right_ctor] = ctors.as_slice() else {
+            return self.throw_tactic_ex(tactic, g, format!("{tactic} tactic works for inductive types with exactly 2 constructors").into());
+        };
+        let ctor = if right { *right_ctor } else { *left_ctor };
+        let ctor = self.m.st().cnst_l(ctor, us);
         let new = self.apply_core(g, ctor)?;
         goals.splice(0..1, new);
         Ok(())

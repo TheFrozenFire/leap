@@ -684,7 +684,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn key_string(&self, k: crate::meta::discr::Key) -> R<String> {
         use crate::meta::discr::Key;
         let names = &self.m.st_ref().names;
-        let name = |n: Name| crate::pretty::names::to_string(names, n);
+        let name = |n: Name| crate::pretty::names::to_string_escaped(names, n);
         Ok(match k {
             Key::Const(n, a) => format!("const:{}:{a}", name(n)),
             Key::FVar(..) => "fvar".into(),
