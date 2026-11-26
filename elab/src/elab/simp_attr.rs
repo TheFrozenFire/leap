@@ -303,6 +303,7 @@ impl<C: Core> Elab<C> {
         for proof in proofs {
             let pv = self.m.st().cnst(proof, &us);
             let Some((keys, perm)) = self.thm_keys(pv, super::simp::SimpCfg::global_index(), Default::default())? else { return err("Unexpected kind of simp theorem") };
+            self.warn_simp_head(keys.first().copied())?;
             let keys = keys.iter().map(|&k| self.key_string(k)).collect::<R<Vec<_>>>()?;
             let rfl = self.m.info().defeq.contains(&proof);
             let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
@@ -310,6 +311,28 @@ impl<C: Core> Elab<C> {
             self.add_simp_record(set, rec, kind)?;
         }
         Ok(())
+    }
+
+    /// The `checkLhs` warnings of `mkSimpTheoremKeys`, enabled when a theorem enters a simp extension.
+    fn warn_simp_head(&mut self, head: Option<crate::meta::discr::Key>) -> R<()> {
+        use crate::meta::discr::Key;
+        let warning = match head {
+            Some(Key::Star) if self.m.opts().warn_simp_var_head =>
+                "Left-hand side of simp theorem has a variable as head symbol. \
+                 This means the theorem will be tried on every simp step, which can be expensive. \
+                 This may be acceptable for `local` or `scoped` simp lemmas.\n\
+                 Use `set_option warning.simp.varHead false` to disable this warning.",
+            Some(Key::Other) if self.m.opts().warn_simp_other_head =>
+                "Left-hand side of simp theorem is headed by a `.other` key in the \
+                 discrimination tree (e.g. because it is a lambda expression). \
+                 This theorem will be tried against all expressions that also have a `.other` key as head, \
+                 which can cause slowdowns. \
+                 This may be acceptable for `local` or `scoped` simp lemmas.\n\
+                 Use `set_option warning.simp.otherHead false` to disable this warning.",
+            _ => return Ok(()),
+        };
+        let reference = self.get_ref().clone();
+        self.log_at(&reference, super::log::Severity::Warning, warning.into())
     }
 
     /// `mkAuxLemma (kind := _simp) (inferRfl := true) (forceExpose := true)`: the module's auxiliary lemma of the

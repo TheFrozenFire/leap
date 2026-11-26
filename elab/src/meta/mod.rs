@@ -760,6 +760,9 @@ pub struct Opts {
     pub legacy_do: bool,
     /// `tactic.simp.trace`
     pub simp_trace: bool,
+    /// `warning.simp.varHead` and `warning.simp.otherHead`.
+    pub warn_simp_var_head: bool,
+    pub warn_simp_other_head: bool,
     /// `cleanup.letToHave`
     pub cleanup_let_to_have: bool,
     /// `warn.sorry`
@@ -853,6 +856,8 @@ impl Default for Opts {
             tactic_hygienic: true,
             legacy_do: false,
             simp_trace: false,
+            warn_simp_var_head: true,
+            warn_simp_other_head: true,
             skip_assigned_instances: true,
             cleanup_let_to_have: true,
             warn_sorry: true,
@@ -961,6 +966,8 @@ impl Opts {
             "tactic.hygienic" => self.tactic_hygienic = on,
             "backward.do.legacy" => self.legacy_do = on,
             "tactic.simp.trace" => self.simp_trace = on,
+            "warning.simp.varHead" => self.warn_simp_var_head = on,
+            "warning.simp.otherHead" => self.warn_simp_other_head = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
             "backward.proofsInPublic" => self.proofs_in_public = on,
             "synthInstance.checkSynthOrder" => self.check_synth_order = on,
