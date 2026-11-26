@@ -37,9 +37,31 @@ impl<C: Core> Elab<C> {
             self.elab_wait_for_expected_type(stx, expected)
         } else if k == kk.show_term_impl {
             self.elab_show_term(stx, expected)
+        } else if k == kk.by_elab {
+            self.elab_by_elab(stx, expected)
         } else {
             return self.elab_checked_named_error(stx, expected);
         })
+    }
+
+    /// Lean's `elabRunElab`: a single unbracketed lambda receives the expected type,
+    /// and other sequences run as a `TermElabM Expr` action.
+    fn elab_by_elab(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let seq = stx.arg(1);
+        if seq.kind() == self.k.do_seq_indent {
+            if let [item] = seq.arg(0).args() {
+                let elem = item.arg(0);
+                let term = elem.arg(0);
+                let lambda = term.arg(1);
+                if elem.kind() == self.k.do_expr && item.arg(1).nargs() == 0
+                    && term.kind() == self.k.fun_ && lambda.kind() == self.k.basic_fun
+                    && lambda.arg(1).nargs() == 0
+                {
+                    return self.lean_builtin_term("Leap.evalTermElabFunction", &stx.to_stx(), expected);
+                }
+            }
+        }
+        self.lean_builtin_term("Leap.evalTermElabSequence", &stx.to_stx(), expected)
     }
 
     /// Lean's `elabCheckedNamedError`: validate the name and elaborate the expanded logging call.

@@ -4546,10 +4546,9 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    pub(super) fn lean_fixed_term(&mut self, stx: &Stx, expected: Option<crate::expr::Expr>) -> R<crate::expr::Expr> {
-        let mut meta = Meta::enter(self).expect("interpreted fixed elaborator belongs to the active Lean runtime");
-        let name = "Lean.Elab.Term.elabFixedTermElab";
-        let f = meta.rt.find_str(name).expect("Lean.Elab.Term.elabFixedTermElab");
+    pub(super) fn lean_builtin_term(&mut self, name: &str, stx: &Stx, expected: Option<crate::expr::Expr>) -> R<crate::expr::Expr> {
+        let Some(mut meta) = Meta::enter(self) else { return Err(crate::meta::Ex::UnsupportedSyntax) };
+        let f = meta.rt.find_str(name).ok_or_else(|| crate::meta::Ex::error(format!("missing term elaborator {name}")))?;
         meta.lean_meta_term_go(name, stx, expected, &[f])
     }
 

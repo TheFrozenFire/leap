@@ -96,6 +96,11 @@ fn evaluated_command_actions_elaborate_in_the_restored_environment() {
     check_project(&[("CompPoly", include_str!("fixtures/eval_generated_commands.lean"))]);
 }
 
+#[test]
+fn by_elab_runs_sequences_and_passes_the_expected_type_to_functions() {
+    check_project(&[("CompPoly", include_str!("fixtures/by_elab.lean"))]);
+}
+
 /// Lean tactic code that realizes a definition's equations natively, restores the state from before it and uses them
 /// natively again finds the realization.
 #[test]
