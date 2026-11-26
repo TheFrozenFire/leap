@@ -335,11 +335,12 @@ impl<C: Core> Elab<C> {
         self.m.leave_record_layer(layer);
         if fresh && r.is_ok() {
             self.memoize_realization(key, start);
+            let made = self.realized_by[&key].consts.clone();
             // What the realization made lives in the context its key was realized for.
             if let Some(&owner) = self.realized_for.get(&key) {
-                let made = self.realized_by[&key].consts.clone();
                 for &n in made.iter() { self.note_realization_owner(n, owner); }
             }
+            self.bind_native_realization(&made);
         }
         let replayed = if fresh { None } else { self.realized_by.get(&key).map(|r| r.consts.clone()) };
         if let Some(made) = &replayed {

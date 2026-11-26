@@ -51,3 +51,18 @@ discard_decl def discardedDeclaration : Nat := 1
 run_cmd do
   if (← getEnv).contains `discardedDeclaration then
     throwError "discarded declaration remained visible"
+
+opaque forwardedCongr (n : Nat) (_ : n = n) : Nat := n
+
+elab "simp_in_decl" : tactic => do
+  Tactic.evalTactic (← `(tactic| simp only [Nat.zero_add]))
+  unless (← getEnv).contains `forwardedCongr.congr_simp do
+    throwError "the tactic's environment lost its realization"
+
+direct_decl def forwardedCongr_eq (n : Nat) :
+    forwardedCongr (0 + n) rfl = forwardedCongr n rfl := by
+  simp_in_decl
+
+run_cmd do
+  unless (← getEnv).contains `forwardedCongr.congr_simp do
+    throwError "the command's environment lost its realization"

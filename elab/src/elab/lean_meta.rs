@@ -3029,6 +3029,15 @@ impl<C: Core> Meta<C> {
 }
 
 impl<C: Core> Elab<C> {
+    /// A native realization completed for Lean code adds its constants to the caller's environment together.
+    pub(super) fn bind_native_realization(&mut self, made: &[Name]) {
+        if made.is_empty() { return; }
+        let Some(mut meta) = Meta::enter(self) else { return };
+        if let Some(state) = meta.rt.host.core_state.get() {
+            env::added_constants(&mut meta.rt, made, state);
+        }
+    }
+
     /// A native request found `n` made: the memoized realization that made it is replayed into the Lean environment
     /// the native elaborator works in, as Lean's `realizeConst` replays it into its caller's.
     pub(in crate::elab) fn replay_realization_of(&mut self, n: crate::name::Name) {
