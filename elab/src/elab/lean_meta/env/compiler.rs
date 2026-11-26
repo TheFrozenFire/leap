@@ -106,6 +106,7 @@ mod tests {
             let ignore = "Batteries.Linter.ignoreTacticKindsRef";
             let ignore_fn = main.rt.find_str(ignore).unwrap();
             let ignore_ref = main.rt.call(ignore_fn, &[]).unwrap() as usize;
+            let ignore_value = State::reference_value(ignore_ref as O).0 as usize;
             assert!(!expected.is_empty());
             let modules = imports.modules().as_ptr() as usize;
             let worker = super::super::super::compiler_worker::CompilerWorker::start(&mut main.rt).unwrap();
@@ -116,6 +117,7 @@ mod tests {
                 assert_eq!(rt.call(rt.host.fns.pexts_ref, &[]).unwrap() as usize, registry);
                 let ignore_fn = rt.find_str(ignore).unwrap();
                 assert_eq!(rt.call(ignore_fn, &[]).unwrap() as usize, ignore_ref);
+                assert_eq!(State::reference_value(ignore_ref as O).0 as usize, ignore_value);
                 started.send(()).unwrap();
                 release.recv().unwrap();
                 extension_names(rt)

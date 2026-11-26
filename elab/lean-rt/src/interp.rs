@@ -3987,6 +3987,35 @@ mod tests {
     }
 
     #[test]
+    fn imported_shared_constant_keeps_its_ownership_in_another_runtime() {
+        let name = crate::name::mk_name_str(bx(0), "shared_import_constant");
+        let declaration = |rt: &mut Rt<TestHost>| {
+            let f = rt.fun_id(name);
+            rt.fns[f as usize].head = Some(DeclHead {
+                name, params: vec![], ret: Ty::Object, ext: None, body: bx(0),
+            }.into());
+            rt.fns[f as usize].kind = Kind::Ir;
+            rt.fns.finish_imports();
+            f
+        };
+        let mut owner = Rt::new(TestHost);
+        let f = declaration(&mut owner);
+        let value = unsafe { alloc_ctor(0, 0, 0) };
+        mark_mt(value);
+        owner.entry[f as usize] = Entry::ConstShared(value as u64);
+        let initialized = owner.initialized_constants();
+
+        let mut reader = Rt::new(TestHost);
+        let g = declaration(&mut reader);
+        reader.install_initialized_constants(initialized);
+        assert!(matches!(reader.entry[g as usize], Entry::ConstShared(_)));
+        let result = reader.call(g, &[]).unwrap() as O;
+        assert_eq!(result, value);
+        dec(result);
+        assert_eq!(unsafe { ref_count(value) }, -1);
+    }
+
+    #[test]
     fn nullary_calls_keep_ir_constants_lazy_and_invoke_native_functions_each_time() {
         fn native(rt: &mut Rt<TestHost>, _: &[u64]) -> R<u64> {
             rt.init_order.push(rt.current());
