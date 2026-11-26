@@ -4954,6 +4954,17 @@ impl<C: Core> Elab<C> {
                         for v in sub.values_mut() {
                             *v = self.fsub_apply(&s2, *v);
                         }
+                        // A local theorem proved by a replaced hypothesis is that hypothesis in Lean, the same
+                        // `FVarId` with its new type: its proof is the new variable here (its keys stay).
+                        for i in 0..ctx.local.len() {
+                            if let LocalProof::Term(e, ps) = ctx.local[i].proof {
+                                let e2 = self.fsub_apply(&s2, e);
+                                if e2 != e {
+                                    ctx.local[i].proof = LocalProof::Term(e2, ps);
+                                    ctx.overlay_version += 1;
+                                }
+                            }
+                        }
                         for (k, v) in s2 {
                             sub.entry(k).or_insert(v);
                         }
