@@ -113,8 +113,8 @@ pub struct PreDef {
 
 impl<C: Core> Elab<C> {
     /// Lean's `ensureNoUnassignedMVarsAtPreDef`: when the errors of `p`'s unassigned metavariables are logged, its value
-    /// becomes `sorry`, and the command aborts if its type still has some. A definition left with metavariables or free
-    /// variables is an error.
+    /// becomes `sorry`, and the command aborts if its type still has some. Metavariables without error info reach
+    /// `addDecl` in file builds.
     fn ensure_no_unassigned_mvars_at_pre_def(&mut self, p: &mut PreDef) -> R<()> {
         let unassigned = |me: &Self, p: &PreDef| me.m.st_ref().ex.has_mvar(p.ty) || me.m.st_ref().ex.has_mvar(p.value);
         if unassigned(self, p) {
@@ -128,7 +128,7 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
-        if self.m.st_ref().ex.has_any_mvar(p.ty) || self.m.st_ref().ex.has_mvar(p.value) {
+        if !self.in_file && (self.m.st_ref().ex.has_any_mvar(p.ty) || self.m.st_ref().ex.has_mvar(p.value)) {
             return err(format!("declaration {} has unassigned metavariables", self.m.st_ref().names.display(p.name)));
         }
         if self.m.st_ref().has_fvar(p.ty) || self.m.st_ref().has_fvar(p.value) {
@@ -404,12 +404,12 @@ impl<C: Core> Elab<C> {
                 count
             };
             let first = &clique[0];
-            let (_, lhs) = self.forall_bounded(first.ty, arity(self, first.value));
+            let (_, lhs) = self.forall_bounded(first.ty, arity(self, first.value))?;
             let u = self.m.get_level(lhs)?;
             let sort = self.m.st().sort(u);
             let outer = self.m.lctx();
             for p in &clique[1..] {
-                let (_, rhs) = self.forall_bounded(p.ty, arity(self, p.value));
+                let (_, rhs) = self.forall_bounded(p.ty, arity(self, p.value))?;
                 let v = self.m.get_level(rhs)?;
                 let other = self.m.st().sort(v);
                 if !self.m.is_def_eq(sort, other)? {
@@ -611,28 +611,19 @@ impl<C: Core> Elab<C> {
             DeclKind::Instance if self.m.is_prop(p.ty)? => AuxKind::Thm,
             DeclKind::Def | DeclKind::Instance => AuxKind::Def(Hints::Regular(self.max_height(p.value) + 1)),
         };
-        let compiled = compile && p.kind != DeclKind::Theorem && p.modifiers.compute_kind != ComputeKind::Noncomputable;
+        let st = self.m.st_ref();
+        let compiled = compile && p.kind != DeclKind::Theorem && p.modifiers.compute_kind != ComputeKind::Noncomputable
+            && !st.ex.has_any_mvar(p.ty) && !st.ex.has_any_mvar(p.value);
         if compiled {
             self.compile_predefinition(&[p.name]);
         }
         // `addNonRec`'s `addDecl`, at the pre-definition.
-        let decl = AuxDecl { name: p.name, lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind, exported: self.aux_export(p.name, kind), unsafe_: p.modifiers.unsafe_, partial: false, all: all.clone() };
+        let decl = AuxDecl { name: p.name, lparams: p.lparams, ty: p.ty, value: p.value, kind, exported: self.aux_export(p.name, kind), unsafe_: p.modifiers.unsafe_, partial: false, all };
         self.warn_if_uses_sorry(&p.ref_, &[&decl.constant()])?;
         if p.name == target {
-            // The declaration is in Lean's environment from here on: the cliques after it in its block see it, and
-            // its height counts for what follows it.
-            self.m.add_aux(decl.constant(), decl.exported);
+            let target = self.stage_target_predefinition(decl, p.kind);
             self.fork_on_add(kind, compiled);
-            let hints = match kind {
-                AuxKind::Def(h) => {
-                    if let Hints::Regular(k) = h {
-                        self.target_height = Some((target, k));
-                    }
-                    Some(h)
-                }
-                _ => None,
-            };
-            return Ok(Some(Elaborated { all, lparams: p.lparams, ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints, exported: self.aux_export(p.name, kind), groups: Vec::new() }));
+            return Ok(Some(target));
         }
         let (name, compute_kind) = (p.name, p.modifiers.compute_kind);
         self.push_aux_decl(decl, None, None);
@@ -640,6 +631,31 @@ impl<C: Core> Elab<C> {
         self.mark_compute_kind(name, compute_kind);
         self.fork_on_add(kind, compiled);
         Ok(None)
+    }
+
+    /// Install the command's main declaration for later cliques and keep its place in the command's output.
+    pub(super) fn stage_target_predefinition(&mut self, decl: AuxDecl, kind: DeclKind) -> Elaborated {
+        self.add_preliminary_aux(decl.constant(), decl.exported);
+        let hints = match decl.kind {
+            AuxKind::Def(hints) => {
+                if let Hints::Regular(height) = hints {
+                    self.target_height = Some((decl.name, height));
+                }
+                Some(hints)
+            }
+            _ => None,
+        };
+        Elaborated {
+            all: decl.all,
+            lparams: decl.lparams,
+            ty: decl.ty,
+            value: decl.value,
+            kind,
+            aux_before: self.aux_decls.len(),
+            hints,
+            exported: decl.exported,
+            groups: Vec::new(),
+        }
     }
 
     /// Lean's `getRecAppSyntax?` of the annotation `kv`.
@@ -687,7 +703,7 @@ impl<C: Core> Elab<C> {
     /// inhabitant of its type.
     pub(super) fn add_partial(&mut self, clique: &[PreDef], target: Name) -> R<Option<Elaborated>> {
         for p in clique {
-            let t = self.whnf_d(p.ty);
+            let t = self.whnf_d(p.ty)?;
             if p.modifiers.partial && !matches!(self.m.st_ref().get(t), crate::expr::E::Pi(..)) {
                 let msg = crate::md![format!("invalid use of `partial`, `{}` is not a function", self.m.st_ref().names.display(p.name)), crate::meta::msg_data::MsgData::indent_expr(p.ty)];
                 return self.with_ref(&p.ref_, |me| me.throw_msg(msg));

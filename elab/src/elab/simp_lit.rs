@@ -320,7 +320,7 @@ impl<C: Core> Elab<C> {
         let (lemma, res) = if result { ("eq_true_of_decide", "True") } else { ("eq_false_of_decide", "False") };
         let proof = self.mk_const_app(lemma, &[], &[e, inst, refl]);
         let expr = self.mk_const_app(res, &[], &[]);
-        Ok(Some(SRes { expr, proof: Some(proof) }))
+        Ok(Some(SRes::new(expr, Some(proof))))
     }
 }
 

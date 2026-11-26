@@ -61,33 +61,33 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `forallBoundedTelescope`: at most `n` binders, putting the type in weak head normal form where no
     /// binder is manifest.
-    pub(in crate::elab) fn forall_bounded(&mut self, t: Expr, n: usize) -> (Vec<Expr>, Expr) {
+    pub(in crate::elab) fn forall_bounded(&mut self, t: Expr, n: usize) -> R<(Vec<Expr>, Expr)> {
         self.forall_bounded_core(t, n, false)
     }
 
     /// `forallBoundedTelescope` with `cleanupAnnotations`: the locals' types without `optParam`, `autoParam` and
     /// `outParam`.
-    pub(in crate::elab) fn forall_bounded_clean(&mut self, t: Expr, n: usize) -> (Vec<Expr>, Expr) {
+    pub(in crate::elab) fn forall_bounded_clean(&mut self, t: Expr, n: usize) -> R<(Vec<Expr>, Expr)> {
         self.forall_bounded_core(t, n, true)
     }
 
     /// `forall_bounded` with the locals named by `names` where given (Lean's `withUserNames`).
-    pub(super) fn forall_bounded_named(&mut self, t: Expr, n: usize, names: &[Name]) -> (Vec<Expr>, Expr) {
+    pub(super) fn forall_bounded_named(&mut self, t: Expr, n: usize, names: &[Name]) -> R<(Vec<Expr>, Expr)> {
         self.forall_bounded_core_named(t, n, false, names)
     }
 
-    fn forall_bounded_core(&mut self, t: Expr, n: usize, clean: bool) -> (Vec<Expr>, Expr) {
+    fn forall_bounded_core(&mut self, t: Expr, n: usize, clean: bool) -> R<(Vec<Expr>, Expr)> {
         self.forall_bounded_core_named(t, n, clean, &[])
     }
 
-    fn forall_bounded_core_named(&mut self, t: Expr, n: usize, clean: bool, names: &[Name]) -> (Vec<Expr>, Expr) {
+    fn forall_bounded_core_named(&mut self, t: Expr, n: usize, clean: bool, names: &[Name]) -> R<(Vec<Expr>, Expr)> {
         let mut xs: Vec<Expr> = Vec::new();
         let mut t = t;
         while xs.len() < n {
             let tt = match self.m.st_ref().get(t) {
                 E::Pi(..) => t,
                 _ => {
-                    let w = self.m.whnf(t);
+                    let w = self.m.whnf(t)?;
                     if !matches!(self.m.st_ref().get(w), E::Pi(..)) {
                         break;
                     }
@@ -101,7 +101,7 @@ impl<C: Core> Elab<C> {
             xs.push(x);
             t = self.m.st().instantiate1(b, x);
         }
-        (xs, t)
+        Ok((xs, t))
     }
 
     /// Lean's `instantiateForall`: the body of `t`'s binders instantiated with `args`.
@@ -109,7 +109,7 @@ impl<C: Core> Elab<C> {
         let mut t = t;
         for &a in args {
             if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
-                t = self.m.whnf(t);
+                t = self.m.whnf(t)?;
             }
             match self.m.st_ref().get(t) {
                 E::Pi(_, _, _, b) => t = self.m.st().instantiate1(b, a),
@@ -124,7 +124,7 @@ impl<C: Core> Elab<C> {
         let mut e = e;
         for &a in args {
             if !matches!(self.m.st_ref().get(e), E::Lam(..)) {
-                e = self.m.whnf(e);
+                e = self.m.whnf(e)?;
             }
             match self.m.st_ref().get(e) {
                 E::Lam(_, _, _, b) => e = self.m.st().instantiate1(b, a),
@@ -138,7 +138,7 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn arrow_domains_n(&mut self, n: usize, t: Expr) -> R<Vec<Expr>> {
         let saved = self.m.lctx();
         let r = (|| {
-            let (xs, _) = self.forall_bounded(t, n);
+            let (xs, _) = self.forall_bounded(t, n)?;
             if xs.len() != n {
                 return self.throw_msg(crate::md!["type ", t, format!(" does not have {n} parameters")]);
             }
@@ -195,7 +195,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `whnfD`: `whnf` at default transparency.
-    pub(in crate::elab) fn whnf_d(&mut self, e: Expr) -> Expr {
+    pub(in crate::elab) fn whnf_d(&mut self, e: Expr) -> R<Expr> {
         self.m.with_transparency(Transparency::Default, |m| m.whnf(e))
     }
 
