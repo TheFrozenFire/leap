@@ -52,6 +52,11 @@ impl Drop for Project {
 }
 
 #[test]
+fn wide_naturals_do_not_alias_expression_indices_or_parameter_counts() {
+    check_project(&[("CompPoly", include_str!("fixtures/wide_meta_nat.lean"))]);
+}
+
+#[test]
 fn scoped_simp_and_instance_survive_failed_branch() {
     check_project(&[("CompPoly", include_str!("fixtures/scoped_rollback.lean"))]);
 }

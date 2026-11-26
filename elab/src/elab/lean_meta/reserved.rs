@@ -37,7 +37,7 @@ pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f:
     // `realizeConst` reports the realization's messages at the caller's reference (`setAllDiagRanges` at `getRef`).
     let core_reference = super::fun(rt, "Leap.coreReference");
     let reference = super::env::State(rt.call_borrowing(core_reference, &[ctx as u64])? as O);
-    let reference = super::syntax::of_lean(&mut rt.host, reference.0);
+    let reference = super::syntax::of_lean(&mut rt.host, reference.0)?;
     // Marked in the caller's environment, after what it went back from left (`with_core`).
     let mut marks = (0, 0, 0);
     let r = super::options::with_core(rt, ctx, state, |e| {
