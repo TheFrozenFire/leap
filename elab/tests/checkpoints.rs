@@ -1160,6 +1160,13 @@ fn const2modidx_reads_as_a_map() {
     check_project(&[("CompPoly", include_str!("fixtures/const2modidx_keys.lean"))]);
 }
 
+/// The splitter of a matcher Lean code made and compiled (a linear `BEq`'s `match_on_same_ctor`) compiles in that
+/// matcher's realization environment.
+#[test]
+fn linear_beq_splitter_compiles() {
+    check_project(&[("CompPoly", include_str!("fixtures/linear_beq_splitter.lean"))]);
+}
+
 /// Compiled code that applies an erased proof gets the erased value back.
 #[test]
 fn erased_proof_application() {
@@ -1316,6 +1323,12 @@ fn split_ifs_does_not_reuse_then_branch_results() {
 #[test]
 fn convert_collects_instance_goals_of_an_overloaded_function() {
     check_project(&[("CompPoly", include_str!("fixtures/convert_overloaded_instance_goal.lean"))]);
+}
+
+/// `omega` splits disjunctions as deep as they nest.
+#[test]
+fn omega_splits_without_a_depth_bound() {
+    check_project(&[("CompPoly", include_str!("fixtures/omega_deep_case_splits.lean"))]);
 }
 
 /// `norm_cast` changes a hypothesis in place when its new type is definitionally equal.
@@ -1544,4 +1557,30 @@ fn guess_lex_tactic_goal_is_cleaned_up() {
 #[test]
 fn partial_fixpoint_hint_outside_parameters() {
     check_project(&[("CompPoly", include_str!("fixtures/partial_fixpoint_hint_context.lean"))]);
+}
+
+/// The native elaborator's info trees name their universe metavariables `_uniq.n`, as Lean's name generator does.
+#[test]
+fn info_tree_variables_take_uniq_names() {
+    check_project(&[("CompPoly", include_str!("fixtures/info_tree_uniq_names.lean"))]);
+}
+
+/// The existential form of a coinductive predicate's functor is traced under `trace.Meta.MkIffOfInductiveProp`.
+#[test]
+fn mk_iff_of_inductive_prop_traces() {
+    check_project(&[("CompPoly", include_str!("fixtures/mk_iff_traces.lean"))]);
+}
+
+/// `isExprDefEqAuxImpl`'s `Meta.isDefEq` trace node for each unification, with a metavariable application's
+/// assignability.
+#[test]
+fn is_def_eq_traces() {
+    check_project(&[("Aeneas", include_str!("fixtures/is_def_eq_traces.lean"))]);
+}
+
+/// A discrimination key names its constant so that the name reads back, a name with macro scopes and a digit-only
+/// component included: its instances are found.
+#[test]
+fn key_names_read_back() {
+    check_project(&[("Aeneas", include_str!("fixtures/key_name_escapes.lean"))]);
 }
