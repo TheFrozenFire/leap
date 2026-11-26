@@ -495,9 +495,7 @@ impl<C: Core> Elab<C> {
             let ns = self.scope.ns;
             self.push_scope(Name::ANON, ns)?;
             let r = self.elab_command_core(&stx.args()[0]).and_then(|_| {
-                let layer = self.m.local_entry_layer();
-                self.scope_effect(ParserEffect::EndLocalScope(1, layer));
-                self.scope.simp_depth = self.scopes.last().expect("the in-command scope").saved.simp_depth;
+                self.end_local_scope(1);
                 let before = self.scope.local_attrs_len();
                 self.elab_nested_command(&stx.args()[2])?;
                 Ok(self.scope.local_attrs_since(before))
@@ -576,9 +574,8 @@ impl<C: Core> Elab<C> {
         let expansion = Syntax::node(self.k.null, vec![open.clone(), decl.clone(), close]);
         self.with_macro_expansion_info(input, &expansion, |me| {
             me.scope_command(&open)?;
-            let depth = me.m.st_ref().names.parts(ns).len();
-            let layer = me.m.local_entry_layer();
-            me.scope_effect(ParserEffect::EndLocalScope(depth, layer));
+            let depth = me.m.st().names.parts(ns).len();
+            me.end_local_scope(depth);
             let before = me.scope.local_attrs_len();
             let r = me.with_command_logging(|me| me.elab_nested_command(&Stx::of_syntax(&decl)));
             let added = me.scope.local_attrs_since(before);
@@ -2950,6 +2947,15 @@ impl<C: Core> Elab<C> {
             _ => {}
         }
         self.effects.parser.push(e);
+    }
+
+    /// Lean's `end_local_scope depth`: the innermost `depth` scopes stop delimiting local entries (`setDelimitsLocal`),
+    /// for Lean's scoped extensions and the parser, and the local simp entries added in them belong to the scope
+    /// outside them.
+    fn end_local_scope(&mut self, depth: usize) {
+        let layer = self.m.local_entry_layer();
+        self.scope_effect(ParserEffect::EndLocalScope(depth, layer));
+        self.scope.simp_depth = self.scopes[self.scopes.len() - depth].saved.simp_depth;
     }
 
     /// Lean's `isNamespace`: a namespace of the imports, or one this file registered.
