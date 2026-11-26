@@ -36,7 +36,7 @@ impl<C: Core> Elab<C> {
         let ty = self.m.infer(ctor)?;
         let (zs, ret) = self.m.forall_telescope(ty);
         let app = self.m.st().apps(ctor, &zs);
-        let ret = self.m.whnf(ret);
+        let ret = self.m.whnf(ret)?;
         let mut ism = self.m.st_ref().app_args(ret).1[nparams..].to_vec();
         ism.push(app);
         Ok((zs, ism))
@@ -48,10 +48,10 @@ impl<C: Core> Elab<C> {
         let (lparams, v, us, co) = self.same_ctor_levels(ind)?;
         let saved = self.m.lctx();
         let r = (|| -> R<Expr> {
-            let (params, t) = self.forall_bounded(co.ty, ind.nparams);
-            let (_, t) = self.forall_bounded(t, 1);
-            let (ism1, _) = self.forall_bounded(t, ind.nindices + 1);
-            let (ism2, _) = self.forall_bounded(t, ind.nindices + 1);
+            let (params, t) = self.forall_bounded(co.ty, ind.nparams)?;
+            let (_, t) = self.forall_bounded(t, 1)?;
+            let (ism1, _) = self.forall_bounded(t, ind.nindices + 1)?;
+            let (ism2, _) = self.forall_bounded(t, ind.nindices + 1)?;
             let both: Vec<Expr> = ism1.iter().chain(&ism2).copied().collect();
             let sort = self.m.st().sort(v);
             let motive_ty = self.m.mk_forall(&both, sort)?;
@@ -162,8 +162,8 @@ impl<C: Core> Elab<C> {
     /// field lists.
     fn shared_ctor_fields(&mut self, ctor: Expr, nindices: usize) -> R<(Vec<Expr>, Vec<Expr>, Vec<Expr>, Vec<Expr>)> {
         let ty = self.m.infer(ctor)?;
-        let (zs, ret) = self.m.forall_telescope_reducing(ty);
-        let ret = self.m.whnf(ret);
+        let (zs, ret) = self.m.forall_telescope_reducing(ty)?;
+        let ret = self.m.whnf(ret)?;
         let ret = self.m.st().head_beta(ret);
         let args = self.m.st_ref().app_args(ret).1.to_vec();
         let indices = args[args.len() - nindices..].to_vec();
@@ -176,7 +176,7 @@ impl<C: Core> Elab<C> {
             }
             let applied = self.m.st().apps(ctor, &zs2);
             let t = self.m.infer(applied)?;
-            let t = self.m.whnf(t);
+            let t = self.m.whnf(t)?;
             let E::Pi(x, _, d, _) = self.m.st_ref().get(t) else { return err("withSharedCtorIndices: a function type expected") };
             let x = self.m.st().names.append_after(x, "'");
             let z2 = self.m.push_local(x, d, None, BI::Default, false);
@@ -197,11 +197,11 @@ impl<C: Core> Elab<C> {
         vus.extend(us.iter().copied());
         let saved = self.m.lctx();
         let r = (|| -> R<(Expr, Vec<crate::info::AltInfo>)> {
-            let (params, t) = self.forall_bounded(co.ty, ind.nparams);
+            let (params, t) = self.forall_bounded(co.ty, ind.nparams)?;
             let E::Pi(_, _, _, t0) = self.m.st_ref().get(t) else { return err("casesOn: a motive expected") };
-            let (is, t) = self.forall_bounded(t0, ind.nindices);
-            let (x1, _) = self.forall_bounded(t, 1);
-            let (x2, _) = self.forall_bounded(t, 1);
+            let (is, t) = self.forall_bounded(t0, ind.nindices)?;
+            let (x1, _) = self.forall_bounded(t, 1)?;
+            let (x2, _) = self.forall_bounded(t, 1)?;
             let (x1, x2) = (x1[0], x2[0]);
             let ctor_idx = self.m.st().names.str(ind.name, "ctorIdx");
             let ci = self.m.st().cnst(ctor_idx, &us);
@@ -246,8 +246,8 @@ impl<C: Core> Elab<C> {
                 infos.push(crate::info::AltInfo { num_fields: zs12.len() as u32, num_overlaps: 0, has_unit_thunk: zs12.is_empty() });
                 alts.push(self.m.push_local(name, e, None, BI::Default, false));
             }
-            let (ism1, _) = self.forall_bounded(t0, ind.nindices + 1);
-            let (ism2, _) = self.forall_bounded(t0, ind.nindices + 1);
+            let (ism1, _) = self.forall_bounded(t0, ind.nindices + 1)?;
+            let (ism2, _) = self.forall_bounded(t0, ind.nindices + 1)?;
             let mut targets1 = is.clone();
             targets1.push(x1);
             let mut targets2 = is.clone();

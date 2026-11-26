@@ -1421,7 +1421,7 @@ impl<C: Core> Elab<C> {
         let mut header = self.m.instantiate_mvars(header);
         let is_prop = {
             let t = self.m.infer(header)?;
-            let t = self.m.whnf(t);
+            let t = self.m.whnf(t)?;
             self.m.st().get(t) == E::Sort(Level(0))
         };
         let thm_like = kind == DeclKind::Theorem || is_prop;

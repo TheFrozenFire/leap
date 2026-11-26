@@ -110,6 +110,7 @@ pub(in crate::elab) enum Part<'a> {
     Default(Expr, &'a [Name]),
     Exception(&'a crate::meta::Ex),
     Syntaxes(&'a [Syntax]),
+    Goal(u32),
 }
 
 impl Part<'_> {
@@ -169,6 +170,10 @@ impl Part<'_> {
                 (15, ex)
             }
             Self::Syntaxes(ss) => (16, arr(&ss.iter().map(|s| syntax::to_lean(host, s)).collect::<Vec<_>>())),
+            Self::Goal(g) => {
+                let mvar = rt.elab().m.st().mvar(g);
+                (17, handles::expr(&mut rt.host, mvar).into_raw())
+            }
         };
         Ok(syntax::mk(tag, &[field]))
     }
@@ -327,6 +332,7 @@ impl<C: Core> Elab<C> {
                 },
                 Part::Values(vs) => roots.extend(vs.values()),
                 Part::Defaults(ds) => roots.extend(ds.iter().map(|d| d.2)),
+                Part::Goal(g) => roots.push(self.m.st().mvar(*g)),
                 _ => {}
             }
         }

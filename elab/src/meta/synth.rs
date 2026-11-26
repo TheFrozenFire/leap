@@ -257,8 +257,8 @@ impl Meta {
     fn tc_preprocess(&mut self, ty: Expr) -> R<(Expr, Expr, bool)> {
         let saved = self.lctx;
         let r = (|| {
-            let (xs, body) = self.forall_telescope_reducing(ty);
-            let body = self.whnf(body);
+            let (xs, body) = self.forall_telescope_reducing(ty)?;
+            let body = self.whnf(body)?;
             let ty2 = self.mk_forall(&xs, body)?;
             if !self.st.ex.has_any_mvar(ty2) {
                 return Ok((ty2, ty2, false));
@@ -328,7 +328,7 @@ impl Meta {
             let mut ct = self.infer(f)?;
             let mut nargs = args.to_vec();
             for i in 0..nargs.len() {
-                ct = self.whnf(ct);
+                ct = self.whnf(ct)?;
                 let E::Pi(_, _, d, b) = self.st.get(ct) else { return Err(Ex::Error("type class resolution failed, insufficient number of arguments".into())) };
                 if outs.contains(&(i as u32)) {
                     nargs[i] = self.new_mvar(d, MKind::Natural);
@@ -706,14 +706,14 @@ impl Meta {
     }
 
     /// Introduce the binders of `t` (reducing to expose them) as locals.
-    pub fn forall_telescope_reducing(&mut self, t: Expr) -> (Vec<Expr>, Expr) {
+    pub fn forall_telescope_reducing(&mut self, t: Expr) -> R<(Vec<Expr>, Expr)> {
         let mut xs = Vec::new();
         let mut t = t;
         loop {
             t = self.telescope_run(t, &mut xs, true);
-            let t2 = self.whnf(t);
+            let t2 = self.whnf(t)?;
             if !matches!(self.st.get(t2), E::Pi(..)) {
-                return (xs, t);
+                return Ok((xs, t));
             }
             t = t2;
         }
@@ -737,9 +737,9 @@ impl Meta {
         self.st.instantiate_rev(body, &xs[start..])
     }
     /// Positions of the instance-implicit binders of `t` (whnf-ing to expose binders).
-    pub fn inst_binder_positions(&mut self, t: Expr) -> Vec<u32> {
+    pub fn inst_binder_positions(&mut self, t: Expr) -> R<Vec<u32>> {
         if let Some(v) = self.caches.inst_pos.get(&t) {
-            return v.clone();
+            return Ok(v.clone());
         }
         let saved = self.lctx;
         let mut out = Vec::new();
@@ -758,7 +758,7 @@ impl Meta {
                 body = b;
             }
             if xs.len() == start {
-                let w = self.whnf(cur);
+                let w = self.whnf(cur)?;
                 if !matches!(self.st.get(w), E::Pi(..)) {
                     break;
                 }
@@ -766,7 +766,7 @@ impl Meta {
                 continue;
             }
             let rest = self.st.instantiate_rev(body, &xs[start..]);
-            let w = self.whnf(rest);
+            let w = self.whnf(rest)?;
             if !matches!(self.st.get(w), E::Pi(..)) {
                 break;
             }
@@ -774,7 +774,7 @@ impl Meta {
         }
         self.lctx = saved;
         self.caches.inst_pos.insert(t, out.clone());
-        out
+        Ok(out)
     }
 
     /// `(class, number of arguments)` when every argument of `body` is an unassigned metavariable.
@@ -828,8 +828,8 @@ impl Meta {
         let saved = self.lctx;
         let lctx = self.lctx;
         let r = (|| {
-            let (_, body) = self.forall_telescope_reducing(ty);
-            let Some(class) = self.is_class(body) else {
+            let (_, body) = self.forall_telescope_reducing(ty)?;
+            let Some(class) = self.is_class(body)? else {
                 return Err(Ex::Error("type class instance expected".into()));
             };
             let reducible_class_field = self.opts.reducible_class_field;
@@ -864,10 +864,10 @@ impl Meta {
             locals.reverse();
             for x in locals {
                 let xt = self.fvars[x as usize].ty;
-                if self.is_class(xt) != Some(class) {
+                if self.is_class(xt)? != Some(class) {
                     continue;
                 }
-                let order = self.inst_binder_positions(xt);
+                let order = self.inst_binder_positions(xt)?;
                 out.push(Cand { val: CandVal::FVar(x), synth_order: Rc::new(order) });
             }
             Ok(out)
@@ -1023,7 +1023,7 @@ impl Meta {
         self.lctx = self.mvars[m as usize].lctx;
         let r = (|| {
             let lctx = self.lctx;
-            let (xs, body) = self.forall_telescope_reducing(mt);
+            let (xs, body) = self.forall_telescope_reducing(mt)?;
             // getSubgoals
             // The instance's type with its universe parameters `ps` still to be replaced by `us`.
             let (mut val, mut cur, mut ps, us) = match inst.val {
@@ -1060,7 +1060,7 @@ impl Meta {
                     break t;
                 }
                 // `instTypeBody` is the type in weak head normal form.
-                let t2 = self.whnf(t);
+                let t2 = self.whnf(t)?;
                 if !matches!(self.st.get(t2), E::Pi(..)) {
                     break t2;
                 }
@@ -1322,7 +1322,7 @@ impl Meta {
         let ty = d.ty;
         let lctx = d.lctx;
         let saved = std::mem::replace(&mut self.lctx, lctx);
-        if self.is_class(ty).is_none() {
+        if self.is_class(ty)?.is_none() {
             self.lctx = saved;
             return Ok(false);
         }
