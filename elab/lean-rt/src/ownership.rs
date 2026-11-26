@@ -119,6 +119,7 @@ impl Check<'_> {
                 let f = st.field[&(x, i)];
                 match st.owned.get_mut(&f) {
                     Some(n) if *n > 0 => *n -= 1,
+                    _ if st.free.contains(&f) => {}
                     _ => return Err(format!("{what} consumes x_{x}, whose field {i} lost its reference")),
                 }
             }
@@ -227,7 +228,7 @@ impl Check<'_> {
                     if taken.is_some_and(|t| t != Some(i)) { continue; }
                     let mut st = st.clone();
                     if let Some(c) = c { st.known.insert(*x, *c); }
-                    if *scalar { let v = Self::val(&st, *x); st.owned.remove(&v); st.free.insert(*x); }
+                    if *scalar { let v = Self::val(&st, *x); st.owned.remove(&v); st.free.insert(*x); st.free.insert(v); }
                     // `false`: the tested cell is exclusive; the fields read so far own their references.
                     if let (Some(0), Some(&y)) = (c, self.shared.get(x)) {
                         st.exclusive.insert(y);
@@ -256,6 +257,8 @@ impl Check<'_> {
                     if let Some(&k) = st.known.get(y) { st.known.insert(p.x, k); }
                     if let Some(&t) = self.shared.get(y) { self.shared.insert(p.x, t); }
                     if !counted(&p.ty) { continue; }
+                    // A scalar passed for an object: the parameter holds no reference.
+                    if !self.counted.contains(y) { st.free.insert(p.x); continue; }
                     if p.borrow {
                         self.use_(&st, *y, "a borrowed join point argument")?;
                         let v = Self::val(&st, *y);
