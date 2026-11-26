@@ -1446,3 +1446,9 @@ fn check_app_type_mismatch_in_its_context() {
 fn macro_trace_messages_are_traced() {
     check_project(&[("Aeneas", include_str!("fixtures/macro_trace_messages.lean"))]);
 }
+
+/// `reduceCtorEq` reads literals of a type that reduces to `Int` as `Int` constructors.
+#[test]
+fn ctor_eq_reads_literals_of_a_reduced_type() {
+    check_project(&[("CompPoly", include_str!("fixtures/ctor_eq_literal_reduced_type.lean"))]);
+}
