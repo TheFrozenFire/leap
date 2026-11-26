@@ -305,18 +305,25 @@ impl<C: Core> Elab<C> {
         [kk.null, kk.tactic_seq, kk.tactic_seq1, kk.tactic_seq_bracketed, kk.tactic_paren, kk.tactic_cdot, kk.tactic_focus, kk.tactic_next, kk.tactic_classical, kk.tactic_induction, kk.tactic_cases].contains(&k)
     }
 
+    /// Lean's `withTacticInfoContext`: its `getUnsolvedGoals` drops the solved goals from the list before the tactic
+    /// runs, and with info trees on, `mkTacticInfo`'s does after it, whether or not it succeeded.
     pub(super) fn with_tactic_info<T>(
         &mut self, stx: &Syntax, kind: Name, goals: &mut Goals, f: impl FnOnce(&mut Self, &mut Goals) -> R<T>,
     ) -> R<T> {
-        if stx.is_missing() || !self.info.enabled {
+        if stx.is_missing() {
             return f(self, goals);
         }
-        let before = self.unsolved_goals(goals);
+        self.prune(goals);
+        if !self.info.enabled {
+            return f(self, goals);
+        }
+        let before = goals.clone();
         let dump_before = crate::tactic_dump::selected(stx).then(|| crate::tactic_dump::goals(self, &before));
         let elaborator = super::info_tree::Elaborator::TacticKind(kind);
         self.push_info_frame();
         let r = f(self, goals);
-        let after = self.unsolved_goals(goals);
+        self.prune(goals);
+        let after = goals.clone();
         let children = self.pop_info_frame();
         let dump = dump_before.map(|before| (before, crate::tactic_dump::goals(self, &after)));
         let info = super::info_tree::Info::Tactic { elaborator, stx: stx.clone(), goals_before: before, goals_after: after };
@@ -326,11 +333,6 @@ impl<C: Core> Elab<C> {
         }
         self.info.trees.push(super::info_tree::Tree::Node(info, children));
         r
-    }
-
-    /// `getUnsolvedGoals`.
-    fn unsolved_goals(&self, goals: &Goals) -> Vec<u32> {
-        goals.iter().copied().filter(|&g| !self.m.is_assigned(g)).collect()
     }
 
     fn eval_tactic_core(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {

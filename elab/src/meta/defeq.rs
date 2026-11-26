@@ -1998,6 +1998,11 @@ impl Meta {
             Ok(me.new_depth(|me| me.defeq(ty, nat)).unwrap_or(false))
         };
         let so = self.is_nat_offset(s)?;
+        // `isOffset? t` only when `s` is an offset or a numeral: its `matchesInstance` unifies at a new depth, where a
+        // stuck instance of the search's own throws.
+        if so.is_none() && self.eval_nat(s).is_none() {
+            return Ok(LB::Undef);
+        }
         let to = self.is_nat_offset(t)?;
         match (so, to) {
             (Some((s1, k1)), Some((t1, k2))) => {

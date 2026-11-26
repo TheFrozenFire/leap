@@ -529,6 +529,14 @@ impl Ex {
     }
 }
 
+/// Lean's `try x catch _ => return none`: an error is none, and a runtime error goes through.
+pub fn none_on_error<T>(r: R<Option<T>>) -> R<Option<T>> {
+    match r {
+        Err(e) if !e.is_runtime() => Ok(None),
+        r => r,
+    }
+}
+
 /// Lean's `maxRecDepthErrorMessage`.
 pub const MAX_REC_DEPTH_MESSAGE: &str = "maximum recursion depth has been reached\nuse `set_option maxRecDepth <num>` to increase limit\nuse `set_option diagnostics true` to get diagnostic information";
 
