@@ -92,6 +92,8 @@ pub trait Core: 'static {
     /// The kernel's verdicts on the declarations `names` now: the pending declarations submitted, the checks waited
     /// for (`BuildKernel::finish`), and the refusals of `names` taken (the others stay for the module's kernel mark).
     fn kernel_refusals_of(&mut self, names: &[Name]) -> R<Vec<crate::kernel::worker::Refusal>>;
+    /// The checked view of a rejected declaration, including when the kernel has no replacement.
+    fn checked_kernel_replacement(&mut self, n: Name) -> R<Option<Option<Const>>>;
     /// See `BuildKernel::refuse`: a declaration the elaborator refuses before the kernel sees it.
     fn kernel_refuse(&mut self, n: Name, message: String, fallback: crate::kernel::worker::Fallback, replacement: Option<crate::env::Const>);
     /// See `Meta::loaded_copy`.
@@ -659,8 +661,23 @@ impl Core for Meta {
         kernel.finish().map_err(crate::meta::Ex::error)?;
         Ok(kernel.take_refusals_of(&self.st, names))
     }
+    fn checked_kernel_replacement(&mut self, n: Name) -> R<Option<Option<Const>>> {
+        let Some(kernel) = self.kernel.as_mut() else { return Ok(None) };
+        if self.kernel_pending.contains(&n) {
+            let pending = self.kernel_pending.iter().map(|&n| {
+                self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
+            }).collect::<R<Vec<_>>>()?;
+            kernel.submit(&self.st, &self.env, &pending).map_err(crate::meta::Ex::error)?;
+            self.kernel_pending.clear();
+        }
+        kernel.checked_replacement(&mut self.st, &self.env, n).map_err(crate::meta::Ex::error)
+    }
     fn kernel_refuse(&mut self, n: Name, message: String, fallback: crate::kernel::worker::Fallback, replacement: Option<crate::env::Const>) {
         if let Some(kernel) = &mut self.kernel {
+            let replacement = replacement.map(|mut c| {
+                c.ty = self.st.persist(c.ty).expect("the persistent segment is full");
+                c
+            });
             kernel.refuse(n, message, fallback, replacement);
         }
     }
