@@ -47,7 +47,9 @@ fn congr_view<C: Core>(rt: &mut Rt<H<C>>, state: env::State) -> R<CongrView> {
     use lean_rt::{view::{Array, List, Nat, Prod}, views::Name as LeanName};
     type CongrEntries = Array<Prod<LeanName, List<Any>>>;
 
-    if let Some((source, view)) = &rt.host.simp_congr_cache && source.0 == state.0 {
+    // Persistent values belong to their image, so this cache can retain only reference-counted states.
+    let cacheable = !is_scalar(state.0) && unsafe { (*state.0).rc != 0 };
+    if cacheable && let Some((source, view)) = &rt.host.simp_congr_cache && source.0 == state.0 {
         return Ok(view.clone());
     }
     let f = super::fun(rt, "Leap.simpCongrEntries");
@@ -67,7 +69,9 @@ fn congr_view<C: Core>(rt: &mut Rt<H<C>>, state: env::State) -> R<CongrView> {
         view.insert(head, Rc::from(theorems));
     }
     let view = Rc::new(view);
-    rt.host.simp_congr_cache = Some((state, view.clone()));
+    if cacheable {
+        rt.host.simp_congr_cache = Some((state, view.clone()));
+    }
     Ok(view)
 }
 
@@ -569,7 +573,6 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
         return unmapped("methods over different simprocs");
     }
     let mut ctx = SimpCtx::new(Vec::new(), cfg);
-    ctx.congr_view = Some(congr_view(rt, env::State::retain(unsafe { ctor_get(lctx_ctx, 7) })).map_err(tr)?);
     // The native simprocs run only as the simprocs array has them: all with the default set, else the ones listed.
     ctx.simprocs = false;
     ctx.discharge_depth = unsafe { *(ctor_scalar(lctx_ctx, 10, 4) as *const u32) };
@@ -682,12 +685,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
             None => return unmapped("an unknown zetaDelta variable"),
         }
     }
-    // The congruence theorems are the extension's.
-    let congr_ext = rt.find_str("Lean.Meta.congrExtension").ok_or("no congrExtension")?;
-    let congr_ext = rt.call(congr_ext, &[]).map_err(tr)? as O;
-    if scoped_state(rt, congr_ext, env).map_err(tr)?.as_ref().map(|s| s.0) != Some(unsafe { ctor_get(lctx_ctx, 7) }) {
-        return unmapped("congruence theorems other than the extension's");
-    }
+    ctx.congr_view = Some(congr_view(rt, env::State::retain(unsafe { ctor_get(lctx_ctx, 7) })).map_err(tr)?);
     // Simprocs: the default set turns the native ones on; the Lean ones the native simp does not run are called
     // back.
     take_simprocs(rt, &mut ctx, simprocs, env)?;
