@@ -54,7 +54,7 @@ impl<C: Core> Elab<C> {
         self.retain_meta_traces()?;
         let outer_traces = std::mem::take(&mut self.traces);
         let outer = self.messages.clone();
-        self.isolate_messages()?;
+        self.isolate_task_messages()?;
         let nested = self.task_logs.len();
         let r = f(self);
         let flushed = self.retain_meta_traces().and_then(|()| {
@@ -78,7 +78,7 @@ impl<C: Core> Elab<C> {
         self.take_lean_snapshot_tasks();
         for mut log in self.task_logs.split_off(start) {
             let tasks = log.snapshot_tasks.take();
-            self.append_messages(log)?;
+            self.append_task_messages(log)?;
             if let Some(tasks) = tasks {
                 self.report_snapshot_tasks(tasks).map_err(crate::meta::Ex::error)?;
             }
