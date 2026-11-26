@@ -1717,11 +1717,10 @@ unsafe def evalTermElabSequence : Term.TermElab := fun stx _ => do
     (← `(do $cmds)))
 
 /-- Compile a `by_elab` lambda and apply it to the expected type. -/
-unsafe def evalTermElabFunction : Term.TermElab := fun stx expectedType? => do
+unsafe def evalTermElabFunction : Term.TermElab := fun value expectedType? => do
   let expr := Lean.mkConst ``Expr
   let type := Lean.mkForall `x .default (mkApp (Lean.mkConst ``Option) expr)
     (mkApp (Lean.mkConst ``TermElabM) expr)
-  let value := stx[1][0][0][0][0]
   let action ← Term.evalTerm (Option Expr → TermElabM Expr) type value
   action expectedType?
 

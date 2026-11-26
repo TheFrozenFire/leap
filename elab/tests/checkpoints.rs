@@ -97,7 +97,7 @@ fn evaluated_command_actions_elaborate_in_the_restored_environment() {
 }
 
 #[test]
-fn by_elab_runs_sequences_and_passes_the_expected_type_to_functions() {
+fn by_elab_runs_bracketed_and_indented_sequences() {
     check_project(&[("CompPoly", include_str!("fixtures/by_elab.lean"))]);
 }
 

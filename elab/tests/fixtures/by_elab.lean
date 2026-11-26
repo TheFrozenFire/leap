@@ -4,12 +4,8 @@ open Lean Elab Term
 
 example : True := by_elab { return mkConst ``True.intro }
 
-example (n : Nat) : n = n := by_elab fun expectedType? => do
-  let some expectedType := expectedType? | throwError "expected a type"
-  let (_, lhs, _) ← Meta.matchEq? expectedType | throwError "expected an equality"
-  unless lhs.isFVar do throwError "expected the local parameter"
-  elabTerm (← `(rfl)) expectedType?
+example : 42 = 42 := by_elab
+  let t ← elabTerm (← `(42 = 42)) none
+  elabTerm (← `(rfl)) (some t)
 
-#check by_elab fun expectedType? => do
-  unless expectedType?.isNone do throwError "unexpected expected type"
-  return mkNatLit 42
+#check by_elab fun (_ : Lean.Elab.Term.Context) => pure (mkNatLit 42)
