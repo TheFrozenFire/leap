@@ -128,7 +128,7 @@ impl<C: Core> Elab<C> {
     /// `b = b'` abstracted over `xs`.
     pub(super) fn wf_preprocess(&mut self, unary: &PreDef) -> R<(Expr, Option<Expr>)> {
         self.add_rec_funs_as_axioms(std::slice::from_ref(unary));
-        let value = self.let_to_have(unary.value)?;
+        let value = self.m.let_to_have(unary.value)?;
         let saved = self.m.lctx();
         let r = (|| {
             let (xs, _) = self.lambda_telescope(value);
@@ -155,72 +155,6 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         r
-    }
-
-    /// Lean's `Meta.letToHave`: each `let x := v; b` whose body `fun x => b` is type correct becomes a `have`.
-    pub(in crate::elab) fn let_to_have(&mut self, e: Expr) -> R<Expr> {
-        let mut memo = rustc_hash::FxHashMap::default();
-        self.let_to_have_go(e, &mut memo)
-    }
-
-    fn let_to_have_go(&mut self, e: Expr, memo: &mut rustc_hash::FxHashMap<Expr, Expr>) -> R<Expr> {
-        if let Some(&r) = memo.get(&e) {
-            return Ok(r);
-        }
-        if !self.has_let(e) {
-            return Ok(e);
-        }
-        let r = match self.m.st_ref().get(e) {
-            E::App(f, a) => {
-                let f = self.let_to_have_go(f, memo)?;
-                let a = self.let_to_have_go(a, memo)?;
-                self.m.st().app(f, a)
-            }
-            E::Lam(n, bi, t, b) | E::Pi(n, bi, t, b) => {
-                let lam = matches!(self.m.st_ref().get(e), E::Lam(..));
-                let t = self.let_to_have_go(t, memo)?;
-                let saved = self.m.lctx();
-                let r = (|| {
-                    let x = self.m.push_local(n, t, None, bi, false);
-                    let b = self.m.st().instantiate1(b, x);
-                    let b = self.let_to_have_go(b, memo)?;
-                    if lam { self.m.mk_lambda(&[x], b) } else { self.m.mk_forall(&[x], b) }
-                })();
-                self.m.set_lctx(saved);
-                r?
-            }
-            E::Let(n, t, v, b, nd) => {
-                let t = self.let_to_have_go(t, memo)?;
-                let v = self.let_to_have_go(v, memo)?;
-                let saved = self.m.lctx();
-                let r = (|| {
-                    let nondep = nd || {
-                        let y = self.m.push_local(n, t, None, BI::Default, false);
-                        let body = self.m.st().instantiate1(b, y);
-                        let ok = self.m.is_type_correct(body);
-                        self.m.set_lctx(saved);
-                        ok
-                    };
-                    let x = self.m.push_local(n, t, Some(v), BI::Default, nondep);
-                    let b = self.m.st().instantiate1(b, x);
-                    let b = self.let_to_have_go(b, memo)?;
-                    self.let_close(x, b, false)
-                })();
-                self.m.set_lctx(saved);
-                r?
-            }
-            E::MData(kv, x) => {
-                let x = self.let_to_have_go(x, memo)?;
-                self.m.st().mdata(kv, x)
-            }
-            E::Proj(s, i, x) => {
-                let x = self.let_to_have_go(x, memo)?;
-                self.m.st().mk(E::Proj(s, i, x))
-            }
-            _ => e,
-        };
-        memo.insert(e, r);
-        Ok(r)
     }
 
     /// Whether `e` contains a `let`.
