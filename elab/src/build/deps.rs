@@ -227,14 +227,14 @@ pub fn empty(head: &Path, set: &Path) {
 
 /// The part of a set module's data ([`ModuleData`]) a build reads at startup: its auxiliary renaming, its recursion
 /// metadata and whether it is a module of the module system. The rest of its JSON is skipped, not built.
-#[derive(serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct SetModuleData {
     pub(crate) renames: Vec<(serde_json::Value, serde_json::Value)>,
     pub(crate) recursion: serde_json::Value,
     visibility: SetVisibility,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct SetVisibility {
     module: bool,
 }

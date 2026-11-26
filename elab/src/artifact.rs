@@ -365,16 +365,20 @@ impl Artifact {
     pub fn manifest(&self) -> Result<Manifest, String> {
         let mut r = R { b: &self.map[..self.directory.header_len], at: self.directory.manifest_at };
         let n = r.u32()?;
-        (0..n).map(|_| {
+        let manifest = (0..n).map(|_| {
             let hash = r.hash()?;
             let flags = r.u32()?;
             if flags > 1 { return Err(format!("import flags {flags}")); }
             Ok(Import { module: r.str()?, hash, stand_in: flags != 0 })
-        }).collect()
+        }).collect::<Result<Manifest, String>>()?;
+        let directory_at = self.directory.header_len - 8 - 56 * self.directory.entries.len();
+        if r.at != directory_at { return Err(format!("{}: its manifest ends at {}, not at the directory, {directory_at}", self.path.display(), r.at)); }
+        Ok(manifest)
     }
 
-    /// The header, where its manifest begins, the directory and the header's length. The manifest is walked over, not
-    /// read: a module's import closure is large, and a build reads its dependencies' headers alone.
+    /// The header, where its manifest begins, the directory and the header's length. The directory ends the header, so
+    /// it is read from the header's end and the manifest between them is not touched: a module's import closure is
+    /// large, and a build reads its dependencies' headers alone ([`Artifact::manifest`] reads it).
     fn read_header(b: &[u8]) -> Result<(Header, usize, Vec<Entry>, usize), String> {
         let mut r = R { b, at: 0 };
         if r.take(8)? != MAGIC { return Err("not a module artifact".into()); }
@@ -398,20 +402,26 @@ impl Artifact {
             direct.push(DirectImport { module: r.str()?, public: flags & 1 != 0, all: flags & 2 != 0, meta: flags & 4 != 0 });
         }
         let manifest_at = r.at;
-        for _ in 0..r.u32()? {
-            r.take(36)?;
-            let n = r.u32()? as usize;
-            r.take(n)?;
-            r.take(r.at.next_multiple_of(8) - r.at)?;
-        }
-        let n = r.u32()?;
-        r.u32()?;
+        // The directory: its section count and a reserved word, then 56 bytes per section, up to the header's end. Of the
+        // section counts the format allows, exactly one reads back as a directory that lays out the whole file.
+        let directories: Vec<Vec<Entry>> = (1..=SECTIONS.len())
+            .filter_map(|n| Self::read_directory(b, header_len, n, manifest_at).ok()).collect();
+        let [entries] = <[Vec<Entry>; 1]>::try_from(directories).map_err(|d| format!("{} readings of the section directory", d.len()))?;
+        Ok((Header { module, origin, base, direct }, manifest_at, entries, header_len))
+    }
+
+    /// The directory of `n` sections that ends the header of `header_len` bytes of the file `b`, after the manifest at
+    /// `manifest_at`: when it reads back as one, its sections lie in order from the header to the file's end.
+    fn read_directory(b: &[u8], header_len: usize, n: usize, manifest_at: usize) -> Result<Vec<Entry>, String> {
+        let at = header_len.checked_sub(8 + 56 * n).filter(|&at| at >= manifest_at + 4).ok_or("no room for the directory")?;
+        let mut r = R { b: &b[..header_len], at };
+        if r.u32()? as usize != n || r.u32()? != 0 { return Err("not the directory's count".into()); }
         let mut entries: Vec<Entry> = Vec::new();
         let mut end = header_len;
         for _ in 0..n {
             let code = r.u32()?;
             let section = Section::of(code).ok_or_else(|| format!("section kind {code}"))?;
-            r.u32()?;
+            if r.u32()? != 0 { return Err("a directory entry's reserved word".into()); }
             let offset = usize::try_from(r.u64()?).map_err(|_| "section offset overflow")?;
             let len = usize::try_from(r.u64()?).map_err(|_| "section length overflow")?;
             let hash = r.hash()?;
@@ -422,9 +432,8 @@ impl Artifact {
             end = offset + len;
             entries.push(Entry { section, offset, len, hash });
         }
-        if r.at != header_len { return Err(format!("header of {} bytes, not {header_len}", r.at)); }
         if end != b.len() { return Err("trailing module artifact bytes".into()); }
-        Ok((Header { module, origin, base, direct }, manifest_at, entries, header_len))
+        Ok(entries)
     }
 
     fn entry(&self, section: Section) -> Result<&Entry, String> {
