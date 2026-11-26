@@ -1195,7 +1195,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `tagUntaggedGoals` numbers only the anonymous children of a multi-goal refinement.
-    fn tag_untagged_goals(&mut self, parent: Name, suffix: Name, goals: &[u32]) {
+    pub(super) fn tag_untagged_goals(&mut self, parent: Name, suffix: Name, goals: &[u32]) {
         let anonymous = goals.iter().filter(|&&g| self.m.mdecl(g).user_name.is_anon()).count();
         let mut idx = 1;
         for &g in goals {
@@ -1805,17 +1805,17 @@ impl<C: Core> Elab<C> {
             }
             return out;
         }
-        let mut stack = vec![d.arg(0)];
-        while let Some(s) = stack.pop() {
-            if let Some(n) = s.ident_name() {
-                return vec![n];
-            }
-            stack.extend(s.args().iter().rev().cloned());
-            if s.kind() == self.k.hole {
-                break;
-            }
+        // `getLetIdVars` of the declaration's `letId`: its identifier, none for `_`, `this` for a hygiene-info one.
+        let id = d.arg(0);
+        let id = if id.kind() == self.k.let_id { id.arg(0) } else { id };
+        if id.kind() == self.k.hygiene_info {
+            // `HygieneInfo.mkIdent`: `this` with the hygiene info's macro scopes.
+            let this = self.m.n("this");
+            let Some(n) = id.arg(0).ident_name() else { return vec![this] };
+            let (_, scopes) = self.split_macro_scopes(n);
+            return vec![self.review(this, scopes)];
         }
-        vec![self.m.n("this")]
+        id.ident_name().into_iter().collect()
     }
 
     /// The given name, or an inaccessible one for none or `_` (Lean's `mkAuxNameImp`).

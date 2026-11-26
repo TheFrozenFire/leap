@@ -801,7 +801,8 @@ impl<C: Core> Elab<C> {
                 i.ident_name().unwrap_or_else(|| self.m.n("h"))
             }
         };
-        let (gp, gn) = self.classical_cases(g, &stx.arg(2), name)?;
+        let tags = (self.m.n("pos"), self.m.n("neg"));
+        let (gp, gn) = self.classical_cases(g, &stx.arg(2), name, tags)?;
         goals.splice(0..1, [gp, gn]);
         Ok(())
     }
@@ -891,9 +892,20 @@ impl<C: Core> Elab<C> {
                 self.inaccessible(h)
             }
         };
-        let (gp, gn) = self.classical_cases(g, &stx.arg(a), name)?;
+        // Lean's `expandIfThenElse`: a branch `?x` is that hole of the expansion's `refine` (`?_` untagged), any
+        // other branch `?pos`/`?neg`; `refine` then tags its untagged goals.
+        let (pos, neg) = (stx.arg(a + 2), stx.arg(a + 4));
+        let parent = self.m.mdecl(g).user_name;
+        let tag = |me: &mut Self, branch: &Syntax, default: &str| {
+            if branch.kind() != me.k.synthetic_hole { return me.m.n(default) }
+            branch.arg(1).ident_name().unwrap_or(Name::ANON)
+        };
+        let tags = (tag(self, &pos, "pos"), tag(self, &neg, "neg"));
+        let (gp, gn) = self.classical_cases(g, &stx.arg(a), name, tags)?;
+        let refine = self.m.n("refine");
+        self.tag_untagged_goals(parent, refine, &[gp, gn]);
         let mut out = Vec::new();
-        for (sg, branch) in [(gp, stx.arg(a + 2)), (gn, stx.arg(a + 4))] {
+        for (sg, branch) in [(gp, pos), (gn, neg)] {
             if branch.kind() == self.k.hole || branch.kind() == self.k.synthetic_hole {
                 out.push(sg);
                 continue;
@@ -911,12 +923,11 @@ impl<C: Core> Elab<C> {
 
     /// `open Classical in refine (dite c (fun name => ?pos) (fun name => ?neg))`, as `by_cases` and the tactic `if`
     /// expand: the condition `c` and its `Decidable` instance elaborated with `Classical`'s scoped instances.
-    fn classical_cases(&mut self, g: u32, c: &Syntax, name: Name) -> R<(u32, u32)> {
+    fn classical_cases(&mut self, g: u32, c: &Syntax, name: Name, tags: (Name, Name)) -> R<(u32, u32)> {
         let classical = Syntax::node(self.k.open_simple, vec![Syntax::node(self.k.null, vec![Syntax::ident(self.m.n("Classical"))])]);
         self.with_open(&classical, |me| {
             let p = me.with_synthesize(|el| el.elab_type(c))?;
             let p = me.m.instantiate_mvars(p);
-            let tags = (me.m.n("pos"), me.m.n("neg"));
             me.by_cases_core(g, p, name, tags)
         })
     }
