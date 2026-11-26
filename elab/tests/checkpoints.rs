@@ -195,6 +195,11 @@ fn fresh_contexts_name_metavariables_from_their_counters() {
     check_project(&[("CompPoly", include_str!("fixtures/fresh_context_names.lean"))]);
 }
 
+#[test]
+fn forwarded_declarations_have_fresh_metavariable_counters() {
+    check_project(&[("CompPoly", include_str!("fixtures/forwarded_declaration_indices.lean"))]);
+}
+
 /// Restoring a saved state brings back its pending synthetic metavariables when the metavariable context is unchanged
 /// (`#eval`'s retry of a term in an unknown monad with `CommandElabM`).
 #[test]
