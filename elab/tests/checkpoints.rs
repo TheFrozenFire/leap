@@ -347,6 +347,12 @@ fn suffices_puts_its_terms_goals_first() {
     check_project(&[("CompPoly", include_str!("fixtures/suffices_goal_order.lean"))]);
 }
 
+/// The tactics `if` and `by_cases` elaborate their conditions with `Classical` open.
+#[test]
+fn if_and_by_cases_open_classical() {
+    check_project(&[("CompPoly", include_str!("fixtures/classical_if_condition.lean"))]);
+}
+
 /// A failing structure command's handlers take up the records logged since it began, not its predecessors': the
 /// module fails with the command's own error.
 #[test]
