@@ -7,6 +7,7 @@ use super::instances::AttrKind;
 use crate::core::Core;
 use crate::env::{Const, Block, Kind};
 use crate::expr::{E, Expr};
+use crate::meta::msg_data::MsgData;
 use crate::meta::{Ex, R, Transparency, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
@@ -195,10 +196,18 @@ impl<C: Core> Elab<C> {
         let inv = attr.arg(2).nargs() > 0;
         let prio = if attr.arg(3).nargs() > 0 { self.priority(&attr.arg(3).arg(0))? } else { 1000 };
         let ty = self.const_type(decl)?;
-        if !self.m.is_prop(ty)? {
-            return self.add_decl_to_unfold(set, decl, post, inv, prio, kind);
+        if self.m.is_prop(ty)? {
+            return self.add_simp_theorem(set, decl, post, inv, prio, kind);
         }
-        self.add_simp_theorem(set, decl, post, inv, prio, kind)
+        if self.add_decl_to_unfold(set, decl, post, inv, prio, kind)? {
+            return Ok(());
+        }
+        self.throw_msg(crate::md![
+            "Cannot add `simp` attribute to `", MsgData::ConstName(decl),
+            "`: It is not a proposition nor a definition (to unfold)",
+            MsgData::note("The `[simp]` attribute can be added to lemmas that should be automatically used by the simplifier \
+                          and to definitions that the simplifier should automatically unfold"),
+        ])
     }
 
     /// `@[grind norm]`: the theorem `decl` in grind's normalizer `set` (`addSimpTheorem normExt`, default priority).
@@ -209,13 +218,17 @@ impl<C: Core> Elab<C> {
     /// `@[grind unfold]`: `decl` unfolded by grind's normalizer `set` (`addDeclToUnfold normExt`, pre, default
     /// priority).
     pub(super) fn grind_unfold(&mut self, set: Name, decl: Name, kind: AttrKind) -> R<()> {
-        self.add_decl_to_unfold(set, decl, false, false, 1000, kind)
+        if self.add_decl_to_unfold(set, decl, false, false, 1000, kind)? {
+            Ok(())
+        } else {
+            err("cannot mark declaration to be unfolded by `grind`")
+        }
     }
 
     /// `addDeclToUnfold`: a definition's equation theorems as simp theorems and its `unfoldThms` entry, or its
     /// `unfold` entry when Lean ignores its equations (a projection or reducible) or has none, and also when it
     /// is not recursive or has a smart unfolding (`unfoldEvenWithEqns`).
-    fn add_decl_to_unfold(&mut self, set: Name, decl: Name, post: bool, inv: bool, prio: u32, kind: AttrKind) -> R<()> {
+    fn add_decl_to_unfold(&mut self, set: Name, decl: Name, post: bool, inv: bool, prio: u32, kind: AttrKind) -> R<bool> {
         // `getOriginalConstKind?` recognizes an imported definition even when its public view is an
         // axiom. Inspect only its kind; the hidden target and unexposed bodies stay unavailable.
         let definition = self.m.find(decl).is_some_and(|c| {
@@ -223,10 +236,14 @@ impl<C: Core> Elab<C> {
                 && self.m.env().get(decl).is_some_and(|original| matches!(original.kind, Kind::Def { .. })))
         });
         if !definition {
-            return err(format!("Cannot add `simp` attribute to `{}`: It is not a proposition nor a definition (to unfold)", self.m.st_ref().names.display(decl)));
+            return Ok(false);
         }
         if inv {
-            return err("Invalid `←` modifier on a declaration name to be unfolded");
+            return self.throw_msg(crate::md![
+                "Invalid `←` modifier: `", MsgData::ConstName(decl), "` is a declaration name to be unfolded",
+                MsgData::note("The simplifier will automatically unfold definitions marked with the `[simp]` \
+                              attribute, but it will not \"refold\" them"),
+            ]);
         }
         let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
         let unfold = crate::record::Record::SimpUnfold { set, unfold: decl, scope };
@@ -236,10 +253,12 @@ impl<C: Core> Elab<C> {
         // while getEqnsFor? only generates equations when findAsync? sees a definition.
         let public = self.module_file && kind != AttrKind::Local && !self.m.st_ref().names.is_private(decl);
         if ignore || (public && !self.has_exposed_body(decl)) {
-            return self.add_simp_record(set, unfold, kind);
+            self.add_simp_record(set, unfold, kind)?;
+            return Ok(true);
         }
         let Some(eqns) = self.eqns_for(decl)? else {
-            return self.add_simp_record(set, unfold, kind);
+            self.add_simp_record(set, unfold, kind)?;
+            return Ok(true);
         };
         eqns.iter().try_for_each(|&e| self.add_simp_theorem(set, e, post, false, prio, kind))?;
         self.add_simp_record(set, crate::record::Record::SimpUnfoldThms { set, unfold: decl, thms: eqns.clone(), scope }, kind)?;
@@ -247,7 +266,7 @@ impl<C: Core> Elab<C> {
         if self.m.find(sunfold).is_some() || !self.is_recursive_definition(decl) {
             self.add_simp_record(set, unfold, kind)?;
         }
-        Ok(())
+        Ok(true)
     }
 
     /// A simp set record of an attribute of kind `kind`: a local one in force in this scope only (`addLocalEntry`, not
