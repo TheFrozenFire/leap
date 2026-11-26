@@ -304,28 +304,23 @@ impl<C: Core> Elab<C> {
             return self.elab_dep_arrow(stx);
         }
         if k == kk.let_ {
-            return self.elab_let(stx, expected, false, false);
+            return self.elab_let(stx, expected, super::binders::LetConfig::default());
         }
         if k == kk.let_delayed {
-            return self.elab_let(stx, expected, false, true);
+            return self.elab_let(stx, expected, super::binders::LetConfig { postpone_value: true, ..Default::default() });
         }
         if k == kk.have_ {
-            return self.elab_let(stx, expected, true, false);
+            return self.elab_let(stx, expected, super::binders::LetConfig { nondep: true, ..Default::default() });
         }
         if k == kk.let_fun {
             if self.default_on_linter_enabled("linter.deprecated")? {
                 let linter = self.m.n("linter.deprecated");
                 self.log_lint(linter, &stx.arg(0), "`let_fun` has been deprecated in favor of `have`".into())?;
             }
-            return self.elab_let(stx, expected, true, false);
+            return self.elab_let(stx, expected, super::binders::LetConfig { nondep: true, ..Default::default() });
         }
         if k == kk.let_i || k == kk.have_i {
-            let e = self.elab_let(stx, expected, k == self.k.have_i, false)?;
-            // `letI`/`haveI` inline their value.
-            if let E::Let(_, _, v, b, _) = self.m.st().get(e) {
-                return Ok(self.m.st().instantiate1(b, v));
-            }
-            return Ok(e);
+            return self.elab_let(stx, expected, super::binders::LetConfig { zeta: true, nondep: k == kk.have_i, ..Default::default() });
         }
         if k == kk.show {
             return self.elab_show(stx, expected);

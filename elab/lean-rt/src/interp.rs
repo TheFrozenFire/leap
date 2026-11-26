@@ -812,6 +812,14 @@ impl<H: Host> Rt<H> {
         None
     }
 
+    /// The arguments `args`, as function `f` takes them, that are not erased: what a function of `f`'s relevant
+    /// parameters takes (an extern's `@[export]` implementation, as stock's `emitSimpleExternalCall` passes them; a
+    /// `_redArg` variant).
+    fn relevant_args(&self, f: u32, args: &[u64]) -> Vec<u64> {
+        let h = self.fns[f as usize].head.as_ref().expect("a declared signature");
+        h.params.iter().zip(args).filter_map(|(p, &a)| (p.ty != Ty::Erased).then_some(a)).collect()
+    }
+
     /// Run the original Lean implementation on the borrowed arguments received by an override.
     pub fn fallback(&mut self, args: &[u64]) -> R<u64> {
         self.fallback_passing(args, false)
@@ -826,12 +834,12 @@ impl<H: Host> Rt<H> {
     fn fallback_passing(&mut self, args: &[u64], given: bool) -> R<u64> {
         let mut f = self.current();
         if let Some(&imp) = self.exported_original.get(&f) {
-            return if given { self.call(imp, args) } else { self.call_borrowing(imp, args) };
+            let args = self.relevant_args(f, args);
+            return if given { self.call(imp, &args) } else { self.call_borrowing(imp, &args) };
         }
         let reduced;
         let args = if let Some(&r) = self.reduced_original.get(&f) {
-            reduced = self.fns[f as usize].head.as_ref().expect("full-arity signature").params.iter().zip(args)
-                .filter_map(|(p, &a)| (p.ty != Ty::Erased).then_some(a)).collect::<Vec<_>>();
+            reduced = self.relevant_args(f, args);
             f = r;
             reduced.as_slice()
         } else { args };
@@ -1312,21 +1320,28 @@ impl<H: Host> Rt<H> {
                 Ok(r)
             }
             Kind::Alias(imp) => {
-                // The caller passed arguments as the extern declares them; adapt to the implementation's.
+                // The caller passed arguments as the extern declares them. The implementation takes the relevant ones
+                // (stock's `emitSimpleExternalCall` drops the erased ones), each owned or borrowed as it declares.
                 let (ext, own) = (&self.fns[f as usize].head, &self.fns[imp as usize].head);
+                let mut passed = Vec::with_capacity(args.len());
                 let mut after = Vec::new();
-                if let (Some(e), Some(i)) = (ext, own) {
-                    for ((pe, pi), &a) in e.params.iter().zip(&i.params).zip(args) {
-                        if pe.ty.is_obj() {
-                            if pe.borrow && !pi.borrow {
-                                inc(a as O);
-                            } else if !pe.borrow && pi.borrow {
-                                after.push(a);
+                match (ext, own) {
+                    (Some(e), Some(i)) => {
+                        let relevant = e.params.iter().zip(args).filter(|(pe, _)| pe.ty != Ty::Erased);
+                        for ((pe, &a), pi) in relevant.zip(&i.params) {
+                            if pe.ty.is_obj() {
+                                if pe.borrow && !pi.borrow {
+                                    inc(a as O);
+                                } else if !pe.borrow && pi.borrow {
+                                    after.push(a);
+                                }
                             }
+                            passed.push(a);
                         }
                     }
+                    _ => passed.extend_from_slice(args),
                 }
-                let r = self.call(imp, args);
+                let r = self.call(imp, &passed);
                 for a in after {
                     dec(a as O);
                 }

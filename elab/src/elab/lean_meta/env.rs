@@ -699,8 +699,9 @@ pub struct Exts {
     /// Changes of `retired`, which the views made from it follow.
     retired_revision: usize,
     /// Extension states with the retired records an epoch sees (`retired_view`), by extension index and epoch: the
-    /// module state they were made from, the `retired` revision, and the state.
-    retired_views: FxHashMap<(usize, usize), (usize, usize, State)>,
+    /// module state they were made from (held, so that it is the same state while the entry lasts), the `retired`
+    /// revision, and the state.
+    retired_views: FxHashMap<(usize, usize), (State, usize, State)>,
     /// The constants of discarded native branches (an `example`'s) by name, each with the branch's constants epoch and
     /// its private and public forms: the environments that saw the branch keep them (`retire_discarded`).
     discarded: FxHashMap<u32, Vec<(usize, [Option<State>; 2])>>,
@@ -2486,13 +2487,13 @@ fn retired_view<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: State, seen: usize) -> 
     let Some(&(p, _)) = rt.host.exts.applied.get(&i) else { return Ok(s) };
     let exts = &rt.host.exts;
     let revision = exts.retired_revision;
-    if let Some((from, made, view)) = exts.retired_views.get(&(i, seen)) && *from == s.0 as usize && *made == revision {
+    if let Some((from, made, view)) = exts.retired_views.get(&(i, seen)) && from.0 == s.0 && *made == revision {
         return Ok(view.clone());
     }
     let mut visible: Vec<std::rc::Rc<super::Logged>> = exts.retired.iter()
         .filter(|r| r.epochs.iter().any(|&e| exts.sees_epoch(seen, e))).map(|r| r.record.clone()).collect();
     if visible.is_empty() {
-        rt.host.exts.retired_views.insert((i, seen), (s.0 as usize, revision, s.clone()));
+        rt.host.exts.retired_views.insert((i, seen), (s.clone(), revision, s.clone()));
         return Ok(s);
     }
     visible.sort_by_key(|r| r.id);
@@ -2517,7 +2518,7 @@ fn retired_view<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: State, seen: usize) -> 
         inc(imported);
         State(mk(0, &[imported, st], 0))
     };
-    rt.host.exts.retired_views.insert((i, seen), (s.0 as usize, revision, view.clone()));
+    rt.host.exts.retired_views.insert((i, seen), (s.clone(), revision, view.clone()));
     Ok(view)
 }
 
