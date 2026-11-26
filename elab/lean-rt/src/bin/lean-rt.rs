@@ -133,7 +133,7 @@ fn main() {
                 }
             }
             if let Term::Case(_, _, _, alts) = &*b.term {
-                for (_, a) in alts {
+                for (_, _, a) in alts {
                     count(a, c, s);
                 }
             }

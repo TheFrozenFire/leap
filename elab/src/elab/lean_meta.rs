@@ -1384,8 +1384,8 @@ impl<C: Core> Meta<C> {
             }
         }
         rt.open_prepared(cache.join("prepared"), prepared);
-        if std::env::var_os("LEAP_CHECK_OWNERSHIP").is_some() {
-            let violations = rt.check_ownership();
+        if let Some(limit) = std::env::var("LEAP_CHECK_OWNERSHIP").ok().and_then(|n| n.parse().ok()) {
+            let violations = rt.check_ownership(limit);
             eprintln!("[ownership] {} functions with violations", violations.len());
             for v in violations.iter().take(40) { eprintln!("[ownership] {v}"); }
         }

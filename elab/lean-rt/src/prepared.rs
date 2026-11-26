@@ -157,7 +157,7 @@ pub(crate) fn literals(code: &Code) -> Vec<O> {
             }
         }
         if let Term::Case(_, _, _, alts) = &*b.term {
-            for (_, b) in alts {
+            for (_, _, b) in alts {
                 block(b, out);
             }
         }

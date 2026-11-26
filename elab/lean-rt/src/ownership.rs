@@ -2,7 +2,10 @@
 //! every reference a variable of an object type owns is consumed exactly once on every path (by `dec`, `del`, a `ret`,
 //! an owned argument of a call, a field of a constructor or closure, a `set`, a `reset`), a borrowed one never; a
 //! value read through `proj` is borrowed from its parent, usable while the parent holds a reference, owned only by an
-//! `inc`. Every executor of the IR (the interpreter, native code) trusts these counts, so a violation is a use after
+//! `inc`. A global constant (a call without arguments) is persistent: borrowed for good, consumed without a reference.
+//! Where `isShared y` is false, y is exclusive and its projections own the references its fields held (expanded
+//! reset/reuse). In an alternative for a constructor without fields, the scrutinee is a scalar and holds none. Every
+//! executor of the IR (the interpreter, native code) trusts these counts, so a violation is a use after
 //! free, a double free or a leak.
 use crate::ir::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -18,6 +21,10 @@ struct State {
 struct Check<'a> {
     code: &'a Code,
     objects: FxHashSet<u32>,
+    /// The global constants' variables.
+    persistent: FxHashSet<u32>,
+    /// `isShared` results: the variable each tests.
+    shared: FxHashMap<u32, u32>,
     /// The parameters of a callee (by function id), when it has a declaration.
     params: &'a dyn Fn(u32) -> Option<Vec<Param>>,
     depth: u32,
@@ -37,7 +44,7 @@ pub fn check(code: &Code, params: &[Param], callee: &dyn Fn(u32) -> Option<Vec<P
         for p in &jp.params { if p.ty.is_obj() { objects.insert(p.x); } }
         collect_objects(&jp.body, &mut objects);
     }
-    Check { code, objects, params: callee, depth: 0 }.block(&code.body, st)
+    Check { code, objects, persistent: FxHashSet::default(), shared: FxHashMap::default(), params: callee, depth: 0 }.block(&code.body, st)
 }
 
 fn collect_objects(b: &Block, objects: &mut FxHashSet<u32>) {
@@ -45,7 +52,7 @@ fn collect_objects(b: &Block, objects: &mut FxHashSet<u32>) {
         if let Instr::VDecl(x, ty, _) = i && ty.is_obj() { objects.insert(*x); }
     }
     if let Term::Case(_, _, _, alts) = &*b.term {
-        for (_, a) in alts { collect_objects(a, objects); }
+        for (_, _, a) in alts { collect_objects(a, objects); }
     }
 }
 
@@ -72,6 +79,7 @@ impl Check<'_> {
         if !self.objects.contains(&x) { return Ok(()); }
         match st.owned.get_mut(&x) {
             Some(n) if *n > 0 => { *n -= 1; Ok(()) }
+            _ if self.persistent.contains(&x) => Ok(()),
             _ => Err(format!("{what} consumes x_{x}, which owns no reference")),
         }
     }
@@ -100,7 +108,9 @@ impl Check<'_> {
                         }
                         Expr::Reset(_, y) => { self.consume(&mut st, *y, "reset")?; self.own(&mut st, *x); }
                         Expr::Proj(_, y) => { self.use_(&st, *y, "proj")?; st.from.insert(*x, *y); }
-                        Expr::UProj(_, y) | Expr::SProj(_, _, y) | Expr::Unbox(y) | Expr::IsShared(y) => self.use_(&st, *y, "a read")?,
+                        Expr::UProj(_, y) | Expr::SProj(_, _, y) | Expr::Unbox(y) => self.use_(&st, *y, "a read")?,
+                        Expr::IsShared(y) => { self.use_(&st, *y, "isShared")?; self.shared.insert(*x, *y); }
+                        Expr::Fap(_, ys) if ys.is_empty() => { self.persistent.insert(*x); st.from.insert(*x, u32::MAX); }
                         Expr::Fap(f, ys) => {
                             let ps = (self.params)(*f);
                             for (k, a) in ys.iter().enumerate() {
@@ -138,7 +148,19 @@ impl Check<'_> {
         match &*b.term {
             Term::Case(_, x, _, alts) => {
                 self.use_(&st, *x, "case")?;
-                for (_, a) in alts { self.block(a, st.clone())?; }
+                for (c, scalar, a) in alts {
+                    let mut st = st.clone();
+                    if *scalar { st.owned.remove(x); }
+                    // `false`: the tested variable is exclusive, its projections own what its fields held.
+                    if let (Some(0), Some(&y)) = (c, self.shared.get(x)) {
+                        let fields: Vec<u32> = st.from.iter().filter(|(_, p)| **p == y).map(|(v, _)| *v).collect();
+                        for v in fields {
+                            st.from.remove(&v);
+                            *st.owned.entry(v).or_default() += 1;
+                        }
+                    }
+                    self.block(a, st)?;
+                }
                 Ok(())
             }
             Term::Ret(a) => {
@@ -177,16 +199,16 @@ impl Check<'_> {
 }
 
 impl<H: crate::interp::Host> crate::interp::Rt<H> {
-    /// Check the ownership discipline of every function this runtime runs from an IR declaration it has: the
-    /// violations, each with its function's name.
-    pub fn check_ownership(&mut self) -> Vec<String> {
+    /// Check the ownership discipline of the functions, among the first `limit`, this runtime runs from an IR
+    /// declaration it has: the violations, each with its function's name.
+    pub fn check_ownership(&mut self, limit: usize) -> Vec<String> {
         struct Res<'a, H: crate::interp::Host>(&'a mut crate::interp::Rt<H>);
         impl<H: crate::interp::Host> Resolve for Res<'_, H> {
             fn fun(&mut self, name: crate::obj::O) -> u32 { self.0.fun_id(name) }
         }
         let mut out = Vec::new();
         let mut f = 0;
-        while f < self.fns.len() {
+        while f < self.fns.len().min(limit) {
             let fun = &self.fns[f];
             let checked = matches!(fun.kind, crate::interp::Kind::Ir) && !fun.host && fun.head.as_ref().is_some_and(|h| !h.is_extern());
             if checked {

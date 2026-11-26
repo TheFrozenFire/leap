@@ -20,7 +20,7 @@ pub type R<T> = Result<T, Trap>;
 /// Whether block `b` calls `g`.
 fn calls(b: &Block, g: u32) -> bool {
     b.instrs.iter().any(|i| matches!(i, Instr::VDecl(_, _, Expr::Fap(h, _) | Expr::Pap(h, _)) if *h == g))
-        || matches!(&*b.term, Term::Case(_, _, _, alts) if alts.iter().any(|(_, b)| calls(b, g)))
+        || matches!(&*b.term, Term::Case(_, _, _, alts) if alts.iter().any(|(_, _, b)| calls(b, g)))
 }
 
 /// The most parameters a primitive with an inline form has (erased ones included).
@@ -2543,7 +2543,7 @@ mod tests {
                 let mut rt = Rt::new(TestHost);
                 let f = ir(&mut rt, "join_transfers", 4, vec![], vec![]);
                 let params = (0..arity).map(|i| Param { x: 4 + i, borrow: true, ty: Ty::U64 }).collect();
-                let alts = (0..=1).map(|tag| (Some(tag), Block {
+                let alts = (0..=1).map(|tag| (Some(tag), false, Block {
                     instrs: vec![],
                     term: Box::new(Term::Jmp(0, (0..arity).map(|i| Arg::Var(if tag == 0 { i + 1 } else { 3 - i })).collect())),
                 })).collect();
@@ -3190,7 +3190,7 @@ mod tests {
         let text = mk_string("literal pair");
         mark_persistent(number);
         mark_persistent(text);
-        let alts = (0..2).map(|branch| (Some(branch), Block {
+        let alts = (0..2).map(|branch| (Some(branch), false, Block {
             instrs: vec![
                 Instr::VDecl(1, Ty::U64, Expr::Lit(Lit::Num(number))),
                 Instr::VDecl(2, Ty::Object, Expr::Lit(Lit::Str(text))),
@@ -3289,7 +3289,7 @@ mod tests {
                 let selected = Block { instrs: vec![], term: Box::new(Term::Ret(Arg::Var(1))) };
                 let default = Block { instrs: vec![Instr::VDecl(2, Ty::U64, Expr::Lit(Lit::Num(bx(17))))],
                     term: Box::new(Term::Ret(Arg::Var(2))) };
-                let mut alts = vec![(Some(explicit), selected), (None, default)];
+                let mut alts = vec![(Some(explicit), false, selected), (None, false, default)];
                 if default_first { alts.reverse(); }
                 let code = Code { params: vec![0], nvars: 3, jps: vec![], body: Block {
                     instrs: vec![Instr::VDecl(1, Ty::U8, Expr::IsShared(0))],
@@ -3337,8 +3337,8 @@ mod tests {
                 body: Block {
                     instrs: vec![Instr::VDecl(2, Ty::U8, Expr::Fap(cmp, vec![Arg::Var(0), Arg::Var(1)]))],
                     term: Box::new(Term::Case(bx(0), 2, Ty::U8, vec![
-                        (Some(explicit), Block { instrs: vec![], term: Box::new(Term::Ret(Arg::Var(2))) }),
-                        (None, Block { instrs: vec![], term: Box::new(Term::Ret(Arg::Var(0))) }),
+                        (Some(explicit), false, Block { instrs: vec![], term: Box::new(Term::Ret(Arg::Var(2))) }),
+                        (None, false, Block { instrs: vec![], term: Box::new(Term::Ret(Arg::Var(0))) }),
                     ])),
                 },
                 jps: vec![],
@@ -4050,10 +4050,10 @@ mod tests {
                         instrs: vec![Instr::VDecl(1, Ty::U64, Expr::Lit(Lit::Num(bx(value))))],
                         term: Box::new(Term::Ret(Arg::Var(1))),
                     };
-                    let mut alternatives = vec![(Some(1), ret(11))];
+                    let mut alternatives = vec![(Some(1), false, ret(11))];
                     if has_default {
-                        if default_first { alternatives.insert(0, (None, ret(22))); }
-                        else { alternatives.push((None, ret(22))); }
+                        if default_first { alternatives.insert(0, (None, false, ret(22))); }
+                        else { alternatives.push((None, false, ret(22))); }
                     }
                     let code = Code { params: vec![0], nvars: 2, jps: vec![], body: Block {
                         instrs: vec![], term: Box::new(Term::Case(bx(0), 0,
