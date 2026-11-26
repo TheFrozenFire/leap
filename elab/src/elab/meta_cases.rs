@@ -717,6 +717,29 @@ impl<C: Core> Elab<C> {
             return Ok(n);
         }
         let name = self.mk_aux_decl_name("_sparseCasesOn");
+        let c = self.sparse_cases_on_decl(name, ind, ctors)?;
+        let Kind::Def { value, .. } = c.kind else { unreachable!("a sparse casesOn is a definition") };
+        let Some(Kind::Induct { nparams, nindices, .. }) = self.m.const_kind(ind).cloned() else { unreachable!("an inductive type, as the sparse casesOn's") };
+        let (nparams, nindices) = (nparams as usize, nindices as usize);
+        let d = super::decl::AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(name, super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_: c.unsafe_, partial: false, all: crate::env::Block::Alone };
+        self.add_aux_decl(d, None, Some(crate::info::Red::Reducible))?;
+        // `mkSparseCasesOn` calls `addDecl` without `compileDecls`; in a realization, `addDecl` forks once more.
+        self.fork_on_add(super::decl::AuxKind::Def(crate::env::Hints::Abbrev), false);
+        if self.m.opts().elab_async && self.realizing_async {
+            self.aux_name_idx += 1;
+        }
+        let si = crate::info::SparseCasesOnInfo {
+            ind, major_pos: (nparams + 1 + nindices) as u32,
+            arity: (nparams + 1 + nindices + 1 + ctors.len() + 1) as u32, ctors: ctors.to_vec(),
+        };
+        let prev = self.m.info_mut().sparse_cases_on.insert(name, si);
+        self.note_aux_registration(super::decl::AuxRestore::Sparse(name, prev));
+        self.module_matchers.push(name.into());
+        Ok(name)
+    }
+
+    /// The sparse `casesOn` of `ind` for the constructors `ctors`, as `mkSparseCasesOn` makes it, named `name`.
+    pub(crate) fn sparse_cases_on_decl(&mut self, name: Name, ind: Name, ctors: &[Name]) -> R<crate::env::Const> {
         let Some(Kind::Induct { nparams, nindices, ctors: all, .. }) = self.m.const_kind(ind).cloned() else {
             return err("mkSparseCasesOn: inductive type expected");
         };
@@ -799,21 +822,8 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(saved);
         let value = r?;
         let ty = self.m.infer(value)?;
-        let d = super::decl::AuxDecl { name, lparams: c.lparams.clone(), ty, value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(name, super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_: c.unsafe_, partial: false, all: crate::env::Block::Alone };
-        self.add_aux_decl(d, None, Some(crate::info::Red::Reducible))?;
-        // `mkSparseCasesOn` calls `addDecl` without `compileDecls`; in a realization, `addDecl` forks once more.
-        self.fork_on_add(super::decl::AuxKind::Def(crate::env::Hints::Abbrev), false);
-        if self.m.opts().elab_async && self.realizing_async {
-            self.aux_name_idx += 1;
-        }
-        let si = crate::info::SparseCasesOnInfo {
-            ind, major_pos: (nparams + 1 + nindices) as u32,
-            arity: (nparams + 1 + nindices + 1 + ctors.len() + 1) as u32, ctors: ctors.to_vec(),
-        };
-        let prev = self.m.info_mut().sparse_cases_on.insert(name, si);
-        self.note_aux_registration(super::decl::AuxRestore::Sparse(name, prev));
-        self.module_matchers.push(name.into());
-        Ok(name)
+        Ok(crate::env::Const { name, lparams: c.lparams.clone(), ty, unsafe_: c.unsafe_,
+            kind: Kind::Def { value, hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false } })
     }
 
     /// Lean's `getSparseCasesOnEq`: the theorem `S.else_eq : ∀ xs (h : Nat.hasNotBit mask (I.ctorIdx … major)),
