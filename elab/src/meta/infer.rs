@@ -202,7 +202,8 @@ impl Meta {
                 l = self.st.lv.imax(u, l);
             }
             // `inferForallType` normalizes the level expression before substituting level assignments.
-            let l = self.st.lv.normalize(&self.st.names, l);
+            let (lmvars, names) = (&self.lmvars, &self.st.names);
+            let l = self.st.lv.normalize(names, &|a, b| super::lmvar_lt(names, lmvars, a, b), l);
             Ok(self.st.sort(l))
         })();
         self.lctx = saved;

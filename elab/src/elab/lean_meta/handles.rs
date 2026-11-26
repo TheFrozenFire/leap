@@ -1412,7 +1412,9 @@ pub fn to_level<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Level> {
             None if h.hs.known_only => return trap(UNKNOWN),
             // One Lean code made since the engine last saw its metavariable context: undeclared until a sync declares it.
             None => {
-                let l = h.elab_held().m.undeclared_lmvar();
+                let lean_name = native_name(h, f(0).raw());
+                let order = lmvar_order(h, lean_name);
+                let l = h.elab_held().m.undeclared_lmvar(order);
                 let LNode::MVar(m) = h.elab_held().m.st_ref().lv.get(l) else { unreachable!("a universe metavariable") };
                 h.hs.retain_variable_name(f(0));
                 h.hs.lmvar_name.insert(m, f(0).raw());
@@ -1423,6 +1425,22 @@ pub fn to_level<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Level> {
         },
         t => return trap(format!("an object with tag {t} as a level")),
     })
+}
+
+/// The order of a universe metavariable Lean code named `lean_name`: one a Lean run named `_leap_uniq.R.…` comes
+/// after the engine's metavariables made before run `R` started; another one after all of them.
+pub(super) fn lmvar_order<C: Core>(h: &mut MetaHost<C>, lean_name: crate::name::Name) -> crate::meta::LMVarOrder {
+    let names = &h.elab_held().m.st_ref().names;
+    let parts = names.parts(lean_name);
+    let run = match parts.as_slice() {
+        [crate::name::Part::Str(root), crate::name::Part::Num(r), ..] if names.sym_str(*root) == "_leap_uniq" => Some(*r as usize),
+        _ => None,
+    };
+    let created_after = match run.and_then(|r| r.checked_sub(1)).and_then(|r| h.run_lmvar_counts.get(r)) {
+        Some(&n) => n,
+        None => h.elab_held().m.num_lmvars() as u32,
+    };
+    crate::meta::LMVarOrder { created_after, lean_name }
 }
 
 #[cfg(test)]

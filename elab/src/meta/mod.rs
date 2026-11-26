@@ -1040,6 +1040,31 @@ pub struct Delayed {
 #[derive(Clone, Copy, Debug)]
 pub struct LMVarDecl {
     pub depth: u32,
+    pub order: LMVarOrder,
+}
+
+/// Where a universe metavariable stands in the order of Lean's metavariable names, which `Level.normLt` sorts them by:
+/// Lean names each `_uniq.N` as it creates it. The engine's `i`-th one is `(i, anonymous)`; one Lean code created is
+/// `(b, n)`, with `b` the engine's count when the Lean run that made it started and `n` its Lean name.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LMVarOrder {
+    pub created_after: u32,
+    pub lean_name: Name,
+}
+
+/// Universe metavariable `a` before `b` in [`LMVarOrder`]'s order, a total one: the engine's count before, the engine's
+/// metavariables before Lean code's, Lean names by `Name.lt`.
+pub(crate) fn lmvar_lt(names: &crate::name::Names, lmvars: &[LMVarDecl], a: u32, b: u32) -> bool {
+    let (x, y) = (lmvars[a as usize].order, lmvars[b as usize].order);
+    if x.created_after != y.created_after {
+        return x.created_after < y.created_after;
+    }
+    match (x.lean_name == Name::ANON, y.lean_name == Name::ANON) {
+        (true, false) => true,
+        (false, true) => false,
+        (false, false) if x.lean_name != y.lean_name => crate::level::name_lt(names, x.lean_name, y.lean_name),
+        _ => a < b,
+    }
 }
 
 enum Undo {
@@ -2328,15 +2353,22 @@ impl Meta {
     }
     /// A universe metavariable without a declaration: at no depth, so never assignable, until the declaration comes
     /// (`redeclare_lmvar`).
-    pub fn undeclared_lmvar(&mut self) -> Level {
+    pub fn undeclared_lmvar(&mut self, order: LMVarOrder) -> Level {
         let id = self.lmvars.len() as u32;
-        self.lmvars.push(LMVarDecl { depth: u32::MAX });
+        self.lmvars.push(LMVarDecl { depth: u32::MAX, order });
+        self.lassign.push(None);
+        self.st.lv.mvar(id)
+    }
+    /// A universe metavariable Lean code made, at the current depth.
+    pub fn new_lean_lmvar(&mut self, order: LMVarOrder) -> Level {
+        let id = self.lmvars.len() as u32;
+        self.lmvars.push(LMVarDecl { depth: self.depth, order });
         self.lassign.push(None);
         self.st.lv.mvar(id)
     }
     pub fn new_lmvar(&mut self) -> Level {
         let id = self.lmvars.len() as u32;
-        self.lmvars.push(LMVarDecl { depth: self.depth });
+        self.lmvars.push(LMVarDecl { depth: self.depth, order: LMVarOrder { created_after: id, lean_name: Name::ANON } });
         self.lassign.push(None);
         self.st.lv.mvar(id)
     }
@@ -2938,7 +2970,9 @@ impl Meta {
     }
     pub fn normalize_level(&mut self, l: Level) -> Level {
         let l = self.instantiate_level(l);
-        self.st.lv.normalize(&self.st.names, l)
+        let lmvars = &self.lmvars;
+        let names = &self.st.names;
+        self.st.lv.normalize(names, &|a, b| lmvar_lt(names, lmvars, a, b), l)
     }
 
     pub fn fresh_name(&mut self, base: &str) -> Name {
