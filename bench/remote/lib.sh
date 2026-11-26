@@ -83,23 +83,29 @@ host_run() {
     -p MemorySwapMax=0 "$@"
 }
 
-# shared_roots ID: the shared data's top-level directories (under ~/code/leap-scratch) that VM ID gets: every one
-# shared.filter names, or of those only the ones $R/shared-roots/ID lists (a worker's VM, whose land reads a few of them,
-# and whose disk has no room for the rest).
+# shared_roots ID: what of the shared data (paths under ~/code/leap-scratch) VM ID gets: every top-level directory
+# shared.filter names, or the entries $R/shared-roots/ID lists under those (a worker's VM, whose land reads a few of
+# them, and whose disk has no room for the rest): a top-level directory, or a path below one, synced alone.
 shared_roots() {
-  local all
+  local all e
   all=$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u)
-  if [ -s "$R/shared-roots/$1" ]; then grep -xF -f "$R/shared-roots/$1" <<< "$all" || true; else echo "$all"; fi
+  if [ -s "$R/shared-roots/$1" ]; then
+    while read -r e; do [ -n "$e" ] && grep -qxF "${e%%/*}" <<< "$all" && echo "$e"; done < "$R/shared-roots/$1"
+  else
+    echo "$all"
+  fi
 }
 
-# of_roots ID: of the paths on stdin, those outside the shared data and those in VM ID's shared roots.
+# of_roots ID: of the paths on stdin, those outside the shared data and those within VM ID's shared roots.
 of_roots() {
-  local roots
-  roots=" $(shared_roots "$1" | tr '\n' ' ') "
+  local roots e r
+  roots=$(shared_roots "$1")
   tr ' ' '\n' | while read -r p; do
     [ -n "$p" ] || continue
     case $p in
-      /home/agent/code/leap-scratch/*/*) r=${p#/home/agent/code/leap-scratch/}; [[ $roots == *" ${r%%/*} "* ]] && echo "$p" ;;
+      /home/agent/code/leap-scratch/*/*)
+        r=${p#/home/agent/code/leap-scratch/}
+        while read -r e; do [ "$r" = "$e" ] || [[ $r == "$e"/* ]] && { echo "$p"; break; }; done <<< "$roots" ;;
       *) echo "$p" ;;
     esac
   done
@@ -168,7 +174,8 @@ vm_up() {
   # A shared VM's other slots may be setting it up too. A worker's own VM (REMOTE_VM) gets the job environment only: its
   # disk and checkouts are the worker's.
   if [ -n "${REMOTE_VM:-}" ]; then
-    vm_ssh "$id" "OWN=1 bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 || { say "$id: vm-setup.sh failed"; return 1; }
+    vm_ssh "$id" "OWN=1 CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
+      { say "$id: vm-setup.sh failed"; return 1; }
   else
     (flock 9 && vm_prepare_disk "$id" "$role") 9>> "$R/lock/$id.setup" || return 1
   fi
