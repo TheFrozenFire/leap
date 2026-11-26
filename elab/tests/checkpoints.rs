@@ -1132,6 +1132,11 @@ fn suppress_compilation_elaborates_declarations() {
     check_project(&[("CompPoly", include_str!("fixtures/suppress_compilation.lean"))]);
 }
 
+#[test]
+fn direct_declaration_uses_the_callers_command_state() {
+    check_project(&[("CompPoly", include_str!("fixtures/forwarded_declaration.lean"))]);
+}
+
 /// A synchronous `addDecl` of a decidability instance applied to its arguments in the wrong order is refused, as
 /// stock refuses it, for a concrete instance and for an instance hypothesis over a relation; in order, it is accepted.
 /// Lean code's synchronous `addDecl` of `Nat.decLt` with its arguments swapped, at a `Π` type and at `DecidableRel`,

@@ -1,6 +1,7 @@
 //! Scope commands and declarations (Lean's `Command.lean`, `MutualDef.lean`).
 use crate::core::Core;
 use super::{Elab, OpenDecl, Postpone};
+use super::command::DeclarationInput;
 use super::predef::ComputeKind;
 use crate::expr::{E, Expr, BI};
 use crate::info::Red;
@@ -336,11 +337,12 @@ impl<C: Core> Elab<C> {
         self.m.leave_record_layer(layer);
         if fresh && r.is_ok() {
             self.memoize_realization(key, start);
+            let made = self.realized_by[&key].consts.clone();
             // What the realization made lives in the context its key was realized for.
             if let Some(&owner) = self.realized_for.get(&key) {
-                let made = self.realized_by[&key].consts.clone();
                 for &n in made.iter() { self.note_realization_owner(n, owner); }
             }
+            self.bind_native_realization(&made);
         }
         let replayed = if fresh { None } else { self.realized_by.get(&key).map(|r| r.consts.clone()) };
         if let Some(made) = &replayed {
@@ -1052,6 +1054,14 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// The declaration's work outside `withDeclName` uses the enclosing command's name generator.
+    pub(super) fn with_declaration_command_names<T>(&mut self, input: DeclarationInput, f: impl FnOnce(&mut Self) -> T) -> T {
+        match input {
+            DeclarationInput::Command => self.with_command_aux_names(f),
+            DeclarationInput::Elaborator => f(self),
+        }
+    }
+
     fn section_var_types_core(&mut self, vars: &[Var]) -> R<Vec<Syntax>> {
         let r = (|| {
             let mut declared: Vec<(usize, Name)> = Vec::new();
@@ -1111,7 +1121,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Elaborate a declaration of the corpus.
-    pub fn elab_declaration(&mut self, stx: &Syntax, vars: &[Var]) -> R<Elaborated> {
+    pub(crate) fn elab_declaration(&mut self, stx: &Syntax, vars: &[Var], input: DeclarationInput) -> R<Elaborated> {
         self.decl_short = Name::ANON;
         std::rc::Rc::make_mut(&mut self.aux_rec_decls).clear();
         self.section_fvars.clear();
@@ -1144,7 +1154,7 @@ impl<C: Core> Elab<C> {
             let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
             let base = self.m.st().names.erase_macro_scopes(id);
             let root = self.m.k().root_prefix;
-            let namespaced = !self.m.st().names.prefix(base).is_anon() && self.m.st().names.root(base) != root;
+            let namespaced = input.expands_namespace() && !self.m.st().names.prefix(base).is_anon() && self.m.st().names.root(base) != root;
             if namespaced {
                 let pre = self.m.st().names.prefix(base);
                 for p in self.m.st().names.parts(pre) {
