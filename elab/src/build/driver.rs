@@ -352,6 +352,7 @@ fn build_with(project: &Path, deps_set: &Path, export: &Path, meta: &Path, parse
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", cx.e.m.env.len(), load as f64 / 1e9);
     // Held to the end of the build, as the dependency snapshot's lease is.
     let bootstrap_lease = (lanes.is_some() || matches!(kernel_worker, Some(Ok(_)))).then(|| prepare_dependencies(&mut cx, &set, export));
+    startup_phase("dependencies' kernel image", &mut phase);
     let lane_out;
     let out: &Path = if let Some(lanes) = lanes {
         assert!(kernel_worker.is_none() && memory.is_none(), "the lanes' parent forks before starting a kernel worker or a sampler");
@@ -632,8 +633,18 @@ fn compare_ir(
 
 fn startup_phase(name: &str, start: &mut u64) {
     let end = crate::instr::raw();
-    eprintln!("startup {name}: {:.3} G instructions", (end - *start) as f64 / 1e9);
+    let (anon, file) = resident();
+    eprintln!("startup {name}: {:.3} G instructions, {} MiB anonymous and {} MiB file-backed resident",
+        (end - *start) as f64 / 1e9, anon >> 20, file >> 20);
     *start = crate::instr::raw();
+}
+
+/// This process's resident anonymous and file-backed memory, in bytes (`/proc/self/status`).
+fn resident() -> (u64, u64) {
+    let status = std::fs::read_to_string("/proc/self/status").expect("/proc/self/status");
+    let field = |key: &str| status.lines().find_map(|l| l.strip_prefix(key))
+        .and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok()).expect("a resident set field") << 10;
+    (field("RssAnon:"), field("RssFile:"))
 }
 
 /// Module boundaries on perf's monotonic clock, for instruction samples attributed to individual modules.
