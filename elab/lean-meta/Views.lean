@@ -222,6 +222,29 @@ def builderName (c : VCtor) (base : String) : String :=
   else if base.back == '_' then String.join (base.toList.dropLast.map toString) ++ "_impl"
   else base ++ "_impl"
 
+/-- `s` without the `_` that escapes a keyword or a handle method. -/
+def unescape (s : String) : String :=
+  if s.back == '_' then String.join (s.toList.dropLast.map toString) else s
+
+/-- An owned, exclusive constructor of `c` as `ty` (`TypeMut` of marker type `mt`, its parameters `tps`): its object
+fields taken and replaced, its scalars set, in place. -/
+def mutator (c : VCtor) (ty : String) (mt : String) (tps : String) : String := Id.run do
+  let info := c.layout.ctorInfo
+  let n := info.size + info.usize
+  let mut out := s!"/// A `{c.name}`, owned and exclusive: its fields are taken and set in place.\npub struct {ty}(Obj<{mt}>);\n\n"
+  let generics := if tps.isEmpty then "" else s!"<{tps}>"
+  out := out ++ s!"impl{generics} {ty} \{\n    /// The value, borrowed.\n    #[inline(always)]\n    pub fn get(&self) -> Ref<'_, {mt}> \{ self.0.borrow() }\n    #[inline(always)]\n    pub fn into_obj(self) -> Obj<{mt}> \{ self.0 }\n"
+  for f in c.fields do
+    out := out ++ match f with
+      | .obj name l m i =>
+        s!"    /// `{name} : {l}`, a boxed 0 left in its place.\n    #[inline(always)]\n    pub fn take_{unescape name}(&mut self) -> Obj<{m}> \{ unsafe \{ self.0.take_field({i}).cast() } }\n" ++
+        s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: Obj<{m}>) \{ unsafe \{ self.0.set_field({i}, v.erase()) } }\n"
+      | .usize name _ i =>
+        s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: usize) \{ unsafe \{ self.0.set_usize_at({i}, v) } }\n"
+      | .scalar name _ t off =>
+        s!"    #[inline(always)]\n    pub fn set_{unescape name}(&mut self, v: {t}) \{ unsafe \{ self.0.set_scalar_at({n}, {off}, v) } }\n"
+  return out ++ "}\n\n"
+
 /-- `Clone` and `Copy` for a view type that holds a `Ref` (deriving them would require them of the parameters). -/
 def copyImpls (ty : String) (generics : String) : String :=
   s!"impl<{generics}> Clone for {ty} \{\n    #[inline(always)]\n    fn clone(&self) -> Self \{ *self }\n}\n\nimpl<{generics}> Copy for {ty} \{}\n\n"
@@ -248,6 +271,11 @@ def emitType (known : Known) (e : VEntry) : MetaM (String × Array VCtor) := do
     let c := ctors[0]
     out := out ++ s!"impl<'a{tps}> Ref<'a, {mt}> \{\n{accessors c e.hosted "self"}}\n\n"
     out := out ++ s!"impl{tparams} Obj<{mt}> \{\n{builder c (builderName c "new")}}\n\n"
+    -- A constructor with computed fields keeps them only as its builder computes them: no field changes in place.
+    unless e.hosted || c.fields.isEmpty || c.runtime != c.name do
+      let ty := s!"{m}Mut{tparams}"
+      out := out ++ mutator c ty mt (String.intercalate ", " ts)
+      out := out ++ s!"impl{tparams} Obj<{mt}> \{\n    /// The value, exclusive: itself when it is, else a copy sharing its fields.\n    pub fn into_mut(self) -> {ty} \{ {m}Mut(self.unshared_obj()) }\n}\n\n"
     return (out, ctors)
   let viewTy := s!"{m}View"
   let enumeration := ctors.all (·.fields.isEmpty)
@@ -282,6 +310,19 @@ def emitType (known : Known) (e : VEntry) : MetaM (String × Array VCtor) := do
     let n := match c.name with | .str _ s => fieldName (.str .anonymous s) 0 | _ => "ctor"
     out := out ++ builder c (builderName c n)
   out := out ++ "}\n\n"
+  unless e.hosted || enumeration || ctors.any (fun c => c.runtime != c.name) do
+    let tl := String.intercalate ", " ts
+    out := out ++ s!"/// A `{e.name}`, owned and exclusive, by its constructor.\npub enum {m}Mut{tparams} \{\n"
+    for c in ctors do
+      if c.fields.isEmpty then out := out ++ s!"    {c.variant},\n"
+      else out := out ++ s!"    {c.variant}({m}{c.variant}Mut{tparams}),\n"
+    out := out ++ "}\n\n"
+    for c in ctors do
+      unless c.fields.isEmpty do out := out ++ mutator c s!"{m}{c.variant}Mut{tparams}" mt tl
+    let arms := String.join <| ctors.toList.map fun c =>
+      if c.fields.isEmpty then s!"            {c.layout.ctorInfo.cidx} => \{ drop(self); {m}Mut::{c.variant} }\n"
+      else s!"            {c.layout.ctorInfo.cidx} => {m}Mut::{c.variant}({m}{c.variant}Mut(self.unshared_obj())),\n"
+    out := out ++ s!"impl{tparams} Obj<{mt}> \{\n    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.\n    pub fn into_mut(self) -> {m}Mut{tparams} \{\n        match self.borrow().obj_tag() \{\n{arms}            t => unreachable!(\"a {e.name} of constructor index \{t}\"),\n        }\n    }\n}\n\n"
   return (out, ctors)
 
 def run (entries : Array VEntry) : MetaM String := do
