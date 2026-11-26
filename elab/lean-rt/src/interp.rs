@@ -710,6 +710,8 @@ pub struct Rt<H: Host> {
     pub io: crate::prims::io::Io,
     /// The task manager.
     pub tasks: crate::tasks::Tasks,
+    /// Results from other threads waiting to be published on this runtime.
+    pub(crate) background_tasks: Vec<crate::tasks::Completion<H>>,
     /// Native code, once loaded.
     pub(crate) native: Option<Box<crate::native::State>>,
     /// Prepared code kept across runs ([`Rt::open_prepared`]).
@@ -721,7 +723,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), native: None, prepared: None, directory_key: None }
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), background_tasks: Vec::new(), native: None, prepared: None, directory_key: None }
     }
 
     #[inline]
@@ -2481,6 +2483,28 @@ mod tests {
         while crate::prims::uv::run_once(&mut other).unwrap() {}
         let mut rt = Rt::new(TestHost);
         assert_eq!(result.wait(&mut rt).unwrap(), 41);
+    }
+
+    #[test]
+    fn a_lean_task_waits_for_work_already_running_on_another_thread() {
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+
+        let _event_loop = TASK_UV_TEST.lock().unwrap();
+        let mut rt = Rt::new(TestHost);
+        let (sender, task) = crate::tasks::background_task(&mut rt, |_, n: usize| Ok(Obj::scalar(n))).unwrap();
+        let (started, running) = channel();
+        let (finish, release) = channel();
+        let worker = std::thread::spawn(move || {
+            started.send(()).unwrap();
+            sender.finish(release.recv().unwrap());
+        });
+        running.recv_timeout(Duration::from_secs(2)).unwrap();
+        finish.send(41).unwrap();
+        let value = (crate::tasks::io_wait().imp)(&mut rt, &[0, task.into_raw() as u64, 0]).unwrap();
+        assert_eq!(value, bx(41) as u64);
+        worker.join().unwrap();
+        while crate::prims::uv::run_once(&mut rt).unwrap() {}
     }
 
     #[test]

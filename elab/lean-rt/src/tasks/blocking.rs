@@ -1,7 +1,8 @@
 //! Completion of work on another thread is delivered by the owner's event loop.
-use super::{block, running};
+use super::{block, complete, running, spawn};
 use crate::interp::{Host, R, Rt, trap};
 use crate::prims::uv::{self, ffi::*};
+use crate::obj::{Obj, TASK, bx};
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::rc::Rc;
@@ -91,6 +92,44 @@ pub fn background_work<T: Send + 'static>() -> R<(WorkSender<T>, WorkReceiver<T>
         WorkSender { outcome: Arc::clone(&outcome), handle: Some(handle as usize) },
         WorkReceiver { outcome, delivered },
     ))
+}
+
+pub(crate) struct Completion<H: Host> {
+    delivered: Rc<Cell<bool>>,
+    publish: Box<dyn FnOnce(&mut Rt<H>)>,
+}
+
+/// A Lean task supplied by another thread. Publishing its result runs in the creator's host context.
+pub fn background_task<H: Host, T: Send + 'static>(
+    rt: &mut Rt<H>, value: impl FnOnce(&mut Rt<H>, T) -> R<Obj> + 'static,
+) -> R<(WorkSender<T>, Obj)> {
+    let (send, receive) = background_work::<T>()?;
+    let task = super::cell(rt, TASK, std::ptr::null_mut(), bx(0));
+    let task = unsafe { Obj::from_raw(task) };
+    let host = H::task_context(rt);
+    let holding = task.borrow().to_owned();
+    rt.background_tasks.push(Completion {
+        delivered: Rc::clone(&receive.delivered),
+        publish: Box::new(move |rt| {
+            let task = holding.borrow().raw();
+            spawn(rt, holding, host, move |rt| {
+                let result = receive.wait(rt)?;
+                let value = value(rt, result)?;
+                complete(rt, task, value.into_raw())
+            });
+        }),
+    });
+    Ok((send, task))
+}
+
+pub(super) fn run_completed<H: Host>(rt: &mut Rt<H>) -> bool {
+    let mut ran = false;
+    while let Some(i) = rt.background_tasks.iter().position(|work| work.delivered.get()) {
+        let work = rt.background_tasks.remove(i);
+        (work.publish)(rt);
+        ran = true;
+    }
+    ran
 }
 
 /// Run a blocking call while the event loop and other tasks can make progress.
